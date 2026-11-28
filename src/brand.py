@@ -362,6 +362,78 @@ def _hue_sat(rgb: RGB) -> tuple[float, float]:
     return h * 360.0, s
 
 
+# Freeze cycle 7 (maps M3, panel 8 AD-P8-05: the test palettes filled the land in a water blue and the sea in near-black,
+# so "GULF OF FINLAND" sat on a ground that read as land and Russia read as water): land must not read as sea in any
+# palette. Checked at configure, beside the home's own hue check above, on EVERY land fill against the water fill it is
+# read against (MAP_LAND_WATER), as the map's legibility needs it:
+# - the WATER FAMILY: a water role (MAP_WATER_ROLES: the seas' fills and a water body's name) is either in the water hues
+#   (MAP_WATER_HUES with saturation >= MAP_SAT_MIN: what a map reader takes for water) or neutral (CIELAB chroma under
+#   MAP_NEUTRAL_CHROMA: a dark ground the coast's line sets apart); a sea in a land colour (brown, olive) is refused;
+# - no land in the water family: a land role (MAP_LAND_ROLES) in the water hues with chroma at or over
+#   MAP_NEUTRAL_CHROMA is refused, naming the land token and the water token it is taken for;
+# - LIGHTNESS ORDER: every land fill is lighter than the water it is read against, by at least MAP_LAND_SEA_DL CIELAB
+#   L* (land over sea is how a dark map reads; the coast's mark gate is checked in map_mark_ratios). The default brand:
+#   lowest pair LAND (L* 17.9) over SEA (L* 4.6), 13.3; chroma of its land greys 2.6-4.6; seas in the water hues.
+MAP_WATER_ROLES = ("SEA", "SEA_TOP", "SEA_DEEP", "WATER_FILL")
+MAP_LAND_ROLES = ("HOME", "LAND", "HOME_TINT", "LAND_TINT", "NEUTRAL_LAND", "GLOBE_LAND", "GLOBE_HOME")
+MAP_LAND_WATER = (("HOME", ("SEA",)), ("LAND", ("SEA",)), ("NEUTRAL_LAND", ("SEA", "SEA_TOP", "SEA_DEEP")),
+                  ("HOME_TINT", ("SEA_TOP", "SEA_DEEP")), ("LAND_TINT", ("SEA_TOP", "SEA_DEEP")),
+                  ("GLOBE_LAND", ("INK",)), ("GLOBE_HOME", ("INK",)))
+MAP_NEUTRAL_CHROMA = 6.0     # CIELAB C*ab under which a colour has no hue a reader names (the default's greys: <= 4.6)
+MAP_LAND_SEA_DL = 10.0       # CIELAB L* every land fill stands over the water it is read against (default: >= 13.3)
+
+
+def _lab(rgb: RGB) -> tuple[float, float, float]:
+    """CIELAB (D65) of an sRGB colour."""
+    def lin(c: float) -> float:
+        c = c / 255.0
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (lin(float(c)) for c in rgb[:3])
+    x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047
+    y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883
+
+    def f(t: float) -> float:
+        return t ** (1 / 3) if t > 216 / 24389 else (24389 / 27 * t + 16) / 116
+    fx, fy, fz = f(x), f(y), f(z)
+    return 116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)
+
+
+def _chroma(rgb: RGB) -> float:
+    _l, a, b = _lab(rgb)
+    return (a * a + b * b) ** 0.5
+
+
+def _water_hue(rgb: RGB) -> bool:
+    h, s = _hue_sat(rgb)
+    return s >= MAP_SAT_MIN and MAP_WATER_HUES[0] <= h <= MAP_WATER_HUES[1]
+
+
+def map_land_sea_problems(cfg: "BrandConfig") -> list[str]:
+    """Why `cfg`'s land could read as its sea ([]: it cannot): the water family, land in it, and lightness order."""
+    out = []
+    for role in MAP_WATER_ROLES:
+        c = cfg.colour(role)
+        if not _water_hue(c) and _chroma(c) >= MAP_NEUTRAL_CHROMA:
+            h, s = _hue_sat(c)
+            out.append(f"map water {role} {c} is not in the water family (hue {h:.0f} deg, chroma {_chroma(c):.1f}: "
+                       f"water hues {MAP_WATER_HUES[0]:.0f}-{MAP_WATER_HUES[1]:.0f}, or neutral under chroma "
+                       f"{MAP_NEUTRAL_CHROMA:.0f})")
+    for land, waters in MAP_LAND_WATER:
+        lc = cfg.colour(land)
+        ll = _lab(lc)[0]
+        for water in waters:
+            wc = cfg.colour(water)
+            if _water_hue(lc) and _chroma(lc) >= MAP_NEUTRAL_CHROMA and (_water_hue(wc) or _chroma(wc) < MAP_NEUTRAL_CHROMA):
+                out.append(f"map land {land} {lc} takes the water family of {water} {wc} (hue "
+                           f"{_hue_sat(lc)[0]:.0f} deg, chroma {_chroma(lc):.1f})")
+            wl = _lab(wc)[0]
+            if ll - wl < MAP_LAND_SEA_DL:
+                out.append(f"map land {land} {lc} reads as water {water} {wc}: L* {ll:.1f} over {wl:.1f} "
+                           f"(land at least {MAP_LAND_SEA_DL:.0f} lighter)")
+    return out
+
+
 def map_fill_problems(cfg: "BrandConfig") -> list[str]:
     """Why `cfg`'s home country could read as its sea ([]: it cannot)."""
     from .brand_system import GATES
@@ -382,7 +454,7 @@ def map_fill_problems(cfg: "BrandConfig") -> list[str]:
             out.append(f"map {pair} is {worst:.2f}:1 at its worst, under the {GATES['contrast.mark']}:1 mark gate")
     if float(cfg.system["map.home_line_w"]) < 2.0:
         out.append(f"map home casing core {cfg.system['map.home_line_w']} px, under 2 px")
-    return out
+    return out + map_land_sea_problems(cfg)   # freeze c7 maps M3
 
 
 class DisplayFace(str):

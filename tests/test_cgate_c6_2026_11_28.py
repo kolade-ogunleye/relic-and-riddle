@@ -197,7 +197,8 @@ def test_the_contrast_record_judges_the_dim_and_refuses_a_dim_under_the_bar(tmp_
 
 # ---------------------------------------------------------------- after the delivery encode, on the worst plate
 needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg with libass is needed")
-STRESS = "Why would ancient Roman workmen weave wax with mortar while modern walls wear away by 1950"
+STRESS = ("Why does ancient Roman concrete endure while modern buildings crumble? Workmen wove wax into mortar "
+          "by AD 128, and many walls still stand")
 
 
 def _all_dim(text, dim, ink):
@@ -239,7 +240,7 @@ def test_the_dim_passes_the_release_gate_after_the_delivery_encode_on_the_worst_
     master = tmp_path / "m.mp4"
     chain = (f"scale=in_color_matrix=bt709:in_range=tv,format=gbrp16le,settb=AVTB,subtitles='{video_qa._ffmpeg_path(ass)}'"
              f":fontsdir='{video_qa._ffmpeg_path(config.FONTS_DIR)}',{RGB_TO_BT709}")
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=white:s=1080x1920:r=30:d=6", "-vf",
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=white:s=1080x1920:r=30:d=8", "-vf",
                     chain, *delivery_video_encoder(), "-pix_fmt", "yuv420p", "-r", "30", str(master)], check=True,
                    timeout=600)
     v = video_qa.caption_contrast(master, ass, tmp_path / "out")

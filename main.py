@@ -4014,6 +4014,11 @@ class PipelineCoordinator:
             log.warning("Release report not saved: %s", e)
             release = locked_report(e)
 
+        # Freeze c6 opfb (F2): a dry run shows everything a real run would post: its carousel is drawn now, for
+        # review, through the slot's own path (carousel_lazy.draw_for_review); nothing is booked or posted. Before
+        # the gate, so a run the gate blocks still shows it.
+        carousel_lazy.seal_posters(run_dir)   # F2: the plan's posters as production finished them (every run)
+        carousel_review = self._draw_carousel_for_review(run_id, run_dir, payload) if dry_run else None
         # 8-9. Human approval (never implicit). The production card is finished either way.
         self._finish_progress(topic.get("title", tid), run_id, success=True)
         decision = None
@@ -4022,7 +4027,7 @@ class PipelineCoordinator:
         blocked = self._blocked_at_gate(run_id, release, dry_run, "auto-approve flag") if auto_approve else None
         if blocked:
             return {"run_id": run_id, "topic_id": tid, "decision": None, "status": "blocked", "error": blocked,
-                    "master_video": str(master_mp4)}
+                    "master_video": str(master_mp4), "carousel_review": carousel_review}
         if auto_approve:
             self.db.record_approval(run_id, tid)
             self.db.update_approval_decision(run_id, "approved", decided_by="auto-approve-flag")
@@ -4031,6 +4036,7 @@ class PipelineCoordinator:
             "run_id": run_id, "topic_id": tid, "decision": decision if auto_approve else None,
             "master_video": str(master_mp4), "thumbnails": [str(thumb_916), str(thumb_1x1)],
             "stories": [str(s) for s in story_slides], "carousel": [str(c) for c in carousel_slides],
+            "carousel_review": carousel_review,
         }
         # 10. Publish (or book the posting slot when running as the daemon); a decision other than Approve is
         # settled. Under the review lock with the wait itself, so no second wait can act on the same Approve.
@@ -5277,6 +5283,23 @@ class PipelineCoordinator:
         return Outcome(f"🔁 The carousel of {label} is drawn again and posts {html.escape(post_schedule.fmt(car))}, if "
                        "its checks pass.", done=True)
 
+    def _draw_carousel_for_review(self, run_id: str, run_dir: Path, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """A dry run's carousel drawn for review (freeze c6 opfb, F2): carousel_lazy.draw_for_review under the
+        carousel's own lock, as a preview takes it. Nothing is booked, queued, scheduled or posted, and no slot is
+        consumed. A drawing that fails is logged and never fails the run. Returns the drawing's record, or None."""
+        from src import carousel_lazy
+        from src.publication_lock import publication_lock
+        try:
+            with publication_lock(self.db.db_path, "carousel:" + run_id, wait=900):
+                record = carousel_lazy.draw_for_review(run_dir, payload, self.multiformat_gen, QualityAuditor())
+        except Exception as e:  # noqa: BLE001 - a review drawing never costs the run
+            log.warning("Carousel not drawn for review (%s).", e)
+            return None
+        if record is not None:
+            log.info("Carousel %s%s.", carousel_lazy.REVIEW_MARK,
+                     f"; it would be held at its slot: {record['held']}" if record.get("held") else "")
+        return record
+
     def preview_carousel(self, run_id: str) -> dict[str, Any]:
         """The review card's 🖼 Preview carousel: both copies drawn and audited as the slot would (carousel_lazy.draw;
         reused while nothing changed, so the slot reuses it too). Returns the drawing's record with "run_dir"."""
@@ -5530,6 +5553,9 @@ def run_outputs_line(res: Dict[str, Any]) -> str:
     line = f"Story frames on disk: {len(stories)}"
     if slides:
         return line + f", carousel slides: {len(slides)}"
+    review = carousel_lazy.review_line(run_dir)   # F2: a dry run's carousel drawn for review, as it lies on disk
+    if review:
+        return line + "; " + review + (f" (status: {res['status']})" if res.get("status") else "")
     if carousel_lazy.planned(run_dir):
         return line + ("; carousel not drawn: it is drawn at its posting slot, and this run reached none"
                        + (f" (status: {res['status']})" if res.get("status") else ""))

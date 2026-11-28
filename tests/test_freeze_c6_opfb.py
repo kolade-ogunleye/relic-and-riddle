@@ -242,3 +242,90 @@ def test_the_title_finding_names_the_string_it_counted(curated_payload):
     pkg = ScriptPackage.model_validate(dict(curated_payload, title=title))
     msg = next(p for p in script_engine.validate_structure(pkg) if p.startswith("Title is"))
     assert msg == (f"Title is {len(title)} characters; max 60 (counted: {title!r}, {len(title)} code points).")
+
+
+# ------------------------------------------------------------------------------------------------ F2 dry-run carousel
+def _carousel_run(tmp_path, curated_payload):
+    from src import carousel_lazy
+    run = tmp_path / "run"
+    photos = []
+    for k in range(2):
+        p = run / "photos" / f"p{k}.jpg"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (64, 80), (90 + 30 * k, 70, 50)).save(p)
+        photos.append(p)
+    payload = dict(curated_payload)
+    carousel_lazy.plan(run, photos, payload)
+    return run, payload
+
+
+class _Gen:
+    def __init__(self):
+        self.calls = []
+
+    def generate_carousel_sequence(self, stills, payload, output_dir, facebook=False, graphics=None, strict_match=False):
+        self.calls.append({"facebook": facebook, "strict": strict_match, "out": Path(output_dir)})
+        folder = Path(output_dir) / ("carousel_fb" if facebook else "carousel")
+        folder.mkdir(parents=True, exist_ok=True)
+        out = []
+        for n in range(1, 4):
+            p = folder / f"carousel_slide_{n:02d}.jpg"
+            Image.new("RGB", (40, 50), (n * 40, 20, 20)).save(p)
+            out.append(p)
+        return out
+
+
+class _Auditor:
+    def audit_carousel_slides(self, d, payload=None):
+        return {"issues": []}
+
+
+def test_a_dry_run_draws_its_carousel_for_review_through_the_slots_drawing(tmp_path, curated_payload):
+    from src import carousel_lazy
+    run, payload = _carousel_run(tmp_path, curated_payload)
+    gen = _Gen()
+    rec = carousel_lazy.draw_for_review(run, payload, gen, _Auditor())
+    assert [c["facebook"] for c in gen.calls] == [False, True] and all(c["strict"] for c in gen.calls)
+    assert all(c["out"] == run / carousel_lazy.STAGE for c in gen.calls)          # draw's own staging folder
+    assert rec["review"]["status"] == carousel_lazy.REVIEW_MARK and rec["review"]["booked"] is False
+    assert rec["held"] == "" and len(rec["slides"]["carousel"]) == 3 and len(rec["slides"]["carousel_fb"]) == 3
+    assert carousel_lazy.drawn(run) == []                                          # nothing where the publisher posts from
+    line = carousel_lazy.review_line(run)
+    assert line == (f"carousel {carousel_lazy.REVIEW_MARK}: 3 Instagram slide(s), 3 Facebook slide(s) in "
+                    f"{carousel_lazy.STAGE}/")
+    # the slot (render) reuses the very drawing, installs it, and the record is no longer marked for review
+    files = carousel_lazy.render(run, payload, gen, _Auditor())
+    assert len(gen.calls) == 2 and [Path(f).name for f in files] == [s["name"] for s in rec["slides"]["carousel"]]
+    assert "review" not in carousel_lazy.load(run)
+
+
+def test_the_plans_posters_are_sealed_once_production_drew_them(tmp_path, curated_payload):
+    """The plan is written while the graphics are still drawing their posters (the Roman dev run: posters {} in the
+    plan, three posters on disk), so every slot held the carousel ("its diagram poster ... changed")."""
+    from src import carousel_lazy
+    run, payload = _carousel_run(tmp_path, curated_payload)
+    (run / "graphics").mkdir()
+    Image.new("RGB", (8, 8)).save(run / "graphics" / "graphic_map.jpg")   # drawn after the plan
+    held = carousel_lazy.draw(run, payload, _Gen(), _Auditor())
+    assert held["held"] == "its diagram poster graphic_map.jpg changed since the run was made"
+    sealed = carousel_lazy.seal_posters(run)
+    assert list(sealed["posters"]) == ["graphic_map.jpg"] and sealed["posters_sealed_at"]
+    assert carousel_lazy.draw(run, payload, _Gen(), _Auditor())["held"] == ""
+
+
+def test_production_seals_the_posters_then_draws_a_dry_runs_carousel_before_the_gate():
+    src = inspect.getsource(__import__("main").PipelineCoordinator._render_approve_publish)
+    seal = src.index("carousel_lazy.seal_posters(run_dir)")
+    review = src.index("self._draw_carousel_for_review(run_id, run_dir, payload) if dry_run else None")
+    gate = src.index('blocked = self._blocked_at_gate(run_id, release, dry_run, "auto-approve flag")')
+    assert seal < review < gate
+    assert '"carousel_review": carousel_review' in src[gate:]
+
+
+def test_the_console_reports_a_review_drawing_of_a_blocked_dry_run(tmp_path, curated_payload):
+    import main
+    from src import carousel_lazy
+    run, payload = _carousel_run(tmp_path, curated_payload)
+    carousel_lazy.draw_for_review(run, payload, _Gen(), _Auditor())
+    line = main.run_outputs_line({"master_video": str(run / "x_master.mp4"), "status": "blocked"})
+    assert line.startswith("Story frames on disk: 0; carousel " + carousel_lazy.REVIEW_MARK) and "(status: blocked)" in line

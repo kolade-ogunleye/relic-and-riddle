@@ -4743,9 +4743,11 @@ def neighbour_rank(masks: Sequence[tuple[geo.Country, "npt.NDArray[np.uint8]"]],
 
 def neighbours_in_view(width: int, height: int, home: geo.Country | None,
                        to_frame: Callable[[float, float], tuple[float, float]],
-                       anchor: tuple[float, float] | None = None) -> list[tuple[str, bool]]:
+                       anchor: tuple[float, float] | None = None,
+                       where: dict[str, tuple[float, float]] | None = None) -> list[tuple[str, bool]]:
     """Round 9 (review 6): (display name upper-cased, adjacent) of every nameable country with ground in the text
-    box, in neighbour_rank's order (the home's neighbours first). Rasterised at a quarter of the frame."""
+    box, in neighbour_rank's order (the home's neighbours first). Rasterised at a quarter of the frame. `where`
+    (freeze cycle 7, M5): filled with each one's centre of ground in the text box (frame px), its side of the site."""
     import numpy as np
     tb = get_text_box(width, height)
     w4, h4 = max(1, width // 4), max(1, height // 4)
@@ -4773,7 +4775,50 @@ def neighbours_in_view(width: int, height: int, home: geo.Country | None,
     home_a = np.repeat(np.repeat(np.asarray(hm) > 0, 4, 0), 4, 1) if home is not None else None
     rank = neighbour_rank(cands, home_a, 1.0 if height > width else min(width / 1920, height / 1080), anchor)
     order = sorted(cands, key=lambda t: rank[id(t[0])])
+    if where is not None:
+        for c, a in order:
+            ys_, xs_ = np.nonzero(a[::4, ::4])
+            # its ground's centre, and whether that ground reaches the text box's edge (shown cut by the frame)
+            edge = bool(xs_.min() <= x0 or xs_.max() >= x1 - 1 or ys_.min() <= y0 or ys_.max() >= y1 - 1)
+            where[str(c["display"]).upper()] = (float(xs_.mean()) * 4 + 2, float(ys_.mean()) * 4 + 2, edge)
     return [(str(c["display"]).upper(), rank[id(c)][0] == 0.0) for c, _a in order]
+
+
+# Freeze cycle 7 (maps M5, the Rome map named GERMANY, which does not border Italy, and left FRANCE unnamed: the last
+# pass named any visible country whose name fit; HANDBACK-opfb-c6 F6c). Lander's ruling: neighbours first. On a
+# locator map a neighbour of the home (adjacency from the geographic data: neighbour_rank's shared border, never a
+# list) is named before any non-neighbour; a non-neighbour is named only once every visible neighbour is named or
+# recorded as having no room; the system has no edge-label treatment for a neighbour that shows only as a sliver at
+# the frame's edge, so such a neighbour is recorded "no room", and no non-neighbour is named in its place on its side.
+# A SIDE is the half-plane about the site toward that neighbour's ground: a non-neighbour whose ground centre lies
+# within NEIGHBOUR_SIDE_DEG of the direction from the site to an unnamed neighbour shown cut by the text box's edge is
+# not named (recorded). A neighbour with no room that lies wholly in view (an enclave, a micro-state by the site) is
+# recorded "no room" and blocks no side: it has no side of the frame a substitute could take.
+NEIGHBOUR_SIDE_DEG = 60.0         # either way of the direction to the unnamed neighbour: its side of the frame
+NEIGHBOUR_FIRST_RULE = ("neighbours first: a non-neighbour is named only once every visible neighbour of the home is "
+                        "named or recorded with no room, and never on the side of an unnamed one (freeze cycle 7, M5)")
+
+
+def side_blocked(candidates, unnamed: Sequence[str], where: Mapping[str, tuple[float, float]],
+                 anchor: tuple[float, float]) -> dict[str, str]:
+    """{non-neighbour: the unnamed neighbour whose side it lies on} for each of `candidates` (names, upper case) whose
+    ground centre (`where`: (x, y, cut by the edge)) lies within NEIGHBOUR_SIDE_DEG of the direction from `anchor` to an
+    unnamed neighbour whose ground the text box's edge cuts."""
+    out: dict[str, str] = {}
+    lim = math.cos(math.radians(NEIGHBOUR_SIDE_DEG))
+    for nm in candidates:
+        if nm not in where:
+            continue
+        vx, vy = where[nm][0] - anchor[0], where[nm][1] - anchor[1]
+        for u in unnamed:
+            if u not in where or not where[u][2]:
+                continue
+            ux, uy = where[u][0] - anchor[0], where[u][1] - anchor[1]
+            n = math.hypot(vx, vy) * math.hypot(ux, uy)
+            if n > 0 and (vx * ux + vy * uy) / n > lim + 1e-9:
+                out[nm] = u
+                break
+    return out
 
 
 _UNVERIFIED_GROUND_LOGGED: set[str] = set()     # QF-24 round 4: each reason a 1:10m ground was not read, logged once
@@ -5987,13 +6032,42 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     # name still fits on its own ground with all existing words and furniture. A far name that gave way to an
     # adjacent one may come back here once the adjacent ones are set (Athos keeps TURKEY, Valga FINLAND); the
     # route's own pass below does not take them back (round 13: the Egypt route never names IRAQ).
-    visible = {nm for nm, _adj in neighbours_in_view(width, height, home, to_frame, anchor)}
+    where: dict[str, tuple[float, float]] = {}
+    in_view_all = neighbours_in_view(width, height, home, to_frame, anchor, where=where)
+    visible = {nm for nm, _adj in in_view_all}
+    adj_all = [nm for nm, adj in in_view_all if adj] if home is not None else []
     named_now = already | {n.name.upper() for n in near_names}
     remaining = visible - named_now
+    if remaining and adj_all and set(adj_all) & remaining:
+        # freeze cycle 7 (M5): the home's neighbours still unnamed are tried alone first
+        near_names += close_neighbours(width, height, home, to_frame, taken + [n.box for n in near_names],
+                                       named_now | (visible - set(adj_all)), len(set(adj_all) & remaining), anchor)
+        named_now = already | {n.name.upper() for n in near_names}
+        remaining = visible - named_now
+    unnamed_adj = [nm for nm in adj_all if nm not in named_now]
+    blocked = side_blocked(sorted(remaining - set(adj_all)), unnamed_adj, where, anchor)
+    remaining -= set(blocked)
     if remaining:
         near_names += close_neighbours(width, height, home, to_frame,
-                                       taken + [n.box for n in near_names], named_now,
+                                       taken + [n.box for n in near_names], named_now | set(blocked),
                                        len(remaining), anchor)
+    # M5: no name set before this pass stands on an unnamed neighbour's side either (a close-up name taken while the
+    # neighbour still had a slot): dropped, and every one is recorded below
+    unnamed_adj = [nm for nm in adj_all if nm not in already | {n.name.upper() for n in near_names}]
+    late = side_blocked([n.name.upper() for n in near_names if n.name.upper() not in set(adj_all)], unnamed_adj,
+                        where, anchor)
+    if late:
+        near_names = [n for n in near_names if n.name.upper() not in late]
+        blocked.update(late)
+    base_blocked = side_blocked(sorted(t for t in already if t in where and t not in set(adj_all)), unnamed_adj,
+                                where, anchor)
+    for nm, u in sorted(blocked.items()):
+        log.info("Map: %s is not named: it lies on the side of the home's neighbour %s, which has no room (M5).",
+                 nm, u)
+        yield_part(surface_of("map", out), f"{NAME_ELEMENT['neighbour']} {nm}", NEIGHBOUR_FIRST_RULE,
+                   f"it lies on the side of the home's unnamed neighbour {u}")
+    for nm, u in sorted(base_blocked.items()):   # a base name (drawn into the zooming base) is kept, logged
+        log.warning("Map: the base's name %s lies on the side of the home's unnamed neighbour %s (M5).", nm, u)
     # round 13 (coordinator directive 1): the name verifier, last, on every name the close-up draws: one that
     # fails is not drawn (logged with why); the verdicts kept in LAST_NAME_CHECKS and the layout sidecar
     checks: list[NameCheck] = []
@@ -6089,7 +6163,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     if home is not None:
         named_now = {nm.text for nm in names} | {str(lab["name"]).upper() for lab in shown_rest} \
             | {nb.name.upper() for nb in near_names}
-        unplaced = [nm for nm in adjacent[:NEIGHBOUR_MAX] if nm not in named_now]
+        unplaced = [nm for nm in adj_all if nm not in named_now]   # freeze c7 M5: every visible neighbour
         if unplaced:     # round 11 (review 6): says what was named instead, or that none was
             others = sorted(named_now - set(adjacent))
             log.info("Map: the home's neighbour(s) %s have no room for a name in the box; %s.", ", ".join(unplaced),

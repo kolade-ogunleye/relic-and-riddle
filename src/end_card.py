@@ -197,13 +197,25 @@ FOLLOW_TRACK = 0.12      # the follow line's letter spacing, as a share of its s
 # the lightest and darkest of the pictures it sits on and every full-opacity frame is measured; under LOOP_FOLLOW_MIN
 # the bridge is shipped without it (the review card says so).
 LOOP_FOLLOW = "FOLLOW"
-# Operator decision 2026-11-28 (dev run c6, ending study option E1, C:	mp\qf-scratch-c6\capstudy study 2): the Reel
+# Operator decision 2026-11-28 (dev run c6, ending study option E1, C:\tmp\qf-scratch-c6\capstudy study 2): the Reel
 # ends on the clean loop: the last shot crossfades into the opening frame and the bridge draws NO FOLLOW (it was up
 # 0.533 s against the 0.706 s its reading needs, sat on a pill-shaped plate, and overlapped the incoming opening
 # caption for 600 ms). LOOP_FOLLOW_ON is the declared switch, off; the FOLLOW drawing below stays reachable behind it
 # (follow=True, its own tests) for the designed end card under study. config.LOOP_FOLLOW_OVERLAY can only turn it off.
 LOOP_FOLLOW_ON = False
 LOOP_FOLLOW_RULE = "operator decision 2026-11-28: clean loop"
+
+
+LOOP_FOLLOW_SETTING_RULE = "setting LOOP_FOLLOW_OVERLAY is false"
+
+
+def follow_off_reason() -> str | None:
+    """What keeps the bridge's FOLLOW off, truthfully (review follow-up): the operator's rule while LOOP_FOLLOW_ON is
+    off, else the environment's setting; None when it is requested."""
+    from . import config
+    if not LOOP_FOLLOW_ON:
+        return LOOP_FOLLOW_RULE
+    return None if config.LOOP_FOLLOW_OVERLAY else LOOP_FOLLOW_SETTING_RULE
 
 
 def follow_requested() -> bool:

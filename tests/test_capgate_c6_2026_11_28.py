@@ -257,7 +257,8 @@ def test_every_not_yet_spoken_word_is_drawn_in_the_dim_token_and_meets_the_bar(t
     assert future not in reading
     rec = brand.caption_dim_record()
     assert brand.ass_colour(rec["rgb"]).upper()[-7:-1] == future
-    assert rec["dim_on_plate"] >= brand.PLACE_TARGET > brand.TEXT_CONTRAST     # the bar, with the encode margin
+    # the bar, with the margin the release gate itself needs after the encode (calibrated: brand.caption_dim_target)
+    assert rec["dim_on_plate"] >= brand.caption_dim_target() > brand.PLACE_TARGET > brand.TEXT_CONTRAST
     seen = dim = 0
     for line in path.read_text(encoding="utf-8").splitlines():
         if not (line.startswith("Dialogue:") and ",CapText," in line):

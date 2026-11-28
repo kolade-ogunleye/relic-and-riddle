@@ -44,22 +44,24 @@ PALETTES = {"default": lambda: brand.DEFAULT_BRAND, "second": _second, "third": 
 # ---------------------------------------------------------------- the token and its derivation
 def test_the_dim_is_the_future_colour_derived_from_the_palette():
     """COL_FUTURE is the one dim token (no parallel colour): STONE_LT moved toward the worst-case plate to the furthest
-    1 % step still at contrast.place (4.8:1). Default: (157, 152, 141) at step 0.19, 4.87:1 on (42, 44, 48)."""
+    1 % step still at the target, contrast.kicker (5.5:1; calibrated on the release gate: handback). Default:
+    (168, 162, 150) at step 0.11, 5.51:1 on (42, 44, 48)."""
     r = brand.caption_dim_record()
-    assert r["rgb"] == (157, 152, 141) and r["step"] == 0.19 and r["plate"] == (42, 44, 48)
+    assert r["rgb"] == (168, 162, 150) and r["step"] == 0.11 and r["plate"] == (42, 44, 48)
+    assert r["target"] == brand.caption_dim_target() == GATES["contrast.kicker"] >= GATES["contrast.place"]
     assert vc._col_future() == brand.ass_colour(r["rgb"]) == vc.COL_FUTURE
-    assert r["dim_on_plate"] >= GATES["contrast.place"]
+    assert r["dim_on_plate"] >= r["target"]
     stone, plate = brand.STONE_LT, r["plate"]
     s = r["step"] + brand.CAPTION_DIM_STEP   # one step further is under the target: the dimmest that holds
     nxt = tuple(round(b * (1 - s) + p * s) for b, p in zip(stone, plate))
-    assert brand._ratio(nxt, plate) < GATES["contrast.place"]
+    assert brand._ratio(nxt, plate) < r["target"]
 
 
 @pytest.mark.parametrize("name", sorted(PALETTES))
 def test_every_palette_derives_a_dim_at_the_target_that_reads_apart_from_bone(name):
     cfg = PALETTES[name]()
     r = brand.caption_dim_record(cfg)
-    assert r["ok"] and r["dim_on_plate"] >= GATES["contrast.place"] and not brand.caption_dim_problems(cfg)
+    assert r["ok"] and r["dim_on_plate"] >= r["target"] and not brand.caption_dim_problems(cfg)
     assert r["bone_over_dim"] >= brand.CAPTION_DIM_STEP_MIN
     with brand.use(cfg, validate=False):
         assert vc._col_future() == brand.ass_colour(r["rgb"])
@@ -67,7 +69,7 @@ def test_every_palette_derives_a_dim_at_the_target_that_reads_apart_from_bone(na
 
 def test_a_palette_whose_dim_cannot_meet_the_bar_is_refused():
     dark = brand.DEFAULT_BRAND.derive("Dark stone", palette={"STONE_LT": (70, 70, 70)})
-    assert brand.caption_dim_problems(dark) and "contrast.place" in brand.caption_dim_problems(dark)[0]
+    assert brand.caption_dim_problems(dark) and "CAPTION_DIM_TARGET" in brand.caption_dim_problems(dark)[0]
     with pytest.raises(brand.BrandRefused, match="caption dim"):
         brand.configure(dark)
     assert brand._active is brand.DEFAULT_BRAND
@@ -149,9 +151,22 @@ def test_the_spoken_word_eases_from_the_dim_on_the_word_ease_with_its_head_start
     ease = config.CAPTION_WORD_EASE_MS
     head = vc.CAPTION_FIRST_WORD_HEAD_MS
     bodies = [b for _, _, b in _events(path)]
-    later = f"{{\\c{fut}\\fscx100\\fscy100\\t(0,{ease},\\c{bone})}}"
-    first = f"{{\\c{vc.colour_ease_start(fut, bone, head / ease)}\\fscx100\\fscy100\\t(0,{ease - head},\\c{bone})}}"
+    size = re.search(r"\\fs(\d+)", bodies[0])
+    fs = int(size.group(1)) if size else config.FONT_SIZE_ASS
+    k = config.CAPTION_DIM_KEYLINE_EM * fs
+    ink = brand.ass_colour(brand.INK)
+    # a later word: from the dim and its full keyline; the burst's first word: its head start into both eases
+    later = f"{{\\c{fut}\\fscx100\\fscy100\\bord{round(k, 2):g}\\3c{ink}\\t(0,{ease},\\c{bone}\\bord0)}}"
+    first = (f"{{\\c{vc.colour_ease_start(fut, bone, head / ease)}\\fscx100\\fscy100"
+             f"\\bord{round(k * (1 - head / ease), 2):g}\\3c{ink}\\t(0,{ease - head},\\c{bone}\\bord0)}}")
+    dim = f"{{\\c{fut}\\fscx100\\fscy100\\bord{round(k, 2):g}\\3c{ink}}}"
     assert sum(later in b for b in bodies) > 10 and sum(first in b for b in bodies) >= 3
+    assert sum(dim in b for b in bodies) > 20
+    # a spoken word carries no keyline: every keyline is the dim's, or one easing away
+    for b in bodies:
+        for tag in re.findall(r"\{([^}]*)\}", b):
+            if "\\bord" in tag:
+                assert f"\\c{fut}" in tag or "\\bord0)" in tag, tag
     lead = f"{{\\alpha&HFF&\\t(0,{config.CAPTION_PLATE_FADE_IN_MS},\\alpha&H00&)}}"
     assert not any("\\alpha" in b.replace(lead, "") for b in bodies)   # no alpha but the plate's own fade-in
 
@@ -174,7 +189,7 @@ def test_the_contrast_record_judges_the_dim_and_refuses_a_dim_under_the_bar(tmp_
     import json
     rec = json.loads(path.with_name(path.stem + vc.CAPTION_CONTRAST_SIDECAR).read_text(encoding="utf-8"))
     dims = [e for e in rec["elements"] if e["name"].endswith(" dim")]
-    assert dims and rec["dim"] >= GATES["contrast.place"] and all(e["drawn"] == rec["dim"] for e in dims)
+    assert dims and rec["dim"] >= brand.caption_dim_target() - 0.01 and all(e["drawn"] == rec["dim"] for e in dims)
     monkeypatch.setattr(vc, "_col_future", lambda: brand.ass_colour((80, 80, 80)))
     with pytest.raises(vc.RenderError, match="dim"):
         comp.build_subtitles(_words(), tmp_path / "d.ass")
@@ -182,41 +197,52 @@ def test_the_contrast_record_judges_the_dim_and_refuses_a_dim_under_the_bar(tmp_
 
 # ---------------------------------------------------------------- after the delivery encode, on the worst plate
 needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg with libass is needed")
+STRESS = "Why would ancient Roman workmen weave wax with mortar while modern walls wear away by 1950"
 
-CASE = """[Script Info]
-ScriptType: v4.00+
-PlayResX: 360
-PlayResY: 640
-ScaledBorderAndShadow: yes
 
-[V4+ Styles]
-Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: CapText,Anton,64,&H00F3EDE2&,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0.5,0,1,0,0,5,0,0,0,1
-Style: CapBox,Anton,64,{plate},&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
-
-[Events]
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-Dialogue: 0,0:00:00.00,0:00:01.00,CapBox,,0,0,0,,{{\\pos(20,270)\\p1}}m 0 0 l 320 0 l 320 100 l 0 100{{\\p0}}
-Dialogue: 1,0:00:00.00,0:00:01.00,CapText,,0,0,0,,{{\\pos(180,320)\\q2}}{{\\c{bone}}}OLD {{\\c{dim}}}STONE ARCH
-"""
+def _all_dim(text, dim, ink):
+    """Every caption word drawn in the dim with its keyline (config.CAPTION_DIM_KEYLINE_EM of the line's size), still
+    (no ease): the gate then reads only the dim."""
+    out = []
+    for ln in text.splitlines():
+        if ln.startswith("Dialogue:") and ",CapText," in ln:
+            head, body = ln.split(",", 9)[:9], ln.split(",", 9)[9]
+            fs = re.search(r"\\fs(\d+)", body)
+            key = f"{round(config.CAPTION_DIM_KEYLINE_EM * (int(fs.group(1)) if fs else config.FONT_SIZE_ASS), 2):g}"
+            body = re.sub(r"\\t\(0,\d+,\\c&H[0-9A-Fa-f]{8}&(\\bord0)?\)", "", body)
+            body = re.sub(r"\\bord[\d.]+\\3c&H[0-9A-Fa-f]{8}&", "", body)
+            body = re.sub(r"\\c&H[0-9A-Fa-f]{8}&", lambda m: "\\c" + dim, body)
+            body = body.replace("\\fscy100}", "\\fscy100\\bord" + key + "\\3c" + ink + "}")
+            ln = ",".join(head) + "," + body
+        out.append(ln)
+    return "\n".join(out) + "\n"
 
 
 @needs_ffmpeg
 @pytest.mark.parametrize("name", sorted(PALETTES))
 def test_the_dim_passes_the_release_gate_after_the_delivery_encode_on_the_worst_plate(tmp_path, name):
-    """The worst plate the system draws: the palette's INK at the caption alpha over a white ground. libass draws it,
-    the delivery encoder (libx264 at the locked preset and CRF) encodes it, the release gate reads every frame."""
-    from src.encoding import delivery_video_encoder
+    """The worst plate the system draws (the palette's INK at the caption alpha over a white ground), the real caption
+    file (build_subtitles: the embedded caption face, the clip's size, the plates) with every word drawn in the
+    palette's dim and its keyline, burned in 16-bit RGB on the master's clock and encoded by the delivery encoder; the
+    release gate reads every frame. Letters with narrow gaps (W, M, A, Y; tight pairs) are where the encode lights the
+    dim's surround (handback HANDBACK-cgate-c6.md: without the keyline 3.21:1 at a 4.87 design)."""
+    from src.encoding import RGB_TO_BT709, delivery_video_encoder
     cfg = PALETTES[name]()
-    alpha = int(config.COL_BACK.strip("&Hh")[:2], 16)
-    text = CASE.format(plate=brand.ass_colour(cfg.colour("INK"), alpha), bone=brand.ass_colour(cfg.colour("BONE")),
-                       dim=brand.ass_colour(brand.caption_dim(cfg)))
-    ass = tmp_path / "c.ass"
+    with brand.use(cfg, validate=False):
+        ass = vc.VideoComposer().build_subtitles(
+            [{"word": w, "start": round(0.05 + 0.3 * i, 3), "dur": 0.28} for i, w in enumerate(STRESS.split())],
+            tmp_path / "c.ass")
+        ink = brand.ass_colour(cfg.colour("INK"))
+        dim = brand.ass_colour(brand.caption_dim(cfg))
+    text = _all_dim(ass.read_text(encoding="utf-8"), dim, ink)
     ass.write_bytes(text.encode("utf-8"))
     master = tmp_path / "m.mp4"
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=white:s=360x640:r=30:d=1", "-vf",
-                    f"subtitles='{video_qa._ffmpeg_path(ass)}':fontsdir='{video_qa._ffmpeg_path(config.FONTS_DIR)}'",
-                    *delivery_video_encoder(), "-pix_fmt", "yuv420p", str(master)], check=True, timeout=120)
+    chain = (f"scale=in_color_matrix=bt709:in_range=tv,format=gbrp16le,settb=AVTB,subtitles='{video_qa._ffmpeg_path(ass)}'"
+             f":fontsdir='{video_qa._ffmpeg_path(config.FONTS_DIR)}',{RGB_TO_BT709}")
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=white:s=1080x1920:r=30:d=6", "-vf",
+                    chain, *delivery_video_encoder(), "-pix_fmt", "yuv420p", "-r", "30", str(master)], check=True,
+                   timeout=600)
     v = video_qa.caption_contrast(master, ass, tmp_path / "out")
-    assert not video_qa.caption_findings(v), v
-    assert v["min"] >= brand.TEXT_CONTRAST
+    assert v["bursts"] >= 3
+    assert not video_qa.caption_findings(v), video_qa.caption_findings(v)[:3]
+

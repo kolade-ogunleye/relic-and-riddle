@@ -392,16 +392,30 @@ def map_fill_problems(cfg: "BrandConfig") -> list[str]:
 # DERIVED per palette, never chosen by eye: the palette's CAPTION_DIM_FROM role (STONE_LT, COL_FUTURE's role since
 # 2026-10-29) moved toward the caption plate's worst-case ground (the plate's INK at config.COL_BACK's alpha over
 # white: video_composer.caption_contrast_record's ground) in steps of CAPTION_DIM_STEP, to the furthest step whose
-# contrast on that plate still reaches GATES["contrast.place"] (4.8:1: the system's own design target "so encodes still
-# leave 4.5"; the study's 4.63 design measured 4.65 after the delivery encode, a 0.15 margin on one frame). A palette
-# whose CAPTION_DIM_FROM cannot reach that target on the plate, or whose spoken bone stands less than
-# CAPTION_DIM_STEP_MIN (luminance ratio) above the dim, is refused when configured (caption_dim_problems).
+# contrast on that plate still reaches CAPTION_DIM_TARGET, drawn with its INK keyline (config.CAPTION_DIM_KEYLINE_EM).
+# The target is calibrated on the release gate itself, not on a design estimate: the gate reads every letter against
+# its own 1-4 px surround after the delivery encode, and the encode lights a dim letter's narrow gaps with its own ink.
+# Measured on the worst plate (white ground), the real face at the three clip sizes, every letter and digit
+# (C:/tmp/qf-scratch-c6/cgate/calib, handback HANDBACK-cgate-c6.md): without the keyline the dim at 4.87 design read
+# 3.21:1 and even 7.41 read 4.26 (bone itself 5.58); with the 2 px keyline 4.87 read 4.39-4.63 and 5.26 read 4.72-5.01.
+# So the target is GATES["contrast.kicker"] (5.5: the system's tier for encode-fragile small type, "a re-encode measured
+# 5.5 -> 4.83-5.01"), not contrast.place (4.8, which the study used and the gate refutes). A palette whose
+# CAPTION_DIM_FROM cannot reach the target on the plate, or whose spoken bone stands less than CAPTION_DIM_STEP_MIN
+# (luminance ratio) above the dim, is refused when configured (caption_dim_problems).
 CAPTION_DIM_FROM = "STONE_LT"
 CAPTION_DIM_STEP = 0.01
+
+
+def caption_dim_target() -> float:
+    """CAPTION_DIM_TARGET: the dim's design ratio on the worst plate, GATES["contrast.kicker"] (read now)."""
+    from .brand_system import GATES
+    return float(GATES["contrast.kicker"])
+
+
 # The least bone / dim luminance ratio a palette may have: below it the spoken word no longer stands out from the words
 # still to come (C-gate's point). The study's dim stood 2.56:1 under bone (accepted by the operator at feed size);
-# the tested palettes derive 2.42-2.56 (default 2.47; handback HANDBACK-cgate-c6.md). 2.0 leaves room for a darker
-# bone and refuses one whose bone sits near the bar (a bone at 5:1 on the plate would leave dim and bone 1.04 apart).
+# at CAPTION_DIM_TARGET the tested palettes derive 2.09-2.25 (default 2.18; handback HANDBACK-cgate-c6.md). 2.0 refuses
+# a palette whose bone sits near the bar (a bone at 6:1 on the plate would leave dim and bone 1.09 apart).
 CAPTION_DIM_STEP_MIN = 2.0
 
 
@@ -424,7 +438,7 @@ def caption_dim_record(cfg: "BrandConfig | None" = None) -> dict[str, Any]:
     from .brand_system import GATES
     cfg = cfg or _active
     base, plate = cfg.colour(CAPTION_DIM_FROM), caption_plate_ground(cfg)
-    target = float(GATES["contrast.place"])
+    target = caption_dim_target()
     best, best_s = None, None
     n = int(round(1 / CAPTION_DIM_STEP))
     for k in range(n + 1):
@@ -453,7 +467,7 @@ def caption_dim_problems(cfg: "BrandConfig") -> list[str]:
     out = []
     if not r["ok"]:
         out.append(f"caption dim: {CAPTION_DIM_FROM} {cfg.colour(CAPTION_DIM_FROM)} is {r['dim_on_plate']:.2f}:1 on the "
-                   f"caption plate {r['plate']}, under the {r['target']}:1 design target (contrast.place): unspoken "
+                   f"caption plate {r['plate']}, under the {r['target']}:1 design target (CAPTION_DIM_TARGET, contrast.kicker): unspoken "
                    "words cannot meet the 4.5:1 text gate after the encode")
     elif r["bone_over_dim"] < CAPTION_DIM_STEP_MIN:
         out.append(f"caption dim {r['rgb']}: spoken BONE stands {r['bone_over_dim']:.2f}:1 above it, under "

@@ -65,6 +65,7 @@ from .config import (
     CAPTION_REEL_CLEARANCE,
     CAPTION_REEL_TEXT_WIDTH,
     CAPTION_WORD_EASE_MS,
+    CAPTION_DIM_KEYLINE_EM,
     CAPTION_PLATE_FADE_IN_MS,
     CAPTION_PLATE_FADE_OUT_MS,
     CAPTION_PLATE_STEPS,
@@ -2614,6 +2615,7 @@ def format_word_caption(
     ease_ms: int = 0,
     ease_head_ms: int = 0,
     ease_from: str | None = None,
+    keyline: float = 0.0,
 ) -> str:
     """Formats a word for ASS kinetic subtitles.
     When enable_small_caps is True the word keeps the narration's case and accents (NFC, _caption_display_text):
@@ -2626,6 +2628,8 @@ def format_word_caption(
     With `ease_from` (an ASS colour; freeze c6 cgate, operator decision 2026-11-28) the word is already drawn, opaque,
     in that colour (the dim of a word not yet spoken), and the word being spoken now eases from it to its own colours
     (each part: a gold core and its bone punctuation) over the same `ease_ms` with the same head start; no alpha.
+    `keyline` (px): the dim's INK keyline (caption_colour_tag), on a word not yet spoken and, eased away, on the
+    word being spoken; 0 on a spoken word.
     """
     clean = _caption_display_text(word)
     # Freeze cycle 5 (panel 6: every burst opened with one frame of empty plate, the first word's ease starting from
@@ -2641,7 +2645,7 @@ def format_word_caption(
     lead, core, tail = gold_parts(clean) if is_key and colour == _col_emphasis() else ("", clean, "")
 
     def tag(c: str, scale: str = "\\fscx100\\fscy100") -> str:
-        return caption_colour_tag(c, scale, easing, int(ease_ms), head)
+        return caption_colour_tag(c, scale, easing, int(ease_ms), head, keyline)
     if not enable_small_caps:
         out = ease + (tag(_col_past(), "") + lead if lead else "") + tag(colour) + core.upper()
         return out + (tag(_col_past(), "") + tail if tail else "")
@@ -2661,13 +2665,19 @@ def colour_ease_start(frm: str, to: str, share: float) -> str:
 
 
 def caption_colour_tag(colour: str, scale: str = "", ease_from: str | None = None, ease_ms: int = 0,
-                       head_ms: int = 0) -> str:
+                       head_ms: int = 0, keyline: float = 0.0) -> str:
     """One caption part's override block: {\\c<colour><scale>}, or with `ease_from` (C-gate: the word being spoken
-    now) {\\c<start><scale>\\t(0,<ease_ms - head_ms>,\\c<colour>)}, the start `head_ms` into the linear ease."""
+    now) {\\c<start><scale>\\t(0,<ease_ms - head_ms>,\\c<colour>)}, the start `head_ms` into the linear ease.
+    `keyline` (px, C-gate: a word not yet spoken, or the one being spoken): the dim's INK keyline
+    (\\bord<px>\\3c<INK>, config.CAPTION_DIM_KEYLINE_EM); the word being spoken eases it to 0 with its colour."""
+    ink = _brand.ass_colour(_brand.INK)
     if ease_from is None or ease_ms <= head_ms:
-        return f"{{\\c{colour}{scale}}}"
-    start = colour_ease_start(ease_from, colour, head_ms / ease_ms)
-    return f"{{\\c{start}{scale}\\t(0,{ease_ms - head_ms},\\c{colour})}}"
+        line = f"\\bord{round(keyline, 2):g}\\3c{ink}" if keyline else ""
+        return f"{{\\c{colour}{scale}{line}}}"
+    share = head_ms / ease_ms
+    start = colour_ease_start(ease_from, colour, share)
+    line = f"\\bord{round(keyline * (1 - share), 2):g}\\3c{ink}" if keyline else ""
+    return f"{{\\c{start}{scale}{line}\\t(0,{ease_ms - head_ms},\\c{colour}{chr(92) + 'bord0' if keyline else ''})}}"
 
 
 def gold_tail(word: str) -> tuple[str, str]:
@@ -7420,6 +7430,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             in_graphic = any(show < b and hide > a for a, b in graphic_spans)
             geo.append({"show": show, "hide": hide, "box_w": box_w, "box_h": box_h, "box_y": box_y,
                         "center_y": center_y, "size_tag": size_tag, "base": base, "gold": not in_graphic,
+                        "fs": (wide_fs * shrink) if is_widescreen else ass_size,   # the ASS size the line draws at
                         "ink_dx": 0.0 if is_widescreen else ink_dx, "two": two})
             base += len(phrase)
 
@@ -7520,6 +7531,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             # the plate, never before it); back to back it hands over in one frame, as the plate does.
             lead_in = f"{{\\alpha&HFF&\\t(0,{fade_in},\\alpha&H00&)}}" if fade_in else ""
             contrast_rows[-1]["dim"] = len(phrase) > 1 and not whole
+            # the dim's INK keyline (config.CAPTION_DIM_KEYLINE_EM of the line's ASS size): on a word not yet spoken,
+            # eased away with the colour on the word being spoken, never on a spoken word
+            keyline = CAPTION_DIM_KEYLINE_EM * float(g["fs"])
             if is_widescreen:
                 # Layer 1, 16:9 (C-gate, one caption system: until 2026-11-28 the whole burst was drawn still in its
                 # reading colours from show to hide): the same dim-then-brighten on the same word reveal times,
@@ -7527,12 +7541,13 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 # no zero-length event)
                 def _wide_word(ji: int, w: str, wi: int) -> str:
                     if ji > wi:
-                        return f"{{\\c{_col_future()}}}{_ass_escape(w)}"
+                        return caption_colour_tag(_col_future(), "", keyline=keyline) + _ass_escape(w)
                     now = ji == wi and not whole
                     head = CAPTION_FIRST_WORD_HEAD_MS if wi == 0 else 0
 
                     def tag(c: str) -> str:
-                        return caption_colour_tag(c, "", _col_future() if now else None, CAPTION_WORD_EASE_MS, head)
+                        return caption_colour_tag(c, "", _col_future() if now else None, CAPTION_WORD_EASE_MS, head,
+                                                  keyline if now else 0.0)
                     if not (ji in gold_words and wi >= gold_from[ji]):
                         return tag(_col_past()) + _ass_escape(w)
                     lead, core, tail = gold_parts(_ass_escape(w))   # C11/K1: its punctuation and quotes are bone
@@ -7575,7 +7590,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                         drawn_words.append(format_word_caption(
                             disp_word, colour=colour, is_key=is_key, is_spoken_now=(ji == wi),
                             has_key=bool(gold_words), ease_ms=0 if whole else CAPTION_WORD_EASE_MS,
-                            ease_head_ms=CAPTION_FIRST_WORD_HEAD_MS if wi == 0 else 0, ease_from=_col_future()))
+                            ease_head_ms=CAPTION_FIRST_WORD_HEAD_MS if wi == 0 else 0, ease_from=_col_future(),
+                            keyline=keyline if ji > wi or (ji == wi and not whole) else 0.0))
                     line = " ".join(drawn_words)
                     out_fad = f"{{\\fad(0,{fade_out})}}" if fade_out and wi == len(phrase) - 1 else ""
                     raw_events.append((1, t_start, t_end, "CapText",

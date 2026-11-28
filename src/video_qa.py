@@ -2010,8 +2010,15 @@ def caption_bursts(ass_text: str, until: Optional[float] = None, plate: str = "C
 
 def _frame_ms(n: int, fps: float) -> int:
     """The time libass draws frame `n` at, in ms, as FFmpeg's subtitles filter computes it (pts x time base x 1000,
-    truncated), so a frame is classed exactly as it was drawn."""
-    return int(n * (1.0 / float(fps)) * 1000)
+    truncated), so a frame is classed exactly as it was drawn.
+    Freeze c6 cgate (2026-11-28): on the MASTER's clock. compose_video burns the captions after `fps, settb=AVTB`
+    (the frame's pts in microseconds, av_rescale_q rounding to nearest), so frame n is drawn at
+    int(round(n * 1e6 / fps) * 1e-6 * 1000): 9299 ms for frame 279 at 30 fps, where the frame-rate clock (pts n at
+    1/fps) gives 9300. At a burst hand-over written exactly on a frame (9.30 s) the master still shows the old burst
+    on that frame (measured on the shipped Roman master, run 1795857682, frames 279 and 1341) while a mask drawn on
+    the frame-rate clock showed the new one, and the gate read the new burst's letters on the old burst's pixels
+    (1.00:1). The mask is drawn on the same clock (caption_contrast: settb=AVTB)."""
+    return int(round(n * 1_000_000 / float(fps)) * 1e-6 * 1000)
 
 
 def caption_frame_plan(bursts: List[Dict[str, Any]], fps: float, frames: Optional[int] = None
@@ -2182,7 +2189,8 @@ def caption_contrast(video: Path, ass_file: Path, out_dir: Path, fonts_dir: Opti
     out_dir.mkdir(parents=True, exist_ok=True)
     mask_ass = out_dir / "caption_mask.ass"
     mask_ass.write_bytes(_caption_mask_ass(text).encode("utf-8"))
-    src = f"color=c=black:s={w}x{h}:r={fps:.6g}:d={(last + 1) / fps:.4f},format=rgb24"
+    # the master's clock (_frame_ms): compose_video burns the captions on frames re-timed to AV_TIME_BASE
+    src = f"color=c=black:s={w}x{h}:r={fps:.6g}:d={(last + 1) / fps:.4f},settb=AVTB,format=rgb24"
     sub = f"subtitles='{_ffmpeg_path(mask_ass)}':fontsdir='{_ffmpeg_path(fonts_dir)}'"
     if badges:   # the badge's own mask beside the captions', in one render (one process): [captions | badge]
         badge_ass = out_dir / "badge_mask.ass"

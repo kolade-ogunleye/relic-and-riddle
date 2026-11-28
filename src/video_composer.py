@@ -141,7 +141,9 @@ def _col_emphasis() -> str:
 
 
 def _col_future() -> str:
-    return _brand.ass_colour(_brand.STONE_LT)
+    """The unspoken words' colour (freeze c6 cgate, operator decision 2026-11-28: C-gate): brand.caption_dim, the
+    palette's STONE_LT moved toward the worst-case plate to the furthest step that still reaches contrast.place."""
+    return _brand.ass_colour(_brand.caption_dim())
 
 
 def _col_back() -> str:
@@ -160,7 +162,13 @@ def __getattr__(name: str):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 # Upcoming words (caption review round 2, 2026-11-02, finding 2): light stone against bone was about 25% apart in
 # luminance, so the spoken word barely stood out. They are now drawn fully transparent: they keep their place in
-# the line (no reflow as words appear) and show only when spoken. COL_FUTURE stays their (invisible) colour.
+# the line (no reflow as words appear) and show only when spoken. COL_FUTURE stayed their (invisible) colour.
+# Freeze c6 cgate (2026-11-28, operator decision 1: option C-gate of the caption study,
+# C:\tmp\qf-scratch-c6\capstudy\README.md): the whole burst is drawn from its first frame in its final, centred layout;
+# a word not yet spoken is drawn opaque in COL_FUTURE, the derived dim (brand.caption_dim: at or above contrast.place
+# on the worst-case plate, so the release gate's 4.5:1 holds after the encode), and eases to bone or gold over
+# CAPTION_WORD_EASE_MS as it is spoken (a colour ease: no motion, no alpha). Nothing spoken dims again and the plate
+# never changes size. The composer no longer draws CAPTION_HIDDEN (kept for the tools that read older caption files).
 CAPTION_HIDDEN = r"{\alpha&HFF&}"
 
 log = logging.getLogger(__name__)
@@ -2605,6 +2613,7 @@ def format_word_caption(
     enable_small_caps: bool = CAPTION_SMALL_CAPS,
     ease_ms: int = 0,
     ease_head_ms: int = 0,
+    ease_from: str | None = None,
 ) -> str:
     """Formats a word for ASS kinetic subtitles.
     When enable_small_caps is True the word keeps the narration's case and accents (NFC, _caption_display_text):
@@ -2614,6 +2623,9 @@ def format_word_caption(
     With `ease_ms` > 0 the word being spoken now eases in from transparent over that many ms from the start of its
     event (round 3: it hard-cut on). Only that word: words already on the line never fade again, and no size pop
     (a \\fscx pop on one word of a centred line reflows the whole line).
+    With `ease_from` (an ASS colour; freeze c6 cgate, operator decision 2026-11-28) the word is already drawn, opaque,
+    in that colour (the dim of a word not yet spoken), and the word being spoken now eases from it to its own colours
+    (each part: a gold core and its bone punctuation) over the same `ease_ms` with the same head start; no alpha.
     """
     clean = _caption_display_text(word)
     # Freeze cycle 5 (panel 6: every burst opened with one frame of empty plate, the first word's ease starting from
@@ -2622,18 +2634,40 @@ def format_word_caption(
     head = max(0, min(int(ease_head_ms), int(ease_ms)))
     start_alpha = round(255 * (1 - head / ease_ms)) if ease_ms > 0 else 0
     ease = (f"{{\\alpha&H{start_alpha:02X}&\\t(0,{int(ease_ms) - head},\\alpha&H00&)}}"
-            if is_spoken_now and ease_ms > head else "")
+            if is_spoken_now and ease_ms > head and ease_from is None else "")
+    easing = ease_from if is_spoken_now and ease_ms > head else None
     # Freeze pass C11 (2026-11-04): gold is on the key term's letters and figures; its trailing punctuation is bone
     # K1: a quote mark before a gold word is bone too
     lead, core, tail = gold_parts(clean) if is_key and colour == _col_emphasis() else ("", clean, "")
+
+    def tag(c: str, scale: str = "\\fscx100\\fscy100") -> str:
+        return caption_colour_tag(c, scale, easing, int(ease_ms), head)
     if not enable_small_caps:
-        out = ease + (f"{{\\c{_col_past()}}}{lead}" if lead else "") + f"{{\\c{colour}\\fscx100\\fscy100}}{core.upper()}"
-        return out + (f"{{\\c{_col_past()}}}{tail}" if tail else "")
-    out = ease + (f"{{\\c{_col_past()}\\fscx100\\fscy100}}{lead}" if lead else "")
-    out += f"{{\\c{colour}\\fscx100\\fscy100}}{core}"
+        out = ease + (tag(_col_past(), "") + lead if lead else "") + tag(colour) + core.upper()
+        return out + (tag(_col_past(), "") + tail if tail else "")
+    out = ease + (tag(_col_past()) + lead if lead else "")
+    out += tag(colour) + core
     if tail:
-        out += f"{{\\c{_col_past()}\\fscx100\\fscy100}}{tail}"
+        out += tag(_col_past()) + tail
     return out
+
+
+def colour_ease_start(frm: str, to: str, share: float) -> str:
+    """The ASS colour `share` (0..1) of the way from `frm` to `to`: where a colour ease (libass eases a \\t colour per
+    channel, linearly) started `share` of its length earlier stands on its first frame (the first word's head start)."""
+    a, b = _ass_rgb(frm), _ass_rgb(to)
+    share = max(0.0, min(1.0, float(share)))
+    return _brand.ass_colour(tuple(round(x + (y - x) * share) for x, y in zip(a, b)))
+
+
+def caption_colour_tag(colour: str, scale: str = "", ease_from: str | None = None, ease_ms: int = 0,
+                       head_ms: int = 0) -> str:
+    """One caption part's override block: {\\c<colour><scale>}, or with `ease_from` (C-gate: the word being spoken
+    now) {\\c<start><scale>\\t(0,<ease_ms - head_ms>,\\c<colour>)}, the start `head_ms` into the linear ease."""
+    if ease_from is None or ease_ms <= head_ms:
+        return f"{{\\c{colour}{scale}}}"
+    start = colour_ease_start(ease_from, colour, head_ms / ease_ms)
+    return f"{{\\c{start}{scale}\\t(0,{ease_ms - head_ms},\\c{colour})}}"
 
 
 def gold_tail(word: str) -> tuple[str, str]:
@@ -6199,28 +6233,33 @@ def _ass_alpha(colour: str) -> float:
 
 
 def caption_contrast_record(bursts: list[dict[str, Any]], plate: str | None = None, text: str | None = None,
-                            emphasis: str | None = None) -> dict[str, Any]:
+                            emphasis: str | None = None, future: str | None = None) -> dict[str, Any]:
     """WCAG ratios of the colours the caption file draws (its text, emphasis and plate ASS colours, so a change
     to any of them is measured) on the plate, the plate's alpha composited over the worst-case ground: white,
     unless the plate is lighter than mid-grey, then black. One text element per burst, and a gold one where the
-    burst shows gold. `bursts`: {"burst", "text", "gold"} rows."""
+    burst shows gold, and a dim one where it draws a word before it is spoken (C-gate, 2026-11-28: the unspoken words'
+    colour, COL_FUTURE; the release gate judges every drawn word). `bursts`: {"burst", "text", "gold", "dim"} rows."""
     from .typography import contrast_ratio, rel_luminance
     plate = _col_back() if plate is None else plate
     text = _col_past() if text is None else text
     emphasis = _col_emphasis() if emphasis is None else emphasis
+    future = _col_future() if future is None else future
     alpha = _ass_alpha(plate)
     fill = _ass_rgb(plate)
     ground_name, ground = ("white", (255, 255, 255)) if rel_luminance(fill) < 0.18 else ("black", (0, 0, 0))
     composite = tuple(round(c * (1 - alpha) + g * alpha) for c, g in zip(fill, ground))
     bone = round(contrast_ratio(_ass_rgb(text), composite), 2)
     gold = round(contrast_ratio(_ass_rgb(emphasis), composite), 2)
+    dim = round(contrast_ratio(_ass_rgb(future), composite), 2)
     elements: list[dict[str, Any]] = []
     for b in bursts:
         elements.append({"name": f"caption {b['burst']} bone", "text": b["text"], "drawn": bone})
         if b.get("gold"):
             elements.append({"name": f"caption {b['burst']} gold", "text": b["text"], "drawn": gold})
+        if b.get("dim"):
+            elements.append({"name": f"caption {b['burst']} dim", "text": b["text"], "drawn": dim})
     return {"clip": "captions", "ground": ground_name, "plate": list(composite), "bone": bone, "gold": gold,
-            "elements": elements}
+            "dim": dim, "elements": elements}
 
 
 def caption_graphic_intervals(scene_images: list[Path], durations: list[float]) -> list[tuple[float, float]]:
@@ -7475,21 +7514,44 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                         "a graphic is on screen (one gold event at a time)" if not g["gold"]
                         else "one gold span a 16:9 line" if is_widescreen else "not drawn gold")})
 
+            # C-gate (freeze c6 cgate, operator decision 2026-11-28): the burst is drawn whole from its first event, the
+            # words still to come in COL_FUTURE (the derived dim); at a pause the burst's first event fades in with its
+            # plate (the plate's own fade-in, CAPTION_PLATE_FADE_IN_MS, on the whole line: the dim words appear with
+            # the plate, never before it); back to back it hands over in one frame, as the plate does.
+            lead_in = f"{{\\alpha&HFF&\\t(0,{fade_in},\\alpha&H00&)}}" if fade_in else ""
+            contrast_rows[-1]["dim"] = len(phrase) > 1 and not whole
             if is_widescreen:
-                # Layer 1, 16:9: the whole burst at once, still, from show to hide, fading with its plate
-                def _wide_word(ji: int, w: str) -> str:
-                    if ji not in gold_words:
-                        return f"{{\\c{_col_past()}}}{_ass_escape(w)}"
+                # Layer 1, 16:9 (C-gate, one caption system: until 2026-11-28 the whole burst was drawn still in its
+                # reading colours from show to hide): the same dim-then-brighten on the same word reveal times,
+                # one still line, an event per spoken word (a word whose reveal coincides with the next one's draws
+                # no zero-length event)
+                def _wide_word(ji: int, w: str, wi: int) -> str:
+                    if ji > wi:
+                        return f"{{\\c{_col_future()}}}{_ass_escape(w)}"
+                    now = ji == wi and not whole
+                    head = CAPTION_FIRST_WORD_HEAD_MS if wi == 0 else 0
+
+                    def tag(c: str) -> str:
+                        return caption_colour_tag(c, "", _col_future() if now else None, CAPTION_WORD_EASE_MS, head)
+                    if not (ji in gold_words and wi >= gold_from[ji]):
+                        return tag(_col_past()) + _ass_escape(w)
                     lead, core, tail = gold_parts(_ass_escape(w))   # C11/K1: its punctuation and quotes are bone
-                    return ((f"{{\\c{_col_past()}}}{lead}" if lead else "") + f"{{\\c{_col_emphasis()}}}{core}"
-                            + (f"{{\\c{_col_past()}}}{tail}" if tail else ""))
-                line = " ".join(_wide_word(ji, w) for ji, w in enumerate(shown))
-                text_fad = f"{{{fad}}}" if fad else ""
-                raw_events.append((1, show, hide, "CapText", f"{pos}{text_fad}{g['size_tag']}{line}"))
+                    return ((tag(_col_past()) + lead if lead else "") + tag(_col_emphasis()) + core
+                            + (tag(_col_past()) + tail if tail else ""))
+                for wi in range(len(phrase)):
+                    t_start = reveals[wi]
+                    t_end = reveals[wi + 1] if wi < len(phrase) - 1 else hide
+                    if t_end <= t_start + 1e-9:
+                        continue
+                    line = " ".join(_wide_word(ji, w, wi) for ji, w in enumerate(shown))
+                    out_fad = f"{{\\fad(0,{fade_out})}}" if fade_out and wi == len(phrase) - 1 else ""
+                    raw_events.append((1, t_start, t_end, "CapText",
+                                       f"{pos}{out_fad}{g['size_tag']}{lead_in if wi == 0 else ''}{line}"))
                 continue
 
-            # Layer 1, 9:16: one event per spoken word; the words still to come are transparent placeholders. A
-            # two-line burst has one event a line (N1), the reveal running on from line 1 into line 2.
+            # Layer 1, 9:16: one event per spoken word; the words still to come are drawn dim (C-gate, above; until
+            # 2026-11-28 transparent placeholders). A two-line burst has one event a line (N1), the reveal running on
+            # from line 1 into line 2.
             two = g["two"]
             if two:
                 shown = _line_shown(shown, two["k"])
@@ -7502,7 +7564,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 t_end = reveals[wi + 1] if wi < len(phrase) - 1 else hide
                 for lo, hi, line_y, line_dx in spans:
                     line_pos = pos if line_dx is None else f"{{\\pos({round(center_x - line_dx)},{line_y})\\q2}}"
-                    visible, hidden = [], []
+                    drawn_words = []
                     for ji in range(lo, hi):
                         disp_word = shown[ji]
                         is_key = ji in gold_words and wi >= gold_from[ji]
@@ -7510,16 +7572,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                             colour = _col_future()
                         else:
                             colour = _col_emphasis() if is_key else _col_past() if ji < wi else _col_active()
-                        word_ass = format_word_caption(disp_word, colour=colour, is_key=is_key,
-                                                       is_spoken_now=(ji == wi), has_key=bool(gold_words),
-                                                       ease_ms=0 if whole else CAPTION_WORD_EASE_MS,
-                                                       ease_head_ms=CAPTION_FIRST_WORD_HEAD_MS if wi == 0 else 0)
-                        (hidden if ji > wi else visible).append(word_ass)
-                    line = " ".join(visible)
-                    if hidden:   # a line not yet spoken is all placeholder (it holds its place, N1)
-                        line += (" " if visible else "") + CAPTION_HIDDEN + " ".join(hidden)
+                        drawn_words.append(format_word_caption(
+                            disp_word, colour=colour, is_key=is_key, is_spoken_now=(ji == wi),
+                            has_key=bool(gold_words), ease_ms=0 if whole else CAPTION_WORD_EASE_MS,
+                            ease_head_ms=CAPTION_FIRST_WORD_HEAD_MS if wi == 0 else 0, ease_from=_col_future()))
+                    line = " ".join(drawn_words)
                     out_fad = f"{{\\fad(0,{fade_out})}}" if fade_out and wi == len(phrase) - 1 else ""
-                    raw_events.append((1, t_start, t_end, "CapText", f"{line_pos}{out_fad}{g['size_tag']}{line}"))
+                    raw_events.append((1, t_start, t_end, "CapText",
+                                       f"{line_pos}{out_fad}{g['size_tag']}{lead_in if wi == 0 else ''}{line}"))
 
         rates["accent"] = accent
         record = caption_contrast_record(contrast_rows)

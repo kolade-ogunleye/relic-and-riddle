@@ -385,6 +385,82 @@ def map_fill_problems(cfg: "BrandConfig") -> list[str]:
     return out
 
 
+# The caption's unspoken words (freeze c6 cgate, 2026-11-28; operator decision 1, OPERATOR-DECISIONS-2026-11-28.md:
+# option C-gate of the caption study, C:\tmp\qf-scratch-c6\capstudy\README.md). Each burst is on screen whole from its
+# first frame; a word not yet spoken is drawn DIM, in the caption's upcoming-word colour (video_composer.COL_FUTURE),
+# and brightens to bone or gold as it is spoken. The release gate judges every drawn word, so the dim colour is
+# DERIVED per palette, never chosen by eye: the palette's CAPTION_DIM_FROM role (STONE_LT, COL_FUTURE's role since
+# 2026-10-29) moved toward the caption plate's worst-case ground (the plate's INK at config.COL_BACK's alpha over
+# white: video_composer.caption_contrast_record's ground) in steps of CAPTION_DIM_STEP, to the furthest step whose
+# contrast on that plate still reaches GATES["contrast.place"] (4.8:1: the system's own design target "so encodes still
+# leave 4.5"; the study's 4.63 design measured 4.65 after the delivery encode, a 0.15 margin on one frame). A palette
+# whose CAPTION_DIM_FROM cannot reach that target on the plate, or whose spoken bone stands less than
+# CAPTION_DIM_STEP_MIN (luminance ratio) above the dim, is refused when configured (caption_dim_problems).
+CAPTION_DIM_FROM = "STONE_LT"
+CAPTION_DIM_STEP = 0.01
+# The least bone / dim luminance ratio a palette may have: below it the spoken word no longer stands out from the words
+# still to come (C-gate's point). The study's dim stood 2.56:1 under bone (accepted by the operator at feed size);
+# the tested palettes derive 2.42-2.56 (default 2.47; handback HANDBACK-cgate-c6.md). 2.0 leaves room for a darker
+# bone and refuses one whose bone sits near the bar (a bone at 5:1 on the plate would leave dim and bone 1.04 apart).
+CAPTION_DIM_STEP_MIN = 2.0
+
+
+def caption_plate_ground(cfg: "BrandConfig | None" = None) -> RGB:
+    """The caption plate as the viewer sees it at its worst: the palette's INK at config.COL_BACK's alpha composited
+    over white (over black when the INK is lighter than mid-grey), as video_composer.caption_contrast_record reads it."""
+    from . import config as _config
+    cfg = cfg or _active
+    ink = cfg.colour("INK")
+    alpha = int(str(_config.COL_BACK).strip("&Hh")[:2], 16) / 255.0
+    lum = _ratio(ink, (0, 0, 0)) * 0.05 - 0.05   # relative luminance from the ratio against black
+    ground = (255, 255, 255) if lum < 0.18 else (0, 0, 0)
+    return tuple(round(c * (1 - alpha) + g * alpha) for c, g in zip(ink, ground))
+
+
+def caption_dim_record(cfg: "BrandConfig | None" = None) -> dict[str, Any]:
+    """The derived dim colour of `cfg` (None: the active brand) and its measures: {"rgb", "from", "step", "plate",
+    "target", "dim_on_plate", "bone_on_plate", "gold_on_plate", "bone_over_dim", "gold_over_dim", "ok"}; "ok" False
+    (rgb then the undimmed CAPTION_DIM_FROM colour) when no step reaches the target."""
+    from .brand_system import GATES
+    cfg = cfg or _active
+    base, plate = cfg.colour(CAPTION_DIM_FROM), caption_plate_ground(cfg)
+    target = float(GATES["contrast.place"])
+    best, best_s = None, None
+    n = int(round(1 / CAPTION_DIM_STEP))
+    for k in range(n + 1):
+        s = k * CAPTION_DIM_STEP
+        c = tuple(round(b * (1 - s) + p * s) for b, p in zip(base, plate))
+        if _ratio(c, plate) + 1e-12 < target:
+            break
+        best, best_s = c, s
+    rgb = best or base
+    bone, gold = cfg.colour("BONE"), cfg.colour("GOLD")
+    lum = lambda c: _ratio(c, (0, 0, 0)) * 0.05 - 0.05   # noqa: E731
+    return {"rgb": tuple(rgb), "from": CAPTION_DIM_FROM, "step": round(best_s or 0.0, 4), "plate": plate,
+            "target": target, "dim_on_plate": _ratio(rgb, plate), "bone_on_plate": _ratio(bone, plate),
+            "gold_on_plate": _ratio(gold, plate), "bone_over_dim": (lum(bone) + 0.05) / (lum(rgb) + 0.05),
+            "gold_over_dim": (lum(gold) + 0.05) / (lum(rgb) + 0.05), "ok": best is not None}
+
+
+def caption_dim(cfg: "BrandConfig | None" = None) -> RGB:
+    """The caption's unspoken-word colour for `cfg` (None: the active brand): caption_dim_record's rgb."""
+    return caption_dim_record(cfg)["rgb"]
+
+
+def caption_dim_problems(cfg: "BrandConfig") -> list[str]:
+    """Why `cfg`'s captions cannot draw their unspoken words dim at the bar ([]: they can)."""
+    r = caption_dim_record(cfg)
+    out = []
+    if not r["ok"]:
+        out.append(f"caption dim: {CAPTION_DIM_FROM} {cfg.colour(CAPTION_DIM_FROM)} is {r['dim_on_plate']:.2f}:1 on the "
+                   f"caption plate {r['plate']}, under the {r['target']}:1 design target (contrast.place): unspoken "
+                   "words cannot meet the 4.5:1 text gate after the encode")
+    elif r["bone_over_dim"] < CAPTION_DIM_STEP_MIN:
+        out.append(f"caption dim {r['rgb']}: spoken BONE stands {r['bone_over_dim']:.2f}:1 above it, under "
+                   f"{CAPTION_DIM_STEP_MIN}:1 (spoken and unspoken words would not read apart)")
+    return out
+
+
 class DisplayFace(str):
     """The display role's family name when the brand's display face resolves the system's reference sizes to its own
     px (cycle 0 round 8, operator ruling 6): it equals the family name (a comparison, a record, a registry lookup
@@ -463,7 +539,8 @@ def configure(config: BrandConfig | None, validate: bool = True) -> BrandConfig:
     if validate and config is not None and config is not DEFAULT_BRAND:
         from .brand_system import validate_display
         fails = (validate_display(config) + map_fill_problems(config)   # SYS batch 2: and the map fills
-                 + handoff_problems(config))                         # SYS-E-3: and the hand-off line
+                 + handoff_problems(config)                          # SYS-E-3: and the hand-off line
+                 + caption_dim_problems(config))                     # c6 cgate: and the captions' unspoken words
         if not fails:   # freeze cycle 5 (PLATES-06): and the palette's masthead roles on bright and dark grounds
             from .masthead import palette_problems
             fails = palette_problems(config)

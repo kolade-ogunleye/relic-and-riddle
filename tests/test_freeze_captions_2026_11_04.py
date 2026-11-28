@@ -1069,9 +1069,11 @@ def test_gold_word_punctuation_is_bone(tmp_path):
     # caption face's small capitals (was a full-size M and 82% EMNON)
     last = [l for l in ass.read_text("utf-8").splitlines() if ",CapText," in l and "Memnon" in l][-1]
     tags = re.findall(r"\{([^}]*)\}([^{]*)", last.split(",,", 1)[1])
-    memnon = [c for tag, text in tags for c in [re.search(r"\\c(&H[0-9A-F]+&)", tag)] if "Memnon" in text]
+    # freeze c6 cgate (2026-11-28, C-gate): the word being spoken eases its colour from the dim; its drawn colour is
+    # the ease's target, the block's last colour (was its only one)
+    memnon = [c for tag, text in tags for c in [re.findall(r"\\c(&H[0-9A-F]+&)", tag)] if "Memnon" in text]
     assert memnon
-    assert all(m and m.group(1) == GOLD for m in memnon), tags
+    assert all(m and m[-1] == GOLD for m in memnon), tags
     question = [tag for tag, text in tags if text.strip() == "?"]
     assert question and BONE in question[0], tags
 

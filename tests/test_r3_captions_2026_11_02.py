@@ -35,6 +35,7 @@ from src.video_composer import (
     reading_need,
 )
 from src.video_qa import caption_pills, graphic_contrast_problems
+from tests.cgate_words import dim_words, is_final, word_states
 
 NARR = ("Beneath Cappadocia lies a city carved by hand. Derinkuyu reaches roughly 280 feet deep, about eighteen "
         "levels of tunnels and halls. Up to 20,000 people could shelter here, with livestock and food. Then it was "
@@ -84,12 +85,12 @@ def test_each_word_event_eases_exactly_its_new_word(tmp_path):
     intervals: dict = {}
     for start, end, text in _events(ass, "CapText"):
         intervals.setdefault((start, end), []).append(text)
+    # freeze c6 cgate (2026-11-28, operator decision 1: C-gate): the words still to come are drawn dim, not hidden;
+    # the one easing word is the newest word not dim (its colour eases from the dim; was its alpha from hidden)
     for parts in intervals.values():
-        visible = [t.partition(CAPTION_HIDDEN)[0] for t in parts]
-        assert sum(v.count("\\t(0,") for v in visible) == 1           # one easing word: the one spoken now
-        newest = [v for v in visible if _plain(v).strip()][-1]
-        last_visible_word = re.split(r" (?=\{)", newest)[-1]
-        assert "\\t(0," in last_visible_word                       # and it is the newest visible word
+        states = [st for t in parts for st in word_states(t)]
+        assert sum(s == "now" for _, _, s in states) == 1               # one easing word: the one spoken now
+        assert [s for _, _, s in states if s != "dim"][-1] == "now"     # and it is the newest one spoken
         for text in parts:
             assert "\\fscx1" not in text.replace("\\fscx100", "")  # no pop
 
@@ -175,7 +176,7 @@ def test_the_capitals_are_optically_centred_in_the_plate(tmp_path):
 
 def test_bursts_hold_at_most_four_words(tmp_path):
     _, ass = _build(tmp_path, _timed(NARR))
-    finals = [_plain(t) for _, _, t in _events(ass, "CapText") if CAPTION_HIDDEN not in t]
+    finals = [_plain(t) for _, _, t in _events(ass, "CapText") if is_final(t)]   # C-gate, 2026-11-28: no dim word left
     assert MAX_BURST_WORDS == 4 and all(len(f.split()) <= 4 for f in finals)
 
 
@@ -246,21 +247,30 @@ def test_widescreen_bursts_are_shown_whole_and_still(tmp_path):
     words = _timed(NARR, sentence_pause=0.5)
     _, wide = _build(tmp_path, words, emphasis=["Derinkuyu", "280 feet"], width=1920, height=1080)
     texts, boxes = _events(wide, "CapText"), _events(wide, "CapBox")
-    assert len(texts) == len(boxes)                                        # one text event per burst
-    for (s, e, t), (bs, be, b) in zip(texts, boxes):
-        assert (s, e) == (bs, be)
-        assert CAPTION_HIDDEN not in t and COL_FUTURE not in t and "\\t(" not in t
-        # lane C cycle 3 (MO-C2): still, but the line fades with its plate at a pause (the plate-fade token)
-        assert re.findall(r"\\fad\(\d+,\d+\)", t) == re.findall(r"\\fad\(\d+,\d+\)", b)
-    gold = [w for _, _, t in texts for c, w in re.findall(r"\\c(&H[0-9A-F]+&)\}([^{ ]+)", t) if c == COL_EMPHASIS]
+    # freeze c6 cgate (2026-11-28, operator decision 1: C-gate, one caption system): a 16:9 burst is still drawn whole
+    # and still from its plate's first frame to its last, but as one event a spoken word (the 9:16 reveal times):
+    # the words still to come dim, each brightening as it is spoken (was one event a burst, every word bright)
+    for bs, be, b in boxes:
+        mine = [(s, e, t) for s, e, t in texts if bs <= s < be]
+        assert mine[0][0] == bs and mine[-1][1] == be and all(x[1] == y[0] for x, y in zip(mine, mine[1:]))
+        assert len({_plain(t).replace(" ", "") for _, _, t in mine}) == 1          # the same words every event
+        assert CAPTION_HIDDEN not in "".join(t for _, _, t in mine)
+        # lane C cycle 3 (MO-C2): the line fades with its plate at a pause (the plate-fade token): in on its first
+        # event (the plate's own fade-in, as an alpha ease), out on its last
+        fad = re.search(r"\\fad\((\d+),(\d+)\)", b)
+        fin, fout = (int(fad.group(1)), int(fad.group(2))) if fad else (0, 0)
+        assert (f"\\alpha&HFF&\\t(0,{fin}," in mine[0][2]) == bool(fin)
+        assert (f"\\fad(0,{fout})" in mine[-1][2]) == bool(fout)
+    finals = [t for s, e, t in texts if is_final(t)]
+    gold = [w for t in finals for w, c, _ in word_states(t) if c == COL_EMPHASIS]
     # Round 4 (caption panel): one gold span a still 16:9 line, the figure with its hedge (single_gold_span); this
     # burst carried two spans, DERINKUYU and ROUGHLY 280 FEET, until then.
     # freeze cycle 6 (panel 7 TY3, ruling R8-8; 2026-11-27): the accent is the figure with its unit, the hedge is
     # bone (was ROUGHLY 280 FEET)
     assert gold == ["280", "feet"]
-    # the 9:16 reveal is unchanged: word by word with placeholders
+    # the 9:16 reveal is unchanged: word by word (C-gate, 2026-11-28: the words to come dim; was placeholders)
     _, reel = _build(tmp_path, words)
-    assert any(CAPTION_HIDDEN in t for _, _, t in _events(reel, "CapText"))
+    assert any(dim_words(t) for _, _, t in _events(reel, "CapText"))
 
 
 @pytest.mark.parametrize("height", [1080, 2160])
@@ -277,15 +287,9 @@ def test_widescreen_plate_clears_the_youtube_controls_and_stays_under_the_graphi
 
 # ---------------------------------------------------------------- round 3 review fixes (2026-11-02)
 def _visible_words(tagged):
-    """[(ASS colour, plain word)] of the words shown in a 9:16 word event (before the transparent placeholders)."""
-    shown = tagged.split(CAPTION_HIDDEN)[0]
-    shown = re.sub(r"^\{\\pos\([^)]*\)\\q2\}", "", shown)
-    out = []
-    for token in shown.split(" "):
-        colours = re.findall(r"\\c(&H[0-9A-F]+&)", token)
-        if _plain(token).strip():
-            out.append((colours[0], _plain(token).strip()))
-    return out
+    """[(ASS colour, plain word)] of the words spoken in a 9:16 word event (C-gate, 2026-11-28: the words not dim, a
+    word being spoken in the colour it eases to; was: the words before the transparent placeholders)."""
+    return [(c, w) for w, c, s in word_states(tagged) if s != "dim"]
 
 
 def test_a_hedge_turns_gold_only_when_its_figure_is_revealed(tmp_path):

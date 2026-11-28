@@ -233,12 +233,17 @@ def _drawn_words(text):
 
 @pytest.mark.parametrize("kw", [{}, {"first_frame_whole": 0.5}, {"width": 1920, "height": 1080}],
                          ids=["9x16_reveal", "9x16_first_frame_whole", "16x9_whole_burst"])
-def test_the_current_composer_never_draws_a_word_still_to_be_spoken(tmp_path, kw):
+def test_every_not_yet_spoken_word_is_drawn_in_the_dim_token_and_meets_the_bar(tmp_path, kw):
     """Lander ruling 1 (2026-11-28): grey preview words COUNT as text a viewer reads, and the retired design drew the
-    words still to come visible in grey at 3.2-4.49:1 (27 dev masters). The current composer hides a word until it is
-    spoken (9:16 reveal) or draws the whole burst in its reading colours (16:9, a first frame shown whole): no visible
-    word is ever in the upcoming-word colour or any colour but the reading ones, so that state cannot return."""
+    words still to come visible in grey at 3.2-4.49:1 (27 dev masters).
+    Re-stated 2026-11-28 (freeze c6 cgate) by the operator's decision 1 (OPERATOR-DECISIONS-2026-11-28.md: option
+    C-gate): this test held "the current composer never draws a not-yet-spoken word", which C-gate makes wrong BY
+    DESIGN. It now holds that every not-yet-spoken word IS drawn, in the declared dim token (COL_FUTURE =
+    brand.caption_dim, derived per palette at contrast.place on the worst-case plate) and that this token meets the
+    4.5:1 bar; the colour guard stays: no drawn word is in any colour but bone, gold and the dim token, and no word is
+    a transparent placeholder (the retired grey cannot return)."""
     import re
+    from src import brand
     from src import video_composer as vc
     narration = ("Beneath the old city lies a maze carved by hand. It reaches roughly 280 feet deep, about eighteen "
                  "levels of tunnels and halls. Up to 20,000 people could shelter here, with livestock and food.")
@@ -249,17 +254,24 @@ def test_the_current_composer_never_draws_a_word_still_to_be_spoken(tmp_path, kw
     path = vc.VideoComposer().build_subtitles(words, tmp_path / "c.ass", emphasis=["280 feet"], **kw)
     reading = {c.upper()[-7:-1] for c in (vc._col_past(), vc._col_active(), vc._col_emphasis())}
     future = vc._col_future().upper()[-7:-1]
-    seen = 0
+    assert future not in reading
+    rec = brand.caption_dim_record()
+    assert brand.ass_colour(rec["rgb"]).upper()[-7:-1] == future
+    assert rec["dim_on_plate"] >= brand.PLACE_TARGET > brand.TEXT_CONTRAST     # the bar, with the encode margin
+    seen = dim = 0
     for line in path.read_text(encoding="utf-8").splitlines():
         if not (line.startswith("Dialogue:") and ",CapText," in line):
             continue
-        for visible, colour, chunk in _drawn_words(line.split(",", 9)[9]):
+        body = line.split(",", 9)[9]
+        assert "\\alpha&HFF&}" not in body, line[:160]                        # no transparent placeholder
+        for visible, colour, chunk in _drawn_words(body):
             if colour is None or re.fullmatch(r"\W*", chunk):
                 continue
-            if visible:
-                seen += 1
-                assert colour in reading and colour != future, (chunk, colour, line[:160])
-    assert seen > 20
+            assert visible, (chunk, line[:160])
+            seen += 1
+            assert colour in reading | {future}, (chunk, colour, line[:160])
+            dim += colour == future
+    assert seen > 20 and (dim > 10 or kw.get("first_frame_whole") is not None and dim > 5)
 
 
 # ---------------------------------------------------------------- review round (2026-11-28): the bar, never-settled

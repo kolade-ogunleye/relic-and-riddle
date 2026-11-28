@@ -200,3 +200,45 @@ def test_rewriting_the_records_changes_no_drawn_caption(tmp_path, monkeypatch):
                                                        cuts=cuts)
         out[name] = ass.read_bytes()
     assert out["fixed"] == out["off"]
+
+
+# ------------------------------------------------------------------------------------------------ F6 ledger truth
+def test_a_replanned_attempts_picture_findings_are_closed_and_the_shipped_ones_filed(db, tmp_path):
+    """Dev run c6 findings 178/179 described attempt 1's pictures (beat 4 "related photo beat02_1 shown") while the
+    master shipped attempt 3's (gap04_3): a re-plan supersedes the earlier plan's picture findings; the shipped
+    plan files its own (a defect it keeps is filed again)."""
+    import json
+
+    from src import improve
+    run, topic = "opfb_f6", db.list_all_topics()[0]["id"]
+    db.create_run(run, topic)
+    improve.collect_run(db, "flush", None)                     # an empty buffer to start from
+    improve.note("video.picture_relevance", "beat 4: 'Ancient aqueducts': no licensed photo shows it (attempt 1)",
+                 source="picture_fit")
+    improve.note("script.other", "Title is 63 characters; max 60.", source="structure")
+    assert improve.supersede("picture_fit", "the pictures were planned again") == 1
+    improve.note("video.picture_relevance", "beat 9: 'later': no licensed photo shows it (attempt 2)",
+                 source="picture_fit")
+    improve.collect_run(db, run, tmp_path, {})
+    with db._conn() as conn:
+        rows = [r[0] for r in conn.execute("SELECT detail FROM findings WHERE run_id = ?", (run,))]
+    assert any("attempt 2" in r for r in rows) and not any("attempt 1" in r for r in rows)
+    assert any(r.startswith("Title is 63") for r in rows)       # another source is never superseded
+    closed = json.loads((tmp_path / improve.SUPERSEDED_FILE).read_text(encoding="utf-8"))
+    assert [c["detail"] for c in closed] == ["beat 4: 'Ancient aqueducts': no licensed photo shows it (attempt 1)"]
+    assert closed[0]["superseded"] == "the pictures were planned again"
+
+
+def test_each_plan_closes_the_last_plans_picture_findings_before_filing_its_own():
+    src = inspect.getsource(__import__("main").PipelineCoordinator._hold_short_pool)
+    sup, note = src.index('improve.supersede("picture_fit"'), src.index("for text in fit_findings(result[3]):")
+    assert sup < note
+
+
+def test_the_title_finding_names_the_string_it_counted(curated_payload):
+    from src import script_engine
+    from src.models import ScriptPackage
+    title = "Rome's Concrete Mystery: Why Roman Structures Endure Forever 🏛️"
+    pkg = ScriptPackage.model_validate(dict(curated_payload, title=title))
+    msg = next(p for p in script_engine.validate_structure(pkg) if p.startswith("Title is"))
+    assert msg == (f"Title is {len(title)} characters; max 60 (counted: {title!r}, {len(title)} code points).")

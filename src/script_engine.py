@@ -2323,7 +2323,10 @@ def validate_structure(pkg: ScriptPackage) -> List[str]:
     if len(EMOJI_RE.findall(pkg.title)) > 1:
         problems.append("Title uses more than one emoji.")
     if len(pkg.title) > 60:
-        problems.append(f"Title is {len(pkg.title)} characters; max 60.")
+        # freeze c6 opfb (F6b): the counted string is named (a draft's title, which a copy edit may then shorten:
+        # the ledger said 63 of a 55-character shipped title)
+        problems.append(f"Title is {len(pkg.title)} characters; max 60 (counted: {pkg.title!r}, "
+                        f"{len(pkg.title)} code points).")
     # The caption as written, without the credit lines the pipeline appends (a regenerated run's draft carries the
     # last render's): their 📷 and 🎬 were counted as its emoji, and the copy edit then stripped them (production,
     # Derinkuyu 2026-10-29). add_provenance_attributions keeps the credited caption within 2,200.

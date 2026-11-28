@@ -164,7 +164,9 @@ def classify_beat_line(line: str) -> Tuple[Optional[int], str]:
 
 
 _buffer: List[Dict[str, str]] = []
+_superseded: List[Dict[str, str]] = []   # freeze c6 opfb (F6a): notes a later plan replaced; never filed
 _lock = threading.Lock()
+SUPERSEDED_FILE = "findings_superseded.json"
 
 
 # ------------------------------------------------------------------ storage
@@ -197,6 +199,18 @@ def note(klass: str, detail: str, source: str = "pipeline") -> None:
         _buffer.append({"klass": klass, "detail": str(detail)[:500], "source": source})
 
 
+def supersede(source: str, reason: str) -> int:
+    """Freeze c6 opfb (F6a, dev run c6 findings 178/179): the buffered notes of `source` describe a plan that a later
+    one replaced (a re-plan of the pictures): they are closed, never filed, so the ledger describes the SHIPPED
+    attempt's pictures; the plan that replaces them files its own. Kept for the run's record (collect_run writes them
+    to SUPERSEDED_FILE). Returns how many were superseded."""
+    with _lock:
+        gone = [n for n in _buffer if n.get("source") == source]
+        _buffer[:] = [n for n in _buffer if n.get("source") != source]
+        _superseded.extend({**n, "superseded": reason} for n in gone)
+    return len(gone)
+
+
 def note_problems(problems: List[str], source: str, area: str = "script") -> None:
     for p in problems:
         note(classify(p, area), p, source)
@@ -223,6 +237,13 @@ def collect_run(db, run_id: str, run_dir: Optional[Path], payload: Optional[Dict
     """Files everything a run found: the buffered stage notes plus what its records say."""
     with _lock:
         items, _buffer[:] = list(_buffer), []
+        closed, _superseded[:] = list(_superseded), []
+    if closed and run_dir:   # F6a: what a later plan replaced, on the run's record, not in the ledger
+        try:
+            (Path(run_dir) / SUPERSEDED_FILE).write_text(json.dumps(closed, indent=1, ensure_ascii=False),
+                                                         encoding="utf-8", newline="\n")
+        except OSError as e:
+            log.warning("Superseded findings of %s not recorded: %s", run_id, e)
     payload = payload or {}
     for f in payload.get("fact_audits") or []:
         from .models import GOOD_VERDICTS

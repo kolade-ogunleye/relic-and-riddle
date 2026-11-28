@@ -3439,6 +3439,9 @@ class PipelineCoordinator:
         except Exception as e:  # the hold is a saving, never a new way for a run to fail
             log.warning("Held shots could not be planned (%s); the plan is kept.", e)
             result = same
+        # freeze c6 opfb (F6a): an earlier plan's picture findings are closed (the ledger describes the shipped
+        # attempt's pictures); this plan files its own, a defect it still has included
+        improve.supersede("picture_fit", "the pictures were planned again (a later attempt or re-plan replaced them)")
         for text in fit_findings(result[3]):
             improve.note("video.picture_relevance", text, source="picture_fit")
         return result

@@ -53,6 +53,12 @@ CODE = ("src/multi_format.py", "src/typography.py", "src/still_layout.py", "src/
         "src/font_engine.py", "src/carousel_lazy.py")
 
 
+# Freeze c6 opfb (F2, operator 2026-11-28): a dry run shows everything a real run would post. Its carousel (both
+# copies, the Facebook selection and collage report) is drawn at the end of production by `draw` itself, the slot's
+# own path, into STAGE, and its record says so; nothing is booked, queued, scheduled or posted.
+REVIEW_MARK = "drawn for review (dry run), not booked"
+
+
 class CarouselHeld(RuntimeError):
     """The carousel cannot be posted for its slot; the message says why, in plain words; `record` is its drawing."""
 
@@ -120,6 +126,25 @@ def plan(run_dir: Path | str, stills: list[Path], payload: dict[str, Any]) -> di
     if left_out:
         record["ai_left_out"] = [str(p) for p in left_out]
     run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / PLAN).write_text(json.dumps(record, indent=1, ensure_ascii=False), encoding="utf-8", newline="\n")
+    return record
+
+
+def seal_posters(run_dir: Path | str) -> dict[str, Any] | None:
+    """Records the run's diagram posters in its plan as production finished them (freeze c6 opfb, F2). `plan` is
+    written while graphics.make_all, the callouts and the then-and-now graphic are still drawing their posters in
+    the same thread pool, so it recorded none of them (the Roman dev run of 2026-11-28: "posters": {} at 03:13:02,
+    the three posters written 03:13:33-03:16:33), and every slot then held the carousel: "its diagram poster
+    graphic_map.jpg changed since the run was made". Called once production is done; returns the plan, or None."""
+    run_dir = Path(run_dir)
+    if not planned(run_dir):
+        return None
+    try:
+        record = json.loads((run_dir / PLAN).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None   # an unreadable plan holds at the slot with its own reason (_read_plan)
+    record["posters"] = _posters(run_dir)
+    record["posters_sealed_at"] = datetime.now(UTC).isoformat()
     (run_dir / PLAN).write_text(json.dumps(record, indent=1, ensure_ascii=False), encoding="utf-8", newline="\n")
     return record
 
@@ -315,6 +340,9 @@ def draw(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: 
     from .typography import LayoutError
     run_dir = Path(run_dir)
     stage = run_dir / STAGE
+    kept_mark = load(run_dir) if reuse else None
+    if kept_mark and kept_mark.pop("review", None) is not None and _intact(stage, kept_mark):
+        _write(stage, kept_mark)   # a dry run's review drawing reused by any later caller is no longer marked
     record: dict[str, Any] = {"version": 1, "drawn_at": datetime.now(UTC).isoformat(), "held": "", "cacheable": True,
                               "issues": [], "held_by": [], "notes": {}, "slides": {}, "photos": [], "alts": {}}
     try:
@@ -384,6 +412,34 @@ def draw(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: 
     except OSError as e:
         log.warning("Carousel preview sheet not made (%s).", e)
     return _write(stage, record)
+
+
+def draw_for_review(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: Any) -> dict[str, Any] | None:
+    """A dry run's carousel, drawn for the operator's review at the end of production: `draw` (the path a slot and a
+    preview take, no second implementation: both copies, Facebook's selection of at most FACEBOOK_PHOTOS and its
+    collage report, the audit) into STAGE, its record marked REVIEW_MARK. Nothing is installed into carousel/ (where
+    the publisher posts from), booked, queued or scheduled. None when the run has no carousel plan."""
+    run_dir = Path(run_dir)
+    if not planned(run_dir):
+        return None
+    record = draw(run_dir, payload, generator, auditor)
+    record["review"] = {"status": REVIEW_MARK, "dry_run": True, "booked": False,
+                        "at": datetime.now(UTC).isoformat()}
+    return _write(run_dir / STAGE, record)
+
+
+def review_line(run_dir: Path | str) -> str | None:
+    """What a dry run's review drawing left on disk, for the console: the slides of each copy in STAGE, or why it
+    is held. None when no review drawing exists."""
+    record = load(run_dir)
+    if not record or not record.get("review"):
+        return None
+    slides = record.get("slides") or {}
+    n_ig, n_fb = len(slides.get("carousel") or []), len(slides.get("carousel_fb") or [])
+    line = (f"carousel {REVIEW_MARK}: {n_ig} Instagram slide(s), {n_fb} Facebook slide(s) in {STAGE}/")
+    if record.get("held"):
+        line += f" (it would be held at its slot: {record['held']})"
+    return line
 
 
 def install(run_dir: Path | str, record: dict[str, Any]) -> list[str]:

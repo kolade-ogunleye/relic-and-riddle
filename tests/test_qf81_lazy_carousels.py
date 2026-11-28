@@ -26,7 +26,12 @@ def _photo(path: Path, shade: int = 90) -> Path:
 
 
 # ------------------------------------------------------------------ 1. the run records a plan, draws nothing
-def test_making_a_run_draws_no_carousel_and_records_its_photos(db, monkeypatch, tmp_path, curated_payload):
+@pytest.mark.parametrize("dry_run", [False, True], ids=["real run", "dry run"])
+def test_making_a_run_draws_no_carousel_and_records_its_photos(db, monkeypatch, tmp_path, curated_payload, dry_run):
+    """Re-stated 2026-11-28 (operator, freeze c6 opfb F2: a dry run shows everything a real run would post): a real
+    run still draws no carousel while it is made (QF-81); a dry run draws both copies for review, through the slot's
+    own drawing (carousel_lazy.draw, strict match), into the staging folder, marked as not booked, and books
+    nothing."""
     import main
     from main import PipelineCoordinator
     from src import carousel_lazy
@@ -58,10 +63,22 @@ def test_making_a_run_draws_no_carousel_and_records_its_photos(db, monkeypatch, 
     (run_dir / "carousel" / "carousel_slide_01.jpg").write_bytes(b"an earlier make of this run")
     payload = dict(curated_payload, caption="Story.")
 
+    monkeypatch.setattr(main.QualityAuditor, "audit_carousel_slides", lambda self, d, payload=None: {"issues": []})
     result = coord._render_approve_publish({"id": "01_topic"}, "r9", run_dir, payload, [topic_img, beat_img],
-                                           topic_img, tmp_path / "v.mp3", tmp_path / "bed.wav", [], 3.0, True, True, None)
+                                           topic_img, tmp_path / "v.mp3", tmp_path / "bed.wav", [], 3.0, True, dry_run,
+                                           None)
 
-    assert drawn == []                                    # neither copy is drawn while the run is made
+    if dry_run:   # drawn for review: the slot's own call, into the staging folder, recorded as not booked
+        assert drawn and all(k.get("strict_match") for k in drawn)
+        rec = result["carousel_review"]
+        assert rec["review"] == {**rec["review"], "status": carousel_lazy.REVIEW_MARK, "dry_run": True,
+                                 "booked": False}
+        assert carousel_lazy.load(run_dir)["review"]["status"] == carousel_lazy.REVIEW_MARK
+        with db._conn() as conn:
+            assert conn.execute("SELECT COUNT(*) FROM scheduled_posts WHERE run_id = 'r9'").fetchone()[0] == 0
+    else:
+        assert drawn == []                                # neither copy is drawn while the run is made
+        assert result.get("carousel_review") is None
     assert result.get("carousel", []) == []
     assert carousel_lazy.planned(run_dir) and carousel_lazy.drawn(run_dir) == []   # the old slide is gone
     plan = json.loads((run_dir / carousel_lazy.PLAN).read_text(encoding="utf-8"))

@@ -103,17 +103,13 @@ STORY_BODY_PX = 46      # the Story body's size; never shrunk below it (2026-10-
                         # the overhaul of 2026-10-29, which sets it at the critic's measured 46-48 px, ~16 pt)
 STORY_BODY_LINES = 3
 STORY_POINTER = "FULL STORY ON OUR PROFILE"   # the hook frame's pointer to the Reel (lane D cycle 4: no link sticker)
-# Lander ruling 2026-11-26 (panel 6 PL r1 / r2: the pointer is drawn text with no tap target): a pointer line is drawn
-# only when the publisher can attach a tap target to the frame (a link sticker). The Story API posts none today, so
-# the line is withheld (recorded on the frame: lay.meta["pointer"], kept in stories/still_layout.json) and the block
-# is laid without its row, as every later frame of the Story is. The publisher that can attach one sets this.
-STORY_TAP_TARGET = False
-STORY_POINTER_RULE = "a Story pointer is drawn only with a tap target the publisher can attach (ruling 2026-11-26)"
+# Operator reversal, 2026-11-28 (dev run c6 review): the hook frame points to the Reel again. The lander ruling of
+# 2026-11-26 (draw the line only with a tap target the publisher can attach) is withdrawn: the wording names the
+# profile, which the Story's own account header opens, so it promises no link the frame lacks (ruling of lane D
+# cycle 4, OVERNIGHT-DELEGATION 2026-11-12, 02:40: "Story pointer FULL STORY ON OUR PROFILE"). The line is drawn in
+# the block where the design laid it and recorded on the frame (lay.meta["pointer"]: shown).
 
 
-def story_tap_target() -> bool:
-    """Whether the publisher can attach a tap target (a link sticker) to a Story frame today."""
-    return bool(STORY_TAP_TARGET)
 STORY_BODY_WEIGHT = 600  # Montserrat SemiBold (2026-11-02 round 2: stated, so a default elsewhere cannot thin it)
 STORY_TITLE_W = 860      # the title's measure: three lines at its design size before it shrinks (2026-11-02)
 STORY_TITLE_LINES = 3
@@ -1598,7 +1594,7 @@ class MultiFormatGenerator:
         b_step = round(STORY_BODY_PX * brand_system.SPEC["lead.body"])
         b_gap = round(STORY_BODY_PX * tok("band.body_gap_tall"))  # title's last baseline to the body's first (F3)
         font_p = get_font(brand.TEXT_FONT, 32 if tight else 36, weight=800)
-        pointer = i == 0 and story_tap_target()   # ruling 2026-11-26: no pointer line without a tap target
+        pointer = i == 0   # the hook frame carries the pointer (operator reversal, 2026-11-28)
         sticker = STORY_STICKER_H if asks_poll else 0
         room = text_floor - (sy0 + 30)                           # the height the whole block may take
 
@@ -1786,10 +1782,6 @@ class MultiFormatGenerator:
             y = title_base + b_gap + j * b_step
             rows.append(("body", y, line, font_b, brand.BONE, 0, 0))
         pointer_rec = None
-        if i == 0 and not pointer:
-            pointer_rec = {"shown": False, "by_rule": True, "text": STORY_POINTER,
-                           "reason": f"pointer line {STORY_POINTER!r} not drawn: the publisher can attach no tap "
-                                     f"target to a Story frame (rule: {STORY_POINTER_RULE})"}
         if pointer:  # No arrow on the pointer (operator, 2026-10-28): the words say where to go.
             pointer_rec = {"shown": True, "text": STORY_POINTER}
             y += 96
@@ -1811,21 +1803,12 @@ class MultiFormatGenerator:
         shade_rows, shade_block = rows, block
         from . import plate_form as _pf
         formed = _pf.active() != "base"   # PLATEFORM (design switch): a form is laid for the drawn lines only
-        if i == 0 and not pointer and not formed:
-            # Rulings N1 / N2 (2026-11-26, review 2 of the PLATES c5 fix): the band and its step are laid for the block
-            # as designed, the withheld pointer's line included (its room, as the base laid it), so withholding the
-            # line by ruling neither lightens the band under the other lines nor moves the kicker off its plate
-            # (31 Story elements read lower than base without it); the line itself is still not drawn
-            ghost = ("reel_pointer", y + 96, STORY_POINTER, font_p, brand.BONE,
-                     font_p.size * 0.11, 0)
-            shade_rows = rows + [ghost]
-            shade_block = max(block, d.textbbox((x, ghost[1]), STORY_POINTER, font=font_p, anchor="ls")[3])
         extra = [tuple(credit["backing"])] if credit.get("backing") else []
         if formed:   # the block family: the kicker (drawn apart, above the rows) is in its frame's one block
             extra = [(kicker_ink_box(x, top + cap_k, kicker, font_k), tuple(colour_of("kicker.colour")[:3]), "main")
                      ] if kicker else []
         base, shaded_rows, ground = story_ground(base, d, shade_rows, x, top, shade_block, plain=extra)
-        rows = [r for r in shaded_rows if r[0] != "reel_pointer"] if shade_rows is not rows else shaded_rows
+        rows = shaded_rows
         lay.ground = ground
         im = base.convert("RGBA")
         if sticker:

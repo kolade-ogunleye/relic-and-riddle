@@ -255,6 +255,88 @@ def source(beats: List[Dict[str, Any]], topic: Dict[str, Any], work_dir: Path, p
     return get_curated_footage(topic.get("id", ""), work_dir)
 
 
+FOOTAGE_WORDS = ("footage", "film", "clip", "video")   # how a planner's notes speak of a clip, besides its number
+
+
+def _sentences(text: str) -> List[str]:
+    import re
+    return [x.strip() for x in re.split(r"(?<=[.;!?])\s+", " ".join(str(text or "").split())) if x.strip()]
+
+
+def unused_records(credits: List[Dict[str, Any]], scenes: List[Path], beats: List[Dict[str, Any]],
+                   trace: Optional[Dict[str, Any]], attempt: int = 1) -> List[Dict[str, Any]]:
+    """Freeze c6 opfb (F3): every curated clip the run loaded and did not place, and why, from what the run already
+    has (never a new model call): what was offered (id, title, durations, place_specific), the planner's own words
+    about it when its notes mention it (its image number, its id or title, or a word for footage), else the
+    mechanical reason this code can tell: the planner did not run, it placed the clip and a later rule replaced it
+    (scene_planner.last_footage_trace), it placed it and a later stage replaced it, or it returned no placement,
+    with whether any beat's line shares a word with the clip's own record and how the clip's length compares with
+    the beats."""
+    from . import graphic_match
+    on_screen = {str(Path(p)) for p in scenes}
+    trace = trace or {}
+    out: List[Dict[str, Any]] = []
+    for c in credits:
+        f = str(Path(str(c.get("file") or "")))
+        if not f or f in on_screen:
+            continue
+        try:
+            seg = probe(Path(f))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            seg = {}
+        rec: Dict[str, Any] = {"id": c.get("id") or Path(f).stem, "title": c.get("title") or Path(f).stem,
+                               "file": Path(f).name, "source_duration_s": c.get("duration"),
+                               "clip_s": round(float(seg.get("duration") or 0.0), 2) or None,
+                               "place_specific": bool(c.get("place_specific")), "attempt": attempt}
+        offered = f in (trace.get("offered") or [])
+        rec["offered"] = offered
+        n = (trace.get("image") or {}).get(f)
+        names = [x.lower() for x in (f"image {n}" if n else "", str(rec["id"]), str(rec["title"])) if x]
+        said = [x for x in _sentences(trace.get("notes") or "")
+                if any(nm in x.lower() for nm in names) or any(w in x.lower() for w in FOOTAGE_WORDS)]
+        if said:
+            rec["planner_said"] = said[:3]
+        picked = (trace.get("picked") or {}).get(f) or []
+        replaced = [r for r in trace.get("replaced") or [] if r.get("file") == f]
+        words = graphic_match.tokens(" ".join(str(c.get(k) or "") for k in ("title", "description", "keywords")))
+        words -= graphic_match.tokens("the a an of and in on to for with from by at its this that is are was")
+        shared = {k + 1: sorted(words & graphic_match.tokens(b.get("text", ""))) for k, b in enumerate(beats)}
+        shared = {k: v for k, v in shared.items() if v}
+        rec["beats_sharing_words"] = shared
+        longest = max((float(b["end"]) - float(b["start"]) for b in beats), default=0.0)
+        if not offered:
+            why = "it was not among the pictures this plan was made from"
+        elif not trace.get("planned"):
+            why = f"the picture planner did not run ({trace.get('notes')}): a plan without it takes photos only"
+        elif replaced:
+            why = ("the planner placed it on beat " + ", ".join(str(r["beat"]) for r in replaced) + "; a later rule "
+                   "replaced it there: " + "; ".join(sorted({r["step"] for r in replaced})))
+        elif picked:
+            why = ("the planner placed it on beat " + ", ".join(map(str, picked)) + "; a later stage (the picture "
+                   "check before the render, a held shot or a re-plan) replaced it")
+        else:
+            why = "the planner returned no placement for it"
+            if not shared:
+                why += "; no beat's line shares a word with its own record (title, description)"
+            else:
+                why += "; beats sharing words with its record: " + ", ".join(
+                    f"{k} ({', '.join(v[:4])})" for k, v in list(shared.items())[:4])
+            if rec["clip_s"] and longest and rec["clip_s"] < longest:
+                why += f"; the clip runs {rec['clip_s']} s, shorter than the longest beat ({round(longest, 2)} s)"
+        rec["reason"] = ("the planner's notes: " + " ".join(said[:2]) + " | " + why) if said else why
+        out.append(rec)
+    return out
+
+
+def unused_note(records: List[Dict[str, Any]]) -> str:
+    """The review card's line (footage_note) for curated clips not placed: each clip and why."""
+    if not records:
+        return ""
+    return "🎥 Curated clip(s) not used: " + "; ".join(
+        f"{r['title']} ({r['id']}{', ' + str(r['clip_s']) + ' s' if r.get('clip_s') else ''}): {r['reason']}"
+        for r in records)
+
+
 def credit_line(used: List[Dict[str, Any]]) -> str:
     """One caption line naming each used clip's creator and source, as the licences/API terms ask."""
     from .credits import author_name

@@ -1,0 +1,494 @@
+{
+ "source": "output/run_roman_self_healing_concrete_1795857682 (dev run, 2026-11-28): words.json, verified_script.json emphasis_words, composition loop_seam scene_durations",
+ "words": [
+  {
+   "word": "Why",
+   "start": 0.293375,
+   "dur": 0.191333
+  },
+  {
+   "word": "does",
+   "start": 0.497458,
+   "dur": 0.216833
+  },
+  {
+   "word": "ancient",
+   "start": 0.727041,
+   "dur": 0.446416
+  },
+  {
+   "word": "Roman",
+   "start": 1.186208,
+   "dur": 0.357125
+  },
+  {
+   "word": "concrete",
+   "start": 1.556125,
+   "dur": 0.58675
+  },
+  {
+   "word": "endure",
+   "start": 2.155625,
+   "dur": 0.561208
+  },
+  {
+   "word": "while",
+   "start": 2.729583,
+   "dur": 0.267875
+  },
+  {
+   "word": "modern",
+   "start": 3.010208,
+   "dur": 0.420916
+  },
+  {
+   "word": "buildings",
+   "start": 3.443875,
+   "dur": 0.433666
+  },
+  {
+   "word": "crumble?",
+   "start": 3.890291,
+   "dur": 0.522958
+  },
+  {
+   "word": "At",
+   "start": 4.782916,
+   "dur": 0.102041
+  },
+  {
+   "word": "the",
+   "start": 4.897708,
+   "dur": 0.076541
+  },
+  {
+   "word": "Pantheon",
+   "start": 4.987,
+   "dur": 0.446416
+  },
+  {
+   "word": "in",
+   "start": 5.446166,
+   "dur": 0.140291
+  },
+  {
+   "word": "Rome,",
+   "start": 5.59925,
+   "dur": 0.446416
+  },
+  {
+   "word": "Italy,",
+   "start": 6.466583,
+   "dur": 0.484708
+  },
+  {
+   "word": "dedicated",
+   "start": 7.282916,
+   "dur": 0.561208
+  },
+  {
+   "word": "in",
+   "start": 7.856875,
+   "dur": 0.140291
+  },
+  {
+   "word": "AD",
+   "start": 8.009958,
+   "dur": 0.280625
+  },
+  {
+   "word": "128,",
+   "start": 8.303333,
+   "dur": 0.9055829000000001
+  },
+  {
+   "word": "the",
+   "start": 9.515041,
+   "dur": 0.127541
+  },
+  {
+   "word": "world's",
+   "start": 9.655375,
+   "dur": 0.357125
+  },
+  {
+   "word": "largest",
+   "start": 10.02525,
+   "dur": 0.535708
+  },
+  {
+   "word": "unreinforced",
+   "start": 10.5865,
+   "dur": 0.7142909999999999
+  },
+  {
+   "word": "concrete",
+   "start": 11.3135,
+   "dur": 0.459166
+  },
+  {
+   "word": "dome",
+   "start": 11.785458,
+   "dur": 0.255083
+  },
+  {
+   "word": "still",
+   "start": 12.053333,
+   "dur": 0.306125
+  },
+  {
+   "word": "stands",
+   "start": 12.372208,
+   "dur": 0.420916
+  },
+  {
+   "word": "intact.",
+   "start": 12.805875,
+   "dur": 0.574
+  },
+  {
+   "word": "Ancient",
+   "start": 13.78825,
+   "dur": 0.369916
+  },
+  {
+   "word": "aqueducts",
+   "start": 14.170916,
+   "dur": 0.561208
+  },
+  {
+   "word": "continue",
+   "start": 14.744916,
+   "dur": 0.497458
+  },
+  {
+   "word": "to",
+   "start": 15.255083,
+   "dur": 0.127541
+  },
+  {
+   "word": "deliver",
+   "start": 15.395416,
+   "dur": 0.408166
+  },
+  {
+   "word": "water",
+   "start": 15.816333,
+   "dur": 0.293375
+  },
+  {
+   "word": "today,",
+   "start": 16.122458,
+   "dur": 0.382666
+  },
+  {
+   "word": "surviving",
+   "start": 17.091833,
+   "dur": 0.4847080000000001
+  },
+  {
+   "word": "docks,",
+   "start": 17.589291,
+   "dur": 0.459166
+  },
+  {
+   "word": "sewers,",
+   "start": 18.520416,
+   "dur": 0.574
+  },
+  {
+   "word": "and",
+   "start": 19.119916,
+   "dur": 0.255083
+  },
+  {
+   "word": "earthquake",
+   "start": 19.426,
+   "dur": 0.433666
+  },
+  {
+   "word": "zones.",
+   "start": 19.872458,
+   "dur": 0.522958
+  },
+  {
+   "word": "Volcanic",
+   "start": 20.803583,
+   "dur": 0.510208
+  },
+  {
+   "word": "pozzolans",
+   "start": 21.326541,
+   "dur": 0.625
+  },
+  {
+   "word": "provided",
+   "start": 21.964291,
+   "dur": 0.497458
+  },
+  {
+   "word": "vital",
+   "start": 22.4745,
+   "dur": 0.293375
+  },
+  {
+   "word": "strength,",
+   "start": 22.780625,
+   "dur": 0.61225
+  },
+  {
+   "word": "yet",
+   "start": 23.903041,
+   "dur": 0.293375
+  },
+  {
+   "word": "researchers",
+   "start": 24.209166,
+   "dur": 0.61225
+  },
+  {
+   "word": "spent",
+   "start": 24.834166,
+   "dur": 0.357125
+  },
+  {
+   "word": "decades",
+   "start": 25.204083,
+   "dur": 0.535708
+  },
+  {
+   "word": "seeking",
+   "start": 25.752541,
+   "dur": 0.433666
+  },
+  {
+   "word": "the",
+   "start": 26.198958,
+   "dur": 0.089291
+  },
+  {
+   "word": "deeper",
+   "start": 26.301,
+   "dur": 0.306125
+  },
+  {
+   "word": "secret.",
+   "start": 26.619916,
+   "dur": 0.561208
+  },
+  {
+   "word": "Chemical",
+   "start": 27.589291,
+   "dur": 0.408166
+  },
+  {
+   "word": "analysis",
+   "start": 28.010208,
+   "dur": 0.6505
+  },
+  {
+   "word": "revealed",
+   "start": 28.673458,
+   "dur": 0.420916
+  },
+  {
+   "word": "builders",
+   "start": 29.107125,
+   "dur": 0.484708
+  },
+  {
+   "word": "employed",
+   "start": 29.604583,
+   "dur": 0.459166
+  },
+  {
+   "word": "a",
+   "start": 30.076541,
+   "dur": 0.05
+  },
+  {
+   "word": "hot-mixing",
+   "start": 30.127541,
+   "dur": 0.63775
+  },
+  {
+   "word": "process",
+   "start": 30.778041,
+   "dur": 0.522958
+  },
+  {
+   "word": "using",
+   "start": 31.313791,
+   "dur": 0.293375
+  },
+  {
+   "word": "quicklime,",
+   "start": 31.619916,
+   "dur": 0.5995
+  },
+  {
+   "word": "overturning",
+   "start": 32.869916,
+   "dur": 0.6505
+  },
+  {
+   "word": "longstanding",
+   "start": 33.533166,
+   "dur": 0.7270410000000002
+  },
+  {
+   "word": "historical",
+   "start": 34.272958,
+   "dur": 0.61225
+  },
+  {
+   "word": "assumptions.",
+   "start": 34.897958,
+   "dur": 0.727041
+  },
+  {
+   "word": "That",
+   "start": 36.033166,
+   "dur": 0.178583
+  },
+  {
+   "word": "hot-mixing",
+   "start": 36.2245,
+   "dur": 0.625
+  },
+  {
+   "word": "technique",
+   "start": 36.86225,
+   "dur": 0.561208
+  },
+  {
+   "word": "produced",
+   "start": 37.436208,
+   "dur": 0.510208
+  },
+  {
+   "word": "self-healing",
+   "start": 37.959166,
+   "dur": 0.63775
+  },
+  {
+   "word": "properties",
+   "start": 38.609708,
+   "dur": 0.63775
+  },
+  {
+   "word": "that",
+   "start": 39.260208,
+   "dur": 0.204083
+  },
+  {
+   "word": "made",
+   "start": 39.477041,
+   "dur": 0.242333
+  },
+  {
+   "word": "the",
+   "start": 39.732125,
+   "dur": 0.076541
+  },
+  {
+   "word": "concrete",
+   "start": 39.821416,
+   "dur": 0.58675
+  },
+  {
+   "word": "exceptionally",
+   "start": 40.433666,
+   "dur": 0.625
+  },
+  {
+   "word": "durable.",
+   "start": 41.071416,
+   "dur": 0.574
+  },
+  {
+   "word": "Two",
+   "start": 42.053583,
+   "dur": 0.140291
+  },
+  {
+   "word": "thousand",
+   "start": 42.206625,
+   "dur": 0.433666
+  },
+  {
+   "word": "years",
+   "start": 42.653041,
+   "dur": 0.280625
+  },
+  {
+   "word": "later,",
+   "start": 42.946416,
+   "dur": 0.459166
+  },
+  {
+   "word": "these",
+   "start": 43.992333,
+   "dur": 0.242333
+  },
+  {
+   "word": "enduring",
+   "start": 44.247458,
+   "dur": 0.510208
+  },
+  {
+   "word": "structures",
+   "start": 44.770416,
+   "dur": 0.6505
+  },
+  {
+   "word": "leave",
+   "start": 45.433666,
+   "dur": 0.357125
+  },
+  {
+   "word": "observers",
+   "start": 45.803583,
+   "dur": 0.714291
+  },
+  {
+   "word": "asking",
+   "start": 46.530625,
+   "dur": 0.459166
+  },
+  {
+   "word": "a",
+   "start": 47.002541,
+   "dur": 0.076541
+  },
+  {
+   "word": "timeless",
+   "start": 47.091833,
+   "dur": 0.484708
+  },
+  {
+   "word": "question.",
+   "start": 47.589291,
+   "dur": 0.561208
+  }
+ ],
+ "emphasis_words": [
+  "Pantheon",
+  "hot-mixing",
+  "self-healing"
+ ],
+ "scene_durations": [
+  4.7667,
+  4.7333,
+  4.3,
+  3.3,
+  3.7,
+  3.1,
+  3.7,
+  5.2667,
+  3.1667,
+  5.0333,
+  4.7333,
+  2.752
+ ]
+}

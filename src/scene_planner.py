@@ -14,6 +14,7 @@ import json
 import re
 from collections import Counter
 import logging
+import threading
 import time
 from functools import lru_cache
 from pathlib import Path
@@ -524,6 +525,29 @@ def caption_order(beats: List[Dict[str, Any]], stills: List[Path]) -> Optional[L
     return order
 
 
+_FOOTAGE_TRACE = threading.local()
+
+
+def _is_footage(p: Any) -> bool:
+    return Path(str(p)).stem.startswith("footage_")
+
+
+def _track_footage(trace: Dict[str, Any], before: List[Path], after: List[Path], step: str) -> None:
+    """Freeze c6 opfb (F3): each beat where a footage clip the plan held was replaced by a later rule, by which."""
+    for k, (b, a) in enumerate(zip(before, after)):
+        if _is_footage(b) and Path(str(a)) != Path(str(b)):
+            trace["replaced"].append({"file": str(b), "beat": k + 1, "step": step})
+
+
+def last_footage_trace() -> Optional[Dict[str, Any]]:
+    """What this thread's last plan_scenes did with the footage clips it was offered (freeze c6 opfb, F3): "offered"
+    (the clips among the planner's options; "image": the number the planner saw each by), "planned" (whether a picture planner or an approved storyboard chose,
+    else filename order: photos only), "notes" (the planner's own notes), "picked" (clip -> the 1-based beats the
+    plan chose it for) and "replaced" (each beat where a later rule replaced a picked clip, and which). None before
+    any plan. No model call: it records what the plan already did."""
+    return getattr(_FOOTAGE_TRACE, "last", None)
+
+
 @llm_task("scene_plan")
 def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = "",
                 use_storyboard: bool = True, reserve: Optional[List[Path]] = None,
@@ -637,15 +661,24 @@ def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = 
     planned = notes != "filename order"  # without a plan, photos only, in filename order
     chosen: List[Path] = []
     used_graphics = set()
+    trace: Dict[str, Any] = {"offered": [str(p) for p in options if _is_footage(p)], "planned": planned,
+                             "notes": notes, "picked": {}, "replaced": [],
+                             "image": {str(p): i for i, p in enumerate(options, 1) if _is_footage(p)}}
+    _FOOTAGE_TRACE.last = trace
     for k, i in enumerate(order):
         pick = options[i] if planned else stills[i % len(stills)]
+        if planned and _is_footage(options[i]):
+            trace["picked"].setdefault(str(options[i]), []).append(k + 1)
         if pick in graphics:
             if pick in used_graphics:  # a graphic shown twice reads as padding: use a photo instead
+                if _is_footage(pick):
+                    trace["replaced"].append({"file": str(pick), "beat": k + 1, "step": "a clip is shown once"})
                 pick = stills[k % len(stills)]
             used_graphics.add(pick)
         chosen.append(pick)
 
     # Hard-lock narrative-matching graphics to their corresponding spoken beats
+    before = list(chosen)
     locked = lock_narrative_graphics(beats, graphics)  # never beat 0: the opening shot is a picture (below)
     for idx, g in locked.items():
         if idx < len(chosen) and (not pinned or idx not in pinned):
@@ -656,6 +689,7 @@ def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = 
             if p in locked.values() and locked.get(k) != p and (not pinned or k not in pinned):
                 chosen[k] = stills[k % len(stills)]
 
+    _track_footage(trace, before, chosen, "a graphic locked to the beat that names it")
     # A graphic the planner placed where the narration doesn't say what it shows becomes a photo.
     if stills:
         for k in range(len(chosen)):
@@ -670,6 +704,7 @@ def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = 
 
     # The opening shot is a picture, never a graphic: the planner opened the Nazca video on the map, since the
     # first line names the place (2026-10-25). The map's own line still accepts it one cut later.
+    before = list(chosen)
     if chosen and stills and _is_graphic(Path(chosen[0])):
         chosen[0] = next((s for s in stills if s not in chosen), stills[0])
     # The opening shows the scale at once, on a Topic or Kept photo (open_on_scale); an approved storyboard's
@@ -677,8 +712,10 @@ def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = 
     if notes != STORYBOARD_NOTES and stills:
         chosen = open_on_scale(chosen, stills)
 
+    _track_footage(trace, before, chosen, "the opening shot is a photograph")
     # Footage supports the narration, never dominates it (Meta's originality rules): over the
     # cap, the latest footage picks become photos.
+    before = list(chosen)
     k = len(chosen) - 1
     while _footage_share(chosen, durations) > FOOTAGE_MAX_SHARE and k >= 0:
         if Path(chosen[k]).stem.startswith("footage_"):
@@ -689,6 +726,7 @@ def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = 
     # Unlocked graphics go first; a graphic locked to the beat that names it goes only if still over, and the
     # map, locked where the place is named, last of all (production Derinkuyu, 2026-10-29: four locked graphics
     # for a cap of three, and the map, latest on screen, was the one dropped).
+    _track_footage(trace, before, chosen, f"footage over its share of the runtime (FOOTAGE_MAX_SHARE {FOOTAGE_MAX_SHARE})")
     over = lambda: _graphics_count(chosen) > MAX_GRAPHICS or _graphics_share(chosen, durations) > GRAPHICS_MAX_SHARE  # noqa: E731
     for spared in ("locked", "map", ""):
         k = len(chosen) - 1
@@ -699,7 +737,9 @@ def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = 
             k -= 1
     if any(_is_map(Path(g)) for g in locked.values()) and not any(_is_map(Path(c)) for c in chosen):
         log.warning("The locator map was locked to the beat that names the place but is not in the plan.")
+    before = list(chosen)
     chosen = no_repeats(chosen, stills, reserve, pinned=pinned)
+    _track_footage(trace, before, chosen, "no picture repeated")
     if pinned:
         for k, p in pinned.items():
             if 0 <= k < len(chosen) and p in options:
@@ -716,9 +756,11 @@ def plan_scenes(beats: List[Dict[str, Any]], media: List[Path], feedback: str = 
     for k, pick in enumerate(chosen):
         if card_composition.is_card(pick) and not card_composition.matches(pick, beats[k]):
             chosen[k] = next((p for p in stills if p not in chosen), stills[k % len(stills)])
+    before = list(chosen)
     if hook is not None and not (documentary_chapters and 0 in locked
                                 and card_composition.is_card(locked[0])):
         chosen[0] = hook
+    _track_footage(trace, before, chosen, "the opening motion clip")
     return chosen, durations, notes
 
 

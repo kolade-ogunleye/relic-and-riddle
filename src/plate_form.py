@@ -1,9 +1,9 @@
 """The ground text stands on over a photograph: the shipped bands ("base") or the block family ("block").
 
 Lander decision, design freeze cycle 6 (2026-11-27): the BLOCK family is the system's text-ground form for text over
-a photograph; it ships behind RR_PLATE_FORM ("base" unless set, read by config.plate_form_setting) until the lander
-flips the default after review. Every call site keeps its own code path for "base" (the integration-5 bands, hook
-plate and myth panel, unchanged).
+a photograph. Lander ruling 2026-11-28 (third review, MERGE + FLIP): it is the default (RR_PLATE_FORM unset = "block",
+read by config.plate_form_setting); "base" stays selectable for measurement and rollback, and every call site keeps
+its own code path for it (the integration-5 bands, hook plate and myth panel, unchanged).
 
 The block: one rounded INK plate per text block (a carousel's kicker, heading and body one block, its share / CTA line
 and gold rule another; a Story frame's kicker, titles and body one block, its credit another; the hook's claim; the
@@ -27,6 +27,7 @@ from PIL import Image, ImageDraw
 log = logging.getLogger(__name__)
 
 FORMS = ("base", "block")
+DEFAULT = "block"   # lander ruling 2026-11-28 (third review, MERGE + FLIP): the shipped form
 UNKNOWN: dict[str, int] = {}   # RR_PLATE_FORM values that name no form, each taken as base (recorded, logged once)
 BT709 = np.array([0.2126, 0.7152, 0.0722], np.float32)   # luma / relative luminance weights (ITU-R BT.709)
 FULL = 255.0                                              # 8-bit full scale
@@ -58,16 +59,17 @@ ENV = "RR_PLATE_FORM"
 
 
 def active() -> str:
-    """The form in force: "base" (the shipped design) unless RR_PLATE_FORM names a form. A value that names no form is
-    taken as base, recorded in UNKNOWN and logged once (lander ruling, review of cycle 6: no setting value may change
-    what ships by accident, and none may switch a gate off)."""
+    """The form in force: DEFAULT ("block", the shipped design since the flip) unless RR_PLATE_FORM names a form. A
+    value that names no form is taken as the default, recorded in UNKNOWN and logged once (lander ruling, review of
+    cycle 6: no setting value may change what ships by accident, and none may switch a gate off; since the flip of
+    2026-11-28 what ships is the block)."""
     from .config import plate_form_setting
     v = plate_form_setting()
     if v not in FORMS:
         if v not in UNKNOWN:
-            log.warning("RR_PLATE_FORM=%r names no plate form: base is drawn", v)
+            log.warning("RR_PLATE_FORM=%r names no plate form: the default (%s) is drawn", v, DEFAULT)
         UNKNOWN[v] = UNKNOWN.get(v, 0) + 1
-        return "base"
+        return DEFAULT
     return v
 
 

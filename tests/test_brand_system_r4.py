@@ -240,7 +240,8 @@ def test_with_the_block_form_on_every_observed_size_and_surface_is_the_same(tmp_
     import os
     want = _observe_in_a_fresh_process(tmp_path)
     sites, rendered = list(_OBSERVATION["sites"]), list(_OBSERVATION["rendered"])
-    other = "base" if os.environ.get("RR_PLATE_FORM", "base") == "block" else "block"
+    # the default is block since lander ruling 2026-11-28 (third review, MERGE + FLIP): the other state is base
+    other = "base" if (os.environ.get("RR_PLATE_FORM") or "block") == "block" else "block"
     (tmp_path / other).mkdir()
     got, _mods = _run_observation(tmp_path / other, RR_PLATE_FORM=other)
     assert got == want, {s: (want.get(s), got.get(s)) for s in set(got) | set(want) if got.get(s) != want.get(s)}

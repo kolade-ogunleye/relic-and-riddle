@@ -44,8 +44,12 @@ def _scrim(im, **kw):
 
 
 # ------------------------------------------------------------------------------------------------ the switch
-def test_the_default_form_is_base_and_draws_nothing(monkeypatch):
+def test_the_default_form_is_block_and_base_draws_nothing(monkeypatch):
+    """Lander ruling 2026-11-28 (third review, MERGE + FLIP): unset is the block; base (selectable for measurement
+    and rollback) draws no block."""
     monkeypatch.delenv(plate_form.ENV, raising=False)
+    assert plate_form.active() == "block" == plate_form.DEFAULT
+    monkeypatch.setenv(plate_form.ENV, "base")
     assert plate_form.active() == "base"
     lyr, rec = plate_form.layer(_flat(235), STACK)
     assert np.asarray(lyr.getchannel("A")).max() == 0 and rec["form"] == "base"
@@ -57,11 +61,12 @@ def test_only_base_and_block_ship():
 
 
 @pytest.mark.parametrize("value", ["slab", "none", "hug", "off"])
-def test_an_unknown_form_draws_base_and_is_recorded(monkeypatch, value):
-    """Lander ruling, step 1 (review of cycle 6, 2026-11-27): a value that names no form is base, recorded."""
+def test_an_unknown_form_draws_the_default_and_is_recorded(monkeypatch, value):
+    """Lander ruling, step 1 (review of cycle 6, 2026-11-27): a value that names no form draws what ships, recorded;
+    since lander ruling 2026-11-28 (third review, MERGE + FLIP) what ships is the block (it was base)."""
     monkeypatch.setenv(plate_form.ENV, value)
     plate_form.UNKNOWN.pop(value, None)
-    assert plate_form.active() == "base"
+    assert plate_form.active() == plate_form.DEFAULT == "block"
     assert plate_form.UNKNOWN.get(value) == 1
 
 
@@ -77,7 +82,7 @@ def test_no_switch_value_can_disable_a_gate(monkeypatch, value):
 
 
 def test_scrim_under_base_is_the_shipped_band(monkeypatch):
-    monkeypatch.delenv(plate_form.ENV, raising=False)
+    monkeypatch.setenv(plate_form.ENV, "base")   # base selected (the default is block since 2026-11-28)
     a = np.asarray(multi_format.scrim(_flat(235), 1150, 1800, plain=BOXES).convert("L"), np.float32)
     assert a[1600, 1430] < 200          # the band runs to the frame's right edge
     monkeypatch.setenv(plate_form.ENV, "block")
@@ -175,7 +180,7 @@ def test_inside_the_block_the_ground_is_never_lighter_than_the_band(monkeypatch)
     leaves it, inside the block."""
     im = _flat(240)
     ImageDraw.Draw(im).rectangle([0, 1000, 1440, 1040], fill=(2, 2, 2))
-    monkeypatch.delenv(plate_form.ENV, raising=False)
+    monkeypatch.setenv(plate_form.ENV, "base")   # base selected (the default is block since 2026-11-28)
     band = np.asarray(multi_format.scrim(im, 900, 1800, feather=400, target=0.26, cap=0.90, plain=BOXES).convert("L"))
     monkeypatch.setenv(plate_form.ENV, "block")
     out, rec = _scrim(im)
@@ -209,7 +214,7 @@ def test_a_surveyed_kicker_reads_its_frames_shipped_ground(monkeypatch):
     with multi_format.kicker_set(None, survey=True):
         out, rec = _scrim(im)
     assert rec["laid"] == "block"
-    monkeypatch.delenv(plate_form.ENV, raising=False)
+    monkeypatch.setenv(plate_form.ENV, "base")   # base selected (the default is block since 2026-11-28)
     band = multi_format.scrim(im, 900, 1800, feather=400, target=0.26, cap=0.90, plain=BOXES)
     assert np.array_equal(np.asarray(multi_format._render_state.shipped_image), np.asarray(band))
     monkeypatch.setenv(plate_form.ENV, "block")
@@ -260,7 +265,7 @@ def test_a_window_trial_frame_is_base_whole_its_kicker_too(monkeypatch):
     finally:
         multi_format._render_state.shipped_ground = False
         multi_format._render_state.frame_form = None
-    monkeypatch.delenv(plate_form.ENV, raising=False)
+    monkeypatch.setenv(plate_form.ENV, "base")   # base selected (the default is block since 2026-11-28)
     band = multi_format.scrim(_flat(240), 900, 1800, feather=400, target=0.26, cap=0.90, plain=BOXES)
     assert np.array_equal(np.asarray(out), np.asarray(band))   # the trial's ground is base's band
 
@@ -526,7 +531,7 @@ def test_the_switched_off_cta_share_rule_is_bases_pixels(monkeypatch, tmp_path):
     share line, drawn with the form unset, equal base's pixels (fixture rendered at a9de76b3, the stream's base) to
     the pixel, so a refactor of shared drawing code cannot shift shipped pixels unnoticed."""
     from src.multi_format import MultiFormatGenerator
-    monkeypatch.delenv(plate_form.ENV, raising=False)
+    monkeypatch.setenv(plate_form.ENV, "base")   # base selected (the default is block since 2026-11-28)
     rng = np.random.default_rng(7)
     rows = np.linspace(0, 1, 1920)[:, None, None]
     arr = np.array((235, 228, 214), float) * (1 - rows) + np.array((120, 110, 96), float) * rows

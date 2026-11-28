@@ -8297,7 +8297,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             out["still_fallback"] = fallback   # why the bridge with the push was not used
         if not kw.get("follow") and not follow_dropped and not card_mod.LOOP_LINE:
             # the clean loop: the record says the bridge draws no element, by the operator's rule
-            out.update(follow=False, text="", follow_rule=card_mod.LOOP_FOLLOW_RULE)
+            out.update(follow=False, text="", follow_rule=card_mod.follow_off_reason())
         if follow_dropped:   # QF-83: asked for, gated out; the review card says so (end_card.end_card_note)
             out["follow_skipped"] = f"the bridge with it would not pass its gate ({follow_dropped})"
         return out

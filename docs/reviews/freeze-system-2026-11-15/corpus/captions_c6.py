@@ -471,6 +471,68 @@ def _hedge_lead(line1: list[str]) -> bool:
         ["more", "than"], ["less", "than"], ["fewer", "than"], ["up", "to"], ["at", "least"]))
 
 
+# Freeze c6 opfb (F5, audit item 17): every caption remedy record names bursts AS DRAWN. Records and the field that
+# names bursts (" | " between bursts, " / " between a burst's lines where the record gives them):
+REMEDY_FIELDS = (("recut", True), ("kept_short", True), ("height_run", False), ("into", False), ("wide_recut", False))
+
+
+def _burst_keys(text: str) -> list[list[str]]:
+    """A record's bursts, each a list of its lines' word keys (a burst written without lines is one line)."""
+    return [[_key(ln) for ln in b.split(" / ")] for b in str(text).split(" | ")]
+
+
+def remedy_mismatches(bursts: list[dict], rate: dict) -> list[str]:
+    """Each remedy record that does not correspond to a burst as drawn (the .ass the tree wrote), in words."""
+    out: list[str] = []
+    drawn = [(b["starts"][0] if b.get("starts") else None, [_key(ln) for ln in b["lines"]], b.get("fs")) for b in bursts]
+
+    def at_index(at) -> int | None:
+        return next((i for i, (st, _, _) in enumerate(drawn) if st is not None and abs(round(st, 2) - float(at)) < 0.006),
+                    None)
+
+    for e in rate.get("recut") or []:
+        for field, with_lines in REMEDY_FIELDS:
+            if not isinstance(e.get(field), str):
+                continue
+            want = _burst_keys(e[field])
+            i = at_index(e.get("at"))
+            got = drawn[i:i + len(want)] if i is not None else []
+            ok = len(got) == len(want) and all(
+                g[1] == w if with_lines else "".join(g[1]) == "".join(w)
+                for g, w in zip(got, want))
+            if not ok:
+                out.append(f"recut[{field}] at {e.get('at')}: recorded {e[field]!r}, drawn "
+                           + " | ".join(" / ".join(g[1]) for g in got))
+        if e.get("into", "") is None and isinstance(e.get("text"), str):   # a burst kept as it is: drawn whole
+            i = at_index(e.get("at"))
+            if i is None or drawn[i][1] != [_key(x) for x in e["text"].split(" / ")]:
+                out.append(f"recut[text] at {e.get('at')}: recorded {e['text']!r} is no burst as drawn")
+    for e in rate.get("line_split") or []:
+        if e.get("into") is None and isinstance(e.get("text"), str):
+            i = at_index(e.get("at"))
+            if i is None or drawn[i][1] != [_key(x) for x in e["text"].split(" / ")]:
+                out.append(f"line_split at {e.get('at')}: recorded {e['text']!r} is no burst as drawn")
+    clip = rate.get("clip_size") or {}
+    whole = {"".join(d[1]): d for d in drawn}
+    for name in ("under", "forced_rung"):
+        for e in clip.get(name) or []:
+            d = whole.get(_key(e.get("text", "")))
+            ass = None if d is None or e.get("px") is None else round(float(e["px"]) / 0.5625)
+            if d is None or (ass is not None and d[2] is not None and d[2] != ass):
+                out.append(f"clip_size.{name}: recorded {e.get('text')!r} at {e.get('px')} px is no burst as drawn"
+                           + ("" if d is None else f" (drawn \fs{d[2]})"))
+    for e in clip.get("two_line") or []:
+        d = whole.get(_key(e.get("text", "")))
+        if d is None or len(d[1]) != 2:
+            out.append(f"clip_size.two_line ({', '.join(e.get('why') or [])}): {e.get('text')!r} is no two-line burst "
+                       "as drawn")
+    for e in clip.get("no_legal_form") or []:
+        lines = [_key(x) for x in str(e.get("text", "")).split(" / ")]
+        if not any(d[1] == lines for d in drawn):
+            out.append(f"clip_size.no_legal_form: {e.get('text')!r} is no burst as drawn")
+    return out
+
+
 def judge(data: dict) -> tuple[list[tuple], collections.Counter]:
     table, tot = [], collections.Counter()
     for run, v in sorted(data["runs"].items()):
@@ -484,6 +546,13 @@ def judge(data: dict) -> tuple[list[tuple], collections.Counter]:
                 continue
             bursts, rate = cap["bursts"], cap.get("rate") or {}
             tot[f"{fmt} clips"] += 1
+            for m in remedy_mismatches(cap["bursts"], rate):   # F5: a remedy record that is not the drawn burst
+                tot[f"{fmt} remedy record not as drawn UNRECORDED"] += 1
+                table.append((run, fmt, f"F5 {m}", "FAIL"))
+            tot[f"{fmt} remedy records checked"] += sum(
+                1 for e in rate.get("recut") or [] for f, _ in REMEDY_FIELDS if isinstance(e.get(f), str)) + sum(
+                len((rate.get("clip_size") or {}).get(n) or []) for n in ("under", "forced_rung", "two_line",
+                                                                         "no_legal_form"))
             tot[f"{fmt} bursts"] += len(bursts)
             # words: all shown, in order, none hidden at the end
             if cap["words_matched"] != cap["n_words"] or any(b["raw"] is None for b in bursts):

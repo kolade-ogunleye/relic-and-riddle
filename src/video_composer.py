@@ -3598,6 +3598,86 @@ def _rejoin_base(phrases: list[list[dict[str, Any]]], words: list[dict[str, Any]
     return out
 
 
+REMEDY_BURST_FIELDS = (("recut", True), ("kept_short", True), ("height_run", False), ("into", False),
+                       ("wide_recut", False))
+REMEDY_REDRAWN = "a later caption pass changed this cut; the record names the bursts as drawn"
+
+
+def final_remedy_records(rates: dict[str, Any], phrases: list[list[dict[str, Any]]], widescreen: bool = False,
+                         lines_of=None) -> dict[str, Any]:
+    """Freeze c6 opfb (F5, audit item 17): the caption remedy records written from the FINAL bursts, as drawn. A pass
+    records its own cut (a re-cut, a height run, a strand remedy's re-cut or move, a forced split, a burst kept short)
+    when it makes it; a later pass may cut the same words again (the Roman run's re-cut at 13.79 s named "Ancient
+    aqueducts | continue to deliver / water today," while the clip drew "Ancient aqueducts / continue | to deliver
+    water / today,"). Each record's bursts are the drawn bursts over the same words from its time; where they differ
+    the pass's own cut is kept beside it (<field>_pass) with REMEDY_REDRAWN. A clip-size record (under, forced_rung,
+    two_line, no_legal_form) that names no drawn burst moves to clip_size["superseded"]. Nothing drawn changes.
+    `lines_of`: the drawn line split of a burst (its first line's word count, or None for one line)."""
+    if lines_of is None:
+        def lines_of(p):   # noqa: E306 - the 9:16 drawn split (reel_caption_lines); a 16:9 burst is one line
+            got = None if widescreen else reel_caption_lines(p)
+            return got[0] if got else None
+    drawn = []
+    for p in phrases:
+        ws = [str(w.get("word", "")) for w in p]
+        k = lines_of(p) if len(ws) > 1 else None
+        drawn.append((round(float(p[0].get("start", 0.0)), 2) if p else None, ws,
+                      " ".join(ws[:k]) + " / " + " ".join(ws[k:]) if k else " ".join(ws)))
+    # every drawn word: (burst, its place in the burst, its start), to find the burst a record's first word is in
+    at_word = [(bi, j, round(float(w.get("start", 0.0)), 2)) for bi, p in enumerate(phrases) for j, w in enumerate(p)]
+    for e in rates.get("recut") or []:
+        if not isinstance(e, dict) or e.get("at") is None:
+            continue
+        loc = next(((bi, j) for bi, j, st in at_word if abs(st - float(e["at"])) < 0.006), None)
+        if loc is None:
+            continue
+        i, off = loc
+        fields = [(f, lines) for f, lines in REMEDY_BURST_FIELDS if isinstance(e.get(f), str)]
+        if "into" in e and e["into"] is None and isinstance(e.get("text"), str):
+            fields.append(("text", True))   # a burst recorded as kept whole ("into": None)
+        changed = False
+        for field, with_lines in fields:
+            text = e[field]
+            need = off + len(text.replace(" | ", " ").replace(" / ", " ").split())
+            got, n = [], 0
+            for d in drawn[i:]:
+                if n >= need:
+                    break
+                got.append(d)
+                n += len(d[1])
+            if field == "text":
+                if len(got) > 1:   # recorded kept whole, drawn split by a later pass: the record says how
+                    e["into"], e["into_pass"], changed = " | ".join(" ".join(d[1]) for d in got), None, True
+                elif got and got[0][2] != text:
+                    e["text_pass"], e["text"], changed = text, got[0][2], True
+                continue
+            now = " | ".join(d[2] if with_lines else " ".join(d[1]) for d in got)
+            if now != text:
+                e[field + "_pass"], e[field], changed = text, now, True
+        if changed or (off and fields):
+            if drawn[i][0] != e["at"]:   # the record starts where its first drawn burst starts
+                e["at_pass"], e["at"] = e["at"], drawn[i][0]
+            e["redrawn"] = REMEDY_REDRAWN
+    clip = rates.get("clip_size")
+    if isinstance(clip, dict):
+        whole = {" ".join(_phrase_words(d[1])): d for d in drawn} | {" ".join(d[1]): d for d in drawn}
+        forms = {d[2] for d in drawn}
+        gone = []
+        for name in ("under", "forced_rung", "two_line", "no_legal_form"):
+            keep = []
+            for e in clip.get(name) or []:
+                t = str(e.get("text", "")) if isinstance(e, dict) else ""
+                ok = (t in forms) if name == "no_legal_form" else (
+                    t in whole and (name != "two_line" or " / " in whole[t][2]))
+                (keep if ok else gone).append(e if ok else {"list": name, **e})
+            if name in clip:
+                clip[name] = keep
+        if gone:
+            clip["superseded"] = [{**e, "why_superseded": "no drawn burst is this one (a later pass re-cut it)"}
+                                  for e in gone]
+    return rates
+
+
 def caption_phrases(words: list[dict[str, Any]], emphasis: list[str] | None = None, widescreen: bool = False,
                     max_width: int | None = None,
                     bond_extra: list[dict[str, Any]] | None = None,
@@ -7241,6 +7321,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     "under": [{"text": " ".join(_phrase_words(p)), "px": f} for p, f in zip(phrases, fits)
                               if f < clip_px],
                     "rule": "one caption size per clip: the largest ladder rung every burst sets at"}
+        # freeze c6 opfb (F5): every remedy record names the bursts as they are drawn below (nothing drawn changes)
+        final_remedy_records(rates, phrases, is_widescreen, lines_of=None if (
+            is_widescreen or max_caption_width == MAX_CAPTION_WIDTH) else (lambda p: None))
         for pi, phrase in enumerate(phrases):
             show, hide, _ = timings[pi]
             lines, two = None, None

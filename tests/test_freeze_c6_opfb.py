@@ -143,3 +143,60 @@ def test_the_run_records_the_unused_clip_where_the_review_card_reads_footage():
     src = inspect.getsource(__import__("main").PipelineCoordinator)
     assert "footage.unused_records(footage_credits, scenes, beats, last_footage_trace(), attempt)" in src
     assert 'payload["footage_unused"] = unused_footage' in src and "footage.unused_note(unused_footage)" in src
+
+
+# ------------------------------------------------------------------------------------------------ F5 remedy records
+def _corpus_c6():
+    import importlib.util
+    path = Path(__file__).resolve().parents[1] / "docs/reviews/freeze-system-2026-11-15/corpus/captions_c6.py"
+    spec = importlib.util.spec_from_file_location("captions_c6", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _caption_cases():
+    import json
+    root = Path(__file__).resolve().parent
+    roman = json.loads((root / "fixtures/opfb_c6/roman_caption_words.json").read_text(encoding="utf-8"))
+    amber = json.loads((root / "fixtures/text_c5/amber_caption_words.json").read_text(encoding="utf-8"))
+    return {"roman": (roman["words"], roman["emphasis_words"],
+                      video_composer.caption_cut_times(roman["scene_durations"])),
+            "amber": (amber["words"], amber["emphasis_words"], None)}
+
+
+@pytest.mark.parametrize("case", ["roman", "amber"])
+def test_every_remedy_record_names_its_bursts_as_drawn(tmp_path, case):
+    """Audit item 17 (dev run c6): the re-cut record at 13.79 s named a cut a later pass changed. Every remedy record
+    (re-cut, height run, strand remedy, forced split, kept short, one rung under, two-line, forced break) must be a
+    burst as the .ass draws it, read back by the corpus's own parser and judge."""
+    c6 = _corpus_c6()
+    words, emph, cuts = _caption_cases()[case]
+    ass = tmp_path / "c.ass"
+    comp = video_composer.VideoComposer()
+    comp.build_subtitles([dict(w) for w in words], ass, emphasis=emph,
+                         first_frame_whole=video_composer.CAPTION_FIRST_FRAME_WHOLE_S,
+                         **({"cuts": cuts} if cuts else {}))
+    cap = c6._parse(ass.read_text(encoding="utf-8"), words, video_composer._col_emphasis().upper())
+    rate = comp.last_reading_rate
+    assert cap["words_matched"] == cap["n_words"]
+    assert c6.remedy_mismatches(cap["bursts"], rate) == []
+    assert [e for e in rate["recut"] if isinstance(e.get("recut") or e.get("height_run"), str)]   # not vacuous
+    if case == "roman":   # the audited record: the bursts the master draws, the pass's own cut kept beside it
+        rec = next(e for e in rate["recut"] if e.get("at") == 13.79 and "recut" in e)
+        assert rec["recut"] == "Ancient aqueducts / continue | to deliver water / today,"
+        assert rec["recut_pass"] == "Ancient aqueducts | continue to deliver / water today,"
+        assert rec["redrawn"] == video_composer.REMEDY_REDRAWN
+
+
+def test_rewriting_the_records_changes_no_drawn_caption(tmp_path, monkeypatch):
+    words, emph, cuts = _caption_cases()["roman"]
+    out = {}
+    for name, fn in (("fixed", video_composer.final_remedy_records), ("off", lambda rates, *a, **k: rates)):
+        monkeypatch.setattr(video_composer, "final_remedy_records", fn)
+        ass = tmp_path / f"{name}.ass"
+        video_composer.VideoComposer().build_subtitles([dict(w) for w in words], ass, emphasis=emph,
+                                                       first_frame_whole=video_composer.CAPTION_FIRST_FRAME_WHOLE_S,
+                                                       cuts=cuts)
+        out[name] = ass.read_bytes()
+    assert out["fixed"] == out["off"]

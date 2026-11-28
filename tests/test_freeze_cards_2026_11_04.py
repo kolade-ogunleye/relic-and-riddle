@@ -489,6 +489,7 @@ def test_h2_gold_rule(photos):
         assert v >= 4.5, (name, v)
 
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 def test_h3_one_axis_per_position(photos):
     """H3; lane F cycle 3 (panel 4 BC r1 / CD r2: the alignment changed with the ground; operator ruling 2 of
     2026-11-16 removed the masthead the plate's claim was centred under): ONE axis on every ground, the column's
@@ -506,6 +507,7 @@ def test_h3_one_axis_per_position(photos):
     assert plans["dark"].meta["anchors"]["block_top"] == plans["sky"].meta["anchors"]["block_top"]
 
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 def test_h4_dissolve(photos):
     """H4: a smoothstep dissolve: the plate band's mean luma moves <= 70 per frame over frames 33-42; everything is
     gone by 1.40 s; frames 0-32 at full alpha."""
@@ -1069,6 +1071,7 @@ def _union_box(boxes):
     return (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
 
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 def test_h6_plate_flush_left_and_feathered(photos):
     """H6 (4); lane F cycle 3 (panel 4 BC r1 / CD r2: the alignment and band changed with the ground; operator ruling
     2 of 2026-11-16 removed the masthead the plate's claim was centred under): ONE rule. On the bright plate the
@@ -1105,6 +1108,7 @@ def test_h6_plate_flush_left_and_feathered(photos):
         assert (top[0] - top[-1]) > 0 and np.count_nonzero(np.abs(np.diff(top)) > 0.5) >= 40
 
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 def test_h6_dissolve(photos):
     """H6 (5): every type element's alpha is <= 0.10 at t = 1.22 s (round 4: measured at 1.22 itself, not at the first
     frame after it; fix round 1: HOOK_HOLD 1.07 with HOOK_FADE 0.16, so the frame on screen at 1.22 s, frame 36, is

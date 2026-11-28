@@ -1347,6 +1347,7 @@ def _sky_and_yellow(tmp_path):
     return out
 
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 def test_hook_scrim_sized_to_the_ground(tmp_path, photos):
     """Review 2026-11-03 (3): on a flat bright ground (white sky, yellow wall) the claim sits on a designed plate,
     one full-bleed INK band with crisp edges, not a soft wash: no glyph glow, no eyebrow patch, every line >= 5.1,
@@ -1599,6 +1600,7 @@ def test_two_part_name_fits_the_quote_card(size):
     assert all(c.box[1] > names[1].box[3] for c in cite)
 
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 def test_hook_halos_drawn_under_every_line(tmp_path, photos):
     """Round 3 review 4 (blocking): the hook's glyph halos are one whole-frame field drawn under all the lines (no
     plate halo, so no crop-edge box and no later line's halo over an earlier line's glyphs), and the first BONE
@@ -1894,6 +1896,7 @@ def test_myth_card_is_display_type(photos):
     assert plan.meta["anchors"]["ground_dim"] >= 0.0
 
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 def test_hook_wash_has_no_box_and_no_heavy_glow(tmp_path, photos):
     """Round 4 (G): one full-width wash from the frame's top (no eyebrow patch, no edge), the halo a light shadow,
     planned contrast still >= 5.1."""
@@ -2050,6 +2053,7 @@ def test_quote_prose_doubt_refuses(q):
     assert e.value.code == "unsupported_field" and "speaker 'Petrie'" in e.value.reason, e.value.reason
 
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 def test_myth_card_ground_and_strike(tmp_path):
     """Blocking 7: struck lines step 1.16 x P, the GOLD bar has no INK casing, the long case sets above 64, and the
     ground is the photo opening toward the top (not one flat charcoal)."""
@@ -2091,6 +2095,7 @@ def test_myth_169_short_myth_on_one_line():
     assert dc._wrap("SLAVES DRAGGED EVERY BLOCK OF THE GREAT PYRAMID", f, 700, 5, even=True)[0] != "SLAVES"
 
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 def test_hook_has_no_glow_and_opens_right(tmp_path, photos):
     """Blocking 6 (round 4 review 2): no glyph halo at all on bright grounds; on a mid ground the wash still eases off
     right of the block. Review 2026-11-03 (3): a bright ground takes the full-bleed plate instead of the wash."""
@@ -2296,6 +2301,7 @@ def _rows(im):
     return np.asarray(im.convert("RGB")).astype(float).mean(axis=(1, 2))
 
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 def test_toned_grounds_on_flat_bright_photos(tmp_path):
     """Review item 3: no flat grey slab over a light band (no step down the whole frame), the lower half keeps a
     tone, a yellow photo turns amber (never olive), and the quote's ground is the photo, not one dark grey."""

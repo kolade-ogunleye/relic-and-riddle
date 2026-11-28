@@ -435,6 +435,7 @@ def test_the_long_9x16_myth_sets_at_84_px_or_more_and_the_ground_below_is_the_ph
     assert np.abs(low - veiled).max() < 8, (low, veiled)
 
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 def test_the_9x16_myth_is_one_panel_the_size_of_the_graphics_box(tmp_path):
     """Review 2026-11-03 (round 4, blocking): the lower 40% was a dead gradient and the block sat in a dark area
     that faded out. The 9:16 myth is one designed panel, the graphics box plus its air, dark edge to edge; its top and
@@ -501,6 +502,7 @@ def test_the_16x9_chapter_title_fills_the_right_third(tmp_path):
     assert right >= 1920 * 2 / 3 + 200 and plan.meta["anchors"]["title_px"] >= 120
 
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 def test_the_bright_hook_panel_is_evenly_padded_flush_left_and_has_no_foot_rule(tmp_path):
     """Review 2026-11-03 (round 4, blocking): 20 px above the masthead against 57 px under the claim, a GOLD foot
     rule lost on yellow. The panel has HOOK_PLATE_AIR on both sides of its ink and nothing GOLD runs along its foot.
@@ -536,6 +538,7 @@ def test_the_bright_hook_panel_is_evenly_padded_flush_left_and_has_no_foot_rule(
         assert (f0[y1 - 8:y1 - 1].max(axis=2) <= mid[None, :] + 8).all(), rgb   # no band along the foot anywhere
 
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 def test_a_bright_hook_has_one_plate_from_the_masthead_to_the_claim(tmp_path):
     s = sheet0()
     statement(s, "Astronauts see it from orbit", "orb")

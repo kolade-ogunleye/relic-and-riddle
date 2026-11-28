@@ -737,6 +737,7 @@ def test_every_problem_has_a_recorded_reason(name):
     assert pf.REASONS[name] in text and "the surface" in text and "src/photo_fitness.py" in text
 
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 def test_a_moved_window_never_costs_the_text_its_contrast():
     """Review of cycle 5, B3: a slide or Story frame whose window was moved is drawn again as asked; the moved drawing
     stands only when no text element is lower after the platform re-encode and none falls under the floor."""
@@ -777,6 +778,7 @@ def test_a_moved_window_never_costs_the_text_its_contrast():
     assert mf.keep_text_contrast(again(100), im, lay)[1] is lay and asked_calls == []
 
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 def test_a_move_stands_unless_text_falls_under_its_floor_or_the_lowest_ratio_falls():
     """Lander ruling on the second review (B4): one element losing a little while every element stays over the floor
     and the slide's lowest ratio holds is the move's price, not a refusal (a masthead from 5.21 to 5.00 with the body
@@ -811,6 +813,7 @@ def test_a_move_stands_unless_text_falls_under_its_floor_or_the_lowest_ratio_fal
     assert got[1] is not lay and "lowest" in got[1].meta["windows"][0]["fit"]["move_refused"]
 
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 def test_a_move_that_leaves_text_under_its_floor_and_lower_is_refused_one_that_raises_it_stands():
     """The floor half of the guard (third review): an element that ends under 4.5:1 AND lower than as asked refuses
     the move even when the slide's lowest ratio rises; an element already under its floor as asked that rises (with

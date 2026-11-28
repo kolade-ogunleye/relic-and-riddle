@@ -395,3 +395,11 @@ def scratch_output_dir(tmp_path_factory):
     config.OUTPUT_DIR = previous
     if main_module is not None and previous_main is not None:
         main_module.OUTPUT_DIR = previous_main
+
+
+@pytest.fixture
+def plate_form_base(monkeypatch):
+    """The base plate form selected (RR_PLATE_FORM=base). Lander ruling 2026-11-28 (third review, MERGE + FLIP): the
+    block family is the default; a test pinning the integration-5 bands, hook plate or myth panel (base, kept for
+    measurement and rollback) selects base explicitly; the block's own rules are pinned in tests/test_plate_form_c6.py."""
+    monkeypatch.setenv("RR_PLATE_FORM", "base")

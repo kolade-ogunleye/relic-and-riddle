@@ -448,6 +448,7 @@ def test_lane_f_c4_disclosure_refuses_rather_than_overrun():
         cd._provenance(_Image.new("RGB", (1080, 1920)), lay)
 
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 @pytest.mark.parametrize("claim,fid", [("About 40 km across", "f_len"), ("Quartzite ridges form the ring", "f_geo")])
 def test_lane_f_c4_hook_plate_grades_out_right_of_the_block(claim, fid, photos):
     """Panel 5 CD r1 + r2 (the full-width band read as a slab on bright grounds): the plate is full under the whole

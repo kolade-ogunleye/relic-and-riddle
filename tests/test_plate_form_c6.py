@@ -652,3 +652,17 @@ def test_the_palette_shortfall_is_on_the_runs_record_once(monkeypatch):
     assert plate_form.record_palette_finding(record) is row          # once per run: kept as first written
     clean: dict = {}
     assert plate_form.record_palette_finding(clean)["short"] == []   # the shipped palette reaches the bar on INK
+
+
+def test_a_pad_is_never_inside_the_measuring_ring(monkeypatch):
+    """Flip round (2026-11-28): a column on the safe box's edge left both pads 0 (the 9:16 myth on the Reel safe box,
+    x = 113), so the lines' ring read the photograph and the SOURCE label was refused. A pad is never under
+    block.ring: the block reaches past the safe box by what the ring needs, recorded `past_safe`."""
+    from src.safe_zones import safe_box
+    box = safe_box("reel", 1080, 1920)
+    ink = [((box[0], 400, 800, 460), BONE, "main"), ((box[0], 480, 700, 540), BONE, "main")]
+    blocks, rec = plate_form.block_rects(ink, (1080, 1920), box)
+    pads = rec["blocks"][0]["pad_x"]
+    ring = plate_form.tk("block.ring")
+    assert min(pads) >= ring - 1 and abs(pads[0] - pads[1]) <= 1, rec
+    assert rec["past_safe"] > 0 and rec["blocks"][0]["clamped"]

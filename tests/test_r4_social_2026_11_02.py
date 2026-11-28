@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image, ImageDraw
 
 from src import brand, multi_format, safe_zones, still_layout
@@ -275,6 +276,7 @@ def test_the_map_slide_is_full_bleed_with_its_pin_in_the_upper_part(tmp_path) ->
 
 # ---------------------------------------------------------------- Instagram's swipe strip
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 def test_instagrams_swipe_strip_runs_across_the_seam_and_facebook_draws_none(tmp_path) -> None:
     photos = [_photo(tmp_path / f"q{i}.jpg", c) for i, c in enumerate([(60, 70, 90), (80, 70, 60), (70, 80, 60)])]
     payload = {"carousel_slides": [
@@ -376,6 +378,7 @@ def test_the_qualifier_sits_inline_on_the_numerals_baseline(tmp_path) -> None:
     assert not lay.problems()
 
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 def test_a_busy_ground_gets_a_deeper_scrim_and_a_flat_one_does_not(tmp_path) -> None:
     slide = {"kicker": "ORBITAL MYSTERY", "line1": "THE DESERT EYE", "line2": "SEEN FROM SPACE",
              "body": "A colossal concentric formation marks the desert."}
@@ -508,6 +511,7 @@ def test_the_closing_slides_body_does_not_end_a_line_on_and(tmp_path) -> None:
     assert not any(multi_format.dangles(x) for x in lines[:-1]), lines
 
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 def test_redrawing_slide_two_moves_slide_ones_strip_with_it(tmp_path, monkeypatch) -> None:
     photos = [_photo(tmp_path / f"r{i}.jpg", c) for i, c in enumerate([(60, 70, 90), (80, 70, 60), (70, 80, 60)])]
     payload = {"carousel_slides": [

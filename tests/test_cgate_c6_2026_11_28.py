@@ -246,3 +246,32 @@ def test_the_dim_passes_the_release_gate_after_the_delivery_encode_on_the_worst_
     assert v["bursts"] >= 3
     assert not video_qa.caption_findings(v), video_qa.caption_findings(v)[:3]
 
+
+
+# ---------------------------------------------------------------- the gate reads the master's clock
+def test_the_gate_classes_each_frame_on_the_masters_clock():
+    """compose_video burns the captions after fps, settb=AVTB: frame 279 at 30 fps is drawn at 9299 ms, not 9300, so
+    a hand-over written at 9.30 s still shows the old burst on that frame (the shipped Roman master, frames 279 and
+    1341). The gate's frame plan and its mask use that clock."""
+    assert video_qa._frame_ms(279, 30.0) == 9299 and video_qa._frame_ms(280, 30.0) == 9333
+    assert video_qa._frame_ms(0, 30.0) == 0 and video_qa._frame_ms(30, 30.0) == 1000
+
+
+@needs_ffmpeg
+def test_a_hand_over_on_a_frame_is_read_on_the_burst_the_master_shows(tmp_path):
+    """Two back-to-back bursts handing over exactly on frame 12 (0.40 s), burned as compose_video burns (settb=AVTB):
+    with the mask on the frame-rate clock the gate read the new burst's letters on the old burst's pixels (1.00:1)."""
+    from src.encoding import RGB_TO_BT709, delivery_video_encoder
+    words = [{"word": w, "start": s, "dur": 0.25} for w, s in
+             (("Stone", 0.07), ("arches.", 0.2), ("Timber", 0.467), ("roofs.", 0.75))]
+    ass = vc.VideoComposer().build_subtitles(words, tmp_path / "c.ass")
+    text = ass.read_text(encoding="utf-8")
+    assert ",0:00:00.40," in text   # the hand-over is written on frame 12 (drawn at 399 ms on the master)
+    master = tmp_path / "m.mp4"
+    chain = (f"scale=in_color_matrix=bt709:in_range=tv,format=gbrp16le,settb=AVTB,subtitles='{video_qa._ffmpeg_path(ass)}'"
+             f":fontsdir='{video_qa._ffmpeg_path(config.FONTS_DIR)}',{RGB_TO_BT709}")
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x808080:s=1080x1920:r=30:d=1.5", "-vf",
+                    chain, *delivery_video_encoder(), "-pix_fmt", "yuv420p", "-r", "30", str(master)], check=True,
+                   timeout=600)
+    v = video_qa.caption_contrast(master, ass, tmp_path / "out")
+    assert not video_qa.caption_findings(v), video_qa.caption_findings(v)[:3]

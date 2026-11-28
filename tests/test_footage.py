@@ -90,7 +90,10 @@ def test_planner_caps_footage_share(tmp_path, monkeypatch):
     monkeypatch.setattr(scene_planner, "structured_call", fake_call)
     chosen, durations, _ = scene_planner.plan_scenes(beats, stills + clips)
     assert scene_planner._footage_share(chosen, durations) <= 0.4
-    assert any("actual site" in t for t in seen_labels) and any("GENERIC" in t for t in seen_labels)
+    # re-stated 2026-11-28 (lander ruling, freeze c6 opfb follow-up): a clip not of the site is "archival footage
+    # related to the topic" (it was "GENERIC"); only a record saying place_specific true is "of the actual site"
+    assert any("real video footage of the actual site" in t for t in seen_labels)
+    assert any("archival footage related to the topic, not the actual site" in t for t in seen_labels)
 
 
 def test_curated_footage_ingestion(tmp_path, monkeypatch):

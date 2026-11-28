@@ -3644,6 +3644,8 @@ class PipelineCoordinator:
             available = len({picture_id(c) for c in candidates + reserve if not is_video(Path(c))})
             if repaired is not None:   # the video's own beats (the move is within the plan it judged)
                 scenes, plan_notes = repaired, "placement repaired in place: " + "; ".join(i.get("issue", "") for i in late_graphics)
+                from src.scene_planner import footage_trace_of
+                plan_trace = footage_trace_of(scenes, candidates, plan_notes)   # this attempt's plan, not the last
                 log.info("Scene placement repaired without a second plan: %s", plan_notes[:160])
             else:
                 beats = plan_beats
@@ -3657,6 +3659,8 @@ class PipelineCoordinator:
                     except (ValueError, TypeError):
                         plan_kwargs["pinned"] = pinned_beats
                 scenes, durations, plan_notes = plan_scenes(beats, candidates, feedback=feedback, **plan_kwargs)
+                from src.scene_planner import last_footage_trace
+                plan_trace = last_footage_trace()
                 log.info("Scene plan: %d beats (%s).", len(beats), plan_notes[:120])
             # Each photo against its own line, before motion, parallax and the render (render audit 2026-10-28).
             scenes, fit_report = self._fit_pictures(run_id, topic, beats, scenes, durations, candidates, beat_credits,
@@ -3678,6 +3682,8 @@ class PipelineCoordinator:
                 beats = plan_beats    # a fresh plan: from the narration's own beats again
                 available = len({picture_id(c) for c in candidates + reserve if not is_video(Path(c))})
                 scenes, durations, plan_notes = plan_scenes(beats, candidates, feedback=feedback, **reserve_arg)
+                from src.scene_planner import last_footage_trace
+                plan_trace = last_footage_trace()
                 scenes, fit_report = self._fit_pictures(run_id, topic, beats, scenes, durations, candidates, [],
                                                         file_findings=False)
                 beats, scenes, durations, fit_report, held, where = self._hold_short_pool(
@@ -3729,12 +3735,12 @@ class PipelineCoordinator:
                         source="generative_gap_filler"
                     )
             payload["footage_credits"] = used_footage
-            payload["footage_note"] = (f"🎥 {len(used_footage)} real footage clip(s) "
-                                       f"({sum(c['place_specific'] for c in used_footage)} of the actual site): "
-                                       + "; ".join(f"{c['provider']}: {c['source_url']}" for c in used_footage)) if used_footage else ""
+            # follow-up ruling (freeze c6 opfb): each clip says what its own record makes it (footage.footage_kind)
+            payload["footage_note"] = (f"🎥 {len(used_footage)} footage clip(s): "
+                                       + "; ".join(f"{footage.footage_kind(c)}, {c['provider']}: {c['source_url']}"
+                                                   for c in used_footage)) if used_footage else ""
             # Freeze c6 opfb (F3): a curated clip offered and not placed says why (this attempt's plan; no model call)
-            from src.scene_planner import last_footage_trace
-            unused_footage = footage.unused_records(footage_credits, scenes, beats, last_footage_trace(), attempt)
+            unused_footage = footage.unused_records(footage_credits, scenes, beats, plan_trace, attempt)
             payload["footage_unused"] = unused_footage
             for rec in unused_footage:
                 log.info("Curated footage %s (%s) not used (attempt %d): %s", rec["id"], rec["title"], attempt,

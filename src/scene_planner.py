@@ -290,9 +290,11 @@ def _clip_label(p: Path) -> str:
         meta = json.loads(p.with_suffix(".json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         meta = {}
-    if meta.get("place_specific"):
+    # Lander ruling (follow-up of freeze c6 opfb): only a clip whose own record says so is "of the actual site"
+    if meta.get("place_specific") is True:
         return "real video footage of the actual site, use at most once"
-    return "real video footage, GENERIC (not the actual site): only for atmosphere, never where the narration names the place"
+    return ("archival footage related to the topic, not the actual site: only for atmosphere, never where the "
+            "narration names the place; use at most once")
 
 
 MAX_GRAPHICS, GRAPHICS_MAX_SHARE = 3, 0.35
@@ -546,6 +548,18 @@ def last_footage_trace() -> Optional[Dict[str, Any]]:
     plan chose it for) and "replaced" (each beat where a later rule replaced a picked clip, and which). None before
     any plan. No model call: it records what the plan already did."""
     return getattr(_FOOTAGE_TRACE, "last", None)
+
+
+def footage_trace_of(scenes: List[Path], media: List[Path], notes: str) -> Dict[str, Any]:
+    """The footage trace (last_footage_trace's form) of a plan no plan_scenes call made: a placement repaired in place
+    (review follow-up, freeze c6 opfb): the clips among `media`, and the beats `scenes` shows each on."""
+    offered = [str(p) for p in media if _is_footage(p)]
+    picked: Dict[str, List[int]] = {}
+    for k, p in enumerate(scenes):
+        if _is_footage(p):
+            picked.setdefault(str(p), []).append(k + 1)
+    return {"offered": offered, "planned": True, "notes": notes, "picked": picked, "replaced": [], "image": {},
+            "repaired_in_place": True}
 
 
 @llm_task("scene_plan")

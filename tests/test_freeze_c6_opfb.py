@@ -139,12 +139,6 @@ def test_a_placed_clip_has_no_record_and_the_trace_does_not_change_the_plan(tmp_
     assert footage.unused_records(credits, chosen, beats, trace) == [] and footage.unused_note([]) == ""
 
 
-def test_the_run_records_the_unused_clip_where_the_review_card_reads_footage():
-    src = inspect.getsource(__import__("main").PipelineCoordinator)
-    assert "footage.unused_records(footage_credits, scenes, beats, last_footage_trace(), attempt)" in src
-    assert 'payload["footage_unused"] = unused_footage' in src and "footage.unused_note(unused_footage)" in src
-
-
 # ------------------------------------------------------------------------------------------------ F5 remedy records
 def _corpus_c6():
     import importlib.util
@@ -227,12 +221,6 @@ def test_a_replanned_attempts_picture_findings_are_closed_and_the_shipped_ones_f
     closed = json.loads((tmp_path / improve.SUPERSEDED_FILE).read_text(encoding="utf-8"))
     assert [c["detail"] for c in closed] == ["beat 4: 'Ancient aqueducts': no licensed photo shows it (attempt 1)"]
     assert closed[0]["superseded"] == "the pictures were planned again"
-
-
-def test_each_plan_closes_the_last_plans_picture_findings_before_filing_its_own():
-    src = inspect.getsource(__import__("main").PipelineCoordinator._hold_short_pool)
-    sup, note = src.index('improve.supersede("picture_fit"'), src.index("for text in fit_findings(result[3]):")
-    assert sup < note
 
 
 def test_the_title_finding_names_the_string_it_counted(curated_payload):
@@ -329,3 +317,171 @@ def test_the_console_reports_a_review_drawing_of_a_blocked_dry_run(tmp_path, cur
     carousel_lazy.draw_for_review(run, payload, _Gen(), _Auditor())
     line = main.run_outputs_line({"master_video": str(run / "x_master.mp4"), "status": "blocked"})
     assert line.startswith("Story frames on disk: 0; carousel " + carousel_lazy.REVIEW_MARK) and "(status: blocked)" in line
+
+
+# ------------------------------------------------------------------------------------------------ follow-up (review)
+def _make_run(db, monkeypatch, tmp_path, curated_payload, dry_run=False, poster=False, clip=None):
+    """The production call (_render_approve_publish) on fixtures, as tests/test_qf81_lazy_carousels.py drives it."""
+    import main
+    from main import PipelineCoordinator
+    from src.models import QAReport
+
+    def photo(path, shade=90):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (64, 80), (shade, 70, 50)).save(path)
+        return path
+    coord = PipelineCoordinator(db)
+    monkeypatch.setattr(coord, "_verify_final_copy", lambda *a: None)
+    monkeypatch.setattr("src.scene_planner.reel_photo_coverage", lambda *a: {"ok": True, "problems": []})
+    topic_img, beat_img = photo(tmp_path / "t.jpg"), photo(tmp_path / "b.jpg", 120)
+    monkeypatch.setattr(main, "ensure_all", lambda paths: (paths, 0))
+    monkeypatch.setattr(main, "ensure_resolution", lambda p: p)
+    monkeypatch.setattr(main, "load_credits", lambda d: {"images": []})
+    monkeypatch.setattr(main, "llm_available", lambda: True)
+    monkeypatch.setattr(main.beat_images, "plan_queries", lambda beats, topic: {"queries": []} if clip else None)
+    monkeypatch.setattr(main.beat_images, "source", lambda *a, **k: ([], []))
+    if clip:
+        monkeypatch.setattr(main.footage, "source", lambda *a, **k: ([clip["file"]], [clip]))
+        monkeypatch.setattr(main.footage, "probe", lambda p: {"duration": 6.0})
+    monkeypatch.setattr(main, "plan_scenes", lambda beats, media, feedback="", **k: ([beat_img], [3.0], "n"))
+    monkeypatch.setattr("src.scene_planner.last_footage_trace", lambda: {
+        "offered": [str(clip["file"])] if clip else [], "planned": True, "notes": "Opened on the dome.",
+        "picked": {}, "replaced": [], "image": {}})
+    monkeypatch.setattr(main, "segment_beats", lambda w, d: [{"start": 0, "end": 3, "text": "A door."}])
+    monkeypatch.setattr(main, "render_parallax", lambda *a, **k: None)
+    monkeypatch.setattr(main, "review_render", lambda *a: QAReport(summary="", issues=[]))
+    monkeypatch.setattr(coord.visual_engine, "generate_thumbnails",
+                        lambda *a, **k: (tmp_path / "c.jpg", tmp_path / "g.jpg"))
+    monkeypatch.setattr(coord.multiformat_gen, "generate_story_sequence", lambda *a, **k: [])
+    run_dir = tmp_path / "run"
+
+    def graphics_make_all(*a, **k):   # the posters land after the carousel plan was written (the pool's order)
+        if poster:
+            photo(run_dir / "graphics" / "graphic_map.jpg", 30)
+        return []
+    monkeypatch.setattr(main.graphics, "make_all", graphics_make_all)
+    monkeypatch.setattr(coord.multiformat_gen, "generate_carousel_sequence", lambda *a, **k: [])
+    monkeypatch.setattr(coord.video_composer, "compose_video", lambda *a, **k: None)
+    monkeypatch.setattr(coord.video_composer, "make_review_proxy", lambda m, o: o)
+    monkeypatch.setattr(coord, "publish_run", lambda run_id, dry_run, previous_status: {"status": "simulated"})
+    db.create_run("fu1", "01_topic")
+    run_dir.mkdir(parents=True, exist_ok=True)
+    payload = dict(curated_payload, caption="Story.")
+    coord._render_approve_publish({"id": "01_topic"}, "fu1", run_dir, payload, [topic_img, beat_img], topic_img,
+                                  tmp_path / "v.mp3", tmp_path / "bed.wav", [], 3.0, True, dry_run, None)
+    return run_dir, payload
+
+
+def test_a_run_records_its_unplaced_curated_clip_on_its_payload_and_card(db, monkeypatch, tmp_path, curated_payload):
+    """Review follow-up: at the production call, not by source text (emptying payload["footage_unused"] fails)."""
+    clip_file = tmp_path / "work" / "footage_01.mp4"
+    clip_file.parent.mkdir(parents=True)
+    clip_file.write_bytes(b"0")
+    clip = {"file": str(clip_file), "id": "PompeiiAndVesuvius", "title": "Pompeii And Vesuvius", "duration": 505.7,
+            "provider": "archive.org", "source_url": "https://archive.org/details/PompeiiAndVesuvius",
+            "place_specific": False, "description": "An eruption of Mt Vesuvius"}
+    _, payload = _make_run(db, monkeypatch, tmp_path, curated_payload, clip=clip)
+    recs = payload["footage_unused"]
+    assert [r["id"] for r in recs] == ["PompeiiAndVesuvius"] and recs[0]["offered"] is True
+    assert recs[0]["kind"] == "archival footage related to the topic"
+    assert recs[0]["reason"].startswith("the planner returned no placement for it")
+    assert "Curated clip(s) not used: Pompeii And Vesuvius" in payload["footage_note"]
+
+
+def test_a_finished_run_seals_the_posters_its_graphics_drew_after_the_plan(db, monkeypatch, tmp_path, curated_payload):
+    """Review follow-up: the seal at the production call (removing it from main fails this, not a source pin)."""
+    import json
+
+    from src import carousel_lazy
+    run_dir, _ = _make_run(db, monkeypatch, tmp_path, curated_payload, poster=True)
+    plan = json.loads((run_dir / carousel_lazy.PLAN).read_text(encoding="utf-8"))
+    assert list(plan["posters"]) == ["graphic_map.jpg"] and plan.get("posters_sealed_at")
+
+
+def test_each_plan_closes_the_last_plans_picture_findings(db, monkeypatch, tmp_path):
+    """Review follow-up: _hold_short_pool itself (removing its supersede fails this): two plans in one run file only
+    the last plan's picture findings."""
+    import main
+    from src import improve
+    monkeypatch.setattr("src.scene_planner.hold_for_short_pool",
+                        lambda beats, scenes, durations, **k: (beats, scenes, durations, list(range(len(beats))),
+                                                               {"merged": [], "shown": [], "repeats": []}))
+    monkeypatch.setattr(main.beat_images, "load_fit_cache", lambda: {})
+    coord = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    coord._held_looks = None
+    beats = [{"start": 0.0, "end": 3.0, "text": "Ancient aqueducts continue"}]
+    improve.collect_run(db, "flush", None)
+
+    def report(tag):
+        return {"fits": [], "unshown": [{"beat": 1, "line": "Ancient aqueducts continue", "fallback": "related",
+                                         "related": f"{tag}.png", "reason": tag}]}
+    coord._hold_short_pool("fu6", {"id": "t"}, beats, [tmp_path / "a.jpg"], [3.0], report("attempt1"), 1)
+    coord._hold_short_pool("fu6", {"id": "t"}, beats, [tmp_path / "b.jpg"], [3.0], report("attempt3"), 1)
+    db.create_run("fu6", db.list_all_topics()[0]["id"])
+    improve.collect_run(db, "fu6", tmp_path, {})
+    with db._conn() as conn:
+        rows = [r[0] for r in conn.execute("SELECT detail FROM findings WHERE run_id = 'fu6'")]
+    assert len(rows) == 1 and "attempt3" in rows[0]
+
+
+def test_a_sentence_names_a_clip_only_by_its_id_title_or_exact_image_number():
+    from src import footage
+    assert footage.names_clip("Skipped the Pompeii And Vesuvius film.", "PompeiiAndVesuvius", "Pompeii And Vesuvius", 4)
+    assert footage.names_clip("Image 4 is off topic.", "X", "Y", 4)
+    assert not footage.names_clip("Image 40 opens the video.", "X", "Y", 4)
+    assert not footage.names_clip("The video opens on the dome; no clip fits.", "X", "Y", 4)
+
+
+def test_a_repaired_plan_reads_its_own_trace(tmp_path):
+    from src import scene_planner
+    clip = tmp_path / "footage_01.mp4"
+    t = scene_planner.footage_trace_of([tmp_path / "a.jpg", clip], [tmp_path / "a.jpg", clip], "placement repaired")
+    assert t["offered"] == [str(clip)] and t["picked"] == {str(clip): [2]} and t["repaired_in_place"]
+    src = inspect.getsource(__import__("main").PipelineCoordinator)
+    assert "footage.unused_records(footage_credits, scenes, beats, plan_trace, attempt)" in src
+    assert "plan_trace = footage_trace_of(scenes, candidates, plan_notes)" in src
+
+
+def test_a_curated_clip_is_of_the_site_only_when_its_record_says_so(tmp_path, monkeypatch):
+    import json
+
+    from src import footage, scene_planner
+    assets, work = tmp_path / "assets", tmp_path / "work"
+    d = assets / "t" / "footage"
+    d.mkdir(parents=True)
+    for name, rec in (("generic", {"title": "G", "license": "Public domain"}),
+                      ("site", {"title": "S", "license": "Public domain", "place_specific": True})):
+        (d / f"{name}.mp4").write_bytes(b"0")
+        (d / f"{name}.json").write_text(json.dumps(rec), encoding="utf-8")
+    monkeypatch.setattr(footage.config, "ASSETS_DIR", assets)
+    monkeypatch.setattr(footage, "probe", lambda p: {"width": 640, "height": 480, "duration": 6.0})
+
+    def segment(src, info, out):
+        Path(out).write_bytes(b"0")
+        Image.new("RGB", (8, 8)).save(Path(out).with_suffix(".jpg"))
+        return out
+    monkeypatch.setattr(footage, "make_segment", segment)
+    monkeypatch.setattr("src.picture_qa.ingest_problems", lambda p: [])
+    monkeypatch.setattr("src.image_rights.rights_held", lambda c: False)
+    monkeypatch.setattr("src.image_rights.effective_basis", lambda c: None)
+    clips, credits = footage.get_curated_footage("t", work)
+    kinds = {c["title"]: (c["place_specific"], footage.footage_kind(c)) for c in credits}
+    assert kinds == {"G": (False, "archival footage related to the topic"), "S": (True, "footage of the actual site")}
+    labels = {Path(c).stem: scene_planner._clip_label(Path(c)) for c in clips}
+    assert labels["footage_01"].startswith("archival footage related to the topic, not the actual site")
+    assert labels["footage_02"].startswith("real video footage of the actual site")
+    assert json.loads((d / "generic.json").read_text(encoding="utf-8")).get("place_specific") is None   # not edited
+
+
+def test_the_bridge_record_names_what_turned_the_follow_off(monkeypatch):
+    """Review follow-up: the operator's rule while the switch is off; the environment's setting when the switch is on
+    and the setting is false; nothing when it is requested."""
+    from src import config, end_card
+    monkeypatch.setattr(config, "LOOP_FOLLOW_OVERLAY", False)
+    assert end_card.follow_off_reason() == end_card.LOOP_FOLLOW_RULE
+    monkeypatch.setattr(end_card, "LOOP_FOLLOW_ON", True)
+    assert end_card.follow_off_reason() == end_card.LOOP_FOLLOW_SETTING_RULE
+    monkeypatch.setattr(config, "LOOP_FOLLOW_OVERLAY", True)
+    assert end_card.follow_off_reason() is None and end_card.follow_requested()
+    src = inspect.getsource(video_composer.VideoComposer._render_with_loop_bridge)
+    assert "follow_rule=card_mod.follow_off_reason()" in src

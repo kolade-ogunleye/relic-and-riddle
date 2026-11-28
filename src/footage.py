@@ -229,9 +229,13 @@ def get_curated_footage(topic_id: str, work_dir: Path) -> Tuple[List[Path], List
         cand.setdefault("license", cand.get("license") or "Curated Documentary Footage")
         cand.setdefault("source_url", cand.get("source_url") or f"assets/{topic_id}/footage/{p.name}")
         cand.setdefault("attribution_required", cand.get("attribution_required", True))
+        # Lander ruling (follow-up of freeze c6 opfb, 2026-11-28): "of the actual site" is the clip's own record's
+        # field, set by the operator; a record without it is archival footage related to the topic (generic). Every
+        # curated clip was forced to place_specific=True, so the planner was told a 1950 Pompeii film was footage of
+        # the Pantheon. The asset records themselves are never edited here.
+        cand["place_specific"] = cand.get("place_specific") is True
         cand.update(
             file=str(final_clip),
-            place_specific=True,
             check_note="Human curated and approved footage",
             picture_check=picture_check,   # QF-88: read by the release gate's ingest note
             downloaded_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -255,7 +259,23 @@ def source(beats: List[Dict[str, Any]], topic: Dict[str, Any], work_dir: Path, p
     return get_curated_footage(topic.get("id", ""), work_dir)
 
 
-FOOTAGE_WORDS = ("footage", "film", "clip", "video")   # how a planner's notes speak of a clip, besides its number
+FOOTAGE_GENERIC = "archival footage related to the topic"   # a clip whose record does not say it shows the site
+FOOTAGE_SITE = "footage of the actual site"
+
+
+def footage_kind(record: Dict[str, Any]) -> str:
+    """What a curated clip is, in words: FOOTAGE_SITE only when its own record says place_specific true."""
+    return FOOTAGE_SITE if (record or {}).get("place_specific") is True else FOOTAGE_GENERIC
+
+
+def names_clip(sentence: str, clip_id: str, title: str, image: int | None) -> bool:
+    """Whether a planner's sentence names THIS clip: its id, its title, or the exact image number the planner saw it
+    by ("Image 4", never "Image 40"); a generic word (video, clip, film, footage) names no clip (review follow-up)."""
+    import re
+    low = " ".join(str(sentence).split()).lower()
+    if any(x and x.lower() in low for x in (str(clip_id or ""), str(title or ""))):
+        return True
+    return image is not None and re.search(rf"\bimage\s+{int(image)}\b", low) is not None
 
 
 def _sentences(text: str) -> List[str]:
@@ -267,7 +287,8 @@ def unused_records(credits: List[Dict[str, Any]], scenes: List[Path], beats: Lis
                    trace: Optional[Dict[str, Any]], attempt: int = 1) -> List[Dict[str, Any]]:
     """Freeze c6 opfb (F3): every curated clip the run loaded and did not place, and why, from what the run already
     has (never a new model call): what was offered (id, title, durations, place_specific), the planner's own words
-    about it when its notes mention it (its image number, its id or title, or a word for footage), else the
+    about it when a sentence of its notes names the clip (names_clip: its id, its title or its exact image number),
+    else the
     mechanical reason this code can tell: the planner did not run, it placed the clip and a later rule replaced it
     (scene_planner.last_footage_trace), it placed it and a later stage replaced it, or it returned no placement,
     with whether any beat's line shares a word with the clip's own record and how the clip's length compares with
@@ -291,9 +312,9 @@ def unused_records(credits: List[Dict[str, Any]], scenes: List[Path], beats: Lis
         offered = f in (trace.get("offered") or [])
         rec["offered"] = offered
         n = (trace.get("image") or {}).get(f)
-        names = [x.lower() for x in (f"image {n}" if n else "", str(rec["id"]), str(rec["title"])) if x]
+        rec["kind"] = footage_kind(c)
         said = [x for x in _sentences(trace.get("notes") or "")
-                if any(nm in x.lower() for nm in names) or any(w in x.lower() for w in FOOTAGE_WORDS)]
+                if names_clip(x, str(rec["id"]), str(rec["title"]), n)]
         if said:
             rec["planner_said"] = said[:3]
         picked = (trace.get("picked") or {}).get(f) or []

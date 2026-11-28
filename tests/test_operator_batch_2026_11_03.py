@@ -174,7 +174,9 @@ def test_a_reel_master_ends_on_the_bridge_and_loops_into_its_first_frame(tmp_pat
     master, vo_dur = _render(tmp_path)
     rec = json.loads(master.with_suffix(".composition.json").read_text(encoding="utf-8"))["end_card"]
     assert rec["variant"] == end_card.LOOP_VARIANT and rec["duration_s"] == end_card.LOOP_SECONDS
-    assert rec["text"] is None and rec["line"] is False and rec["lines"] == []          # no share line
+    # re-stated 2026-11-28 (operator decision, clean loop): no share line and no FOLLOW, text "" with the rule
+    assert rec["text"] == "" and rec["line"] is False and rec["lines"] == []          # no share line
+    assert rec["follow"] is False and rec["follow_rule"] == end_card.LOOP_FOLLOW_RULE
     assert end_card.seam_problems(rec) == []
     assert _probe_duration(master) == pytest.approx(vo_dur + end_card.LOOP_SECONDS, abs=0.1)
     # the last delivered frame is one step short of frame 0: the loop closes

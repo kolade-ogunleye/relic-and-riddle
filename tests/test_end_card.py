@@ -206,7 +206,9 @@ def test_a_carded_master_passes_the_release_media_checks(tmp_path, monkeypatch):
     manifest = json.loads(master.with_suffix(".composition.json").read_text(encoding="utf-8"))
     # item 1 (2026-11-03): the Reel ends on the loop bridge, not the end card (was end_card.VARIANT)
     assert manifest["end_card"]["variant"] == end_card.LOOP_VARIANT and manifest["end_card"]["start_s"] == pytest.approx(vo_dur)
-    assert manifest["end_card"]["duration_s"] == end_card.LOOP_SECONDS and manifest["end_card"]["text"] is None
+    # re-stated 2026-11-28 (operator decision, clean loop): the bridge draws no element and says so: text "", the rule
+    assert manifest["end_card"]["duration_s"] == end_card.LOOP_SECONDS and manifest["end_card"]["text"] == ""
+    assert manifest["end_card"]["follow"] is False and manifest["end_card"]["follow_rule"] == end_card.LOOP_FOLLOW_RULE
     assert not list(tmp_path.glob("*_body.mkv")) and not list(tmp_path.glob("*_programme.wav"))   # passes cleaned up
     assert not list(tmp_path.glob("*_frame0.png")) and not list(tmp_path.glob("*_card_bg.png"))
     import subprocess

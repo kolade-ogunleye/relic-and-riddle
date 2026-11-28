@@ -9462,7 +9462,7 @@ def pick_reference(feet: float) -> tuple[str, float, str] | None:
 
 
 def render_scale(fact: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT,
-                 drawing_floor: float | None = None) -> Path | None:
+                 drawing_floor: float | None = None, evidence: list | None = None) -> Path | None:
     """The subject's size against a familiar landmark, to true proportion. 9:16 (2026-11-01 review, 5/10
     before): a depth is a shaft drilled down from a ground line with the landmark standing on its floor, a height
     a block risen beside the landmark on a shared baseline; the landmark is drawn as its silhouette, and one
@@ -9472,7 +9472,9 @@ def render_scale(fact: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     `drawing_floor` (design-freeze lane A cycle 1, r8 AD R3): the DRAWING alone (rulers, subject, landmark and their
     figures; no subject line, heading figure or meaning, which a carousel slide sets in its own copy) composed for a
     canvas of `width` x `height` (the slide's art box), every label at `drawing_floor` px or more (the carousel's
-    TYPE_FLOOR, diagram_label_floor): never a video poster shrunk into a slide (labels fell to ~19 px)."""
+    TYPE_FLOOR, diagram_label_floor): never a video poster shrunk into a slide (labels fell to ~19 px).
+    `evidence` (freeze cycle 7, M4): the run's signed figures (visual_engine.evidence_figures of its payload); a derived
+    figure is drawn only where they sign it (derived_figure_faults); None signs none."""
     feet = fact["value"] * (3.28084 if fact["unit"] == "m" else 1.0)
     ref = pick_reference(feet) if feet > 0 else None
     if ref is None:
@@ -9486,11 +9488,13 @@ def render_scale(fact: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     ref_label, ref_feet, _ = ref
     depth = fact.get("dimension") == "depth"
     feed = _FEED_PX.set(FEED_MIN_DELIVERED * width / FEED_PHONE_PT)   # landmark prototype: the least feed detail
+    signed = _SCALE_EVIDENCE.set(list(evidence) if evidence is not None else None)
     try:
         if width < height or drawing_floor is not None:
             return _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, height, drawing_floor)
         return _render_scale_wide(fact, feet, ref_label, ref_feet, depth, out, width, height)
     finally:
+        _SCALE_EVIDENCE.reset(signed)
         _FEED_PX.reset(feed)
 
 
@@ -10243,6 +10247,48 @@ def derived_plate(plate: Any, rec: Mapping[str, Any] | None) -> Any:
     return plate
 
 
+# Freeze cycle 7 (maps M4, panel 8 AD-P8-02: Wieliczka's "ABOUT 181 M" = 327 - 146.5 was drawn on the bracket with the
+# pyramid unnamed on the drawing). Lander's ruling: a scale graphic's comparison object is named on the drawing
+# whenever its figure is shown; a DERIVED figure (one the run's facts do not state) is shown only where the run's
+# evidence signs it (the one figure check every surface uses: visual_engine.evidence_faults / figure_gate.figure_faults
+# against evidence_figures), else not drawn and recorded (withhold_derived). The evidence is the run's signed figures,
+# handed to render_scale (`evidence`); a drawing given none signs no derived figure. A depth's derived difference stands
+# on the drawing's bracket beside the landmark, so it is shown only where the landmark is NAMED on the drawing too (the
+# slide drawing's legend row; the video drawing states the landmark in its line of meaning only). A height's landmark
+# figure is set with the landmark's name on its referent note (landmark_note); with no place for the named note, the
+# figure is not set on the drawing (recorded) and the line of meaning states it with its name.
+SCALE_NAMED = "reference_named"     # the `labelled` role: the landmark's NAME is drawn on the drawing
+_SCALE_EVIDENCE: _ctxvars.ContextVar = _ctxvars.ContextVar("scale_evidence", default=None)
+
+
+def landmark_note(ref_label: str, note: str) -> str:
+    """The landmark's referent note with its name first ("STATUE OF LIBERTY, GROUND TO TORCH TIP"): the figure it sits
+    under then names what it measures and of what (freeze cycle 7, M4)."""
+    name = ref_label.split(" (")[0].upper()
+    return f"{name}, {note.upper()}" if note else name
+
+
+def derived_figure_faults(rec: Mapping[str, Any] | None, depth: bool, labelled) -> list[str]:
+    """Why a scale drawing's derived figure may not be shown (freeze cycle 7, M4; [] when it may): unsigned by the
+    run's evidence (render_scale's `evidence`), or, on a depth, its landmark not named on the drawing. A word form that
+    states no number ("NEARLY LEVEL", "nearly the same") states no figure to sign."""
+    if not rec or not str(rec.get("shown") or "").strip():
+        return []
+    out = []
+    signed = _SCALE_EVIDENCE.get()
+    text = str(rec.get("text") or "")
+    if signed is None:
+        out.append(f"the run's evidence does not sign it ({text!r}: the drawing was given no signed figures)")
+    else:
+        from . import figure_gate
+        faults = figure_gate.figure_faults(text, signed)
+        if faults:
+            out.append("the run's evidence does not sign it (" + "; ".join(faults) + ")")
+    if depth and SCALE_NAMED not in labelled:
+        out.append("its comparison object, the landmark, is not named on the drawing")
+    return out
+
+
 def withhold_derived(surface: str, rec: Mapping[str, Any], faults: Sequence[str]) -> None:
     """A derived figure the ruling does not allow on this drawing, recorded on the omission ledger."""
     from .figures import DERIVED_RULE
@@ -10979,7 +11025,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
                                                               "the shaft"}
             if leg:
                 plates += leg
-                labelled.add("reference")
+                labelled.update(("reference", SCALE_NAMED))   # its legend row: the name, then the figure
         elif drawing:
             fig_pl, rows_n, tick_d, rec_n = None, [], None, {"reason": "the slide draws the depth alone"}
         else:
@@ -11075,7 +11121,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         ref_top = base_y - ref_feet * px_ft
         reach = max(crown_reach(ref_label) * ref_feet * px_ft, 6)
         tick_r, tick_l = ref_cx + reach, ref_cx - reach          # just right / left of the landmark's top
-        note = reference_note(ref_label)
+        note = landmark_note(ref_label, reference_note(ref_label))   # freeze cycle 7 (M4): named with its figure
         LAST_REFERENT_NOTE.clear()
         taken = [pl.box for _n, pl in plates if not getattr(pl, "empty", False)]
         c_box = (x0, top, label_x1, base_y - 4)
@@ -11094,10 +11140,29 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         fig_pl, rows_n, tick, rec_n = referent_block(ground, landmark_text(ref_label, ref_feet, unit), f_blk, 2, note,
                                                      max(SCALE_REFERENT_NOTE_PX, floor), tick_r, tick_l, ref_top, 1.0,
                                                      clear_n)
+        name_only = landmark_note(ref_label, "")
+        if fig_pl is not None and not rows_n and note != name_only:
+            # freeze cycle 7 (M4): the named note has no place; the name alone, the referent note refused (recorded)
+            got = referent_block(ground, landmark_text(ref_label, ref_feet, unit), f_blk, 2, name_only,
+                                 max(SCALE_REFERENT_NOTE_PX, floor), tick_r, tick_l, ref_top, 1.0, clear_n)
+            if got[1]:
+                log.warning("Scale: the referent note %r is refused: %s.", note, rec_n.get("reason"))
+                record_drop(surface_of("scale", out), f"the referent note {note.upper()}", SCALE_DROP_RULE,
+                            str(rec_n.get("reason") or "no form holds it") + "; the landmark is named alone")
+                fig_pl, rows_n, tick, rec_n = got
+                note = name_only
         LAST_REFERENT_NOTE.update(rec_n)
+        if fig_pl is not None and not rows_n:
+            # freeze cycle 7 (M4): the figure is never set unnamed; the line of meaning states it with its name
+            record_drop(surface_of("scale", out), f"the landmark's figure {landmark_text(ref_label, ref_feet, unit)}",
+                        SCALE_DROP_RULE, "the landmark's name has no place beside it on the drawing ("
+                        + str(rec_n.get("reason") or "no form holds the named note") + ")")
+            fig_pl = None
+            if not drawing:
+                labelled.add("reference")
         if fig_pl is not None:
             plates.append(("ref_label", fig_pl))
-            labelled.add("reference")
+            labelled.update(("reference", SCALE_NAMED))
             bracket = tick                                     # (x_from, y, x_to): the hairline tick
             plates += [(f"ref_note{k}", plan_text(ground, xy, ln, f, brand.STONE_LT, "ls", track=1))
                        for k, (ln, xy, f) in enumerate(rows_n)]
@@ -11110,7 +11175,12 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
     # is laid out again without it and the omission recorded.
     if depth and not landmark:
         bracket = None
-    if derive and statement["derivation"] is not None and not drawing:
+    m4 = derived_figure_faults(statement["derivation"], depth, labelled) if derive else []
+    if m4:   # freeze cycle 7 (M4): unsigned, or its landmark unnamed on the drawing: laid out again without it
+        withhold_derived(surface_of("scale", out), statement["derivation"], m4)
+        return _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, height, drawing_floor,
+                                      derive=False, landmark=landmark)
+    if derive and statement["derivation"] is not None and (not drawing or not depth):
         from .figures import derivation_faults
         d_faults = derivation_faults(statement["derivation"], labelled)
         if d_faults:
@@ -11446,7 +11516,7 @@ def _render_scale_wide(fact: dict[str, Any], feet: float, ref_label: str, ref_fe
         lab_cx = max((shaft[0] + shaft[1]) / 2, rule_x + 16 + tracked_width(blk_text, f_subj, S(1)) / g.k / 2)
         ann.append(("block_label", blk_text, f_subj, brand.GOLD, lab_cx, base_y - blk_h - 18, "ms"))
         ref_top = base_y - ref_feet * px_ft
-        note = reference_note(ref_label)             # round 4: what the landmark's figure measures (set below with
+        note = landmark_note(ref_label, reference_note(ref_label))   # round 4 / freeze c7 M4 (named), set below with
         #                                              its figure, referent_block, once the other words are placed)
         for j, (ft, text) in enumerate(height_ruler(max(feet, ref_feet), unit)):
             ann.append((f"ruler{j}", text, f_rule, brand.STONE_LT, rule_x - 14,
@@ -11597,10 +11667,28 @@ def _render_scale_wide(fact: dict[str, Any], feet: float, ref_label: str, ref_fe
         fig_pl, rows_n, tick, rec_n = referent_block(final, landmark_text(ref_label, ref_feet, unit), f_blk, S(1), note or "", own,
                                                      X(ref_cx) + reach, X(ref_cx) - reach, Y(ref_top), g.k,
                                                      clear_w, S(1))
+        name_only = landmark_note(ref_label, "")
+        if note and fig_pl is not None and not rows_n and note != name_only:
+            # freeze cycle 7 (M4): the named note has no place; the name alone, the referent note refused (recorded)
+            got = referent_block(final, landmark_text(ref_label, ref_feet, unit), f_blk, S(1), name_only, own,
+                                 X(ref_cx) + reach, X(ref_cx) - reach, Y(ref_top), g.k, clear_w, S(1))
+            if got[1]:
+                log.warning("Scale: the referent note %r is refused: %s.", note, rec_n.get("reason"))
+                record_drop(surface_of("scale", out), f"the referent note {note.upper()}", SCALE_DROP_RULE,
+                            str(rec_n.get("reason") or "no form holds it") + "; the landmark is named alone")
+                fig_pl, rows_n, tick, rec_n = got
+                note = name_only
         LAST_REFERENT_NOTE.update(rec_n)
+        if fig_pl is not None and not rows_n and note:
+            # freeze cycle 7 (M4): the figure is never set unnamed; the line of meaning states it with its name
+            record_drop(surface_of("scale", out), f"the landmark's figure {landmark_text(ref_label, ref_feet, unit)}",
+                        SCALE_DROP_RULE, "the landmark's name has no place beside it on the drawing ("
+                        + str(rec_n.get("reason") or "no form holds the named note") + ")")
+            fig_pl = None
+            labelled.add("reference")
         if fig_pl is not None:
             plates.append(("ref_label", fig_pl))
-            labelled.add("reference")
+            labelled.update(("reference",) + ((SCALE_NAMED,) if note else ()))
             tick_px.append(tick)
             plates += [(f"ref_note{k}", plan_text(final, xy, ln, f, brand.STONE_LT, "ls", track=S(1)))
                        for k, (ln, xy, f) in enumerate(rows_n)]
@@ -11614,6 +11702,10 @@ def _render_scale_wide(fact: dict[str, Any], feet: float, ref_label: str, ref_fe
                         str(rec_n.get("reason") or "no form holds it"))
     if depth and not any(n_ == "bracket" for n_, _ in plates):
         bracket = None           # review D4: a bracket never stands without its figure (withheld or no place)
+    m4 = derived_figure_faults(statement["derivation"], depth, labelled) if derive else []
+    if m4:   # freeze cycle 7 (M4): unsigned, or its landmark unnamed on the drawing (see the 9:16 renderer)
+        withhold_derived(surface_of("scale", out), statement["derivation"], m4)
+        return _render_scale_wide(fact, feet, ref_label, ref_feet, depth, out, width, height, derive=False)
     if derive and statement["derivation"] is not None:   # the ruling, on THIS drawing (see the 9:16 renderer)
         from .figures import derivation_faults
         d_faults = derivation_faults(statement["derivation"], labelled)
@@ -14634,7 +14726,10 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
         jobs.append(("timeline", lambda: render_timeline(payload["timeline"], work_dir / "graphic_timeline.mp4", width=width,
                                                          height=height, photo=photo)))
     if payload.get("scale_fact"):
-        jobs.append(("scale", lambda: render_scale(payload["scale_fact"], work_dir / "graphic_scale.mp4", width=width, height=height)))
+        from .visual_engine import evidence_figures   # freeze cycle 7 (M4): a derived figure only where signed
+        signed_ev = evidence_figures(payload)
+        jobs.append(("scale", lambda: render_scale(payload["scale_fact"], work_dir / "graphic_scale.mp4", width=width,
+                                                   height=height, evidence=signed_ev)))
     def _run_job(name, job):
         from .checkpoints import Checkpoints, file_inputs
         from .lineage import sidecar

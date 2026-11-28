@@ -4132,8 +4132,13 @@ def current_poster(output_dir: Path, poster: Path, payload: dict[str, Any] | Non
     import hashlib
     stamp = graphics.stamp()
     # the cache key: the brand and its tokens, the drawing code, and what is drawn (the signed field, its size)
+    evidence = None
+    if kind == "scale":   # freeze cycle 7 (M4): a derived figure is drawn only where the run's evidence signs it
+        from .visual_engine import evidence_figures
+        evidence = evidence_figures(payload or {})
     what = hashlib.sha256(json.dumps([spec, list(size), narration if kind == MAP_KIND else ""]
-                                     + ([floor] if floor is not None else []), sort_keys=True,
+                                     + ([floor] if floor is not None else [])
+                                     + ([[repr(f) for f in evidence]] if evidence is not None else []), sort_keys=True,
                                      default=str).encode("utf-8")).hexdigest()
     key = stamp["brand"][:12] + stamp["code"][:12] + what[:12]
     out = Path(output_dir) / REDRAWN_DIR / key / f"graphic_{kind}.mp4"
@@ -4156,7 +4161,10 @@ def current_poster(output_dir: Path, poster: Path, payload: dict[str, Any] | Non
             if kind == MAP_KIND:
                 made = graphics.render_map(spec, out, width=size[0], height=size[1], narration=narration)
             elif floor is not None:
-                made = graphics.render_scale(spec, out, width=size[0], height=size[1], drawing_floor=floor)
+                made = graphics.render_scale(spec, out, width=size[0], height=size[1], drawing_floor=floor,
+                                             evidence=evidence)
+            elif evidence is not None:
+                made = graphics.render_scale(spec, out, width=size[0], height=size[1], evidence=evidence)
             else:
                 made = getattr(graphics, renderer)(spec, out, width=size[0], height=size[1])
     except Exception as e:  # noqa: BLE001  a drawing that cannot be redrawn is not shown (the photo slide stays)

@@ -3729,6 +3729,16 @@ class PipelineCoordinator:
             payload["footage_note"] = (f"🎥 {len(used_footage)} real footage clip(s) "
                                        f"({sum(c['place_specific'] for c in used_footage)} of the actual site): "
                                        + "; ".join(f"{c['provider']}: {c['source_url']}" for c in used_footage)) if used_footage else ""
+            # Freeze c6 opfb (F3): a curated clip offered and not placed says why (this attempt's plan; no model call)
+            from src.scene_planner import last_footage_trace
+            unused_footage = footage.unused_records(footage_credits, scenes, beats, last_footage_trace(), attempt)
+            payload["footage_unused"] = unused_footage
+            for rec in unused_footage:
+                log.info("Curated footage %s (%s) not used (attempt %d): %s", rec["id"], rec["title"], attempt,
+                         rec["reason"])
+            if unused_footage:
+                payload["footage_note"] = "\n".join(n for n in (payload["footage_note"],
+                                                                footage.unused_note(unused_footage)) if n)
             # A reference image of a named subject shown as its exact photo (src/scene_planner._show_reference) is
             # credited like any beat image (reliable depiction, 2026-11-02).
             on_screen = {str(Path(p)) for p in scenes}

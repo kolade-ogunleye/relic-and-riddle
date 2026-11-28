@@ -58,3 +58,88 @@ def test_the_bridge_reads_its_held_frame_through_that_output():
     assert 'held_frame_output("[v_last]", last)' in src
     args = video_composer.held_frame_output("[v_last]", Path("x.png"))
     assert args[args.index("-fps_mode") + 1] == "passthrough" and "-frames:v" not in args
+
+
+# ------------------------------------------------------------------------------------------------ F3 curated footage
+def _plan_fixture(tmp_path, monkeypatch, picks, notes, n_clips=1):
+    import json
+
+    from src import scene_planner
+    from src.models import ScenePlan
+    stills = []
+    for k in range(3):
+        p = tmp_path / f"s{k}.jpg"
+        Image.new("RGB", (10, 10), (k * 40, 0, 0)).save(p)
+        stills.append(p)
+    clips = []
+    for k in range(n_clips):
+        c = tmp_path / f"footage_{k + 1:02d}.mp4"
+        c.write_bytes(b"0")
+        Image.new("RGB", (10, 10)).save(c.with_suffix(".jpg"))
+        c.with_suffix(".json").write_text(json.dumps({"place_specific": True}), encoding="utf-8")
+        clips.append(c)
+    beats = [{"start": i * 3.0, "end": (i + 1) * 3.0, "text": t}
+             for i, t in enumerate(("Why does Roman concrete endure", "At the Pantheon in Rome",
+                                    "The volcanic ash reacts with seawater", "Two thousand years later"))]
+    monkeypatch.setattr(scene_planner, "claude_available", lambda: True)
+    monkeypatch.setattr(scene_planner.free_llm, "enabled", lambda: False)
+    monkeypatch.setattr(scene_planner, "structured_call", lambda *a, **k: ScenePlan(images=picks, notes=notes))
+    chosen, durations, got_notes = scene_planner.plan_scenes(beats, stills + clips)
+    credits = [{"file": str(c), "id": "PompeiiAndVesuvius", "title": "Pompeii And Vesuvius", "duration": 505.7,
+                "place_specific": True, "description": "An actual eruption of Mt Vesuvius and the ruins of Pompeii"}
+               for c in clips]
+    return beats, chosen, credits, scene_planner.last_footage_trace()
+
+
+def test_a_clip_the_planner_did_not_place_says_so_with_the_mechanical_reason(tmp_path, monkeypatch):
+    from src import footage
+    monkeypatch.setattr(footage, "probe", lambda p: {"width": 640, "height": 480, "duration": 8.4})
+    beats, chosen, credits, trace = _plan_fixture(tmp_path, monkeypatch, [1, 2, 3, 1], "Opened on the dome.")
+    assert trace["offered"] == [credits[0]["file"]] and trace["image"][credits[0]["file"]] == 4
+    assert trace["planned"] is True and not trace["picked"]
+    recs = footage.unused_records(credits, chosen, beats, trace)
+    assert len(recs) == 1
+    r = recs[0]
+    assert (r["id"], r["title"], r["clip_s"], r["source_duration_s"], r["place_specific"], r["offered"]) == (
+        "PompeiiAndVesuvius", "Pompeii And Vesuvius", 8.4, 505.7, True, True)
+    assert r["reason"].startswith("the planner returned no placement for it")
+    assert "no beat's line shares a word with its own record" in r["reason"]   # no beat says Vesuvius or Pompeii
+    assert "planner_said" not in r
+    note = footage.unused_note(recs)
+    assert note.startswith("🎥 Curated clip(s) not used: Pompeii And Vesuvius (PompeiiAndVesuvius, 8.4 s)")
+
+
+def test_the_planners_own_words_about_the_clip_are_carried(tmp_path, monkeypatch):
+    from src import footage
+    monkeypatch.setattr(footage, "probe", lambda p: {"duration": 8.4})
+    notes = "Opened on the dome. Skipped Image 4, the Vesuvius film, since no line is about Pompeii."
+    beats, chosen, credits, trace = _plan_fixture(tmp_path, monkeypatch, [1, 2, 3, 1], notes)
+    r = footage.unused_records(credits, chosen, beats, trace)[0]
+    assert r["planner_said"] == ["Skipped Image 4, the Vesuvius film, since no line is about Pompeii."]
+    assert r["reason"].startswith("the planner's notes: Skipped Image 4")
+
+
+def test_a_clip_placed_then_replaced_by_a_rule_names_the_rule(tmp_path, monkeypatch):
+    from src import footage
+    monkeypatch.setattr(footage, "probe", lambda p: {"duration": 8.4})
+    # the planner opens on the clip: the opening shot is a photograph, so the rule replaces it there
+    beats, chosen, credits, trace = _plan_fixture(tmp_path, monkeypatch, [4, 1, 2, 3], "n")
+    assert trace["picked"] == {credits[0]["file"]: [1]}
+    assert trace["replaced"] == [{"file": credits[0]["file"], "beat": 1, "step": "the opening shot is a photograph"}]
+    r = footage.unused_records(credits, chosen, beats, trace)[0]
+    assert r["reason"] == ("the planner placed it on beat 1; a later rule replaced it there: the opening shot is a "
+                           "photograph")
+
+
+def test_a_placed_clip_has_no_record_and_the_trace_does_not_change_the_plan(tmp_path, monkeypatch):
+    from src import footage
+    monkeypatch.setattr(footage, "probe", lambda p: {"duration": 8.4})
+    beats, chosen, credits, trace = _plan_fixture(tmp_path, monkeypatch, [1, 4, 2, 3], "n")
+    assert Path(credits[0]["file"]) in [Path(c) for c in chosen]
+    assert footage.unused_records(credits, chosen, beats, trace) == [] and footage.unused_note([]) == ""
+
+
+def test_the_run_records_the_unused_clip_where_the_review_card_reads_footage():
+    src = inspect.getsource(__import__("main").PipelineCoordinator)
+    assert "footage.unused_records(footage_credits, scenes, beats, last_footage_trace(), attempt)" in src
+    assert 'payload["footage_unused"] = unused_footage' in src and "footage.unused_note(unused_footage)" in src

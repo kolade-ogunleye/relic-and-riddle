@@ -197,6 +197,20 @@ FOLLOW_TRACK = 0.12      # the follow line's letter spacing, as a share of its s
 # the lightest and darkest of the pictures it sits on and every full-opacity frame is measured; under LOOP_FOLLOW_MIN
 # the bridge is shipped without it (the review card says so).
 LOOP_FOLLOW = "FOLLOW"
+# Operator decision 2026-11-28 (dev run c6, ending study option E1, C:	mp\qf-scratch-c6\capstudy study 2): the Reel
+# ends on the clean loop: the last shot crossfades into the opening frame and the bridge draws NO FOLLOW (it was up
+# 0.533 s against the 0.706 s its reading needs, sat on a pill-shaped plate, and overlapped the incoming opening
+# caption for 600 ms). LOOP_FOLLOW_ON is the declared switch, off; the FOLLOW drawing below stays reachable behind it
+# (follow=True, its own tests) for the designed end card under study. config.LOOP_FOLLOW_OVERLAY can only turn it off.
+LOOP_FOLLOW_ON = False
+LOOP_FOLLOW_RULE = "operator decision 2026-11-28: clean loop"
+
+
+def follow_requested() -> bool:
+    """Whether the Reel's loop bridge asks for its FOLLOW: LOOP_FOLLOW_ON (off by the operator decision of
+    2026-11-28) and the environment's config.LOOP_FOLLOW_OVERLAY."""
+    from . import config
+    return bool(LOOP_FOLLOW_ON) and bool(config.LOOP_FOLLOW_OVERLAY)
 LOOP_FOLLOW_SIZE = 64
 LOOP_FOLLOW_FRAMES = (6, 8)
 # LOOP_FOLLOW_RISE: px it rises while it comes in, the end card's follow line's (motion.rise_m; SYS-E-1)
@@ -227,10 +241,13 @@ def end_card_record(master, fallback: bool = False) -> Optional[Dict[str, Any]]:
     if not isinstance(card, dict):
         return None
     # The share line's fallback only matters where a line is drawn: the loop bridge (no line) never shows it.
+    # An empty text is a bridge that draws no element (the clean loop, LOOP_FOLLOW_RULE): no line, no fallback
     out = {"variant": card.get("variant"), "start_s": card.get("start_s"), "duration_s": card.get("duration_s"),
-           "text": card.get("text"), "fallback": bool(fallback) and card.get("text") is not None}
+           "text": card.get("text"), "fallback": bool(fallback) and bool(card.get("text"))}
     if isinstance(card.get("note"), dict):   # the loop bridge's render-time gate failed (check_loop_bridge)
         out["note"] = card["note"]
+    if card.get("follow_rule"):   # the clean loop (operator decision 2026-11-28): no FOLLOW, by rule
+        out.update(follow=False, follow_rule=card["follow_rule"])
     if card.get("follow") or card.get("follow_skipped"):   # QF-83: whether the bridge asked for the follow
         out.update(follow=bool(card.get("follow")), fallback=False if card.get("follow") else out["fallback"])
         if card.get("follow_skipped"):

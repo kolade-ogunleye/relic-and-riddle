@@ -3777,7 +3777,7 @@ class PipelineCoordinator:
             t0 = time.perf_counter()
             render_checkpoint = Checkpoints(run_dir / "stage_cache" / "render")
             from src.script_engine import end_card_share
-            from src.end_card import LOOP_LINE, end_card_note, end_card_record
+            from src.end_card import LOOP_LINE, end_card_note, end_card_record, follow_requested
             # The share line (end_card.LOOP_LINE draws it on the loop bridge; off since 2026-11-03): non-empty, it
             # also tells the composer to end the Reel on the bridge.
             card_share, card_fallback = end_card_share(payload)
@@ -3812,7 +3812,7 @@ class PipelineCoordinator:
                              "presentation": policy_inputs(scenes),
                              "media": file_inputs([*scenes, render_schedule["voice"], render_schedule["bed"]]), "words": render_words,
                              "durations": render_durations, "emphasis": payload.get("emphasis_words"), "end_card": card_key,
-                             "loop_follow_overlay": bool(config.LOOP_FOLLOW_OVERLAY),   # QF-83: drawn into the master
+                             "loop_follow_overlay": follow_requested(),   # QF-83 (clean loop 2026-11-28): drawn into the master
                              "grade_bias": (payload.get("art_direction") or {}).get("grade_bias") or 0.0,  # part of the master
                              "rules": file_inputs([Path("src/video_composer.py"), Path("src/end_card.py"), Path("src/config.py"),
                                                    Path("src/encoding.py"), Path("src/encoded_audio.py"), Path("src/delivery_profiles.py"),

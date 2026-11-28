@@ -28,13 +28,23 @@ def _source_default(name: str, tmp_path: Path, value: str | None = None):
     return eval(out.stdout.strip().splitlines()[-1])
 
 
-def test_shorts_and_the_follow_are_on_unless_set_false(tmp_path):
+def test_shorts_are_on_and_the_follow_is_off_unless_switched_on(tmp_path, monkeypatch):
+    """Shorts on unless set false (QF-83). The FOLLOW: re-stated 2026-11-28 (operator decision, clean loop; it was on
+    by default from 2026-11-10): off by default, and the declared switch end_card.LOOP_FOLLOW_ON gates it, so an
+    environment still saying LOOP_FOLLOW_OVERLAY=true does not draw it."""
     assert _source_default("YOUTUBE_SHORTS", tmp_path) is True
-    assert _source_default("LOOP_FOLLOW_OVERLAY", tmp_path) is True
+    assert _source_default("LOOP_FOLLOW_OVERLAY", tmp_path) is False
     assert _source_default("YOUTUBE_SHORTS", tmp_path, "false") is False       # an explicit setting still wins
-    assert _source_default("LOOP_FOLLOW_OVERLAY", tmp_path, "false") is False
+    assert _source_default("LOOP_FOLLOW_OVERLAY", tmp_path, "true") is True
     example = (ROOT / ".env.example").read_text(encoding="utf-8")
-    assert "\nYOUTUBE_SHORTS=true\n" in example and "\nLOOP_FOLLOW_OVERLAY=true\n" in example
+    assert "\nYOUTUBE_SHORTS=true\n" in example and "\nLOOP_FOLLOW_OVERLAY=false\n" in example
+    assert end_card.LOOP_FOLLOW_ON is False and end_card.LOOP_FOLLOW_RULE == "operator decision 2026-11-28: clean loop"
+    monkeypatch.setattr(config, "LOOP_FOLLOW_OVERLAY", True)
+    assert end_card.follow_requested() is False                 # the env alone cannot turn it on
+    monkeypatch.setattr(end_card, "LOOP_FOLLOW_ON", True)
+    assert end_card.follow_requested() is True                  # the designed end card under study: reachable
+    monkeypatch.setattr(config, "LOOP_FOLLOW_OVERLAY", False)
+    assert end_card.follow_requested() is False                 # and the env can still turn it off
 
 
 def test_a_default_dry_run_posts_a_short(db, monkeypatch, tmp_path):
@@ -159,16 +169,20 @@ def test_a_measured_follow_under_the_floor_is_a_gate_problem():
 
 
 def test_the_composer_asks_for_the_follow_and_the_master_keys_on_it():
+    # re-stated 2026-11-28 (clean loop): both ask end_card.follow_requested(), the switch and the setting together
     import inspect
 
     import main
     from src.video_composer import VideoComposer
     src = inspect.getsource(VideoComposer._render_with_loop_bridge)
-    assert '"follow": bool(config.LOOP_FOLLOW_OVERLAY)' in src
-    assert '"loop_follow_overlay": bool(config.LOOP_FOLLOW_OVERLAY)' in inspect.getsource(main.PipelineCoordinator)
+    assert '"follow": card_mod.follow_requested()' in src
+    assert '"loop_follow_overlay": follow_requested()' in inspect.getsource(main.PipelineCoordinator)
 
 
-def test_a_composed_reel_ends_on_the_bridge_with_its_follow(tmp_path, monkeypatch):
+@pytest.mark.parametrize("follow", [True, False], ids=["follow switched on", "clean loop (default)"])
+def test_a_composed_reel_ends_on_the_bridge_with_its_follow(tmp_path, monkeypatch, follow):
+    """With the switch on (the designed end card under study), the bridge draws its FOLLOW. By default (operator
+    decision 2026-11-28, clean loop) it draws none: the record says follow false, text empty, and the rule."""
     import shutil
 
     import soundfile as sf
@@ -176,7 +190,9 @@ def test_a_composed_reel_ends_on_the_bridge_with_its_follow(tmp_path, monkeypatc
         pytest.skip("FFmpeg is required to render a master")
     from src.audio_engine import AudioEngine
     from src.video_composer import VideoComposer
-    monkeypatch.setattr(config, "LOOP_FOLLOW_OVERLAY", True)
+    monkeypatch.setattr(config, "LOOP_FOLLOW_OVERLAY", True)   # a host .env that still says true
+    if follow:
+        monkeypatch.setattr(end_card, "LOOP_FOLLOW_ON", True)
     sr, vo_dur = 48000, 2.0
     t = np.arange(int(sr * vo_dur)) / sr
     voice = tmp_path / "voiceover.wav"
@@ -196,6 +212,14 @@ def test_a_composed_reel_ends_on_the_bridge_with_its_follow(tmp_path, monkeypatc
     VideoComposer().compose_video(scenes, voice, bed, words, vo_dur, master, durations=[1.0, 1.0],
                                   end_card="Send this to the codebreaker you know.")
     card = json.loads(master.with_suffix(".composition.json").read_text(encoding="utf-8"))["end_card"]
+    if not follow:
+        assert card["variant"] == end_card.LOOP_VARIANT and card["duration_s"] == end_card.LOOP_SECONDS
+        assert card["follow"] is False and card["text"] == "" and card["follow_rule"] == end_card.LOOP_FOLLOW_RULE
+        assert "follow_box" not in card and card.get("reading") is None and card["contrast"] is None
+        record = end_card.end_card_record(master, fallback=True)
+        assert record["follow"] is False and record["follow_rule"] == end_card.LOOP_FOLLOW_RULE
+        assert record["fallback"] is False and end_card.end_card_note(record) is None
+        return
     assert card["variant"] == end_card.LOOP_VARIANT and card["text"] == "FOLLOW" and card["follow"] is True
     assert card["contrast"] >= end_card.LOOP_FOLLOW_MIN
     record = end_card.end_card_record(master)

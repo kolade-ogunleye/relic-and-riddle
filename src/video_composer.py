@@ -8122,14 +8122,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         and on the longest crossfade (record: still_fallback, the first gate's problems); only if that fails too does
         the Reel end at the narration. `motion`: loop_motion's push through the seam.
         Returns what the bridge measured, for the record."""
-        from . import config
         from . import end_card as card_mod
         stem = output_mp4_path.parent / output_mp4_path.stem
         body, audio = Path(f"{stem}_body.mkv"), Path(f"{stem}_programme.wav")
         last, first = Path(f"{stem}_card_bg.png"), Path(f"{stem}_frame0.png")
         total = vo_dur + card_mod.LOOP_SECONDS
         inter_encoder = _get_intermediate_video_encoder()
-        kw: Dict[str, Any] = {"line": card_mod.LOOP_LINE, "follow": bool(config.LOOP_FOLLOW_OVERLAY), **(motion or {})}
+        # the clean loop (operator decision 2026-11-28, end_card.LOOP_FOLLOW_ON): FOLLOW only when it is switched on
+        kw: Dict[str, Any] = {"line": card_mod.LOOP_LINE, "follow": card_mod.follow_requested(), **(motion or {})}
         fallback: Optional[List[str]] = None
         follow_dropped: str | None = None
         try:
@@ -8212,6 +8212,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                "duration_s": card_mod.LOOP_SECONDS, "text": stats.get("text")}
         if fallback:
             out["still_fallback"] = fallback   # why the bridge with the push was not used
+        if not kw.get("follow") and not follow_dropped and not card_mod.LOOP_LINE:
+            # the clean loop: the record says the bridge draws no element, by the operator's rule
+            out.update(follow=False, text="", follow_rule=card_mod.LOOP_FOLLOW_RULE)
         if follow_dropped:   # QF-83: asked for, gated out; the review card says so (end_card.end_card_note)
             out["follow_skipped"] = f"the bridge with it would not pass its gate ({follow_dropped})"
         return out

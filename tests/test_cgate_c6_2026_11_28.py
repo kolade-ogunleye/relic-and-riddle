@@ -387,3 +387,27 @@ def test_a_hand_over_on_a_frame_is_read_on_the_burst_the_master_shows_on_either_
     wrong = "frame_rate" if clock == "avtb" else "avtb"
     w = video_qa.caption_contrast(master, ass, tmp_path / "out2", clock=wrong)
     assert any("1.0" in f for f in video_qa.caption_findings(w))   # the other clock misreads the hand-over
+
+
+# ---------------------------------------------------------------- the review tools read a word from its reveal (item 6)
+def test_the_corpus_tools_count_a_word_read_from_its_reveal_not_from_its_burst(tmp_path):
+    import sys
+    from pathlib import Path
+    corpus = Path(__file__).resolve().parents[1] / "docs/reviews/freeze-system-2026-11-15/corpus"
+    sys.path.insert(0, str(corpus))
+    try:
+        import captions_c6
+    finally:
+        sys.path.remove(str(corpus))
+    captions_c6.FUTURE = vc._col_future().upper()
+    words = [{"word": w, "start": 0.3 * i, "dur": 0.25} for i, w in enumerate("Stone arches carry roofs".split())]
+    path = vc.VideoComposer().build_subtitles(words, tmp_path / "c.ass")
+    per_line: dict = {}
+    for start, _, body in _events(path):
+        y = re.search(r"\\pos\(([-\d.]+),([-\d.]+)\)", body).group(2)
+        per_line.setdefault(y, []).append([w for w, _, vis in captions_c6.parse_text(body) if vis])
+    first = list(per_line.values())[0]
+    assert first[0] == ["Stone"]                         # on the burst's first frame only the first word is read
+    for seq in per_line.values():                        # each line's read words only grow, one reveal at a time
+        assert all(len(a) <= len(b) for a, b in zip(seq, seq[1:])), seq
+    assert sorted(w for seq in per_line.values() for w in seq[-1]) == sorted(["Stone", "arches", "carry", "roofs"])

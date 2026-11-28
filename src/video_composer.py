@@ -403,6 +403,17 @@ def _run_ffmpeg(cmd: List[str]) -> subprocess.CompletedProcess:
     return res
 
 
+def held_frame_output(label: str, path: Path) -> List[str]:
+    """The output arguments that leave the LAST frame of `label` (the loop bridge's graded window, a few frames at the
+    narration's end) in `path`. Freeze c6 opfb (F4, 2026-11-28): with the default constant-rate sync, an image output
+    fed a window that starts late in the programme is padded from t=0 with copies of the window's first frame, and
+    `-frames:v` (1000) stopped it after 33.3 s of copies: on any Reel narrated longer than that the bridge held the
+    window's FIRST frame (the Roman run: body frame 1451 of 1456, 0.17 s back in time, a 12.4 step at the hand-over
+    against ~4 of normal motion). Passthrough writes only the window's own frames, each over the last (-update 1),
+    so the file left is the last body frame."""
+    return ["-map", label, "-fps_mode", "passthrough", "-update", "1", str(path)]
+
+
 # QF-134: delivered and judged video takes the production encoder on every machine, never a hardware probe's pick
 from .encoding import X264_ONE_THREAD, bounded_encode, delivery_video_encoder as _get_video_encoder
 from .encoding import delivery_intermediate_encoder as _get_intermediate_video_encoder
@@ -8125,7 +8136,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             _run_ffmpeg([*head,
                          "-map", "[v_final]", *inter_encoder, "-pix_fmt", "yuv420p",
                          "-r", str(VIDEO_FPS), "-t", f"{vo_dur:.3f}", str(body),
-                         "-map", "[v_last]", "-update", "1", "-frames:v", "1000", str(last),
+                         *held_frame_output("[v_last]", last),
                          "-map", "[a_final]", "-c:a", "pcm_s24le", "-ar", str(AUDIO_SAMPLE_RATE), "-ac", "2",
                          "-t", f"{total:.3f}", str(audio)])
             # The frame the loop lands on: the body's first, as delivered (graded, captioned, at its push-in start).

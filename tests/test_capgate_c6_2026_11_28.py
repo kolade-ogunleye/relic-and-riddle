@@ -527,3 +527,35 @@ def test_the_frame_reading_names_why_there_is_none():
     val, why = video_qa.caption_frame_reading(rgb, small)
     assert val is None and "px of glyph ink" in why
     assert video_qa.caption_frame_reading(rgb, cov)[1] is None
+
+
+@needs_ffmpeg
+def test_a_caption_ending_two_frames_after_the_picture_is_a_truncation(tmp_path):
+    """The end slack's upper bound (review, final check): one frame past the last picture frame is not on screen;
+    two or more is a truncated master and fails closed (CAPTION_END_SLACK_FRAMES)."""
+    assert video_qa.CAPTION_END_SLACK_FRAMES == 1
+    ass = tmp_path / "x_master_captions.ass"
+    ass.write_bytes(CASE.format(plate="&H200B0E12&", colour=ASS_BONE, ph=80).replace("0:00:01.00,CapBox",
+                    "0:00:01.04,CapBox").replace("0:00:01.00,CapText", "0:00:01.04,CapText").encode("utf-8"))
+    master = tmp_path / "x_master.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x404040:s=360x640:r=30:d=1", "-vf",
+                    f"subtitles='{video_qa._ffmpeg_path(ass)}':fontsdir='{video_qa._ffmpeg_path(config.FONTS_DIR)}'",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", "-pix_fmt", "yuv420p", str(master)],
+                   check=True, timeout=120)
+    with pytest.raises(RuntimeError, match="truncated master"):
+        video_qa.caption_contrast(master, ass, tmp_path / "out")
+
+
+def test_the_mask_draws_every_glyph_style_white():
+    """A glyph with no colour override is drawn in its style's colour; the masks make the glyph styles white (alpha
+    kept) so its full coverage is 255, as for every other glyph (review, final check: this could be switched off
+    unnoticed)."""
+    text = BADGE.format(badge="&H00F3EDE2&", plate=BADGE_PLATE).replace("Style: CapText,Anton,64,&H00F3EDE2&",
+                                                                        "Style: CapText,Anton,64,&H40F3EDE2&")
+    styles = {ln.split(",")[0]: ln.split(",")[3] for ln in video_qa._caption_mask_ass(text).splitlines()
+              if ln.startswith("Style:")}
+    assert styles["Style: CapText"] == "&H40FFFFFF&"
+    badge_styles = {ln.split(",")[0]: ln.split(",")[3] for ln in video_qa._badge_mask_ass(text).splitlines()
+                    if ln.startswith("Style:")}
+    assert badge_styles["Style: ReconBadge"] == "&H00FFFFFF&"
+

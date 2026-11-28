@@ -145,23 +145,52 @@ def line_target(fill) -> float:
     return min(tk("target") * tk("block.encode_margin"), ink_reach(fill))
 
 
-_FINDINGS: dict[str, dict] = {}
+_FINDINGS: dict[tuple, dict] = {}
 
 
 def palette_finding(fills) -> dict:
     """The active palette's colours that cannot reach the target x block.encode_margin even on the opaque INK block:
     {"palette", "short": [{"fill", "reach"}]}, logged once per palette (recorded once, not acted on per frame)."""
     from . import brand
-    key = brand.fingerprint() if hasattr(brand, "fingerprint") else "palette"
+    palette = brand.fingerprint() if hasattr(brand, "fingerprint") else "palette"
+    key = (palette, tuple(sorted({tuple(int(v) for v in f[:3]) for f in fills})))
     if key not in _FINDINGS:
         want = tk("target") * tk("block.encode_margin")
         short = sorted({tuple(int(v) for v in f[:3]) for f in fills if ink_reach(f) < want})
-        _FINDINGS[key] = {"palette": key, "short": [{"fill": list(f), "reach": round(ink_reach(f), 2)} for f in short]}
+        _FINDINGS[key] = {"palette": palette, "short": [{"fill": list(f), "reach": round(ink_reach(f), 2)} for f in short]}
         if short:
             import logging
             logging.getLogger(__name__).warning("palette finding: %s reach under %.2f on the INK block",
                                                 _FINDINGS[key]["short"], want)
     return _FINDINGS[key]
+
+
+def palette_text_fills() -> list[tuple]:
+    """The palette's text colours the block family carries (the accent, the bone, the credit's stone, the kicker)."""
+    from . import brand
+    from .brand_system import colour_of
+    fills = [brand.GOLD, brand.BONE, brand.STONE_LT, colour_of("kicker.colour")]
+    return [tuple(int(v) for v in f[:3]) for f in fills]
+
+
+def record_palette_finding(record: dict | None) -> dict | None:
+    """The palette shortfall on the run's own record (lander ruling 3, third review 2026-11-28): once per run,
+    record["plate_form_palette"] = {"palette", "form", "bar", "short": [{"colour", "reach_on_ink"}], "rule"}: each of
+    the palette's text colours that cannot reach the bar (the target x block.encode_margin) even on the opaque INK
+    block, named with its reach, so the finding is auditable, not only logged. Kept as first written."""
+    if record is None:
+        return None
+    if isinstance(record.get("plate_form_palette"), dict):
+        return record["plate_form_palette"]
+    from . import brand
+    bar = tk("target") * tk("block.encode_margin")
+    found = palette_finding(palette_text_fills())
+    row = {"palette": getattr(brand.active(), "name", None) or found["palette"], "form": active(), "bar": round(bar, 2),
+           "short": [{"colour": s["fill"], "reach_on_ink": s["reach"]} for s in found["short"]],
+           "rule": "a colour short of the bar on INK takes its reach there as its target (plate_form.line_target); "
+                   "the shortfall is a palette finding, never acted on per frame"}
+    record["plate_form_palette"] = row
+    return row
 
 
 def under_target(im: Image.Image, items) -> list[str]:

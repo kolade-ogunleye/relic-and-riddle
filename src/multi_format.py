@@ -1439,6 +1439,9 @@ class MultiFormatGenerator:
         hero_real = hero_real and hero_img_path in creditable
         stills = stills or ([hero_img_path] if hero_real else [])
         slides_data = script_payload["story_slides"][:len(STORY_FRAMES)]
+        # lander ruling 3 (third review, 2026-11-28): the palette's shortfall on INK on the run's record, once per run
+        from . import plate_form as _plate_form
+        _plate_form.record_palette_finding(script_payload)
         cards = [{"heading": f"{s['line1']} {s['line2']}", "body": s["body"]} for s in slides_data]
         photos = (self._match_photos(cards, stills) if len(stills) > 1
                   else [hero_img_path if hero_real else stills[0]] * len(cards))
@@ -3444,6 +3447,9 @@ class MultiFormatGenerator:
         if not stills:
             raise NoRealPhotos(no_real_photo_reason(left_out, "carousel"))
         cards = script_payload["carousel_slides"]
+        # lander ruling 3 (third review, 2026-11-28): the palette's shortfall on INK on the run's record, once per run
+        from . import plate_form as _plate_form
+        _plate_form.record_palette_finding(script_payload)
         poll = script_payload.get("poll") or {}
         total = len(cards)
         photos = self._carousel_photos(cards, stills, output_dir, strict=strict_match)

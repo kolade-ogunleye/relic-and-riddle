@@ -633,3 +633,22 @@ def test_the_choice_counts_only_a_target_the_block_can_meet(monkeypatch):
     rec: dict = {}
     assert plate_form.choose(ink, ink, ink, items, rec) == "band" and rec["target_capped"] == ["0"]
     assert plate_form.palette_finding([dim])["short"]
+
+
+def test_the_palette_shortfall_is_on_the_runs_record_once(monkeypatch):
+    """Lander ruling 3 (third review, 2026-11-28): the palette's shortfall on INK is a field of the run's record, once
+    per run, naming the palette, each short colour, its reach on INK and the bar."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docs/reviews/quality-fixes-2026-11/QF-35a"))
+    import render_surfaces
+    from src import brand
+    record: dict = {}
+    with brand.use(render_surfaces.second_brand(brand, "Montserrat"), validate=False):
+        row = plate_form.record_palette_finding(record)
+        assert record["plate_form_palette"] is row and row["bar"] == pytest.approx(8.4)
+        short = {tuple(s["colour"]): s["reach_on_ink"] for s in row["short"]}
+        assert tuple(brand.GOLD[:3]) in short and short[tuple(brand.GOLD[:3])] < row["bar"]
+        assert row["palette"]
+    assert plate_form.record_palette_finding(record) is row          # once per run: kept as first written
+    clean: dict = {}
+    assert plate_form.record_palette_finding(clean)["short"] == []   # the shipped palette reaches the bar on INK

@@ -343,12 +343,12 @@ def test_a_drawn_masthead_or_one_left_off_by_rule_is_no_omission(record):
 def test_the_stills_record_keeps_the_masthead_and_pointer_decisions(tmp_path):
     lay = still_layout.Layout("carousel", (1440, 1800), (0, 0, 1440, 1800))
     lay.meta["masthead"] = dict(WITHHELD)
-    lay.meta["pointer"] = {"shown": False, "by_rule": True}
+    lay.meta["pointer"] = {"shown": True, "text": multi_format.STORY_POINTER}   # 2026-11-28: drawn (reversal)
     path = tmp_path / "carousel_slide_02.jpg"
     Image.new("RGB", (8, 8)).save(path)
     entry = still_layout.save(path, lay, {"renderer": "test"})
     assert entry["masthead"]["shown"] is False and entry["masthead"]["contrast"] == 5.41
-    assert still_layout.load(path)["pointer"] == {"shown": False, "by_rule": True}
+    assert still_layout.load(path)["pointer"] == {"shown": True, "text": multi_format.STORY_POINTER}
     assert still_layout.check(path) == []
 
 
@@ -419,28 +419,36 @@ def _story_frame(tmp_path, i=0):
     return multi_format.MultiFormatGenerator()._render_story_frame(photo, slide, i, 2, {})
 
 
-def test_no_pointer_line_without_a_tap_target_and_the_frame_says_so(tmp_path):
-    assert multi_format.story_tap_target() is False            # the Story API posts no link sticker today
+def test_the_hook_frame_draws_its_pointer_where_the_design_laid_it(tmp_path):
+    """Operator reversal, 2026-11-28 (dev run c6): the lander ruling of 2026-11-26 withheld the pointer line unless the
+    publisher could attach a tap target, and laid its room as a ghost row for the band. The ruling is withdrawn: the
+    hook frame draws the line (it names the profile, which the Story's account header opens), records it as shown,
+    and no frame keeps a withheld-by-rule pointer or a ghost row."""
+    assert not hasattr(multi_format, "STORY_TAP_TARGET") and not hasattr(multi_format, "story_tap_target")
     im, lay = _story_frame(tmp_path)
     names = [e["name"] for e in lay.elements]
-    assert "reel_pointer" not in names and "title_1" in names
-    rec = lay.meta["pointer"]
-    assert rec["shown"] is False and rec["by_rule"] is True and multi_format.STORY_POINTER in rec["reason"]
-    assert multi_format.STORY_POINTER_RULE in rec["reason"]
-    assert not lay.problems()
-    # the block is laid without the row: the first frame's block ends where a later frame's does (no hole kept)
-    _, later = _story_frame(tmp_path, i=1)
-    foot = max(e["box"][3] for e in lay.elements if e["name"] in ("body", "title_1", "title_2"))
-    foot_later = max(e["box"][3] for e in later.elements if e["name"] in ("body", "title_1", "title_2"))
-    assert lay.meta["text_box"][3] - foot == later.meta["text_box"][3] - foot_later
-    assert "pointer" not in later.meta
-
-
-def test_with_a_tap_target_the_pointer_is_drawn_and_recorded(tmp_path, monkeypatch):
-    monkeypatch.setattr(multi_format, "STORY_TAP_TARGET", True)
-    _, lay = _story_frame(tmp_path)
-    assert "reel_pointer" in [e["name"] for e in lay.elements]
+    assert "reel_pointer" in names and names.index("reel_pointer") > names.index("body")
     assert lay.meta["pointer"] == {"shown": True, "text": multi_format.STORY_POINTER}
+    assert not lay.problems()
+    ptr = next(e for e in lay.elements if e["name"] == "reel_pointer")
+    assert ptr["text"] == multi_format.STORY_POINTER and ptr["contrast"] >= 4.5
+    body = max(e["box"][3] for e in lay.elements if e["name"] == "body")
+    assert ptr["box"][1] > body and ptr["box"][3] <= lay.meta["text_box"][3]   # under the body, inside the block
+    # the reveal frame carries no pointer and no record of one
+    _, later = _story_frame(tmp_path, i=1)
+    assert "reel_pointer" not in [e["name"] for e in later.elements] and "pointer" not in later.meta
+
+
+def test_the_pointer_is_inside_the_one_block_with_the_block_form(tmp_path, monkeypatch):
+    """RR_PLATE_FORM=block: the pointer row is a drawn line, so the frame's one block is laid over it too."""
+    monkeypatch.setenv("RR_PLATE_FORM", "block")
+    _, lay = _story_frame(tmp_path)
+    ptr = next(e for e in lay.elements if e["name"] == "reel_pointer")
+    assert lay.meta["pointer"]["shown"] is True and ptr["contrast"] >= 4.5
+    pf = lay.meta["ground"]["plate_form"]
+    assert pf["laid"] == "block" and pf["blocks"]
+    assert any(b["box"][0] <= ptr["box"][0] and b["box"][1] <= ptr["box"][1] and ptr["box"][2] <= b["box"][2]
+               and ptr["box"][3] <= b["box"][3] for b in pf["blocks"]), (pf["blocks"], ptr["box"])
 
 
 # ------------------------------------------------------------------------------------------------ MOTION-05

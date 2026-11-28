@@ -98,7 +98,7 @@ def _story(tmp_path, i, count=3, poll=None, body="Stairways cut through the rock
 
 
 def test_story_frame_layout_contrast_and_safe_box(tmp_path, monkeypatch):
-    monkeypatch.setattr("src.multi_format.STORY_TAP_TARGET", True)   # the pointer as drawn with a tap target (ruling 2026-11-26)
+    # the pointer is drawn on the hook frame (operator reversal of the 2026-11-26 ruling, 2026-11-28)
     im, lay = _story(tmp_path, 0)
     rec = lay.to_dict()
     assert not still_layout.problems(rec)

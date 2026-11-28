@@ -45,8 +45,12 @@ def test_the_timeline_audit_line_is_named_for_what_it_covers(tmp_path, monkeypat
     assert any(m.startswith("Quality audit (every surface") and "certified=False" in m for m in lines)
 
 
+# A pure self-contradiction: the identical pair, and nothing else claimed (the quoted texts all name the same words).
 DEDICATED = ("The caption says 'DEDICATED IN AD 128', but the text 'DEDICATED' appears as 'DEDICATED' while the "
              "narration reads 'dedicated in AD 128' (the caption card text has 'DEDICATED' spelled correctly).")
+# The real finding of dev run 1795857682 (release_report.json): it ALSO says the transcription is missing words, a
+# claim about the narration. Lander ruling (2026-11-28, final): it is KEPT, at its severity (minor).
+REAL_DEDICATED = "The caption says 'DEDICATED IN AD 128', but the text 'DEDICATED' appears as 'DEDICATED' while the narration reads 'dedicated in AD 128' (transcription is missing the initial part of sentence 'At the Pantheon in Rome, Italy, dedicated in AD 128', but the caption card text has 'DEDICATED IN AD 128' with 'DEDICATED' spelled correctly; however, the timeline card in beat 8 matches)."
 
 
 def test_a_finding_the_checker_contradicts_is_dropped_and_counted():
@@ -182,13 +186,25 @@ def test_the_release_check_fails_when_the_captions_could_not_be_measured(tmp_pat
 # ---------------------------------------------------------------- review round, ruling B2: drop only a finding with no other claim
 @pytest.mark.parametrize("text, dropped", [
     (DEDICATED, True),
+    (REAL_DEDICATED, False),
+    ("The text 'ROME' appears as 'ROME'.", True),
+    # the reviewer's six: each reports a real caption-versus-narration problem, so each is KEPT (ruling, final)
+    ("The text 'ROME' appears as 'ROME'; the caption is out of sync with the narration by two seconds", False),
+    ("The text 'ROME' appears as 'ROME', but the caption is missing the narrator's last word", False),
+    ("The text 'ROME' appears as 'ROME'; it shows up late against the voiceover", False),
+    ("The text 'ROME' appears as 'ROME' but the caption is cut off before the spoken line ends", False),
+    ("The text 'ROME' appears as 'ROME' although the narration says Athens, so the caption is wrong for the audio",
+     False),
+    ("The text 'AD 128' appears as 'AD 128' while the narrator says one hundred twenty six; the date on screen does "
+     "not match what is spoken", False),
     ("'ROME' appears as 'ROME', but the caption misspells 'PANTHEON' as 'PANTHOEN'", False),
     ("The text 'DEDICATED' appears as 'DEDICATED' but the caption is cut off at the right edge of the frame", False),
     ("the text 'ROME' appears as 'ROME' and the text 'PANTHEON' appears as 'PANTHOEN'", False),
     ("The text 'ROME' appears as 'ROME' (the caption is cropped by the plate)", False),
     ("The text 'ROME' appears as 'ROME' while the photo shows 'PARIS'", False),
-], ids=["real_dedicated", "other_pair_misspelt", "cut_off", "two_pairs_one_differs", "parenthetical_crop",
-        "other_quoted_text"])
+], ids=["pure_self_contradiction", "real_dedicated_kept", "bare_pair", "out_of_sync", "missing_last_word",
+        "late_against_voiceover", "cut_off_before_spoken_end", "wrong_for_audio", "date_not_spoken",
+        "other_pair_misspelt", "cut_off", "two_pairs_one_differs", "parenthetical_crop", "other_quoted_text"])
 def test_a_finding_is_dropped_only_when_it_claims_nothing_else(text, dropped):
     assert release.checker_false_positive({"severity": "major", "issue": text}) is dropped
 
@@ -217,4 +233,36 @@ def test_the_fade_note_lists_fade_frames_with_no_reading(tmp_path):
                                           dry_run=True)
     fades = next(c for c in report["checks"] if c["name"] == "caption_fades")
     assert fades["status"] == "pass" and "12.30s" in fades["detail"] and "only 40 px of glyph ink" in fades["detail"]
+
+
+def test_the_real_dedicated_finding_is_kept_as_a_minor_note(tmp_path, monkeypatch):
+    """Lander ruling (2026-11-28, final): the real DEDICATED finding also talks about the transcription, so it is kept
+    at its severity: minor, a note beside a pass when minor findings do not block, never dropped."""
+    monkeypatch.setattr(config, "MINOR_FINDINGS_BLOCK_RELEASE", False)
+    master = tmp_path / "x_master.mp4"
+    master.write_bytes(b"video")
+    quality = {"master_sha256": sha256_file(master), "issues": []}
+    look = {"run": True, "issues": [{"beat": 2, "severity": "minor", "issue": REAL_DEDICATED, "where": "beat 2"}]}
+    report = release.write_release_report(_run(master, {"self_healing": quality, "video_check": look}), dry_run=True)
+    visual = next(c for c in report["checks"] if c["name"] == "visual_checks")
+    assert visual["status"] == "pass" and "checker_false_positives" not in visual
+    assert any("transcription is missing" in str(d.get("issue")) for d in visual["detail"])
+
+
+def test_the_fade_note_is_a_summary_not_the_list(tmp_path):
+    """Lander ruling (final): the caption_fades note gives the count, the lowest value with its time and the longest
+    dip in frames; the full list stays in the per-frame record, not in the release report."""
+    master = tmp_path / "x_master.mp4"
+    master.write_bytes(b"video")
+    dips = [{"t": round(1.0 + k, 3), "contrast": 4.0 - k * 0.01, "frames": 1 + (k == 7), "from": 1.0 + k, "burst": k,
+             "text": f"burst {k}"} for k in range(65)]
+    quality = {"master_sha256": sha256_file(master), "issues": [], "atomic_breakdown": {"text_contrast": {
+        "captions": {"dips": dips, "unread": [], "allowance_frames": 2, "min": 7.29}}}}
+    report = release.write_release_report(_run(master, {"self_healing": quality, "video_check": {"issues": []}}),
+                                          dry_run=True)
+    fades = next(c for c in report["checks"] if c["name"] == "caption_fades")
+    assert fades["summary"]["dips"] == {"count": 65, "lowest": 3.36, "lowest_at": 65.0, "longest_frames": 2}
+    assert "65 caption moment(s)" in fades["detail"] and "3.36:1 at 65.00s" in fades["detail"]
+    assert "the longest 2 frames" in fades["detail"] and "caption_frames.json" in fades["detail"]
+    assert "dips" not in fades and "burst 3" not in fades["detail"]
 

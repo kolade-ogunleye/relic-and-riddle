@@ -204,6 +204,10 @@ def write_release_report(run, dry_run=False):
     # The automated look at the frames (the card's "Automated video check") gates with the audit: a major
     # picture finding (a modern car under "ancient surveyors") sat beside "all checks pass" (Nazca, 2026-10-25).
     look = [{"type": "video_check", **i} for i in ((payload.get("video_check") or {}).get("issues") or []) if isinstance(i, dict)]
+    # A finding the checker itself contradicts (its quoted expected and observed text are the same) is not a finding:
+    # dropped and counted as the checker's false positive (freeze c6 capgate, audit item 14: "'DEDICATED' appears as
+    # 'DEDICATED'" was carried into the block reason).
+    look, false_positives = split_checker_false_positives(look)
     found = [i for i in issues + look if i.get("severity") != "info"]  # info: shown on the card, never a block
     from . import config as _config
     # The verdict is the findings' severities, not the audit's "certified" flag: certified needs a score of
@@ -223,6 +227,9 @@ def write_release_report(run, dry_run=False):
                          else "No completed visual audit recorded."))  # a passed audit used to read as none recorded
         if notes:
             checks[-1]["notes"] = notes
+    if false_positives:
+        checks[-1]["checker_false_positives"] = {"count": len(false_positives), "dropped": false_positives}
+    checks.extend(_caption_fade_notes(quality, audited_master))
     for key in ("thumbnail_cover_path", "thumbnail_grid_path"):
         add(key, bool(run.get(key)) and Path(run[key]).is_file(), run.get(key))
     if profile.requires_youtube_thumbnail:
@@ -513,6 +520,98 @@ def _reading_rate_checks(composition: dict | None) -> list:
                  "a shorter script line there would slow them."}]
     return [{"name": "caption_rate", "status": "pass", "rate": rate,
              "detail": f"Every caption burst reads at {limit:g} characters a second or slower."}]
+
+
+# "the text 'X' appears as 'Y'": the quoted text a finding says was expected, and what it says was seen
+_QUOTE_OPEN, _QUOTE_CLOSE = "'\"\u2018\u201c", "'\"\u2019\u201d"
+_SEEN_AS = re.compile(f"[{_QUOTE_OPEN}](?P<a>[^{_QUOTE_OPEN}{_QUOTE_CLOSE}]+)[{_QUOTE_CLOSE}]\\s+"
+                      r"(?:appears|is shown|is displayed|is drawn|is rendered|reads|is spelled|is written)\s+as\s+"
+                      f"[{_QUOTE_OPEN}](?P<b>[^{_QUOTE_OPEN}{_QUOTE_CLOSE}]+)[{_QUOTE_CLOSE}]")
+_QUOTED = re.compile(f"[{_QUOTE_OPEN}]([^{_QUOTE_OPEN}{_QUOTE_CLOSE}]+)[{_QUOTE_CLOSE}]")
+# A statement of a problem (review round B2): any of these in a clause of the finding is a claim the finding makes.
+_PROBLEM = re.compile(r"\b(?:misspel\w*|typo\w*|cut\s*off|cut\b|cropp\w*|clipp\w*|truncat\w*|overlap\w*|obscur\w*|"
+                      r"hidden|hides?|cover(?:s|ed|ing)?|illegible|unreadable|hard to read|blurr?\w*|wrong\w*|"
+                      r"incorrect\w*|missing|absent|omit\w*|mismatch\w*|differ\w*|not match\w*|doesn't match|"
+                      r"does not match|garbled|broken|off[- ]?screen|outside|low contrast|too (?:small|fast|faint|"
+                      r"dark|light|long|short)|duplicat\w*|repeat\w*|error\w*|fault\w*|defect\w*|problem\w*|issue\w*|"
+                      r"glitch\w*|flicker\w*|artifact\w*|artefact\w*|misalign\w*|out of sync|desync\w*|late|early)\b",
+                      re.IGNORECASE)
+def _same(a: str, b: str) -> bool:
+    return " ".join(a.split()) == " ".join(b.split())
+
+
+def _consistent(quotes: list) -> bool:
+    """True when every quoted text names the same words (case and spacing aside): each is part of the others."""
+    norm = [" ".join(q.casefold().split()) for q in quotes if q.strip()]
+    return all(a in b or b in a for i, a in enumerate(norm) for b in norm[i + 1:])
+
+
+def checker_false_positive(issue) -> bool:
+    """True when a visual-check finding contradicts itself and claims nothing else (freeze c6 capgate, audit item 14;
+    narrowed in the review round, lander rulings B2 and 2026-11-28 final): every "'X' appears as 'Y'" it quotes has X
+    and Y the same text (whitespace aside), and with those pairs taken out NOTHING else is claimed: every other quoted
+    text names the same words (no other pair that differs) and no statement of a problem (_PROBLEM) remains, about
+    anything, the narration and its sync included (that mismatch is what the checker is for). Anything else is kept
+    at its severity; when in doubt it is kept."""
+    if not isinstance(issue, dict):
+        return False
+    text = str(issue.get("issue") or "")
+    pairs = list(_SEEN_AS.finditer(text))
+    if not pairs or not all(_same(m.group("a"), m.group("b")) for m in pairs):
+        return False
+    rest, last = [], 0
+    for m in pairs:
+        rest.append(text[last:m.start()])
+        last = m.end()
+    rest.append(text[last:])
+    rest_text = " ".join(rest)
+    quotes = [m.group("a") for m in pairs] + _QUOTED.findall(rest_text)
+    if not _consistent(quotes):
+        return False
+    return not _PROBLEM.search(_QUOTED.sub(" ", rest_text))
+
+
+def split_checker_false_positives(look: list) -> tuple[list, list]:
+    """(the findings kept, the findings dropped as checker_false_positive)."""
+    kept, dropped = [], []
+    for i in look:
+        (dropped if checker_false_positive(i) else kept).append(i)
+    return kept, dropped
+
+
+def _caption_fade_notes(quality: dict, audited_master: bool) -> list:
+    """The caption gate's dips (video_qa.caption_verdict: a reading under the bar for no longer than a caption fade,
+    inside one) and its fade frames with no reading ("unread"), SUMMARISED (lander ruling, review round final): how
+    many, the lowest with its time, the longest in frames; the full list stays in the per-frame record
+    (audit/caption_contrast/caption_frames.json). A note, never a block (freeze c6 capgate, ruling 2). Only from the
+    audit of this master."""
+    caps = (((quality or {}).get("atomic_breakdown") or {}).get("text_contrast") or {}).get("captions") or {}
+    dips = caps.get("dips") or []
+    unread = caps.get("unread") or []
+    if not audited_master or not (dips or unread):
+        return []
+    detail, summary = [], {}
+    if dips:
+        low = min(dips, key=lambda d: d["contrast"])
+        longest = max(d["frames"] for d in dips)
+        summary["dips"] = {"count": len(dips), "lowest": round(low["contrast"], 2), "lowest_at": low["t"],
+                           "longest_frames": longest}
+        detail.append(f"{len(dips)} caption moment(s) read under the bar only while a word fades in or a burst fades "
+                      f"out, for no longer than the fade ({caps.get('allowance_frames')} frames): the lowest "
+                      f"{low['contrast']:.2f}:1 at {low['t']:.2f}s, the longest {longest} frame"
+                      f"{'s' if longest > 1 else ''}.")
+    if unread:
+        first = unread[0]
+        longest = max(u["frames"] for u in unread)
+        summary["unread"] = {"count": len(unread), "first_at": first["t"], "first_why": first.get("why"),
+                             "longest_frames": longest}
+        detail.append(f"{len(unread)} fade moment(s) had no reading (a word too faint to read yet, or already gone), "
+                      f"the first at {first['t']:.2f}s ({first.get('why')}), the longest {longest} frame"
+                      f"{'s' if longest > 1 else ''}.")
+    detail.append(f"Every burst fully shown reads at {caps.get('min', 0) or 0:.2f}:1 or better. Every frame's reading "
+                  "is in audit/caption_contrast/caption_frames.json.")
+    return [{"name": "caption_fades", "status": "pass", "minor": True, "note": True, "summary": summary,
+             "detail": " ".join(detail)}]
 
 
 def _ingest_notes(run_dir: Path) -> list:

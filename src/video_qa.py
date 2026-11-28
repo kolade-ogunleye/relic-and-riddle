@@ -1516,7 +1516,10 @@ class QualityAuditor:
             width=kwargs.get("width", VIDEO_WIDTH),
             height=kwargs.get("height", VIDEO_HEIGHT),
         )
-        log.info("Quality audit: score=%d/100, certified=%s, issues=%d",
+        # Named for what it covers (freeze c6 capgate, audit item 13): this is the master's timeline audit only; the
+        # text-contrast audit runs after it, and "Quality audit 100/100" read as a pass the run did not have.
+        log.info("Timeline audit (the master's timeline only; text contrast and the other surfaces follow): "
+                 "score=%d/100, certified=%s, issues=%d",
                  final_audit["score"], final_audit["certified"], len(final_audit["issues"]))
         # Atomic Multi-Asset Audit Integration
         carousel_audit = None
@@ -1550,9 +1553,10 @@ class QualityAuditor:
         try:
             contrast_audit = text_contrast_audit(run_dir, video_path, kwargs.get("caption_path")
                                                  or video_path.parent / f"{video_path.stem}_captions.ass")
-        except Exception as e:
-            contrast_audit = {"issues": [{"type": "text_contrast", "severity": "minor", "issue": f"not measured ({e})"}],
-                              "captions": None, "score": 100, "certified": True}
+        except Exception as e:  # noqa: BLE001 - fails closed (lander ruling 2, freeze c6 capgate follow-up)
+            contrast_audit = {"issues": [{"type": "text_contrast", "severity": "major",
+                                          "issue": f"caption contrast could not be measured ({type(e).__name__}: {e})"}],
+                              "captions": None, "score": 90, "certified": False}
 
         all_issues = list(final_audit["issues"])
         scores = [final_audit["score"]]
@@ -1588,6 +1592,8 @@ class QualityAuditor:
             is_atomic_cert = False
 
         atomic_score = min(scores) if scores else 100
+        log.info("Quality audit (every surface: timeline, carousel, Stories, covers, policy, text contrast): "
+                 "score=%d/100, certified=%s, issues=%d", atomic_score, is_atomic_cert, len(all_issues))
 
         return {
             "score": atomic_score,
@@ -1725,9 +1731,10 @@ def verify_motion_hook_integrity(
 # Every text element is drawn at a measured contrast (typography.place_text) and its ratio is recorded where it was
 # drawn: in still_layout.json for the Stories, carousel slides and covers, measured again on the saved JPEG, and in
 # <clip>.contrast.json beside each graphic, measured on its last frame through the master's graphic path. The captions
-# are measured here, on the master itself: frames are taken where captions are on screen, the caption file is drawn
-# again as plain white glyphs on black (no pill, outline or halo) for the glyph mask, and each sample's glyphs are
-# measured against the ring 2-10 px outside them (typography.ring_contrast). WCAG AA, 4.5:1, is the bound for all.
+# are measured here, on the master itself: every frame where captions are on screen, the caption file drawn again as
+# plain white glyphs on black (no pill, outline or halo) for libass's coverage, each letter against its own surround
+# (its soft edge neither ink nor ground) and the ring 2-10 px outside them (caption_contrast, freeze c6 capgate).
+# WCAG AA, 4.5:1, is the bound for all.
 def still_contrast_problems(folder: Path, target: Optional[float] = None) -> List[str]:
     """Each recorded text element in a folder's still_layout.json measured under `target` (brand.TEXT_CONTRAST)."""
     from .brand import TEXT_CONTRAST
@@ -1768,72 +1775,532 @@ def graphic_contrast_problems(folder: Path, target: Optional[float] = None) -> L
     return out
 
 
-def _caption_mask_ass(text: str) -> str:
-    """The caption file as plain white glyph fills: no pill (CapBox), no outline, shadow, blur or halo layer."""
-    keep = []
-    for line in text.splitlines():
-        if line.startswith("Dialogue:") and ",CapBox," in line:
+def _mask_header(lines: List[str]) -> List[str]:
+    """`lines` with `YCbCr Matrix: None` in [Script Info] (freeze c6 capgate review N2, lander ruling: without it
+    libass/FFmpeg draw white at 235, so coverage meant ~92 % of itself on every master whose caption file lacks the
+    header, all 28 older dev masters: coverage must mean the same on every master)."""
+    out, done = [], False
+    for line in lines:
+        if line.strip().lower().startswith("ycbcr matrix:"):
+            if not done:
+                out.append("YCbCr Matrix: None")
+                done = True
             continue
-        if line.startswith("Dialogue:") and ",CapText," in line:
+        out.append(line)
+        if line.strip() == "[Script Info]" and not done:
+            out.append("YCbCr Matrix: None")
+            done = True
+    return out if done else ["[Script Info]", "YCbCr Matrix: None", *out]
+
+
+def _white_style(line: str, styles: Tuple[str, ...]) -> str:
+    """A `Style:` line of one of `styles` with its primary colour made white (its alpha kept): a glyph with no colour
+    override is drawn in the style's colour, which would put its full coverage under 255."""
+    parts = line.split(",")
+    name = parts[0].split(":", 1)[1].strip() if ":" in parts[0] else ""
+    if name in styles and len(parts) > 3:
+        m = re.fullmatch(r"\s*&H([0-9A-Fa-f]{2})?[0-9A-Fa-f]{6}&?\s*", parts[3])
+        if m:
+            parts[3] = f"&H{(m.group(1) or '00').upper()}FFFFFF&"
+    return ",".join(parts)
+
+
+def _glyph_mask_ass(text: str, keep: str) -> str:
+    """The caption file with only the `keep` style's events, as plain white glyph fills (no plate, outline, shadow,
+    blur or halo layer; alpha, fades and eases kept), coverage on the full 0..255 scale (_mask_header)."""
+    out = []
+    for line in text.splitlines():
+        if line.startswith("Style:"):
+            line = _white_style(line, (keep,))
+        elif line.startswith("Dialogue:"):
+            parts = line.split(",", 9)
+            if len(parts) < 10 or parts[3].strip() != keep:
+                continue   # the plates (CapBox, ReconPlate) and the other glyph layer are not this mask's glyphs
             if re.search(r"\\1a&HFF&", line):        # a halo layer (outline only): not glyphs
                 continue
             line = re.sub(r"\\(?:3c|4c)&H[0-9A-Fa-f]+&|\\(?:bord|shad|blur|be)[\d.]+|\\[34]a&H[0-9A-Fa-f]+&", "", line)
-            line = re.sub(r"\\c&H[0-9A-Fa-f]{6,8}&", r"\\c&H00FFFFFF&", line)
-            line = line.replace("\\q2", "\\q2\\bord0\\shad0\\blur0", 1)
-        keep.append(line)
-    return "\n".join(keep) + "\n"
+            line = re.sub(r"\\1?c&H[0-9A-Fa-f]{6,8}&", r"\\c&H00FFFFFF&", line)
+            head, body = line.split(",", 9)[:9], line.split(",", 9)[9]
+            line = ",".join(head) + ",{\\bord0\\shad0\\blur0}" + body
+        out.append(line)
+    return "\n".join(_mask_header(out)) + "\n"
+
+
+def _caption_mask_ass(text: str) -> str:
+    """The caption file's caption glyphs (CapText) as plain white fills: no pill (CapBox), no AI badge (measured on
+    its own, _badge_mask_ass), no outline, shadow, blur or halo layer; `YCbCr Matrix: None`."""
+    return _glyph_mask_ass(text, "CapText")
+
+
+def _badge_mask_ass(text: str) -> str:
+    """The AI badge's letters (ReconBadge) as plain white fills, without its plate (ReconPlate), as _caption_mask_ass."""
+    return _glyph_mask_ass(text, "ReconBadge")
 
 
 def _ffmpeg_path(p: Path) -> str:
     return str(Path(p).resolve()).replace("\\", "/").replace(":", "\\:")
 
 
+# Freeze c6 capgate (2026-11-28, lander's rulings 1-2; audit of dev run 1795857682): the caption gate read libass's
+# coverage mask through a hard on/off cut (coverage > 127), so each letter's own half-covered edge counted as its
+# ground and the letter was measured partly against itself (3.49:1 where the plate reads 11.8); and it judged 6 burst
+# midpoints, so whether a run was blocked depended on which frames the sampler hit. Now the letters are read from the
+# coverage itself, on every caption frame of the master, and each burst is judged once fully shown.
+CAPTION_INK_COVERAGE = 127    # libass coverage (0..255) above which a pixel is a letter's INK: more than half covered,
+                              # the rule every shaped text mask is read by (typography.glyph_parts, _ink_lum)
+CAPTION_GROUND_COVERAGE = 0   # coverage at or under which a pixel is GROUND. The mask is drawn on exact black in RGB
+                              # (measured: its ground is 0, not 1-2 as a YUV round trip leaves), so any coverage at
+                              # all is a letter's own soft edge. Between the two a pixel is neither ink nor ground
+# Review round (lander ruling R2, N1): text held at partial opacity is still text. A letter drawn under half opacity
+# never reaches CAPTION_INK_COVERAGE, so it was never measured. A FAINT letter (a connected piece of coverage whose
+# peak is at or under CAPTION_INK_COVERAGE) is read relative to its own peak: its ink is coverage above
+# CAPTION_FAINT_INK_SHARE of the peak (the same "more than half" rule, of what it actually reaches), its colour is
+# taken where it is at its peak (CAPTION_FAINT_FULL_SHARE: the letter's composited colour as drawn), and its ground is
+# coverage 0 as for any letter.
+CAPTION_FAINT_INK_SHARE = 0.5
+CAPTION_FAINT_FULL_SHARE = 0.95
+CAPTION_FAINT_MIN_PEAK = 13   # coverage (5 % opacity): a piece that never reaches it is not drawn visibly at all
+CAPTION_MASK_MIN_INK = 200    # px: a frame with less ink than this has no caption to judge (a word fading in)
+_CAPTION_CROP_PAD = 16        # px around the coverage a frame is measured in: more than the ring (10) or surround (4)
+CAPTION_END_SLACK_FRAMES = 1  # frames a caption may run past the master's last frame and not be on screen: its end is
+                              # written in centiseconds, so a last caption can end up to one frame after the picture
+                              # (two older dev masters: captions to 44.60 s, master 1337 frames, 44.57 s). Any more is
+                              # a truncated master, and fails closed (review N5)
+
+
+def caption_letter_mask(coverage):
+    """libass's coverage mask (uint8 0..255, the caption drawn as plain white on black) as the mask the per-letter
+    measure reads (typography.glyph_parts: ink > 127, every pixel > 0 "touched", never ground): ink keeps its
+    coverage where it is above CAPTION_INK_COVERAGE; ground is 0 where coverage is at or under
+    CAPTION_GROUND_COVERAGE; a partly covered pixel between the two is touched (1..127), so it is neither a letter's
+    ink nor any letter's ground. Never a hard on/off mask (freeze c6 capgate, ruling 1). A FAINT letter (its peak at
+    or under CAPTION_INK_COVERAGE, over CAPTION_FAINT_MIN_PEAK) is ink above CAPTION_FAINT_INK_SHARE of its own
+    peak, "full" (255, where typography._ink_lum reads a letter with no eroded core) at CAPTION_FAINT_FULL_SHARE of
+    it (review round, ruling R2)."""
+    import cv2
+    import numpy as np
+    cov = np.asarray(coverage, np.uint8)
+    out = np.where(cov > CAPTION_GROUND_COVERAGE, np.minimum(cov, 127), 0).astype(np.uint8)
+    ink = cov > CAPTION_INK_COVERAGE
+    out[ink] = np.maximum(cov[ink], 128)
+    touched = (cov > CAPTION_GROUND_COVERAGE).astype(np.uint8)
+    n, lab = cv2.connectedComponents(touched, connectivity=8)
+    if n > 1:
+        peak = np.zeros(n, np.int32)
+        np.maximum.at(peak, lab.ravel(), cov.ravel().astype(np.int32))
+        p = peak[lab]
+        faint = (lab > 0) & (p <= CAPTION_INK_COVERAGE) & (p >= CAPTION_FAINT_MIN_PEAK)
+        if faint.any():
+            c = cov.astype(np.float32)
+            out[faint & (c > CAPTION_FAINT_INK_SHARE * p)] = 200
+            out[faint & (c >= CAPTION_FAINT_FULL_SHARE * p)] = 255
+    return out
+
+
+def caption_frame_reading(rgb, coverage) -> Tuple[Optional[float], Optional[str]]:
+    """One master frame's caption ratio, UNROUNDED (typography.text_contrast: the ring and the worst letter, the ink
+    as drawn), the letters read from libass's coverage (caption_letter_mask), measured in the box around the coverage
+    (the same values as on the whole frame), and, when there is no reading, why (review round, lander ruling: a frame
+    with no reading outside a fade fails closed and the block reason says what went wrong)."""
+    import numpy as np
+    from .typography import text_contrast
+    cov = np.asarray(coverage, np.uint8)
+    if not (cov > CAPTION_GROUND_COVERAGE).any():
+        return None, "the caption mask drew no glyph at all while a caption event is on screen"
+    ys, xs = np.nonzero(cov > CAPTION_GROUND_COVERAGE)
+    h, w = cov.shape
+    y0, y1 = max(0, ys.min() - _CAPTION_CROP_PAD), min(h, ys.max() + _CAPTION_CROP_PAD + 1)
+    x0, x1 = max(0, xs.min() - _CAPTION_CROP_PAD), min(w, xs.max() + _CAPTION_CROP_PAD + 1)
+    mask = caption_letter_mask(cov[y0:y1, x0:x1])
+    ink = int((mask > 127).sum())
+    if ink < CAPTION_MASK_MIN_INK:
+        peak = int(cov.max())
+        return None, (f"only {ink} px of glyph ink (a reading needs {CAPTION_MASK_MIN_INK}; peak coverage {peak}"
+                      + (f", under the {CAPTION_FAINT_MIN_PEAK} a drawn letter reaches" if peak < CAPTION_FAINT_MIN_PEAK
+                         else "") + ")")
+    rgb = np.ascontiguousarray(np.asarray(rgb)[y0:y1, x0:x1])
+    val = text_contrast(rgb, mask, (0, 0))
+    if val is None:
+        return None, "no letter and no ring could be measured (no ink colour, or the ground is off the frame)"
+    return val, None
+
+
+def caption_frame_contrast(rgb, coverage) -> Optional[float]:
+    """caption_frame_reading's ratio alone (None when the frame has no reading)."""
+    return caption_frame_reading(rgb, coverage)[0]
+
+
+def caption_fade_allowance(fps: float) -> int:
+    """Frames a caption fade lasts at most at `fps`: the longest of the caption fade tokens (config:
+    CAPTION_WORD_EASE_MS, CAPTION_PLATE_FADE_IN_MS, CAPTION_PLATE_FADE_OUT_MS), in whole frames it covers (80 ms at
+    30 fps: 2 frames, 67 ms; a third would last 100 ms, longer than the fade). A reading under the bar for no longer
+    than this, inside a fade, is a word arriving or a burst leaving, not a reading moment (ruling 2)."""
+    from . import config as _cfg
+    longest = max(_cfg.CAPTION_WORD_EASE_MS, _cfg.CAPTION_PLATE_FADE_IN_MS, _cfg.CAPTION_PLATE_FADE_OUT_MS)
+    return int(math.floor(longest * float(fps) / 1000.0 + 1e-9))
+
+
+def _ass_ms(stamp: str) -> int:
+    return int(round(_parse_ass_time(stamp.strip()) * 1000))
+
+
+def _event_fades(start: int, end: int, text: str) -> List[Tuple[int, int]]:
+    """The [from, to) ms spans in which an event's alpha is changing: \\fad(in, out) at its two ends, and a word's
+    alpha ease \\t(t1, t2, \\alpha...) from the event's start to t2 (its start alpha, partial or hidden, included)."""
+    spans = []
+    for a, b in re.findall(r"\\fad\((\d+),(\d+)\)", text):
+        if int(a):
+            spans.append((start, start + int(a)))
+        if int(b):
+            spans.append((end - int(b), end))
+    for _t1, t2 in re.findall(r"\\t\((\d+),(\d+),[^)]*\\(?:alpha|[1-4]a)&", text):
+        spans.append((start, start + int(t2)))
+    return spans
+
+
+def caption_bursts(ass_text: str, until: Optional[float] = None, plate: str = "CapBox",
+                   glyphs: str = "CapText") -> List[Dict[str, Any]]:
+    """The caption bursts of a caption file, in time order: each plate (`plate` events overlapping in time are one
+    burst: a burst drawn as one plate a line) with its `glyphs` events. [{"start", "end", "last", "text", "events":
+    [(start, end)], "fades": [(from, to)]}], times in ms; `last` is when its last event starts (every word is then
+    drawn), `text` its last event's words. Captions starting at or after `until` (s, the end card's start, less
+    0.1 s) are not shown (the card replaces them) and are left out; the rest end at `until`. With plate="ReconPlate",
+    glyphs="ReconBadge": the AI badge's shown intervals, each judged as a burst."""
+    boxes, texts = [], []
+    for line in ass_text.splitlines():
+        if not line.startswith("Dialogue:"):
+            continue
+        parts = line.split(",", 9)
+        if len(parts) < 10 or parts[3].strip() not in (plate, glyphs):
+            continue
+        s, e = _ass_ms(parts[1]), _ass_ms(parts[2])
+        (boxes if parts[3].strip() == plate else texts).append((s, e, parts[9]))
+    cut = None if until is None else int(round(float(until) * 1000))
+    if cut is not None:
+        texts = [(s, min(e, cut), x) for s, e, x in texts if s < cut - 100]
+        boxes = [(s, min(e, cut), x) for s, e, x in boxes if s < cut - 100]
+    spans: List[List[Any]] = []
+    for s, e, x in sorted(boxes):
+        if spans and s < spans[-1][1]:
+            spans[-1][1] = max(spans[-1][1], e)
+            spans[-1][2].append((s, e, x))
+        else:
+            spans.append([s, e, [(s, e, x)]])
+    inside = [any(s <= ts < e for s, e, _ in spans) for ts, _, _ in texts]
+    for ts, te, x in sorted(t for t, k in zip(texts, inside) if not k):   # a caption with no plate: its own burst
+        if spans and spans[-1][2] == [] and ts < spans[-1][1]:
+            spans[-1][1] = max(spans[-1][1], te)
+        else:
+            spans.append([ts, te, []])
+    spans.sort(key=lambda sp: sp[0])
+    out = []
+    for s, e, plates in spans:
+        mine = sorted((ts, te, x) for ts, te, x in texts if s <= ts < e)
+        if not mine:
+            continue
+        last = max(ts for ts, _, _ in mine)
+        fades = [f for ps, pe, x in plates for f in _event_fades(ps, pe, x)]
+        fades += [f for ts, te, x in mine for f in _event_fades(ts, te, x)]
+        words = [re.sub(r"\{[^}]*\}", "", x).replace("\\N", " ").strip() for ts, _, x in mine if ts == last]
+        out.append({"start": s, "end": max(e, max(te for _, te, _ in mine)), "last": last,
+                    "text": " / ".join(w for w in words if w), "events": [(ts, te) for ts, te, _ in mine],
+                    "fades": fades})
+    return out
+
+
+def _frame_ms(n: int, fps: float) -> int:
+    """The time libass draws frame `n` at, in ms, as FFmpeg's subtitles filter computes it (pts x time base x 1000,
+    truncated), so a frame is classed exactly as it was drawn."""
+    return int(n * (1.0 / float(fps)) * 1000)
+
+
+def caption_frame_plan(bursts: List[Dict[str, Any]], fps: float, frames: Optional[int] = None
+                       ) -> Tuple[List[Tuple[int, int, bool]], Dict[int, int]]:
+    """Which master frames show a caption: [(frame, burst, in_fade)], and per burst the frame it is judged on FULLY
+    SHOWN ({burst: frame}): the middle frame of the span in which every word is drawn (from its last event's start)
+    and no fade is in progress. A burst that is never still so (every such frame inside a fade) is judged on the
+    middle frame from its last event's start, fade or not: a burst is never left unjudged."""
+    rows: List[Tuple[int, int, bool]] = []
+    shown: Dict[int, int] = {}
+    for bi, b in enumerate(bursts):
+        n0 = int(math.floor(b["start"] * fps / 1000.0)) - 1
+        n1 = int(math.ceil(b["end"] * fps / 1000.0)) + 1
+        full, late = [], []
+        for n in range(max(0, n0), n1 + 1):
+            if frames is not None and n >= frames:
+                break
+            t = _frame_ms(n, fps)
+            if not (b["start"] <= t < b["end"]) or not any(s <= t < e for s, e in b["events"]):
+                continue
+            fading = any(f0 <= t < f1 for f0, f1 in b["fades"])
+            rows.append((n, bi, fading))
+            if t >= b["last"]:
+                late.append(n)
+                if not fading:
+                    full.append(n)
+        pick = full or late
+        if pick:
+            shown[bi] = pick[len(pick) // 2]
+    return rows, shown
+
+
+def caption_verdict(bursts: List[Dict[str, Any]], rows: List[Tuple[int, int, bool]], shown: Dict[int, int],
+                    values: Dict[int, Optional[float]], fps: float, bound: Optional[float] = None,
+                    reasons: Optional[Dict[int, str]] = None) -> Dict[str, Any]:
+    """The caption gate on measured frames (`values`: {frame: ratio or None}): every burst's FULLY SHOWN reading
+    ("samples"; "min" the lowest), what blocks ("under") and what is only reported ("dips"). A run of consecutive
+    frames under `bound` (brand.TEXT_CONTRAST) is a DIP, reported with its time, value and length, when every frame of
+    it is inside a fade and it lasts no longer than caption_fade_allowance frames; any other run under the bound
+    blocks (longer than the fade, or on a still caption), as does a burst under the bound fully shown (ruling 2).
+    A frame with NO reading (`values` None; `reasons`: why, per frame) is judged the same way (review round, lander
+    ruling): inside a fade, for no longer than the allowance, it is a note ("unread"); anywhere else it fails closed,
+    an "under" entry of kind "no_reading" carrying the reason."""
+    from .brand import TEXT_CONTRAST
+    bound = TEXT_CONTRAST if bound is None else bound
+    allow = caption_fade_allowance(fps)
+    samples = []
+    for bi in range(len(bursts)):
+        if bi not in shown:
+            continue
+        n = shown[bi]
+        samples.append({"t": round(n / fps, 3), "frame": n, "burst": bi, "text": bursts[bi]["text"],
+                        "contrast": values.get(n)})
+    fade_of: Dict[int, Tuple[int, bool]] = {}
+    for n, bi, fading in rows:   # one row a frame (bursts do not overlap; a frame in two is fading if either is)
+        prev = fade_of.get(n)
+        fade_of[n] = (bi, fading or bool(prev and prev[1]))
+    for s in samples:
+        s["settled"] = not fade_of[s["frame"]][1]
+    runs: List[List[int]] = []
+    for n in sorted(fade_of):
+        v = values.get(n)
+        if v is None or v >= bound:
+            continue
+        if runs and runs[-1][-1] == n - 1:
+            runs[-1].append(n)
+        else:
+            runs.append([n])
+    under: List[Dict[str, Any]] = []
+    dips: List[Dict[str, Any]] = []
+    for seq in runs:
+        worst = min(seq, key=lambda n: values[n])
+        bi = fade_of[worst][0]
+        entry = {"t": round(worst / fps, 3), "contrast": values[worst], "frames": len(seq),
+                 "from": round(seq[0] / fps, 3), "burst": bi, "text": bursts[bi]["text"]}
+        in_fade = all(fade_of[n][1] for n in seq)
+        if in_fade and len(seq) <= allow:
+            dips.append(entry)
+        else:
+            whole = [s["text"] for s in samples if seq[0] <= s["frame"] <= seq[-1]]   # a burst fully shown in it
+            under.append({"kind": "longer_than_fade" if in_fade else "still", "fully_shown": whole, **entry})
+    unread: List[Dict[str, Any]] = []
+    gaps: List[List[int]] = []
+    for n in sorted(fade_of):
+        if values.get(n) is not None:
+            continue
+        if gaps and gaps[-1][-1] == n - 1:
+            gaps[-1].append(n)
+        else:
+            gaps.append([n])
+    for seq in gaps:
+        bi = fade_of[seq[0]][0]
+        why = [(reasons or {}).get(n) or "no reading" for n in seq]
+        entry = {"t": round(seq[0] / fps, 3), "contrast": None, "frames": len(seq), "from": round(seq[0] / fps, 3),
+                 "burst": bi, "text": bursts[bi]["text"], "why": max(set(why), key=why.count)}
+        in_fade = all(fade_of[n][1] for n in seq)
+        if in_fade and len(seq) <= allow:
+            unread.append(entry)
+        else:
+            under.append({"kind": "no_reading", "in_fade": in_fade, **entry})
+    blocked = {n for u in under for n in range(round(u["from"] * fps), round(u["from"] * fps) + u["frames"])}
+    for s in samples:   # a burst under the bound fully shown blocks, its frame in a dip or not (named once)
+        if s["contrast"] is not None and s["contrast"] < bound and s["frame"] not in blocked:
+            under.append({"kind": "fully_shown", "t": s["t"], "contrast": s["contrast"], "frames": 1,
+                          "from": s["t"], "burst": s["burst"], "text": s["text"]})
+    # a dip that holds a burst's fully shown frame under the bar is that burst's block, not a note (review B1, G2)
+    held = {round(u["from"] * fps) for u in under if u["kind"] == "fully_shown"}
+    dips = [d for d in dips if not any(round(d["from"] * fps) <= n < round(d["from"] * fps) + d["frames"] for n in held)]
+    under.sort(key=lambda u: -1.0 if u["contrast"] is None else u["contrast"])
+    vals = [s["contrast"] for s in samples if s["contrast"] is not None]
+    measured = [v for v in values.values() if v is not None]
+    return {"samples": samples, "min": min(vals) if vals else None, "bursts": len(bursts), "under": under,
+            "dips": dips, "unread": unread, "allowance_frames": allow, "fps": fps, "frames": len(fade_of),
+            "frames_measured": len(measured), "frames_under": sum(1 for v in measured if v < bound)}
+
+
+def _video_stream(video: Path) -> Tuple[int, int, float, Optional[int]]:
+    """(width, height, fps, frame count or None) of a video's first stream."""
+    res = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries",
+                          "stream=width,height,r_frame_rate,nb_read_packets", "-of", "json", str(video)],
+                         capture_output=True, text=True, timeout=120, check=True)
+    st = json.loads(res.stdout)["streams"][0]
+    num, den = (st.get("r_frame_rate") or "30/1").split("/")
+    count = st.get("nb_read_packets")
+    return int(st["width"]), int(st["height"]), float(num) / float(den or 1), int(count) if count else None
+
+
+def caption_frames_record(rows: List[Tuple[int, int, bool]], values: Dict[int, Optional[float]], fps: float,
+                          allowance: int, reasons: Optional[Dict[int, str]] = None) -> Dict[str, Any]:
+    """The per-frame record caption_contrast keeps (caption_frames.json): every reading UNROUNDED, so the record and
+    the verdict agree on which side of the bar a frame is (review N7: 4.4996 was written 4.500)."""
+    return {"fps": fps, "allowance_frames": allowance,
+            "frames": [{"n": n, "t": round(n / fps, 3), "burst": bi, "fade": fading, "contrast": values.get(n),
+                        **({"why": (reasons or {})[n]} if (reasons or {}).get(n) else {})} for n, bi, fading in rows]}
+
+
 def caption_contrast(video: Path, ass_file: Path, out_dir: Path, fonts_dir: Optional[Path] = None,
-                     samples: int = 6, until: Optional[float] = None) -> Dict[str, Any]:
-    """The captions' ratio on the delivered master: {"samples": [{"t", "contrast"}], "min"}. Only captions that are
-    on screen are judged: none starting at or after `until` (the end card's start), where the card replaces them
-    (production, 30 Oct: the last caption's midpoint fell in the card, the bare stone read 2.08:1 and blocked the
-    review)."""
+                     until: Optional[float] = None) -> Dict[str, Any]:
+    """The captions' ratio on the delivered master, on EVERY caption frame (freeze c6 capgate, ruling 2; it judged 6
+    burst midpoints): the master is decoded frame by frame beside the caption file drawn again as plain white glyphs
+    on black (no plate, outline or halo; libass's coverage, never cut to on/off: caption_letter_mask), and each frame
+    is measured where captions are on screen (caption_frame_contrast). The verdict is caption_verdict's: {"samples"
+    (every burst fully shown), "min", "under" (what blocks), "dips" (fade frames, reported), ...}; every frame's
+    reading is kept in out_dir/caption_frames.json. Only captions that are on screen are judged: none starting at or
+    after `until` (the end card's start), where the card replaces them (production, 30 Oct).
+    The AI badge (ReconBadge on its ReconPlate, drawn by the caption file) is judged the same way on every interval it
+    is shown, its letters alone in their own mask (review round, lander ruling N8): {"badge": its verdict, or None
+    when the file draws no badge}. Every caption or badge frame must be decoded from the master: a frame that is not
+    (a truncated master) raises, wherever it falls (review N5)."""
     import numpy as np
     from .config import FONTS_DIR
-    from .typography import text_contrast
     fonts_dir = fonts_dir or FONTS_DIR
-    events = []
-    for line in Path(ass_file).read_text(encoding="utf-8").splitlines():
-        if line.startswith("Dialogue:") and ",CapText," in line:
-            parts = line.split(",", 9)
-            events.append((_parse_ass_time(parts[1].strip()), _parse_ass_time(parts[2].strip())))
-    if until is not None:
-        events = [(s, min(e, until)) for s, e in events if s < until - 0.1]
-    if not events:
-        return {"samples": [], "min": None}
-    events.sort()
-    picks = [events[round(k * (len(events) - 1) / max(1, samples - 1))] for k in range(min(samples, len(events)))]
+    text = Path(ass_file).read_text(encoding="utf-8")
+    bursts = caption_bursts(text, until)
+    badges = caption_bursts(text, until, plate="ReconPlate", glyphs="ReconBadge")
+    if not bursts and not badges:
+        return {"samples": [], "min": None, "bursts": 0, "under": [], "dips": [], "frames": 0, "badge": None}
+    w, h, fps, count = _video_stream(Path(video))
+    need = [n for n, _, _ in caption_frame_plan(bursts, fps)[0] + caption_frame_plan(badges, fps)[0]]
+    if count is not None and need and max(need) >= count + CAPTION_END_SLACK_FRAMES:
+        raise RuntimeError(f"{max(need) - count + 1} caption frame(s) could not be decoded from the master: it ends "
+                           f"at frame {count} ({count / fps:.2f}s) while captions run to frame {max(need)} "
+                           f"({max(need) / fps:.2f}s), a truncated master")
+    rows, shown = caption_frame_plan(bursts, fps, count)       # a caption past the last frame is not on screen
+    b_rows, b_shown = caption_frame_plan(badges, fps, count)
+    want, b_want = {n for n, _, _ in rows}, {n for n, _, _ in b_rows}
+    last = max(want | b_want) + 1
     out_dir.mkdir(parents=True, exist_ok=True)
     mask_ass = out_dir / "caption_mask.ass"
-    mask_ass.write_text(_caption_mask_ass(Path(ass_file).read_text(encoding="utf-8")), encoding="utf-8")
-    w, h = VIDEO_WIDTH, VIDEO_HEIGHT
-    m = re.search(r"PlayResX:\s*(\d+)\s*\nPlayResY:\s*(\d+)", Path(ass_file).read_text(encoding="utf-8"))
-    if m:
-        w, h = int(m.group(1)), int(m.group(2))
-    rows = []
-    for k, (s, e) in enumerate(dict.fromkeys(picks)):
-        t = (s + e) / 2
-        frame, mask = out_dir / f"caption_{k:02d}.png", out_dir / f"caption_{k:02d}_mask.png"
-        subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1",
-                        "-update", "1", str(frame)], check=True, timeout=60)
-        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c=black:s={w}x{h}:r=30:d=1",
-                        "-vf", f"setpts=PTS+{t:.3f}/TB,subtitles='{_ffmpeg_path(mask_ass)}':fontsdir='{_ffmpeg_path(fonts_dir)}'",
-                        "-frames:v", "1", "-update", "1", str(mask)], check=True, timeout=60)
-        with Image.open(frame) as fi, Image.open(mask) as mi:
-            rgb = np.asarray(fi.convert("RGB").resize((w, h)))
-            glyphs = (np.asarray(mi.convert("L")) > 127).astype(np.uint8) * 255
-        if glyphs.sum() < 255 * 200:
+    mask_ass.write_bytes(_caption_mask_ass(text).encode("utf-8"))
+    src = f"color=c=black:s={w}x{h}:r={fps:.6g}:d={(last + 1) / fps:.4f},format=rgb24"
+    sub = f"subtitles='{_ffmpeg_path(mask_ass)}':fontsdir='{_ffmpeg_path(fonts_dir)}'"
+    if badges:   # the badge's own mask beside the captions', in one render (one process): [captions | badge]
+        badge_ass = out_dir / "badge_mask.ass"
+        badge_ass.write_bytes(_badge_mask_ass(text).encode("utf-8"))
+        bsub = f"subtitles='{_ffmpeg_path(badge_ass)}':fontsdir='{_ffmpeg_path(fonts_dir)}'"
+        mask_cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", src, "-filter_complex",
+                    f"[0:v]split[a][b];[a]{sub}[x];[b]{bsub}[y];[x][y]hstack=inputs=2[o]", "-map", "[o]"]
+        mw = 2 * w
+    else:
+        mask_cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", src, "-vf", sub]
+        mw = w
+    mask_cmd += ["-frames:v", str(last), "-f", "rawvideo", "-pix_fmt", "gray", "-"]
+    video_cmd = ["ffmpeg", "-v", "error", "-i", str(video), "-frames:v", str(last), "-f", "rawvideo",
+                 "-pix_fmt", "rgb24", "-"]
+    values: Dict[int, Optional[float]] = {}
+    b_values: Dict[int, Optional[float]] = {}
+    why: Dict[int, str] = {}
+    b_why: Dict[int, str] = {}
+    with subprocess.Popen(mask_cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as mp, \
+            subprocess.Popen(video_cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as vp:
+        try:
+            for n in range(last):
+                mb = mp.stdout.read(mw * h)
+                vb = vp.stdout.read(w * h * 3)
+                if len(mb) < mw * h or len(vb) < w * h * 3:
+                    break
+                if n in want or n in b_want:
+                    full = np.frombuffer(mb, np.uint8).reshape(h, mw)
+                    rgb = np.frombuffer(vb, np.uint8).reshape(h, w, 3)
+                    if n in want:
+                        values[n], r = caption_frame_reading(rgb, full[:, :w])
+                        if r:
+                            why[n] = r
+                    if n in b_want:
+                        b_values[n], r = caption_frame_reading(rgb, full[:, w:])
+                        if r:
+                            b_why[n] = r
+        finally:
+            for p in (mp, vp):
+                p.kill()
+    missing = (want - set(values)) | (b_want - set(b_values))
+    if missing:
+        raise RuntimeError(f"{len(missing)} caption frame(s) could not be decoded from the master (from frame "
+                           f"{min(missing)}, {min(missing) / fps:.2f}s)")
+    verdict = caption_verdict(bursts, rows, shown, values, fps, reasons=why)
+    record = caption_frames_record(rows, values, fps, verdict["allowance_frames"], why)
+    verdict["badge"] = None
+    if badges:
+        verdict["badge"] = caption_verdict(badges, b_rows, b_shown, b_values, fps, reasons=b_why)
+        record["badge_frames"] = caption_frames_record(b_rows, b_values, fps, verdict["allowance_frames"],
+                                                       b_why)["frames"]
+    (out_dir / "caption_frames.json").write_bytes(json.dumps(record, indent=0).encode("utf-8"))
+    return verdict
+
+
+def _verdict_findings(v: Dict[str, Any], what: str, bound: float) -> List[str]:
+    out = []
+    for u in v.get("under") or []:
+        where = f"at {u['t']:.2f}s on the master"
+        if u["kind"] == "no_reading":
+            span = f"{u['frames']} frame{'s' if u['frames'] > 1 else ''} from {u['from']:.2f}s"
+            ctx = (f"inside a fade but longer than one ({v.get('allowance_frames')} frames)" if u.get("in_fade")
+                   else "no fade in progress")
+            out.append(f"{what}: no reading {where} ({span}, {ctx}): the measurement failed: {u['why']}")
             continue
-        # ring and glyph by glyph (libass's ink components), the ink as drawn (typography.text_contrast)
-        rows.append({"t": round(t, 2), "contrast": text_contrast(rgb, glyphs, (0, 0))})
-    vals = [r["contrast"] for r in rows if r["contrast"] is not None]
-    return {"samples": rows, "min": min(vals) if vals else None}
+        if u["kind"] == "fully_shown":
+            how = f"burst \"{u['text']}\" fully shown" if what == "captions" else f"\"{u['text']}\" shown"
+        else:
+            span = f"{u['frames']} frame{'s' if u['frames'] > 1 else ''} from {u['from']:.2f}s"
+            how = (f"{span}, longer than a caption fade ({v.get('allowance_frames')} frames)"
+                   if u["kind"] == "longer_than_fade" else f"{span}, no fade in progress")
+            if u.get("fully_shown"):
+                how += ", burst " + ", ".join(f"\"{t}\"" for t in u["fully_shown"][:2]) + " fully shown"
+        out.append(f"{what}: {u['contrast']:.2f}:1 {where} ({how}; needs {bound}:1)")
+    return out
+
+
+def caption_findings(captions: Dict[str, Any], bound: Optional[float] = None) -> List[str]:
+    """What blocks in a caption_contrast verdict, one sentence each, worst first: the captions', then the AI badge's."""
+    from .brand import TEXT_CONTRAST
+    bound = TEXT_CONTRAST if bound is None else bound
+    out = _verdict_findings(captions, "captions", bound)
+    if captions.get("badge"):
+        out += _verdict_findings(captions["badge"], "AI badge", bound)
+    return out
+
+
+def _verdict_unmeasured(v: Optional[Dict[str, Any]], what: str) -> Optional[str]:
+    if not v:
+        return "no result"
+    n = int(v.get("bursts") or 0)
+    if n <= 0:
+        return f"no {what} was found to measure"
+    samples = v.get("samples") or []
+    if len(samples) < n:
+        return f"{n - len(samples)} of {n} {what}s have no frame on the master"
+    blank = [s for s in samples if s.get("contrast") is None]
+    if blank:
+        return (f"{len(blank)} of {n} {what}s have no measurable glyphs when fully shown (first at "
+                f"{blank[0]['t']:.2f}s)")
+    return None
+
+
+def caption_unmeasured(captions: Optional[Dict[str, Any]], expect_captions: bool = True) -> Optional[str]:
+    """Why a caption_contrast verdict judges nothing it should (None when every burst, and every badge interval, has
+    its fully shown reading): no result, no burst, a burst with no frame on the master, or a burst whose fully shown
+    frame had no ink to read. The gate fails closed on it (lander ruling 2, freeze c6 capgate follow-up; the badge:
+    review round N8). `expect_captions` False: the file draws only a badge."""
+    if not captions:
+        return "no result"
+    why = _verdict_unmeasured(captions, "caption burst") if expect_captions else None
+    if why:
+        return why
+    if captions.get("badge") is not None:
+        why = _verdict_unmeasured(captions["badge"], "AI badge interval")
+        if why:
+            return f"AI badge: {why}"
+    return None
 
 
 def text_contrast_audit(run_dir: Path, video: Optional[Path] = None, ass_file: Optional[Path] = None) -> Dict[str, Any]:
@@ -1847,7 +2314,8 @@ def text_contrast_audit(run_dir: Path, video: Optional[Path] = None, ass_file: O
     if (run_dir / "graphics").is_dir():
         found += graphic_contrast_problems(run_dir / "graphics")
     captions = None
-    if video and Path(video).is_file() and ass_file and Path(ass_file).is_file():
+    unmeasured = None   # why the captions of a master that has them could not be judged: fails closed
+    if ass_file and Path(ass_file).is_file():
         try:
             until = None
             for comp in run_dir.glob("*.composition.json"):   # the end card replaces the captions from its start
@@ -1855,14 +2323,32 @@ def text_contrast_audit(run_dir: Path, video: Optional[Path] = None, ass_file: O
                     until = (json.loads(comp.read_text(encoding="utf-8")).get("end_card") or {}).get("start_s")
                 except (OSError, ValueError):
                     pass
-            captions = caption_contrast(Path(video), Path(ass_file), run_dir / "audit" / "caption_contrast",
-                                        until=float(until) if until else None)
-            if captions["min"] is not None and captions["min"] < TEXT_CONTRAST:
-                worst = min((s for s in captions["samples"] if s["contrast"] is not None), key=lambda s: s["contrast"])
-                found.append(f"captions: {worst['contrast']:.2f}:1 at {worst['t']:.2f}s on the master (needs {TEXT_CONTRAST}:1)")
-        except Exception as e:  # a measurement failure is reported, never a crash
-            found.append(f"captions: contrast not measured ({e})")
+            until = float(until) if until else None
+            ass_text = Path(ass_file).read_text(encoding="utf-8")
+            has_captions = bool(caption_bursts(ass_text, until))
+            has_badge = bool(caption_bursts(ass_text, until, plate="ReconPlate", glyphs="ReconBadge"))
+            if has_captions or has_badge:   # the master has captions (or the AI badge the caption file draws)
+                if not (video and Path(video).is_file()):
+                    raise FileNotFoundError(f"the master {video} is missing")
+                captions = caption_contrast(Path(video), Path(ass_file), run_dir / "audit" / "caption_contrast",
+                                            until=until)
+                unmeasured = caption_unmeasured(captions, expect_captions=has_captions)
+                # every burst fully shown, and every frame: a dip inside a fade is reported (captions["dips"], the
+                # release report's caption_fades note), anything else under the bound blocks (freeze c6 capgate)
+                found_caps = caption_findings(captions, TEXT_CONTRAST)
+            else:
+                found_caps = []
+        except Exception as e:  # noqa: BLE001 - never a crash, and never a pass: it fails closed (below)
+            unmeasured, found_caps = f"{type(e).__name__}: {e}", []
+    else:
+        found_caps = []
     issues = [{"type": "text_contrast", "severity": "minor" if "not measured" in f or "unreadable" in f else "major",
                "issue": f} for f in found]
+    # Lander ruling 2 (freeze c6 capgate follow-up, 2026-11-28): a caption measurement that cannot run FAILS CLOSED,
+    # blocking (it was a minor "contrast not measured" finding, so a broken measure passed the run).
+    if unmeasured:
+        issues.append({"type": "text_contrast", "severity": "major",
+                       "issue": f"caption contrast could not be measured ({unmeasured})"})
+    issues += [{"type": "text_contrast", "severity": "major", "issue": f} for f in found_caps]
     major = [i for i in issues if i["severity"] == "major"]
     return {"issues": issues, "captions": captions, "score": max(0, 100 - 10 * len(major)), "certified": not major}

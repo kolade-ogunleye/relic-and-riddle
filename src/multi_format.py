@@ -3259,7 +3259,8 @@ class MultiFormatGenerator:
             lay.meta["diagram"] = {"poster": str(poster), "kind": MAP_KIND, "source_box": window,
                                    "image_box": [0, 0, cw, chh], "lift": int(top - base_top),
                                    "foot": [int(y1 - fade), int(y1)], "stack_top": int(stack_top),
-                                   "labels": labels, "labels_clear": clear}
+                                   "labels": labels, "labels_clear": clear,
+                                   "top_px": int(top), "scale": k}   # freeze cycle 7 (M1): the slide's own cut
         return stack(im, lay)
 
     def _render_editorial_split(self, photo: Path, card: dict[str, Any], index: int, cw: int, chh: int,
@@ -3472,11 +3473,15 @@ class MultiFormatGenerator:
         archetypes = self.sequence_archetypes(cards)
         diagram = carousel_diagram(output_dir, cards, graphics)
         withheld: dict[str, Any] | None = None
+        # freeze cycle 7 (M1): the run's own map poster, which a map slide's labels may have drawn again
+        map_source = diagram[1] if diagram and is_map_poster(diagram[1]) else None
         if diagram:
             # cycle 0 round 8: the drawing as the active brand and this code draw it, from the signed field; never a
             # stale stored poster (current_poster); no drawing that can be redrawn -> the slide keeps its photo
             drawn_poster, why = current_poster(output_dir, diagram[1], script_payload, room=self.diagram_room(),
-                                               slide_width=self.CAROUSEL_SIZE[0])
+                                               slide_width=self.CAROUSEL_SIZE[0],
+                                               boosts=_MAP_SLIDE_BOOSTS.get((str(output_dir), str(map_source)))
+                                               if map_source is not None else None)
             log.info("Carousel diagram slide %d: %s.", diagram[0] + 1, why)
             diagram = (diagram[0], drawn_poster) if drawn_poster is not None else None
         if diagram:
@@ -3555,6 +3560,7 @@ class MultiFormatGenerator:
         def draw_deck(kicker_step, fb: bool = facebook):
             """Every slide of the copy `fb` drawn (not saved) with the deck's kicker step (None: each kicker its own,
             surveyed)."""
+            nonlocal diagram   # freeze cycle 7 (M1): a map slide's poster drawn again for its labels is the deck's
             if fb not in layouts:
                 layouts[fb] = copy_layout(fb)
             frame, strips, order = layouts[fb]
@@ -3566,13 +3572,42 @@ class MultiFormatGenerator:
                 photo = diagram[1] if archetype == "diagram" else photos[i]
                 photo_next = photos[(i + 1) % len(photos)]
                 strip = strips_now.get(i)
-                with kicker_set(kicker_step, survey=kicker_step is None):
-                    im, lay, attempts = still_layout.drawn(
-                        lambda tight, strip=strip, window=showing[i], card=card, archetype=archetype, photo=photo,
-                        photo_next=photo_next, i=i: self._render_carousel_slide(
-                            archetype, photo, photo_next, card, i, total, poll, share, fb, tight=tight,
-                            subject=subject, heading_frame=frame, strip=strip, lead=lead, window=window,
-                            heading_tier=tier))
+                for round_ in range(LABEL_SLIDE_ROUNDS):
+                    with kicker_set(kicker_step, survey=kicker_step is None):
+                        im, lay, attempts = still_layout.drawn(
+                            lambda tight, strip=strip, window=showing[i], card=card, archetype=archetype, photo=photo,
+                            photo_next=photo_next, i=i: self._render_carousel_slide(
+                                archetype, photo, photo_next, card, i, total, poll, share, fb, tight=tight,
+                                subject=subject, heading_frame=frame, strip=strip, lead=lead, window=window,
+                                heading_tier=tier))
+                    if archetype != "diagram" or not is_map_poster(photo) or map_source is None:
+                        break
+                    # freeze cycle 7 (M1): the map's labels judged on this slide as delivered (map_slide_short)
+                    short = map_slide_short(im, lay, photo)
+                    if isinstance(getattr(lay, "meta", None), dict):
+                        lay.meta.setdefault("diagram", {})["labels_delivered"] = {
+                            "short": {n_: [round(v[0], 2), v[1]] for n_, v in short.items()}, "round": round_}
+                    if not short:
+                        break
+                    if round_ == LABEL_SLIDE_ROUNDS - 1:
+                        log.warning("Map slide %d: label(s) %s under %.1f:1 after every redraw.", i + 1,
+                                    ", ".join(sorted(short)), brand.TEXT_CONTRAST)
+                        break
+                    skey = (str(output_dir), str(map_source))
+                    from . import graphics as _g
+                    boosts = _g.next_boosts(_MAP_SLIDE_BOOSTS.get(skey, {}), short,
+                                            round_ >= _g.LABEL_REPLAN_MAX)
+                    _MAP_SLIDE_BOOSTS[skey] = boosts
+                    new, why_b = current_poster(output_dir, map_source, script_payload, room=self.diagram_room(),
+                                                slide_width=self.CAROUSEL_SIZE[0], boosts=boosts)
+                    log.info("Map slide %d: label(s) %s under %.1f:1 on the slide; poster drawn again (%s).", i + 1,
+                             ", ".join(f"{n_} {v[0]:.2f}" for n_, v in sorted(short.items())), brand.TEXT_CONTRAST,
+                             why_b)
+                    if new is None:
+                        break
+                    retract_drawing_omissions(script_payload, photo)   # the poster drawn before is no slide's
+                    photo = new
+                    diagram = (diagram[0], new)
                 drew = lay.meta.get("swipe_strip") or {}
                 if i == 1 and drew.get("box"):
                     strips_now[0] = {"side": "right", "y0": drew["box"][1], "y1": drew["box"][3]}
@@ -4088,8 +4123,84 @@ def slide_drawing(poster: Path) -> dict[str, Any] | None:
     return rec if isinstance(rec, dict) and rec.get("drawing_floor") else None
 
 
+# Freeze cycle 7 (maps M1, panel 8 TY-S1-NAZCA-PERU: on the published Nazca slide 06 the slide's masthead scrim reached
+# down over the map's PERU, planned on the map's own frame, and left it at 4.09:1, 4.31 after the platform re-encode).
+# The map slide holds every map label it shows to the 4.5 text gate on the slide AS DELIVERED: its final pixels (the
+# map's cut, its ink foot, the masthead and its scrim) and the slide's JPEG re-encoded by the platform
+# (map_slide_short, from the labels' own glyph masks: graphics.LABEL_MASKS). A label under it is planned again by the
+# map's own ladder on a poster redrawn with that label's target raised by its shortfall (graphics.next_boosts, the
+# same boosts the clip's delivered frame uses), up to graphics.LABEL_REPLAN_MAX times; one still under is withheld on
+# that poster (recorded with the drawing's omissions). A label the slide lays under its ink foot or off the slide is
+# not read there and is not judged.
+_MAP_SLIDE_BOOSTS: dict[tuple[str, str], dict[str, tuple[float, float, str]]] = {}
+LABEL_SLIDE_ROUNDS = 5        # the slide drawn, then up to graphics.LABEL_REPLAN_MAX + 1 posters drawn again
+
+
+def map_slide_short(im: Image.Image, lay, poster: Path) -> dict[str, tuple[float, str]]:
+    """{label: (its lowest ratio, the view)} for each map label the map slide `im` shows under brand.TEXT_CONTRAST,
+    as drawn or as the platform delivers the slide's JPEG; {} when the slide is no map slide or nothing is short."""
+    import base64
+    import io
+
+    import numpy as np
+
+    from . import graphics
+    from .typography import text_contrast
+    meta = (getattr(lay, "meta", None) or {}).get("diagram") or {}
+    if meta.get("kind") != MAP_KIND or meta.get("top_px") is None:
+        return {}
+    side = Path(str(Path(poster).with_suffix(".mp4")) + graphics.LABEL_MASKS)
+    try:
+        rows = json.loads(side.read_text(encoding="utf-8")).get("labels") or []
+    except (OSError, ValueError):
+        log.warning("Map slide: the poster's label masks are not beside it (%s); its labels are not re-measured.",
+                    side.name)
+        return {}
+    drawn_on_map: dict[str, float] = {}   # each label's ratio on the map's own frame (graphics.next_boosts reads it)
+    try:
+        for e in json.loads(Path(str(Path(poster).with_suffix(".mp4")) + graphics.CONTRAST_SIDECAR)
+                            .read_text(encoding="utf-8")).get("elements") or []:
+            if e.get("drawn") is not None:
+                drawn_on_map[e["name"]] = min(float(e["drawn"]), drawn_on_map.get(e["name"], 99.0))
+    except (OSError, ValueError):
+        pass
+    with Image.open(poster) as src:
+        gw, gh = src.size
+    k, top = float(meta["scale"]), int(meta["top_px"])
+    foot = (meta.get("foot") or [im.height, im.height])[0]
+    delivered = platform_encode(_jpeg_like(im, MultiFormatGenerator.CAROUSEL_JPEG))
+    views = [("slide", np.asarray(im.convert("RGB"))), ("slide_platform", np.asarray(delivered))]
+    out: dict[str, tuple[float, str]] = {}
+    for r in rows:
+        with Image.open(io.BytesIO(base64.b64decode(r["mask"]))) as mk:
+            mask = mk.convert("L")
+        canvas = Image.new("L", (gw, gh), 0)
+        canvas.paste(mask, tuple(r["origin"]))
+        big = np.asarray(canvas.resize((im.width, round(gh * k)), Image.Resampling.LANCZOS))[top:top + im.height]
+        ys, xs = np.nonzero(big > 8)
+        if not len(ys) or ys.max() >= foot or ys.min() <= 0:
+            continue    # under the slide's ink foot, or cut by the slide: not read there
+        y0, x0 = max(0, ys.min() - 4), max(0, xs.min() - 4)
+        crop = big[y0:ys.max() + 5, x0:xs.max() + 5].copy()
+        for vname, arr in views:
+            v = text_contrast(arr, crop, (int(x0), int(y0)), tuple(r["fill"]))
+            if v is not None and v < brand.TEXT_CONTRAST and (r["name"] not in out or v < out[r["name"]][0]):
+                out[r["name"]] = (float(v), vname, drawn_on_map.get(r["name"]))
+    return out
+
+
+def _jpeg_like(im: Image.Image, kw: dict[str, Any]) -> Image.Image:
+    import io
+    buf = io.BytesIO()
+    im.convert("RGB").save(buf, "JPEG", **kw)
+    buf.seek(0)
+    with Image.open(buf) as back:
+        return back.convert("RGB")
+
+
 def current_poster(output_dir: Path, poster: Path, payload: dict[str, Any] | None,
-                   room: tuple[int, int] | None = None, slide_width: int | None = None) -> tuple[Path | None, str]:
+                   room: tuple[int, int] | None = None, slide_width: int | None = None,
+                   boosts: dict[str, tuple[float, float, str]] | None = None) -> tuple[Path | None, str]:
     """(the poster a diagram slide embeds, why): the run's stored poster only when it was drawn under the active brand
     by this drawing code (graphics.poster_current: its stamp); else the drawing redrawn from the run's SIGNED field
     under the active brand (poster only, no clip encoded) into REDRAWN_DIR keyed by brand + code, and reused while
@@ -4104,7 +4215,7 @@ def current_poster(output_dir: Path, poster: Path, payload: dict[str, Any] | Non
     poster = Path(poster)
     kind0 = poster.stem.replace("graphic_", "", 1)
     drawn_for_slide = room is not None and kind0 == "scale"
-    if not drawn_for_slide and graphics.poster_current(poster):
+    if not drawn_for_slide and not boosts and graphics.poster_current(poster):
         return poster, "stored poster drawn under the active brand by this code"
     kind = poster.stem.replace("graphic_", "", 1)
     field, renderer = _DIAGRAM_FIELDS.get(kind, (None, None))
@@ -4138,6 +4249,7 @@ def current_poster(output_dir: Path, poster: Path, payload: dict[str, Any] | Non
         evidence = evidence_figures(payload or {})
     what = hashlib.sha256(json.dumps([spec, list(size), narration if kind == MAP_KIND else ""]
                                      + ([floor] if floor is not None else [])
+                                     + ([sorted((n_, list(v)) for n_, v in boosts.items())] if boosts else [])
                                      + ([[repr(f) for f in evidence]] if evidence is not None else []), sort_keys=True,
                                      default=str).encode("utf-8")).hexdigest()
     key = stamp["brand"][:12] + stamp["code"][:12] + what[:12]
@@ -4159,7 +4271,12 @@ def current_poster(output_dir: Path, poster: Path, payload: dict[str, Any] | Non
     try:
         with refusal.collecting() as omitted, graphics.poster_only():
             if kind == MAP_KIND:
-                made = graphics.render_map(spec, out, width=size[0], height=size[1], narration=narration)
+                # freeze cycle 7 (M1): a slide's own ground raised these labels' targets (map_slide_short)
+                tok_b = graphics._LABEL_BOOST.set(dict(boosts) if boosts else None)
+                try:
+                    made = graphics.render_map(spec, out, width=size[0], height=size[1], narration=narration)
+                finally:
+                    graphics._LABEL_BOOST.reset(tok_b)
             elif floor is not None:
                 made = graphics.render_scale(spec, out, width=size[0], height=size[1], drawing_floor=floor,
                                              evidence=evidence)

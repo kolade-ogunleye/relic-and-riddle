@@ -148,3 +148,150 @@ def test_m4_a_height_landmarks_figure_is_drawn_with_its_name(tmp_path, no_encode
     if "ref_label" in rows:
         notes = " ".join(v for k, v in rows.items() if k.startswith("ref_note"))
         assert "STATUE OF LIBERTY" in notes, rows
+
+
+# ------------------------------------------------------------------------------------------------- M1 / M2 / M5
+from src import geo  # noqa: E402
+
+needs_geo = pytest.mark.skipif(not (geo.available() and geo.RELIEF_FILE.exists() and geo.COUNTRIES_10M_FILE.is_file()),
+                               reason="Natural Earth data and relief not on disk (tools/geo)")
+NAZCA = {"lat": -14.739, "lon": -75.13, "label": "Nazca", "country": "Peru"}
+ROME = {"lat": 41.8902, "lon": 12.4922, "label": "Rome", "country": "Italy"}
+
+
+class _Plate:
+    """A drawn text element measured as graphics measures a _MaskPlate (typography.text_contrast)."""
+
+    def __init__(self, mask, origin, fill):
+        import numpy as np
+        self.glyphs, self.origin, self.fill, self.text, self.empty = np.asarray(mask), origin, fill, "X", False
+        self.contrast = None
+
+    def measure(self, im):
+        import numpy as np
+
+        from src.typography import text_contrast
+        return text_contrast(np.asarray(im.convert("RGB")), self.glyphs, self.origin, self.fill)
+
+
+def _thin_label(ground_rgb, fill, size=(1080, 1920)):
+    from PIL import Image, ImageDraw
+
+    from src.typography import get_font
+    im = Image.new("RGB", size, ground_rgb)
+    mask = Image.new("L", (520, 80), 0)
+    ImageDraw.Draw(mask).text((10, 10), "S O U T H  S E A", font=get_font("Montserrat", 26, weight=500), fill=255)
+    im.paste(fill, (300, 700), mask)
+    return im, mask
+
+
+def test_m1_the_delivered_views_catch_a_label_the_drawn_frame_passes():
+    """A thin letter-spaced name that clears 4.5 as drawn falls under it after the platform re-encode: judged on every
+    view, it is short (the plan alone, on the drawn frame, passed it)."""
+    from src import graphics
+    im, mask = _thin_label((58, 56, 50), (150, 146, 138))
+    pl = _Plate(mask, (300, 700), (150, 146, 138))
+    drawn = pl.measure(im)
+    views = graphics.delivered_views(im)
+    assert [v for v, _i in views][0] == "drawn" and "slide_platform" in [v for v, _i in views]
+    short = graphics.delivered_shortfalls(im, [("water_X", pl)], views)
+    worst = min(pl.measure(i) for _v, i in views)
+    assert worst < drawn
+    assert ("water_X" in short) == (worst < 4.5)
+
+
+def test_m1_next_boosts_raise_to_the_shortfall_then_withhold():
+    from src import graphics
+    b = graphics.next_boosts({}, {"country": (4.31, "slide_platform", 4.82)})
+    assert b["country"][0] == pytest.approx(4.82 / 4.31 * graphics.LABEL_BOOST_STEP)
+    tok = graphics._LABEL_BOOST.set(b)
+    try:
+        assert graphics.boosted_target("country", 4.5) == pytest.approx(4.5 * b["country"][0])
+        assert graphics.boosted_target("water_SEA", 4.5) == 4.5      # an unboosted label keeps its own target
+    finally:
+        graphics._LABEL_BOOST.reset(tok)
+    for _ in range(graphics.LABEL_REPLAN_MAX):
+        b = graphics.next_boosts(b, {"country": (4.4, "video_platform", 4.6)})
+    assert b["country"][0] == float("inf")
+
+
+def test_m2_a_base_name_that_clears_the_target_unaided_draws_no_halo():
+    from PIL import Image, ImageDraw
+
+    from src import brand, graphics
+    from src.typography import get_font
+    glyph = Image.new("L", (300, 60), 0)
+    ImageDraw.Draw(glyph).text((8, 8), "LATVIA", font=get_font("Montserrat", 34, weight=500), fill=255)
+    flat = Image.new("RGB", (400, 120), (55, 55, 55))          # the Amber map's flat grey land
+    assert graphics.least_name_halo(flat, glyph, (40, 30), 34, brand.PLACE_TARGET) == 0.0
+    busy = Image.new("RGB", (400, 120), (150, 140, 120))       # light relief: the name needs ink under it
+    d = graphics.least_name_halo(busy, glyph, (40, 30), 34, brand.PLACE_TARGET)
+    assert 0.0 < d <= graphics.MAP_NAME_HALO
+
+
+def test_m5_side_blocked_takes_only_the_side_of_an_unnamed_edge_neighbour():
+    from src import graphics
+    anchor = (540.0, 900.0)
+    where = {"FRANCE": (60.0, 700.0, True),       # a sliver at the left edge, a little north of the site
+             "GERMANY": (420.0, 300.0, False),    # north
+             "GREECE": (1000.0, 1300.0, False),   # south-east
+             "VATICAN": (541.0, 901.0, False)}    # an enclave by the site: no side
+    got = graphics.side_blocked(["GERMANY", "GREECE"], ["FRANCE", "VATICAN"], where, anchor)
+    assert got == {} or set(got) <= {"GERMANY"}
+    where["FRANCE"] = (200.0, 400.0, True)        # north-west: Germany is on its side
+    assert graphics.side_blocked(["GERMANY", "GREECE"], ["FRANCE"], where, anchor) == {"GERMANY": "FRANCE"}
+    assert graphics.side_blocked(["GERMANY"], ["VATICAN"], where, anchor) == {}
+
+
+def _map(tmp_path, place, size, name="m", monkeypatch=None):
+    """render_map as a slide's redraw calls it (poster only: the resting frame alone), its resting frame kept."""
+    import json
+
+    from src import graphics, refusal
+    kept = {}
+    real = graphics._encode
+
+    def encode(frames, out, n, width=None, height=None, **_k):
+        frames = list(frames)
+        kept["frame"] = frames[-1].copy()
+        return real(iter(frames), out, n, width=width, height=height)
+    monkeypatch.setattr(graphics, "_encode", encode)
+    out = tmp_path / f"{name}.mp4"
+    with refusal.collecting() as omitted, graphics.poster_only():
+        made = graphics.render_map(place, out, width=size[0], height=size[1])
+    assert made
+    rec = json.loads((tmp_path / f"{name}.mp4.contrast.json").read_text(encoding="utf-8"))
+    lay = json.loads((tmp_path / f"{name}.mp4.layout.json").read_text(encoding="utf-8"))
+    return rec, lay, [dict(r) for r in omitted], kept["frame"]
+
+
+def _label_plates(tmp_path, name="m"):
+    import base64
+    import io
+    import json
+
+    from PIL import Image
+    rows = json.loads((tmp_path / f"{name}.mp4.labels.json").read_text(encoding="utf-8"))["labels"]
+    return [(r["name"], _Plate(Image.open(io.BytesIO(base64.b64decode(r["mask"]))).convert("L"), tuple(r["origin"]),
+                               tuple(r["fill"]))) for r in rows]
+
+
+@needs_geo
+def test_m5_rome_names_no_non_neighbour_on_frances_side(tmp_path, monkeypatch):
+    _rec, lay, omitted, _im = _map(tmp_path, ROME, (1080, 1920), monkeypatch=monkeypatch)
+    assert "GERMANY" not in lay["neighbours"], lay["neighbours"]
+    if "FRANCE" not in lay["neighbours"]:
+        assert any(o["omitted"] == "the neighbour's name FRANCE" for o in omitted), omitted
+
+
+@needs_geo
+@pytest.mark.parametrize("size", [(1080, 1920), (1920, 1080)])
+def test_m1_nazca_every_label_holds_the_gate_on_its_delivered_views(tmp_path, monkeypatch, size):
+    """Every label the map draws, measured from its own glyph mask on the resting frame's delivered views (drawn,
+    delivery encoder + platform re-encode, and on 9:16 as the map slide lays the poster): none under 4.5. Before the
+    fix the Nazca 9:16 frame read BOLIVIA 4.26 and SOUTH PACIFIC OCEAN 3.82 after the re-encode."""
+    from src import graphics
+    rec, _lay, _om, frame = _map(tmp_path, NAZCA, size, monkeypatch=monkeypatch)
+    plates = _label_plates(tmp_path)
+    assert plates and {n for n, _p in plates} == {e["name"] for e in rec["elements"]}
+    assert graphics.delivered_shortfalls(frame, plates) == {}

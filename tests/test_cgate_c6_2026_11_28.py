@@ -3,11 +3,18 @@ option C-gate of the caption study C:/tmp/qf-scratch-c6/capstudy/README.md). Eac
 first frame in its final, centred layout; words not yet spoken are DIM (COL_FUTURE, derived per palette:
 brand.caption_dim); each word brightens to bone or gold over CAPTION_WORD_EASE_MS as it is spoken; nothing moves,
 nothing spoken dims again, the plate never changes size. The dim words stay at or above 4.5:1 on the plate after the
-delivery encode (the release gate judges every drawn word)."""
+delivery encode (the release gate judges every drawn word).
+
+Review fixes (lander rulings 2026-11-28, C:/tmp/qf-handoff/queue/REVIEW-cgate-c6.md): no keyline (it drew a visible
+outline); the caption gate's letter surround starts 2 px off any coverage, its 1 px band judged at its median; the dim
+re-derived at the lowest target that holds a margin (5.0); the gate reads each master on the clock it was burned on;
+an accent that changes less than a plain word as it is spoken is refused."""
+import json
 import re
 import shutil
 import subprocess
 
+import numpy as np
 import pytest
 
 from src import brand, config, video_composer as vc, video_qa
@@ -26,9 +33,19 @@ def _words():
 
 
 def _second():
+    """The second test palette (every colour's red and blue swapped), its STONE_LT kept warm stone (review fix 5,
+    lander ruling 2026-11-28: with the swapped blue stone its blue accent changed by dE00 18.5 as it was spoken, under
+    a plain word's 20.1, and the palette is refused for that)."""
     base = brand.DEFAULT_BRAND
     pal = {k: (v if isinstance(v, str) else (v[2], v[1], v[0])) for k, v in base.palette.items()}
+    pal["STONE_LT"] = base.palette["STONE_LT"]
     return base.derive("Second test brand", palette=pal)
+
+
+def _second_swapped():
+    base = brand.DEFAULT_BRAND
+    pal = {k: (v if isinstance(v, str) else (v[2], v[1], v[0])) for k, v in base.palette.items()}
+    return base.derive("Second test brand, swapped stone", palette=pal)
 
 
 def _third():
@@ -44,11 +61,12 @@ PALETTES = {"default": lambda: brand.DEFAULT_BRAND, "second": _second, "third": 
 # ---------------------------------------------------------------- the token and its derivation
 def test_the_dim_is_the_future_colour_derived_from_the_palette():
     """COL_FUTURE is the one dim token (no parallel colour): STONE_LT moved toward the worst-case plate to the furthest
-    1 % step still at the target, contrast.kicker (5.5:1; calibrated on the release gate: handback). Default:
-    (168, 162, 150) at step 0.11, 5.51:1 on (42, 44, 48)."""
+    1 % step still at CAPTION_DIM_TARGET (5.0:1, the lowest target that holds a 0.15 margin over the gate after the
+    encode: handback "Review fixes"). Default: (160, 154, 143) at step 0.17, 5.00:1 on (42, 44, 48)."""
     r = brand.caption_dim_record()
-    assert r["rgb"] == (168, 162, 150) and r["step"] == 0.11 and r["plate"] == (42, 44, 48)
-    assert r["target"] == brand.caption_dim_target() == GATES["contrast.kicker"] >= GATES["contrast.place"]
+    assert r["rgb"] == (160, 154, 143) and r["step"] == 0.17 and r["plate"] == (42, 44, 48)
+    assert r["target"] == brand.caption_dim_target() == brand.CAPTION_DIM_TARGET == 5.0
+    assert GATES["contrast.place"] < r["target"] < GATES["contrast.kicker"]
     assert vc._col_future() == brand.ass_colour(r["rgb"]) == vc.COL_FUTURE
     assert r["dim_on_plate"] >= r["target"]
     stone, plate = brand.STONE_LT, r["plate"]
@@ -62,7 +80,7 @@ def test_every_palette_derives_a_dim_at_the_target_that_reads_apart_from_bone(na
     cfg = PALETTES[name]()
     r = brand.caption_dim_record(cfg)
     assert r["ok"] and r["dim_on_plate"] >= r["target"] and not brand.caption_dim_problems(cfg)
-    assert r["bone_over_dim"] >= brand.CAPTION_DIM_STEP_MIN
+    assert r["bone_over_dim"] >= brand.CAPTION_DIM_STEP_MIN and r["de_gold_dim"] >= r["de_bone_dim"]
     with brand.use(cfg, validate=False):
         assert vc._col_future() == brand.ass_colour(r["rgb"])
 
@@ -81,6 +99,17 @@ def test_a_palette_whose_bone_cannot_stand_above_the_dim_is_refused():
     assert probs and "BONE" in probs[0]
 
 
+def test_an_accent_that_changes_less_than_a_plain_word_is_refused():
+    """Review fix 5 (lander ruling): dE00 GOLD-dim must be at least dE00 BONE-dim. The swapped-stone second palette
+    (a blue accent near the cool dim's lightness) is refused; its warm-stone fix and the default pass."""
+    r = brand.caption_dim_record(_second_swapped())
+    assert r["de_gold_dim"] < r["de_bone_dim"]
+    probs = brand.caption_dim_problems(_second_swapped())
+    assert probs and "accent" in probs[0] and "dE00" in probs[0]
+    assert not brand.caption_dim_problems(_second()) and not brand.caption_dim_problems(brand.DEFAULT_BRAND)
+    assert round(brand.delta_e2000((243, 237, 226), (160, 154, 143)), 1) == 21.1
+
+
 # ---------------------------------------------------------------- the drawn file
 TOK = re.compile(r"\{([^}]*)\}|([^{]+)")
 
@@ -95,8 +124,8 @@ def _events(path, style="CapText"):
 
 
 def _states(body):
-    """[(word, colour, easing)] per drawn piece: colour is the last \\c of its block (an ease's target), easing
-    whether that block eases its colour; also whether any piece is transparent."""
+    """[(word, colour, easing, alpha)] per drawn piece: colour is the last \\c of its block (an ease's target),
+    easing whether that block eases its colour."""
     out, colour, easing, alpha = [], None, False, "00"
     for tag, text in TOK.findall(body):
         if tag:
@@ -124,7 +153,6 @@ def test_each_burst_is_whole_from_its_first_frame_dim_until_spoken_and_never_dim
     dim_seen = 0
     for ps, pe, _ in plates:
         mine = [e for e in texts if ps <= e[0] < pe]
-        # every event of a burst draws the burst's full word list (one line each)
         per_y = {}
         for s, e, body in mine:
             y = re.search(r"\\pos\(([-\d.]+),([-\d.]+)\)", body).group(2)
@@ -143,6 +171,7 @@ def test_each_burst_is_whole_from_its_first_frame_dim_until_spoken_and_never_dim
                     else:
                         spoken_before.add(k)
     assert dim_seen > 20 or kw.get("first_frame_whole") is not None and dim_seen > 10
+    assert "\\bord" not in path.read_text(encoding="utf-8").split("[Events]")[1]   # review fix 1: no keyline
 
 
 def test_the_spoken_word_eases_from_the_dim_on_the_word_ease_with_its_head_start(tmp_path):
@@ -151,24 +180,15 @@ def test_the_spoken_word_eases_from_the_dim_on_the_word_ease_with_its_head_start
     ease = config.CAPTION_WORD_EASE_MS
     head = vc.CAPTION_FIRST_WORD_HEAD_MS
     bodies = [b for _, _, b in _events(path)]
-    size = re.search(r"\\fs(\d+)", bodies[0])
-    fs = int(size.group(1)) if size else config.FONT_SIZE_ASS
-    k = config.CAPTION_DIM_KEYLINE_EM * fs
-    ink = brand.ass_colour(brand.INK)
-    # a later word: from the dim and its full keyline; the burst's first word: its head start into both eases
-    later = f"{{\\c{fut}\\fscx100\\fscy100\\bord{round(k, 2):g}\\3c{ink}\\t(0,{ease},\\c{bone}\\bord0)}}"
-    first = (f"{{\\c{vc.colour_ease_start(fut, bone, head / ease)}\\fscx100\\fscy100"
-             f"\\bord{round(k * (1 - head / ease), 2):g}\\3c{ink}\\t(0,{ease - head},\\c{bone}\\bord0)}}")
-    dim = f"{{\\c{fut}\\fscx100\\fscy100\\bord{round(k, 2):g}\\3c{ink}}}"
+    later = f"{{\\c{fut}\\fscx100\\fscy100\\t(0,{ease},\\c{bone})}}"
+    first = f"{{\\c{vc.colour_ease_start(fut, bone, head / ease)}\\fscx100\\fscy100\\t(0,{ease - head},\\c{bone})}}"
+    dim = f"{{\\c{fut}\\fscx100\\fscy100}}"
     assert sum(later in b for b in bodies) > 10 and sum(first in b for b in bodies) >= 3
     assert sum(dim in b for b in bodies) > 20
-    # a spoken word carries no keyline: every keyline is the dim's, or one easing away
-    for b in bodies:
-        for tag in re.findall(r"\{([^}]*)\}", b):
-            if "\\bord" in tag:
-                assert f"\\c{fut}" in tag or "\\bord0)" in tag, tag
+    assert not any("\\bord" in b or "\\3c" in b for b in bodies)   # review fix 1: no outline on any word
     lead = f"{{\\alpha&HFF&\\t(0,{config.CAPTION_PLATE_FADE_IN_MS},\\alpha&H00&)}}"
     assert not any("\\alpha" in b.replace(lead, "") for b in bodies)   # no alpha but the plate's own fade-in
+    assert not hasattr(config, "CAPTION_DIM_KEYLINE_EM")
 
 
 def test_a_burst_at_a_pause_fades_in_with_its_plate_and_hands_over_in_one_frame(tmp_path):
@@ -186,7 +206,6 @@ def test_a_burst_at_a_pause_fades_in_with_its_plate_and_hands_over_in_one_frame(
 def test_the_contrast_record_judges_the_dim_and_refuses_a_dim_under_the_bar(tmp_path, monkeypatch):
     comp = vc.VideoComposer()
     path = comp.build_subtitles(_words(), tmp_path / "c.ass")
-    import json
     rec = json.loads(path.with_name(path.stem + vc.CAPTION_CONTRAST_SIDECAR).read_text(encoding="utf-8"))
     dims = [e for e in rec["elements"] if e["name"].endswith(" dim")]
     assert dims and rec["dim"] >= brand.caption_dim_target() - 0.01 and all(e["drawn"] == rec["dim"] for e in dims)
@@ -201,22 +220,27 @@ STRESS = ("Why does ancient Roman concrete endure while modern buildings crumble
           "by AD 128, and many walls still stand")
 
 
-def _all_dim(text, dim, ink):
-    """Every caption word drawn in the dim with its keyline (config.CAPTION_DIM_KEYLINE_EM of the line's size), still
-    (no ease): the gate then reads only the dim."""
+def _all_dim(text, dim):
+    """Every caption word drawn in the dim, still (no ease): the gate then reads only the dim."""
     out = []
     for ln in text.splitlines():
         if ln.startswith("Dialogue:") and ",CapText," in ln:
             head, body = ln.split(",", 9)[:9], ln.split(",", 9)[9]
-            fs = re.search(r"\\fs(\d+)", body)
-            key = f"{round(config.CAPTION_DIM_KEYLINE_EM * (int(fs.group(1)) if fs else config.FONT_SIZE_ASS), 2):g}"
-            body = re.sub(r"\\t\(0,\d+,\\c&H[0-9A-Fa-f]{8}&(\\bord0)?\)", "", body)
-            body = re.sub(r"\\bord[\d.]+\\3c&H[0-9A-Fa-f]{8}&", "", body)
+            body = re.sub(r"\\t\(0,\d+,\\c&H[0-9A-Fa-f]{8}&\)", "", body)
             body = re.sub(r"\\c&H[0-9A-Fa-f]{8}&", lambda m: "\\c" + dim, body)
-            body = body.replace("\\fscy100}", "\\fscy100\\bord" + key + "\\3c" + ink + "}")
             ln = ",".join(head) + "," + body
         out.append(ln)
     return "\n".join(out) + "\n"
+
+
+def _burn(ass, master, ground="white", size="1080x1920", dur=8, retime=True):
+    from src.encoding import RGB_TO_BT709, delivery_video_encoder
+    chain = (f"scale=in_color_matrix=bt709:in_range=tv,format=gbrp16le,{'settb=AVTB,' if retime else ''}"
+             f"subtitles='{video_qa._ffmpeg_path(ass)}':fontsdir='{video_qa._ffmpeg_path(config.FONTS_DIR)}',"
+             f"{RGB_TO_BT709}")
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c={ground}:s={size}:r=30:d={dur}",
+                    "-vf", chain, *delivery_video_encoder(), "-pix_fmt", "yuv420p", "-r", "30", str(master)],
+                   check=True, timeout=600)
 
 
 @needs_ffmpeg
@@ -224,55 +248,142 @@ def _all_dim(text, dim, ink):
 def test_the_dim_passes_the_release_gate_after_the_delivery_encode_on_the_worst_plate(tmp_path, name):
     """The worst plate the system draws (the palette's INK at the caption alpha over a white ground), the real caption
     file (build_subtitles: the embedded caption face, the clip's size, the plates) with every word drawn in the
-    palette's dim and its keyline, burned in 16-bit RGB on the master's clock and encoded by the delivery encoder; the
-    release gate reads every frame. Letters with narrow gaps (W, M, A, Y; tight pairs) are where the encode lights the
-    dim's surround (handback HANDBACK-cgate-c6.md: without the keyline 3.21:1 at a 4.87 design)."""
-    from src.encoding import RGB_TO_BT709, delivery_video_encoder
+    palette's dim, burned in 16-bit RGB on the master's clock and encoded by the delivery encoder; the release gate
+    reads every frame."""
     cfg = PALETTES[name]()
     with brand.use(cfg, validate=False):
         ass = vc.VideoComposer().build_subtitles(
             [{"word": w, "start": round(0.05 + 0.3 * i, 3), "dur": 0.28} for i, w in enumerate(STRESS.split())],
             tmp_path / "c.ass")
-        ink = brand.ass_colour(cfg.colour("INK"))
         dim = brand.ass_colour(brand.caption_dim(cfg))
-    text = _all_dim(ass.read_text(encoding="utf-8"), dim, ink)
-    ass.write_bytes(text.encode("utf-8"))
+    ass.write_bytes(_all_dim(ass.read_text(encoding="utf-8"), dim).encode("utf-8"))
     master = tmp_path / "m.mp4"
-    chain = (f"scale=in_color_matrix=bt709:in_range=tv,format=gbrp16le,settb=AVTB,subtitles='{video_qa._ffmpeg_path(ass)}'"
-             f":fontsdir='{video_qa._ffmpeg_path(config.FONTS_DIR)}',{RGB_TO_BT709}")
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=white:s=1080x1920:r=30:d=8", "-vf",
-                    chain, *delivery_video_encoder(), "-pix_fmt", "yuv420p", "-r", "30", str(master)], check=True,
-                   timeout=600)
-    v = video_qa.caption_contrast(master, ass, tmp_path / "out")
+    _burn(ass, master)
+    v = video_qa.caption_contrast(master, ass, tmp_path / "out", clock=video_qa.CAPTION_CLOCK_AVTB)
     assert v["bursts"] >= 3
     assert not video_qa.caption_findings(v), video_qa.caption_findings(v)[:3]
 
 
+# ---------------------------------------------------------------- the gate's letter surround (lander ruling 2026-11-28)
+def test_the_surround_starts_two_px_off_any_coverage_and_the_first_px_band_is_judged_at_its_median():
+    from src import typography
+    assert video_qa.CAPTION_SURROUND_FROM == 2 and video_qa.CAPTION_EDGE_BAND_PCT == 50
+    mask = np.zeros((60, 90), np.uint8)
+    mask[20:40, 10:20] = 255      # two letters 6 px apart
+    mask[20:40, 26:36] = 255
+    old = typography.glyph_parts(mask)
+    new = typography.glyph_parts(mask, surround_from=2, with_band=True)
+    assert len(old) == len(new) == 2
+    for (_, _, ring_old, _, _), (_, _, ring_new, _, _, band) in zip(old, new):
+        ys, xs = np.divmod(ring_new, mask.shape[1])
+        assert set(ring_new) < set(ring_old) and len(band)
+        near = np.zeros_like(mask, bool)
+        near[19:41, 9:21] = True
+        near[19:41, 25:37] = True
+        assert not near[ys, xs].any()                       # nothing within 1 px of either letter's coverage
+        by, bx = np.divmod(band, mask.shape[1])
+        assert near[by, bx].all()
 
-# ---------------------------------------------------------------- the gate reads the master's clock
-def test_the_gate_classes_each_frame_on_the_masters_clock():
-    """compose_video burns the captions after fps, settb=AVTB: frame 279 at 30 fps is drawn at 9299 ms, not 9300, so
-    a hand-over written at 9.30 s still shows the old burst on that frame (the shipped Roman master, frames 279 and
-    1341). The gate's frame plan and its mask use that clock."""
+
+def _light_halo_case(halo):
+    """Bone letters on the dark plate, with (or without) a 1 px light halo of the same lightness hugging them: the
+    halo is drawn content, so the letter no longer reads against the plate at its edge."""
+    h, w = 80, 140
+    rgb = np.zeros((h, w, 3), np.uint8)
+    rgb[:] = (42, 44, 48)
+    cov = np.zeros((h, w), np.uint8)
+    for x in (20, 60, 100):
+        cov[20:60, x:x + 14] = 255
+    rgb[cov > 0] = (243, 237, 226)
+    if halo:
+        import cv2
+        ring = (cv2.dilate((cov > 0).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & (cov == 0)
+        rgb[ring] = (190, 186, 178)
+    return rgb, cov
+
+
+def test_a_halo_confined_to_the_first_px_band_still_blocks():
+    """Review item 2b (lander ruling): text whose only failure is in the 1 px band (a light halo hugging it) still
+    reads under the bar: the band is judged at its median, which a halo lifts and the encode's few lit pixels do not."""
+    rgb, cov = _light_halo_case(True)
+    with_guard = video_qa.caption_frame_reading(rgb, cov, video_qa.CAPTION_SURROUND_FROM,
+                                                video_qa.CAPTION_EDGE_BAND_PCT)[0]
+    no_guard = video_qa.caption_frame_reading(rgb, cov, video_qa.CAPTION_SURROUND_FROM, None)[0]
+    old = video_qa.caption_frame_reading(rgb, cov)[0]
+    assert old < 4.5 and with_guard < 4.5 and no_guard > 4.5      # the guard is what catches it
+    clean = video_qa.caption_frame_reading(*_light_halo_case(False), video_qa.CAPTION_SURROUND_FROM,
+                                           video_qa.CAPTION_EDGE_BAND_PCT)[0]
+    assert clean > 10
+
+
+def test_a_few_lit_pixels_in_the_first_px_band_do_not_block():
+    """The encode's ringing: a few pixels of the 1 px band lit by the letter (1 in 6), the rest plate: the old 1-4 px
+    surround read them, the ruled one does not, and the median guard stays clear."""
+    rgb, cov = _light_halo_case(False)
+    dim = (160, 154, 143)
+    rgb[cov > 0] = dim
+    import cv2
+    band = np.argwhere((cv2.dilate((cov > 0).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & (cov == 0))
+    for y, x in band[::6]:
+        rgb[y, x] = (150, 145, 136)
+    new = video_qa.caption_frame_reading(rgb, cov, video_qa.CAPTION_SURROUND_FROM, video_qa.CAPTION_EDGE_BAND_PCT)[0]
+    old = video_qa.caption_frame_reading(rgb, cov)[0]
+    assert old < 4.5 < new
+
+
+# ---------------------------------------------------------------- the clock each master was burned on (review item 4)
+def test_the_gate_classes_each_frame_on_the_clock_the_master_was_burned_on():
     assert video_qa._frame_ms(279, 30.0) == 9299 and video_qa._frame_ms(280, 30.0) == 9333
+    assert video_qa._frame_ms(279, 30.0, video_qa.CAPTION_CLOCK_FRAME_RATE) == 9300
     assert video_qa._frame_ms(0, 30.0) == 0 and video_qa._frame_ms(30, 30.0) == 1000
+    with pytest.raises(ValueError):
+        video_qa._frame_ms(1, 30.0, "wall")
+
+
+def test_the_burn_clock_is_read_from_the_masters_own_record(tmp_path):
+    m = tmp_path / "x_master.mp4"
+    comp = tmp_path / "x_master.composition.json"
+    with pytest.raises(video_qa.CaptionClockUnknown, match="no readable composition record"):
+        video_qa.caption_burn_clock(m)
+    comp.write_text(json.dumps({"caption_clock": "frame_rate"}), encoding="utf-8")
+    assert video_qa.caption_burn_clock(m) == "frame_rate"
+    table = video_qa.caption_renderer_clocks()
+    pre = next(h for h, c in table.items() if c == "frame_rate")
+    post = next(h for h, c in table.items() if c == "avtb")
+    comp.write_text(json.dumps({"renderer_sha256": pre}), encoding="utf-8")
+    assert video_qa.caption_burn_clock(m) == "frame_rate"
+    comp.write_text(json.dumps({"renderer_sha256": post}), encoding="utf-8")
+    assert video_qa.caption_burn_clock(m) == "avtb"
+    comp.write_text(json.dumps({"renderer_sha256": "0" * 64, "full_image_spans": []}), encoding="utf-8")
+    assert video_qa.caption_burn_clock(m) == "avtb"
+    comp.write_text(json.dumps({"renderer_sha256": "0" * 64}), encoding="utf-8")
+    with pytest.raises(video_qa.CaptionClockUnknown, match="cannot be determined"):
+        video_qa.caption_burn_clock(m)
+    # the table holds this tree's history: the version that brought settb=AVTB in (QF-04) is the first "avtb"
+    assert len(table) > 100 and set(table.values()) == {"frame_rate", "avtb"}
+
+
+def test_compose_video_records_the_clock_it_burns_on():
+    src = (vc.Path(vc.__file__)).read_text(encoding="utf-8")
+    assert '"caption_clock": "avtb"' in src and "fps={VIDEO_FPS},settb=AVTB" in src
 
 
 @needs_ffmpeg
-def test_a_hand_over_on_a_frame_is_read_on_the_burst_the_master_shows(tmp_path):
-    """Two back-to-back bursts handing over exactly on frame 12 (0.40 s), burned as compose_video burns (settb=AVTB):
-    with the mask on the frame-rate clock the gate read the new burst's letters on the old burst's pixels (1.00:1)."""
-    from src.encoding import RGB_TO_BT709, delivery_video_encoder
+@pytest.mark.parametrize("clock", ["avtb", "frame_rate"])
+def test_a_hand_over_on_a_frame_is_read_on_the_burst_the_master_shows_on_either_clock(tmp_path, clock):
+    """Two back-to-back bursts handing over exactly on frame 12 (0.40 s): burned on the AVTB clock the master still
+    shows the old burst there (drawn at 399 ms), on the frame-rate clock the new one; the gate, told the clock the
+    master was burned on (its record), reads the burst it shows on both, never the other burst's letters (1.00:1)."""
     words = [{"word": w, "start": s, "dur": 0.25} for w, s in
              (("Stone", 0.07), ("arches.", 0.2), ("Timber", 0.467), ("roofs.", 0.75))]
     ass = vc.VideoComposer().build_subtitles(words, tmp_path / "c.ass")
-    text = ass.read_text(encoding="utf-8")
-    assert ",0:00:00.40," in text   # the hand-over is written on frame 12 (drawn at 399 ms on the master)
+    assert ",0:00:00.40," in ass.read_text(encoding="utf-8")
     master = tmp_path / "m.mp4"
-    chain = (f"scale=in_color_matrix=bt709:in_range=tv,format=gbrp16le,settb=AVTB,subtitles='{video_qa._ffmpeg_path(ass)}'"
-             f":fontsdir='{video_qa._ffmpeg_path(config.FONTS_DIR)}',{RGB_TO_BT709}")
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x808080:s=1080x1920:r=30:d=1.5", "-vf",
-                    chain, *delivery_video_encoder(), "-pix_fmt", "yuv420p", "-r", "30", str(master)], check=True,
-                   timeout=600)
+    _burn(ass, master, ground="0x808080", dur=1.5, retime=clock == "avtb")
+    (tmp_path / "m.composition.json").write_text(json.dumps({"caption_clock": clock}), encoding="utf-8")
     v = video_qa.caption_contrast(master, ass, tmp_path / "out")
+    assert v["clock"] == clock
     assert not video_qa.caption_findings(v), video_qa.caption_findings(v)[:3]
+    wrong = "frame_rate" if clock == "avtb" else "avtb"
+    w = video_qa.caption_contrast(master, ass, tmp_path / "out2", clock=wrong)
+    assert any("1.0" in f for f in video_qa.caption_findings(w))   # the other clock misreads the hand-over

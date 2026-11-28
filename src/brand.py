@@ -392,29 +392,32 @@ def map_fill_problems(cfg: "BrandConfig") -> list[str]:
 # DERIVED per palette, never chosen by eye: the palette's CAPTION_DIM_FROM role (STONE_LT, COL_FUTURE's role since
 # 2026-10-29) moved toward the caption plate's worst-case ground (the plate's INK at config.COL_BACK's alpha over
 # white: video_composer.caption_contrast_record's ground) in steps of CAPTION_DIM_STEP, to the furthest step whose
-# contrast on that plate still reaches CAPTION_DIM_TARGET, drawn with its INK keyline (config.CAPTION_DIM_KEYLINE_EM).
-# The target is calibrated on the release gate itself, not on a design estimate: the gate reads every letter against
-# its own 1-4 px surround after the delivery encode, and the encode lights a dim letter's narrow gaps with its own ink.
-# Measured on the worst plate (white ground), the real face at the three clip sizes, every letter and digit
-# (C:/tmp/qf-scratch-c6/cgate/calib, handback HANDBACK-cgate-c6.md): without the keyline the dim at 4.87 design read
-# 3.21:1 and even 7.41 read 4.26 (bone itself 5.58); with the 2 px keyline 4.87 read 4.39-4.63 and 5.26 read 4.72-5.01.
-# So the target is GATES["contrast.kicker"] (5.5: the system's tier for encode-fragile small type, "a re-encode measured
-# 5.5 -> 4.83-5.01"), not contrast.place (4.8, which the study used and the gate refutes). A palette whose
-# CAPTION_DIM_FROM cannot reach the target on the plate, or whose spoken bone stands less than CAPTION_DIM_STEP_MIN
-# (luminance ratio) above the dim, is refused when configured (caption_dim_problems).
+# contrast on that plate still reaches CAPTION_DIM_TARGET. A palette whose CAPTION_DIM_FROM cannot reach the target on
+# the plate, whose spoken bone stands less than CAPTION_DIM_STEP_MIN (luminance ratio) above the dim, or whose accent
+# changes less than a plain word as it is spoken (dE00 GOLD-dim under BONE-dim, lander ruling 2026-11-28) is refused
+# when configured (caption_dim_problems). The rule only darkens STONE_LT toward the plate: a palette whose STONE_LT is
+# itself under the target is refused, never brightened toward bone (one rule, stated).
 CAPTION_DIM_FROM = "STONE_LT"
 CAPTION_DIM_STEP = 0.01
+# The target is calibrated on the release gate itself, not on a design estimate (C:/tmp/qf-scratch-c6/cgate/calib,
+# handback HANDBACK-cgate-c6.md "Review fixes"). Every caption word drawn in a candidate dim, the real face at the three
+# clip sizes, every capital, small capital and digit and the study's own lines, the worst plate (white ground),
+# burned on the master's clock and encoded by the delivery encoder; the gate as ruled 2026-11-28 (each letter's
+# surround from 2 px off any coverage, the 1 px band's median guard): 4.63 design (the study's dim) read 4.18 (fails),
+# 4.87 read 4.52, 5.00 read 4.65, 5.12 read 4.67, 5.26 read 4.86. The lowest target that holds a 0.15 margin over the
+# 4.5 bar there is 5.0; on real masters it reads higher (Roman, every word in the 4.87 dim: 4.65). The study's 4.8
+# (contrast.place) is refuted by the gate; 5.5 (contrast.kicker, the first build's) is no longer needed.
+CAPTION_DIM_TARGET = 5.0
 
 
 def caption_dim_target() -> float:
-    """CAPTION_DIM_TARGET: the dim's design ratio on the worst plate, GATES["contrast.kicker"] (read now)."""
-    from .brand_system import GATES
-    return float(GATES["contrast.kicker"])
+    """CAPTION_DIM_TARGET: the dim's design ratio on the worst plate."""
+    return float(CAPTION_DIM_TARGET)
 
 
 # The least bone / dim luminance ratio a palette may have: below it the spoken word no longer stands out from the words
 # still to come (C-gate's point). The study's dim stood 2.56:1 under bone (accepted by the operator at feed size);
-# at CAPTION_DIM_TARGET the tested palettes derive 2.09-2.25 (default 2.18; handback HANDBACK-cgate-c6.md). 2.0 refuses
+# at CAPTION_DIM_TARGET the tested palettes derive 2.30-2.48 (default 2.40; handback HANDBACK-cgate-c6.md). 2.0 refuses
 # a palette whose bone sits near the bar (a bone at 6:1 on the plate would leave dim and bone 1.09 apart).
 CAPTION_DIM_STEP_MIN = 2.0
 
@@ -453,7 +456,8 @@ def caption_dim_record(cfg: "BrandConfig | None" = None) -> dict[str, Any]:
     return {"rgb": tuple(rgb), "from": CAPTION_DIM_FROM, "step": round(best_s or 0.0, 4), "plate": plate,
             "target": target, "dim_on_plate": _ratio(rgb, plate), "bone_on_plate": _ratio(bone, plate),
             "gold_on_plate": _ratio(gold, plate), "bone_over_dim": (lum(bone) + 0.05) / (lum(rgb) + 0.05),
-            "gold_over_dim": (lum(gold) + 0.05) / (lum(rgb) + 0.05), "ok": best is not None}
+            "gold_over_dim": (lum(gold) + 0.05) / (lum(rgb) + 0.05), "ok": best is not None,
+            "de_bone_dim": delta_e2000(bone, rgb), "de_gold_dim": delta_e2000(gold, rgb)}
 
 
 def caption_dim(cfg: "BrandConfig | None" = None) -> RGB:
@@ -467,12 +471,63 @@ def caption_dim_problems(cfg: "BrandConfig") -> list[str]:
     out = []
     if not r["ok"]:
         out.append(f"caption dim: {CAPTION_DIM_FROM} {cfg.colour(CAPTION_DIM_FROM)} is {r['dim_on_plate']:.2f}:1 on the "
-                   f"caption plate {r['plate']}, under the {r['target']}:1 design target (CAPTION_DIM_TARGET, contrast.kicker): unspoken "
+                   f"caption plate {r['plate']}, under the {r['target']}:1 design target (CAPTION_DIM_TARGET): unspoken "
                    "words cannot meet the 4.5:1 text gate after the encode")
     elif r["bone_over_dim"] < CAPTION_DIM_STEP_MIN:
         out.append(f"caption dim {r['rgb']}: spoken BONE stands {r['bone_over_dim']:.2f}:1 above it, under "
                    f"{CAPTION_DIM_STEP_MIN}:1 (spoken and unspoken words would not read apart)")
+    elif r["de_gold_dim"] < r["de_bone_dim"]:
+        out.append(f"caption dim {r['rgb']}: the accent (GOLD {cfg.colour('GOLD')}) changes by dE00 {r['de_gold_dim']:.1f} "
+                   f"as it is spoken, less than a plain word (BONE, dE00 {r['de_bone_dim']:.1f}): an accent word would "
+                   "read apart from the words still to come less than any other word (lander ruling 2026-11-28)")
     return out
+
+
+def _lab(c: RGB) -> tuple[float, float, float]:
+    """CIE L*a*b* (D65) of an sRGB colour."""
+    def lin(v):
+        v /= 255
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    r, g, b = (lin(x) for x in c)
+    x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047
+    y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883
+
+    def f(t):
+        return t ** (1 / 3) if t > 0.008856 else 7.787 * t + 16 / 116
+    return 116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))
+
+
+def delta_e2000(c1: RGB, c2: RGB) -> float:
+    """The CIEDE2000 colour difference of two sRGB colours."""
+    import math
+    L1, a1, b1 = _lab(c1)
+    L2, a2, b2 = _lab(c2)
+    cb = (math.hypot(a1, b1) + math.hypot(a2, b2)) / 2
+    g = 0.5 * (1 - math.sqrt(cb ** 7 / (cb ** 7 + 25 ** 7)))
+    a1p, a2p = (1 + g) * a1, (1 + g) * a2
+    c1p, c2p = math.hypot(a1p, b1), math.hypot(a2p, b2)
+    h1p = math.degrees(math.atan2(b1, a1p)) % 360
+    h2p = math.degrees(math.atan2(b2, a2p)) % 360
+    dlp, dcp = L2 - L1, c2p - c1p
+    dhp = 0.0 if c1p * c2p == 0 else (h2p - h1p - 360 if h2p - h1p > 180 else h2p - h1p + 360 if h2p - h1p < -180
+                                       else h2p - h1p)
+    dHp = 2 * math.sqrt(c1p * c2p) * math.sin(math.radians(dhp / 2))
+    lbp, cbp = (L1 + L2) / 2, (c1p + c2p) / 2
+    if c1p * c2p == 0:
+        hbp = h1p + h2p
+    elif abs(h1p - h2p) > 180:
+        hbp = (h1p + h2p + 360) / 2 if h1p + h2p < 360 else (h1p + h2p - 360) / 2
+    else:
+        hbp = (h1p + h2p) / 2
+    t = (1 - 0.17 * math.cos(math.radians(hbp - 30)) + 0.24 * math.cos(math.radians(2 * hbp))
+         + 0.32 * math.cos(math.radians(3 * hbp + 6)) - 0.20 * math.cos(math.radians(4 * hbp - 63)))
+    dth = 30 * math.exp(-(((hbp - 275) / 25) ** 2))
+    rc = 2 * math.sqrt(cbp ** 7 / (cbp ** 7 + 25 ** 7))
+    sl = 1 + 0.015 * (lbp - 50) ** 2 / math.sqrt(20 + (lbp - 50) ** 2)
+    sc, sh = 1 + 0.045 * cbp, 1 + 0.015 * cbp * t
+    rt = -math.sin(math.radians(2 * dth)) * rc
+    return math.sqrt((dlp / sl) ** 2 + (dcp / sc) ** 2 + (dHp / sh) ** 2 + rt * (dcp / sc) * (dHp / sh))
 
 
 class DisplayFace(str):

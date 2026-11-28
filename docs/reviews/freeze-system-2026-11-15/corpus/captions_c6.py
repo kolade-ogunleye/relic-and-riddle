@@ -55,13 +55,23 @@ def _ts(text: str) -> float:
 TOKEN = re.compile(r"\{([^}]*)\}|([^{]+)")
 
 
+FUTURE = ""   # the tree's COL_FUTURE (collect sets it): a word drawn in it, not easing, is not yet read
+
+
 def parse_text(body: str) -> list[tuple[str, str, bool]]:
-    """(word, colour, visible) for each word of a CapText event, in order (override tags read left to right)."""
-    out, colour, alpha = [], "", "00"
+    """(word, colour, visible) for each word of a CapText event, in order (override tags read left to right).
+    Freeze c6 cgate (lander ruling 2026-11-28, review item 6): under C-gate every word of a burst is drawn from its
+    first frame, the words still to come in COL_FUTURE (the dim); a word counts as read ("visible") from its reveal,
+    the event in which it eases from the dim to its own colour, never while it is drawn dim."""
+    out, colour, alpha, dim = [], "", "00", False
     for tag, text in TOKEN.findall(body):
         if tag:
-            for c in re.findall(BS * 2 + r"c(&H[0-9A-Fa-f]+&)", tag):
+            cs = re.findall(BS * 2 + r"c(&H[0-9A-Fa-f]+&)", tag)
+            for c in cs:
                 colour = c.upper()
+            if cs:
+                easing = BS + "t(" in tag and BS + "c" in tag.split(BS + "t(", 1)[1]
+                dim = bool(FUTURE) and cs[-1].upper() == FUTURE and not easing
             al = re.findall(BS * 2 + r"alpha&H([0-9A-Fa-f]{2})&", tag)
             if al:
                 alpha = al[0].upper()
@@ -70,7 +80,7 @@ def parse_text(body: str) -> list[tuple[str, str, bool]]:
                     alpha = "00"
             continue
         for w in text.split():
-            out.append((w, colour, alpha != "FF"))
+            out.append((w, colour, alpha != "FF" and not dim))
     return out
 
 
@@ -106,6 +116,8 @@ def collect(tree: str, dev: str, out: str) -> None:
     sys.path.insert(0, tree)
     from src import video_composer as vc
     gold_col = vc._col_emphasis().upper()
+    global FUTURE
+    FUTURE = vc._col_future().upper() if hasattr(vc, "_col_future") else ""
     res: dict = {}
     for run in sorted([*Path(dev).glob("output/run_*"), *Path(dev).glob("runs/run_*")]):   # a checkout, or a catalogue
         if not (run / "words.json").is_file():

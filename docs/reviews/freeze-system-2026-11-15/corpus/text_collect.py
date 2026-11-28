@@ -70,7 +70,16 @@ def parse_ass(text: str) -> list[dict]:
             boxes.append((s, e, round(max(nums[0::2]) - min(nums[0::2])) if nums else 0))
         elif style == "CapText":
             m, f = POS.search(body), FS.search(body)
+            # freeze c6 cgate (lander ruling 2026-11-28, review item 6): the words spoken so far (C-gate draws the
+            # words still to come dim, not as hidden placeholders), and the line's own lead-in (it fades in with its
+            # plate) is not a word's alpha: the first word is judged against its plate
             shown = body.split(HIDDEN)[0]
+            shown = shown.replace("{" + BS + "alpha&HFF&" + BS + "t(0," + str(getattr(vc, "CAPTION_PLATE_FADE_IN_MS", 60))
+                                  + "," + BS + "alpha&H00&)}", "")
+            fut = vc._col_future() if hasattr(vc, "_col_future") else None
+            if fut:
+                shown = re.split(r"\{" + re.escape(BS + "c" + fut) + r"(?:" + re.escape(BS) + r"fscx100"
+                                 + re.escape(BS) + r"fscy100)?\}", shown)[0]
             texts.append((s, e, float(m.group(2)) if m else 0.0, " ".join(re.sub(r"\{[^}]*\}", "", body).split()),
                           int(f.group(1)) if f else None, shown))
     res = []

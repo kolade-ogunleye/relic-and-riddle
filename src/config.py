@@ -837,14 +837,6 @@ CAPTION_REEL_TEXT_WIDTH = 640                  # px at the 1080 x 1920 reference
 # it really appears after a pause and out (CAPTION_PLATE_FADE_OUT_MS) only where it leaves before one. Between bursts
 # heard back to back its width keeps to at most CAPTION_PLATE_STEPS sizes per run, so it no longer strobes every burst.
 CAPTION_WORD_EASE_MS = 70
-# Freeze c6 cgate (2026-11-28, operator decision 1: C-gate): a word not yet spoken is drawn in the dim
-# (brand.caption_dim) with a thin INK keyline of this share of its ASS font size (2 px at the 9:16 142), which eases
-# to 0 with the word's colour as it is spoken. Measured (C:/tmp/qf-handoff/queue/HANDBACK-cgate-c6.md): without it the
-# release gate's per-glyph reading of a dim word after the delivery encode fell to 0.66 of its design ratio on the
-# worst plate (the encode lights the narrow gaps between letters and inside a W or an M with the letter's own ink:
-# 3.21:1 at a 4.87 design), and no dim that still read apart from bone passed; with it the reading holds 0.90-0.95 of
-# the design. The keyline is INK, the plate's own colour, so it does not draw a shape of its own on the plate.
-CAPTION_DIM_KEYLINE_EM = 0.014
 CAPTION_PLATE_FADE_IN_MS = 60
 CAPTION_PLATE_FADE_OUT_MS = 80
 CAPTION_PLATE_STEPS = 3

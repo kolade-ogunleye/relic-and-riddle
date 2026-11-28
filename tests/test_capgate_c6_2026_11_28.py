@@ -191,7 +191,7 @@ def _master(tmp_path, plate, colour, ph=80, ground="0x404040"):
 @needs_ffmpeg
 def test_a_readable_caption_passes_on_a_real_master(tmp_path):
     master, ass = _master(tmp_path, "&H200B0E12&", ASS_BONE)          # bone on the brand's dark plate
-    v = video_qa.caption_contrast(master, ass, tmp_path / "out")
+    v = video_qa.caption_contrast(master, ass, tmp_path / "out", clock="frame_rate")
     assert v["bursts"] == 1 and v["samples"][0]["contrast"] > 10 and not video_qa.caption_findings(v)
     assert v["frames_measured"] == v["frames"] == 30
     record = json.loads((tmp_path / "out" / "caption_frames.json").read_text(encoding="utf-8"))
@@ -206,7 +206,7 @@ def test_a_readable_caption_passes_on_a_real_master(tmp_path):
 ], ids=["bone_on_light_plate", "gold_on_mid_grey_plate", "half_off_its_plate"])
 def test_an_unreadable_caption_still_fails(tmp_path, plate, colour, ph, ground):
     master, ass = _master(tmp_path, plate, colour, ph, ground)
-    v = video_qa.caption_contrast(master, ass, tmp_path / "out")
+    v = video_qa.caption_contrast(master, ass, tmp_path / "out", clock="frame_rate")
     found = video_qa.caption_findings(v)
     assert found and v["samples"][0]["contrast"] < 4.5 and not v["dips"]
     assert "fully shown" in " ".join(found)
@@ -378,7 +378,9 @@ def test_a_truncated_master_fails_closed_wherever_the_missing_frames_fall(tmp_pa
                     "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", "-pix_fmt", "yuv420p", str(master)],
                    check=True, timeout=120)
     with pytest.raises(RuntimeError, match="could not be decoded"):
-        video_qa.caption_contrast(master, ass, tmp_path / "out")
+        video_qa.caption_contrast(master, ass, tmp_path / "out", clock="frame_rate")
+    # freeze c6 cgate review (2026-11-28, item 4): the audit reads the clock the master was burned on from its record
+    (tmp_path / "x_master.composition.json").write_text('{"caption_clock": "frame_rate"}', encoding="utf-8")
     audit = video_qa.text_contrast_audit(tmp_path, master, ass)
     assert audit["certified"] is False
     assert any("caption contrast could not be measured" in i["issue"] and "could not be decoded" in i["issue"]
@@ -387,7 +389,7 @@ def test_a_truncated_master_fails_closed_wherever_the_missing_frames_fall(tmp_pa
     real = video_qa._video_stream
     monkeypatch.setattr(video_qa, "_video_stream", lambda p: (*real(p)[:3], 60))
     with pytest.raises(RuntimeError, match="could not be decoded"):
-        video_qa.caption_contrast(master, ass, tmp_path / "out2")
+        video_qa.caption_contrast(master, ass, tmp_path / "out2", clock="frame_rate")
 
 
 @needs_ffmpeg
@@ -402,7 +404,7 @@ def test_a_caption_ending_one_frame_after_the_picture_is_not_a_truncation(tmp_pa
                     f"subtitles='{video_qa._ffmpeg_path(ass)}':fontsdir='{video_qa._ffmpeg_path(config.FONTS_DIR)}'",
                     "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", "-pix_fmt", "yuv420p", str(master)],
                    check=True, timeout=120)
-    v = video_qa.caption_contrast(master, ass, tmp_path / "out")
+    v = video_qa.caption_contrast(master, ass, tmp_path / "out", clock="frame_rate")
     assert v["frames"] == 30 and not video_qa.caption_findings(v) and video_qa.caption_unmeasured(v) is None
 
 
@@ -446,12 +448,12 @@ def test_a_faint_word_beside_solid_text_blocks(tmp_path):
     text = CASE.format(plate="&H00505050&", colour=ASS_BONE, ph=80).replace("STONE ARCH",
                                                                            "STONE {\\alpha&H90&}ARCH")
     master, ass = _render(tmp_path, text)
-    v = video_qa.caption_contrast(master, ass, tmp_path / "out")
+    v = video_qa.caption_contrast(master, ass, tmp_path / "out", clock="frame_rate")
     found = video_qa.caption_findings(v)
     assert found and v["samples"][0]["contrast"] < 4.5, (v["samples"], found)
     solid = CASE.format(plate="&H00505050&", colour=ASS_BONE, ph=80)   # the same, solid: readable
     master, ass = _render(tmp_path, solid)
-    v = video_qa.caption_contrast(master, ass, tmp_path / "out2")
+    v = video_qa.caption_contrast(master, ass, tmp_path / "out2", clock="frame_rate")
     assert not video_qa.caption_findings(v) and v["samples"][0]["contrast"] > 4.5
 
 
@@ -488,7 +490,7 @@ def test_the_ai_badge_is_measured(tmp_path, badge, plate, ground, blocks):
     colour against what is under them, at 4.5:1, on every interval the badge is shown; the captions are unaffected."""
     text = BADGE.format(badge=badge, plate=BADGE_PLATE if plate else "")
     master, ass = _render(tmp_path, text, ground=ground)
-    v = video_qa.caption_contrast(master, ass, tmp_path / "out")
+    v = video_qa.caption_contrast(master, ass, tmp_path / "out", clock="frame_rate")
     assert v["badge"] is not None and v["badge"]["bursts"] == 1 and v["badge"]["samples"][0]["contrast"] is not None
     badge_found = [f for f in video_qa.caption_findings(v) if f.startswith("AI badge:")]
     assert bool(badge_found) is blocks, (v["badge"]["samples"], badge_found)
@@ -556,7 +558,7 @@ def test_a_caption_ending_two_frames_after_the_picture_is_a_truncation(tmp_path)
                     "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", "-pix_fmt", "yuv420p", str(master)],
                    check=True, timeout=120)
     with pytest.raises(RuntimeError, match="truncated master"):
-        video_qa.caption_contrast(master, ass, tmp_path / "out")
+        video_qa.caption_contrast(master, ass, tmp_path / "out", clock="frame_rate")
 
 
 def test_the_mask_draws_every_glyph_style_white():

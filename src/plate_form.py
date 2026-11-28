@@ -282,7 +282,15 @@ def block_rects(items, size, safe=None) -> tuple[list[dict[str, Any]], dict[str,
     # within the snap share the wider (never past the box)
     lx = min(b["ink"][0] for b in blocks)
     p = max(b["pad"][0] for b in blocks)
-    p = min(p, lx - sx0, min(sx1 - b["ink"][2] for b in blocks))
+    room = min(lx - sx0, min(sx1 - b["ink"][2] for b in blocks))
+    p = min(p, room)
+    # never inside the ring a line's contrast is read on (block.ring): where the safe box leaves less, the block
+    # reaches past it by what the ring needs (a ground, not type; recorded `past_safe`; flip round, 2026-11-28: a
+    # myth column on the Reel safe edge had cut both pads to 0 and its SOURCE label read the photograph)
+    ring = tk("block.ring") * k
+    if p < ring:
+        rec["past_safe"] = round(ring - max(room, 0.0), 1)
+        p = ring
     snap = tk("block.width_snap") * W
     for b in blocks:
         b["box"][0], b["box"][2] = lx - p, b["ink"][2] + p

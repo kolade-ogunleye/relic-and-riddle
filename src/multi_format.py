@@ -4130,8 +4130,8 @@ def slide_drawing(poster: Path) -> dict[str, Any] | None:
 # (map_slide_short, from the labels' own glyph masks: graphics.LABEL_MASKS). A label under it is planned again by the
 # map's own ladder on a poster redrawn with that label's target raised by its shortfall (graphics.next_boosts, the
 # same boosts the clip's delivered frame uses), up to graphics.LABEL_REPLAN_MAX times; one still under is withheld on
-# that poster (recorded with the drawing's omissions). A label the slide lays under its ink foot or off the slide is
-# not read there and is not judged.
+# that poster (recorded with the drawing's omissions). A label the slide lays wholly under its full ink foot or cut
+# by its top is not read there and is not judged; one in the foot's fade is (Richat slide 2's SENEGAL and MALI).
 _MAP_SLIDE_BOOSTS: dict[tuple[str, str], dict[str, tuple[float, float, str]]] = {}
 LABEL_SLIDE_ROUNDS = 5        # the slide drawn, then up to graphics.LABEL_REPLAN_MAX + 1 posters drawn again
 
@@ -4167,7 +4167,7 @@ def map_slide_short(im: Image.Image, lay, poster: Path) -> dict[str, tuple[float
     with Image.open(poster) as src:
         gw, gh = src.size
     k, top = float(meta["scale"]), int(meta["top_px"])
-    foot = (meta.get("foot") or [im.height, im.height])[0]
+    foot = (meta.get("foot") or [im.height, im.height])[1]   # where the ink foot is at full strength
     delivered = platform_encode(_jpeg_like(im, MultiFormatGenerator.CAROUSEL_JPEG))
     views = [("slide", np.asarray(im.convert("RGB"))), ("slide_platform", np.asarray(delivered))]
     out: dict[str, tuple[float, str]] = {}
@@ -4178,8 +4178,9 @@ def map_slide_short(im: Image.Image, lay, poster: Path) -> dict[str, tuple[float
         canvas.paste(mask, tuple(r["origin"]))
         big = np.asarray(canvas.resize((im.width, round(gh * k)), Image.Resampling.LANCZOS))[top:top + im.height]
         ys, xs = np.nonzero(big > 8)
-        if not len(ys) or ys.max() >= foot or ys.min() <= 0:
-            continue    # under the slide's ink foot, or cut by the slide: not read there
+        if not len(ys) or ys.min() >= foot or ys.min() <= 0:
+            continue    # wholly under the slide's full ink foot, or cut by the slide's top: not read there (a label
+            #             in the foot's fade is read, and judged, there)
         y0, x0 = max(0, ys.min() - 4), max(0, xs.min() - 4)
         crop = big[y0:ys.max() + 5, x0:xs.max() + 5].copy()
         for vname, arr in views:

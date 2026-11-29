@@ -412,3 +412,43 @@ def test_m1_replanned_raises_a_short_label_then_withholds_it():
     assert seen[0] == {"country": 1.0, "water_X": 1.0}
     assert seen[-1]["country"] >= 1.2 and seen[-1]["water_X"] == float("inf")
     assert len(seen) <= graphics.LABEL_REPLAN_MAX + 2
+
+
+def test_m1_the_map_slide_judges_a_label_in_its_foots_fade_and_skips_one_under_full_ink(tmp_path):
+    """multi_format.map_slide_short reads each map label from the poster's own glyph masks on the composed slide: a
+    label in the ink foot's fade is judged (Richat slide 2's SENEGAL / MALI lost their reading there); one wholly
+    under the full ink is not read."""
+    import base64
+    import io
+    import json
+
+    from PIL import Image, ImageDraw
+
+    from src import graphics
+    from src.multi_format import map_slide_short
+    from src.typography import get_font
+    poster = tmp_path / "graphic_map.jpg"
+    Image.new("RGB", (1080, 1920), (120, 112, 100)).save(poster)
+    rows = []
+    for name, y in (("neighbour_FADE", 700), ("neighbour_UNDER", 1300)):
+        m = Image.new("L", (300, 60), 0)
+        ImageDraw.Draw(m).text((5, 5), "S E N E G A L", font=get_font("Montserrat", 26, weight=500), fill=255)
+        buf = io.BytesIO()
+        m.save(buf, "PNG")
+        rows.append({"name": name, "text": "SENEGAL", "fill": [184, 177, 163], "origin": [300, y],
+                     "mask": base64.b64encode(buf.getvalue()).decode()})
+    (tmp_path / ("graphic_map.mp4" + graphics.LABEL_MASKS)).write_text(json.dumps({"labels": rows}), encoding="utf-8")
+    k, top = 1440 / 1080, 0
+    slide = Image.new("RGB", (1440, 1800), (120, 112, 100))
+    d = ImageDraw.Draw(slide)
+    d.rectangle([0, 900, 1440, 1800], fill=(60, 57, 52))       # the foot's fade over the first label
+    d.rectangle([0, 1600, 1440, 1800], fill=(11, 14, 18))      # full ink over the second
+    for r in rows:   # the labels as the poster drew them, scaled onto the slide
+        m = Image.open(io.BytesIO(base64.b64decode(r["mask"]))).convert("L")
+        m = m.resize((round(m.width * k), round(m.height * k)))
+        slide.paste((150, 145, 135), (round(r["origin"][0] * k), round(r["origin"][1] * k) - top), m)
+
+    class Lay:
+        meta = {"diagram": {"kind": "map", "top_px": top, "scale": k, "foot": [900, 1600]}}
+    short = map_slide_short(slide, Lay(), poster)
+    assert "neighbour_FADE" in short and "neighbour_UNDER" not in short, short

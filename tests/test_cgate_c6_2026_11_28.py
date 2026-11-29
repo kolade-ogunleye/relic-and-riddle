@@ -411,3 +411,55 @@ def test_the_corpus_tools_count_a_word_read_from_its_reveal_not_from_its_burst(t
     for seq in per_line.values():                        # each line's read words only grow, one reveal at a time
         assert all(len(a) <= len(b) for a, b in zip(seq, seq[1:])), seq
     assert sorted(w for seq in per_line.values() for w in seq[-1]) == sorted(["Stone", "arches", "carry", "roofs"])
+
+
+# ---------------------------------------------------------------- re-review at 9d7f3196 (lander rulings 2026-11-28)
+@needs_ffmpeg
+def test_a_light_halo_round_bone_caption_blocks_through_the_release_gate(tmp_path, monkeypatch):
+    """Re-review ruling 1: the edge-band guard, end to end. Bone caption words with a 1 px light halo (libass bord 1,
+    a light outline colour) on the brand plate, burned on the master's clock and encoded by the delivery encoder: the release
+    gate blocks. With the guard disconnected the same master passes (the 2-4 px surround alone does not see a 1 px
+    halo): the guard is what blocks it."""
+    words = [{"word": w, "start": round(0.05 + 0.3 * i, 3), "dur": 0.28}
+             for i, w in enumerate("Stone arches carry the weight of the dome".split())]
+    ass = vc.VideoComposer().build_subtitles(words, tmp_path / "c.ass")
+    bone, halo = vc._col_past(), "&H00C8C8C8&"
+    lines = []
+    for ln in ass.read_text(encoding="utf-8").splitlines():
+        if ln.startswith("Dialogue:") and ",CapText," in ln:
+            head, body = ln.split(",", 9)[:9], ln.split(",", 9)[9]
+            body = re.sub(r"\\t\(0,\d+,\\c&H[0-9A-Fa-f]{8}&\)", "", body)
+            body = re.sub(r"\\c&H[0-9A-Fa-f]{8}&", lambda m: "\\c" + bone + "\\bord1\\3c" + halo, body)
+            ln = ",".join(head) + "," + body
+        lines.append(ln)
+    ass.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    master = tmp_path / "m.mp4"
+    _burn(ass, master, ground="0x404040", dur=3)
+    v = video_qa.caption_contrast(master, ass, tmp_path / "out", clock=video_qa.CAPTION_CLOCK_AVTB)
+    assert video_qa.caption_findings(v), "a 1 px light halo round bone letters must block"
+    monkeypatch.setattr(video_qa, "CAPTION_EDGE_BAND_PCT", None)
+    off = video_qa.caption_contrast(master, ass, tmp_path / "off", clock=video_qa.CAPTION_CLOCK_AVTB)
+    assert not video_qa.caption_findings(off) and off["min"] > 4.5   # the guard, not the ring, catches it
+
+
+def test_a_letter_with_no_measurable_ground_fails_closed():
+    """Re-review ruling 2: a letter enclosed by its neighbours' coverage (a 1 px gap all round) has no surround 2 px
+    off any coverage and no first-px band of its own: its frame has no reading and says why (it was skipped)."""
+    h, w = 90, 90
+    cov = np.zeros((h, w), np.uint8)
+    cov[10:80, 10:80] = 255          # an enclosing letter with a 22 px hole
+    cov[34:56, 34:56] = 0
+    cov[35:55, 35:55] = 255          # a letter in the hole, 1 px of uncovered gap all round
+    rgb = np.zeros((h, w, 3), np.uint8)
+    rgb[:] = (42, 44, 48)
+    rgb[cov > 0] = (243, 237, 226)
+    val, why = video_qa.caption_frame_reading(rgb, cov, video_qa.CAPTION_SURROUND_FROM, video_qa.CAPTION_EDGE_BAND_PCT)
+    assert val is None and "no measurable ground" in why, (val, why)
+    # the same letter with room round it is measured
+    cov2 = np.zeros((h, w), np.uint8)
+    cov2[35:55, 35:55] = 255
+    rgb2 = np.zeros((h, w, 3), np.uint8)
+    rgb2[:] = (42, 44, 48)
+    rgb2[cov2 > 0] = (243, 237, 226)
+    assert video_qa.caption_frame_reading(rgb2, cov2, video_qa.CAPTION_SURROUND_FROM,
+                                          video_qa.CAPTION_EDGE_BAND_PCT)[0] > 10

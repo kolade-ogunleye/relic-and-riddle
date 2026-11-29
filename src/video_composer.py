@@ -8223,7 +8223,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     "width": width, "height": height, "renderer_sha256": sha256_file(Path(__file__)),
                     # freeze c6 cgate (review item 4): the clock the captions are burned on (after fps, settb=AVTB),
                     # which the release gate reads (video_qa.caption_burn_clock)
-                    "caption_clock": "avtb",
+                    "caption_clock": "avtb",   # literal: the chain above re-times with fps, settb=AVTB before the
+                                               # captions burn (a test holds the two together)
                     "end_card": self.last_end_card, "design_cards": design_card_inputs,
                     "design_card_intervals": card_intervals,
                     "opening_offset_s": caption_offset_s,

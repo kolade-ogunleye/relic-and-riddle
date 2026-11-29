@@ -339,3 +339,76 @@ def test_m4_src_never_enters_the_test_only_opt_out():
     for d in ("docs/reviews/quality-fixes-2026-11/QF-35a", "docs/reviews/freeze-system-2026-11-15"):
         for p in (ROOT / d).glob("*.py"):
             assert "scale_evidence_test_opt_out" not in p.read_text(encoding="utf-8"), p.name
+
+
+# ---------------------------------------------------------------------------- CI-runnable forms (no tools/geo needed)
+def _synthetic(monkeypatch, world=None):
+    """The observer's synthetic Natural Earth stand-in (tests/surface_registry._synthetic_geo: every geo data file
+    pointed nowhere, no relief), optionally with its own `world` [(name, lon, lat, rx, ry)] of ellipse countries."""
+    from tests import surface_registry as sr
+
+    from src import geo
+    for mod, name, value in sr._synthetic_geo():
+        monkeypatch.setattr(mod, name, value)
+    if world is not None:
+        countries = [sr._country(*c) for c in world]
+        monkeypatch.setattr(geo, "countries", lambda: countries)
+        monkeypatch.setattr(geo, "find_country",
+                            lambda name, **k: next((c for c in countries if name.lower() in c["names"]), None))
+
+
+# A home with a neighbour that shows only as a thin sliver cut by the frame's west edge (no room for its name), a
+# neighbour with room to the south, and a non-neighbour with room north-west, on the sliver's side: Rome's case
+# (FRANCE a sliver, GERMANY named in its place before the fix).
+SLIVER_WORLD = [("Homeland", 12, 42, 4, 3), ("Westland", 0, 42, 8.05, 0.3), ("Farland", 5, 47, 2.6, 1.4),
+                ("Southland", 12, 36.2, 4, 2.9)]
+
+
+def test_m5_synthetic_a_sliver_neighbours_side_takes_no_substitute(tmp_path, monkeypatch):
+    _synthetic(monkeypatch, SLIVER_WORLD)
+    _rec, lay, omitted, _frame = _map(tmp_path, {"lat": 42, "lon": 12, "label": "Site", "country": "Homeland"},
+                                      (1080, 1920), monkeypatch=monkeypatch)
+    assert "SOUTHLAND" in lay["neighbours"]                      # the neighbour with room is named
+    assert "FARLAND" not in lay["neighbours"], lay["neighbours"]  # before the fix: named in WESTLAND's place
+    om = {o["omitted"]: o for o in omitted}
+    assert "no place" in om["the neighbour's name WESTLAND"]["reason"]
+    assert "M5" in om["the neighbour's name FARLAND"]["rule"] and "WESTLAND" in om["the neighbour's name FARLAND"]["reason"]
+
+
+@pytest.mark.parametrize("size", [(1080, 1920), (1920, 1080)])
+def test_m1_synthetic_every_label_holds_the_gate_on_its_delivered_views(tmp_path, monkeypatch, size):
+    """The synthetic world's map (its home name read 4.38:1 after the re-encode on the first plan): every label the map
+    draws, from its own glyph mask, holds 4.5 on every delivered view of the resting frame."""
+    from src import graphics
+    _synthetic(monkeypatch)
+    rec, _lay, _om, frame = _map(tmp_path, {"lat": 38.6, "lon": 34.8, "label": "Cappadocia", "country": "Turkey"}, size,
+                                 monkeypatch=monkeypatch)
+    plates = _label_plates(tmp_path)
+    assert plates and {n for n, _p in plates} == {e["name"] for e in rec["elements"]}
+    assert graphics.delivered_shortfalls(frame, plates) == {}
+
+
+def test_m1_replanned_raises_a_short_label_then_withholds_it():
+    """The planning loop (graphics.replanned) on a stand-in renderer: a label short on its delivered frame is planned
+    again with its target raised by its shortfall until it holds; one that never holds is withheld (math.inf) after
+    LABEL_REPLAN_MAX raises, and the drawing is still made."""
+    from src import graphics
+    seen = []
+
+    def render(needs):
+        def go():
+            b = {k: graphics.label_boost(k) for k in ("country", "water_X")}
+            seen.append(b)
+            short = {}
+            if b["country"] < needs:
+                short["country"] = (4.5 / needs * b["country"], "video_platform", 4.8)
+            if b["water_X"] != float("inf"):
+                short["water_X"] = (3.0, "video_platform", 4.6)
+            if short:
+                raise graphics._Replan(short)
+            return "drawn"
+        return go
+    assert graphics.replanned(render(1.2), "Test") == "drawn"
+    assert seen[0] == {"country": 1.0, "water_X": 1.0}
+    assert seen[-1]["country"] >= 1.2 and seen[-1]["water_X"] == float("inf")
+    assert len(seen) <= graphics.LABEL_REPLAN_MAX + 2

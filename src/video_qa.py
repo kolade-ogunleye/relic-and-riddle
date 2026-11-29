@@ -1897,7 +1897,19 @@ def caption_letter_mask(coverage):
     return out
 
 
-def caption_frame_reading(rgb, coverage) -> Tuple[Optional[float], Optional[str]]:
+# Lander ruling, 2026-11-28 (freeze c6 cgate review, item 2): a caption letter's surround starts 2 px outside its
+# coverage (1-4 px until then). The 1 px band touching a letter is where the delivery encode rings: on a still burst's
+# first frames it lights a few pixels there with the letter's own ink (the reviewer read bone at 6.26 against its 11.8
+# core and the study's dim at 3.15 against 4.30 a frame later, the two frames indistinguishable at 6x). The bar (4.5),
+# the surround's worst 5 % (GLYPH_PCT), fail-closed, partial opacity and the AI badge's own 1-4 px rule are unchanged.
+CAPTION_SURROUND_FROM = 2
+# ... and that 1 px band is still judged, at its median by the ratio (CAPTION_EDGE_BAND_PCT): a halo or outline as
+# wide as the band lifts all of it and still blocks; the encode's few lit pixels do not move the median.
+CAPTION_EDGE_BAND_PCT = 50
+
+
+def caption_frame_reading(rgb, coverage, surround_from: int = 1, edge_pct: Optional[float] = None
+                          ) -> Tuple[Optional[float], Optional[str]]:
     """One master frame's caption ratio, UNROUNDED (typography.text_contrast: the ring and the worst letter, the ink
     as drawn), the letters read from libass's coverage (caption_letter_mask), measured in the box around the coverage
     (the same values as on the whole frame), and, when there is no reading, why (review round, lander ruling: a frame
@@ -1919,15 +1931,27 @@ def caption_frame_reading(rgb, coverage) -> Tuple[Optional[float], Optional[str]
                       + (f", under the {CAPTION_FAINT_MIN_PEAK} a drawn letter reaches" if peak < CAPTION_FAINT_MIN_PEAK
                          else "") + ")")
     rgb = np.ascontiguousarray(np.asarray(rgb)[y0:y1, x0:x1])
-    val = text_contrast(rgb, mask, (0, 0))
+    if edge_pct is not None:
+        # the caption gate (lander re-review ruling 2, 2026-11-28): a letter with neither a surround (2-4 px off any
+        # coverage) nor a first-px band of its own (a letter enclosed by its neighbours' coverage) has no measurable
+        # ground: the frame fails closed, it is never skipped. Otherwise the reading is text_contrast's.
+        from .typography import text_contrast_detail
+        val, detail = text_contrast_detail(rgb, mask, (0, 0), surround_from=surround_from, edge_pct=edge_pct)
+        if detail.get("unmeasurable"):
+            u = detail["unmeasurable"][0]
+            return None, (f"letter at x {u['x'] + x0} ({u['px']} px of ink) has no measurable ground: no surround "
+                          f"{surround_from} px or more off every glyph's coverage and no first-px band of its own")
+    else:
+        val = text_contrast(rgb, mask, (0, 0), surround_from=surround_from, edge_pct=edge_pct)
     if val is None:
         return None, "no letter and no ring could be measured (no ink colour, or the ground is off the frame)"
     return val, None
 
 
-def caption_frame_contrast(rgb, coverage) -> Optional[float]:
+def caption_frame_contrast(rgb, coverage, surround_from: int = 1, edge_pct: Optional[float] = None
+                           ) -> Optional[float]:
     """caption_frame_reading's ratio alone (None when the frame has no reading)."""
-    return caption_frame_reading(rgb, coverage)[0]
+    return caption_frame_reading(rgb, coverage, surround_from, edge_pct)[0]
 
 
 def caption_fade_allowance(fps: float) -> int:
@@ -2008,14 +2032,83 @@ def caption_bursts(ass_text: str, until: Optional[float] = None, plate: str = "C
     return out
 
 
-def _frame_ms(n: int, fps: float) -> int:
+# The clock a master's captions were burned on (freeze c6 cgate, lander ruling 2026-11-28, review item 4): libass
+# draws a frame at its pts in ms, truncated, so the two clocks the composer has used disagree by 1 ms on some frames
+# and a burst hand-over written exactly there is drawn one frame apart. "frame_rate": pts n at 1/fps (before QF-04,
+# d963b42a, 2026-11-06); "avtb": after `fps, settb=AVTB`, pts in microseconds (QF-04 onward).
+CAPTION_CLOCK_FRAME_RATE = "frame_rate"
+CAPTION_CLOCK_AVTB = "avtb"
+CAPTION_CLOCKS = (CAPTION_CLOCK_FRAME_RATE, CAPTION_CLOCK_AVTB)
+# Composition-record fields first written after the composer moved to the AVTB clock (full_image_spans: 2026-11-10,
+# 4 days after QF-04; the others later): a record holding one was burned on that clock.
+CAPTION_AVTB_ERA_FIELDS = ("full_image_spans", "reading_rate", "opening_offset_s", "audio_mastering", "video_encoder",
+                           "loop_seam")
+
+
+class CaptionClockUnknown(RuntimeError):
+    """The clock a master's captions were burned on cannot be read from its record: the gate fails closed."""
+
+
+def caption_renderer_clocks() -> Dict[str, str]:
+    """{sha256 of a committed src/video_composer.py: the clock it burns captions on} (caption_clock_renderers.json)."""
+    global _RENDERER_CLOCKS
+    if _RENDERER_CLOCKS is None:
+        path = Path(__file__).with_name("caption_clock_renderers.json")
+        _RENDERER_CLOCKS = dict(json.loads(path.read_text(encoding="utf-8")).get("renderers") or {})
+    return _RENDERER_CLOCKS
+
+
+_RENDERER_CLOCKS: Optional[Dict[str, str]] = None
+
+
+def caption_burn_clock(video: Path) -> str:
+    """The clock `video`'s captions were burned on, from its own composition record (<stem>.composition.json):
+    1. its "caption_clock" (compose_video writes it from 2026-11-28);
+    2. else its "renderer_sha256" (the composer source that drew it) looked up in caption_renderer_clocks()
+       (src/caption_clock_renderers.json: every committed src/video_composer.py, LF and CRLF, and the clock it burns
+       on: settb=AVTB in its source or not);
+    3. else a field written only after the AVTB clock came in (CAPTION_AVTB_ERA_FIELDS): "avtb".
+    Else CaptionClockUnknown (no record, an unreadable one, or an uncommitted composer and no AVTB-era field)."""
+    comp = Path(video).with_name(Path(video).stem + ".composition.json")
+    try:
+        record = json.loads(comp.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise CaptionClockUnknown(f"the caption clock of {Path(video).name} cannot be determined: no readable "
+                                  f"composition record ({comp.name}: {type(e).__name__})") from None
+    clock = record.get("caption_clock")
+    if clock in CAPTION_CLOCKS:
+        return clock
+    known = caption_renderer_clocks().get(str(record.get("renderer_sha256") or ""))
+    if known in CAPTION_CLOCKS:
+        return known
+    if any(k in record for k in CAPTION_AVTB_ERA_FIELDS):
+        return CAPTION_CLOCK_AVTB
+    raise CaptionClockUnknown(f"the caption clock of {Path(video).name} cannot be determined: its composition record "
+                              "names no caption_clock, its renderer_sha256 is no committed composer, and it holds no "
+                              "field of the AVTB era")
+
+
+def _frame_ms(n: int, fps: float, clock: str = CAPTION_CLOCK_AVTB) -> int:
     """The time libass draws frame `n` at, in ms, as FFmpeg's subtitles filter computes it (pts x time base x 1000,
-    truncated), so a frame is classed exactly as it was drawn."""
-    return int(n * (1.0 / float(fps)) * 1000)
+    truncated), so a frame is classed exactly as it was drawn.
+    Freeze c6 cgate (2026-11-28): on the MASTER's clock. compose_video burns the captions after `fps, settb=AVTB`
+    (the frame's pts in microseconds, av_rescale_q rounding to nearest), so frame n is drawn at
+    int(round(n * 1e6 / fps) * 1e-6 * 1000): 9299 ms for frame 279 at 30 fps, where the frame-rate clock (pts n at
+    1/fps) gives 9300. At a burst hand-over written exactly on a frame (9.30 s) the master still shows the old burst
+    on that frame (measured on the shipped Roman master, run 1795857682, frames 279 and 1341) while a mask drawn on
+    the frame-rate clock showed the new one, and the gate read the new burst's letters on the old burst's pixels
+    (1.00:1). The mask is drawn on the same clock (caption_contrast: settb=AVTB).
+    Review item 4 (lander ruling): masters burned before QF-04 are on the frame-rate clock (`clock` "frame_rate": pts n
+    at 1/fps, int(n * (1 / fps) * 1000)); caption_burn_clock reads which one a master used."""
+    if clock == CAPTION_CLOCK_FRAME_RATE:
+        return int(n * (1.0 / float(fps)) * 1000)
+    if clock != CAPTION_CLOCK_AVTB:
+        raise ValueError(f"unknown caption clock {clock!r}")
+    return int(round(n * 1_000_000 / float(fps)) * 1e-6 * 1000)
 
 
-def caption_frame_plan(bursts: List[Dict[str, Any]], fps: float, frames: Optional[int] = None
-                       ) -> Tuple[List[Tuple[int, int, bool]], Dict[int, int]]:
+def caption_frame_plan(bursts: List[Dict[str, Any]], fps: float, frames: Optional[int] = None,
+                       clock: str = CAPTION_CLOCK_AVTB) -> Tuple[List[Tuple[int, int, bool]], Dict[int, int]]:
     """Which master frames show a caption: [(frame, burst, in_fade)], and per burst the frame it is judged on FULLY
     SHOWN ({burst: frame}): the middle frame of the span in which every word is drawn (from its last event's start)
     and no fade is in progress. A burst that is never still so (every such frame inside a fade) is judged on the
@@ -2029,7 +2122,7 @@ def caption_frame_plan(bursts: List[Dict[str, Any]], fps: float, frames: Optiona
         for n in range(max(0, n0), n1 + 1):
             if frames is not None and n >= frames:
                 break
-            t = _frame_ms(n, fps)
+            t = _frame_ms(n, fps, clock)
             if not (b["start"] <= t < b["end"]) or not any(s <= t < e for s, e in b["events"]):
                 continue
             fading = any(f0 <= t < f1 for f0, f1 in b["fades"])
@@ -2149,7 +2242,7 @@ def caption_frames_record(rows: List[Tuple[int, int, bool]], values: Dict[int, O
 
 
 def caption_contrast(video: Path, ass_file: Path, out_dir: Path, fonts_dir: Optional[Path] = None,
-                     until: Optional[float] = None) -> Dict[str, Any]:
+                     until: Optional[float] = None, clock: Optional[str] = None) -> Dict[str, Any]:
     """The captions' ratio on the delivered master, on EVERY caption frame (freeze c6 capgate, ruling 2; it judged 6
     burst midpoints): the master is decoded frame by frame beside the caption file drawn again as plain white glyphs
     on black (no plate, outline or halo; libass's coverage, never cut to on/off: caption_letter_mask), and each frame
@@ -2170,19 +2263,26 @@ def caption_contrast(video: Path, ass_file: Path, out_dir: Path, fonts_dir: Opti
     if not bursts and not badges:
         return {"samples": [], "min": None, "bursts": 0, "under": [], "dips": [], "frames": 0, "badge": None}
     w, h, fps, count = _video_stream(Path(video))
-    need = [n for n, _, _ in caption_frame_plan(bursts, fps)[0] + caption_frame_plan(badges, fps)[0]]
+    # the clock the master was burned on (review item 4): given, or read from its own record; else fail closed
+    clock = clock or caption_burn_clock(Path(video))
+    if clock not in CAPTION_CLOCKS:
+        raise CaptionClockUnknown(f"unknown caption clock {clock!r}")
+    need = [n for n, _, _ in caption_frame_plan(bursts, fps, clock=clock)[0]
+            + caption_frame_plan(badges, fps, clock=clock)[0]]
     if count is not None and need and max(need) >= count + CAPTION_END_SLACK_FRAMES:
         raise RuntimeError(f"{max(need) - count + 1} caption frame(s) could not be decoded from the master: it ends "
                            f"at frame {count} ({count / fps:.2f}s) while captions run to frame {max(need)} "
                            f"({max(need) / fps:.2f}s), a truncated master")
-    rows, shown = caption_frame_plan(bursts, fps, count)       # a caption past the last frame is not on screen
-    b_rows, b_shown = caption_frame_plan(badges, fps, count)
+    rows, shown = caption_frame_plan(bursts, fps, count, clock)   # a caption past the last frame is not on screen
+    b_rows, b_shown = caption_frame_plan(badges, fps, count, clock)
     want, b_want = {n for n, _, _ in rows}, {n for n, _, _ in b_rows}
     last = max(want | b_want) + 1
     out_dir.mkdir(parents=True, exist_ok=True)
     mask_ass = out_dir / "caption_mask.ass"
     mask_ass.write_bytes(_caption_mask_ass(text).encode("utf-8"))
-    src = f"color=c=black:s={w}x{h}:r={fps:.6g}:d={(last + 1) / fps:.4f},format=rgb24"
+    # the master's clock (_frame_ms): the mask's frames carry the pts the master's captions were drawn at
+    retime = ",settb=AVTB" if clock == CAPTION_CLOCK_AVTB else ""
+    src = f"color=c=black:s={w}x{h}:r={fps:.6g}:d={(last + 1) / fps:.4f}{retime},format=rgb24"
     sub = f"subtitles='{_ffmpeg_path(mask_ass)}':fontsdir='{_ffmpeg_path(fonts_dir)}'"
     if badges:   # the badge's own mask beside the captions', in one render (one process): [captions | badge]
         badge_ass = out_dir / "badge_mask.ass"
@@ -2213,7 +2313,8 @@ def caption_contrast(video: Path, ass_file: Path, out_dir: Path, fonts_dir: Opti
                     full = np.frombuffer(mb, np.uint8).reshape(h, mw)
                     rgb = np.frombuffer(vb, np.uint8).reshape(h, w, 3)
                     if n in want:
-                        values[n], r = caption_frame_reading(rgb, full[:, :w])
+                        values[n], r = caption_frame_reading(rgb, full[:, :w], CAPTION_SURROUND_FROM,
+                                                             CAPTION_EDGE_BAND_PCT)
                         if r:
                             why[n] = r
                     if n in b_want:
@@ -2235,6 +2336,7 @@ def caption_contrast(video: Path, ass_file: Path, out_dir: Path, fonts_dir: Opti
         record["badge_frames"] = caption_frames_record(b_rows, b_values, fps, verdict["allowance_frames"],
                                                        b_why)["frames"]
     (out_dir / "caption_frames.json").write_bytes(json.dumps(record, indent=0).encode("utf-8"))
+    verdict["clock"] = clock
     return verdict
 
 

@@ -208,13 +208,21 @@ def test_one_caption_size_per_clip_and_no_empty_first_frame(tmp_path):
     assert clip["px"] in vc.CAPTION_LADDER and clip["px"] >= vc.CAPTION_BOND_MIN_SIZE
     assert not [u for u in clip["under"] if u not in rung]
     assert (clip["px"] == vc.FONT_SIZE) == (not one)
-    # the first word of a burst is never fully transparent on the plate's first frame
-    shows = {ln.split(",")[1] for ln in text.splitlines() if ln.startswith("Dialogue:") and ",CapBox," in ln}
-    firsts = [ln.split(",", 9)[9] for ln in events if ln.split(",")[1] in shows]
+    # the first word of a burst is never fully transparent on the plate's first frame. Freeze c6 cgate (2026-11-28,
+    # operator decision 1: C-gate): the whole burst is drawn from the plate's first frame, so the plate is never
+    # empty; at a pause the line fades in WITH its plate (an alpha ease over exactly the plate's own fade-in), never
+    # behind it; back to back, plate and line hand over in one frame with no alpha at all
+    plates = {ln.split(",")[1]: ln.split(",", 9)[9] for ln in text.splitlines()
+              if ln.startswith("Dialogue:") and ",CapBox," in ln}
+    firsts = [(ln.split(",")[1], ln.split(",", 9)[9]) for ln in events if ln.split(",")[1] in plates]
     assert firsts
-    for body in firsts:   # the event on a plate's first frame: its first drawn word is not at alpha FF
+    for show, body in firsts:   # the event on a plate's first frame
         head = re.sub(r"^(\{\\pos[^}]*\})?(\{\\fad[^}]*\})?(\{\\fs\d+\})?", "", body)
-        assert not head.startswith(r"{\alpha&HFF&\t("), body[:160]
+        fad = re.search(r"\\fad\((\d+),", plates[show])
+        if fad and int(fad.group(1)):
+            assert head.startswith(r"{\alpha&HFF&\t(0," + fad.group(1) + r",\alpha&H00&)}"), body[:160]
+        else:
+            assert "\\alpha" not in head, body[:160]
     assert vc.CAPTION_FIRST_WORD_HEAD_MS == round(1000 / vc.VIDEO_FPS) < vc.CAPTION_WORD_EASE_MS
 
 

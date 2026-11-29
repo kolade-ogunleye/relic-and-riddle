@@ -30,8 +30,9 @@ from src.video_composer import (
     single_gold_span,
     snap_to_cuts,
 )
+from tests.cgate_words import dim_words, spoken, word_states
 
-LEAD = CAPTION_LEAD_FRAMES / VIDEO_FPS
+LEAD =CAPTION_LEAD_FRAMES / VIDEO_FPS
 FRAME = 1 / VIDEO_FPS
 
 
@@ -55,14 +56,9 @@ def _events(ass_text, style):
 
 
 def _gold(text):
-    """The words drawn gold in an event (a word's first colour; small-caps runs are one word)."""
-    out = []
-    for token in text.split(CAPTION_HIDDEN)[0].split(" "):
-        colours = re.findall(r"\\c(&H[0-9A-F]+&)", token)
-        plain = re.sub(r"\{[^}]*\}", "", token).strip()
-        if plain and colours and colours[0] == COL_EMPHASIS:
-            out.append(plain)
-    return out
+    """The words drawn gold in an event (C-gate, 2026-11-28: of the words spoken, a word being spoken in the colour it
+    eases to; was: a word's first colour before the transparent placeholders)."""
+    return [w for w, c, s in word_states(text) if s != "dim" and c == COL_EMPHASIS]
 
 
 def _bonded_words(text):
@@ -134,7 +130,7 @@ def test_widescreen_and_reel_bursts_never_leave_a_bare_figure(tmp_path):
     words = _timed("Derinkuyu reaches roughly 280 feet deep. Up to 20,000 people could shelter here.", sentence_pause=0.6)
     for kw in ({}, {"width": 1920, "height": 1080}):
         ass = VideoComposer().build_subtitles(words, tmp_path / "c.ass", emphasis=["280 feet"], **kw).read_text("utf-8")
-        lines = [re.sub(r"\{[^}]*\}", "", t).split(CAPTION_HIDDEN)[0] for _, _, t in _events(ass, "CapText")]
+        lines = [spoken(t) for _, _, t in _events(ass, "CapText")]   # C-gate (2026-11-28): the words spoken
         full = [re.sub(r"\{[^}]*\}", "", t) for _, _, t in _events(ass, "CapText")]
         for line in full:
             up = line.upper().split()
@@ -150,7 +146,7 @@ def test_an_attribution_hedge_stays_in_the_burst_of_its_key_term(tmp_path):
     words = _timed("Its builders were possibly Phrygian settlers from the west.")
     ass = VideoComposer().build_subtitles(words, tmp_path / "c.ass", emphasis=["Phrygian"]).read_text("utf-8")
     for _, _, t in _events(ass, "CapText"):
-        plain = re.sub(r"\{[^}]*\}", "", t).replace(CAPTION_HIDDEN, "").split()
+        plain = re.sub(r"\{[^}]*\}", "", t).split()
         assert ("POSSIBLY" in plain) == ("PHRYGIAN" in plain)
 
 
@@ -234,7 +230,7 @@ def test_an_attribution_hedge_waits_for_its_term_in_the_reel(tmp_path):
         intervals.setdefault((start, end), []).append(t)
     seen = 0
     for parts in intervals.values():
-        shown = [w for t in parts for w in re.sub(r"\{[^}]*\}", "", t.split(CAPTION_HIDDEN)[0]).split()]
+        shown = [w for t in parts for w in spoken(t).split()]   # C-gate (2026-11-28): the words spoken so far
         gold = [w for t in parts for w in _gold(t)]
         if "possibly" in shown:
             seen += 1
@@ -291,11 +287,11 @@ def test_the_whole_first_burst_is_one_settled_event_in_bone_and_gold(tmp_path):
     assert CAPTION_HIDDEN not in t and "\\t(" not in t and "\\fad" not in t
     assert "\\fad" not in boxes[0][2]
     assert "Derinkuyu" in _gold(t)     # QF-87: the narration's case (was DERINKUYU)
-    # the rest of the Reel still reveals word by word
-    assert any(CAPTION_HIDDEN in e[2] for e in texts if e[0] > 1.0)
+    # the rest of the Reel still reveals word by word (C-gate, 2026-11-28: the words to come dim; was hidden)
+    assert any(dim_words(e[2]) for e in texts if e[0] > 1.0)
     # without the switch the first burst reveals as before
     plain = VideoComposer().build_subtitles(words, tmp_path / "p.ass", emphasis=["Derinkuyu"]).read_text("utf-8")
-    assert any(CAPTION_HIDDEN in e[2] for e in _events(plain, "CapText") if e[0] < 0.3)
+    assert any(dim_words(e[2]) for e in _events(plain, "CapText") if e[0] < 0.3)
 
 
 # ---------------------------------------------------------------- 9:16 cue-to-cut
@@ -455,7 +451,7 @@ def test_a_mixed_count_sentence_never_forces_a_burst_over_the_word_cap(tmp_path)
     words = _timed("It took 20 years or 30 workers to cut the city from the rock.")
     ass = VideoComposer().build_subtitles(words, tmp_path / "m.ass", emphasis=["20 years"]).read_text("utf-8")
     for _, _, t in _events(ass, "CapText"):
-        assert len(re.sub(r"\{[^}]*\}", "", t).replace(CAPTION_HIDDEN, " ").split()) <= MAX_BURST_WORDS
+        assert len(re.sub(r"\{[^}]*\}", "", t).split()) <= MAX_BURST_WORDS
     golds = {w.strip(".,") for _, _, t in _events(ass, "CapText") for w in _gold(t)}
     assert golds <= {"20", "years"}    # QF-87: the narration's case (was YEARS)
 

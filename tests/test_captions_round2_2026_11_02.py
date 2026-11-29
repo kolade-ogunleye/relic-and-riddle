@@ -43,6 +43,7 @@ from src.video_composer import (
     partition_sidecar_cues,
     partition_words_grammatical,
 )
+from tests.cgate_words import is_final, word_states
 from src.video_qa import caption_pills
 
 
@@ -160,7 +161,10 @@ def test_only_a_single_over_long_word_shrinks_and_not_below_60():
 
 
 # ---------------------------------------------------------------- 2. words appear as spoken
-def test_upcoming_words_are_transparent_placeholders_and_the_plate_is_fixed(tmp_path):
+def test_upcoming_words_are_drawn_dim_in_place_and_the_plate_is_fixed(tmp_path):
+    """Freeze c6 cgate (2026-11-28, operator decision 1: C-gate): the words still to come keep their place in the line
+    as before, but are drawn dim (COL_FUTURE, the derived dim) instead of as transparent placeholders
+    (CAPTION_HIDDEN, 2026-11-02 to 2026-11-28); the spoken words are never in COL_FUTURE."""
     words = _timed("Roman concrete heals itself inside ocean water.")
     ass = VideoComposer().build_subtitles(words, tmp_path / "c.ass").read_text(encoding="utf-8")
     texts = _events(ass, "CapText")
@@ -187,12 +191,11 @@ def test_upcoming_words_are_transparent_placeholders_and_the_plate_is_fixed(tmp_
             assert box_start <= start and end <= box_end + 1e-6             # the plate holds through the burst
             text = "".join(parts)
             assert " ".join(_plain(t).strip() for t in parts) == shown       # same layout every event
-            visible = [t.partition(CAPTION_HIDDEN)[0] for t in parts]
-            hidden = [t.partition(CAPTION_HIDDEN)[2] for t in parts]
-            assert sum(len(_plain(v).split()) for v in visible) == wi + 1
-            assert all(COL_FUTURE not in v for v in visible)
-            assert sum(len(_plain(h).split()) for h in hidden) == len(phrase) - wi - 1
-            assert (CAPTION_HIDDEN in text) == (wi < len(phrase) - 1)
+            states = [st for t in parts for st in word_states(t)]
+            assert sum(s != "dim" for _, _, s in states) == wi + 1
+            assert all(c != COL_FUTURE.upper() for _, c, s in states if s != "dim")
+            assert sum(s == "dim" for _, _, s in states) == len(phrase) - wi - 1
+            assert CAPTION_HIDDEN not in text
 
 
 def test_gold_marks_key_terms_only(tmp_path):
@@ -237,7 +240,7 @@ def test_caption_characters_still_equal_the_narration(tmp_path):
     for start, end, text in _burst_events(ass, "CapText"):
         finals.setdefault((start, end), []).append(text)
     done = [" ".join(_plain(t).strip() for t in parts) for parts in finals.values()
-            if not any(CAPTION_HIDDEN in t for t in parts)]
+            if all(is_final(t) for t in parts)]   # C-gate (2026-11-28): no dim word left (was: no placeholder)
     assert done == [" ".join(_phrase_words(p)) for p in phrases]
     lower_words = [w["word"] for w in words if w["word"][0].islower()]
     first_lower = format_word_caption(lower_words[0], "&H00FFFFFF&", False, False, False)
@@ -322,10 +325,11 @@ def test_widescreen_captions_use_montserrat_bold_brand_colours_and_a_plate(tmp_p
     assert next(ln for ln in ass.splitlines() if ln.startswith("Style: CapBox,")).split(",")[3] == COL_BACK
     texts = _events(ass, "CapText")
     assert not any(CAPTION_HIDDEN in t for _, _, t in texts)            # round 3: each 16:9 burst shown whole
+    # (C-gate, 2026-11-28: shown whole and still, its words to come dim until spoken)
     pills = caption_pills(tmp_path / "w.ass")
     assert pills and all(p[3] == 950 and p[1] >= 855 for p in pills)      # round 3: lower edge 130 px up (was 80)
     font = get_font("Montserrat", 52, weight=700)
-    finals = [_plain(t) for _, _, t in texts if CAPTION_HIDDEN not in t]
+    finals = [_plain(t) for _, _, t in texts if is_final(t)]
     from src.video_composer import name_bonds
     for line in finals:
         # freeze pass N2 (2026-11-04): a burst holding a whole bonded name may pass the 42 characters while its

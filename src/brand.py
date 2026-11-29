@@ -385,6 +385,151 @@ def map_fill_problems(cfg: "BrandConfig") -> list[str]:
     return out
 
 
+# The caption's unspoken words (freeze c6 cgate, 2026-11-28; operator decision 1, OPERATOR-DECISIONS-2026-11-28.md:
+# option C-gate of the caption study, C:\tmp\qf-scratch-c6\capstudy\README.md). Each burst is on screen whole from its
+# first frame; a word not yet spoken is drawn DIM, in the caption's upcoming-word colour (video_composer.COL_FUTURE),
+# and brightens to bone or gold as it is spoken. The release gate judges every drawn word, so the dim colour is
+# DERIVED per palette, never chosen by eye: the palette's CAPTION_DIM_FROM role (STONE_LT, COL_FUTURE's role since
+# 2026-10-29) moved toward the caption plate's worst-case ground (the plate's INK at config.COL_BACK's alpha over
+# white: video_composer.caption_contrast_record's ground) in steps of CAPTION_DIM_STEP, to the furthest step whose
+# contrast on that plate still reaches CAPTION_DIM_TARGET. A palette whose CAPTION_DIM_FROM cannot reach the target on
+# the plate, whose spoken bone stands less than CAPTION_DIM_STEP_MIN (luminance ratio) above the dim, or whose accent
+# changes less than a plain word as it is spoken (dE00 GOLD-dim under BONE-dim, lander ruling 2026-11-28) is refused
+# when configured (caption_dim_problems). The rule only darkens STONE_LT toward the plate: a palette whose STONE_LT is
+# itself under the target is refused, never brightened toward bone (one rule, stated).
+CAPTION_DIM_FROM = "STONE_LT"
+CAPTION_DIM_STEP = 0.01
+# The target is calibrated on the release gate itself, not on a design estimate (C:/tmp/qf-scratch-c6/cgate/calib,
+# handback HANDBACK-cgate-c6.md "Review fixes"). Every caption word drawn in a candidate dim, the real face at the three
+# clip sizes, every capital, small capital and digit and the study's own lines, the worst plate (white ground),
+# burned on the master's clock and encoded by the delivery encoder; the gate as ruled 2026-11-28 (each letter's
+# surround from 2 px off any coverage, the 1 px band's median guard): 4.63 design (the study's dim) read 4.18 (fails),
+# 4.87 read 4.52, 5.00 read 4.65, 5.12 read 4.67, 5.26 read 4.86. The lowest target that holds a 0.15 margin over the
+# 4.5 bar there is 5.0; on real masters it reads higher (Roman, every word in the 4.87 dim: 4.65). The study's 4.8
+# (contrast.place) is refuted by the gate; 5.5 (contrast.kicker, the first build's) is no longer needed.
+CAPTION_DIM_TARGET = 5.0
+
+
+def caption_dim_target() -> float:
+    """CAPTION_DIM_TARGET: the dim's design ratio on the worst plate."""
+    return float(CAPTION_DIM_TARGET)
+
+
+# The least bone / dim luminance ratio a palette may have: below it the spoken word no longer stands out from the words
+# still to come (C-gate's point). The study's dim stood 2.56:1 under bone (accepted by the operator at feed size);
+# at CAPTION_DIM_TARGET the tested palettes derive 2.30-2.48 (default 2.40; handback HANDBACK-cgate-c6.md). 2.0 refuses
+# a palette whose bone sits near the bar (a bone at 6:1 on the plate would leave dim and bone 1.09 apart).
+CAPTION_DIM_STEP_MIN = 2.0
+
+
+def caption_plate_ground(cfg: "BrandConfig | None" = None) -> RGB:
+    """The caption plate as the viewer sees it at its worst: the palette's INK at config.COL_BACK's alpha composited
+    over white (over black when the INK is lighter than mid-grey), as video_composer.caption_contrast_record reads it."""
+    from . import config as _config
+    cfg = cfg or _active
+    ink = cfg.colour("INK")
+    alpha = int(str(_config.COL_BACK).strip("&Hh")[:2], 16) / 255.0
+    lum = _ratio(ink, (0, 0, 0)) * 0.05 - 0.05   # relative luminance from the ratio against black
+    ground = (255, 255, 255) if lum < 0.18 else (0, 0, 0)
+    return tuple(round(c * (1 - alpha) + g * alpha) for c, g in zip(ink, ground))
+
+
+def caption_dim_record(cfg: "BrandConfig | None" = None) -> dict[str, Any]:
+    """The derived dim colour of `cfg` (None: the active brand) and its measures: {"rgb", "from", "step", "plate",
+    "target", "dim_on_plate", "bone_on_plate", "gold_on_plate", "bone_over_dim", "gold_over_dim", "ok"}; "ok" False
+    (rgb then the undimmed CAPTION_DIM_FROM colour) when no step reaches the target."""
+    from .brand_system import GATES
+    cfg = cfg or _active
+    base, plate = cfg.colour(CAPTION_DIM_FROM), caption_plate_ground(cfg)
+    target = caption_dim_target()
+    best, best_s = None, None
+    n = int(round(1 / CAPTION_DIM_STEP))
+    for k in range(n + 1):
+        s = k * CAPTION_DIM_STEP
+        c = tuple(round(b * (1 - s) + p * s) for b, p in zip(base, plate))
+        if _ratio(c, plate) + 1e-12 < target:
+            break
+        best, best_s = c, s
+    rgb = best or base
+    bone, gold = cfg.colour("BONE"), cfg.colour("GOLD")
+    lum = lambda c: _ratio(c, (0, 0, 0)) * 0.05 - 0.05   # noqa: E731
+    return {"rgb": tuple(rgb), "from": CAPTION_DIM_FROM, "step": round(best_s or 0.0, 4), "plate": plate,
+            "target": target, "dim_on_plate": _ratio(rgb, plate), "bone_on_plate": _ratio(bone, plate),
+            "gold_on_plate": _ratio(gold, plate), "bone_over_dim": (lum(bone) + 0.05) / (lum(rgb) + 0.05),
+            "gold_over_dim": (lum(gold) + 0.05) / (lum(rgb) + 0.05), "ok": best is not None,
+            "de_bone_dim": delta_e2000(bone, rgb), "de_gold_dim": delta_e2000(gold, rgb)}
+
+
+def caption_dim(cfg: "BrandConfig | None" = None) -> RGB:
+    """The caption's unspoken-word colour for `cfg` (None: the active brand): caption_dim_record's rgb."""
+    return caption_dim_record(cfg)["rgb"]
+
+
+def caption_dim_problems(cfg: "BrandConfig") -> list[str]:
+    """Why `cfg`'s captions cannot draw their unspoken words dim at the bar ([]: they can)."""
+    r = caption_dim_record(cfg)
+    out = []
+    if not r["ok"]:
+        out.append(f"caption dim: {CAPTION_DIM_FROM} {cfg.colour(CAPTION_DIM_FROM)} is {r['dim_on_plate']:.2f}:1 on the "
+                   f"caption plate {r['plate']}, under the {r['target']}:1 design target (CAPTION_DIM_TARGET): unspoken "
+                   "words cannot meet the 4.5:1 text gate after the encode")
+    elif r["bone_over_dim"] < CAPTION_DIM_STEP_MIN:
+        out.append(f"caption dim {r['rgb']}: spoken BONE stands {r['bone_over_dim']:.2f}:1 above it, under "
+                   f"{CAPTION_DIM_STEP_MIN}:1 (spoken and unspoken words would not read apart)")
+    elif r["de_gold_dim"] < r["de_bone_dim"]:
+        out.append(f"caption dim {r['rgb']}: the accent (GOLD {cfg.colour('GOLD')}) changes by dE00 {r['de_gold_dim']:.1f} "
+                   f"as it is spoken, less than a plain word (BONE, dE00 {r['de_bone_dim']:.1f}): an accent word would "
+                   "read apart from the words still to come less than any other word (lander ruling 2026-11-28)")
+    return out
+
+
+def _lab(c: RGB) -> tuple[float, float, float]:
+    """CIE L*a*b* (D65) of an sRGB colour."""
+    def lin(v):
+        v /= 255
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    r, g, b = (lin(x) for x in c)
+    x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047
+    y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883
+
+    def f(t):
+        return t ** (1 / 3) if t > 0.008856 else 7.787 * t + 16 / 116
+    return 116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))
+
+
+def delta_e2000(c1: RGB, c2: RGB) -> float:
+    """The CIEDE2000 colour difference of two sRGB colours."""
+    import math
+    L1, a1, b1 = _lab(c1)
+    L2, a2, b2 = _lab(c2)
+    cb = (math.hypot(a1, b1) + math.hypot(a2, b2)) / 2
+    g = 0.5 * (1 - math.sqrt(cb ** 7 / (cb ** 7 + 25 ** 7)))
+    a1p, a2p = (1 + g) * a1, (1 + g) * a2
+    c1p, c2p = math.hypot(a1p, b1), math.hypot(a2p, b2)
+    h1p = math.degrees(math.atan2(b1, a1p)) % 360
+    h2p = math.degrees(math.atan2(b2, a2p)) % 360
+    dlp, dcp = L2 - L1, c2p - c1p
+    dhp = 0.0 if c1p * c2p == 0 else (h2p - h1p - 360 if h2p - h1p > 180 else h2p - h1p + 360 if h2p - h1p < -180
+                                       else h2p - h1p)
+    dHp = 2 * math.sqrt(c1p * c2p) * math.sin(math.radians(dhp / 2))
+    lbp, cbp = (L1 + L2) / 2, (c1p + c2p) / 2
+    if c1p * c2p == 0:
+        hbp = h1p + h2p
+    elif abs(h1p - h2p) > 180:
+        hbp = (h1p + h2p + 360) / 2 if h1p + h2p < 360 else (h1p + h2p - 360) / 2
+    else:
+        hbp = (h1p + h2p) / 2
+    t = (1 - 0.17 * math.cos(math.radians(hbp - 30)) + 0.24 * math.cos(math.radians(2 * hbp))
+         + 0.32 * math.cos(math.radians(3 * hbp + 6)) - 0.20 * math.cos(math.radians(4 * hbp - 63)))
+    dth = 30 * math.exp(-(((hbp - 275) / 25) ** 2))
+    rc = 2 * math.sqrt(cbp ** 7 / (cbp ** 7 + 25 ** 7))
+    sl = 1 + 0.015 * (lbp - 50) ** 2 / math.sqrt(20 + (lbp - 50) ** 2)
+    sc, sh = 1 + 0.045 * cbp, 1 + 0.015 * cbp * t
+    rt = -math.sin(math.radians(2 * dth)) * rc
+    return math.sqrt((dlp / sl) ** 2 + (dcp / sc) ** 2 + (dHp / sh) ** 2 + rt * (dcp / sc) * (dHp / sh))
+
+
 class DisplayFace(str):
     """The display role's family name when the brand's display face resolves the system's reference sizes to its own
     px (cycle 0 round 8, operator ruling 6): it equals the family name (a comparison, a record, a registry lookup
@@ -463,7 +608,8 @@ def configure(config: BrandConfig | None, validate: bool = True) -> BrandConfig:
     if validate and config is not None and config is not DEFAULT_BRAND:
         from .brand_system import validate_display
         fails = (validate_display(config) + map_fill_problems(config)   # SYS batch 2: and the map fills
-                 + handoff_problems(config))                         # SYS-E-3: and the hand-off line
+                 + handoff_problems(config)                          # SYS-E-3: and the hand-off line
+                 + caption_dim_problems(config))                     # c6 cgate: and the captions' unspoken words
         if not fails:   # freeze cycle 5 (PLATES-06): and the palette's masthead roles on bright and dark grounds
             from .masthead import palette_problems
             fails = palette_problems(config)

@@ -118,8 +118,14 @@ def test_the_wide_plate_and_line_fade_at_a_pause(tmp_path):
         got = (int(fad.group(1)), int(fad.group(2))) if fad else (0, 0)
         want = (vc.CAPTION_PLATE_FADE_IN_MS if after_pause else 0, vc.CAPTION_PLATE_FADE_OUT_MS if before_pause else 0)
         assert got == want, (i, got, want)
-        line_fad = re.search(r"\\fad\((\d+),(\d+)\)", lines[s])
-        assert ((int(line_fad.group(1)), int(line_fad.group(2))) if line_fad else (0, 0)) == want
+        # freeze c6 cgate (2026-11-28, operator decision 1: C-gate, 16:9 too): the line is one event a spoken word;
+        # it fades in with its plate on its first event (an alpha ease over the plate's fade-in) and out with it on
+        # its last (was one event a burst carrying the plate's fad)
+        mine = [(ls, lt) for ls, le, style, lt in ev if style == "CapText" and _secs(s) <= _secs(ls) < _secs(e)]
+        assert mine[0][0] == s and lines[s] == mine[0][1]
+        lead = re.search(r"\\alpha&HFF&\\t\(0,(\d+),\\alpha&H00&\)", mine[0][1])
+        out = re.search(r"\\fad\(0,(\d+)\)", mine[-1][1])
+        assert ((int(lead.group(1)) if lead else 0), (int(out.group(1)) if out else 0)) == want
 
 
 @pytest.mark.parametrize("text", [

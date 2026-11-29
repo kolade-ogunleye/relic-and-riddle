@@ -191,7 +191,7 @@ def _master(tmp_path, plate, colour, ph=80, ground="0x404040"):
 @needs_ffmpeg
 def test_a_readable_caption_passes_on_a_real_master(tmp_path):
     master, ass = _master(tmp_path, "&H200B0E12&", ASS_BONE)          # bone on the brand's dark plate
-    v = video_qa.caption_contrast(master, ass, tmp_path / "out")
+    v = video_qa.caption_contrast(master, ass, tmp_path / "out", clock="frame_rate")
     assert v["bursts"] == 1 and v["samples"][0]["contrast"] > 10 and not video_qa.caption_findings(v)
     assert v["frames_measured"] == v["frames"] == 30
     record = json.loads((tmp_path / "out" / "caption_frames.json").read_text(encoding="utf-8"))
@@ -206,7 +206,7 @@ def test_a_readable_caption_passes_on_a_real_master(tmp_path):
 ], ids=["bone_on_light_plate", "gold_on_mid_grey_plate", "half_off_its_plate"])
 def test_an_unreadable_caption_still_fails(tmp_path, plate, colour, ph, ground):
     master, ass = _master(tmp_path, plate, colour, ph, ground)
-    v = video_qa.caption_contrast(master, ass, tmp_path / "out")
+    v = video_qa.caption_contrast(master, ass, tmp_path / "out", clock="frame_rate")
     found = video_qa.caption_findings(v)
     assert found and v["samples"][0]["contrast"] < 4.5 and not v["dips"]
     assert "fully shown" in " ".join(found)
@@ -233,12 +233,17 @@ def _drawn_words(text):
 
 @pytest.mark.parametrize("kw", [{}, {"first_frame_whole": 0.5}, {"width": 1920, "height": 1080}],
                          ids=["9x16_reveal", "9x16_first_frame_whole", "16x9_whole_burst"])
-def test_the_current_composer_never_draws_a_word_still_to_be_spoken(tmp_path, kw):
+def test_every_not_yet_spoken_word_is_drawn_in_the_dim_token_and_meets_the_bar(tmp_path, kw):
     """Lander ruling 1 (2026-11-28): grey preview words COUNT as text a viewer reads, and the retired design drew the
-    words still to come visible in grey at 3.2-4.49:1 (27 dev masters). The current composer hides a word until it is
-    spoken (9:16 reveal) or draws the whole burst in its reading colours (16:9, a first frame shown whole): no visible
-    word is ever in the upcoming-word colour or any colour but the reading ones, so that state cannot return."""
+    words still to come visible in grey at 3.2-4.49:1 (27 dev masters).
+    Re-stated 2026-11-28 (freeze c6 cgate) by the operator's decision 1 (OPERATOR-DECISIONS-2026-11-28.md: option
+    C-gate): this test held "the current composer never draws a not-yet-spoken word", which C-gate makes wrong BY
+    DESIGN. It now holds that every not-yet-spoken word IS drawn, in the declared dim token (COL_FUTURE =
+    brand.caption_dim, derived per palette at contrast.place on the worst-case plate) and that this token meets the
+    4.5:1 bar; the colour guard stays: no drawn word is in any colour but bone, gold and the dim token, and no word is
+    a transparent placeholder (the retired grey cannot return)."""
     import re
+    from src import brand
     from src import video_composer as vc
     narration = ("Beneath the old city lies a maze carved by hand. It reaches roughly 280 feet deep, about eighteen "
                  "levels of tunnels and halls. Up to 20,000 people could shelter here, with livestock and food.")
@@ -249,17 +254,25 @@ def test_the_current_composer_never_draws_a_word_still_to_be_spoken(tmp_path, kw
     path = vc.VideoComposer().build_subtitles(words, tmp_path / "c.ass", emphasis=["280 feet"], **kw)
     reading = {c.upper()[-7:-1] for c in (vc._col_past(), vc._col_active(), vc._col_emphasis())}
     future = vc._col_future().upper()[-7:-1]
-    seen = 0
+    assert future not in reading
+    rec = brand.caption_dim_record()
+    assert brand.ass_colour(rec["rgb"]).upper()[-7:-1] == future
+    # the bar, with the margin the release gate itself needs after the encode (calibrated: brand.caption_dim_target)
+    assert rec["dim_on_plate"] >= brand.caption_dim_target() > brand.PLACE_TARGET > brand.TEXT_CONTRAST
+    seen = dim = 0
     for line in path.read_text(encoding="utf-8").splitlines():
         if not (line.startswith("Dialogue:") and ",CapText," in line):
             continue
-        for visible, colour, chunk in _drawn_words(line.split(",", 9)[9]):
+        body = line.split(",", 9)[9]
+        assert "\\alpha&HFF&}" not in body, line[:160]                        # no transparent placeholder
+        for visible, colour, chunk in _drawn_words(body):
             if colour is None or re.fullmatch(r"\W*", chunk):
                 continue
-            if visible:
-                seen += 1
-                assert colour in reading and colour != future, (chunk, colour, line[:160])
-    assert seen > 20
+            assert visible, (chunk, line[:160])
+            seen += 1
+            assert colour in reading | {future}, (chunk, colour, line[:160])
+            dim += colour == future
+    assert seen > 20 and (dim > 10 or kw.get("first_frame_whole") is not None and dim > 5)
 
 
 # ---------------------------------------------------------------- review round (2026-11-28): the bar, never-settled
@@ -365,7 +378,9 @@ def test_a_truncated_master_fails_closed_wherever_the_missing_frames_fall(tmp_pa
                     "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", "-pix_fmt", "yuv420p", str(master)],
                    check=True, timeout=120)
     with pytest.raises(RuntimeError, match="could not be decoded"):
-        video_qa.caption_contrast(master, ass, tmp_path / "out")
+        video_qa.caption_contrast(master, ass, tmp_path / "out", clock="frame_rate")
+    # freeze c6 cgate review (2026-11-28, item 4): the audit reads the clock the master was burned on from its record
+    (tmp_path / "x_master.composition.json").write_text('{"caption_clock": "frame_rate"}', encoding="utf-8")
     audit = video_qa.text_contrast_audit(tmp_path, master, ass)
     assert audit["certified"] is False
     assert any("caption contrast could not be measured" in i["issue"] and "could not be decoded" in i["issue"]
@@ -374,7 +389,7 @@ def test_a_truncated_master_fails_closed_wherever_the_missing_frames_fall(tmp_pa
     real = video_qa._video_stream
     monkeypatch.setattr(video_qa, "_video_stream", lambda p: (*real(p)[:3], 60))
     with pytest.raises(RuntimeError, match="could not be decoded"):
-        video_qa.caption_contrast(master, ass, tmp_path / "out2")
+        video_qa.caption_contrast(master, ass, tmp_path / "out2", clock="frame_rate")
 
 
 @needs_ffmpeg
@@ -389,7 +404,7 @@ def test_a_caption_ending_one_frame_after_the_picture_is_not_a_truncation(tmp_pa
                     f"subtitles='{video_qa._ffmpeg_path(ass)}':fontsdir='{video_qa._ffmpeg_path(config.FONTS_DIR)}'",
                     "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", "-pix_fmt", "yuv420p", str(master)],
                    check=True, timeout=120)
-    v = video_qa.caption_contrast(master, ass, tmp_path / "out")
+    v = video_qa.caption_contrast(master, ass, tmp_path / "out", clock="frame_rate")
     assert v["frames"] == 30 and not video_qa.caption_findings(v) and video_qa.caption_unmeasured(v) is None
 
 
@@ -433,12 +448,12 @@ def test_a_faint_word_beside_solid_text_blocks(tmp_path):
     text = CASE.format(plate="&H00505050&", colour=ASS_BONE, ph=80).replace("STONE ARCH",
                                                                            "STONE {\\alpha&H90&}ARCH")
     master, ass = _render(tmp_path, text)
-    v = video_qa.caption_contrast(master, ass, tmp_path / "out")
+    v = video_qa.caption_contrast(master, ass, tmp_path / "out", clock="frame_rate")
     found = video_qa.caption_findings(v)
     assert found and v["samples"][0]["contrast"] < 4.5, (v["samples"], found)
     solid = CASE.format(plate="&H00505050&", colour=ASS_BONE, ph=80)   # the same, solid: readable
     master, ass = _render(tmp_path, solid)
-    v = video_qa.caption_contrast(master, ass, tmp_path / "out2")
+    v = video_qa.caption_contrast(master, ass, tmp_path / "out2", clock="frame_rate")
     assert not video_qa.caption_findings(v) and v["samples"][0]["contrast"] > 4.5
 
 
@@ -475,7 +490,7 @@ def test_the_ai_badge_is_measured(tmp_path, badge, plate, ground, blocks):
     colour against what is under them, at 4.5:1, on every interval the badge is shown; the captions are unaffected."""
     text = BADGE.format(badge=badge, plate=BADGE_PLATE if plate else "")
     master, ass = _render(tmp_path, text, ground=ground)
-    v = video_qa.caption_contrast(master, ass, tmp_path / "out")
+    v = video_qa.caption_contrast(master, ass, tmp_path / "out", clock="frame_rate")
     assert v["badge"] is not None and v["badge"]["bursts"] == 1 and v["badge"]["samples"][0]["contrast"] is not None
     badge_found = [f for f in video_qa.caption_findings(v) if f.startswith("AI badge:")]
     assert bool(badge_found) is blocks, (v["badge"]["samples"], badge_found)
@@ -543,7 +558,7 @@ def test_a_caption_ending_two_frames_after_the_picture_is_a_truncation(tmp_path)
                     "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", "-pix_fmt", "yuv420p", str(master)],
                    check=True, timeout=120)
     with pytest.raises(RuntimeError, match="truncated master"):
-        video_qa.caption_contrast(master, ass, tmp_path / "out")
+        video_qa.caption_contrast(master, ass, tmp_path / "out", clock="frame_rate")
 
 
 def test_the_mask_draws_every_glyph_style_white():

@@ -792,7 +792,7 @@ def ring_contrast(rgb, mask, origin=(0, 0), fill=None, light: bool = True, ink_f
     return _tail(_lin(bg), lt, RING_PCT)
 
 
-def glyph_parts(mask, masks=None, origin=(0, 0)):
+def glyph_parts(mask, masks=None, origin=(0, 0), surround_from: int = 1, with_band: bool = False):
     """The glyphs of one text element as glyph_contrast judges them: [(cluster, ink index, surround index, core,
     box)] in `mask`'s frame (flat indices into it; `core` the glyph's own mask values over `box` (x0, y0, x1, y1)).
     `mask`: the element's glyph mask (uint8 0..255) with its top-left at `origin`; `masks`: font_engine.glyph_masks on
@@ -802,7 +802,11 @@ def glyph_parts(mask, masks=None, origin=(0, 0)):
     base). All the pieces of one shaped glyph (an i's dot, a detached serif, an antialiasing speck) are judged
     TOGETHER (measure sweep r7 #11: an 8 px speck judged alone forced a maximum treatment on the whole name); a glyph
     of fewer than GLYPH_MIN_PX ink pixels is not judged. The surround is 1..GLYPH_SURROUND px outside the glyph,
-    every pixel any glyph's ink touches excluded."""
+    every pixel any glyph's ink touches excluded. `surround_from` (px, default 1): where the surround starts outside
+    the drawn coverage (the caption gate starts it at 2: video_qa.CAPTION_SURROUND_FROM, lander ruling 2026-11-28):
+    every pixel nearer than that to ANY glyph's coverage is left out of the surround (between two letters a few px
+    apart every gap pixel is the first px of one of them). `with_band`: a sixth element, the glyph's own first-px band
+    (its 1..4 px surround nearer than `surround_from` to its own coverage and to no other glyph's): the guard's band."""
     import cv2
     import numpy as np
     H, W = mask.shape
@@ -837,6 +841,11 @@ def glyph_parts(mask, masks=None, origin=(0, 0)):
     else:
         groups = _components(ink)
     k = np.ones((2 * GLYPH_SURROUND + 1, 2 * GLYPH_SURROUND + 1), np.uint8)
+    near_k = np.ones((2 * (int(surround_from) - 1) + 1,) * 2, np.uint8) if surround_from > 1 else None
+    near_any = lab = None
+    if near_k is not None:
+        near_any = cv2.dilate(touched.astype(np.uint8), near_k) > 0
+        lab = cv2.connectedComponents(touched.astype(np.uint8), connectivity=8)[1]
     out = []
     for cluster, gx, gy, part in groups:
         if int(part.sum()) < GLYPH_MIN_PX:
@@ -847,10 +856,23 @@ def glyph_parts(mask, masks=None, origin=(0, 0)):
         x0, x1 = max(0, xs.min() - GLYPH_SURROUND - 1), min(W, xs.max() + GLYPH_SURROUND + 2)
         c = np.zeros((y1 - y0, x1 - x0), bool)
         c[ys - y0, xs - x0] = True
-        ring = (cv2.dilate(c.astype(np.uint8), k) > 0) & ~touched[y0:y1, x0:x1]
+        full = (cv2.dilate(c.astype(np.uint8), k) > 0) & ~touched[y0:y1, x0:x1]
+        ring, band = full, None
+        if near_k is not None:   # the first surround_from - 1 px outside any coverage are not a surround
+            close = near_any[y0:y1, x0:x1]
+            ring = full & ~close
+            if with_band:
+                lb, tb = lab[y0:y1, x0:x1], touched[y0:y1, x0:x1]
+                own = np.isin(lb, np.unique(lb[c & tb])) & tb
+                other = cv2.dilate((tb & ~own).astype(np.uint8), near_k) > 0
+                band = full & close & ~other
         ry, rx = np.nonzero(ring)
-        out.append((int(cluster), ys * W + xs, (ry + y0) * W + rx + x0,
-                    np.where(c, mask[y0:y1, x0:x1], 0).astype(np.uint8), (int(x0), int(y0), int(x1), int(y1))))
+        row = (int(cluster), ys * W + xs, (ry + y0) * W + rx + x0,
+               np.where(c, mask[y0:y1, x0:x1], 0).astype(np.uint8), (int(x0), int(y0), int(x1), int(y1)))
+        if with_band:
+            by, bx = np.nonzero(band) if band is not None else (np.zeros(0, int), np.zeros(0, int))
+            row = row + ((by + y0) * W + bx + x0,)
+        out.append(row)
     return out
 
 
@@ -867,8 +889,8 @@ def _components(ink, cluster=None):
     return out
 
 
-def glyph_contrast(rgb, mask, origin=(0, 0), fill=None, *, drawn: bool = True, parts=None
-                   ) -> tuple[float | None, dict[str, Any]]:
+def glyph_contrast(rgb, mask, origin=(0, 0), fill=None, *, drawn: bool = True, parts=None,
+                   surround_from: int = 1, edge_pct: float | None = None) -> tuple[float | None, dict[str, Any]]:
     """THE per-glyph contrast of a text element, for all text (measure sweep r7 #4: the ring 2-10 px out passed a
     striped ground at 16.60 while the worst glyph read 4.38): (the worst glyph's ratio, UNROUNDED, or None when no
     glyph is measurable; detail). `rgb` (H x W x 3 uint8) and `mask` (the element's glyph mask, its top-left at
@@ -882,15 +904,22 @@ def glyph_contrast(rgb, mask, origin=(0, 0), fill=None, *, drawn: bool = True, p
       in exactly that colour.
     - `drawn` True, DELIVERED: `rgb` has the text on it, so the ground under the ink is covered. A glyph scores its
       ink AS DRAWN (_ink_lum of its own pixels: measure sweep r7 #13, the fill never stands in for the ink) against
-      its surround; `fill` only where a glyph has no readable core."""
+      its surround; `fill` only where a glyph has no readable core.
+    `surround_from` (glyph_parts) and `edge_pct` (drawn only; the caption gate's guard, lander ruling 2026-11-28): with
+    the surround starting past the glyph's first px, that first px band (1 px outside the glyph, never a touched
+    pixel) is still judged, at its `edge_pct` percentile by the ratio: a halo or outline as wide as the band itself
+    lifts the whole band and fails, while the few pixels an encode lights there do not."""
     import numpy as np
     ox, oy = int(origin[0]), int(origin[1])
     h, w = mask.shape
     detail: dict[str, Any] = {"glyphs": 0}
+    guard = drawn and edge_pct is not None and surround_from > 1
     if parts is None:
-        parts = glyph_parts(mask)
+        parts = glyph_parts(mask, surround_from=surround_from, with_band=guard)
     if not parts:
         return None, detail
+    bands = [q[5] for q in parts] if guard and len(parts[0]) > 5 else []
+    parts = [q[:5] for q in parts]
     lum = np.full((h, w), np.nan, np.float32)
     ry0, rx0 = max(0, oy), max(0, ox)
     reg = rgb[ry0:max(0, oy + h), rx0:max(0, ox + w)]
@@ -900,22 +929,38 @@ def glyph_contrast(rgb, mask, origin=(0, 0), fill=None, *, drawn: bool = True, p
         for _c, under_i, ring_i, _core, _box in parts:
             need[under_i] = True
             need[ring_i] = True
+        for b in bands:
+            need[b] = True
         need = need.reshape(h, w)[ry0 - oy:ry0 - oy + reg.shape[0], rx0 - ox:rx0 - ox + reg.shape[1]]
         view = lum[ry0 - oy:ry0 - oy + reg.shape[0], rx0 - ox:rx0 - ox + reg.shape[1]]
         view[need] = _lin(reg[need])
     flat = lum.reshape(-1)
     lt_fill = rel_luminance(fill) if fill is not None else None
     worst = None
-    for cluster, under_i, ring_i, core, (x0, y0, x1, y1) in parts:
+    for gi, (cluster, under_i, ring_i, core, (x0, y0, x1, y1)) in enumerate(parts):
         under, ring = flat[under_i], flat[ring_i]
         under, ring = under[~np.isnan(under)], ring[~np.isnan(ring)]
         if drawn:
             sub = lum[y0:y1, x0:x1]
             known = ~np.isnan(sub)
             lt = _ink_lum(np.where(known, sub, 0.0), np.where(known, core, 0), fill) if known.any() else lt_fill
+            if len(ring) == 0 and bands:   # no surround past the first px (letters packed close): judge the first
+                ring = flat[bands[gi]]     # px band at the surround's own percentile, as the 1-4 px surround did
+                ring = ring[~np.isnan(ring)]
+                if len(ring) == 0:   # neither: the letter has no ground to be read on; with the caption gate's guard
+                    detail.setdefault("unmeasurable", []).append(   # on it is reported, never skipped (re-review
+                        {"x": int(ox + (under_i % w).min()), "px": len(under_i), "cluster": int(cluster)})   # 2)
             if lt is None or len(ring) == 0:
                 continue
             r = _tail(ring, lt, GLYPH_PCT)
+            if bands:   # the first px band only (the surround minus the surround from surround_from px)
+                near = flat[bands[gi]]
+                near = near[~np.isnan(near)]
+                if len(near):
+                    edge = _tail(near, lt, edge_pct)
+                    if edge < r:
+                        r = edge
+                        detail["edge_band"] = detail.get("edge_band", 0) + 1
         else:
             if lt_fill is None or len(under) == 0:
                 continue
@@ -928,13 +973,25 @@ def glyph_contrast(rgb, mask, origin=(0, 0), fill=None, *, drawn: bool = True, p
     return worst, detail
 
 
-def text_contrast(rgb, mask, origin=(0, 0), fill=None, parts=None) -> float | None:
+def text_contrast_detail(rgb, mask, origin=(0, 0), fill=None, parts=None, surround_from: int = 1,
+                         edge_pct: float | None = None) -> tuple[float | None, dict[str, Any]]:
+    """text_contrast's ratio with glyph_contrast's detail beside it ("unmeasurable": the letters with neither a
+    surround nor a first-px band of their own, which the caption gate fails closed on, re-review ruling 2)."""
+    g, detail = glyph_contrast(rgb, mask, origin, fill, drawn=True, parts=parts, surround_from=surround_from,
+                               edge_pct=edge_pct)
+    vals = [v for v in (ring_contrast(rgb, mask, origin, None, ink_fallback=fill), g) if v is not None]
+    return (min(vals) if vals else None), detail
+
+
+def text_contrast(rgb, mask, origin=(0, 0), fill=None, parts=None, surround_from: int = 1,
+                  edge_pct: float | None = None) -> float | None:
     """A drawn text element's ratio on the delivered pixels `rgb`, UNROUNDED: the lower of its ring (ring_contrast,
     the ink as drawn) and its worst glyph (glyph_contrast, delivered). For an element measured without a TextPlate
     (a mask libass drew, a name drawn into a map's base, plates joined into one figure); TextPlate.measure is this
     with its shaped glyphs. `fill`: the drawn colour, used only where the ink has no readable core."""
     vals = [ring_contrast(rgb, mask, origin, None, ink_fallback=fill),
-            glyph_contrast(rgb, mask, origin, fill, drawn=True, parts=parts)[0]]
+            glyph_contrast(rgb, mask, origin, fill, drawn=True, parts=parts, surround_from=surround_from,
+                           edge_pct=edge_pct)[0]]
     vals = [v for v in vals if v is not None]
     return min(vals) if vals else None
 

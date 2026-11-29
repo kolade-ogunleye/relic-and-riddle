@@ -411,8 +411,11 @@ def main() -> None:
                                                   narration=p.get("narration_script") or "")
             elif kind == "timeline":
                 made = graphics.render_timeline(p["timeline"], out, width=w, height=h, photo=stat_photo(run))
-            else:
-                made = graphics.render_scale(p["scale_fact"], out, width=w, height=h)
+            else:   # freeze c7 M4: with the run's signed figures, as make_all draws it (a derived figure only if signed)
+                vs = run / "verified_script.json"
+                from src.visual_engine import evidence_figures
+                ev = evidence_figures(json.loads(vs.read_text(encoding="utf-8")) if vs.is_file() else p)
+                made = graphics.render_scale(p["scale_fact"], out, width=w, height=h, evidence=ev)
         if made is None:
             raise RuntimeError(f"{kind} {run.name}: the renderer drew nothing")
         clip(f"{kind}__{run.name[4:]}__{tag}", out)

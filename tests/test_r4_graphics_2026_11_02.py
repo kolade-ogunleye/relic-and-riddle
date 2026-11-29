@@ -227,7 +227,9 @@ def test_height_carries_the_shared_ruler_and_the_landmark_note(tmp_path, monkeyp
     assert graphics.pick_reference(107.0)[0] == "Statue of Liberty (total)"
     assert marks >= {"0 FT", "100", "200"} and (size[0] < size[1] or "300" in marks)   # 9:16: 300 meets the heading's air
     note = " ".join(p.text for n, p in st["plates"] if n.startswith("ref_note"))
-    assert note == "GROUND TO TORCH TIP"
+    # changed pin, freeze cycle 7 M4 (2026-11-28): the landmark's figure carries its name; the name alone where the
+    # named note has no place (9:16)
+    assert note in ("STATUE OF LIBERTY, GROUND TO TORCH TIP", "STATUE OF LIBERTY")
     assert all(p.font.size >= (graphics.SCALE_REFERENT_NOTE_PX if size[0] < size[1] else 20)
                for n, p in st["plates"] if n.startswith("ref_note"))
     assert all(p.contrast >= brand.TEXT_CONTRAST for _n, p in st["plates"])

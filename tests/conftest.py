@@ -14,6 +14,19 @@ CURATED = ROOT / "data" / "scripts" / "derinkuyu_underground_city.json"
 
 
 @pytest.fixture(autouse=True)
+def scale_evidence_unchecked(request):
+    """TEST ONLY (freeze c7 M4, lander correction 2026-11-28): unit tests of the scale drawing that do not care about
+    its derived figure draw it unchecked when they pass no evidence; production withholds it. A test marked
+    `scale_evidence_checked` runs with the production rule."""
+    if request.node.get_closest_marker("scale_evidence_checked"):
+        yield
+        return
+    from src import graphics
+    with graphics.scale_evidence_test_opt_out():
+        yield
+
+
+@pytest.fixture(autouse=True)
 def default_licences(monkeypatch):
     """Tests see the default licence policy (no CC BY-SA), whatever the developer's .env says."""
     from src import config
@@ -299,6 +312,8 @@ def fresh_render_state():
 
 
 def pytest_configure(config):
+    config.addinivalue_line("markers", "scale_evidence_checked: render_scale without evidence withholds the derived "
+                            "figure, as in production (freeze c7 M4)")
     config.addinivalue_line("markers", "real_unesco: the test reads the real downloaded UNESCO site list (read only)")
 
 

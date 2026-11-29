@@ -67,6 +67,7 @@ Box = tuple[float, float, float, float]
 log = logging.getLogger(__name__)
 
 CLIP_SECONDS = 6.0
+_CLIP_DESIGN = CLIP_SECONDS   # freeze cycle 7 (M1): the clip's designed length, when its labels are all at rest
 W, H = VIDEO_WIDTH, VIDEO_HEIGHT
 from . import brand
 from .brand_system import GATES, TYPE_FLOOR, ease_in_out, ease_out, ease_out_back, tok
@@ -5106,7 +5107,8 @@ def close_neighbours(width: int, height: int, home: geo.Country | None,
 
 
 def _plan_thin(rest: Image.Image, xy: tuple[float, float], text: str, font: FreeTypeFont, fill: tuple[int, int, int],
-               anchor: str = "mm", halo_px: int | None = 21, min_halo: float = 0.0, track: float = 0) -> TextPlate:
+               anchor: str = "mm", halo_px: int | None = 21, min_halo: float = 0.0, track: float = 0,
+               target: float | None = None) -> TextPlate:
     """plan_text for a light face too thin for typography.ring_contrast to read its own interior (round 7: a
     neighbour's MAP_NAME_WEIGHT 500 at 24 px has no eroded stem): measured against its drawn colour instead, its
     halo raised in the same 8 % steps until it reaches brand.PLACE_TARGET. `halo_px` None: plan_text's own default
@@ -5116,7 +5118,8 @@ def _plan_thin(rest: Image.Image, xy: tuple[float, float], text: str, font: Free
     (cycle 0 r7, sweep #9), so plan_text solves a thin face itself and a TypeError raised in the measure path is a
     real fault that propagates. A plate whose ratio could not be measured is the explicit `contrast is None`
     (thin_unmeasured), which the record carries."""
-    return plan_text(rest, xy, text, font, fill, anchor, track=track, halo_px=halo_px, min_halo=min_halo)
+    return plan_text(rest, xy, text, font, fill, anchor, track=track, halo_px=halo_px, min_halo=min_halo,
+                     target=target)
 
 
 def _plan_gated(rest: Image.Image, xy: tuple[float, float], text: str, font: FreeTypeFont, fills: Sequence,
@@ -5153,8 +5156,8 @@ def neighbour_plates(rest: Image.Image, names: Sequence[NeighbourName]) -> list[
         top = nb.xy[1] - pitch * (len(nb.rows) - 1) / 2
         key = f"neighbour_{nb.name.upper()}"
         for j, r in enumerate(nb.rows):
-            out.append((key, plan_text(rest, (nb.xy[0], top + pitch * j), r, font, brand.MAP_NAME, "mm",
-                                       target=boosted_target(key, brand.PLACE_TARGET), halo_px=21)))
+            out.append((key, _plan_thin(rest, (nb.xy[0], top + pitch * j), r, font, brand.MAP_NAME, "mm",
+                                        halo_px=21, target=boosted_target(key, brand.PLACE_TARGET))))
     return out
 
 
@@ -6526,9 +6529,9 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     last: list[Image.Image] = []
     marker_masks: list[tuple[str, Image.Image]] = []
 
-    def draw_frame(i: int) -> Image.Image:
+    def draw_frame(i: int, t_at: float | None = None) -> Image.Image:
         if True:   # freeze cycle 7 (M1): one frame on demand (the resting frame is judged before any is encoded)
-            t = i / VIDEO_FPS
+            t = i / VIDEO_FPS if t_at is None else t_at
             zoom = zooms[i]
             cw, ch = bw / zoom, bh / zoom
             box = (max(0.0, bw / 2 - cw / 2), max(0.0, bh / 2 - ch / 2), min(float(bw), bw / 2 + cw / 2),
@@ -6608,17 +6611,19 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             return im
 
     resting_frame = draw_frame(n - 1)
+    t_rest = max((n - 1) / VIDEO_FPS, (int(_CLIP_DESIGN * VIDEO_FPS) - 1) / VIDEO_FPS)
+    judged_frame = resting_frame if t_rest == (n - 1) / VIDEO_FPS else draw_frame(n - 1, t_rest)
     measured = (label_plates + c_plates + bar_plates + nb_plates + [(f"neighbour_{nm.text}", nm) for nm in names]
                 # round 7 (review 6): a name drawn on the frames that is still shown at rest, measured too
                 + [(f"neighbour_{lab['name'].upper()}", _MaskPlate(str(lab["name"]).upper(), lab["mask"],
-                                                                   lab["box"][:2], brand.MAP_NAME, resting_frame))
+                                                                   lab["box"][:2], brand.MAP_NAME, judged_frame))
                    for lab in plan[-1] if lab["mask"] is not None]
                 + [(f"water_{w_.name}", pl) for w_, pl in waters])
     for n_, pl in measured:   # the depth drawn on the frames (M2), not the plate's own default
         lab_ = next((lab for lab in labels if f"neighbour_{str(lab['name']).upper()}" == n_), None)
         if lab_ is not None and isinstance(pl, _MaskPlate):
             pl.halo = float(lab_.get("halo_depth", pl.halo))
-    short = delivered_shortfalls(resting_frame, measured)
+    short = delivered_shortfalls(judged_frame, measured)
     if short:
         raise _Replan(short)
     record_withheld_labels(surface_of("map", out), {n_ for n_, _pl in measured})
@@ -9879,7 +9884,7 @@ def render_scale(fact: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     canvas of `width` x `height` (the slide's art box), every label at `drawing_floor` px or more (the carousel's
     TYPE_FLOOR, diagram_label_floor): never a video poster shrunk into a slide (labels fell to ~19 px).
     `evidence` (freeze cycle 7, M4): the run's signed figures (visual_engine.evidence_figures of its payload); a derived
-    figure is drawn only where they sign it (derived_figure_faults); None signs none."""
+    figure is drawn only where they sign it (derived_figure_faults); None signs none (withheld, recorded)."""
     feet = fact["value"] * (3.28084 if fact["unit"] == "m" else 1.0)
     ref = pick_reference(feet) if feet > 0 else None
     if ref is None:
@@ -10657,13 +10662,34 @@ def derived_plate(plate: Any, rec: Mapping[str, Any] | None) -> Any:
 # whenever its figure is shown; a DERIVED figure (one the run's facts do not state) is shown only where the run's
 # evidence signs it (the one figure check every surface uses: visual_engine.evidence_faults / figure_gate.figure_faults
 # against evidence_figures), else not drawn and recorded (withhold_derived). The evidence is the run's signed figures,
-# handed to render_scale (`evidence`); a drawing given none signs no derived figure. A depth's derived difference stands
-# on the drawing's bracket beside the landmark, so it is shown only where the landmark is NAMED on the drawing too (the
-# slide drawing's legend row; the video drawing states the landmark in its line of meaning only). A height's landmark
+# handed to render_scale (`evidence`) by every production caller (make_all, the carousel slide's redraw, the board;
+# tests/test_freeze_c7_maps holds them to it); a call with none withholds the derived figure (recorded: "no evidence
+# passed"), except inside the test-only scale_evidence_test_opt_out(), which src never enters. A
+# depth's derived difference stands on the drawing's bracket beside the landmark, so it is shown only where the
+# landmark is NAMED on the graphic too (the video drawing's line of meaning, which states it with its figure; the
+# slide drawing's legend row; a slide drawing with no legend withholds it). A height's landmark
 # figure is set with the landmark's name on its referent note (landmark_note); with no place for the named note, the
 # figure is not set on the drawing (recorded) and the line of meaning states it with its name.
 SCALE_NAMED = "reference_named"     # the `labelled` role: the landmark's NAME is drawn on the drawing
 _SCALE_EVIDENCE: _ctxvars.ContextVar = _ctxvars.ContextVar("scale_evidence", default=None)
+# TEST ONLY (lander correction 2026-11-28): unit tests of the drawing that do not care about the derived figure draw it
+# unchecked inside this context (tests/conftest.py sets it; tests/test_freeze_c7_maps holds src to never setting it).
+_SCALE_EVIDENCE_TEST_OPT_OUT: _ctxvars.ContextVar = _ctxvars.ContextVar("scale_evidence_test_opt_out", default=False)
+
+
+def scale_evidence_test_opt_out():
+    """TEST ONLY: a context in which render_scale given no evidence draws its derived figure unchecked. Production
+    code never enters it: there, no evidence withholds the derived figure (recorded)."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def ctx():
+        token = _SCALE_EVIDENCE_TEST_OPT_OUT.set(True)
+        try:
+            yield
+        finally:
+            _SCALE_EVIDENCE_TEST_OPT_OUT.reset(token)
+    return ctx()
 
 
 def landmark_note(ref_label: str, note: str) -> str:
@@ -10683,8 +10709,9 @@ def derived_figure_faults(rec: Mapping[str, Any] | None, depth: bool, labelled) 
     signed = _SCALE_EVIDENCE.get()
     text = str(rec.get("text") or "")
     if signed is None:
-        out.append(f"the run's evidence does not sign it ({text!r}: the drawing was given no signed figures)")
-    else:
+        if not _SCALE_EVIDENCE_TEST_OPT_OUT.get():   # fail closed: no evidence passed signs nothing
+            out.append(f"the run's evidence does not sign it ({text!r}: no evidence passed to the drawing)")
+    else:   # every production caller hands the run's evidence (make_all, the slide redraw, the board)
         from . import figure_gate
         faults = figure_gate.figure_faults(text, signed)
         if faults:
@@ -11436,7 +11463,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         else:
             fig_pl, rows_n, tick_d, rec_n = None, [], None, {"form": "meaning",
                                                               "reason": "stated by the line of meaning"}
-            labelled.add("reference")
+            labelled.update(("reference", SCALE_NAMED))   # c7 M4: the line of meaning names it with its figure
         LAST_REFERENT_NOTE.update(rec_n)
         if fig_pl is None and (not drawing or "reference" in labelled or not landmark):
             pass
@@ -12044,7 +12071,7 @@ def _render_scale_wide(fact: dict[str, Any], feet: float, ref_label: str, ref_fe
     if any(n_ in ("floor_figure", "block_label") for n_, _ in plates):
         labelled.add("subject")
     if depth:  # review D2: a depth's landmark height is stated by the line of meaning, never beside the ruler
-        labelled.add("reference")
+        labelled.update(("reference", SCALE_NAMED))   # c7 M4: which names it with its figure
     if not depth:   # the height's landmark carries its own figure (the derived ratio's second operand)
         from .brand_system import label_floor_px
         own = max(g.f(28), math.ceil(label_floor_px(width, height) - 1e-6))
@@ -14260,15 +14287,22 @@ def _path_box(part: Sequence[tuple[float, float]], pad: float) -> Box:
 ROUTE_GLOBE_HOLD = 1.0   # round 7: s past the first leg's start the route's globe may hold, while that leg draws
 
 
+def _replans(what: str):
+    """A renderer planned again while a label misses the gate on its delivered frame (freeze cycle 7, M1: replanned);
+    the renderer keeps its own name and source (functools.wraps)."""
+    import functools
+
+    def wrap(fn):
+        @functools.wraps(fn)
+        def run(*a: Any, **k: Any) -> Path | None:
+            return replanned(lambda: fn(*a, **k), what)
+        return run
+    return wrap
+
+
+@_replans("Route")
 def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT,
                  narration: str = "") -> Path | None:
-    """The route (_render_route), planned again while a label misses the gate on its delivered frame (freeze cycle 7,
-    M1: replanned)."""
-    return replanned(lambda: _render_route(stops, out, width, height, narration), "Route")
-
-
-def _render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT,
-                  narration: str = "") -> Path | None:
     """The journey on the relief map (round 3, 2026-11-02: brought to the locator's standard): each leg a
     great-circle arc (great_circle), drawn at constant speed as a gold stroke over an ink casing with a leading
     dot; each stop a gold disc and its name as a measured knockout label (halo, recorded on the last frame) inside
@@ -15060,8 +15094,8 @@ def _render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WID
     bar_plates = (_scale_bar_plates(_with_bar(ground_last, bar, bar_x, bar_y), bar, bar_x, bar_y,
                                     px=scale_label_font(width, height).size) if bar else [])   # F16: the 9:16 floor
 
-    def draw_frame(i: int) -> Image.Image:
-        t = i / VIDEO_FPS
+    def draw_frame(i: int, t_at: float | None = None) -> Image.Image:
+        t = i / VIDEO_FPS if t_at is None else t_at
         im = under(t)
         for name, pl in plates:
             k = stop_of[id(pl)]
@@ -15078,6 +15112,8 @@ def _render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WID
     # freeze cycle 7 (M1): the resting frame judged on its delivered views before anything is encoded; the names the
     # base draws are measured there too (they were not before)
     resting_frame = draw_frame(n - 1)
+    t_rest = max((n - 1) / VIDEO_FPS, (int(_CLIP_DESIGN * VIDEO_FPS) - 1) / VIDEO_FPS)
+    judged_frame = resting_frame if t_rest == (n - 1) / VIDEO_FPS else draw_frame(n - 1, t_rest)
     sxb, syb = width / bw, height / bh
     base_names = []
     for lab in base_seen:
@@ -15087,12 +15123,12 @@ def _render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WID
         if x0_ < 0 or y0_ < 0 or x0_ + w_ > width or y0_ + h_ > height:
             continue
         mp = _MaskPlate(str(lab["name"]).upper(), lab["glyph"].resize((w_, h_), Image.BICUBIC), (x0_, y0_),
-                        brand.MAP_NAME, resting_frame)
+                        brand.MAP_NAME, judged_frame)
         mp.halo = float(lab.get("halo_depth", MAP_NAME_HALO))
         base_names.append((f"neighbour_{str(lab['name']).upper()}", mp))
     measured = (plates + bar_plates + r_cplates + r_nbplates + [(f"water_{w_.name}", pl) for w_, pl in waters]
                 + base_names)
-    short = delivered_shortfalls(resting_frame, measured)
+    short = delivered_shortfalls(judged_frame, measured)
     if short:
         raise _Replan(short)
     record_withheld_labels(surface_of("route", out), {n_ for n_, _pl in measured})

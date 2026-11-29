@@ -420,7 +420,15 @@ def test_a_landmarks_referent_note_is_drawn_whole_at_its_floor_or_recorded_refus
         assert not rows
         return
     got = graphics.LAST_REFERENT_NOTE
-    assert got.get("note") == note
+    # changed pin, freeze cycle 7 M4 (lander ruling 2026-11-28): the landmark's figure is set with its NAME, so the
+    # note leads with it ("STATUE OF LIBERTY, GROUND TO TORCH TIP"); where that has no place, the name alone and the
+    # named note recorded refused
+    named = graphics.landmark_note(ref[0], note)
+    if got.get("note") == graphics.landmark_note(ref[0], "") != named:
+        assert any(r["omitted"] == f"the referent note {named.upper()}" for r in plan_only["_omitted"])
+    else:
+        assert got.get("note") == named
+    note = got.get("note")
     if not got.get("shown"):     # lane A cycle 4: refused is recorded on the ledger, never a log line alone
         assert any(r["omitted"] == f"the referent note {note.upper()}" for r in plan_only["_omitted"])
     real = fact in (OBELISK,)          # the board's real height/length scale fact: must be drawn

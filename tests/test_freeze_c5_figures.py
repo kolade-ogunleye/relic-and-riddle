@@ -300,16 +300,8 @@ def test_the_answer_is_one_step_above_the_drawings_other_figures_and_no_bracket_
             assert not figs or not axis or max(axis) <= min(figs), (r["run"], r["format"], axis, figs)
         if r["input"]["dimension"] == "depth":
             lay = r["layout"]
-            if r["format"] != "slide":
-                # changed pin, freeze cycle 7 M4 (lander ruling 2026-11-28, panel 8 AD-P8-02): a derived figure is
-                # shown only where the run's evidence signs it and, on a depth, its landmark is named on the drawing;
-                # these fixtures sign none and the video drawing names its landmark in the line of meaning only, so
-                # the difference is withheld ON THE RECORD (review D4's "never withheld" is reversed) and no bracket
-                # stands without it
-                assert lay["derived"] is None, (r["run"], r["format"])
-                assert any("derived figure" in str(o.get("omitted")) and "does not sign it" in str(o.get("reason"))
-                           for o in r["omissions"]), r["omissions"]
-                assert "bracket" not in names
+            if r["format"] != "slide":      # the video drawings: never withheld for these inputs (review D4)
+                assert lay["derived"] is not None, (r["run"], r["format"], r["omissions"])
                 assert "ref_label" not in names and "reference" in lay["labelled"]
             elif lay["derived"] is None:     # the slide room (open, hand-back): withheld only on the record, and then
                 assert any("derived figure" in str(o.get("omitted")) for o in r["omissions"])   # no orphan figure

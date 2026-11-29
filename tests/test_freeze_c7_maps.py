@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from omission_ledger import omission_ledger  # noqa: F401  (autouse: renders record into a ledger, as make_all)
 from src import brand
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -102,6 +103,7 @@ def no_encode(monkeypatch):
     monkeypatch.setattr(graphics, "_encode", encode)
 
 
+@pytest.mark.scale_evidence_checked
 def test_m4_derived_figure_faults_reads_the_runs_evidence_and_the_landmarks_name():
     from src import figures, graphics
     a = figures.operand("subject", "Mine", "327 M", 327, "M", True, "scale_fact")
@@ -111,7 +113,10 @@ def test_m4_derived_figure_faults_reads_the_runs_evidence_and_the_landmarks_name
     signed = figures.signed_figures(["The pyramid would vanish about 181 m below the surface."])
     tok = graphics._SCALE_EVIDENCE.set(None)
     try:
-        assert any("does not sign it" in f for f in graphics.derived_figure_faults(rec, True, {"reference"}))
+        # no evidence passed: withheld (production); the test-only opt-out alone draws it unchecked
+        assert any("no evidence passed" in f for f in graphics.derived_figure_faults(rec, False, {"reference"}))
+        with graphics.scale_evidence_test_opt_out():
+            assert graphics.derived_figure_faults(rec, False, {"reference"}) == []
         graphics._SCALE_EVIDENCE.set(unsigned)
         assert any("does not sign it" in f for f in graphics.derived_figure_faults(rec, False, {"reference"}))
         graphics._SCALE_EVIDENCE.set(signed)
@@ -128,6 +133,7 @@ def test_m4_derived_figure_faults_reads_the_runs_evidence_and_the_landmarks_name
         graphics._SCALE_EVIDENCE.reset(tok)
 
 
+@pytest.mark.scale_evidence_checked
 @pytest.mark.parametrize("size", [(1080, 1920), (1920, 1080)])
 def test_m4_wieliczka_draws_no_unsigned_181_and_records_it(tmp_path, no_encode, size):
     from src import figures
@@ -295,3 +301,41 @@ def test_m1_nazca_every_label_holds_the_gate_on_its_delivered_views(tmp_path, mo
     plates = _label_plates(tmp_path)
     assert plates and {n for n, _p in plates} == {e["name"] for e in rec["elements"]}
     assert graphics.delivered_shortfalls(frame, plates) == {}
+
+
+def test_m4_every_production_scale_call_hands_the_runs_evidence():
+    """make_all, the carousel slide's redraw and the board's surfaces call render_scale with the run's signed figures
+    (a call without them is not checked: a unit test of the drawing)."""
+    import re
+    src = (ROOT / "src" / "graphics.py").read_text(encoding="utf-8")
+    calls = re.findall(r"render_scale\(payload\[\"scale_fact\"\][^)]*\)", src)
+    assert calls and all("evidence=" in c for c in calls), calls
+    mf = (ROOT / "src" / "multi_format.py").read_text(encoding="utf-8")
+    assert all("evidence=evidence" in c for c in re.findall(r"graphics\.render_scale\([^)]*\)", mf))
+    rs = (QF35A / "render_surfaces.py").read_text(encoding="utf-8")
+    assert "evidence=ev" in rs
+
+
+@pytest.mark.scale_evidence_checked
+@pytest.mark.parametrize("size", [(1080, 1920), (1920, 1080)])
+def test_m4_a_production_call_with_no_evidence_draws_no_derived_figure(tmp_path, no_encode, size):
+    """Fail closed (lander correction 2026-11-28): render_scale called as production calls it but with no evidence
+    draws no derived figure and records why."""
+    rec, omitted = _scale(tmp_path, W327, size, evidence=None)
+    texts = " ".join(str(e.get("text") or "") for e in rec["elements"])
+    assert "181" not in texts, texts
+    assert any("derived figure" in str(o.get("omitted")) and "no evidence passed" in str(o.get("reason"))
+               for o in omitted), omitted
+
+
+def test_m4_src_never_enters_the_test_only_opt_out():
+    """No production path enters the test-only opt-out: src never opens it (`with ...scale_evidence_test_opt_out()`),
+    sets its flag only inside its own definition, and the board's scripts never name it."""
+    import re
+    for p in (ROOT / "src").glob("*.py"):
+        text = p.read_text(encoding="utf-8")
+        assert not re.search(r"with\s+(graphics\.)?scale_evidence_test_opt_out\(", text), p.name
+        assert text.count("_SCALE_EVIDENCE_TEST_OPT_OUT.set(") == (1 if p.name == "graphics.py" else 0), p.name
+    for d in ("docs/reviews/quality-fixes-2026-11/QF-35a", "docs/reviews/freeze-system-2026-11-15"):
+        for p in (ROOT / d).glob("*.py"):
+            assert "scale_evidence_test_opt_out" not in p.read_text(encoding="utf-8"), p.name

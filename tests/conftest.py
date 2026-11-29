@@ -13,17 +13,27 @@ from src.db import PipelineDatabase  # noqa: E402
 CURATED = ROOT / "data" / "scripts" / "derinkuyu_underground_city.json"
 
 
-@pytest.fixture(autouse=True)
-def scale_evidence_unchecked(request):
+@pytest.fixture(autouse=True, scope="session")
+def scale_evidence_unchecked_session():
     """TEST ONLY (freeze c7 M4, lander correction 2026-11-28): unit tests of the scale drawing that do not care about
-    its derived figure draw it unchecked when they pass no evidence; production withholds it. A test marked
-    `scale_evidence_checked` runs with the production rule."""
-    if request.node.get_closest_marker("scale_evidence_checked"):
-        yield
-        return
+    its derived figure draw it unchecked when they pass no evidence (module fixtures too); production withholds it.
+    A test marked `scale_evidence_checked` runs with the production rule (scale_evidence_unchecked below)."""
     from src import graphics
     with graphics.scale_evidence_test_opt_out():
         yield
+
+
+@pytest.fixture(autouse=True)
+def scale_evidence_unchecked(request):
+    if not request.node.get_closest_marker("scale_evidence_checked"):
+        yield
+        return
+    from src import graphics
+    token = graphics._SCALE_EVIDENCE_TEST_OPT_OUT.set(False)   # the production rule for this test
+    try:
+        yield
+    finally:
+        graphics._SCALE_EVIDENCE_TEST_OPT_OUT.reset(token)
 
 
 @pytest.fixture(autouse=True)

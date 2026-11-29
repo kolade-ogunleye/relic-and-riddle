@@ -5668,8 +5668,8 @@ def replanned(render: Callable[[], Path | None], what: str) -> Path | None:
             if led is not None:
                 del led[n0:]
             if round_ >= LABEL_ROUNDS_CAP - 1:
-                err = LayoutError(f"{what} declined: labels under the {brand.TEXT_CONTRAST}:1 gate on the delivered "
-                                  f"frame after every ruled step: {e}")
+                err = LayoutError(f"{what} declined: its essential label(s) under the {brand.TEXT_CONTRAST}:1 gate "
+                                  f"on the delivered frame after every ruled step, and they cannot be withheld: {e}")
                 err.code = "map_label_delivered"
                 raise err from None
             boosts = next_boosts(boosts, e.short, round_ >= LABEL_ROUNDS_CAP - 2)
@@ -6483,9 +6483,37 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     label_plates = label_plates_for(rest, lay)
     if area:   # the region's point: say so, in the system-label pattern ("APPROX. DEPTHS")
         under = max(pl.box[3] for _, pl in label_plates)
-        label_plates.append(("approx", plan_text(rest, (width // 2, under + 16 * k + cap_height(f_ap)), "APPROX. LOCATION",
-                                                 f_ap, brand.STONE_LT, "ms", track=4, halo_px=21,   # c7 M2: from none
-                                                 target=boosted_target("approx", brand.PLACE_TARGET))))
+        ap_xy = (width // 2, under + 16 * k + cap_height(f_ap))
+        # freeze cycle 7 (M1): planned on the ground it is drawn on at rest, the area's gold disc with it (it was
+        # planned on the bare map and drawn over the disc: 3.4:1 delivered)
+        ap_ground = rest.copy()
+        r_ar = 70 * k
+        ImageDraw.Draw(ap_ground, "RGBA").ellipse([anchor[0] - r_ar, anchor[1] - r_ar, anchor[0] + r_ar,
+                                                   anchor[1] + r_ar], fill=(*brand.GOLD, 46),
+                                                  outline=(*brand.GOLD, 230), width=4)
+        if label_boost("approx") <= 1.0:
+            label_plates.append(("approx", plan_text(ap_ground, ap_xy, "APPROX. LOCATION", f_ap, brand.STONE_LT, "ms",
+                                                     track=4, halo_px=21)))   # c7 M2: the least halo, from none
+        else:
+            # freeze cycle 7 (M1): under the gate on its delivered frame: the overlay-label rule's steps (a halo up to
+            # the cap, INK type, the held INK plate), planned to its boost. The qualifier is part of the site's own
+            # label (without it an area reads as an exact place), so where no step carries it the map is declined
+            from .brand_system import tok
+            from .typography import plan_label
+            # the first raise tries the rule's steps in order; a step that still fails on the delivered frame (a line
+            # straddling dark sea and a light fill: INK type judged whole, read glyph by glyph) gives way to the held
+            # INK plate, the step no ground under it can undo
+            raised = ((_LABEL_BOOST.get() or {}).get("approx") or (1.0, 0.0, "", 0))[3:4] or (0,)
+            got, rec_ap = plan_label(ap_ground, [(ap_xy, "APPROX. LOCATION", f_ap, "ms", 4)], (brand.STONE_LT,),
+                                     target=boosted_target("approx", brand.PLACE_TARGET), halo_px=tok("place.halo_px"),
+                                     halo_max=tok("place.halo_max"),
+                                     **({"only": ("plate", 0)} if raised[0] >= 2 else {}))
+            if not rec_ap.get("shown") or not got:
+                err = LayoutError(f"map declined: the site's qualifier 'APPROX. LOCATION' is under the "
+                                  f"{brand.TEXT_CONTRAST}:1 gate on its delivered frame in every overlay-label step")
+                err.code = "map_site_label_refused"
+                raise err
+            label_plates.append(("approx", got[0]))
     c_plates = country_plates(rest, cname) if cname is not None else []
     if c_plates and label_boost("country") > 1.0 and (cname is not None and not cname.inside) and any(
             pl.contrast is None or pl.contrast < boosted_target("country", brand.PLACE_TARGET) for _n, pl in c_plates):

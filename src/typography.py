@@ -947,6 +947,9 @@ def glyph_contrast(rgb, mask, origin=(0, 0), fill=None, *, drawn: bool = True, p
             if len(ring) == 0 and bands:   # no surround past the first px (letters packed close): judge the first
                 ring = flat[bands[gi]]     # px band at the surround's own percentile, as the 1-4 px surround did
                 ring = ring[~np.isnan(ring)]
+                if len(ring) == 0:   # neither: the letter has no ground to be read on; with the caption gate's guard
+                    detail.setdefault("unmeasurable", []).append(   # on it is reported, never skipped (re-review
+                        {"x": int(ox + (under_i % w).min()), "px": len(under_i), "cluster": int(cluster)})   # 2)
             if lt is None or len(ring) == 0:
                 continue
             r = _tail(ring, lt, GLYPH_PCT)

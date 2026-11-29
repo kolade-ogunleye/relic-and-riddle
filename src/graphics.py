@@ -6655,10 +6655,13 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     if short:
         raise _Replan(short)
     record_withheld_labels(surface_of("map", out), {n_ for n_, _pl in measured})
+    # the clip's frames drawn in order from a cold globe cache, as before the check (a globe kept at rest is cached by
+    # its tenth of a degree; the frame judged above warmed it at the last frame's exact turn)
+    globes.clear()
 
     def frames():
         for i in range(n):
-            im = resting_frame.copy() if i == n - 1 else draw_frame(i)
+            im = draw_frame(i)
             if i == n - 1:
                 last.append(im.copy())
             yield im

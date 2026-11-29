@@ -666,3 +666,18 @@ def test_a_pad_is_never_inside_the_measuring_ring(monkeypatch):
     ring = plate_form.tk("block.ring")
     assert min(pads) >= ring - 1 and abs(pads[0] - pads[1]) <= 1, rec
     assert rec["past_safe"] > 0 and rec["blocks"][0]["clamped"]
+
+
+def test_a_frames_form_ends_with_the_frame(monkeypatch, tmp_path):
+    """Flip round (2026-11-28): a carousel or Story frame's form is reset when the frame is drawn, so a surface drawn
+    after it in the same thread (a YouTube thumbnail's or a cover's kicker through plan_kicker) never inherits the
+    block's colour step."""
+    from src.multi_format import MultiFormatGenerator
+    monkeypatch.delenv(plate_form.ENV, raising=False)            # the default: block
+    photo = tmp_path / "s.jpg"
+    Image.new("RGB", (1080, 1920), (236, 232, 224)).save(photo)
+    _im, lay = MultiFormatGenerator()._render_story_frame(
+        photo, {"kicker": "DID YOU KNOW?", "line1": "ONE MAN", "line2": "KNOCKED", "body": "Short."}, 0, 3, {})
+    assert ((getattr(lay, "ground", None) or {}).get("plate_form") or {}).get("laid") == "block"
+    assert getattr(multi_format._render_state, "frame_form", None) is None
+    assert getattr(multi_format._render_state, "shipped_image", None) is None

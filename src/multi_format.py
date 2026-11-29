@@ -1382,8 +1382,14 @@ def _holds_text_contrast(draw):
     def guarded(self, *args, **kw):
         _render_state.frame_form = None   # PLATEFORM: this frame's form is its own (a split slide lays none)
         _render_state.shipped_image = None
-        im, lay = draw(self, *args, **kw)
-        return keep_text_contrast(lambda: draw(self, *args, **kw), im, lay)
+        try:
+            im, lay = draw(self, *args, **kw)
+            return keep_text_contrast(lambda: draw(self, *args, **kw), im, lay)
+        finally:
+            # flip round (2026-11-28): the form ends with its frame, so a surface drawn after it in the same thread
+            # (a YouTube thumbnail's or a cover's kicker, plan_kicker) never takes a block step on a ground it has not
+            _render_state.frame_form = None
+            _render_state.shipped_image = None
     return guarded
 
 

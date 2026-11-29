@@ -973,6 +973,16 @@ def glyph_contrast(rgb, mask, origin=(0, 0), fill=None, *, drawn: bool = True, p
     return worst, detail
 
 
+def text_contrast_detail(rgb, mask, origin=(0, 0), fill=None, parts=None, surround_from: int = 1,
+                         edge_pct: float | None = None) -> tuple[float | None, dict[str, Any]]:
+    """text_contrast's ratio with glyph_contrast's detail beside it ("unmeasurable": the letters with neither a
+    surround nor a first-px band of their own, which the caption gate fails closed on, re-review ruling 2)."""
+    g, detail = glyph_contrast(rgb, mask, origin, fill, drawn=True, parts=parts, surround_from=surround_from,
+                               edge_pct=edge_pct)
+    vals = [v for v in (ring_contrast(rgb, mask, origin, None, ink_fallback=fill), g) if v is not None]
+    return (min(vals) if vals else None), detail
+
+
 def text_contrast(rgb, mask, origin=(0, 0), fill=None, parts=None, surround_from: int = 1,
                   edge_pct: float | None = None) -> float | None:
     """A drawn text element's ratio on the delivered pixels `rgb`, UNROUNDED: the lower of its ring (ring_contrast,

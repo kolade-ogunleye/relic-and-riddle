@@ -1935,14 +1935,12 @@ def caption_frame_reading(rgb, coverage, surround_from: int = 1, edge_pct: Optio
         # the caption gate (lander re-review ruling 2, 2026-11-28): a letter with neither a surround (2-4 px off any
         # coverage) nor a first-px band of its own (a letter enclosed by its neighbours' coverage) has no measurable
         # ground: the frame fails closed, it is never skipped. Otherwise the reading is text_contrast's.
-        from .typography import glyph_contrast, ring_contrast
-        g, detail = glyph_contrast(rgb, mask, (0, 0), None, drawn=True, surround_from=surround_from, edge_pct=edge_pct)
+        from .typography import text_contrast_detail
+        val, detail = text_contrast_detail(rgb, mask, (0, 0), surround_from=surround_from, edge_pct=edge_pct)
         if detail.get("unmeasurable"):
             u = detail["unmeasurable"][0]
             return None, (f"letter at x {u['x'] + x0} ({u['px']} px of ink) has no measurable ground: no surround "
                           f"{surround_from} px or more off every glyph's coverage and no first-px band of its own")
-        vals = [v for v in (ring_contrast(rgb, mask, (0, 0), None, ink_fallback=None), g) if v is not None]
-        val = min(vals) if vals else None
     else:
         val = text_contrast(rgb, mask, (0, 0), surround_from=surround_from, edge_pct=edge_pct)
     if val is None:

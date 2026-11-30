@@ -308,15 +308,14 @@ def test_the_committed_timings_cover_the_suite_and_its_skip_baseline():
     # Freeze c7 maps (2026-11-29, the lander's instruction): +3, the real-data proofs of M1 (Nazca, both formats) and
     # M5 (Rome) in tests/test_freeze_c7_maps.py, needs_geo like the project's other Natural Earth tests (CI has no
     # tools/geo); their rules run in CI on the synthetic world in the same file. Round 3 (2026-11-30): +1, the Odessa
-    # proof of ruling B3 (BLACK SEA drawn or recorded), and +2, the N5 and B3 base-name proofs on Rome's base names (the
-    # synthetic world has no relief, so its base draws no names), needs_geo the same way.
-    assert cs.load_suite_baseline(TIMINGS) == 411
+    # proof of ruling B3 (BLACK SEA drawn or recorded), needs_geo the same way.
+    assert cs.load_suite_baseline(TIMINGS) == 409
     files = data["files"]
     assert len(files) >= 380 and all(f.startswith("tests/") and f.endswith(".py") for f in files)
     # Measured on CI (the mean of this row's runs): the per-file baselines and the skipped ids add up to the
     # suite's, so the per-file and per-shard skip checks are on.
     assert len(data["suite"]["runs"]) >= 2
-    assert sum(row["skipped"] for row in files.values()) == 411 == len(data["skipped_tests"])
+    assert sum(row["skipped"] for row in files.values()) == 409 == len(data["skipped_tests"])
     assert all(row["seconds"] >= 0 and row["skipped"] >= 0 for row in files.values())
     assert all(cs.file_of(t) in files for t in list(data["tests"]) + data["skipped_tests"])
     on_disk = {p.relative_to(ROOT).as_posix() for p in (ROOT / "tests").glob("test_*.py")}

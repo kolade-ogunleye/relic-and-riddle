@@ -1,6 +1,6 @@
 {
  "suite": {
-  "skipped": 411,
+  "skipped": 409,
   "runs": [
    "45334404878",
    "45357943761"
@@ -1809,7 +1809,7 @@
   },
   "tests/test_freeze_c7_maps.py": {
    "seconds": 300.0,
-   "skipped": 6
+   "skipped": 4
   }
  },
  "tests": {
@@ -3721,8 +3721,6 @@
   "tests/test_unesco_and_upgrades.py::test_discover_engineering_wonders",
   "tests/test_unesco_and_upgrades.py::test_discover_pagination_with_offset",
   "tests/test_unesco_and_upgrades.py::test_unesco_matching_and_evidence",
-  "tests/test_freeze_c7_maps.py::test_b3_odessa_black_sea_is_drawn_or_on_the_ledger",
-  "tests/test_freeze_c7_maps.py::test_n5_a_name_drawn_into_the_base_on_a_blocked_side_is_dropped_and_recorded",
-  "tests/test_freeze_c7_maps.py::test_b3_a_base_names_raised_target_never_drops_it"
+  "tests/test_freeze_c7_maps.py::test_b3_odessa_black_sea_is_drawn_or_on_the_ledger"
  ]
 }

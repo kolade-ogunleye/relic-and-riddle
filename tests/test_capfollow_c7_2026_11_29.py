@@ -177,7 +177,8 @@ def test_every_stated_quantity_is_gold_and_its_hedge_bone(tmp_path, kw):
     gold = vc._col_emphasis().upper()
     final = _final_events(path)
     drawn_gold = {w.strip(".,").lower() for w, c in final if c == gold}
-    want = {w.lower() for w in _gold_set(GOLD)}
+    want = {"590", "square", "feet", "13,000", "pounds", "1944", "94", "104", "days"}
+    assert want == {w.lower() for w in _gold_set(GOLD)}
     assert want <= drawn_gold, want - drawn_gold
     for hedge in ("more", "than", "over", "between", "and"):
         assert hedge not in drawn_gold

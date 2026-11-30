@@ -714,12 +714,24 @@ def _name_number(text: str, at: int) -> bool:
     m = re.search(r"([A-Za-z][\w'’-]*)[  ]+$", text[:at])
     if not m or not m.group(1)[:1].isupper():
         return False
+    # freeze cycle 7 round 4 (re-review R2): a capitalised word that opens a sentence is no evidence of a name (ONLY 12,
+    # TODAY 7,000, THEN 1969), nor is a closed adverb anywhere
+    if not text[:m.start()].strip() or re.search(r"[.!?…][\"'”’)]*\s*$", text[:m.start()]):
+        return False
     w = m.group(1).lower().strip("'’")
+    if w in NOT_NAME_WORDS:
+        return False
     return not (w in NEVER_END_WORDS or w in MONTH_NAMES or w in ERAS or w in NUMBER_WORDS or w in SCALE_WORDS
                 or any(w == h.split()[-1] for h in HEDGES) or _match_word_unit(w))
 
 
 _NAME_NUMBERS: ContextVar[frozenset] = ContextVar("figures_name_numbers", default=frozenset())
+
+
+# Closed adverbs and determiners that stand before a number without naming anything (re-review R2)
+NOT_NAME_WORDS = frozenset(("only", "just", "exactly", "perhaps", "today", "then", "now", "nearly", "almost", "some",
+                            "about", "over", "under", "around", "roughly", "approximately", "precisely", "barely",
+                            "fully", "still", "another", "all", "by", "since", "until", "before", "after"))
 
 
 def name_numbers(text: str) -> frozenset:
@@ -783,7 +795,8 @@ def quantity_spans(text: str) -> list[tuple[int, int]]:
         while a < b and text[a] in "(“‘":
             a += 1
         # freeze cycle 7 (panel 8 item 3): an ordinal's era unit is the quantity's unit ("17TH CENTURY": both gold)
-        era = ORDINAL_ERA.match(text, b) if re.fullmatch(r"\d+(?:st|nd|rd|th)", text[a:b], re.IGNORECASE) else None
+        era = ORDINAL_ERA.match(text, b) if re.fullmatch(r"\d+(?:st|nd|rd|th)(?:[–—-]\d+(?:st|nd|rd|th))?",
+                                                         text[a:b], re.IGNORECASE) else None
         if era:
             b = era.end(1)
         spans.append((a, b))

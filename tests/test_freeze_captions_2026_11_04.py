@@ -540,7 +540,10 @@ REEL_MEASURE_RAQM = {
     # round 4 (T2, lander ruling 2026-11-26): the delivered clip draws it on two lines at 80 (widest line measured; was one line at 66,
     # (66, 625, 626))
     "shore of the Black Sea": (80, 542, 543),
-    "Amenhotep III was": (80, 596, 597), "WAVY Vault 7,000": (80, 579, 579), "COUNTERREVOLUTIONARIES": (64, 638, 639),
+    # freeze cycle 7 round 4 (re-review note, lander 2026-11-29): with no key terms the fallback no longer gilds digit
+    # words itself, and 7,000 after the name word VAULT is a name's number (F3), so it draws bone: its ink is 1 px over
+    # the measure like every other bone run here (was (80, 579, 579) drawn gold)
+    "Amenhotep III was": (80, 596, 597), "WAVY Vault 7,000": (80, 579, 580), "COUNTERREVOLUTIONARIES": (64, 638, 639),
     "Incomprehensibilities": (71, 639, 640), "the mine's rock salt": (80, 518, 519),
 }
 # round 4 (T2, lander ruling 2026-11-26): THE MINE'S ROCK SALT draws on two lines at the clip's 80 px (was one line at 74, (74, 633, 634)).

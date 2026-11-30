@@ -380,8 +380,10 @@ def test_a_unit_abbreviation_before_a_number_is_no_unit_and_a_name_number_no_qua
     """F3: "66 in 1969" reads IN as the preposition; STUDIO 54, ROUTE 66, APOLLO 11 are names, not quantities, in
     mixed-case copy; a measurement keeps its unit."""
     assert [f.unit for f in figures.parse("on Route 66 in 1969")] == ["", ""]
-    for text, gold in (("on Route 66 in 1969", {"1969"}), ("Studio 54 opened", set()),
-                       ("Apollo 11 landed in July 1969.", {"July", "1969."}), ("killed 300 in 1945", {"300", "1945"}),
+    # round 4 (re-review R2): a name word must stand inside the sentence (a sentence's first word names nothing)
+    for text, gold in (("on Route 66 in 1969", {"1969"}), ("the band at Studio 54 opened", set()),
+                       ("the crew of Apollo 11 landed in July 1969.", {"July", "1969."}),
+                       ("killed 300 in 1945", {"300", "1945"}),
                        ("a beam 12 ft long", {"12", "ft"}), ("In 1941, soldiers came", {"1941,"})):
         ws = text.split()
         assert {ws[i] for i in figures.gold_word_indices(ws)} == gold, text
@@ -508,13 +510,127 @@ def test_the_script_lint_asks_no_edit_for_a_break_the_layout_resolves():
 def test_a_name_number_in_capitals_reads_from_the_mixed_case_source():
     """Ruling 5: an all-capitals surface (a heading, a card, a cover) reads numbers inside names from the run's
     mixed-case narration, set by each surface's entry (figures.names_from)."""
-    figures.names_from("Apollo 11 landed in 1969 near Route 66.")
+    figures.names_from("The crew of Apollo 11 landed in 1969 near Route 66.")
     ws = "APOLLO 11 LANDED IN 1969".split()
     assert {ws[i] for i in figures.gold_word_indices(ws)} == {"1969"}
     figures.names_from("")
     assert {ws[i] for i in figures.gold_word_indices(ws)} == {"11", "1969"}   # with no source: the old reading
     from src import visual_engine
-    visual_engine._in_spoken_units({"line1": "APOLLO 11"}, {"narration_script": "Apollo 11 landed in 1969."})
+    visual_engine._in_spoken_units({"line1": "APOLLO 11"}, {"narration_script": "The crew of Apollo 11 landed."})
     ws = "APOLLO 11".split()
     assert figures.gold_word_indices(ws) == set()
     figures.names_from("")
+
+
+# ============================================================= round 4 (re-review at 13df5832, lander 2026-11-29)
+AMBER_CHAMBER = [("An", 30.217, 0.089), ("investigation", 30.319, 0.867), ("concluded", 31.199, 0.536),
+                 ("the", 31.747, 0.064), ("chamber", 31.824, 0.523), ("was", 32.36, 0.217), ("most", 32.589, 0.383),
+                 ("likely", 32.985, 0.408), ("incinerated", 33.406, 0.727), ("by", 34.145, 0.179),
+                 ("bombing", 34.337, 0.497), ("and", 34.847, 0.14), ("artillery.", 35.0, 0.676)]   # dev Amber 1792801257
+
+
+AMBER_801257 = [
+    ('In', 0.089, 0.412), ('1941,', 0.502, 0.825), ('German', 1.633, 0.395), ('soldiers', 2.041, 0.574),
+    ('disassembled', 2.628, 0.727), ('an', 3.38, 0.128), ('entire', 3.52, 0.536), ('royal', 4.069, 0.268),
+    ('chamber', 4.349, 0.472), ('in', 4.834, 0.179), ('thirty-six', 5.026, 0.561), ('hours.', 5.599, 0.51),
+    ('Housed', 6.518, 0.421), ('inside', 6.952, 0.434), ('the', 7.398, 0.064), ('Catherine', 7.474, 0.421),
+    ('Palace,', 7.908, 0.497), ('by', 8.431, 0.217), ('one', 8.661, 0.242), ('estimate,', 8.916, 0.574),
+    ('following', 9.656, 0.536), ('eighteenth-century', 10.204, 0.714), ('expansions,', 10.931, 0.804),
+    ('the', 12.079, 0.102), ('room', 12.194, 0.319), ('covered', 12.525, 0.332), ('over', 12.87, 0.242),
+    ('590', 13.125, 0.816), ('square', 13.954, 0.319), ('feet', 14.286, 0.319), ('with', 14.617, 0.179),
+    ('over', 14.809, 0.268), ('13,000', 15.089, 0.574), ('pounds', 15.663, 0.574), ('of', 16.25, 0.089),
+    ('amber.', 16.352, 0.408), ('Soviet', 17.168, 0.459), ('curators', 17.64, 0.548), ('attempted', 18.202, 0.459),
+    ('to', 18.673, 0.089), ('conceal', 18.776, 0.485), ('the', 19.273, 0.089), ('fragile', 19.375, 0.459),
+    ('walls', 19.847, 0.408), ('behind', 20.268, 0.37), ('mundane', 20.651, 0.434), ('wallpaper,', 21.097, 0.625),
+    ('but', 22.36, 0.14), ('troops', 22.513, 0.421), ('shipped', 22.946, 0.357), ('them', 23.316, 0.217),
+    ('to', 23.546, 0.115), ('Königsberg', 23.673, 0.689), ('Castle.', 24.375, 0.548), ('Official', 25.306, 0.395),
+    ('documentation', 25.714, 0.88), ('tracking', 26.607, 0.497), ('the', 27.117, 0.064), ('room', 27.194, 0.319),
+    ('ends', 27.526, 0.421), ('in', 27.959, 0.204), ('August', 28.176, 0.98), ('1944.', 29.156, 0.653),
+    ('An', 30.217, 0.089), ('investigation', 30.319, 0.867), ('concluded', 31.199, 0.536), ('the', 31.747, 0.064),
+    ('chamber', 31.824, 0.523), ('was', 32.36, 0.217), ('most', 32.589, 0.383), ('likely', 32.985, 0.408),
+    ('incinerated', 33.406, 0.727), ('by', 34.145, 0.179), ('bombing', 34.337, 0.497), ('and', 34.847, 0.14),
+    ('artillery.', 35.0, 0.676),
+]   # dev Amber 1792801257, its narration from the start to the claim sentence
+
+
+@pytest.mark.parametrize("wide", [False, True], ids=["9x16", "16x9"])
+def test_the_claim_hedge_bond_survives_the_base_cuts_on_amber_1792801257(wide):
+    """R1: the round-4 base cut after MOST LIKELY (made over the whole narration) gives way to nothing; the claim bond
+    holds through every pass."""
+    words = [{"word": w, "start": s, "dur": d} for w, s, d in AMBER_801257]
+    vc._reel_caches_clear()
+    bursts = [[w["word"] for w in p] for p in vc.caption_phrases(words, None, wide)]
+    likely = next(b for b in bursts if "likely" in b)
+    assert "incinerated" in likely, bursts
+    for b in bursts[:-1]:
+        assert not any(len(g) <= len(b) and tuple(vc._norm(x) for x in b[-len(g):]) == g for g in vc.CLAIM_HEDGES), b
+
+
+@pytest.mark.parametrize("text, gold", [
+    ("Only 12 survived.", {"12"}), ("Just 40 remain.", {"40"}), ("Exactly 300 were found.", {"300"}),
+    ("Perhaps 5,000 died.", {"5,000"}), ("Today 7,000 skeletons lie here.", {"7,000"}), ("Then 1969 arrived.", {"1969"}),
+    ("Only 3 of the 12 stood.", {"3", "12"}), ("the band at Studio 54 opened", set()),
+    ("Studio 54 opened in 1977.", {"54", "1977"}),          # a sentence's first word names nothing
+    ("they counted Just 40 left", {"40"}),                   # a closed adverb names nothing, even capitalised
+])
+def test_a_sentence_opening_word_is_no_evidence_of_a_name(text, gold):
+    """R2: ONLY 12, JUST 40, EXACTLY 300, PERHAPS 5,000, TODAY 7,000, THEN 1969 stay gold (a word opening a sentence or
+    a closed adverb names nothing); a name inside the sentence still holds its number."""
+    ws = text.split()
+    assert {ws[i].strip(".,") for i in vc.quantity_positions(ws)} == gold
+    figures.names_from(text)
+    caps = text.upper().split()
+    assert {caps[i].strip(".,") for i in figures.gold_word_indices(caps)} == gold   # the all-capitals surface
+    figures.names_from("")
+
+
+@pytest.mark.parametrize("value, num, unit", [("17TH–18TH CENTURY", "17TH–18TH", "CENTURY"),
+                                             ("3RD–2ND MILLENNIUM BC", "3RD–2ND", "MILLENNIUM BC"),
+                                             ("17TH TO 18TH CENTURY", "17TH–18TH", "CENTURY")])
+def test_an_ordinal_range_is_one_figure(value, num, unit):
+    """R3: an ordinal range is one figure, drawn whole on the card, its unit gold; never counted up."""
+    from src import graphics
+    parts = graphics.figure_parts(value)
+    assert (parts["num"], parts["unit"]) == (num, unit)
+    assert graphics.stat_row_runs(parts, "unit")[0] == (unit.split()[0], True)
+    assert not figures.counts(value)
+
+
+def test_captions_gild_an_ordinal_range_with_its_unit():
+    ws = "built in the 17th–18th century over".split()
+    assert {ws[i] for i in vc.quantity_positions(ws)} == {"17th–18th", "century"}
+
+
+def test_one_gold_span_a_row_is_wired_into_the_9x16_captions(tmp_path):
+    """SR4b: in the drawn 9:16 file, IN 1716 AND 1755 on one row keeps 1716 gold and 1755 bone (first spoken)."""
+    text = "In 1716 and 1755 floods hit."
+    words = [{"word": w, "start": round(0.3 * i, 3), "dur": 0.27} for i, w in enumerate(text.split())]
+    path = vc.VideoComposer().build_subtitles(words, tmp_path / "c.ass")
+    gold = vc._col_emphasis().upper()
+    finals = [[(w, c == gold) for w, c, _ in word_states(ln.split(",", 9)[9])]
+              for ln in path.read_text(encoding="utf-8").splitlines()
+              if ",CapText," in ln and all(s != "dim" for _, _, s in word_states(ln.split(",", 9)[9]))]
+    row = next(r for r in finals if any(w == "1716" for w, _ in r))
+    assert dict(row)["1716"] and not dict(row)["1755"], row
+
+
+def test_existential_there_is_a_closed_word_for_rows():
+    """SR5 class: THERE IS / WAS / ARE: THERE alone on a row is a function word alone; the adverb is not."""
+    assert vc.lone_closed_line(("there", "is", "no", "evidence"), 1)
+    assert not vc.lone_closed_line(("there", "in", "the", "dark"), 1)
+    assert vc.row_fault_detail(("no", "longer", "there", "is", "proof"), 3)[3] == 1
+
+
+def test_the_no_key_term_fallback_leaves_a_name_number_bone():
+    """With no key terms, APOLLO 11 and BOEING 747 inside a sentence are names: bone; the year is gold."""
+    words = [{"word": w, "start": 0.3 * i, "dur": 0.25} for i, w in enumerate(
+        "The crew of Apollo 11 flew a Boeing 747 in 1969.".split())]
+    gold, _, _ = vc.accent_plan(words, None)
+    shown = [w["word"] for w in words]
+    assert {shown[i].strip(".") for i in gold} == {"1969"}
+
+
+def test_each_run_starts_with_no_other_runs_names():
+    import inspect
+    import main
+    assert "names_from(\"\")" in inspect.getsource(main.PipelineCoordinator.run_cycle)

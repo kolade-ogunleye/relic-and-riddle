@@ -11806,14 +11806,14 @@ def figure_parts(value: str) -> dict[str, str]:
     Freeze cycle 7 (lander ruling, 2026-11-29): an ordinal is one figure with its suffix ("17TH CENTURY": figure 17TH,
     unit CENTURY; was 17 / TH CENTURY), the gold event the ordinal and its unit as the captions draw it."""
     import re
-    m = re.match(r"^\s*(?P<pre>[^\d(]*?)\s*(?P<num>\d[\d,.]*(?:(?:ST|ND|RD|TH)\b)?(?:\s*(?:[–-]|TO\b)\s*\d[\d,.]*)?\+?)\s*"
+    m = re.match(r"^\s*(?P<pre>[^\d(]*?)\s*(?P<num>\d[\d,.]*(?:(?:ST|ND|RD|TH)\b)?(?:\s*(?:[–-]|TO\b)\s*\d[\d,.]*(?:(?:ST|ND|RD|TH)\b)?)?\+?)\s*"
                  r"(?P<unit>[^()]*?)\s*(?:\((?P<sec>[^)]*)\))?\s*$", value or "", re.IGNORECASE)
     if not m:
         return {"pre": "", "num": "", "unit": (value or "").strip(), "sec": ""}
     out = {k: " ".join((m.group(k) or "").split()) for k in ("pre", "num", "unit", "sec")}
-    to = re.fullmatch(r"(\d[\d,.]*)\s+TO\s+(\d[\d,.]*\+?)", out["num"], re.IGNORECASE)
-    if to:
-        lo, hi = (float(x.replace(",", "").rstrip("+")) for x in to.groups())
+    to = re.fullmatch(r"(\d[\d,.]*(?:ST|ND|RD|TH)?)\s+TO\s+(\d[\d,.]*(?:ST|ND|RD|TH)?\+?)", out["num"], re.IGNORECASE)
+    if to:   # an ordinal span too (17TH TO 18TH CENTURY; freeze cycle 7 round 4, re-review R3)
+        lo, hi = (float(re.sub(r"[^\d.]", "", x)) for x in to.groups())
         if lo < hi:
             out["num"] = f"{to.group(1)}–{to.group(2)}"
         else:   # not a span ("2025 TO 12"): the first number, the rest as before

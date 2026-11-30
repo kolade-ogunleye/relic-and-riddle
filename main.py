@@ -313,6 +313,9 @@ class PipelineCoordinator:
         _regenerations: int = 0,
         run_id: Optional[str] = None,
     ) -> Dict[str, Any]:
+        # freeze cycle 7 round 4 (re-review note): each run starts with no other run's name numbers (figures.names_from)
+        from src.figures import names_from
+        names_from("")
         # VIDEO_FORMATS decides what runs: a request is narrowed to the listed formats before anything is spent.
         allowed = config.effective_format(content_format)
         if allowed is None:

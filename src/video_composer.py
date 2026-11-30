@@ -3538,7 +3538,10 @@ def _base_yields(words: list[dict[str, Any]], emphasis: list[str] | None, base_c
     (_base_figure_links)."""
     raw = [str(w.get("word", "")) for w in words]
     hedge_of = hedge_figures(words, emphasis)
-    held = _r4_caption_bonds(words) | {b for h, f in hedge_of.items() for b in range(h, f)} | name_bonds(raw)
+    # freeze cycle 7 round 4 (re-review R1, lander ruling SR1): an attribution hedge's bond with its claim never gives
+    # way to a round-4 base cut (THE CHAMBER WAS MOST LIKELY | INCINERATED was the base's)
+    held = (_r4_caption_bonds(words) | {b for h, f in hedge_of.items() for b in range(h, f)} | name_bonds(raw)
+            | claim_bonds(raw))
     return {k for k in base_cuts if k + 1 < len(raw) and k not in held and not _r4_atomic_boundary(raw[k], raw[k + 1])}
 
 
@@ -4120,7 +4123,20 @@ def lone_closed_line(raw: Any, k: int) -> bool:
     for w in ((shown[0],) if k == 1 else ()) + ((shown[-1],) if k == len(shown) - 1 else ()):
         if (_bare(w) in FUNCTION_WORDS or _bare(w) in NEVER_END or caption_closed(w)) and not _row_end_closed(w):
             return True
+    if k == 1 and existential_there(shown, 0):
+        return True   # freeze cycle 7 round 4 (re-review note): THERE / IS NO EVIDENCE
     return False
+
+
+EXISTENTIAL_VERBS = frozenset(("is", "was", "are", "were", "be", "been", "remains", "remained", "exists", "existed"))
+
+
+def existential_there(words: list[str], i: int) -> bool:
+    """Freeze cycle 7 round 4 (re-review note on SR5): words[i] is the existential THERE (THERE IS / WAS / ARE ...), a
+    closed word for a row's end and a lone row; the adverb (HID THERE FOR MONTHS) is a content word."""
+    if not 0 <= i < len(words) - 1 or _bare(words[i]) != "there" or _row_end_closed(words[i]):
+        return False
+    return _bare(words[i + 1]) in EXISTENTIAL_VERBS
 
 
 ROW_END_UNDRAWN = re.compile(r"[,;.]+$")
@@ -4221,7 +4237,7 @@ def row_fault_detail(raw: Any, k: int) -> tuple[int, int, int, int, int, int]:
             or (not seam and (k in _policy_bonds(tuple(words)) or (k - 1) in _figure_bonds(list(shown))
                               or _is_atomic_boundary(shown[k - 1], shown[k]))))
     return (int(lone_closed_line(words, k)), int(article), int(bond),
-            int(never_end_end(shown[k - 1]) and not article and not seam),
+            int((never_end_end(shown[k - 1]) or existential_there(list(shown), k - 1)) and not article and not seam),
             int(_hedge_break(list(shown), k) and not seam),
             int(_lone_short_line(words, k)))
 
@@ -5455,7 +5471,7 @@ def _row_pass(out: list[list[dict[str, Any]]], words: list[dict[str, Any]], emph
                     if c in old_cuts:
                         return True
                     k = pos[id(flat[c - 1])]
-                    return (k not in protected and not never_end_end(raw_all[k])
+                    return (k not in protected and not never_end_end(raw_all[k]) and not existential_there(raw_all, k)
                             and _bare(raw_all[k]) not in _line_policy.brand_system.LINE_END_WEAK
                             and not _is_atomic_boundary(raw_all[k], raw_all[k + 1])
                             and noun_phrase_cut(words, k) is None)
@@ -5991,9 +6007,11 @@ def accent_plan(words: list[dict[str, Any]], terms: list[str] | None) -> tuple[s
                     lo, hi = figure_span(lo, hi)
                 spans.append((lo, hi, is_figure))
     if not terms:
+        # freeze cycle 7 round 4 (re-review note): with no key terms the stated quantities are the gold (below, the one
+        # scope); this fallback no longer gilds the first two digit words itself (APOLLO 11, BOEING 747 are names)
         for i in [i for i, w in enumerate(words) if any(c.isdigit() for c in w["word"])][:2]:
             lo, hi = figure_span(i, i)
-            spans.append((lo, hi, True))
+            spans.append((lo, hi, None))
     # freeze cycle 7 (panel 8 item 3, operator ruling R8 #8): every stated quantity is gold, by the ONE ruling-8 scope
     # every other surface draws (figures.quantity_spans: the number with its span, scale word and unit; never its
     # hedge, dimension word or any other word), read sentence by sentence; a figure key term is gold by that same
@@ -6001,7 +6019,7 @@ def accent_plan(words: list[dict[str, Any]], terms: list[str] | None) -> tuple[s
     qty = quantity_positions(raw)
     gold: set[int] = set(qty)
     for lo, hi, fig in spans:   # round 2 (review C3): a range's joiner (TO, AND) and an inner hedge stay bone
-        if fig and any(j in qty for j in range(lo, hi + 1)):
+        if fig is None or (fig and any(j in qty for j in range(lo, hi + 1))):
             continue
         # a figure term holding no stated quantity (a name with a number: CAVE 16) is gold as a key term
         gold.update(range(lo, hi + 1))
@@ -6011,7 +6029,8 @@ def accent_plan(words: list[dict[str, Any]], terms: list[str] | None) -> tuple[s
             runs[-1].append(j)
         else:
             runs.append([j])
-    spans = [sp for sp in spans if not sp[2] or not any(j in qty for j in range(sp[0], sp[1] + 1))] + [
+    spans = [sp for sp in spans if sp[2] is not None and (
+        not sp[2] or not any(j in qty for j in range(sp[0], sp[1] + 1)))] + [
         (r[0], r[-1], True) for r in runs]
     hedges: dict[int, int] = {}
     for lo, _, _ in spans:   # an attribution hedge (POSSIBLY THE PHRYGIANS) goes with its term, after one article

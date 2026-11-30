@@ -111,6 +111,18 @@ def test_the_clip_sets_during_world_war_two_whole_two_rungs_under_and_records_th
     assert [e["steps"] for e in clip["row_rung"] if e["text"] == "During World War Two"] == [2]
 
 
+def test_the_build_record_lists_each_stepped_burst_with_its_steps(tmp_path):
+    """build_subtitles' reading-rate record (the review card and the corpus read it) carries clip_size.row_rung."""
+    text = ("Engineers dug deep tunnels under the busy harbour city during the long siege that summer. During World "
+            "War Two, partisans hid there for months while soldiers searched the streets above them.")
+    comp = vc.VideoComposer()
+    comp.build_subtitles(_timed(text, 0.5), tmp_path / "c.ass")
+    cs = comp.last_reading_rate["clip_size"]
+    assert [(e["text"], e["px"], e["steps"]) for e in cs["row_rung"]] == [
+        ("During World War Two", vc.CAPTION_BOND_MIN_SIZE, 2)]
+    assert cs["rows"]["lone_function"] == [] and cs["row_rule"] == vc.ROW_RULE
+
+
 def test_a_row_end_comma_that_is_not_drawn_exempts_nothing():
     """Lander ruling 3 (round 2): ACROSS, / THOUGH SATELLITE draws ACROSS alone (a row-end comma is not drawn), so it
     is a function word alone; a drawn question mark still closes the word."""

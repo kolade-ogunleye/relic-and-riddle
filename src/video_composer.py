@@ -7762,7 +7762,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                                and _clip_form(tuple(str(w.get("word", "")) for w in p), up) is None][:12],
                     "under": list(clip["under"]), "no_legal_form": list(clip["no_legal_form"]),
                     "two_line": list(clip.get("two_line") or []), "rule": clip["rule"],
-                    "forced_rung": list(clip.get("forced_rung") or [])}
+                    "forced_rung": list(clip.get("forced_rung") or []),
+                    # freeze cycle 7 (ROW_RULE): each burst set under the clip's size by the row rule, with its steps,
+                    # and the drawn rows that still leave a function word or a short word alone
+                    "row_rung": list(clip.get("row_rung") or []), "rows": dict(clip.get("rows") or {}),
+                    "row_rule": clip.get("row_rule", ROW_RULE)}
             else:
                 clip_px = caption_clip_size(fits)
                 held = [min(f, clip_px) for f in fits]

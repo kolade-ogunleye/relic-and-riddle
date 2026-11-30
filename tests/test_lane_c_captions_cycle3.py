@@ -332,11 +332,15 @@ def _paced(text: str) -> list[dict]:
 def test_a_figure_group_held_whole_leaves_no_never_end_burst_end_before_or_after_it(text, burst):
     phrases = vc.caption_phrases(_paced(text), None, False)
     texts = [" ".join(w["word"] for w in p) for p in phrases]
-    assert vc.never_end_bursts(phrases) == [], texts          # the never-end rule holds
+    # freeze cycle 7 round 3 (review SR5, lander ruling 2026-11-29): an auxiliary is a never-end word now; MAY BE before
+    # a figure group held whole has no burst within the caps that takes it, so TUNNELS MAY BE ends on it, recorded
+    # (was: no never-end burst; BE was not in the set)
+    allowed = ["tunnels may be"] if burst == "old," else []
+    assert vc.never_end_bursts(phrases) == allowed, texts     # the never-end rule holds, its one residual recorded
     assert vc.figure_split_cuts(phrases) == [], texts         # and the group is never cut
     assert burst in texts, texts
     rec = vc.reading_rates(phrases, vc.burst_timings(phrases))
-    assert rec["never_end"] == [] and rec["figure_split"] == []
+    assert rec["never_end"] == allowed and rec["figure_split"] == []
     for p in phrases:   # the lead-in rides the group's own two-line form, each line within one burst's caps
         ws = [w["word"] for w in p]
         if vc._figure_group_over_caps(ws):

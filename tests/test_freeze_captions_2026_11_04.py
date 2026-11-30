@@ -1798,6 +1798,10 @@ GATE_FORCED = {
     # 16:9 burst holds it whole (THE ROOM | WAS MOST LIKELY INCINERATED | WHEN ...; was CONCLUDE | THE, LIKELY |)
     ("run:amber_room_heist", "16:9", "room", "was"): ("group", "HEAD's MOST | LIKELY"),
     ("run:amber_room_heist", "16:9", "incinerated", "when"): ("group", "HEAD's MOST | LIKELY"),
+    # freeze cycle 7 round 3 (review F4 + SR5, lander ruling 2026-11-29): a subject pronoun, an auxiliary or a
+    # preposition-like AS ends no burst mid-sentence; HEAD ended these bursts on IT and on AS, so the cut moves
+    ("run:voynich_manuscript", "9:16", "acquired", "it"): ("never_end", "HEAD's burst ended on IT"),
+    ("wieliczka_salt_mine", "9:16", "designated", "as"): ("never_end", "HEAD's burst ended on a closed word"),
     ("run:voynich_manuscript", "9:16", "common", "word"): ("never_end", "HEAD's burst ended on MOST"),
     ("run:richat_structure_sahara_eye", "cues", "situated", "near"): ("never", "HEAD's cue ended on NEAR"),
     # lane C cycle 1 (N2, RUBRIC TY2 "a value never split from its unit"): a figure and its unit hold on every burst
@@ -2107,7 +2111,10 @@ def test_m1_pre_modifiers_and_proper_modifiers():
     # (was: no burst ends on POLISH or BRITISH)
     # lander ruling 2026-11-26 (round 4, delivered phrasing): NAMED AFTER POLISH BOOK | DEALER WILFRID VOYNICH, (the burst holds the
     # whole name; was the builder's IS NAMED AFTER POLISH | BOOK DEALER)
-    assert "NAMED AFTER POLISH BOOK" in voy and any(t.startswith("DEALER WILFRID VOYNICH") for t in voy), voy
+    # freeze cycle 7 round 3 (review SR5, lander ruling 2026-11-29): no burst ends on the auxiliary IS, so NAMED goes
+    # with THE MANUSCRIPT IS (was THE MANUSCRIPT IS | NAMED AFTER POLISH BOOK)
+    assert "THE MANUSCRIPT IS NAMED" in voy and "AFTER POLISH BOOK" in voy, voy
+    assert any(t.startswith("DEALER WILFRID VOYNICH") for t in voy), voy
     # soft (M1): AMERICAN AND BRITISH | MILITARY CRYPTOGRAPHERS stays, every split avoiding it leaves a lone word
     # lane C cycle 4 (lander ruling 2026-11-25): in the gated phrasing; it draws AMERICAN / AND BRITISH (a one-word
     # line), so the LINE_RULE pass then splits it, recorded (test_lane_c_cycle4_line_rule.py)

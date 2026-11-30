@@ -294,12 +294,6 @@ def roles(words: Sequence[str], seam: int | None) -> list[str]:
     """Each word's role: before the seam PLAIN; from it, the opening function words LEAD, the rest ACCENT; a stated
     quantity FIGURE wherever it stands (ruling 3)."""
     out = [PLAIN] * len(words)
-    figures_here = _figure_words(words)
-    if figures_here or quantity_elsewhere():
-        # freeze cycle 7 round 3 (review F2, lander ruling: one gold event per heading): a stated quantity is the gold
-        # event (operator R8 #8), so a payoff accent beside one goes bone (TWO MILLENNIA / STILL STANDING: the figure
-        # gold, the accent line bone)
-        seam = None
     if seam is not None and 0 <= seam < len(words):
         k = seam
         while k < len(words) and is_function(words[k]):
@@ -314,7 +308,13 @@ def roles(words: Sequence[str], seam: int | None) -> list[str]:
     for i in _qualifier_words(words):   # ruling 8: a quantity's qualifiers stay bone, in a payoff run too
         if out[i] == ACCENT:
             out[i] = LEAD
-    for i in _figure_words(words):
+    figures_here = _figure_words(words)
+    if figures_here or quantity_elsewhere():
+        # freeze cycle 7 round 3 (review F2, lander ruling: one gold event per heading): a stated quantity is the gold
+        # event (operator R8 #8), so a payoff accent beside one goes bone (TWO MILLENNIA / STILL STANDING: the figure
+        # gold, the accent line bone)
+        out = [PLAIN if r == ACCENT else r for r in out]
+    for i in figures_here:
         out[i] = FIGURE
     return out
 

@@ -3947,6 +3947,7 @@ class CountryName:
     ink: float
     halo: float
     rows: tuple[tuple[str, tuple[float, float]], ...] = ()   # a name set on two rows: each row and its centre
+    plate: bool = False   # freeze cycle 7 (R2): set in its fill on the overlay rule's held INK plate, bone on it
 
 
 @dataclass(frozen=True)
@@ -4473,6 +4474,16 @@ def country_name(rest: Image.Image, name: str, spot: CountrySpot, rings: list[li
                         log.info("Map: the country's name in its fill at %.0f %% ink%s (%.2f:1 there).", 100 * ink,
                                  "" if sp is spot else ", re-placed inside its fill", plate.contrast)
                     return CountryName(text, sp.xy, font.size, fill, plate.box, True, ink, 0.0)
+        if label_boost("country") > 1.0:
+            # freeze cycle 7 (lander ruling R2): still short in its fill as INK type: the overlay-label rule's held INK
+            # plate, bone on it, in its fill (its own ground's step that no relief or scrim under it can undo), before it
+            # leaves its fill
+            for sp in spots:
+                font = get_font(brand.TEXT_FONT, sp.px, weight=600)
+                pl = _home_plate(rest, sp.xy, text, font, need)
+                if pl is not None:
+                    log.info("Map: the country's name on a held plate in its fill (%.2f:1 there).", pl.contrast)
+                    return CountryName(text, sp.xy, font.size, brand.BONE, pl.box, True, 1.0, 0.0, (), True)
         log.info("Map: no ink reaches %.1f:1 for the country's name in its fill; set outside it.", brand.TEXT_CONTRAST)
         spot2 = country_spot(text, rings, home, land, anchor, label, keep_out, obstacles, width, height, True, ids)
         if spot2 is None:
@@ -4492,8 +4503,23 @@ def country_plates(rest: Image.Image, cn: CountryName) -> list[tuple[str, TextPl
             for j, (r, xy) in enumerate(cn.rows)]
 
 
+def _home_plate(rest: Image.Image, xy, text: str, font, target: float) -> TextPlate | None:
+    """The home's name on the overlay-label rule's held INK plate (typography.plan_label, step ("plate", 0)), bone on
+    it, planned to `target`; None where it does not reach it."""
+    from .brand_system import tok
+    from .typography import plan_label
+    plates, rec = plan_label(rest, [(xy, text, font, "mm", font.size * COUNTRY_TRACK)], (brand.BONE,),
+                             target=min(target, 21.0), halo_px=tok("place.halo_px"), halo_max=tok("place.halo_max"),
+                             only=("plate", 0))
+    return plates[0] if rec.get("shown") and plates else None
+
+
 def country_plate(rest: Image.Image, cn: CountryName) -> TextPlate:
     font = get_font(brand.TEXT_FONT, cn.px, weight=600)
+    if cn.plate:   # freeze cycle 7 (R2): the held plate in its fill
+        got = _home_plate(rest, cn.xy, cn.text, font, boosted_target("country", brand.TEXT_CONTRAST))
+        if got is not None:
+            return got
     if cn.inside:
         return plan_text(rest, cn.xy, cn.text, font, cn.fill, "mm", track=font.size * COUNTRY_TRACK, halo_px=0)
     return plan_text(rest, cn.xy, cn.text, font, cn.fill, "mm", track=font.size * COUNTRY_TRACK,   # M2: from none

@@ -2653,6 +2653,17 @@ def place_plate_set(rest: Image.Image, labels: Sequence[Sequence[tuple[tuple[flo
     if set_rec and not set_rec.get("uniform"):
         log.warning("Map place labels: %s; each label keeps its own step %s.", set_rec.get("reason"),
                     set_rec.get("own_steps"))
+    if math.inf > max(boosted, default=1.0) > 1.0:
+        # c7 round 3 (ruling B3): a raised target steers the step but never decides whether a label is drawn: one no
+        # step carries at its raised target takes the rule's held INK plate at the gate itself (its delivered frame
+        # then judges it)
+        from .typography import plan_label
+        for j, (m_, (plates_, rec_)) in enumerate(zip(members, planned)):
+            if not rec_["shown"]:
+                got_ = plan_label(m_["ground"], m_["rows"], m_["colours"], target=brand.TEXT_CONTRAST,
+                                  halo_px=m_["halo_px"], halo_max=m_["halo_max"], only=("plate", 0))
+                if got_[1].get("shown"):
+                    planned[j] = got_
     out = []
     for rows, (plates, rec) in zip(labels, planned):
         if not rec["shown"]:
@@ -3950,6 +3961,7 @@ class CountryName:
     halo: float
     rows: tuple[tuple[str, tuple[float, float]], ...] = ()   # a name set on two rows: each row and its centre
     plate: bool = False   # freeze cycle 7 (R2): set in its fill on the overlay rule's held INK plate, bone on it
+    offground: bool = False   # round 3 (R3): set off its own ground over other land (a microstate), with its leader
 
 
 @dataclass(frozen=True)
@@ -4243,7 +4255,7 @@ def country_outside_place(name: str, home: BoolArray | None, anchor: tuple[float
                           width: int, height: int, aim: tuple[float, float] | None = None,
                           land: BoolArray | None = None, label: Box | None = None,
                           ids: tuple["npt.NDArray[np.uint16]", int] | None = None,
-                          px: int | None = None, rows: Sequence[str] | None = None
+                          px: int | None = None, rows: Sequence[str] | None = None, over_land: bool = False
                           ) -> tuple[tuple[float, float], Box] | None:
     """The name set outside its fill (A.4 fallback). Round 15 (coordinator directive 2, LEADER OR DROP): only over
     open water: its box, grown COUNTRY_OUT_AIR, on no land of any size (the home's or any other: the tiers that let
@@ -4253,7 +4265,10 @@ def country_outside_place(name: str, home: BoolArray | None, anchor: tuple[float
     COUNTRY_LABEL_AIR from the site's label and MARKER_LABEL_CLEAR from `obstacles`. Of those places the one
     nearest the home's ground, then nearest `aim`; it is drawn with a leader to that ground (ground_leader). None
     where no place is. `ids` is unused (kept for callers). O(w h) over a 6 px grid, each box tested in O(1) on
-    summed-area tables. `px`: the size (COUNTRY_OUT_PX by default)."""
+    summed-area tables. `px`: the size (COUNTRY_OUT_PX by default). `over_land` (freeze cycle 7 round 3, lander ruling
+    R3: a home whose name has no place in its own ground nor on open water beside it): off its own ground over any
+    land too (the home's ground and COUNTRY_OUT_AIR round it still kept clear, the third-land-nearer rule waived: the
+    leader and the label's held plate say whose it is)."""
     import cv2
     import numpy as np
     tall = height > width
@@ -4273,6 +4288,8 @@ def country_outside_place(name: str, home: BoolArray | None, anchor: tuple[float
     has_home = home is not None and bool(np.asarray(home).any())
     if has_home:
         ground |= np.asarray(home, bool)
+    if over_land:
+        ground = np.asarray(home, bool).copy() if has_home else np.zeros((height, width), bool)
     ii_land = _integral(cv2.dilate(ground.astype(np.uint8), disc) > 0)
     if has_home:
         h8 = np.asarray(home, bool)
@@ -4312,7 +4329,7 @@ def country_outside_place(name: str, home: BoolArray | None, anchor: tuple[float
                         continue
                     if LEADER_TOUCH_PX * k <= dh < LEADER_MIN_PX * k:
                         continue                       # round 16: its leader would be a stub; touching or clear
-                    if d_other is not None and box_min(d_other, b) + NAME_NEARER_PX * k < dh:
+                    if not over_land and d_other is not None and box_min(d_other, b) + NAME_NEARER_PX * k < dh:
                         continue                       # other land nearer than its own: it would read as its
                 else:
                     dh = math.dist((x, y), anchor)
@@ -4526,8 +4543,20 @@ def country_plate(rest: Image.Image, cn: CountryName) -> TextPlate:
             return got
     if cn.inside:
         return plan_text(rest, cn.xy, cn.text, font, cn.fill, "mm", track=font.size * COUNTRY_TRACK, halo_px=0)
-    return plan_text(rest, cn.xy, cn.text, font, cn.fill, "mm", track=font.size * COUNTRY_TRACK,   # M2: from none
-                     target=boosted_target("country", brand.PLACE_TARGET), halo_px=21)
+    if label_rung("country") >= HOME_OUT_PLATE_RUNG:
+        # round 3 (lander ruling R3): outside its fill and short on its delivered frame on its deepest halo: the held
+        # INK plate, bone on it, at the same size, at the gate (its delivered frame judges it; short there, declined)
+        got = _home_plate(rest, cn.xy, cn.text, font, brand.TEXT_CONTRAST)
+        if got is not None:
+            got.rung = HOME_OUT_PLATE_RUNG
+            return got
+    pl = plan_text(rest, cn.xy, cn.text, font, cn.fill, "mm", track=font.size * COUNTRY_TRACK,   # M2: from none
+                   target=boosted_target("country", brand.PLACE_TARGET), halo_px=21)
+    pl.rung = HOME_OUT_PLATE_RUNG - 1    # outside on its halo: the held plate is the rung left (next_boosts)
+    return pl
+
+
+HOME_OUT_PLATE_RUNG = 4   # round 3 (R3): the home's name outside its fill on the held plate, after its deepest halo
 
 
 def _italic_mask(text: str, font: FreeTypeFont, track: float, slant: float = 0.21) -> Image.Image:
@@ -4624,7 +4653,8 @@ def marine_in_view(width: int, height: int, from_frame: Callable[[float, float],
 def water_labels(width: int, height: int, from_frame: Callable[[float, float], tuple[float, float]],
                  land: BoolArray, keep_out: Sequence[Box], avoid: BoolArray | None = None,
                  to_frame: Callable[[float, float], tuple[float, float]] | None = None,
-                 site: tuple[float, float] | None = None) -> list[WaterLabel]:
+                 site: tuple[float, float] | None = None,
+                 dropped: list[tuple[str, str]] | None = None) -> list[WaterLabel]:
     """At most WATER_MAX water bodies named where they are in view (E): Montserrat 500 WATER_PX, tracked
     WATER_TRACK, set oblique (on two rows where one does not fit). Round 11 (coordinator directive 1): each body is
     Natural Earth's own marine polygon (marine_in_view), named only where its whole name lies on its own polygon,
@@ -4633,7 +4663,9 @@ def water_labels(width: int, height: int, from_frame: Callable[[float, float], t
     name's proportions and kept off every word; where that place does not hold the name, the most open grid place
     of the body's own water that does. The bodies showing the most water first; one with no place is not named
     (logged), and with no marine file none is (geo logs it). `from_frame` / `to_frame`: a frame point's
-    (lon, lat) on the resting view and back (to_frame fitted from from_frame where not given: an affine view)."""
+    (lon, lat) on the resting view and back (to_frame fitted from from_frame where not given: an affine view).
+    `dropped` (round 3, ruling N10: every drop recorded) collects (name, reason) for each body in view left unnamed;
+    the caller records them once its framing is final (record_water_drops)."""
     import cv2
     import numpy as np
     tall = height > width
@@ -4675,6 +4707,8 @@ def water_labels(width: int, height: int, from_frame: Callable[[float, float], t
         elif n and m["scalerank"] <= 3:     # round 13 (review: Suez 9:16 left the Red Sea unnamed, unlogged)
             log.info("Map: %s is in view, but its open water in the graphics box (%d px2, %d wanted) is too little "
                      "for its name; not named.", m["name"], n, round(floor))
+            if dropped is not None:
+                dropped.append((str(m["name"]), "its open water in the graphics box is too little for its name"))
     scored.sort(key=lambda t: (t[5] > reach, t[5] if t[5] <= reach else 0.0, -t[0]))
     step = max(4, round(WATER_STEP * k))
     out: list[WaterLabel] = []
@@ -4753,41 +4787,117 @@ def water_labels(width: int, height: int, from_frame: Callable[[float, float], t
         elif geo_fault:
             log.info("Map: %s is in view but no place for its name lies wholly on its own water (last refused: %s); "
                      "not named.", name, geo_fault[0])
+            if dropped is not None:
+                dropped.append((str(name), f"no place for its name lies wholly on its own water ({geo_fault[0]})"))
         else:
             log.info("Map: %s is in view but its own water holds no place for its name; not named.", name)
+            if dropped is not None:
+                dropped.append((str(name), "its own water in the graphics box holds no place for its name"))
     return out
 
 
+WATER_NAME_RULE = "a map names the seas in view on their own water (round 11)"
+MAP_BASE_NAME_RULE = "a map's base names its neighbours by adjacency, each reading on its own ground (rounds 4 and 9)"
+
+
+def record_water_drops(surface: str, dropped: Sequence[tuple[str, str]], drawn: set[str] | None = None) -> None:
+    """Round 3 (ruling N10): each sea in view the map left unnamed (water_labels' `dropped`), on the ledger when one is
+    open (yield_part), unless it is drawn after all (`drawn`, upper-case names)."""
+    for name, why in dropped:
+        if drawn is None or name.upper() not in drawn:
+            yield_part(surface, f"{NAME_ELEMENT['water']} {name.upper()}", WATER_NAME_RULE, why)
+
+
+# Freeze cycle 7, round 3 (lander ruling B3, 2026-11-30: a sea's name dropped once its raised target was out of reach,
+# with no ledger row). A sea's name meets the 4.5:1 gate on its DELIVERED frame; the target it is planned to on the
+# frame as drawn is the gate itself (a raised target never decides whether it is drawn). Its ladder, least intrusive
+# first: its opacity (WATER_ALPHA up to full), full opacity, its halo, its DEEPEST halo, the overlay rule's held INK
+# plate. Each plan draws the first rung at or above the label's floor that measures the gate as drawn (the plate
+# where none does); a rung short on the delivered frame raises the floor past it (next_boosts: WATER_RUNG_NEXT), so the
+# delivered measure decides each rung; short on the plate, it is withheld and recorded (record_withheld_labels).
+WATER_RUNGS = ("opacity", "full", "halo", "deepest halo", "plate")
+WATER_RUNG_NEXT = {0: 1, 1: 3, 2: 3, 3: 4}   # full opacity, then the deepest halo, then the plate (ruling B3)
+
+
+def label_rung(key: str) -> int:
+    """A label's ladder floor on this render (the rung its delivered frame left it at; 0 unraised)."""
+    v = (_LABEL_BOOST.get() or {}).get(key)
+    return int(v[4]) if v and len(v) > 4 and v[4] is not None else 0
+
+
 def water_plate(rest: Image.Image, wl: WaterLabel) -> tuple[Image.Image, "_MaskPlate"] | None:
-    """The sea's name drawn on `rest` at WATER_ALPHA, raised (logged) until it measures brand.TEXT_CONTRAST:
-    (the frame with it drawn, its measured _MaskPlate), or None where no opacity does."""
-    need = boosted_target(f"water_{wl.name}", brand.TEXT_CONTRAST)   # freeze cycle 7 (M1)
-    for alpha in (WATER_ALPHA, 0.85, 1.0):
-        im = rest.copy()
-        im.paste(brand.WATER_FILL, wl.origin, wl.mask.point(lambda v, a=alpha: int(v * a)))
-        plate = _MaskPlate(wl.name.upper(), wl.mask, wl.origin, brand.WATER_FILL, im)
-        plate.halo = 0.0     # freeze cycle 7: a sea's name is drawn with no halo (its record said MAP_NAME_HALO)
-        if plate.contrast is not None and plate.contrast >= need:
-            if alpha > WATER_ALPHA:
-                log.info("Map: %s at %.0f %% to measure %.1f:1.", wl.name, 100 * alpha, brand.TEXT_CONTRAST)
-            plate.alpha = alpha
-            return im, plate
-    # freeze cycle 7 (lander ruling R2): at full opacity and still short, the halo comes back before the name is let go
-    from .brand_system import tok
+    """The sea's name drawn on `rest` on the first rung of its ladder (WATER_RUNGS) at or above its floor
+    (label_rung) that measures brand.TEXT_CONTRAST as drawn, else on the held INK plate (its delivered frame judges it):
+    (the frame with it drawn, its measured _MaskPlate, `rung` set); None only where it is withheld (math.inf), which
+    record_withheld_labels records."""
+    key = f"water_{wl.name}"
+    if label_boost(key) == math.inf:
+        return None
+    floor = label_rung(key)
+    need = brand.TEXT_CONTRAST
+    from .brand_system import scaled, tok
+    from .typography import LabelBacking
+
+    def done(im, plate, rung):
+        plate.rung = rung
+        if rung > 0:
+            log.info("Map: %s on its %s (%s) to measure %.1f:1%s.", wl.name, WATER_RUNGS[rung],
+                     f"{100 * plate.alpha:.0f} %" if rung < 2 else f"halo {plate.halo:.2f}" if rung < 4 else "held",
+                     need, f" (floor {WATER_RUNGS[floor]})" if floor else "")
+        return im, plate
+    if floor <= 1:
+        for alpha in ((WATER_ALPHA, 0.85, 1.0) if floor == 0 else (1.0,)):
+            im = rest.copy()
+            im.paste(brand.WATER_FILL, wl.origin, wl.mask.point(lambda v, a=alpha: int(v * a)))
+            plate = _MaskPlate(wl.name.upper(), wl.mask, wl.origin, brand.WATER_FILL, im)
+            plate.halo, plate.alpha = 0.0, alpha
+            if plate.contrast is not None and plate.contrast >= need:
+                return done(im, plate, 0 if alpha < 1.0 else 1)
     step = float(tok("halo.step"))
     px = max(12, round(wl.mask.height / 1.3))
-    for d in sorted({round(min(MAP_NAME_HALO, j * step), 4) for j in range(1, int(MAP_NAME_HALO / step) + 2)}):
-        im = rest.copy()
-        halo = _name_halo(wl.mask, px, d)
-        im.paste(brand.INK, wl.origin, halo)
-        im.paste(brand.WATER_FILL, wl.origin, wl.mask)
-        plate = _MaskPlate(wl.name.upper(), wl.mask, wl.origin, brand.WATER_FILL, im)
-        plate.halo, plate.halo_mask, plate.alpha = d, halo, 1.0
-        if plate.contrast is not None and plate.contrast >= need:
-            log.info("Map: %s at full opacity on a %.2f halo to measure %.1f:1.", wl.name, d, need)
-            return im, plate
-    log.info("Map: %s under %.1f:1 at full opacity on its deepest halo; not named.", wl.name, need)
-    return None
+    depths = sorted({round(min(MAP_NAME_HALO, j * step), 4) for j in range(1, int(MAP_NAME_HALO / step) + 2)})
+    if floor >= 3:
+        depths = depths[-1:]
+    if floor <= 3:
+        for d in depths:
+            im = rest.copy()
+            halo = _name_halo(wl.mask, px, d)
+            im.paste(brand.INK, wl.origin, halo)
+            im.paste(brand.WATER_FILL, wl.origin, wl.mask)
+            plate = _MaskPlate(wl.name.upper(), wl.mask, wl.origin, brand.WATER_FILL, im)
+            plate.halo, plate.halo_mask, plate.alpha = d, halo, 1.0
+            if plate.contrast is not None and plate.contrast >= need:
+                return done(im, plate, 3 if d >= MAP_NAME_HALO else 2)
+    # the held INK plate (the overlay-label rule's plate, typography.LabelBacking): the rung no ground under it undoes
+    pad = float(tok("plate.label_pad")) * px
+    x0, y0 = wl.origin
+    bb = wl.mask.getbbox() or (0, 0, wl.mask.width, wl.mask.height)
+    backing = LabelBacking((x0 + bb[0] - pad, y0 + bb[1] - pad, x0 + bb[2] + pad, y0 + bb[3] + pad), rest.size,
+                           float(tok("plate.held")), scaled(tok("plate.radius"), rest.size[0]))
+    im = backing.draw(rest.copy())
+    im.paste(brand.WATER_FILL, wl.origin, wl.mask)
+    plate = _MaskPlate(wl.name.upper(), wl.mask, wl.origin, brand.WATER_FILL, im)
+    plate.halo, plate.alpha, plate.backing = 0.0, 1.0, backing
+    if plate.contrast is None or plate.contrast < need:
+        log.info("Map: %s under %.1f:1 even on the held plate (%.2f:1); its delivered frame withholds it.", wl.name,
+                 need, plate.contrast or 0.0)
+    return done(im, plate, 4)
+
+
+def water_box(w_: WaterLabel, pl: Any) -> Box:
+    """The box a sea's name holds on the frame: its ink box, or its held plate's where it is drawn on one."""
+    b = getattr(pl, "backing", None)
+    return tuple(float(v) for v in b.box) if b is not None else w_.box
+
+
+def draw_water(im: Image.Image, w_: WaterLabel, pl: Any, a_w: float) -> None:
+    """A sea's name drawn on a frame (in place) at its fade `a_w`, on its rung: its plate or its halo, then its type."""
+    b = getattr(pl, "backing", None)
+    if b is not None:
+        im.paste(b.draw(im, a_w))
+    elif getattr(pl, "halo_mask", None) is not None:   # c7 R2: the sea name's halo, where it came back
+        im.paste(brand.INK, w_.origin, pl.halo_mask.point(lambda v, a=a_w: int(v * a)))
+    im.paste(brand.WATER_FILL, w_.origin, w_.mask.point(lambda v, a=a_w * pl.alpha: int(v * a)))
 
 
 @dataclass(frozen=True)
@@ -5264,10 +5374,30 @@ def neighbour_plates(rest: Image.Image, names: Sequence[NeighbourName]) -> list[
         pitch = round(font.size * 1.25)
         top = nb.xy[1] - pitch * (len(nb.rows) - 1) / 2
         key = f"neighbour_{nb.name.upper()}"
+        if label_rung(key) >= NEIGHBOUR_PLATE_RUNG:
+            # c7 round 3 (ruling B3): short on its delivered frame on its deepest halo: the overlay rule's held INK
+            # plate, at the gate (its delivered frame judges it; short there, it is withheld and recorded)
+            from .brand_system import tok
+            from .typography import plan_label
+            rows_ = [((nb.xy[0], top + pitch * j), r, font, "mm", 0) for j, r in enumerate(nb.rows)]
+            got, rec = plan_label(rest, rows_,
+                                  (brand.MAP_NAME,), target=brand.TEXT_CONTRAST, halo_px=tok("place.halo_px"),
+                                  halo_max=tok("place.halo_max"), only=("plate", 0))
+            if rec.get("shown") and got:
+                for pl in got:
+                    pl.rung = NEIGHBOUR_PLATE_RUNG
+                    out.append((key, pl))
+                log.info("Map: %s on the held plate (%.2f:1 as drawn).", nb.name.upper(), rec.get("contrast") or 0.0)
+                continue
         for j, r in enumerate(nb.rows):
-            out.append((key, _plan_thin(rest, (nb.xy[0], top + pitch * j), r, font, brand.MAP_NAME, "mm",
-                                        halo_px=21, target=boosted_target(key, brand.PLACE_TARGET))))
+            pl = _plan_thin(rest, (nb.xy[0], top + pitch * j), r, font, brand.MAP_NAME, "mm",
+                            halo_px=21, target=boosted_target(key, brand.PLACE_TARGET))
+            pl.rung = NEIGHBOUR_PLATE_RUNG - 1   # its halo: the plate is the rung left (next_boosts)
+            out.append((key, pl))
     return out
+
+
+NEIGHBOUR_PLATE_RUNG = 4   # a close-up name's held plate, after its deepest halo (WATER_RUNGS' numbering)
 
 
 SCALE_NAME_AIR = 56            # round 10 (review): px a neighbour's name keeps from the scale bar's box
@@ -5712,8 +5842,8 @@ def measure_scaled(plate: Any, im: Image.Image, size: tuple[int, int]) -> float 
 
 def delivered_shortfalls(frame: Image.Image, plates: Sequence[tuple[str, Any]],
                          views: list[tuple[str, Image.Image]] | None = None) -> dict[str, tuple[float, str, float]]:
-    """{label: (its lowest ratio, the view, its ratio on the frame as drawn)} for each plate under
-    brand.TEXT_CONTRAST on any delivered view."""
+    """{label: (its lowest ratio, the view, its ratio on the frame as drawn, its ladder rung or None)} for each plate
+    under brand.TEXT_CONTRAST on any delivered view (a sea's name carries its rung: WATER_RUNGS)."""
     views = delivered_views(frame) if views is None else views
     out: dict[str, tuple[float, str, float]] = {}
     for name, plate in plates:
@@ -5723,7 +5853,7 @@ def delivered_shortfalls(frame: Image.Image, plates: Sequence[tuple[str, Any]],
         for vname, im in views:
             r = measure_scaled(plate, im, frame.size)
             if r is not None and r < brand.TEXT_CONTRAST and (name not in out or r < out[name][0]):
-                out[name] = (float(r), vname, float(drawn if drawn is not None else r))
+                out[name] = (float(r), vname, float(drawn if drawn is not None else r), getattr(plate, "rung", None))
     return out
 
 
@@ -5741,6 +5871,19 @@ def next_boosts(boosts: dict[str, tuple], short: dict[str, tuple], last_round: b
         if n == LABEL_REPLAN_MAX - 1 and name.startswith(("neighbour_", "water_", "country")):
             # lander ruling R2: before a name is withheld (or, the home's, the map declined), its halo at its deepest
             need = max(need, HALO_DEEPEST_BOOST)
+        if name.startswith("water_"):
+            # round 3 (ruling B3): a sea's name climbs its ladder by its delivered measure: the rung it was drawn on
+            # (else its last floor) gives the next floor; short on the plate, it is withheld (recorded)
+            prev = tuple(out.get(name, ()))
+            drawn_rung = sh[3] if len(sh) > 3 and sh[3] is not None else (prev[4] if len(prev) > 4 else 0)
+            nxt = WATER_RUNG_NEXT.get(int(drawn_rung))
+            out[name] = (math.inf if last_round or nxt is None else need, r, view, n + 1, nxt)
+            continue
+        if (name.startswith(("neighbour_", "country")) and n >= LABEL_REPLAN_MAX and not last_round and len(sh) > 3
+                and sh[3] == NEIGHBOUR_PLATE_RUNG - 1):
+            # round 3 (ruling B3): a close-up name short on its deepest halo takes the held plate before it is withheld
+            out[name] = (need, r, view, n + 1, NEIGHBOUR_PLATE_RUNG)
+            continue
         f = math.inf if last_round or n >= LABEL_REPLAN_MAX else need
         out[name] = (f, r, view, n + 1)
     return out
@@ -5813,7 +5956,8 @@ def write_label_masks(out: Path, plates: Sequence[tuple[str, Any]]) -> None:
         buf = io.BytesIO()
         Image.fromarray(np.asarray(plate.glyphs, np.uint8)).save(buf, "PNG")
         rows.append({"name": name, "text": plate.text, "fill": [int(v) for v in plate.fill],
-                     "origin": [int(v) for v in plate.origin], "mask": base64.b64encode(buf.getvalue()).decode()})
+                     "origin": [int(v) for v in plate.origin], "mask": base64.b64encode(buf.getvalue()).decode(),
+                     **({"rung": int(plate.rung)} if getattr(plate, "rung", None) is not None else {})})
     try:
         Path(str(out) + LABEL_MASKS).write_text(json.dumps({"labels": rows}), encoding="utf-8", newline="\n")
     except OSError as e:   # a record for the slide's check: the slide then has nothing to re-measure (logged there)
@@ -6146,6 +6290,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     forms = [c_text] + [str(a_).upper() for a_ in (home or {}).get("short_names", [])
                         if geo.clean_name(str(a_)) and str(a_).upper() != c_text]
     spot = None
+    offground = False
     ids: tuple[npt.NDArray[np.uint16], int] | None = None
     comps_hl = (_components(home_f), _components(land_f))
     # round 16 (review 2: SPAIN set 430 px off Melilla on a leader to the Chafarinas, FRENCH POLYNESIA to Taha'a): a
@@ -6224,6 +6369,21 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             return _render_map(place, out, width, height, narration, open_sea, home_entity=home, resolved=True,
                                zoom=zoom if pan_zoom is None else pan_zoom, home_reason=home_reason,
                                marker_policy=style, view_shift=shift, home_pan=home_pan + 1, pan_zoom=pan_zoom)
+        offground = False
+        if spot is None:
+            # freeze cycle 7 round 3 (lander ruling R3): a home name with no place in its own ground nor on open water
+            # beside it (Monaco, Andorra, San Marino) is essential all the same: its ladder continues outside its
+            # ground over the land round it, at the outside name's own size, with a leader to its territory (its halo,
+            # then the held plate, judged on its delivered frame: country_plate); only then is the map declined
+            for form in forms:
+                off = country_outside_place(form, home_site, anchor, [column, *words[:2]], width, height,
+                                            None, land_f, lb, ids, over_land=True)
+                if off is not None:
+                    spot, c_text, offground = CountrySpot(off[0], off[1], floored(COUNTRY_OUT_PX * (
+                        1.0 if height > width else min(width / 1920, height / 1080)), width, height), False), form, True
+                    log.info("Map: the home's name %r has no place in its ground nor on open water; set off its ground "
+                             "over the land beside it, with its leader (R3).", form)
+                    break
         if spot is None:
             home_drop = "fits neither its own fill nor open water beside it" + (f" (last: {last_fault})"
                                                                                  if last_fault else "")
@@ -6234,7 +6394,8 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                         "a locator names its home (QF-20)", home_drop)
         if spot is not None:
             words.append(spot.box)
-            cname = CountryName(c_text, spot.xy, spot.px, brand.INK, spot.box, spot.inside, 0.0, 0.0, spot.rows)
+            cname = CountryName(c_text, spot.xy, spot.px, brand.INK, spot.box, spot.inside, 0.0, 0.0, spot.rows,
+                                offground=offground)
     import cv2
     # round 8 (review 4): the land borders are obstacles to the bar too (Narva's bar sat on Russia's): `borders` below
     # and the marker keeps the bar off by MARKER_SCALE_AIR more than the words do (Narva's bar sat 40 px under the
@@ -6260,8 +6421,9 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     globe_rest = island is not None or open_sea or home_share(land_f, get_text_box(width, height)) < LOCATOR_EMPTY_LAND
 
     from_frame = pv_frame.inverse
+    water_dropped: list[tuple[str, str]] = []
     wl = water_labels(width, height, from_frame, land_f, words + [sbl.box] + ([gbox] if gbox else []),
-                      to_frame=to_frame, site=anchor)
+                      to_frame=to_frame, site=anchor, dropped=water_dropped)
     reserved = tuple(box_to_base((b[0] - 16, b[1] - 16, b[2] + 16, b[3] + 16)) for b in words + [column])
     if spot is not None and not spot.inside:    # round 10 (review 2): no neighbour's name stacked on the home's
         reserved += (box_to_base(_grow(spot.box, COUNTRY_OUT_NB_AIR * k)),)
@@ -6345,8 +6507,14 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     # Neighbours' names under the measured-contrast rule (round 4): each name drawn into the base is measured on
     # the resting view, and the base is drawn again without any name under brand.TEXT_CONTRAST.
     names = _base_name_plates(labels, rest, final_view, width, height)
-    weak = {nm.text for nm in names if nm.contrast is not None
-            and nm.contrast < boosted_target(f"neighbour_{nm.text}", brand.TEXT_CONTRAST)}   # c7 M1: its boost
+    # c7 round 3 (ruling B3): its raised target steers its halo (least_name_halo) but never decides whether it is drawn:
+    # the gate does, and its delivered frame (a name withheld there is math.inf)
+    weak = {nm.text for nm in names if nm.contrast is not None and (
+        nm.contrast < brand.TEXT_CONTRAST or label_boost(f"neighbour_{nm.text}") == math.inf)}
+    # round 3 (ruling N10: every drop recorded): each name the base leaves out here, and why (recorded at the end,
+    # once the framing is final, unless the close-up names it after all)
+    base_drops: dict[str, str] = {t_: f"under the {brand.TEXT_CONTRAST}:1 gate where the base draws it, on its "
+                                      "deepest halo" for t_ in weak}
     if weak:
         base, labels = build(weak)
         rest = resting(base)
@@ -6373,6 +6541,8 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         if drop:
             log.info("Map: the base's name(s) %s give way to the home's neighbour(s) %s.", ", ".join(sorted(drop)),
                      ", ".join(missing_adj))
+            for t_ in drop:   # round 3 (N10: Rome's HUNGARY gave way to VATICAN, unrecorded)
+                base_drops.setdefault(t_, "it gave way to the home's unnamed neighbour(s) " + ", ".join(missing_adj))
             weak = set(weak) | drop
             base, labels = build(weak)
             rest = resting(base)
@@ -6400,6 +6570,8 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     if cname is not None and spot is not None:
         cname = country_name(rest, c_text, spot, rings, home_site, land_f, anchor, lb, [column], words[:2], width, height,
                              ids)
+        if cname is not None and offground:
+            cname = dataclasses.replace(cname, offground=True)
     # round 6 review: the neighbours the base leaves unnamed on the close-up, named on their own land in view
     # round 8: the names the frames draw that are still shown at rest count as named too (Zambia was named twice,
     # its frame-drawn name and a close-up name beside it)
@@ -6410,7 +6582,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     # island's locator inset); elsewhere it is gone before the pin lands and a name there fades in after it
     # (Pannonhalma's SLOVAKIA had its only room under the faded globe's corner)
     taken = [*words, _grow(sbl.box, max(0.0, SCALE_NAME_AIR - MARKER_LABEL_CLEAR) * k),
-             *([gbox] if gbox and globe_rest else []), *(w_.box for w_, _p in waters),
+             *([gbox] if gbox and globe_rest else []), *(water_box(w_, _p) for w_, _p in waters),
              *(nm.box for nm in names), *([cname.box] if cname else []), *rest_boxes]
     if cname is not None and not cname.inside:
         taken.append(_grow(cname.box, COUNTRY_OUT_NB_AIR * k))
@@ -6502,8 +6674,9 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             keep_w.append((w_, pl))
     waters = keep_w
     if cname is not None:
-        f_ = home_name_fault(cname.box, cname.inside, home_f if cname.inside else home_site, land_f, anchor, k,
-                             comps_hl if cname.inside else None)
+        # round 3 (R3): a name set off its ground over the land beside it is checked off its own ground only
+        f_ = home_name_fault(cname.box, cname.inside, home_f if cname.inside else home_site,
+                             None if cname.offground else land_f, anchor, k, comps_hl if cname.inside else None)
         checks.append(NameCheck("home", cname.text, cname.box, f_))
         if f_:
             cname = None
@@ -6559,6 +6732,11 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             continue                                      # named again on the close-up (round 10's far-name rule)
         yield_part(surface_of("map", out), f"{NAME_ELEMENT['neighbour']} {t_.upper()}",
                    "a map's names pass the name check (round 13)", f"its place on the base is {f_}")
+    record_water_drops(surface_of("map", out), water_dropped, {w_.name.upper() for w_, _p in waters})
+    for t_, why_ in sorted(base_drops.items()):   # round 3 (N10): every name the base left out, unless named after all
+        if t_.replace(" ", "").upper() in drawn_names or label_boost(f"neighbour_{t_.upper()}") == math.inf:
+            continue   # (one withheld for its delivered reading is recorded with that reason: record_withheld_labels)
+        yield_part(surface_of("map", out), f"{NAME_ELEMENT['neighbour']} {t_.upper()}", MAP_BASE_NAME_RULE, why_)
     region_text = [w_ for w_ in region_why if isinstance(w_, str)]
     if region_text:
         yield_part(surface_of("map", out), f"the region line {region_line(place)}", REGION_YIELD_RULE, region_text[-1])
@@ -6567,7 +6745,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     # of the content box first (furniture_scale_bar), never on a word, the pin, the home's outline or a coast; a thin
     # border inside a fill is crossed only where no place is clear of the borders (the quietest); else no bar, recorded
     named_boxes = [*words, (mb[0] - m_air, mb[1] - m_air, mb[2] + m_air, mb[3] + m_air), _union([lb, mb]),
-                   *(w_.box for w_, _p in waters), *(nm.box for nm in names), *(nb.box for nb in near_names),
+                   *(water_box(w_, _p) for w_, _p in waters), *(nm.box for nm in names), *(nb.box for nb in near_names),
                    *([cname.box] if cname else []), *([gbox] if gbox else []),
                    *((float(lab["box"][0]), float(lab["box"][1]), float(lab["box"][0] + lab["mask"].width),
                       float(lab["box"][1] + lab["mask"].height)) for lab in shown_rest)]
@@ -6590,6 +6768,13 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         for n_ in under:
             b_ = _LABEL_BOOST.get() or {}
             b_[n_] = (math.inf,) + tuple(b_.get(n_, (1.0, 0.0, ""))[1:])
+    if home is not None and c_text and cname is None and (names or shown_rest or near_names):
+        # freeze cycle 7 round 3 (lander ruling R3): a map that names the home's neighbours and not the home is a false
+        # impression; it is not drawn (the home's name had no place in its ground, beside it, or off it on its plate)
+        err = LayoutError(f"map declined: the home's name {c_text!r} is not drawn ({home_drop or 'no place'}) "
+                          "while its neighbours are named")
+        err.code = "map_home_label_refused"
+        raise err
     nb_after_globe = {f"neighbour_{n.name.upper()}" for n in near_names if gbox is not None and not globe_rest
                       and LayoutConstraintSolver.boxes_intersect(n.box, gbox, MARKER_LABEL_CLEAR * k)}
     if home is not None:
@@ -6639,6 +6824,11 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                                      target=boosted_target("approx", brand.PLACE_TARGET), halo_px=tok("place.halo_px"),
                                      halo_max=tok("place.halo_max"),
                                      **({"only": ("plate", 0)} if raised[0] >= 2 else {}))
+            if (not rec_ap.get("shown") or not got) and label_boost("approx") < math.inf:
+                # c7 round 3 (ruling B3): the raised target steers, the gate decides: the held plate at the gate
+                got, rec_ap = plan_label(ap_ground, [(ap_xy, "APPROX. LOCATION", f_ap, "ms", 4)], (brand.STONE_LT,),
+                                         target=brand.TEXT_CONTRAST, halo_px=tok("place.halo_px"),
+                                         halo_max=tok("place.halo_max"), only=("plate", 0))
             if not rec_ap.get("shown") or not got:
                 err = LayoutError(f"map declined: the site's qualifier 'APPROX. LOCATION' is under the "
                                   f"{brand.TEXT_CONTRAST}:1 gate on its delivered frame in every overlay-label step")
@@ -6730,9 +6920,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             a_w = _ease((t - t_pin) / 0.5)
             for w_, pl in waters:
                 if a_w > 0:
-                    if getattr(pl, "halo_mask", None) is not None:   # c7 R2: the sea name's halo, where it came back
-                        im.paste(brand.INK, w_.origin, pl.halo_mask.point(lambda v, a=a_w: int(v * a)))
-                    im.paste(brand.WATER_FILL, w_.origin, w_.mask.point(lambda v, a=a_w * pl.alpha: int(v * a)))
+                    draw_water(im, w_, pl, a_w)
             a_nb = _ease((t - (MAP_TRAVEL - 0.2)) / 0.4)    # the close-up's own neighbour names, once at rest
             a_nb_g = _ease((t - (GLOBE_OUT + GLOBE_OUT_S)) / 0.4)   # round 10: one where the globe was, after it
             for _n, pl in nb_plates:
@@ -14962,7 +15150,9 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     for leg in legs:
         ImageDraw.Draw(leg_m).line(leg, fill=255, width=ROUTE_LEG_W + 2 * ROUTE_LEG_CASE)
     leg_mask = np.asarray(leg_m) > 0
-    wl = water_labels(width, height, from_frame, land_f, route_words, avoid=leg_mask, to_frame=to_frame_r)
+    water_dropped_r: list[tuple[str, str]] = []
+    wl = water_labels(width, height, from_frame, land_f, route_words, avoid=leg_mask, to_frame=to_frame_r,
+                      dropped=water_dropped_r)
     words += tuple(((w_.box[0] - 12) * scale, (w_.box[1] - 12) * scale, (w_.box[2] + 12) * scale,
                     (w_.box[3] + 12) * scale) for w_ in wl)
     if gbox:
@@ -15126,6 +15316,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
                         c_.box[0], c_.box[1], c_.fault)
             record_name_check(surface_of("route", out), c_)
     LAST_NAME_CHECKS[:] = r_checks
+    record_water_drops(surface_of("route", out), water_dropped_r, {w_.name.upper() for w_ in keep_wl})
     # freeze lane A cycle 3 (lander ruling: a bar never displaces a name): the route's scale bar now, after every
     # name (the stops', the leaders, the base's and the close-up's neighbours, the country's, the seas'), in the room
     # they leave; never on the route's path, a stop's dot or a coast; else no bar, recorded

@@ -4186,7 +4186,7 @@ def map_slide_short(im: Image.Image, lay, poster: Path) -> dict[str, tuple[float
         for vname, arr in views:
             v = text_contrast(arr, crop, (int(x0), int(y0)), tuple(r["fill"]))
             if v is not None and v < brand.TEXT_CONTRAST and (r["name"] not in out or v < out[r["name"]][0]):
-                out[r["name"]] = (float(v), vname, drawn_on_map.get(r["name"]))
+                out[r["name"]] = (float(v), vname, drawn_on_map.get(r["name"]), r.get("rung"))
     return out
 
 

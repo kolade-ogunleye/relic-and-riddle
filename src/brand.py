@@ -385,7 +385,17 @@ MAP_LAND_WATER = (("HOME", ("SEA",)), ("LAND", ("SEA",)), ("NEUTRAL_LAND", ("SEA
                   ("GLOBE_LAND", ("INK",)), ("GLOBE_HOME", ("INK",)))
 MAP_NEUTRAL_CHROMA = 6.0     # CIELAB C*ab under which a colour has no hue a reader names (the default's greys: <= 4.6)
 MAP_LAND_SEA_DL = 10.0       # CIELAB L* every land fill stands over the water it is read against (default: >= 13.3)
-MAP_LAND_WATER_DE00 = 16.0   # CIEDE2000 at equal lightness a chromatic land keeps from every water colour (default 17.2)
+MAP_LAND_WATER_DE00 = 8.0    # CIEDE2000 at equal lightness a chromatic land keeps from every CHROMATIC water colour in
+#                              any hue (the two indistinguishable); default HOME 23.0 from SEA_TOP, its nearest
+# Freeze cycle 7 round 3 (lander ruling N9, 2026-11-30: the check refused muted browns as "the water colour SEA", the
+# default HOME cleared it by 1.2): a land's distance is read only from the water colours that HAVE a colour (chroma
+# MAP_NEUTRAL_CHROMA or more; a near-neutral water is judged by lightness alone, MAP_LAND_WATER). Against those, a land
+# is refused where it lies toward that water's own colour (within MAP_WATER_HUE_REACH degrees of its CIELAB hue: teal,
+# grey-green and violet-blue beside the default's waters, at any chroma over MAP_NEUTRAL_CHROMA), or so near it in any
+# direction that the two cannot be told apart (CIEDE2000 under MAP_LAND_WATER_DE00 at equal lightness). At equal
+# lightness and low chroma every colour is near every other (the old 16 refused muted browns as "SEA"); a muted brown,
+# ochre or green is not toward the sea. Proof: tests/test_freeze_c7_maps.py's palette sweep (hue x chroma x lightness).
+MAP_WATER_HUE_REACH = 60.0   # CIELAB hue degrees either side of a chromatic water colour (default HOME: 139 away)
 
 
 def _lab(rgb: RGB) -> tuple[float, float, float]:
@@ -446,6 +456,17 @@ def land_water_de00(land: RGB, water: RGB) -> float:
     return _de00((b[0], a[1], a[2]), b)
 
 
+def _lab_hue(rgb: RGB) -> float:
+    import math
+    _l, a, b = _lab(rgb)
+    return math.degrees(math.atan2(b, a)) % 360
+
+
+def land_water_hue_apart(land: RGB, water: RGB) -> float:
+    """The CIELAB hue angle between a land and a water colour (0-180 degrees)."""
+    return abs((_lab_hue(land) - _lab_hue(water) + 180) % 360 - 180)
+
+
 def _chroma(rgb: RGB) -> float:
     _l, a, b = _lab(rgb)
     return (a * a + b * b) ** 0.5
@@ -466,16 +487,19 @@ def map_land_sea_problems(cfg: "BrandConfig") -> list[str]:
             out.append(f"map water {role} {c} is not in the water family (hue {h:.0f} deg, chroma {_chroma(c):.1f}: "
                        f"water hues {MAP_WATER_HUES[0]:.0f}-{MAP_WATER_HUES[1]:.0f}, or neutral under chroma "
                        f"{MAP_NEUTRAL_CHROMA:.0f})")
-    for land in MAP_LAND_ROLES:   # colour distance from EVERY water colour (the water family: MAP_WATER_ROLES)
+    for land in MAP_LAND_ROLES:   # colour distance from every CHROMATIC water colour, toward its hue (round 3, N9)
         lc = cfg.colour(land)
         if _chroma(lc) < MAP_NEUTRAL_CHROMA:
             continue
         for water in MAP_WATER_ROLES:
             wc = cfg.colour(water)
-            de = land_water_de00(lc, wc)
-            if de < MAP_LAND_WATER_DE00:
-                out.append(f"map land {land} {lc} reads as the water colour {water} {wc}: CIEDE2000 {de:.1f} at equal "
-                           f"lightness (at least {MAP_LAND_WATER_DE00:.0f})")
+            if _chroma(wc) < MAP_NEUTRAL_CHROMA:
+                continue          # a near-neutral water has no colour to be mistaken for: its lightness order decides
+            de, apart = land_water_de00(lc, wc), land_water_hue_apart(lc, wc)
+            if de < MAP_LAND_WATER_DE00 or apart <= MAP_WATER_HUE_REACH:
+                out.append(f"map land {land} {lc} reads as the water colour {water} {wc}: {apart:.0f} deg of CIELAB hue "
+                           f"from it (more than {MAP_WATER_HUE_REACH:.0f} wanted), CIEDE2000 {de:.1f} at equal lightness "
+                           f"(at least {MAP_LAND_WATER_DE00:.0f})")
     for land, waters in MAP_LAND_WATER:
         lc = cfg.colour(land)
         ll = _lab(lc)[0]

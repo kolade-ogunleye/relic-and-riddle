@@ -43,9 +43,10 @@ def _old_swap():
 
 def test_m3_a_palette_whose_land_reads_as_water_is_refused_at_configure_naming_both_tokens():
     old = _old_swap()
-    probs = brand.map_land_sea_problems(old)
-    # the land in the water family, named with the water token it is taken for
-    assert any(p.startswith("map land HOME") and "reads as the water colour" in p for p in probs), probs
+    probs = brand.map_fill_problems(old)
+    # the land in the water family (round 3, N9: its own waters are brown here, so the home's blue is refused by the
+    # home-sea rule's water hue, not by its distance to the palette's waters)
+    assert any(p.startswith("map HOME") and "water hue" in p for p in probs), probs
     # the sea in a land colour is out of the water family
     assert any(p.startswith("map water SEA_TOP") and "not in the water family" in p for p in probs), probs
     with pytest.raises(brand.BrandRefused) as e:
@@ -61,11 +62,84 @@ def test_m3_a_land_near_a_water_colour_is_refused_by_colour_distance(land):
     naming the land token and the water token it is too near."""
     probs = brand.map_land_sea_problems(brand.DEFAULT_BRAND.derive("near water", palette={"LAND_TINT": land}))
     assert any(p.startswith("map land LAND_TINT") and "reads as the water colour" in p for p in probs), probs
-    # the default's land stays clear of every water colour by the margin
+    # the default's land stays clear of every chromatic water colour with a real margin (round 3, ruling N9: HOME
+    # cleared the old test by 1.2): 23 CIEDE2000 and 139 degrees of hue at its nearest
+    chromatic = [w for w in brand.MAP_WATER_ROLES if brand._chroma(brand.DEFAULT_BRAND.colour(w)) >= 6]
+    assert set(chromatic) == {"SEA_TOP", "WATER_FILL"}
     for role in brand.MAP_LAND_ROLES:
         c = brand.DEFAULT_BRAND.colour(role)
         if brand._chroma(c) >= brand.MAP_NEUTRAL_CHROMA:
-            assert min(brand.land_water_de00(c, brand.DEFAULT_BRAND.colour(w)) for w in brand.MAP_WATER_ROLES) >= 16
+            ws = [brand.DEFAULT_BRAND.colour(w) for w in chromatic]
+            assert min(brand.land_water_de00(c, w) for w in ws) >= 2 * brand.MAP_LAND_WATER_DE00, role
+            assert min(brand.land_water_hue_apart(c, w) for w in ws) >= 2 * brand.MAP_WATER_HUE_REACH, role
+
+
+def _lab_to_rgb(L, a, b):
+    """CIELAB (D65) to 8-bit sRGB; None out of gamut."""
+    fy = (L + 16) / 116
+    fx, fz = fy + a / 500, fy - b / 200
+
+    def finv(t):
+        return t ** 3 if t ** 3 > 0.008856 else (t - 16 / 116) / 7.787
+    X, Y, Z = 0.95047 * finv(fx), finv(fy), 1.08883 * finv(fz)
+    lin = (3.2406 * X - 1.5372 * Y - 0.4986 * Z, -0.9689 * X + 1.8758 * Y + 0.0415 * Z,
+           0.0557 * X - 0.2040 * Y + 1.0570 * Z)
+    out = []
+    for v in lin:
+        if v < -1e-4 or v > 1 + 1e-4:
+            return None
+        v = min(1.0, max(0.0, v))
+        out.append(round(255 * (12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055)))
+    return tuple(out)
+
+
+SWEEP_L = (25, 40, 55, 70)
+SWEEP_C = (7, 10, 15, 25, 40)
+SWEEP_H = tuple(range(0, 360, 15))
+LAND_HUES = (15, 150)     # browns, ochres, olives and greens: CIELAB hue 15-150 (the default HOME is 82)
+SEA_HUES = (165, 330)     # teal, grey-green, cyan, blue, violet-blue: toward the default's waters (221, 273)
+
+
+def m3_sweep(cfg=None):
+    """Each in-gamut (L*, C*, h) of the sweep as the palette's HOME: (lab, rgb, refused)."""
+    import math
+    cfg = cfg or brand.DEFAULT_BRAND
+    rows = []
+    for L in SWEEP_L:
+        for C in SWEEP_C:
+            for h in SWEEP_H:
+                rgb = _lab_to_rgb(L, C * math.cos(math.radians(h)), C * math.sin(math.radians(h)))
+                if rgb is None or brand._chroma(rgb) < brand.MAP_NEUTRAL_CHROMA:
+                    continue
+                probs = brand.map_land_sea_problems(cfg.derive("sweep", palette={"HOME": rgb}))
+                rows.append(((L, C, h), rgb, any(p.startswith("map land HOME") and "water colour" in p
+                                                  for p in probs)))
+    return rows
+
+
+def test_m3_n9_palette_sweep_keeps_earth_tones_and_refuses_the_seas_colours():
+    """Lander ruling N9: over hue x chroma x lightness, no muted or strong brown, ochre, olive or green (CIELAB hue
+    15-150) is refused; every teal, grey-green, cyan, blue or violet-blue (165-330) at chroma 7 or more is."""
+    rows = m3_sweep()
+    land = [r for r in rows if LAND_HUES[0] <= r[0][2] <= LAND_HUES[1]]
+    sea = [r for r in rows if SEA_HUES[0] <= r[0][2] <= SEA_HUES[1]]
+    assert len(land) > 100 and len(sea) > 100
+    assert [r for r in land if r[2]] == []
+    assert [r for r in sea if not r[2]] == []
+
+
+@pytest.mark.parametrize("land", [(60, 78, 74), (104, 140, 128), (46, 52, 62)], ids=["grey-green-dark",
+                                                                                  "grey-green-light", "slate"])
+def test_m3_grey_green_and_slate_near_the_sea_are_refused(land):
+    probs = brand.map_land_sea_problems(brand.DEFAULT_BRAND.derive("near water", palette={"HOME": land}))
+    assert any(p.startswith("map land HOME") and "reads as the water colour" in p for p in probs), probs
+
+
+@pytest.mark.parametrize("land", [(83, 64, 45), (120, 100, 70), (90, 95, 60), (80, 100, 70), (110, 125, 100)],
+                         ids=["muted-brown", "ochre", "olive", "muted-green", "sage"])
+def test_m3_muted_earth_tones_are_not_refused(land):
+    probs = brand.map_land_sea_problems(brand.DEFAULT_BRAND.derive("earth", palette={"HOME": land}))
+    assert not any(p.startswith("map land HOME") and "water colour" in p for p in probs), probs
 
 
 def test_m3_lightness_order_land_darker_than_its_water_is_refused():
@@ -499,7 +573,9 @@ def _median_reading(img, mask, origin):
 def test_m1_the_measure_reports_a_known_short_label_after_the_platform_model():
     """Review N1: a measure that under-reads or is switched off must fail a test. A thin letter-spaced name in a grey
     close to its ground reads over 4.5 as drawn and under it after the platform model (960 px, q70, 4:2:0): the
-    renderer's measure reports it short, and within 0.6 of the independent median reading."""
+    renderer's measure reports it short, never gentler than the independent median reading (ink core against the
+    ground's median) and within 1.0 of it (review N12: the docstring and the assertion state the same bound; measured
+    3.88 against 4.68)."""
     from src import graphics
     from src.multi_format import platform_encode
     im, mask = _thin_label((58, 56, 50), (176, 170, 158))
@@ -509,7 +585,8 @@ def test_m1_the_measure_reports_a_known_short_label_after_the_platform_model():
     independent = _median_reading(pf, mask, (300, 700))
     short = graphics.delivered_shortfalls(im, [("neighbour_X", pl)], [("drawn", im), ("platform", pf)])
     assert "neighbour_X" in short and short["neighbour_X"][1] == "platform", short
-    assert short["neighbour_X"][0] < 4.5 and abs(short["neighbour_X"][0] - min(independent, 4.5)) < 1.5
+    assert short["neighbour_X"][0] < 4.5
+    assert short["neighbour_X"][0] <= independent and independent - short["neighbour_X"][0] < 1.0
 
 
 def test_r1_one_platform_model_for_every_ratio(monkeypatch):
@@ -577,3 +654,339 @@ def test_b2_adjacency_is_the_polygons_shared_border_not_pixel_proximity():
     near = sr._country("Isleland", 17.4, 42, 1.3, 0.8)      # 0.1 deg of sea off the home's east edge
     assert graphics.geo_adjacent(home, touching)
     assert not graphics.geo_adjacent(home, near)
+
+
+# ------------------------------------------------------------------------- round 3 (lander rulings on the re-review)
+def _coast(monkeypatch, tmp_path):
+    """The observer's coast world (a home with neighbours, the Black Sea and the Mediterranean beside it)."""
+    from tests import surface_registry as sr
+
+    from src import geo
+    _synthetic(monkeypatch)
+    for mod, name, value in sr._coast_geo(tmp_path):
+        monkeypatch.setattr(mod, name, value)
+    geo.marine_polygons.cache_clear()
+
+
+def _gulf(ground=(40, 50, 60)):
+    from PIL import Image, ImageDraw
+
+    from src import graphics
+    from src.typography import get_font
+    mask = Image.new("L", (520, 60), 0)
+    ImageDraw.Draw(mask).text((8, 8), "G U L F  O F  X", font=get_font("Montserrat", 26, weight=500), fill=255)
+    return Image.new("RGB", (1080, 1920), ground), graphics.WaterLabel("Gulf of X", mask, (200, 600),
+                                                                       (200, 600, 720, 660))
+
+
+def test_b3_a_sea_names_ladder_is_full_opacity_then_its_deepest_halo_then_the_held_plate():
+    """Ruling B3: each floor draws its own rung (the delivered frame moves the floor); inf alone withholds it."""
+    from src import graphics
+    rest, wl = _gulf((11, 14, 18))          # the darkest sea: WATER_ALPHA already clears the gate as drawn
+    key = "water_Gulf of X"
+
+    def at(floor, boost=1.5):
+        tok = graphics._LABEL_BOOST.set({key: (boost, 4.0, "video_platform", 1, floor)})
+        try:
+            return graphics.water_plate(rest, wl)
+        finally:
+            graphics._LABEL_BOOST.reset(tok)
+    assert graphics.water_plate(rest, wl)[1].rung == 0
+    one = at(1)[1]
+    assert one.rung == 1 and one.alpha == 1.0 and one.halo == 0.0
+    three = at(3)[1]
+    assert three.rung == 3 and three.halo == graphics.MAP_NAME_HALO
+    four = at(4)[1]
+    assert four.rung == 4 and getattr(four, "backing", None) is not None and four.contrast >= 4.5
+    # a raised target (here 50 x the gate) never decides drawing: the rung's own measure at the gate does
+    assert at(1, boost=50.0) is not None and at(1, boost=50.0)[1].rung == 1
+    assert at(4, boost=float("inf")) is None
+
+
+def test_b3_next_boosts_walk_a_sea_name_up_its_rungs_then_withhold_it():
+    from src import graphics
+    b, seen = {}, []
+    for rung in (0, 1, 3, 4):
+        b = graphics.next_boosts(b, {"water_X": (4.3, "video_platform", 5.0, rung)})
+        seen.append((b["water_X"][0], b["water_X"][4]))
+    assert [s[1] for s in seen[:3]] == [1, 3, 4] and all(s[0] < float("inf") for s in seen[:3])
+    assert seen[3][0] == float("inf")
+    # the slide's re-measure carries no rung: the last floor stands for it
+    b2 = graphics.next_boosts({"water_X": (1.1, 4.3, "slide_platform", 1, 3)}, {"water_X": (4.2, "slide", None)})
+    assert b2["water_X"][4] == 4
+
+
+def test_b3_every_withheld_sea_name_writes_a_ledger_row(tmp_path, monkeypatch):
+    """Ruling B3: a sea's name withheld for its delivered reading is on the omission ledger (it was dropped with no
+    row once its raised target was out of reach); a sea in view is drawn or recorded, never silently absent."""
+    from src import graphics, refusal
+    _coast(monkeypatch, tmp_path)
+    place = {"lat": 41.2, "lon": 35.0, "label": "Sinop", "country": "Turkey", "approximate": False}
+    _rec, lay, omitted, _f = _map(tmp_path, place, (1080, 1920), "free", monkeypatch)
+    rows = {o["omitted"]: o for o in omitted}
+    assert "Black Sea" in lay["water"] or "the sea's name BLACK SEA" in rows, (lay["water"], list(rows))
+    drawn = list(lay["water"])
+    assert drawn, "the coast world's map names a sea"
+    token = graphics._LABEL_BOOST.set({f"water_{n}": (float("inf"), 3.9, "video_platform", 4, None) for n in drawn})
+    try:
+        with refusal.collecting() as om2, graphics.poster_only():
+            graphics.render_map(place, tmp_path / "held.mp4", 1080, 1920)
+    finally:
+        graphics._LABEL_BOOST.reset(token)
+    rows2 = {o["omitted"]: o for o in om2}
+    for n in drawn:
+        row = rows2.get(f"the sea's name {n.upper()}")
+        assert row is not None and "delivered frame" in row["reason"], (n, list(rows2))
+
+
+def test_b3_a_raised_target_never_decides_whether_a_place_label_is_drawn():
+    """A place label (the site's, a route stop's) no step carries at its raised target takes the held plate at the
+    gate (it was returned empty: not drawn)."""
+    from PIL import Image
+
+    from src import graphics
+    from src.typography import get_font
+    rest = Image.new("RGB", (1080, 1920), (120, 116, 108))
+    font = get_font("Montserrat", 40, weight=700)
+    tok = graphics._LABEL_BOOST.set({"stop0": (40.0, 3.0, "video_platform", 1)})
+    try:
+        plates = graphics.place_plate_set(rest, [[((300, 800), "SITE NAME", font, "la")]])
+    finally:
+        graphics._LABEL_BOOST.reset(tok)
+    assert plates[0] and not plates[0][0].empty and plates[0][0].contrast >= 4.5
+
+
+def test_r2_a_route_stops_boost_raises_the_place_label_sets_target():
+    """848b5690: a route's stop names take their delivered-frame boost (the set's step is chosen to the raised target)."""
+    from PIL import Image
+
+    from src import graphics
+    from src.typography import get_font
+    rest = Image.new("RGB", (1080, 1920), (80, 78, 72))
+    font = get_font("Montserrat", 40, weight=700)
+    plain = graphics.place_plate_set(rest, [[((300, 800), "SITE NAME", font, "la")]])[0][0]
+    tok = graphics._LABEL_BOOST.set({"stop0": (2.5, 3.0, "video_platform", 1)})
+    try:
+        raised = graphics.place_plate_set(rest, [[((300, 800), "SITE NAME", font, "la")]])[0][0]
+    finally:
+        graphics._LABEL_BOOST.reset(tok)
+    assert plain.step == ("halo", 0) and raised.step == ("plate", 0), (plain.step, raised.step)
+    assert raised.contrast >= 4.5 * 2.5 > plain.contrast, (plain.contrast, raised.contrast)
+
+
+def test_b2_the_renderer_ranks_neighbours_by_the_polygons_not_the_raster(monkeypatch):
+    """N8 (B2 in the renderer): a country a pixel off the home's border on the frame, but not touching it in the data,
+    is not ranked a neighbour by neighbours_in_view (the renderer's own path), however close it draws."""
+    from src import geo, graphics
+    _synthetic(monkeypatch, [("Homeland", 12, 42, 4, 3), ("Westland", 0, 42, 8.05, 0.3),
+                             ("Hairland", 17.01, 42, 1.0, 0.8)])
+    home = geo.find_country("homeland")
+
+    def to_frame(lo, la):
+        return 540 + (lo - 12) * 60, 960 - (la - 42) * 60
+    got = dict(graphics.neighbours_in_view(1080, 1920, home, to_frame, (540.0, 960.0)))
+    assert got.get("WESTLAND") is True, got
+    assert got.get("HAIRLAND") is False, got
+
+
+# A microstate: a home a few km across on the coast of a large neighbour, the site in it (Monaco's case)
+MICRO_WORLD = [("Microland", 12.0, 42.0, 0.03, 0.022), ("Bigland", 12.0, 40.0, 3.0, 1.978),
+               ("Farland", 16.5, 42.5, 1.4, 1.2)]
+
+
+def test_r3_a_microstates_name_is_drawn_off_its_ground_or_the_map_is_declined(tmp_path, monkeypatch):
+    """Ruling R3: a home name with no place in its own ground is essential: set off its ground (halo, then held plate,
+    a leader to its territory); a map that names the neighbours and not the home is never drawn."""
+    from src import refusal
+    _synthetic(monkeypatch, MICRO_WORLD)
+    place = {"lat": 42.0, "lon": 12.0, "label": "Old Town", "country": "Microland", "approximate": False}
+    try:
+        _rec, lay, _om, _f = _map(tmp_path, place, (1080, 1920), monkeypatch=monkeypatch)
+    except refusal.LayoutError as e:
+        assert getattr(e, "code", "") == "map_home_label_refused", e
+        return
+    assert lay["country"] is not None and lay["country"]["text"] == "MICROLAND", (lay["country"], lay["home_drop"])
+    if not lay["country"]["inside"]:
+        assert lay["country"]["leader"], lay["country"]
+
+
+def test_r3_a_home_unnamed_beside_named_neighbours_declines(tmp_path, monkeypatch):
+    """Ruling R3, the last step: where no place holds the home's name (here: no place off its ground either), the map
+    is declined, never drawn with the neighbours named and the home not."""
+    from src import graphics, refusal
+    _synthetic(monkeypatch, MICRO_WORLD)
+    monkeypatch.setattr(graphics, "country_outside_place", lambda *a, **k: None)
+    monkeypatch.setattr(graphics, "country_name_place", lambda *a, **k: None)
+    place = {"lat": 42.0, "lon": 12.0, "label": "Old Town", "country": "Microland", "approximate": False}
+    with refusal.collecting(), graphics.poster_only(), pytest.raises(refusal.LayoutError) as e:
+        graphics.render_map(place, tmp_path / "m.mp4", 1080, 1920)
+    assert getattr(e.value, "code", "") == "map_home_label_refused", e.value
+
+
+def test_n10_every_neighbour_in_view_is_named_or_recorded(tmp_path, monkeypatch, caplog):
+    """Ruling N10: every drop recorded: a base name that gives way to an unnamed adjacent neighbour (Rome's HUNGARY for
+    VATICAN) is recorded with that reason unless it is named again; every visible country is named or on the ledger."""
+    import logging
+    import re
+
+    from src import graphics
+    seen = []
+    real = graphics.yield_part
+    monkeypatch.setattr(graphics, "yield_part", lambda s, el, rule, why: seen.append((el, rule, why)) or real(
+        s, el, rule, why))
+    _synthetic(monkeypatch, GIVE_WAY_WORLD)
+    with caplog.at_level(logging.INFO, logger="src.graphics"):
+        _rec, lay, omitted, _f = _map(tmp_path, {"lat": 42, "lon": 12, "label": "Site", "country": "Homeland"},
+                                      (1080, 1920), monkeypatch=monkeypatch)
+    named = set(lay["neighbours"])
+    gave = {n.strip() for m in re.findall(r"the base's name\(s\) (.+?) give way", caplog.text) for n in m.split(",")}
+    assert gave, "the world is built so a far base name gives way to an unnamed adjacent one"
+    recorded = {el.rsplit(" ", 1)[-1] for el, rule, _w in seen if rule == graphics.MAP_BASE_NAME_RULE}
+    for nm in gave:
+        assert nm in named or nm in recorded, (nm, named, recorded)
+    rows = {o["omitted"] for o in omitted}
+    for c in ("WESTLAND", "FARLAND", "SOUTHLAND"):
+        assert c in named or f"the neighbour's name {c}" in rows, (c, named, rows)
+
+
+# Farland, a non-neighbour drawn into the zooming base, gives way to Southland, an adjacent neighbour the base left unnamed
+GIVE_WAY_WORLD = [("Homeland", 12, 42, 4, 3), ("Westland", 0, 42, 8.05, 0.3), ("Farland", 6.5, 46.5, 3.0, 1.6),
+                  ("Southland", 12, 36.2, 4, 2.9)]
+
+
+def test_b2_the_framing_takes_no_slot_for_an_enclave_inside_the_home(monkeypatch):
+    """4269661a: the framing reframes for the two nearest true neighbours that can take a name; an enclave inside the
+    home's own outline (Vatican, San Marino) has no side of the frame and takes no slot (it pushed out a real one)."""
+    from src import geo, graphics
+    _synthetic(monkeypatch, [("Homeland", 12, 42, 4, 3), ("Pocket", 12.3, 42.1, 0.08, 0.06),
+                             ("Westland", 0, 42, 8.05, 0.3), ("Southland", 12, 36.2, 4, 2.9)])
+    read = []
+
+    class Spy(dict):
+        def get(self, key, default=None):
+            if key == "label_at":
+                read.append(self["display"].upper())
+            return super().get(key, default)
+    world = [Spy(c) for c in geo.countries()]
+    monkeypatch.setattr(geo, "countries", lambda: world)
+    home = next(c for c in world if c["display"] == "Homeland")
+    assert graphics.enclave_of(home, next(c for c in world if c["display"] == "Pocket"))
+    monkeypatch.setattr(graphics, "neighbours_in_view", lambda *a, **k: [("POCKET", True), ("WESTLAND", True),
+                                                                          ("SOUTHLAND", True)])
+    monkeypatch.setattr(graphics, "close_neighbours", lambda *a, **k: [])
+
+    class Stop(Exception):
+        pass
+
+    def stop(*a, **k):
+        raise Stop
+    monkeypatch.setattr(graphics, "view_masks", stop)
+    with pytest.raises(Stop):
+        graphics.locator_name_frame(42.0, 12.0, home, 1080, 1920, 10.0, (540.0, 960.0), "Site", "pin")
+    assert "POCKET" not in read and {"WESTLAND", "SOUTHLAND"} <= set(read), read
+
+
+ODESSA = {"lat": 46.4825, "lon": 30.7233, "label": "Odessa", "country": "Ukraine"}
+
+
+@needs_geo
+def test_b3_odessa_black_sea_is_drawn_or_on_the_ledger(tmp_path, monkeypatch):
+    """Ruling B3, the real map: Odessa 9:16 lost BLACK SEA with no ledger row at 9c5392b3; the sea's name is drawn at the
+    gate on every delivered view, or recorded."""
+    from src import graphics
+    _rec, lay, omitted, frame = _map(tmp_path, ODESSA, (1080, 1920), monkeypatch=monkeypatch)
+    rows = {o["omitted"] for o in omitted}
+    assert "Black Sea" in lay["water"] or "the sea's name BLACK SEA" in rows, (lay["water"], rows)
+    plates = _label_plates(tmp_path)
+    assert graphics.delivered_shortfalls(frame, plates) == {}
+
+
+def test_r2_the_home_name_is_re_placed_inside_its_fill_before_its_plate(monkeypatch):
+    """N8 (R2 re-placement): raised, a home name whose first place in its fill no ink reads on is set at another place
+    in its fill, at its own size, as INK type, before the held plate (no test reached the re-placed spot)."""
+    from PIL import Image, ImageDraw
+
+    from src import graphics
+    w, h = 1080, 1920
+    rings = [[(100.0, 300.0), (980.0, 300.0), (980.0, 1600.0), (100.0, 1600.0)]]
+    got = graphics.country_name_place("HOMELAND", rings, (540.0, 1500.0), (500, 1450, 580, 1480), [], w, h, 28)
+    assert got is not None
+    spot = graphics.CountrySpot(got[0], got[1], 28, True)
+    rest = Image.new("RGB", (w, h), (205, 200, 190))                 # a light fill: INK type reads anywhere ...
+    b = spot.box
+    ImageDraw.Draw(rest).rectangle([b[0] - 12, b[1] - 12, b[2] + 12, b[3] + 12], fill=(50, 50, 52))   # ... but here
+    tok = graphics._LABEL_BOOST.set({"country": (1.2, 4.3, "video_platform", 1)})
+    try:
+        cn = graphics.country_name(rest, "HOMELAND", spot, rings, None, None, (540.0, 1500.0), (500, 1450, 580, 1480),
+                                   [], [], w, h)
+    finally:
+        graphics._LABEL_BOOST.reset(tok)
+    assert cn is not None and cn.inside and not cn.plate, cn
+    assert cn.px == 28 and tuple(cn.xy) != tuple(spot.xy), (cn.xy, spot.xy)
+
+
+def test_b3_a_close_up_name_and_the_home_name_outside_take_the_held_plate_after_their_deepest_halo():
+    """Ruling B3 (non-essential) and R3 (the home's name outside its ground): short on the deepest halo, the held INK
+    plate is the next rung (judged on the delivered frame), and only short on it is the name withheld (or the map
+    declined)."""
+    from PIL import Image
+
+    from src import brand, graphics
+    for key in ("neighbour_SOUTHLAND", "country"):
+        b = {key: (graphics.HALO_DEEPEST_BOOST, 4.2, "video_platform", graphics.LABEL_REPLAN_MAX)}
+        b = graphics.next_boosts(b, {key: (4.3, "video_platform", 5.0, graphics.NEIGHBOUR_PLATE_RUNG - 1)})
+        assert b[key][0] < float("inf") and b[key][4] == graphics.NEIGHBOUR_PLATE_RUNG, b
+        b = graphics.next_boosts(b, {key: (4.3, "video_platform", 5.0, graphics.NEIGHBOUR_PLATE_RUNG)})
+        assert b[key][0] == float("inf"), b
+    rest = Image.new("RGB", (1080, 1920), (90, 85, 80))     # relief no halo carries the names on
+    tok = graphics._LABEL_BOOST.set({"neighbour_SOUTHLAND": (2.0, 4.2, "v", 4, graphics.NEIGHBOUR_PLATE_RUNG),
+                                     "country": (2.0, 4.2, "v", 4, graphics.HOME_OUT_PLATE_RUNG)})
+    try:
+        nb = graphics.NeighbourName("Southland", ("S O U T H L A N D",), 27, (540.0, 900.0), (400, 880, 680, 920))
+        pls = graphics.neighbour_plates(rest, [nb])
+        cn = graphics.CountryName("HOMELAND", (540.0, 1200.0), 24, brand.COUNTRY_OUT_FILL, (440, 1188, 640, 1212),
+                                  False, 0.0, 0.9)
+        home = graphics.country_plate(rest, cn)
+    finally:
+        graphics._LABEL_BOOST.reset(tok)
+    assert pls and all(getattr(p, "backing", None) is not None and p.contrast >= 4.5 for _n, p in pls)
+    assert getattr(home, "backing", None) is not None and home.contrast >= 4.5
+
+
+def test_b3_a_base_names_raised_target_never_drops_it(tmp_path, monkeypatch):
+    """Ruling B3 for the names drawn into the base: a raised (finite) target steers the halo, the gate decides whether
+    the name is drawn (it was dropped once under the raised target)."""
+    from src import graphics
+    _synthetic(monkeypatch, SLIVER_WORLD)
+    place = {"lat": 42, "lon": 12, "label": "Site", "country": "Homeland"}
+    _rec, lay, _om, _f = _map(tmp_path, place, (1080, 1920), "plain", monkeypatch)
+    names = set(lay["neighbours"])
+    assert names
+    tok = graphics._LABEL_BOOST.set({f"neighbour_{n}": (40.0, 4.2, "video_platform", 1) for n in names})
+    try:
+        _rec2, lay2, _om2, _f2 = _map(tmp_path, place, (1080, 1920), "raised", monkeypatch)
+    finally:
+        graphics._LABEL_BOOST.reset(tok)
+    assert names <= set(lay2["neighbours"]), (names, lay2["neighbours"])
+
+
+def test_n5_a_name_drawn_into_the_base_on_a_blocked_side_is_dropped_and_recorded(tmp_path, monkeypatch):
+    """N8 (review N5): a name the zooming base draws that lies on an unnamed neighbour's side is dropped from the base
+    (drawn again without it) and recorded, as the close-up's are. The world's own geometry decides which names the base
+    draws; the side test (side_blocked) is held to say the base's names lie on a blocked side, so the renderer's own
+    N5 branch is what is exercised."""
+    from src import graphics
+    _synthetic(monkeypatch, SLIVER_WORLD)
+    monkeypatch.setattr(graphics, "geo_adjacent", lambda home, other: False)   # no give-way: base names stay
+    place = {"lat": 42, "lon": 12, "label": "Site", "country": "Homeland"}
+    _rec, lay, _om, _f = _map(tmp_path, place, (1080, 1920), "plain", monkeypatch)
+    base = set(lay["neighbours"])
+    assert base, "the base draws a name"
+    monkeypatch.setattr(graphics, "side_blocked",
+                        lambda cands, unnamed, where, anchor: {c: "WESTLAND" for c in cands if c in base})
+    _rec2, lay2, om2, _f2 = _map(tmp_path, place, (1080, 1920), "blocked", monkeypatch)
+    rows = {o["omitted"]: o for o in om2}
+    for nm in base:
+        assert nm not in lay2["neighbours"], (nm, lay2["neighbours"])
+        row = rows.get(f"the neighbour's name {nm}")
+        assert row is not None and "WESTLAND" in row["reason"], (nm, list(rows))

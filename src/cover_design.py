@@ -362,7 +362,7 @@ def _lockup(measure, copy, width, size, single_gold=True):
             form = set_heading(text, width_at, width, (sz,), lockup=single_gold)
             return form.runs() if form else None
         form = set_field(text, width_at, width, sz)
-        return field_runs(text, form.cuts, gold) if form else None
+        return field_runs(text, form.cuts, gold, lockup=(l1, l2)) if form else None
     deferred = None
     for tier, scale in enumerate((1.0, LOCKUP_FALLBACK)):
         # round 8 (ruling 6 and the lander's floor ruling): line 1 too never steps under the grid floor's size (a

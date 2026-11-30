@@ -478,10 +478,17 @@ _UNITS = {
     "square kilometres": ("area", "metric", "square kilometre", "sq km"),
     "square kilometers": ("area", "metric", "square kilometer", "sq km"),
     "sq mi": ("area", "imperial", "sq mi", "sq mi"), "square miles": ("area", "imperial", "square mile", "sq mi"),
+    # freeze cycle 7 (panel 8 item 3): the area units the narration speaks that ruling 8's scope missed ("590 square
+    # feet" gilded 590 alone and was signed as a bare 590); figures.AREA_PER_SQFT already converts SQ FT and SQ M
+    "sq ft": ("area", "imperial", "sq ft", "sq ft"), "square feet": ("area", "imperial", "square foot", "sq ft"),
+    "square foot": ("area", "imperial", "square foot", "sq ft"),
+    "sq m": ("area", "metric", "sq m", "sq m"), "square metres": ("area", "metric", "square metre", "sq m"),
+    "square meters": ("area", "metric", "square meter", "sq m"), "square metre": ("area", "metric", "square metre", "sq m"),
+    "square meter": ("area", "metric", "square meter", "sq m"),
     "kg": ("mass", "metric", "kg", "kg"), "kilograms": ("mass", "metric", "kilogram", "kg"),
     "kilogrammes": ("mass", "metric", "kilogramme", "kg"), "tonnes": ("mass", "metric", "tonne", "tonnes"),
     "lb": ("mass", "imperial", "lb", "lb"), "lbs": ("mass", "imperial", "lb", "lb"),
-    "pounds": ("mass", "imperial", "pound", "lb"),
+    "pounds": ("mass", "imperial", "pound", "lb"), "pound": ("mass", "imperial", "pound", "lb"),
 }
 _UNIT_ALT = "|".join(sorted((_re_mod.escape(u) for u in _UNITS), key=len, reverse=True))
 _NUM = r"\d[\d,]*(?:\.\d+)?"

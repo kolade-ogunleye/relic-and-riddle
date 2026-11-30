@@ -251,8 +251,15 @@ def test_a_heading_holds_the_policy_bonds_and_falls_back_recorded_never_refused(
                        ("1350", "BC")), ("MORE THAN 590 SQUARE FEET OF AMBER", ("THAN", "590"))):
         words = text.split()
         assert words.index(pair[1]) not in heading.break_points(words), text
-        form = heading.set_heading(text, measure, 16 * 100 * 0.5, (100, 90), max_lines=3)
+        # freeze cycle 7 (panel 8 item 3, 2026-11-29): SQUARE FEET is a unit of the one quantity scope, so 590 SQUARE
+        # FEET is a bond too; at 16 em no line holds MORE THAN 590 SQUARE FEET (25 em) and the figure keeps its unit,
+        # the hedge on the line above (the captions' ruled hedge line). The measure that holds every bond is given
+        width = 26 * 100 * 0.5 if "SQUARE" in text else 16 * 100 * 0.5
+        form = heading.set_heading(text, measure, width, (100, 90), max_lines=3)
         assert form is not None and any(f"{pair[0]} {pair[1]}" in ln for ln in form.lines), (text, form.lines)
+        if "SQUARE" in text:
+            narrow = heading.set_heading(text, measure, 16 * 100 * 0.5, (100, 90), max_lines=3)
+            assert narrow is not None and "590 SQUARE FEET" in narrow.lines, narrow.lines
     # where no form holds every policy bond the heading sets on the round-7 bonds, RECORDED, never newly refused: the
     # real cover lockup of a development run at its locked size (display_xl, the Reel cover's measure)
     d = _draw()

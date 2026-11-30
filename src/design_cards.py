@@ -4465,8 +4465,11 @@ def _hook_gold_lines(lines: Sequence[str], claim: str = "") -> tuple[tuple[int, 
     None for whole lines): the first line with a figure; else the line or lines holding the claim's first
     proper-noun run (the run may span lines; on a one-line claim the run itself); else a 2- or 3-line claim's last
     line, else a one-line claim's last word (H2)."""
+    from .figures import gold_word_indices
     for k, ln in enumerate(lines):
-        if any(ch.isdigit() for ch in ln):
+        # freeze cycle 7 round 3 (review F2): the first line with a stated quantity (the one gold scope, a quantity in
+        # words too: TWO MILLENNIA), never beside a second gold line
+        if any(ch.isdigit() for ch in ln) or gold_word_indices(ln.split()):
             return (k,), None
     run = _proper_run(claim) if claim and len(claim.split()) == sum(len(ln.split()) for ln in lines) else None
     if run:
@@ -4487,6 +4490,12 @@ def _hook_gold_lines(lines: Sequence[str], claim: str = "") -> tuple[tuple[int, 
         return (len(lines) - 1,), None
     words = lines[0].split()
     return (0,), (len(lines[0]) - len(words[-1])) if len(words) >= 2 else None
+
+
+def gold_runs_any(line: str) -> bool:
+    """Whether a line states a quantity by the one gold scope (figures.quantity_spans)."""
+    from .figures import quantity_spans
+    return bool(quantity_spans(line))
 
 
 def _hook_gold(lines: Sequence[str], claim: str = "") -> tuple[int, int | None]:
@@ -4711,7 +4720,7 @@ def plan_hook_frame(spec: HookFrame, sheet: dict, width: int = 1080, height: int
         if k == gold_k and gold_from:
             rows += [(ln[:gold_from], brand.DISPLAY_FONT, None, P, brand.BONE, x, b, 0.0),
                      (ln[gold_from:], brand.DISPLAY_FONT, None, P, brand.GOLD, x + f_claim.getlength(ln[:gold_from]), b, 0.0)]
-        elif k in gold_ks and any(ch.isdigit() for ch in ln):
+        elif k in gold_ks and (any(ch.isdigit() for ch in ln) or gold_runs_any(ln)):
             # cycle 0 round 8 (ruling 8): a figure line gilds its number and unit only; its qualifiers and dimension
             # word ("ABOUT", "ACROSS") stay bone (the whole "ABOUT 40 KM ACROSS" run was gold)
             from .figures import gold_runs

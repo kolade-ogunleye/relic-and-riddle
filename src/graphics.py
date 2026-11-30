@@ -11802,16 +11802,18 @@ def figure_parts(value: str) -> dict[str, str]:
     and figure_text write a range), never one end with the other in the unit; a bracket that states no figure is a
     qualifier, not a conversion: it is the card's hedge, the bone kicker ("ESTIMATED"; the prefix role, so one
     qualifier role has one treatment), or, beside a prefix, stays in brackets after the unit, which the card colours
-    by figures.gold_runs (bone)."""
+    by figures.gold_runs (bone).
+    Freeze cycle 7 (lander ruling, 2026-11-29): an ordinal is one figure with its suffix ("17TH CENTURY": figure 17TH,
+    unit CENTURY; was 17 / TH CENTURY), the gold event the ordinal and its unit as the captions draw it."""
     import re
-    m = re.match(r"^\s*(?P<pre>[^\d(]*?)\s*(?P<num>\d[\d,.]*(?:\s*(?:[–-]|TO\b)\s*\d[\d,.]*)?\+?)\s*"
+    m = re.match(r"^\s*(?P<pre>[^\d(]*?)\s*(?P<num>\d[\d,.]*(?:(?:ST|ND|RD|TH)\b)?(?:\s*(?:[–-]|TO\b)\s*\d[\d,.]*(?:(?:ST|ND|RD|TH)\b)?)?\+?)\s*"
                  r"(?P<unit>[^()]*?)\s*(?:\((?P<sec>[^)]*)\))?\s*$", value or "", re.IGNORECASE)
     if not m:
         return {"pre": "", "num": "", "unit": (value or "").strip(), "sec": ""}
     out = {k: " ".join((m.group(k) or "").split()) for k in ("pre", "num", "unit", "sec")}
-    to = re.fullmatch(r"(\d[\d,.]*)\s+TO\s+(\d[\d,.]*\+?)", out["num"], re.IGNORECASE)
-    if to:
-        lo, hi = (float(x.replace(",", "").rstrip("+")) for x in to.groups())
+    to = re.fullmatch(r"(\d[\d,.]*(?:ST|ND|RD|TH)?)\s+TO\s+(\d[\d,.]*(?:ST|ND|RD|TH)?\+?)", out["num"], re.IGNORECASE)
+    if to:   # an ordinal span too (17TH TO 18TH CENTURY; freeze cycle 7 round 4, re-review R3)
+        lo, hi = (float(re.sub(r"[^\d.]", "", x)) for x in to.groups())
         if lo < hi:
             out["num"] = f"{to.group(1)}–{to.group(2)}"
         else:   # not a span ("2025 TO 12"): the first number, the rest as before
@@ -11961,11 +11963,13 @@ def _stat_layout(d: ImageDraw.ImageDraw, card: dict[str, Any], num_px: int, widt
     if unit and below:
         y += round(cap_height(f_unit) * 1.45)
         rows.append({"name": "unit", "kind": "unit", "text": unit, "font": f_unit, "y": y, "x": 0,
-                     "fill": figure_fill() if num else brand.BONE, "runs": stat_row_runs(parts, "unit") if num else []})
+                     "fill": figure_fill() if num else brand.BONE, "runs": stat_row_runs(parts, "unit")})
     elif unit:
         # ruling 8 (cycle 0 round 8): the unit is the quantity's, gold with its number; with no number it is a heading
+        # whose stated quantity in words is gold by the one scope (freeze cycle 7 round 3, lander: SOME TWO MILLENNIA,
+        # TWO MILLENNIA gold, SOME bone; a heading with no quantity stays bone)
         rows.append({"name": "unit", "kind": "unit", "text": unit, "font": f_unit, "y": y, "x": (num_w + 24) if num else 0,
-                     "fill": figure_fill() if num else brand.BONE, "runs": stat_row_runs(parts, "unit") if num else []})
+                     "fill": figure_fill() if num else brand.BONE, "runs": stat_row_runs(parts, "unit")})
     f_lab_px = round(46 * scale)
     lines, f_lab, _ = fit_text(d, card["label"].upper(), brand.TEXT_FONT, max(word_floor, f_lab_px), width - 120, 2,
                                max(word_floor, label_min if label_min is not None else max(26, round(f_lab_px * 0.75))),
@@ -12010,6 +12014,8 @@ def render_stat_cards(cards: list[dict[str, Any]], out: Path, photo: Path | None
     # One unit per run: a figure in the other system is drawn in the unit the voice speaks (2026-10-29).
     # cycle 0 round 8: the run's one lead unit (figures.deck_lead: the signed scale fact's) decides a length's lead,
     # as on every other surface; only signed pairs convert (typography.spoken_units)
+    from .figures import names_from
+    names_from(" ".join([narration] + [str(c.get("value") or "") for c in cards]))  # lander ruling 5 (round 3): numbers inside names read from the mixed-case narration
     cards = [dict(c, value=spoken_scale(figure_text(spoken_units(str(c.get("value") or ""), narration, lead)),
                                         narration),
                   label=spoken_units(str(c.get("label") or ""), narration, lead)) for c in cards[:2]]

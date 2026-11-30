@@ -205,7 +205,10 @@ def test_gold_marks_key_terms_only(tmp_path):
         for colour, word in re.findall(r"\\c(&H[0-9A-F]+&)[^}]*\}([^{]*)", text):
             if colour == COL_EMPHASIS:
                 # QF-87 (decision QF-24/QF-87 layout, 2026-11-09): the narration's own case (was DERINKUYU)
-                assert "Derinkuyu".startswith(word.strip()) or word.strip() in "Derinkuyu"
+                # freeze cycle 7 (panel 8 item 3, ruling R8 #8, 2026-11-29): and every stated quantity (1963, 280
+                # FEET) by the one ruling-8 scope; nothing else (was the key term alone)
+                w = word.strip().strip(",.")
+                assert "Derinkuyu".startswith(w) or w in "Derinkuyu" or w in ("1963", "280", "feet")
 
 
 # ---------------------------------------------------------------- 3. casing follows the narration

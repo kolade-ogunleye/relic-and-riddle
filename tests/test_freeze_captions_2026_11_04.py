@@ -540,7 +540,10 @@ REEL_MEASURE_RAQM = {
     # round 4 (T2, lander ruling 2026-11-26): the delivered clip draws it on two lines at 80 (widest line measured; was one line at 66,
     # (66, 625, 626))
     "shore of the Black Sea": (80, 542, 543),
-    "Amenhotep III was": (80, 596, 597), "WAVY Vault 7,000": (80, 579, 579), "COUNTERREVOLUTIONARIES": (64, 638, 639),
+    # freeze cycle 7 round 4 (re-review note, lander 2026-11-29): with no key terms the fallback no longer gilds digit
+    # words itself, and 7,000 after the name word VAULT is a name's number (F3), so it draws bone: its ink is 1 px over
+    # the measure like every other bone run here (was (80, 579, 579) drawn gold)
+    "Amenhotep III was": (80, 596, 597), "WAVY Vault 7,000": (80, 579, 580), "COUNTERREVOLUTIONARIES": (64, 638, 639),
     "Incomprehensibilities": (71, 639, 640), "the mine's rock salt": (80, 518, 519),
 }
 # round 4 (T2, lander ruling 2026-11-26): THE MINE'S ROCK SALT draws on two lines at the clip's 80 px (was one line at 74, (74, 633, 634)).
@@ -1463,6 +1466,9 @@ def test_tunguska_long_name():
     # QF-87 (decision QF-24/QF-87 layout, 2026-11-09): the same bursts; NEAR THE PODKAMENNAYA (wider than the budget
     # at 74 px in genuine small capitals) draws on two lines inside the band, its first line never the article alone
     # (was: no two-line burst)
+    # freeze cycle 7 round 2 (lander ruling 1, 2026-11-29): no legal form, no rung down to its floor (74: NEAR THE
+    # PODKAMENNAYA holds no name bond of its own) and no re-cut; a lone NEAR and NEAR THE / PODKAMENNAYA rank equal and
+    # line 1 on an article is not taken where an equal break sets, so the drawn form is as at base, recorded
     assert vc.reel_caption_lines(phrases[k]) == (1, FONT_SIZE)
     assert all(vc._caption_fit_size(p) in LADDER for p in phrases if len(p) > 1)
 
@@ -1795,6 +1801,10 @@ GATE_FORCED = {
     # 16:9 burst holds it whole (THE ROOM | WAS MOST LIKELY INCINERATED | WHEN ...; was CONCLUDE | THE, LIKELY |)
     ("run:amber_room_heist", "16:9", "room", "was"): ("group", "HEAD's MOST | LIKELY"),
     ("run:amber_room_heist", "16:9", "incinerated", "when"): ("group", "HEAD's MOST | LIKELY"),
+    # freeze cycle 7 round 3 (review F4 + SR5, lander ruling 2026-11-29): a subject pronoun, an auxiliary or a
+    # preposition-like AS ends no burst mid-sentence; HEAD ended these bursts on IT and on AS, so the cut moves
+    ("run:voynich_manuscript", "9:16", "acquired", "it"): ("never_end", "HEAD's burst ended on IT"),
+    ("wieliczka_salt_mine", "9:16", "designated", "as"): ("never_end", "HEAD's burst ended on a closed word"),
     ("run:voynich_manuscript", "9:16", "common", "word"): ("never_end", "HEAD's burst ended on MOST"),
     ("run:richat_structure_sahara_eye", "cues", "situated", "near"): ("never", "HEAD's cue ended on NEAR"),
     # lane C cycle 1 (N2, RUBRIC TY2 "a value never split from its unit"): a figure and its unit hold on every burst
@@ -2104,7 +2114,10 @@ def test_m1_pre_modifiers_and_proper_modifiers():
     # (was: no burst ends on POLISH or BRITISH)
     # lander ruling 2026-11-26 (round 4, delivered phrasing): NAMED AFTER POLISH BOOK | DEALER WILFRID VOYNICH, (the burst holds the
     # whole name; was the builder's IS NAMED AFTER POLISH | BOOK DEALER)
-    assert "NAMED AFTER POLISH BOOK" in voy and any(t.startswith("DEALER WILFRID VOYNICH") for t in voy), voy
+    # freeze cycle 7 round 3 (review SR5, lander ruling 2026-11-29): no burst ends on the auxiliary IS, so NAMED goes
+    # with THE MANUSCRIPT IS (was THE MANUSCRIPT IS | NAMED AFTER POLISH BOOK)
+    assert "THE MANUSCRIPT IS NAMED" in voy and "AFTER POLISH BOOK" in voy, voy
+    assert any(t.startswith("DEALER WILFRID VOYNICH") for t in voy), voy
     # soft (M1): AMERICAN AND BRITISH | MILITARY CRYPTOGRAPHERS stays, every split avoiding it leaves a lone word
     # lane C cycle 4 (lander ruling 2026-11-25): in the gated phrasing; it draws AMERICAN / AND BRITISH (a one-word
     # line), so the LINE_RULE pass then splits it, recorded (test_lane_c_cycle4_line_rule.py)

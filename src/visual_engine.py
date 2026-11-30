@@ -789,8 +789,9 @@ def reveal_line(script_payload: dict[str, Any]) -> str | None:
 def _in_spoken_units(copy: Dict[str, Any], script_payload: Dict[str, Any]) -> Dict[str, Any]:
     """The cover's lines with each figure in the unit the narration speaks (Richat's cover said "40+ KM" while the
     narration said "25 miles": one unit per run, 2026-10-29)."""
-    from .figures import deck_lead   # cycle 0 round 8: one lead unit per run (the signed scale fact decides)
+    from .figures import deck_lead, names_from   # cycle 0 round 8: one lead unit per run (the signed scale fact decides)
     narration = script_payload.get("narration_script") or ""
+    names_from(narration)  # lander ruling 5 (round 3): numbers inside names read from the mixed-case narration
     lead = deck_lead(script_payload)
     return {k: spoken_units(v, narration, lead) if isinstance(v, str) else v for k, v in copy.items()}
 
@@ -804,6 +805,8 @@ def youtube_render_inputs(script_payload: Dict[str, Any], hero_image_path: Path 
     and passed copy the render refuses). `copy`: the cover copy (default youtube_cover_copy(script_payload)). Without a
     hero, `source` is None and focus / illustration are absent (the check probes the columns a hero can leave)."""
     copy = dict(copy if copy is not None else youtube_cover_copy(script_payload))
+    from .figures import names_from
+    names_from(script_payload.get("narration_script") or "")  # lander ruling 5 (round 3): numbers inside names read from the mixed-case narration
     # The badge is not drawn; it is read for the qualifier the covers' copy sets on the figure ("EST."). Lane B c3b:
     # the figure branch can draw its figure, so it goes through the one pre-draw gate (gate_drawn) like every line;
     # generate_youtube_thumbnail records what the gate withheld from it. Lane B c3c: `hedged` given, a badge figure that

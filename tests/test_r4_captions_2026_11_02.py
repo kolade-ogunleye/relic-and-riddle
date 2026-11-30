@@ -453,7 +453,9 @@ def test_a_mixed_count_sentence_never_forces_a_burst_over_the_word_cap(tmp_path)
     for _, _, t in _events(ass, "CapText"):
         assert len(re.sub(r"\{[^}]*\}", "", t).split()) <= MAX_BURST_WORDS
     golds = {w.strip(".,") for _, _, t in _events(ass, "CapText") for w in _gold(t)}
-    assert golds <= {"20", "years"}    # QF-87: the narration's case (was YEARS)
+    # QF-87: the narration's case (was YEARS). Freeze cycle 7 (panel 8 item 3, ruling R8 #8, 2026-11-29): every
+    # stated quantity is gold by the one ruling-8 scope, so 30 as well (WORKERS is no unit: bone)
+    assert golds == {"20", "years", "30"}
 
 
 def test_a_widescreen_first_line_waits_for_its_narration(tmp_path):

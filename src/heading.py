@@ -308,9 +308,23 @@ def roles(words: Sequence[str], seam: int | None) -> list[str]:
     for i in _qualifier_words(words):   # ruling 8: a quantity's qualifiers stay bone, in a payoff run too
         if out[i] == ACCENT:
             out[i] = LEAD
-    for i in _figure_words(words):
+    figures_here = _figure_words(words)
+    if figures_here or quantity_elsewhere():
+        # freeze cycle 7 round 3 (review F2, lander ruling: one gold event per heading): a stated quantity is the gold
+        # event (operator R8 #8), so a payoff accent beside one goes bone (TWO MILLENNIA / STILL STANDING: the figure
+        # gold, the accent line bone)
+        out = [PLAIN if r == ACCENT else r for r in out]
+    for i in figures_here:
         out[i] = FIGURE
     return out
+
+
+_LOCKUP = threading.local()
+
+
+def quantity_elsewhere() -> bool:
+    """Whether another field of the lockup being drawn states a quantity (field_runs' `lockup`)."""
+    return bool(getattr(_LOCKUP, "other", False))
 
 
 def runs(words: Sequence[str], cuts: Sequence[int], seam: int | None) -> list[list[tuple[str, str]]]:
@@ -580,10 +594,18 @@ def set_field(text: str, measure: Callable[[str, float], float], width: float, s
     return set_heading(text, measure, width, (size,), max_lines=max_lines, seam=seam, lockup=lockup, balance_min=0.0)
 
 
-def field_runs(text: str, cuts: Sequence[int], gold: bool) -> list[list[tuple[str, str]]]:
-    """A lockup field's runs: the payoff field (gold) keeps its opening function words bone (LEAD)."""
+def field_runs(text: str, cuts: Sequence[int], gold: bool,
+               lockup: Sequence[str] = ()) -> list[list[tuple[str, str]]]:
+    """A lockup field's runs: the payoff field (gold) keeps its opening function words bone (LEAD). `lockup`: every
+    field of the lockup (freeze cycle 7 round 3, review F2): where another field states a quantity, the payoff accent is
+    bone (one gold event per heading; the quantity is it)."""
     words = text.split()
-    return runs(words, cuts, 0 if gold else None)
+    other = any(f != text and _figure_words(str(f).split()) for f in lockup)
+    _LOCKUP.other = other
+    try:
+        return runs(words, cuts, 0 if gold else None)
+    finally:
+        _LOCKUP.other = False
 
 
 def lockup_valid(lines: Sequence[str], widths: Sequence[float] | None = None, seam: int | None = None,

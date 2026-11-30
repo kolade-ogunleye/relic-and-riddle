@@ -11802,9 +11802,11 @@ def figure_parts(value: str) -> dict[str, str]:
     and figure_text write a range), never one end with the other in the unit; a bracket that states no figure is a
     qualifier, not a conversion: it is the card's hedge, the bone kicker ("ESTIMATED"; the prefix role, so one
     qualifier role has one treatment), or, beside a prefix, stays in brackets after the unit, which the card colours
-    by figures.gold_runs (bone)."""
+    by figures.gold_runs (bone).
+    Freeze cycle 7 (lander ruling, 2026-11-29): an ordinal is one figure with its suffix ("17TH CENTURY": figure 17TH,
+    unit CENTURY; was 17 / TH CENTURY), the gold event the ordinal and its unit as the captions draw it."""
     import re
-    m = re.match(r"^\s*(?P<pre>[^\d(]*?)\s*(?P<num>\d[\d,.]*(?:\s*(?:[–-]|TO\b)\s*\d[\d,.]*)?\+?)\s*"
+    m = re.match(r"^\s*(?P<pre>[^\d(]*?)\s*(?P<num>\d[\d,.]*(?:(?:ST|ND|RD|TH)\b)?(?:\s*(?:[–-]|TO\b)\s*\d[\d,.]*)?\+?)\s*"
                  r"(?P<unit>[^()]*?)\s*(?:\((?P<sec>[^)]*)\))?\s*$", value or "", re.IGNORECASE)
     if not m:
         return {"pre": "", "num": "", "unit": (value or "").strip(), "sec": ""}

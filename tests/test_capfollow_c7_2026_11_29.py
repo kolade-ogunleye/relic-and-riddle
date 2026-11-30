@@ -292,3 +292,23 @@ def test_gold_passes_the_release_gate_after_the_delivery_encode_on_the_worst_pla
     v = video_qa.caption_contrast(master, ass, tmp_path / "out", clock=video_qa.CAPTION_CLOCK_AVTB)
     assert v["bursts"] >= 3
     assert not video_qa.caption_findings(v), video_qa.caption_findings(v)[:3]
+
+
+# ------------------------------------------------------------------ the ordinal on the number card (lander, round 2)
+@pytest.mark.parametrize("value, num, unit, gold", [
+    ("17TH CENTURY", "17TH", "CENTURY", "17TH CENTURY"),
+    ("3RD MILLENNIUM BC", "3RD", "MILLENNIUM BC", "3RD MILLENNIUM"),
+    ("18TH DYNASTY", "18TH", "DYNASTY", "18TH DYNASTY"),
+    ("1ST CENTURY AD", "1ST", "CENTURY AD", "1ST CENTURY"),
+    ("22ND", "22ND", "", "22ND"),
+])
+def test_an_ordinal_is_one_figure_drawn_whole_and_never_counted(value, num, unit, gold):
+    """An ordinal with its unit is one figure: the card draws 17TH CENTURY (never 17 / TH CENTURY), its gold event the
+    ordinal and its unit as the captions draw it, and it holds still (a position, not a quantity)."""
+    from src import graphics
+    parts = graphics.figure_parts(value)
+    assert (parts["num"], parts["unit"]) == (num, unit)
+    assert [t for t, g in figures.gold_runs(value) if g] == [gold]
+    assert not figures.counts(value)
+    assert graphics._shown_value(value, 0.0) == value      # whole on the first frame
+    assert figures.counts("280 FT (85 M)") and figures.counts("25 THOUSAND")   # plain quantities still count

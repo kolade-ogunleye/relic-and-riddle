@@ -640,7 +640,10 @@ def truth_faults(drawn: str, signed: Iterable[str] | Iterable[Figure]) -> list[s
 
 
 # ------------------------------------------------------------------------------------------------ ruling 8 gold
-ORDINAL_ERA = re.compile(r"\s+(centur(?:y|ies)|millenni(?:um|a))\b", re.IGNORECASE)
+# An ordinal figure (17TH, 3RD, 1ST, 22ND) and the units an ordinal takes (17TH CENTURY, 3RD MILLENNIUM, 18TH DYNASTY):
+# one figure, gold whole, never counted up (counts). Closed and generic.
+ORDINAL_FIGURE = re.compile(r"(?<![\w.])\d+(?:st|nd|rd|th)\b", re.IGNORECASE)
+ORDINAL_ERA = re.compile(r"\s+(centur(?:y|ies)|millenni(?:um|a)|dynast(?:y|ies))\b", re.IGNORECASE)
 
 
 def quantity_spans(text: str) -> list[tuple[int, int]]:
@@ -730,6 +733,8 @@ def counts(value: str) -> bool:
     "280 FT (85 M)", "EST. 144 FT": its hedge stays visible and only the number counts). Years, dates, spans and
     ranges never count: they appear whole, with the same rise and fade as other text (a year, an era date, "YEARS
     AGO", any span "9500-9000 BCE", "94-104"). The one rule every animated figure asks (graphics._shown_value)."""
+    if ORDINAL_FIGURE.search(value or ""):
+        return False   # freeze cycle 7 (lander ruling): an ordinal is a position, not a quantity; it holds still
     figs = parse(value or "")
     if len(figs) != 1:
         return False

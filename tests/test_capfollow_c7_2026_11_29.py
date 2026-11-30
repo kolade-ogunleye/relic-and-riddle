@@ -64,6 +64,9 @@ def test_the_forced_break_parts_a_name_last_of_all():
         assert vc.row_fault_key(raw, 2)[0] == 1
     near = ("near", "the", "Podkamennaya")
     assert vc.row_fault_key(near, 1) == vc.row_fault_key(near, 2) == (0, 1, 0, 0)   # equal tier
+    # inside the equal tier, line 1 on an article is not taken where an equal break sets (the acceptance: no fault
+    # class above base)
+    assert vc.final_form(near, vc.FONT_SIZE) is None and vc._clip_fallback(near, vc.FONT_SIZE) == 1
 
 
 def test_a_clip_form_with_a_lone_closed_class_row_yields_to_any_other_legal_break():

@@ -2323,9 +2323,19 @@ def _forced_break(raw: tuple[str, ...], size: int) -> int | None:
         ranked.insert(len(opts), other)
     if not ranked:
         return None
+    # lander ruling 1 (round 2): the tiers, then the evener rows (the ruling's tie-break inside the function tier),
+    # then the order above
     n = len(_phrase_words(list(raw)))
-    # then a break without a one-word row (DURING WORLD / WAR TWO before DURING WORLD WAR / TWO), then the order above
-    return min(ranked, key=lambda k: (row_fault_key(raw, k), k == 1 or k == n - 1, ranked.index(k)))
+    # inside a tier: line 1 not on an article first (the ruling's acceptance: no fault class above base), then the
+    # row balance (ruling 1): no one-word row, then the evener ink
+    return min(ranked, key=lambda k: (row_fault_key(raw, k), row_fault_detail(raw, k)[1], k in (1, n - 1),
+                                      _row_imbalance(raw, k, size), ranked.index(k)))
+
+
+def _row_imbalance(raw: tuple[str, ...], k: int, size: int) -> int:
+    """How uneven a two-line break's rows are at `size`: the ink width of the wider row less the narrower, px."""
+    shown = _phrase_words(list(raw))
+    return round(abs(_caption_ink_width(shown[:k], size) - _caption_ink_width(shown[k:], size)))
 
 
 def _set_breaks(raw: tuple[str, ...], size: int) -> list[int]:
@@ -4059,9 +4069,20 @@ def lone_closed_line(raw: Any, k: int) -> bool:
     if not 0 < k < len(shown):
         return False
     for w in ((shown[0],) if k == 1 else ()) + ((shown[-1],) if k == len(shown) - 1 else ()):
-        if (_bare(w) in FUNCTION_WORDS or _bare(w) in NEVER_END) and not CLAUSE_PUNCT.search(w)                 and not TERMINAL_PUNCT.search(w):
+        if (_bare(w) in FUNCTION_WORDS or _bare(w) in NEVER_END) and not _row_end_closed(w):
             return True
     return False
+
+
+ROW_END_UNDRAWN = re.compile(r"[,;.]+$")
+
+
+def _row_end_closed(word: str) -> bool:
+    """Whether a word that ends a row carries punctuation that closes it AND is drawn (lander ruling 3, freeze cycle 7
+    round 2): a row-end comma, semicolon or full stop is not drawn (_line_shown, _phrase_words), so ACROSS, / THOUGH
+    draws ACROSS alone and gets no exemption; a drawn question mark, colon or dash still closes the word."""
+    drawn = ROW_END_UNDRAWN.sub("", word)
+    return bool(drawn) and bool(CLAUSE_PUNCT.search(drawn) or TERMINAL_PUNCT.search(drawn))
 
 
 def final_form(raw: tuple[str, ...], size: int) -> tuple[str, int] | None:
@@ -4081,10 +4102,13 @@ def final_form(raw: tuple[str, ...], size: int) -> tuple[str, int] | None:
 # the remedies keep that order: the burst alone at a lower rung down to its own floor (never under it), then a re-cut
 # of its window (_row_pass), then the forced break that leaves no closed-class word alone (_clip_fallback).
 CAPTION_LONE_SHORT_MAX = 4
-ROW_RULE = ("caption row rule (freeze cycle 7, panel 8 item 2): no row of a burst is one function word (article, "
-            "preposition, conjunction, auxiliary, relative or interrogative); a row of one short word is avoided "
-            "where another break or a re-cut sets; with no legal form at the clip's size: the burst alone at a lower "
-            "rung down to its floor, else its window re-cut, else the forced break that leaves no function word alone")
+ROW_RULE = ("caption row rule (freeze cycle 7, panel 8 item 2; lander rulings round 2): no row of a burst is one "
+            "function word (article, preposition, conjunction, auxiliary, relative or interrogative; a row-end comma "
+            "is not drawn, so it exempts nothing); a row of one short word is avoided where another break or a re-cut "
+            "sets; with no legal form at the clip's size: the burst alone on legal lines up to two rungs under it, "
+            "never under its floor, else its window re-cut, else the forced break ranked: a name, figure or unit "
+            "parted last of all, then a function word alone and a line ending on a function word equal (the evener "
+            "rows first), then a parted qualifier, then a short word alone")
 
 
 def _lone_short_line(raw: Any, k: int) -> bool:
@@ -4095,8 +4119,7 @@ def _lone_short_line(raw: Any, k: int) -> bool:
     if not 0 < k < len(shown) or lone_closed_line(shown, k):
         return False
     for w in ((shown[0],) if k == 1 else ()) + ((shown[-1],) if k == len(shown) - 1 else ()):
-        if (len(_bare(w)) <= CAPTION_LONE_SHORT_MAX and not CLAUSE_PUNCT.search(w)
-                and not TERMINAL_PUNCT.search(w)):
+        if len(_bare(w)) <= CAPTION_LONE_SHORT_MAX and not _row_end_closed(w):
             return True
     return False
 
@@ -4109,10 +4132,10 @@ def burst_floor(raw: Any) -> int:
     return CAPTION_BOND_MIN_SIZE if name_bonds(words) or figure else CAPTION_BURST_MIN_SIZE
 
 
-def row_fault_key(raw: Any, k: int) -> tuple[int, int, int, int, int, int]:
-    """How bad a forced two-line break before word k is, worst tier first (freeze cycle 7, ROW_RULE): a row of one
-    closed-class word (lone_closed_line), line 1 ending on an article, a name, figure, unit or keep-together group
-    parted, line 1 ending on another never-end word, a qualifier parted from its figure, a row of one short word.
+def row_fault_detail(raw: Any, k: int) -> tuple[int, int, int, int, int, int]:
+    """The ROW_RULE fault classes of a two-line break before word k (the records and the corpus count them apart): a
+    row of one closed-class word (lone_closed_line), line 1 ending on an article, a name, figure, unit or keep-together
+    group parted, line 1 ending on another never-end word, a qualifier parted from its figure, a row of one short word.
     (0, 0, 0, 0, 0, 0) for a break with none."""
     words = [w if isinstance(w, str) else str(w.get("word", "")) for w in raw]
     shown = _phrase_words(words)
@@ -4129,6 +4152,16 @@ def row_fault_key(raw: Any, k: int) -> tuple[int, int, int, int, int, int]:
             int(never_end_end(shown[k - 1]) and not article and not seam),
             int(_hedge_break(list(shown), k) and not seam),
             int(_lone_short_line(words, k)))
+
+
+def row_fault_key(raw: Any, k: int) -> tuple[int, int, int, int]:
+    """How bad a forced two-line break before word k is, worst tier first (lander ruling 1, freeze cycle 7 round 2):
+    a name, figure or unit parted (only where nothing else sets; recorded); then, ranked EQUAL, a function word alone
+    on a row and line 1 ending on an article, preposition or other never-end word (NEAR THE / PODKAMENNAYA is no better
+    than NEAR / THE PODKAMENNAYA: row balance decides between them, _forced_break); then a qualifier parted; last a row
+    of one short content word. (0, 0, 0, 0) for a break with none."""
+    lone, article, bond, end, qualifier, short = row_fault_detail(raw, k)
+    return (bond, int(bool(lone or article or end)), qualifier, short)
 
 
 def drawn_row_faults(raw: Any, k: int) -> list[str]:
@@ -5217,48 +5250,69 @@ def _row_record(out: list[list[dict[str, Any]]], forms: dict) -> dict[str, list[
 
 
 def _row_lone(raw: tuple[str, ...], size: int) -> bool:
-    """Whether the forced break a burst with no legal form at `size` would draw (_clip_fallback; with none, its own
-    form) strands a function word on its row: one closed-class word alone on a row (WHEN / KÖNIGSBERG CASTLE), or,
-    where the break avoids that, line 1 ending on an article (ON THE / NORTHWESTERN): ROW_RULE's hard tiers."""
-    k = _clip_fallback(raw, size)
-    if k is None:
-        pure = _reel_form_pure(raw)
-        return bool(pure and pure[0] == "two" and any(row_fault_key(raw, pure[1])[:3]))
-    return any(row_fault_key(raw, k)[:3])
+    """Whether a multi-word burst takes a forced break at `size`: no legal form (final_form) and no hedge line. The
+    size step and the re-cut are tried for it first (lander ruling 2, freeze cycle 7 round 2)."""
+    return len(raw) > 1 and final_form(raw, size) is None and hedge_line_form(raw, size) is None
 
 
 def _row_rung(raw: tuple[str, ...], size: int) -> tuple[int, tuple[str, int]] | None:
-    """ROW_RULE's first remedy for a burst whose forced break at `size` strands a function word or parts a name
-    (_row_lone): (rung, form) one rung under `size`, no lower than the burst's own floor (burst_floor), at which it
-    sets alone: on legal lines (final_form) at the largest such rung, else on the forced break (_forced_break) that
-    strands no function word and parts no name, figure or unit (row_fault_key's first three tiers clear) at the
-    largest such rung. None where neither exists."""
-    # one rung under the clip's size at most (lane C cycle 3, bounded_caption_sizes: bursts shown back to back differ by
-    # at most one rung; the round-2 rule 4 remedy's own step), and never under the burst's floor
-    below = _rung_below(size)
-    rungs = [r for r in CAPTION_LADDER if below is not None and size > r >= max(below, burst_floor(raw))]
-    for r in rungs:
-        form = final_form(raw, r)
-        if form is not None:
-            return r, form
-    for r in rungs:
-        k = _forced_break(raw, r)
-        if k is not None and not any(row_fault_key(raw, k)[:3]):
-            return r, ("two", k)
+    """ROW_RULE's first remedy for a burst that would take a forced break at `size` (lander ruling 2, round 2:
+    legibility before rhythm): (rung, form) at the largest rung under `size`, up to two rungs under (the ladder), never
+    under the burst's own floor (burst_floor), at which it sets alone on legal lines (final_form); None where none
+    does. Tried before the re-cut and before any forced break; each burst that steps is recorded with its steps."""
+    for r in CAPTION_LADDER:
+        if size > r >= burst_floor(raw):
+            form = final_form(raw, r)
+            if form is not None:
+                return r, form
     return None
+
+
+def _row_cost(raw: tuple[str, ...], size: int) -> tuple | None:
+    """(row_fault_key tiers, one-word rows, size steps, forced breaks, row imbalance px) of a burst as the clip's
+    last loop draws it at `size`; None where it cannot be drawn at all."""
+    n = len(raw)
+    if n < 2:
+        return ((0,) * 4, 0, 0, 0, 0)
+    form = final_form(raw, size)
+    if form is not None:
+        if form[0] == "one":
+            return ((0,) * 4, 0, 0, 0, 0)
+        k = form[1]
+        return ((0, 0, 0, int(_lone_short_line(raw, k))), int(k in (1, n - 1)), 0, 0, _row_imbalance(raw, k, size))
+    hk = hedge_line_form(raw, size)
+    if hk is not None:
+        return ((0,) * 4, 0, 0, 1, _row_imbalance(raw, hk, size))
+    alt = _row_rung(raw, size)
+    if alt is not None:
+        steps = sum(1 for r in CAPTION_LADDER if alt[0] <= r < size)
+        k = alt[1][1] if alt[1][0] == "two" else 0
+        return ((0, 0, 0, int(bool(k) and _lone_short_line(raw, k))), int(k in (1, n - 1)), steps, 0, 0)
+    k = _clip_fallback(raw, size)
+    if k is None:
+        return None
+    return (row_fault_key(raw, k), int(k in (1, n - 1)), 0, 1, _row_imbalance(raw, k, size))
+
+
+def window_cost(costs: list[tuple]) -> tuple:
+    """A window's bursts' costs summed: (tiers, one-word rows, size steps, forced breaks, imbalance)."""
+    return (tuple(sum(c[0][t] for c in costs) for t in range(4)), sum(c[1] for c in costs),
+            sum(c[2] for c in costs), sum(c[3] for c in costs), sum(c[4] for c in costs))
 
 
 def _row_pass(out: list[list[dict[str, Any]]], words: list[dict[str, Any]], emphasis: list[str] | None,
               size: int, record: list[dict[str, Any]] | None = None) -> list[list[dict[str, Any]]]:
-    """Freeze cycle 7 (panel 8 item 2; ROW_RULE): the re-cut for a burst whose only forms leave one closed-class word
-    alone on a row (WHEN / KÖNIGSBERG CASTLE): no legal form at the clip's size, no hedge line, no rung down to its
-    floor that sets it legally, and its forced break leaves the word alone. Its window (the pairs and the triple of
-    back-to-back bursts around it, never the hook burst shown whole on frame 0) is re-cut at any cuts: a new cut parts
-    no bond, name, unit, figure group, key term, atomic pair or phrase unit and ends no burst on a never-end word or an
-    auxiliary; every burst is two words or more (or one the window already had), not function words only, holds no
-    punctuation inside, is up CAPTION_SPLIT_MIN_S or more, and sets at the clip's size on legal lines or on a forced
-    break that leaves no closed-class word alone. Best: the fewest row faults by tier (row_fault_key), the fewest
-    forced breaks, the fewest bursts changed, the evener. Recorded ("row_remedy")."""
+    """Freeze cycle 7 (panel 8 item 2; ROW_RULE; lander rulings, round 2): the re-cut for a burst that would take a
+    forced break with a row fault (no legal form at the clip's size, no hedge line, no rung within two under and above
+    its floor that sets it legally). Its window (the pairs and the triple of back-to-back bursts around it, never the
+    hook burst shown whole on frame 0) is re-cut at any cuts: a new cut parts no bond, name, unit, figure group, key
+    term, atomic pair or phrase unit and ends no burst on a never-end word or an auxiliary; every burst is two words or
+    more (or one the window already had), not function words only, holds no punctuation inside and is up
+    CAPTION_SPLIT_MIN_S or more. Taken only where the window's faults by tier (row_fault_key: a parted name or unit
+    first, then a function word stranded) fall, or stay equal on fewer one-word rows (the row balance the ruling
+    breaks a tie by); best: the fewest faults, one-word rows, size steps, forced breaks, the evener rows, the fewest
+    bursts and cuts changed. A legal burst with a row of one short word is re-cut only into legal bursts with none.
+    Recorded ("row_remedy")."""
     out = [list(p) for p in out if p]
     if len(out) < 2:
         return out
@@ -5272,43 +5326,26 @@ def _row_pass(out: list[list[dict[str, Any]]], words: list[dict[str, Any]], emph
     def raw_of(q: list[dict[str, Any]]) -> tuple[str, ...]:
         return tuple(str(w.get("word", "")) for w in q)
 
+    memo: dict[tuple[str, ...], tuple | None] = {}
+
+    def part_cost(q: list[dict[str, Any]]) -> tuple | None:
+        raw = raw_of(q)
+        if raw not in memo:
+            memo[raw] = _row_cost(raw, size)
+        return memo[raw]
+
     def needs(q: list[dict[str, Any]]) -> bool:
         raw = raw_of(q)
-        return (len(raw) > 1 and final_form(raw, size) is None and hedge_line_form(raw, size) is None
-                and _row_rung(raw, size) is None and _row_lone(raw, size))
+        if not _row_lone(raw, size) or _row_rung(raw, size) is not None:
+            return False
+        c = part_cost(q)
+        return c is None or any(c[0]) or bool(c[1])
 
     def short(q: list[dict[str, Any]]) -> bool:
         """A burst on legal lines with a row of one short word (avoided where a re-cut with none sets)."""
         raw = raw_of(q)
         form = final_form(raw, size) if len(raw) > 1 else None
         return bool(form and form[0] == "two" and _lone_short_line(raw, form[1]))
-
-    memo: dict[tuple[str, ...], tuple | None] = {}
-
-    def part_cost(q: list[dict[str, Any]]) -> tuple | None:
-        raw = raw_of(q)
-        if raw not in memo:
-            memo[raw] = _part_cost(raw)
-        return memo[raw]
-
-    def _part_cost(raw: tuple[str, ...]) -> tuple | None:
-        """(row fault tiers, forced) of a part as the final loop would draw it; None where it cannot be drawn so."""
-        if len(raw) == 1:
-            return ((0,) * 6, 0)
-        form = final_form(raw, size)
-        if form is not None:
-            return ((0,) * 6, 0) if form[0] == "one" or not _lone_short_line(raw, form[1]) else (
-                (0, 0, 0, 0, 0, 1), 0)
-        if hedge_line_form(raw, size) is not None:
-            return ((0,) * 6, 1)
-        alt = _row_rung(raw, size) if _row_lone(raw, size) else None
-        if alt is not None:
-            return ((0,) * 6 if alt[1][0] == "one" or final_form(raw, alt[0]) is not None
-                    else row_fault_key(raw, alt[1][1]), 1)
-        k = _clip_fallback(raw, size)
-        if k is None or any(row_fault_key(raw, k)[:3]):
-            return None   # a part never strands a function word on its row (ROW_RULE's hard tiers)
-        return (row_fault_key(raw, k), 1)
 
     tried: set[tuple[str, ...]] = set()
     for _ in range(2 * len(out)):
@@ -5339,6 +5376,8 @@ def _row_pass(out: list[list[dict[str, Any]]], words: list[dict[str, Any]], emph
                     at += len(q)
                     old_cuts.add(at)
                 olds = {(a, b) for a, b in itertools.pairwise([0, *sorted(old_cuts), n])}
+                now = [part_cost(q) for q in out[lo:hi + 1]]
+                base_cost = window_cost(now) if all(c is not None for c in now) else ((99,) * 4, 99, 99, 99, 99)
 
                 def cut_ok(c: int) -> bool:
                     if c in old_cuts:
@@ -5381,12 +5420,12 @@ def _row_pass(out: list[list[dict[str, Any]]], words: list[dict[str, Any]], emph
                         if any(tm[first + j][1] - tm[first + j][0] < CAPTION_SPLIT_MIN_S - 1e-6
                                for j, ab in enumerate(spans) if ab not in olds):
                             continue
-                        tiers = tuple(sum(c[0][t] for c in costs) for t in range(6))
-                        if avoid and (any(tiers) or any(c[1] for c in costs)):
+                        got = window_cost(costs)
+                        if avoid and (any(got[0]) or got[2] or got[3]):
                             continue
-                        lens = [len(" ".join(raw_of(q))) for q in parts]
-                        found.append(((tiers, sum(c[1] for c in costs), hi - lo, len(set(cuts) ^ old_cuts),
-                                       max(lens) - min(lens)), lo, hi, parts))
+                        if got[:2] >= base_cost[:2]:
+                            continue   # only a re-cut with fewer faults by tier, or as few on fewer one-word rows
+                        found.append(((got, hi - lo, len(set(cuts) ^ old_cuts)), lo, hi, parts))
             if not found:
                 continue
             key, lo, hi, parts = min(found, key=lambda f: f[0])
@@ -5396,7 +5435,7 @@ def _row_pass(out: list[list[dict[str, Any]]], words: list[dict[str, Any]], emph
                 record.append({"at": round(float(parts[0][0].get("start", 0.0)), 2),
                                "row_remedy": "recut_short_row" if avoid else "recut",
                                "was": was, "into": " | ".join(" ".join(raw_of(q)) for q in parts),
-                               "row_faults_left": list(key[0]), "rule": ROW_RULE})
+                               "row_faults_left": list(key[0][0]), "rule": ROW_RULE})
             took = True
             break
         if not took:
@@ -5518,20 +5557,16 @@ def _clip_fit(phrases: list[list[dict[str, Any]]], words: list[dict[str, Any]], 
             under.append({"text": " ".join(_phrase_words(list(raw))), "px": lower[0],
                           "why": "no legal lines at the clip's size and no legal split; legal at this size"})
             continue
-        alt = _row_rung(raw, size) if len(raw) > 1 and _row_lone(raw, size) else None
+        alt = _row_rung(raw, size) if _row_lone(raw, size) else None
         if alt is not None:
-            # freeze cycle 7 (ROW_RULE, the brief's order): the forced break at the clip's size would strand a
-            # function word on its row or part a name, figure or unit, and the burst sets alone at a lower rung no
-            # lower than its floor without that: it draws there, recorded ("row_rung", and as a burst under the
-            # clip's size; "faults" names a forced break's remaining line fault)
+            # freeze cycle 7 round 2 (lander ruling 2: legibility before rhythm): a burst that would take a forced
+            # break sets alone on legal lines up to two rungs under the clip's size, never under its floor, before
+            # any re-cut or forced break; recorded ("row_rung" with its steps, and as a burst under the clip's size)
             rr, f = alt
             forms[raw] = (f[0], f[1], rr)
-            shown_ = _phrase_words(list(raw))
-            row = {"text": " ".join(shown_), "px": rr, "clip_px": size, "rule": ROW_RULE,
-                   "faults": (_break_faults(shown_, f[1]) + drawn_row_faults(raw, f[1])) if (
-                       f[0] == "two" and final_form(raw, rr) is None) else [],
-                   "why": "its forced break at the clip's size strands a function word on its row or parts a name, "
-                          "figure or unit; set alone at this size, no lower than its floor"}
+            row = {"text": " ".join(_phrase_words(list(raw))), "px": rr, "clip_px": size, "rule": ROW_RULE,
+                   "steps": sum(1 for r in CAPTION_LADDER if rr <= r < size),
+                   "why": "no legal form at the clip's size; legal lines at this size, no lower than its floor"}
             row_rung.append(row)
             under.append(dict(row))
             if f[0] == "two":

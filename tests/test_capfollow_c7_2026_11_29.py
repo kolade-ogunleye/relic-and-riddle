@@ -52,15 +52,18 @@ def test_no_burst_leaves_a_function_word_alone_on_a_row():
     assert clip["row_rule"] == vc.ROW_RULE
 
 
-def test_the_forced_break_leaves_a_function_word_alone_last_of_all():
-    """With no legal form at the size, every break that sets is ranked by row_fault_key: a closed-class word alone on a
-    row is the last choice (WHEN / KÖNIGSBERG CASTLE loses to WHEN KÖNIGSBERG / CASTLE)."""
-    raw = ("when", "Königsberg", "Castle")
-    size = vc.CAPTION_BOND_MIN_SIZE
-    assert vc.final_form(raw, size) is None
-    k = vc._clip_fallback(raw, size)
-    assert k == 2 and not vc.lone_closed_line(raw, k)
-    assert vc.row_fault_key(raw, 1)[0] == 1 and vc.row_fault_key(raw, 2)[0] == 0
+def test_the_forced_break_parts_a_name_last_of_all():
+    """Lander ruling 1 (round 2): a name, figure or unit parted is the worst fault; a function word alone and a line
+    ending on an article or preposition rank equal under it. DURING / WORLD WAR TWO beats DURING WORLD / WAR TWO, and
+    WHEN / KÖNIGSBERG CASTLE beats WHEN KÖNIGSBERG / CASTLE."""
+    for raw, size in ((("when", "Königsberg", "Castle"), vc.CAPTION_BOND_MIN_SIZE),
+                      (("During", "World", "War", "Two,"), vc.FONT_SIZE)):
+        assert vc.final_form(raw, size) is None
+        k = vc._clip_fallback(raw, size)
+        assert k == 1 and vc.row_fault_key(raw, k)[0] == 0, (raw, k)
+        assert vc.row_fault_key(raw, 2)[0] == 1
+    near = ("near", "the", "Podkamennaya")
+    assert vc.row_fault_key(near, 1) == vc.row_fault_key(near, 2) == (0, 1, 0, 0)   # equal tier
 
 
 def test_a_clip_form_with_a_lone_closed_class_row_yields_to_any_other_legal_break():
@@ -73,24 +76,23 @@ def test_a_clip_form_with_a_lone_closed_class_row_yields_to_any_other_legal_brea
         assert vc.final_form(raw, size) == form
 
 
-def test_a_burst_with_no_legal_form_sets_alone_one_rung_under_and_never_under_its_floor():
-    """The first remedy (the brief's order): the burst alone one rung under the clip's size (back-to-back bursts differ
-    by one rung at most: lane C cycle 3), where that sets it legally, never under its floor: CAPTION_BOND_MIN_SIZE for a
-    burst with a name or a figure, CAPTION_BURST_MIN_SIZE for any other."""
+def test_a_burst_with_no_legal_form_steps_up_to_two_rungs_and_never_under_its_floor():
+    """Lander ruling 2 (round 2): before any re-cut or forced break, the burst alone on legal lines up to two rungs
+    under the clip's size, never under its floor (CAPTION_BOND_MIN_SIZE with a name or a figure, else
+    CAPTION_BURST_MIN_SIZE)."""
     assert vc.burst_floor(("During", "World", "War", "Two,")) == vc.CAPTION_BOND_MIN_SIZE
     assert vc.burst_floor(("on", "the", "northwestern")) == vc.CAPTION_BURST_MIN_SIZE
     named = ("During", "World", "War", "Two,")
     assert vc.final_form(named, vc.FONT_SIZE) is None and vc.final_form(named, vc.CAPTION_BURST_MIN_SIZE) is None
-    assert vc._row_rung(named, vc.CAPTION_BURST_MIN_SIZE) == (vc.CAPTION_BOND_MIN_SIZE, ("one", 0))
-    assert vc._row_rung(named, vc.FONT_SIZE) is None     # two rungs under: never
+    assert vc._row_rung(named, vc.FONT_SIZE) == (vc.CAPTION_BOND_MIN_SIZE, ("one", 0))     # two rungs
     plain = ("on", "the", "northwestern")   # fits one row only at the bond floor: never set there
     assert vc.final_form(plain, vc.CAPTION_BOND_MIN_SIZE) == ("one", 0)
-    assert vc._row_rung(plain, vc.CAPTION_BURST_MIN_SIZE) is None
+    assert vc._row_rung(plain, vc.FONT_SIZE) is None
 
 
-def test_with_no_rung_and_no_re_cut_the_forced_break_keeps_the_function_word_with_the_name():
-    """End to end: DURING WORLD WAR TWO in a clip at the full size sets at no rung within one step and no re-cut
-    holds it: the forced break is DURING WORLD / WAR TWO (recorded, a name parted), never DURING / WORLD WAR TWO."""
+def test_the_clip_sets_during_world_war_two_whole_two_rungs_under_and_records_the_step():
+    """End to end: DURING WORLD WAR TWO in a clip at the full size draws whole at the bond floor (ruling 2's intended
+    outcome), recorded "row_rung" with steps 2, never DURING / WORLD WAR TWO nor DURING WORLD / WAR TWO."""
     text = ("Engineers dug deep tunnels under the busy harbour city during the long siege that summer. During World "
             "War Two, partisans hid there for months while soldiers searched the streets above them.")
     rows = _rows(_timed(text, 0.5))
@@ -98,16 +100,21 @@ def test_with_no_rung_and_no_re_cut_the_forced_break_keeps_the_function_word_wit
     got = {r: f for r, f in rows}
     burst = ("During", "World", "War", "Two,")
     assert clip["px"] == vc.FONT_SIZE and burst in got
-    assert got[burst] == ("two", 2, vc.FONT_SIZE)
-    assert any(e["text"] == "During World / War Two," for e in clip["no_legal_form"])
-    for r, f in rows:
-        if f and f[0] == "two":
-            assert not vc.lone_closed_line(r, f[1])
+    assert got[burst] == ("one", 0, vc.CAPTION_BOND_MIN_SIZE)
+    assert [e["steps"] for e in clip["row_rung"] if e["text"] == "During World War Two"] == [2]
+
+
+def test_a_row_end_comma_that_is_not_drawn_exempts_nothing():
+    """Lander ruling 3 (round 2): ACROSS, / THOUGH SATELLITE draws ACROSS alone (a row-end comma is not drawn), so it
+    is a function word alone; a drawn question mark still closes the word."""
+    assert vc.lone_closed_line(("across,", "though", "satellite"), 1)
+    assert vc.lone_closed_line(("reconstruction", "inside,"), 1)
+    assert not vc.lone_closed_line(("why?", "it", "fell"), 1)
+    assert vc._lone_short_line(("Peru,", "builders", "etched"), 1)
 
 
 def test_a_row_of_one_short_word_is_named_and_a_closed_class_one_is_not_short():
     assert vc._lone_short_line(("Inside", "the", "dark", "gray"), 3)
-    assert not vc._lone_short_line(("Peru,", "builders", "etched"), 1)        # punctuation closes it
     assert not vc._lone_short_line(("when", "Königsberg", "Castle"), 1)       # closed class: the harder fault
     assert not vc._lone_short_line(("the", "underground", "chambers"), 1)
     assert vc.drawn_row_faults(("when", "Königsberg", "Castle"), 1) == ["lone_function_row"]
@@ -126,9 +133,9 @@ def test_a_legal_break_without_a_short_word_row_comes_before_one_with_it():
 def test_a_ruled_seam_is_no_parting_in_the_row_fault_key():
     """A multi-word hedge above its figure and unit (rule 2) and a range's seam before its joiner are ruled forms:
     the forced-break ranking never pushes a burst off them."""
-    assert vc.row_fault_key("more than 590 square feet".split(), 2) == (0, 0, 0, 0, 0, 0)
-    assert vc.row_fault_key("between 94 and 104 million years".split(), 2) == (0, 0, 0, 0, 0, 0)
-    assert vc.row_fault_key("the International Union".split(), 2)[2] == 1       # a name parted
+    assert vc.row_fault_key("more than 590 square feet".split(), 2) == (0, 0, 0, 0)
+    assert vc.row_fault_key("between 94 and 104 million years".split(), 2) == (0, 0, 0, 0)
+    assert vc.row_fault_key("the International Union".split(), 2)[0] == 1       # a name parted
 
 
 def test_no_sidecar_cue_line_is_one_function_word():

@@ -178,7 +178,10 @@ def test_a_line_of_one_closed_class_word_is_a_lone_function_line():
     (final_form), so the phrasing before them and the clip's size are as at base."""
     assert vc.lone_closed_line(["reconstruction", "inside"], 1)
     assert vc.lone_closed_line(["of", "Acheulean", "artifacts", "alongside"], 3)
-    assert not vc.lone_closed_line(["reconstruction", "inside,"], 1)
+    # freeze cycle 7 round 2 (lander ruling 3, 2026-11-29): a row-end comma is not drawn, so it exempts nothing
+    # (was: not lone); a drawn question mark still closes the word
+    assert vc.lone_closed_line(["reconstruction", "inside,"], 1)
+    assert not vc.lone_closed_line(["reconstruction", "inside?"], 1)
     assert not vc.lone_closed_line(["under", "expert", "supervision."], 2)
 
 

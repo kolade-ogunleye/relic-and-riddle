@@ -4429,6 +4429,9 @@ def country_spot(name: str, rings: list[list[tuple[float, float]]], home: BoolAr
     return None
 
 
+HOME_REPLACE_TRIES = 3          # freeze cycle 7 (R2): other places inside the home's fill its name is tried at, raised
+
+
 def country_name(rest: Image.Image, name: str, spot: CountrySpot, rings: list[list[tuple[float, float]]],
                  home: BoolArray | None, land: BoolArray | None, anchor: tuple[float, float], label: Box,
                  keep_out: Sequence[Box], obstacles: Sequence[Box], width: int, height: int,
@@ -4445,16 +4448,31 @@ def country_name(rest: Image.Image, name: str, spot: CountrySpot, rings: list[li
         x0, y0, x1, y1 = (int(v) for v in spot.box)
         ground = np.median(arr[max(0, y0):max(1, y1), max(0, x0):max(1, x1)].reshape(-1, 3), axis=0)
         need = boosted_target("country", brand.TEXT_CONTRAST)   # freeze cycle 7 (M1): raised by its delivered frame
-        for ink in (COUNTRY_INK, 0.65, 0.75, 0.85, 0.95, 1.0):
-            fill = (round(float(ground[0]) * (1 - ink) + brand.INK[0] * ink),
-                    round(float(ground[1]) * (1 - ink) + brand.INK[1] * ink),
-                    round(float(ground[2]) * (1 - ink) + brand.INK[2] * ink))
-            plate = plan_text(rest, spot.xy, text, font, fill, "mm", track=font.size * COUNTRY_TRACK, halo_px=0)
-            if plate.contrast is not None and plate.contrast >= need:
-                if ink > COUNTRY_INK:
-                    log.info("Map: the country's name in its fill at %.0f %% ink (%.0f %% measured %.2f:1 there).",
-                             100 * ink, 100 * COUNTRY_INK, plate.contrast)
-                return CountryName(text, spot.xy, font.size, fill, plate.box, True, ink, 0.0)
+        # freeze cycle 7 (lander ruling R2): raised, the home's name is re-placed inside its own fill before it leaves it
+        spots = [spot]
+        if label_boost("country") > 1.0:
+            taken_in = [spot.box]
+            for _k in range(HOME_REPLACE_TRIES):
+                alt = country_spot(text, rings, home, land, anchor, label, list(keep_out) + taken_in, obstacles,
+                                   width, height, False, ids, inside_only=True)
+                if alt is None or not alt.inside or alt.box in taken_in:
+                    break
+                spots.append(alt)
+                taken_in.append(alt.box)
+        for sp in spots:
+            font = get_font(brand.TEXT_FONT, sp.px, weight=600)
+            x0, y0, x1, y1 = (int(v) for v in sp.box)
+            ground = np.median(arr[max(0, y0):max(1, y1), max(0, x0):max(1, x1)].reshape(-1, 3), axis=0)
+            for ink in (COUNTRY_INK, 0.65, 0.75, 0.85, 0.95, 1.0):
+                fill = (round(float(ground[0]) * (1 - ink) + brand.INK[0] * ink),
+                        round(float(ground[1]) * (1 - ink) + brand.INK[1] * ink),
+                        round(float(ground[2]) * (1 - ink) + brand.INK[2] * ink))
+                plate = plan_text(rest, sp.xy, text, font, fill, "mm", track=font.size * COUNTRY_TRACK, halo_px=0)
+                if plate.contrast is not None and plate.contrast >= need:
+                    if ink > COUNTRY_INK or sp is not spot:
+                        log.info("Map: the country's name in its fill at %.0f %% ink%s (%.2f:1 there).", 100 * ink,
+                                 "" if sp is spot else ", re-placed inside its fill", plate.contrast)
+                    return CountryName(text, sp.xy, font.size, fill, plate.box, True, ink, 0.0)
         log.info("Map: no ink reaches %.1f:1 for the country's name in its fill; set outside it.", brand.TEXT_CONTRAST)
         spot2 = country_spot(text, rings, home, land, anchor, label, keep_out, obstacles, width, height, True, ids)
         if spot2 is None:
@@ -4724,7 +4742,21 @@ def water_plate(rest: Image.Image, wl: WaterLabel) -> tuple[Image.Image, "_MaskP
                 log.info("Map: %s at %.0f %% to measure %.1f:1.", wl.name, 100 * alpha, brand.TEXT_CONTRAST)
             plate.alpha = alpha
             return im, plate
-    log.info("Map: %s under %.1f:1 at full opacity; not named.", wl.name, brand.TEXT_CONTRAST)
+    # freeze cycle 7 (lander ruling R2): at full opacity and still short, the halo comes back before the name is let go
+    from .brand_system import tok
+    step = float(tok("halo.step"))
+    px = max(12, round(wl.mask.height / 1.3))
+    for d in sorted({round(min(MAP_NAME_HALO, j * step), 4) for j in range(1, int(MAP_NAME_HALO / step) + 2)}):
+        im = rest.copy()
+        halo = _name_halo(wl.mask, px, d)
+        im.paste(brand.INK, wl.origin, halo)
+        im.paste(brand.WATER_FILL, wl.origin, wl.mask)
+        plate = _MaskPlate(wl.name.upper(), wl.mask, wl.origin, brand.WATER_FILL, im)
+        plate.halo, plate.halo_mask, plate.alpha = d, halo, 1.0
+        if plate.contrast is not None and plate.contrast >= need:
+            log.info("Map: %s at full opacity on a %.2f halo to measure %.1f:1.", wl.name, d, need)
+            return im, plate
+    log.info("Map: %s under %.1f:1 at full opacity on its deepest halo; not named.", wl.name, need)
     return None
 
 
@@ -4760,8 +4792,40 @@ NEIGHBOUR_TOUCH_PX = 4            # round 9: px a neighbour's ground lies from t
 NEIGHBOUR_SITE_PX = 160          # round 11 (review 6): px from the marker within which an adjacent country ranks first
 
 
+# Freeze cycle 7 (lander ruling B2, 2026-11-29: Rome named CROATIA and MONACO Italy's neighbours, 0.13 and 0.06 deg off
+# its border in Natural Earth, because adjacency was raster proximity): a NEIGHBOUR shares a border with the home in the
+# geographic data itself (geo_adjacent: the two entities' polygons meet, topology, never a distance). The raster says
+# only what is in view and what the frame's edge cuts.
+ADJACENT_EPS_DEG = 1e-7         # float noise on a shared Natural Earth border vertex, not a distance allowance
+_ADJ_CACHE: dict[tuple[str, str], bool] = {}
+
+
+def _country_shape(c: geo.Country):
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    polys = []
+    for rings in c.get("polygons") or []:
+        if rings and len(rings[0]) >= 3:
+            polys.append(Polygon(rings[0], [r for r in rings[1:] if len(r) >= 3]).buffer(0))
+    return unary_union(polys) if polys else None
+
+
+def geo_adjacent(home: geo.Country | None, other: geo.Country) -> bool:
+    """Whether `other` shares a border with `home` in the geographic data: their polygons meet (touch or overlap) within
+    ADJACENT_EPS_DEG. Cached per pair of entities."""
+    if home is None or other is home:
+        return False
+    key = (str(home.get("key") or home.get("display") or id(home)) + f"#{id(home)}",
+           str(other.get("key") or other.get("display") or id(other)) + f"#{id(other)}")
+    if key not in _ADJ_CACHE:
+        a, b = _country_shape(home), _country_shape(other)
+        _ADJ_CACHE[key] = bool(a is not None and b is not None and a.buffer(ADJACENT_EPS_DEG).intersects(b))
+    return _ADJ_CACHE[key]
+
+
 def neighbour_rank(masks: Sequence[tuple[geo.Country, "npt.NDArray[np.uint8]"]], home: BoolArray | None,
-                   k: float = 1.0, anchor: tuple[float, float] | None = None) -> dict[int, tuple[float, float, float]]:
+                   k: float = 1.0, anchor: tuple[float, float] | None = None,
+                   home_country: geo.Country | None = None) -> dict[int, tuple[float, float, float]]:
     """Round 9 (review 6): {id(country): sort key} for the neighbours in view, adjacency first: (0, -px of shared
     border, -area) for a country whose ground lies within NEIGHBOUR_TOUCH_PX of the home's, (1, px to the home,
     -area) for one that does not. Every country ranks by its area alone without a home. Round 11 (review 6:
@@ -4784,6 +4848,9 @@ def neighbour_rank(masks: Sequence[tuple[geo.Country, "npt.NDArray[np.uint8]"]],
             out[id(c)] = (1.0, 0.0, -area)
             continue
         touch = float(np.count_nonzero(m4 & near))
+        if home_country is not None:   # freeze cycle 7 (B2): adjacency from the polygons; the raster orders them
+            adjacent = geo_adjacent(home_country, c)
+            touch = max(touch, 1.0) if adjacent else 0.0
         out[id(c)] = (0.0, -touch, -area) if touch else (1.0, float(dist[m4].min()), -area)
         if touch and anchor is not None:
             ys_, xs_ = np.nonzero(m4)
@@ -4825,7 +4892,8 @@ def neighbours_in_view(width: int, height: int, home: geo.Country | None,
     cands = [(c, np.repeat(np.repeat((np.asarray(m) > 0) & clip, 4, 0), 4, 1)) for c, m in masks.values()]
     cands = [(c, a) for c, a in cands if a.any()]
     home_a = np.repeat(np.repeat(np.asarray(hm) > 0, 4, 0), 4, 1) if home is not None else None
-    rank = neighbour_rank(cands, home_a, 1.0 if height > width else min(width / 1920, height / 1080), anchor)
+    rank = neighbour_rank(cands, home_a, 1.0 if height > width else min(width / 1920, height / 1080), anchor,
+                          home_country=home)
     order = sorted(cands, key=lambda t: rank[id(t[0])])
     if where is not None:
         for c, a in order:
@@ -4994,7 +5062,7 @@ def close_neighbours(width: int, height: int, home: geo.Country | None,
     # round 9 (review 6): the neighbours by adjacency to the home, not by area: the countries that share its border
     # in view first (the longest shared border first), then the others nearest the home (St Gall named Belgium and
     # not Italy or Austria; North Cape named Greenland, not Sweden or Finland)
-    rank = neighbour_rank([(c, arr) for _a, c, arr in cands], np.asarray(hm) > 0, k, anchor)
+    rank = neighbour_rank([(c, arr) for _a, c, arr in cands], np.asarray(hm) > 0, k, anchor, home_country=home)
     out: list[NeighbourName] = []
     step = max(4, round(NEIGHBOUR_STEP * k))
     # round 10 (review 1): a stepped-down name is tried on a grid NEIGHBOUR_FINE_STEP fine (Slovakia's room east of
@@ -5475,7 +5543,8 @@ def neighbour_name_fault(text: str, box: Box, table: tuple["npt.NDArray[np.uint1
 # platform re-encode; it was planned to 4.5 on the map's own resting frame, an earlier layer than the one delivered).
 # Every map place label meets the 4.5 text gate (brand.TEXT_CONTRAST) on the FINAL drawn frame (the clip's resting
 # frame, everything under the label drawn) on each way it is delivered (delivered_views): as drawn; through the
-# delivery encoder and the platform's re-encode (multi_format.platform_encode, 960 px q70 4:2:0) for the video; and on
+# delivery encoder and then the ONE platform model (multi_format.platform_encode, 960 px q70 4:2:0, every ratio:
+# ruling R1) for the video; and on
 # a 9:16 map, laid as the carousel's map slide lays its poster (q90 poster, 1440 wide, the slide's JPEG) and re-encoded.
 # A label under the gate on any is planned again on its own ladder (its target raised by its shortfall: label_boost;
 # the treatment the renderer already rules for it, chosen by measurement), up to LABEL_REPLAN_MAX times; one still
@@ -5485,6 +5554,7 @@ def neighbour_name_fault(text: str, box: Box, table: tuple["npt.NDArray[np.uint1
 LABEL_REPLAN_MAX = 3          # the times one label's target is raised before it is withheld
 LABEL_ROUNDS_CAP = 12         # plans of one map in all (each round raises or withholds at least one label)
 LABEL_BOOST_STEP = 1.03       # the least a boost grows by, on top of the measured shortfall
+HALO_DEEPEST_BOOST = 3.0      # a name's last raise asks 13.5:1: every halo planner then sets its deepest halo
 MAP_LABEL_RULE = ("a map's label meets the 4.5:1 text gate on its delivered frame (drawn, re-encoded, as the slide "
                   "lays it), its treatment chosen there by measurement, else withheld (freeze cycle 7, M1)")
 _LABEL_BOOST: _ctxvars.ContextVar = _ctxvars.ContextVar("label_boost", default=None)
@@ -5563,13 +5633,13 @@ def slide_view(frame: Image.Image) -> Image.Image:
 def delivered_views(frame: Image.Image) -> list[tuple[str, Image.Image]]:
     """(name, image) for each way a map's resting frame is delivered (see LABEL_REPLAN_MAX); the slide's view at the
     slide's size, the others at the frame's."""
-    from .multi_format import PLATFORM_QUALITY
+    from .multi_format import platform_encode
     views = [("drawn", frame)]
     vid = _delivery_roundtrip(frame)
-    # the video frame re-encoded by the platform at the frame's own size (a video is served at its resolution; the
-    # stills' 960 px model halves a 16:9 frame): JPEG at PLATFORM_QUALITY, 4:2:0
-    views += ([("video", vid), ("video_platform", _jpeg(vid, quality=PLATFORM_QUALITY, subsampling=2))]
-              if vid is not None else [("platform", _jpeg(frame, quality=PLATFORM_QUALITY, subsampling=2))])
+    # ONE platform model for every ratio (lander ruling R1, 2026-11-29): the project's own (multi_format.platform_encode:
+    # PLATFORM_WIDTH 960 px, PLATFORM_QUALITY 70, 4:2:0, back at the frame's size), 16:9 included
+    views += ([("video", vid), ("video_platform", platform_encode(vid))] if vid is not None
+              else [("platform", platform_encode(frame))])
     if frame.height > frame.width:
         views.append(("slide_platform", slide_view(frame)))
     return views
@@ -5627,6 +5697,9 @@ def next_boosts(boosts: dict[str, tuple], short: dict[str, tuple], last_round: b
         drawn = float(sh[2]) if len(sh) > 2 and sh[2] else brand.TEXT_CONTRAST
         cur, _r, _v, n = (tuple(out.get(name, ())) + (1.0, 0.0, "", 0)[len(out.get(name, ())):])[:4]
         need = max(cur * LABEL_BOOST_STEP, drawn / max(r, 1e-6) * LABEL_BOOST_STEP)
+        if n == LABEL_REPLAN_MAX - 1 and name.startswith(("neighbour_", "water_", "country")):
+            # lander ruling R2: before a name is withheld (or, the home's, the map declined), its halo at its deepest
+            need = max(need, HALO_DEEPEST_BOOST)
         f = math.inf if last_round or n >= LABEL_REPLAN_MAX else need
         out[name] = (f, r, view, n + 1)
     return out
@@ -6359,8 +6432,20 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                  nm, u)
         yield_part(surface_of("map", out), f"{NAME_ELEMENT['neighbour']} {nm}", NEIGHBOUR_FIRST_RULE,
                    f"it lies on the side of the home's unnamed neighbour {u}")
-    for nm, u in sorted(base_blocked.items()):   # a base name (drawn into the zooming base) is kept, logged
-        log.warning("Map: the base's name %s lies on the side of the home's unnamed neighbour %s (M5).", nm, u)
+    if base_blocked:
+        # lander ruling (review N5, 2026-11-29): a name drawn into the zooming base on an unnamed neighbour's side is
+        # dropped too (the base drawn again without it) and recorded, as the close-up's are
+        weak = set(weak) | set(base_blocked)
+        base, labels = build(weak)
+        rest = resting(base)
+        names = _base_name_plates(labels, rest, final_view, width, height)
+        plan = map_label_plan(labels, zooms, width, height, bw, bh)
+        shown_rest = [lab for lab in plan[-1] if lab["mask"] is not None]
+        for nm, u in sorted(base_blocked.items()):
+            log.info("Map: the base's name %s is not drawn: it lies on the side of the home's neighbour %s, which has "
+                     "no room (M5).", nm, u)
+            yield_part(surface_of("map", out), f"{NAME_ELEMENT['neighbour']} {nm}", NEIGHBOUR_FIRST_RULE,
+                       f"it lies on the side of the home's unnamed neighbour {u}")
     # round 13 (coordinator directive 1): the name verifier, last, on every name the close-up draws: one that
     # fails is not drawn (logged with why); the verdicts kept in LAST_NAME_CHECKS and the layout sidecar
     checks: list[NameCheck] = []
@@ -6453,8 +6538,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     nb_plates = neighbour_plates(rest, near_names)
     # freeze cycle 7 (M1): a close-up name planned again under its delivered-frame boost that cannot reach it is not
     # drawn (recorded below with the label's reading)
-    under = {n_ for n_, pl in nb_plates if label_boost(n_) > 1.0
-             and (pl.contrast is None or pl.contrast < boosted_target(n_, brand.PLACE_TARGET))}
+    under = {n_ for n_, pl in nb_plates if label_boost(n_) == math.inf}   # R2: withheld only after its deepest halo
     if under:
         nb_plates = [(n_, pl) for n_, pl in nb_plates if n_ not in under]
         near_names = [nb for nb in near_names if f"neighbour_{nb.name.upper()}" not in under]
@@ -6517,13 +6601,19 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                 raise err
             label_plates.append(("approx", got[0]))
     c_plates = country_plates(rest, cname) if cname is not None else []
-    if c_plates and label_boost("country") > 1.0 and (cname is not None and not cname.inside) and any(
-            pl.contrast is None or pl.contrast < boosted_target("country", brand.PLACE_TARGET) for _n, pl in c_plates):
+    if c_plates and label_boost("country") == math.inf:
         # freeze cycle 7 (M1): set outside its fill and still under its delivered-frame boost: not drawn (recorded)
         b_ = _LABEL_BOOST.get() or {}
         b_["country"] = (math.inf,) + tuple(b_.get("country", (1.0, 0.0, ""))[1:])
         home_drop = f"under the {brand.TEXT_CONTRAST}:1 gate on its delivered frame at every ruled step"
         c_plates, cname, c_leader = [], None, None
+    if label_boost("country") == math.inf and visible:
+        # freeze cycle 7 (lander ruling R2): the home's name is ESSENTIAL on a map that shows more than one country:
+        # re-placed in its fill, then outside it on its halo, and only then the map is declined (never drawn without it)
+        err = LayoutError(f"map declined: the home's name {c_text!r} is under the {brand.TEXT_CONTRAST}:1 gate on its "
+                          "delivered frame in its fill, re-placed in it and outside it on its halo")
+        err.code = "map_home_label_refused"
+        raise err
     if bar and max(label_boost("scale"), label_boost("scale_secondary")) == math.inf:
         omit_scale_bar(f"map {Path(out).name}" if out else "map", f"its figures are under the {brand.TEXT_CONTRAST}:1 "
                        "gate on the delivered frame at every ruled step (freeze cycle 7, M1)")
@@ -6595,6 +6685,8 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             a_w = _ease((t - t_pin) / 0.5)
             for w_, pl in waters:
                 if a_w > 0:
+                    if getattr(pl, "halo_mask", None) is not None:   # c7 R2: the sea name's halo, where it came back
+                        im.paste(brand.INK, w_.origin, pl.halo_mask.point(lambda v, a=a_w: int(v * a)))
                     im.paste(brand.WATER_FILL, w_.origin, w_.mask.point(lambda v, a=a_w * pl.alpha: int(v * a)))
             a_nb = _ease((t - (MAP_TRAVEL - 0.2)) / 0.4)    # the close-up's own neighbour names, once at rest
             a_nb_g = _ease((t - (GLOBE_OUT + GLOBE_OUT_S)) / 0.4)   # round 10: one where the globe was, after it
@@ -15021,8 +15113,13 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
                        "path, stops and coasts")
     r_nbplates = neighbour_plates(rest, r_near)
     # freeze cycle 7 (M1): a name planned again under its delivered-frame boost that cannot reach it is not drawn
-    under_r = {n_ for n_, pl in r_nbplates + r_cplates if label_boost(n_) > 1.0
-               and (pl.contrast is None or pl.contrast < boosted_target(n_, brand.PLACE_TARGET))}
+    under_r = {n_ for n_, pl in r_nbplates + r_cplates if label_boost(n_) == math.inf}   # R2: after its deepest halo
+    if "country" in under_r and (r_near or any(nm != (home or {}).get("display") for nm in named)):
+        # lander ruling R2: the home's name is essential on a map of more than one country: declined, never dropped
+        err = LayoutError(f"route declined: the home's name is under the {brand.TEXT_CONTRAST}:1 gate on its delivered "
+                          "frame in its fill and outside it on its halo")
+        err.code = "map_home_label_refused"
+        raise err
     if under_r:
         b_ = _LABEL_BOOST.get() or {}
         for n_ in under_r:

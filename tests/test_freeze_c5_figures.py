@@ -31,14 +31,30 @@ SECTIONS = [fc.SECTION_FIXTURES[0], fc.SECTION_FIXTURES[2]]
 TALL = (1080, 1920)
 
 
+def _signing_texts(fact):
+    """Texts that sign the fact's own figure and the comparison the drawing derives from it (freeze c7 M4: a derived
+    figure is drawn only where the run's evidence signs it; these fixtures stand for a run whose facts state it)."""
+    feet = fact["value"] * (3.28084 if fact["unit"] == "m" else 1.0)
+    ref = graphics.pick_reference(feet)
+    st = graphics.scale_statement(fact, feet, ref[0], ref[1], fact.get("dimension") == "depth")
+    rec = st.get("derivation") or {}
+    return [str(rec.get("text") or "")] if rec.get("shown") else []
+
+
 @pytest.fixture(scope="module")
 def records(tmp_path_factory):
     work = tmp_path_factory.mktemp("c5_figures")
-    jobs = [{"run": f"fact{k}", "kind": "scale", "input": f, "palette": None, "narration": "", "source": "FIXTURE"}
-            for k, f in enumerate(FACTS)]
+    jobs = [{"run": f"fact{k}", "kind": "scale", "input": f, "palette": None, "narration": "", "source": "FIXTURE",
+             "evidence": _signing_texts(f)} for k, f in enumerate(FACTS)]
     jobs += [{"run": f"section{k}", "kind": "section", "input": s, "palette": None, "narration": "",
               "source": "FIXTURE"} for k, s in enumerate(SECTIONS)]
-    return [fc.capture_one(job, fmt, work) for job in jobs for fmt in fc.formats(job["kind"])]
+    # freeze c7 (review N2): drawn under the PRODUCTION evidence rule (the test-only opt-out off): the comparisons
+    # these tests read hold because the evidence signs them, never because the check is skipped
+    token = graphics._SCALE_EVIDENCE_TEST_OPT_OUT.set(False)
+    try:
+        return [fc.capture_one(job, fmt, work) for job in jobs for fmt in fc.formats(job["kind"])]
+    finally:
+        graphics._SCALE_EVIDENCE_TEST_OPT_OUT.reset(token)
 
 
 def _fails(rows):

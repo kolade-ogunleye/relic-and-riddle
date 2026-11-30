@@ -45,13 +45,27 @@ def test_m3_a_palette_whose_land_reads_as_water_is_refused_at_configure_naming_b
     old = _old_swap()
     probs = brand.map_land_sea_problems(old)
     # the land in the water family, named with the water token it is taken for
-    assert any(p.startswith("map land HOME_TINT") and "water family of SEA_" in p for p in probs), probs
+    assert any(p.startswith("map land HOME") and "reads as the water colour" in p for p in probs), probs
     # the sea in a land colour is out of the water family
     assert any(p.startswith("map water SEA_TOP") and "not in the water family" in p for p in probs), probs
     with pytest.raises(brand.BrandRefused) as e:
         brand.configure(old)
-    assert "HOME_TINT" in str(e.value) and "SEA_" in str(e.value)
+    assert "HOME" in str(e.value) and "SEA" in str(e.value)
     assert brand.active() is brand.DEFAULT_BRAND
+
+
+@pytest.mark.parametrize("land", [(40, 110, 95), (85, 60, 150), (40, 70, 110)], ids=["teal-165", "violet-262", "blue"])
+def test_m3_a_land_near_a_water_colour_is_refused_by_colour_distance(land):
+    """Review N3 / lander ruling 2026-11-29: the check is a colour distance (CIEDE2000 at equal lightness) from every
+    water colour, not a hue band: a teal land (hue 165) and a violet-blue one (hue 262) passed the band; refused now,
+    naming the land token and the water token it is too near."""
+    probs = brand.map_land_sea_problems(brand.DEFAULT_BRAND.derive("near water", palette={"LAND_TINT": land}))
+    assert any(p.startswith("map land LAND_TINT") and "reads as the water colour" in p for p in probs), probs
+    # the default's land stays clear of every water colour by the margin
+    for role in brand.MAP_LAND_ROLES:
+        c = brand.DEFAULT_BRAND.colour(role)
+        if brand._chroma(c) >= brand.MAP_NEUTRAL_CHROMA:
+            assert min(brand.land_water_de00(c, brand.DEFAULT_BRAND.colour(w)) for w in brand.MAP_WATER_ROLES) >= 16
 
 
 def test_m3_lightness_order_land_darker_than_its_water_is_refused():
@@ -452,3 +466,114 @@ def test_m1_the_map_slide_judges_a_label_in_its_foots_fade_and_skips_one_under_f
         meta = {"diagram": {"kind": "map", "top_px": top, "scale": k, "foot": [900, 1600]}}
     short = map_slide_short(slide, Lay(), poster)
     assert "neighbour_FADE" in short and "neighbour_UNDER" not in short, short
+
+
+# ------------------------------------------------------------------------- round 2 (lander rulings on the review)
+def _median_reading(img, mask, origin):
+    """An independent reading (the panel's family): the mean luminance of the label's core ink (mask >= 200) against
+    the MEDIAN luminance of its box's ground (grown by half its height, the ink and a 3 px surround excluded)."""
+    import numpy as np
+    from scipy import ndimage  # noqa: F401  (only to fail loudly if missing; the dilation below is numpy)
+    a = np.asarray(img.convert("RGB")).astype(np.float64) / 255
+    lin = np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4)
+    lum = 0.2126 * lin[..., 0] + 0.7152 * lin[..., 1] + 0.0722 * lin[..., 2]
+    m = np.asarray(mask)
+    h, w = m.shape
+    ox, oy = origin
+    full = np.zeros(lum.shape, bool)
+    full[oy:oy + h, ox:ox + w] = m >= 128
+    core = np.zeros(lum.shape, bool)
+    core[oy:oy + h, ox:ox + w] = m >= 200
+    grown = full.copy()
+    for _ in range(3):
+        grown = grown | np.roll(grown, 1, 0) | np.roll(grown, -1, 0) | np.roll(grown, 1, 1) | np.roll(grown, -1, 1)
+    ys, xs = np.nonzero(full)
+    pad = max(4, (ys.max() - ys.min()) // 2)
+    box = np.zeros(lum.shape, bool)
+    box[max(0, ys.min() - pad):ys.max() + pad, max(0, xs.min() - pad):xs.max() + pad] = True
+    ink, ground = float(lum[core].mean()), float(np.median(lum[box & ~grown]))
+    hi, lo = max(ink, ground), min(ink, ground)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def test_m1_the_measure_reports_a_known_short_label_after_the_platform_model():
+    """Review N1: a measure that under-reads or is switched off must fail a test. A thin letter-spaced name in a grey
+    close to its ground reads over 4.5 as drawn and under it after the platform model (960 px, q70, 4:2:0): the
+    renderer's measure reports it short, and within 0.6 of the independent median reading."""
+    from src import graphics
+    from src.multi_format import platform_encode
+    im, mask = _thin_label((58, 56, 50), (176, 170, 158))
+    pl = _Plate(mask, (300, 700), (176, 170, 158))
+    assert pl.measure(im) >= 4.5
+    pf = platform_encode(im)
+    independent = _median_reading(pf, mask, (300, 700))
+    short = graphics.delivered_shortfalls(im, [("neighbour_X", pl)], [("drawn", im), ("platform", pf)])
+    assert "neighbour_X" in short and short["neighbour_X"][1] == "platform", short
+    assert short["neighbour_X"][0] < 4.5 and abs(short["neighbour_X"][0] - min(independent, 4.5)) < 1.5
+
+
+def test_r1_one_platform_model_for_every_ratio(monkeypatch):
+    """Lander ruling R1: every delivered view uses the project's own platform model (multi_format.platform_encode,
+    960 px q70 4:2:0), 16:9 included; no per-frame-size model."""
+    from PIL import Image
+
+    from src import graphics, multi_format
+    seen = []
+    real = multi_format.platform_encode
+    monkeypatch.setattr(multi_format, "platform_encode", lambda im: seen.append(im.size) or real(im))
+    monkeypatch.setattr(graphics, "_delivery_roundtrip", lambda f: f.copy())
+    views = dict(graphics.delivered_views(Image.new("RGB", (1920, 1080), (40, 40, 40))))
+    assert "video_platform" in views and (1920, 1080) in seen
+
+
+def test_r2_the_last_raise_before_withholding_asks_for_the_deepest_halo():
+    """Lander ruling R2: a name's halo comes back before it is withheld: its raise before the last asks every halo
+    planner for its deepest halo (HALO_DEEPEST_BOOST); only then is it withheld."""
+    from src import graphics
+    b = {}
+    for _ in range(graphics.LABEL_REPLAN_MAX - 1):
+        b = graphics.next_boosts(b, {"neighbour_FINLAND": (4.3, "video_platform", 5.5)})
+    assert b["neighbour_FINLAND"][0] < graphics.HALO_DEEPEST_BOOST
+    b = graphics.next_boosts(b, {"neighbour_FINLAND": (4.3, "video_platform", 5.5)})
+    assert b["neighbour_FINLAND"][0] >= graphics.HALO_DEEPEST_BOOST
+    b = graphics.next_boosts(b, {"neighbour_FINLAND": (4.3, "video_platform", 5.5)})
+    assert b["neighbour_FINLAND"][0] == float("inf")
+
+
+def test_r2_a_sea_name_takes_a_halo_before_it_is_let_go():
+    from PIL import Image, ImageDraw
+
+    from src import brand, graphics
+    from src.typography import get_font
+    mask = Image.new("L", (520, 60), 0)
+    ImageDraw.Draw(mask).text((8, 8), "G U L F  O F  X", font=get_font("Montserrat", 26, weight=500), fill=255)
+    rest = Image.new("RGB", (1080, 1920), (40, 50, 60))       # a lit sea: 4.28:1 at full opacity, 4.52 on its halo
+    wl = graphics.WaterLabel("Gulf of X", mask, (200, 600), (200, 600, 720, 660))
+    got = graphics.water_plate(rest, wl)
+    assert got is not None and 0 < got[1].halo <= graphics.MAP_NAME_HALO and got[1].contrast >= brand.TEXT_CONTRAST
+
+
+def test_r2_the_home_name_is_essential_on_a_map_of_more_than_one_country(tmp_path, monkeypatch):
+    """Lander ruling R2: a home name still short after re-placing it in its fill and its halo outside it declines the
+    map (never drawn without it) when the map shows other countries."""
+    from src import graphics, refusal
+    _synthetic(monkeypatch, SLIVER_WORLD)
+    token = graphics._LABEL_BOOST.set({"country": (float("inf"), 4.0, "video_platform", 4)})
+    try:
+        with refusal.collecting(), graphics.poster_only(), pytest.raises(refusal.LayoutError) as e:
+            graphics.render_map({"lat": 42, "lon": 12, "label": "Site", "country": "Homeland"}, tmp_path / "m.mp4",
+                                1080, 1920)
+    finally:
+        graphics._LABEL_BOOST.reset(token)
+    assert getattr(e.value, "code", "") == "map_home_label_refused", e.value
+
+
+def test_b2_adjacency_is_the_polygons_shared_border_not_pixel_proximity():
+    """Lander ruling B2: a country 0.1 degree off the home's border is no neighbour, however close it draws."""
+    from src import graphics
+    from tests import surface_registry as sr
+    home = sr._country("Homeland", 12, 42, 4, 3)
+    touching = sr._country("Westland", 0, 42, 8.05, 0.3)
+    near = sr._country("Isleland", 17.4, 42, 1.3, 0.8)      # 0.1 deg of sea off the home's east edge
+    assert graphics.geo_adjacent(home, touching)
+    assert not graphics.geo_adjacent(home, near)

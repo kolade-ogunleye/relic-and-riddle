@@ -1004,7 +1004,26 @@ def never_end_end(word: str) -> bool:
     word = str(word or "")
     if CLAUSE_PUNCT.search(word) or TERMINAL_PUNCT.search(word):
         return False
-    return _bare(word) in NEVER_END
+    return _bare(word) in NEVER_END or caption_closed(word)
+
+
+# Freeze cycle 7 round 3 (review F4 + SR5, lander ruling): the captions' own closed words past the system's never-end
+# vocabulary: the auxiliaries and negator (WAS, IS, HAD, COULD, NOT ...: FUNCTION_WORDS), the subject pronouns, and
+# every contraction of an auxiliary or a pronoun (HASN'T, DIDN'T, CAN'T, IT'S, THEY'RE). No row or burst ends on one
+# mid-sentence, and none stands alone on a row (lone_closed_line).
+CAPTION_PRONOUNS = frozenset(("it", "they", "he", "she", "we", "i", "you"))
+_AUX_CONTRACTION = re.compile(r"[a-z]+n['’]t", re.IGNORECASE)
+_PRONOUN_CONTRACTION = re.compile(r"(?:it|he|she|they|we|you|i|there|that|what|who|here)['’](?:s|re|ve|ll|d|m)",
+                                  re.IGNORECASE)
+
+
+def caption_closed(word: str) -> bool:
+    """Whether `word` is one of the captions' closed words past NEVER_END (CAPTION_PRONOUNS, the auxiliaries of
+    FUNCTION_WORDS, an auxiliary's or a pronoun's contraction)."""
+    core = str(word or "").strip("\"'“”‘’()[],;:.!?")
+    b = _bare(core)
+    return (b in FUNCTION_WORDS or b in CAPTION_PRONOUNS or bool(_AUX_CONTRACTION.fullmatch(core))
+            or bool(_PRONOUN_CONTRACTION.fullmatch(core)))
 
 
 def never_end_bursts(phrases) -> list[str]:
@@ -2091,7 +2110,7 @@ def _joined_form(raw: tuple[str, ...]) -> tuple[int, int] | None:
     n = len(shown)
     if n < 2:
         return None
-    held = caption_bonds(words) | name_bonds(words) | name_bonds(list(shown))
+    held = (caption_bonds(words) - claim_bonds(words)) | name_bonds(words) | name_bonds(list(shown))
     budget = _ink_budget()
     best = None
     for rung in (FONT_SIZE, CAPTION_BURST_MIN_SIZE):
@@ -2271,7 +2290,7 @@ def _clip_form_impl(raw: tuple[str, ...], size: int) -> tuple[str, int] | None:
     named = name_bonds(list(shown))
     pure = _reel_form_pure(raw)
     own = pure[1] if pure and pure[0] == "two" and 0 < pure[1] < n else 0
-    held = caption_bonds(words) | name_bonds(words) | named | _figure_bonds(list(shown))
+    held = (caption_bonds(words) - claim_bonds(words)) | name_bonds(words) | named | _figure_bonds(list(shown))
     kept = _policy_bonds(raw)   # the one policy's keep-together groups (10,000 YEARS / AGO), a range's seam apart
     best = None
     for k in range(1, n):
@@ -2297,7 +2316,8 @@ def _clip_form_impl(raw: tuple[str, ...], size: int) -> tuple[str, int] | None:
         rank = (lone_closed_line(words, k), not CLAUSE_PUNCT.search(shown[k - 1]),
                 _line_policy.phrase_unit(shown[:k - 1], shown[k - 1], shown[k]) is not None,
                 bool(_dangles(shown[k - 1]) or _open_phrase_end(list(shown), 0, k - 1, False)),
-                _lone_short_line(words, k), k != own, k == 1 or k == n - 1, round(abs(got[0] - got[1])))
+                _two_quantity_rows(tuple(words), k), _lone_short_line(words, k), k != own, k == 1 or k == n - 1,
+                round(abs(got[0] - got[1])))
         if best is None or rank < best[0]:
             best = (rank, k)
     return ("two", best[1]) if best else None
@@ -4069,7 +4089,7 @@ def lone_closed_line(raw: Any, k: int) -> bool:
     if not 0 < k < len(shown):
         return False
     for w in ((shown[0],) if k == 1 else ()) + ((shown[-1],) if k == len(shown) - 1 else ()):
-        if (_bare(w) in FUNCTION_WORDS or _bare(w) in NEVER_END) and not _row_end_closed(w):
+        if (_bare(w) in FUNCTION_WORDS or _bare(w) in NEVER_END or caption_closed(w)) and not _row_end_closed(w):
             return True
     return False
 
@@ -4122,6 +4142,29 @@ def _lone_short_line(raw: Any, k: int) -> bool:
         if len(_bare(w)) <= CAPTION_LONE_SHORT_MAX and not _row_end_closed(w):
             return True
     return False
+
+
+@lru_cache(maxsize=16384)
+def _quantity_runs(raw: tuple[str, ...]) -> tuple[tuple[int, ...], ...]:
+    """The runs of a burst's stated-quantity words (figures.gold_word_indices; a range across its joiner is one run)."""
+    from .figures import gold_word_indices
+    tokens = [_norm(w) for w in raw]
+    runs: list[list[int]] = []
+    for j in sorted(gold_word_indices(list(raw))):
+        if runs and (j == runs[-1][-1] + 1 or (j == runs[-1][-1] + 2 and tokens[j - 1] in RANGE_JOINERS)):
+            runs[-1].append(j)
+        else:
+            runs.append([j])
+    return tuple(tuple(r) for r in runs)
+
+
+def _two_quantity_rows(raw: tuple[str, ...], k: int) -> int:
+    """Freeze cycle 7 round 3 (lander ruling SR4): how many rows of the break before word k hold two stated quantities
+    (one gold span a row: the second would draw bone; a break that sets them on separate rows keeps both gold)."""
+    runs = _quantity_runs(raw)
+    if len(runs) < 2:
+        return 0
+    return sum(sum(1 for r in runs if a <= r[0] < b) >= 2 for a, b in ((0, k), (k, len(raw))))
 
 
 def burst_floor(raw: Any) -> int:
@@ -5929,8 +5972,9 @@ def accent_plan(words: list[dict[str, Any]], terms: list[str] | None) -> tuple[s
     qty = quantity_positions(raw)
     gold: set[int] = set(qty)
     for lo, hi, fig in spans:   # round 2 (review C3): a range's joiner (TO, AND) and an inner hedge stay bone
-        if fig:
+        if fig and any(j in qty for j in range(lo, hi + 1)):
             continue
+        # a figure term holding no stated quantity (a name with a number: CAVE 16) is gold as a key term
         gold.update(range(lo, hi + 1))
     runs: list[list[int]] = []
     for j in sorted(qty):
@@ -5938,7 +5982,8 @@ def accent_plan(words: list[dict[str, Any]], terms: list[str] | None) -> tuple[s
             runs[-1].append(j)
         else:
             runs.append([j])
-    spans = [sp for sp in spans if not sp[2]] + [(r[0], r[-1], True) for r in runs]
+    spans = [sp for sp in spans if not sp[2] or not any(j in qty for j in range(sp[0], sp[1] + 1))] + [
+        (r[0], r[-1], True) for r in runs]
     hedges: dict[int, int] = {}
     for lo, _, _ in spans:   # an attribution hedge (POSSIBLY THE PHRYGIANS) goes with its term, after one article
         for lead_in in ((), ("the",), ("a",), ("an",)):
@@ -5965,6 +6010,12 @@ HEDGE_GROUPS: tuple[tuple[str, ...], ...] = (
     ("by", "one", "estimate"), ("by", "one", "account"), ("by", "some", "accounts"), ("by", "some", "estimates"),
     ("most", "likely"),
 )
+# The attribution hedges a claim keeps beside it across a burst break (caption_bonds; lander ruling SR1, freeze cycle 7
+# round 3): the attribution hedges (ATTRIBUTION_HEDGES), the fixed hedge phrases (MOST LIKELY) and the reported-speech
+# leads.
+CLAIM_HEDGES: tuple[tuple[str, ...], ...] = tuple(sorted(set(ATTRIBUTION_HEDGES) | {
+    ("most", "likely"), ("according", "to"), ("allegedly",), ("apparently",), ("arguably",), ("seemingly",)},
+    key=len, reverse=True))
 # Words joining the two ends of a range (94 TO 104, BETWEEN 94 AND 104, EIGHT OR NINE).
 RANGE_JOINERS = frozenset({"to", "and", "or"})
 _COUNT_NOUNS = frozenset({"hundred", "thousand", "million", "billion", "dozen"})
@@ -6109,8 +6160,25 @@ def _range_span(tokens: list[str], raw: list[str], lo: int, hi: int,
 
 def _figure_bonds(raw: list[str]) -> set[int]:
     """caption_bonds' figure part: a hedge with its figure, the words of one figure and both ends of a range, and the
-    fixed hedge phrases (HEDGE_GROUPS)."""
-    return caption_bonds(raw, names=False)
+    fixed hedge phrases (HEDGE_GROUPS). A row break may fall between an attribution hedge and its claim (claim_bonds:
+    a burst break may not), so those are not figure bonds."""
+    return caption_bonds(raw, names=False) - claim_bonds(raw)
+
+
+def claim_bonds(words: list[Any]) -> set[int]:
+    """Freeze cycle 7 round 3 (lander ruling SR1): the positions i where an attribution hedge (CLAIM_HEDGES: MOST
+    LIKELY, PROBABLY, REPORTEDLY, ACCORDING TO ...) ends and its claim begins: no burst or cue break there, so the hedge
+    and the claim's verb share a burst (WAS MOST LIKELY | INCINERATED read the claim unhedged for two seconds)."""
+    raw = [str(w.get("word", "")) if isinstance(w, dict) else str(w) for w in words]
+    tokens = [_norm(r) for r in raw]
+    out: set[int] = set()
+    for i in range(len(tokens) - 1):
+        for group in CLAIM_HEDGES:
+            k = len(group)
+            if i - k + 1 >= 0 and tuple(tokens[i - k + 1:i + 1]) == group and not _ends_clause(raw[i]):
+                out.add(i)
+                break
+    return out
 
 
 def caption_bonds(words: list[Any], names: bool = True) -> set[int]:
@@ -6155,6 +6223,9 @@ def caption_bonds(words: list[Any], names: bool = True) -> set[int]:
             k = len(group)
             if tuple(tokens[i:i + k]) == group:
                 _bond(i, i + k - 1)
+    # freeze cycle 7 round 3 (lander ruling SR1): an attribution hedge is never parted from its claim across a burst or
+    # cue break (claim_bonds); a ROW break inside one burst may fall there (both rows are on screen together)
+    bonds |= claim_bonds(raw)
     if not names:
         return bonds
     named = name_bonds(raw)
@@ -7091,6 +7162,12 @@ def _line_break_weak(words: list[str], k: int) -> bool:
     return caps or (k + 1 < len(words) and _ends_clause(after) and not TERMINAL_PUNCT.search(after))
 
 
+def _first_wrap_without_lone(wraps: list[str]) -> str | None:
+    """Freeze cycle 7 (ROW_RULE): of the fallback cue wraps in order, the first whose lines leave no function word
+    alone, else the first; None for none."""
+    return next((t for t in wraps if not _lone_cue_line(t)), wraps[0] if wraps else None)
+
+
 def _lone_cue_line(text: str) -> bool:
     """Whether a two-line cue's text (lines joined by a newline) has a line of one function word (lone_closed_line)."""
     lines = text.splitlines()
@@ -7307,9 +7384,7 @@ def partition_sidecar_cues(words: list[dict[str, Any]]) -> list[tuple[float, flo
         articles = {k - a for k in range(a, b) if _bare(raw[k]) in _ARTICLES and not _ends_clause(raw[k])}
         got = [_r4_wrap_cue(words_ab, bonds=b_) for b_ in (held | articles, local | articles,
                                                             names_local | groups_local, groups_local)]
-        got = [t for t in got if t]
-        # freeze cycle 7 (ROW_RULE): of the fallback wraps, the first whose lines leave no function word alone
-        return next((t for t in got if not _lone_cue_line(t)), got[0] if got else None)
+        return _first_wrap_without_lone([t for t in got if t])
 
     # lane C cycle 3 (lander ruling): a cue never ends on a never-end word (never_end_end, the bursts' predicate),
     # never cuts a figure group, and never runs across a sentence end where a cue boundary there is available. Mode 0
@@ -7465,9 +7540,11 @@ def single_gold_span(shown: list[str], gold: list[int], keep: set[int] | None = 
     if len(runs) <= 1:
         return sorted(gold)
     if keep:
-        held = [j for r in runs if any(j in keep for j in r) for j in r]
+        # freeze cycle 7 round 3 (lander ruling SR4: one gold span a row, round 4 stands): of the runs holding a stated
+        # quantity, the first spoken keeps the gold; a key term's run only on a row with none
+        held = [r for r in runs if any(j in keep for j in r)]
         if held:
-            return sorted(held)
+            return sorted(held[0])
     tokens = [_norm(w) for w in shown]
     figures = [r for r in runs if any(_is_figure_at(tokens, j) for j in r)]
     return figures[-1] if figures else runs[0]
@@ -7918,7 +7995,20 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             if is_widescreen:   # round 4: one gold span a still 16:9 line (the later figure, with its hedge)
                 gold_words = single_gold_span(shown, gold_words,
                                               keep={ji for ji in range(len(shown)) if base + ji in quantities})
-            gold_from = {ji: (hedge_of[base + ji] - base if base + ji in hedge_of else ji) for ji in gold_words}
+            elif gold_words:
+                # freeze cycle 7 round 3 (lander ruling SR4): one gold span a ROW on 9:16 too (each row of a two-row
+                # burst keeps its first spoken quantity, else one key term); the clip's forms prefer a break that sets
+                # two quantities on separate rows (_clip_form)
+                two_rows = g.get("two")
+                bounds = [(0, two_rows["k"]), (two_rows["k"], len(shown))] if two_rows else [(0, len(shown))]
+                kept: list[int] = []
+                for a_, b_ in bounds:
+                    row = [ji - a_ for ji in gold_words if a_ <= ji < b_]
+                    if row:
+                        kept += [a_ + j for j in single_gold_span(
+                            shown[a_:b_], row, keep={ji - a_ for ji in range(a_, b_) if base + ji in quantities})]
+                gold_words = sorted(kept)
+            gold_from ={ji: (hedge_of[base + ji] - base if base + ji in hedge_of else ji) for ji in gold_words}
             contrast_rows.append({"burst": pi, "text": " ".join(shown), "gold": bool(gold_words)})
             drawn = {base + ji for ji in gold_words}
             for m in mentions:   # the accent record: each mention on this burst, gold or bone with the reason

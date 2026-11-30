@@ -237,7 +237,12 @@ def headline_figure_faults(drawn: str, evidence: list[figures.Figure],
         # "1,000+ TONNES" is a floor: read as the lower-bound hedge it draws ("MORE THAN 1,000 TONNES")
         as_read = (f"MORE THAN {d.drawn().replace(d.lo, d.lo[:-1], 1)}" if d.lo.endswith("+") and not d.hedge
                    else d.drawn())
-        found = figure_faults(as_read, evidence)
+        # freeze cycle 7 round 3 (review F1): a figure the headline writes in words (TWO-MILLENNIUM) states no precision
+        # of its own: a signed approximate hedge (SOME, ABOUT: direction 0) need not be drawn with it (figures.truth_faults)
+        spelled = drawn[d.start:d.start + 1].isalpha() and not d.hedge
+        approx = all(not figures.hedge_direction(s.hedge) for s in evidence
+                     if s.values == d.values and figures._canon(s.unit) == figures._canon(d.unit))
+        found = figure_faults(as_read, evidence, need_hedge=not (spelled and approx))
         if found:
             out += found
             continue
@@ -261,10 +266,14 @@ def headline_faults(payload: Mapping[str, Any]) -> list[str]:
     out = []
     for key in HEADLINE_KEYS:
         for text in _strings(payload.get(key)):
-            for f in figures.parse(_tons_in(text, system)):
+            read = _tons_in(text, system)
+            for f in figures.parse(read):
                 if not (f.unit or f.scale):
                     continue          # a bare number (a year, "7 wonders") is not a stated quantity here
-                for fault in headline_figure_faults(f.drawn(), evidence, disputed):
+                # freeze cycle 7 round 3 (review F1): the figure as the headline writes it (TWO-MILLENNIUM in words),
+                # so the critic reads a figure drawn in words as one (figures.truth_faults' approximate-hedge rule)
+                as_written = read[f.start:f.end] if read[f.start:f.start + 1].isalpha() and not f.hedge else f.drawn()
+                for fault in headline_figure_faults(as_written, evidence, disputed):
                     out.append(f"headline {key} {text!r}: {f.drawn()!r} is not a signed statement: "
                                f"{fault.split(': ', 1)[-1]} (rule: headline figure == signed statement)")
     return out

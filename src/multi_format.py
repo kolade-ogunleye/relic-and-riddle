@@ -1704,7 +1704,7 @@ class MultiFormatGenerator:
                                        title_w[0], (size,), max_lines=1, locked_lines=2, balance_min=0.0)
                 if form is None:   # no break at this size: the field on one line (fits() then refuses it)
                     form = Form(tuple(text.split()), (), size, 0)
-                for line_runs in field_runs(text, form.cuts, gold):
+                for line_runs in field_runs(text, form.cuts, gold, lockup=(l1, l2)):
                     # lane D cycle 3 (stress realism, reachable on real copy: the Gol Gumbaz Story 'WITHOÚT
                     # TENSION' at 1.19, the Antikythera kicker over an accented title at 1.02): a line's accents
                     # keep the gap to the kicker or the line above, the pitch growing by their rise

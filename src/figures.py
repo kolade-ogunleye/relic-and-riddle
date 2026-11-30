@@ -56,7 +56,13 @@ COUNT_UNITS = ("people", "persons", "levels", "level", "storeys", "storey", "sto
                "week", "month", "decade", "millennia", "millennium", "grams", "gram", "kilogram", "litres", "litre",
                "liters", "liter", "gallons", "gallon", "mph", "kph", "knots", "degree", "celsius", "fahrenheit",
                "millimetres", "millimetre", "millimeters", "millimeter", "mm", "centimetre", "centimeter", "ounces",
-               "ounce", "pound", "acre", "hectare", "volts", "watts", "nanometres", "nanometers")
+               "acres", "hectares", "grams", "kilograms", "litres", "liters", "volt", "watt", "knot", "dynasty",
+               "dynasties", "weeks", "months", "decades", "millennia", "minutes", "seconds", "megaton", "kiloton",
+               "ounce", "acre", "hectare", "volts", "watts", "nanometres", "nanometers")
+# Units that are also everyday words or letters: read as a figure's unit only as a measurement, never before a number
+# ("66 in 1969"; freeze cycle 7 round 3, review F3). Every unit of two letters or fewer is one too.
+UNIT_ABBREVIATIONS = frozenset(("in", "ft", "mi", "yd", "am", "pm", "lb", "lbs", "oz", "km", "cm", "mm", "kg", "mph",
+                                "kph", "sq", "min", "sec", "hr", "hrs"))
 # The hedges a figure carries (longest first when matched). "between" opens a span; it is not a hedge.
 HEDGES = ("as many as", "as much as", "more than", "fewer than", "less than", "at least", "up to", "an estimated",
           "estimated", "approximately", "approx.", "roughly", "about", "almost", "nearly", "around", "over",
@@ -264,6 +270,10 @@ def _unit_at(toks, i: int) -> tuple[str, int, bool] | None:
         return None          # glued to the number ("5M"): not a metre
     if phrase.lower() == "in" and after < len(toks) and toks[after][0][:1].isalpha():
         return None          # "in" opening a phrase ("18 in the city")
+    if (phrase.isalpha() and (len(phrase) <= 2 or phrase.lower() in UNIT_ABBREVIATIONS) and after < len(toks)
+            and _is_num(toks[after][0])):
+        return None          # freeze cycle 7 round 3 (review F3): an abbreviation before a number ("66 in 1969") is a
+        #                      word of the sentence, not the figure's unit
     drawn, measured = _unit_drawn(phrase)
     return drawn, after, measured
 
@@ -588,7 +598,38 @@ def _canon(unit: str) -> str:
                 "TON": "TONS", "TONNE": "TONNES", "SHORT TON": "TONS", "SHORT TONS": "TONS",
                 "LONG TON": "LONG TONS", "METRIC TON": "TONNES", "METRIC TONS": "TONNES", "HOUR": "HOURS", "DAY": "DAYS", "YEAR": "YEARS",
                 "CENTURY": "CENTURIES"}
-    return singular.get(u, u)
+    if u in singular:
+        return singular[u]
+    plural = _COUNT_PLURAL.get(u, u)
+    if plural != u:   # a singular whose plural is a measurement unit (KILOGRAM -> KILOGRAMS -> KG)
+        for token, info in _measure_units().items():
+            if token.upper() == plural:
+                return info[3].upper()
+    return plural
+
+
+def _plural_of(unit: str) -> str:
+    """The plural spelling of a count unit word (MILLENNIUM -> MILLENNIA, CENTURY -> CENTURIES, WEEK -> WEEKS)."""
+    u = unit.upper()
+    irregular = {"MILLENNIUM": "MILLENNIA", "PERSON": "PEOPLE", "FOOT": "FEET", "INCH": "INCHES", "TOOTH": "TEETH"}
+    if u in irregular:
+        return irregular[u]
+    if u.endswith("Y") and len(u) > 2 and u[-2] not in "AEIOU":
+        return u[:-1] + "IES"
+    if u.endswith(("S", "X", "CH", "SH")):
+        return u + "ES"
+    return u + "S"
+
+
+def _count_plurals() -> dict[str, str]:
+    """Freeze cycle 7 round 3 (review F1): every count unit's singular folds to its plural for the truth critic, so a
+    drawn singular (a hyphenated compound always draws one: TWO-MILLENNIUM, 15-MEGATON, 10-MINUTE) matches its signed
+    plural. Built from COUNT_UNITS itself: every unit the detector knows, one rule."""
+    units = {u.upper() for u in COUNT_UNITS if " " not in u and u.isalpha()}
+    return {u: _plural_of(u) for u in units if _plural_of(u) in units}
+
+
+_COUNT_PLURAL = _count_plurals()
 
 
 def _era_ok(a: str, b: str) -> bool:
@@ -623,7 +664,13 @@ def truth_faults(drawn: str, signed: Iterable[str] | Iterable[Figure]) -> list[s
                  and _canon(v.unit) == _canon(d.unit) and _eras_ok(d, v)]
         exact = [(s, v) for s, v in views if v.values == d.values]
         if exact:
-            if not d.hedge and all(s.hedge for s, _v in exact):
+            # freeze cycle 7 round 3 (review F1): a figure drawn in words (TWO-MILLENNIUM, TWO MILLENNIA) states no
+            # precision of its own, so a signed APPROXIMATE hedge (SOME, ABOUT, ROUGHLY: direction 0) need not be drawn
+            # with it; a bounding hedge (MORE THAN, UP TO) still must, and a figure drawn in digits keeps the rule
+            spelled = drawn[d.start:d.start + 1].isalpha() and not d.hedge
+            if spelled and all(not hedge_direction(s.hedge) for s, _v in exact):
+                pass
+            elif not d.hedge and all(s.hedge for s, _v in exact):
                 faults.append(f"{d.drawn()!r}: the signed figure is hedged ({exact[0][0].hedge}) and the drawn one "
                               "is not")
             elif hedge_direction(d.hedge) and all(hedge_direction(s.hedge) == -hedge_direction(d.hedge)
@@ -646,17 +693,66 @@ ORDINAL_FIGURE = re.compile(r"(?<![\w.])\d+(?:st|nd|rd|th)\b", re.IGNORECASE)
 ORDINAL_ERA = re.compile(r"\s+(centur(?:y|ies)|millenni(?:um|a)|dynast(?:y|ies))\b", re.IGNORECASE)
 
 
+MONTH_NAMES = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+               "november", "december")
+
+
+def _name_number(text: str, at: int) -> bool:
+    """Freeze cycle 7 round 3 (review F3, lander ruling): whether the number starting at character `at` is part of a
+    proper name: the word right before it is a capitalised name word (STUDIO 54, ROUTE 66, APOLLO 11, BOEING 747) in
+    mixed-case copy, not a closed-class word, month, era, hedge, number word or unit (a number with its unit, a
+    hedge, a span or a scale is a quantity wherever it stands: the callers ask this only of a bare number).
+    In all-capitals copy a name cannot be told from a word, so nothing is read as one there."""
+    from .brand_system import NEVER_END_WORDS
+    if not any(c.islower() for c in text):
+        return False
+    m = re.search(r"([A-Za-z][\w'’-]*)[  ]+$", text[:at])
+    if not m or not m.group(1)[:1].isupper():
+        return False
+    w = m.group(1).lower().strip("'’")
+    return not (w in NEVER_END_WORDS or w in MONTH_NAMES or w in ERAS or w in NUMBER_WORDS or w in SCALE_WORDS
+                or any(w == h.split()[-1] for h in HEDGES) or _match_word_unit(w))
+
+
+def _match_word_unit(w: str) -> bool:
+    return w in _measure_units() or w in COUNT_UNITS
+
+
+def _date_spans(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Freeze cycle 7 round 3 (lander ruling SR4): a date is one span: a month name next to a gilded day or year joins
+    it (30 JUNE 1908, AUGUST 1944, AUGUST 5 all gold, never two gold events with a bone month between)."""
+    out = list(spans)
+    for m in re.finditer(r"[A-Za-z]+\.?", text):
+        if m.group(0).lower().rstrip(".") not in MONTH_NAMES:
+            continue
+        a, b = m.start(), m.end()
+        if m.group(0).lower() == "may" and not m.group(0)[:1].isupper():
+            continue   # the verb "may"
+        left = next(((x, y) for x, y in spans if text[y:a].strip() == "" and y <= a and re.fullmatch(r"\d{1,2}(?:st|nd|rd|th)?", text[x:y], re.IGNORECASE)), None)
+        right = next(((x, y) for x, y in spans if text[b:x].strip(" ,") == "" and x >= b and re.fullmatch(r"\d{1,4}(?:st|nd|rd|th)?", text[x:y], re.IGNORECASE)), None)
+        if left or right:
+            lo = left[0] if left else a
+            hi = right[1] if right else b
+            out.append((lo, hi))
+    return out
+
+
 def quantity_spans(text: str) -> list[tuple[int, int]]:
     """The character spans ruling 8 gilds in `text`: each figure's number (with its span dash and scale word) and its
     unit; never its hedge, its dimension word or any other word. A token that carries a digit ("6-TON", "1963",
     "25+") is gold whole."""
     spans: list[tuple[int, int]] = []
+    text = text or ""
     for f in parse(text):
+        if not (f.unit or f.scale or f.hedge or f.hi or f.conv) and _name_number(text, f.gold[0][0] if f.gold else f.start):
+            continue   # freeze cycle 7 round 3 (review F3): a number inside a name (STUDIO 54, APOLLO 11) is no quantity
         spans += f.gold
         if f.conv is not None:
             spans += f.conv.gold
-    for m in re.finditer(r"\S*\d\S*", text or ""):   # a word that carries a digit is a quantity's word
+    for m in re.finditer(r"\S*\d\S*", text):   # a word that carries a digit is a quantity's word
         a, b = m.start(), m.end()
+        if _name_number(text, a) and not any(f.start <= a < f.end and (f.unit or f.scale) for f in parse(text)):
+            continue
         while b > a and text[b - 1] in ".,;:!?)”’":
             b -= 1
         while a < b and text[a] in "(“‘":
@@ -666,6 +762,7 @@ def quantity_spans(text: str) -> list[tuple[int, int]]:
         if era:
             b = era.end(1)
         spans.append((a, b))
+    spans = _date_spans(text, spans)
     spans.sort()
     merged: list[list[int]] = []
     for a, b in spans:

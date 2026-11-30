@@ -11963,11 +11963,13 @@ def _stat_layout(d: ImageDraw.ImageDraw, card: dict[str, Any], num_px: int, widt
     if unit and below:
         y += round(cap_height(f_unit) * 1.45)
         rows.append({"name": "unit", "kind": "unit", "text": unit, "font": f_unit, "y": y, "x": 0,
-                     "fill": figure_fill() if num else brand.BONE, "runs": stat_row_runs(parts, "unit") if num else []})
+                     "fill": figure_fill() if num else brand.BONE, "runs": stat_row_runs(parts, "unit")})
     elif unit:
         # ruling 8 (cycle 0 round 8): the unit is the quantity's, gold with its number; with no number it is a heading
+        # whose stated quantity in words is gold by the one scope (freeze cycle 7 round 3, lander: SOME TWO MILLENNIA,
+        # TWO MILLENNIA gold, SOME bone; a heading with no quantity stays bone)
         rows.append({"name": "unit", "kind": "unit", "text": unit, "font": f_unit, "y": y, "x": (num_w + 24) if num else 0,
-                     "fill": figure_fill() if num else brand.BONE, "runs": stat_row_runs(parts, "unit") if num else []})
+                     "fill": figure_fill() if num else brand.BONE, "runs": stat_row_runs(parts, "unit")})
     f_lab_px = round(46 * scale)
     lines, f_lab, _ = fit_text(d, card["label"].upper(), brand.TEXT_FONT, max(word_floor, f_lab_px), width - 120, 2,
                                max(word_floor, label_min if label_min is not None else max(26, round(f_lab_px * 0.75))),

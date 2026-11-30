@@ -540,7 +540,7 @@ def _lockup(measure, l1: str, l2: str, width: float, kickerless: bool = False, r
                 seam = form.seam if form else None
             else:
                 form = set_field(text, width_at, width, sz, max_lines=n)
-                line_runs = field_runs(text, form.cuts, gold) if form else None
+                line_runs = field_runs(text, form.cuts, gold, lockup=(f1, f2)) if form else None
                 if key == "title_2":
                     seam = len(f1.split())   # the copy's payoff field opens here
             if line_runs is None:

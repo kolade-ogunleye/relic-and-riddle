@@ -488,7 +488,7 @@ _UNITS = {
     "kg": ("mass", "metric", "kg", "kg"), "kilograms": ("mass", "metric", "kilogram", "kg"),
     "kilogrammes": ("mass", "metric", "kilogramme", "kg"), "tonnes": ("mass", "metric", "tonne", "tonnes"),
     "lb": ("mass", "imperial", "lb", "lb"), "lbs": ("mass", "imperial", "lb", "lb"),
-    "pounds": ("mass", "imperial", "pound", "lb"),
+    "pounds": ("mass", "imperial", "pound", "lb"), "pound": ("mass", "imperial", "pound", "lb"),
 }
 _UNIT_ALT = "|".join(sorted((_re_mod.escape(u) for u in _UNITS), key=len, reverse=True))
 _NUM = r"\d[\d,]*(?:\.\d+)?"

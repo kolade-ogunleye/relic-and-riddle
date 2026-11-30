@@ -36,19 +36,14 @@ WHEN = ("Investigations conclude the room was most likely incinerated when Köni
         "aircraft and shelled by Soviet artillery.")
 
 
-def test_no_burst_leaves_a_function_word_alone_on_a_row():
-    """The panel 8 case (AD-P8-01, TY-S2-CAP-WHEN): the burst WHEN KÖNIGSBERG CASTLE has no legal two-row form at the
-    clip's size and the name fills a row; its window is re-cut (INCINERATED WHEN / KÖNIGSBERG CASTLE) rather than
-    leave WHEN alone over the name."""
+def test_the_when_sentence_never_leaves_a_function_word_alone_without_a_record():
+    """The panel 8 sentence (AD-P8-01) at a steady pace: every two-row burst either leaves no closed-class word alone or
+    is recorded (round 3: SR1 keeps MOST LIKELY with INCINERATED, so WHEN KÖNIGSBERG CASTLE has no re-cut)."""
     rows = _rows(_timed(WHEN))
-    drawn = [" ".join(r[:f[1]]) + " / " + " ".join(r[f[1]:]) for r, f in rows if f and f[0] == "two"]
-    for r, f in rows:
-        if f and f[0] == "two":
-            assert not vc.lone_closed_line(r, f[1]), drawn
-    assert "when / Königsberg Castle" not in drawn
-    assert any(d.endswith("/ Königsberg Castle") for d in drawn), drawn   # the name whole on its row
     clip = vc._clip_state()
-    assert clip["rows"]["lone_function"] == []
+    for r, f in rows:
+        if f and f[0] == "two" and vc.lone_closed_line(r, f[1]):
+            assert " ".join(r[:f[1]]) + " / " + " ".join(r[f[1]:]) in clip["rows"]["lone_function"]
     assert clip["row_rule"] == vc.ROW_RULE
 
 
@@ -230,7 +225,8 @@ def test_an_unspoken_quantity_is_dim_and_brightens_to_gold_when_spoken(tmp_path)
 def test_a_16x9_line_keeps_every_quantity_gold_and_a_key_name_yields_to_them():
     shown = "Odesa held 73 days under a 40 kilometre front".split()
     gold = [0, 2, 3, 6, 7]   # the key name ODESA, 73 DAYS, 40 KILOMETRE
-    assert vc.single_gold_span(shown, gold, keep={2, 3, 6, 7}) == [2, 3, 6, 7]
+    # round 3 (lander ruling SR4): one gold span a row; the first spoken quantity keeps it (was every quantity run)
+    assert vc.single_gold_span(shown, gold, keep={2, 3, 6, 7}) == [2, 3]
     assert vc.single_gold_span(shown, [0], keep=set()) == [0]
 
 
@@ -312,3 +308,144 @@ def test_an_ordinal_is_one_figure_drawn_whole_and_never_counted(value, num, unit
     assert not figures.counts(value)
     assert graphics._shown_value(value, 0.0) == value      # whole on the first frame
     assert figures.counts("280 FT (85 M)") and figures.counts("25 THOUSAND")   # plain quantities still count
+
+
+# ======================================================== round 3 (review FIX FIRST, lander rulings 2026-11-29)
+AMBER_WHEN = [("Investigations", 31.875, 0.842), ("conclude", 32.73, 0.459), ("the", 33.202, 0.051),
+              ("room", 33.265, 0.357), ("was", 33.635, 0.166), ("most", 33.814, 0.332), ("likely", 34.158, 0.319),
+              ("incinerated", 34.49, 0.74), ("when", 35.242, 0.191), ("Königsberg", 35.446, 0.574),
+              ("Castle", 36.033, 0.472), ("was", 36.518, 0.166), ("bombed", 36.696, 0.421), ("by", 37.13, 0.166),
+              ("British", 37.309, 0.344), ("aircraft", 37.666, 0.65), ("and", 38.329, 0.115),
+              ("shelled", 38.457, 0.344), ("by", 38.814, 0.14), ("Soviet", 38.967, 0.434),
+              ("artillery.", 39.413, 0.625)]   # dev Amber 1792790550's own words and times
+
+
+def test_an_attribution_hedge_shares_a_burst_with_its_claim_on_amber_1792790550():
+    """SR1: MOST LIKELY and INCINERATED share a burst (the re-cut parted them: WAS MOST LIKELY | INCINERATED WHEN).
+    With that held, WHEN KÖNIGSBERG CASTLE has no legal form, no rung and no re-cut: WHEN alone is its forced break,
+    recorded (ruling 1: a name split is worse)."""
+    words = [{"word": w, "start": s, "dur": d} for w, s, d in AMBER_WHEN]
+    rows = _rows(words)
+    bursts = [r for r, _ in rows]
+    likely = next(b for b in bursts if "likely" in b)
+    assert "incinerated" in likely and "most" in likely
+    assert 6 in vc.claim_bonds([w for w, _, _ in AMBER_WHEN]) and 6 not in vc._figure_bonds(
+        [w for w, _, _ in AMBER_WHEN])   # a burst break never there; a row break may be
+    clip = vc._clip_state()
+    assert clip["rows"]["lone_function"] == ["when / Königsberg Castle"]
+
+
+ODESSA_OPEN = [("a", 1.467, 0.05), ("major", 1.518, 0.408), ("seaport", 1.939, 0.434), ("city", 2.385, 0.268),
+               ("located", 2.666, 0.561), ("in", 3.24, 0.14), ("Ukraine", 3.393, 0.561), ("on", 3.967, 0.089),
+               ("the", 4.069, 0.064), ("northwestern", 4.145, 0.689), ("shore", 4.847, 0.434), ("of", 5.293, 0.064),
+               ("the", 5.37, 0.077), ("Black", 5.459, 0.293), ("Sea,", 5.765, 0.344)]   # dev Odessa 1792970549
+
+
+def test_the_window_re_cut_removes_a_function_word_alone_on_odessa_1792970549():
+    """At the clip's full size ON THE NORTHWESTERN sets on no rung within its floor; the window is re-cut (CITY LOCATED
+    | IN UKRAINE ON / THE NORTHWESTERN), recorded, rather than ON alone."""
+    words = [{"word": w, "start": s, "dur": d} for w, s, d in ODESSA_OPEN]
+    out = [words[0:3], words[3:7], words[7:10], words[10:15]]
+    vc._reel_caches_clear()
+    rec: list = []
+    got = vc._row_pass(out, words, None, vc.FONT_SIZE, rec)
+    assert [" ".join(x["word"] for x in p) for p in got][1:3] == ["city located", "in Ukraine on the northwestern"]
+    assert rec and rec[0]["row_remedy"] == "recut"
+
+
+def test_every_count_unit_singular_reads_as_its_plural_for_the_truth_critic():
+    """F1: a drawn singular (a hyphenated compound always draws one) matches its signed plural, for every count unit
+    the detector knows; POUND is a weight (lb)."""
+    for singular, plural in figures._COUNT_PLURAL.items():
+        drawn, signed = f"A 12-{singular} SPAN", f"a span of 12 {plural.lower()}"
+        assert figures.truth_faults(drawn, [signed]) == [], (singular, plural)
+    assert figures.truth_faults("A 5-POUND COIN", ["5 pounds"]) == []
+    assert [f.unit for f in figures.parse("a 5-pound coin")] == ["LB"]
+    assert "pound" not in figures.COUNT_UNITS
+
+
+def test_a_figure_written_in_words_need_not_carry_an_approximate_hedge():
+    """F1 (the Roman headline): ROME'S TWO-MILLENNIUM against the signed SOME TWO MILLENNIA is a true headline; a figure
+    in digits keeps the hedge rule, and a bounding hedge is always owed."""
+    assert figures.truth_faults("ROME'S TWO-MILLENNIUM CONCRETE", ["some two millennia"]) == []
+    assert figures.truth_faults("2,000 YEARS", ["some 2,000 years"])
+    assert figures.truth_faults("TWO MILLENNIA", ["more than two millennia"])
+    from src import figure_gate
+    signed = figures.signed_figures(["Roman harbour concrete has endured some two millennia in seawater."])
+    assert figure_gate.headline_figure_faults("TWO-MILLENNIUM", signed) == []
+    assert figure_gate.headline_figure_faults("2,000-YEAR", figures.signed_figures(["some 2,000 years"]))
+
+
+def test_a_unit_abbreviation_before_a_number_is_no_unit_and_a_name_number_no_quantity():
+    """F3: "66 in 1969" reads IN as the preposition; STUDIO 54, ROUTE 66, APOLLO 11 are names, not quantities, in
+    mixed-case copy; a measurement keeps its unit."""
+    assert [f.unit for f in figures.parse("on Route 66 in 1969")] == ["", ""]
+    for text, gold in (("on Route 66 in 1969", {"1969"}), ("Studio 54 opened", set()),
+                       ("Apollo 11 landed in July 1969.", {"July", "1969."}), ("killed 300 in 1945", {"300", "1945"}),
+                       ("a beam 12 ft long", {"12", "ft"}), ("In 1941, soldiers came", {"1941,"})):
+        ws = text.split()
+        assert {ws[i] for i in figures.gold_word_indices(ws)} == gold, text
+
+
+def test_contractions_auxiliaries_and_pronouns_end_no_row_or_burst():
+    """F4 + SR5: HASN'T, DIDN'T, CAN'T, IT'S, WAS, IS, HAD, IT are closed words: never a row's or a burst's end
+    mid-sentence, never alone on a row."""
+    for w in ("hasn't", "didn't", "can't", "isn't", "it's", "they're", "was", "is", "had", "could", "it", "It"):
+        assert vc.never_end_end(w), w
+    assert not vc.never_end_end("dome") and not vc.never_end_end("was,")
+    assert vc.lone_closed_line(("It", "stood", "there"), 1)
+
+
+def test_one_gold_event_per_heading_the_quantity_wins():
+    """F2: a stated quantity is the heading's one gold event; a payoff accent beside one is bone (the Roman Story hook:
+    TWO MILLENNIA gold, STILL STANDING bone), in one field or across the lockup's fields; with no quantity the
+    payoff keeps its gold."""
+    from src import heading
+    got = heading.runs("ANCIENT MYSTERY TWO MILLENNIA STILL STANDING".split(), (2, 4), 4)
+    assert [r for line in got for r in line if r[1] in heading.GOLD_ROLES] == [("TWO MILLENNIA", "figure")]
+    assert heading.field_runs("STILL STANDING", (), True, lockup=("TWO MILLENNIA", "STILL STANDING")) == [
+        [("STILL STANDING", "plain")]]
+    assert heading.field_runs("STILL STANDING", (), True, lockup=("ANCIENT CITY", "STILL STANDING")) == [
+        [("STILL STANDING", "accent")]]
+    from src import design_cards
+    assert design_cards._hook_gold_lines(["ANCIENT MYSTERY", "TWO MILLENNIA", "STILL STANDING"])[0] == (1,)
+
+
+def test_the_number_card_gilds_a_quantity_written_in_words():
+    """F2 card note: SOME TWO MILLENNIA (no digits) draws TWO MILLENNIA gold, SOME bone; a value with no quantity
+    stays bone."""
+    from src import graphics
+    parts = graphics.figure_parts("SOME TWO MILLENNIA")
+    assert graphics.stat_row_runs(parts, "unit") == [("SOME ", False), ("TWO MILLENNIA", True)]
+    assert all(not g for _, g in graphics.stat_row_runs(graphics.figure_parts("STILL STANDING"), "unit"))
+
+
+def test_a_date_is_one_gold_span_and_one_row_keeps_its_first_quantity():
+    """SR4: 30 JUNE 1908 is one span (all gold); one gold span a row: the first spoken quantity keeps it; a break that
+    sets two quantities on separate rows is preferred."""
+    ws = "On the morning of 30 June 1908".split()
+    assert {ws[i] for i in figures.gold_word_indices(ws)} == {"30", "June", "1908"}
+    shown = "on August 5 and lasted for 73 days".split()
+    assert vc.single_gold_span(shown, [1, 2, 6, 7], keep={1, 2, 6, 7}) == [1, 2]
+    raw = ("in", "1716", "and", "in", "1755")
+    assert vc._two_quantity_rows(raw, 2) == 0 and vc._two_quantity_rows(raw, 1) == 1
+
+
+def test_the_forced_break_tiers_qualifier_and_short_word_are_pinned():
+    """Review O9 (M8, M9): row_fault_key's qualifier tier and short-word tier."""
+    assert vc.row_fault_key(("roughly", "280", "feet"), 1)[2] == 1          # a qualifier parted from its figure
+    assert vc.row_fault_key(("the", "dark", "gray"), 2) == (0, 0, 0, 1)     # a short word alone
+
+
+def test_the_second_fallback_search_keeps_a_function_word_off_its_own_row():
+    """Review O9 (M22): _clip_fallback_any ranks a closed-class word alone last (NEAR THE / PODKAMENNAYA over NEAR /
+    THE PODKAMENNAYA in its own search)."""
+    assert vc._clip_fallback_any(("near", "the", "Podkamennaya"), vc.FONT_SIZE) == 2
+
+
+def test_the_sidecar_fallback_wrap_takes_the_first_without_a_lone_function_line():
+    """Review O9 (M13): of the fallback cue wraps, the first whose lines leave no function word alone."""
+    assert vc._first_wrap_without_lone(["vast reconstruction\ninside", "vast\nreconstruction inside"]) == (
+        "vast\nreconstruction inside")
+    assert vc._first_wrap_without_lone(["vast reconstruction\ninside"]) == "vast reconstruction\ninside"
+    assert vc._first_wrap_without_lone([]) is None

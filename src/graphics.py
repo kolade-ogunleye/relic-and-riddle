@@ -2643,7 +2643,9 @@ def place_plate_set(rest: Image.Image, labels: Sequence[Sequence[tuple[tuple[flo
     surface's, not a planning trial's) recorded on the omission ledger (lane A cycle 4, record_drop)."""
     from .brand_system import tok
     from .typography import plan_label_set
-    target = GATES["contrast.place"] * max(label_boost("place"), label_boost("region"))   # freeze cycle 7 (M1)
+    boosted = [label_boost(k_) for k_ in ("place", "region")] + [
+        label_boost(k_) for k_ in (_LABEL_BOOST.get() or {}) if k_.startswith("stop")]   # a route's stop names
+    target = GATES["contrast.place"] * max(boosted)   # freeze cycle 7 (M1): raised by the delivered frame
     members = [{"ground": rest, "rows": [(xy, text, font, anchor, track) for xy, text, font, anchor in rows],
                 "colours": (brand.BONE,), "target": target, "halo_px": tok("place.halo_px"),
                 "halo_max": tok("place.halo_max")} for rows in labels]
@@ -15262,6 +15264,10 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     planned = {name: iter(pls) for name, pls in zip(names, sets)}
     plates = [(name, next(planned[name])) for name, _sp in plates]
     stop_of = {id(pl): int(name[4:]) for name, pl in plates}
+    if bar and max(label_boost("scale"), label_boost("scale_secondary")) == math.inf:
+        omit_scale_bar(f"route {Path(out).name}" if out else "route", f"its figures are under the {brand.TEXT_CONTRAST}:1 "
+                       "gate on the delivered frame at every ruled step (freeze cycle 7, M1)")
+        bar, blay = None, None
     bar_plates = (_scale_bar_plates(_with_bar(ground_last, bar, bar_x, bar_y), bar, bar_x, bar_y,
                                     px=scale_label_font(width, height).size) if bar else [])   # F16: the 9:16 floor
 

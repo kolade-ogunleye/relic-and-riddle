@@ -49,7 +49,14 @@ COUNT_UNITS = ("people", "persons", "levels", "level", "storeys", "storey", "sto
                "tonnes", "tonne", "hours", "hour", "days", "day", "weeks", "months", "years", "year", "centuries",
                "century", "decades", "degrees", "percent", "%", "acres", "hectares",
                # freeze cycle 3: a ton that says which (a "1,200 short tons" source figure is not 1,200 tonnes)
-               "short tons", "short ton", "long tons", "long ton", "metric tons", "metric ton")
+               "short tons", "short ton", "long tons", "long ton", "metric tons", "metric ton",
+               # freeze cycle 7 (panel 8 item 3: the captions gild by this scope): the units the narration speaks that
+               # the scope missed ("15 megatons" gilded 15 alone); closed and generic, no count nouns (rooms, steps)
+               "megatons", "megaton", "kilotons", "kiloton", "gigatons", "gigaton", "minutes", "minute", "seconds",
+               "week", "month", "decade", "millennia", "millennium", "grams", "gram", "kilogram", "litres", "litre",
+               "liters", "liter", "gallons", "gallon", "mph", "kph", "knots", "degree", "celsius", "fahrenheit",
+               "millimetres", "millimetre", "millimeters", "millimeter", "mm", "centimetre", "centimeter", "ounces",
+               "ounce", "pound", "acre", "hectare", "volts", "watts", "nanometres", "nanometers")
 # The hedges a figure carries (longest first when matched). "between" opens a span; it is not a hedge.
 HEDGES = ("as many as", "as much as", "more than", "fewer than", "less than", "at least", "up to", "an estimated",
           "estimated", "approximately", "approx.", "roughly", "about", "almost", "nearly", "around", "over",
@@ -633,6 +640,9 @@ def truth_faults(drawn: str, signed: Iterable[str] | Iterable[Figure]) -> list[s
 
 
 # ------------------------------------------------------------------------------------------------ ruling 8 gold
+ORDINAL_ERA = re.compile(r"\s+(centur(?:y|ies)|millenni(?:um|a))\b", re.IGNORECASE)
+
+
 def quantity_spans(text: str) -> list[tuple[int, int]]:
     """The character spans ruling 8 gilds in `text`: each figure's number (with its span dash and scale word) and its
     unit; never its hedge, its dimension word or any other word. A token that carries a digit ("6-TON", "1963",
@@ -648,6 +658,10 @@ def quantity_spans(text: str) -> list[tuple[int, int]]:
             b -= 1
         while a < b and text[a] in "(“‘":
             a += 1
+        # freeze cycle 7 (panel 8 item 3): an ordinal's era unit is the quantity's unit ("17TH CENTURY": both gold)
+        era = ORDINAL_ERA.match(text, b) if re.fullmatch(r"\d+(?:st|nd|rd|th)", text[a:b], re.IGNORECASE) else None
+        if era:
+            b = era.end(1)
         spans.append((a, b))
     spans.sort()
     merged: list[list[int]] = []

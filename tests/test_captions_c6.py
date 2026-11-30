@@ -195,7 +195,11 @@ def test_a_hedge_is_never_gold_and_a_figure_takes_its_unit(tmp_path, wide):
     cap, rate = _build(tmp_path, _richat_long(), None, wide)
     gold = [g for _, gs in _gold(cap) for g in gs]
     assert "almost" not in [vc._norm(g) for g in gold]
-    assert sum(vc._norm(g) == "kilometres" for g in gold) == 2
+    # freeze cycle 7 (panel 8 item 3, ruling R8 #8, 2026-11-29): every stated quantity is gold, so every figure's
+    # KILOMETRES (30, 40 and 50 KILOMETRES; was the two key-term figures only)
+    words = [str(w["word"]) for w in _richat_long()]
+    stated = sum(vc._norm(words[i]) == "kilometres" for i in vc.quantity_positions(words))
+    assert stated >= 3 and sum(vc._norm(g) == "kilometres" for g in gold) == stated
     assert rate["accent"]["rule"] == vc.CAPTION_ACCENT_RULE
 
 

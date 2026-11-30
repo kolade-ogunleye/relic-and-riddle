@@ -20,7 +20,10 @@ def test_ass_highlights_only_key_words_with_a_pop(tmp_path):
     ass = VideoComposer().build_subtitles(WORDS, tmp_path / "c.ass", emphasis=["Derinkuyu"]).read_text(encoding="utf-8")
     events = [ln for ln in ass.splitlines() if ln.startswith("Dialogue:")]
     gold = [e for e in events if COL_EMPHASIS in e]
-    assert gold and all("DERINKUYU" in re.sub(r"\{[^}]*\}", "", e).upper() for e in gold)
+    # freeze cycle 7 (panel 8 item 3, ruling R8 #8, 2026-11-29): every stated quantity is gold too (1963, 280 FEET),
+    # by the one ruling-8 scope; no other word is (was DERINKUYU alone)
+    plain = [re.sub(r"\{[^}]*\}", "", e).upper() for e in gold]
+    assert gold and all("DERINKUYU" in t or "1963" in t or "280" in t for t in plain)
     if EMPHASIS_POP > 100:
         assert sum(f"\\fscx{EMPHASIS_POP}" in e for e in events) == 1  # one pop, when the word is spoken
     assert COL_EMPHASIS not in "".join(e for e in events if "STILL" in re.sub(r"\{[^}]*\}", "", e).upper() or "ASTONISHES" in re.sub(r"\{[^}]*\}", "", e).upper())

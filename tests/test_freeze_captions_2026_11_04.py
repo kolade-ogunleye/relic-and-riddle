@@ -1463,7 +1463,11 @@ def test_tunguska_long_name():
     # QF-87 (decision QF-24/QF-87 layout, 2026-11-09): the same bursts; NEAR THE PODKAMENNAYA (wider than the budget
     # at 74 px in genuine small capitals) draws on two lines inside the band, its first line never the article alone
     # (was: no two-line burst)
-    assert vc.reel_caption_lines(phrases[k]) == (1, FONT_SIZE)
+    # freeze cycle 7 (panel 8 item 2, ROW_RULE, 2026-11-29): no row is one function word, so NEAR is no longer alone
+    # over THE PODKAMENNAYA (was (1, FONT_SIZE)); no break keeps the row rule whole at the clip's size or one rung
+    # under, and no re-cut sets, so it takes the forced break that leaves no function word alone, recorded
+    k_line, px = vc.reel_caption_lines(phrases[k])
+    assert px == FONT_SIZE and not vc.lone_closed_line(phrases[k], k_line)
     assert all(vc._caption_fit_size(p) in LADDER for p in phrases if len(p) > 1)
 
 

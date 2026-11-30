@@ -267,7 +267,11 @@ def test_widescreen_bursts_are_shown_whole_and_still(tmp_path):
     # burst carried two spans, DERINKUYU and ROUGHLY 280 FEET, until then.
     # freeze cycle 6 (panel 7 TY3, ruling R8-8; 2026-11-27): the accent is the figure with its unit, the hedge is
     # bone (was ROUGHLY 280 FEET)
-    assert gold == ["280", "feet"]
+    # freeze cycle 7 (panel 8 item 3, operator ruling R8 #8, 2026-11-29): every stated quantity is gold by the one
+    # ruling-8 scope (280 FEET, EIGHTEEN LEVELS, 20,000 PEOPLE); on a 16:9 line a quantity holds the line, so the key
+    # name DERINKUYU beside 280 FEET stays bone (was ["280", "feet"] alone)
+    assert gold == ["280", "feet", "eighteen", "levels", "20,000", "people"]
+    assert "Derinkuyu" not in gold
     # the 9:16 reveal is unchanged: word by word (C-gate, 2026-11-28: the words to come dim; was placeholders)
     _, reel = _build(tmp_path, words)
     assert any(dim_words(t) for _, _, t in _events(reel, "CapText"))

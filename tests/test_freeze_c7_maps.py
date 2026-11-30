@@ -794,20 +794,40 @@ MICRO_WORLD = [("Microland", 12.0, 42.0, 0.03, 0.022), ("Bigland", 12.0, 40.0, 3
                ("Farland", 16.5, 42.5, 1.4, 1.2)]
 
 
+def _locked_world(monkeypatch):
+    """A landlocked microstate (San Marino's case): Microland a hole in Bigland, no open water anywhere near."""
+    import math
+
+    from tests import surface_registry as sr
+
+    from src import geo
+    _synthetic(monkeypatch)
+
+    def ring(cx, cy, rx, ry):
+        return [(cx + rx * math.cos(2 * math.pi * i / 48), cy + ry * math.sin(2 * math.pi * i / 48)) for i in range(48)]
+    micro = sr._country("Microland", 12.0, 42.0, 0.03, 0.022)
+    big = sr._country("Bigland", 12.0, 42.0, 6.0, 4.0)
+    big["polygons"] = [[ring(12.0, 42.0, 6.0, 4.0), list(reversed(ring(12.0, 42.0, 0.03, 0.022)))]]
+    far = sr._country("Farland", 20.5, 42.0, 2.5, 2.5)
+    world = [micro, big, far]
+    monkeypatch.setattr(geo, "countries", lambda: world)
+    monkeypatch.setattr(geo, "find_country", lambda name, **k: next((c for c in world if name.lower() in c["names"]),
+                                                                     None))
+
+
 def test_r3_a_microstates_name_is_drawn_off_its_ground_or_the_map_is_declined(tmp_path, monkeypatch):
-    """Ruling R3: a home name with no place in its own ground is essential: set off its ground (halo, then held plate,
-    a leader to its territory); a map that names the neighbours and not the home is never drawn."""
-    from src import refusal
-    _synthetic(monkeypatch, MICRO_WORLD)
+    """Ruling R3: a home name with no place in its own ground nor on open water beside it (a landlocked microstate) is
+    essential: set off its ground over the land beside it, with a leader to its territory, on its halo or the held
+    plate; the map is not drawn naming BIGLAND and not MICROLAND."""
+    from src import graphics
+    _locked_world(monkeypatch)
+    # the close-up zooms to the microstate until its fill holds the name; held as a real microstate is (the fill holds it
+    # nowhere at any size), so the rest of the ladder is what is exercised
+    monkeypatch.setattr(graphics, "country_name_place", lambda *a, **k: None)
     place = {"lat": 42.0, "lon": 12.0, "label": "Old Town", "country": "Microland", "approximate": False}
-    try:
-        _rec, lay, _om, _f = _map(tmp_path, place, (1080, 1920), monkeypatch=monkeypatch)
-    except refusal.LayoutError as e:
-        assert getattr(e, "code", "") == "map_home_label_refused", e
-        return
+    _rec, lay, _om, _f = _map(tmp_path, place, (1080, 1920), monkeypatch=monkeypatch)
     assert lay["country"] is not None and lay["country"]["text"] == "MICROLAND", (lay["country"], lay["home_drop"])
-    if not lay["country"]["inside"]:
-        assert lay["country"]["leader"], lay["country"]
+    assert not lay["country"]["inside"] and lay["country"]["leader"], lay["country"]
 
 
 def test_r3_a_home_unnamed_beside_named_neighbours_declines(tmp_path, monkeypatch):
@@ -953,40 +973,56 @@ def test_b3_a_close_up_name_and_the_home_name_outside_take_the_held_plate_after_
     assert getattr(home, "backing", None) is not None and home.contrast >= 4.5
 
 
+@needs_geo
 def test_b3_a_base_names_raised_target_never_drops_it(tmp_path, monkeypatch):
     """Ruling B3 for the names drawn into the base: a raised (finite) target steers the halo, the gate decides whether
-    the name is drawn (it was dropped once under the raised target)."""
+    the name is drawn (it was dropped once under the raised target). Rome's base draws AUSTRIA from the relief (the
+    synthetic world draws no base names: needs_geo)."""
     from src import graphics
-    _synthetic(monkeypatch, SLIVER_WORLD)
-    place = {"lat": 42, "lon": 12, "label": "Site", "country": "Homeland"}
-    _rec, lay, _om, _f = _map(tmp_path, place, (1080, 1920), "plain", monkeypatch)
-    names = set(lay["neighbours"])
-    assert names
-    tok = graphics._LABEL_BOOST.set({f"neighbour_{n}": (40.0, 4.2, "video_platform", 1) for n in names})
+    drawn_in_base: list[set[str]] = []
+    real_plates = graphics._base_name_plates
+    monkeypatch.setattr(graphics, "_base_name_plates", lambda *a, **k: (
+        lambda got: drawn_in_base.append({p.text for p in got}) or got)(real_plates(*a, **k)))
+    _rec, lay, _om, _f = _map(tmp_path, ROME, (1080, 1920), "plain", monkeypatch)
+    base = set().union(*drawn_in_base) & set(lay["neighbours"])
+    assert base, (drawn_in_base, lay["neighbours"])
+    tok = graphics._LABEL_BOOST.set({f"neighbour_{n}": (40.0, 4.2, "video_platform", 1) for n in base})
     try:
-        _rec2, lay2, _om2, _f2 = _map(tmp_path, place, (1080, 1920), "raised", monkeypatch)
+        _rec2, lay2, _om2, _f2 = _map(tmp_path, ROME, (1080, 1920), "raised", monkeypatch)
     finally:
         graphics._LABEL_BOOST.reset(tok)
-    assert names <= set(lay2["neighbours"]), (names, lay2["neighbours"])
+    assert base <= set(lay2["neighbours"]), (base, lay2["neighbours"])
 
 
+@needs_geo
 def test_n5_a_name_drawn_into_the_base_on_a_blocked_side_is_dropped_and_recorded(tmp_path, monkeypatch):
     """N8 (review N5): a name the zooming base draws that lies on an unnamed neighbour's side is dropped from the base
-    (drawn again without it) and recorded, as the close-up's are. The world's own geometry decides which names the base
-    draws; the side test (side_blocked) is held to say the base's names lie on a blocked side, so the renderer's own
-    N5 branch is what is exercised."""
+    (drawn again without it) and recorded, as the close-up's are. Rome's base draws its names from the relief (the
+    synthetic world has no relief, so no base names: needs_geo); the side test (side_blocked) is held to say the base's
+    names lie on a blocked side, so the renderer's own N5 branch is what is exercised."""
     from src import graphics
-    _synthetic(monkeypatch, SLIVER_WORLD)
-    monkeypatch.setattr(graphics, "geo_adjacent", lambda home, other: False)   # no give-way: base names stay
-    place = {"lat": 42, "lon": 12, "label": "Site", "country": "Homeland"}
-    _rec, lay, _om, _f = _map(tmp_path, place, (1080, 1920), "plain", monkeypatch)
-    base = set(lay["neighbours"])
-    assert base, "the base draws a name"
+    drawn_in_base: list[set[str]] = []
+    real_plates = graphics._base_name_plates
+    monkeypatch.setattr(graphics, "_base_name_plates", lambda *a, **k: (
+        lambda got: drawn_in_base.append({p.text for p in got}) or got)(real_plates(*a, **k)))
+    _rec, lay, _om, _f = _map(tmp_path, ROME, (1080, 1920), "plain", monkeypatch)
+    base = set().union(*drawn_in_base) & set(lay["neighbours"])   # names the base draws that the map shows (AUSTRIA)
+    assert base, ("the base draws a name", drawn_in_base, lay["neighbours"])
+    # the give-way (neighbours_in_view without `where`) sees no adjacency, so it takes no base name first; the side test
+    # (with `where`) sees the base's names as non-neighbours: the base's own N5 step is what decides them
+    real_niv = graphics.neighbours_in_view
+
+    def niv(*a, **k):
+        got = real_niv(*a, **k)
+        if k.get("where") is None:
+            return [(n, False) for n, _adj in got]
+        return [(n, adj and n not in base) for n, adj in got]
+    monkeypatch.setattr(graphics, "neighbours_in_view", niv)
     monkeypatch.setattr(graphics, "side_blocked",
-                        lambda cands, unnamed, where, anchor: {c: "WESTLAND" for c in cands if c in base})
-    _rec2, lay2, om2, _f2 = _map(tmp_path, place, (1080, 1920), "blocked", monkeypatch)
+                        lambda cands, unnamed, where, anchor: {c: "FRANCE" for c in cands if c in base})
+    _rec2, lay2, om2, _f2 = _map(tmp_path, ROME, (1080, 1920), "blocked", monkeypatch)
     rows = {o["omitted"]: o for o in om2}
     for nm in base:
         assert nm not in lay2["neighbours"], (nm, lay2["neighbours"])
         row = rows.get(f"the neighbour's name {nm}")
-        assert row is not None and "WESTLAND" in row["reason"], (nm, list(rows))
+        assert row is not None and "FRANCE" in row["reason"], (nm, list(rows))

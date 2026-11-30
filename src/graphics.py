@@ -4458,8 +4458,8 @@ def country_name(rest: Image.Image, name: str, spot: CountrySpot, rings: list[li
             for _k in range(HOME_REPLACE_TRIES):
                 alt = country_spot(text, rings, home, land, anchor, label, list(keep_out) + taken_in, obstacles,
                                    width, height, False, ids, inside_only=True)
-                if alt is None or not alt.inside or alt.box in taken_in:
-                    break
+                if alt is None or not alt.inside or alt.box in taken_in or alt.px != spot.px:
+                    break   # re-placed at its own size only (never a smaller name for a placement)
                 spots.append(alt)
                 taken_in.append(alt.box)
         for sp in spots:

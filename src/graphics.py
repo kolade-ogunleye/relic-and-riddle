@@ -4456,10 +4456,12 @@ def country_name(rest: Image.Image, name: str, spot: CountrySpot, rings: list[li
         if label_boost("country") > 1.0:
             taken_in = [spot.box]
             for _k in range(HOME_REPLACE_TRIES):
-                alt = country_spot(text, rings, home, land, anchor, label, list(keep_out) + taken_in, obstacles,
-                                   width, height, False, ids, inside_only=True)
-                if alt is None or not alt.inside or alt.box in taken_in or alt.px != spot.px:
-                    break   # re-placed at its own size only (never a smaller name for a placement)
+                # re-placed at its own size only (country_name_place at the spot's px: never a smaller name)
+                got_alt = country_name_place(text, rings, anchor, label, list(keep_out) + taken_in, width, height,
+                                             spot.px)
+                if got_alt is None or tuple(got_alt[1]) in [tuple(b) for b in taken_in]:
+                    break
+                alt = CountrySpot(got_alt[0], got_alt[1], spot.px, True)
                 spots.append(alt)
                 taken_in.append(alt.box)
         for sp in spots:

@@ -1,9 +1,9 @@
 """The ground text stands on over a photograph: the shipped bands ("base") or the block family ("block").
 
 Lander decision, design freeze cycle 6 (2026-11-27): the BLOCK family is the system's text-ground form for text over
-a photograph; it ships behind RR_PLATE_FORM ("base" unless set, read by config.plate_form_setting) until the lander
-flips the default after review. Every call site keeps its own code path for "base" (the integration-5 bands, hook
-plate and myth panel, unchanged).
+a photograph. Lander ruling 2026-11-28 (third review, MERGE + FLIP): it is the default (RR_PLATE_FORM unset = "block",
+read by config.plate_form_setting); "base" stays selectable for measurement and rollback, and every call site keeps
+its own code path for it (the integration-5 bands, hook plate and myth panel, unchanged).
 
 The block: one rounded INK plate per text block (a carousel's kicker, heading and body one block, its share / CTA line
 and gold rule another; a Story frame's kicker, titles and body one block, its credit another; the hook's claim; the
@@ -27,6 +27,7 @@ from PIL import Image, ImageDraw
 log = logging.getLogger(__name__)
 
 FORMS = ("base", "block")
+DEFAULT = "block"   # lander ruling 2026-11-28 (third review, MERGE + FLIP): the shipped form
 UNKNOWN: dict[str, int] = {}   # RR_PLATE_FORM values that name no form, each taken as base (recorded, logged once)
 BT709 = np.array([0.2126, 0.7152, 0.0722], np.float32)   # luma / relative luminance weights (ITU-R BT.709)
 FULL = 255.0                                              # 8-bit full scale
@@ -58,16 +59,17 @@ ENV = "RR_PLATE_FORM"
 
 
 def active() -> str:
-    """The form in force: "base" (the shipped design) unless RR_PLATE_FORM names a form. A value that names no form is
-    taken as base, recorded in UNKNOWN and logged once (lander ruling, review of cycle 6: no setting value may change
-    what ships by accident, and none may switch a gate off)."""
+    """The form in force: DEFAULT ("block", the shipped design since the flip) unless RR_PLATE_FORM names a form. A
+    value that names no form is taken as the default, recorded in UNKNOWN and logged once (lander ruling, review of
+    cycle 6: no setting value may change what ships by accident, and none may switch a gate off; since the flip of
+    2026-11-28 what ships is the block)."""
     from .config import plate_form_setting
     v = plate_form_setting()
     if v not in FORMS:
         if v not in UNKNOWN:
-            log.warning("RR_PLATE_FORM=%r names no plate form: base is drawn", v)
+            log.warning("RR_PLATE_FORM=%r names no plate form: the default (%s) is drawn", v, DEFAULT)
         UNKNOWN[v] = UNKNOWN.get(v, 0) + 1
-        return "base"
+        return DEFAULT
     return v
 
 
@@ -143,23 +145,52 @@ def line_target(fill) -> float:
     return min(tk("target") * tk("block.encode_margin"), ink_reach(fill))
 
 
-_FINDINGS: dict[str, dict] = {}
+_FINDINGS: dict[tuple, dict] = {}
 
 
 def palette_finding(fills) -> dict:
     """The active palette's colours that cannot reach the target x block.encode_margin even on the opaque INK block:
     {"palette", "short": [{"fill", "reach"}]}, logged once per palette (recorded once, not acted on per frame)."""
     from . import brand
-    key = brand.fingerprint() if hasattr(brand, "fingerprint") else "palette"
+    palette = brand.fingerprint() if hasattr(brand, "fingerprint") else "palette"
+    key = (palette, tuple(sorted({tuple(int(v) for v in f[:3]) for f in fills})))
     if key not in _FINDINGS:
         want = tk("target") * tk("block.encode_margin")
         short = sorted({tuple(int(v) for v in f[:3]) for f in fills if ink_reach(f) < want})
-        _FINDINGS[key] = {"palette": key, "short": [{"fill": list(f), "reach": round(ink_reach(f), 2)} for f in short]}
+        _FINDINGS[key] = {"palette": palette, "short": [{"fill": list(f), "reach": round(ink_reach(f), 2)} for f in short]}
         if short:
             import logging
             logging.getLogger(__name__).warning("palette finding: %s reach under %.2f on the INK block",
                                                 _FINDINGS[key]["short"], want)
     return _FINDINGS[key]
+
+
+def palette_text_fills() -> list[tuple]:
+    """The palette's text colours the block family carries (the accent, the bone, the credit's stone, the kicker)."""
+    from . import brand
+    from .brand_system import colour_of
+    fills = [brand.GOLD, brand.BONE, brand.STONE_LT, colour_of("kicker.colour")]
+    return [tuple(int(v) for v in f[:3]) for f in fills]
+
+
+def record_palette_finding(record: dict | None) -> dict | None:
+    """The palette shortfall on the run's own record (lander ruling 3, third review 2026-11-28): once per run,
+    record["plate_form_palette"] = {"palette", "form", "bar", "short": [{"colour", "reach_on_ink"}], "rule"}: each of
+    the palette's text colours that cannot reach the bar (the target x block.encode_margin) even on the opaque INK
+    block, named with its reach, so the finding is auditable, not only logged. Kept as first written."""
+    if record is None:
+        return None
+    if isinstance(record.get("plate_form_palette"), dict):
+        return record["plate_form_palette"]
+    from . import brand
+    bar = tk("target") * tk("block.encode_margin")
+    found = palette_finding(palette_text_fills())
+    row = {"palette": getattr(brand.active(), "name", None) or found["palette"], "form": active(), "bar": round(bar, 2),
+           "short": [{"colour": s["fill"], "reach_on_ink": s["reach"]} for s in found["short"]],
+           "rule": "a colour short of the bar on INK takes its reach there as its target (plate_form.line_target); "
+                   "the shortfall is a palette finding, never acted on per frame"}
+    record["plate_form_palette"] = row
+    return row
 
 
 def under_target(im: Image.Image, items) -> list[str]:
@@ -251,7 +282,15 @@ def block_rects(items, size, safe=None) -> tuple[list[dict[str, Any]], dict[str,
     # within the snap share the wider (never past the box)
     lx = min(b["ink"][0] for b in blocks)
     p = max(b["pad"][0] for b in blocks)
-    p = min(p, lx - sx0, min(sx1 - b["ink"][2] for b in blocks))
+    room = min(lx - sx0, min(sx1 - b["ink"][2] for b in blocks))
+    p = min(p, room)
+    # never inside the ring a line's contrast is read on (block.ring): where the safe box leaves less, the block
+    # reaches past it by what the ring needs (a ground, not type; recorded `past_safe`; flip round, 2026-11-28: a
+    # myth column on the Reel safe edge had cut both pads to 0 and its SOURCE label read the photograph)
+    ring = tk("block.ring") * k
+    if p < ring:
+        rec["past_safe"] = round(ring - max(room, 0.0), 1)
+        p = ring
     snap = tk("block.width_snap") * W
     for b in blocks:
         b["box"][0], b["box"][2] = lx - p, b["ink"][2] + p

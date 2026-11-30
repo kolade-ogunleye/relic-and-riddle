@@ -108,8 +108,9 @@ CLAUDE_MONTHLY_BUDGET_USD = float(os.getenv("CLAUDE_MONTHLY_BUDGET_USD") or 0)
 
 def plate_form_setting() -> str:
     """RR_PLATE_FORM (design freeze cycle 6, src/plate_form.py): the ground form text over a photograph takes, read at
-    call time (a design switch: "base" unless set; the lander flips the default after review)."""
-    return (os.getenv("RR_PLATE_FORM") or "base").strip().lower()
+    call time ("block" unless set: lander ruling 2026-11-28, third review MERGE + FLIP; "base" for measurement and
+    rollback)."""
+    return (os.getenv("RR_PLATE_FORM") or "block").strip().lower()
 # On the free engine, Claude stands in when both free and billed Gemini fail (off by default; needs
 # ANTHROPIC_API_KEY and CLAUDE_MONTHLY_BUDGET_USD above zero, which caps it).
 CLAUDE_FALLBACK = os.getenv("CLAUDE_FALLBACK", "false").strip().lower() in ("true", "1", "yes")

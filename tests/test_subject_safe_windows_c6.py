@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image, ImageDraw
 
 from src import cover_design as cd
@@ -175,6 +176,7 @@ def test_without_a_subject_every_placement_is_the_bases():
                 assert got == fixture[f"{name}|{wn}|{cen[0]}"], (name, wn, cen)
 
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 def test_a_window_moved_for_a_subject_costs_no_text_element_its_contrast():
     """The masthead losing a little while the lowest ratio holds stands for a cycle-5 move; for a window moved with a
     subject box (its record carries "focus") it is refused: per element, no lower than as asked."""

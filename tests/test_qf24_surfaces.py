@@ -105,6 +105,7 @@ def test_the_cards_start_at_the_box_edge_and_the_reviewed_long_myth_fits(signed)
     assert max(e.box[3] for e in plan.elements) <= GRAPHICS_FOOT
 
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 def test_the_hook_plate_holds_the_claim_flush_left_inside_the_box(signed, tmp_path):
     """Lane F cycle 3 (one alignment rule; operator ruling 2 of 2026-11-16 removed the masthead the claim was centred
     under): on the bright plate the claim stands flush left on the column edge, every element inside the box."""

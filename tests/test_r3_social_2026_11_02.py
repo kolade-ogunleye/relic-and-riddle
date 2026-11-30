@@ -55,6 +55,7 @@ def test_the_poll_room_is_igs_sticker_footprint_centred_on_the_text_column(tmp_p
     assert poll_room_box(room[1]) == tuple(room)
 
 
+@pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
 def test_the_poll_room_sits_on_a_feathered_band_not_a_hard_edged_box(tmp_path) -> None:
     im, lay = _frame(tmp_path, QUESTION, 2, POLL, colour=(200, 200, 200))
     x0, y0, x1, y1 = lay.meta["poll_sticker_room"]

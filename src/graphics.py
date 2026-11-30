@@ -4812,11 +4812,13 @@ def record_water_drops(surface: str, dropped: Sequence[tuple[str, str]], drawn: 
 # with no ledger row). A sea's name meets the 4.5:1 gate on its DELIVERED frame; the target it is planned to on the
 # frame as drawn is the gate itself (a raised target never decides whether it is drawn). Its ladder, least intrusive
 # first: its opacity (WATER_ALPHA up to full), full opacity, its halo, its DEEPEST halo, the overlay rule's held INK
-# plate. Each plan draws the first rung at or above the label's floor that measures the gate as drawn (the plate
+# plate in its own colour, then on that plate in the rule's next colour, BONE (as typography.label_ladder steps a
+# label's colours on the plate: WATER_FILL reaches 6.4:1 on INK at most, and a thin italic name loses about 2 of it
+# to the platform's 4:2:0, so Odessa's BLACK SEA read 4.44 on the plate in its own colour). Each plan draws the first rung at or above the label's floor that measures the gate as drawn (the plate
 # where none does); a rung short on the delivered frame raises the floor past it (next_boosts: WATER_RUNG_NEXT), so the
 # delivered measure decides each rung; short on the plate, it is withheld and recorded (record_withheld_labels).
-WATER_RUNGS = ("opacity", "full", "halo", "deepest halo", "plate")
-WATER_RUNG_NEXT = {0: 1, 1: 3, 2: 3, 3: 4}   # full opacity, then the deepest halo, then the plate (ruling B3)
+WATER_RUNGS = ("opacity", "full", "halo", "deepest halo", "plate", "plate, bone")
+WATER_RUNG_NEXT = {0: 1, 1: 3, 2: 3, 3: 4, 4: 5}   # full opacity, the deepest halo, then the plate (ruling B3)
 
 
 def label_rung(key: str) -> int:
@@ -4874,14 +4876,19 @@ def water_plate(rest: Image.Image, wl: WaterLabel) -> tuple[Image.Image, "_MaskP
     bb = wl.mask.getbbox() or (0, 0, wl.mask.width, wl.mask.height)
     backing = LabelBacking((x0 + bb[0] - pad, y0 + bb[1] - pad, x0 + bb[2] + pad, y0 + bb[3] + pad), rest.size,
                            float(tok("plate.held")), scaled(tok("plate.radius"), rest.size[0]))
-    im = backing.draw(rest.copy())
-    im.paste(brand.WATER_FILL, wl.origin, wl.mask)
-    plate = _MaskPlate(wl.name.upper(), wl.mask, wl.origin, brand.WATER_FILL, im)
-    plate.halo, plate.alpha, plate.backing = 0.0, 1.0, backing
+    for rung, fill in ((4, brand.WATER_FILL), (5, brand.BONE)):
+        if floor > rung:
+            continue
+        im = backing.draw(rest.copy())
+        im.paste(fill, wl.origin, wl.mask)
+        plate = _MaskPlate(wl.name.upper(), wl.mask, wl.origin, fill, im)
+        plate.halo, plate.alpha, plate.backing = 0.0, 1.0, backing
+        if rung == 5 or (plate.contrast is not None and plate.contrast >= need):
+            break
     if plate.contrast is None or plate.contrast < need:
         log.info("Map: %s under %.1f:1 even on the held plate (%.2f:1); its delivered frame withholds it.", wl.name,
                  need, plate.contrast or 0.0)
-    return done(im, plate, 4)
+    return done(im, plate, rung)
 
 
 def water_box(w_: WaterLabel, pl: Any) -> Box:
@@ -4897,7 +4904,7 @@ def draw_water(im: Image.Image, w_: WaterLabel, pl: Any, a_w: float) -> None:
         im.paste(b.draw(im, a_w))
     elif getattr(pl, "halo_mask", None) is not None:   # c7 R2: the sea name's halo, where it came back
         im.paste(brand.INK, w_.origin, pl.halo_mask.point(lambda v, a=a_w: int(v * a)))
-    im.paste(brand.WATER_FILL, w_.origin, w_.mask.point(lambda v, a=a_w * pl.alpha: int(v * a)))
+    im.paste(tuple(pl.fill), w_.origin, w_.mask.point(lambda v, a=a_w * pl.alpha: int(v * a)))
 
 
 @dataclass(frozen=True)

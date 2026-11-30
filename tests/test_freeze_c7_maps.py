@@ -681,7 +681,7 @@ def _gulf(ground=(40, 50, 60)):
 
 def test_b3_a_sea_names_ladder_is_full_opacity_then_its_deepest_halo_then_the_held_plate():
     """Ruling B3: each floor draws its own rung (the delivered frame moves the floor); inf alone withholds it."""
-    from src import graphics
+    from src import brand, graphics
     rest, wl = _gulf((11, 14, 18))          # the darkest sea: WATER_ALPHA already clears the gate as drawn
     key = "water_Gulf of X"
 
@@ -698,6 +698,9 @@ def test_b3_a_sea_names_ladder_is_full_opacity_then_its_deepest_halo_then_the_he
     assert three.rung == 3 and three.halo == graphics.MAP_NAME_HALO
     four = at(4)[1]
     assert four.rung == 4 and getattr(four, "backing", None) is not None and four.contrast >= 4.5
+    five = at(5)[1]       # the plate in the rule's next colour, BONE (Odessa's BLACK SEA: 4.44 in its own colour)
+    assert five.rung == 5 and five.backing is not None and tuple(five.fill) == tuple(brand.BONE)
+    assert five.contrast > four.contrast
     # a raised target (here 50 x the gate) never decides drawing: the rung's own measure at the gate does
     assert at(1, boost=50.0) is not None and at(1, boost=50.0)[1].rung == 1
     assert at(4, boost=float("inf")) is None
@@ -706,14 +709,16 @@ def test_b3_a_sea_names_ladder_is_full_opacity_then_its_deepest_halo_then_the_he
 def test_b3_next_boosts_walk_a_sea_name_up_its_rungs_then_withhold_it():
     from src import graphics
     b, seen = {}, []
-    for rung in (0, 1, 3, 4):
+    for rung in (0, 1, 3, 4, 5):
         b = graphics.next_boosts(b, {"water_X": (4.3, "video_platform", 5.0, rung)})
         seen.append((b["water_X"][0], b["water_X"][4]))
-    assert [s[1] for s in seen[:3]] == [1, 3, 4] and all(s[0] < float("inf") for s in seen[:3])
-    assert seen[3][0] == float("inf")
+    assert [s[1] for s in seen[:4]] == [1, 3, 4, 5] and all(s[0] < float("inf") for s in seen[:4])
+    assert seen[4][0] == float("inf")
     # the slide's re-measure carries no rung: the last floor stands for it
     b2 = graphics.next_boosts({"water_X": (1.1, 4.3, "slide_platform", 1, 3)}, {"water_X": (4.2, "slide", None)})
     assert b2["water_X"][4] == 4
+    b3 = graphics.next_boosts({"water_X": (1.1, 4.3, "slide_platform", 2, 5)}, {"water_X": (4.2, "slide", None)})
+    assert b3["water_X"][0] == float("inf")
 
 
 def test_b3_every_withheld_sea_name_writes_a_ledger_row(tmp_path, monkeypatch):

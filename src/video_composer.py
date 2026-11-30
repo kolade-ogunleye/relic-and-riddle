@@ -7520,6 +7520,18 @@ def _greedy_sidecar_cues(timed: list[dict[str, Any]], bonds: set[int]) -> list[t
     return cues
 
 
+def one_gold_span_a_row(shown: list[str], gold: list[int], k: int | None, keep: set[int]) -> list[int]:
+    """Freeze cycle 7 round 3 (lander ruling SR4): a 9:16 burst's gold kept to one span a ROW (its rows: the first k
+    words and the rest, or one row): each row's first spoken quantity, else its one key term (single_gold_span)."""
+    bounds = [(0, k), (k, len(shown))] if k else [(0, len(shown))]
+    kept: list[int] = []
+    for a, b in bounds:
+        row = [j - a for j in gold if a <= j < b]
+        if row:
+            kept += [a + j for j in single_gold_span(shown[a:b], row, keep={j - a for j in keep if a <= j < b})]
+    return sorted(kept)
+
+
 def single_gold_span(shown: list[str], gold: list[int], keep: set[int] | None = None) -> list[int]:
     """The gold positions of a still 16:9 line kept to one span (round 4: DERINKUYU ... ROUGHLY 280 FEET drew two
     gold events in one line): of several runs of adjacent gold words, the last that holds a figure (its hedge and
@@ -8000,14 +8012,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 # burst keeps its first spoken quantity, else one key term); the clip's forms prefer a break that sets
                 # two quantities on separate rows (_clip_form)
                 two_rows = g.get("two")
-                bounds = [(0, two_rows["k"]), (two_rows["k"], len(shown))] if two_rows else [(0, len(shown))]
-                kept: list[int] = []
-                for a_, b_ in bounds:
-                    row = [ji - a_ for ji in gold_words if a_ <= ji < b_]
-                    if row:
-                        kept += [a_ + j for j in single_gold_span(
-                            shown[a_:b_], row, keep={ji - a_ for ji in range(a_, b_) if base + ji in quantities})]
-                gold_words = sorted(kept)
+                gold_words = one_gold_span_a_row(shown, gold_words, two_rows["k"] if two_rows else None,
+                                                 {ji for ji in range(len(shown)) if base + ji in quantities})
             gold_from ={ji: (hedge_of[base + ji] - base if base + ji in hedge_of else ji) for ji in gold_words}
             contrast_rows.append({"burst": pi, "text": " ".join(shown), "gold": bool(gold_words)})
             drawn = {base + ji for ji in gold_words}

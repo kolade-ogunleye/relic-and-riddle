@@ -449,3 +449,24 @@ def test_the_sidecar_fallback_wrap_takes_the_first_without_a_lone_function_line(
         "vast\nreconstruction inside")
     assert vc._first_wrap_without_lone(["vast reconstruction\ninside"]) == "vast reconstruction\ninside"
     assert vc._first_wrap_without_lone([]) is None
+
+
+def test_a_9x16_row_keeps_one_gold_span_and_the_clip_form_parts_two_quantities():
+    """SR4 on 9:16: each row keeps its first spoken quantity's gold (40 MEN WALKED 300 MILES on one row: 40 gold, 300
+    MILES bone; on two rows both gold); of the legal breaks, one that sets two quantities on separate rows comes first
+    (BUILT 300 / CARRIED 1,200, never BUILT / 300 CARRIED 1,200)."""
+    shown = "40 men walked 300 miles".split()
+    assert vc.one_gold_span_a_row(shown, [0, 3, 4], None, {0, 3, 4}) == [0]
+    assert vc.one_gold_span_a_row(shown, [0, 3, 4], 2, {0, 3, 4}) == [0, 3, 4]
+    assert vc._clip_form(("built", "300", "carried", "1,200"), vc.CAPTION_BURST_MIN_SIZE) == ("two", 2)
+
+
+def test_the_number_card_draws_a_quantity_in_words_gold():
+    """F2 card note, on the layout the card draws: the unit row of SOME TWO MILLENNIA carries its gold runs."""
+    from PIL import Image, ImageDraw
+    from src import graphics
+    d = ImageDraw.Draw(Image.new("RGB", (8, 8)))
+    plan = graphics._stat_layout(d, {"value": "Some two millennia", "label": "Age of surviving structures"}, 230, 800,
+                                 1.0)
+    unit = next(r for r in plan["rows"] if r["name"] == "unit")
+    assert unit["runs"] == [("SOME ", False), ("TWO MILLENNIA", True)]

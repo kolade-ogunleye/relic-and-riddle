@@ -6473,6 +6473,8 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                      f"named instead: {', '.join(others)}" if others else "no other neighbour named either")
             # freeze lane A cycle 3 (lander ruling, SYS-3 ledger): a name left out is recorded, never only logged
             for nm in unplaced:
+                if label_boost(f"neighbour_{nm}") == math.inf:
+                    continue   # freeze cycle 7 (M1): withheld for its delivered reading, recorded with that reason
                 omit_neighbour_name(f"map {Path(out).name}" if out else "map", nm,
                                     "no place on its own ground in the box keeps clear of the other words")
     if len(names) + len(shown_rest) + len(near_names) < 2:

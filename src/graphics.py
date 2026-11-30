@@ -12014,6 +12014,8 @@ def render_stat_cards(cards: list[dict[str, Any]], out: Path, photo: Path | None
     # One unit per run: a figure in the other system is drawn in the unit the voice speaks (2026-10-29).
     # cycle 0 round 8: the run's one lead unit (figures.deck_lead: the signed scale fact's) decides a length's lead,
     # as on every other surface; only signed pairs convert (typography.spoken_units)
+    from .figures import names_from
+    names_from(" ".join([narration] + [str(c.get("value") or "") for c in cards]))  # lander ruling 5 (round 3): numbers inside names read from the mixed-case narration
     cards = [dict(c, value=spoken_scale(figure_text(spoken_units(str(c.get("value") or ""), narration, lead)),
                                         narration),
                   label=spoken_units(str(c.get("label") or ""), narration, lead)) for c in cards[:2]]

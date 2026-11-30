@@ -470,3 +470,51 @@ def test_the_number_card_draws_a_quantity_in_words_gold():
                                  1.0)
     unit = next(r for r in plan["rows"] if r["name"] == "unit")
     assert unit["runs"] == [("SOME ", False), ("TWO MILLENNIA", True)]
+
+
+# ============================================================= round 3 rulings 2, 4, 5 (lander, 2026-11-29)
+def test_a_figure_in_words_must_match_its_signed_figure_exactly():
+    """Ruling 2's condition: the approximate-hedge allowance holds only for the signed figure itself; an unsigned or a
+    different figure in words still fails."""
+    from src import figure_gate
+    signed = figures.signed_figures(["Roman harbour concrete has endured some two millennia in seawater."])
+    assert figure_gate.headline_figure_faults("TWO-MILLENNIUM", signed) == []
+    assert figure_gate.headline_figure_faults("THREE-MILLENNIUM", signed)
+    assert figure_gate.headline_figure_faults("TWO-CENTURY", signed)
+    assert figures.truth_faults("THREE MILLENNIA", ["some two millennia"])
+
+
+def test_the_script_lint_asks_no_edit_for_a_break_the_layout_resolves():
+    """Ruling 4: the captions' own closed words (MAY BE before a figure group held whole) are the layout's to resolve at
+    render; the script-stage lint plans without them (planning_as_writer) and asks the writer for no edit."""
+    from src import script_engine
+    text = ("Its earliest tunnels may be nearly three thousand years old, and Byzantine-era Christians later "
+            "expanded it to hide from raids.")
+    assert not [f for f in script_engine.caption_break_findings(text) if "may be" in f["shown"]]
+    # dev Aswan 1792985912's own narration: planned with the closed words, its bursts shift and one ends on FROM (a new
+    # writer edit); planned as the writer reads it, as at base, there is none
+    aswan = ("Deep in Egypt’s Aswan quarries lies a granite monolith that would have been nearly one-third larger than "
+             "any obelisk ever erected. Ancient workers burned and wedged away upper rock, carving directly into bedrock "
+             "where tool marks and ochre lines still mark the trench. Surveys place the completed monument's length "
+             "between roughly 41.75 metres and 42 metres, while calculations of the finished obelisk's weight range "
+             "from nearly 1,090 tonnes to 1,168 tonnes. Modern engineering studies cannot establish whether moving the "
+             "monolith was within structural limits of granite before multiple fissures cracked the stone.")
+    assert script_engine.caption_break_findings(aswan) == []
+    with vc.planning_as_writer():
+        assert not vc.caption_closed("was")
+    assert vc.caption_closed("was")                      # the render still reads it
+
+
+def test_a_name_number_in_capitals_reads_from_the_mixed_case_source():
+    """Ruling 5: an all-capitals surface (a heading, a card, a cover) reads numbers inside names from the run's
+    mixed-case narration, set by each surface's entry (figures.names_from)."""
+    figures.names_from("Apollo 11 landed in 1969 near Route 66.")
+    ws = "APOLLO 11 LANDED IN 1969".split()
+    assert {ws[i] for i in figures.gold_word_indices(ws)} == {"1969"}
+    figures.names_from("")
+    assert {ws[i] for i in figures.gold_word_indices(ws)} == {"11", "1969"}   # with no source: the old reading
+    from src import visual_engine
+    visual_engine._in_spoken_units({"line1": "APOLLO 11"}, {"narration_script": "Apollo 11 landed in 1969."})
+    ws = "APOLLO 11".split()
+    assert figures.gold_word_indices(ws) == set()
+    figures.names_from("")

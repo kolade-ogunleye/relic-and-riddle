@@ -249,11 +249,7 @@ def test_a_qualified_payoff_gets_one_edit_then_ships_flagged(monkeypatch, curate
     qualified = draft(curated_payload, QUALIFIED_PAYOFF)
     writer, written, edits = _writer(monkeypatch, qualified, qualified)
     out = writer.generate_script({"id": "t1", "title": "T"})
-    # freeze cycle 7 round 3 (review SR5, lander ruling 2026-11-29): the auxiliary BE ends no caption burst, and MAY BE
-    # before the held figure group NEARLY THREE THOUSAND YEARS has no other break, so the caption lint asks its one
-    # narrow edit too (was: the hedge edit alone)
-    assert len(written) == 1 and [e.split(":", 1)[0] for e in edits] == ["HEDGE", "CAPTION"]
-    assert edits[0].startswith("HEDGE: " + engine.HEDGE_WORDING_PROBLEM)
+    assert len(written) == 1 and len(edits) == 1 and edits[0].startswith("HEDGE: " + engine.HEDGE_WORDING_PROBLEM)
     assert out["narration_script"] == qualified.narration_script            # shipped, not ended without a script
     note = engine.hedge_note(out["narration_script"], SHEET_T1)
     assert note.startswith("⚠️ Hedged payoff: ") and "nearly three thousand" in note
@@ -264,8 +260,7 @@ def test_an_unchanged_qualified_close_gets_no_second_edit(monkeypatch, curated_p
     writer, _, edits = _writer(monkeypatch, qualified, qualified)
     writer.generate_script({"id": "t1", "title": "T"})
     writer.generate_script({"id": "t1", "title": "T"})
-    # freeze cycle 7 round 3 (review SR5): the caption lint's one edit too, once (see above); no second hedge edit
-    assert [e.split(":", 1)[0] for e in edits].count("HEDGE") == 1
+    assert [e.split(":", 1)[0] for e in edits] == ["HEDGE"]
 
 
 def test_the_hedge_flag_is_on_the_review_card_and_never_published(curated_payload):

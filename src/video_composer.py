@@ -1017,9 +1017,38 @@ _PRONOUN_CONTRACTION = re.compile(r"(?:it|he|she|they|we|you|i|there|that|what|w
                                   re.IGNORECASE)
 
 
+def layout_resolved_end(word: str) -> bool:
+    """Lander ruling 4 (freeze cycle 7 round 3): an end on one of the captions' own closed words only (caption_closed,
+    not the system's never-end vocabulary NEVER_END): the layout resolves it at render, so the script-stage lint never
+    asks the writer to edit for it (script_engine.caption_break_findings)."""
+    return caption_closed(word) and _bare(word) not in NEVER_END
+
+
+_LAYOUT_ONLY = threading.local()
+
+
+class planning_as_writer:
+    """Lander ruling 4 (freeze cycle 7 round 3): plan the captions as the script stage reads them: the captions' own
+    closed words (caption_closed) are the layout's to resolve at render, never a reason to ask the writer for an edit,
+    so inside this context they are not closed words (the phrase builder plans as it did before them)."""
+
+    def __enter__(self):
+        self._was = getattr(_LAYOUT_ONLY, "off", False)
+        _LAYOUT_ONLY.off = True
+        _reel_caches_clear()
+        return self
+
+    def __exit__(self, *exc):
+        _LAYOUT_ONLY.off = self._was
+        _reel_caches_clear()
+        return False
+
+
 def caption_closed(word: str) -> bool:
     """Whether `word` is one of the captions' closed words past NEVER_END (CAPTION_PRONOUNS, the auxiliaries of
-    FUNCTION_WORDS, an auxiliary's or a pronoun's contraction)."""
+    FUNCTION_WORDS, an auxiliary's or a pronoun's contraction). Off while planning as the writer (planning_as_writer)."""
+    if getattr(_LAYOUT_ONLY, "off", False):
+        return False
     core = str(word or "").strip("\"'“”‘’()[],;:.!?")
     b = _bare(core)
     return (b in FUNCTION_WORDS or b in CAPTION_PRONOUNS or bool(_AUX_CONTRACTION.fullmatch(core))

@@ -432,6 +432,9 @@ def make_all(payload: dict, work_dir: Path, *, photo: Path | None = None,
                 at = timing["at_s"]
             requests.append((kind, number, plural, field, spec, at, texts))
     from .scene_planner import strong_shot
+    if words:
+        from .figures import names_from
+        names_from(" ".join(str(w.get("word", "")) for w in words))  # lander ruling 5 (round 3): numbers inside names read from the mixed-case narration
     if words and photo and height > width and strong_shot(photo):
         from .video_composer import caption_phrases
         first = " ".join(w["word"] for w in caption_phrases(words)[0])

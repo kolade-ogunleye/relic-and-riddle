@@ -28,6 +28,7 @@ import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from contextvars import ContextVar
 from functools import lru_cache
 from typing import Any
 
@@ -702,16 +703,40 @@ def _name_number(text: str, at: int) -> bool:
     proper name: the word right before it is a capitalised name word (STUDIO 54, ROUTE 66, APOLLO 11, BOEING 747) in
     mixed-case copy, not a closed-class word, month, era, hedge, number word or unit (a number with its unit, a
     hedge, a span or a scale is a quantity wherever it stands: the callers ask this only of a bare number).
-    In all-capitals copy a name cannot be told from a word, so nothing is read as one there."""
+    In all-capitals copy a name cannot be told from a word on its own: there the run's mixed-case source text decides
+    (lander ruling 5, round 3: names_from, set by each surface's entry from the run's narration or script), and a
+    word and number that read as a name there are one here (APOLLO 11 on a card whose narration says Apollo 11)."""
     from .brand_system import NEVER_END_WORDS
     if not any(c.islower() for c in text):
-        return False
+        m = re.search(r"([A-Za-z][\w'’-]*)[  ]+$", text[:at])
+        tok = re.match(r"\d[\d,.]*", text[at:])
+        return bool(m and tok and (m.group(1).upper(), tok.group(0).rstrip(".,")) in _NAME_NUMBERS.get())
     m = re.search(r"([A-Za-z][\w'’-]*)[  ]+$", text[:at])
     if not m or not m.group(1)[:1].isupper():
         return False
     w = m.group(1).lower().strip("'’")
     return not (w in NEVER_END_WORDS or w in MONTH_NAMES or w in ERAS or w in NUMBER_WORDS or w in SCALE_WORDS
                 or any(w == h.split()[-1] for h in HEDGES) or _match_word_unit(w))
+
+
+_NAME_NUMBERS: ContextVar[frozenset] = ContextVar("figures_name_numbers", default=frozenset())
+
+
+def name_numbers(text: str) -> frozenset:
+    """The (NAME WORD, NUMBER) pairs of mixed-case `text` that read as a number inside a name (_name_number)."""
+    out = set()
+    for m in re.finditer(r"\d[\d,.]*", text or ""):
+        if m.start() and text[m.start() - 1] in "  " and _name_number(text, m.start()):
+            w = re.search(r"([A-Za-z][\w'’-]*)[  ]+$", text[:m.start()])
+            out.add((w.group(1).upper(), m.group(0).rstrip(".,")))
+    return frozenset(out)
+
+
+def names_from(source: str) -> None:
+    """Lander ruling 5 (freeze cycle 7 round 3): the run's mixed-case source text (its narration or script) for the
+    all-capitals surfaces drawn after it in this context (headings, covers, cards, the YouTube thumbnail, Story and
+    carousel frames): a number inside a name there is no quantity there either."""
+    _NAME_NUMBERS.set(name_numbers(source) if any(c.islower() for c in str(source or "")) else frozenset())
 
 
 def _match_word_unit(w: str) -> bool:

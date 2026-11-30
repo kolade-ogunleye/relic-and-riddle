@@ -1458,7 +1458,8 @@ class MultiFormatGenerator:
         # One unit per run: figures in the unit the narration speaks (2026-10-29); matched to photos as written.
         # Cycle 0 round 8: one lead unit per run (the signed scale fact's system decides; figures.deck_lead).
         narration = script_payload.get("narration_script") or ""
-        from .figures import deck_lead
+        from .figures import deck_lead, names_from
+        names_from(narration)  # lander ruling 5 (round 3): numbers inside names read from the mixed-case narration
         lead = deck_lead(script_payload)
         slides_data = [{k: (spoken_units(v, narration, lead) if isinstance(v, str) else v) for k, v in s.items()}
                        for s in slides_data]
@@ -3462,6 +3463,8 @@ class MultiFormatGenerator:
         from .script_engine import share_prompt
         share = share_prompt(script_payload)  # the closing slide asks for a share and a follow (2026-10-25)
         narration = script_payload.get("narration_script") or ""
+        from .figures import names_from
+        names_from(narration)  # lander ruling 5 (round 3): numbers inside names read from the mixed-case narration
         subject = standalone_subject(script_payload)   # both copies (2026-11-02): one rule for IG and FB
         gate_surface = "Facebook carousel" if facebook else "carousel"
         # Lane D cycle 4 (the slide-drop fallback, cycle 3 ruling b): a content slide the figure gate would leave with

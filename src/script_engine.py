@@ -2106,7 +2106,9 @@ def caption_break_findings(narration: str, emphasis: Optional[List[str]] = None,
     from .video_composer import (
         TERMINAL_PUNCT,
         caption_phrases,
+        layout_resolved_end,
         never_end_end,
+        planning_as_writer,
         reel_caption_lines,
         reel_line_defect,
     )
@@ -2125,15 +2127,25 @@ def caption_break_findings(narration: str, emphasis: Optional[List[str]] = None,
     for w in words:
         sentence_at.append(sid)
         sid += bool(TERMINAL_PUNCT.search(w["word"]))
-    phrases = caption_phrases(words, emphasis)
+    with planning_as_writer():   # lander ruling 4: the captions' own closed words are the layout's, never an edit
+        phrases = caption_phrases(words, emphasis)
+        return _break_findings(phrases, sentences, sentence_at, never_end_end, layout_resolved_end,
+                               reel_caption_lines, reel_line_defect)
+
+
+def _break_findings(phrases, sentences, sentence_at, never_end_end, layout_resolved_end, reel_caption_lines,
+                    reel_line_defect) -> List[Dict[str, Any]]:
     out, at = [], 0
     for k, p in enumerate(phrases):
         ws = [w["word"] for w in p]
-        if k < len(phrases) - 1 and never_end_end(ws[-1]):
+        # freeze cycle 7 round 3 (lander ruling 4): a burst or line ending only on the captions' own closed words
+        # (an auxiliary, a pronoun, a contraction: layout_resolved_end) is the layout's to resolve at render, never a
+        # writer's edit; the lint reads the system's never-end vocabulary, as at base
+        if k < len(phrases) - 1 and never_end_end(ws[-1]) and not layout_resolved_end(ws[-1]):
             end = at + len(ws) - 1
             out.append({"kind": "burst", "at": end, "sentence": sentences[sentence_at[end]],
                         "phrase": " ".join(ws[-3:]), "shown": " ".join(ws) + " |"})
-        if reel_line_defect(ws):
+        if reel_line_defect(ws) and not layout_resolved_end(ws[reel_caption_lines(ws)[0] - 1]):
             j = reel_caption_lines(ws)[0]
             out.append({"kind": "line", "at": at + j - 1, "sentence": sentences[sentence_at[at + j - 1]],
                         "phrase": " ".join(ws[max(0, j - 3):j + 2]), "shown": " ".join(ws[:j]) + " / " + " ".join(ws[j:])})

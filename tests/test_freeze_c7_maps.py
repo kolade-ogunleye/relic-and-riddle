@@ -247,6 +247,23 @@ def test_m4_a_height_landmarks_figure_is_drawn_with_its_name(tmp_path, no_encode
 # ------------------------------------------------------------------------------------------------- M1 / M2 / M5
 from src import geo  # noqa: E402
 
+
+
+def _clear_geo_caches():
+    for f in (geo.countries_50m, geo._detail_land_index, geo.countries_10m, geo.countries_detail, geo.marine_polygons):
+        f.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_geo_caches():
+    """Round 3: a real-data test (tools/geo on disk) fills geo's data caches, and a later synthetic-world test then drew
+    the real detail ground under its own world (the coast world's sea fell on real land); a synthetic test that runs
+    first would leave them empty for a real-data one. Each test starts and ends with them cleared."""
+    _clear_geo_caches()
+    yield
+    _clear_geo_caches()
+
+
 needs_geo = pytest.mark.skipif(not (geo.available() and geo.RELIEF_FILE.exists() and geo.COUNTRIES_10M_FILE.is_file()),
                                reason="Natural Earth data and relief not on disk (tools/geo)")
 NAZCA = {"lat": -14.739, "lon": -75.13, "label": "Nazca", "country": "Peru"}
@@ -499,7 +516,8 @@ def test_m1_replanned_raises_a_short_label_then_withholds_it():
     assert graphics.replanned(render(1.2), "Test") == "drawn"
     assert seen[0] == {"country": 1.0, "water_X": 1.0}
     assert seen[-1]["country"] >= 1.2 and seen[-1]["water_X"] == float("inf")
-    assert len(seen) <= graphics.LABEL_REPLAN_MAX + 2
+    # a sea's name climbs its own ladder (round 3, B3): one plan per rung (WATER_RUNG_NEXT) before it is withheld
+    assert len(seen) <= max(graphics.LABEL_REPLAN_MAX, len(graphics.WATER_RUNG_NEXT)) + 2
 
 
 def test_m1_the_map_slide_judges_a_label_in_its_foots_fade_and_skips_one_under_full_ink(tmp_path):

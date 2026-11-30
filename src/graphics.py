@@ -4944,7 +4944,7 @@ NEIGHBOUR_SITE_PX = 160          # round 11 (review 6): px from the marker withi
 # geographic data itself (geo_adjacent: the two entities' polygons meet, topology, never a distance). The raster says
 # only what is in view and what the frame's edge cuts.
 ADJACENT_EPS_DEG = 1e-7         # float noise on a shared Natural Earth border vertex, not a distance allowance
-_ADJ_CACHE: dict[tuple[str, str], bool] = {}
+_ADJ_CACHE: dict[tuple[int, int], tuple[Any, Any, bool]] = {}
 
 
 def _country_shape(c: geo.Country):
@@ -4970,15 +4970,18 @@ def enclave_of(home: geo.Country | None, other: geo.Country | None) -> bool:
 
 def geo_adjacent(home: geo.Country | None, other: geo.Country) -> bool:
     """Whether `other` shares a border with `home` in the geographic data: their polygons meet (touch or overlap) within
-    ADJACENT_EPS_DEG. Cached per pair of entities."""
+    ADJACENT_EPS_DEG. Cached per pair of entities: the entry holds the pair itself and is used only for that same pair
+    (round 3: an id() key alone could be reused by a later entity once the first was freed, a test's synthetic world,
+    and answer for the wrong pair)."""
     if home is None or other is home:
         return False
-    key = (str(home.get("key") or home.get("display") or id(home)) + f"#{id(home)}",
-           str(other.get("key") or other.get("display") or id(other)) + f"#{id(other)}")
-    if key not in _ADJ_CACHE:
+    key = (id(home), id(other))
+    got = _ADJ_CACHE.get(key)
+    if got is None or got[0] is not home or got[1] is not other:
         a, b = _country_shape(home), _country_shape(other)
-        _ADJ_CACHE[key] = bool(a is not None and b is not None and a.buffer(ADJACENT_EPS_DEG).intersects(b))
-    return _ADJ_CACHE[key]
+        got = (home, other, bool(a is not None and b is not None and a.buffer(ADJACENT_EPS_DEG).intersects(b)))
+        _ADJ_CACHE[key] = got
+    return got[2]
 
 
 def neighbour_rank(masks: Sequence[tuple[geo.Country, "npt.NDArray[np.uint8]"]], home: BoolArray | None,

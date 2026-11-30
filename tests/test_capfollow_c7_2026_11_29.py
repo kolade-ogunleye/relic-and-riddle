@@ -62,6 +62,10 @@ def test_the_forced_break_parts_a_name_last_of_all():
         k = vc._clip_fallback(raw, size)
         assert k == 1 and vc.row_fault_key(raw, k)[0] == 0, (raw, k)
         assert vc.row_fault_key(raw, 2)[0] == 1
+    # a figure parted from its hedge loses to a function word alone (dev Gol Gumbaz: ACROSS AN ESTIMATED / 144-FOOT)
+    fig = ("across", "an", "estimated", "144-foot")
+    assert vc.final_form(fig, vc.CAPTION_BOND_MIN_SIZE) is None
+    assert vc._clip_fallback(fig, vc.CAPTION_BOND_MIN_SIZE) == 1
     near = ("near", "the", "Podkamennaya")
     assert vc.row_fault_key(near, 1) == vc.row_fault_key(near, 2) == (0, 1, 0, 0)   # equal tier
     # inside the equal tier, line 1 on an article is not taken where an equal break sets (the acceptance: no fault

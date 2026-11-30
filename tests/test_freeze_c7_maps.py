@@ -986,11 +986,17 @@ def test_b3_a_base_names_raised_target_never_drops_it(tmp_path, monkeypatch):
     _rec, lay, _om, _f = _map(tmp_path, ROME, (1080, 1920), "plain", monkeypatch)
     base = set().union(*drawn_in_base) & set(lay["neighbours"])
     assert base, (drawn_in_base, lay["neighbours"])
+    skips: list[set[str]] = []
+    real_relief = graphics.relief_base
+    monkeypatch.setattr(graphics, "relief_base", lambda *a, **k: skips.append(
+        {str(n).upper() for n in (k.get("skip") or ())}) or real_relief(*a, **k))
     tok = graphics._LABEL_BOOST.set({f"neighbour_{n}": (40.0, 4.2, "video_platform", 1) for n in base})
     try:
         _rec2, lay2, _om2, _f2 = _map(tmp_path, ROME, (1080, 1920), "raised", monkeypatch)
     finally:
         graphics._LABEL_BOOST.reset(tok)
+    # never taken out of the base for its raised target (the close-up could name it again elsewhere: not the point)
+    assert not (base & set().union(*skips)), (base, skips)
     assert base <= set(lay2["neighbours"]), (base, lay2["neighbours"])
 
 
@@ -1020,7 +1026,12 @@ def test_n5_a_name_drawn_into_the_base_on_a_blocked_side_is_dropped_and_recorded
     monkeypatch.setattr(graphics, "neighbours_in_view", niv)
     monkeypatch.setattr(graphics, "side_blocked",
                         lambda cands, unnamed, where, anchor: {c: "FRANCE" for c in cands if c in base})
+    skips: list[set[str]] = []
+    real_relief = graphics.relief_base
+    monkeypatch.setattr(graphics, "relief_base", lambda *a, **k: skips.append(
+        {str(n).upper() for n in (k.get("skip") or ())}) or real_relief(*a, **k))
     _rec2, lay2, om2, _f2 = _map(tmp_path, ROME, (1080, 1920), "blocked", monkeypatch)
+    assert base <= set().union(*skips), ("the base is drawn again without them", base, skips)
     rows = {o["omitted"]: o for o in om2}
     for nm in base:
         assert nm not in lay2["neighbours"], (nm, lay2["neighbours"])

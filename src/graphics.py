@@ -4810,6 +4810,17 @@ def _country_shape(c: geo.Country):
     return unary_union(polys) if polys else None
 
 
+def enclave_of(home: geo.Country | None, other: geo.Country | None) -> bool:
+    """Whether `other` lies wholly inside the home's outer outline (an enclave: Vatican and San Marino in Italy)."""
+    if home is None or other is None:
+        return False
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    outer = unary_union([Polygon(r[0]).buffer(0) for r in home.get("polygons") or [] if r and len(r[0]) >= 3])
+    shape = _country_shape(other)
+    return bool(shape is not None and not outer.is_empty and outer.buffer(ADJACENT_EPS_DEG).contains(shape))
+
+
 def geo_adjacent(home: geo.Country | None, other: geo.Country) -> bool:
     """Whether `other` shares a border with `home` in the geographic data: their polygons meet (touch or overlap) within
     ADJACENT_EPS_DEG. Cached per pair of entities."""
@@ -5881,7 +5892,11 @@ def locator_name_frame(lat: float, lon: float, home: geo.Country | None, width: 
     possible = close_neighbours(width, height, home, projection, [], set(), len(visible), anchor)
     named = {name.name.upper() for name in possible}
     # Prioritise the same nearest neighbours as the normal label planner.
-    missing = [name for name, _adjacent in visible[:2] if name not in named]
+    # freeze cycle 7 (B2 re-proof): the two nearest NEIGHBOURS in the data that could take a name are reframed for; an
+    # enclave inside the home's own outline (Vatican, San Marino) has no side of the frame to be shown on
+    countries_ = {c["display"].upper(): c for c in geo.countries() if c.get("display")}
+    ranked = [name for name, adjacent in visible if adjacent and not enclave_of(home, countries_.get(name))]
+    missing = [name for name in (ranked or [name for name, _a in visible])[:2] if name not in named]
     if not missing:
         return span, anchor, ()
     countries = {c["display"].upper(): c for c in geo.countries() if c.get("display")}

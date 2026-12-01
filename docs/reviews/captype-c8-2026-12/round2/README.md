@@ -1,7 +1,7 @@
 # captype c8, round 2 (rulings RULINGS-captype-c8 C1-C7, 2026-12-01)
 
 Branch `claude/freeze-captype-c8`, round 1 tip a110bb7a. Scratch and tools: `C:\tmp\qf-scratch-c8\captype\round2\`.
-Pairs are half-size JPEGs. Every measure below is on the dev corpus (`C:\Users\omokolade\GitHub\relic-and-riddle`,
+Pairs are half-size JPEGs. Every measure below is on the dev corpus (the dev checkout,
 37 runs with words) unless it says otherwise.
 
 ## C1: the three carousel failures (root cause measured)
@@ -19,7 +19,8 @@ gold on bone. The gap under the figure was 30 design px from the **baseline**. I
 
 Pair: `c1/stat_slide_tight_before_after.jpg` (a110bb7a left, tip right). Corpus measure: see "C1 on the corpus" below.
 
-**C1 on the corpus** (`C:	mp\qf-scratch-c8\captypeound2\c1\corpus_gap.py`): every dev run's carousel card whose
+**C1 on the corpus** (`C:	mp\qf-scratch-c8\captype
+ound2\c1\corpus_gap.py`): every dev run's carousel card whose
 body states a figure (figures.stat_figure, as the stat slide draws it), 65 figure/heading pairs, each set by `_rows`
 at the six stack scales (390 settings), at 1440 wide. Gap = heading's highest ink minus the figure lockup's lowest ink.
 
@@ -138,3 +139,20 @@ thumbnail keeps the one-line form (one form per surface type). Contrast at deliv
 (`_TEXTURE`: no cap floor, no contrast gate). Gated like a line (7 px cap at 168, 4.5 at 246) it fails in BOTH forms
 (2.98 px; 3.3-4.4), so the stacked form would not fix it: only a larger mark (the `masthead.youtube_px` token, set by
 the hook-ratio rule against the narrowest real hook row) would, which is a token decision outside C3.
+
+## Revert table (each new guard reverted alone in C:/tmp/qf-w-captype-c8-rev2, at 809320af; tool C:/tmp/qf-scratch-c8/captype/round2/revert.py)
+
+| row | reverted in | tests on the revert |
+|---|---|---|
+| C1 | `src/multi_format.py` | 16 failed, 30 deselected in 18.38s |
+| C2 | `src/video_composer.py` | 1 failed, 2 passed, 8 deselected in 18.15s |
+| C4a publish on save | `src/still_layout.py` | 1 failed, 10 deselected in 14.58s |
+| C4b one block per role | `src/line_policy.py` | 1 failed, 10 deselected in 14.65s |
+| C4c runs on a baseline | `src/line_policy.py` | 1 failed, 10 deselected in 16.99s |
+| C4d form flags | `src/line_policy.py` | 1 failed, 10 deselected in 14.24s |
+| C4e carousel stack | `src/multi_format.py` | 1 failed, 10 deselected in 21.75s |
+| C4f card fields | `src/design_cards.py` | 1 failed, 10 deselected in 22.17s |
+| C4g end card | `src/end_card.py` | 1 failed, 10 deselected in 401.24s (0:06:41) |
+| C5 GAPSIZE | `src/graphics.py` | 1 failed, 170 deselected in 19.87s |
+| test caches keyed by the builder | `tests/test_freeze_captions_2026_11_04.py` layout key | the cycle 1-7 pin reads the construction's cached bursts (`cache_demo.py`: stale True; reverted: CI 46689536436's 13 cycle7_captions failures) |
+| registry branch for the stacked form | `tests/surface_registry.py` | CI 46696797186 shard 4: test_every_declared_size_site_is_observed failed (masthead:stack_pitch); with it, 46707525010 shard 4 passed |

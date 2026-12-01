@@ -124,6 +124,20 @@ def test_stat_figure_on_the_figure_steps(scale, step):
     assert num["font"].size == pytest.approx(brand_system.role_sizes("figure", "carousel", CW)[step], abs=0.01)
 
 
+def test_long_span_figure_takes_its_unit_under_never_a_size_between_steps():
+    """A span too long for its unit beside it at every step sets the unit under the number (7,000–10,000 YEARS); one
+    too long even alone takes a declared long-span step, recorded on its row; never refused, never a fitted size."""
+    figure = brand_system.role_sizes("figure", "carousel", CW)
+    rows = _rows(stat="7,000–10,000 YEARS", heading="STONE TOOLS", h_spec=(84, 52))
+    num = next(r for r in rows if r["name"] == "stat" and r.get("part") == "number")
+    unit = next(r for r in rows if r["name"] == "stat" and r.get("text") == "YEARS")
+    assert any(abs(num["font"].size - s) < 0.01 for s in figure) and unit["y"] > num["y"] and unit["x"] == 0
+    rows = _rows(stat="ROUGHLY 145,000–29,000 YEARS AGO", heading="STONE TOOLS", h_spec=(84, 52))
+    num = next(r for r in rows if r["name"] == "stat" and r.get("part") == "number")
+    assert num.get("declared") == "figure.long_span"
+    assert not brand_system.token_problem("figure", "carousel", num["font"].size, CW, declared="figure.long_span")
+
+
 def test_stat_heading_on_display_m():
     rows = _rows(stat="144 FT", heading="MASSIVE SCALE", h_spec=(84, 52))
     heads = [r for r in rows if r["name"] == "heading"]

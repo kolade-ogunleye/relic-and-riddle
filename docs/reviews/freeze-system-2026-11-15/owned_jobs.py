@@ -117,17 +117,23 @@ def main() -> int:
         t.join()
     parts = [json.loads((tmp / f"job{names.index(n)}.json").read_text(encoding="utf-8")) for n in names
              if rec.get(n, {}).get("outcome") == "ok" and (tmp / f"job{names.index(n)}.json").is_file()]
+    merge_error = None
     if parts:
-        merged = board.merge_shards(parts)
-        (out / "surfaces.json").write_text(json.dumps(merged, indent=1, sort_keys=True), encoding="utf-8",
-                                           newline="\n")
+        try:   # the board's merge: a tree that changed under the run (src_sha256 differs) is refused, and said
+            merged = board.merge_shards(parts)
+            (out / "surfaces.json").write_text(json.dumps(merged, indent=1, sort_keys=True), encoding="utf-8",
+                                               newline="\n")
+        except RuntimeError as e:
+            merge_error = f"{e} (each job's record stays in {tmp})"
+            print(f"owned_jobs: NOT MERGED: {merge_error}", flush=True)
     bad = [n for n in names if rec.get(n, {}).get("outcome") != "ok"]
     summary = {"tree": str(tree), "brand": a.brand, "workers": a.workers, "factor": a.factor,
-               "wall_s": round(time.perf_counter() - t_all, 1), "jobs": rec, "not_ok": bad}
+               "wall_s": round(time.perf_counter() - t_all, 1), "jobs": rec, "not_ok": bad,
+               "merge_error": merge_error}
     (out / "owned.json").write_text(json.dumps(summary, indent=1), encoding="utf-8", newline="\n")
     print(f"owned_jobs: {len(names) - len(bad)} of {len(names)} jobs ok in {summary['wall_s']:.0f} s"
           + (f"; NOT OK: {bad}" if bad else ""), flush=True)
-    return 4 if bad else 0
+    return 4 if bad or merge_error else 0
 
 
 if __name__ == "__main__":

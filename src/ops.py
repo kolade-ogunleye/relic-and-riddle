@@ -28,6 +28,12 @@ from .config import BASE_DIR, OUTPUT_DIR, FONTS_DIR, is_configured
 _TELEGRAM_TOKEN_RE = re.compile(r"bot\d+:[A-Za-z0-9_-]{20,}")
 # Google API keys (Gemini) can appear in library-built URLs even though our own calls send a header.
 _GOOGLE_KEY_RE = re.compile(r"AIza[0-9A-Za-z_-]{20,}")
+# Google OAuth credentials by their known prefixes (QF-34): an access token ("ya29."), a refresh token ("1//") and
+# a client secret ("GOCSPX-"), so a YouTube credential is masked even where no setting names it (the live access
+# token src/youtube_analytics.py exchanges the refresh token for, a value pasted into an error).
+_GOOGLE_OAUTH_RES = ((re.compile(r"ya29\.[0-9A-Za-z_.-]{10,}"), "ya29.***"),
+                     (re.compile(r"(?<![0-9A-Za-z/])1//[0-9A-Za-z_-]{20,}"), "1//***"),
+                     (re.compile(r"GOCSPX-[0-9A-Za-z_-]{10,}"), "GOCSPX-***"))
 
 
 class SecretMasker:
@@ -66,6 +72,13 @@ class SecretMasker:
         key = str(getattr(config, "FACT_RECORD_KEY", "") or "").strip()
         if len(key) >= 4 and key not in tokens:
             tokens.append(key)
+        # The live YouTube Analytics access token (QF-34): held in memory only, never a setting, so SECRET_NAMES could
+        # not list it. Read where the module is loaded; nothing is imported to mask a line.
+        import sys
+        youtube = sys.modules.get(f"{__package__}.youtube_analytics")
+        live = str(((getattr(youtube, "_token", None) or {}).get("value")) or "") if youtube else ""
+        if len(live) > 4 and live not in tokens:
+            tokens.append(live)
         return sorted(tokens, key=len, reverse=True)   # a longer secret is masked before one it contains
 
     def mask(self, text: str) -> str:
@@ -77,6 +90,8 @@ class SecretMasker:
             replacement = token[:3] + "..." + token[-3:] if len(token) > 12 and token != whole else "***"
             sanitized = sanitized.replace(token, replacement)
         sanitized = _GOOGLE_KEY_RE.sub("AIza***", sanitized)
+        for pattern, shown in _GOOGLE_OAUTH_RES:
+            sanitized = pattern.sub(shown, sanitized)
         return _TELEGRAM_TOKEN_RE.sub("bot***", sanitized)
 
 

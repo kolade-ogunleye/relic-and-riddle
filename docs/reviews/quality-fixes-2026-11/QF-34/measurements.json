@@ -1,0 +1,35 @@
+{
+  "photo_ai_flag_sent": true,
+  "graph_watch": {
+    "notices_sent": 2,
+    "lines": [
+      "day 6: Graph API v20.0 expires in 14 day(s) (2026-09-24)",
+      "day 6: Graph token (access) expires in 14 day(s) (2026-09-24)",
+      "day 17: Graph API v20.0 expires in 3 day(s) (2026-09-24)",
+      "day 17: Graph token (access) expires in 3 day(s) (2026-09-24)"
+    ]
+  },
+  "publishing_modules_reading_the_watch": [],
+  "masker": {
+    "youtube_values": 7,
+    "shown_after_masking": []
+  },
+  "blocked_voice": {
+    "edge-tts": {
+      "names_meta": false,
+      "names_vendor_licence": true,
+      "text": "Commercial Voice License Required: This Reel was voiced using edge-tts (unlicensed: edge-tts: test runs only, no commercial licence). The voice vendor's licence does not allow a commercial post: edge-tts is a test voice with no commercial licence from its vendor. Voice it again with ElevenLabs on a paid plan, or execute a simulated publish."
+    },
+    "azure": {
+      "names_meta": false,
+      "names_vendor_licence": true,
+      "text": "Commercial Voice License Required: This Reel was voiced using azure (unlicensed: Azure Speech F0: no commercial licence recorded for this tier). The voice vendor's licence does not allow a commercial post: Azure Speech's product terms give commercial rights to its output on the paid tier only. Voice it again with ElevenLabs on a paid plan, or execute a simulated publish."
+    },
+    "elevenlabs": {
+      "names_meta": false,
+      "names_vendor_licence": true,
+      "text": "Commercial Voice License Required: This Reel was voiced using elevenlabs (unlicensed: ElevenLabs Free plan: no commercial licence). The voice vendor's licence does not allow a commercial post: ElevenLabs' terms give commercial use of its voices to paid plans only. Voice it again with ElevenLabs on a paid plan, or execute a simulated publish."
+    }
+  },
+  "main_notice_names_meta_programme": false
+}

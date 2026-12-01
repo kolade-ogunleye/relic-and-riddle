@@ -5419,7 +5419,8 @@ class PipelineCoordinator:
                 f"🛑 <b>Blocked: unlicensed voice</b>\n\n"
                 f"Topic: <b>{html.escape(payload.get('title', tid))}</b>\n"
                 f"Voice used: <code>{html.escape(str(pub.get('provider', 'unlicensed')))}</code> (Unlicensed)\n\n"
-                f"Meta Content Monetization Program (CMP) policies prohibit commercial publishing without a commercial license.\n\n"
+                f"The voice vendor's licence does not allow a commercial post: "
+                f"{html.escape(voice_licence.vendor_reason(pub.get('provider')))}.\n\n"
                 f"👉 <i>Options:</i>\n"
                 f"• Voice it again with ElevenLabs on a paid plan (Azure's free tier and edge-tts are test voices). "
                 f"{html.escape(voice_licence.recovery())}\n"
@@ -7081,6 +7082,15 @@ def main(argv=None) -> int:
         scheduler.add_job(heartbeat, CronTrigger(hour=hb_hour, minute=hb_minute, timezone=TIMEZONE),
                           max_instances=1, coalesce=True, misfire_grace_time=3600)
         scheduler.add_job(backup_check, "interval", hours=1, max_instances=1, coalesce=True)
+
+        def graph_dates_check():
+            # The Graph token's expiry and the Graph API version's expiration date (QF-34): a Needs-you notice at
+            # 14 days and again at 3 days. It only notifies; no post is held by it.
+            from src import graph_watch
+            graph_watch.notify_due(coordinator.db, bot)
+
+        scheduler.add_job(graph_dates_check, "interval", hours=6, max_instances=1, coalesce=True,
+                          next_run_time=datetime.now(timezone.utc))
 
         def post_due():
             if is_paused(coordinator.db):

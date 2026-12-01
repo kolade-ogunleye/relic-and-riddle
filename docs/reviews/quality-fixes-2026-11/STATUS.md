@@ -190,7 +190,7 @@ QF-45 after it.
 | QF-31 | Originality score | todo | | originality fields on the review card; needs_review floor | QF-31/ | |
 | QF-32 | YouTube revenue data, policy watch, metadata | todo | | monetary scope; RPM digest; youtube metadata block | QF-32/ | |
 | QF-33 | Content-ID-safe music | todo | | content_id_safe flag enforced; CC BY credit lines | QF-33/ | |
-| QF-34 | Compliance nits | todo | | AI flag on photos; token expiry watch; masker | QF-34/ | |
+| QF-34 | Compliance nits: AI flag on photos, Graph token and version dates watch, YouTube secrets masked, blocked-voice cause | done | this commit | AI flag on photo posts already closed by QF-65a (ba47f99): sent on an AI-flagged carousel yes -> yes; Graph dates watch (src/graph_watch.py, every 6 h): notices over 25 days with a token and v20.0 expiring 2026-09-24 0 -> 2 (at 14 and 3 days), publishing modules reading it 0 -> 0; YouTube values shown in a masked log line (3 settings, the live Analytics access token, 3 unnamed Google credentials) 4/7 -> 0/7 (the settings were closed by QF-51); blocked-voice message naming Meta 3/3 -> 0/3, naming the vendor's licence 0/3 -> 3/3, main.py notice naming Meta's programme yes -> no | QF-34/ | tests/test_qf34_compliance.py |
 | QF-35 | BrandProfile / Niche config | todo | | a second brand renders end to end in dry-run | QF-35/ | |
 | QF-92 | Engine/brand repository split (review section 9.2, with QF-35) | todo | | a second brand repository renders and posts end to end in dry run against the same engine tag; no brand strings in the engine | QF-92/ | |
 

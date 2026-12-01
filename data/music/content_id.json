@@ -1,5 +1,5 @@
 {
-  "_about": "QF-33: each music track's Content ID status and its basis: the licence, the source, and whether the track or its composer is registered with a Content ID or fingerprint service. content_id_safe is true only with registered 'no' on recorded evidence; unknown counts as not safe (src/music.py content_id_status). A track this file does not list is not safe. Audit: docs/reviews/quality-fixes-2026-11/QF-33/README.md.",
+  "_about": "QF-33: each music track's Content ID status and its basis: the licence, the source, and whether the track or its composer is registered with a Content ID or fingerprint service. content_id_safe is true only with registered 'no' on recorded evidence; unknown counts as not safe (src/music.py content_id_status). A track this file does not list is not safe. Audit: docs/reviews/quality-fixes-2026-11/QF-33/README.md. A record's 'retired' takes the track out of rotation for its rights (music.retired_tracks), beside rotation.json's measured set (QF-84), which stays as music_set.py writes it.",
   "checked": "2026-11-30",
   "policy": {
     "youtube": "Content ID excludes Creative Commons, public-domain and non-exclusively licensed material, and sound beds (support.google.com/youtube/answer/2605065); wrongful registrations still occur",
@@ -32,7 +32,8 @@
       "content_id_safe": false,
       "basis": "CC BY 4.0 from freesound; Content ID or fingerprint registration unknown: not safe (unknown counts as not safe)",
       "would_settle": "a private test upload of the track on YouTube (Studio, Copyright: Content ID matches) and on Facebook (Rights Manager match on an unpublished post), recorded with the date",
-      "scope": "rotation (QF-84 set): audited 2026-11-30 from public pages"
+      "scope": "rotation (QF-84 set): audited 2026-11-30 from public pages",
+      "retired": "QF-33: its source page is deleted and the uploader's profile gone, so its CC BY 4.0 licence can no longer be shown from the source (Content ID audit 2026-11-30; lander ruling 2026-12-01)"
     },
     "mysterious/creepy_sadness_749d8bad.mp3": {
       "title": "creepy sadness",
@@ -242,7 +243,8 @@
       "content_id_safe": false,
       "basis": "CC BY 4.0 from freesound; registered with a fingerprint service: not safe",
       "would_settle": "a private test upload of the track on YouTube (Studio, Copyright: Content ID matches) and on Facebook (Rights Manager match on an unpublished post), recorded with the date",
-      "scope": "rotation (QF-84 set): audited 2026-11-30 from public pages"
+      "scope": "rotation (QF-84 set): audited 2026-11-30 from public pages",
+      "retired": "QF-33: a documented YouTube Content ID claim on this sound (a derivative registered with Audiam; Content ID audit 2026-11-30; lander ruling 2026-12-01)"
     },
     "melancholic/disabled_emotions_suite_part_5_2cb29e99.mp3": {
       "title": "Disabled emotions suite - Part 5",

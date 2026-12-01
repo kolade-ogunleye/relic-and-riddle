@@ -164,6 +164,18 @@ LOOP_FOLLOW_OVERLAY = os.getenv("LOOP_FOLLOW_OVERLAY", "false").strip().lower() 
 # Comma-separated: facebook, instagram, youtube. Default all three (fail closed); an empty value monetises none.
 MONETISED_PLATFORMS = frozenset(x.strip().lower() for x in os.getenv("MONETISED_PLATFORMS", "facebook,instagram,youtube").split(",")
                                 if x.strip())
+KNOWN_MONETISED_PLATFORMS = ("facebook", "instagram", "youtube")
+
+
+def unknown_monetised_platforms() -> list[str]:
+    """Names in MONETISED_PLATFORMS that are not a platform this pipeline posts video to ("insta"): said once at
+    start (log and an ops notice) and, failing closed, every platform then counts as monetised (lander, QF-33 F4)."""
+    return sorted(set(MONETISED_PLATFORMS) - set(KNOWN_MONETISED_PLATFORMS))
+
+
+def platform_monetised(platform: str) -> bool:
+    """Whether a video post to `platform` is monetised: listed, or any name in the setting is unrecognised."""
+    return platform in MONETISED_PLATFORMS or bool(unknown_monetised_platforms())
 YOUTUBE_SHORTS_PRIVACY = (os.getenv("YOUTUBE_SHORTS_PRIVACY") or YOUTUBE_PRIVACY).strip().lower()
 if YOUTUBE_SHORTS_PRIVACY not in ("public", "unlisted", "private"):
     YOUTUBE_SHORTS_PRIVACY = YOUTUBE_PRIVACY

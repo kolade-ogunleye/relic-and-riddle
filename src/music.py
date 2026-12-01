@@ -97,13 +97,20 @@ def rotation_path() -> Path:
 
 
 def retired_tracks() -> dict[str, str]:
-    """{library file: the reason it is out of rotation}, from rotation.json (absent or unreadable: none retired)."""
+    """{library file: the reason it is out of rotation}, from rotation.json (absent or unreadable: none retired there)
+    and the music register's rights retirements."""
     try:
         data = json.loads(rotation_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
+        data = {}
     retired = data.get("retired") if isinstance(data, dict) else None
-    return {str(k): str(v) for k, v in retired.items()} if isinstance(retired, dict) else {}
+    out = {str(k): str(v) for k, v in retired.items()} if isinstance(retired, dict) else {}
+    # A track retired for its rights (QF-33): recorded in the music register, not in rotation.json, which stays the
+    # measured set QF-84's music_set.py reproduces.
+    for file, record in content_id_register().items():
+        if record.get("retired"):
+            out.setdefault(file, str(record["retired"]))
+    return out
 
 
 def in_rotation(track: dict[str, Any], retired: dict[str, str] | None = None) -> bool:
@@ -120,6 +127,72 @@ def in_rotation(track: dict[str, Any], retired: dict[str, str] | None = None) ->
 # Like rotation.json it is a tracked file no host writes (library.json is rewritten on every host).
 CONTENT_ID_UNSAFE = "not cleared for Content ID"
 _SAFE_LICENCES = ("cc0", "cc by ", "pdm", "public domain")
+
+
+def plan_proof(voice_quota: Optional[dict]) -> dict[str, Any]:
+    """The ElevenLabs plan as read when a score is generated, kept in the bed's rights record (lander ruling
+    2026-12-01): its tier and status, whether it is a paid plan (elevenlabs_paid) and whether the plan table grants
+    commercial use (voice_licence.elevenlabs_licence)."""
+    from datetime import UTC, datetime
+
+    from .voice_licence import elevenlabs_licence
+    quota = voice_quota if isinstance(voice_quota, dict) else {}
+    licensed, basis = elevenlabs_licence(quota)
+    return {"provider": "elevenlabs", "tier": str(quota.get("tier") or ""), "status": str(quota.get("status") or ""),
+            "elevenlabs_paid": elevenlabs_paid(quota), "licensed": bool(licensed), "basis": basis,
+            "read_at": datetime.now(UTC).isoformat(timespec="seconds")}
+
+
+def generated_status(track: dict[str, Any], name: str = "a generated score") -> dict[str, Any]:
+    """A generated score's Content ID status (lander ruling 2026-12-01, ElevenLabs Music terms Exhibit A): Eleven
+    Music made on a paid plan is licensed for online commercial use without attribution, each score is new, and
+    neither ElevenLabs nor this project registers it with Content ID, so it is safe; free-plan output (non-commercial,
+    terms 1(c)), an unknown plan or a missing plan proof is not."""
+    proof = track.get("plan_proof") if isinstance(track.get("plan_proof"), dict) else None
+    if proof and proof.get("elevenlabs_paid") is True and proof.get("licensed") is True:
+        return {"content_id_safe": True, "registered": "no",
+                "basis": f"{name}: Eleven Music on the paid {proof.get('tier')} plan, generated for this video, "
+                         "registered nowhere"}
+    if not proof:
+        why = "no plan proof recorded"
+    else:
+        why = f"plan {proof.get('tier') or 'unknown'} is not a paid commercial plan ({proof.get('basis') or 'no basis'})"
+    return {"content_id_safe": False, "registered": "unknown",
+            "basis": f"{name}: generated score, {why} (unknown counts as not safe)"}
+
+
+def monetised_targets(documentary: bool) -> list[str]:
+    """The monetised platforms (config.MONETISED_PLATFORMS) a post of this video can reach: a documentary goes to
+    YouTube; a Reel to Facebook and Instagram, and to YouTube as a Short while YOUTUBE_SHORTS is on."""
+    from . import config
+    reach = ["youtube"] if documentary else ["facebook", "instagram"] + (["youtube"] if config.YOUTUBE_SHORTS else [])
+    return [x for x in reach if config.platform_monetised(x)]
+
+
+def monetised_setting_notice(bot) -> str:
+    """Says once (per start) that MONETISED_PLATFORMS holds a name this pipeline does not post to: a log warning and
+    an ops notice. Every platform then counts as monetised (config.platform_monetised, fail closed). "" when every
+    name is known; never raises."""
+    from . import config
+    unknown = config.unknown_monetised_platforms()
+    if not unknown:
+        return ""
+    text = (f"MONETISED_PLATFORMS names {', '.join(unknown)}, which is not facebook, instagram or youtube: every "
+            "platform counts as monetised until it is corrected in .env (a restart reads it).")
+    log.warning(text)
+    try:
+        from . import notifications
+        notifications.say(bot.notify, "⚠️ " + text, group="needs", key="monetised-platforms")
+    except Exception as e:  # noqa: BLE001 - a settings notice never stops the daemon
+        log.warning("MONETISED_PLATFORMS notice not sent: %s", type(e).__name__)
+    return text
+
+
+def unsafe_library_files(register: dict[str, dict[str, Any]] | None = None) -> list[str]:
+    """Library files not recorded as safe from Content ID claims (content_id_status)."""
+    register = content_id_register() if register is None else register
+    return [t["file"] for t in load_library(available_only=False)
+            if not content_id_status(t, register)["content_id_safe"]]
 
 
 def content_id_path() -> Path:
@@ -145,9 +218,11 @@ def content_id_status(track: dict[str, Any], register: dict[str, dict[str, Any]]
     register = content_id_register() if register is None else register
     track = track if isinstance(track, dict) else {}
     name = str(track.get("title") or track.get("file") or track.get("provider") or "a music source")
+    if generated_music(track) or (track.get("provider") and not track.get("file")):
+        return generated_status(track, name)
     record = register.get(str(track.get("file") or ""))
     if not record:
-        what = "a generated score" if generated_music(track) or track.get("provider") else "a track"
+        what = "a track"
         return {"content_id_safe": False, "registered": "unknown",
                 "basis": f"{name}: {what} with no Content ID record (unknown counts as not safe)"}
     registered = str(record.get("registered") or "unknown").strip().lower()
@@ -396,6 +471,12 @@ def music_for(payload: Dict[str, Any], seconds: float, work_dir: Path, voice_quo
                 "file": "", "held": f"no mood ({reason})"}
     published = published or {}
     tie = str(payload.get("topic_id") or payload.get("title") or "")
+    # QF-33 (lander ruling 2026-12-01): a video that reaches a monetised platform gets only music recorded as safe from
+    # Content ID claims: Eleven Music on a paid plan, then a library track cleared in the music register, then the
+    # synthesized drone, said in one line on the review card. A track not cleared is never picked for it.
+    targets = monetised_targets(is_documentary)
+    all_exclude = list(exclude or [])
+    exclude = all_exclude + (unsafe_library_files() if targets else [])
 
     def library():
         can_eleven = bool(is_configured(ELEVENLABS_API_KEY) and elevenlabs_paid(voice_quota))
@@ -428,19 +509,30 @@ def music_for(payload: Dict[str, Any], seconds: float, work_dir: Path, voice_quo
             path = generate_elevenlabs(mood, seconds + 1, work_dir / GENERATED_FILE)
             log.info("Music: ElevenLabs score (%s).", mood)
             return {"path": path, "paths": [path], "source": "elevenlabs", "mood": mood, "mood_record": mood_record,
-                    "credit": "", "file": ""}
+                    "credit": "", "file": "", "plan_proof": plan_proof(voice_quota)}
         except (requests.RequestException, OSError) as e:
             log.warning("ElevenLabs Music failed (%s).", e)
             return None
 
     order = (elevenlabs, library) if MUSIC_PREFER == "elevenlabs" else (library, elevenlabs)
+    if targets:
+        from . import config
+        # A process that makes dry runs (development) calls ElevenLabs only where it did before this rule: when it is
+        # preferred, or when the mood has no approved track at all. No new spend comes from the Content ID rule there.
+        before = MUSIC_PREFER == "elevenlabs" or pick_library_track(
+            mood, 0, exclude=all_exclude, published=published, strict=True, tie=tie) is None
+        order = (elevenlabs, library) if (before or not getattr(config, "BOT_RUNS_DRY", True)) else (library,)
     for option in order:
         result = option()
         if result:
             return result
-    log.info("Music: no paid plan or approved %s track; using the synthesized drone.", mood)
+    if targets:
+        held = f"no {mood} music cleared for Content ID on monetised {', '.join(targets)}"
+    else:
+        held = f"no approved {mood} track"
+    log.info("Music: %s; using the synthesized drone.", held)
     return {"path": None, "paths": None, "source": "none", "mood": mood, "mood_record": mood_record, "credit": "",
-            "file": "", "held": f"no approved {mood} track"}
+            "file": "", "held": held}
 
 
 # ------------------------------------------------------------------ review
@@ -490,5 +582,5 @@ def review_caption(track: Dict[str, Any], remaining: int) -> str:
     return (f"🎵 <b>{html.escape(title)}</b> by {html.escape(track['creator'])}\n"
             f"Mood: {html.escape(track['mood'])} · {track['duration_ms'] // 1000}s · {html.escape(lic)}\n"
             f"{html.escape(track.get('source_url', ''))}\n"
-            f"{'✅ Content ID: cleared' if content_id_status(track)['content_id_safe'] else '⚠️ Content ID: ' + CONTENT_ID_UNSAFE + ' (data/music/content_id.json)'}\n\n"
+            f"{'✅ Content ID: cleared in the music register' if content_id_status(track)['content_id_safe'] else '⚠️ Content ID: no clearance recorded in the music register'}\n\n"
             f"{remaining} {'track' if remaining == 1 else 'tracks'} left to review. Keep it if it would sit well under a documentary voice.")

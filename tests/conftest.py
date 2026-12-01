@@ -107,6 +107,10 @@ def no_real_services(monkeypatch):
     monkeypatch.setattr("src.config.SCRIPT_ENGINE", "claude")  # free-engine tests opt in explicitly
     # Settings a developer's .env changes must not change test outcomes; tests opt in explicitly.
     monkeypatch.setattr("src.config.VOICE_REQUIRE_LICENSED", False)
+    # QF-33: no platform is monetised unless a test says so, as the voice licence gate above: with the shipped default
+    # every library track would be skipped for Content ID (none is cleared), and tests of picking, rotation and the
+    # pipeline's music would test the drone instead. tests/test_qf33_content_id_music.py opts in.
+    monkeypatch.setattr("src.config.MONETISED_PLATFORMS", frozenset())
     monkeypatch.setattr("src.config.PAID_FALLBACK_LIGHT_MONTHLY_USD", 0.0)
     monkeypatch.setattr("src.config.GROQ_LIGHT_FALLBACK", False)  # a local .env never changes test behaviour
     monkeypatch.setattr("src.config.FREE_LIGHT_MODEL", "")

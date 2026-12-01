@@ -7091,6 +7091,14 @@ def main(argv=None) -> int:
         scheduler.add_job(graph_dates_check, "interval", hours=6, max_instances=1, coalesce=True,
                           next_run_time=datetime.now(timezone.utc))
 
+        def monetised_names_check():
+            # MONETISED_PLATFORMS names no platform this pipeline knows ("insta"): said once at start, in the log and
+            # as an ops notice; every platform then counts as monetised (fail closed; QF-33 review F4).
+            from src.music import monetised_setting_notice
+            monetised_setting_notice(bot)
+
+        scheduler.add_job(monetised_names_check, next_run_time=datetime.now(timezone.utc))
+
         def post_due():
             if is_paused(coordinator.db):
                 return  # held; slots missed while paused move to the next free slot on resume

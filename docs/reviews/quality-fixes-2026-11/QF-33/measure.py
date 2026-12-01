@@ -41,13 +41,34 @@ check = getattr(release, "music_content_id_check", None)
 held, reasons = 0, []
 for t in rotating:
     c = check(bed([t]), tmp) if check else {"status": "pass"}
-    if c["status"] == "fail":
+    if c["status"] != "pass":
         held += 1
         reasons += release.plain_block_reasons({"checks": [c]})[:1]
 out["reels_held_one_per_rotating_track"] = held
 out["review_card_reason_example"] = reasons[:2]
 drone = check(bed([], origin="none"), tmp) if check else {"status": "pass"}
-out["drone_reel_held"] = drone["status"] == "fail"
+out["drone_reel_held"] = drone["status"] != "pass"
+out["held_status"] = sorted({check(bed([t]), tmp)["status"] for t in rotating}) if check else []
+out["blocks_a_dry_run"] = bool(check) and bool(release.blocking_checks({"checks": [check(bed([rotating[0]]), tmp)]}, dry_run=True))
+out["blocks_a_real_post"] = bool(check) and bool(release.blocking_checks({"checks": [check(bed([rotating[0]]), tmp)]}, dry_run=False))
+# Round 2: selection for a monetised Reel, every mood x 10 topics, the repository's library and register, no
+# ElevenLabs key; and the two tracks the lander retired
+music.ELEVENLABS_API_KEY = ""
+real_load = music.load_library
+music.load_library = lambda available_only=True: real_load(available_only=False)   # the audio is not in a checkout
+picks = {}
+for mood in music.MOODS:
+    for i in range(10):
+        c = music.music_for({"topic_id": f"t{i}"}, 60, tmp, None, mood_record={"mood": mood, "reason": ""})
+        key = c["source"] if c["source"] != "library" else ("library (cleared)" if all(
+            status and status(t)["content_id_safe"] for t in c.get("tracks") or []) else "library (not cleared)")
+        picks[key] = picks.get(key, 0) + 1
+out["monetised_reel_music_40_picks"] = dict(sorted(picks.items()))
+retired_now = music.retired_tracks()
+out["tracks_2_and_3_in_rotation"] = sum(1 for f in ("mysterious/mystery_ambient_documentaries_mysterious_42c8b27a.mp3",
+                                                    "mysterious/soundscape1_freesound_wav_79077a72.mp3")
+                                        if f not in retired_now)
+out["music_review_shows_a_file_path"] = ".json" in music.review_caption({**rotating[0], "license": "by", "license_version": "4.0"}, 1)
 cc_by = [t for t in lib if music.attribution_licence(t)]
 out["cc_by_tracks"] = len(cc_by)
 out["cc_by_rotating_with_a_complete_credit_line"] = sum(

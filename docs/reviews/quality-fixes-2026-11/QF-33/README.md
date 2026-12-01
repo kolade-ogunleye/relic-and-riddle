@@ -60,7 +60,7 @@ writes counts only (`real_data.json`).
     - Before this, an uploader's link, handle or hashtag in a track title was posted as it was, because
       `credit_line_problems` reads only 📷 lines.
   - **Lines changed.**
-    - Library: 1 of 24, the retired "Sad heaven piano #3", which becomes "3".
+    - Library: 1 of 24, the retired "Sad heaven piano #3", which becomes "Sad heaven piano 3".
     - Production sample: 0 of the 10 tracks in recorded beds.
     - Rotating CC BY lines: none changed (9 of 9 still complete).
 
@@ -139,3 +139,64 @@ register kept, 17 fail (12 failed, 5 errors). Those 17 are:
 The 3 that pass at base are guards on data or behaviour this row keeps:
 - the register's completeness and audit scope, which fail without the new data file;
 - the rotating CC BY lines staying complete (QF-126).
+
+## Round 2 (review 2026-12-01, FIX FIRST; lander rulings)
+
+Measured with the same `measure.py` and `real_data.py`. "Before" is round 1 (a9acd3cc, `measurements_round1.json`);
+"after" is this commit.
+
+- **F2: the hold blocked dry runs.**
+  - What changed:
+    - `music_content_id` is `needs_review`, as the music rights check is.
+    - A real post is still blocked, through `blocking_checks(dry_run=False)`.
+    - A dry run shows the reason "(not blocking)" and keeps simulate.
+  - Measure:
+    - check status: fail -> needs_review;
+    - blocks a dry run: yes -> no;
+    - blocks a real post: yes -> yes.
+- **F3 (lander addition): music for a monetised target is chosen safe-only.**
+  - What changed:
+    - `music_for` picks only from music recorded as safe, in the ruled order:
+      - Eleven Music on a paid plan, with its plan proof (`plan_proof`: tier, status, `elevenlabs_paid`, licensed) kept
+        in the bed's rights record;
+      - then a library track cleared in the music register;
+      - then the synthesized drone.
+    - With the drone, the card says it in one line, for example: "🎵 Music held: no epic music cleared for Content ID
+      on monetised facebook, instagram, youtube; synthesized drone used".
+    - A process that makes dry runs (`BOT_RUNS_DRY`, development) calls ElevenLabs only where it did before: when it is
+      preferred, or when the mood has no approved track at all. So the rule adds no spend on dev.
+  - Measure:
+    - 40 monetised Reels (4 moods x 10 topics, no ElevenLabs key): library not cleared 40 -> 0, drone 0 -> 40.
+    - Production sample (read only, counts only): each of the 34 recorded runs was chosen again for its mood. Not
+      cleared 34 -> 0, held by the check 34 -> 0.
+    - The 34 beds already recorded stay held (34/34) until they are re-made. A run waiting at deploy gets
+      Regenerate › Music / sound, or a re-render.
+- **ElevenLabs ruling.**
+  - `music.generated_status`: a score is safe only with a plan proof that is paid (`elevenlabs_paid`) and licensed
+    (`voice_licence.elevenlabs_licence`).
+  - Free, unknown or missing proof is not safe.
+  - Release statuses:
+    - paid: pass;
+    - free: needs_review;
+    - unknown: needs_review;
+    - no proof: needs_review;
+    - missing bed record: needs_review.
+- **Tracks 2 and 3 retired.**
+  - Track 2 is UNIVERSFIELD (source deleted). Track 3 is Thoribass soundscape1 (documented claim).
+  - The `retired` field is set in the music register (`data/music/content_id.json`), and `music.retired_tracks` merges
+    it with rotation.json.
+  - rotation.json stays QF-84's measured set, which music_set.py reproduces, so QF-84's tests and the deployer rule
+    hold.
+  - Measure: tracks 2 and 3 in rotation 2 -> 0. Rotating tracks 12 -> 10; the mysterious set now has 1 track.
+- **F4: an unrecognised name in MONETISED_PLATFORMS.**
+  - It fails closed: every platform then counts as monetised (`config.platform_monetised`).
+  - It is said once at daemon start, in a log warning and an ops notice (`music.monetised_setting_notice`).
+- **F7: the file path on the /music screen.**
+  - The screen now reads "Content ID: no clearance recorded in the music register", with no file path.
+  - Measure: shows a file path, yes -> no.
+- **F9: the example of the changed retired credit line.**
+  - The round-1 text said it "becomes '3'". It becomes "Sad heaven piano 3".
+- **Tests.**
+  - `tests/conftest.py` sets `MONETISED_PLATFORMS` empty for tests, as it does for `VOICE_REQUIRE_LICENSED`. With the
+    shipped default, every library pick in the other tests would be the drone.
+  - `tests/test_qf33_content_id_music.py` opts in.

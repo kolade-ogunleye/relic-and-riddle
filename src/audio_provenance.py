@@ -82,7 +82,9 @@ def record_bed(path, music, sfx=None):
         for item in music.get("paths") or ([music["path"]] if music.get("path") else []):
             source = Path(item)
             sources.append({"path": str(source.resolve()), "sha256": sha256_file(source),
-                            "rights_status": "unverified", "provider": music["source"]})
+                            "rights_status": "unverified", "provider": music["source"],
+                            # the plan the score was made on (QF-33): Content ID safety needs a paid plan's proof
+                            **({"plan_proof": music["plan_proof"]} if isinstance(music.get("plan_proof"), dict) else {})})
     effects = [{**r, "rights_status": "verified" if sfx_rights(r["path"]) else "unverified"} for r in (sfx or [])]
     record = {"path": str(path.resolve()), "sha256": sha256_file(path),
               "origin": music["source"], "sources": sources, "sound_effects": effects,

@@ -265,17 +265,17 @@ def write_release_report(run, dry_run=False):
 
 
 def monetised_targets(deep_dive: bool) -> list[str]:
-    """The monetised platforms (config.MONETISED_PLATFORMS) a post of this video can reach: a documentary goes to
-    YouTube; a Reel to Facebook and Instagram, and to YouTube as a Short while YOUTUBE_SHORTS is on."""
-    from . import config
-    reach = ["youtube"] if deep_dive else ["facebook", "instagram"] + (["youtube"] if config.YOUTUBE_SHORTS else [])
-    return [x for x in reach if x in config.MONETISED_PLATFORMS]
+    """The monetised platforms a post of this video can reach (music.monetised_targets)."""
+    from .music import monetised_targets as targets
+    return targets(deep_dive)
 
 
 def music_content_id_check(data: dict, run_dir: Path, deep_dive: bool = False) -> dict:
     """QF-33: the bed's music must be recorded as safe from Content ID claims (music.content_id_status) when the
-    video posts to a monetised platform; a track not safe, or unknown, fails it with the track and why. The
-    locally synthesized drone (no music source) is safe; nothing to check when no monetised platform is reached."""
+    video posts to a monetised platform; a track not safe, or unknown, holds it with the track and why. needs_review,
+    as the music rights check (review F2): a real post is blocked by it (blocking_checks), a dry run shows the reason
+    and keeps its simulate. The locally synthesized drone (no music source) is safe; nothing to check when no
+    monetised platform is reached."""
     from .credits import _bed_record
     from .music import CONTENT_ID_UNSAFE, content_id_register, content_id_status
     targets = monetised_targets(deep_dive)
@@ -286,20 +286,20 @@ def music_content_id_check(data: dict, run_dir: Path, deep_dive: bool = False) -
     if not (data.get("ambient_bed") or {}).get("path"):
         return {"name": "music_content_id", "status": "pass", "detail": "No music bed in this video."}
     if not record:
-        return {"name": "music_content_id", "status": "fail",
+        return {"name": "music_content_id", "status": "needs_review",
                 "detail": f"Music {CONTENT_ID_UNSAFE}: the bed's rights record is missing, so its music is unknown."}
     sources = [s for s in record.get("sources") or [] if isinstance(s, dict)]
     if record.get("origin") == "none" and not sources:
         return {"name": "music_content_id", "status": "pass",
                 "detail": "Synthesized drone only: no third-party music to claim."}
     if not sources:
-        return {"name": "music_content_id", "status": "fail",
+        return {"name": "music_content_id", "status": "needs_review",
                 "detail": f"Music {CONTENT_ID_UNSAFE}: the bed records no music source ({record.get('origin')})."}
     register = content_id_register()
     unsafe = [st["basis"] for st in (content_id_status(s, register) for s in sources) if not st["content_id_safe"]]
     where = ", ".join(targets)
     if unsafe:
-        return {"name": "music_content_id", "status": "fail",
+        return {"name": "music_content_id", "status": "needs_review",
                 "detail": [f"{CONTENT_ID_UNSAFE[:1].upper() + CONTENT_ID_UNSAFE[1:]} on monetised {where}: {b}" for b in unsafe]}
     return {"name": "music_content_id", "status": "pass",
             "detail": f"Every music source is recorded as safe from Content ID claims ({where})."}

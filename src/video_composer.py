@@ -2010,7 +2010,12 @@ def reel_line_defect(phrase: Any) -> bool:
     if layout is None:
         return False
     words = phrase.split() if isinstance(phrase, str) else phrase
-    return _line_break_defect(_phrase_words(list(words)), layout[0])
+    shown = _phrase_words(list(words))
+    # freeze cycle 8 (captype): the ruled hedge row (round 2 rule 2, lead-in follow-up 2026-11-27: WITH OVER / 13,000
+    # POUNDS, AN ESTIMATED / 720 TONS) is a legal form, so the record no longer names it a line defect
+    if _hedge_line_legal(list(shown), layout[0]):
+        return False
+    return _line_break_defect(shown, layout[0])
 
 
 def _two_line_structure(shown: list[str], k: int, named: set[int]) -> tuple[int, int, int]:

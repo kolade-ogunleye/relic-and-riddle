@@ -148,6 +148,10 @@ def test_hedge_seam_takes_a_lead_in_article():
     raw = ["covered", "an", "estimated", "720", "tons"]
     assert cc._hedge_seam(raw, 2)
     assert not cc._hedge_seam(["the", "room", "estimated", "720", "tons"], 2)
+    # the ruled hedge row's lead-in (lander follow-up 2026-11-27) holds for a closed one-word hedge too: WITH OVER /
+    # 13,000 POUNDS keeps the figure with its unit; the composer's record reads it as the ruled row (reel_line_defect)
+    assert cc._hedge_seam(["held", "with", "over", "13,000", "pounds"], 2)
+    assert vc._line_break_defect(["with", "over", "13,000", "pounds"], 2)
 
 
 def test_a_name_too_wide_for_a_row_sets_on_two_rows_not_two_bursts():

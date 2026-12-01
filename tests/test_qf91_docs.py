@@ -125,7 +125,10 @@ def test_project_md_indexes_every_module():
     ("Reels at 12:00 and 19:00", "one Reel a day, alternating between 12:00 and 19:00", "README.md"),
     ("2.5D parallax", "pan-and-zoom", "README.md"),
     ("Only clips the operator supplies", "archive film from the Internet Archive and Europeana", "README.md"),
-    ("it reports and repairs nothing.", "for one corrected\n> render before review", "docs/implementation-status.md"),
+    ("it reports and repairs nothing.", "for up to two corrected\n> renders (three passes) before review",
+     "docs/implementation-status.md"),
+    ("for one corrected render", "for up to two corrected renders (three passes)", "README.md"),
+    ("for one corrected render", "for up to two corrected renders (three passes)", "main.py"),
     ("2.5D parallax (\"3D photo\") camera moves", "a subpixel pan-and-zoom (Ken Burns)", "src/parallax.py"),
 ])
 def test_each_corrected_line(stale, current, path):
@@ -151,3 +154,15 @@ def test_retired_footage_sources_are_marked_and_not_credited():
     assert '"provider": "pexels"' not in footage_tests
     assert not re.search(r"pexels|pixabay", "\n".join(p.read_text(encoding="utf-8").lower()
                                                      for p in (ROOT / "src").glob("*.py")))
+
+
+def test_the_self_healing_pass_count_matches_the_code():
+    """Review O5: three passes, so up to two corrected renders."""
+    source = (ROOT / "main.py").read_text(encoding="utf-8")
+    assert "for attempt in (1, 2, 3):" in source and "if not feedback or attempt == 3:" in source
+
+
+def test_no_project_md_row_is_cut_at_a_list():
+    project = (ROOT / "PROJECT.md").read_text(encoding="utf-8")
+    rows = [ln for ln in project.splitlines() if ln.startswith("| `src/")]
+    assert rows and not [r for r in rows if re.search(r":\s*\d+\.\s*\|$", r)]

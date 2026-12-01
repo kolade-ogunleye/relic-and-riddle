@@ -3937,7 +3937,7 @@ class PipelineCoordinator:
                 qa_pool.shutdown(wait=True)
             timer.record(f"qa_attempt{attempt}", time.perf_counter() - t0)
             # Self-healing: picture mismatches from the video check and the audit's repairable scene
-            # defects go back to the scene planner for one corrected render.
+            # defects go back to the scene planner for up to two corrected renders (three passes).
             feedback = "\n".join(f for f in (beat_images.picture_issues(qa),
                                              audit_scene_feedback(payload.get("self_healing"))) if f)
             if not feedback or attempt == 3:

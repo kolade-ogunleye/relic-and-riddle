@@ -136,9 +136,9 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/media_budget.py` | Spend guard for pay-per-use media APIs (AI motion clips, AI illustrations) |
 | `src/models.py` | Typed contracts shared by the script engine, fact checker, and renderers. |
 | `src/motion.py` | AI motion for a still that opens the video (plan item 7): a few seconds of subtle, realistic movement generated from a REAL verified photo. |
-| `src/multi_format.py` | Companion assets derived from the Reel's script package, for manual posting: 1. |
+| `src/multi_format.py` | Companion assets derived from the Reel's script package: a 2-frame Story sequence (hook and revelation) and a 7-slide 4:5 carousel, posted on their own schedule. |
 | `src/museum_sources.py` | Authoritative open-access image sources beyond Wikimedia Commons, each returning candidates in the same shape as commons.candidates() so ranking, the vision... |
-| `src/music.py` | Background music for each Reel, best source first: 1. |
+| `src/music.py` | Background music for each Reel, best source first: ElevenLabs Music on a paid plan, then an approved CC0 / CC BY library track, else the synthesized drone; rotation counts published uses only. |
 | `src/narrative_hedges.py` | The hedge rule's lexical parts (QF-16): one quantity matcher, the uncertainty markers, the automatic hedge's scope. |
 | `src/narrative_payoff.py` | Offline noun continuity between the opening and the stated payoff (QF-15). |
 | `src/narrator_manifest.py` | The narrator's identity, read from the versioned voice manifest (QF-78). |
@@ -184,7 +184,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/review_panel.py` | The clean chat's review panel (UI-01e, design docs/design/telegram-clean-chat-2026-11-11.md §6.5, §6.5.1, §6.6) |
 | `src/safe_zones.py` | Where each platform draws its own interface over our pictures, and the box our text and figures must stay inside for every deliverable (operator,...) |
 | `src/scene_planner.py` | Matches pictures to what is being said. |
-| `src/script_engine.py` | Produces the complete script package for one Reel: 1. |
+| `src/script_engine.py` | Produces the complete script package for one Reel: the 5-beat narration, all on-screen copy and Meta metadata, and the Stage 2.5 guardrail, from the configured writer or a curated script (no template fallback). |
 | `src/script_library.py` | Research and scripts already paid for, reused instead of being bought again. |
 | `src/service_runtime.py` | Application-owned v1 interface for an external OS task/service supervisor. |
 | `src/sfx_palette.py` | The licensed sound-effect palette: one table read by the sound plan (what the model may choose), the ambient bed (word cues, gains, the synthesized stand-in...) |
@@ -219,7 +219,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/unesco.py` | Automated ingestion and querying of the official UNESCO World Heritage Open Dataset. |
 | `src/upscale.py` | Source-image quality gate and local AI super-resolution engine. |
 | `src/url_guard.py` | Server-side request forgery guard for URLs that come from untrusted data (QF-44): the pages a Wikipedia article cites (src/free_evidence.page_text) and the... |
-| `src/video_composer.py` | FFmpeg assembly embodying the locked production standards: 1. |
+| `src/video_composer.py` | FFmpeg assembly embodying the locked production standards: running-speech captions on an INK plate, Ken Burns motion through lossless intermediates, voice cleanup, ducking and two-pass -14 LUFS mastering. |
 | `src/video_qa.py` | Automated look at the finished video before it reaches the human reviewer. |
 | `src/visual_critic.py` | QF-136: the visual critic, an ADVISORY check on design render sets before a freeze panel looks at them. |
 | `src/visual_engine.py` | Scene sequencing and the delivered cover engine. |

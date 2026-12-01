@@ -30,8 +30,8 @@ of platform eligibility are not acceptance criteria.
 > `scripts/render_validation.py` (documentary) or `scripts/prepare_reel_validation.py` and
 > `scripts/render_reel_validation.py` (Reels) before relying on them. The quality audit is
 > `QualityAuditor.certify`. It reports defects and repairs nothing itself; the pipeline (`main.py`, "Self-healing")
-> sends the audit's repairable scene defects and the picture mismatches back to the scene planner for one corrected
-> render before review.
+> sends the audit's repairable scene defects and the picture mismatches back to the scene planner for up to two corrected
+> renders (three passes) before review.
 
 ## Scope and operating limits
 

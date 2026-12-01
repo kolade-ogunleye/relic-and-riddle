@@ -94,3 +94,64 @@ def test_main_uses_one_queue_with_workers_and_the_record(board):
     assert "one_queue = a.workers > 1 and not a.no_deps and not a.reuse" in main
     assert main.index("prefetch_compose(queue,") < main.index("surfaces_thread.start()")
     assert main.index("manifest[\"rows\"][\"2\"] = row2_masthead") < main.index("surfaces_thread.join()")
+
+
+class _DonePool:
+    """A stand-in compose pool: every draw is done at once (the order of the queue is what is tested)."""
+
+    def submit(self, fn, *a, **k):
+        import concurrent.futures
+        f = concurrent.futures.Future()
+        f.set_result(("drawn", [], {}))
+        return f
+
+    def shutdown(self, wait=True, cancel_futures=False):
+        pass
+
+
+def test_row_2_reveal_draws_are_taken_before_the_surfaces_jobs(board, monkeypatch, tmp_path):
+    """perf2 F3: row 2's reveal draws, put by prefetch_compose as the board puts them, are taken before every
+    surfaces job (at rank 1 row 2 waited for the last surfaces job to be taken); the other compose draws after."""
+    dev = tmp_path / "dev"
+    for rel in board.ROW2_GROUNDS.values():
+        (dev / "assets" / rel).parent.mkdir(parents=True, exist_ok=True)
+        (dev / "assets" / rel).write_bytes(b"")
+    monkeypatch.setattr(board, "PREFETCH", {})
+    q = board.OneQueue(1, _DonePool)
+    done = board.prefetch_compose(q, {2}, dev, tmp_path / "work", tmp_path / "clips")
+    assert len(done) == 2 * len(board.ROW2_GROUNDS)
+    other = q.submit_draw("end sequence x (t)", 800, lambda: None)   # a rank 1 draw
+    jobs = [q.put(f"surfaces {n}", s, lambda: "s") for n, s in (("social", 1321), ("endcard", 820), ("cover", 8))]
+    q.start()
+    assert [j.result() for j in jobs] == ["s"] * 3 and other.result()[0] == "drawn"
+    for k in list(board.PREFETCH):
+        board.PREFETCH.pop(k).result()
+    q.close()
+    row2 = [x for x in q.order if x.startswith("row 2 ")]
+    assert q.order[:len(row2)] == row2 and len(row2) == len(done)
+    assert q.order[len(row2):] == ["surfaces social", "surfaces endcard", "surfaces cover", "end sequence x (t)"]
+
+
+def test_the_board_holds_its_slot_before_any_surfaces_job_starts(board):
+    """perf2 F3, the order main() keeps: the board takes its slot before the surfaces thread starts the queue, so
+    with every slot but its own busy it still draws rows 1 and 2 at once (it waited for a whole surfaces job)."""
+    src = (BOARD / "board.py").read_text(encoding="utf-8")
+    main = src[src.index("def main("):]
+    assert main.index("queue.board_enter()") < main.index("surfaces_thread.start()")
+    assert main.index("queue.board_enter()") < main.index("queue.start()")
+    q = board.OneQueue(2, lambda: None)
+    live, release = [], threading.Event()
+
+    def surfaces_job(n):
+        live.append(n)
+        release.wait(10)
+        return n
+    jobs = [q.put(f"surfaces {n}", 100, surfaces_job, n) for n in "ab"]
+    q.board_enter()   # as main() now does, before the surfaces thread starts the queue: it never waits for a job
+    q.start()
+    time.sleep(0.5)
+    assert q.board_holds() and live == ["a"]   # the board draws in its slot, one job in the other
+    q.board_leave()   # the board waits for the surfaces (main: before surfaces_thread.join())
+    release.set()
+    assert [j.result() for j in jobs] == ["a", "b"]
+    q.close()

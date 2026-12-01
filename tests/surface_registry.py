@@ -269,6 +269,20 @@ def _youtube(ctx, size):
     youtube_thumbnail.render(Image.open(ctx.flat), {"line1": "THE 25-MILE", "line2": "SAHARA EYE"}, meta={})
 
 
+def _youtube_stacked_form(ctx, size):
+    """Freeze cycle 8 round 2 (captype): the masthead's stacked form stays in the system (masthead.WORDMARK_FORMS may
+    rule a surface type stacked; every type draws one line today), so its pitch site (masthead:stack_pitch) is reached
+    by a thumbnail whose type is ruled stacked and whose first row the one-line mark outgrows."""
+    from src import masthead, youtube_thumbnail
+    saved = dict(masthead.WORDMARK_FORMS)
+    masthead.WORDMARK_FORMS["YouTube thumbnail"] = "stacked"
+    try:
+        youtube_thumbnail.render(Image.open(ctx.flat), {"line1": "A CITY", "line2": "UNDER A FIELD"}, meta={})
+    finally:
+        masthead.WORDMARK_FORMS.clear()
+        masthead.WORDMARK_FORMS.update(saved)
+
+
 def _end_card(ctx, size):
     from src import end_card
     old = (end_card.SECONDS, end_card.END_SCREEN_SECONDS, end_card.reading_need)
@@ -604,6 +618,7 @@ def branches() -> dict[str, dict[str, Callable]]:
                                               "line2": "SAHARA EYE"}),
             "refused": _youtube_refused({"line1": "THE 1,200-TON", "line2": "BEDROCK MONSTER"}),
             "headline_bound": _youtube_headline_bound,
+            "stacked_form": _youtube_stacked_form,
         },
     }
     for s in RENDERABLE_STYLES:

@@ -1,0 +1,991 @@
+{
+ "A": {
+  "clip_px": {
+   "74": 2,
+   "66": 35
+  },
+  "cap": {
+   "66": {
+    "cap_px_1080": 58.0,
+    "cap_pt_at_390": 20.9
+   },
+   "74": {
+    "cap_px_1080": 65.0,
+    "cap_pt_at_390": 23.5
+   }
+  },
+  "plate_centre_off_frame_px": {
+   "mean": -60.0,
+   "min": -61.5,
+   "max": -58.5
+  },
+  "plate_centre_off_frame_pt_at_390": -21.7,
+  "widest_plate_px": 695.0,
+  "plates": 1214,
+  "clearance_px_min": {
+   "instagram_reels": {
+    "left": 19.0,
+    "right": 24.0,
+    "top": 896.0,
+    "bottom": 152.0
+   },
+   "facebook_reels": {
+    "left": 19.0,
+    "right": 24.0,
+    "top": 897.0,
+    "bottom": 20.0
+   },
+   "youtube_shorts": {
+    "left": 67.0,
+    "right": 20.0,
+    "top": 853.0,
+    "bottom": 32.0
+   },
+   "instagram_story": {
+    "left": 67.0,
+    "right": 187.0,
+    "top": 872.0,
+    "bottom": -102.0
+   },
+   "facebook_story": {
+    "left": 67.0,
+    "right": 187.0,
+    "top": 872.0,
+    "bottom": -102.0
+   }
+  },
+  "clips": {
+   "run_amber_room_heist_1792781224": {
+    "px": 66,
+    "lone_row_for_dwell": 5,
+    "parted": 1,
+    "short": 1,
+    "faults": 7,
+    "bursts": 28,
+    "two_row": 15,
+    "one_word_rows": 5
+   },
+   "run_amber_room_heist_1792790550": {
+    "px": 74,
+    "lone_row_for_dwell": 3,
+    "parted": 3,
+    "short": 0,
+    "faults": 6,
+    "bursts": 32,
+    "two_row": 15,
+    "one_word_rows": 5
+   },
+   "run_amber_room_heist_1792801257": {
+    "px": 66,
+    "lone_row_for_dwell": 6,
+    "parted": 2,
+    "short": 1,
+    "faults": 9,
+    "bursts": 30,
+    "two_row": 16,
+    "one_word_rows": 9
+   },
+   "run_amber_room_heist_1792805842": {
+    "px": 66,
+    "lone_row_for_dwell": 3,
+    "parted": 2,
+    "short": 0,
+    "faults": 5,
+    "bursts": 30,
+    "two_row": 12,
+    "one_word_rows": 5
+   },
+   "run_damascus_steel_nanotubes_1792732472_short": {
+    "px": 66,
+    "lone_row_for_dwell": 3,
+    "parted": 2,
+    "short": 0,
+    "faults": 5,
+    "bursts": 31,
+    "two_row": 12,
+    "one_word_rows": 3
+   },
+   "run_gol_gumbaz_whispering_gallery_1793278143": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 2,
+    "short": 0,
+    "faults": 3,
+    "bursts": 29,
+    "two_row": 13,
+    "one_word_rows": 1
+   },
+   "run_greek_fire_siphon_1792735284_short": {
+    "px": 66,
+    "lone_row_for_dwell": 2,
+    "parted": 2,
+    "short": 0,
+    "faults": 4,
+    "bursts": 32,
+    "two_row": 12,
+    "one_word_rows": 2
+   },
+   "run_hal_saflieni_hypogeum_1792949304": {
+    "px": 66,
+    "lone_row_for_dwell": 4,
+    "parted": 7,
+    "short": 0,
+    "faults": 11,
+    "bursts": 33,
+    "two_row": 12,
+    "one_word_rows": 4
+   },
+   "run_kailasa_temple_monolith_1792524470": {
+    "px": 66,
+    "lone_row_for_dwell": 2,
+    "parted": 0,
+    "short": 0,
+    "faults": 2,
+    "bursts": 28,
+    "two_row": 10,
+    "one_word_rows": 2
+   },
+   "run_nazca_lines_runway_paradox_1792961797": {
+    "px": 66,
+    "lone_row_for_dwell": 0,
+    "parted": 0,
+    "short": 0,
+    "faults": 0,
+    "bursts": 27,
+    "two_row": 11,
+    "one_word_rows": 0
+   },
+   "run_nazca_lines_runway_paradox_1793247464": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 0,
+    "short": 0,
+    "faults": 1,
+    "bursts": 34,
+    "two_row": 9,
+    "one_word_rows": 1
+   },
+   "run_nazca_lines_runway_paradox_1793251266": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 0,
+    "short": 0,
+    "faults": 1,
+    "bursts": 34,
+    "two_row": 9,
+    "one_word_rows": 1
+   },
+   "run_nazca_lines_runway_paradox_1793262388": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 0,
+    "short": 0,
+    "faults": 1,
+    "bursts": 34,
+    "two_row": 9,
+    "one_word_rows": 1
+   },
+   "run_nazca_lines_runway_paradox_1793267092": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 0,
+    "short": 0,
+    "faults": 1,
+    "bursts": 34,
+    "two_row": 9,
+    "one_word_rows": 1
+   },
+   "run_odessa_catacombs_1792970549": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 2,
+    "short": 0,
+    "faults": 3,
+    "bursts": 30,
+    "two_row": 10,
+    "one_word_rows": 1
+   },
+   "run_odessa_catacombs_1793098390": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 2,
+    "short": 0,
+    "faults": 3,
+    "bursts": 30,
+    "two_row": 10,
+    "one_word_rows": 1
+   },
+   "run_odessa_catacombs_1793100750": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 2,
+    "short": 0,
+    "faults": 3,
+    "bursts": 30,
+    "two_row": 10,
+    "one_word_rows": 1
+   },
+   "run_odessa_catacombs_1793159709": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 2,
+    "short": 0,
+    "faults": 3,
+    "bursts": 30,
+    "two_row": 10,
+    "one_word_rows": 1
+   },
+   "run_richat_structure_sahara_eye_1792737039_short": {
+    "px": 66,
+    "lone_row_for_dwell": 3,
+    "parted": 4,
+    "short": 0,
+    "faults": 7,
+    "bursts": 29,
+    "two_row": 12,
+    "one_word_rows": 3
+   },
+   "run_richat_structure_sahara_eye_1792740961_long": {
+    "px": 66,
+    "lone_row_for_dwell": 9,
+    "parted": 16,
+    "short": 0,
+    "faults": 25,
+    "bursts": 133,
+    "two_row": 54,
+    "one_word_rows": 9
+   },
+   "run_richat_structure_sahara_eye_1792778206": {
+    "px": 66,
+    "lone_row_for_dwell": 2,
+    "parted": 2,
+    "short": 0,
+    "faults": 4,
+    "bursts": 24,
+    "two_row": 16,
+    "one_word_rows": 2
+   },
+   "run_richat_structure_sahara_eye_1793272675": {
+    "px": 74,
+    "lone_row_for_dwell": 2,
+    "parted": 1,
+    "short": 0,
+    "faults": 3,
+    "bursts": 30,
+    "two_row": 14,
+    "one_word_rows": 2
+   },
+   "run_richat_structure_sahara_eye_1793468053": {
+    "px": 66,
+    "lone_row_for_dwell": 2,
+    "parted": 1,
+    "short": 0,
+    "faults": 3,
+    "bursts": 27,
+    "two_row": 13,
+    "one_word_rows": 3
+   },
+   "run_richat_structure_sahara_eye_1793474473": {
+    "px": 66,
+    "lone_row_for_dwell": 2,
+    "parted": 1,
+    "short": 0,
+    "faults": 3,
+    "bursts": 27,
+    "two_row": 13,
+    "one_word_rows": 3
+   },
+   "run_richat_structure_sahara_eye_1793474843": {
+    "px": 66,
+    "lone_row_for_dwell": 2,
+    "parted": 1,
+    "short": 0,
+    "faults": 3,
+    "bursts": 27,
+    "two_row": 13,
+    "one_word_rows": 3
+   },
+   "run_richat_structure_sahara_eye_1796046522": {
+    "px": 66,
+    "lone_row_for_dwell": 0,
+    "parted": 3,
+    "short": 0,
+    "faults": 3,
+    "bursts": 29,
+    "two_row": 9,
+    "one_word_rows": 0
+   },
+   "run_roman_self_healing_concrete_1793161347": {
+    "px": 66,
+    "lone_row_for_dwell": 3,
+    "parted": 2,
+    "short": 0,
+    "faults": 5,
+    "bursts": 32,
+    "two_row": 14,
+    "one_word_rows": 4
+   },
+   "run_roman_self_healing_concrete_1793163918": {
+    "px": 66,
+    "lone_row_for_dwell": 3,
+    "parted": 2,
+    "short": 0,
+    "faults": 5,
+    "bursts": 32,
+    "two_row": 14,
+    "one_word_rows": 4
+   },
+   "run_roman_self_healing_concrete_1795857682": {
+    "px": 66,
+    "lone_row_for_dwell": 2,
+    "parted": 0,
+    "short": 0,
+    "faults": 2,
+    "bursts": 32,
+    "two_row": 9,
+    "one_word_rows": 3
+   },
+   "run_singing_colossi_of_memnon_1792952878": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 3,
+    "short": 0,
+    "faults": 4,
+    "bursts": 31,
+    "two_row": 11,
+    "one_word_rows": 1
+   },
+   "run_trepanation_miracle_1792995462": {
+    "px": 66,
+    "lone_row_for_dwell": 4,
+    "parted": 0,
+    "short": 0,
+    "faults": 4,
+    "bursts": 35,
+    "two_row": 10,
+    "one_word_rows": 4
+   },
+   "run_tunguska_event_1908_1792930600": {
+    "px": 66,
+    "lone_row_for_dwell": 2,
+    "parted": 2,
+    "short": 0,
+    "faults": 4,
+    "bursts": 29,
+    "two_row": 10,
+    "one_word_rows": 2
+   },
+   "run_unfinished_obelisk_aswan_1792985912": {
+    "px": 66,
+    "lone_row_for_dwell": 2,
+    "parted": 4,
+    "short": 0,
+    "faults": 6,
+    "bursts": 28,
+    "two_row": 15,
+    "one_word_rows": 2
+   },
+   "run_unfinished_obelisk_aswan_1792993374": {
+    "px": 66,
+    "lone_row_for_dwell": 0,
+    "parted": 1,
+    "short": 0,
+    "faults": 1,
+    "bursts": 24,
+    "two_row": 14,
+    "one_word_rows": 0
+   },
+   "run_unfinished_obelisk_aswan_1793056896": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 2,
+    "short": 1,
+    "faults": 4,
+    "bursts": 28,
+    "two_row": 12,
+    "one_word_rows": 1
+   },
+   "run_voynich_manuscript_1792965308": {
+    "px": 66,
+    "lone_row_for_dwell": 4,
+    "parted": 2,
+    "short": 0,
+    "faults": 6,
+    "bursts": 30,
+    "two_row": 13,
+    "one_word_rows": 4
+   },
+   "run_wieliczka_salt_mine_1792974672": {
+    "px": 66,
+    "lone_row_for_dwell": 2,
+    "parted": 3,
+    "short": 0,
+    "faults": 5,
+    "bursts": 31,
+    "two_row": 10,
+    "one_word_rows": 2
+   }
+  },
+  "totals": {
+   "lone_row_for_dwell": 83,
+   "parted": 79,
+   "short": 3,
+   "two_row": 480,
+   "one_word_rows": 96,
+   "bursts": 1214
+  }
+ },
+ "B": {
+  "clip_px": {
+   "74": 10,
+   "66": 27
+  },
+  "cap": {
+   "66": {
+    "cap_px_1080": 58.0,
+    "cap_pt_at_390": 20.9
+   },
+   "74": {
+    "cap_px_1080": 65.0,
+    "cap_pt_at_390": 23.5
+   }
+  },
+  "plate_centre_off_frame_px": {
+   "mean": -60.1,
+   "min": -61.5,
+   "max": -58.5
+  },
+  "plate_centre_off_frame_pt_at_390": -21.7,
+  "widest_plate_px": 734.0,
+  "plates": 1192,
+  "clearance_px_min": {
+   "instagram_reels": {
+    "left": 0.0,
+    "right": 5.0,
+    "top": 896.0,
+    "bottom": 152.0
+   },
+   "facebook_reels": {
+    "left": 0.0,
+    "right": 5.0,
+    "top": 897.0,
+    "bottom": 20.0
+   },
+   "youtube_shorts": {
+    "left": 48.0,
+    "right": 1.0,
+    "top": 853.0,
+    "bottom": 32.0
+   },
+   "instagram_story": {
+    "left": 48.0,
+    "right": 168.0,
+    "top": 872.0,
+    "bottom": -102.0
+   },
+   "facebook_story": {
+    "left": 48.0,
+    "right": 168.0,
+    "top": 872.0,
+    "bottom": -102.0
+   }
+  },
+  "clips": {
+   "run_amber_room_heist_1792781224": {
+    "px": 66,
+    "lone_row_for_dwell": 3,
+    "parted": 1,
+    "short": 1,
+    "faults": 5,
+    "bursts": 28,
+    "two_row": 14,
+    "one_word_rows": 3
+   },
+   "run_amber_room_heist_1792790550": {
+    "px": 66,
+    "lone_row_for_dwell": 3,
+    "parted": 2,
+    "short": 0,
+    "faults": 5,
+    "bursts": 32,
+    "two_row": 13,
+    "one_word_rows": 4
+   },
+   "run_amber_room_heist_1792801257": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 1,
+    "short": 1,
+    "faults": 3,
+    "bursts": 29,
+    "two_row": 11,
+    "one_word_rows": 2
+   },
+   "run_amber_room_heist_1792805842": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 2,
+    "short": 0,
+    "faults": 3,
+    "bursts": 31,
+    "two_row": 9,
+    "one_word_rows": 2
+   },
+   "run_damascus_steel_nanotubes_1792732472_short": {
+    "px": 66,
+    "lone_row_for_dwell": 2,
+    "parted": 0,
+    "short": 0,
+    "faults": 2,
+    "bursts": 32,
+    "two_row": 9,
+    "one_word_rows": 2
+   },
+   "run_gol_gumbaz_whispering_gallery_1793278143": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 2,
+    "short": 0,
+    "faults": 3,
+    "bursts": 28,
+    "two_row": 12,
+    "one_word_rows": 1
+   },
+   "run_greek_fire_siphon_1792735284_short": {
+    "px": 66,
+    "lone_row_for_dwell": 2,
+    "parted": 2,
+    "short": 0,
+    "faults": 4,
+    "bursts": 32,
+    "two_row": 12,
+    "one_word_rows": 2
+   },
+   "run_hal_saflieni_hypogeum_1792949304": {
+    "px": 66,
+    "lone_row_for_dwell": 3,
+    "parted": 6,
+    "short": 0,
+    "faults": 9,
+    "bursts": 32,
+    "two_row": 11,
+    "one_word_rows": 3
+   },
+   "run_kailasa_temple_monolith_1792524470": {
+    "px": 66,
+    "lone_row_for_dwell": 0,
+    "parted": 1,
+    "short": 0,
+    "faults": 1,
+    "bursts": 27,
+    "two_row": 9,
+    "one_word_rows": 0
+   },
+   "run_nazca_lines_runway_paradox_1792961797": {
+    "px": 74,
+    "lone_row_for_dwell": 1,
+    "parted": 0,
+    "short": 0,
+    "faults": 1,
+    "bursts": 28,
+    "two_row": 13,
+    "one_word_rows": 1
+   },
+   "run_nazca_lines_runway_paradox_1793247464": {
+    "px": 74,
+    "lone_row_for_dwell": 2,
+    "parted": 0,
+    "short": 0,
+    "faults": 2,
+    "bursts": 33,
+    "two_row": 14,
+    "one_word_rows": 2
+   },
+   "run_nazca_lines_runway_paradox_1793251266": {
+    "px": 74,
+    "lone_row_for_dwell": 2,
+    "parted": 0,
+    "short": 0,
+    "faults": 2,
+    "bursts": 33,
+    "two_row": 14,
+    "one_word_rows": 2
+   },
+   "run_nazca_lines_runway_paradox_1793262388": {
+    "px": 74,
+    "lone_row_for_dwell": 2,
+    "parted": 0,
+    "short": 0,
+    "faults": 2,
+    "bursts": 33,
+    "two_row": 14,
+    "one_word_rows": 2
+   },
+   "run_nazca_lines_runway_paradox_1793267092": {
+    "px": 74,
+    "lone_row_for_dwell": 2,
+    "parted": 0,
+    "short": 0,
+    "faults": 2,
+    "bursts": 33,
+    "two_row": 14,
+    "one_word_rows": 2
+   },
+   "run_odessa_catacombs_1792970549": {
+    "px": 74,
+    "lone_row_for_dwell": 1,
+    "parted": 3,
+    "short": 0,
+    "faults": 4,
+    "bursts": 31,
+    "two_row": 10,
+    "one_word_rows": 1
+   },
+   "run_odessa_catacombs_1793098390": {
+    "px": 74,
+    "lone_row_for_dwell": 1,
+    "parted": 3,
+    "short": 0,
+    "faults": 4,
+    "bursts": 31,
+    "two_row": 10,
+    "one_word_rows": 1
+   },
+   "run_odessa_catacombs_1793100750": {
+    "px": 74,
+    "lone_row_for_dwell": 1,
+    "parted": 3,
+    "short": 0,
+    "faults": 4,
+    "bursts": 31,
+    "two_row": 10,
+    "one_word_rows": 1
+   },
+   "run_odessa_catacombs_1793159709": {
+    "px": 74,
+    "lone_row_for_dwell": 1,
+    "parted": 3,
+    "short": 0,
+    "faults": 4,
+    "bursts": 31,
+    "two_row": 10,
+    "one_word_rows": 1
+   },
+   "run_richat_structure_sahara_eye_1792737039_short": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 3,
+    "short": 0,
+    "faults": 4,
+    "bursts": 27,
+    "two_row": 12,
+    "one_word_rows": 1
+   },
+   "run_richat_structure_sahara_eye_1792740961_long": {
+    "px": 66,
+    "lone_row_for_dwell": 3,
+    "parted": 7,
+    "short": 0,
+    "faults": 10,
+    "bursts": 126,
+    "two_row": 47,
+    "one_word_rows": 3
+   },
+   "run_richat_structure_sahara_eye_1792778206": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 1,
+    "short": 0,
+    "faults": 2,
+    "bursts": 23,
+    "two_row": 13,
+    "one_word_rows": 1
+   },
+   "run_richat_structure_sahara_eye_1793272675": {
+    "px": 74,
+    "lone_row_for_dwell": 2,
+    "parted": 0,
+    "short": 0,
+    "faults": 2,
+    "bursts": 29,
+    "two_row": 14,
+    "one_word_rows": 2
+   },
+   "run_richat_structure_sahara_eye_1793468053": {
+    "px": 66,
+    "lone_row_for_dwell": 2,
+    "parted": 1,
+    "short": 0,
+    "faults": 3,
+    "bursts": 27,
+    "two_row": 11,
+    "one_word_rows": 3
+   },
+   "run_richat_structure_sahara_eye_1793474473": {
+    "px": 66,
+    "lone_row_for_dwell": 2,
+    "parted": 1,
+    "short": 0,
+    "faults": 3,
+    "bursts": 27,
+    "two_row": 11,
+    "one_word_rows": 3
+   },
+   "run_richat_structure_sahara_eye_1793474843": {
+    "px": 66,
+    "lone_row_for_dwell": 2,
+    "parted": 1,
+    "short": 0,
+    "faults": 3,
+    "bursts": 27,
+    "two_row": 11,
+    "one_word_rows": 3
+   },
+   "run_richat_structure_sahara_eye_1796046522": {
+    "px": 66,
+    "lone_row_for_dwell": 0,
+    "parted": 3,
+    "short": 0,
+    "faults": 3,
+    "bursts": 29,
+    "two_row": 7,
+    "one_word_rows": 0
+   },
+   "run_roman_self_healing_concrete_1793161347": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 1,
+    "short": 0,
+    "faults": 2,
+    "bursts": 31,
+    "two_row": 11,
+    "one_word_rows": 1
+   },
+   "run_roman_self_healing_concrete_1793163918": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 1,
+    "short": 0,
+    "faults": 2,
+    "bursts": 31,
+    "two_row": 11,
+    "one_word_rows": 1
+   },
+   "run_roman_self_healing_concrete_1795857682": {
+    "px": 66,
+    "lone_row_for_dwell": 0,
+    "parted": 0,
+    "short": 0,
+    "faults": 0,
+    "bursts": 31,
+    "two_row": 7,
+    "one_word_rows": 0
+   },
+   "run_singing_colossi_of_memnon_1792952878": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 1,
+    "short": 0,
+    "faults": 2,
+    "bursts": 29,
+    "two_row": 10,
+    "one_word_rows": 1
+   },
+   "run_trepanation_miracle_1792995462": {
+    "px": 66,
+    "lone_row_for_dwell": 2,
+    "parted": 0,
+    "short": 0,
+    "faults": 2,
+    "bursts": 34,
+    "two_row": 9,
+    "one_word_rows": 2
+   },
+   "run_tunguska_event_1908_1792930600": {
+    "px": 66,
+    "lone_row_for_dwell": 0,
+    "parted": 1,
+    "short": 0,
+    "faults": 1,
+    "bursts": 29,
+    "two_row": 8,
+    "one_word_rows": 0
+   },
+   "run_unfinished_obelisk_aswan_1792985912": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 3,
+    "short": 0,
+    "faults": 4,
+    "bursts": 28,
+    "two_row": 11,
+    "one_word_rows": 1
+   },
+   "run_unfinished_obelisk_aswan_1792993374": {
+    "px": 66,
+    "lone_row_for_dwell": 0,
+    "parted": 0,
+    "short": 0,
+    "faults": 0,
+    "bursts": 25,
+    "two_row": 11,
+    "one_word_rows": 0
+   },
+   "run_unfinished_obelisk_aswan_1793056896": {
+    "px": 66,
+    "lone_row_for_dwell": 0,
+    "parted": 2,
+    "short": 1,
+    "faults": 3,
+    "bursts": 28,
+    "two_row": 9,
+    "one_word_rows": 0
+   },
+   "run_voynich_manuscript_1792965308": {
+    "px": 66,
+    "lone_row_for_dwell": 3,
+    "parted": 2,
+    "short": 0,
+    "faults": 5,
+    "bursts": 28,
+    "two_row": 11,
+    "one_word_rows": 3
+   },
+   "run_wieliczka_salt_mine_1792974672": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 2,
+    "short": 0,
+    "faults": 3,
+    "bursts": 28,
+    "two_row": 10,
+    "one_word_rows": 1
+   }
+  },
+  "totals": {
+   "lone_row_for_dwell": 52,
+   "parted": 59,
+   "short": 3,
+   "two_row": 443,
+   "one_word_rows": 58,
+   "bursts": 1192
+  }
+ },
+ "worst5_at_A": [
+  {
+   "run": "run_richat_structure_sahara_eye_1792740961_long",
+   "A": {
+    "px": 66,
+    "lone_row_for_dwell": 9,
+    "parted": 16,
+    "short": 0,
+    "faults": 25,
+    "bursts": 133,
+    "two_row": 54,
+    "one_word_rows": 9
+   },
+   "B": {
+    "px": 66,
+    "lone_row_for_dwell": 3,
+    "parted": 7,
+    "short": 0,
+    "faults": 10,
+    "bursts": 126,
+    "two_row": 47,
+    "one_word_rows": 3
+   }
+  },
+  {
+   "run": "run_hal_saflieni_hypogeum_1792949304",
+   "A": {
+    "px": 66,
+    "lone_row_for_dwell": 4,
+    "parted": 7,
+    "short": 0,
+    "faults": 11,
+    "bursts": 33,
+    "two_row": 12,
+    "one_word_rows": 4
+   },
+   "B": {
+    "px": 66,
+    "lone_row_for_dwell": 3,
+    "parted": 6,
+    "short": 0,
+    "faults": 9,
+    "bursts": 32,
+    "two_row": 11,
+    "one_word_rows": 3
+   }
+  },
+  {
+   "run": "run_amber_room_heist_1792801257",
+   "A": {
+    "px": 66,
+    "lone_row_for_dwell": 6,
+    "parted": 2,
+    "short": 1,
+    "faults": 9,
+    "bursts": 30,
+    "two_row": 16,
+    "one_word_rows": 9
+   },
+   "B": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 1,
+    "short": 1,
+    "faults": 3,
+    "bursts": 29,
+    "two_row": 11,
+    "one_word_rows": 2
+   }
+  },
+  {
+   "run": "run_amber_room_heist_1792781224",
+   "A": {
+    "px": 66,
+    "lone_row_for_dwell": 5,
+    "parted": 1,
+    "short": 1,
+    "faults": 7,
+    "bursts": 28,
+    "two_row": 15,
+    "one_word_rows": 5
+   },
+   "B": {
+    "px": 66,
+    "lone_row_for_dwell": 3,
+    "parted": 1,
+    "short": 1,
+    "faults": 5,
+    "bursts": 28,
+    "two_row": 14,
+    "one_word_rows": 3
+   }
+  },
+  {
+   "run": "run_richat_structure_sahara_eye_1792737039_short",
+   "A": {
+    "px": 66,
+    "lone_row_for_dwell": 3,
+    "parted": 4,
+    "short": 0,
+    "faults": 7,
+    "bursts": 29,
+    "two_row": 12,
+    "one_word_rows": 3
+   },
+   "B": {
+    "px": 66,
+    "lone_row_for_dwell": 1,
+    "parted": 3,
+    "short": 0,
+    "faults": 4,
+    "bursts": 27,
+    "two_row": 12,
+    "one_word_rows": 1
+   }
+  }
+ ]
+}

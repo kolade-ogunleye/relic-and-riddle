@@ -21,13 +21,15 @@ narration found the next case. Here the order is reversed, and the faults are ex
    one burst's caps; else TWO rows broken at a phrase boundary, each row two words or more and within one burst's caps,
    both inside the ink budget and the plate inside the caption band; else one rung under the clip's size (the ruled
    per-burst step, at most CAPTION_FORCED_RUNG_MAX a clip, never under the burst's floor). A row never ends on a closed
-   word or inside a bond, at any cost. A row of ONE word is built only where every construction without it leaves a
-   burst on screen under CAPTION_SPLIT_MIN_S (the dwell; trade-off order: a burst too short to read is a legibility
-   failure, a lone row a rhythm fault) or parts a bond, only of a content word, and recorded ("lone_row", with the reason read from the construction: why_kept).
-3. The bursts of each sentence are chosen by one dynamic programme, lexicographic in: hard bonds parted, closed words
-   left ending a burst, bursts under the dwell, one-word rows, phrases parted across bursts, steps under the clip's
-   size, then a soft cost (one line before two rows, strong cuts, balanced rows, no one-word bursts, no clause
-   straddled). Timing is the composer's own (burst_timings, per burst), so the dwell is met by construction.
+   word or inside a bond, at any cost. A row of ONE word is built only where every construction without it is worse
+   at a higher tier, only of a content word, and recorded ("lone_row", with the reason read from the construction:
+   why_kept).
+3. The bursts of each sentence are chosen by one dynamic programme, lexicographic in TIERS (round 3, ranked): a
+   figure parted from its unit, a burst under the dwell, a name parted, a figure parted from its hedge, a closed word
+   ending a burst, a name across the rows of one burst, a range or keep-together group cut at its joiner, a one-word
+   burst, a one-word row, a phrase parted, a step under the clip's size; then a soft cost (one line before two rows,
+   strong cuts, balanced rows, no clause straddled). Timing is the composer's own (burst_timings, per burst), so the
+   dwell is met by construction.
 4. The clip's ONE size (lander ruling 2026-11-26, unchanged) is the largest CAPTION_LADDER rung whose construction is
    fault-free for CAPTION_CLIP_MAJORITY of its bursts with at most CAPTION_FORCED_RUNG_MAX one rung under it, else the
    rung with the fewest faulted bursts: the ladder step belongs to the clip (no pumping).

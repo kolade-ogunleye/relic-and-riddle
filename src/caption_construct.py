@@ -1,0 +1,492 @@
+"""Freeze cycle 8, stream captype (panel 9 class 3; brief STREAMS_CYCLE8 "Stream captype" item 1): the 9:16 caption
+breaker builds PHRASES FIRST, so a row fault is never formed (operator decision 2026-12-01: redesign by construction).
+
+The cycle 1-7 builder formed bursts, then searched each for a legal row break, then repaired the ones it could not set
+(re-cut, strand move, row rung, forced break), and the composer logged what was left (`composer_line_defect`): each new
+narration found the next case. Here the order is reversed, and the faults are excluded before any burst exists:
+
+1. Every word boundary of the narration is classed ONCE (boundary_classes):
+   - HARD: inside a bond no line or burst may part: a proper name, a figure with its unit, a hedge with its figure, a
+     range, a keep-together group, an atomic pair, a key term with its hedge (the existing bond predicates, unchanged);
+   - SEAM: a ruled row seam: a range's joiner (BETWEEN 94 / AND 104), a multi-word hedge above its figure and unit
+     (MORE THAN / 590 SQUARE FEET), an attribution hedge before its claim. A ROW may break there; a burst may not;
+   - GLUE: a closed-class word (article, preposition, conjunction such as WHEN, auxiliary, pronoun) before the word it
+     opens. Never a row end; a burst end only where nothing else is legal (recorded);
+   - WEAK: inside a noun or verb phrase: a pre-modifier, a possessive or a hyphenated measure before its noun, a
+     modifier and its noun, an adverb and its participle. A row may break there at a cost, a burst at a higher one;
+   - FREE: a phrase boundary, ranked by strength (clause punctuation, before a closed word, neutral).
+   So the phrases are the runs between FREE boundaries: WHEN KÖNIGSBERG CASTLE, MORE THAN 590 SQUARE FEET, AN
+   ORIGINAL STONE MOSAIC.
+2. A burst is a run of words. Its form at the clip's size is, in order: ONE line where its ink fits the budget within
+   one burst's caps; else TWO rows broken at a phrase boundary, each row two words or more and within one burst's caps,
+   both inside the ink budget and the plate inside the caption band; else one rung under the clip's size (the ruled
+   per-burst step, at most CAPTION_FORCED_RUNG_MAX a clip, never under the burst's floor). A row never ends on a closed
+   word or inside a bond, at any cost. A row of ONE word is built only where every construction without it leaves a
+   burst on screen under CAPTION_SPLIT_MIN_S (the dwell; trade-off order: a burst too short to read is a legibility
+   failure, a lone row a rhythm fault) or parts a bond, only of a content word, and recorded ("lone_row_for_dwell").
+3. The bursts of each sentence are chosen by one dynamic programme, lexicographic in: hard bonds parted, closed words
+   left ending a burst, bursts under the dwell, one-word rows, phrases parted across bursts, steps under the clip's
+   size, then a soft cost (one line before two rows, strong cuts, balanced rows, no one-word bursts, no clause
+   straddled). Timing is the composer's own (burst_timings, per burst), so the dwell is met by construction.
+4. The clip's ONE size (lander ruling 2026-11-26, unchanged) is the largest CAPTION_LADDER rung whose construction is
+   fault-free for CAPTION_CLIP_MAJORITY of its bursts with at most CAPTION_FORCED_RUNG_MAX one rung under it, else the
+   rung with the fewest faulted bursts: the ladder step belongs to the clip (no pumping).
+
+Measurement stays a check (composer_line_defect, the row records), never a search: no pass re-cuts what this built.
+"""
+from __future__ import annotations
+
+from typing import Any, NamedTuple
+
+FREE, WEAK, GLUE, SEAM, HARD = 0, 1, 2, 3, 4
+CLASS_NAMES = {FREE: "free", WEAK: "weak", GLUE: "glue", SEAM: "seam", HARD: "hard"}
+CONSTRUCT_RULE = ("caption breaker by construction (freeze cycle 8, operator decision 2026-12-01): bursts are built "
+                  "from whole phrases; a burst is one line at the clip's size, else two rows broken at a phrase "
+                  "boundary with two words or more on each row, else one rung under the clip's size (at most two a "
+                  "clip); a row never ends on a closed word or inside a bond; a one-word row only where every other "
+                  "construction leaves a burst under 0.8 s (recorded); a phrase parted across bursts only where no "
+                  "construction holds it (recorded)")
+WINDOW_WORDS = 10          # the longest burst the programme considers (two rows of one burst's caps, plus the extra)
+COST_BURST = 1.0           # each burst: fewer, fuller bursts where the rest is equal
+COST_TWO_ROWS = 1.5        # a two-row plate over a one-line plate (the plate keeps its height where it can)
+COST_JOINED = 2.0          # a burst past one burst's caps (two rows each within the caps)
+COST_ONE_WORD = 2.5        # a one-word burst mid-sentence (legal: its row is the burst)
+COST_STRADDLE = 1.0        # clause punctuation inside a burst
+COST_PAUSE_INSIDE = 1.5    # a voiced pause after clause punctuation inside a burst (the cut belongs there)
+COST_IMBALANCE = 1.0       # per budget width of difference between the two rows
+CUT_COST = {"clause": 0.0, "opener": 0.5, "neutral": 1.2}
+ROW_COST = {"clause": 0.0, "opener": 0.3, "neutral": 0.8, "seam": 0.6, "weak": 2.0}
+TIERS = ("hard", "glue", "short", "lone", "weak", "step")
+COST_WIDE_LENGTH = 0.35    # 16:9: per word away from CAPTION_WIDE_TARGET_WORDS
+
+
+class Form(NamedTuple):
+    kind: str            # "one" or "two"
+    k: int               # line 1 is the first k words ("two")
+    size: int            # px
+    cost: float          # the form's soft cost
+    joined: bool = False  # past one burst's caps (two rows each within them)
+    tag: str = ""        # "step" (one rung under the clip's size), "shrunk" (one word under the line), ""
+    lone: bool = False   # a row of one word (built only for the dwell)
+
+
+def _vc():
+    from . import video_composer as vc
+    return vc
+
+
+def _raw(words: list[Any]) -> list[str]:
+    return [str(w.get("word", "")) if isinstance(w, dict) else str(w) for w in words]
+
+
+def _closes(word: str) -> bool:
+    vc = _vc()
+    return bool(vc.CLAUSE_PUNCT.search(word) or vc.TERMINAL_PUNCT.search(word))
+
+
+def _hedge_seam(raw: list[str], k: int) -> bool:
+    """Whether boundary k is the seam between a MULTI-word hedge and its figure (MORE THAN | 590)."""
+    vc = _vc()
+    toks = [vc._norm(w) for w in raw]
+    if k + 1 >= len(raw) or not any(c.isdigit() for c in raw[k + 1]):
+        return False
+    return any(len(h) > 1 and k + 1 - len(h) >= 0 and tuple(toks[k + 1 - len(h):k + 1]) == h
+               for h in vc.HEDGE_PHRASES)
+
+
+def boundary_classes(words: list[Any], emphasis: list[str] | None = None) -> list[tuple[int, str]]:
+    """(class, reason) for each boundary k (between word k and word k + 1) of the narration, read once."""
+    vc = _vc()
+    raw = _raw(words)
+    n = len(raw)
+    dict_words = [w if isinstance(w, dict) else {"word": str(w)} for w in words]
+    hard: dict[int, str] = {}
+
+    def mark(ks, why: str) -> None:
+        for k in ks:
+            if 0 <= k < n - 1 and k not in hard:
+                hard[k] = why
+    mark(vc.name_bonds(raw), "name")
+    mark(vc.unit_links(raw), "unit")
+    mark({k - 1 for k in vc._line_policy.keep_together(raw)}, "keep_together")
+    mark({k for k in range(n - 1) if vc._is_atomic_boundary(raw[k], raw[k + 1])}, "atomic")
+    mark(vc.emphasis_bonds(dict_words, emphasis), "key_term")
+    bonds = vc.caption_bonds(raw)
+    claims = vc.claim_bonds(raw)
+    seams = {k - 1 for k in vc._line_policy.range_seams(raw)}
+    out: list[tuple[int, str]] = []
+    for k in range(n - 1):
+        w, nxt = raw[k], raw[k + 1]
+        if k in seams:
+            out.append((SEAM, "range_seam"))
+        elif _hedge_seam(raw, k) and not _closes(w):
+            out.append((SEAM, "hedge"))
+        elif k in claims:
+            out.append((SEAM, "claim"))
+        elif k in hard:
+            out.append((HARD, hard[k]))
+        elif k in bonds:
+            out.append((HARD, "figure"))
+        elif vc.never_end_end(w) or vc.existential_there(raw, k):
+            out.append((GLUE, "closed_word"))
+        elif _closes(w):
+            out.append((FREE, "clause"))
+        elif vc._dangles(w):
+            out.append((WEAK, "pre_modifier"))
+        elif vc.noun_phrase_cut(raw, k) is not None:
+            out.append((WEAK, "phrase_unit"))
+        elif vc._attributive_end(raw, k):
+            out.append((WEAK, "attributive"))
+        elif vc.never_end_end(nxt) or vc._line_policy.is_function(nxt):
+            out.append((FREE, "opener"))
+        else:
+            out.append((FREE, "neutral"))
+    return out
+
+
+class _Run:
+    """One narration's construction state at one clip size: the words, their boundary classes and the cached forms."""
+
+    def __init__(self, words: list[dict[str, Any]], classes: list[tuple[int, str]], size: int):
+        vc = _vc()
+        self.vc = vc
+        self.words = words
+        self.raw = _raw(words)
+        self.classes = classes
+        self.size = size
+        self.step = vc._rung_below(size)
+        self.budget = vc._ink_budget()
+        self.band = vc._caption_band_height()
+        self.timed = all("start" in w for w in words)
+        self.forms: dict[tuple[int, int], Form | None] = {}
+        self.costs: dict[tuple[int, int, int, int], tuple | None] = {}
+
+    # -- forms -------------------------------------------------------------------------------------------------------
+    def _row_ok(self, shown: list[str], size: int) -> bool:
+        vc = self.vc
+        return (len(shown) <= vc.MAX_BURST_WORDS + vc.CAPTION_BOND_EXTRA_WORDS
+                and len(" ".join(shown)) <= vc.MAX_BURST_CHARS + vc.CAPTION_BOND_EXTRA_CHARS
+                and vc._caption_ink_width(shown, size) <= self.budget)
+
+    def _closed(self, word: str) -> bool:
+        vc = self.vc
+        return vc.never_end_end(word) or vc._bare(word) in vc.FUNCTION_WORDS
+
+    def form_at(self, i: int, j: int, size: int, lone: bool = False) -> Form | None:
+        """The burst words i..j-1 at `size`: one line, else two legal rows of two words or more each (with `lone`:
+        rows of which one is a single content word, for the dwell); None where no such form sets."""
+        vc = self.vc
+        raw = self.raw[i:j]
+        shown = vc._phrase_words(raw)
+        n = j - i
+        bonded = n > 1 and all(self.classes[q][0] >= SEAM for q in range(i, j - 1))
+        wcap = vc.MAX_BURST_WORDS + (vc.CAPTION_BOND_EXTRA_WORDS if bonded else 0)
+        ccap = vc.MAX_BURST_CHARS + (vc.CAPTION_BOND_EXTRA_CHARS if bonded else 0)
+        chars = len(" ".join(shown))
+        if not lone and vc._caption_ink_width(shown, size) <= self.budget and (n == 1 or (n <= wcap and chars <= ccap)):
+            return Form("one", 0, size, 0.0)
+        if n < 2 or not vc._two_line_clears_graphics(size):
+            return None
+        best = None
+        ks = range(1, n) if lone else range(2, n - 1)
+        for k in ks:
+            if lone and not (k == 1 or k == n - 1):
+                continue
+            cls, why = self.classes[i + k - 1]
+            if cls == FREE:
+                cost = ROW_COST[why]
+            elif cls == SEAM:
+                if why == "hedge" and not vc._hedge_line_legal(list(shown), k):
+                    continue
+                cost = ROW_COST["seam"]
+            elif cls == WEAK:
+                cost = ROW_COST["weak"]   # a modifier and its noun on two rows (both on screen at once)
+            else:
+                continue   # never a row ending on a closed word or inside a bond
+            if lone:
+                single = raw[0] if k == 1 else raw[-1]
+                if self._closed(single):
+                    continue   # a closed word never stands alone on a row
+            a = vc._line_shown(shown, k)[:k]
+            b = shown[k:]
+            if not (self._row_ok(a, size) and self._row_ok(b, size)):
+                continue
+            if vc._caption_two_line_geometry([a, b], size)[1] > self.band:
+                continue
+            wa, wb = vc._caption_ink_width(a, size), vc._caption_ink_width(b, size)
+            cost += COST_TWO_ROWS + COST_IMBALANCE * abs(wa - wb) / self.budget
+            joined = n > wcap or chars > ccap
+            cost += COST_JOINED if joined else 0.0
+            if best is None or cost < best.cost:
+                best = Form("two", k, size, cost, joined, "", lone)
+        return best
+
+    def form(self, i: int, j: int) -> Form | None:
+        """The burst's form: at the clip's size, else one rung under it (never under its floor), else (a single word)
+        shrunk to the line, else with a one-word row (dwell only, ranked by the programme); None where none sets."""
+        key = (i, j)
+        if key in self.forms:
+            return self.forms[key]
+        vc = self.vc
+        got = self.form_at(i, j, self.size)
+        multi = j - i > 1
+        if got is None and multi and self.step is not None and self.step >= vc.burst_floor(self.raw[i:j]):
+            low = self.form_at(i, j, self.step)
+            if low is not None:
+                got = low._replace(tag="step")
+        if got is None and not multi:
+            px = min(self.size - 1, vc._caption_fit_size(self.raw[i:j]))
+            got = Form("one", 0, px, 0.0, False, "shrunk")
+        if got is None and multi:
+            got = self.form_at(i, j, self.size, lone=True)
+        self.forms[key] = got
+        return got
+
+    # -- timing ------------------------------------------------------------------------------------------------------
+    def on_screen(self, i: int, j: int) -> float:
+        """How long burst words i..j-1 stay up when the next burst opens at word j (burst_timings for one burst,
+        dwell on, the first frame whole for the opening burst as compose_video asks for 9:16)."""
+        vc = self.vc
+        if not self.timed:
+            return 99.0
+        lead = vc.CAPTION_LEAD_FRAMES / vc.VIDEO_FPS
+        ws = self.words
+        first = float(ws[i]["start"])
+        last_end = vc._word_end(ws[j - 1])
+        show = max(0.0, first - lead)
+        reveal_last = max(show, float(ws[j - 1]["start"]) - lead)
+        if i == 0 and first - lead <= vc.CAPTION_FIRST_FRAME_WHOLE_S + 1e-9:
+            show, reveal_last = 0.0, 0.0
+        if j < len(ws):
+            next_first = float(ws[j]["start"])
+            next_show = max(0.0, next_first - lead)
+            hide = last_end + vc.CAPTION_PAUSE_TAIL if next_first - last_end > vc.CAPTION_PAUSE_GAP else next_show
+            hide = min(hide, next_show)
+        else:
+            next_show = None
+            hide = last_end + 0.10
+        phrase = ws[i:j]
+        need = max(vc.reading_need(phrase), vc.CAPTION_MIN_ON_SCREEN_S, vc.cps_need(phrase),
+                   vc.CAPTION_DIGIT_MIN_S if vc._has_figure(phrase) else 0.0)
+        if hide - show < need:
+            hide = show + need if next_show is None else max(hide, min(show + need, next_show))
+        want = reveal_last + vc.CAPTION_DWELL_AFTER_LAST_S
+        if hide < want:
+            hide = want if next_show is None else max(hide, min(want, next_show))
+        hide = max(hide, reveal_last + 0.02)
+        return hide - show
+
+    # -- costs -------------------------------------------------------------------------------------------------------
+    def burst_cost(self, i: int, j: int, lo: int, hi: int) -> tuple | None:
+        """TIERS counts and the soft cost of burst words i..j-1 inside the span lo..hi-1, its own cut (after word j-1)
+        included; None where the burst has no form."""
+        key = (i, j, lo, hi)
+        if key in self.costs:
+            return self.costs[key]
+        vc = self.vc
+        form = self.form(i, j)
+        if form is None:
+            self.costs[key] = None
+            return None
+        hard = glue = weak = 0
+        soft = COST_BURST + form.cost
+        if j < hi:   # the cut after the burst (a span's end is a sentence's end: no cut cost)
+            cls, why = self.classes[j - 1]
+            if cls in (HARD, SEAM):
+                hard += 1
+            elif cls == GLUE:
+                glue += 1
+            elif cls == WEAK:
+                weak += 1
+            else:
+                soft += CUT_COST[why]
+                if vc._pause_break(self.words, j - 1):
+                    soft -= 0.5
+        if j - i == 1 and hi - lo > 1:
+            soft += COST_ONE_WORD
+        for k in range(i, j - 1):
+            if _closes(self.raw[k]):
+                soft += COST_STRADDLE
+                if self.timed and vc._pause_break(self.words, k):
+                    soft += COST_PAUSE_INSIDE
+        short = int(self.on_screen(i, j) < vc.CAPTION_SPLIT_MIN_S - 1e-6)
+        got = (hard, glue, short, int(form.lone), weak, int(form.tag == "step"), soft)
+        self.costs[key] = got
+        return got
+
+    def span(self, lo: int, hi: int) -> tuple[tuple, list[tuple[int, int]]]:
+        """The best bursts of words lo..hi-1 (one sentence) and their summed cost."""
+        zero = (0,) * len(TIERS) + (0.0,)
+        best: dict[int, tuple[tuple, list[tuple[int, int]]] | None] = {hi: (zero, [])}
+        for i in range(hi - 1, lo - 1, -1):
+            cand = None
+            for j in range(i + 1, min(hi, i + WINDOW_WORDS) + 1):
+                rest = best.get(j)
+                if rest is None:
+                    continue
+                c = self.burst_cost(i, j, lo, hi)
+                if c is None:
+                    continue
+                total = tuple(a + b for a, b in zip(c, rest[0]))
+                total = total[:-1] + (round(total[-1], 6),)
+                if cand is None or total < cand[0]:
+                    cand = (total, [(i, j)] + rest[1])
+            best[i] = cand
+        got = best[lo]
+        if got is None:   # unreachable: every single word has a form; kept as a guard
+            raise RuntimeError("caption construction found no form for a sentence")
+        return got
+
+
+class _WideRun(_Run):
+    """The 16:9 construction (freeze cycle 8: one mechanism for both ratios): a burst is ONE line (a 16:9 burst never
+    breaks), within CAPTION_WIDE_MAX_WORDS and inside the line (_fits_wide; a bonded group past the characters, as
+    the cycle 1-7 builder allowed a name); fuller bursts near CAPTION_WIDE_TARGET_WORDS read as sentences do. The
+    same boundary classes and tiers decide where each burst ends."""
+
+    def __init__(self, words: list[dict[str, Any]], classes: list[tuple[int, str]], max_width: int):
+        super().__init__(words, classes, _vc().FONT_SIZE)
+        self.max_width = max_width
+        self.step = None
+
+    def form(self, i: int, j: int) -> Form | None:
+        key = (i, j)
+        if key in self.forms:
+            return self.forms[key]
+        vc = self.vc
+        n = j - i
+        bonded = n > 1 and all(self.classes[q][0] >= SEAM for q in range(i, j - 1))
+        got = None
+        if n == 1 or (n <= vc.CAPTION_WIDE_MAX_WORDS
+                      and vc._fits_wide(self.raw[i:j], self.max_width,
+                                        max_chars=None if bonded else vc.CAPTION_WIDE_MAX_CHARS)):
+            got = Form("one", 0, self.size, COST_WIDE_LENGTH * abs(n - vc.CAPTION_WIDE_TARGET_WORDS))
+        self.forms[key] = got
+        return got
+
+    def on_screen(self, i: int, j: int) -> float:
+        """burst_timings for one 16:9 burst (no dwell, no whole first frame: a documentary line appears with its
+        narration)."""
+        vc = self.vc
+        if not self.timed:
+            return 99.0
+        lead = vc.CAPTION_LEAD_FRAMES / vc.VIDEO_FPS
+        ws = self.words
+        first = float(ws[i]["start"])
+        last_end = vc._word_end(ws[j - 1])
+        show = max(0.0, first - lead)
+        reveal_last = max(show, float(ws[j - 1]["start"]) - lead)
+        if j < len(ws):
+            next_first = float(ws[j]["start"])
+            next_show = max(0.0, next_first - lead)
+            hide = last_end + vc.CAPTION_PAUSE_TAIL if next_first - last_end > vc.CAPTION_PAUSE_GAP else next_show
+            hide = min(hide, next_show)
+        else:
+            next_show = None
+            hide = last_end + 0.10
+        phrase = ws[i:j]
+        need = max(vc.reading_need(phrase), vc.CAPTION_MIN_ON_SCREEN_S, vc.cps_need(phrase))
+        if hide - show < need:
+            hide = show + need if next_show is None else max(hide, min(show + need, next_show))
+        hide = max(hide, reveal_last + 0.02)
+        return hide - show
+
+
+def sentence_spans(words: list[dict[str, Any]]) -> list[tuple[int, int]]:
+    """(lo, hi) of each sentence: every new sentence starts a new burst."""
+    vc = _vc()
+    out, lo = [], 0
+    for k, w in enumerate(words):
+        word = str(w.get("word", ""))
+        if vc.TERMINAL_PUNCT.search(word) and not vc._is_abbreviation(word):
+            out.append((lo, k + 1))
+            lo = k + 1
+    if lo < len(words):
+        out.append((lo, len(words)))
+    return out
+
+
+class Trial(NamedTuple):
+    size: int
+    total: tuple          # TIERS counts and the soft cost, summed
+    cuts: list            # (i, j) of each burst
+    run: _Run
+    faulted: int          # bursts with any tier fault but a step
+
+
+def clip_size_pick(trials: list[Trial]) -> Trial:
+    """The clip's ONE size from the per-rung constructions: the largest rung at which at least CAPTION_CLIP_MAJORITY
+    of the bursts are built with no fault and at most CAPTION_FORCED_RUNG_MAX bursts step one rung under it (the
+    ruling of 2026-11-26 read on the bursts as constructed); where no rung reaches it, the rung with the fewest faulted
+    bursts, the larger on a tie."""
+    vc = _vc()
+    step = TIERS.index("step")
+    for t in trials:   # CAPTION_LADDER order: the largest first
+        if t.total[step] <= vc.CAPTION_FORCED_RUNG_MAX and t.cuts and (
+                1 - t.faulted / len(t.cuts) >= vc.CAPTION_CLIP_MAJORITY - 1e-9):
+            return t
+    return min(trials, key=lambda t: (t.faulted, t.total[step] > vc.CAPTION_FORCED_RUNG_MAX, -t.size))
+
+
+def construct(words: list[dict[str, Any]], emphasis: list[str] | None = None,
+              wide_max: int | None = None) -> tuple[list[list[dict[str, Any]]], dict[tuple, tuple], dict]:
+    """The clip's bursts, each burst's form {raw words: (kind, k, size)} and the clip's record. With `wide_max`: the
+    16:9 one-line bursts inside that plate width (_WideRun)."""
+    vc = _vc()
+    words = list(words)
+    if not words:
+        return [], {}, {"px": vc.FONT_SIZE, "rule": CONSTRUCT_RULE}
+    classes = boundary_classes(words, emphasis)
+    spans = sentence_spans(words)
+    span_of = {i: (lo, hi) for lo, hi in spans for i in range(lo, hi)}
+    step = TIERS.index("step")
+    trials = []
+    for size in ((vc.FONT_SIZE,) if wide_max is not None else vc.CAPTION_LADDER):
+        run = _Run(words, classes, size) if wide_max is None else _WideRun(words, classes, wide_max)
+        total = (0,) * len(TIERS) + (0.0,)
+        cuts: list[tuple[int, int]] = []
+        for lo, hi in spans:
+            cost, got = run.span(lo, hi)
+            total = tuple(a + b for a, b in zip(total, cost))
+            cuts += got
+        faulted = sum(any(c for n, c in enumerate(run.burst_cost(i, j, *span_of[i])[:len(TIERS)]) if n != step)
+                      for i, j in cuts)
+        trials.append(Trial(size, total, cuts, run, faulted))
+    pick = clip_size_pick(trials)
+    size, run = pick.size, pick.run
+    bursts = [words[i:j] for i, j in pick.cuts]
+    forms: dict[tuple, tuple] = {}
+    under, steps, two_line, parted, short, lone = [], [], [], [], [], []
+    for i, j in pick.cuts:
+        f = run.form(i, j)
+        raw = tuple(run.raw[i:j])
+        forms[raw] = (f.kind, f.k, f.size)
+        text = " ".join(raw[:f.k]) + " / " + " ".join(raw[f.k:]) if f.kind == "two" else " ".join(raw)
+        at = round(float(words[i].get("start", 0.0)), 2)
+        if f.tag == "step":
+            row = {"text": " ".join(vc._phrase_words(list(raw))), "px": f.size, "clip_px": size,
+                   "rule": CONSTRUCT_RULE, "why": "no legal form at the clip's size; legal one rung under"}
+            steps.append(row)
+            under.append(dict(row))
+        elif f.tag == "shrunk":
+            under.append({"text": " ".join(vc._phrase_words(list(raw))), "px": f.size})
+        if f.kind == "two":
+            two_line.append({"text": " ".join(raw), "why": ["lone_row_for_dwell" if f.lone else
+                                                            "joined" if f.joined else "phrase_rows"]})
+        if f.lone:
+            lone.append({"at": at, "text": text, "rule": CONSTRUCT_RULE,
+                         "why": "every construction without a one-word row leaves a burst under the dwell"})
+        if j < len(words):
+            cls, why = run.classes[j - 1]
+            if cls != FREE:
+                parted.append({"at": at, "text": text, "next": " ".join(run.raw[j:j + 3]),
+                               "class": CLASS_NAMES[cls], "bond": why})
+        if run.on_screen(i, j) < vc.CAPTION_SPLIT_MIN_S - 1e-6:
+            short.append({"at": at, "text": text, "on_screen_s": round(run.on_screen(i, j), 2)})
+    record = {"px": size, "rule": CONSTRUCT_RULE,
+              "trials": {str(t.size): {**{name: t.total[n] for n, name in enumerate(TIERS)},
+                                       "soft": round(t.total[-1], 2), "bursts": len(t.cuts), "faulted": t.faulted}
+                         for t in trials},
+              "under": under, "steps": steps, "two_line": two_line, "parted": parted, "short": short,
+              "lone_row_for_dwell": lone}
+    return bursts, forms, record

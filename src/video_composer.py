@@ -2225,6 +2225,10 @@ CAPTION_MISFIT_OWN_SIZE = False
 # (_capacity_pass), and the clip's size is chosen on the bursts as built for each rung (_clip_size_capacity)
 CAPTION_CAPACITY_AWARE = True
 CAPTION_EARLY_RECORD_S = 0.25   # s: a word on screen this long before it is heard is recorded (hook_whole_early)
+# Freeze cycle 8 (captype; operator decision 2026-12-01, redesign by construction): the 9:16 bursts and their rows are
+# built phrases first (src/caption_construct.py): no row fault is formed, so none is repaired. False: the cycle 1-7
+# builder and its repair passes (kept as the measured alternative and for the revert test).
+CAPTION_PHRASE_FIRST = True
 CAPTION_SIZE_AFTER_RUNS = False   # measured alternative: the size judged on the bursts after the run re-cut
 CLIP_RULE = ("one caption size per clip (lander ruling 2026-11-26): the largest ladder size at which at least "
              "nine in ten of its bursts set on their legal lines; a burst that fits one line at that size is one "
@@ -3825,6 +3829,12 @@ def caption_phrases(words: list[dict[str, Any]], emphasis: list[str] | None = No
     `line_split`. A 16:9 burst is one line, so its line ends are its burst ends (_never_end_repair)."""
     if widescreen:
         wide_max = max_width if max_width is not None else min(int(1920 * 0.75), CAPTION_WIDE_MAX_PLATE)
+        if CAPTION_PHRASE_FIRST:   # freeze cycle 8: the same construction, one line a burst
+            from .caption_construct import construct
+            out = construct(words, emphasis, wide_max=wide_max)[0]
+            if [w for p in out for w in p] != list(words):
+                raise RuntimeError("caption construction lost or reordered a word")
+            return out
         base = round4_burst_cuts(words, emphasis, True, wide_max)
         units = unit_links(words)   # lane C cycle 1 (N2): a figure and its unit hold on every path
         # lane C cycle 3: a figure group one burst holds is a bond the base never loosens
@@ -3853,6 +3863,8 @@ def caption_phrases(words: list[dict[str, Any]], emphasis: list[str] | None = No
         return phrases
     _joined_raws().clear()   # freeze cycle 5: the last clip's forms never reach this clip's phrase builder
     _joined.clip = None
+    if CAPTION_PHRASE_FIRST:
+        return _construct_reel(words, emphasis)
     base = round4_burst_cuts(words, emphasis)
     units = unit_links(words)   # lane C cycle 1 (N2): MORE THAN 590 SQUARE FEET is one value, never cut
     # lane C cycle 3 (lander ruling): a figure group is a bond: one the Reel can set (one line, or two lines each
@@ -3936,6 +3948,24 @@ def caption_phrases(words: list[dict[str, Any]], emphasis: list[str] | None = No
         bond_extra.extend({"text": " ".join(w["word"] for w in p), "removed": "lone_group_tail",
                            "was": " ".join(w["word"] for w in p[:-1]) + " | " + p[-1]["word"]}
                           for p in out if figure_group_tail_extra(p))
+    return out
+
+
+def _construct_reel(words: list[dict[str, Any]], emphasis: list[str] | None) -> list[list[dict[str, Any]]]:
+    """Freeze cycle 8 (CAPTION_PHRASE_FIRST): the clip's 9:16 bursts, its one size and every burst's form, built
+    phrases first (caption_construct.construct); the forms and the size record are the clip's own (clip_forms,
+    _clip_state), as _clip_fit set them for the cycle 1-7 builder."""
+    from .caption_construct import construct
+    out, forms, rec = construct(words, emphasis)
+    box = _joined_raws()
+    box.clear()
+    box.update(forms)
+    _joined.clip = {"px": rec["px"], "shares": {}, "majority": CAPTION_CLIP_MAJORITY, "under": rec["under"],
+                    "no_legal_form": [], "rule": CLIP_RULE, "forced_rung": rec["steps"], "row_rung": [],
+                    "row_rule": ROW_RULE, "rows": _row_record(out, box), "two_line": rec["two_line"],
+                    "construct": rec}
+    if [w for p in out for w in p] != list(words):
+        raise RuntimeError("caption construction lost or reordered a word")
     return out
 
 
@@ -6012,6 +6042,13 @@ def accent_plan(words: list[dict[str, Any]], terms: list[str] | None) -> tuple[s
         for i in [i for i, w in enumerate(words) if any(c.isdigit() for c in w["word"])][:2]:
             lo, hi = figure_span(i, i)
             spans.append((lo, hi, None))
+    # freeze cycle 8 (panel 9 TY-R7-ACCENT, ruling R8-8 "every mention"): a key term's proper name is gold at every
+    # mention, the name alone included (KÖNIGSBERG CASTLE gold, then KÖNIGSBERG. bone switched the accent within one
+    # clip): each capitalised content word of a term's mentions is gold wherever the narration capitalises it
+    named = {tokens[j] for lo, hi, fig in spans if fig is False for j in range(lo, hi + 1)
+             if _capitalised(raw[j]) and tokens[j] not in FUNCTION_WORDS and not any(c.isdigit() for c in raw[j])}
+    held = {j for lo, hi, _ in spans for j in range(lo, hi + 1)}
+    spans += [(i, i, False) for i in range(n) if i not in held and tokens[i] in named and _capitalised(raw[i])]
     # freeze cycle 7 (panel 8 item 3, operator ruling R8 #8): every stated quantity is gold, by the ONE ruling-8 scope
     # every other surface draws (figures.quantity_spans: the number with its span, scale word and unit; never its
     # hedge, dimension word or any other word), read sentence by sentence; a figure key term is gold by that same
@@ -7904,6 +7941,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     # and the drawn rows that still leave a function word or a short word alone
                     "row_rung": list(clip.get("row_rung") or []), "rows": dict(clip.get("rows") or {}),
                     "row_rule": clip.get("row_rule", ROW_RULE)}
+                if clip.get("construct"):   # freeze cycle 8: the construction's own record (trials, parted, short)
+                    rates["clip_size"]["construct"] = clip["construct"]
             else:
                 clip_px = caption_clip_size(fits)
                 held = [min(f, clip_px) for f in fits]

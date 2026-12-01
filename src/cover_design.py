@@ -441,13 +441,14 @@ def _lockup(measure, copy, width, size, single_gold=True):
 def _best_balance(measure, got, width_at, width):
     """Freeze cycle 8 (captype item 2, panel 9 TY-R3-BREAK: THE ROOM / STOLEN IN 36 HOURS at balance 0.50 where THE ROOM
     STOLEN / IN 36 HOURS, 0.66, is legal at the same size): a stacked two-field lockup whose rows balance under
-    heading.balance_min yields to the same words set as ONE heading at the same size and row count (one_heading: the
+    heading.balance_min (two rows: the field seam's own form) yields to the same words set as ONE heading at the same
+    size on two rows (one_heading: the
     engine's legal breaks, the payoff gold from the copy's field seam) when that form balances better; recorded
     (form "one heading", best_balance). Else the stack stands as it was."""
     from .brand_system import SPEC
     out, rec = got
     rows, widths = _stack_rows(measure, out)
-    if len(rows) < 2 or max(widths) <= 0:
+    if len(rows) != 2 or max(widths) <= 0:   # two rows only: a three-row reshuffle re-cuts the copy's phrases
         return got
     bal = min(widths) / max(widths)
     if bal >= SPEC["heading.balance_min"]:

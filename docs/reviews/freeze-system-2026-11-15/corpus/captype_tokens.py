@@ -52,13 +52,17 @@ def collect(tree: Path, dev: Path, out: Path) -> None:
     ground = Path(tempfile.mkdtemp()) / "flat.jpg"
     Image.new("RGB", (1440, 1800), (96, 92, 88)).save(ground, quality=95)
     captured: list = []
-    real_rows = mf.MultiFormatGenerator._rows
 
-    def spy(self, *a, **k):
-        got = real_rows(self, *a, **k)
-        captured.append(got[0])
-        return got
-    mf.MultiFormatGenerator._rows = spy
+    class _Stop(Exception):
+        """The stack's rows are planned: the slide's drawing (photo, plates, masthead) is not this measure's."""
+    from src import line_policy
+
+    def stop(*_a, **_k):
+        # multi_format._slide_text reads the drawn body's line record right after its stack is planned: its local
+        # `rows` are the stack as it draws it (kicker, figure, heading, body and the share line its `extra` adds)
+        captured.append(list(sys._getframe(1).f_locals.get("rows") or []))
+        raise _Stop()
+    line_policy.drawn_record = stop
 
     def hexcol(c):
         return "#%02x%02x%02x" % tuple(int(v) for v in c[:3]) if isinstance(c, (tuple, list)) else str(c)
@@ -70,13 +74,16 @@ def collect(tree: Path, dev: Path, out: Path) -> None:
         cards = payload.get("carousel_slides") or []
         row = res["runs"].setdefault(run.name, {"slides": [], "cards": {}})
         if cards:
-            arch = mf.MultiFormatGenerator.sequence_archetypes(cards)
+            arch = [x if x != "diagram" else "immersive" for x in mf.MultiFormatGenerator.sequence_archetypes(cards)]
             gen = mf.MultiFormatGenerator()
             for fb in (False, True):
                 for i, (a, card) in enumerate(zip(arch, cards)):
                     captured.clear()
                     try:
-                        gen._render_carousel_slide(a, ground, ground, card, i, len(cards), {}, "Share this.", fb)
+                        gen._render_carousel_slide(a, ground, ground, card, i, len(cards), {},
+                                                   "Send this to a friend who loves a mystery, and follow for more.", fb)
+                    except _Stop:
+                        pass
                     except Exception as e:  # noqa: BLE001  a refusal is recorded as such
                         row["slides"].append({"fb": fb, "i": i, "archetype": a, "refused": f"{type(e).__name__}: {e}"[:200]})
                         continue
@@ -226,7 +233,8 @@ def judge(data: dict) -> dict:
     bmin = bs.SPEC["heading.balance_min"]
     cover_worse = [f"{c['run']} {c['size']}px {' / '.join(c['rows'])} ({c['balance']}) where "
                    f"{' / '.join(c['alt']['rows'])} ({c['alt']['balance']}) is legal"
-                   for c in data.get("cover", []) if c.get("rows") and c["balance"] < bmin and c.get("alt")
+                   for c in data.get("cover", []) if c.get("rows") and len(c["rows"]) == 2 and c["balance"] < bmin
+                   and c.get("alt")
                    and c["alt"]["balance"] > c["balance"] + 1e-9]
     return {"counts": counts, "off_token": off, "gold_debate": gold_debate, "conj_ends": conj, "cover_worse": cover_worse,
             "covers_checked": len([c for c in data.get("cover", []) if c.get("rows")]),

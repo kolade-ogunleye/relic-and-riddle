@@ -156,6 +156,8 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Any
 
+from .refusal import LayoutError
+
 CANVASES: Mapping[str, tuple[int, int]] = MappingProxyType({
     "tall": (1080, 1920), "carousel": (1440, 1800), "wide": (1920, 1080)})
 
@@ -1134,3 +1136,112 @@ def _validate(family: str, px_scale: float, cap: float) -> tuple[str, ...]:
             fails.append(f"{line['surface']}: {line['text']!r} does not set in {n} line(s) of {w} px at "
                          f"{size_of(floor)} (display {family}, cap {cap:.3f})")
     return tuple(fails)
+
+
+# ------------------------------------------------------------------------------------------------ type tokens at render
+# Freeze cycle 8 (stream captype, item 2; panel 9 class 4, TY-R5-STAT / TY-R5-CTA / TY-D1): a size, colour or role that
+# is not in the token table is REFUSED, with a recorded reason, instead of drawn. A renderer asks for its type by ROLE
+# (typography.role_font: the role, the canvas class and the tier), so its size can only be a tier of TYPE /
+# TYPE_FALLBACK (the figure role: FIGURE_STEPS), scaled by the frame's width over its canvas class's; the font it gets
+# carries its role, and every draw of it (font_engine.FeaturedFont.getmask2, the one rasteriser every still surface
+# draws through) checks it again. A colour is checked against the role's palette roles (ROLE_COLOURS) and the accent
+# rule (an interior heading is bone but for a stated quantity's run). Where a size is a DECLARED exception it is named
+# here with its rule (DECLARED_SIZES), never silently allowed.
+TOKEN_RULE = ("type tokens at render (freeze cycle 8, captype item 2, 2026-12-01): a role's size is one of its token "
+              "tiers on its canvas (TYPE, TYPE_FALLBACK; the figure: FIGURE_STEPS), its colour one of its palette roles; "
+              "anything else is refused, with this rule and the role, size and colour asked for, and not drawn")
+ROLE_COLOURS: Mapping[str, tuple[str, ...]] = MappingProxyType({
+    # palette roles a role may be drawn in (a ladder step a plate or halo may take: INK on a light ground)
+    "display_xl": ("BONE", "GOLD", "INK"),   # a lockup: its payoff run gold (ACCENT_RULE)
+    "display_l": ("BONE", "INK"),            # an interior heading: bone (a stated quantity's run is the figure role)
+    "display_m": ("BONE", "INK"),            # the debate / CTA / card title: an interior heading (row 13, cycle 8)
+    "figure": ("GOLD", "BONE", "INK"),       # figure.colour; bone only on the gold-on-gold fallback
+    "kicker": ("GOLD", "BONE", "INK"),       # kicker.colour, then the ladder's colour steps
+    "body": ("BONE", "INK"),
+    "label": ("BONE", "INK", "GOLD"),
+    "data_label": ("BONE", "INK", "SCALE_LINE", "STONE_LT"),
+    "credit": ("BONE", "INK", "STONE_LT"),
+})
+# Declared exceptions (a size off the tiers that is ruled and recorded where drawn): name -> (rule, canvas, lowest,
+# highest), px of the canvas class (the carousel's in its 1440 px, as TYPE). Only the caller naming it may use it.
+DECLARED_SIZES: Mapping[str, tuple[str, str, float, float]] = MappingProxyType({
+    # a display heading's recorded last resort (src/heading.py set_heading: under its tiers, valid forms only, the form
+    # recorded off_ladder on the slide): the carousel cover under display_xl (7 of 52 real covers, SPEC
+    # heading.cover_over_interior's note) and a content heading under display_l's fallback; never refused for it
+    "display_xl.last_resort": ("heading engine last resort (off_ladder, recorded)", "carousel", 72 * 4 / 3, 150 * 4 / 3),
+    "display_l.last_resort": ("heading engine last resort (off_ladder, recorded)", "carousel", 124 * 0.6 * 4 / 3,
+                              138 * 4 / 3),
+    "display_m.last_resort": ("heading engine last resort (off_ladder, recorded)", "carousel", 96 * 0.6 * 4 / 3,
+                              112 * 4 / 3),
+    # freeze cycle 8: a carousel stat figure no FIGURE_STEPS step holds, with its unit beside it, stacked beside it or
+    # under it ("145,000–29,000 YEARS AGO", "7,000–10,000 YEARS" on 1216 px): two declared steps under the ladder's
+    # foot (140, 120 design px), recorded on the stat row; under them the slide is refused
+    "figure.long_span": ("the stat figure's declared long-span steps (140, 120 design px, recorded)", "carousel",
+                         120 * 4 / 3, 140 * 4 / 3),
+})
+
+
+class TokenRefused(LayoutError):
+    """A type role asked for off its token tiers, or in a colour its role does not take (TOKEN_RULE): the one refusal
+    type, recorded by the surface's caller, never drawn."""
+
+
+def role_sizes(role: str, canvas: str, width: float | None = None) -> tuple[float, ...]:
+    """The sizes `role` may be drawn at on `canvas`, in px of a frame `width` wide (default the canvas class's own
+    width): its TYPE size, its TYPE_FALLBACK tier, and for the figure role every FIGURE_STEPS step (reference design px,
+    the carousel's x 4/3 as TYPE's). Largest first. KeyError for a role the canvas does not use."""
+    w0 = CANVASES[canvas][0]
+    k = (float(width) if width else w0) / w0
+    head = TYPE[canvas][role]
+    if head is None:
+        raise KeyError(f"{role} is not used on {canvas}")
+    sizes = {float(head)}
+    if role in TYPE_FALLBACK[canvas]:
+        sizes.add(float(TYPE_FALLBACK[canvas][role]))
+    if role == "figure":
+        unit = float(head) / FIGURE_STEPS[0]
+        sizes |= {s * unit for s in FIGURE_STEPS}
+    return tuple(sorted((round(s * k, 3) for s in sizes), reverse=True))
+
+
+def role_px(role: str, canvas: str, tier: int = 0, width: float | None = None) -> float:
+    """The size of `role` at `tier` (0 its TYPE size, 1 its fallback, ...; past the last tier, the last) on `canvas`."""
+    sizes = role_sizes(role, canvas, width)
+    return sizes[min(max(0, int(tier)), len(sizes) - 1)]
+
+
+def token_problem(role: str, canvas: str, px: float, width: float | None = None, colour: Any = None,
+                  declared: str | None = None) -> str:
+    """"" when `role` at `px` (and `colour`, an RGB or a palette role name) is on the token table; else why not."""
+    base = role.split(".", 1)[0]
+    try:
+        sizes = role_sizes(base, canvas, width)
+    except KeyError as e:
+        return f"role {role!r} has no token on the {canvas} canvas ({e})"
+    if not any(abs(float(px) - s) <= 0.51 for s in sizes):
+        rule = DECLARED_SIZES.get(declared or "")
+        k = (float(width) if width else CANVASES[canvas][0]) / CANVASES[canvas][0]
+        if not (rule and rule[1] == canvas and rule[2] * k - 0.51 <= float(px) <= rule[3] * k + 0.51):
+            return (f"{role} at {float(px):.2f} px is off its token tiers on the {canvas} canvas "
+                    f"({', '.join(f'{s:g}' for s in sizes)} px)")
+    if colour is not None:
+        allowed = ROLE_COLOURS.get(base)
+        if allowed is not None:
+            from . import brand
+            names = {n: tuple(int(v) for v in getattr(brand, n)[:3]) for n in allowed if hasattr(brand, n)}
+            rgb = tuple(int(v) for v in colour[:3]) if isinstance(colour, (tuple, list)) else None
+            if isinstance(colour, str) and colour not in allowed:
+                return f"{role} in {colour} is not one of its colours ({', '.join(allowed)})"
+            if rgb is not None and rgb not in names.values():
+                return (f"{role} in #{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x} is not one of its colours "
+                        f"({', '.join(allowed)})")
+    return ""
+
+
+def check_type(role: str, canvas: str, px: float, width: float | None = None, colour: Any = None,
+               surface: str = "", declared: str | None = None) -> None:
+    """Raises TokenRefused (a LayoutError: the surface records it, nothing is drawn) when token_problem has a reason."""
+    why = token_problem(role, canvas, px, width, colour, declared)
+    if why:
+        from .refusal import refuse
+        raise refuse(surface or "type", "type.token", f"{why} ({TOKEN_RULE})", TokenRefused)

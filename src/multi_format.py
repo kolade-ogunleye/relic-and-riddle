@@ -31,6 +31,7 @@ from .brand_system import (
 from .config import VIDEO_HEIGHT, VIDEO_WIDTH
 from .font_engine import GlyphRefused, choose_face, surface
 from .heading import (
+    FIGURE as FIGURE_ROLE,
     GOLD_ROLES,
     Form,
     field_runs,
@@ -41,6 +42,7 @@ from .heading import (
 )
 from .typography import (
     LayoutError,
+    role_font,
     TextFitError,
     cap_height,
     cover_crop,
@@ -1985,6 +1987,11 @@ class MultiFormatGenerator:
         px.s, px.exact = s, exact
         return px
 
+    @classmethod
+    def _canvas_w(cls, px) -> float:
+        """The canvas width a px function (_px) draws at: the design width x its scale."""
+        return cls.CAROUSEL_DESIGN_W * getattr(px, "s", 1.0)
+
     @staticmethod
     def _fit_text(d, text: str, family: str, size: int, width: int, max_lines: int, min_size: int, px=round,
                   trial=False, **kw):
@@ -2319,6 +2326,7 @@ class MultiFormatGenerator:
     # from each side, plus a 45 design px (60) gutter: the text column is x 180-1260 on the 1440 slide (round 4).
     FB_COVER_MARGIN = 135
     SPLIT_PHOTO_H = 675
+    STAT_PHOTO_KEEP = 2 / 3   # freeze cycle 8: the share of the split photo window a stat slide's stack never rises into
 
     def _stack(self, im: Image.Image, lay, rows: list[dict[str, Any]], x: int, bottom: int, plates: dict[str, list]):
         """Draws `rows` (each {"name", "text", "font", "fill", "y": its baseline relative to the stack's top,
@@ -2625,17 +2633,31 @@ class MultiFormatGenerator:
                 form.tier = None if form.tier is None else form.tier + tier
                 form.record["deck_tier"] = tier
         elif two_tone is True:
-            form = set_heading(heading, measure, design_w, (design["display_m"] * scale, fallback["display_m"] * scale),
-                               lockup=True, extra_lines=3, last_resort_floor=round(fallback["display_m"] * scale * 0.9),
-                               final_floor=h_spec[1] * scale)
+            # freeze cycle 8 (captype item 2, panel 9 TY-R5-CTA: Aswan 07 at 0.92 x display_m, 137 px): the debate /
+            # CTA heading on display_m's two tiers, never the stack's scale (a stack that needs more room takes the
+            # fallback tier first: tier 1 from its second scale)
+            tiers = (design["display_m"], fallback["display_m"])[0 if scale >= 1.0 else 1:]
+            form = set_heading(heading, measure, design_w, tiers, lockup=True, extra_lines=3,
+                               last_resort_floor=round(fallback["display_m"] * 0.9), final_floor=fallback["display_m"] * 0.6)
         else:
-            size = h_spec[0] * scale
-            while form is None and size >= h_spec[1] * scale:
-                form = set_heading(heading, measure, design_w, (size,))
-                size -= 2
+            # freeze cycle 8 (captype item 2, panel 9 TY-B1: the colossal-stat heading on its own 84 .. 52 px steps,
+            # x the stack's scale): the stat slide's heading is display_m at its fallback tier (96 design px, 128 on
+            # 1440: under the figure it names, on the ladder), the one engine's valid forms, its recorded last resort
+            form = set_heading(heading, measure, design_w, (fallback["display_m"],), extra_lines=3,
+                               last_resort_floor=round(fallback["display_m"] * 0.9), final_floor=fallback["display_m"] * 0.6)
         if form is None:
             raise TextFitError(heading, [heading], get_font(brand.DISPLAY_FONT, h_spec[0]), int(design_w), 2)
-        return form, get_font(brand.DISPLAY_FONT, getattr(px, "exact", px)(form.size))
+        role = ("display_xl" if two_tone is True and h_spec[0] >= design["display_xl"]
+                else "display_l" if content else "display_m")
+        canvas_px = getattr(px, "exact", px)(form.size)
+        declared = f"{role}.last_resort" if form.record.get("off_ladder") else None
+        if content and getattr(_render_state, "tile_px", None) and form.record.get("collage_tile_px"):
+            # the Facebook collage's second tile: its own display step (lane D cycle 3), whichever display role's
+            role = next((r for r in ("display_l", "display_m", "display_xl")
+                         if any(abs(canvas_px - z) <= 0.51 for z in brand_system.role_sizes(r, "carousel",
+                                                                                           self._canvas_w(px)))), role)
+        return form, role_font(brand.DISPLAY_FONT, role, "carousel", px=canvas_px, width=self._canvas_w(px),
+                               surface=f"carousel heading ({role})", declared=declared)
 
     def _rows(self, d, px, heading: str, body: str, width: int, kicker: str = "", stat: str = "", h_spec=(112, 60),
               b_lines: int = 3, two_tone: bool | str = False, scale: float = 1.0, body_spec=None,
@@ -2650,7 +2672,10 @@ class MultiFormatGenerator:
         rows, y, short = [], 0, []
         if kicker:
             # F20: the one kicker (its size per canvas from the ladder, its gap the kicker.gap token)
-            fk = get_font(brand.TEXT_FONT, fx(type_px("kicker", "carousel") * 3 / 4 * scale), weight=tok("kicker.weight"))
+            # freeze cycle 8 (captype item 2): the kicker's one token (the carousel has no kicker fallback tier); the
+            # stack's fit scale no longer reaches it (panel 9: a kicker at 0.92 x its token on a CTA slide)
+            fk = role_font(brand.TEXT_FONT, "kicker", "carousel", 0, self._canvas_w(px), weight=tok("kicker.weight"),
+                           surface="carousel kicker")
             text, ks = _fit_kicker(kicker, fk, width)
             y += cap_height(fk)
             rows.append({"name": "kicker", "text": text, "font": fk, "fill": colour_of("kicker.colour"), "y": y,
@@ -2667,35 +2692,68 @@ class MultiFormatGenerator:
             # word of its own, the body's (`referent`, "EXTERNAL DIAMETER") takes the dimension word's place after the
             # unit, in bone (a long one sets as the two-line lockup beside the figure, below)
             unit = " ".join(x for x in (unit_g, tail or referent) if x)
-            size, stacked = 225 * scale, []
-            while True:
-                fs, fu = get_font(brand.DISPLAY_FONT, fx(size)), get_font(brand.DISPLAY_FONT, fx(max(40, size * 0.42)))
-                w = d.textlength(num, font=fs) + (px(18) + d.textlength(unit, font=fu) if unit else 0)
-                if w <= width or size <= 96:
+            # Freeze cycle 8 (captype item 2, panel 9 TY-R5-STAT: the figure drew at 225 design px, cap 262 on 1440,
+            # against the carousel figure token 400): the number takes the figure role's steps (brand_system
+            # role_sizes: TYPE carousel figure, then FIGURE_STEPS x 4/3), the largest whose figure and unit fit the
+            # measure, inline, else with a multi-word unit stacked beside it; the stack's fit scale starts it one step
+            # down (a stack that does not clear the key area at its first scale). None fits: refused (TextFitError),
+            # never a size between steps. The unit beside the number is derived from it (0.42, stacked 0.3: declared).
+            cw_ = self._canvas_w(px)
+            # the stack's fit scale steps the figure down its ladder, one step per scale (1.0, 0.92, 0.84, ...)
+            steps = brand_system.role_sizes("figure", "carousel", cw_)
+            steps = steps[min(len(steps) - 1, max(0, round((1.0 - scale) / 0.08))):]
+            halves = [h for h in split_balanced(unit) if h] if unit and len(unit.split()) > 1 else []
+            stacked, fs, fu = [], None, None
+            for step in steps:
+                f_num = role_font(brand.DISPLAY_FONT, "figure", "carousel", px=step, width=cw_, surface="stat figure")
+                f_unit = get_font(brand.DISPLAY_FONT, max(fx(40), step * 0.42))
+                if d.textlength(num, font=f_num) + (px(18) + d.textlength(unit, font=f_unit) if unit else 0) <= width:
+                    fs, fu = f_num, f_unit
                     break
-                if unit and len(unit.split()) > 1 and size <= 170 * scale:
+                if halves:
                     # A long unit ("MILLION YEARS AGO") is set as a two-line lockup beside the figure, its foot on the
                     # figure's baseline, rather than shrinking the figure or adding a row under it (round 3).
-                    size = 225 * scale
-                    while size > 96:
-                        fs = get_font(brand.DISPLAY_FONT, fx(size))
-                        fu = get_font(brand.DISPLAY_FONT, fx(max(40, size * 0.3)))
-                        halves = [h for h in split_balanced(unit) if h]
-                        lw = max(d.textlength(h, font=fu) for h in halves)
-                        if d.textlength(num, font=fs) + px(22) + lw <= width:
-                            stacked = halves
-                            break
-                        size -= 6
+                    f_unit = get_font(brand.DISPLAY_FONT, max(fx(40), step * 0.3))
+                    if d.textlength(num, font=f_num) + px(22) + max(d.textlength(h, font=f_unit) for h in halves) <= width:
+                        fs, fu, stacked = f_num, f_unit, halves
+                        break
+            under, declared = False, None
+            if fs is None and unit:
+                # freeze cycle 8: a figure too long for its unit beside it at every step ("145,000–29,000 YEARS AGO",
+                # "7,000–10,000 YEARS": base fitted them under the figure steps, at 129-147 design px) sets its unit on
+                # its own row under the number, the number at the largest step it fits alone: a designed form, never
+                # a size between steps
+                for step in steps:
+                    f_num = role_font(brand.DISPLAY_FONT, "figure", "carousel", px=step, width=cw_, surface="stat figure")
+                    f_unit = get_font(brand.DISPLAY_FONT, max(fx(40), step * 0.3))
+                    if d.textlength(num, font=f_num) <= width and d.textlength(unit, font=f_unit) <= width:
+                        fs, fu, under = f_num, f_unit, True
+                        break
+            for step in ((140 * 4 / 3 * cw_ / 1440, 120 * 4 / 3 * cw_ / 1440) if fs is None else ()):
+                # the declared long-span steps (brand_system DECLARED_SIZES "figure.long_span"): inline, else stacked
+                f_num = role_font(brand.DISPLAY_FONT, "figure", "carousel", px=step, width=cw_,
+                                  surface="stat figure", declared="figure.long_span")
+                f_unit = get_font(brand.DISPLAY_FONT, max(fx(40), step * 0.42))
+                if d.textlength(num, font=f_num) + (px(18) + d.textlength(unit, font=f_unit) if unit else 0) <= width:
+                    fs, fu, declared = f_num, f_unit, "figure.long_span"
                     break
-                size -= 6
+                f_unit = get_font(brand.DISPLAY_FONT, max(fx(40), step * 0.3))
+                if halves and d.textlength(num, font=f_num) + px(22) + max(
+                        d.textlength(h, font=f_unit) for h in halves) <= width:
+                    fs, fu, stacked, declared = f_num, f_unit, halves, "figure.long_span"
+                    break
+            if fs is None:
+                raise TextFitError(stat, [stat], get_font(brand.DISPLAY_FONT, fx(225)), int(width), 1)
+            size = fs.size / getattr(px, "s", 1.0)   # design px (the hedge's size and the gaps below read it)
             gold = figure_colour()
             if hedge:
-                fq = fu if not stacked else get_font(brand.DISPLAY_FONT, fx(max(40, size * 0.42)))
+                fq = fu if not stacked else get_font(brand.DISPLAY_FONT, max(fx(40), fs.size * 0.42))
                 y += cap_height(fq)
                 rows.append({"name": "stat", "text": hedge, "font": fq, "fill": brand.BONE, "y": y, "part": "hedge"})
                 y += round(cap_height(fq) * 0.6)
             y += cap_height(fs)
-            rows.append({"name": "stat", "text": num, "font": fs, "fill": gold, "y": y, "part": "number"})
+            rows.append({"name": "stat", "text": num, "font": fs, "fill": gold, "y": y, "part": "number",
+                         **({"declared": declared} if declared else {})})
 
             def unit_rows(line: str, x: int, yy: int, offset: int) -> None:
                 """One unit line in its runs: the unit gold, the dimension word bone (ruling 8)."""
@@ -2710,6 +2768,9 @@ class MultiFormatGenerator:
                 for j, half in enumerate(stacked):
                     unit_rows(half, ux, y - (len(stacked) - 1 - j) * step, done)
                     done += len(half.split())
+            elif unit and under:
+                y += round(cap_height(fu) * 1.6)
+                unit_rows(unit, 0, y, 0)
             elif unit:
                 unit_rows(unit, int(d.textlength(num, font=fs)) + px(18), y, 0)
             y += px(30 * scale)
@@ -2735,8 +2796,12 @@ class MultiFormatGenerator:
             y += ch if j == 0 else round(ch * brand_system.SPEC["lead.display"])
             x = 0
             for text, role in line_runs:
+                # freeze cycle 8 (captype item 2, panel 9 TY-D1): the payoff accent is a LOCKUP's (the cover); the
+                # debate / CTA heading is an interior heading (row 13): bone, but for a stated quantity's run
+                gold = role == FIGURE_ROLE or (role in GOLD_ROLES and getattr(font_h, "_rr_role", ("",))[0]
+                                               == "display_xl")
                 rows.append({"name": "heading", "text": text, "font": font_h,
-                             "fill": brand.GOLD if role in GOLD_ROLES else brand.BONE, "y": y, "x": x})
+                             "fill": brand.GOLD if gold else brand.BONE, "y": y, "x": x})
                 x += round(d.textlength(text + " ", font=font_h))
         if body.strip():
             # cycle 0 round 4: on a content slide the body keeps the deck's one body size (TYPE carousel body): the
@@ -2769,7 +2834,7 @@ class MultiFormatGenerator:
     def _slide_text(self, im: Image.Image, lay, cw: int, chh: int, heading: str, body: str, kicker: str = "",
                     stat: str = "", full: bool = True, two_tone: bool | str = False, tight: bool = False, b_lines: int = 3,
                     h_spec=(112, 60), extra=None, content: bool = False, deep: bool = False,
-                    margin: int | None = None, referent: str = ""):
+                    margin: int | None = None, referent: str = "", top: int | None = None):
         """Plans a slide's stack at the largest scale whose top clears KEY_TOP, its foot on the shared line; on a
         content slide (`content`) the kicker and the heading sit on the deck's fixed baselines
         (_content_baselines) while the stack fits them. Shades behind it (a full-bleed photo) and draws it.
@@ -2859,7 +2924,7 @@ class MultiFormatGenerator:
                     return rows, short
                 low = max(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[3] for r in drawn)
                 high = min(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[1] for r in drawn)
-                if bottom - (low - high) >= px(self.KEY_TOP):
+                if bottom - (low - high) >= px(self.KEY_TOP if top is None else max(self.KEY_TOP, top)):
                     return rows, short
             log.warning("Carousel slide text taller than the key area at its smallest scale: %.60s", heading)
             return rows, short
@@ -3050,8 +3115,13 @@ class MultiFormatGenerator:
                 lay.meta["stat_figure"]["referent_missing"] = ("the body names no dimension for this length: "
                                                               + figures.REFERENT_RULE)
         tag = self._tag(self._get_card_category(card, "colossal_stat"), index)
+        # freeze cycle 8 (captype item 2): the figure now takes its token steps (up to 400 px on 1440), so the stack
+        # keeps out of the upper two thirds of the split's photo window (STAT_PHOTO_KEEP), where _fill centres the
+        # picture: a stack taller than that takes the next scale, which steps the figure (and the body) down a tier
+        facebook = bool(getattr(_render_state, "facebook", False))
+        keep = round((self.SPLIT_PHOTO_H_FB if facebook else self.SPLIT_PHOTO_H) * self.STAT_PHOTO_KEEP)
         return self._slide_text(im, lay, cw, chh, heading, body, kicker=tag, stat=stat, full=False, tight=tight,
-                                b_lines=3, h_spec=(84, 52), referent=referent)   # its figure leads: bottom-aligned
+                                b_lines=3, h_spec=(84, 52), referent=referent, top=keep)   # its figure leads
 
     def _render_debate(self, photo: Path, card: dict[str, Any], index: int, total: int, cw: int, chh: int, poll: dict[str, Any], f_small,
                        share: str = "", lay=None, tight: bool = False) -> Image.Image:
@@ -3068,7 +3138,10 @@ class MultiFormatGenerator:
         def with_share(rows, scale):
             if not share:
                 return rows
-            lines, f_share, sh_short = self._fit_text(d, share, brand.TEXT_FONT, int(36 * scale), width, 2, 28, px=px,
+            # freeze cycle 8 (captype item 2): the share line is body copy at the stack's body tier (BODY_SPEC: TYPE
+            # carousel body, its one fallback), never 36 x the stack's scale fitted down to 28
+            share_px = self.BODY_SPEC[0] if scale >= 1.0 else self.BODY_SPEC[1]
+            lines, f_share, sh_short = self._fit_text(d, share, brand.TEXT_FONT, share_px, width, 2, share_px, px=px,
                                                       weight=SHARE_WEIGHT)
             # Round 4 (2026-11-02): the ask one weight above the question (SHARE_WEIGHT), a second voice, and
             # a full body line of air above its gold rule (at one weight and 46 px the two read as one block).

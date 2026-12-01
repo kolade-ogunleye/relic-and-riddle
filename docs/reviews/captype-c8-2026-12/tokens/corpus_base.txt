@@ -1,0 +1,131 @@
+off_token: run_gol_gumbaz_whispering_gallery_1793278143 ig 02 colossal_stat stat_number '44' 300.0
+off_token: run_gol_gumbaz_whispering_gallery_1793278143 fb 02 colossal_stat stat_number '44' 300.0
+off_token: run_nazca_lines_runway_paradox_1792961797 ig 05 colossal_stat stat_number '134' 300.0
+off_token: run_nazca_lines_runway_paradox_1792961797 fb 05 colossal_stat stat_number '134' 300.0
+off_token: run_richat_structure_sahara_eye_1792737039_short ig 04 colossal_stat stat_number '94–104' 300.0
+off_token: run_richat_structure_sahara_eye_1792737039_short fb 04 colossal_stat stat_number '94–104' 300.0
+off_token: run_richat_structure_sahara_eye_1792778206 ig 05 colossal_stat stat_number '94–104' 300.0
+off_token: run_richat_structure_sahara_eye_1792778206 fb 05 colossal_stat stat_number '94–104' 300.0
+off_token: run_richat_structure_sahara_eye_1793272675 ig 05 colossal_stat stat_number '94–104' 300.0
+off_token: run_richat_structure_sahara_eye_1793272675 fb 05 colossal_stat stat_number '94–104' 300.0
+off_token: run_richat_structure_sahara_eye_1793468053 ig 05 colossal_stat stat_number '94–104' 300.0
+off_token: run_richat_structure_sahara_eye_1793468053 ig 06 colossal_stat stat_number '145,000–29,000' 172.0
+off_token: run_richat_structure_sahara_eye_1793468053 fb 05 colossal_stat stat_number '94–104' 300.0
+off_token: run_richat_structure_sahara_eye_1793468053 fb 06 colossal_stat stat_number '145,000–29,000' 172.0
+off_token: run_richat_structure_sahara_eye_1793474473 ig 05 colossal_stat stat_number '94–104' 300.0
+off_token: run_richat_structure_sahara_eye_1793474473 ig 06 colossal_stat stat_number '145,000–29,000' 172.0
+off_token: run_richat_structure_sahara_eye_1793474473 fb 05 colossal_stat stat_number '94–104' 300.0
+off_token: run_richat_structure_sahara_eye_1793474473 fb 06 colossal_stat stat_number '145,000–29,000' 172.0
+off_token: run_richat_structure_sahara_eye_1793474843 ig 05 colossal_stat stat_number '94–104' 300.0
+off_token: run_richat_structure_sahara_eye_1793474843 ig 06 colossal_stat stat_number '145,000–29,000' 172.0
+off_token: run_richat_structure_sahara_eye_1793474843 fb 05 colossal_stat stat_number '94–104' 300.0
+off_token: run_richat_structure_sahara_eye_1793474843 fb 06 colossal_stat stat_number '145,000–29,000' 172.0
+off_token: run_richat_structure_sahara_eye_1796046522 ig 04 colossal_stat stat_number '94–104' 300.0
+off_token: run_richat_structure_sahara_eye_1796046522 fb 04 colossal_stat stat_number '94–104' 300.0
+off_token: run_singing_colossi_of_memnon_1792952878 ig 03 colossal_stat stat_number '60' 300.0
+off_token: run_singing_colossi_of_memnon_1792952878 fb 03 colossal_stat stat_number '60' 300.0
+off_token: run_trepanation_miracle_1792995462 ig 02 colossal_stat stat_number '7,000–10,000' 196.0
+off_token: run_trepanation_miracle_1792995462 fb 02 colossal_stat stat_number '7,000–10,000' 196.0
+off_token: run_unfinished_obelisk_aswan_1792993374 ig 04 colossal_stat stat_number '41.75–42' 300.0
+off_token: run_unfinished_obelisk_aswan_1792993374 fb 04 colossal_stat stat_number '41.75–42' 300.0
+off_token: run_unfinished_obelisk_aswan_1793056896 ig 02 colossal_stat stat_number '137–138' 300.0
+off_token: run_unfinished_obelisk_aswan_1793056896 fb 02 colossal_stat stat_number '137–138' 300.0
+off_token: run_wieliczka_salt_mine_1792974672 ig 02 colossal_stat stat_number '287–300' 300.0
+off_token: run_wieliczka_salt_mine_1792974672 ig 03 colossal_stat stat_number '327' 300.0
+off_token: run_wieliczka_salt_mine_1792974672 fb 02 colossal_stat stat_number '287–300' 300.0
+off_token: run_wieliczka_salt_mine_1792974672 fb 03 colossal_stat stat_number '327' 300.0
+gold_debate: run_amber_room_heist_1792781224 ig 07 'SURVIVE WAR?'
+gold_debate: run_amber_room_heist_1792781224 fb 07 'SURVIVE WAR?'
+gold_debate: run_amber_room_heist_1792790550 ig 07 'HISTORY?'
+gold_debate: run_amber_room_heist_1792790550 fb 07 'HISTORY?'
+gold_debate: run_amber_room_heist_1792801257 ig 07 'FOREVER?'
+gold_debate: run_amber_room_heist_1792801257 fb 07 'FOREVER?'
+gold_debate: run_amber_room_heist_1792805842 ig 07 'HISTORY?'
+gold_debate: run_amber_room_heist_1792805842 fb 07 'HISTORY?'
+gold_debate: run_damascus_steel_nanotubes_1792732472_short ig 07 'KNOWLEDGE'
+gold_debate: run_damascus_steel_nanotubes_1792732472_short fb 07 'KNOWLEDGE'
+gold_debate: run_gol_gumbaz_whispering_gallery_1793278143 ig 07 'INGENUITY?'
+gold_debate: run_gol_gumbaz_whispering_gallery_1793278143 fb 07 'INGENUITY?'
+gold_debate: run_greek_fire_siphon_1792735284_short ig 07 'SECRETS'
+gold_debate: run_greek_fire_siphon_1792735284_short fb 07 'SECRETS'
+gold_debate: run_hal_saflieni_hypogeum_1792949304 ig 07 'DEVOTION'
+gold_debate: run_hal_saflieni_hypogeum_1792949304 fb 07 'DEVOTION'
+gold_debate: run_kailasa_temple_monolith_1792524470 ig 07 'INGENUITY'
+gold_debate: run_kailasa_temple_monolith_1792524470 fb 07 'INGENUITY'
+gold_debate: run_nazca_lines_runway_paradox_1792961797 ig 07 'AMBITION'
+gold_debate: run_nazca_lines_runway_paradox_1792961797 fb 07 'AMBITION'
+gold_debate: run_nazca_lines_runway_paradox_1793247464 ig 07 'VISION'
+gold_debate: run_nazca_lines_runway_paradox_1793247464 fb 07 'VISION'
+gold_debate: run_nazca_lines_runway_paradox_1793251266 ig 07 'VISION'
+gold_debate: run_nazca_lines_runway_paradox_1793251266 fb 07 'VISION'
+gold_debate: run_nazca_lines_runway_paradox_1793262388 ig 07 'VISION'
+gold_debate: run_nazca_lines_runway_paradox_1793262388 fb 07 'VISION'
+gold_debate: run_nazca_lines_runway_paradox_1793267092 ig 07 'VISION'
+gold_debate: run_nazca_lines_runway_paradox_1793267092 fb 07 'VISION'
+gold_debate: run_odessa_catacombs_1792970549 ig 07 'RESILIENCE'
+gold_debate: run_odessa_catacombs_1792970549 fb 07 'RESILIENCE'
+gold_debate: run_odessa_catacombs_1793098390 ig 07 'RESILIENCE'
+gold_debate: run_odessa_catacombs_1793098390 fb 07 'RESILIENCE'
+gold_debate: run_odessa_catacombs_1793100750 ig 07 'RESILIENCE'
+gold_debate: run_odessa_catacombs_1793100750 fb 07 'RESILIENCE'
+gold_debate: run_odessa_catacombs_1793159709 ig 07 'RESILIENCE'
+gold_debate: run_odessa_catacombs_1793159709 fb 07 'RESILIENCE'
+gold_debate: run_richat_structure_sahara_eye_1792737039_short ig 07 'VERSUS MYTH'
+gold_debate: run_richat_structure_sahara_eye_1792737039_short fb 07 'VERSUS MYTH'
+gold_debate: run_richat_structure_sahara_eye_1792778206 ig 07 'ENDURING MARVELS'
+gold_debate: run_richat_structure_sahara_eye_1792778206 fb 07 'ENDURING MARVELS'
+gold_debate: run_richat_structure_sahara_eye_1793272675 ig 07 'HIDDEN MARVELS'
+gold_debate: run_richat_structure_sahara_eye_1793272675 fb 07 'HIDDEN MARVELS'
+gold_debate: run_richat_structure_sahara_eye_1793468053 ig 07 'MYSTERIES'
+gold_debate: run_richat_structure_sahara_eye_1793468053 fb 07 'MYSTERIES'
+gold_debate: run_richat_structure_sahara_eye_1793474473 ig 07 'MYSTERIES'
+gold_debate: run_richat_structure_sahara_eye_1793474473 fb 07 'MYSTERIES'
+gold_debate: run_richat_structure_sahara_eye_1793474843 ig 07 'MYSTERIES'
+gold_debate: run_richat_structure_sahara_eye_1793474843 fb 07 'MYSTERIES'
+gold_debate: run_richat_structure_sahara_eye_1796046522 ig 07 'WONDERS'
+gold_debate: run_richat_structure_sahara_eye_1796046522 fb 07 'WONDERS'
+gold_debate: run_roman_self_healing_concrete_1793161347 ig 07 'INGENUITY'
+gold_debate: run_roman_self_healing_concrete_1793161347 fb 07 'INGENUITY'
+gold_debate: run_roman_self_healing_concrete_1793163918 ig 07 'INGENUITY'
+gold_debate: run_roman_self_healing_concrete_1793163918 fb 07 'INGENUITY'
+gold_debate: run_roman_self_healing_concrete_1795857682 ig 07 'ACROSS TIME'
+gold_debate: run_roman_self_healing_concrete_1795857682 fb 07 'ACROSS TIME'
+gold_debate: run_singing_colossi_of_memnon_1792952878 ig 07 'WONDERS'
+gold_debate: run_singing_colossi_of_memnon_1792952878 fb 07 'WONDERS'
+gold_debate: run_trepanation_miracle_1792995462 ig 07 'MIND'
+gold_debate: run_trepanation_miracle_1792995462 fb 07 'MIND'
+gold_debate: run_tunguska_event_1908_1792930600 ig 07 'RESILIENCE'
+gold_debate: run_tunguska_event_1908_1792930600 fb 07 'RESILIENCE'
+gold_debate: run_unfinished_obelisk_aswan_1792985912 ig 07 'LIMITS'
+gold_debate: run_unfinished_obelisk_aswan_1792985912 fb 07 'LIMITS'
+gold_debate: run_unfinished_obelisk_aswan_1792993374 ig 07 'MYSTERY'
+gold_debate: run_unfinished_obelisk_aswan_1792993374 fb 07 'MYSTERY'
+gold_debate: run_unfinished_obelisk_aswan_1793056896 ig 07 'DEBATE'
+gold_debate: run_unfinished_obelisk_aswan_1793056896 fb 07 'DEBATE'
+gold_debate: run_voynich_manuscript_1792965308 ig 07 'PUZZLE'
+gold_debate: run_voynich_manuscript_1792965308 fb 07 'PUZZLE'
+gold_debate: run_wieliczka_salt_mine_1792974672 ig 07 'DEVOTION'
+gold_debate: run_wieliczka_salt_mine_1792974672 fb 07 'DEVOTION'
+conj_ends: run_richat_structure_sahara_eye_1792740961_long chapter 9:16 ARCHAEOLOGICAL / EVIDENCE AND / REFUTED CLAIMS (recorded last resort)
+conj_ends: board chapter 9:16 ARCHAEOLOGICAL / EVIDENCE AND / REFUTED CLAIMS (recorded last resort)
+cover_worse: run_greek_fire_siphon_1792735284_short 120px THE SECRET WEAPON / WATER COULD / NOT STOP (0.459) where THE SECRET / WEAPON WATER / COULD NOT STOP (0.697) is legal
+{
+ "counts": {
+  "rows": 2814,
+  "off_token": 36,
+  "declared": 268,
+  "gold_debate": 72,
+  "stat_rows": 36,
+  "stat_on_token": 0
+ },
+ "covers_checked": 72,
+ "conj_checked": 44,
+ "unit_space_worst": 1.059,
+ "unit_space_over_half_cap": 60,
+ "unit_space_labels": 60
+}
+off_token 36  gold_debate 72  conj_ends 2  unit_space_over_half_cap 60  cover_worse 1
+
+real	30m37.063s
+user	0m0.015s
+sys	0m0.015s

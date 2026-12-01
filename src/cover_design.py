@@ -394,7 +394,7 @@ def _lockup(measure, copy, width, size, single_gold=True):
                         **({"line2_grown": grown} if grown else {})}
             bal = lone_balance(measure, out) if (l1 and l2) else None
             if bal is None:
-                return got
+                return _best_balance(measure, got, width_at, width) if (l1 and l2) else got
             # lane B cycle 3 (B-S2-2: CARVED / FROM SOLID SALT at balance 0.43): a stacked one-word row under the
             # engine's balance minimum waits, as the heading engine's own staging has it (SYS-D-5: an unbalanced
             # break after both tiers' balanced forms and one-line forms)
@@ -436,6 +436,36 @@ def _lockup(measure, copy, width, size, single_gold=True):
         off.append("title_1" if key == "line1" else "title_2")
         out[key] = (font, [[(ln, "accent" if gold else "plain")] for ln in lines])
     return out, {"tier": None, "off_ladder": off, "ratio": ratio, "line1": l1, "line2": l2}
+
+
+def _best_balance(measure, got, width_at, width):
+    """Freeze cycle 8 (captype item 2, panel 9 TY-R3-BREAK: THE ROOM / STOLEN IN 36 HOURS at balance 0.50 where THE ROOM
+    STOLEN / IN 36 HOURS, 0.66, is legal at the same size): a stacked two-field lockup whose rows balance under
+    heading.balance_min (two rows: the field seam's own form) yields to the same words set as ONE heading at the same
+    size on two rows (one_heading: the
+    engine's legal breaks, the payoff gold from the copy's field seam) when that form balances better; recorded
+    (form "one heading", best_balance). Else the stack stands as it was."""
+    from .brand_system import SPEC
+    out, rec = got
+    rows, widths = _stack_rows(measure, out)
+    if len(rows) != 2 or max(widths) <= 0:   # two rows only: a three-row reshuffle re-cuts the copy's phrases
+        return got
+    bal = min(widths) / max(widths)
+    if bal >= SPEC["heading.balance_min"]:
+        return got
+    sz = rec["sizes"][0]
+    one = one_heading(width_at, rec["line1"], rec["line2"], width, [sz], max_lines=len(rows))
+    if one is None:
+        return got
+    form, font = one
+    ws = [width_at(t, form.size) for t in form.lines]
+    if form.size != sz or len(form.lines) != len(rows) or min(ws) / max(ws) <= bal + 1e-9:
+        return got
+    return {"line1": (font, form.runs())}, {
+        **rec, "form": "one heading", "drawn_rows": list(form.lines),
+        "best_balance": {"ruled": rows, "ruled_balance": round(bal, 3), "rows": list(form.lines),
+                         "balance": round(min(ws) / max(ws), 3),
+                         "rule": "the legal break of the best balance at the same size (freeze cycle 8, captype)"}}
 
 
 def _stack_valid(measure, out, seam):

@@ -1,0 +1,190 @@
+"""Freeze cycle 8, stream captype item 2 (2026-12-01): type tokens by construction, enforced at render.
+
+Panel 9 class 4 (TY-R5-STAT, TY-R5-CTA, TY-D1, TY-A1 / TY-R10-MONO / TY-R1-DATA, TY-F1, TY-R3-BREAK). Each test fails
+when its rule is reverted (the hand-back's revert table names the row).
+"""
+from __future__ import annotations
+
+import os
+
+os.environ.setdefault("FONT_SIZE", "80")
+
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
+from PIL import Image, ImageDraw  # noqa: E402
+
+from src import brand, brand_system  # noqa: E402
+from src.typography import cap_height, get_font, role_font  # noqa: E402
+
+CW = 1440
+
+
+def _gap_over_cap(text: str, px: int = 28) -> float:
+    """The widest blank column run inside `text`'s drawn ink, over the font's cap height (the word space as drawn)."""
+    f = get_font(brand.DATA_FONT, px, weight=600)
+    im = Image.new("L", (int(f.getlength(text)) + 80, px * 4), 0)
+    ImageDraw.Draw(im).text((20, px * 3), text, font=f, fill=255, anchor="ls")
+    cols = np.where((np.asarray(im) > 100).any(0))[0]
+    return (int(np.diff(cols).max()) - 1) / cap_height(f)
+
+
+# ------------------------------------------------------------------ R1: the data face's unit space (data.unit_gap)
+@pytest.mark.parametrize("text", ["100 KM", "40 MI", "0 M", "200 KM", "1,000 FT"])
+def test_data_label_unit_space_is_at_most_half_a_cap(text):
+    """TY4 (panel 9 TY-A1): a figure and its unit in the data face are joined at data.unit_gap (0.25 em, ~0.36 cap),
+    never the fixed-pitch face's whole word space (0.95-1.05 cap at base)."""
+    assert _gap_over_cap(text) <= 0.5
+
+
+def test_data_label_space_before_a_non_unit_word_is_kept():
+    """Only a figure's unit is joined: a year before a word that is no unit keeps the face's word space."""
+    assert _gap_over_cap("2019 CC") > 0.8
+
+
+def test_data_label_measure_matches_its_draw():
+    """The closed space is the same in every measure: getlength, getbbox and the drawn ink agree (a label placed by its
+    measured box is drawn where it was measured: the scale bar's ink edge on its tick)."""
+    f = get_font(brand.DATA_FONT, 28, weight=600)
+    im = Image.new("L", (300, 80), 0)
+    ImageDraw.Draw(im).text((20, 60), "100 KM", font=f, fill=255, anchor="ls")
+    cols = np.where((np.asarray(im) > 60).any(0))[0]
+    box = f.getbbox("100 KM", anchor="ls")
+    assert abs((cols.max() - cols.min() + 1) - (box[2] - box[0])) <= 2
+    assert f.getlength("100 KM") < f.getlength("100 K") + f.getlength("M")   # narrower than the plain advance
+
+
+# ------------------------------------------------------------------ R2: the token guard (role_font, every draw)
+def test_role_font_refuses_a_size_off_the_tiers():
+    with pytest.raises(brand_system.TokenRefused):
+        role_font(brand.DISPLAY_FONT, "display_m", "carousel", px=137.4, width=CW)   # Aswan 07's CTA at 0.92 x 149.3
+
+
+def test_role_font_gives_each_tier():
+    for tier, want in enumerate(brand_system.role_sizes("display_m", "carousel", CW)):
+        assert role_font(brand.DISPLAY_FONT, "display_m", "carousel", tier, CW).size == pytest.approx(want, abs=0.01)
+
+
+def test_every_draw_of_a_role_font_is_checked():
+    """The render-time check: a role's font whose size is not that role's token is refused at the draw itself."""
+    f = role_font(brand.DISPLAY_FONT, "display_m", "carousel", 0, CW)
+    f._rr_role = ("kicker", "carousel", CW, None, "test")   # the same 149.3 px drawn as a kicker: off its token
+    with pytest.raises(brand_system.TokenRefused):
+        ImageDraw.Draw(Image.new("RGB", (400, 200))).text((10, 150), "AB", font=f, fill=(255, 255, 255))
+
+
+def test_colour_off_its_role_is_refused():
+    assert brand_system.token_problem("display_m", "carousel", 149.333, CW, colour=brand.GOLD)
+    assert not brand_system.token_problem("display_m", "carousel", 149.333, CW, colour=brand.BONE)
+
+
+def test_declared_last_resort_is_named_never_implied():
+    off = 140 * 4 / 3
+    assert brand_system.token_problem("display_xl", "carousel", off, CW)
+    assert not brand_system.token_problem("display_xl", "carousel", off, CW, declared="display_xl.last_resort")
+
+
+# ------------------------------------------------------------------ R3: the carousel stack on its tokens
+def _rows(**kw):
+    from src.multi_format import MultiFormatGenerator as G
+    px = G._px(CW)
+    d = ImageDraw.Draw(Image.new("RGB", (CW, 1800)))
+    width = CW - 2 * px(G.MARGIN)
+    args = dict(heading="", body="", kicker="", stat="", h_spec=(112, 60), b_lines=3, two_tone=False, scale=1.0)
+    args.update(kw)
+    return G()._rows(d, px, args.pop("heading"), args.pop("body"), width, **args)[0]
+
+
+@pytest.mark.parametrize("scale", [1.0, 0.92, 0.84, 0.76, 0.7])
+def test_kicker_on_its_token_at_every_scale(scale):
+    rows = _rows(kicker="YOUR TAKE", heading="AN ENDURING MYSTERY", scale=scale)
+    k = next(r for r in rows if r["name"] == "kicker")
+    assert k["font"].size == pytest.approx(brand_system.role_px("kicker", "carousel", 0, CW), abs=0.01)
+
+
+@pytest.mark.parametrize("scale", [1.0, 0.92, 0.84])
+def test_debate_heading_on_display_m_and_bone(scale):
+    """TY-R5-CTA / TY-D1: the debate / CTA heading on display_m's tiers at every stack scale, and bone (row 13)."""
+    rows = _rows(heading="AN ENDURING MYSTERY", two_tone=True, scale=scale)
+    heads = [r for r in rows if r["name"] == "heading"]
+    sizes = brand_system.role_sizes("display_m", "carousel", CW)
+    assert heads and all(any(abs(r["font"].size - s) < 0.01 for s in sizes) for r in heads)
+    assert all(tuple(r["fill"][:3]) == tuple(brand.BONE[:3]) for r in heads)
+
+
+def test_cover_lockup_keeps_its_gold_payoff():
+    rows = _rows(heading="THE EYE OF THE SAHARA", two_tone=True, h_spec=(150, 72))
+    assert any(tuple(r["fill"][:3]) == tuple(brand.GOLD[:3]) for r in rows if r["name"] == "heading")
+
+
+@pytest.mark.parametrize("scale,step", [(1.0, 0), (0.92, 1)])
+def test_stat_figure_on_the_figure_steps(scale, step):
+    """TY-R5-STAT: "144 FT" fits the carousel figure token (400 px on 1440): drawn at it, one step down per scale."""
+    rows = _rows(stat="144 FT", heading="MASSIVE SCALE", h_spec=(84, 52), scale=scale)
+    num = next(r for r in rows if r["name"] == "stat" and r.get("part") == "number")
+    assert num["font"].size == pytest.approx(brand_system.role_sizes("figure", "carousel", CW)[step], abs=0.01)
+
+
+def test_long_span_figure_takes_its_unit_under_never_a_size_between_steps():
+    """A span too long for its unit beside it at every step sets the unit under the number (7,000–10,000 YEARS); one
+    too long even alone takes a declared long-span step, recorded on its row; never refused, never a fitted size."""
+    figure = brand_system.role_sizes("figure", "carousel", CW)
+    rows = _rows(stat="7,000–10,000 YEARS", heading="STONE TOOLS", h_spec=(84, 52))
+    num = next(r for r in rows if r["name"] == "stat" and r.get("part") == "number")
+    unit = next(r for r in rows if r["name"] == "stat" and r.get("text") == "YEARS")
+    assert any(abs(num["font"].size - s) < 0.01 for s in figure) and unit["y"] > num["y"] and unit["x"] == 0
+    rows = _rows(stat="ROUGHLY 145,000–29,000 YEARS AGO", heading="STONE TOOLS", h_spec=(84, 52))
+    num = next(r for r in rows if r["name"] == "stat" and r.get("part") == "number")
+    assert num.get("declared") == "figure.long_span"
+    assert not brand_system.token_problem("figure", "carousel", num["font"].size, CW, declared="figure.long_span")
+
+
+def test_stat_heading_on_display_m():
+    rows = _rows(stat="144 FT", heading="MASSIVE SCALE", h_spec=(84, 52))
+    heads = [r for r in rows if r["name"] == "heading"]
+    assert heads and all(any(abs(r["font"].size - s) < 0.01 for s in brand_system.role_sizes("display_m", "carousel",
+                                                                                              CW)) for r in heads)
+
+
+def test_stat_stack_keeps_out_of_the_photo_window(tmp_path):
+    """The larger figure never takes the stack into the upper two thirds of the split's photo window."""
+    from src.multi_format import MultiFormatGenerator as G
+    ground = tmp_path / "g.jpg"
+    Image.new("RGB", (CW, 1800), (120, 110, 100)).save(ground)
+    card = {"heading": "Massive scale", "body": "By one estimate, the central dome has an external diameter of 44 "
+                                                 "meters (144 feet)."}
+    im, lay = G()._render_carousel_slide("colossal_stat", ground, ground, card, 1, 7, {}, "", False)
+    top = min(e["box"][1] for e in lay.elements if e["name"] in ("stat", "heading", "kicker", "body"))
+    assert top >= G._px(CW)(round(G.SPLIT_PHOTO_H * G.STAT_PHOTO_KEEP)) - 2
+
+
+# ------------------------------------------------------------------ R4: card titles and myth facts, no conjunction end
+def test_myth_fact_never_ends_a_line_on_a_conjunction():
+    """TY-F1: the board's Richat myth fact set "IMPACT THEORY / DISPROVED WHEN / ..." (9:16, with its source line)."""
+    from src import design_cards as dc
+    fact = "IMPACT THEORY DISPROVED WHEN SUSPECTED COESITE WAS IDENTIFIED IN 1969 AS BARITE"
+    for wide, size in ((False, (1080, 1920)), (True, (1920, 1080))):
+        fit, _col = dc.myth_set("THE RICHAT STRUCTURE IS AN IMPACT CRATER", fact, "WIKIPEDIA.ORG", dc._Geo(*size))
+        assert fit is not None
+        ends = [ln.split()[-1].lower() for ln in fit[2][:-1]]
+        assert not set(ends) & brand_system.LINE_END_CONJUNCTIONS, fit[2]
+
+
+# ------------------------------------------------------------------ R5: the cover's legal break of best balance
+def test_cover_takes_the_legal_break_of_best_balance():
+    """TY-R3-BREAK: THE ROOM / STOLEN IN 36 HOURS (0.50) gives way to THE ROOM STOLEN / IN 36 HOURS (about 0.69)."""
+    from src import cover_design as cd
+    d = ImageDraw.Draw(Image.new("RGB", (8, 8)))
+    out, rec = cd._lockup(d, {"line1": "THE ROOM", "line2": "STOLEN IN 36 HOURS"}, 912, 120)
+    rows = [" ".join(t for t, _ in lr) for k in ("line1", "line2") if k in out for lr in out[k][1]]
+    assert rows == ["THE ROOM STOLEN", "IN 36 HOURS"]
+    assert rec["best_balance"]["balance"] > rec["best_balance"]["ruled_balance"]
+    # the gold is what the ruled stack gilds: the stated quantity, the one gold event (heading.roles)
+    gold = [t for k in out for lr in out[k][1] for t, role in lr if role in ("accent", "figure")]
+    assert gold == ["36 HOURS"]
+
+
+def test_a_balanced_cover_stack_stands():
+    from src import cover_design as cd
+    d = ImageDraw.Draw(Image.new("RGB", (8, 8)))
+    out, rec = cd._lockup(d, {"line1": "THE VANISHED", "line2": "AMBER ROOM"}, 912, 120)
+    assert "best_balance" not in rec and rec.get("form") is None

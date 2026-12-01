@@ -112,6 +112,35 @@ def get_font(name: str, size: int, fonts_dir: Path = FONTS_DIR, weight: Optional
     return font
 
 
+def role_font(name, role: str, canvas: str, tier: int = 0, width: float | None = None, weight: Optional[int] = None,
+              px: float | None = None, surface: str = "", declared: str | None = None) -> ImageFont.FreeTypeFont:
+    """Freeze cycle 8 (captype item 2): a font asked for by its type ROLE on its canvas class (brand_system.role_px:
+    the role's `tier` of its token sizes, scaled to a frame `width` wide), or at an explicit `px` that must be one of
+    them (or a DECLARED_SIZES exception named by `declared`). Off the table it is refused (brand_system.TokenRefused,
+    a LayoutError), never made; the font it returns carries its role, and every draw of it is checked again
+    (font_engine.FeaturedFont.getmask2). `name` is the role's family (a brand font role's face)."""
+    from . import brand_system
+    size = brand_system.role_px(role, canvas, tier, width) if px is None else float(px)
+    brand_system.check_type(role, canvas, size, width, surface=surface, declared=declared)
+    font = _role_font(name, size, weight, (role, canvas, width, declared, surface))
+    return font
+
+
+@lru_cache(maxsize=96)
+def _role_font(name, size: float, weight: Optional[int], role: tuple) -> ImageFont.FreeTypeFont:
+    """A font of its own for a role (never the shared get_font instance, which other callers draw untagged; a copy
+    would reload the face without its variation instance), made as get_font makes it."""
+    font = get_font.__wrapped__(name, int(size) if float(size).is_integer() else size, weight=weight)
+    font._rr_role = role
+    return font
+
+
+def font_role(font) -> str | None:
+    """The type role a font was made for (role_font), else None."""
+    got = getattr(font, "_rr_role", None)
+    return got[0] if got else None
+
+
 # No emoji in rendered art (the binding gates): Montserrat has none for emoji or their variation selector, so a
 # writer's emoji at the end of the carousel's closing line was drawn as two empty boxes, "□□" (production carousel,
 # 2026-10-29). Pictographs, dingbats, flags, the joiner and the variation selectors are removed wherever art text is

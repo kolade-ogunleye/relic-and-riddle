@@ -216,3 +216,17 @@ def test_a_stat_referent_may_come_from_the_signed_narration():
                  "while its chambers run for miles.")
     assert figures.stat_referent(fig, body, narration) == "DEPTH"
     assert figures.stat_referent(fig, body, "The mine is 327 meters below the surface.") == ""
+
+
+def test_a_role_font_in_an_off_palette_colour_is_refused():
+    """F5: the colour is checked where the draw passes one (font_engine.check_colour in draw_run and plan_text): a
+    role's font drawn off its palette roles is refused before anything is drawn; in its colour it draws."""
+    from PIL import Image, ImageDraw
+
+    from src import brand, brand_system, font_engine
+    from src.typography import role_font
+    font = role_font(brand.DISPLAY_FONT, "figure", "carousel", px=400.0, width=1440, surface="test figure")
+    d = ImageDraw.Draw(Image.new("RGB", (900, 500)))
+    font_engine.draw_run(d, (10, 450), "144", font, brand.GOLD, anchor="ls")
+    with pytest.raises(brand_system.TokenRefused):
+        font_engine.draw_run(d, (10, 450), "144", font, (10, 200, 10), anchor="ls")

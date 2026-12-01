@@ -62,6 +62,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Sequence
@@ -471,12 +472,33 @@ def _key(path: Path) -> tuple | None:
     return (str(Path(path).resolve()), st.st_size, st.st_mtime_ns)
 
 
+# Stream perf P5 (queue/RCA-evidence-2026-12-01 addendum): one social job decoded and cleaned the same photograph
+# again for each slide (measured on Gol Gumbaz: 39 loads of 7 files, ~75 s of its 504 s). The clean picture is kept
+# per file (path, size, mtime), as the analysis above is; each caller gets its own copy. Bounded: LOAD_MEMO_BYTES,
+# the least recently used dropped first.
+_loaded: OrderedDict[tuple, tuple[Image.Image, tuple[int, int, int, int]]] = OrderedDict()
+LOAD_MEMO_BYTES = 400_000_000
+
+
 def load(path: Path) -> tuple[Image.Image, tuple[int, int, int, int]]:
     """(the photograph's clean picture, RGB; the clean region's box in the whole EXIF-turned file)."""
     from .photo_hygiene import without_caption_strip
+    key = _key(Path(path))
+    with _cache_lock:
+        hit = _loaded.get(key) if key else None
+        if hit is not None:
+            _loaded.move_to_end(key)
+    if hit is not None:
+        return hit[0].copy(), hit[1]
     with Image.open(path) as im:
         whole = ImageOps.exif_transpose(im).convert("RGB")
     clean, box = without_caption_strip(whole)
+    size = clean.width * clean.height * 3
+    if key and size <= LOAD_MEMO_BYTES:
+        with _cache_lock:
+            _loaded[key] = (clean.copy(), box)
+            while sum(v[0].width * v[0].height * 3 for v in _loaded.values()) > LOAD_MEMO_BYTES:
+                _loaded.popitem(last=False)
     return clean, box
 
 

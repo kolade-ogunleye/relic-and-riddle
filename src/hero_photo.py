@@ -84,10 +84,11 @@ def relevance(path: Path) -> tuple[int, float] | None:
     """How relevant the photo is to its topic, from its folder's credits (image_review.tier: shows the topic or kept,
     then context; then the search's relevance figure), or None when nothing is known about it."""
     try:
+        from . import host_state
         from .image_review import _relevance, load_credits, tier
         from .visual_engine import _topic_folder
         folder = _topic_folder(Path(path))
-        if not (folder / "credits.json").is_file():
+        if not host_state.exists(folder / "credits.json"):   # this host's copy first (QF-111)
             return None
         stem = Path(path).stem
         for im in load_credits(folder).get("images", []):

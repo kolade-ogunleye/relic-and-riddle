@@ -982,6 +982,7 @@ def frames(last: Image.Image, share: str, stats: dict[str, Any] | None = None, *
         ink_l = float(np.dot(ink, (0.2126, 0.7152, 0.0722)))
         dim_drop = float((shape * np.maximum(lum0 - ink_l, 0.0)).mean())
         dim_in = dim_seconds(dim_drop, field)
+    ground = _FrameGrounds(ground)   # one ground per frame for the masthead pass, the line gate and the draw
     # Every line is planned on the card's last frame (the ground at rest) and drawn from that plan on each frame.
     rest = ground((total - 1) / FPS)
     # The masthead (cycle 0 round 7): planned by the system's planner for a ground it cannot scrim (masthead.plan_on:
@@ -1081,7 +1082,7 @@ def frames(last: Image.Image, share: str, stats: dict[str, Any] | None = None, *
     share_rise, follow_in, follow_rise = motion("SHARE_RISE"), motion("FOLLOW_IN"), motion("FOLLOW_RISE")
     for i in range(total):
         t = i / FPS
-        frame = ground(t)
+        frame = ground.take(t)
         a = ease((t - MAST_AT) / mast_in)
         if mast_shown:
             frame = brand_plate.draw(frame, a)
@@ -1129,6 +1130,41 @@ def frames(last: Image.Image, share: str, stats: dict[str, Any] | None = None, *
             if credits_plate is not None:
                 stats["contrast_credits"] = credits_plate.measure(frame)
         yield frame
+
+
+GROUND_MEMO_BYTES = 1_250_000_000   # ~200 grounds of 1920x1080 (or 1080x1920) RGB, the memo's own bound
+
+
+class _FrameGrounds:
+    """A card's ground(t), built once per frame (stream perf, queue/RCA-evidence-2026-12-01: the masthead pass, the
+    line gate and the draw each rebuilt the same frame's ground, ~900 builds for a 300-frame card). Exact: ground(t)
+    is a pure function of t once frames() has fixed the dim (shape, dim_in), and no reader draws into the image it is
+    handed (masthead.verify, masthead.judge and TextPlate.draw compose onto copies); the draw takes each frame's
+    ground out (take), so it is never shared with a yielded frame, and the memo empties as the card is drawn. At
+    most GROUND_MEMO_BYTES are kept (measured, 16:9 Aswan: the process peaks at 2.61 GB with the memo at 0.9 or
+    1.25 GB and at 2.57 GB without it: the peak is the card's setup, not the memo); a frame past it is built
+    again where it is asked for, as before."""
+
+    def __init__(self, build: Callable[[float], Image.Image], budget: int | None = None) -> None:
+        self._build, self._kept = build, {}
+        self._room = GROUND_MEMO_BYTES if budget is None else budget
+
+    def __call__(self, t: float) -> Image.Image:
+        im = self._kept.get(t)
+        if im is None:
+            im = self._build(t)
+            size = im.width * im.height * len(im.getbands())
+            if size <= self._room:
+                self._kept[t] = im
+                self._room -= size
+        return im
+
+    def take(self, t: float) -> Image.Image:
+        im = self._kept.pop(t, None)
+        if im is None:
+            return self._build(t)
+        self._room += im.width * im.height * len(im.getbands())
+        return im
 
 
 LINE_GATES = {"share": "contrast.text", "follow": "contrast.kicker", "credits": "contrast.text"}

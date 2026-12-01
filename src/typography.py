@@ -550,7 +550,45 @@ def _number(raw: str) -> float:
     return float(raw.replace(",", ""))
 
 
+# Freeze cycle 8 (captype item 3, panel 9 AD-*-10-units: "LBS" on the number card, "lb" on the carousel for one
+# signed 13,000 lb): ONE drawn form per unit. A unit drawn as a variant of its own abbreviation (a token of _UNITS whose
+# singular IS the abbreviation but which differs from it: "lbs") is drawn as that abbreviation ("lb"), in the drawn
+# case. The table decides, never a topic list; a spelled unit (POUNDS, FEET) and the abbreviation itself are unchanged.
+# Applied to every still surface's figure text through spoken_units (the one path every still's copy takes). The
+# captions draw the narration's own words (truth: drawn == spoken) and are out of this rule's scope.
+UNIT_FORM_RULE = ("one drawn form per unit (freeze cycle 8, captype item 3): an abbreviation variant (LBS) is drawn as "
+                  "the unit table's one abbreviation (LB) on every still surface; captions draw the spoken word")
+
+
+def unit_variants() -> dict[str, str]:
+    """{variant token: its unit's one abbreviation} from _UNITS: the tokens whose singular is the abbreviation they
+    differ from ("lbs" -> "lb")."""
+    return {tok: info[3] for tok, info in _UNITS.items() if info[2] == info[3] and tok != info[3]}
+
+
+def house_units(text: str) -> str:
+    """`text` with each figure's (or span's) unit drawn in its one form (UNIT_FORM_RULE): an abbreviation variant
+    becomes the abbreviation, keeping the drawn case ("13,000 LBS" -> "13,000 LB", "6 lbs" -> "6 lb")."""
+    if not text:
+        return text or ""
+    variants = unit_variants()
+
+    def one(m) -> str:
+        unit = m.group("unit")
+        form = variants.get(unit.lower())
+        if form is None:
+            return m.group(0)
+        form = form.upper() if unit.isupper() else form
+        return m.group(0)[:m.start("unit") - m.start()] + form + m.group(0)[m.end("unit") - m.start():]
+    return _SPAN.sub(one, _FIGURE.sub(one, text))
+
+
 def spoken_units(text: str, narration: str, lead: str | None = None) -> str:
+    """_spoken_units (the narration's unit for each figure), then house_units (one drawn form per unit)."""
+    return house_units(_spoken_units(text, narration, lead))
+
+
+def _spoken_units(text: str, narration: str, lead: str | None = None) -> str:
     """`text` (a cover line, a slide, a number card) with each figure in the unit the narration speaks for it.
     `lead` ("imperial" / "metric"; cycle 0 round 8, one lead unit per run): the run's signed scale fact's system,
     which decides a length's lead over the narration's (src/figures.py deck_lead). A figure that ends a span ("41.75

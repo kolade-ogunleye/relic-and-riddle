@@ -2340,7 +2340,8 @@ def plate_ring_extra(rows: Sequence[tuple[Any, str, Any, str, float]], width: in
     if not rows:
         return out
     pad = float(tok("plate.label_pad")) * float(rows[0][2].size)
-    grow = max(0.0, ground_reach(width) - pad)
+    # the measure's ring is a square dilation: past a plate's rounded corner it reaches ~1.41x as far on the diagonal
+    grow = max(0.0, 1.5 * ground_reach(width) - pad)
     if grow <= 0:
         return out
     for xy, text, font, anchor, track in rows:
@@ -2867,7 +2868,8 @@ def place_plates(rest: Image.Image, rows: Sequence[tuple[tuple[float, float], st
 
 
 def place_plate_set(rest: Image.Image, labels: Sequence[Sequence[tuple[tuple[float, float], str, Any, str]]],
-                    track: float = 0, surface: str | None = None) -> list[list[TextPlate]]:
+                    track: float = 0, surface: str | None = None,
+                    keys: Sequence[str] | None = None) -> list[list[TextPlate]]:
     """A map's place labels (each a list of rows, as place_plates takes) planned as ONE set (SYS-R8 integration,
     lander ruling 4; operator ruling 2 applied per set, as the then-and-now pair and the end screen: typography.
     plan_label_set): every label on one treatment, the least intrusive step that holds on every label's ground, each
@@ -2876,25 +2878,32 @@ def place_plate_set(rest: Image.Image, labels: Sequence[Sequence[tuple[tuple[flo
     surface's, not a planning trial's) recorded on the omission ledger (lane A cycle 4, record_drop)."""
     from .brand_system import tok
     from .typography import plan_label_set
-    keys = ["place", "region"] + [k_ for k_ in (_LABEL_BOOST.get() or {}) if k_.startswith("stop")]
-    checked = max((int(((_LABEL_BOOST.get() or {}).get(k_) or (1.0, 0, "", 0))[3]) for k_ in keys
-                   if label_boost(k_) == math.inf), default=0)
+    def checked_of(ks: Sequence[str]) -> int:
+        return max((int(((_LABEL_BOOST.get() or {}).get(k_) or (1.0, 0, "", 0))[3]) for k_ in ks
+                    if label_boost(k_) == math.inf), default=0)
     # freeze cycle 8 (maps16): the site's, its region's and a route's stop names are essential, so a check that finds
-    # one short does not withhold it at once: the set takes the overlay rule's held INK plate at the gate (the plate
-    # holds the measure's whole ring: plate_ring_extra), once; short again, it is withheld (the map then declined)
-    plate_now = checked == 1
-    target = GATES["contrast.place"] if checked == 0 else (brand.TEXT_CONTRAST if plate_now else math.inf)
+    # one short does not withhold it at once: it takes the overlay rule's held INK plate at the gate (the plate holds
+    # the measure's whole ring: plate_ring_extra), once; short again, it is withheld (the site's: the map declined).
+    # With `keys` (a route's stops, one key a label) each label answers its own check; else the set answers the site's
+    each = ([checked_of([k_]) for k_ in keys] if keys is not None
+            else [checked_of(["place", "region"])] * len(labels))
+    targets = [GATES["contrast.place"] if c_ == 0 else (brand.TEXT_CONTRAST if c_ == 1 else math.inf) for c_ in each]
     members = [{"ground": rest, "rows": [(xy, text, font, anchor, track) for xy, text, font, anchor in rows],
-                "colours": (brand.BONE,), "target": target, "halo_px": tok("place.halo_px"),
+                "colours": (brand.BONE,), "target": t_, "halo_px": tok("place.halo_px"),
                 "halo_max": tok("place.halo_max"),   # cycle 8 (maps16): its plate holds the measure's whole ring
                 "extra": plate_ring_extra([(xy, text, font, anchor, track) for xy, text, font, anchor in rows],
-                                          rest.width)} for rows in labels]
-    if plate_now:
-        from .typography import plan_label
-        planned = [plan_label(**m_, only=("plate", 0)) for m_ in members]
-        set_rec = {"uniform": True}
-    else:
-        planned, set_rec = plan_label_set(members) if members else ([], None)
+                                          rest.width)} for rows, t_ in zip(labels, targets)]
+    fresh = [j for j, c_ in enumerate(each) if c_ == 0]
+    planned_f, set_rec = plan_label_set([members[j] for j in fresh]) if fresh else ([], None)
+    from .typography import plan_label
+    got = dict(zip(fresh, planned_f))
+    for j, c_ in enumerate(each):
+        if c_ == 1:
+            got[j] = plan_label(**members[j], only=("plate", 0))
+        elif c_ > 1:
+            got[j] = ([], {"shown": False, "reason": f"under the {brand.TEXT_CONTRAST}:1 gate on its delivered frame "
+                                                     "on the held plate too"})
+    planned = [got[j] for j in range(len(members))]
     if set_rec and not set_rec.get("uniform"):
         log.warning("Map place labels: %s; each label keeps its own step %s.", set_rec.get("reason"),
                     set_rec.get("own_steps"))
@@ -5961,7 +5970,7 @@ def delivered_views(frame: Image.Image) -> list[tuple[str, Image.Image]]:
     return views
 
 
-def measure_scaled(plate: Any, im: Image.Image, size: tuple[int, int]) -> float | None:
+def measure_scaled(plate: Any, im: Image.Image, size: tuple[int, int], rows: Sequence[Any] = ()) -> float | None:
     """`plate` (planned on a frame of `size`) measured on `im`: the lower of its own measure (at the frame's size) and
     typography.text_contrast from its glyph mask alone (the reading a mask record gives: LABEL_MASKS); on a scaled
     frame (a slide's poster) the mask placed on the frame and scaled with it (LANCZOS, as the slide scales it)."""
@@ -5975,7 +5984,13 @@ def measure_scaled(plate: Any, im: Image.Image, size: tuple[int, int]) -> float 
         vals = [v for v in (own, alone) if v is not None]
         return min(vals) if vals else None
     canvas = Image.new("L", tuple(size), 0)
-    canvas.paste(Image.fromarray(np.asarray(plate.glyphs, np.uint8)), tuple(int(v) for v in plate.origin))
+    # freeze cycle 8 (maps16): a label's other rows (`rows`) are its own ink, not its ground: on the platform's own
+    # frame a 16:9 label's rows lie inside each other's 10 px ring (Hippodrome's three rows read 2.5 on 13.96 drawn)
+    for p_ in [plate, *[r_ for r_ in rows if r_ is not plate]]:
+        if getattr(p_, "glyphs", None) is None or getattr(p_, "empty", False):
+            continue
+        g_ = Image.fromarray(np.asarray(p_.glyphs, np.uint8))
+        canvas.paste(g_, tuple(int(v) for v in p_.origin), g_)
     big = np.asarray(canvas.resize(im.size, Image.Resampling.LANCZOS))
     ys, xs = np.nonzero(big > 8)
     if not len(ys):
@@ -5995,8 +6010,9 @@ def delivered_shortfalls(frame: Image.Image, plates: Sequence[tuple[str, Any]],
         if plate is None or getattr(plate, "empty", False):
             continue
         drawn = plate.measure(views[0][1])
+        rows = [p_ for n_, p_ in plates if n_ == name and p_ is not None]
         for vname, im in views:
-            r = measure_scaled(plate, im, frame.size)
+            r = measure_scaled(plate, im, frame.size, rows)
             if r is not None and r < brand.TEXT_CONTRAST and (name not in out or r < out[name][0]):
                 out[name] = (float(r), vname, float(drawn if drawn is not None else r), getattr(plate, "rung", None))
     return out
@@ -15645,9 +15661,13 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     # ruling 4: place_plate_set)
     names = list(by_name)
     sets = place_plate_set(ground_last, [[(sp[0], sp[1], sp[2], sp[3]) for sp in by_name[nm]] for nm in names],
-                           track=2, surface=surface_of("route", out))
+                           track=2, surface=surface_of("route", out), keys=names)
     planned = {name: iter(pls) for name, pls in zip(names, sets)}
     plates = [(name, next(planned[name])) for name, _sp in plates]
+    for name, pls in zip(names, sets):   # cycle 8: a stop's name its delivered check withheld, said as a last resort
+        if name.startswith("stop") and pls and all(getattr(p_, "empty", False) for p_ in pls):
+            log.warning("Route: under the gate on its delivered frame on the held plate too, the label of stop %d (%s); "
+                        "the stop is drawn unlabelled.", int(name[4:]), located[int(name[4:])].get("label"))
     stop_of = {id(pl): int(name[4:]) for name, pl in plates}
     if bar and max(label_boost("scale"), label_boost("scale_secondary")) == math.inf:
         omit_scale_bar(f"route {Path(out).name}" if out else "route", f"its figures are under the {brand.TEXT_CONTRAST}:1 "

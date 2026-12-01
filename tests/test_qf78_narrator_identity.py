@@ -188,3 +188,84 @@ def test_the_voice_record_carries_the_identity():
     text = (ROOT / "main.py").read_text(encoding="utf-8")
     write = text[text.index('voice_path.write_text(json.dumps({"provider": self.audio_engine.last_provider'):]
     assert "**voice_identity(self.audio_engine)," in write[:200]
+
+
+# ---------------------------------------------------------------- review Info: a start says a wrong narrator once
+
+def _needs(db):
+    from src import notifications
+    return [i for i in notifications.open_items(db) if i["section"] == notifications.NEEDS]
+
+
+def test_a_start_says_once_when_the_narrator_is_not_in_voices_json(db, monkeypatch):
+    """The dev daemon runs dry, and a dry run never checks the narrator: its start files one Needs-you item."""
+    import main
+    from src import notifications
+    from src.layout_repost import NEEDS_MARKS
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
+    monkeypatch.setattr(config, "ELEVENLABS_API_KEY", "sk_test_dummy")
+    bot = main.PipelineCoordinator(db).telegram_bot
+
+    monkeypatch.setattr(config, "ELEVENLABS_VOICE_ID", NARRATOR)
+    main.say_narrator_identity(db, bot)                                   # the reviewed narrator: nothing
+    assert _needs(db) == []
+
+    monkeypatch.setattr(config, "ELEVENLABS_VOICE_ID", STOCK)
+    main.say_narrator_identity(db, bot)
+    main.say_narrator_identity(db, bot)                                   # a restart: replaced, never stacked
+    items = _needs(db)
+    assert [i["dedupe_key"] for i in items] == [main.NARRATOR_KEY]
+    item = items[0]
+    assert int(item["count"]) == 1
+    assert str(item["emoji"]).startswith(NEEDS_MARKS) and item["title"] == "Narrator is not the reviewed voice"
+    assert len(item["title"]) <= notifications.TITLE_LIMIT
+    assert f"ELEVENLABS_VOICE_ID {STOCK} is not in the voice manifest" in item["body"]
+
+    monkeypatch.setattr(config, "ELEVENLABS_VOICE_ID", NARRATOR)
+    main.say_narrator_identity(db, bot)                                   # set right: the item resolves itself
+    assert _needs(db) == []
+
+    monkeypatch.setattr(config, "ELEVENLABS_VOICE_ID", STOCK)
+    monkeypatch.setattr(config, "ELEVENLABS_API_KEY", "")
+    main.say_narrator_identity(db, bot)                                   # no ElevenLabs: its voice is not used
+    assert _needs(db) == []
+
+
+def test_the_start_notice_never_stops_a_start(db, monkeypatch):
+    import inspect
+    import sqlite3
+
+    import main
+    monkeypatch.setattr(config, "ELEVENLABS_API_KEY", "sk_test_dummy")
+    monkeypatch.setattr(config, "ELEVENLABS_VOICE_ID", STOCK)
+
+    def locked(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    main.say_narrator_identity(db, SimpleNamespace(notify=locked))      # logged, not raised
+    assert "except Exception" not in inspect.getsource(main.say_narrator_identity)
+
+
+def test_both_services_say_it_at_their_start():
+    source = (ROOT / "main.py").read_text(encoding="utf-8")
+    assert "say_narrator_identity(db, bot)" in source                  # the bot
+    assert "say_narrator_identity(coordinator.db, bot)" in source      # the daemon
+
+
+# ---------------------------------------------------------------- review O4: -text only where a sha256 binds the bytes
+
+BOUND = ("data/voice/listening-plan.json", "data/voice/listening/review.json", "data/voice/listening/profile.json",
+         "data/voice/listening/metadata-receipt.json")
+
+
+def test_only_the_sha256_bound_receipts_keep_their_bytes_and_the_rest_are_lf():
+    rules = [ln.split()[0] for ln in (ROOT / ".gitattributes").read_text(encoding="utf-8").splitlines()
+             if ln.startswith("data/voice/") and "-text" in ln.split()[1:]]
+    assert sorted(rules) == sorted(BOUND)
+    record = {p: p.read_text(encoding="utf-8", errors="replace").lower()
+              for p in [ROOT / "data" / "voice" / "listening.md", *LISTENING.glob("*.json"), ROOT / BOUND[0]]}
+    for rel in BOUND:                                                  # each one is bound by another receipt
+        digest = hashlib.sha256((ROOT / rel).read_bytes()).hexdigest()
+        assert any(digest in text for path, text in record.items() if path != ROOT / rel), rel
+    for name in ("blind-key.json", "capture-receipt.json", "manifest.json", "validation.json"):
+        assert b"\r\n" not in (LISTENING / name).read_bytes(), name
+    assert b"\r\n" not in (ROOT / "data" / "voice" / "listening.md").read_bytes()

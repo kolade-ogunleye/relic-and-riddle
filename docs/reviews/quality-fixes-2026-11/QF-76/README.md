@@ -66,3 +66,22 @@ The hashed lock is installable on Windows. A `pip install --dry-run --require-ha
   - the elevated procedure has no PyPI fallback.
 - `tests/test_qf76_hashed_deploy_install.py`: 10 passed. With the fix reverted, all 10 fail. These checks keep the
   same wiring in CI, which has no Windows or Pester job yet (QF-75).
+
+## Round 2 (2026-12-01, review O1 and O2)
+
+- **Rollback restored (O1).** The review found that a release from before the lock could no longer be reached by
+  either documented rollback. Now only a forward release must carry the lock:
+  - the deployer passes `-RequireHashedLock` only when the target is not an ancestor of the running HEAD
+    (`Test-ContentEarlierRelease`, `git merge-base --is-ancestor`; a git error throws, never counts as a rollback);
+  - the elevated `Update-ContentReleaseTree.ps1` takes `-Rollback`, which must name an earlier commit. A target with
+    the lock still installs hashed and offline. A target from before the lock installs its `requirements.txt` as it
+    shipped (staged wheels, then PyPI). Without `-Rollback`, or for a commit that is not earlier, a release without
+    the lock is refused.
+  - Pester: 45 -> 51. The new cases cover a signed rollback tag to a pre-lock release (installs
+    `-r requirements.txt`), a rollback to a locked release (hashed), a forward release dropping the lock (refused),
+    a side commit (refused) and an unreadable history (throws), plus wiring for both scripts. With 0803d6f1's
+    `deployment/windows` the 6 new cases and 2 updated wiring cases fail. The review's reproduction, run through
+    the deployer's own decision, passes here and fails on 0803d6f1's library with "unhashed dependency install is
+    refused".
+- **Removed entry caught offline (O2).** `check_lock.py` requires the lock to be exactly the uv.lock closure of the
+  project's dependencies (111 = 111). Removing `aiosignal` now fails; so does an entry production does not need.

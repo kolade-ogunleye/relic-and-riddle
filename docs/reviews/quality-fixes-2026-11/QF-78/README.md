@@ -91,3 +91,15 @@ The tests cover:
 - the listening record's hashes, nine takes, 27 scores and means hold;
 - a changed review or narrator breaks the record and fails the pre-flight;
 - `voice_identity` and its use in the `voice.json` write.
+
+## Round 2 (2026-12-01, review O4 and Info)
+
+- **Line endings (O4).** `-text` now covers only the four receipts that another receipt binds by sha256:
+  `listening-plan.json`, `listening/review.json`, `listening/profile.json` and `listening/metadata-receipt.json`,
+  plus the audio. `blind-key.json`, `capture-receipt.json`, `manifest.json` and `validation.json` are LF, and none of
+  their hashes is recorded anywhere. Every bound file's sha256 and its binding receipts are unchanged, and
+  `git check-attr` confirms the scope. `listening.md` was already LF in the committed blob, so no change was needed.
+- **A start says it (Info).** The bot and the daemon each file one Needs-you item, "Narrator is not the reviewed
+  voice" (key `narrator-identity`, replaced and never stacked), when ElevenLabs is configured and its voice is not
+  the voices.json narrator. This covers dry runs too, because a dry run never checks the narrator. The item
+  resolves when the setting is right again.

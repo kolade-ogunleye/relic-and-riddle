@@ -61,3 +61,16 @@ outlives its module.
 `tests/test_qf91_docs.py`: 13 passed. With the fix reverted, 12 fail and 1 passes:
 `test_the_corrected_lines_match_the_code`, which checks the code facts the new lines rest on and holds on the base
 by design. The existing `tests/test_footage.py` passes with its corrected credit.
+
+## Round 2 (2026-12-01, review O3, O5 and Info)
+
+- **The count is enforced only where the README ships (O3).** CI's `--check` runs on `claude/qf-ci-int*` and
+  `remediation/baseline`. A stream ref gets `::notice::collected N; README says M` and never fails, so streams leave
+  the line alone and cannot conflict on it. The lander writes the number in each integration merge commit from that
+  integration run's shard-1 artifact: `python scripts/test_count.py --write shard-1/collected.txt`. `--write`
+  refuses on Windows without a collection file (exit 2), and the failure message names the artifact. This
+  replaces the round-1 trade-off above.
+- **Self-healing wording (O5).** "Up to two corrected renders (three passes)" in the README, `implementation-status`
+  and the `main.py` comment, matching `for attempt in (1, 2, 3)`.
+- **PROJECT.md.** Four rows were cut at a numbered list (video_composer, plus multi_format, music and script_engine,
+  found by the new guard test); each now summarises its module.

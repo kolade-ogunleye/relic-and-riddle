@@ -91,7 +91,8 @@ def collect(tree: Path, dev: Path, out: Path) -> None:
                     row["slides"].append({"fb": fb, "i": i, "archetype": a, "rows": [
                         {"name": r.get("name"), "part": r.get("part"), "text": r.get("text"),
                          "px": round(float(r["font"].size), 2), "fill": hexcol(r.get("fill")),
-                         "role": getattr(r["font"], "_rr_role", None)} for r in rows if r.get("text")]})
+                         "role": getattr(r["font"], "_rr_role", None), "declared": r.get("declared")}
+                        for r in rows if r.get("text")]})
     # card titles and myth facts, both formats: every act title a dev run states (script_metadata acts) and the
     # board's chapter set (tests' RICHAT_ACTS); every fact statement of the tracked fact sheets short enough for a
     # myth card's correction, set under the board's myth line (the conjunction rule judges the correction's lines)
@@ -210,7 +211,8 @@ def judge(data: dict) -> dict:
                 if name == "stat_number":
                     counts["stat_rows"] += 1
                     counts["stat_on_token"] += any(abs(px - a) < 0.6 for a in figure)
-                if name in ("stat_part", "share") or (name == "heading" and s["archetype"] == "colossal_stat"
+                if r.get("declared") or name in ("stat_part", "share") or (name == "heading"
+                                                                             and s["archetype"] == "colossal_stat"
                                                        and any(abs(px - a) < 0.6 for a in declared_stat_heading)):
                     counts["declared"] += 1
                     continue

@@ -1159,6 +1159,11 @@ DECLARED_SIZES: Mapping[str, tuple[str, str, float, float]] = MappingProxyType({
                               138 * 4 / 3),
     "display_m.last_resort": ("heading engine last resort (off_ladder, recorded)", "carousel", 96 * 0.6 * 4 / 3,
                               112 * 4 / 3),
+    # freeze cycle 8: a carousel stat figure no FIGURE_STEPS step holds, with its unit beside it, stacked beside it or
+    # under it ("145,000–29,000 YEARS AGO", "7,000–10,000 YEARS" on 1216 px): two declared steps under the ladder's
+    # foot (140, 120 design px), recorded on the stat row; under them the slide is refused
+    "figure.long_span": ("the stat figure's declared long-span steps (140, 120 design px, recorded)", "carousel",
+                         120 * 4 / 3, 140 * 4 / 3),
 })
 
 

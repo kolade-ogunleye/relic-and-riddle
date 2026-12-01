@@ -2714,6 +2714,31 @@ class MultiFormatGenerator:
                     if d.textlength(num, font=f_num) + px(22) + max(d.textlength(h, font=f_unit) for h in halves) <= width:
                         fs, fu, stacked = f_num, f_unit, halves
                         break
+            under, declared = False, None
+            if fs is None and unit:
+                # freeze cycle 8: a figure too long for its unit beside it at every step ("145,000–29,000 YEARS AGO",
+                # "7,000–10,000 YEARS": base fitted them under the figure steps, at 129-147 design px) sets its unit on
+                # its own row under the number, the number at the largest step it fits alone: a designed form, never
+                # a size between steps
+                for step in steps:
+                    f_num = role_font(brand.DISPLAY_FONT, "figure", "carousel", px=step, width=cw_, surface="stat figure")
+                    f_unit = get_font(brand.DISPLAY_FONT, max(fx(40), step * 0.3))
+                    if d.textlength(num, font=f_num) <= width and d.textlength(unit, font=f_unit) <= width:
+                        fs, fu, under = f_num, f_unit, True
+                        break
+            for step in ((140 * 4 / 3 * cw_ / 1440, 120 * 4 / 3 * cw_ / 1440) if fs is None else ()):
+                # the declared long-span steps (brand_system DECLARED_SIZES "figure.long_span"): inline, else stacked
+                f_num = role_font(brand.DISPLAY_FONT, "figure", "carousel", px=step, width=cw_,
+                                  surface="stat figure", declared="figure.long_span")
+                f_unit = get_font(brand.DISPLAY_FONT, max(fx(40), step * 0.42))
+                if d.textlength(num, font=f_num) + (px(18) + d.textlength(unit, font=f_unit) if unit else 0) <= width:
+                    fs, fu, declared = f_num, f_unit, "figure.long_span"
+                    break
+                f_unit = get_font(brand.DISPLAY_FONT, max(fx(40), step * 0.3))
+                if halves and d.textlength(num, font=f_num) + px(22) + max(
+                        d.textlength(h, font=f_unit) for h in halves) <= width:
+                    fs, fu, stacked, declared = f_num, f_unit, halves, "figure.long_span"
+                    break
             if fs is None:
                 raise TextFitError(stat, [stat], get_font(brand.DISPLAY_FONT, fx(225)), int(width), 1)
             size = fs.size / getattr(px, "s", 1.0)   # design px (the hedge's size and the gaps below read it)
@@ -2724,7 +2749,8 @@ class MultiFormatGenerator:
                 rows.append({"name": "stat", "text": hedge, "font": fq, "fill": brand.BONE, "y": y, "part": "hedge"})
                 y += round(cap_height(fq) * 0.6)
             y += cap_height(fs)
-            rows.append({"name": "stat", "text": num, "font": fs, "fill": gold, "y": y, "part": "number"})
+            rows.append({"name": "stat", "text": num, "font": fs, "fill": gold, "y": y, "part": "number",
+                         **({"declared": declared} if declared else {})})
 
             def unit_rows(line: str, x: int, yy: int, offset: int) -> None:
                 """One unit line in its runs: the unit gold, the dimension word bone (ruling 8)."""
@@ -2739,6 +2765,9 @@ class MultiFormatGenerator:
                 for j, half in enumerate(stacked):
                     unit_rows(half, ux, y - (len(stacked) - 1 - j) * step, done)
                     done += len(half.split())
+            elif unit and under:
+                y += round(cap_height(fu) * 1.6)
+                unit_rows(unit, 0, y, 0)
             elif unit:
                 unit_rows(unit, int(d.textlength(num, font=fs)) + px(18), y, 0)
             y += px(30 * scale)

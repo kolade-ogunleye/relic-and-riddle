@@ -90,9 +90,15 @@ def record_bed(path, music, sfx=None):
               "origin": music["source"], "sources": sources, "sound_effects": effects,
               "required_attribution": music.get("credit", "")}
     # The drone is synthesized locally. Provider music requires its own license evidence;
-    # a paid text-to-speech account does not prove music clearance.
+    # a paid text-to-speech account does not prove music clearance. An Eleven Music score is verified only by the
+    # plan it was made on (QF-33 round 3): every source carries a plan proof that is a paid, licensed plan
+    # (music.paid_plan_proof, the rule the Content ID check reads) and its bytes' hash.
+    from .music import paid_plan_proof
+    if music["source"] == "elevenlabs":
+        for s in sources:
+            s["rights_status"] = "verified" if (paid_plan_proof(s.get("plan_proof")) and s["sha256"]) else "unverified"
     record["rights_status"] = "verified" if music["source"] == "none" or (
-        music["source"] == "library" and sources and
+        music["source"] in ("library", "elevenlabs") and sources and
         all(s["rights_status"] == "verified" and s["sha256"] for s in sources)) else "unverified"
     if any(e["rights_status"] != "verified" for e in effects):
         record["rights_status"] = "unverified"

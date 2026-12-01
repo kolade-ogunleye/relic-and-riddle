@@ -200,3 +200,31 @@ Measured with the same `measure.py` and `real_data.py`. "Before" is round 1 (a9a
   - `tests/conftest.py` sets `MONETISED_PLATFORMS` empty for tests, as it does for `VOICE_REQUIRE_LICENSED`. With the
     shipped default, every library pick in the other tests would be the drone.
   - `tests/test_qf33_content_id_music.py` opts in.
+
+## Round 3 (review of round 2: R2-1 to R2-4; lander rulings 2026-12-01)
+
+Measured on the production sample (read only, counts only) by `real_data_round3.py`: each of the 34 recorded runs is
+chosen again as a real run under the shipped `MONETISED_PLATFORMS` default, with a stubbed paid ElevenLabs key (no
+call). Before is round 2 (a8251c7c, `real_data_round3_before.json`), after is this round (`real_data_round3.json`).
+
+- **R2-1: a paid Eleven bed was held at "Music rights".** `audio_provenance.record_bed` now marks an `elevenlabs` bed
+  verified only when every source carries a paid, licensed plan proof (`music.paid_plan_proof`, the rule the Content
+  ID check reads) and its bytes' hash. Free plan, unknown plan, no proof or no hash stay unverified.
+  - Held at Music rights, 34 runs with credits to spare: 34 -> 0. Held at Content ID: 0 -> 0.
+- **R2-2: credit headroom.** A score is made only when the plan's remaining credits cover its estimate plus
+  `ELEVENLABS_VOICE_RESERVE_CREDITS` (default 9,000: 10 runs of `NARRATION_CREDITS_PER_RUN` = 900, the pre-flight's own
+  narration estimate, now shared with `ops`). The estimate is `music.MUSIC_CREDITS_PER_SECOND` = 1,875 / 60, from
+  elevenlabs.io/pricing/api (read 2026-12-01: Eleven Music $0.15 a minute, v4 TTS $0.08 per 1,000 characters; Starter
+  40 music minutes against 75,000 characters, Creator 147 against 275,000). Below the guard: a cleared library track,
+  then the drone, and the music line says why. Unreadable credits count as too few.
+  - Credits per Reel (the sample's beds, 44.4-52.3 s): 1,420-1,666. Per documentary (voice 180-360 s): 5,672-11,297.
+  - 5,000 credits left: ElevenLabs calls 34 -> 0, the drone 0 -> 34 (no cleared track yet), held 34 -> 0.
+  - The review card has no cost line, so the music line carries the estimate ("about 1,438 ElevenLabs credits").
+  - A regeneration not about the sound reuses the previous run's score (same mood, paid proof) and buys none; without
+    one it makes no new score. Regenerate › Music / sound may make a new one (`main._previous_music`).
+- **R2-3: the run's own dry flag.** `music_for(dry_run=...)` replaces the `BOT_RUNS_DRY` guard. A dry run keeps the
+  selection it had before the Content ID rule (library music, the gate there is needs_review) and the card reads
+  "library music, not cleared for posting"; a real run never picks an uncleared track.
+  - Dry runs with no key on the sample's 34 moods: the drone 34 -> 0, library music marked not cleared 0 -> 34.
+- **R2-4.** `test_a_paid_eleven_bed_passes_music_rights_and_content_id_under_the_shipped_default` drives
+  `music_for` -> `record_bed` -> `write_release_report` under the shipped default.

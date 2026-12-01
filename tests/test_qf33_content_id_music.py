@@ -149,6 +149,7 @@ def test_the_bed_record_keeps_the_scores_plan_proof(tmp_path):
     assert proof["elevenlabs_paid"] is True and proof["licensed"] is True
     record = record_bed(bed, {"source": "elevenlabs", "path": score, "plan_proof": proof})
     assert record["sources"][0]["plan_proof"] == proof
+    assert record["rights_status"] == "verified"                    # review R2-1: the music rights check reads this
     assert music.content_id_status(record["sources"][0])["content_id_safe"] is True
     assert music.plan_proof({"tier": "free"})["licensed"] is False
 
@@ -252,25 +253,227 @@ def test_without_a_monetised_target_the_rotation_is_unchanged(lib):
     assert picks == {"tense/tense_0.wav", "tense/tense_1.wav"}
 
 
-def test_paid_eleven_music_comes_first_for_a_monetised_target(lib, monetised, monkeypatch):
+# A paid plan as voice_quota reads it, with room for a score and the voice's reserve (QF-33 round 3).
+PAID_QUOTA = {"tier": "creator", "status": "active", "limit": 100_000, "used": 10_000}
+
+
+def _eleven(monkeypatch, made=None):
+    """ElevenLabs configured and stubbed: a "score" is a short silent file; no network."""
+    import numpy as np
+    import soundfile as sf
     monkeypatch.setattr(music, "ELEVENLABS_API_KEY", "k" * 30)
-    monkeypatch.setattr(config, "BOT_RUNS_DRY", False)
-    made = []
-    monkeypatch.setattr(music, "generate_elevenlabs", lambda mood, s, out: made.append(out) or out.write_bytes(b"x") or out)
-    chosen = music.music_for({"topic_id": "t"}, 45, lib, {"tier": "creator", "status": "active"}, mood_record=MOOD)
+    made = [] if made is None else made
+
+    def generate(mood, seconds, out):
+        made.append(seconds)
+        sf.write(str(out), np.zeros((4800, 2), np.float32), 48000, format="WAV")
+        return out
+    monkeypatch.setattr(music, "generate_elevenlabs", generate)
+    return made
+
+
+def test_paid_eleven_music_comes_first_for_a_monetised_target(lib, monetised, monkeypatch):
+    made = _eleven(monkeypatch)
+    chosen = music.music_for({"topic_id": "t"}, 45, lib, PAID_QUOTA, mood_record=MOOD)
     assert made and chosen["source"] == "elevenlabs" and chosen["plan_proof"]["licensed"] is True
 
 
-def test_a_dry_run_process_adds_no_elevenlabs_call(lib, monetised, monkeypatch):
-    """Development keeps its spend (lander ruling): with the library preferred and an approved track for the mood,
-    a dry-run process does not call ElevenLabs because that track is not cleared; the drone plays."""
-    monkeypatch.setattr(music, "ELEVENLABS_API_KEY", "k" * 30)
+# ---------------------------------------------------------------- round 3: R2-1 and R2-4 (the integration path)
+
+def _shipped_default():
+    """MONETISED_PLATFORMS as config.py reads it with no setting in .env (its os.getenv default)."""
+    import re
+    default = re.search(r'os\.getenv\("MONETISED_PLATFORMS", "([^"]*)"\)',
+                        (ROOT / "src/config.py").read_text(encoding="utf-8")).group(1)
+    return frozenset(x.strip().lower() for x in default.split(",") if x.strip())
+
+
+def _release_run(run_dir, bed, caption="A caption."):
+    """A run folder as a render leaves it, enough for the release report's rights checks: a provenance ledger naming
+    the bed, a master file (not a video: the media checks fail on their own; the music checks are the ones read)."""
+    from src.credits import sha256_file
+    master = run_dir / "master.mp4"
+    master.write_bytes(b"not a video")
+    ledger = {"status": "recorded", "issues": [], "master_video": {"path": master.name, "sha256": sha256_file(master)},
+              "assets_count": 0, "assets": [], "ambient_bed": {"path": str(bed), "sha256": sha256_file(bed)}}
+    (run_dir / "provenance.json").write_text(json.dumps(ledger), encoding="utf-8")
+    return {"run_id": run_dir.name, "topic_id": "t1", "master_video_path": str(master),
+            "script_payload": {"caption": caption}}
+
+
+def _music_checks(report):
+    return {c["name"]: c["status"] for c in report["checks"] if c["name"] in ("ambient_bed_rights", "music_content_id")}
+
+
+def test_a_paid_eleven_bed_passes_music_rights_and_content_id_under_the_shipped_default(lib, monkeypatch):
+    """Review R2-1/R2-4: music_for -> record_bed -> write_release_report under the shipped MONETISED_PLATFORMS default,
+    ElevenLabs stubbed. The score made on a paid plan passes the music rights check AND the Content ID check, so a real
+    run is not held at "Music rights"."""
+    from src.audio_provenance import inspect_audio_rights, record_bed
+    from src.release import write_release_report
+    monkeypatch.setattr(config, "MONETISED_PLATFORMS", _shipped_default())
+    monkeypatch.setattr(config, "YOUTUBE_SHORTS", True)
+    _eleven(monkeypatch)
+    run_dir = lib / "run_paid"
+    run_dir.mkdir()
+    chosen = music.music_for({"topic_id": "t"}, 45, run_dir, PAID_QUOTA, mood_record=MOOD)
+    assert chosen["source"] == "elevenlabs"
+    bed = run_dir / "ambient_bed.wav"
+    bed.write_bytes(b"a mixed bed")
+    record = record_bed(bed, chosen)
+    assert record["rights_status"] == "verified" and record["sources"][0]["rights_status"] == "verified"
+    assert inspect_audio_rights(bed, "music", "A caption.")[0] is True
+    assert _music_checks(write_release_report(_release_run(run_dir, bed))) == {
+        "ambient_bed_rights": "pass", "music_content_id": "pass"}
+
+
+@pytest.mark.parametrize("proof", ["free", "unknown", None])
+def test_a_score_without_a_paid_plan_proof_is_held_at_both_music_checks(lib, monkeypatch, proof):
+    """Free-plan output (non-commercial), a plan the table does not license, or no plan proof: needs_review at the
+    music rights check and at the Content ID check, so a real post is blocked."""
+    from src.audio_provenance import inspect_audio_rights, record_bed
+    from src.release import write_release_report
+    monkeypatch.setattr(config, "MONETISED_PLATFORMS", _shipped_default())
+    run_dir = lib / f"run_{proof}"
+    run_dir.mkdir()
+    score, bed = run_dir / music.GENERATED_FILE, run_dir / "ambient_bed.wav"
+    score.write_bytes(b"score")
+    bed.write_bytes(b"a mixed bed")
+    quota = {"free": {"tier": "free", "status": "free"}, "unknown": {"tier": "", "status": ""}}.get(proof)
+    chosen = {"source": "elevenlabs", "path": score, **({"plan_proof": music.plan_proof(quota)} if quota else {})}
+    record = record_bed(bed, chosen)
+    assert record["rights_status"] == "unverified"
+    assert inspect_audio_rights(bed, "music", "A caption.")[0] is False
+    assert _music_checks(write_release_report(_release_run(run_dir, bed))) == {
+        "ambient_bed_rights": "needs_review", "music_content_id": "needs_review"}
+
+
+def test_a_paid_proof_without_the_scores_hash_is_not_verified(tmp_path):
+    from src.audio_provenance import record_bed
+    bed = tmp_path / "bed.wav"
+    bed.write_bytes(b"b")
+    record = record_bed(bed, {"source": "elevenlabs", "path": tmp_path / "gone.mp3",
+                              "plan_proof": music.plan_proof(PAID_QUOTA)})
+    assert record["rights_status"] == "unverified"
+
+
+# ---------------------------------------------------------------- round 3: R2-2 (credit headroom)
+
+def test_the_music_estimate_is_eleven_musics_published_price_in_credits():
+    source = (ROOT / "src/music.py").read_text(encoding="utf-8")
+    assert "https://elevenlabs.io/pricing/api" in source
+    assert music.MUSIC_CREDITS_PER_SECOND == 1875 / 60            # $0.15 a minute against $0.08 per 1,000 characters
+    assert music.music_credit_estimate(46) == 1438                # ceil(46 s x 31.25)
+    assert music.music_credit_estimate(2000) == 18750              # ElevenLabs makes at most 10 minutes
+
+
+def test_the_voice_reserve_defaults_to_ten_runs_of_narration():
+    from src.ops import PreFlightHealthChecker as PreFlight
+    assert PreFlight.NARRATION_CHARS == config.NARRATION_CREDITS_PER_RUN == 900
+    assert config.ELEVENLABS_VOICE_RESERVE_CREDITS == 10 * config.NARRATION_CREDITS_PER_RUN
+    assert "ELEVENLABS_VOICE_RESERVE_CREDITS=9000" in (ROOT / ".env.example").read_text(encoding="utf-8")
+
+
+def test_a_score_is_made_only_with_room_left_for_the_voice(lib, monetised, monkeypatch):
+    made = _eleven(monkeypatch)
+    need = music.music_credit_estimate(46)
+    reserve = config.ELEVENLABS_VOICE_RESERVE_CREDITS
+    at_edge = {**PAID_QUOTA, "limit": 50_000, "used": 50_000 - need - reserve}
+    chosen = music.music_for({"topic_id": "t"}, 45, lib, at_edge, mood_record=MOOD)
+    assert chosen["source"] == "elevenlabs" and chosen["credits_estimate"] == need and len(made) == 1
+    note = music.music_note(chosen)
+    assert len(note.splitlines()) == 1 and f"about {need:,} ElevenLabs credits" in note
+    # one credit short: no score; the cleared library track instead, and the card says why in one line
+    short = {**at_edge, "used": at_edge["used"] + 1}
+    chosen = music.music_for({"topic_id": "t"}, 45, lib, short, mood_record=MOOD)
+    assert len(made) == 1 and chosen["source"] == "library" and chosen["file"] == "tense/tense_1.wav"
+    note = music.music_note(chosen)
+    assert len(note.splitlines()) == 1 and "kept for the voice" in note and f"{reserve:,}" in note
+    # no cleared track for the mood: the drone, with both reasons on its one line
+    chosen = music.music_for({"topic_id": "t"}, 45, lib, short, mood_record={"mood": "epic", "reason": ""})
+    note = music.music_note(chosen)
+    assert len(made) == 1 and chosen["source"] == "none" and len(note.splitlines()) == 1
+    assert "kept for the voice" in note and "no epic music cleared for Content ID" in note
+
+
+def test_credits_that_cannot_be_read_make_no_score(lib, monetised, monkeypatch):
+    made = _eleven(monkeypatch)
+    chosen = music.music_for({"topic_id": "t"}, 45, lib, {"tier": "creator", "status": "active"}, mood_record=MOOD)
+    assert made == [] and chosen["source"] == "library" and "could not be read" in chosen["skipped"]
+
+
+def _previous(lib, mood="tense", proof=True):
+    old = lib / "run_old"
+    old.mkdir(exist_ok=True)
+    (old / music.GENERATED_FILE).write_bytes(b"the old score")
+    return {"source": "elevenlabs", "mood": mood, "path": str(old / music.GENERATED_FILE),
+            **({"plan_proof": music.plan_proof(PAID_QUOTA)} if proof else {})}
+
+
+def test_a_regeneration_not_about_the_sound_reuses_the_score_and_buys_none(lib, monetised, monkeypatch):
+    made = _eleven(monkeypatch)
+    run_dir = lib / "run_new"
+    run_dir.mkdir()
+    chosen = music.music_for({"topic_id": "t"}, 45, run_dir, PAID_QUOTA, mood_record=MOOD, previous=_previous(lib))
+    assert made == [] and chosen["source"] == "elevenlabs" and chosen["credits_estimate"] == 0
+    assert (run_dir / music.GENERATED_FILE).read_bytes() == b"the old score"
+    assert "no new credits" in music.music_note(chosen)
+    # another mood, no plan proof, or an unreadable selection: still no new score (cleared track or drone)
+    for previous in (_previous(lib, mood="epic"), _previous(lib, proof=False), {}):
+        chosen = music.music_for({"topic_id": "t"}, 45, run_dir, PAID_QUOTA, mood_record=MOOD, previous=previous)
+        assert made == [] and chosen["source"] == "library" and "not about the sound" in chosen["skipped"]
+
+
+def test_regenerate_music_and_sound_may_make_a_new_score(lib, monetised, monkeypatch):
+    made = _eleven(monkeypatch)
+    chosen = music.music_for({"topic_id": "t"}, 45, lib, PAID_QUOTA, mood_record=MOOD, previous=None)
+    assert len(made) == 1 and chosen["source"] == "elevenlabs" and chosen["credits_estimate"] > 0
+
+
+def test_main_passes_the_previous_music_only_for_a_regeneration_not_about_the_sound(tmp_path, monkeypatch):
+    import main
+    from types import SimpleNamespace
+    monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
+    (tmp_path / "run_a").mkdir()
+    (tmp_path / "run_a" / "music_selection.json").write_text(json.dumps({"source": "elevenlabs"}), encoding="utf-8")
+    pick = main.PipelineCoordinator._previous_music
+    me = SimpleNamespace()
+    assert pick(me, {}) is None                                               # a new run
+    assert pick(me, {"from_run": "run_a", "reason": "sound"}) is None         # Regenerate > Music / sound
+    assert pick(me, {"from_run": "run_a", "reason": "pictures"}) == {"source": "elevenlabs"}
+    assert pick(me, {"from_run": "run_gone", "reason": "pictures"}) == {}     # unreadable: still no new score
+    source = (ROOT / "main.py").read_text(encoding="utf-8")
+    assert source.count("dry_run=dry_run, previous=self._previous_music(self._feedback()))") == 2   # Reel and documentary
+
+
+# ---------------------------------------------------------------- round 3: R2-3 (the run's own dry flag)
+
+def test_a_dry_run_keeps_representative_music_and_adds_no_elevenlabs_call(lib, monetised, monkeypatch):
+    """Lander ruling R2-3: keyed on the run's dry flag, not BOT_RUNS_DRY. A dry run in a process whose setting says
+    real still calls no ElevenLabs it would not have called before the rule, and picks library music that is not
+    cleared (the gate there is needs_review), marked on the card."""
+    monkeypatch.setattr(music, "MUSIC_PREFER", "library")
+    monkeypatch.setattr(config, "BOT_RUNS_DRY", False)
+    _eleven(monkeypatch)
+    monkeypatch.setattr(music, "generate_elevenlabs", lambda *a: pytest.fail("a new ElevenLabs call in a dry run"))
+    chosen = music.music_for({"topic_id": "t"}, 45, lib, PAID_QUOTA, mood_record={"mood": "epic", "reason": ""},
+                             dry_run=True)
+    assert chosen["source"] == "library" and chosen["file"].startswith("epic/") and chosen["not_cleared"] is True
+    note = music.music_note(chosen)
+    assert len(note.splitlines()) == 1 and note.startswith("🎵 Music: library music, not cleared for posting (")
+
+
+def test_a_real_run_follows_its_own_flag_not_the_process_setting(lib, monetised, monkeypatch):
     monkeypatch.setattr(music, "MUSIC_PREFER", "library")
     monkeypatch.setattr(config, "BOT_RUNS_DRY", True)
-    monkeypatch.setattr(music, "generate_elevenlabs", lambda *a: pytest.fail("a new ElevenLabs call on a dry-run process"))
-    chosen = music.music_for({"topic_id": "t"}, 45, lib, {"tier": "creator", "status": "active"},
-                             mood_record={"mood": "epic", "reason": ""})
-    assert chosen["source"] == "none"
+    made = _eleven(monkeypatch)
+    chosen = music.music_for({"topic_id": "t"}, 45, lib, PAID_QUOTA, mood_record={"mood": "epic", "reason": ""},
+                             dry_run=False)
+    assert made and chosen["source"] == "elevenlabs"
+    # no ElevenLabs: never an uncleared track for a real run, the drone instead
+    monkeypatch.setattr(music, "ELEVENLABS_API_KEY", "")
+    chosen = music.music_for({"topic_id": "t"}, 45, lib, PAID_QUOTA, mood_record={"mood": "epic", "reason": ""})
+    assert chosen["source"] == "none" and "not_cleared" not in chosen
 
 
 def test_tracks_2_and_3_are_retired_for_their_rights(monkeypatch):

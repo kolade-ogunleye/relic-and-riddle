@@ -143,13 +143,19 @@ def plan_proof(voice_quota: Optional[dict]) -> dict[str, Any]:
             "read_at": datetime.now(UTC).isoformat(timespec="seconds")}
 
 
+def paid_plan_proof(proof: Any) -> bool:
+    """Whether a score's plan proof (plan_proof) shows a paid plan whose terms grant commercial use: the rule both the
+    Content ID check (generated_status) and the bed's rights record (audio_provenance.record_bed) read."""
+    return isinstance(proof, dict) and proof.get("elevenlabs_paid") is True and proof.get("licensed") is True
+
+
 def generated_status(track: dict[str, Any], name: str = "a generated score") -> dict[str, Any]:
     """A generated score's Content ID status (lander ruling 2026-12-01, ElevenLabs Music terms Exhibit A): Eleven
     Music made on a paid plan is licensed for online commercial use without attribution, each score is new, and
     neither ElevenLabs nor this project registers it with Content ID, so it is safe; free-plan output (non-commercial,
     terms 1(c)), an unknown plan or a missing plan proof is not."""
     proof = track.get("plan_proof") if isinstance(track.get("plan_proof"), dict) else None
-    if proof and proof.get("elevenlabs_paid") is True and proof.get("licensed") is True:
+    if paid_plan_proof(proof):
         return {"content_id_safe": True, "registered": "no",
                 "basis": f"{name}: Eleven Music on the paid {proof.get('tier')} plan, generated for this video, "
                          "registered nowhere"}
@@ -359,9 +365,19 @@ def music_note(music: dict[str, Any]) -> str:
     mood = music.get("mood")
     why = f"{mood}, the sound plan's mood for {round(share * 100)}% of the narration" if mood and share else (mood or "")
     if music.get("source") == "elevenlabs":
-        return f"🎵 Music: ElevenLabs score ({why})"
+        # the score's credit estimate (QF-33 round 3): the card has no cost line, so the music line carries it
+        if music.get("reused_from"):
+            spent = "; reused from the run it regenerates, no new credits"
+        elif isinstance(music.get("credits_estimate"), int):
+            spent = f"; about {music['credits_estimate']:,} ElevenLabs credits"
+        else:
+            spent = ""
+        return f"🎵 Music: ElevenLabs score ({why}{spent})"
+    skipped = f"; {music['skipped']}" if music.get("skipped") else ""
+    if music.get("source") == "library" and music.get("not_cleared"):
+        return f"🎵 Music: library music, not cleared for posting ({why}{skipped})"
     if music.get("source") == "library":
-        return f"🎵 Music: free library track ({why})"
+        return f"🎵 Music: free library track ({why}{skipped})"
     if music.get("held"):
         return f"🎵 Music held: {music['held']}; synthesized drone used"
     return "🎵 Music: none available; synthesized drone used"
@@ -431,12 +447,48 @@ def elevenlabs_paid(voice_quota: Optional[dict]) -> bool:
     return bool(voice_quota) and str(voice_quota.get("tier", "free")).lower() not in ("free", "")
 
 
+# Eleven Music's price in ElevenLabs credits per second of score. ElevenLabs' public API pricing
+# (https://elevenlabs.io/pricing/api, read 2026-12-01) prices Eleven Music at $0.15 a minute and v4 text to speech at
+# $0.08 per 1,000 characters, and each self-serve plan includes music minutes in that ratio (Starter 40 minutes against
+# 75,000 v4 characters, Creator 147 against 275,000): a minute of score costs about 1,875 credits, the characters of
+# 1,875 narrated (1 credit per character).
+MUSIC_CREDITS_PER_SECOND = 1875 / 60
+
+
+def score_seconds(seconds: float) -> float:
+    """The length a score is asked for (ElevenLabs Music takes 10 s to 10 min)."""
+    return min(600.0, max(10.0, float(seconds)))
+
+
+def music_credit_estimate(seconds: float) -> int:
+    """The credits a score asked for `seconds` costs (MUSIC_CREDITS_PER_SECOND), rounded up."""
+    import math
+    return math.ceil(score_seconds(seconds) * MUSIC_CREDITS_PER_SECOND)
+
+
+def score_headroom(voice_quota: Optional[dict], seconds: float) -> tuple[bool, str]:
+    """(True, "") when the plan's remaining credits cover a score of `seconds` plus the voice's reserve
+    (config.ELEVENLABS_VOICE_RESERVE_CREDITS, QF-33 round 3), so music never starves a later run's narration; else
+    (False, why, in words for the review card). Remaining credits that cannot be read count as too few."""
+    from . import config
+    quota = voice_quota if isinstance(voice_quota, dict) else {}
+    need, reserve = music_credit_estimate(seconds), config.ELEVENLABS_VOICE_RESERVE_CREDITS
+    try:
+        left = int(quota["limit"]) - int(quota.get("used") or 0)
+    except (KeyError, TypeError, ValueError):
+        return False, "no ElevenLabs score: the plan's remaining credits could not be read"
+    if left >= need + reserve:
+        return True, ""
+    return False, (f"no ElevenLabs score: {max(0, left):,} credits left, a score needs about {need:,} "
+                   f"and {reserve:,} are kept for the voice")
+
+
 def generate_elevenlabs(mood: str, seconds: float, out_path: Path) -> Path:
     resp = requests.post(
         "https://api.elevenlabs.io/v1/music",
         params={"output_format": "mp3_44100_192"},
         headers={"xi-api-key": ELEVENLABS_API_KEY, "Content-Type": "application/json"},
-        json={"prompt": MOOD_PROMPTS[mood], "music_length_ms": int(min(600, max(10, seconds)) * 1000),
+        json={"prompt": MOOD_PROMPTS[mood], "music_length_ms": int(score_seconds(seconds) * 1000),
               "force_instrumental": True},
         timeout=300,
     )
@@ -448,16 +500,25 @@ def generate_elevenlabs(mood: str, seconds: float, out_path: Path) -> Path:
 def music_for(payload: Dict[str, Any], seconds: float, work_dir: Path, voice_quota: Optional[dict],
               is_documentary: bool = False, exclude: list[str] | None = None,
               mood_record: dict[str, Any] | None = None,
-              published: dict[str, int] | None = None) -> dict[str, Any]:
+              published: dict[str, int] | None = None, dry_run: bool = False,
+              previous: dict[str, Any] | None = None) -> dict[str, Any]:
     """
     Returns {"path": Path|None, "paths": list[Path]|None, "source": "elevenlabs"|"library"|"none", "mood": str|None,
-    "mood_record": dict, "credit": str, "file": str, "held": str (why there is no music; absent when there is)}.
+    "mood_record": dict, "credit": str, "file": str, "held": str (why there is no music; absent when there is)}; a
+    score adds "plan_proof" and "credits_estimate" (0 when reused), a dry run's library pick for a monetised target
+    "not_cleared" when a track is not cleared for Content ID, and "skipped" says why no score was made.
     `exclude`: library files not to use (a Regenerate for "Music / sound" must not get the same track).
     `mood_record`: the sound plan's mood (sound_plan.dominant_mood); the pipeline always passes it. A record without a
     mood holds the music: no library track or score, the drone, and `held` says why (for the review card). Without a
     record (scripts) the script is classified (choose_mood), with no default either.
     `published`: published uses per library file (PipelineDatabase.music_published_uses), the rotation's count. Nothing
     here counts a use.
+    `dry_run`: the run's own dry flag (QF-33 round 3). A dry run keeps the selection it had before the Content ID rule
+    (representative music for development and freeze renders; the gate there is needs_review), marked on the card; a
+    real run reaching a monetised platform never gets a track not cleared.
+    `previous`: given for a regeneration that is not about the sound ({} when unreadable): the music selection of the
+    run it replaces. Its Eleven Music score is reused (same mood, paid plan proof) and no new score is bought; only
+    Regenerate > Music / sound (previous None) may spend again.
     """
     if mood_record is None:
         mood = choose_mood(payload)
@@ -471,15 +532,30 @@ def music_for(payload: Dict[str, Any], seconds: float, work_dir: Path, voice_quo
                 "file": "", "held": f"no mood ({reason})"}
     published = published or {}
     tie = str(payload.get("topic_id") or payload.get("title") or "")
-    # QF-33 (lander ruling 2026-12-01): a video that reaches a monetised platform gets only music recorded as safe from
-    # Content ID claims: Eleven Music on a paid plan, then a library track cleared in the music register, then the
-    # synthesized drone, said in one line on the review card. A track not cleared is never picked for it.
+    # QF-33 (lander rulings 2026-12-01): a real run whose video reaches a monetised platform gets only music recorded
+    # as safe from Content ID claims: Eleven Music on a paid plan, then a library track cleared in the music register,
+    # then the synthesized drone, said in one line on the review card. A track not cleared is never picked for it.
     targets = monetised_targets(is_documentary)
-    all_exclude = list(exclude or [])
-    exclude = all_exclude + (unsafe_library_files() if targets else [])
+    safe_only = bool(targets) and not dry_run
+    unsafe = set(unsafe_library_files()) if targets else set()
+    exclude = list(exclude or []) + (sorted(unsafe) if safe_only else [])
+    skipped: list[str] = []
+
+    def eleven_allowed() -> bool:
+        if not (is_configured(ELEVENLABS_API_KEY) and elevenlabs_paid(voice_quota)):
+            return False
+        if previous is not None:
+            skipped.append("no new ElevenLabs score: this regeneration is not about the sound "
+                           "(Regenerate > Music / sound makes one)")
+            return False
+        ok, why = score_headroom(voice_quota, seconds + 1)
+        if not ok:
+            skipped.append(why)
+        return ok
+
+    can_eleven = eleven_allowed()
 
     def library():
-        can_eleven = bool(is_configured(ELEVENLABS_API_KEY) and elevenlabs_paid(voice_quota))
         if is_documentary and not can_eleven:
             movements = pick_documentary_movements(mood, num_movements=3, exclude=exclude, published=published, tie=tie)
             if movements:
@@ -502,34 +578,54 @@ def music_for(payload: Dict[str, Any], seconds: float, work_dir: Path, voice_quo
                     "tracks": [{**track, "path": str(MUSIC_DIR / track["file"])}]}
         return None
 
+    def reused():
+        prev = previous if isinstance(previous, dict) else {}
+        made = Path(str(prev.get("path") or ""))
+        if not (prev.get("source") == "elevenlabs" and prev.get("mood") == mood and prev.get("path")
+                and paid_plan_proof(prev.get("plan_proof")) and made.is_file()):
+            return None
+        out = work_dir / GENERATED_FILE
+        try:
+            if made.resolve() != out.resolve():
+                import shutil
+                shutil.copy2(made, out)
+        except OSError as e:
+            log.warning("The previous ElevenLabs score could not be reused (%s).", e)
+            return None
+        log.info("Music: ElevenLabs score reused from the run this regenerates (%s).", mood)
+        return {"path": out, "paths": [out], "source": "elevenlabs", "mood": mood, "mood_record": mood_record,
+                "credit": "", "file": "", "plan_proof": prev["plan_proof"], "credits_estimate": 0,
+                "reused_from": str(made)}
+
     def elevenlabs():
-        if not (is_configured(ELEVENLABS_API_KEY) and elevenlabs_paid(voice_quota)):
+        if not can_eleven:
             return None
         try:
             path = generate_elevenlabs(mood, seconds + 1, work_dir / GENERATED_FILE)
             log.info("Music: ElevenLabs score (%s).", mood)
             return {"path": path, "paths": [path], "source": "elevenlabs", "mood": mood, "mood_record": mood_record,
-                    "credit": "", "file": "", "plan_proof": plan_proof(voice_quota)}
+                    "credit": "", "file": "", "plan_proof": plan_proof(voice_quota),
+                    "credits_estimate": music_credit_estimate(seconds + 1)}
         except (requests.RequestException, OSError) as e:
             log.warning("ElevenLabs Music failed (%s).", e)
             return None
 
-    order = (elevenlabs, library) if MUSIC_PREFER == "elevenlabs" else (library, elevenlabs)
-    if targets:
-        from . import config
-        # A process that makes dry runs (development) calls ElevenLabs only where it did before this rule: when it is
-        # preferred, or when the mood has no approved track at all. No new spend comes from the Content ID rule there.
-        before = MUSIC_PREFER == "elevenlabs" or pick_library_track(
-            mood, 0, exclude=all_exclude, published=published, strict=True, tie=tie) is None
-        order = (elevenlabs, library) if (before or not getattr(config, "BOT_RUNS_DRY", True)) else (library,)
-    for option in order:
+    # Eleven Music first when preferred, or for a real run reaching a monetised platform (the ruled order).
+    order = (elevenlabs, library) if (MUSIC_PREFER == "elevenlabs" or safe_only) else (library, elevenlabs)
+    for option in (reused, *order):
         result = option()
         if result:
+            if skipped and result["source"] != "elevenlabs":
+                result["skipped"] = skipped[0]
+            if result["source"] == "library" and any(t.get("file") in unsafe for t in result.get("tracks") or []):
+                result["not_cleared"] = True     # a dry run only: a real one excludes these tracks
             return result
     if targets:
         held = f"no {mood} music cleared for Content ID on monetised {', '.join(targets)}"
     else:
         held = f"no approved {mood} track"
+    if skipped:
+        held = f"{skipped[0]}; {held}"
     log.info("Music: %s; using the synthesized drone.", held)
     return {"path": None, "paths": None, "source": "none", "mood": mood, "mood_record": mood_record, "credit": "",
             "file": "", "held": held}

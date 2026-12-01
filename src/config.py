@@ -300,6 +300,17 @@ try:
     ELEVENLABS_SEED = max(0, min(4294967295, int(os.getenv("ELEVENLABS_SEED") or 1)))
 except ValueError:
     ELEVENLABS_SEED = 1
+# One run's narration in ElevenLabs credits (1 credit per character): a 115-word script with its punctuation, rounded
+# up. The pre-flight needs this much left for a real run's voice (ops.PreFlightHealthChecker.NARRATION_CHARS).
+NARRATION_CREDITS_PER_RUN = 900
+# Credits an Eleven Music score must leave for the voice (QF-33 round 3): a score is generated only when the plan's
+# remaining credits cover the score's estimate plus this reserve; below it the run takes a library track cleared for
+# Content ID, then the synthesized drone, and the review card says why. Default: about 10 runs of narration.
+try:
+    ELEVENLABS_VOICE_RESERVE_CREDITS = max(0, int(os.getenv("ELEVENLABS_VOICE_RESERVE_CREDITS")
+                                                  or 10 * NARRATION_CREDITS_PER_RUN))
+except ValueError:
+    ELEVENLABS_VOICE_RESERVE_CREDITS = 10 * NARRATION_CREDITS_PER_RUN
 # A narration a little over the time limit is spoken up to this much faster instead of being rewritten
 # (each rewrite is a full model call and can overshoot both ways). 1.08 = at most 8% faster.
 SPEECH_SPEEDUP_MAX = max(1.0, min(1.15, float(os.getenv("SPEECH_SPEEDUP_MAX") or 1.08)))

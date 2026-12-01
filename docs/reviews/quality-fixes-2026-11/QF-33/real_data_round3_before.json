@@ -1,0 +1,29 @@
+{
+  "runs": 34,
+  "documentaries": 0,
+  "bed_seconds": {
+    "min": 44.4,
+    "max": 52.3
+  },
+  "ample": {
+    "chosen": {
+      "elevenlabs": 34
+    },
+    "elevenlabs_calls": 34,
+    "held_at_music_rights": 34,
+    "held_at_content_id": 0,
+    "credits_per_reel": null
+  },
+  "low": {
+    "chosen": {
+      "elevenlabs": 34
+    },
+    "elevenlabs_calls": 34,
+    "held_at_music_rights": 34,
+    "held_at_content_id": 0,
+    "credits_per_reel": null
+  },
+  "dry_run_no_key": {
+    "none": 34
+  }
+}

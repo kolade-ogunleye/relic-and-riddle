@@ -883,6 +883,18 @@ class PipelineCoordinator:
             return []
         return [t.get("file") for t in chosen.get("tracks") or [] if t.get("file")] or ([chosen["file"]] if chosen.get("file") else [])
 
+    def _previous_music(self, fb: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """A regeneration not about the sound: the music selection of the run it replaces ({} when unreadable), so its
+        Eleven Music score is reused and no new one is bought (QF-33 round 3). None for a new run and for
+        Regenerate > Music / sound, which may make a new score."""
+        if not fb.get("from_run") or fb.get("reason") == "sound":
+            return None
+        try:
+            chosen = json.loads((OUTPUT_DIR / fb["from_run"] / "music_selection.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return chosen if isinstance(chosen, dict) else {}
+
     def produce_deep_dive(
         self,
         topic: Dict[str, Any],
@@ -1143,7 +1155,8 @@ class PipelineCoordinator:
                 (run_dir / "sound_plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
                 music = music_for(dict(payload, topic_id=topic.get("id")), vo_dur + 0.5, run_dir,
                                   self.audio_engine.voice_quota(), is_documentary=True,
-                                  mood_record=mood_record, published=self.db.music_published_uses())
+                                  mood_record=mood_record, published=self.db.music_published_uses(),
+                                  dry_run=dry_run, previous=self._previous_music(self._feedback()))
                 payload["music_note"] = music_note(music)
                 self.db.record_music_selection(run_id, music_selection_rows(music))
                 if music.get("credit"):
@@ -2756,7 +2769,8 @@ class PipelineCoordinator:
             music = music_for(dict(payload, topic_id=topic.get("id")), bed_seconds, run_dir,
                               self.audio_engine.voice_quota(),
                               exclude=self._previous_tracks(self._feedback()),  # "Music / sound": not the same track
-                              mood_record=mood_record, published=self.db.music_published_uses())
+                              mood_record=mood_record, published=self.db.music_published_uses(),
+                              dry_run=dry_run, previous=self._previous_music(self._feedback()))
             self.audio_engine.generate_ambient_bed(bed_seconds, bed_path, words=words,
                                                   music_path=music["path"], sr=profile.audio_sample_rate,
                                                   loop_seamless=profile.loop_seamless, sound_plan=plan,

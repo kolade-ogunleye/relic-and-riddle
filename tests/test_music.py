@@ -39,6 +39,10 @@ def test_rotation_and_credit(library):
     assert "CC BY 4.0" in music.credit_line({"title": "T", "creator": "A", "license": "by", "license_version": "4.0"})
 
 
+# A paid plan with its credits read (QF-33 round 3: a score is made only with room left for the voice).
+STARTER = {"tier": "starter", "limit": 100_000, "used": 0}
+
+
 def test_paid_plan_gate(library, monkeypatch):
     monkeypatch.setattr(music, "ELEVENLABS_API_KEY", "key-1234567890")
     monkeypatch.setattr(music, "choose_mood", lambda p: "mysterious")
@@ -47,7 +51,7 @@ def test_paid_plan_gate(library, monkeypatch):
     monkeypatch.setattr(music, "MUSIC_PREFER", "elevenlabs")
     res = music.music_for({}, 45, library, {"tier": "free"})
     assert res["source"] == "library" and called == []          # free tier: no commercial licence
-    res = music.music_for({}, 45, library, {"tier": "starter"})
+    res = music.music_for({}, 45, library, STARTER)
     assert res["source"] == "elevenlabs" and called
 
 
@@ -57,9 +61,9 @@ def test_library_first_by_default_then_paid_score(library, monkeypatch):
     monkeypatch.setattr(music, "MUSIC_PREFER", "library")
     called = []
     monkeypatch.setattr(music, "generate_elevenlabs", lambda *a: called.append(a) or a[2])
-    assert music.music_for({}, 45, library, {"tier": "starter"})["source"] == "library" and called == []
+    assert music.music_for({}, 45, library, STARTER)["source"] == "library" and called == []
     # No approved track long enough: the paid score fills in.
-    assert music.music_for({}, 500, library, {"tier": "starter"})["source"] == "elevenlabs"
+    assert music.music_for({}, 500, library, STARTER)["source"] == "elevenlabs"
 
 
 def test_music_review_flow(library, db):

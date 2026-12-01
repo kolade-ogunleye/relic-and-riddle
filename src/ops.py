@@ -253,7 +253,7 @@ class PreFlightHealthChecker:
         note = voice_licence.gate_off_note(dry=dry_run)
         return (False, note) if note else None
 
-    NARRATION_CHARS = 900  # a 115-word script with its punctuation, rounded up
+    NARRATION_CHARS = config.NARRATION_CREDITS_PER_RUN  # a 115-word script with its punctuation, rounded up
 
     def probe_live_services(self, dry_run: bool = False) -> Tuple[bool, str]:
         """Light real calls proving the credentials work (presence alone said "OK" while Azure

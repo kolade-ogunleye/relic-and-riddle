@@ -113,6 +113,18 @@ def plate_form_setting() -> str:
     call time ("block" unless set: lander ruling 2026-11-28, third review MERGE + FLIP; "base" for measurement and
     rollback)."""
     return (os.getenv("RR_PLATE_FORM") or "block").strip().lower()
+
+
+def photo_load_memo_bytes() -> int:
+    """PHOTO_LOAD_MEMO_MB (perf2 F5, queue/REVIEW-perf-c8): how much photo_fitness.load keeps of the photographs it
+    has decoded and cleaned, in MB (10^6 bytes; a fraction allowed), read at call time. Unset or 0: off, a production
+    run's default (one main.py run process would otherwise hold up to 0.8 GB for the rest of the run). The board
+    and builders' evidence processes set 800 (docs/reviews/freeze-system-2026-11-15/board_speed.py). A value that is
+    not a number is off: the memo only saves decoding time, it never changes a picture."""
+    try:
+        return max(0, int(float(os.getenv("PHOTO_LOAD_MEMO_MB") or 0) * 1_000_000))
+    except ValueError:
+        return 0
 # On the free engine, Claude stands in when both free and billed Gemini fail (off by default; needs
 # ANTHROPIC_API_KEY and CLAUDE_MONTHLY_BUDGET_USD above zero, which caps it).
 CLAUDE_FALLBACK = os.getenv("CLAUDE_FALLBACK", "false").strip().lower() in ("true", "1", "yes")

@@ -3750,7 +3750,10 @@ class PipelineCoordinator:
         payload.pop("layout_holds", None)   # QF-23: this render's holds only (a resumed run's old payload had some)
         payload.pop("figure_hedges", None)  # lane B c3c: likewise, the figures drawn with their hedge
         payload.pop("photo_holds", None)    # QF-65c: likewise
-        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        from src.photo_fitness import loads_cleared
+        # perf2 F5: the pictures the Story frames' and covers' loads kept (PHOTO_LOAD_MEMO_MB; off unless set) are
+        # dropped when these renders end, so the rest of the run never holds them
+        with loads_cleared(), concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
             # each glyph event names what it was drawn on (QF-94)
             from src.font_engine import on_surface
             fut_thumb = pool.submit(cached_artifacts, run_dir, "thumbnails", packaging_inputs,

@@ -123,6 +123,10 @@ jobs:
       # The units go through pytest's @file argument (one per line; test ids can hold spaces and brackets).
       - name: Test suite, this shard's units
         run: python -m pytest -q -n 4 --junitxml="$RUNNER_TEMP/shard/junit.xml" "@$RUNNER_TEMP/shard/files.txt"
+      # QF-91: the README's test count is the suite's own, read from the collection made above
+      - name: README test count equals the collected suite
+        if: matrix.shard == 1
+        run: python scripts/test_count.py --check "$RUNNER_TEMP/shard/collected.txt"
       - name: Shard results for the aggregate check
         if: always()
         uses: actions/upload-artifact@v4

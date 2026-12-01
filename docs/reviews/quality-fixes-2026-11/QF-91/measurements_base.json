@@ -1,0 +1,20 @@
+{
+  "collected": 12958,
+  "readme_count": 1203,
+  "readme_count_equals_collected": false,
+  "ci_checks_readme_count": false,
+  "project_md_exists": false,
+  "src_modules": 182,
+  "modules_indexed": 0,
+  "stale_lines": [
+    "README.md: 1,203 tests",
+    "README.md: 2.5D parallax",
+    "README.md: Only clips the operator supplies",
+    "README.md: Reels at 12:00 and 19:00",
+    "docs/implementation-status.md: it reports and repairs nothing.",
+    "docs/sources.md: Pexels/Pixabay described as current",
+    "src/parallax.py: 2.5D parallax (\"3D photo\") camera moves",
+    "tests/test_footage.py: \"provider\": \"pexels\""
+  ],
+  "acceptance": false
+}

@@ -17,7 +17,7 @@ Script (written from the fact sheet, every claim trace-checked, spoken length me
 Voice (ElevenLabs on a paid plan for real runs; Azure Speech F0 and edge-tts for dry runs only)
     │
     ▼
-Pictures (sourced photos, optional Kling motion hook, 2.5D parallax, original graphics)
+Pictures (sourced photos, optional Kling motion hook, a slow pan-and-zoom on stills, original graphics)
     │
     ▼
 Render (NVENC or x264 H.264, word-timed captions, -14 LUFS / -1.5 dBTP mastering)
@@ -32,7 +32,7 @@ Human approval (Telegram review card or CLI)
 Publishing (Upload-Post, then Instagram Graph API, then Facebook Page Reels)
     │
     ▼
-Posting slots (Reels at 12:00 and 19:00, Stories 45 min later, carousels Tue–Thu)
+Posting slots (one Reel a day, alternating between 12:00 and 19:00, `REEL_POST_TIMES`; Stories 45 min later; carousels Tue–Thu)
 ```
 
 ---
@@ -59,8 +59,8 @@ Posting slots (Reels at 12:00 and 19:00, Stories 45 min later, carousels Tue–T
 | **LLM access** | [`src/llm.py`](src/llm.py), [`src/free_llm.py`](src/free_llm.py), [`src/gemini.py`](src/gemini.py) | Claude via the Anthropic SDK (web-search research, structured output, per-task effort, model fallback chain, monthly budget) or Gemini (free engine). Vision checks fail rather than silently answering without the image. |
 | **Voiceover** | [`src/audio_engine.py`](src/audio_engine.py), [`data/voice/`](data/voice/) | The channel's own designed ElevenLabs voice ("Relic & Riddle Narrator", `eleven_v4`) with word timings. Real runs use only a provider and tier recorded as commercially licensed ([`src/voice_licence.py`](src/voice_licence.py)): ElevenLabs on one of its paid plans with an active subscription, or Azure Speech on a paid tier declared with `AZURE_SPEECH_TIER` (sources in [`docs/sources.md`](docs/sources.md), "Voice licences"); with none the run is held. `VOICE_PREFER` sets the order. Dry runs use the free Azure voice unless `--paid-voice` is given. Each real voiceover calibrates the script stage's length check to the voice's pace. |
 | **Music & sound** | [`src/music.py`](src/music.py), [`src/sound_plan.py`](src/sound_plan.py), [`src/audio_engine.py`](src/audio_engine.py) | Approved CC0/CC BY library tracks (credited in captions) or ElevenLabs Music, else a synthesized drone. A sound plan marks the narration's reveals, tension, calm and described actions; code validates it, and the bed places licensed effects (`data/sfx/`, each with rights evidence) and shapes the music's swells and dips from it. Without a model, effects fire on the words that name them. |
-| **Motion** | [`src/motion.py`](src/motion.py), [`src/parallax.py`](src/parallax.py) | Optional Kling "living photograph" hook (locked camera, subject unchanged), checked for warping (homography) and for rewritten content (per-region change); rejected clips are kept with their measurements. Otherwise local 2.5D parallax with Depth Anything V2. Off while `MEDIA_MONTHLY_BUDGET_USD=0`. |
-| **Footage** | [`src/footage.py`](src/footage.py) | Only clips the operator supplies: send the video to the bot with the caption `/footage <topic>`. Links are not downloaded. |
+| **Motion** | [`src/motion.py`](src/motion.py), [`src/parallax.py`](src/parallax.py) | Optional Kling "living photograph" hook (locked camera, subject unchanged), checked for warping (homography) and for rewritten content (per-region change); rejected clips are kept with their measurements. Otherwise a local pan-and-zoom on the still (`src/parallax.py`: a subpixel Ken Burns move; the Depth Anything V2 depth map is still computed but no longer warps the photo). Off while `MEDIA_MONTHLY_BUDGET_USD=0`. |
+| **Footage** | [`src/footage.py`](src/footage.py), [`src/archive_film.py`](src/archive_film.py) | Clips the operator supplies (send the video to the bot with the caption `/footage <topic>`; links are not downloaded), and archive film from the Internet Archive and Europeana whose own record states an open licence, held for the operator's approval. |
 | **Original graphics** | [`src/graphics.py`](src/graphics.py), [`src/graphic_match.py`](src/graphic_match.py), [`src/then_now.py`](src/then_now.py) | Stat cards, locator maps, timelines, scale comparisons, cross-sections and routes, drawn from fact-checked specs. Each one is placed on the beat that says what it shows (whole-word match on its own figures and names). |
 | **Photo pools** | [`scripts/fetch_commons_images.py`](scripts/fetch_commons_images.py), [`src/museum_sources.py`](src/museum_sources.py), [`src/image_review.py`](src/image_review.py), [`src/asset_pipeline.py`](src/asset_pipeline.py) | Up to 20 licensed photos per topic from Wikimedia Commons, The Met, NASA and Smithsonian, ranked by their public metadata (topic words, curator categories, GPS, quality grade), with per-topic namesake exclusions. A vision review keeps photos that show the topic, are usable and safe, and aren't near-duplicates, and approves a pool on merit; the operator's decision always stands. Before each run (and nightly for the next topics) an unready pool is filled and reviewed; a topic without one is skipped, not failed. |
 | **Scene planning** | [`src/scene_planner.py`](src/scene_planner.py), [`src/storyboard.py`](src/storyboard.py) | A multimodal plan picks a picture per beat. An approved storyboard is honoured line by line, matched on the narration's words. |
@@ -107,7 +107,7 @@ pip install -r requirements.txt
 
 ### 3. Optional tools
 * **Real-ESRGAN (Windows):** the portable [realesrgan-ncnn-vulkan](https://github.com/xinntao/Real-ESRGAN/releases) build in `tools/realesrgan/realesrgan-ncnn-vulkan.exe`.
-* **Depth Anything V2:** `depth_anything_v2_small.onnx` in `tools/models/` (the Small checkpoint, Apache-2.0).
+* **Depth Anything V2:** `depth_anything_v2_small.onnx` in `tools/models/` (the Small checkpoint, Apache-2.0). The pan-and-zoom computes its depth map but does not use it.
 * **YuNet face detector (face blur):** opencv_zoo's `face_detection_yunet_2023mar.onnx` saved as `tools/yunet.onnx`.
   Without it the blur falls back to the Haar cascade, logs a warning once and caches no result.
 * Every file under `tools/` is listed with its source, licence, converter and sha256 in
@@ -207,7 +207,7 @@ When the daemon or the bot is running, approvers can work from Telegram:
 
 ## Tests
 
-1,203 tests (1,197 in the deployer's git-less, ffmpeg-only environment), all network-blocked (a test that opens a real connection fails):
+<!-- test-count -->12,980<!-- /test-count --> tests (`pytest --collect-only -q` on CI's Linux runner, where Windows-only tests are not collected; CI fails when this number differs, `python scripts/test_count.py --write` updates it), all network-blocked (a test that opens a real connection fails):
 
 ```bash
 pytest -q

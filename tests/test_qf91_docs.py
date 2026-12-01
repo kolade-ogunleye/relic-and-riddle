@@ -1,0 +1,91 @@
+"""QF-91: the docs say what the code does. One check per corrected line, the README's test count equal to
+`pytest --collect-only -q` (CI checks it on its own collection), and PROJECT.md indexing every module."""
+import re
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+README = (ROOT / "README.md").read_text(encoding="utf-8")
+
+
+def _count():
+    from scripts import test_count
+    return test_count
+
+
+def test_the_readme_count_is_marked_and_ci_checks_it_against_the_collection():
+    tc = _count()
+    assert tc.readme_count(README) > 1203
+    assert "1,203 tests" not in README
+    workflow = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+    steps = workflow.split("\n      - ")
+    step = next(s for s in steps if "scripts/test_count.py --check" in s)
+    assert "if: matrix.shard == 1" in step and '"$RUNNER_TEMP/shard/collected.txt"' in step
+    collect = next(i for i, s in enumerate(steps) if "pytest --collect-only -q >" in s)
+    assert steps.index(step) > collect                      # it reads the collection CI already made
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("a.py::t\n\n4242 tests collected in 12.30s\n", 4242),
+    ("1 test collected in 0.1s", 1),
+    ("4000/4242 tests collected (242 deselected) in 3s", 4000),
+])
+def test_the_count_is_read_from_pytest_output(text, expected):
+    assert _count().collected(text) == expected
+
+
+def test_a_stale_count_fails_the_check(tmp_path, monkeypatch, capsys):
+    tc = _count()
+    readme = tmp_path / "README.md"
+    readme.write_text("x <!-- test-count -->1,203<!-- /test-count --> tests", encoding="utf-8")
+    monkeypatch.setattr(tc, "README", readme)
+    out = tmp_path / "collected.txt"
+    out.write_text("5000 tests collected in 9.9s\n", encoding="utf-8")
+    assert tc.main(["--check", str(out)]) == 1
+    assert "README.md says 1,203 tests; the suite collects 5,000" in capsys.readouterr().out
+    assert tc.main(["--write", str(out)]) == 0
+    assert tc.main(["--check", str(out)]) == 0
+    assert "<!-- test-count -->5,000<!-- /test-count -->" in readme.read_text(encoding="utf-8")
+
+
+def test_project_md_indexes_every_module():
+    project = (ROOT / "PROJECT.md").read_text(encoding="utf-8")
+    listed = set(re.findall(r"^\| `src/([\w]+\.py)` \|", project, re.MULTILINE))
+    modules = {p.name for p in (ROOT / "src").glob("*.py")}
+    assert modules - listed == set(), "add these modules to PROJECT.md's index"
+    assert listed - modules == set(), "PROJECT.md lists modules that no longer exist"
+    for section in ("## Stack", "## Build and run", "## Test targets", "## Architecture index"):
+        assert section in project
+
+
+@pytest.mark.parametrize("stale, current, path", [
+    ("Reels at 12:00 and 19:00", "one Reel a day, alternating between 12:00 and 19:00", "README.md"),
+    ("2.5D parallax", "pan-and-zoom", "README.md"),
+    ("Only clips the operator supplies", "archive film from the Internet Archive and Europeana", "README.md"),
+    ("it reports and repairs nothing.", "for one corrected\n> render before review", "docs/implementation-status.md"),
+    ("2.5D parallax (\"3D photo\") camera moves", "a subpixel pan-and-zoom (Ken Burns)", "src/parallax.py"),
+])
+def test_each_corrected_line(stale, current, path):
+    text = (ROOT / path).read_text(encoding="utf-8")
+    assert stale not in text and current in text
+
+
+def test_the_corrected_lines_match_the_code():
+    from src import config
+    from src import post_schedule
+    assert config.REEL_POST_TIMES == ["12:00", "19:00"] or "REEL_POST_TIMES" in README
+    assert "one a day, alternating" in post_schedule.__doc__
+    parallax = (ROOT / "src" / "parallax.py").read_text(encoding="utf-8")
+    assert '"mode": "subpixel_optical_ken_burns"' in parallax          # the clip is the flat move
+    assert (ROOT / "src" / "archive_film.py").is_file()
+    assert "Self-healing" in (ROOT / "main.py").read_text(encoding="utf-8")
+
+
+def test_retired_footage_sources_are_marked_and_not_credited():
+    sources = (ROOT / "docs" / "sources.md").read_text(encoding="utf-8")
+    assert "## Pexels: retired, not used" in sources and "## Pixabay: retired, not used" in sources
+    footage_tests = (ROOT / "tests" / "test_footage.py").read_text(encoding="utf-8")
+    assert '"provider": "pexels"' not in footage_tests
+    assert not re.search(r"pexels|pixabay", "\n".join(p.read_text(encoding="utf-8").lower()
+                                                     for p in (ROOT / "src").glob("*.py")))

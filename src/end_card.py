@@ -44,7 +44,7 @@ VARIANT = "plain_v4"     # capsule_v3 until 2026-10-29
 SECONDS = 2.9            # the 9:16 card's shortest length after the narration; it holds longer until its lines read
 FPS = 30                 # at the reading pace (card_seconds, freeze lane E cycle 1)
 WIDTH, HEIGHT = 1080, 1920
-WHOOSH_AT, BELL_AT = 0.0, 1.95   # seconds into the card
+WHOOSH_AT = 0.0          # seconds into the card; the bell (BELL_AT) is the token motion.bell_at (cycle 8, BC-MT1)
 # The card's reveal, seconds into it (one timeline for frames() and its gates, _gate_lines). Since SYS batch 2
 # (SYS-E-1) the reveal's durations and rises are the system's motion.* tokens, read when drawn (never at import):
 # MAST_IN (motion.reveal), WORD_STAGGER (motion.word_stagger), WORD_IN (motion.word_in), SHARE_RISE
@@ -66,7 +66,9 @@ SHARE_AT = 0.45          # the share line's first word starts to rise
 _MOTION_NAMES = {"MAST_IN": "motion.reveal", "WORD_STAGGER": "motion.word_stagger", "WORD_IN": "motion.word_in",
                  "SHARE_RISE": "motion.rise_l", "FOLLOW_IN": "motion.line_in", "FOLLOW_RISE": "motion.rise_m",
                  "LOOP_FOLLOW_RISE": "motion.rise_m", "LOOP_PUSH": "motion.push_per_frame",
-                 "LOOP_PUSH_CAP": "motion.push_cap"}
+                 "LOOP_PUSH_CAP": "motion.push_cap",
+                 # freeze cycle 8 (captype item 3, panel 9 BC-MT1): module constants until now, values unchanged
+                 "BELL_AT": "motion.bell_at", "LANDSCAPE_PUSH": "motion.landscape_push", "LOOP_DIM": "motion.loop_dim"}
 
 
 def motion(name: str):
@@ -120,8 +122,8 @@ END_SCREEN_GAP = 60
 # The 16:9 hand-off (panel round 4): YouTube's own line, pointing the eye at the watch-next slot. A fixed brand line
 # with no topic claim (the Reel's share ask stays on the 9:16 bridge and in the captions): brand.HANDOFF_LINE.
 LANDSCAPE_SHARE_SIZES = (64, 60, 56)
-LANDSCAPE_PUSH = 0.02    # the 16:9 push over END_SCREEN_SECONDS, easing to rest (panel round 3: YouTube's tiles sit
-                         # over it, so it barely moves)
+# LANDSCAPE_PUSH (motion.landscape_push, 0.02 since freeze cycle 8): the 16:9 push over END_SCREEN_SECONDS, easing to
+# rest (panel round 3: YouTube's tiles sit over it, so it barely moves); served by __getattr__
 LANDSCAPE_SCRIM_X = (1000, 1500)   # the 16:9 dim is full left of the first x and eases to LANDSCAPE_RIGHT_DIM by the
 LANDSCAPE_RIGHT_DIM = 0.55         # second: a scrim behind the text column, the right side lighter and sharper.
 # The ramp's far end (freeze lane E cycle 3, panel 4 PL-MG-04 / CD MG-endscreen-column-dim): at 1260 (stretched to
@@ -163,14 +165,12 @@ LOOP_VARIANT = "loop_bridge_v1"
 LOOP_LINE = False
 LOOP_SECONDS = 1.0
 LOOP_TIMES = {"in": 0.25, "out": 0.5}   # the line is up by "in"; with the line, the crossfade starts at "out"
-LOOP_DIM = 0.4                          # of the end card's measured dim (panel round 3: 0.8 read as a black dip that
-                                        # flashed on every loop), under the share line only (line=True): it seats a
-                                        # line planned on the dimmed frame. A bridge with FOLLOW (its own held plate,
-                                        # planned on the undimmed pictures) or with no element is not dimmed (freeze
-                                        # lane E cycle 3, panel 4 MO-E1: on a bright ending the dim read as a dip to
-                                        # dark before the crossfade, 171 -> 113 luma in 6 frames, its first step 2.5x a
-                                        # dissolve step). Where it is drawn it comes in on ease_io (a field moving
-                                        # between two rests), never at full speed.
+# LOOP_DIM (motion.loop_dim since freeze cycle 8, 0.4; served by __getattr__): of the end card's measured dim (panel
+# round 3: 0.8 read as a black dip that flashed on every loop), under the share line only (line=True): it seats a line
+# planned on the dimmed frame. A bridge with FOLLOW (its own held plate, planned on the undimmed pictures) or with no
+# element is not dimmed (freeze lane E cycle 3, panel 4 MO-E1: on a bright ending the dim read as a dip to dark before
+# the crossfade, 171 -> 113 luma in 6 frames, its first step 2.5x a dissolve step). Where it is drawn it comes in on
+# ease_io (a field moving between two rests), never at full speed.
 # LOOP_CROSSFADE (the crossfade's length: with the share line, without: the purely visual bridge), LOOP_PUSH (zoom
 # per frame: the composer's forward drift on the closing and opening shots, still_camera "push" / "hook", the speed
 # they keep at the loop seam, QF-22) and LOOP_PUSH_CAP (the furthest that push goes, still_camera.endpoint_for) are
@@ -645,7 +645,7 @@ def card_lines(lay: dict[str, Any], *, kicker: bool = False, credits: bool = Fal
     n = sum(len(ln) for ln in lay["lines"])
     out = [(SHARE_AT, " ".join(" ".join(ln) for ln in lay["lines"]))]
     if lay.get("follow"):
-        out.append((BELL_AT - motion("FOLLOW_IN"), brand.FOLLOW_LINE))
+        out.append((motion("BELL_AT") - motion("FOLLOW_IN"), brand.FOLLOW_LINE))
     if kicker:
         out.append((share_done(n), KICKER))
     if credits:
@@ -726,7 +726,7 @@ def landscape_zoom_at(t: float) -> float:
     """The 16:9 push: at most LANDSCAPE_PUSH closer over END_SCREEN_SECONDS, easing to rest (YouTube's element
     tiles sit over the plate, so it barely moves under them)."""
     u = max(0.0, min(1.0, t / END_SCREEN_SECONDS))
-    return 1.0 + LANDSCAPE_PUSH * (1 - (1 - u) ** 2)
+    return 1.0 + motion("LANDSCAPE_PUSH") * (1 - (1 - u) ** 2)
 
 
 def _cover(im: Image.Image, size: tuple[int, int]) -> Image.Image:
@@ -1074,7 +1074,7 @@ def frames(last: Image.Image, share: str, stats: dict[str, Any] | None = None, *
             stats["line_faults"] = lay["line_faults"]
         if landscape:
             stats.update(kicker=KICKER, slot_frames=bool(slot_frames), credits_line=bool(credits),
-                         push=LANDSCAPE_PUSH, handoff=text == brand.HANDOFF_LINE,
+                         push=motion("LANDSCAPE_PUSH"), handoff=text == brand.HANDOFF_LINE,
                          layout_problems=end_screen_problems(lay, width, credits=credits))
     # the reveal's motion tokens, read once per card when it is drawn (SYS-E-1)
     mast_in, stagger, word_in = motion("MAST_IN"), motion("WORD_STAGGER"), motion("WORD_IN")
@@ -1100,7 +1100,7 @@ def frames(last: Image.Image, share: str, stats: dict[str, Any] | None = None, *
             if wa > 0:
                 frame = plate.draw(frame, wa, round(share_rise * (1 - wa)))
         if follow_plate is not None:
-            fa = ease((t - (BELL_AT - follow_in)) / follow_in)   # the follow line lands with the bell
+            fa = ease((t - (motion("BELL_AT") - follow_in)) / follow_in)   # the follow line lands with the bell
             if fa > 0:
                 frame = follow_plate.draw(frame, fa, round(follow_rise * (1 - fa)))
         if kicker_plate is not None:   # it leads the line: in with the gold rule, before the line's first word
@@ -1154,7 +1154,7 @@ def _gate_lines(ground, total: int, width: int, height: int, landscape: bool, wo
     done = share_done(len(word_plates))
     word_in, follow_in = motion("WORD_IN"), motion("FOLLOW_IN")
     lines = {"share": (word_plates, word_at, word_in),
-             "follow": ([follow_plate] if follow_plate is not None else [], lambda k: BELL_AT - follow_in, follow_in),
+             "follow": ([follow_plate] if follow_plate is not None else [], lambda k: motion("BELL_AT") - follow_in, follow_in),
              "credits": ([credits_plate] if credits_plate is not None else [], lambda k: done + 0.3, 0.5)}
     refused: dict[str, str] = {}
     judged: list[tuple[str, int, Any]] = []   # (line, first fully opaque frame, plate)
@@ -1283,7 +1283,7 @@ def loop_bridge(last: Image.Image, first: Image.Image, share: str,
     b_img = first.convert("RGB")
     shape, _, dim = fit_dim(a_img)
     dimmed = bool(line) and not follow   # the dim seats the share line only (LOOP_DIM)
-    shape = (shape * (LOOP_DIM if dimmed else 0.0))[..., None]
+    shape = (shape * (motion("LOOP_DIM") if dimmed else 0.0))[..., None]
     ink = np.array(brand.INK, np.float32)
     total = round(LOOP_SECONDS * FPS)
     t_in = LOOP_TIMES["in"]
@@ -1349,7 +1349,7 @@ def loop_bridge(last: Image.Image, first: Image.Image, share: str,
         stats["mad_measure"] = LOOP_SEAM_MEASURE   # what LOOP_MAX_MAD gates (see there)
         stats.update(text=text, lines=[" ".join(ln) for ln in lay["lines"]] if lay else [],
                      share_size=lay["share_font"].size if lay else None, dim=dim, seconds=LOOP_SECONDS,
-                     follow=follow_plate is not None, line=bool(line), crossfade=round(cf, 3), loop_dim=LOOP_DIM if dimmed else 0.0, push=close_push,
+                     follow=follow_plate is not None, line=bool(line), crossfade=round(cf, 3), loop_dim=motion("LOOP_DIM") if dimmed else 0.0, push=close_push,
                      close_zoom=close_zoom, open_push=open_push, mix_last=round(mix, 4),
                      max_step_L=round(max(steps), 2))
         if lay and lay.get("line_faults"):   # freeze cycle 5 (TEXT): as end_card.frames records it

@@ -331,6 +331,14 @@ SYSTEM_TOKENS: Mapping[str, Any] = MappingProxyType({
     "motion.push_cap": 1.24,          # the furthest that push goes
     "motion.hook_hold": 1.07,         # s: the hook's type hold (frames 0-32 whole)
     "motion.hook_fade": 0.16,         # s: the hook type's fade (the ground leaves with it: one frame longer)
+    # freeze cycle 8 (captype item 3, panel 9 BC-MT1): the last motion values that were module constants with no token
+    # (values unchanged): read at draw time by end_card (the bell, the 16:9 push, the bridge's dim) and design_cards
+    # (the hook card's length, the composer's caption clearance)
+    "motion.bell_at": 1.95,           # s into the 9:16 end card: the bell lands with the follow line
+    "motion.landscape_push": 0.02,    # the 16:9 end screen's push over its length (YouTube's tiles sit over it)
+    "motion.loop_dim": 0.4,           # of the end card's measured dim, under the bridge's share line only
+    "motion.hook_seconds": 1.5,       # s: the hook card's length
+    "motion.caption_clear": 1.40,     # s: the composer's first caption burst may start here (after the hook leaves)
     # freeze cycle 6 (THENNOW T1, panel 7 MO-T1): the then-and-now divider's one wipe, from the far edge straight to
     # the split on ease_in_out, at most this many px a frame at its steepest (1080 short side); its length is derived
     # from it (then_now.wipe_seconds). It was then_now.SETTLE_MAX_STEP, a module constant restating a motion value.
@@ -417,6 +425,11 @@ TOKEN_RANGES: Mapping[str, tuple[float, float]] = MappingProxyType({
     "motion.push_cap": (1.05, 1.5),
     "motion.hook_hold": (0.8, 1.2),       # s: frames 0-24 at least whole; gone before CAPTION_CLEAR 1.40 (SYS-F-1)
     "motion.hook_fade": (0.1, 0.3),       # s
+    "motion.bell_at": (1.6, 2.4),         # s: inside the 2.9 s card, after the share words (word_in, stagger)
+    "motion.landscape_push": (0.0, 0.02), # YouTube's elements sit over it: it barely moves (panel round 3)
+    "motion.loop_dim": (0.3, 0.5),        # panel round 3: 0.8 read as a black dip on every loop
+    "motion.hook_seconds": (1.3, 2.0),    # s
+    "motion.caption_clear": (1.25, 1.6),  # s: after the hook's type and ground have left (hook_hold + hook_fade)
     "motion.wipe_step": (33.0, 48.0),     # px a frame (1080 short side): 1.2-1.77 s for the 9:16 wipe
     "thennow.central_keep": (0.80, 1.0),  # of the central half: never under 0.8 (the half itself, less a margin)
     "thennow.marker_in": (0.2, 0.68),     # s: the reading rule's ceiling at the fastest wipe (48); with a slower wipe
@@ -432,6 +445,7 @@ TOKEN_DERIVED: Mapping[str, str] = MappingProxyType({"type.display_cap": "measur
 TOKEN_JOINT: tuple[tuple[str, float, str], ...] = (
     ("masthead.mark_edge", 0.35, "masthead.mark_r"),   # the INK edge leaves at least 65 % of the radius as gold fill
     ("motion.loop_crossfade", 1.0, "motion.loop_crossfade_visual"),   # the line's bridge never fades longer
+    ("motion.caption_clear", 1.0, "motion.hook_seconds"),   # cycle 8: the first caption never starts past the hook's end
 )
 
 # Freeze cycle 6 (THENNOW round 3, R5): the then-and-now clip's timing joint. The old photo's dwell (its marker's entry,

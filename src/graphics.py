@@ -14956,12 +14956,12 @@ def _replans(what: str):
     return wrap
 
 
-@_replans("Route")
 ROUTE_HOME_RULE = ("a route names its home country wherever it names a country: in its fill, beside it on open water, "
                    "or off its ground with its leader; a route naming its neighbours and not its home is not drawn "
                    "(lander ruling R3, freeze cycle 7; routes from cycle 8)")
 
 
+@_replans("Route")
 def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT,
                  narration: str = "") -> Path | None:
     """The journey on the relief map (round 3, 2026-11-02: brought to the locator's standard): each leg a

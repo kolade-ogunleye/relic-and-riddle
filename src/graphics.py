@@ -2348,7 +2348,7 @@ def plate_ring_extra(rows: Sequence[tuple[Any, str, Any, str, float]], width: in
             out.append((bb[0] - grow, bb[1] - grow, bb[2] + grow, bb[3] + grow))
     # round 2 (M2, Kailasa 9:16): a several-row plate is cut into one band a row at the midpoint between rows, each as
     # wide as its own row: past the end of a longer row the ring under its descenders (KAILASA TEMPLE,'s comma) fell on
-    # the shorter row's side of the cut, off the plate (3.84 on its held plate). Each row's width is carried across
+    # the shorter row's side of the cut, off the plate (3.17 on its held plate, round 1). Each row's width is carried across
     # the cut, a ring deep, into its neighbour's band.
     reach = 1.5 * ground_reach(width)
     boxes = sorted((bb for bb in (ink_box(*r_) for r_ in rows) if bb), key=lambda b: b[1])
@@ -6005,6 +6005,8 @@ def delivered_views(frame: Image.Image) -> list[tuple[str, Image.Image]]:
     # to the frame first (as before), the model's blur doubled against the measure's 2-10 px ring on a 16:9 frame
     # (1920 -> 960) but not on 9:16 (1080 -> 960): the same delivered glyphs on the same ground read 3.9 on one and
     # 4.6 on the other (docs/reviews/maps16-c8-2026-12, "J1")
+    # Lander ruling M1 (round 2, calibrated): the native reading is the 4.5 gate's measure for every ratio, read as an
+    # encoded frame is (PLATFORM_SURROUND_FROM, PLATFORM_EDGE_PCT); docs/reviews/maps16-c8-2026-12, "M1"
     views += ([("video", vid), ("video_platform", platform_delivered(vid))] if vid is not None
               else [("platform", platform_delivered(frame))])
     if frame.height > frame.width:
@@ -6034,22 +6036,17 @@ def measure_scaled(plate: Any, im: Image.Image, size: tuple[int, int], rows: Seq
                               tuple(plate.fill), exclude=ex)
         vals = [v for v in (own, alone) if v is not None]
         return min(vals) if vals else None
-    canvas = np.zeros((size[1], size[0]), np.uint8)
+    canvas = Image.new("L", tuple(size), 0)
     # freeze cycle 8 (maps16): a label's other rows (`rows`) are its own ink, not its ground: on the platform's own
     # frame a 16:9 label's rows lie inside each other's 10 px ring (Hippodrome's three rows read 2.5 on 13.96 drawn).
-    # Round 2: the rows' coverage joined by its maximum (pasting a mask through itself squared the antialiased edge,
-    # 128 -> 64, so the edge of a descender left the ink and a ring's worth of ground read 6.13 where it is 3.84)
+    # Round 2 (M1): the mask is each row's coverage composited through itself, as round 1 drew it; the plain coverage
+    # (joined by its maximum) was tried and read solid names up to 11 % low on flat grounds (calibration, "M1")
     for p_ in [plate, *[r_ for r_ in rows if r_ is not plate]]:
         if getattr(p_, "glyphs", None) is None or getattr(p_, "empty", False):
             continue
-        g_ = np.asarray(p_.glyphs, np.uint8)
-        ox_, oy_ = int(p_.origin[0]), int(p_.origin[1])
-        y0_, x0_ = max(0, oy_), max(0, ox_)
-        y1_, x1_ = min(size[1], oy_ + g_.shape[0]), min(size[0], ox_ + g_.shape[1])
-        if y1_ > y0_ and x1_ > x0_:
-            np.maximum(canvas[y0_:y1_, x0_:x1_], g_[y0_ - oy_:y1_ - oy_, x0_ - ox_:x1_ - ox_],
-                       out=canvas[y0_:y1_, x0_:x1_])
-    big = np.asarray(Image.fromarray(canvas).resize(im.size, Image.Resampling.LANCZOS))
+        g_ = Image.fromarray(np.asarray(p_.glyphs, np.uint8))
+        canvas.paste(g_, tuple(int(v) for v in p_.origin), g_)
+    big = np.asarray(canvas.resize(im.size, Image.Resampling.LANCZOS))
     ys, xs = np.nonzero(big > 8)
     if not len(ys):
         return None

@@ -373,6 +373,10 @@ def test_m1_the_native_reading_recovers_known_drawn_contrast_at_every_map_label_
         assert max(errs_old) < -0.10, errs_old      # the old reading fails every 16:9 case
     else:
         assert min(errs_old) < -0.10, errs_old      # and some 9:16 ones
+        # the encoded frame's surround (from 2 px, the first band at its median): the 9:16 floor's 8:1 name reads
+        # back within 5 % (from 1 px, 10 % low: the q70 encode's ring in the first px band)
+        drawn, nat, _old = _calibration_reads(size, floor, _GROUNDS[0], 8.0, text="E S T O N I A")
+        assert abs(nat / drawn - 1) <= 0.05, (drawn, nat)
 
 
 def test_m1_the_16x9_map_floor_is_where_the_encode_keeps_the_drawn_contrast():
@@ -451,11 +455,11 @@ def test_m2_the_home_name_short_once_takes_the_held_plate_where_it_stands():
 
 
 def test_m2_a_several_row_plate_holds_the_ring_past_its_longer_rows_end():
-    """M2, Kailasa 9:16 (root cause): the site's name KAILASA TEMPLE, over ELLORA CAVES on the held plate read 3.84 on
-    the platform's frame: the plate is cut into one band a row, each as wide as its row, and the comma's ring at the
+    """M2, Kailasa 9:16 (root cause): the site's name KAILASA TEMPLE, over ELLORA CAVES on the held plate read 3.17 on
+    the platform's frame (round 1): the plate is cut into one band a row, each as wide as its row, and the comma's ring at the
     end of the longer first row fell below the cut, beside the shorter second row, on the light ground. Each row's
     width now carries a ring deep across the cut (plate_ring_extra). Revert: plate_ring_extra without the cross-cut
-    boxes (or measure_scaled joining rows by pasting a mask through itself, which read it 6.13)."""
+    boxes."""
     import math
     rest = Image.new("RGB", (1080, 1920), (196, 168, 104))         # the Deccan's light gold relief, flat
     font = get_font(brand.TEXT_FONT, 50, weight=700)        # as drawn: rows 49 px apart, 6 px between their inks

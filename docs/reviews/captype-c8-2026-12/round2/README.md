@@ -129,6 +129,9 @@ thumbnail keeps the one-line form (one form per surface type). Contrast at deliv
 | default | tunguska | 0.619 | 4.21 / 1.83 | 13.20 | 4.65 |
 | default | amber | 0.728 | 4.38 / 1.85 | 14.28 | 4.95 |
 | default | richat | 0.584 | 4.36 / 1.86 | 13.94 | 4.82 |
+| second | tunguska | 0.868 | 4.01 / 1.59 | 11.68 | 4.57 |
+| second | richat | 0.736 | 4.17 / 1.63 | 13.65 | 4.67 |
+| second | wieliczka, greek_fire, amber | - | thumbnail declined (no headline line sets in the second brand's wider display face at the feed floor; round 1's open AD-B-04) | | |
 | second-colours | wieliczka | 1.034 | 3.77 / 1.56 | 11.15 | 4.12 |
 | second-colours | greek_fire | 0.805 | 3.27 / 1.48 | 10.51 | 3.71 |
 | second-colours | tunguska | 0.809 | 4.01 / 1.59 | 11.68 | 4.57 |

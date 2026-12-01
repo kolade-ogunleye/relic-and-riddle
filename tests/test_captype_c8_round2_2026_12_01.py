@@ -142,3 +142,13 @@ def test_the_end_card_publishes_its_share_lines_when_the_board_collects():
     share = [b for e in got for b in e["blocks"] if b["role"] == "share"]
     assert got and got[0]["still"] == "endcard" and share
     assert share[0]["lines"] == stats["share_lines"]
+
+
+def test_a_still_saved_on_another_thread_reaches_the_open_collector():
+    import threading
+    with line_policy.line_records() as got:
+        t = threading.Thread(target=line_policy.publish_lines, args=("x/slide_01.jpg",),
+                             kwargs={"blocks": [line_policy.line_block("body", ["A line."])]})
+        t.start()
+        t.join()
+    assert [g["still"] for g in got] == ["x/slide_01.jpg"]

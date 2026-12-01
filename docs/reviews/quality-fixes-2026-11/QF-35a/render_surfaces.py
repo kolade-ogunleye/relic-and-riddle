@@ -842,6 +842,9 @@ def main() -> None:
                         result.setdefault("story_title_px", {})[key] = {
                             "drawn": meta.get("title_px"), "story": meta.get("story_title_px"),
                             "passed": int(r.get("title_px") or title_px or 0) or None}
+                    if meta.get("line_records"):   # cycle 8 round 2 (ruling C4): the replayed frame's drawn lines
+                        from src.line_policy import publish_lines
+                        publish_lines(key, blocks=meta["line_records"])
                     frames_of(key, [im])
         job("social", f"social {run.name}", social)
 

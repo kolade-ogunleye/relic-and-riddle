@@ -716,7 +716,15 @@ def _best_breaks(words, m, w, width, bonds, widow, soft=None):
 import threading as _threading
 from contextlib import contextmanager as _contextmanager
 
-_LINES = _threading.local()
+
+class _Collector:
+    """The open collector, process-wide: a deck renders its slides on worker threads (multi_format's pool), and every
+    one of them publishes to the one collector the board opened (a thread-local one saw none of them)."""
+    rows = None
+    lock = _threading.Lock()
+
+
+_LINES = _Collector()
 LINE_ROLES = ("heading", "body", "kicker", "label", "stat", "share", "title", "caption")
 # a heading form's record keys that say the engine took a form outside its preferred breaks (heading.py)
 FORM_LAST_RESORT_KEYS = ("conjunction_end", "locked_last_resort", "keep_together_last_resort", "phrase_exception",
@@ -782,9 +790,10 @@ def rows_blocks(rows: Sequence[dict], roles: dict[str, str] | None = None) -> li
 
 @_contextmanager
 def line_records():
-    """Collects the blocks every SAVED still publishes inside the block (publish_lines): yields a list of
-    {"still": <file name>, "blocks": [...]}. Off unless a caller opens it (the panel board). A record only."""
-    was = getattr(_LINES, "rows", None)
+    """Collects the blocks every SAVED still publishes inside the block (publish_lines), from any thread: yields a
+    list of {"still": <folder>/<file name>, "blocks": [...]}. Off unless a caller opens it (the panel board, one job
+    at a time). A record only."""
+    was = _LINES.rows
     _LINES.rows = []
     try:
         yield _LINES.rows
@@ -794,7 +803,7 @@ def line_records():
 
 def publish_lines(still_name: str, layout=None, blocks: Sequence[dict] | None = None) -> None:
     """A saved still's blocks (`blocks`, else layout.meta["line_records"]) to the open collector, if any."""
-    rows = getattr(_LINES, "rows", None)
+    rows = _LINES.rows
     if rows is None:
         return
     if blocks is None:
@@ -802,7 +811,8 @@ def publish_lines(still_name: str, layout=None, blocks: Sequence[dict] | None = 
         if not isinstance(meta, dict):
             return
         blocks = meta.get("line_records") or []
-    rows.append({"still": str(still_name), "blocks": [dict(b) for b in blocks]})
+    with _LINES.lock:
+        rows.append({"still": str(still_name), "blocks": [dict(b) for b in blocks]})
 
 
 def plates_lines(plates: Sequence) -> list[str]:

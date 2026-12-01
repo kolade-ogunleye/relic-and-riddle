@@ -1945,7 +1945,24 @@ class MultiFormatGenerator:
         _story_faults = _lp.drawn_record(body_lines, role="body")
         if l1 and l2:   # the title's two authored fields: a seam that ends on a function word is on the record too
             _story_faults = _lp.drawn_record([l1, l2], role="title") + _story_faults
+        # freeze cycle 8 round 2 (captype C4, panel ruling V1): the frame's drawn lines, once per block: the title's
+        # rows as set (runs on one baseline joined), a figure lockup as one line, the body with its kept faults flagged
+        _t = [(n, yy, txt, dx) for n, yy, txt, _f, _fill, dx in t_rows if str(txt).strip()]
+        _story_blocks = []
+        for _role, _keep in (("title", lambda n: not n.startswith("figure")), ("stat", lambda n: n.startswith("figure"))):
+            _rows = [r for r in _t if _keep(r[0])]
+            _ys = sorted({round(r[1]) for r in _rows})
+            _lines = [" ".join(str(r[2]) for r in sorted((r for r in _rows if round(r[1]) == y), key=lambda r: r[3]))
+                      for y in _ys]
+            if _role == "stat" and _lines:
+                _lines = [" ".join(_lines)]
+            if _lines:
+                _story_blocks.append(_lp.line_block(_role, _lines))
+        if body_lines:
+            _kept = _lp.fault_lines(_lp.drawn_record(body_lines))
+            _story_blocks.append(_lp.line_block("body", body_lines, [k in _kept for k in range(len(body_lines))]))
         lay.meta = {"frame": None, "size": [VIDEO_WIDTH, VIDEO_HEIGHT], "photo_credit": credit,
+                    "line_records": _story_blocks,
                     **({"kickers": kickers} if kickers else {}),
                     "body_source": " ".join(body.split()), "body_drawn": " ".join(body_lines),
                     "body_px": font_b.size, "body_lines": len(body_lines),

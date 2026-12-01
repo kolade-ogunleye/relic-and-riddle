@@ -136,6 +136,10 @@ class FeaturedFont(ImageFont.FreeTypeFont):
 
     def getmask2(self, text, mode="", direction=None, features=None, language=None, stroke_width=0, anchor=None,
                  ink=0, start=None, *args, **kwargs):
+        role = getattr(self, "_rr_role", None)
+        if role is not None:   # freeze cycle 8 (captype item 2): a role's font is checked at every draw
+            from .brand_system import check_type
+            check_type(role[0], role[1], self.size, role[2], surface=role[4], declared=role[3])
         face = field_face(text, self)
         if face is not self:
             return face.getmask2(text, mode, direction, features, language, stroke_width, anchor, ink, start,

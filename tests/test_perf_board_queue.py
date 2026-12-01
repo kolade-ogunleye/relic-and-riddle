@@ -41,6 +41,18 @@ def test_items_run_longest_first_within_the_slots(board):
     assert peak[0] <= 2 and set(q.seconds) == set(fs)
 
 
+def test_surfaces_jobs_go_before_compose_draws(board):
+    """The rows from 3 on wait for every surfaces job; the compose draws then fill the slots beside the board."""
+    q = board.OneQueue(1, lambda: None)
+    q.submit_draw = lambda label, est, fn, *a: q.put(label, est, fn, *a, rank=1)   # no pool: run in the thread
+    draw = q.submit_draw("row 2 end screen", 900, lambda: "d")
+    jobs = [q.put(f"surfaces {n}", s, lambda: "s") for n, s in (("a", 30), ("b", 600))]
+    q.start()
+    assert draw.result() == "d" and [j.result() for j in jobs] == ["s", "s"]
+    q.close()
+    assert q.order == ["surfaces b", "surfaces a", "row 2 end screen"]
+
+
 def test_the_board_holds_a_slot_and_gives_it_back_to_wait(board):
     q = board.OneQueue(1, lambda: None)   # one slot: the item can only run while the board waits
     q.board_enter()

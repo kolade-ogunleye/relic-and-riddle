@@ -678,7 +678,8 @@ class QueuedFuture:
 
 class OneQueue:
     """`workers` slots shared by the surfaces jobs (one render process each), the compose draws (a process pool) and
-    the board process's own drawing; items are taken longest first. put() before start() so the first item taken is
+    the board process's own drawing; the surfaces jobs are taken first (the rows from 3 on wait for all of them), each
+    kind longest first, so the compose draws fill the slots while the board draws its own rows. put() before start() so the first item taken is
     the longest; a put after start() joins the queue at its own length."""
 
     def __init__(self, workers: int, pool_factory) -> None:
@@ -703,17 +704,18 @@ class OneQueue:
                 self._pool = self._pool_factory()
             return self._pool
 
-    def put(self, label: str, est: float, fn, *a, **k) -> QueuedFuture:
-        """Run fn(*a, **k) in a queue thread (it blocks on its own process: a render subprocess, or the pool)."""
+    def put(self, label: str, est: float, fn, *a, rank: int = 0, **k) -> QueuedFuture:
+        """Run fn(*a, **k) in a queue thread (it blocks on its own process: a render subprocess, or the pool). Items
+        are taken by `rank` (0 first), then longest first."""
         f = QueuedFuture(self)
         with self._cv:
-            self._heapq.heappush(self._heap, (-float(est), next(self._seq), label, fn, a, k, f))
+            self._heapq.heappush(self._heap, (int(rank), -float(est), next(self._seq), label, fn, a, k, f))
             self._cv.notify()
         return f
 
     def submit_draw(self, label: str, est: float, fn, *a, **k) -> QueuedFuture:
         """A compose draw: fn(*a, **k) in a pool process, as pool.submit ran it."""
-        return self.put(label, est, lambda: self.pool().submit(fn, *a, **k).result())
+        return self.put(label, est, lambda: self.pool().submit(fn, *a, **k).result(), rank=1)
 
     def start(self) -> None:
         import threading
@@ -731,7 +733,7 @@ class OneQueue:
                     self._cv.wait()
                 if not self._heap:
                     return
-                _neg, _n, label, fn, a, k, f = self._heapq.heappop(self._heap)
+                _rank, _neg, _n, label, fn, a, k, f = self._heapq.heappop(self._heap)
             if not f._f.set_running_or_notify_cancel():
                 continue
             self._slots.acquire()

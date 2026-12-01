@@ -320,6 +320,15 @@ class CarouselCreditHold(ValueError):
         self.redraw = redraw or self.REDRAW
 
 
+def voice_identity(engine) -> dict:
+    """The voice a take was made with, for its voice.json (QF-78): the ElevenLabs voice id, or the Azure/Edge voice
+    name. No run recorded one before, so narrator continuity could not be audited from run records. {} when the
+    engine has none to say."""
+    provider = getattr(engine, "last_provider", "")
+    voice = getattr(engine, "eleven_voice", "") if provider == "elevenlabs" else getattr(engine, "voice", "")
+    return {"voice_id": voice} if provider and isinstance(voice, str) and voice.strip() else {}
+
+
 class PipelineCoordinator:
     def __init__(self, db: Optional[PipelineDatabase] = None, schedule_posts: bool = False):
         # schedule_posts: approved Reels wait for their posting slot (daemon); otherwise post at once (CLI).
@@ -2706,6 +2715,7 @@ class PipelineCoordinator:
             v_tier = getattr(self.audio_engine, "last_tier", None)   # QF-127: the tier and the basis of the status
             v_plan = None if v_tier is None else getattr(self.audio_engine, "last_plan_status", None)
             voice_path.write_text(json.dumps({"provider": self.audio_engine.last_provider,
+                                              **voice_identity(self.audio_engine),
                                               **({} if v_tier is None else {"tier": v_tier}),
                                               **({} if v_plan is None else {"plan_status": v_plan}),
                                               "licensed": self.audio_engine.last_licensed,
@@ -4024,7 +4034,7 @@ class PipelineCoordinator:
                 qa_pool.shutdown(wait=True)
             timer.record(f"qa_attempt{attempt}", time.perf_counter() - t0)
             # Self-healing: picture mismatches from the video check and the audit's repairable scene
-            # defects go back to the scene planner for one corrected render.
+            # defects go back to the scene planner for up to two corrected renders (three passes).
             feedback = "\n".join(f for f in (beat_images.picture_issues(qa),
                                              audit_scene_feedback(payload.get("self_healing"))) if f)
             if not feedback or attempt == 3:
@@ -5897,6 +5907,36 @@ def say_voice_gate(db, bot, dry_run: bool) -> None:
         log.warning("The voice licence gate's state was not said: %s", e)
 
 
+NARRATOR_KEY = "narrator-identity"
+
+
+def say_narrator_identity(db, bot) -> None:
+    """At a service's start (QF-78 review): when ElevenLabs is configured and its voice is not the narrator of
+    data/voice/voices.json (or the listening record no longer backs it), the one Needs-you item "Narrator is not the
+    reviewed voice" (key narrator-identity, replaced, never stacked), on a dry-run process too: a dry run never
+    checks the narrator, so a development bot would otherwise hear of it only from health --live or a real run's
+    pre-flight. With the narrator in order nothing is said and an earlier item is resolved. Data only, no request;
+    never stops a start: what the store or the sender can raise is logged."""
+    import sqlite3
+
+    import requests
+
+    from src.ops import PreFlightHealthChecker
+    try:
+        problems = PreFlightHealthChecker.narrator_problems() if config.is_configured(config.ELEVENLABS_API_KEY) else []
+        if problems:
+            log.warning("Narrator check at start: %s", "; ".join(problems))
+            notifications.say(bot.notify, "⚠️ <b>Narrator is not the reviewed voice</b>\n\n"
+                              + "\n".join("• " + html.escape(p) for p in problems)
+                              + "\nA real run's pre-flight fails until it is; dry runs still use the configured voice.",
+                              group="needs", section="needs", key=NARRATOR_KEY, replace=True,
+                              actions=[{"text": "📊 Status", "callback_data": "cstat:"}])
+        elif config.TELEGRAM_CLEAN_CHAT:
+            notifications.close_key(db, NARRATOR_KEY)
+    except (sqlite3.Error, OSError, AttributeError, requests.RequestException) as e:   # a notice never stops a start
+        log.warning("The narrator's state was not said: %s", e)
+
+
 def _receipt_platforms(requested: list[str], shorts: bool) -> list[str]:
     """The publish receipt's rows: what was attempted, in order (a documentary's YouTube video is "youtube-video";
     "youtube" is the Reel's Short, listed only when it will be attempted)."""
@@ -7039,6 +7079,7 @@ def main(argv=None) -> int:
         _report_interrupted(coordinator, bot)  # runs left "producing" by a process that ended
         record_run_mode(db, config.BOT_RUNS_DRY)  # the dashboard masthead says whether these runs post
         say_voice_gate(db, bot, config.BOT_RUNS_DRY)  # QF-127: a real process with the licence gate off says so
+        say_narrator_identity(db, bot)  # QF-78: one Needs-you item while ElevenLabs' voice is not the narrator
         if not bot.is_configured():
             print("Telegram is not configured (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID / TELEGRAM_APPROVER_IDS; "
                   "the chat and approvers must identify people, not the bot).")
@@ -7261,6 +7302,7 @@ def main(argv=None) -> int:
         _report_interrupted(coordinator, bot)  # nothing runs in this process yet: any "producing" run is orphaned
         record_run_mode(coordinator.db, bool(args.dry_run))  # the masthead: 📡 LIVE posting or 🧪 dry run
         say_voice_gate(coordinator.db, bot, bool(args.dry_run))  # QF-127: one Needs-you item while the gate is off
+        say_narrator_identity(coordinator.db, bot)  # QF-78: dry runs too, a dry run never checks the narrator
         release_note = None  # after an installed release: the notice that opens the one dashboard panel
         try:  # leases left by the previous process; the schedule the release deployer keeps clear of
             clear_busy_leases(coordinator.db)

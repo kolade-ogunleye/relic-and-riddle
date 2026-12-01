@@ -1,0 +1,49 @@
+{
+  "environment": "production",
+  "status": "verified",
+  "purpose": "QF-78 qualification of QF-08 candidate settings; not a deployed configuration change",
+  "verified_utc": "2026-11-07T13:10:44.898687+00:00",
+  "metadata_receipt_sha256": "226abf383b16f73f208317a1cebf15f63432319aedec18be8152df2539d59ca6",
+  "model_id": "eleven_v4",
+  "output_format": "mp3_44100_192",
+  "seed": 1,
+  "voice_settings": {
+    "stability": 0.65,
+    "similarity_boost": 0.85,
+    "speed": 1.0
+  },
+  "existing_caps_verified": true,
+  "reservation_usd_per_1000_characters": 0.5,
+  "billing_basis": {
+    "tier": "creator",
+    "subscription_status": "active",
+    "model_credits_per_character": 1,
+    "characters_requested": 4677,
+    "remaining_included_credits_at_preflight": 106558,
+    "can_extend_character_limit": false,
+    "allowed_to_extend_character_limit": false,
+    "subscription_subtotal_usd": 22,
+    "incremental_usage_charge_expected_usd": 0,
+    "note": "Uses included credits. The $2.3385 reservation is a conservative approval ceiling, not a measured invoice charge. No additional subscription or overage enabled.",
+    "sources": [
+      "https://elevenlabs.io/docs/overview/intro",
+      "https://elevenlabs.io/v4",
+      "https://elevenlabs.io/pricing"
+    ]
+  },
+  "format_source": "https://elevenlabs.io/docs/api-reference/text-to-speech/convert",
+  "cap_scope": "Application MEDIA_MONTHLY_BUDGET_USD=100 governs separately billed visual media. audio_engine does not use media_budget. Trial obeys its own USD5 cap and provider included-quota/no-extension controls; no flags, counters or .env changed.",
+  "observed_production": {
+    "voice_prefer": "elevenlabs",
+    "narrator_voice_id": "Lw3t0NVPjUgkx9YLkoH0",
+    "model_id": "eleven_v4",
+    "fallback_model": "eleven_multilingual_v2",
+    "speed": 1.0,
+    "code_stability": 0.5,
+    "code_similarity_boost": 0.85,
+    "explicit_output_format": null,
+    "explicit_seed": null,
+    "media_monthly_budget_usd": 100,
+    "note": "Current deployed source predates QF-08. Candidate defaults above are explicit qualification settings, not a claim that production already uses them."
+  }
+}

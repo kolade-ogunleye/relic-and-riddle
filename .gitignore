@@ -29,13 +29,17 @@ archive/media/
 *.aac
 *.wav
 !data/sfx/*.wav
+# QF-78: the operator's blind listening takes and approved sample (paid once; evidence, never re-made)
+!data/voice/listening/audio/*.mp3
+!data/voice/listening/audio/*.wav
 
 # Fetched scene images (re-fetchable; credits.json stays tracked)
 assets/**/*.jpg
 assets/**/*.png
 
 # Local tools (downloaded binaries)
-tools/
+tools/*
+!tools/MANIFEST.json
 # Cache of upscaled images
 cache/
 

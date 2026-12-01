@@ -1,12 +1,11 @@
 """
 src/parallax.py
 ===============
-2.5D parallax ("3D photo") camera moves for still images.
+Camera moves for still images: a subpixel pan-and-zoom (Ken Burns), rigid, so stone and architecture never bend.
 
-Depth Anything V2 Small (Apache-2.0; the Base/Large weights are non-commercial) estimates
-per-pixel depth on the local GPU via ONNX Runtime + DirectML. Each frame warps the photo
-so near surfaces move more than far ones while the virtual camera pushes in or drifts.
-The result is a short clip per scene that the video composer cuts together.
+Depth Anything V2 Small (Apache-2.0; the Base/Large weights are non-commercial) still estimates a per-pixel depth map
+on the local GPU via ONNX Runtime + DirectML, but the frames no longer use it: the 2.5D mesh warp was removed for its
+rubber-sheet deformation (render_clip). The result is a short clip per scene that the video composer cuts together.
 
 Falls back (available() == False) when the model file or libraries are missing; the
 composer then uses its flat zoom-and-pan.

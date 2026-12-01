@@ -124,15 +124,48 @@ function Assert-ContentGit {
     return $Result.Stdout
 }
 
+function Test-ContentEarlierRelease {
+    # True when $Target is the checked-out HEAD or one of its ancestors: going there is a rollback, which may
+    # reach a release from before the hashed lock (QF-76 review O1). False for a forward release. A git error
+    # throws, so an unreadable history never counts as a rollback.
+    param([Parameter(Mandatory)][string]$Git, [Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Target)
+    $head = (Assert-ContentGit (Invoke-ContentGit -Git $Git -App $App -Arguments @('rev-parse', 'HEAD')) 'reading HEAD').Trim()
+    $ancestry = Invoke-ContentGit -Git $Git -App $App -Arguments @('merge-base', '--is-ancestor', $Target, $head)
+    if ($ancestry.ExitCode -eq 0) { return $true }
+    if ($ancestry.ExitCode -eq 1) { return $false }
+    throw "checking whether $Target is an earlier release failed (exit $($ancestry.ExitCode)): $($ancestry.Stderr.Trim())"
+}
+
+function Get-ContentRequirementsInstall {
+    # The pip arguments that install a checked-out tree's dependencies (QF-76). The release's requirements.lock
+    # is uv's hashed export of uv.lock (CI fails when it differs): --require-hashes refuses any file whose
+    # sha256 is not listed, --no-deps installs exactly the locked set, and --only-binary never runs a package's
+    # build script. Only a tree from before the lock installs its requirements.txt as it always did: reachable
+    # by a rollback (an ancestor of the running release, or restoring the previous release), never by a
+    # forward release (-RequireHashedLock).
+    param([Parameter(Mandatory)][string]$App, [switch]$RequireHashedLock)
+    if (Test-Path -LiteralPath (Join-Path $App 'requirements.lock')) {
+        return @('-m', 'pip', 'install', '--quiet', '--disable-pip-version-check', '--require-hashes', '--no-deps',
+                 '--only-binary=:all:', '-r', 'requirements.lock')
+    }
+    if ($RequireHashedLock) { throw 'The release has no hashed requirements.lock; an unhashed dependency install is refused.' }
+    return @('-m', 'pip', 'install', '--quiet', '--disable-pip-version-check', '-r', 'requirements.txt')
+}
+
 function Update-ContentTree {
     # Moves the checkout to $Target. A production data file the release also changes keeps
     # production's copy unless the two differ only in line endings (then the release's is taken);
-    # a real difference stops the update. Requirements are installed when they changed.
+    # a real difference stops the update. Requirements are installed when they changed, from the
+    # release's hashed requirements.lock (QF-76: every file checked against its sha256, no dependency
+    # resolution, wheels only). -RequireHashedLock (a forward release) refuses a tree without that lock; without
+    # the switch (a rollback to an earlier release, or restoring the previous one: Test-ContentEarlierRelease) a
+    # tree from before the lock reinstalls the way it was installed.
     param(
         [Parameter(Mandatory)][string]$Git,
         [Parameter(Mandatory)][string]$App,
         [Parameter(Mandatory)][string]$Target,
-        [Parameter(Mandatory)][string]$Python
+        [Parameter(Mandatory)][string]$Python,
+        [switch]$RequireHashedLock
     )
     $head = (Assert-ContentGit (Invoke-ContentGit -Git $Git -App $App -Arguments @('rev-parse', 'HEAD')) 'reading HEAD').Trim()
     $releaseFiles = @((Assert-ContentGit (Invoke-ContentGit -Git $Git -App $App -Arguments @('diff', '--name-only', $head, $Target)) 'listing release files') -split "`n" |
@@ -146,10 +179,10 @@ function Update-ContentTree {
         Assert-ContentGit (Invoke-ContentGit -Git $Git -App $App -Arguments @('checkout', $Target, '--', $file)) "checkout of $file" | Out-Null
     }
     Assert-ContentGit (Invoke-ContentGit -Git $Git -App $App -Arguments @('checkout', '--quiet', '--detach', $Target)) 'checkout' | Out-Null
-    $requirements = Invoke-ContentGit -Git $Git -App $App -Arguments @('diff', '--quiet', $head, $Target, '--', 'requirements.txt')
+    $requirements = Invoke-ContentGit -Git $Git -App $App -Arguments @('diff', '--quiet', $head, $Target, '--', 'requirements.txt', 'requirements.lock')
     if ($requirements.ExitCode -ne 0) {
-        $pip = Invoke-ContentNative -FilePath $Python -ArgumentList @('-m', 'pip', 'install', '--quiet', '--disable-pip-version-check', '-r', 'requirements.txt') `
-            -WorkingDirectory $App -TimeoutSeconds 1800
+        $install = Get-ContentRequirementsInstall -App $App -RequireHashedLock:$RequireHashedLock
+        $pip = Invoke-ContentNative -FilePath $Python -ArgumentList $install -WorkingDirectory $App -TimeoutSeconds 1800
         if ($pip.ExitCode -ne 0) { throw "Installing the release's requirements failed (exit $($pip.ExitCode)): $($pip.Stderr.Trim())" }
     }
     [pscustomobject]@{ Previous = $head; Current = $Target; RequirementsChanged = ($requirements.ExitCode -ne 0) }

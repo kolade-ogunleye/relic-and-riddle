@@ -193,7 +193,7 @@ try {
 
     # The release's own suite, beside production (its settings are not readable here; the suite
     # does not need them and the in-window check repeats it with them).
-    $requirementsChanged = (Invoke-ContentGit -Git $git -App $app -Arguments @('diff', '--quiet', $head, $target, '--', 'requirements.txt')).ExitCode -ne 0
+    $requirementsChanged = (Invoke-ContentGit -Git $git -App $app -Arguments @('diff', '--quiet', $head, $target, '--', 'requirements.txt', 'requirements.lock')).ExitCode -ne 0
     # The suite beside production runs once per candidate commit. Without this memo it ran again on every
     # check (2-3 minutes of the VM's CPU each time, beside the run it was waiting for) for as long as
     # production stayed busy, and the status read "Testing ... beside production" long after it had passed
@@ -266,7 +266,13 @@ try {
     $state = Read-ContentJson -Path $statePath
 
     $state.phase = 'updating'; Write-ContentJson -Path $statePath -Value $state
-    try { $update = Update-ContentTree -Git $git -App $app -Target $target -Python $python }
+    # A forward release must carry the hashed lock; a signed tag on an earlier commit (the documented rollback)
+    # installs that release the way it was installed, so a release from before the lock stays reachable (QF-76 O1).
+    try {
+        $forward = -not (Test-ContentEarlierRelease -Git $git -App $app -Target $target)
+        if (-not $forward) { Write-Log "$tag is an earlier commit than $current (a rollback); it installs from its own requirements." }
+        $update = Update-ContentTree -Git $git -App $app -Target $target -Python $python -RequireHashedLock:$forward
+    }
     catch { Restore-Previous $state "updating the tree failed: $_"; exit 1 }
 
     $state.phase = 'verifying'; Write-ContentJson -Path $statePath -Value $state

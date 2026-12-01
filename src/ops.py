@@ -232,9 +232,42 @@ class PreFlightHealthChecker:
                                "a commercially licensed voice (ElevenLabs on a paid plan, or Azure Speech on a paid "
                                "tier declared with AZURE_SPEECH_TIER); ElevenLabs Free, Azure F0 and edge-tts are "
                                "for test runs only")
+        if not dry_run and is_configured(config.ELEVENLABS_API_KEY):
+            missing.extend(self.narrator_problems())
         if missing:
             return False, "Missing: " + "; ".join(missing)
         return True, "Script, approval and publishing credentials configured"
+
+    @staticmethod
+    def narrator_problems() -> list[str]:
+        """QF-78: the ElevenLabs voice a real run would use is the narrator of data/voice/voices.json, and the
+        committed listening record (data/voice/listening/) still backs that narrator. Data only, no request."""
+        from .narrator_manifest import identity_problem, listening_problem
+        return [f"the reviewed narrator: {p}" for p in (identity_problem(config.ELEVENLABS_VOICE_ID),
+                                                       listening_problem()) if p]
+
+    @staticmethod
+    def probe_eleven_voice(voice_id: str) -> tuple[bool | None, str]:
+        """QF-77/QF-78: whether ElevenLabs holds the configured voice (GET /v1/voices/{id}: metadata, not billed).
+        (True, note) when it does; (False, why) when the id is unknown to the account (a run would be voiced by the
+        fallback); (None, note) when the answer says nothing about the voice (a key without voice read access,
+        a server error, no connection)."""
+        if not voice_id:
+            return False, "no ElevenLabs voice id is configured or in the voice manifest"
+        try:
+            r = requests.get(f"https://api.elevenlabs.io/v1/voices/{voice_id}",
+                             headers={"xi-api-key": config.ELEVENLABS_API_KEY}, timeout=15)
+        except requests.RequestException as e:
+            return None, f"ElevenLabs voice check unreachable ({type(e).__name__})"
+        if r.status_code == 200:
+            try:
+                name = (r.json() or {}).get("name") or ""
+            except ValueError:
+                name = ""
+            return True, f"ElevenLabs voice {voice_id}{f' ({name})' if name else ''} found"
+        if r.status_code in (400, 404):
+            return False, f"ElevenLabs has no voice {voice_id} on this account (HTTP {r.status_code})"
+        return None, f"ElevenLabs voice {voice_id} not verified (HTTP {r.status_code})"
 
     @staticmethod
     def _eleven_usable(quota: Any, dry_run: bool) -> bool:
@@ -296,6 +329,13 @@ class PreFlightHealthChecker:
                 else:
                     problems.append(f"ElevenLabs is not usable for a licensed voice ({quota.get('tier') or 'unknown'} "
                                     f"plan, {left} characters left){why}")
+            if eleven_ok:   # the plan can voice it: is the voice itself on the account (QF-77/78)?
+                voice_found, voice_note = self.probe_eleven_voice(config.ELEVENLABS_VOICE_ID)
+                if voice_found is False:   # a run would be voiced by the fallback, with only a log line
+                    eleven_ok = False      # a dry run voiced by Azure says it; one with no other voice fails on it
+                    (notes if dry_run and azure_ok else problems).append(voice_note)
+                else:
+                    notes.append(voice_note)
         if not (azure_ok or eleven_ok):
             problems.insert(0, "No working voice" if dry_run else "No working commercially licensed voice")
         if is_configured(config.GEMINI_API_KEY) and config.GEMINI_API_KEY == config.GEMINI_FREE_API_KEY:

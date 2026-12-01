@@ -1,0 +1,16 @@
+{
+  "lock_present": false,
+  "check_lock_exit": 0,
+  "check_lock_last_line": "requirements.txt agrees with uv.lock",
+  "deployer_pip": {
+    "--require-hashes": false,
+    "--no-deps": false,
+    "--only-binary=:all:": false
+  },
+  "deployer_installs": "requirements.txt",
+  "deployer_refuses_release_without_lock": false,
+  "elevated_pypi_fallback": true,
+  "elevated_require_hashes_offline": false,
+  "ci_lock_export_diff": false,
+  "acceptance": false
+}

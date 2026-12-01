@@ -6,6 +6,17 @@ exact pin, the same pins and markers as pyproject.toml's dependencies (what uv l
 and every locked package carrying hashes. CI runs it after ``uv lock --check`` (the lock is current for
 pyproject.toml). Exit status 1 lists each disagreement.
 
+requirements.lock is what production installs (QF-76: the deployer runs ``pip install --require-hashes --no-deps
+--only-binary=:all: -r requirements.lock``). It is uv's hashed export of uv.lock:
+
+    uv export --locked --no-default-groups --no-emit-project --no-header --format requirements-txt -o requirements.lock
+
+CI regenerates it and fails on any difference. Offline, this check holds the same set: every entry an exact pin
+with hashes, each locked by uv.lock at that version with those hashes, every requirements.txt pin in it, and exactly
+the packages uv.lock reaches from the project's dependencies (no dependency groups; every platform, as uv exports),
+so an entry removed from the lock, or one production does not need, is a disagreement. It does not prove the
+lock's text is byte-for-byte uv's export (ordering, comments, markers); the CI export diff does.
+
     python scripts/check_lock.py [repo root]
 """
 
@@ -65,12 +76,105 @@ def check(root: Path) -> list[str]:
     return problems
 
 
+def hashed_lock(path: Path) -> tuple[dict[str, tuple[str, set[str]]], list[str]]:
+    """{name: (version, hashes)} of a pip hashed requirements file, and the lines that are not a hashed exact pin."""
+    entries: dict[str, tuple[str, set[str]]] = {}
+    problems: list[str] = []
+    text = re.sub(r"\\\n", " ", path.read_text(encoding="utf-8"))      # join pip's continuation lines
+    for raw in text.splitlines():
+        line = re.sub(r"(^|\s)#.*$", "", raw).strip()
+        if not line:
+            continue
+        hashes = set(re.findall(r"--hash=(sha256:[0-9a-f]{64})", line))
+        spec = re.sub(r"\s*--hash=\S+", "", line).strip()
+        try:
+            req = Requirement(spec)
+        except ValueError:
+            problems.append(f"requirements.lock: {spec!r} is not a requirement")
+            continue
+        pins = list(req.specifier)
+        if len(pins) != 1 or pins[0].operator != "==" or req.url:
+            problems.append(f"requirements.lock: {spec!r} is not an exact pin")
+            continue
+        if not hashes or "--hash=" in re.sub(r"--hash=sha256:[0-9a-f]{64}", "", line):
+            problems.append(f"requirements.lock: {req.name}=={pins[0].version} has no sha256 hash, or a hash of "
+                            f"another kind")
+        entries[canonicalize_name(req.name)] = (pins[0].version, hashes)
+    return entries, problems
+
+
+def production_closure(lock: dict) -> dict[str, str]:
+    """{name: version} of every uv.lock package the project's own dependencies reach (with requested extras), on
+    any platform: the set ``uv export --no-default-groups`` writes to requirements.lock. Dependency groups (dev)
+    are not followed."""
+    packages = {canonicalize_name(p["name"]): p for p in lock.get("package", [])}
+    projects = [p for p in packages.values() if {"virtual", "editable"} & set(p.get("source", {}))]
+    if len(projects) != 1:
+        raise ValueError(f"uv.lock holds {len(projects)} project entries, expected 1")
+    seen: set[tuple[str, tuple[str, ...]]] = set()
+    stack = list(projects[0].get("dependencies", []))
+    while stack:
+        dep = stack.pop()
+        name = canonicalize_name(dep["name"])
+        key = (name, tuple(sorted(dep.get("extra", []))))
+        if key in seen:
+            continue
+        seen.add(key)
+        pkg = packages.get(name)
+        if pkg is None:
+            raise ValueError(f"uv.lock: a dependency on {name} that it does not lock")
+        stack.extend(pkg.get("dependencies", []))
+        for extra in dep.get("extra", []):
+            stack.extend(pkg.get("optional-dependencies", {}).get(extra, []))
+    return {name: packages[name]["version"] for name, _ in seen}
+
+
+def lock_problems(root: Path) -> list[str]:
+    """requirements.lock (production's hashed install source, QF-76) against uv.lock and requirements.txt."""
+    path = root / "requirements.lock"
+    if not path.is_file():
+        return ["requirements.lock is missing: production installs only from the hashed lock (QF-76)"]
+    entries, problems = hashed_lock(path)
+    lock = tomllib.loads((root / "uv.lock").read_text(encoding="utf-8"))
+    locked: dict[tuple[str, str], set[str]] = {}
+    for pkg in lock.get("package", []):
+        artifacts = ([pkg["sdist"]] if "sdist" in pkg else []) + pkg.get("wheels", [])
+        locked[(canonicalize_name(pkg["name"]), pkg["version"])] = {str(a.get("hash", "")) for a in artifacts}
+    for name, (version, hashes) in sorted(entries.items()):
+        known = locked.get((name, version))
+        if known is None:
+            problems.append(f"requirements.lock pins {name}=={version}, uv.lock does not lock it")
+        elif not hashes <= known:
+            problems.append(f"requirements.lock: {name}=={version} lists a hash uv.lock does not hold")
+    try:
+        needed = production_closure(lock)
+    except ValueError as exc:
+        problems.append(str(exc))
+        needed = {}
+    for name, version in sorted(needed.items()):
+        if name not in entries:
+            problems.append(f"uv.lock locks {name}=={version} for production, requirements.lock does not hold it "
+                            f"(--no-deps would install without it)")
+    for name in sorted(set(entries) - set(needed)):
+        if needed:
+            problems.append(f"requirements.lock holds {name}, which the project's dependencies do not reach in uv.lock")
+    reqs, _ = requirements_pins(root / "requirements.txt")
+    for req in reqs:
+        name, version = canonicalize_name(req.name), next(iter(req.specifier)).version
+        held = entries.get(name)
+        if held is None or held[0] != version:
+            problems.append(f"requirements.txt pins {name}=={version}, requirements.lock "
+                            f"{'has ' + held[0] if held else 'does not hold it'}")
+    return problems
+
+
 def main(argv: list[str]) -> int:
     root = Path(argv[1]) if len(argv) > 1 else Path(__file__).resolve().parent.parent
-    problems = check(root)
+    problems = check(root) + lock_problems(root)
     for p in problems:
         print(p)
-    print("requirements.txt agrees with uv.lock" if not problems else f"{len(problems)} disagreement(s)")
+    print("requirements.txt and requirements.lock agree with uv.lock" if not problems
+          else f"{len(problems)} disagreement(s)")
     return 1 if problems else 0
 
 

@@ -217,3 +217,21 @@ def test_followup_4_the_approx_qualifier_short_on_its_check_takes_the_held_plate
         graphics._LABEL_BOOST.reset(token)
     st = __import__("json").loads((tmp_path / "approx.mp4.labels.json").read_text(encoding="utf-8"))
     assert any(r["text"] == "APPROX. LOCATION" for r in st["labels"]), [r["text"] for r in st["labels"]]
+
+
+def test_replanned_withholds_a_short_label_at_once_and_still_draws():
+    """The check (graphics.replanned) on a stand-in renderer: a label short on its delivered frame is withheld
+    (math.inf) on the next plan, never raised; the drawing is still made, in two plans.
+    Revert: next_boosts raising a short label (the cycle-7 body): the stand-in then plans more than twice."""
+    seen = []
+
+    def go():
+        b = {k: graphics.label_boost(k) for k in ("neighbour_X", "water_Y")}
+        seen.append(b)
+        short = {k: (3.9, "video_platform", 6.1, None) for k, v in b.items() if v != float("inf")}
+        if short:
+            raise graphics._Replan(short)
+        return "drawn"
+    assert graphics.replanned(go, "Test") == "drawn"
+    assert len(seen) == 2 and seen[0] == {"neighbour_X": 1.0, "water_Y": 1.0}
+    assert seen[1] == {"neighbour_X": float("inf"), "water_Y": float("inf")}

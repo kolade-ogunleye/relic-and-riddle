@@ -121,6 +121,42 @@ Describe 'Tree update' {
         Test-Path (Join-Path $TestDrive 'pip-called.txt') | Should -BeTrue
     }
 
+    It 'installs a release from its hashed lock: --require-hashes, --no-deps, wheels only (QF-76)' {
+        Set-Content -LiteralPath (Join-Path $script:repo 'requirements.txt') -Value 'pytest==9' -NoNewline
+        Set-Content -LiteralPath (Join-Path $script:repo 'requirements.lock') -Value "pytest==9 \`n    --hash=sha256:$('a' * 64)" -NoNewline
+        $second = Commit -Dir $script:repo -Message 'locked deps'
+        Assert-ContentGit (Invoke-ContentGit -Git $script:git -App $script:repo -Arguments @('checkout', '--quiet', '--detach', $script:first)) 'reset' | Out-Null
+        (Update-ContentTree -Git $script:git -App $script:repo -Target $second -Python $script:python -RequireHashedLock).RequirementsChanged | Should -BeTrue
+        $pip = (Get-Content (Join-Path $TestDrive 'pip-called.txt') -Raw).Trim()
+        $pip | Should -Match '(^| )--require-hashes( |$)'
+        $pip | Should -Match '(^| )--no-deps( |$)'
+        $pip | Should -Match '(^| )--only-binary=:all:( |$)'
+        $pip | Should -Match '-r requirements\.lock$'
+        $pip | Should -Not -Match 'requirements\.txt'
+    }
+
+    It 'installs again when only the hashes in the lock change (QF-76)' {
+        Set-Content -LiteralPath (Join-Path $script:repo 'requirements.lock') -Value "pytest==9 \`n    --hash=sha256:$('a' * 64)" -NoNewline
+        $second = Commit -Dir $script:repo -Message 'lock'
+        Set-Content -LiteralPath (Join-Path $script:repo 'requirements.lock') -Value "pytest==9 \`n    --hash=sha256:$('b' * 64)" -NoNewline
+        $third = Commit -Dir $script:repo -Message 'rehashed'
+        Assert-ContentGit (Invoke-ContentGit -Git $script:git -App $script:repo -Arguments @('checkout', '--quiet', '--detach', $second)) 'reset' | Out-Null
+        (Update-ContentTree -Git $script:git -App $script:repo -Target $third -Python $script:python -RequireHashedLock).RequirementsChanged | Should -BeTrue
+        (Get-Content (Join-Path $TestDrive 'pip-called.txt') -Raw) | Should -Match '--require-hashes'
+    }
+
+    It 'refuses a new release without the hashed lock, and restores an older release as it was installed (QF-76)' {
+        Set-Content -LiteralPath (Join-Path $script:repo 'requirements.txt') -Value 'pytest==9' -NoNewline
+        $second = Commit -Dir $script:repo -Message 'unlocked deps'
+        Assert-ContentGit (Invoke-ContentGit -Git $script:git -App $script:repo -Arguments @('checkout', '--quiet', '--detach', $script:first)) 'reset' | Out-Null
+        { Update-ContentTree -Git $script:git -App $script:repo -Target $second -Python $script:python -RequireHashedLock } | Should -Throw '*unhashed dependency install is refused*'
+        Test-Path (Join-Path $TestDrive 'pip-called.txt') | Should -BeFalse
+        (Invoke-ContentGit -Git $script:git -App $script:repo -Arguments @('rev-parse', 'HEAD')).Stdout.Trim() | Should -Be $second
+        # Restore-Previous (no switch) back to a release from before the lock: installed as it was before
+        Update-ContentTree -Git $script:git -App $script:repo -Target $script:first -Python $script:python | Out-Null
+        (Get-Content (Join-Path $TestDrive 'pip-called.txt') -Raw) | Should -Match '-r requirements\.txt'
+    }
+
     It 'keeps a production data change the release does not touch' {
         Set-Content -LiteralPath (Join-Path $script:repo 'code.py') -Value 'x = 1'
         $second = Commit -Dir $script:repo -Message 'code'
@@ -137,6 +173,26 @@ Describe 'Tree update' {
         Set-Content -LiteralPath (Join-Path $script:repo 'data.json') -Value 'production' -NoNewline
         { Update-ContentTree -Git $script:git -App $script:repo -Target $second -Python $script:python } | Should -Throw '*differently*'
         (Invoke-ContentGit -Git $script:git -App $script:repo -Arguments @('rev-parse', 'HEAD')).Stdout.Trim() | Should -Be $script:first
+    }
+}
+
+Describe 'Hashed dependency install wiring (QF-76)' {
+    BeforeAll {
+        $script:windows = Join-Path $PSScriptRoot '..'
+        $script:deployer = Get-Content (Join-Path $script:windows 'Invoke-ContentReleaseDeployer.ps1') -Raw
+        $script:manual = Get-Content (Join-Path $script:windows 'Update-ContentReleaseTree.ps1') -Raw
+    }
+
+    It 'the deployer requires the lock for a new release and leaves the restore call as it was' {
+        $script:deployer | Should -Match 'Update-ContentTree -Git \$git -App \$app -Target \$target -Python \$python -RequireHashedLock'
+        $script:deployer | Should -Match 'Update-ContentTree -Git \$git -App \$app -Target \$State\.previous -Python \$python\)'
+        $script:deployer | Should -Match "'requirements\.txt', 'requirements\.lock'"
+    }
+
+    It 'the elevated procedure installs offline with hashes and has no PyPI fallback' {
+        $script:manual | Should -Match '--require-hashes --no-deps --only-binary=:all: `\s+--no-index --find-links'
+        $script:manual | Should -Not -Match 'installing from PyPI'
+        $script:manual | Should -Match 'unhashed dependency install is refused'
     }
 }
 

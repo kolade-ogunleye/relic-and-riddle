@@ -89,6 +89,12 @@ jobs:
       - name: requirements.txt (the production install source) agrees with uv.lock
         if: matrix.shard == 1
         run: python scripts/check_lock.py
+      # QF-76: production installs requirements.lock with --require-hashes --no-deps; it must be uv's export of uv.lock
+      - name: requirements.lock (the hashed production install) is the export of uv.lock
+        if: matrix.shard == 1
+        run: |
+          uv export --locked --no-default-groups --no-emit-project --no-header --format requirements-txt -o "$RUNNER_TEMP/requirements.lock"
+          diff -u requirements.lock "$RUNNER_TEMP/requirements.lock"
       - name: Dependency advisories (fails on any advisory)
         if: matrix.shard == 1
         run: python -m pip_audit --strict --require-hashes --disable-pip --progress-spinner off -r "$RUNNER_TEMP/locked.txt"

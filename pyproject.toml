@@ -1,6 +1,6 @@
 # Only what uv needs to lock the dependencies (uv.lock, with hashes); the tool configuration is QF-27.
-# requirements.txt stays the production install source: its pins, markers included, are the dependencies below
-# and must agree with uv.lock (scripts/check_lock.py, run in CI).
+# requirements.txt's pins, markers included, are the dependencies below and must agree with uv.lock; production
+# installs requirements.lock, uv's hashed export of uv.lock (QF-76; scripts/check_lock.py and CI check both).
 [project]
 name = "relic-and-riddle"
 version = "0.0.0"

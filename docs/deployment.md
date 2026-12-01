@@ -130,12 +130,16 @@ stop file, waits for the operator's SSH session to update the tree (`ready <comm
 legacy tasks after exporting their definitions, and runs the focused probe under
 `LAB\rr-pipeline$` (`-PaidVoice` adds one short licensed voice sample per provider). During
 the wait the SSH session runs `deployment/windows/Update-ContentReleaseTree.ps1 -Commit <tag>`:
-it checks out the release, installs pinned requirements, places
+it checks out the release, installs its hashed `requirements.lock` offline from the staged wheels
+(`--require-hashes --no-deps --only-binary=:all: --no-index`; a missing or mismatched wheel stops the update, there is
+no PyPI fallback, QF-76), places
 `tools/models/realesrgan_x4plus.onnx` (verified SHA-256, see [upscaler](upscaler.md)), runs the
 offline suite and writes `ready <commit>`; on any failure it returns to the previous commit and
 signals that one. Stage beforehand in `<operator-home>\relic-stage`: the release git
 bundle (fetched into `refs/remotes/stage/release`, which does not touch the running tree), the
-model and the new dependency wheels, so the stopped window is short. Production data files
+model and the wheels the release adds or changes (on the workstation: `pip download --require-hashes --no-deps
+--only-binary=:all: --platform win_amd64 --python-version 3.11 -d wheels -r requirements.lock`), so the stopped
+window is short. Production data files
 the release does not change (fact sheets, credits, music usage) keep their local changes. The
 procedure never changes `.env`, identities, ACLs or the backup task, nor the posting mode:
 production keeps posting live. Rollback: the same procedure with the previous tag.
@@ -182,7 +186,8 @@ follows its candidates). It installs it only when:
 
 It then writes `control\Pipeline.hold`. The launcher stops the daemon's worker tree while the
 managed task keeps running, the deployer checks the release out (installing changed
-requirements), and the launcher runs the suite again under `LAB\rr-pipeline$` with production's
+requirements from the release's hashed `requirements.lock` with `--require-hashes --no-deps --only-binary=:all:`;
+a release without that lock is refused, QF-76), and the launcher runs the suite again under `LAB\rr-pipeline$` with production's
 own `.env`. On a pass the hold is cleared, the daemon restarts on the release and must still be
 running 3 minutes later. Any failure returns the tree to the previous release, clears the hold and
 records the tag as refused. An interrupted deployment is rolled back on the deployer's next start.

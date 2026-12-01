@@ -6,10 +6,15 @@ Run from the operator's SSH session (no elevation) after Promote-ContentRelease.
 "stopped" to the hand-off flag. Expects the release staged beforehand in $Stage:
   rr-release.bundle        git bundle of the release (fetched into refs/remotes/stage/release)
   realesrgan_x4plus.onnx   the upscaler model (verified against its SHA-256)
-  wheels\                  new dependency wheels (offline install; falls back to PyPI)
+  wheels\                  the wheels the release adds or changes, fetched on the workstation with
+                           pip download --require-hashes --no-deps --only-binary=:all: --platform win_amd64
+                           --python-version 3.11 -d wheels -r requirements.lock
 
 Steps: check out the commit (production data files the release does not touch keep their local
-changes), install requirements, place the model, run the test suite, then write
+changes), install requirements offline from the staged wheels against the release's hashed
+requirements.lock (QF-76: every file checked against its sha256, no resolution, no network; a
+missing or mismatched wheel stops the update, there is no PyPI fallback), place the model, run
+the test suite, then write
 "ready <commit>". On any failure it returns the tree to the previous commit and signals that one
 instead, so the pipeline restarts on the version that was running.
 #>
@@ -48,12 +53,12 @@ try {
     Invoke-Native { git checkout --quiet --detach $target } 'checkout'
     Write-Step "Checked out $(git describe --tags --always HEAD)"
 
-    & $python -m pip install --quiet --no-index --find-links (Join-Path $Stage 'wheels') -r requirements.txt
-    if ($LASTEXITCODE) {
-        Write-Step 'Offline install incomplete; installing from PyPI.'
-        Invoke-Native { & $python -m pip install --quiet -r requirements.txt } 'pip install'
+    if (-not (Test-Path -LiteralPath (Join-Path $App 'requirements.lock'))) {
+        throw 'The release has no hashed requirements.lock; an unhashed dependency install is refused.'
     }
-    Write-Step 'Requirements installed.'
+    Invoke-Native { & $python -m pip install --quiet --disable-pip-version-check --require-hashes --no-deps --only-binary=:all: `
+        --no-index --find-links (Join-Path $Stage 'wheels') -r requirements.lock } 'hashed offline install (stage the missing wheels; no PyPI fallback)'
+    Write-Step 'Requirements installed (hashed, offline).'
 
     $model = Join-Path $App 'tools\models\realesrgan_x4plus.onnx'
     New-Item -ItemType Directory -Force (Split-Path $model) | Out-Null
@@ -68,7 +73,11 @@ try {
 } catch {
     Write-Warning "Update failed: $_. Returning to $previous."
     git checkout --quiet --detach $previous
-    & $python -m pip install --quiet -r requirements.txt
+    if (Test-Path -LiteralPath (Join-Path $App 'requirements.lock')) {
+        & $python -m pip install --quiet --disable-pip-version-check --require-hashes --no-deps --only-binary=:all: -r requirements.lock
+    } else {
+        & $python -m pip install --quiet -r requirements.txt   # a previous release from before the hashed lock
+    }
     Set-Content -LiteralPath $HandoffFlag -Value "ready $previous" -Encoding ASCII
     Write-Step "ready $previous (rolled back; the pipeline restarts on the previous version)"
     exit 1

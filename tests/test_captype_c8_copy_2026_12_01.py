@@ -107,12 +107,17 @@ def test_one_badge_form_per_format(size):
 # ------------------------------------------------------------------------------------------------ WORDMARK_FORM_RULE
 @pytest.mark.parametrize("surface", masthead.HOOK_SURFACES)
 def test_one_wordmark_form_per_surface_type(surface):
+    """Restated 2026-12-01 (lander ruling F7 on the independent review: a token breached by rule is not a ceiling): a
+    carousel cover takes the stacked form where its one-line group is over masthead.hook_ratio_max of the first title
+    row; the YouTube thumbnail keeps its one-line mark at any row (ruling C3)."""
     assert masthead.stack_lines() is not None   # the brand has a stacked form: the rule, not the name, decides
-    # a first title row so short that the one-line group is far over masthead.hook_ratio_max: still the type's form
-    forms = {masthead.hook_form(64.0, row, 0.0, surface) for row in (20.0, 400.0, 4000.0)}
-    assert forms == {masthead.WORDMARK_FORMS[surface]} == {"line"}
-    rec = masthead.hook_record(surface, "line", 500.0, 20.0, 64.0)
-    assert rec["at_ceiling"] and "one-line form" in rec["reason"]
+    assert masthead.WORDMARK_FORMS[surface] == "line"
+    assert masthead.hook_form(64.0, 4000.0, 0.0, surface) == "line"
+    narrow = masthead.hook_form(64.0, 20.0, 0.0, surface)
+    assert narrow == ("stacked" if surface in masthead.STACK_WHERE_LINE_BREAKS else "line")
+    if surface not in masthead.STACK_WHERE_LINE_BREAKS:
+        rec = masthead.hook_record(surface, "line", 500.0, 20.0, 64.0)
+        assert rec["at_ceiling"] and "one-line form" in rec["reason"]
 
 
 def test_the_youtube_thumbnail_stacks_only_where_its_type_is_ruled_stacked():

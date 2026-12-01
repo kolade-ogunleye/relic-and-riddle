@@ -1333,7 +1333,10 @@ def plan_text(im: Image.Image, xy, text: str, font, fill, anchor: str = "la", tr
     """A TextPlate for `text` at `xy` on `im`, its halo solved for `target` (brand.PLACE_TARGET by default).
     `halo_px`: the halo's spread (default: a third of the font size, 21-31 px: under 21 the halo does not reach the
     outer edge of the 10 px ring it is measured on, and a thin face on a bright photo stayed under 3:1).
-    `halo_pad`: opt-in crop pad for the whole halo (full_halo_pad; TextPlate)."""
+    `halo_pad`: opt-in crop pad for the whole halo (full_halo_pad; TextPlate). A role's font is checked in its colour
+    (font_engine.check_colour, round 3 F5)."""
+    from .font_engine import check_colour
+    check_colour(font, fill)
     from .brand import INK, PLACE_TARGET
     text = drawable(text, font)
     font = field_face(text, font)      # the plate records the face it is drawn in (QF-94)

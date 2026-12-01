@@ -885,6 +885,16 @@ def _placed_glyphs(run: GlyphRun, xy, text: str, font, anchor: str, features, wh
     return placed, raster_features
 
 
+def check_colour(font, fill) -> None:
+    """Round 3 (lander ruling F5): where a draw passes a colour, a role's font is checked in it too (brand_system
+    check_type with the colour: one of the role's palette roles, ROLE_COLOURS), refused (TokenRefused) otherwise.
+    An untagged font, or a draw with no colour, passes."""
+    role = getattr(font, "_rr_role", None)
+    if role is not None and isinstance(fill, (tuple, list)) and len(fill) >= 3:
+        from .brand_system import check_type
+        check_type(role[0], role[1], font.size, role[2], colour=tuple(fill[:3]), surface=role[4], declared=role[3])
+
+
 def draw_run(draw, xy, text: str, font, fill, anchor="la", tracking=0, stroke=0, stroke_fill=None, features=None):
     """Draws `text` as shape() measures it at `xy` (a Pillow anchor) and returns the drawn box (stroke included).
 
@@ -892,6 +902,7 @@ def draw_run(draw, xy, text: str, font, fill, anchor="la", tracking=0, stroke=0,
     drawn at its shaped position, the strokes of the whole run first and the fills over them (as Pillow draws a
     stroked run), so a kerned neighbour's stroke never cuts into a letter. A field `font` cannot map whole is drawn
     in its field_face (QF-94)."""
+    check_colour(font, fill)
     font = field_face(text, font)
     features = resolve_features(text, features)
     if not tracking and not span_extra_px(font, text, features) and not unit_narrow_px(font, text, features):

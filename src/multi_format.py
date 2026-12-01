@@ -1724,10 +1724,14 @@ class MultiFormatGenerator:
                 # (STORY_FIGURE_STEPS, the largest whose numeral fits the measure; the least when none does, which
                 # fits() refuses), the pair at story_figure_pair_px, the title the Story's one size and a bone field
                 # (the figure is the frame's gold read; a quantity in it keeps the one gold scope, field_runs).
-                f_fig = next((get_font(brand.DISPLAY_FONT, s) for s in STORY_FIGURE_STEPS[fig_from:]
-                              if d.textlength(hero["number"], font=get_font(brand.DISPLAY_FONT, s)) <= title_w[0]),
-                             get_font(brand.DISPLAY_FONT, STORY_FIGURE_STEPS[-1]))
-                f_unit = get_font(brand.DISPLAY_FONT, story_figure_pair_px())
+                # round 3 (F5): the figure and its pair are the figure role's fonts, checked at every draw
+                def fig_font(s):
+                    return role_font(brand.DISPLAY_FONT, "figure", "tall", px=s, surface="story figure")
+                f_fig = next((fig_font(s) for s in STORY_FIGURE_STEPS[fig_from:]
+                              if d.textlength(hero["number"], font=fig_font(s)) <= title_w[0]),
+                             fig_font(STORY_FIGURE_STEPS[-1]))
+                f_unit = role_font(brand.DISPLAY_FONT, "figure", "tall", px=story_figure_pair_px(),
+                                   surface="story figure pair", declared="figure.pair")
                 q_font = f_unit
                 if hero["title"]:
                     field_rows("title_1", hero["title"], False)
@@ -1946,7 +1950,8 @@ class MultiFormatGenerator:
         if l1 and l2:   # the title's two authored fields: a seam that ends on a function word is on the record too
             _story_faults = _lp.drawn_record([l1, l2], role="title") + _story_faults
         # freeze cycle 8 round 2 (captype C4, panel ruling V1): the frame's drawn lines, once per block: the title's
-        # rows as set (runs on one baseline joined), a figure lockup as one line, the body with its kept faults flagged
+        # rows as set (runs on one baseline joined), a figure lockup row by row as drawn (round 3, F8), the body with
+        # its kept faults flagged
         _t = [(n, yy, txt, dx) for n, yy, txt, _f, _fill, dx in t_rows if str(txt).strip()]
         _story_blocks = []
         for _role, _keep in (("title", lambda n: not n.startswith("figure")), ("stat", lambda n: n.startswith("figure"))):
@@ -1954,13 +1959,17 @@ class MultiFormatGenerator:
             _ys = sorted({round(r[1]) for r in _rows})
             _lines = [" ".join(str(r[2]) for r in sorted((r for r in _rows if round(r[1]) == y), key=lambda r: r[3]))
                       for y in _ys]
-            if _role == "stat" and _lines:
-                _lines = [" ".join(_lines)]
             if _lines:
                 _story_blocks.append(_lp.line_block(_role, _lines))
         if body_lines:
             _kept = _lp.fault_lines(_lp.drawn_record(body_lines))
             _story_blocks.append(_lp.line_block("body", body_lines, [k in _kept for k in range(len(body_lines))]))
+        # round 3 (F8): the kicker and the pointer line are drawn text blocks too (ANCIENT MARVEL, FULL STORY ON OUR
+        # PROFILE), each one line as drawn
+        if kicker:
+            _story_blocks.insert(0, _lp.line_block("kicker", [kicker]))
+        if pointer_rec:
+            _story_blocks.append(_lp.line_block("share", [STORY_POINTER]))
         lay.meta = {"frame": None, "size": [VIDEO_WIDTH, VIDEO_HEIGHT], "photo_credit": credit,
                     "line_records": _story_blocks,
                     **({"kickers": kickers} if kickers else {}),
@@ -2343,7 +2352,11 @@ class MultiFormatGenerator:
     # from each side, plus a 45 design px (60) gutter: the text column is x 180-1260 on the 1440 slide (round 4).
     FB_COVER_MARGIN = 135
     SPLIT_PHOTO_H = 675
-    STAT_PHOTO_KEEP = 2 / 3   # freeze cycle 8: the share of the split photo window a stat slide's stack never rises into
+    # freeze cycle 8: the share of the split photo window a stat slide's stack never rises into. Round 3 (lander ruling
+    # F4): the whole window. At 2/3 the 400-token figure's stack put its bone hedge (ESTIMATED) on the facade of the
+    # Facebook Gol Gumbaz slide, under 4.5:1 after the platform re-encode; the stack now stands on its ink ground by
+    # construction, and a stack too tall for it takes the next scale (the figure one token down)
+    STAT_PHOTO_KEEP = 1.0
 
     def _stack(self, im: Image.Image, lay, rows: list[dict[str, Any]], x: int, bottom: int, plates: dict[str, list]):
         """Draws `rows` (each {"name", "text", "font", "fill", "y": its baseline relative to the stack's top,
@@ -2696,8 +2709,9 @@ class MultiFormatGenerator:
             if scale < 1.0 and kicker_width(kicker, fk) > width:
                 # integration fix (2026-12-01): a kicker its token cannot hold whole keeps QF-23's rule, the stack's
                 # scale step (whole, one scale down: THE CALENDAR THAT OUTLIVED ITS EMPIRE) rather than a refused slide
-                fk = get_font(brand.TEXT_FONT, fx(type_px("kicker", "carousel") * 3 / 4 * scale),
-                              weight=tok("kicker.weight"))
+                fk = role_font(brand.TEXT_FONT, "kicker", "carousel",
+                               px=fx(type_px("kicker", "carousel") * 3 / 4 * scale), width=self._canvas_w(px),
+                               weight=tok("kicker.weight"), surface="carousel kicker", declared="kicker.whole_step")
             text, ks = _fit_kicker(kicker, fk, width)
             y += cap_height(fk)
             rows.append({"name": "kicker", "text": text, "font": fk, "fill": colour_of("kicker.colour"), "y": y,
@@ -2725,17 +2739,22 @@ class MultiFormatGenerator:
             steps = brand_system.role_sizes("figure", "carousel", cw_)
             steps = steps[min(len(steps) - 1, max(0, round((1.0 - scale) / 0.08))):]
             halves = [h for h in split_balanced(unit) if h] if unit and len(unit.split()) > 1 else []
+
+            def unit_font(step_: float, ratio: float):
+                """round 3 (F5): the unit's font is the figure role's declared unit size, checked at every draw"""
+                return role_font(brand.DISPLAY_FONT, "figure", "carousel", px=max(fx(40), step_ * ratio), width=cw_,
+                                 surface="stat unit", declared="figure.unit")
             stacked, fs, fu = [], None, None
             for step in steps:
                 f_num = role_font(brand.DISPLAY_FONT, "figure", "carousel", px=step, width=cw_, surface="stat figure")
-                f_unit = get_font(brand.DISPLAY_FONT, max(fx(40), step * 0.42))
+                f_unit = unit_font(step, 0.42)
                 if d.textlength(num, font=f_num) + (px(18) + d.textlength(unit, font=f_unit) if unit else 0) <= width:
                     fs, fu = f_num, f_unit
                     break
                 if halves:
                     # A long unit ("MILLION YEARS AGO") is set as a two-line lockup beside the figure, its foot on the
                     # figure's baseline, rather than shrinking the figure or adding a row under it (round 3).
-                    f_unit = get_font(brand.DISPLAY_FONT, max(fx(40), step * 0.3))
+                    f_unit = unit_font(step, 0.3)
                     if d.textlength(num, font=f_num) + px(22) + max(d.textlength(h, font=f_unit) for h in halves) <= width:
                         fs, fu, stacked = f_num, f_unit, halves
                         break
@@ -2747,7 +2766,7 @@ class MultiFormatGenerator:
                 # a size between steps
                 for step in steps:
                     f_num = role_font(brand.DISPLAY_FONT, "figure", "carousel", px=step, width=cw_, surface="stat figure")
-                    f_unit = get_font(brand.DISPLAY_FONT, max(fx(40), step * 0.3))
+                    f_unit = unit_font(step, 0.3)
                     if d.textlength(num, font=f_num) <= width and d.textlength(unit, font=f_unit) <= width:
                         fs, fu, under = f_num, f_unit, True
                         break
@@ -2755,11 +2774,11 @@ class MultiFormatGenerator:
                 # the declared long-span steps (brand_system DECLARED_SIZES "figure.long_span"): inline, else stacked
                 f_num = role_font(brand.DISPLAY_FONT, "figure", "carousel", px=step, width=cw_,
                                   surface="stat figure", declared="figure.long_span")
-                f_unit = get_font(brand.DISPLAY_FONT, max(fx(40), step * 0.42))
+                f_unit = unit_font(step, 0.42)
                 if d.textlength(num, font=f_num) + (px(18) + d.textlength(unit, font=f_unit) if unit else 0) <= width:
                     fs, fu, declared = f_num, f_unit, "figure.long_span"
                     break
-                f_unit = get_font(brand.DISPLAY_FONT, max(fx(40), step * 0.3))
+                f_unit = unit_font(step, 0.3)
                 if halves and d.textlength(num, font=f_num) + px(22) + max(
                         d.textlength(h, font=f_unit) for h in halves) <= width:
                     fs, fu, stacked, declared = f_num, f_unit, halves, "figure.long_span"
@@ -2769,7 +2788,7 @@ class MultiFormatGenerator:
             size = fs.size / getattr(px, "s", 1.0)   # design px (the hedge's size and the gaps below read it)
             gold = figure_colour()
             if hedge:
-                fq = fu if not stacked else get_font(brand.DISPLAY_FONT, max(fx(40), fs.size * 0.42))
+                fq = fu if not stacked else unit_font(fs.size, 0.42)
                 y += cap_height(fq)
                 rows.append({"name": "stat", "text": hedge, "font": fq, "fill": brand.BONE, "y": y, "part": "hedge"})
                 y += round(cap_height(fq) * 0.6)
@@ -2950,7 +2969,10 @@ class MultiFormatGenerator:
                 if not drawn:
                     return rows, short
                 low = max(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[3] for r in drawn)
-                high = min(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[1] for r in drawn)
+                # round 3 (F4): against a photo keep (`top`), the kicker stands on its own plate (a known ground):
+                # the keep holds the copy that has none, the hedge row first
+                held = [r for r in drawn if top is None or r["name"] != "kicker"] or drawn
+                high = min(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[1] for r in held)
                 if bottom - (low - high) >= px(self.KEY_TOP if top is None else max(self.KEY_TOP, top)):
                     return rows, short
             log.warning("Carousel slide text taller than the key area at its smallest scale: %.60s", heading)
@@ -2969,6 +2991,23 @@ class MultiFormatGenerator:
             log.warning("Carousel kicker fits no scale whole; the slide names its subject alone: %s", kicker)
             rows, short = stack_at(subject)
             short = [*short, "kicker_category"]
+        if top is not None:
+            # round 3 (lander ruling F4): a stack no scale keeps off the photo window (stack_at's last resort) is given
+            # its ground by construction: the split's ink rises under the copy that has no plate of its own (the hedge
+            # row first; the kicker keeps its plate), fading above it as the split's own fade does. Recorded.
+            held = [r for r in rows if r.get("text") and r["name"] != "kicker"]
+            if held:
+                high = min(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[1] for r in held)
+                if high < px(top):
+                    rise = high - px(24)
+                    im = scrim(im.convert("RGB"), rise, chh, feather=px(120), target=0.0, cap=1.0, floor=1.0,
+                               colour=brand.INK2)
+                    d = ImageDraw.Draw(im)
+                    if lay is not None:
+                        lay.meta["stat_ground"] = {
+                            "ink_from_y": int(rise), "photo_keep_y": int(px(top)),
+                            "rule": "the stat stack stands on ink: where no scale keeps it off the photo window, the "
+                                    "split's ink rises under it (captype round 3, F4)"}
         if lay is not None:
             lay.shortened += short
             # Freeze cycle 5 (TEXT stream; panel 6: the IG cover body at 45.3 px instead of 48 was recorded nowhere):
@@ -3010,7 +3049,23 @@ class MultiFormatGenerator:
                 blocks.append(_lp.line_block("body", body_lines, [i in kept for i in range(len(body_lines))]))
             stat_rows = [r for r in drawn if r["name"] == "stat"]
             if stat_rows:
-                blocks.append(_lp.line_block("stat", [" ".join(" ".join(str(r["text"]).split()) for r in stat_rows)]))
+                # round 3 (F8): the lockup's lines as drawn: the hedge row, the number with the unit row set beside
+                # it (the upper half of a stacked unit), then each further unit row (ESTIMATED / 144 FT EXTERNAL /
+                # DIAMETER), never one joined line
+                ys = sorted({r["y"] for r in stat_rows if r.get("part") != "number"})
+                num = [r for r in stat_rows if r.get("part") == "number"]
+                beside = [y for y in ys if num and num[0]["y"] - num[0]["font"].size < y <= num[0]["y"]]
+                lines = []
+                for y in ys:
+                    text = " ".join(" ".join(str(r["text"]).split()) for r in sorted(
+                        (r for r in stat_rows if r["y"] == y and r.get("part") != "number"), key=lambda r: r.get("x", 0)))
+                    if beside and y == beside[0]:
+                        text = " ".join(str(num[0]["text"]).split()) + " " + text
+                    lines.append(text)
+                if num and not beside:
+                    at = sum(1 for y in ys if y < num[0]["y"])
+                    lines.insert(at, " ".join(str(num[0]["text"]).split()))
+                blocks.append(_lp.line_block("stat", lines))
             for blk in blocks:
                 _lp.record_block(lay, blk)
         stack_bottom = bottom
@@ -3152,7 +3207,7 @@ class MultiFormatGenerator:
                 lay.meta["stat"] = stat
         # freeze cycle 8 (captype item 3, figures.REFERENT_RULE): a drawn length names what it measures, in the body's
         # own words; none signed: recorded (the figure stays: the body under it is its signed statement)
-        referent = figures.stat_referent(fig, body) if stat else ""
+        referent = figures.stat_referent(fig, body, getattr(_render_state, "narration", "")) if stat else ""
         if lay is not None and stat and fig is not None:
             need = figures.is_length(fig.unit) and not fig.tail
             lay.meta["stat_figure"]["referent"] = referent or fig.tail or (
@@ -3162,7 +3217,7 @@ class MultiFormatGenerator:
                                                               + figures.REFERENT_RULE)
         tag = self._tag(self._get_card_category(card, "colossal_stat"), index)
         # freeze cycle 8 (captype item 2): the figure now takes its token steps (up to 400 px on 1440), so the stack
-        # keeps out of the upper two thirds of the split's photo window (STAT_PHOTO_KEEP), where _fill centres the
+        # keeps out of the split's photo window (STAT_PHOTO_KEEP; round 3: all of it, F4), where _fill centres the
         # picture: a stack taller than that takes the next scale, which steps the figure (and the body) down a tier
         facebook = bool(getattr(_render_state, "facebook", False))
         keep = round((self.SPLIT_PHOTO_H_FB if facebook else self.SPLIT_PHOTO_H) * self.STAT_PHOTO_KEEP)
@@ -3596,6 +3651,9 @@ class MultiFormatGenerator:
         from .script_engine import share_prompt
         share = share_prompt(script_payload)  # the closing slide asks for a share and a follow (2026-10-25)
         narration = script_payload.get("narration_script") or ""
+        # round 3 (F6): a stat figure's referent may come from the run's signed copy (the narration and the post's
+        # caption, both verified with the run: Wieliczka's "a maximum depth of 327 meters" is the caption's)
+        _render_state.narration = "\n".join(str(script_payload.get(k) or "") for k in ("narration_script", "caption"))
         from .figures import names_from
         names_from(narration)  # lander ruling 5 (round 3): numbers inside names read from the mixed-case narration
         subject = standalone_subject(script_payload)   # both copies (2026-11-02): one rule for IG and FB

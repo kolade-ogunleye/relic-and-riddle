@@ -109,7 +109,9 @@ def test_a_carousel_stat_slide_records_heading_body_and_its_figure_lockup(tmp_pa
     _, lay = G()._render_carousel_slide("colossal_stat", ground, ground, card, 4, 7, {}, "", False)
     blocks = {b["role"]: b for b in lay.meta["line_records"]}
     assert blocks["heading"]["lines"] and blocks["body"]["lines"]
-    assert len(blocks["stat"]["lines"]) == 1 and "20,000" in blocks["stat"]["lines"][0]
+    # restated 2026-12-01 (lander ruling F8 on the independent review: the stat lockup is recorded row by row as drawn,
+    # never joined into one line): the hedge's row, then the number with its unit
+    assert blocks["stat"]["lines"] == ["ABOUT", "20,000 PEOPLE"]
     assert " ".join(blocks["body"]["lines"]) == card["body"]
 
 

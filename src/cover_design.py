@@ -1019,21 +1019,9 @@ def _dimension_near(text, start, end):
 
 
 def _signed_dimension(payload, value, unit):
-    """Freeze cycle 8 (figures.REFERENT_RULE; panel 9 AD-B-04-yt-ref: "ROUGHLY 137-138 FT" never said it was a length):
-    the dimension word the run's signed narration gives the figure `value` `unit` in its own clause ("the completed
-    monument's length between roughly 137 and 138 feet" -> "LENGTH"), read where the fact sheet signs the figure only in
-    the other unit or without the word; "" when the narration names none. Never invented: the narration's own word."""
-    from .figures import figure_referent
-    from .typography import _FIGURE, _figure_ok, _unit
-    text = str((payload or {}).get("narration_script") or "")
-    for m in _FIGURE.finditer(text):
-        info = _unit(m.group("unit"))
-        if (info and _figure_ok(m) and info[3].upper() == unit
-                and abs(float(m.group("num").replace(",", "")) - value) < 1e-9):
-            got = figure_referent(text, m.start(), m.end())
-            if got:
-                return got
-    return ""
+    """The dimension word the run's signed narration gives this figure (figures.signed_referent); "" for none."""
+    from .figures import signed_referent
+    return signed_referent(str((payload or {}).get("narration_script") or ""), value, unit)
 
 
 def figure_check(copy, sheet=None, payload=None):

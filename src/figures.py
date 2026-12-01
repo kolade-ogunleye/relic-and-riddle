@@ -591,12 +591,38 @@ def is_length(unit: str) -> bool:
     return any(info[0] == "length" and (tok == u or info[3] == u) for tok, info in _UNITS.items())
 
 
-def stat_referent(fig: Figure | None, text: str) -> str:
+def stat_referent(fig: Figure | None, text: str, narration: str = "") -> str:
     """The referent a drawn stat figure carries (REFERENT_RULE): "" when it needs none (not a length, or its own
-    dimension word follows the unit: "144 FT TALL"), else figure_referent of its clause ("" when none is signed)."""
+    dimension word follows the unit: "144 FT TALL"), else figure_referent of its clause, else (round 3, F6) the word
+    the run's signed narration gives the same figure in its own clause (signed_referent: "a maximum depth of 327
+    meters" -> DEPTH); "" when neither signs one."""
     if fig is None or fig.tail or not is_length(fig.unit):
         return ""
-    return figure_referent(text, fig.start, fig.end)
+    got = figure_referent(text, fig.start, fig.end)
+    if got or not narration:
+        return got
+    try:
+        value = float(str(fig.lo).replace(",", ""))
+    except ValueError:
+        return ""
+    return signed_referent(narration, value, fig.unit)
+
+
+def signed_referent(narration: str, value: float, unit: str) -> str:
+    """Freeze cycle 8 (REFERENT_RULE; panel 9 AD-B-04-yt-ref): the dimension word the run's signed narration gives the
+    figure `value` `unit` in its own clause ("the completed monument's length between roughly 137 and 138 feet" ->
+    LENGTH); "" when the narration names none. Never invented: the narration's own word. One reader for the cover
+    (cover_design.figure_check) and the stat slide (stat_referent)."""
+    from .typography import _FIGURE, _figure_ok, _unit
+    text = str(narration or "")
+    for m in _FIGURE.finditer(text):
+        info = _unit(m.group("unit"))
+        if (info and _figure_ok(m) and info[3].upper() == str(unit).upper()
+                and abs(float(m.group("num").replace(",", "")) - value) < 1e-9):
+            got = figure_referent(text, m.start(), m.end())
+            if got:
+                return got
+    return ""
 
 
 def stat_figure(body: str, lead: str | None = None) -> Figure | None:

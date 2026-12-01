@@ -1158,8 +1158,11 @@ TOKEN_RULE = ("type tokens at render (freeze cycle 8, captype item 2, 2026-12-01
 ROLE_COLOURS: Mapping[str, tuple[str, ...]] = MappingProxyType({
     # palette roles a role may be drawn in (a ladder step a plate or halo may take: INK on a light ground)
     "display_xl": ("BONE", "GOLD", "INK"),   # a lockup: its payoff run gold (ACCENT_RULE)
-    "display_l": ("BONE", "INK"),            # an interior heading: bone (a stated quantity's run is the figure role)
-    "display_m": ("BONE", "INK"),            # the debate / CTA / card title: an interior heading (row 13, cycle 8)
+    # an interior heading: bone, its gold run only a stated quantity's (ACCENT_RULE) or a ruled lockup's (ACCENT_LOCKUPS:
+    # the debate slide); which run is gold is the accent rule's check, the palette role is this table's (round 3, F5:
+    # the colour is now checked at every draw that passes one, font_engine.check_colour)
+    "display_l": ("BONE", "GOLD", "INK"),
+    "display_m": ("BONE", "GOLD", "INK"),    # the debate / CTA / card title (row 13, cycle 8; V10: the debate lockup)
     "figure": ("GOLD", "BONE", "INK"),       # figure.colour; bone only on the gold-on-gold fallback
     "kicker": ("GOLD", "BONE", "INK"),       # kicker.colour, then the ladder's colour steps
     "body": ("BONE", "INK"),
@@ -1183,6 +1186,18 @@ DECLARED_SIZES: Mapping[str, tuple[str, str, float, float]] = MappingProxyType({
     # foot (140, 120 design px), recorded on the stat row; under them the slide is refused
     "figure.long_span": ("the stat figure's declared long-span steps (140, 120 design px, recorded)", "carousel",
                          120 * 4 / 3, 140 * 4 / 3),
+    # round 3 (lander ruling F5: every carousel stack draw is a role's font): the unit beside a stat figure, derived
+    # from the figure's step (0.42 inline, 0.3 stacked or under it), never under 40 design px; the kicker its token
+    # cannot hold whole, QF-23's whole-kicker step (3/4 x its token x the stack's scale, 0.7-0.92, recorded "kicker"
+    # in the slide's shortened list); the Story figure's qualifier and unit pair (story_figure_pair_px: the tall display
+    # ladder's least step), drawn gold or bone with its figure
+    "figure.unit": ("the stat figure's unit: 0.42 of its step inline, 0.3 stacked or under, 40 design px at least",
+                    "carousel", 40 * 4 / 3, 400 * 0.42),
+    "kicker.whole_step": ("QF-23's whole-kicker step (3/4 x the kicker token x the stack's scale), recorded",
+                          "carousel", TYPE["carousel"]["kicker"] * 3 / 4 * 0.7 * 4 / 3,
+                          TYPE["carousel"]["kicker"] * 3 / 4 * 0.92 * 4 / 3),
+    "figure.pair": ("the Story figure's qualifier and unit pair at the tall display ladder's least step", "tall",
+                    TYPE_FALLBACK["tall"]["display_m"] - 0.5, TYPE_FALLBACK["tall"]["display_m"] + 0.5),
 })
 
 

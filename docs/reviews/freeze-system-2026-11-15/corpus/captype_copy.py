@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import inspect
 import json
 import re
 import sys
@@ -74,6 +75,7 @@ def main() -> int:
         run = vj.parent.name
         p = json.loads(vj.read_text(encoding="utf-8"))
         narration = str(p.get("narration_script") or "")
+        signed = "\n".join(str(p.get(k) or "") for k in ("narration_script", "caption"))   # round 3 (F6)
         lead = figures.deck_lead(p)
         # --- unnamed figures: the stat slide (every slide whose body states a figure: the colossal_stat candidate)
         for k, s in enumerate(p.get("carousel_slides") or []):
@@ -83,7 +85,10 @@ def main() -> int:
                     typography._unit(fig.unit.lower())[0] != "length":
                 continue
             unnamed["lengths"] += 1
-            ref = fig.tail or (stat_referent(fig, body) if stat_referent else "")
+            # round 3 (F6): a tree whose stat_referent reads the signed narration is given it, as the deck gives it
+            takes = stat_referent and "narration" in inspect.signature(stat_referent).parameters
+            ref = fig.tail or ((stat_referent(fig, body, signed) if takes else stat_referent(fig, body))
+                               if stat_referent else "")
             if ref:
                 unnamed["named"] += 1
             else:

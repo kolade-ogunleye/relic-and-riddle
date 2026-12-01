@@ -501,7 +501,6 @@ def map_land_sea_problems(cfg: "BrandConfig") -> list[str]:
             out.append(f"map land {land} {lc} is in a water colour whatever the sea is: CIELAB hue "
                        f"{_lab_hue(lc):.0f} deg at chroma {_chroma(lc):.1f} ({MAP_WATER_LAB_HUES[0]:.0f}-"
                        f"{MAP_WATER_LAB_HUES[1]:.0f} deg at {MAP_WATER_LAB_CHROMA:.0f} or more is refused)")
-            continue
         for water in MAP_WATER_ROLES:
             wc = cfg.colour(water)
             if _chroma(wc) < MAP_NEUTRAL_CHROMA:

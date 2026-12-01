@@ -1,0 +1,159 @@
+"""Design freeze cycle 8, stream maps16: map labels by construction (decision maps-contrast-by-construction,
+2026-11-30; REDESIGN-BY-CONSTRUCTION, 2026-12-01). Each test fails when its rule is reverted (the revert in its
+docstring)."""
+from __future__ import annotations
+
+import pytest
+from omission_ledger import omission_ledger  # noqa: F401  (autouse: renders record into a ledger, as make_all)
+from PIL import Image
+
+from src import brand, graphics
+from src.typography import get_font, plan_text
+
+
+def _relief(size=(1920, 1080), lo=40, hi=110, seed=8):
+    """A busy land ground: LAND_TINT-hued relief from `lo` to `hi` luma."""
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    w, h = size
+    noise = rng.random((h // 8 + 1, w // 8 + 1))
+    big = np.asarray(Image.fromarray((noise * 255).astype(np.uint8)).resize((w, h), Image.BICUBIC), np.float32) / 255
+    lum = lo + (hi - lo) * big
+    tint = np.asarray(brand.LAND_TINT, np.float32) / max(brand.LAND_TINT)
+    return Image.fromarray(np.clip(lum[..., None] * tint, 0, 255).astype(np.uint8), "RGB")
+
+
+def _name_plate(ground, text="E S T O N I A", xy=(400, 300), px=30, fill=None):
+    return plan_text(ground, xy, text, get_font(brand.TEXT_FONT, px, weight=graphics.MAP_NAME_WEIGHT),
+                     fill or brand.MAP_NAME, "la", target=1.0, max_halo=0.0)
+
+
+def test_a_light_names_known_ground_stands_the_ratio_as_drawn():
+    """GroundCalm: on bright relief a STONE_LT name is under the gate; on its known ground it stands
+    LABEL_GROUND_RATIO as drawn, and the relief outside its footprint is untouched.
+    Revert: GroundCalm.draw returns `im` unchanged."""
+    import numpy as np
+    ground = _relief(lo=70, hi=150)
+    bare = _name_plate(ground)
+    assert bare.measure(bare.draw(ground.copy())) < brand.TEXT_CONTRAST
+    calm = graphics.GroundCalm(ground.size, graphics.plate_marks([bare]), brand.MAP_NAME, graphics.ground_reach(1920))
+    calmed = calm.draw(ground.copy())
+    on = _name_plate(calmed)
+    assert on.measure(on.draw(calmed.copy())) >= graphics.LABEL_GROUND_RATIO * 0.97
+    a, b = np.asarray(ground), np.asarray(calmed)
+    x0, y0, x1, y1 = calm.box
+    outside = np.ones(a.shape[:2], bool)
+    outside[y0:y1, x0:x1] = False
+    assert (a[outside] == b[outside]).all()
+
+
+def test_a_dark_names_ground_is_lifted_never_past_its_own_light():
+    """A dark name (the home's INK in its fill) has its ground's dark relief lifted toward its floor, but never past
+    LABEL_GROUND_LIFT_PCT of the ground's own light: no bleached patch in the home fill.
+    Revert: drop the `ground=` bound in GroundCalm (level stays the ratio's floor)."""
+    import numpy as np
+    gold = np.asarray(brand.HOME_TINT, np.float32)
+    rng = np.random.default_rng(3)
+    shade = 0.86 + 0.14 * rng.random((1080, 1920, 1)).astype(np.float32)
+    ground = Image.fromarray(np.clip(gold * shade, 0, 255).astype(np.uint8), "RGB")
+    p = _name_plate(ground, "H O M E L A N D", fill=brand.INK)
+    fill = tuple(round(v * 0.45 + i * 0.55) for v, i in zip(brand.HOME_TINT, brand.INK))   # COUNTRY_INK's blend
+    calm = graphics.GroundCalm(ground.size, graphics.plate_marks([p]), fill, graphics.ground_reach(1920),
+                               ground=ground)
+    out = np.asarray(calm.draw(ground.copy()), np.float32) / 255
+    src = np.asarray(ground, np.float32) / 255
+    x0, y0, x1, y1 = calm.box
+
+    def lum(a):
+        lin = graphics._to_linear(a)
+        return lin @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    assert calm.level <= np.percentile(lum(src[y0:y1, x0:x1]), graphics.LABEL_GROUND_LIFT_PCT) + 1e-6
+    assert lum(out[y0:y1, x0:x1]).max() <= lum(src[y0:y1, x0:x1]).max() + 1e-3, "the home fill bleached under its name"
+
+
+def test_the_platform_model_is_judged_at_its_own_size():
+    """J1: the platform view is the platform model's own frame (960 wide), on 16:9 and 9:16 alike.
+    Revert: delivered_views uses multi_format.platform_encode (scaled back to the frame)."""
+    for size in ((1920, 1080), (1080, 1920)):
+        views = dict(graphics.delivered_views(Image.new("RGB", size, (20, 24, 30))))
+        pf = views.get("video_platform", views.get("platform"))
+        assert pf.size[0] == 960, (size, pf.size)
+
+
+def test_one_delivered_picture_reads_alike_on_both_ratios():
+    """J1's reason: the same delivered glyphs (a 16:9 name twice the 9:16 one's size, both 24 px at the model's
+    width) on the same ground read alike on the platform view (within 0.6), where measured back at the frame's size
+    they read about 0.7 apart."""
+    import numpy as np  # noqa: F401
+    reads = []
+    for size, px in (((1920, 1080), 54), ((1080, 1920), 27)):
+        g = Image.new("RGB", size, (30, 28, 25))
+        p = _name_plate(g, "S O U T H  S E A", (60, 300), px)
+        frame = p.draw(g.copy())
+        pf = graphics.platform_delivered(frame)
+        reads.append(graphics.measure_scaled(p, pf, frame.size))
+    assert abs(reads[0] - reads[1]) < 0.6, reads
+
+
+def test_16x9_map_labels_meet_the_16x9_label_floor():
+    """Fix-list item 7: TYPE_FLOOR's 16:9 label row (30 px) is in force on maps and routes; 9:16 unchanged.
+    Revert: map_floored returns floored (9:16 only)."""
+    from src.brand_system import label_floor_px
+    floor = label_floor_px(1920, 1080)
+    assert graphics.map_name_px(1920, 1080) >= floor
+    assert min(graphics.place_steps(1920, 1080)) >= floor
+    assert graphics.map_floored(graphics.WATER_PX, 1920, 1080) >= floor
+    assert graphics.map_floored(graphics.COUNTRY_OUT_PX, 1920, 1080) >= floor
+    assert graphics.map_name_px(1080, 1920) == graphics.floored(graphics.MAP_NAME_PX, 1080, 1920)
+
+
+@pytest.mark.parametrize("width,height", [(1920, 1080), (1080, 1920)])
+def test_scale_figures_stand_outside_their_ring_of_the_bar(width, height):
+    """TY-A1 / panel 9 class 5: a figure's ring (its known ground, ground_reach) never reaches the bar's line or the
+    end tick it names, so no ground or plate of the figure lies over them.
+    Revert: scale_bar(..., air=...) ignored (SCALE_LABEL_AIR)."""
+    from src.graphics import ink_box
+    bar = graphics.scale_bar(42.0, 900.0 / 3.0, "", bar_range=graphics.scale_range(width, height),
+                             air=graphics.scale_label_air(width))
+    font = graphics.scale_label_font(width, height)
+    x, y = 300.0, 600.0
+    reach = graphics.LABEL_GROUND_RING * max(1.0, width / 960)   # the ring's outer edge on the frame
+    tick_top = y - graphics.SCALE_TICK - graphics.SCALE_CASE_W
+    tick_bottom = y + graphics.SCALE_TICK + graphics.SCALE_CASE_W
+    for name, text, xy in graphics.scale_bar_label_specs(bar, x, y, font):
+        bb = ink_box(xy, text, font, "ls", font.size * graphics.SCALE_LABEL_TRACK)
+        if name == "scale":
+            assert tick_top - bb[3] >= reach, (name, bb, tick_top, reach)
+        else:
+            assert bb[1] - tick_bottom >= reach, (name, bb, tick_bottom, reach)
+
+
+def test_a_map_plate_holds_the_measures_whole_ring():
+    """c7 re-review ("the plate measure at about 24 px"): a map label's held plate reaches ground_reach past its ink
+    whatever its size, so its ring never reads the ground beyond the plate.
+    Revert: plate_ring_extra returns []."""
+    from src.typography import plan_label
+    ground = Image.new("RGB", (1920, 1080), (150, 140, 125))
+    font = get_font(brand.TEXT_FONT, 24, weight=500)
+    rows = [((400, 300), "SOUTH PACIFIC OCEAN", font, "ls", 0)]
+    plates, rec = plan_label(ground, rows, (brand.BONE,), target=brand.TEXT_CONTRAST, only=("plate", 0),
+                             extra=graphics.plate_ring_extra(rows, 1920))
+    assert rec.get("shown"), rec
+    from src.graphics import ink_box
+    ib = ink_box(*rows[0][:2], font, "ls", 0)
+    pb = plates[0].backing.parent.box
+    r = graphics.ground_reach(1920) - 1
+    assert pb[0] <= ib[0] - r and pb[1] <= ib[1] - r and pb[2] >= ib[2] + r and pb[3] >= ib[3] + r, (pb, ib)
+
+
+def test_j2_a_teal_land_beside_a_navy_sea_is_refused():
+    """c7 re-review J2: teal or cyan land passed every check beside a blue or navy sea. The absolute water-hue floor
+    refuses it; muted earth tones still pass.
+    Revert: drop the MAP_WATER_LAB_HUES check in map_land_sea_problems."""
+    navy = {"SEA_TOP": (16, 30, 70), "SEA_DEEP": (8, 16, 44), "WATER_FILL": (110, 140, 200)}
+    for land, bad in (((48, 118, 106), True), ((57, 117, 99), True), ((83, 64, 45), False), ((90, 95, 60), False)):
+        cfg = brand.DEFAULT_BRAND.derive("navy", palette={**navy, "LAND_TINT": land})
+        probs = [p for p in brand.map_land_sea_problems(cfg) if p.startswith("map land LAND_TINT")]
+        assert bool(probs) is bad, (land, probs)
+        if bad:
+            assert any("whatever the sea is" in p for p in probs), probs

@@ -709,7 +709,7 @@ def scale_label_air(width: int) -> float:
     At least SCALE_LABEL_AIR."""
     half = SCALE_LINE_W / 2 + SCALE_CASE_W
     reach = LABEL_GROUND_RING * max(1.0, width / 960)
-    return float(max(SCALE_LABEL_AIR, math.ceil(reach + SCALE_TICK + SCALE_CASE_W - half)))
+    return float(max(SCALE_LABEL_AIR, math.ceil(reach + SCALE_TICK + SCALE_CASE_W - half) + 1))   # +1: the ink box rounds
 
 
 def scale_bar(lat: float, px_per_deg_lat: float, narration: str, max_px: float | None = None,

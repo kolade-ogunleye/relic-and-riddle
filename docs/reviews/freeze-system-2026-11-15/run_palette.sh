@@ -49,15 +49,19 @@ here="$tree/docs/reviews/freeze-system-2026-11-15"
 cd "$here" || exit 9
 mkdir -p "$root"
 # stream perf P3: the quiet-machine gate (board_quiet.py): one timed end-card ground against the measured quiet
-# baseline; above 2x the board is refused (exit 3, said in <palette>.done). BOARD_QUIET=skip starts it anyway, said.
+# baseline; above 2x the board is refused (exit 3, said in <palette>.done; a gate that crashes is said as a crash).
+# BOARD_QUIET=skip starts it anyway, said.
 if [ "${BOARD_QUIET:-}" = skip ]; then
   quiet="board_quiet: skipped (BOARD_QUIET=skip)"
 else
   quiet=$("$PY" board_quiet.py "$tree" --json "$root/$palette.quiet.json" 2>&1)
   qrc=$?
   if [ $qrc -ne 0 ]; then
+    # exit 3 is the gate's refusal; any other code is the gate itself failing (an import error, a bad baseline
+    # file: its traceback is in <palette>.log), never reported as a refusal (perf2 F4)
+    if [ $qrc -eq 3 ]; then why="refused by the quiet gate"; else why="the quiet gate crashed (exit $qrc), see $palette.log"; fi
     echo "$quiet" > "$root/$palette.log"
-    echo "exit $qrc seconds 0 $(date -Iseconds) refused by the quiet gate" > "$root/$palette.done"
+    echo "exit $qrc seconds 0 $(date -Iseconds) $why" > "$root/$palette.done"
     echo "$quiet" >&2
     exit $qrc
   fi

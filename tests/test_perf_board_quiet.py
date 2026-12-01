@@ -85,3 +85,26 @@ def test_run_palette_refuses_with_a_slow_gate(tmp_path):
     assert rc == 3
     done = (tmp_path / "out" / "default.done").read_text(encoding="utf-8")
     assert done.startswith("exit 3 ") and "refused by the quiet gate" in done
+
+
+@pytest.mark.skipif(sys.platform != "win32" and not Path("/bin/bash").exists(), reason="needs bash")
+def test_run_palette_says_a_gate_crash_is_a_crash_not_a_refusal(tmp_path):
+    """perf2 F4: a gate that fails (here a corrupt baseline file: exit 1 and a traceback) stops the board as a
+    refusal does, but its .done line says the gate crashed, never that the machine was refused."""
+    bash = Path(r"C:\Program Files\Git\bin\bash.exe") if sys.platform == "win32" else Path("/bin/bash")
+    if not bash.exists():
+        pytest.skip("no bash")
+    tree = tmp_path / "tree"
+    here = tree / "docs" / "reviews" / "freeze-system-2026-11-15"
+    here.mkdir(parents=True)
+    (here / "board_quiet.py").write_text("import json\njson.loads('{not json')\n", encoding="utf-8")
+    (here / "board.py").write_text("raise SystemExit('the board must not start')\n", encoding="utf-8")
+    env = {"BOARD_PY": sys.executable, "BOARD_DEV": str(tmp_path), "PATH": "/usr/bin:/bin"}
+    rc = subprocess.run([str(bash), str(BOARD / "run_palette.sh"), "default", str(tree).replace("\\", "/"),
+                         str(tmp_path / "out").replace("\\", "/"), "1"], env=env, capture_output=True,
+                        text=True).returncode
+    assert rc == 1
+    done = (tmp_path / "out" / "default.done").read_text(encoding="utf-8")
+    assert done.startswith("exit 1 ") and "crashed" in done and "refused" not in done
+    log = (tmp_path / "out" / "default.log").read_text(encoding="utf-8")
+    assert "Traceback" in log and "JSONDecodeError" in log

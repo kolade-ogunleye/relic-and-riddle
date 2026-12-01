@@ -1,0 +1,18 @@
+{
+  "bed_records": 34,
+  "beds_with_library_or_provider_music": 34,
+  "beds_held_by_the_music_check": 34,
+  "distinct_tracks": 10,
+  "uses_per_track": {
+    "epic/dramatic_increasing_beeb91cc.mp3": 2,
+    "epic/epic_heroic_orchestral_dramatic_mp3_c666607b.mp3": 2,
+    "epic/epic_orchestra_b80fd751.mp3": 4,
+    "epic/epic_orchestral_strings_6de166bd.mp3": 2,
+    "mysterious/creepy_sadness_749d8bad.mp3": 5,
+    "mysterious/mysterious_ambient_ab278746.mp3": 3,
+    "mysterious/mystery_ambient_documentaries_mysterious_42c8b27a.mp3": 5,
+    "mysterious/soundscape1_freesound_wav_79077a72.mp3": 4,
+    "mysterious/space_atmosphere_03_remastered_wav_21aefbca.mp3": 6,
+    "tense/thriller_documentary_pack_1_7fddc5b5.mp3": 1
+  }
+}

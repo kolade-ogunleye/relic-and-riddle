@@ -1,0 +1,15 @@
+{
+  "library_tracks": 24,
+  "tracks_with_a_content_id_record": 24,
+  "rotating_tracks": 12,
+  "rotating_recorded_safe": 0,
+  "reels_held_one_per_rotating_track": 12,
+  "review_card_reason_example": [
+    "Music Content ID: Not cleared for Content ID on monetised facebook, instagram, youtube: Mysterious Ambient: Content ID registration unknown (unknown counts as not safe)",
+    "Music Content ID: Not cleared for Content ID on monetised facebook, instagram, youtube: Mystery Ambient Documentaries Mysterious Places: Content ID registration unknown (unknown counts as not safe)"
+  ],
+  "drone_reel_held": false,
+  "cc_by_tracks": 17,
+  "cc_by_rotating_with_a_complete_credit_line": 9,
+  "credit_with_a_link_and_handle_in_the_title_keeps_them": false
+}

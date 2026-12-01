@@ -169,6 +169,7 @@ def write_release_report(run, dry_run=False):
                                                       script=payload.get("narration_script") if kind == "voice" else None) if audio else (
                 False, "Required audio is absent from provenance")
             add(key + "_rights", ok, evidence, review=True)
+        checks.append(music_content_id_check(data, master.parent, deep_dive=profile.name == "deep_dive_16x9"))
     try:
         composition = json.loads(master.with_suffix(".composition.json").read_text(encoding="utf-8"))
         valid_composition = composition["master_sha256"] == sha256_file(master)
@@ -261,6 +262,47 @@ def write_release_report(run, dry_run=False):
               "profile": profile.model_dump(), "status": status, "dry_run": dry_run, "checks": checks}
     _save_report(master.parent / "release_report.json", report)
     return report
+
+
+def monetised_targets(deep_dive: bool) -> list[str]:
+    """The monetised platforms (config.MONETISED_PLATFORMS) a post of this video can reach: a documentary goes to
+    YouTube; a Reel to Facebook and Instagram, and to YouTube as a Short while YOUTUBE_SHORTS is on."""
+    from . import config
+    reach = ["youtube"] if deep_dive else ["facebook", "instagram"] + (["youtube"] if config.YOUTUBE_SHORTS else [])
+    return [x for x in reach if x in config.MONETISED_PLATFORMS]
+
+
+def music_content_id_check(data: dict, run_dir: Path, deep_dive: bool = False) -> dict:
+    """QF-33: the bed's music must be recorded as safe from Content ID claims (music.content_id_status) when the
+    video posts to a monetised platform; a track not safe, or unknown, fails it with the track and why. The
+    locally synthesized drone (no music source) is safe; nothing to check when no monetised platform is reached."""
+    from .credits import _bed_record
+    from .music import CONTENT_ID_UNSAFE, content_id_register, content_id_status
+    targets = monetised_targets(deep_dive)
+    if not targets:
+        return {"name": "music_content_id", "status": "pass",
+                "detail": "No monetised platform is reached (MONETISED_PLATFORMS), so Content ID is not checked."}
+    record = _bed_record(data, run_dir)
+    if not (data.get("ambient_bed") or {}).get("path"):
+        return {"name": "music_content_id", "status": "pass", "detail": "No music bed in this video."}
+    if not record:
+        return {"name": "music_content_id", "status": "fail",
+                "detail": f"Music {CONTENT_ID_UNSAFE}: the bed's rights record is missing, so its music is unknown."}
+    sources = [s for s in record.get("sources") or [] if isinstance(s, dict)]
+    if record.get("origin") == "none" and not sources:
+        return {"name": "music_content_id", "status": "pass",
+                "detail": "Synthesized drone only: no third-party music to claim."}
+    if not sources:
+        return {"name": "music_content_id", "status": "fail",
+                "detail": f"Music {CONTENT_ID_UNSAFE}: the bed records no music source ({record.get('origin')})."}
+    register = content_id_register()
+    unsafe = [st["basis"] for st in (content_id_status(s, register) for s in sources) if not st["content_id_safe"]]
+    where = ", ".join(targets)
+    if unsafe:
+        return {"name": "music_content_id", "status": "fail",
+                "detail": [f"{CONTENT_ID_UNSAFE[:1].upper() + CONTENT_ID_UNSAFE[1:]} on monetised {where}: {b}" for b in unsafe]}
+    return {"name": "music_content_id", "status": "pass",
+            "detail": f"Every music source is recorded as safe from Content ID claims ({where})."}
 
 
 def _freed_clip(category: str, path: Path, run_dir: Path) -> bool:
@@ -781,7 +823,7 @@ PLAIN_CHECKS = {"facts": "Fact check", "provenance": "Source files", "compositio
                 "asset_rights": "Photo rights", "voiceover_rights": "Voice rights", "ambient_bed_rights": "Music rights",
                 "font_rights": "Font rights", "image_attribution": "Photo credits", "description_attribution": "Photo credits",
                 "credit_lines": "Credit lines", "credit_phrases": "Credit lines", "share_alike_licence": "Licence notice",
-                "licence_credits": "Licence credits",
+                "licence_credits": "Licence credits", "music_content_id": "Music Content ID",
                 "story_credits": "Story credits", "story_frames": "Story frames", "visual_checks": "Video check",
                 "drawn_figures": "Drawn figures", "signed_figures_agree": "Signed figures disagree",
                 "media_measurement": "Video file", "picture_measurement": "Picture", "audio_measurement": "Sound",

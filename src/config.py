@@ -159,6 +159,11 @@ YOUTUBE_SHORTS = os.getenv("YOUTUBE_SHORTS", "true").strip().lower() in ("true",
 # The Reel's loop bridge FOLLOW (src/end_card.py LOOP_FOLLOW; QF-83). Off by default since the operator decision of
 # 2026-11-28 (clean loop, end_card.LOOP_FOLLOW_ON, which also gates it: a host .env still saying true cannot draw it).
 LOOP_FOLLOW_OVERLAY = os.getenv("LOOP_FOLLOW_OVERLAY", "false").strip().lower() in ("true", "1", "yes")
+# The platforms whose video posts are monetised (QF-33): a Reel or Short whose music is not recorded as safe from
+# Content ID claims (data/music/content_id.json) is held by the release gate when it would post to one of them.
+# Comma-separated: facebook, instagram, youtube. Default all three (fail closed); an empty value monetises none.
+MONETISED_PLATFORMS = frozenset(x.strip().lower() for x in os.getenv("MONETISED_PLATFORMS", "facebook,instagram,youtube").split(",")
+                                if x.strip())
 YOUTUBE_SHORTS_PRIVACY = (os.getenv("YOUTUBE_SHORTS_PRIVACY") or YOUTUBE_PRIVACY).strip().lower()
 if YOUTUBE_SHORTS_PRIVACY not in ("public", "unlisted", "private"):
     YOUTUBE_SHORTS_PRIVACY = YOUTUBE_PRIVACY

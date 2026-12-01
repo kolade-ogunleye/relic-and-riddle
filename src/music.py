@@ -112,6 +112,58 @@ def in_rotation(track: dict[str, Any], retired: dict[str, str] | None = None) ->
     return bool(track.get("reviewed")) and track.get("file") not in retired and not generated_music(track)
 
 
+# ------------------------------------------------------------------ Content ID (QF-33)
+# A claim by YouTube Content ID or Meta Rights Manager takes a monetised post's revenue, mutes it or blocks it, and a
+# CC BY or CC0 licence does not prevent one: the platforms exclude such music from their reference files, but
+# wrongful registrations happen (one library track has a documented claim). data/music/content_id.json records each
+# track's basis: licence, source, and whether the track or its composer is registered with a fingerprint service.
+# Like rotation.json it is a tracked file no host writes (library.json is rewritten on every host).
+CONTENT_ID_UNSAFE = "not cleared for Content ID"
+_SAFE_LICENCES = ("cc0", "cc by ", "pdm", "public domain")
+
+
+def content_id_path() -> Path:
+    return LIBRARY.parent / "content_id.json"
+
+
+def content_id_register() -> dict[str, dict[str, Any]]:
+    """{library file: its Content ID record}; {} when the file is absent or unreadable (then nothing is safe)."""
+    try:
+        data = json.loads(content_id_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    tracks = data.get("tracks") if isinstance(data, dict) else None
+    return {str(k): v for k, v in tracks.items() if isinstance(v, dict)} if isinstance(tracks, dict) else {}
+
+
+def content_id_status(track: dict[str, Any], register: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+    """{"content_id_safe": bool, "basis": str, "registered": "yes"|"no"|"unknown"} for a library track (or a bed's
+    source record, which carries the track's `file`). Safe only when its record says so AND states, on recorded
+    evidence, that it is not registered AND its licence allows commercial use: a record that claims safety with an
+    unknown registration is not safe, and a track the register does not list, a generated score and a record
+    missing its evidence are unknown, which counts as not safe."""
+    register = content_id_register() if register is None else register
+    track = track if isinstance(track, dict) else {}
+    name = str(track.get("title") or track.get("file") or track.get("provider") or "a music source")
+    record = register.get(str(track.get("file") or ""))
+    if not record:
+        what = "a generated score" if generated_music(track) or track.get("provider") else "a track"
+        return {"content_id_safe": False, "registered": "unknown",
+                "basis": f"{name}: {what} with no Content ID record (unknown counts as not safe)"}
+    registered = str(record.get("registered") or "unknown").strip().lower()
+    licence = " ".join(str(record.get("licence") or "").split()).lower() + " "
+    evidence = str(record.get("registration_basis") or "").strip()
+    safe = (record.get("content_id_safe") is True and registered == "no" and bool(evidence)
+            and licence.startswith(_SAFE_LICENCES))
+    if safe:
+        basis = f"{name}: {record.get('licence')}, not registered ({evidence})"
+    elif registered == "yes":
+        basis = f"{name}: registered with a Content ID or fingerprint service ({evidence or 'no detail recorded'})"
+    else:
+        basis = f"{name}: Content ID registration {registered} (unknown counts as not safe)"
+    return {"content_id_safe": safe, "registered": registered, "basis": basis}
+
+
 def save_library(tracks: List[Dict[str, Any]]) -> None:
     MUSIC_DIR.mkdir(parents=True, exist_ok=True)
     LIBRARY.parent.mkdir(parents=True, exist_ok=True)
@@ -289,11 +341,13 @@ def credit_line(track: Dict[str, Any]) -> str:
     licence = attribution_licence(track)
     if not licence:
         return ""
-    from .credits import _credit_url
+    from .credits import _credit_url, credit_title, sanitise_credit_text
 
-    def named(value):   # one line, and no "|": it separates the credit's fields
-        return " ".join(str(value or "").replace("|", "/").split()) or "Unknown"
-    return " | ".join([f"🎵 Music: “{named(track.get('title'))}” by {named(track.get('creator'))}", licence,
+    # Title and author as the photo credits print theirs (QF-33, as QF-42 for asset_attribution): one line, no "|",
+    # no link, address, handle or hashtag of an uploader's, the title capped; the source and licence keep their URL
+    # slots. A music line is not read by credit_line_problems, so an uploader's link in a title was posted as it was.
+    return " | ".join([f"🎵 Music: “{credit_title(track)}” by {sanitise_credit_text(track.get('creator')) or 'Unknown'}",
+                       licence,
                        _credit_url(track.get("source_url")), _credit_url(track.get("license_url")), MUSIC_EDITED])
 
 
@@ -435,5 +489,6 @@ def review_caption(track: Dict[str, Any], remaining: int) -> str:
     title = re.sub(r"\.(mp3|wav|ogg|flac|m4a)$", "", track["title"], flags=re.I).replace("_", " ")
     return (f"🎵 <b>{html.escape(title)}</b> by {html.escape(track['creator'])}\n"
             f"Mood: {html.escape(track['mood'])} · {track['duration_ms'] // 1000}s · {html.escape(lic)}\n"
-            f"{html.escape(track.get('source_url', ''))}\n\n"
+            f"{html.escape(track.get('source_url', ''))}\n"
+            f"{'✅ Content ID: cleared' if content_id_status(track)['content_id_safe'] else '⚠️ Content ID: ' + CONTENT_ID_UNSAFE + ' (data/music/content_id.json)'}\n\n"
             f"{remaining} {'track' if remaining == 1 else 'tracks'} left to review. Keep it if it would sit well under a documentary voice.")

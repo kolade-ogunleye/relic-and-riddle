@@ -128,6 +128,37 @@ def collect(tree: Path, dev: Path, out: Path) -> None:
                 continue
             res["conj"].append({"run": src, "kind": "myth", "wide": wide, "text": corr, "lines": list(fit[2]),
                                 "myth_lines": list(fit[1]), "px": fit[0]})
+    # the Reel cover lockup over every run's cover copy (thumbnail line1 / line2), at the cover's sizes
+    from src import cover_design as cd
+    meas = ImageDraw.Draw(Image.new("RGB", (8, 8)))
+    res["cover"] = []
+    for run in sorted(dev.glob("output/run_*")):
+        vs = run / "verified_script.json"
+        if not vs.is_file():
+            continue
+        th = json.loads(vs.read_text(encoding="utf-8")).get("thumbnail") or {}
+        if not (th.get("line1") and th.get("line2")):
+            continue
+        for size in (120, 100):
+            try:
+                out_, rec = cd._lockup(meas, {"line1": th["line1"], "line2": th["line2"]}, 912, size)
+            except Exception as e:  # noqa: BLE001
+                res["cover"].append({"run": run.name, "size": size, "refused": str(e)[:160]})
+                continue
+            rows, widths = cd._stack_rows(meas, out_)
+            l1, l2 = rec.get("line1"), rec.get("line2")
+            sz = (rec.get("sizes") or [size])[0]
+
+            def width_at(t, z):
+                return meas.textlength(t, font=get_font(brand.DISPLAY_FONT, z))
+            one = cd.one_heading(width_at, l1, l2, 912, [sz], max_lines=len(rows)) if l1 and l2 and rows else None
+            alt = None
+            if one is not None and len(one[0].lines) == len(rows):
+                ws = [width_at(t, one[0].size) for t in one[0].lines]
+                alt = {"rows": list(one[0].lines), "balance": round(min(ws) / max(ws), 3)}
+            res["cover"].append({"run": run.name, "size": size, "rows": rows,
+                                 "balance": round(min(widths) / max(widths), 3) if len(widths) > 1 else 1.0,
+                                 "alt": alt})
     # the data face's unit space over every scale-bar label vocabulary
     from src import graphics
     f = graphics.data_font(graphics.SCALE_LABEL_PX, graphics.SCALE_LABEL_WEIGHT)
@@ -192,7 +223,13 @@ def judge(data: dict) -> dict:
             conj.append(f"{c['run']} {c['kind']} {'16:9' if c['wide'] else '9:16'} {' / '.join(lines)}"
                         + (" (recorded last resort)" if c.get("recorded") else ""))
     us = data["unit_space"]
-    return {"counts": counts, "off_token": off, "gold_debate": gold_debate, "conj_ends": conj,
+    bmin = bs.SPEC["heading.balance_min"]
+    cover_worse = [f"{c['run']} {c['size']}px {' / '.join(c['rows'])} ({c['balance']}) where "
+                   f"{' / '.join(c['alt']['rows'])} ({c['alt']['balance']}) is legal"
+                   for c in data.get("cover", []) if c.get("rows") and c["balance"] < bmin and c.get("alt")
+                   and c["alt"]["balance"] > c["balance"] + 1e-9]
+    return {"counts": counts, "off_token": off, "gold_debate": gold_debate, "conj_ends": conj, "cover_worse": cover_worse,
+            "covers_checked": len([c for c in data.get("cover", []) if c.get("rows")]),
             "conj_checked": len([c for c in data["conj"] if c.get("lines")]),
             "unit_space_worst": max((u["ratio"] for u in us), default=0.0),
             "unit_space_over_half_cap": sum(u["ratio"] > 0.5 for u in us), "unit_space_labels": len(us)}
@@ -223,14 +260,17 @@ def main() -> None:
     data = json.loads(Path(data_file).read_text(encoding="utf-8"))
     got = judge(data)
     if not a.quiet:
-        for k in ("off_token", "gold_debate", "conj_ends"):
+        for k in ("off_token", "gold_debate", "conj_ends", "cover_worse"):
             for line in got[k]:
                 print(f"{k}: {line}")
-    print(json.dumps({k: v for k, v in got.items() if k not in ("off_token", "gold_debate", "conj_ends")}, indent=1))
+    print(json.dumps({k: v for k, v in got.items() if k not in ("off_token", "gold_debate", "conj_ends", "cover_worse")},
+                     indent=1))
     print(f"off_token {got['counts']['off_token']}  gold_debate {got['counts']['gold_debate']}  "
-          f"conj_ends {len(got['conj_ends'])}  unit_space_over_half_cap {got['unit_space_over_half_cap']}")
+          f"conj_ends {len(got['conj_ends'])}  unit_space_over_half_cap {got['unit_space_over_half_cap']}  "
+          f"cover_worse {len(got['cover_worse'])}")
     bad = (got["counts"]["off_token"] or got["counts"]["gold_debate"]
-           or any("recorded" not in c for c in got["conj_ends"]) or got["unit_space_over_half_cap"])
+           or any("recorded" not in c for c in got["conj_ends"]) or got["unit_space_over_half_cap"]
+           or got["cover_worse"])
     sys.exit(1 if bad else 0)
 
 

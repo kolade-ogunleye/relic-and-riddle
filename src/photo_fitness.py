@@ -477,7 +477,7 @@ def _key(path: Path) -> tuple | None:
 # per file (path, size, mtime), as the analysis above is; each caller gets its own copy. Bounded: LOAD_MEMO_BYTES,
 # the least recently used dropped first.
 _loaded: OrderedDict[tuple, tuple[Image.Image, tuple[int, int, int, int]]] = OrderedDict()
-LOAD_MEMO_BYTES = 400_000_000
+LOAD_MEMO_BYTES = 800_000_000   # the 7 photographs of one social job (98 MB each at 8538x3840) fit
 
 
 def load(path: Path) -> tuple[Image.Image, tuple[int, int, int, int]]:

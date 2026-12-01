@@ -1132,7 +1132,7 @@ def frames(last: Image.Image, share: str, stats: dict[str, Any] | None = None, *
         yield frame
 
 
-GROUND_MEMO_BYTES = 1_250_000_000   # ~200 grounds of 1920x1080 (or 1080x1920) RGB: a render process stays under 2.5 GB
+GROUND_MEMO_BYTES = 1_250_000_000   # ~200 grounds of 1920x1080 (or 1080x1920) RGB, the memo's own bound
 
 
 class _FrameGrounds:
@@ -1141,8 +1141,9 @@ class _FrameGrounds:
     is a pure function of t once frames() has fixed the dim (shape, dim_in), and no reader draws into the image it is
     handed (masthead.verify, masthead.judge and TextPlate.draw compose onto copies); the draw takes each frame's
     ground out (take), so it is never shared with a yielded frame, and the memo empties as the card is drawn. At
-    most GROUND_MEMO_BYTES are kept (measured: a whole 16:9 card's grounds took a render process to 2.64 GB peak);
-    a frame past it is built again where it is asked for, as before."""
+    most GROUND_MEMO_BYTES are kept (measured, 16:9 Aswan: the process peaks at 2.61 GB with the memo at 0.9 or
+    1.25 GB and at 2.57 GB without it: the peak is the card's setup, not the memo); a frame past it is built
+    again where it is asked for, as before."""
 
     def __init__(self, build: Callable[[float], Image.Image], budget: int | None = None) -> None:
         self._build, self._kept = build, {}

@@ -40,7 +40,7 @@ from . import brand
 from . import photo_fitness as _photo_fitness
 from .brand import PLACE_TARGET, RGB, TEXT_CONTRAST
 from . import brand_system
-from .brand_system import LINE_END_NEVER
+from .brand_system import LINE_END_CONJUNCTIONS, LINE_END_NEVER
 from .brand_system import tok as _mtok
 from .config import CAPTION_READ_BASE, CAPTION_READ_PER_CHAR, VIDEO_FPS
 from .cover_design import (
@@ -1571,7 +1571,12 @@ TITLE_ALPHA = 0.28                        # s: freeze panel C4: a title line's a
 # conjunction (WHEN, THAT ...) pushed the real long myth fact under its 76 px floor (72 px, CI): a size under a floor
 # is no cure for a line end. The other conjunctions are weighed (WEAK_LINE_END, the one vocabulary) and step the
 # ladder inside its floor (MYTH_WEAK_STEP); where none clears them the end stays, as before.
-W1_STOPS = LINE_END_NEVER | frozenset(("and", "or"))
+# Freeze cycle 8 (captype item 2, panel 9 TY-F1: "IMPACT THEORY / DISPROVED WHEN / ..." on the 9:16 myth card): the
+# heading engine's conjunctions (brand_system.LINE_END_CONJUNCTIONS: AND, WHEN, THAT, BECAUSE ...) join the hard set, so
+# a card title or a myth fact never ends a line on one where any size of its ladder sets it without (W2's search); a
+# myth that sets only so is refused (W2), and the chapter title's recorded last resort (conj_last_resort) is the one
+# place a conjunction end is still drawn, where no conjunction-free form sets at any allowed size or column.
+W1_STOPS = LINE_END_NEVER | frozenset(("and", "or")) | LINE_END_CONJUNCTIONS
 
 
 def _accented(text: str) -> bool:

@@ -1,0 +1,95 @@
+{
+ "palette": "default",
+ "mast_px": 48.0,
+ "W": 1920,
+ "line_cap_at": {
+  "168": 2.98,
+  "246": 4.36
+ },
+ "stacked_cap_at": {
+  "168": 2.98,
+  "246": 4.36
+ },
+ "stacked_lines": [
+  "RELIC &",
+  "RIDDLE"
+ ],
+ "line_floor_168": 7,
+ "texture": [
+  "brand",
+  "figure_dim",
+  "provenance"
+ ],
+ "cases": [
+  {
+   "topic": "wieliczka_salt_mine",
+   "form": "stacked",
+   "hook_ratio": 0.433,
+   "downscale_brand": {
+    "cap_168": 3.0,
+    "cap_246": 4.4,
+    "contrast_168": 1.59,
+    "contrast_246": 3.67
+   },
+   "delivered_jpeg": 11.75,
+   "delivered_platform": 4.15,
+   "drawn_cap_px": 34
+  },
+  {
+   "topic": "greek_fire_siphon",
+   "form": "line",
+   "hook_ratio": 0.615,
+   "downscale_brand": {
+    "cap_168": 3.0,
+    "cap_246": 4.4,
+    "contrast_168": 1.66,
+    "contrast_246": 3.42
+   },
+   "delivered_jpeg": 11.03,
+   "delivered_platform": 3.83,
+   "drawn_cap_px": 34
+  },
+  {
+   "topic": "tunguska_event_1908",
+   "form": "line",
+   "hook_ratio": 0.619,
+   "downscale_brand": {
+    "cap_168": 3.0,
+    "cap_246": 4.4,
+    "contrast_168": 1.83,
+    "contrast_246": 4.21
+   },
+   "delivered_jpeg": 13.2,
+   "delivered_platform": 4.65,
+   "drawn_cap_px": 34
+  },
+  {
+   "topic": "amber_room_heist",
+   "form": "line",
+   "hook_ratio": 0.728,
+   "downscale_brand": {
+    "cap_168": 3.0,
+    "cap_246": 4.4,
+    "contrast_168": 1.85,
+    "contrast_246": 4.38
+   },
+   "delivered_jpeg": 14.28,
+   "delivered_platform": 4.95,
+   "drawn_cap_px": 34
+  },
+  {
+   "topic": "richat_structure_sahara_eye",
+   "form": "line",
+   "hook_ratio": 0.584,
+   "downscale_brand": {
+    "cap_168": 3.0,
+    "cap_246": 4.4,
+    "contrast_168": 1.86,
+    "contrast_246": 4.36
+   },
+   "delivered_jpeg": 13.94,
+   "delivered_platform": 4.82,
+   "drawn_cap_px": 34
+  }
+ ]
+}

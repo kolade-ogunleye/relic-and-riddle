@@ -135,6 +135,8 @@ thumbnail keeps the one-line form (one form per surface type). Contrast at deliv
 | second-colours | amber | 0.952 | 4.16 / 1.62 | 13.68 | 4.79 |
 | second-colours | richat | 0.764 | 4.17 / 1.63 | 13.65 | 4.67 |
 
+**The one case that changed form** (base 1a29f7ac drew Wieliczka stacked, default palette): stacked 4.4 px cap at 246, ring 3.67 at 246 / 1.59 at 168, 4.15 after re-encode; one line (tip): 4.4 px, 3.93 / 1.80, 4.19. Same cap, and the one-line mark reads no lower. The other four drew one line at the base too (identical values).
+
 **For the lander (not changed here):** the platform gate at feed size (`downscale_check`) treats the mark as texture
 (`_TEXTURE`: no cap floor, no contrast gate). Gated like a line (7 px cap at 168, 4.5 at 246) it fails in BOTH forms
 (2.98 px; 3.3-4.4), so the stacked form would not fix it: only a larger mark (the `masthead.youtube_px` token, set by

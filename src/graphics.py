@@ -2521,7 +2521,6 @@ COUNTRY_OUT_AIR = 12           # px off the border
 WATER_PX = 26
 WATER_TRACK = 0.25
 # brand.WATER_FILL: a water body's name
-WATER_ALPHA = 0.75
 WATER_MAX = 2
 # Round 11 (2026-11-04, coordinator directive 1): the water named from Natural Earth's marine polygons
 # (geo.marine_polygons), each body only inside its own polygon; the nearest-anchor table (WATER_SEAS, sea_names)
@@ -6028,9 +6027,9 @@ def record_withheld_labels(surface: str, drawn: set[str]) -> None:
 
 
 def replanned(render: Callable[[], Path | None], what: str) -> Path | None:
-    """`render` (one map or route plan and draw) run again while its delivered frame has labels under the gate, each
-    time with those labels' targets raised (next_boosts); withheld on the last round. The omission ledger keeps only
-    the rows of the plan that is drawn."""
+    """`render` (one map or route plan and draw) run again while its delivered check finds labels under the gate,
+    those labels withheld (next_boosts: freeze cycle 8, a check, not a search). The omission ledger keeps only the rows
+    of the plan that is drawn."""
     from . import refusal
     boosts = dict(_LABEL_BOOST.get() or {})
     led = refusal._LEDGER.get()

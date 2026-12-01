@@ -55,7 +55,7 @@ COST_STRADDLE = 1.0        # clause punctuation inside a burst
 COST_PAUSE_INSIDE = 1.5    # a voiced pause after clause punctuation inside a burst (the cut belongs there)
 COST_IMBALANCE = 1.0       # per budget width of difference between the two rows
 CUT_COST = {"clause": 0.0, "opener": 0.5, "neutral": 1.2}
-ROW_COST = {"clause": 0.0, "opener": 0.3, "neutral": 0.8, "seam": 0.6, "weak": 2.0}
+ROW_COST = {"clause": 0.0, "opener": 0.3, "neutral": 0.8, "seam": 0.6, "weak": 2.0, "name": 3.0}
 TIERS = ("hard", "glue", "short", "lone", "weak", "step")
 COST_WIDE_LENGTH = 0.35    # 16:9: per word away from CAPTION_WIDE_TARGET_WORDS
 
@@ -85,13 +85,32 @@ def _closes(word: str) -> bool:
 
 
 def _hedge_seam(raw: list[str], k: int) -> bool:
-    """Whether boundary k is the seam between a MULTI-word hedge and its figure (MORE THAN | 590)."""
+    """Whether boundary k is the seam between a hedge of two words or more and its figure: a multi-word hedge (MORE
+    THAN | 590), or a one-word hedge with the article or preposition leading into it (AN ESTIMATED | 720, FROM
+    NEARLY | 1,090: the ruled hedge row, lander follow-up 2026-11-27)."""
     vc = _vc()
     toks = [vc._norm(w) for w in raw]
     if k + 1 >= len(raw) or not any(c.isdigit() for c in raw[k + 1]):
         return False
-    return any(len(h) > 1 and k + 1 - len(h) >= 0 and tuple(toks[k + 1 - len(h):k + 1]) == h
-               for h in vc.HEDGE_PHRASES)
+    for h in vc.HEDGE_PHRASES:
+        lo = k + 1 - len(h)
+        if lo >= 0 and tuple(toks[lo:k + 1]) == h:
+            return len(h) > 1 or (lo >= 1 and not _closes(raw[lo - 1]) and (
+                vc._bare(raw[lo - 1]) in vc._ARTICLES or vc._is_preposition(raw[lo - 1])))
+    return False
+
+
+def _hedge_row(shown: list[str], k: int) -> bool:
+    """The ruled hedge row (round 2 rule 2): a multi-word hedge alone on row 1 above its figure with its unit on row 2
+    (video_composer._hedge_line_legal), the unit also inside a hyphenated measure (AN ESTIMATED / 144-FOOT DOME)."""
+    vc = _vc()
+    if vc._hedge_line_legal(list(shown), k):
+        return True
+    if not 2 <= k < len(shown) or not vc.HYPHEN_MEASURE.match(shown[k].strip("\"'“”‘’()[]")):
+        return False
+    words = {w for h in vc.HEDGE_PHRASES for w in h}
+    lead = 1 if (vc._bare(shown[0]) in vc._ARTICLES or vc._is_preposition(shown[0])) and vc._norm(shown[1]) in words else 0
+    return not any(vc._norm(w) not in words or vc._ends_clause(w) for w in shown[lead:k]) and not vc._ends_clause(shown[0])
 
 
 def boundary_classes(words: list[Any], emphasis: list[str] | None = None) -> list[tuple[int, str]]:
@@ -114,6 +133,9 @@ def boundary_classes(words: list[Any], emphasis: list[str] | None = None) -> lis
     bonds = vc.caption_bonds(raw)
     claims = vc.claim_bonds(raw)
     seams = {k - 1 for k in vc._line_policy.range_seams(raw)}
+    # a proper name past one burst's width (video_composer.name_bonds drops it: PODKAMENNAYA TUNGUSKA RIVER) is still a
+    # name by its shape (line_policy.name_bonds): rows may part it, a burst cut there is a parted phrase
+    long_names = {k - 1 for k in vc._line_policy.name_bonds(raw)}
     out: list[tuple[int, str]] = []
     for k in range(n - 1):
         w, nxt = raw[k], raw[k + 1]
@@ -131,6 +153,8 @@ def boundary_classes(words: list[Any], emphasis: list[str] | None = None) -> lis
             out.append((GLUE, "closed_word"))
         elif _closes(w):
             out.append((FREE, "clause"))
+        elif k in long_names:
+            out.append((WEAK, "long_name"))
         elif vc._dangles(w):
             out.append((WEAK, "pre_modifier"))
         elif vc.noun_phrase_cut(raw, k) is not None:
@@ -172,9 +196,10 @@ class _Run:
         vc = self.vc
         return vc.never_end_end(word) or vc._bare(word) in vc.FUNCTION_WORDS
 
-    def form_at(self, i: int, j: int, size: int, lone: bool = False) -> Form | None:
+    def form_at(self, i: int, j: int, size: int, lone: bool = False, bond_rows: bool = False) -> Form | None:
         """The burst words i..j-1 at `size`: one line, else two legal rows of two words or more each (with `lone`:
-        rows of which one is a single content word, for the dwell); None where no such form sets."""
+        rows of which one is a single content word, for the dwell; with `bond_rows`: a proper name parted across the
+        rows, the last resort before a name is parted across bursts); None where no such form sets."""
         vc = self.vc
         raw = self.raw[i:j]
         shown = vc._phrase_words(raw)
@@ -196,13 +221,17 @@ class _Run:
             if cls == FREE:
                 cost = ROW_COST[why]
             elif cls == SEAM:
-                if why == "hedge" and not vc._hedge_line_legal(list(shown), k):
+                if why == "hedge" and not _hedge_row(shown, k):
                     continue
                 cost = ROW_COST["seam"]
             elif cls == WEAK:
                 cost = ROW_COST["weak"]   # a modifier and its noun on two rows (both on screen at once)
+            elif cls == HARD and why in ("name", "key_term") and bond_rows:
+                cost = ROW_COST["name"]   # last resort: a name or key term too wide for a row, on two rows
             else:
-                continue   # never a row ending on a closed word or inside a bond
+                continue   # never a row ending on a closed word or inside any other bond
+            if self._closed(raw[k - 1]) and not (cls == SEAM and why == "hedge"):
+                continue   # whatever the class: a row never ends on a closed word (the ruled hedge row aside)
             if lone:
                 single = raw[0] if k == 1 else raw[-1]
                 if self._closed(single):
@@ -218,7 +247,7 @@ class _Run:
             joined = n > wcap or chars > ccap
             cost += COST_JOINED if joined else 0.0
             if best is None or cost < best.cost:
-                best = Form("two", k, size, cost, joined, "", lone)
+                best = Form("two", k, size, cost, joined, "name_rows" if cls == HARD else "", lone)
         return best
 
     def form(self, i: int, j: int) -> Form | None:
@@ -239,6 +268,8 @@ class _Run:
             got = Form("one", 0, px, 0.0, False, "shrunk")
         if got is None and multi:
             got = self.form_at(i, j, self.size, lone=True)
+        if got is None and multi:
+            got = self.form_at(i, j, self.size, bond_rows=True) or self.form_at(i, j, self.size, True, True)
         self.forms[key] = got
         return got
 
@@ -293,7 +324,7 @@ class _Run:
         if j < hi:   # the cut after the burst (a span's end is a sentence's end: no cut cost)
             cls, why = self.classes[j - 1]
             if cls in (HARD, SEAM):
-                hard += 1
+                hard += 2   # a bond parted across bursts weighs twice a name parted across two rows read at once
             elif cls == GLUE:
                 glue += 1
             elif cls == WEAK:
@@ -310,7 +341,9 @@ class _Run:
                 if self.timed and vc._pause_break(self.words, k):
                     soft += COST_PAUSE_INSIDE
         short = int(self.on_screen(i, j) < vc.CAPTION_SPLIT_MIN_S - 1e-6)
-        got = (hard, glue, short, int(form.lone), weak, int(form.tag == "step"), soft)
+        lone = (int(form.k == 1) + int(form.k == j - i - 1)) if form.lone else 0   # each one-word row counts
+        hard += form.tag == "name_rows"   # a name parted across the rows counts as a parted bond
+        got = (hard, glue, short, lone, weak, int(form.tag == "step"), soft)
         self.costs[key] = got
         return got
 

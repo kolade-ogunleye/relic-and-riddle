@@ -98,9 +98,36 @@ def card_share(fx, case) -> str:
     return card_text(case["share_line"])
 
 
+# Freeze c7 maps (M3, panel 8 AD-P8-05, 2026-11-28): the red/blue swap filled the map's land in a water blue and its sea in
+# a brown near-black, which the configure check (brand.map_land_sea_problems) now refuses. The test brand's MAP roles
+# take moves that keep their meaning instead (every role still moved off the default): land fills swap red and green
+# (an olive land, MAP_LAND_ROLES; the globe's home, an alias of GOLD_LIGHT, takes its own swapped value), the water
+# fills turn 20 degrees of hue inside the water hues (MAP_WATER_ROLES). Every other role keeps the red/blue swap.
+SECOND_LAND = ("HOME", "LAND", "HOME_TINT", "LAND_TINT", "NEUTRAL_LAND", "GLOBE_LAND")
+SECOND_WATER = ("SEA_TOP", "SEA_DEEP", "WATER_FILL")
+SECOND_WATER_TURN = 20.0     # degrees of hue
+
+
+def _turn(rgb, degrees: float):
+    import colorsys
+    h, s, v = colorsys.rgb_to_hsv(*(c / 255 for c in rgb))
+    return tuple(round(c * 255) for c in colorsys.hsv_to_rgb((h + degrees / 360.0) % 1.0, s, v))
+
+
 def second_brand(brand, display: str | None = "Montserrat"):
     base = brand.DEFAULT_BRAND
-    palette = {k: (v if isinstance(v, str) else (v[2], v[1], v[0])) for k, v in base.palette.items()}
+
+    def move(k, v):
+        if isinstance(v, str):
+            return v
+        if k in SECOND_LAND:
+            return (v[1], v[0], v[2])
+        if k in SECOND_WATER:
+            return _turn(v, SECOND_WATER_TURN)
+        return (v[2], v[1], v[0])
+    palette = {k: move(k, v) for k, v in base.palette.items()}
+    gl = base.colour("GOLD_LIGHT")
+    palette["GLOBE_HOME"] = (gl[1], gl[0], gl[2])
     return base.derive("Second test brand", palette=palette, fonts={"display": display or base.fonts["display"]},
                        text={"masthead": "SECOND TEST BRAND", "follow": "FOLLOW FOR THE NEXT ONE",
                              "handoff": "The next one is waiting."})
@@ -384,8 +411,11 @@ def main() -> None:
                                                   narration=p.get("narration_script") or "")
             elif kind == "timeline":
                 made = graphics.render_timeline(p["timeline"], out, width=w, height=h, photo=stat_photo(run))
-            else:
-                made = graphics.render_scale(p["scale_fact"], out, width=w, height=h)
+            else:   # freeze c7 M4: with the run's signed figures, as make_all draws it (a derived figure only if signed)
+                vs = run / "verified_script.json"
+                from src.visual_engine import evidence_figures
+                ev = evidence_figures(json.loads(vs.read_text(encoding="utf-8")) if vs.is_file() else p)
+                made = graphics.render_scale(p["scale_fact"], out, width=w, height=h, evidence=ev)
         if made is None:
             raise RuntimeError(f"{kind} {run.name}: the renderer drew nothing")
         clip(f"{kind}__{run.name[4:]}__{tag}", out)

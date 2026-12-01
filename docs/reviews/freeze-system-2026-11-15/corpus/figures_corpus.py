@@ -242,6 +242,9 @@ def capture_one(job: dict[str, Any], fmt: tuple[int, int, str], work: Path) -> d
             kind, inp = job["kind"], job["input"]
             if kind == "scale":
                 kw = {"drawing_floor": graphics.diagram_label_floor(1440)} if tag == "slide" else {}
+                if job.get("evidence") is not None:   # freeze c7 M4: the texts that sign its figures, as a run's do
+                    from src.figures import signed_figures
+                    kw["evidence"] = signed_figures(list(job["evidence"]))
                 made = graphics.render_scale(inp, out, width=w, height=h, **kw)
             elif kind == "section":
                 made = graphics.render_cross_section(inp, out, width=w, height=h)

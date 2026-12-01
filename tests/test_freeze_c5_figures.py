@@ -31,14 +31,63 @@ SECTIONS = [fc.SECTION_FIXTURES[0], fc.SECTION_FIXTURES[2]]
 TALL = (1080, 1920)
 
 
+# Review N11 (freeze c7 round 3): the evidence that signs these fixtures' comparisons comes from a source independent
+# of the drawing: each fact stated with the published reference it is compared with (the reference's own source) and
+# the comparison worked by hand (checked by test_c7_n11_the_independent_evidence_is_its_own_arithmetic), never from
+# graphics.scale_statement, so a drawing that derives a wrong figure finds it unsigned and withholds it.
+REFERENCE_PUBLISHED = {   # (value, unit): the published figures, as their sources state them
+    "great pyramid": (146.5, "m"),        # egymonuments.gov.eg: the Great Pyramid's original height
+    "statue of liberty": (305.0, "ft"),   # nps.gov/stli: ground to torch tip
+    "rushmore": (60.0, "ft"),             # nps.gov/moru: each head
+}
+INDEPENDENT_EVIDENCE = {
+    "Wieliczka Salt Mine": ("The mine goes down about 327 m; the Great Pyramid stood 146.5 m, so the mine is about "
+                            "181 m deeper than the pyramid was tall.", ("great pyramid", "difference", 181)),
+    "Unfinished obelisk": ("The obelisk would have been about 138 ft long; the Statue of Liberty is 305 ft to its "
+                           "torch tip, about 2 times as long.", ("statue of liberty", "ratio", 2)),
+    "Colossi of Memnon": ("The Colossi stand 60 ft, nearly the same as a 60 ft head of Mount Rushmore.",
+                          ("rushmore", "ratio", 1)),
+    "Derinkuyu underground city": ("Derinkuyu goes about 280 ft down; the Statue of Liberty is 305 ft, about 25 ft "
+                                   "more.", ("statue of liberty", "difference", 25)),
+    "Kailasa Temple": ("Kailasa Temple rises about 107 ft; the Statue of Liberty is 305 ft, about 3 times as tall.",
+                       ("statue of liberty", "ratio", 3)),
+    "Well": ("The well goes about 20 m down; a 60 ft (18.3 m) Rushmore head is about 1.7 m less.",
+             ("rushmore", "difference", 1.7)),
+}
+
+
+def _signing_texts(fact):
+    """The independent evidence for one fixture fact (INDEPENDENT_EVIDENCE): the texts a run's facts would carry."""
+    return [INDEPENDENT_EVIDENCE[fact["subject"]][0]] if fact["subject"] in INDEPENDENT_EVIDENCE else []
+
+
+def test_c7_n11_the_independent_evidence_is_its_own_arithmetic():
+    """Each evidence text's comparison is worked from the fact and the published reference alone (no renderer call)."""
+    for f in FACTS:
+        text, (ref, rule, stated) = INDEPENDENT_EVIDENCE[f["subject"]]
+        rv, ru = REFERENCE_PUBLISHED[ref]
+        ref_in_unit = rv if f["unit"] == ru else (rv / 3.28084 if f["unit"] == "m" else rv * 3.28084)
+        if rule == "difference":
+            assert abs(abs(f["value"] - ref_in_unit) - stated) <= 0.51, (f, ref_in_unit)
+        else:
+            assert round(max(f["value"], ref_in_unit) / min(f["value"], ref_in_unit)) == stated, f
+        assert stated == 1 and "nearly the same" in text or str(stated) in text, (stated, text)
+
+
 @pytest.fixture(scope="module")
 def records(tmp_path_factory):
     work = tmp_path_factory.mktemp("c5_figures")
-    jobs = [{"run": f"fact{k}", "kind": "scale", "input": f, "palette": None, "narration": "", "source": "FIXTURE"}
-            for k, f in enumerate(FACTS)]
+    jobs = [{"run": f"fact{k}", "kind": "scale", "input": f, "palette": None, "narration": "", "source": "FIXTURE",
+             "evidence": _signing_texts(f)} for k, f in enumerate(FACTS)]
     jobs += [{"run": f"section{k}", "kind": "section", "input": s, "palette": None, "narration": "",
               "source": "FIXTURE"} for k, s in enumerate(SECTIONS)]
-    return [fc.capture_one(job, fmt, work) for job in jobs for fmt in fc.formats(job["kind"])]
+    # freeze c7 (review N2): drawn under the PRODUCTION evidence rule (the test-only opt-out off): the comparisons
+    # these tests read hold because the evidence signs them, never because the check is skipped
+    token = graphics._SCALE_EVIDENCE_TEST_OPT_OUT.set(False)
+    try:
+        return [fc.capture_one(job, fmt, work) for job in jobs for fmt in fc.formats(job["kind"])]
+    finally:
+        graphics._SCALE_EVIDENCE_TEST_OPT_OUT.reset(token)
 
 
 def _fails(rows):

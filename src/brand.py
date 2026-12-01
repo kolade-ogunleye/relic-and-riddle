@@ -362,6 +362,156 @@ def _hue_sat(rgb: RGB) -> tuple[float, float]:
     return h * 360.0, s
 
 
+# Freeze cycle 7 (maps M3, panel 8 AD-P8-05: the test palettes filled the land in a water blue and the sea in near-black,
+# so "GULF OF FINLAND" sat on a ground that read as land and Russia read as water): land must not read as sea in any
+# palette. Checked at configure, beside the home's own hue check above, on EVERY land fill against the water fill it is
+# read against (MAP_LAND_WATER), as the map's legibility needs it:
+# - the WATER FAMILY: a water role (MAP_WATER_ROLES: the seas' fills and a water body's name) is either in the water hues
+#   (MAP_WATER_HUES with saturation >= MAP_SAT_MIN: what a map reader takes for water) or neutral (CIELAB chroma under
+#   MAP_NEUTRAL_CHROMA: a dark ground the coast's line sets apart); a sea in a land colour (brown, olive) is refused;
+# - no land in the water family, by COLOUR DISTANCE (lander ruling on the review, 2026-11-29: a hue band let a teal land,
+#   hue 165, and a violet-blue one, hue 262, pass): a chromatic land role (CIELAB chroma at or over MAP_NEUTRAL_CHROMA)
+#   stands at least MAP_LAND_WATER_DE00 CIEDE2000 from every water colour at EQUAL LIGHTNESS (its colour alone:
+#   lightness is the next rule's), else refused naming the land token and the water token it is too near; a neutral
+#   land is told from the sea by lightness alone. The default's nearest: HOME (92,74,42) to SEA 17.2; a teal land
+#   (40,110,95) is 13.2 from WATER_FILL and a violet-blue (85,60,150) 14.9 from SEA_TOP: refused;
+# - LIGHTNESS ORDER: every land fill is lighter than the water it is read against, by at least MAP_LAND_SEA_DL CIELAB
+#   L* (land over sea is how a dark map reads; the coast's mark gate is checked in map_mark_ratios). The default brand:
+#   lowest pair LAND (L* 17.9) over SEA (L* 4.6), 13.3; chroma of its land greys 2.6-4.6; seas in the water hues.
+MAP_WATER_ROLES = ("SEA", "SEA_TOP", "SEA_DEEP", "WATER_FILL")
+MAP_LAND_ROLES = ("HOME", "LAND", "HOME_TINT", "LAND_TINT", "NEUTRAL_LAND", "GLOBE_LAND", "GLOBE_HOME")
+MAP_LAND_WATER = (("HOME", ("SEA",)), ("LAND", ("SEA",)), ("NEUTRAL_LAND", ("SEA", "SEA_TOP", "SEA_DEEP")),
+                  ("HOME_TINT", ("SEA_TOP", "SEA_DEEP")), ("LAND_TINT", ("SEA_TOP", "SEA_DEEP")),
+                  ("GLOBE_LAND", ("INK",)), ("GLOBE_HOME", ("INK",)))
+MAP_NEUTRAL_CHROMA = 6.0     # CIELAB C*ab under which a colour has no hue a reader names (the default's greys: <= 4.6)
+MAP_LAND_SEA_DL = 10.0       # CIELAB L* every land fill stands over the water it is read against (default: >= 13.3)
+MAP_LAND_WATER_DE00 = 8.0    # CIEDE2000 at equal lightness a chromatic land keeps from every CHROMATIC water colour in
+#                              any hue (the two indistinguishable); default HOME 23.0 from SEA_TOP, its nearest
+# Freeze cycle 7 round 3 (lander ruling N9, 2026-11-30: the check refused muted browns as "the water colour SEA", the
+# default HOME cleared it by 1.2): a land's distance is read only from the water colours that HAVE a colour (chroma
+# MAP_NEUTRAL_CHROMA or more; a near-neutral water is judged by lightness alone, MAP_LAND_WATER). Against those, a land
+# is refused where it lies toward that water's own colour (within MAP_WATER_HUE_REACH degrees of its CIELAB hue: teal,
+# grey-green and violet-blue beside the default's waters, at any chroma over MAP_NEUTRAL_CHROMA), or so near it in any
+# direction that the two cannot be told apart (CIEDE2000 under MAP_LAND_WATER_DE00 at equal lightness). At equal
+# lightness and low chroma every colour is near every other (the old 16 refused muted browns as "SEA"); a muted brown,
+# ochre or green is not toward the sea. Proof: tests/test_freeze_c7_maps.py's palette sweep (hue x chroma x lightness).
+MAP_WATER_HUE_REACH = 60.0   # CIELAB hue degrees either side of a chromatic water colour (default HOME: 139 away)
+
+
+def _lab(rgb: RGB) -> tuple[float, float, float]:
+    """CIELAB (D65) of an sRGB colour."""
+    def lin(c: float) -> float:
+        c = c / 255.0
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (lin(float(c)) for c in rgb[:3])
+    x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047
+    y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883
+
+    def f(t: float) -> float:
+        return t ** (1 / 3) if t > 216 / 24389 else (24389 / 27 * t + 16) / 116
+    fx, fy, fz = f(x), f(y), f(z)
+    return 116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)
+
+
+def _de00(lab1: tuple[float, float, float], lab2: tuple[float, float, float]) -> float:
+    """CIEDE2000 between two CIELAB colours (kL = kC = kH = 1)."""
+    import math
+    L1, a1, b1 = lab1
+    L2, a2, b2 = lab2
+    cb = (math.hypot(a1, b1) + math.hypot(a2, b2)) / 2
+    g = 0.5 * (1 - math.sqrt(cb ** 7 / (cb ** 7 + 25.0 ** 7)))
+    a1p, a2p = (1 + g) * a1, (1 + g) * a2
+    c1p, c2p = math.hypot(a1p, b1), math.hypot(a2p, b2)
+    h1p = math.degrees(math.atan2(b1, a1p)) % 360
+    h2p = math.degrees(math.atan2(b2, a2p)) % 360
+    dl, dc = L2 - L1, c2p - c1p
+    if c1p * c2p == 0:
+        dh = 0.0
+    elif abs(h2p - h1p) <= 180:
+        dh = h2p - h1p
+    else:
+        dh = h2p - h1p - 360 if h2p - h1p > 180 else h2p - h1p + 360
+    dhh = 2 * math.sqrt(c1p * c2p) * math.sin(math.radians(dh / 2))
+    lb, cbp = (L1 + L2) / 2, (c1p + c2p) / 2
+    if c1p * c2p == 0:
+        hb = h1p + h2p
+    elif abs(h1p - h2p) <= 180:
+        hb = (h1p + h2p) / 2
+    else:
+        hb = (h1p + h2p + 360) / 2 if h1p + h2p < 360 else (h1p + h2p - 360) / 2
+    t = (1 - 0.17 * math.cos(math.radians(hb - 30)) + 0.24 * math.cos(math.radians(2 * hb))
+         + 0.32 * math.cos(math.radians(3 * hb + 6)) - 0.20 * math.cos(math.radians(4 * hb - 63)))
+    dth = 30 * math.exp(-((hb - 275) / 25) ** 2)
+    rc = 2 * math.sqrt(cbp ** 7 / (cbp ** 7 + 25.0 ** 7))
+    sl = 1 + 0.015 * (lb - 50) ** 2 / math.sqrt(20 + (lb - 50) ** 2)
+    sc, sh = 1 + 0.045 * cbp, 1 + 0.015 * cbp * t
+    rt = -math.sin(math.radians(2 * dth)) * rc
+    return math.sqrt((dl / sl) ** 2 + (dc / sc) ** 2 + (dhh / sh) ** 2 + rt * (dc / sc) * (dhh / sh))
+
+
+def land_water_de00(land: RGB, water: RGB) -> float:
+    """CIEDE2000 between a land and a water colour at the water's lightness: how far apart their COLOURS are."""
+    a, b = _lab(land), _lab(water)
+    return _de00((b[0], a[1], a[2]), b)
+
+
+def _lab_hue(rgb: RGB) -> float:
+    import math
+    _l, a, b = _lab(rgb)
+    return math.degrees(math.atan2(b, a)) % 360
+
+
+def land_water_hue_apart(land: RGB, water: RGB) -> float:
+    """The CIELAB hue angle between a land and a water colour (0-180 degrees)."""
+    return abs((_lab_hue(land) - _lab_hue(water) + 180) % 360 - 180)
+
+
+def _chroma(rgb: RGB) -> float:
+    _l, a, b = _lab(rgb)
+    return (a * a + b * b) ** 0.5
+
+
+def _water_hue(rgb: RGB) -> bool:
+    h, s = _hue_sat(rgb)
+    return s >= MAP_SAT_MIN and MAP_WATER_HUES[0] <= h <= MAP_WATER_HUES[1]
+
+
+def map_land_sea_problems(cfg: "BrandConfig") -> list[str]:
+    """Why `cfg`'s land could read as its sea ([]: it cannot): the water family, land in it, and lightness order."""
+    out = []
+    for role in MAP_WATER_ROLES:
+        c = cfg.colour(role)
+        if not _water_hue(c) and _chroma(c) >= MAP_NEUTRAL_CHROMA:
+            h, s = _hue_sat(c)
+            out.append(f"map water {role} {c} is not in the water family (hue {h:.0f} deg, chroma {_chroma(c):.1f}: "
+                       f"water hues {MAP_WATER_HUES[0]:.0f}-{MAP_WATER_HUES[1]:.0f}, or neutral under chroma "
+                       f"{MAP_NEUTRAL_CHROMA:.0f})")
+    for land in MAP_LAND_ROLES:   # colour distance from every CHROMATIC water colour, toward its hue (round 3, N9)
+        lc = cfg.colour(land)
+        if _chroma(lc) < MAP_NEUTRAL_CHROMA:
+            continue
+        for water in MAP_WATER_ROLES:
+            wc = cfg.colour(water)
+            if _chroma(wc) < MAP_NEUTRAL_CHROMA:
+                continue          # a near-neutral water has no colour to be mistaken for: its lightness order decides
+            de, apart = land_water_de00(lc, wc), land_water_hue_apart(lc, wc)
+            if de < MAP_LAND_WATER_DE00 or apart <= MAP_WATER_HUE_REACH:
+                out.append(f"map land {land} {lc} reads as the water colour {water} {wc}: {apart:.0f} deg of CIELAB hue "
+                           f"from it (more than {MAP_WATER_HUE_REACH:.0f} wanted), CIEDE2000 {de:.1f} at equal lightness "
+                           f"(at least {MAP_LAND_WATER_DE00:.0f})")
+    for land, waters in MAP_LAND_WATER:
+        lc = cfg.colour(land)
+        ll = _lab(lc)[0]
+        for water in waters:
+            wc = cfg.colour(water)
+            wl = _lab(wc)[0]
+            if ll - wl < MAP_LAND_SEA_DL:
+                out.append(f"map land {land} {lc} reads as water {water} {wc}: L* {ll:.1f} over {wl:.1f} "
+                           f"(land at least {MAP_LAND_SEA_DL:.0f} lighter)")
+    return out
+
+
 def map_fill_problems(cfg: "BrandConfig") -> list[str]:
     """Why `cfg`'s home country could read as its sea ([]: it cannot)."""
     from .brand_system import GATES
@@ -382,7 +532,7 @@ def map_fill_problems(cfg: "BrandConfig") -> list[str]:
             out.append(f"map {pair} is {worst:.2f}:1 at its worst, under the {GATES['contrast.mark']}:1 mark gate")
     if float(cfg.system["map.home_line_w"]) < 2.0:
         out.append(f"map home casing core {cfg.system['map.home_line_w']} px, under 2 px")
-    return out
+    return out + map_land_sea_problems(cfg)   # freeze c7 maps M3
 
 
 # The caption's unspoken words (freeze c6 cgate, 2026-11-28; operator decision 1, OPERATOR-DECISIONS-2026-11-28.md:

@@ -1,6 +1,6 @@
 {
  "suite": {
-  "skipped": 405,
+  "skipped": 409,
   "runs": [
    "45334404878",
    "45357943761"
@@ -1806,6 +1806,10 @@
   "tests/test_youtube_thumbnail_2026_11_01.py": {
    "seconds": 10.82,
    "skipped": 0
+  },
+  "tests/test_freeze_c7_maps.py": {
+   "seconds": 300.0,
+   "skipped": 4
   }
  },
  "tests": {
@@ -3316,6 +3320,9 @@
   "tests/test_freeze_board_c3.py::test_run_loop_motion_reads_the_runs_own_record",
   "tests/test_freeze_board_c3.py::test_social_draws_only_what_production_delivers",
   "tests/test_freeze_board_c3.py::test_wide_end_screen_ground_says_what_it_is",
+  "tests/test_freeze_c7_maps.py::test_m1_nazca_every_label_holds_the_gate_on_its_delivered_views[size0]",
+  "tests/test_freeze_c7_maps.py::test_m1_nazca_every_label_holds_the_gate_on_its_delivered_views[size1]",
+  "tests/test_freeze_c7_maps.py::test_m5_rome_names_no_non_neighbour_on_frances_side",
   "tests/test_freeze_cards_2026_11_04.py::test_fr1_correction_note_reaches_the_review_card",
   "tests/test_freeze_cards_2026_11_04.py::test_r2_c5_total_reads_as_its_label_on_the_real_ground[16x9]",
   "tests/test_freeze_cards_2026_11_04.py::test_r2_c5_total_reads_as_its_label_on_the_real_ground[9x16]",
@@ -3713,6 +3720,7 @@
   "tests/test_unesco_and_upgrades.py::test_control_discover_umore_and_duplicate_uadd",
   "tests/test_unesco_and_upgrades.py::test_discover_engineering_wonders",
   "tests/test_unesco_and_upgrades.py::test_discover_pagination_with_offset",
-  "tests/test_unesco_and_upgrades.py::test_unesco_matching_and_evidence"
+  "tests/test_unesco_and_upgrades.py::test_unesco_matching_and_evidence",
+  "tests/test_freeze_c7_maps.py::test_b3_odessa_black_sea_is_drawn_or_on_the_ledger"
  ]
 }

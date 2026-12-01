@@ -7,9 +7,11 @@ Two dates can stop the direct Meta publishers without warning:
   (graph-api/changelog/versions, read 2026-11-30; GRAPH_VERSION_EXPIRES below). "TBD" there is no date yet.
 
 Each date is warned through the existing notices (notifications.say into Needs you) once when it is 14 days away
-or less and once more at 3 days or less (a date already passed counts as 3). A date that cannot be read (the call
-failed, the token was refused, a version not on the table) is said once as unknown: silence must not look like
-health. This module only notifies: no publisher reads it, and nothing here can hold or block a post.
+or less and once more at 3 days or less (a date already passed counts as 3). A date Meta will not give (the token
+refused or invalid, a version not on the table) is said once as unknown: silence must not look like health. A check
+that got no answer at all (network, timeout, a server error) is no information: nothing is said, and what was said
+about that token is kept, so the next answer does not repeat it. This module only notifies: no publisher reads it,
+and nothing here can hold or block a post.
 """
 from __future__ import annotations
 
@@ -58,19 +60,29 @@ def stage(days: int | None) -> int | None:
     return None
 
 
+class NoAnswer(Exception):
+    """The check reached no answer from Meta (network, timeout, an unreadable body): no information, not unknown."""
+
+
 def _token_dates(token: str) -> tuple[dict[str, date | None], str]:
-    """({"access": date|None, "data access": date|None}, "") from debug_token, or ({}, why it cannot be read)."""
+    """({"access": date|None, "data access": date|None}, "") from debug_token, or ({}, why Meta would not tell).
+    Raises NoAnswer when no answer came. The token being read stays a parameter (input_token, as documented); the
+    caller's token goes in the Authorization header, so neither sits in a URL a library might log as one string."""
     try:
-        r = requests.get(f"{GRAPH}/{config.META_GRAPH_VERSION}/debug_token",
-                         params={"input_token": token, "access_token": token}, timeout=TIMEOUT)
+        r = requests.get(f"{GRAPH}/{config.META_GRAPH_VERSION}/debug_token", params={"input_token": token},
+                         headers={"Authorization": f"Bearer {token}"}, timeout=TIMEOUT)
         body = r.json() if r.content else {}
     except (requests.RequestException, ValueError) as e:
-        return {}, f"the expiry could not be read ({type(e).__name__})"
+        raise NoAnswer(type(e).__name__) from None
     data = body.get("data") if isinstance(body, dict) else None
     if r.status_code >= 400 or not isinstance(data, dict):
         error = (body.get("error") or {}) if isinstance(body, dict) else {}
         code = error.get("code") if isinstance(error, dict) else None
-        return {}, f"Meta refused to read it (HTTP {r.status_code}{f', code {code}' if code else ''}); it may have expired"
+        if r.status_code >= 500:
+            raise NoAnswer(f"HTTP {r.status_code}")
+        return {}, (f"Meta refused to inspect it (HTTP {r.status_code}{f', code {code}' if code else ''}): either it has "
+                    "expired or been revoked, or Graph will not let this token inspect itself (debug_token needs an app "
+                    "token or an app developer's user token). Check it in Meta's Access Token Debugger")
     if data.get("is_valid") is False:
         return {}, "Meta reports it is no longer valid"
     out: dict[str, date | None] = {}
@@ -93,9 +105,10 @@ def findings(today: date | None = None) -> list[dict[str, Any]]:
     if version in GRAPH_VERSION_EXPIRES:
         when = GRAPH_VERSION_EXPIRES[version]
         days = (when - today).days if when else None
-        out.append({"item": item, "what": "expires", "when": when, "days": days, "stage": stage(days), "unknown": ""})
+        out.append({"group": item, "item": item, "what": "expires", "when": when, "days": days, "stage": stage(days),
+                    "unknown": ""})
     else:
-        out.append({"item": item, "what": "expires", "when": None, "days": None, "stage": None,
+        out.append({"group": item, "item": item, "what": "expires", "when": None, "days": None, "stage": None,
                     "unknown": f"its expiration date is not on record (see {CHANGELOG})"})
     seen: set[str] = set()
     for name, label in TOKENS:
@@ -103,19 +116,28 @@ def findings(today: date | None = None) -> list[dict[str, Any]]:
         if not config.is_configured(token) or token in seen:
             continue
         seen.add(token)
-        dates, why = _token_dates(token)
+        try:
+            dates, why = _token_dates(token)
+        except NoAnswer as e:
+            # no information this round: nothing is said, and what was said about this token is kept (review F1)
+            log.info("Graph date watch: no answer for the %s (%s); checked again next round.", label, e)
+            out.append({"group": label, "item": label, "skipped": True})
+            continue
         if why:
-            out.append({"item": label, "what": "expiry", "when": None, "days": None, "stage": None, "unknown": why})
+            out.append({"group": label, "item": label, "what": "expiry", "when": None, "days": None, "stage": None,
+                        "unknown": why})
             continue
         for kind, when in dates.items():
             days = (when - today).days if when else None
-            out.append({"item": f"{label} ({kind})", "what": "expires", "when": when, "days": days,
+            out.append({"group": label, "item": f"{label} ({kind})", "what": "expires", "when": when, "days": days,
                         "stage": stage(days), "unknown": ""})
     return out
 
 
 def _signature(f: dict[str, Any]) -> str | None:
     """What one notice is about; the same signature is never said twice. None: nothing to say."""
+    if f.get("skipped"):
+        return None
     if f["unknown"]:
         return f"{f['item']}|unknown"    # one notice while it stays unknown, whatever the failure's wording
     if f["stage"] is None:
@@ -135,13 +157,24 @@ def notify_due(db, bot, *, today: date | None = None) -> list[str]:
     """Sends one Needs-you notice with every date newly due (14 days, then 3 days, or unknown) and returns the
     lines said. Never raises and never blocks anything: a failed delivery is retried at the next check."""
     try:
-        due = [(sig, f) for f in findings(today) for sig in [_signature(f)] if sig]
+        found = findings(today)
+        due = [(sig, f) for f in found for sig in [_signature(f)] if sig]
         try:
-            said = set(json.loads(db.get_setting(NOTICE_KEY) or "[]"))
+            stored = json.loads(db.get_setting(NOTICE_KEY) or "{}")
         except ValueError:
-            said = set()
+            stored = {}
+        # {signature: its item's group}; a list (the first form) is read with each signature's own item as its group
+        said = (stored if isinstance(stored, dict)
+                else {str(x): str(x).split("|")[0] for x in stored} if isinstance(stored, list) else {})
+        # Kept: what is due now, and what was said about an item this round could not read (review F1: a dropped
+        # signature was said again at the next successful read). An item read this round keeps only what is due.
+        read = {f["group"] for f in found if not f.get("skipped")}
+        keep = {sig: group for sig, group in said.items() if group not in read}
+        keep.update({sig: f["group"] for sig, f in due})
         new = [(sig, f) for sig, f in due if sig not in said]
         if not new:
+            if keep != said:
+                db.set_setting(NOTICE_KEY, json.dumps(dict(sorted(keep.items()))))
             return []
         lines = [_line(f) for _, f in new]
         text = ("⏳ <b>Meta Graph dates need attention</b>\n" + "\n".join("• " + html.escape(x) for x in lines)
@@ -150,8 +183,7 @@ def notify_due(db, bot, *, today: date | None = None) -> list[str]:
         from . import notifications
         if not notifications.say(bot.notify, text, group="needs", key="graph-dates"):
             return []
-        # Kept: what is still due (so it is not said again) and what was just said
-        db.set_setting(NOTICE_KEY, json.dumps(sorted({sig for sig, _ in due} | {sig for sig, _ in new})))
+        db.set_setting(NOTICE_KEY, json.dumps(dict(sorted(keep.items()))))
         return lines
     except Exception as exc:  # noqa: BLE001 - a watch must never break the scheduler it runs in, nor a post
         log.warning("Graph date watch failed: %s", type(exc).__name__)

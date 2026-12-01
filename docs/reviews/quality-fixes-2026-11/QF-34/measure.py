@@ -62,7 +62,9 @@ try:
     config.META_GRAPH_VERSION = "v20.0"
     start = date(2026, 9, 4)
     expiry = start + timedelta(days=20)
-    def get(url, params=None, timeout=None):
+    seen_requests = []
+    def get(url, params=None, timeout=None, headers=None):
+        seen_requests.append({"params": sorted((params or {}).keys()), "auth_header": bool((headers or {}).get("Authorization"))})
         r = MagicMock(status_code=200, content=b"x")
         r.json.return_value = {"data": {"is_valid": True, "data_access_expires_at": 0,
                                "expires_at": int(datetime(expiry.year, expiry.month, expiry.day, 12, tzinfo=UTC).timestamp())}}
@@ -73,7 +75,26 @@ try:
     for d in range(25):
         lines = graph_watch.notify_due(db, bot, today=start + timedelta(days=d))
         days += [f"day {d}: {x}" for x in lines]
-    out["graph_watch"] = {"notices_sent": bot.notify.call_count, "lines": days}
+    out["graph_watch"] = {"notices_sent": bot.notify.call_count, "lines": days, "request": seen_requests[0]}
+    # Review F1 (round 2): the same 25 days, every check followed by one that gets no answer (network failure)
+    config.META_GRAPH_VERSION = "v26.0"
+    db.set_setting(graph_watch.NOTICE_KEY, "")
+    import requests as _rq
+    def down(*a, **k):
+        raise _rq.ConnectionError("no route")
+    bot2 = MagicMock(); bot2.notify.return_value = True
+    for d in range(25):
+        for g in (get, down):
+            graph_watch.requests.get = g
+            graph_watch.notify_due(db, bot2, today=start + timedelta(days=d))
+    out["graph_watch_alternating_failures"] = {"notices_sent": bot2.notify.call_count, "designed": 2}
+    # Review F6: the refusal's wording
+    def refused(*a, **k):
+        r = MagicMock(status_code=400, content=b"x"); r.json.return_value = {"error": {"code": 190}}; return r
+    graph_watch.requests.get = refused
+    db.set_setting(graph_watch.NOTICE_KEY, "")
+    said = graph_watch.notify_due(db, bot2, today=start)
+    out["refusal_names_the_permission_case"] = any("inspect itself" in x for x in said)
 except ImportError:
     out["graph_watch"] = {"notices_sent": 0, "lines": [], "note": "no watch in this tree"}
 src_text = {p: Path(p).read_text(encoding="utf-8") for p in ("src/publisher.py", "src/release.py", "src/publishable.py")}
@@ -93,6 +114,8 @@ secrets = list(values.values()) + [youtube_analytics._token["value"]] + unnamed
 rec = logging.LogRecord("m", logging.WARNING, "m", 1, " ".join(secrets), None, None)
 _MaskingFilter(SecretMasker()).filter(rec)
 out["masker"] = {"youtube_values": len(secrets), "shown_after_masking": [s for s in secrets if s in rec.getMessage()]}
+paths = ["output/run_1//abcdefghijklmnopqrstuvwxyz0123/master.mp4", "C:/tmp/a.1//abcdefghijklmnopqrstuvwxyz/b"]
+out["masker_paths_altered"] = sum(1 for x in paths if SecretMasker().mask(x) != x)
 
 # 4. blocked-voice message
 config.VOICE_REQUIRE_LICENSED = True
@@ -104,6 +127,10 @@ for prov, tier in (("edge-tts", None), ("azure", "f0"), ("elevenlabs", "free")):
     msgs[prov] = (g or {}).get("error", "")
 out["blocked_voice"] = {p: {"names_meta": ("Meta" in m or "CMP" in m), "names_vendor_licence": "vendor's licence" in m, "text": m}
                         for p, m in msgs.items()}
+from src import voice_licence as _vl
+_unknown = _vl.vendor_sentence(None) if hasattr(_vl, "vendor_sentence") else "The voice vendor's licence does not allow a commercial post: " + (_vl.vendor_reason(None) if hasattr(_vl, "vendor_reason") else "")
+out["unknown_provider_says_refused"] = "does not allow" in _unknown
+out["cards_naming_meta_cmp"] = Path("src/telegram_bot.py").read_text(encoding="utf-8").count("CMP")
 out["main_notice_names_meta_programme"] = "Content Monetization Program" in Path("main.py").read_text(encoding="utf-8")
 print(json.dumps(out))
 '''

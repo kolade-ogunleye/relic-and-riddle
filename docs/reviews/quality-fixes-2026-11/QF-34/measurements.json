@@ -7,13 +7,25 @@
       "day 6: Graph token (access) expires in 14 day(s) (2026-09-24)",
       "day 17: Graph API v20.0 expires in 3 day(s) (2026-09-24)",
       "day 17: Graph token (access) expires in 3 day(s) (2026-09-24)"
-    ]
+    ],
+    "request": {
+      "params": [
+        "input_token"
+      ],
+      "auth_header": true
+    }
   },
+  "graph_watch_alternating_failures": {
+    "notices_sent": 2,
+    "designed": 2
+  },
+  "refusal_names_the_permission_case": true,
   "publishing_modules_reading_the_watch": [],
   "masker": {
     "youtube_values": 7,
     "shown_after_masking": []
   },
+  "masker_paths_altered": 0,
   "blocked_voice": {
     "edge-tts": {
       "names_meta": false,
@@ -31,5 +43,7 @@
       "text": "Commercial Voice License Required: This Reel was voiced using elevenlabs (unlicensed: ElevenLabs Free plan: no commercial licence). The voice vendor's licence does not allow a commercial post: ElevenLabs' terms give commercial use of its voices to paid plans only. Voice it again with ElevenLabs on a paid plan, or execute a simulated publish."
     }
   },
+  "unknown_provider_says_refused": false,
+  "cards_naming_meta_cmp": 0,
   "main_notice_names_meta_programme": false
 }

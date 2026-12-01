@@ -69,3 +69,43 @@ kept so the file still imports, 9 fail:
 
 The 10 Graph-watch behaviour tests fail at import without `src/graph_watch.py`, which is new.
 `test_every_youtube_setting_is_in_the_masker` is a guard for the part QF-51 closed. It passes at base.
+
+## Round 2 (review 2026-12-01, FIX FIRST; lander rulings)
+
+Measured with the same `measure.py`. "Before" is round 1 (a9acd3cc, `measurements_round1.json`); "after" is this
+commit (`measurements.json`).
+
+- **F1: repeated notices after a failed read.**
+  - What changed:
+    - What was said about an item that could not be read this round is kept.
+    - A check that got no answer (network, timeout, HTTP 5xx) is no information: nothing is said, and nothing is
+      dropped.
+    - A refusal from Meta (HTTP 4xx, invalid) is still said once as unknown.
+  - Measure: 25 days, every check followed by one with a network failure. Notices 39 -> 2 (designed 2).
+- **F5: the `1//` mask hit paths.**
+  - The pattern is anchored: no letter, digit, `_`, `.`, `/` or `-` before it.
+  - Paths with a doubled slash altered: 2 -> 0. Real `1//0g…` tokens are still masked.
+- **F6: the token in the query, and the refusal wording.**
+  - `debug_token` sends the caller's token in `Authorization: Bearer`, which Graph accepts on graph.facebook.com.
+    `input_token` stays a parameter, as documented.
+  - The refusal now names both causes: an expired or revoked token, or Graph not letting the token inspect itself
+    (an app token is needed).
+  - Measure: request parameters `access_token,input_token` -> `input_token` plus the header. Refusal names the
+    permission case: no -> yes.
+- **F8: wording for an unknown provider.**
+  - `voice_licence.vendor_sentence`: for an unknown or missing provider, the licence is "unconfirmed", not refused.
+  - Measure: unknown provider read as refused, yes -> no.
+- **F9: "Meta CMP" on the card.**
+  - The card's AI line now reads "AI label sent with the post (each platform's AI-content label)".
+  - Measure: "CMP" in src/telegram_bot.py 1 -> 0.
+
+Tests added to `tests/test_qf34_compliance.py`:
+- alternating good and failed reads;
+- a server error;
+- the header;
+- 3 path cases;
+- the unknown provider;
+- no CMP.
+
+Updated for the new wording or signature: the refusal wording, the main.py notice, and the stub that now takes
+`headers`. All of them fail on round 1: 9 of the QF-34 tests, listed in the hand-back.

@@ -76,7 +76,7 @@ def test_the_blocked_voice_message_names_the_vendor_licence_not_meta(monkeypatch
 def test_the_blocked_voice_notice_names_the_vendor_licence_not_meta():
     source = (ROOT / "main.py").read_text(encoding="utf-8")
     assert "Content Monetization Program" not in source
-    assert "voice_licence.vendor_reason(pub.get('provider'))" in source
+    assert "voice_licence.vendor_sentence(pub.get('provider'))" in source
 
 
 # ---------------------------------------------------------------- the Graph dates watch
@@ -93,8 +93,8 @@ class Bot:
 def _debug(monkeypatch, expires: date | None, data_access: date | None = None, status=200, valid=True):
     calls = []
 
-    def get(url, params=None, timeout=None):
-        calls.append((url, params))
+    def get(url, params=None, headers=None, timeout=None):
+        calls.append((url, params, headers))
         stamp = lambda d: int(datetime(d.year, d.month, d.day, 12, tzinfo=UTC).timestamp()) if d else 0
         body = ({"data": {"is_valid": valid, "expires_at": stamp(expires), "data_access_expires_at": stamp(data_access)}}
                 if status < 400 else {"error": {"code": 190, "message": "Session has expired"}})
@@ -138,7 +138,8 @@ def test_a_refused_or_invalid_token_is_said_once_as_unknown(monkeypatch, db, wat
     _debug(monkeypatch, None, status=400)
     bot = Bot()
     first = graph_watch.notify_due(db, bot, today=TODAY)
-    assert len(first) == 1 and "Meta refused to read it" in first[0]
+    assert len(first) == 1 and "Meta refused to inspect it" in first[0]
+    assert "will not let this token inspect itself" in first[0]           # review F6: the permission case named
     assert graph_watch.notify_due(db, bot, today=TODAY + timedelta(days=1)) == []
     _debug(monkeypatch, None, valid=False)
     assert graph_watch.notify_due(db, bot, today=TODAY + timedelta(days=2)) == []   # still unknown: not said again
@@ -186,3 +187,55 @@ def test_the_watch_never_raises_and_never_blocks_a_post(monkeypatch, db, watched
 def test_the_daemon_schedules_the_watch():
     source = (ROOT / "main.py").read_text(encoding="utf-8")
     assert "graph_watch.notify_due(coordinator.db, bot)" in source and "scheduler.add_job(graph_dates_check" in source
+
+
+# ---------------------------------------------------------------- review round 1 (F1, F5, F6, F8, F9)
+
+def test_a_failed_read_between_two_good_ones_repeats_nothing(monkeypatch, db, watched):
+    """Review F1: the token expires on day 12; checks alternate between an answer and a network failure."""
+    expiry = TODAY + timedelta(days=12)
+    good = _debug(monkeypatch, expiry)
+    good_get = graph_watch.requests.get
+
+    def down(*a, **k):
+        raise graph_watch.requests.ConnectionError("no route")
+    bot = Bot()
+    said = []
+    for day in range(12):
+        for get in (good_get, down):
+            monkeypatch.setattr(graph_watch.requests, "get", get)
+            said += graph_watch.notify_due(db, bot, today=TODAY + timedelta(days=day))
+    assert said == [f"Graph token (access) expires in 12 day(s) ({expiry.isoformat()})",
+                    f"Graph token (access) expires in 3 day(s) ({expiry.isoformat()})"]
+    assert len(bot.sent) == 2 and good
+
+
+def test_a_server_error_is_no_information_not_unknown(monkeypatch, db, watched):
+    _debug(monkeypatch, None, status=503)
+    assert graph_watch.notify_due(db, Bot(), today=TODAY) == []
+
+
+def test_the_callers_token_goes_in_a_header_not_the_query(monkeypatch, db, watched):
+    calls = _debug(monkeypatch, TODAY + timedelta(days=40))
+    graph_watch.notify_due(db, Bot(), today=TODAY)
+    _url, params, headers = calls[0]
+    assert params == {"input_token": "EAAG-test-token-qf34"} and "access_token" not in params
+    assert headers == {"Authorization": "Bearer EAAG-test-token-qf34"}
+
+
+@pytest.mark.parametrize("line", ["output/run_1//abcdefghijklmnopqrstuvwxyz0123/master.mp4",
+                                  "C:/tmp/a.1//abcdefghijklmnopqrstuvwxyz/b", "x-1//abcdefghijklmnopqrstuvwxyz"])
+def test_a_path_with_a_doubled_slash_is_not_masked(line):
+    assert SecretMasker().mask(line) == line
+
+
+def test_an_unknown_voice_provider_reads_licence_unconfirmed():
+    from src import voice_licence
+    for provider in (None, "", "somevoice"):
+        said = voice_licence.vendor_sentence(provider)
+        assert "unconfirmed" in said and "does not allow" not in said
+    assert "does not allow" in voice_licence.vendor_sentence("edge-tts")
+
+
+def test_no_card_attributes_the_ai_label_to_meta_cmp():
+    assert "CMP" not in (ROOT / "src/telegram_bot.py").read_text(encoding="utf-8")

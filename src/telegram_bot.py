@@ -2299,7 +2299,7 @@ class TelegramApprovalBot:
         if ai_line and extras:
             text += ai_line + "\n"
         elif not ai_line and script_payload.get("is_generated_by_ai"):
-            text += "🤖 <b>AI transparency:</b> Synthetic media label embedded for Meta CMP compliance\n"
+            text += "🤖 <b>AI transparency:</b> AI label sent with the post (each platform's AI-content label)\n"
         def _format_note(note_val: Any) -> str:
             if not note_val:
                 return ""

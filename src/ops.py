@@ -32,7 +32,7 @@ _GOOGLE_KEY_RE = re.compile(r"AIza[0-9A-Za-z_-]{20,}")
 # a client secret ("GOCSPX-"), so a YouTube credential is masked even where no setting names it (the live access
 # token src/youtube_analytics.py exchanges the refresh token for, a value pasted into an error).
 _GOOGLE_OAUTH_RES = ((re.compile(r"ya29\.[0-9A-Za-z_.-]{10,}"), "ya29.***"),
-                     (re.compile(r"(?<![0-9A-Za-z/])1//[0-9A-Za-z_-]{20,}"), "1//***"),
+                     (re.compile(r"(?<![0-9A-Za-z_./\-])1//[0-9A-Za-z_-]{20,}"), "1//***"),
                      (re.compile(r"GOCSPX-[0-9A-Za-z_-]{10,}"), "GOCSPX-***"))
 
 

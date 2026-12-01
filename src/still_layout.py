@@ -154,7 +154,7 @@ def save(still: Path, layout: Layout, recipe: Dict[str, Any], attempts: int = 1)
     # freeze cycle 8 round 2 (captype C4, panel ruling V1): the saved still's drawn-line blocks to the panel board's
     # collector (line_policy.line_records), never a trial's: only a saved still publishes
     from . import line_policy
-    line_policy.publish_lines(still.name, layout)
+    line_policy.publish_lines(f"{still.parent.name}/{still.name}", layout)   # the folder tells a deck's two copies apart
     return entry
 
 

@@ -92,7 +92,7 @@ def test_only_a_saved_still_publishes_its_lines(tmp_path):
     Image.new("RGB", (100, 100)).save(still)
     with line_policy.line_records() as got:
         still_layout.save(still, kept, {})
-    assert got == [{"still": "slide_01.jpg", "blocks": kept.meta["line_records"]}]
+    assert got == [{"still": f"{tmp_path.name}/slide_01.jpg", "blocks": kept.meta["line_records"]}]
     assert json.loads(still_layout.sidecar(still).read_text(encoding="utf-8"))["slide_01.jpg"]["line_records"] == \
         kept.meta["line_records"]
     still_layout.save(still, kept, {})   # no collector open: nothing collected, nothing raised

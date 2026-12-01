@@ -206,6 +206,12 @@ class AttributedSurfaces(dict):
         self.lines_seen = len(self.lines)
         free = [i for i in range(len(self.lines)) if i not in self.lines_claimed]
         hit = [i for i in free if Path(self.lines[i]["still"]).stem and Path(self.lines[i]["still"]).stem in name]
+        # a deck's Instagram and Facebook copies save the same file names in their own folders (carousel/,
+        # carousel_fb/, stories/): the surface's kind (social__<run>__<kind>_<stem>) names the folder
+        kind = name.split("__")[2].split("_")[0] if name.startswith("social__") and name.count("__") >= 2 else ""
+        folder = {"carousel": "carousel", "fb": "carousel_fb", "story": "stories"}.get(kind)
+        if folder and len(hit) > 1:
+            hit = [i for i in hit if Path(self.lines[i]["still"]).parent.name == folder] or hit
         pick = hit or [i for i in new if i not in self.lines_claimed]
         self.lines_claimed.update(pick)
         blocks = [dict(b) for i in pick for b in self.lines[i]["blocks"]]

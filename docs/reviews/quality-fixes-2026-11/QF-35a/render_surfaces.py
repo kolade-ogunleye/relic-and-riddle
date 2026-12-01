@@ -168,8 +168,30 @@ class AttributedSurfaces(dict):
         the first slide's; the job names each slide's rows (board_decks.slide_rows) and the rest stay with the job."""
         self.given[name] = [dict(r) for r in rows]
 
+    drawn: list | None = None   # cycle 8 (ruling V1): the job's font_engine.draw_records rows
+    drawn_seen = 0
+
+    def take_drawn(self, name: str) -> None:
+        """Cycle 8 (lander ruling V1, PANEL-INSTRUMENT-2026-12-01): the data labels drawn since the job's previous
+        surface (font_engine.draw_records: a data-face figure with its unit drawn as one string, its ink gap measured
+        over the face's cap height) become this surface's type_records[...].data_labels (panel TY4, K3). Line records
+        (TY2) are NOT built from the draw log: tracked and figure text rasterise a glyph at a time, so the log cannot
+        say which glyphs make a line; they need each renderer's own drawn-line record (queue note). A record only."""
+        if self.drawn is None:
+            return
+        rows, self.drawn_seen = self.drawn[self.drawn_seen:], len(self.drawn)
+        labels, seen = [], set()
+        for r in rows:
+            lab = r.get("data_label")
+            if lab and (lab["text"], lab["word_space_px"]) not in seen:
+                seen.add((lab["text"], lab["word_space_px"]))
+                labels.append(lab)
+        if labels:
+            self.result.setdefault("type_records", {})[name] = {"data_labels": labels}
+
     def __setitem__(self, name, rec) -> None:
         super().__setitem__(name, rec)
+        self.take_drawn(name)
         try:
             from src.refusal import omissions
         except ImportError:
@@ -338,13 +360,20 @@ def main() -> None:
         ctx = collecting() if collecting is not None else contextlib.nullcontext([])
         if board_deps is not None:
             board_deps.job_begin(name)
+        try:   # cycle 8 (ruling V1): the job's drawn lines, attributed to each surface it writes (take_drawn)
+            from src.font_engine import draw_records
+        except ImportError:
+            draw_records = None
+        drawing = draw_records() if draw_records is not None else contextlib.nullcontext(None)
         try:
-            with ctx as omitted:
+            with ctx as omitted, drawing as drawn:
+                result["surfaces"].drawn, result["surfaces"].drawn_seen = drawn, 0
                 fn()
             if omitted:
                 result.setdefault("omissions", {})[name] = [dict(r) for r in omitted]
         except Exception:  # noqa: BLE001  one failed case is recorded (both trees must fail alike), the rest render
             result["errors"][name] = traceback.format_exc()[-1200:]
+        result["surfaces"].drawn = None
         if board_deps is not None:
             board_deps.job_end(name)
         result["seconds"][name] = round(time.perf_counter() - t0, 2)

@@ -697,7 +697,8 @@ SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "graphics:with_region_line": "A",     # lane A c2: the map label's region line under the name
     "masthead:font_for": "system",
     "masthead:group_width": "system",
-    "masthead:stack_pitch": "system",    # freeze c6 M1: the stacked form's pitch, from the masthead's cap
+    # freeze c6 M1 "masthead:stack_pitch" (the stacked form's pitch) left the declared sites in freeze cycle 8: no
+    # surface type draws the stacked form (masthead.WORDMARK_FORMS, captype item 3), so no render reaches it
     "masthead:mark_geometry": "system",
     "masthead:plan": "system",
     "masthead:plan_at": "system",        # freeze cycle 5: the ruled order (plan adds the margin's longer reach)
@@ -825,8 +826,11 @@ LINE_END_WEAK = frozenset(("is", "was", "are", "were", "be", "been", "being", "a
                            "not"))
 # The accent rule as the system board states it (ledger TEXT-12: accent by archetype is a DOCUMENTED variant, one
 # rule per deck, not an accident of fit): row 13 of the board prints this line.
-ACCENT_RULE = ("accent by archetype: gold marks the payoff run on a LOCKUP (carousel cover, Reel cover, YouTube "
-               "headline, Story title) and a stated quantity anywhere (stat, CTA figure); an INTERIOR heading is bone")
+# lander ruling V10 (2026-12-01): the printed rule names every lockup the code gilds, the debate slide's heading
+# included (ACCENT_LOCKUPS; tests pin it against the lockup roles multi_format uses)
+ACCENT_LOCKUPS = ("carousel cover", "debate slide", "Reel cover", "YouTube headline", "Story title")
+ACCENT_RULE = ("accent by archetype: gold marks the payoff run on a LOCKUP (" + ", ".join(ACCENT_LOCKUPS) + ") and a "
+               "stated quantity anywhere (stat, CTA figure); an INTERIOR heading is bone")
 
 # The accent rule's own words (brand_system "Accent": the function words that open an accent line stay bone): the
 # round-7 set, unchanged by cycle 5 (a wider set would turn NO / ALL / MORE bone on a cover: a colour change no

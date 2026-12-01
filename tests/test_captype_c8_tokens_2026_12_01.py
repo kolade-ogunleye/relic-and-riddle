@@ -102,13 +102,37 @@ def test_kicker_on_its_token_at_every_scale(scale):
 
 
 @pytest.mark.parametrize("scale", [1.0, 0.92, 0.84])
-def test_debate_heading_on_display_m_and_bone(scale):
-    """TY-R5-CTA / TY-D1: the debate / CTA heading on display_m's tiers at every stack scale, and bone (row 13)."""
+def test_debate_heading_on_display_m_and_its_gold_payoff(scale):
+    """TY-R5-CTA: the debate / CTA heading on display_m's tiers at every stack scale. Lander ruling V10 (2026-12-01):
+    the debate heading is a gold LOCKUP on purpose (its payoff run gold; ACCENT_RULE lists it), so TY-D1's bone
+    heading was withdrawn."""
     rows = _rows(heading="AN ENDURING MYSTERY", two_tone=True, scale=scale)
     heads = [r for r in rows if r["name"] == "heading"]
     sizes = brand_system.role_sizes("display_m", "carousel", CW)
     assert heads and all(any(abs(r["font"].size - s) < 0.01 for s in sizes) for r in heads)
-    assert all(tuple(r["fill"][:3]) == tuple(brand.BONE[:3]) for r in heads)
+    assert any(tuple(r["fill"][:3]) == tuple(brand.GOLD[:3]) for r in heads)
+
+
+def test_the_printed_accent_rule_names_every_lockup_the_carousel_gilds():
+    """Lander ruling V10: brand_system.ACCENT_RULE (printed on the board's row 13) names each carousel renderer that
+    sets its heading as a two-tone lockup (_slide_text two_tone=True): the cover and the debate slide."""
+    import ast
+    import inspect
+
+    from src import multi_format
+    tree = ast.parse(inspect.getsource(multi_format))
+    gilded = set()
+    for fn in ast.walk(tree):
+        if isinstance(fn, ast.FunctionDef):
+            for call in ast.walk(fn):
+                if (isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "_slide_text"
+                        and any(k.arg == "two_tone" and isinstance(k.value, ast.Constant) and k.value.value is True
+                                for k in call.keywords)):
+                    gilded.add(fn.name)
+    names = {"_render_cover": "carousel cover", "_render_debate": "debate slide"}
+    assert gilded == set(names), gilded
+    for fn in gilded:
+        assert names[fn] in brand_system.ACCENT_LOCKUPS and names[fn] in brand_system.ACCENT_RULE
 
 
 def test_cover_lockup_keeps_its_gold_payoff():

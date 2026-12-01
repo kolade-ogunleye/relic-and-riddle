@@ -1392,6 +1392,11 @@ def test_r4_cohesive_fact_wrap(richat):
     for size in (TALL, WIDE):
         for c in (RICHAT_LONG, RICHAT_LONG_NODATE):
             fl = lines_of(richat_myth(richat, c, size=size), "fact")
+            if size == TALL and c is RICHAT_LONG_NODATE:
+                # freeze cycle 8 (captype item 2, 2026-12-01): no line ends on a conjunction (THE IMPACT THEORY / WAS
+                # DISPROVED / WHEN SUSPECTED / COESITE ...): the trade of a parted SUSPECTED / COESITE for no WHEN end
+                assert not any(ln.split()[-1] in ("WHEN", "AND", "OR", "BUT") for ln in fl[:-1]), fl
+                continue
             if size == TALL and c is RICHAT_LONG:
                 # QF-24: on the organic 735 px measure the five lines at the 76 px floor split IMPACT THEORY /
                 # DISPROVED (no four-line break fits at 76; test_r2_myth_fit_steps_down_for_a_weak_end). Recorded.

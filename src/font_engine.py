@@ -136,6 +136,14 @@ class FeaturedFont(ImageFont.FreeTypeFont):
 
     def getmask2(self, text, mode="", direction=None, features=None, language=None, stroke_width=0, anchor=None,
                  ink=0, start=None, *args, **kwargs):
+        got = self._getmask2(text, mode, direction, features, language, stroke_width, anchor, ink, start,
+                             *args, **kwargs)
+        if getattr(_DRAWS, "on", False) and isinstance(text, str) and text.strip() and not stroke_width:
+            _record_draw(self, text, got)
+        return got
+
+    def _getmask2(self, text, mode="", direction=None, features=None, language=None, stroke_width=0, anchor=None,
+                  ink=0, start=None, *args, **kwargs):
         role = getattr(self, "_rr_role", None)
         if role is not None:   # freeze cycle 8 (captype item 2): a role's font is checked at every draw
             from .brand_system import check_type
@@ -149,6 +157,91 @@ class FeaturedFont(ImageFont.FreeTypeFont):
             return self._span_mask(text, mode, features, stroke_width, anchor, start)
         return super().getmask2(text, mode, direction, list(resolve_features(text, features)), language,
                                 stroke_width, anchor, ink, start, *args, **kwargs)
+
+
+# Freeze cycle 8 (captype; lander ruling V1, PANEL-INSTRUMENT-2026-12-01): the renderer's own record of what it drew, so
+# the panel measures TY2 (line ends) and TY4 (data-label word space) instead of judging them. Off unless a caller opens
+# draw_records(); every still surface rasterises its text here (FeaturedFont.getmask2), so one hook records every line
+# drawn: its text, its role (role_font) or face and size, and for a data-face label its measured word space.
+_DRAWS = threading.local()
+
+
+@contextmanager
+def draw_records():
+    """Collect the text lines drawn inside the block: yields the list, each {"text", "role", "face", "px",
+    "data_label": {text, word_space_px, cap_px, word_space_cap} | None}. A record only: nothing drawn changes."""
+    was_on, was = getattr(_DRAWS, "on", False), getattr(_DRAWS, "rows", None)
+    _DRAWS.on, _DRAWS.rows = True, []
+    try:
+        yield _DRAWS.rows
+    finally:
+        _DRAWS.on, _DRAWS.rows = was_on, was
+
+
+def _record_draw(font, text: str, got) -> None:
+    rows = getattr(_DRAWS, "rows", None)
+    if rows is None:
+        return
+    role = getattr(font, "_rr_role", None)
+    row = {"text": text, "role": role[0] if role else None, "face": str(getattr(font, "_rr_family", "") or ""),
+           "px": round(float(getattr(font, "size", 0) or 0), 2), "data_label": None}
+    try:
+        if data_face(font) and unit_spaces(text):
+            row["data_label"] = _data_label_space(font, text, got)
+    except Exception:  # noqa: BLE001  a record only: a measure that fails records nothing
+        row["data_label"] = None
+    if not rows or rows[-1]["text"] != text or rows[-1]["px"] != row["px"]:   # a halo or shadow pass draws it again
+        rows.append(row)
+
+
+def _record_run_label(text: str, font, placed, raster_features) -> None:
+    """draw_run's glyph path (a data label whose unit space is closed): the widest gap between consecutive glyph INK
+    boxes is its figure-to-unit space, over the face's cap height."""
+    rows = getattr(_DRAWS, "rows", None)
+    xs = []
+    for position, char, raster_font in placed:
+        mask, (ox, _) = raster_font.getmask2(char, anchor="ls", features=raster_features)
+        bb = mask.getbbox()
+        if bb:
+            xs.append((position[0] + ox + bb[0], position[0] + ox + bb[2]))
+    xs.sort()
+    if rows is None or len(xs) < 2:
+        return
+    gap = max(max(0, b0 - a1) for (_, a1), (b0, _) in zip(xs, xs[1:]))
+    box = font.getbbox("H")
+    cap = float(box[3] - box[1]) or 1.0
+    rows.append({"text": text, "role": None, "face": str(getattr(font, "_rr_family", "") or ""),
+                 "px": round(float(getattr(font, "size", 0) or 0), 2),
+                 "data_label": {"text": text, "word_space_px": round(float(gap), 2), "cap_px": round(cap, 2),
+                                "word_space_cap": round(gap / cap, 3)}})
+
+
+def _data_label_space(font, text: str, got) -> dict | None:
+    """The drawn ink gap between a data label's figure and its unit (the widest blank column run inside the mask
+    that holds a unit space), over the face's cap height."""
+    from PIL import Image
+    mask = got[0] if isinstance(got, tuple) else got
+    im = Image.Image()._new(mask)
+    w, h = im.size
+    if not w or not h:
+        return None
+    px = im.load()
+    ink = [any(px[x, y] > 64 for y in range(h)) for x in range(w)]
+    runs, x = [], 0
+    while x < w:
+        if not ink[x]:
+            a = x
+            while x < w and not ink[x]:
+                x += 1
+            if a > 0 and x < w:
+                runs.append(x - a)
+        x += 1
+    if not runs:
+        return None
+    box = font.getbbox("H")
+    cap = float(box[3] - box[1]) or 1.0
+    gap = float(max(runs))
+    return {"text": text, "word_space_px": round(gap, 2), "cap_px": round(cap, 2), "word_space_cap": round(gap / cap, 3)}
 
 
 @dataclass(frozen=True)
@@ -817,6 +910,8 @@ def draw_run(draw, xy, text: str, font, fill, anchor="la", tracking=0, stroke=0,
                       features=raster_features)
     boxes = [draw.textbbox(position, char, font=raster_font, anchor="ls", stroke_width=stroke,
                            features=raster_features) for position, char, raster_font in placed]
+    if getattr(_DRAWS, "on", False) and unit_spaces(text) and data_face(font):
+        _record_run_label(text, font, placed, raster_features)
     return (math.floor(min(box[0] for box in boxes)), math.floor(min(box[1] for box in boxes)),
             math.ceil(max(box[2] for box in boxes)), math.ceil(max(box[3] for box in boxes)))
 

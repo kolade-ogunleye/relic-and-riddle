@@ -2801,12 +2801,10 @@ class MultiFormatGenerator:
             y += ch if j == 0 else round(ch * brand_system.SPEC["lead.display"])
             x = 0
             for text, role in line_runs:
-                # freeze cycle 8 (captype item 2, panel 9 TY-D1): the payoff accent is a LOCKUP's (the cover); the
-                # debate / CTA heading is an interior heading (row 13): bone, but for a stated quantity's run
-                gold = role == FIGURE_ROLE or (role in GOLD_ROLES and getattr(font_h, "_rr_role", ("",))[0]
-                                               == "display_xl")
+                # lander ruling V10 (2026-12-01): the debate slide's heading is a gold LOCKUP on purpose (its payoff run
+                # gold, brand_system.ACCENT_RULE lists it); captype item 2's bone debate heading was withdrawn
                 rows.append({"name": "heading", "text": text, "font": font_h,
-                             "fill": brand.GOLD if gold else brand.BONE, "y": y, "x": x})
+                             "fill": brand.GOLD if role in GOLD_ROLES else brand.BONE, "y": y, "x": x})
                 x += round(d.textlength(text + " ", font=font_h))
         if body.strip():
             # cycle 0 round 4: on a content slide the body keeps the deck's one body size (TYPE carousel body): the

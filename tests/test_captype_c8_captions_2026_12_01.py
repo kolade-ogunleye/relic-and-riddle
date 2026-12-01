@@ -254,3 +254,41 @@ def test_wide_bursts_rarely_end_inside_a_phrase_on_real_narration():
                 continue
             total += bool(vc.never_end_end(flat[k]) or vc.noun_phrase_cut(flat, k) is not None or vc._dangles(flat[k]))
     assert total <= 2
+
+
+def test_the_renderer_records_drawn_lines_and_data_label_spaces():
+    """Lander ruling V1 (PANEL-INSTRUMENT-2026-12-01): every still line drawn is recorded (font_engine.draw_records, the
+    one rasteriser), and a data-face label's figure-to-unit ink gap is measured over its cap height (TY4, K3)."""
+    from PIL import Image, ImageDraw
+
+    from src import brand, font_engine, typography
+    face = typography.get_font(brand.active().font("data"), 40)
+    with font_engine.draw_records() as rows:
+        d = ImageDraw.Draw(Image.new("RGB", (600, 120)))
+        d.text((10, 10), "100 KM", font=face)
+        d.text((10, 60), "2019 CC", font=face)
+    texts = [r["text"] for r in rows]
+    assert "100 KM" in texts and "2019 CC" in texts
+    lab = next(r["data_label"] for r in rows if r["text"] == "100 KM")
+    assert lab and 0 < lab["word_space_cap"] <= 0.5 and lab["cap_px"] > 0
+    assert next(r["data_label"] for r in rows if r["text"] == "2019 CC") is None
+    assert not getattr(font_engine._DRAWS, "on", False)     # off outside the block
+
+
+def test_caption_lines_carry_their_last_resort_flag(tmp_path):
+    """Ruling V1: row07_captions_cps.json bursts[].lines[].last_resort, from the composer's own record: the rows the
+    construction recorded (a one-word row for the dwell) are flagged, the clean ones are not."""
+    import sys
+    sys.path.insert(0, str(ROOT / "docs" / "reviews" / "freeze-system-2026-11-15"))
+    import board_evidence
+    d = json.loads((FIX / "amber_caption_words.json").read_text(encoding="utf-8"))
+    comp = vc.VideoComposer()
+    ass = comp.build_subtitles([dict(w) for w in d["words"]], tmp_path / "c.ass", emphasis=d["emphasis_words"],
+                               first_frame_whole=vc.CAPTION_FIRST_FRAME_WHOLE_S)
+    rates = board_evidence.caption_rates(d["words"], ass.read_text(encoding="utf-8"), comp.last_reading_rate)
+    lines = [ln for b in rates["bursts"] for ln in b["lines"]]
+    assert lines and all("last_resort" in ln for ln in lines)
+    lone = comp.last_reading_rate["clip_size"]["construct"]["lone_row_for_dwell"]
+    flagged = [b for b in rates["bursts"] if any(ln["last_resort"] for ln in b["lines"])]
+    assert len(flagged) >= len(lone)
+    assert any(not ln["last_resort"] for ln in lines)

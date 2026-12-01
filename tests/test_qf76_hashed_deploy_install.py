@@ -5,7 +5,12 @@ staged wheels with no PyPI fallback. The Pester suite (deployment/windows/tests)
 checks keep the wiring in CI, which has no Windows job yet (QF-75)."""
 import re
 import shutil
+import tomllib
 from pathlib import Path
+
+from packaging.utils import canonicalize_name
+
+from scripts import check_lock
 
 ROOT = Path(__file__).resolve().parent.parent
 WINDOWS = ROOT / "deployment" / "windows"
@@ -67,6 +72,49 @@ def test_a_hash_uv_lock_does_not_hold_is_a_disagreement(tmp_path):
     first = re.search(r"--hash=sha256:[0-9a-f]{64}", text[text.index("\npillow==13.0.0"):]).group(0)
     lock.write_text(text.replace(first, "--hash=sha256:" + "0" * 64, 1), "utf-8")
     assert any("pillow==13.0.0 lists a hash uv.lock does not hold" in p for p in _problems(root))
+
+
+def _drop_entry(text: str, name: str) -> str:
+    """requirements.lock without the entry for ``name`` (its pin line and its hash continuation lines)."""
+    out, skipping = [], False
+    for line in text.splitlines(keepends=True):
+        if not line.startswith((" ", "\t")):
+            skipping = line.lower().startswith(name + "==")
+        if not skipping:
+            out.append(line)
+    return "".join(out)
+
+
+def test_a_lock_entry_removed_is_a_disagreement(tmp_path):
+    """Review O2: a transitive package dropped from requirements.lock (pip --no-deps would install without it)."""
+    for name in ("requirements.txt", "pyproject.toml", "uv.lock"):
+        (tmp_path / name).write_bytes((ROOT / name).read_bytes())
+    original = (ROOT / "requirements.lock").read_text("utf-8")
+    trimmed = _drop_entry(original, "aiosignal")
+    assert trimmed != original and "aiosignal==" not in trimmed
+    (tmp_path / "requirements.lock").write_text(trimmed, encoding="utf-8", newline="\n")
+    problems = check_lock.lock_problems(tmp_path)
+    assert any("aiosignal" in p and "does not hold it" in p for p in problems), problems
+    assert check_lock.main(["check_lock.py", str(tmp_path)]) == 1
+
+
+def test_a_lock_entry_production_does_not_need_is_a_disagreement(tmp_path):
+    for name in ("requirements.txt", "pyproject.toml", "uv.lock"):
+        (tmp_path / name).write_bytes((ROOT / name).read_bytes())
+    lock = tomllib.loads((ROOT / "uv.lock").read_text("utf-8"))
+    needed = check_lock.production_closure(lock)
+    extra = next(p for p in lock["package"] if canonicalize_name(p["name"]) not in needed and "virtual" not in p.get("source", {}))
+    hashes = " ".join(f"--hash={a['hash']}" for a in extra.get("wheels", [])[:1])
+    (tmp_path / "requirements.lock").write_text((ROOT / "requirements.lock").read_text("utf-8")
+                                                + f"{extra['name']}=={extra['version']} {hashes}\n", encoding="utf-8", newline="\n")
+    problems = check_lock.lock_problems(tmp_path)
+    assert any(canonicalize_name(extra["name"]) in p and "do not reach" in p for p in problems), problems
+
+
+def test_the_production_closure_is_exactly_the_committed_lock():
+    lock = tomllib.loads((ROOT / "uv.lock").read_text("utf-8"))
+    entries, _ = check_lock.hashed_lock(ROOT / "requirements.lock")
+    assert {n: v for n, (v, _) in entries.items()} == check_lock.production_closure(lock)
 
 
 def test_ci_fails_when_the_lock_differs_from_its_export():

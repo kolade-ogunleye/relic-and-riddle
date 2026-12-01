@@ -5040,6 +5040,35 @@ def line_faults(plan: CardPlan) -> list[dict[str, Any]]:
     return out
 
 
+def card_line_records(plan: CardPlan) -> list[dict[str, Any]]:
+    """Freeze cycle 8 round 2 (captype C4, panel ruling V1): every drawn field of the card as one block, its rows top to
+    bottom (drawn_text "<field>_<row>"): a row end the card's break search kept as a fault (line_faults: no break of its
+    search clears it above the field's floor) is flagged last resort, and so is the chapter title's recorded
+    conjunction end (plan.meta anchors conjunction_end_last_resort). The plan actually drawn only (_emit_graphic,
+    render_hook_frame), never a trial plan."""
+    from . import line_policy
+    fields: dict[str, list[tuple[int, str]]] = {}
+    for key, text in plan.drawn_text.items():
+        m = _FIELD_ROW.fullmatch(str(key))
+        if m and str(text).strip():
+            fields.setdefault(m.group(1), []).append((int(m.group(2)), str(text)))
+        elif str(text).strip():
+            fields.setdefault(str(key), []).append((0, str(text)))
+    conj = bool(((plan.meta or {}).get("anchors") or {}).get("conjunction_end_last_resort"))
+    out = []
+    for field, rows in fields.items():
+        lines = [t for _k, t in sorted(rows)]
+        kept = line_policy.fault_lines(line_policy.violations(lines) if len(lines) > 1 else [])
+        flags = [i in kept or (conj and field == "title" and i < len(lines) - 1) for i in range(len(lines))]
+        out.append(line_policy.line_block(field, lines, flags))
+    return out
+
+
+def _publish_card_lines(plan: CardPlan, out: Path) -> None:
+    from . import line_policy
+    line_policy.publish_lines(Path(out).name, blocks=card_line_records(plan))
+
+
 def _design_record(plan: CardPlan, poster: str) -> dict[str, Any]:
     rec: dict[str, Any] = {
         "kind": plan.kind, "version": VERSION, "width": plan.width, "height": plan.height, "seconds": plan.seconds,
@@ -5060,6 +5089,7 @@ def _design_record(plan: CardPlan, poster: str) -> dict[str, Any]:
     faults = line_faults(plan)
     if faults:   # freeze cycle 5 (TEXT): a line end the search could not clear is on the card's own record
         rec["line_faults"] = faults
+    rec["line_records"] = card_line_records(plan)   # freeze cycle 8 round 2 (captype C4): the drawn lines per field
     if plan.kind == "mythfact":
         rec.update(never_first=True, min_seconds=m["min_seconds"], source_omitted=m["source_omitted"],
                    quality_notes=list(m.get("quality_notes") or []), source_host_raw=m.get("source_host_raw"))
@@ -5079,6 +5109,7 @@ def _emit_graphic(plan: CardPlan, out: Path) -> Path:
     _encode((frame_at(plan, i) for i in range(plan.frames)), out, plan.frames, plan.width, plan.height)
     s["design"].write_text(json.dumps(_design_record(plan, "last"), indent=1, ensure_ascii=False), encoding="utf-8",
                            newline="\n")
+    _publish_card_lines(plan, out)
     return out
 
 
@@ -5158,6 +5189,7 @@ def render_hook_frame(spec: HookFrame, sheet: dict, out_dir: Path, *,
         frame0.convert("RGB").save(s["jpg"], quality=90)
         s["design"].write_text(json.dumps(_design_record(plan, "first"), indent=1, ensure_ascii=False),
                                encoding="utf-8", newline="\n")
+        _publish_card_lines(plan, out)
         return out
     except CardRefused as e:
         _refuse("hook", out, e)

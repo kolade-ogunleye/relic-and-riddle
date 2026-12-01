@@ -917,6 +917,18 @@ def held_layout(text: str, width: int, height: int, *, credits: bool = False,
     return text, lay, seconds, rec
 
 
+def _publish_end_lines(name: str, lay: dict[str, Any] | None, text: str, refused: Any = ()) -> None:
+    """Freeze cycle 8 round 2 (captype C4, panel ruling V1): the card's drawn share lines as one block (a line its
+    tier kept as a fault, lay["line_faults"], flagged last resort) to the panel board's collector
+    (line_policy.line_records; nothing when it is closed). The lines the frames draw, never a trial layout."""
+    from . import line_policy
+    if not lay or not lay.get("lines") or "share" in (refused or ()):
+        return
+    lines = [" ".join(ln) for ln in lay["lines"] if ln]
+    kept = line_policy.fault_lines(lay.get("line_faults"))
+    line_policy.publish_lines(name, blocks=[line_policy.line_block("share", lines, [i in kept for i in range(len(lines))])])
+
+
 def frames(last: Image.Image, share: str, stats: dict[str, Any] | None = None, *, slot_frames: bool = False,
            credits: bool = False, handoff: bool = True, room: float | None = None) -> Iterator[Image.Image]:
     """The card's frames (RGB, FPS) over the narration's last frame: WIDTHxHEIGHT when `last` is upright, the 16:9
@@ -1063,6 +1075,7 @@ def frames(last: Image.Image, share: str, stats: dict[str, Any] | None = None, *
     if "credits" in refused_lines:
         credits_plate = None
     done = share_done(len(word_plates))   # the last word has risen
+    _publish_end_lines("endscreen" if landscape else "endcard", lay, text, refused_lines)
     if stats is not None:
         stats.update(dim_in=round(dim_in, 3))
         stats.update(dim=dim, box=[round(v, 1) for v in lay["box"]], share_lines=[" ".join(ln) for ln in lay["lines"]],
@@ -1343,6 +1356,7 @@ def loop_bridge(last: Image.Image, first: Image.Image, share: str,
                 vals = [v for v in (p.measure(frame) for p in plates) if v is not None]
                 stats["contrast"] = min(vals) if vals else None
         yield frame
+    _publish_end_lines("bridge", lay, text)
     if stats is not None:
         steps.append(abs(mean_lstar(first) - prev_l))   # the bridge's last frame -> the Reel's frame 0
         stats["mad_last"] = round(float(np.abs(np.asarray(frame, np.float32) - np.asarray(b_img, np.float32)).mean()), 2)

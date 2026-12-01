@@ -111,3 +111,34 @@ def test_a_carousel_stat_slide_records_heading_body_and_its_figure_lockup(tmp_pa
     assert blocks["heading"]["lines"] and blocks["body"]["lines"]
     assert len(blocks["stat"]["lines"]) == 1 and "20,000" in blocks["stat"]["lines"][0]
     assert " ".join(blocks["body"]["lines"]) == card["body"]
+
+
+def test_a_card_records_every_drawn_field_once_with_its_kept_ends_flagged():
+    import tests.test_freeze_cards_2026_11_04 as F
+    from src import design_cards as dc
+    plan = F.plan_myth()
+    blocks = dc.card_line_records(plan)
+    rows = {}
+    for key, text in plan.drawn_text.items():
+        m = dc._FIELD_ROW.fullmatch(str(key))
+        if m and str(text).strip():
+            rows.setdefault(m.group(1), []).append(str(text))
+    for field, lines in rows.items():
+        blk = next(b for b in blocks if b["role"] == field)
+        assert len(blk["lines"]) == len(lines) and len(blk["last_resort"]) == len(lines)
+        assert [i for i, f in enumerate(blk["last_resort"]) if f] == sorted(
+            line_policy.fault_lines(line_policy.violations(blk["lines"]) if len(lines) > 1 else []))
+    with line_policy.line_records() as got:
+        dc._publish_card_lines(plan, Path("graphic_mythfact_01.mp4"))
+    assert got == [{"still": "graphic_mythfact_01.mp4", "blocks": blocks}]
+
+
+def test_the_end_card_publishes_its_share_lines_when_the_board_collects():
+    from src import end_card
+    last = Image.new("RGB", (1080, 1920), (70, 70, 70))
+    with line_policy.line_records() as got:
+        stats: dict = {}
+        list(end_card.frames(last, "Send this to a friend who loves a mystery.", stats))
+    share = [b for e in got for b in e["blocks"] if b["role"] == "share"]
+    assert got and got[0]["still"] == "endcard" and share
+    assert share[0]["lines"] == stats["share_lines"]

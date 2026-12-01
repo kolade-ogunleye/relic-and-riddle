@@ -880,6 +880,9 @@ def main() -> None:
                         continue
                     if plan is None:
                         continue
+                    if hasattr(dc, "card_line_records"):   # cycle 8 round 2 (ruling C4): the drawn plan's lines
+                        from src.line_policy import publish_lines
+                        publish_lines(key, blocks=dc.card_line_records(plan))
                     frames_of(key, (dc.frame_at(plan, k) for k in range(plan.frames)))
     job("cards", "cards", cards)
 

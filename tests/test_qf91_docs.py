@@ -26,6 +26,68 @@ def test_the_readme_count_is_marked_and_ci_checks_it_against_the_collection():
     assert steps.index(step) > collect                      # it reads the collection CI already made
 
 
+ENFORCED = "(startsWith(github.ref_name, 'claude/qf-ci-int') || github.ref_name == 'remediation/baseline')"
+
+
+def _steps():
+    workflow = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+    return workflow.split("\n      - ")
+
+
+def test_the_count_is_enforced_only_on_integration_and_baseline_refs():
+    """Review O3: streams never touch the README line (no merge conflicts); what ships is checked exactly."""
+    steps = _steps()
+    check = next(s for s in steps if "scripts/test_count.py --check" in s)
+    notice = next(s for s in steps if "scripts/test_count.py --notice" in s)
+    assert f"if: matrix.shard == 1 && {ENFORCED}" in check
+    assert f"if: matrix.shard == 1 && !{ENFORCED}" in notice
+    assert '"$RUNNER_TEMP/shard/collected.txt"' in notice
+
+
+def test_a_stream_ref_gets_a_notice_that_never_fails(tmp_path, monkeypatch, capsys):
+    tc = _count()
+    readme = tmp_path / "README.md"
+    readme.write_text("x <!-- test-count -->1,203<!-- /test-count --> tests", encoding="utf-8")
+    monkeypatch.setattr(tc, "README", readme)
+    out = tmp_path / "collected.txt"
+    out.write_text("5000 tests collected in 9.9s\n", encoding="utf-8")
+    assert tc.main(["--notice", str(out)]) == 0
+    printed = capsys.readouterr().out
+    assert printed.startswith("::notice") and "collected 5,000; README says 1,203" in printed
+    assert "1,203" in readme.read_text(encoding="utf-8")          # nothing written
+
+
+def test_write_refuses_on_windows_without_a_collection_file(tmp_path, monkeypatch, capsys):
+    tc = _count()
+    readme = tmp_path / "README.md"
+    readme.write_text("x <!-- test-count -->1,203<!-- /test-count --> tests", encoding="utf-8")
+    monkeypatch.setattr(tc, "README", readme)
+    monkeypatch.setattr(tc, "collect", lambda: pytest.fail("collected on the local machine"))
+    monkeypatch.setattr(tc.sys, "platform", "win32")
+    assert tc.main(["--write"]) == 2
+    assert "shard-1/collected.txt" in capsys.readouterr().out
+    assert "1,203" in readme.read_text(encoding="utf-8")
+    out = tmp_path / "collected.txt"
+    out.write_text("5000 tests collected in 9.9s\n", encoding="utf-8")
+    assert tc.main(["--write", str(out)]) == 0                  # a CI collection file is accepted on Windows
+    assert "5,000" in readme.read_text(encoding="utf-8")
+    monkeypatch.setattr(tc.sys, "platform", "linux")
+    monkeypatch.setattr(tc, "collect", lambda: "4242 tests collected in 1s\n")
+    assert tc.main(["--write"]) == 0                            # CI's own platform may collect itself
+    assert "4,242" in readme.read_text(encoding="utf-8")
+
+
+def test_the_check_failure_names_the_ci_artifact(tmp_path, monkeypatch, capsys):
+    tc = _count()
+    readme = tmp_path / "README.md"
+    readme.write_text("x <!-- test-count -->1,203<!-- /test-count --> tests", encoding="utf-8")
+    monkeypatch.setattr(tc, "README", readme)
+    out = tmp_path / "collected.txt"
+    out.write_text("5000 tests collected in 9.9s\n", encoding="utf-8")
+    assert tc.main(["--check", str(out)]) == 1
+    assert "--write <collected.txt from this CI run's shard-1 artifact" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("text, expected", [
     ("a.py::t\n\n4242 tests collected in 12.30s\n", 4242),
     ("1 test collected in 0.1s", 1),

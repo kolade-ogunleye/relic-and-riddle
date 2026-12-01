@@ -2,13 +2,20 @@
 scripts/test_count.py
 =====================
 The README's test count is the suite's own (QF-91): the number between the README's test-count markers must equal
-what `pytest --collect-only -q` collects on CI's Linux runner (Windows collects a few Windows-only tests more). CI
-checks it on the collection it already makes for its shards; write it from that collection (the shard artifact).
+what `pytest --collect-only -q` collects on CI's Linux runner (Windows collects a few Windows-only tests more).
 
-    python scripts/test_count.py --check [COLLECTED]    # COLLECTED: saved `pytest --collect-only -q` output
-    python scripts/test_count.py --write [COLLECTED]    # rewrite the README's number
+CI checks it on the collection it already makes for its shards, and enforces it only where the README ships: the
+integration CI refs (claude/qf-ci-int*) and remediation/baseline. A stream ref gets a notice (--notice) and leaves
+the README's line alone, so parallel streams never conflict on it and no merge has to add their counts up. The
+lander writes the number in each integration merge commit from that integration CI run's collection (the shard-1
+artifact's collected.txt):
 
-Without COLLECTED the suite is collected here (no test runs). Exit status 1 when the numbers differ.
+    python scripts/test_count.py --check COLLECTED      # COLLECTED: saved `pytest --collect-only -q` output
+    python scripts/test_count.py --notice COLLECTED     # a GitHub notice with both numbers; never fails
+    python scripts/test_count.py --write COLLECTED      # rewrite the README's number
+
+Without COLLECTED the suite is collected here (no test runs). --write refuses that on Windows, whose collection is
+not CI's. Exit status 1 when the numbers differ (--check), 2 when --write is refused.
 """
 
 import argparse
@@ -21,6 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 README = ROOT / "README.md"
 MARKER = re.compile(r"<!-- test-count -->([\d,]+)<!-- /test-count -->")
 COLLECTED = re.compile(r"^(?:(\d+)/)?(\d+) tests? collected")
+FROM_CI = "collected.txt from this CI run's shard-1 artifact (shard-1/collected.txt)"
 
 
 def collected(text: str) -> int:
@@ -52,7 +60,11 @@ def main(argv: list[str]) -> int:
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--write", action="store_true")
+    mode.add_argument("--notice", action="store_true")
     args = ap.parse_args(argv)
+    if args.write and not args.collected and sys.platform == "win32":
+        print(f"--write needs {FROM_CI}: Windows collects Windows-only tests that CI's Linux runner does not.")
+        return 2
     text = Path(args.collected).read_text(encoding="utf-8") if args.collected else collect()
     count = collected(text)
     readme = README.read_text(encoding="utf-8")
@@ -61,8 +73,13 @@ def main(argv: list[str]) -> int:
         print(f"README.md: {count:,} tests")
         return 0
     stated = readme_count(readme)
+    if args.notice:
+        print(f"::notice title=README test count::collected {count:,}; README says {stated:,} "
+              f"(enforced on the integration and baseline refs; the lander writes it at the integration merge)")
+        return 0
     if stated != count:
-        print(f"README.md says {stated:,} tests; the suite collects {count:,}. Run: python scripts/test_count.py --write")
+        print(f"README.md says {stated:,} tests; the suite collects {count:,}. "
+              f"Run: python scripts/test_count.py --write <{FROM_CI}>")
         return 1
     print(f"README.md's test count matches the suite: {count:,}")
     return 0

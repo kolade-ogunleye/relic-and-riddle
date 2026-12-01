@@ -663,6 +663,7 @@ class ScaleBar:
     secondary: ScaleUnit | None
     length: float
     km_per_deg_lat: float
+    air: float = 12.0   # SCALE_LABEL_AIR; freeze cycle 8 (maps16): a map's bar takes scale_label_air(width)
 
     @property
     def value(self) -> float:
@@ -682,7 +683,7 @@ class ScaleBar:
 
     def one_unit(self) -> "ScaleBar":
         """The same bar with its primary unit alone."""
-        return ScaleBar(self.primary, None, self.primary.px, self.km_per_deg_lat)
+        return ScaleBar(self.primary, None, self.primary.px, self.km_per_deg_lat, self.air)
 
     def __getitem__(self, key: str) -> float | str | ScaleUnit | None:
         """Read access by the keys of the dict it replaced ("value", "unit", "px", "label", "secondary",
@@ -701,8 +702,18 @@ SCALE_SHORT_MIN_PX = 40.0            # px: the shorter end tick at least this fa
 SCALE_LABEL_HOLD = 0.6               # and at least this share of its label's width (round 6 review)
 
 
+def scale_label_air(width: int) -> float:
+    """Freeze cycle 8 (maps16, panel 9 TY-A1: the figures' held plates covered the bar and the tick they name): the
+    px from a map's or route's bar line to its figures, so the figures' known ground (GroundCalm, ground_reach) stands
+    clear of the bar's line and end ticks, which are then drawn over it, never under a figure's ground or plate.
+    At least SCALE_LABEL_AIR."""
+    half = SCALE_LINE_W / 2 + SCALE_CASE_W
+    reach = LABEL_GROUND_RING * max(1.0, width / 960)
+    return float(max(SCALE_LABEL_AIR, math.ceil(reach + SCALE_TICK + SCALE_CASE_W - half)))
+
+
 def scale_bar(lat: float, px_per_deg_lat: float, narration: str, max_px: float | None = None,
-              bar_range: tuple[float, float] = SCALE_RANGE_TALL) -> ScaleBar:
+              bar_range: tuple[float, float] = SCALE_RANGE_TALL, air: float | None = None) -> ScaleBar:
     """The map's dual-unit scale bar (round 7, coordinator R1 and R2). The primary unit is the one the narration
     speaks, KM where it speaks none. The primary is the longest 1-2-5 length (SCALE_STEPS) no longer than the
     range's top (and `max_px`, a route's ceiling ladder) that holds its own label, and the bar is that long (under
@@ -746,9 +757,9 @@ def scale_bar(lat: float, px_per_deg_lat: float, narration: str, max_px: float |
         if not holds(v2, u2):
             break                    # every shorter one is shorter still: no readable secondary
         return ScaleBar(ScaleUnit(v1, u1, round(p1, 1)), ScaleUnit(v2, u2, round(p2, 1)), round(p1, 1),
-                        round(km_per_deg, 3))
+                        round(km_per_deg, 3), SCALE_LABEL_AIR if air is None else float(air))
     log.info("Scale bar: no %s tick reads apart from %s %s (%.0f px); drawn in one unit.", u2, _nice_text(v1), u1, p1)
-    return ScaleBar(ScaleUnit(v1, u1, round(p1, 1)), None, round(p1, 1), round(km_per_deg, 3))
+    return ScaleBar(ScaleUnit(v1, u1, round(p1, 1)), None, round(p1, 1), round(km_per_deg, 3), SCALE_LABEL_AIR if air is None else float(air))
 
 
 ROUTE_BAR_STEPS = (260, 180, 120)  # round 4 review 3: a route's scale bar, longest first, until every stop is named
@@ -803,9 +814,10 @@ def scale_bar_label_specs(bar: ScaleBar, x: float, y: float, font: FreeTypeFont,
     track = font.size * SCALE_LABEL_TRACK
     half = SCALE_LINE_W / 2 + SCALE_CASE_W
     out: list[tuple[str, str, tuple[float, float]]] = []
-    rows: list[tuple[str, ScaleUnit, float]] = [("scale", bar.primary, y - half - SCALE_LABEL_AIR)]
+    air = float(getattr(bar, "air", SCALE_LABEL_AIR))   # freeze cycle 8 (maps16): scale_label_air on a map's bar
+    rows: list[tuple[str, ScaleUnit, float]] = [("scale", bar.primary, y - half - air)]
     if bar.secondary is not None:
-        rows.append(("scale_secondary", bar.secondary, y + half + SCALE_LABEL_AIR + cap_height(font)))
+        rows.append(("scale_secondary", bar.secondary, y + half + air + cap_height(font)))
     for name, part, base in rows:
         tick = x + direction * part.px
         rel = ink_box((0.0, 0.0), part.label, font, "ls", track)
@@ -854,7 +866,34 @@ def _scale_bar_plates(rest: Image.Image, bar: ScaleBar, x: float, y: float, px: 
     if not specs:
         return []
     boost = max(label_boost(n_) for n_, _t, _xy in specs)    # freeze cycle 7 (M1): raised by the delivered frame
-    plates, rec = plan_label(rest, [(xy, text, font, "ls", track) for _n, text, xy in specs], (brand.SCALE_LINE,),
+    if boost <= 1.0:
+        # freeze cycle 8 (maps16): the figures on their known ground, by construction. Their colour is the one that
+        # stands further from the ground's median under them (SCALE_LINE, else INK: the overlay rule's dark type on a
+        # light fill), that ground calmed (or lifted) to LABEL_GROUND_RATIO; the bar's line and ticks stand outside
+        # their ring (scale_label_air) and are drawn over them (no plate or halo ever covers them)
+        import numpy as np
+
+        from .typography import contrast_ratio
+        boxes = [b_ for b_ in (ink_box(xy, text, font, "ls", track) for _n, text, xy in specs) if b_]
+        arr = np.asarray(rest.convert("RGB"))
+        px_ = [arr[max(0, int(b_[1])):max(1, int(b_[3])), max(0, int(b_[0])):max(1, int(b_[2]))].reshape(-1, 3)
+               for b_ in boxes]
+        px_ = [a_ for a_ in px_ if a_.size]
+        med = tuple(int(v) for v in np.median(np.concatenate(px_), axis=0)) if px_ else tuple(brand.INK)
+        fill = (brand.SCALE_LINE if contrast_ratio(brand.SCALE_LINE, med) >= contrast_ratio(brand.INK, med)
+                else brand.INK)
+        rows = on_known_ground(rest, lambda g: [
+            plan_text(g, xy, text, font, fill, "ls", track=track, target=GATES["contrast.place"],
+                      halo_px=SCALE_LABEL_HALO_PX, max_halo=float(tok("place.halo_max")))
+            for _n, text, xy in specs], fill)
+        if all(not p_.empty and (p_.contrast or 0.0) >= GATES["contrast.place"] for p_ in rows):
+            for p_ in rows:
+                p_.step = ("ground", 0 if fill == brand.SCALE_LINE else -1)
+            return [(name, pl) for (name, _t, _xy), pl in zip(specs, rows)]
+        log.info("Scale bar labels: short on their known ground (%s); the overlay-label rule.",
+                 ", ".join(f"{p_.contrast or 0.0:.2f}" for p_ in rows))
+    rows5 = [(xy, text, font, "ls", track) for _n, text, xy in specs]
+    plates, rec = plan_label(rest, rows5, (brand.SCALE_LINE,), extra=plate_ring_extra(rows5, rest.width),
                              target=GATES["contrast.place"] * boost, halo_px=SCALE_LABEL_HALO_PX,
                              halo_max=tok("place.halo_max"))
     if rec.get("shown") and len(plates) == len(specs):
@@ -1434,7 +1473,11 @@ def _draw_globe(im: Image.Image, globe: Image.Image | None, box: tuple[int, int,
 def draw_plate(im: Image.Image, plate: Any, alpha: float = 1.0, dy: int = 0) -> Image.Image:
     """typography.TextPlate.draw composited in the plate's own box only (round 4 review 6, 2026-11-03: draw turns
     the whole frame to RGBA and back for each plate, the larger part of a route frame's cost): the same pixels.
-    `im` (RGB) is changed in place and returned."""
+    `im` (RGB) is changed in place and returned. A map name's known ground (GroundCalm, freeze cycle 8) is drawn
+    under it first, at its alpha."""
+    ground = getattr(plate, "ground", None)
+    if ground is not None and alpha > 0 and im.mode == "RGB":
+        im = ground.draw(im, alpha, dy)
     if getattr(plate, "empty", True) or alpha <= 0 or im.mode != "RGB" or plate.glyphs is None:
         return plate.draw(im, alpha, dy)
     backing = getattr(plate, "backing", None)
@@ -1502,6 +1545,7 @@ class ReliefContext:
     marker: tuple[float, float] | None = None
     plates: tuple[tuple[float, float, float, float], ...] = ()
     wide: bool = False
+    frame_width: int = 0      # freeze cycle 8 (maps16): the frame's width, for a base name's known ground's reach
 
 
 import contextvars as _contextvars
@@ -2133,6 +2177,194 @@ def least_name_halo(ground: Image.Image, glyph: Image.Image, origin: tuple[int, 
     return MAP_NAME_HALO
 
 
+# Freeze cycle 8 (maps16; decision maps-contrast-by-construction, 2026-11-30, and REDESIGN-BY-CONSTRUCTION,
+# 2026-12-01): A KNOWN GROUND UNDER EVERY MAP NAME, BY CONSTRUCTION. A map's name is no longer rescued after the fact
+# (a halo searched for, a plate, a raised target, the map planned again): the ground it is set on is made known first.
+# Under each name's footprint (its glyphs grown by the reach of the measure's ring on the delivered frame, then eased
+# back to the relief over LABEL_GROUND_FEATHER) the ground is CALMED for a light name (each pixel brighter than the
+# name's cap is scaled down to it in linear light, hue kept: the relief's highlights and bright coasts under it go
+# quiet, the darker relief is untouched) or LIFTED for a dark one (each pixel darker than its floor is eased toward
+# BONE). Cap and floor are set so the name stands LABEL_GROUND_RATIO to its ground as drawn: a margin that survives
+# the delivery and the platform model (960 px, q70, 4:2:0) as the reader receives it. The calm is part of the name: it
+# fades in and out with it. The delivered measure (delivered_shortfalls) stays as the CHECK that the construction met
+# the 4.5 gate, never a search.
+LABEL_GROUND_RATIO = 6.0      # a name to its calmed (or lifted) ground, as drawn
+LABEL_GROUND_RING = 10        # px at the platform model's width: the measure's ring reach (typography._RING_OUTER)
+LABEL_GROUND_FEATHER = 12     # px (frame) over which the calm eases back into the relief (6 read as a pill)
+LABEL_GROUND_LIGHT = 0.18     # a fill at or over this relative luminance is a light name (calmed under), else dark
+LABEL_GROUND_LIFT_PCT = 90    # a dark name's ground is lifted at most to this percentile of its own light
+
+
+def ground_reach(width: int) -> int:
+    """The px (on a frame `width` wide) a name's known ground reaches past its glyphs: the measure's ring as the
+    platform model delivers it (LABEL_GROUND_RING px at its width, more frame px on a wider frame), plus 2."""
+    from .multi_format import PLATFORM_WIDTH
+    return int(math.ceil(LABEL_GROUND_RING * max(1.0, width / PLATFORM_WIDTH))) + 2
+
+
+def ground_cap(fill: Sequence[int], ratio: float = LABEL_GROUND_RATIO) -> tuple[bool, float]:
+    """(light, level): a light name's ground cap, or a dark name's ground floor, in relative luminance, for the name
+    in `fill` to stand `ratio` to it."""
+    from .typography import rel_luminance
+    y = rel_luminance(tuple(fill))
+    if y >= LABEL_GROUND_LIGHT:
+        return True, max(0.0, (y + 0.05) / ratio - 0.05)
+    return False, min(1.0, ratio * (y + 0.05) - 0.05)
+
+
+def _to_linear(c: Any) -> Any:
+    import numpy as np
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+def _to_srgb(c: Any) -> Any:
+    import numpy as np
+    c = np.clip(c, 0.0, 1.0)
+    return np.where(c <= 0.0031308, c * 12.92, 1.055 * np.power(c, 1 / 2.4) - 0.055)
+
+
+class GroundCalm:
+    """A name's known ground (see LABEL_GROUND_RATIO): on `size`, under the union of `marks` ((L mask array, origin)
+    each: the name's glyphs as they are drawn), grown by `reach` px and eased out over `feather` px. draw() applies it
+    at `alpha` (with the name's own fade); `box` and `alpha_mask` are its footprint."""
+
+    def __init__(self, size: tuple[int, int], marks: Sequence[tuple[Any, tuple[int, int]]], fill: Sequence[int],
+                 reach: float, feather: float = LABEL_GROUND_FEATHER, ratio: float = LABEL_GROUND_RATIO,
+                 ground: Image.Image | None = None):
+        import cv2
+        import numpy as np
+        self.fill = tuple(int(v) for v in fill[:3])
+        self.light, self.level = ground_cap(self.fill, ratio)
+        self.ratio = float(ratio)
+        grow = int(math.ceil(reach + feather)) + 1
+        marks = [(np.asarray(m), (int(o[0]), int(o[1]))) for m, o in marks]
+        marks = [(m, o) for m, o in marks if m.size and m.any()]
+        self.empty = not marks
+        self.box: tuple[int, int, int, int] = (0, 0, 0, 0)
+        self.alpha_mask: Any = None
+        if self.empty:
+            return
+        x0 = max(0, min(o[0] for _m, o in marks) - grow)
+        y0 = max(0, min(o[1] for _m, o in marks) - grow)
+        x1 = min(int(size[0]), max(o[0] + m.shape[1] for m, o in marks) + grow)
+        y1 = min(int(size[1]), max(o[1] + m.shape[0] for m, o in marks) + grow)
+        if x1 <= x0 or y1 <= y0:
+            self.empty = True
+            return
+        self.box = (x0, y0, x1, y1)
+        ink = np.zeros((y1 - y0, x1 - x0), np.uint8)
+        for m, (ox, oy) in marks:
+            ax, ay = ox - x0, oy - y0
+            sx0, sy0, dx0, dy0 = max(0, -ax), max(0, -ay), max(0, ax), max(0, ay)
+            w_, h_ = min(m.shape[1] - sx0, ink.shape[1] - dx0), min(m.shape[0] - sy0, ink.shape[0] - dy0)
+            if w_ > 0 and h_ > 0:
+                ink[dy0:dy0 + h_, dx0:dx0 + w_] |= (m[sy0:sy0 + h_, sx0:sx0 + w_] > 0).astype(np.uint8)
+        r = max(1, int(round(reach)))
+        f = max(1, int(round(feather)))
+        core = cv2.dilate(ink, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+        dist = cv2.distanceTransform((1 - core).astype(np.uint8), cv2.DIST_L2, 5)
+        self.alpha_mask = np.clip(1.0 - dist / float(f + 1), 0.0, 1.0).astype(np.float32)
+        if not self.light and ground is not None:
+            # a dark name is lifted no further than its own ground's light (LABEL_GROUND_LIFT_PCT of it under the
+            # footprint): the relief's dark bits under it come up to the fill's own level, never past it (a home name
+            # in its gold fill is not set on a bleached patch)
+            g = np.asarray(ground.crop(self.box).convert("RGB"), np.float32) / 255.0
+            yg = _to_linear(g) @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+            sel = yg[self.alpha_mask >= 1.0]
+            if sel.size:
+                self.level = min(self.level, float(np.percentile(sel, LABEL_GROUND_LIFT_PCT)))
+
+    def draw(self, im: Image.Image, alpha: float = 1.0, dy: int = 0) -> Image.Image:
+        """The calmed (or lifted) ground on `im` (RGB, changed in place and returned), at `alpha`."""
+        import numpy as np
+        if self.empty or alpha <= 0 or self.alpha_mask is None:
+            return im
+        x0, y0, x1, y1 = self.box
+        y0, y1 = y0 + int(dy), y1 + int(dy)
+        cx0, cy0, cx1, cy1 = max(0, x0), max(0, y0), min(im.width, x1), min(im.height, y1)
+        if cx1 <= cx0 or cy1 <= cy0:
+            return im
+        a = self.alpha_mask[cy0 - y0:cy1 - y0, cx0 - x0:cx1 - x0] * float(min(1.0, alpha))
+        src = np.asarray(im.crop((cx0, cy0, cx1, cy1)).convert("RGB"), np.float32) / 255.0
+        lin = _to_linear(src)
+        lum = np.array([0.2126, 0.7152, 0.0722], np.float32)
+        y = lin @ lum
+        if self.light:
+            out = lin * np.where(y > self.level, self.level / np.maximum(y, 1e-6), 1.0)[..., None]
+        else:
+            bone = _to_linear(np.asarray(brand.BONE[:3], np.float32) / 255.0)
+            yb = float(bone @ lum)
+            t = np.clip(np.where(y < self.level, (self.level - y) / np.maximum(yb - y, 1e-6), 0.0), 0.0, 1.0)
+            out = lin + (bone - lin) * t[..., None]
+        res = src + (_to_srgb(out) - src) * a[..., None]
+        if im.mode != "RGB":
+            im = im.convert("RGB")
+        im.paste(Image.fromarray(np.clip(np.rint(res * 255.0), 0, 255).astype(np.uint8), "RGB"), (cx0, cy0))
+        return im
+
+
+def plate_marks(plates: Sequence[Any]) -> list[tuple[Any, tuple[int, int]]]:
+    """(glyph mask, origin) of each drawn plate: a GroundCalm's marks."""
+    out = []
+    for p in plates:
+        if p is not None and not getattr(p, "empty", True) and getattr(p, "glyphs", None) is not None:
+            out.append((p.glyphs, (int(p.origin[0]), int(p.origin[1]))))
+    return out
+
+
+def on_known_ground(rest: Image.Image, plan: Callable[[Image.Image], Any], fill: Sequence[int],
+                    width: int | None = None) -> Any:
+    """`plan` (a ground image -> a plate, or a list of plates) run with the name's known ground under it: planned
+    once on `rest` for its glyphs, its GroundCalm made from them, then planned on the calmed ground; the first plate
+    carries the calm (`plate.ground`, drawn first by draw_plate, at the plate's own alpha)."""
+    first = plan(rest)
+    rows = first if isinstance(first, list) else [first]
+    calm = GroundCalm(rest.size, plate_marks(rows), fill, ground_reach(width or rest.width), ground=rest)
+    if calm.empty:
+        return first
+    again = plan(calm.draw(rest.copy().convert("RGB")))
+    rows2 = again if isinstance(again, list) else [again]
+    for j, p in enumerate(rows2):
+        if p is not None:
+            p.ground = calm if j == 0 else None
+    return again
+
+
+def plate_ring_extra(rows: Sequence[tuple[Any, str, Any, str, float]], width: int) -> list[Box]:
+    """Freeze cycle 8 (maps16; c7 re-review, "the plate measure at about 24 px": the ring reached past the held
+    plate's 0.35 em pad under 28.6 px and read the ground beyond it): boxes a map label's held plate must also hold
+    (typography.plan_label's `extra`), so the plate reaches the measure's whole ring as delivered (ground_reach) past
+    each row's ink, whatever the label's size."""
+    from .brand_system import tok
+    out: list[Box] = []
+    if not rows:
+        return out
+    pad = float(tok("plate.label_pad")) * float(rows[0][2].size)
+    grow = max(0.0, ground_reach(width) - pad)
+    if grow <= 0:
+        return out
+    for xy, text, font, anchor, track in rows:
+        bb = ink_box(xy, text, font, anchor, track)
+        if bb:
+            out.append((bb[0] - grow, bb[1] - grow, bb[2] + grow, bb[3] + grow))
+    return out
+
+
+def _base_known_ground(draw: ImageDraw.ImageDraw, glyph: Image.Image, origin: tuple[int, int], px: int) -> None:
+    """A name drawn into the base gets its known ground there (GroundCalm, in base px: the reach of the frame's
+    ground_reach on the resting view, from the render's ReliefContext; 0.7 of its size where none is set). The halo
+    search after it (least_name_halo) then finds none needed."""
+    import numpy as np
+    ctx = _RELIEF_CTX.get()
+    reach = (ground_reach(ctx.frame_width) * ctx.base_per_px if ctx is not None and ctx.frame_width
+             else 0.7 * px)
+    feather = LABEL_GROUND_FEATHER * (ctx.base_per_px if ctx is not None and ctx.frame_width else px / MAP_NAME_PX)
+    im = draw._image   # type: ignore[attr-defined]
+    if im.mode != "RGB":
+        return
+    GroundCalm(im.size, [(np.asarray(glyph), origin)], brand.MAP_NAME, reach, feather).draw(im)
+
+
 def _place_name(c: dict[str, Any], name: str, font, xy: tuple[float, float], ink: tuple[float, float, float, float],
                 bw: int, bh: int, label_bottom_fraction: float, final_view, final_safe, placed: list,
                 transient: list[dict[str, Any]] | None, draw: ImageDraw.ImageDraw) -> bool:
@@ -2169,6 +2401,7 @@ def _place_name(c: dict[str, Any], name: str, font, xy: tuple[float, float], ink
         # is drawn on the frames instead, only while it is wholly inside the safe box, fading out before.
         sprite = Image.new("L", (int(r - l) + 8, int(b - t) + 8), 0)
         ImageDraw.Draw(sprite).text((4 - l + x, 4 - t + y), drawable(name, font), font=font, fill=255, anchor="mm")
+        _base_known_ground(draw, sprite, (int(l - 4), int(t - 4)), font.size)   # freeze cycle 8 (maps16)
         # round 7 (review 6): its ink halo with it, as a name drawn into the base has ("GEORGIA" on Gobekli Tepe
         # 16:9 measured 1.6:1 with none, and was never recorded)
         depth = least_name_halo(draw._image, sprite, (int(l - 4), int(t - 4)), font.size, target)   # M2
@@ -2178,6 +2411,7 @@ def _place_name(c: dict[str, Any], name: str, font, xy: tuple[float, float], ink
         return True
     glyph = Image.new("L", (int(r - l) + 8, int(b - t) + 8), 0)
     ImageDraw.Draw(glyph).text((4 - l + x, 4 - t + y), drawable(name, font), font=font, fill=255, anchor="mm")
+    _base_known_ground(draw, glyph, (int(l - 4), int(t - 4)), font.size)   # freeze cycle 8 (maps16)
     # round 4: an ink halo under the name, so it is measured (and passes) on busy relief; freeze cycle 7 (M2): the
     # least that reaches the placement target on its own ground, none where it clears it unaided
     depth = least_name_halo(draw._image, glyph, (int(l - 4), int(t - 4)), font.size, target)
@@ -2599,7 +2833,7 @@ def place_steps(width: int, height: int) -> list[int]:
     from .brand_system import tok
     k = place_scale(width, height)
     top, low = round(tok("place.px") * k), round(min(PLACE_MIN_PX, tok("place.px")) * k)
-    return list(dict.fromkeys(floored(px, width, height) for px in range(top, low - 1, -2))) or [top]
+    return list(dict.fromkeys(map_floored(px, width, height) for px in range(top, low - 1, -2))) or [top]
 
 
 def site_steps(width: int, height: int) -> list[int]:
@@ -2611,7 +2845,7 @@ def site_steps(width: int, height: int) -> list[int]:
     k = place_scale(width, height)
     top = round(tok("place.px") * tok("place.site_step") * k)
     low = place_steps(width, height)[-1]
-    return list(dict.fromkeys(floored(px, width, height) for px in range(top, low - 1, -2))) or [top]
+    return list(dict.fromkeys(map_floored(px, width, height) for px in range(top, low - 1, -2))) or [top]
 
 
 def place_font(px: float) -> FreeTypeFont:
@@ -2648,7 +2882,9 @@ def place_plate_set(rest: Image.Image, labels: Sequence[Sequence[tuple[tuple[flo
     target = GATES["contrast.place"] * max(boosted)   # freeze cycle 7 (M1): raised by the delivered frame
     members = [{"ground": rest, "rows": [(xy, text, font, anchor, track) for xy, text, font, anchor in rows],
                 "colours": (brand.BONE,), "target": target, "halo_px": tok("place.halo_px"),
-                "halo_max": tok("place.halo_max")} for rows in labels]
+                "halo_max": tok("place.halo_max"),   # cycle 8 (maps16): its plate holds the measure's whole ring
+                "extra": plate_ring_extra([(xy, text, font, anchor, track) for xy, text, font, anchor in rows],
+                                          rest.width)} for rows in labels]
     planned, set_rec = plan_label_set(members) if members else ([], None)
     if set_rec and not set_rec.get("uniform"):
         log.warning("Map place labels: %s; each label keeps its own step %s.", set_rec.get("reason"),
@@ -2661,7 +2897,7 @@ def place_plate_set(rest: Image.Image, labels: Sequence[Sequence[tuple[tuple[flo
         for j, (m_, (plates_, rec_)) in enumerate(zip(members, planned)):
             if not rec_["shown"]:
                 got_ = plan_label(m_["ground"], m_["rows"], m_["colours"], target=brand.TEXT_CONTRAST,
-                                  halo_px=m_["halo_px"], halo_max=m_["halo_max"], only=("plate", 0))
+                                  halo_px=m_["halo_px"], halo_max=m_["halo_max"], only=("plate", 0), extra=m_["extra"])
                 if got_[1].get("shown"):
                     planned[j] = got_
     out = []
@@ -4273,7 +4509,7 @@ def country_outside_place(name: str, home: BoolArray | None, anchor: tuple[float
     import numpy as np
     tall = height > width
     k = 1.0 if tall else min(width / 1920, height / 1080)
-    font = get_font(brand.TEXT_FONT, floored(COUNTRY_OUT_PX * k, width, height) if px is None else px, weight=600)
+    font = get_font(brand.TEXT_FONT, map_floored(COUNTRY_OUT_PX * k, width, height) if px is None else px, weight=600)
     track = font.size * COUNTRY_TRACK
     if rows:      # two rows (lander ruling): the block's ink box, the rows a site label's step apart
         boxes = [ink_box((0.0, dy), r, font, "mm", track) for r, dy in zip(rows, country_row_offsets(rows, font))]
@@ -4372,9 +4608,9 @@ def country_spot(name: str, rings: list[list[tuple[float, float]]], home: BoolAr
     no crash). `skip_inside`: straight to the outside place (the fill measured too dark for any ink)."""
     tall = height > width
     k = 1.0 if tall else min(width / 1920, height / 1080)
-    px0 = floored((COUNTRY_PX if tall else COUNTRY_PX_WIDE) * k, width, height)
+    px0 = map_floored((COUNTRY_PX if tall else COUNTRY_PX_WIDE) * k, width, height)
     # the reduced sizes, never under the 9:16 label floor (cycle 0 round 7, F16: 24-20 px set a 14-17 px cap)
-    small = list(dict.fromkeys(px for px in (floored(p_ * k, width, height) for p_ in COUNTRY_SMALL_PX) if px < px0))
+    small = list(dict.fromkeys(px for px in (map_floored(p_ * k, width, height) for p_ in COUNTRY_SMALL_PX) if px < px0))
     if not skip_inside:
         why: list[str] = []
         got = country_name_place(name, rings, anchor, label, keep_out, width, height, px0, reasons=why)
@@ -4409,7 +4645,7 @@ def country_spot(name: str, rings: list[list[tuple[float, float]]], home: BoolAr
             log.info("Map: the country's name fits its fill at no size down to %d px; set outside it.",
                      round(COUNTRY_SMALL_PX[-1] * k))
     pole = fill_pole(rings) if rings else None
-    out_px = floored(COUNTRY_OUT_PX * k, width, height)
+    out_px = map_floored(COUNTRY_OUT_PX * k, width, height)
     out = country_outside_place(name, home, anchor, list(keep_out) + list(obstacles), width, height,
                                 pole[:2] if pole else None, land, label, ids)
     if out is None:
@@ -4433,7 +4669,7 @@ def country_spot(name: str, rings: list[list[tuple[float, float]]], home: BoolAr
     if tall and len(name.split()) > 1:
         # lander ruling (cycle 3, Port-aux-Francais: FRENCH SOUTHERN AND ANTARCTIC LANDS is wider than the Reel box at
         # the floor): two balanced rows at the floor, the same tracking and the site labels' break rules; else none
-        px2 = floored(COUNTRY_SMALL_PX[-1] * k, width, height)
+        px2 = map_floored(COUNTRY_SMALL_PX[-1] * k, width, height)
         f2 = get_font(brand.TEXT_FONT, px2, weight=600)
         tb2 = map_text_box(width, height)
         two = route_name_lines(name, f2, tb2[2] - tb2[0] - 2 * COUNTRY_OUT_AIR * k, 2, track=f2.size * COUNTRY_TRACK)
@@ -4461,6 +4697,8 @@ def country_name(rest: Image.Image, name: str, spot: CountrySpot, rings: list[li
     (logged) until it measures brand.TEXT_CONTRAST; where no ink reaches it, outside the fill on the sea
     (country_spot, skip_inside); outside, COUNTRY_OUT_FILL on a 0.9 ink halo at COUNTRY_OUT_PX."""
     import numpy as np
+
+    from .typography import contrast_ratio as _contrast_ratio
     text = name.upper()
     if spot.inside:
         font = get_font(brand.TEXT_FONT, spot.px, weight=600)
@@ -4485,11 +4723,17 @@ def country_name(rest: Image.Image, name: str, spot: CountrySpot, rings: list[li
             font = get_font(brand.TEXT_FONT, sp.px, weight=600)
             x0, y0, x1, y1 = (int(v) for v in sp.box)
             ground = np.median(arr[max(0, y0):max(1, y1), max(0, x0):max(1, x1)].reshape(-1, 3), axis=0)
-            for ink in (COUNTRY_INK, 0.65, 0.75, 0.85, 0.95, 1.0):
+            inks = (COUNTRY_INK, 0.65, 0.75, 0.85, 0.95, 1.0)
+            for ink in inks:
                 fill = (round(float(ground[0]) * (1 - ink) + brand.INK[0] * ink),
                         round(float(ground[1]) * (1 - ink) + brand.INK[1] * ink),
                         round(float(ground[2]) * (1 - ink) + brand.INK[2] * ink))
-                plate = plan_text(rest, sp.xy, text, font, fill, "mm", track=font.size * COUNTRY_TRACK, halo_px=0)
+                # freeze cycle 8 (maps16): the ink by construction, the first that stands LABEL_GROUND_RATIO to its
+                # fill's own ground (its median) as colours, else the last; then judged on its lifted ground
+                if _contrast_ratio(fill, tuple(int(v) for v in ground)) < LABEL_GROUND_RATIO and ink != inks[-1]:
+                    continue
+                plate = on_known_ground(rest, lambda g, sp=sp, font=font, fill=fill: plan_text(
+                    g, sp.xy, text, font, fill, "mm", track=font.size * COUNTRY_TRACK, halo_px=0), fill)
                 if plate.contrast is not None and plate.contrast >= need:
                     if ink > COUNTRY_INK or sp is not spot:
                         log.info("Map: the country's name in its fill at %.0f %% ink%s (%.2f:1 there).", 100 * ink,
@@ -4518,10 +4762,10 @@ def country_plates(rest: Image.Image, cn: CountryName) -> list[tuple[str, TextPl
     if not cn.rows:
         return [("country", country_plate(rest, cn))]
     font = get_font(brand.TEXT_FONT, cn.px, weight=600)
-    return [("country" if j == 0 else f"country{j}",   # freeze cycle 7 (M2): the least halo, from none
-             plan_text(rest, xy, r, font, cn.fill, "mm", track=font.size * COUNTRY_TRACK,
-                       target=boosted_target("country", brand.PLACE_TARGET), halo_px=21))
-            for j, (r, xy) in enumerate(cn.rows)]
+    rows = on_known_ground(rest, lambda g: [   # freeze cycle 8 (maps16): on its known ground; M2's least halo, from none
+        plan_text(g, xy, r, font, cn.fill, "mm", track=font.size * COUNTRY_TRACK,
+                  target=boosted_target("country", brand.PLACE_TARGET), halo_px=21) for r, xy in cn.rows], cn.fill)
+    return [("country" if j == 0 else f"country{j}", pl) for j, pl in enumerate(rows)]
 
 
 def _home_plate(rest: Image.Image, xy, text: str, font, target: float) -> TextPlate | None:
@@ -4529,9 +4773,10 @@ def _home_plate(rest: Image.Image, xy, text: str, font, target: float) -> TextPl
     it, planned to `target`; None where it does not reach it."""
     from .brand_system import tok
     from .typography import plan_label
-    plates, rec = plan_label(rest, [(xy, text, font, "mm", font.size * COUNTRY_TRACK)], (brand.BONE,),
+    rows_ = [(xy, text, font, "mm", font.size * COUNTRY_TRACK)]
+    plates, rec = plan_label(rest, rows_, (brand.BONE,),
                              target=min(target, 21.0), halo_px=tok("place.halo_px"), halo_max=tok("place.halo_max"),
-                             only=("plate", 0))
+                             only=("plate", 0), extra=plate_ring_extra(rows_, rest.width))
     return plates[0] if rec.get("shown") and plates else None
 
 
@@ -4541,8 +4786,9 @@ def country_plate(rest: Image.Image, cn: CountryName) -> TextPlate:
         got = _home_plate(rest, cn.xy, cn.text, font, boosted_target("country", brand.TEXT_CONTRAST))
         if got is not None:
             return got
-    if cn.inside:
-        return plan_text(rest, cn.xy, cn.text, font, cn.fill, "mm", track=font.size * COUNTRY_TRACK, halo_px=0)
+    if cn.inside:   # freeze cycle 8 (maps16): its fill's ground under it lifted to the margin (on_known_ground)
+        return on_known_ground(rest, lambda g: plan_text(g, cn.xy, cn.text, font, cn.fill, "mm",
+                                                         track=font.size * COUNTRY_TRACK, halo_px=0), cn.fill)
     if label_rung("country") >= HOME_OUT_PLATE_RUNG:
         # round 3 (lander ruling R3): outside its fill and short on its delivered frame on its deepest halo: the held
         # INK plate, bone on it, at the same size, at the gate (its delivered frame judges it; short there, declined)
@@ -4550,8 +4796,9 @@ def country_plate(rest: Image.Image, cn: CountryName) -> TextPlate:
         if got is not None:
             got.rung = HOME_OUT_PLATE_RUNG
             return got
-    pl = plan_text(rest, cn.xy, cn.text, font, cn.fill, "mm", track=font.size * COUNTRY_TRACK,   # M2: from none
-                   target=boosted_target("country", brand.PLACE_TARGET), halo_px=21)
+    pl = on_known_ground(rest, lambda g: plan_text(   # cycle 8: on its known ground; M2: the least halo, from none
+        g, cn.xy, cn.text, font, cn.fill, "mm", track=font.size * COUNTRY_TRACK,
+        target=boosted_target("country", brand.PLACE_TARGET), halo_px=21), cn.fill)
     pl.rung = HOME_OUT_PLATE_RUNG - 1    # outside on its halo: the held plate is the rung left (next_boosts)
     return pl
 
@@ -4670,7 +4917,7 @@ def water_labels(width: int, height: int, from_frame: Callable[[float, float], t
     import numpy as np
     tall = height > width
     k = 1.0 if tall else min(width / 1920, height / 1080)
-    font = get_font(brand.TEXT_FONT, floored(WATER_PX * k, width, height), weight=500)
+    font = get_font(brand.TEXT_FONT, map_floored(WATER_PX * k, width, height), weight=500)
     track = font.size * WATER_TRACK
     land_a = np.asarray(land, bool)
     # freeze lane A cycle 3: a sea's name is set by geography in the Reel box (map_text_box), not the 687 px column
@@ -4730,7 +4977,7 @@ def water_labels(width: int, height: int, from_frame: Callable[[float, float], t
         # round 14 (review: Canakkale 9:16 named no water, the Aegean's open water broken by its islands): the
         # name tried at WATER_SMALL_SHARE of its size before the body is left unnamed (logged)
         sizes = [(font, track)]
-        f_small = get_font(brand.TEXT_FONT, max(1, floored(WATER_PX * WATER_SMALL_SHARE * k, width, height)), weight=500)
+        f_small = get_font(brand.TEXT_FONT, max(1, map_floored(WATER_PX * WATER_SMALL_SHARE * k, width, height)), weight=500)
         if f_small.size < font.size:
             sizes.append((f_small, f_small.size * WATER_TRACK))
         for text, (font_, track_) in [(t_, s_) for s_ in sizes for t_ in texts]:
@@ -4837,6 +5084,8 @@ def water_plate(rest: Image.Image, wl: WaterLabel) -> tuple[Image.Image, "_MaskP
         return None
     floor = label_rung(key)
     need = brand.TEXT_CONTRAST
+    import numpy as np
+
     from .brand_system import scaled, tok
     from .typography import LabelBacking
 
@@ -4848,13 +5097,16 @@ def water_plate(rest: Image.Image, wl: WaterLabel) -> tuple[Image.Image, "_MaskP
                      need, f" (floor {WATER_RUNGS[floor]})" if floor else "")
         return im, plate
     if floor <= 1:
-        for alpha in ((WATER_ALPHA, 0.85, 1.0) if floor == 0 else (1.0,)):
-            im = rest.copy()
-            im.paste(brand.WATER_FILL, wl.origin, wl.mask.point(lambda v, a=alpha: int(v * a)))
-            plate = _MaskPlate(wl.name.upper(), wl.mask, wl.origin, brand.WATER_FILL, im)
-            plate.halo, plate.alpha = 0.0, alpha
-            if plate.contrast is not None and plate.contrast >= need:
-                return done(im, plate, 0 if alpha < 1.0 else 1)
+        # freeze cycle 8 (maps16): the sea's name in full WATER_FILL on its known ground (GroundCalm). WATER_ALPHA's
+        # 75 % cannot stand the margin by construction: (86, 122, 133) on SEA_TOP is 4.0:1 as drawn, so every sea
+        # name climbed the ladder from it
+        calm = GroundCalm(rest.size, [(np.asarray(wl.mask), wl.origin)], brand.WATER_FILL, ground_reach(rest.width))
+        im = calm.draw(rest.copy().convert("RGB"))
+        im.paste(brand.WATER_FILL, wl.origin, wl.mask)
+        plate = _MaskPlate(wl.name.upper(), wl.mask, wl.origin, brand.WATER_FILL, im)
+        plate.halo, plate.alpha, plate.ground = 0.0, 1.0, (None if calm.empty else calm)
+        if plate.contrast is not None and plate.contrast >= need:
+            return done(im, plate, 1)
     step = float(tok("halo.step"))
     px = max(12, round(wl.mask.height / 1.3))
     depths = sorted({round(min(MAP_NAME_HALO, j * step), 4) for j in range(1, int(MAP_NAME_HALO / step) + 2)})
@@ -4871,7 +5123,7 @@ def water_plate(rest: Image.Image, wl: WaterLabel) -> tuple[Image.Image, "_MaskP
             if plate.contrast is not None and plate.contrast >= need:
                 return done(im, plate, 3 if d >= MAP_NAME_HALO else 2)
     # the held INK plate (the overlay-label rule's plate, typography.LabelBacking): the rung no ground under it undoes
-    pad = float(tok("plate.label_pad")) * px
+    pad = max(float(tok("plate.label_pad")) * px, float(ground_reach(rest.width)))   # cycle 8: the whole ring
     x0, y0 = wl.origin
     bb = wl.mask.getbbox() or (0, 0, wl.mask.width, wl.mask.height)
     backing = LabelBacking((x0 + bb[0] - pad, y0 + bb[1] - pad, x0 + bb[2] + pad, y0 + bb[3] + pad), rest.size,
@@ -4899,6 +5151,9 @@ def water_box(w_: WaterLabel, pl: Any) -> Box:
 
 def draw_water(im: Image.Image, w_: WaterLabel, pl: Any, a_w: float) -> None:
     """A sea's name drawn on a frame (in place) at its fade `a_w`, on its rung: its plate or its halo, then its type."""
+    g = getattr(pl, "ground", None)
+    if g is not None:    # freeze cycle 8 (maps16): its known ground, at its fade
+        g.draw(im, a_w)
     b = getattr(pl, "backing", None)
     if b is not None:
         im.paste(b.draw(im, a_w))
@@ -4924,8 +5179,8 @@ NEIGHBOUR_STEP = 10               # px: the grid a neighbour's name is tried on
 
 def map_name_px(width: int, height: int) -> int:
     """A neighbour's name's px on the frame (R4): MAP_NAME_PX on 9:16, MAP_NAME_PX_WIDE scaled on 16:9."""
-    return floored(MAP_NAME_PX, width, height) if height > width else round(MAP_NAME_PX_WIDE * min(width / 1920,
-                                                                                                  height / 1080))
+    return map_floored(MAP_NAME_PX if height > width else MAP_NAME_PX_WIDE * min(width / 1920, height / 1080),
+                       width, height)
 
 
 NEIGHBOUR_PX_STEPS = (0, 2, 4, 6) # round 8 (review 5): px under map_name_px a neighbour's name may step down to fit
@@ -5275,7 +5530,7 @@ def close_neighbours(width: int, height: int, home: geo.Country | None,
             (dpx, compact_options) for dpx in NEIGHBOUR_PX_STEPS
         ]
         for dpx, row_options in attempts:
-            font = get_font(brand.TEXT_FONT, max(1, floored(px0 - dpx * k, width, height)), weight=MAP_NAME_WEIGHT)
+            font = get_font(brand.TEXT_FONT, max(1, map_floored(px0 - dpx * k, width, height)), weight=MAP_NAME_WEIGHT)
             ys_, xs_ = grids[bool(dpx)]
             for relaxed in (False,):      # round 15 (directive 2): never partly over the sea
                 for rows in row_options:
@@ -5392,16 +5647,19 @@ def neighbour_plates(rest: Image.Image, names: Sequence[NeighbourName]) -> list[
             rows_ = [((nb.xy[0], top + pitch * j), r, font, "mm", 0) for j, r in enumerate(nb.rows)]
             got, rec = plan_label(rest, rows_,
                                   (brand.MAP_NAME,), target=brand.TEXT_CONTRAST, halo_px=tok("place.halo_px"),
-                                  halo_max=tok("place.halo_max"), only=("plate", 0))
+                                  halo_max=tok("place.halo_max"), only=("plate", 0),
+                                  extra=plate_ring_extra(rows_, rest.width))
             if rec.get("shown") and got:
                 for pl in got:
                     pl.rung = NEIGHBOUR_PLATE_RUNG
                     out.append((key, pl))
                 log.info("Map: %s on the held plate (%.2f:1 as drawn).", nb.name.upper(), rec.get("contrast") or 0.0)
                 continue
-        for j, r in enumerate(nb.rows):
-            pl = _plan_thin(rest, (nb.xy[0], top + pitch * j), r, font, brand.MAP_NAME, "mm",
-                            halo_px=21, target=boosted_target(key, brand.PLACE_TARGET))
+        # freeze cycle 8 (maps16): planned on its known ground (on_known_ground): the halo search finds none needed
+        rows_pl = on_known_ground(rest, lambda g, nb=nb, top=top, pitch=pitch, font=font, key=key: [
+            _plan_thin(g, (nb.xy[0], top + pitch * j), r, font, brand.MAP_NAME, "mm", halo_px=21,
+                       target=boosted_target(key, brand.PLACE_TARGET)) for j, r in enumerate(nb.rows)], brand.MAP_NAME)
+        for pl in rows_pl:
             pl.rung = NEIGHBOUR_PLATE_RUNG - 1   # its halo: the plate is the rung left (next_boosts)
             out.append((key, pl))
     return out
@@ -5804,23 +6062,35 @@ def slide_view(frame: Image.Image) -> Image.Image:
     a reader sees it): the poster JPEG (q90, _encode), scaled to the slide's width (LANCZOS, _render_map_slide),
     saved as the slide is (CAROUSEL_JPEG) and re-encoded by the platform (platform_encode). The slide's own ground
     over it (masthead scrim, ink foot) is the slide's to judge (multi_format.map_slide_short)."""
-    from .multi_format import MultiFormatGenerator, platform_encode
+    from .multi_format import MultiFormatGenerator
     cw = MultiFormatGenerator.CAROUSEL_SIZE[0]
     w, h = frame.size
     big = _jpeg(frame, quality=90).resize((cw, round(h * cw / w)), Image.Resampling.LANCZOS)
-    return platform_encode(_jpeg(big, **MultiFormatGenerator.CAROUSEL_JPEG))
+    return platform_delivered(_jpeg(big, **MultiFormatGenerator.CAROUSEL_JPEG))   # cycle 8 (J1): at the model's size
+
+
+def platform_delivered(frame: Image.Image) -> Image.Image:
+    """`frame` as the platform model delivers it (multi_format.platform_encode's 960 px, q70, 4:2:0), at that size:
+    not scaled back to the frame's (freeze cycle 8, maps16 J1)."""
+    from .multi_format import PLATFORM_QUALITY, PLATFORM_WIDTH
+    w, h = frame.size
+    small = frame.convert("RGB").resize((PLATFORM_WIDTH, max(1, round(h * PLATFORM_WIDTH / w))),
+                                        Image.Resampling.LANCZOS)
+    return _jpeg(small, quality=PLATFORM_QUALITY, subsampling=2)
 
 
 def delivered_views(frame: Image.Image) -> list[tuple[str, Image.Image]]:
-    """(name, image) for each way a map's resting frame is delivered (see LABEL_REPLAN_MAX); the slide's view at the
-    slide's size, the others at the frame's."""
-    from .multi_format import platform_encode
+    """(name, image) for each way a map's resting frame is delivered (see LABEL_REPLAN_MAX): drawn and the delivery
+    encoder's frame at the frame's size, the platform model's at its own (platform_delivered)."""
     views = [("drawn", frame)]
     vid = _delivery_roundtrip(frame)
-    # ONE platform model for every ratio (lander ruling R1, 2026-11-29): the project's own (multi_format.platform_encode:
-    # PLATFORM_WIDTH 960 px, PLATFORM_QUALITY 70, 4:2:0, back at the frame's size), 16:9 included
-    views += ([("video", vid), ("video_platform", platform_encode(vid))] if vid is not None
-              else [("platform", platform_encode(frame))])
+    # ONE platform model for every ratio (lander ruling R1, 2026-11-29): the project's own (960 px, q70, 4:2:0), 16:9
+    # included. Freeze cycle 8 (maps16, J1): judged at the model's own size, as the reader receives it. Scaled back up
+    # to the frame first (as before), the model's blur doubled against the measure's 2-10 px ring on a 16:9 frame
+    # (1920 -> 960) but not on 9:16 (1080 -> 960): the same delivered glyphs on the same ground read 3.9 on one and
+    # 4.6 on the other (docs/reviews/maps16-c8-2026-12, "J1")
+    views += ([("video", vid), ("video_platform", platform_delivered(vid))] if vid is not None
+              else [("platform", platform_delivered(frame))])
     if frame.height > frame.width:
         views.append(("slide_platform", slide_view(frame)))
     return views
@@ -6291,7 +6561,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         if agreed is not None:
             rings.allow = agreed if rings.allow is None else rings.allow & agreed
     # the scale bar, placed after the site's and the country's words (C)
-    bar = scale_bar(site_lat, kf, narration, bar_range=scale_range(width, height))
+    bar = scale_bar(site_lat, kf, narration, bar_range=scale_range(width, height), air=scale_label_air(width))
     cname = None
     # round 15 (coordinator directive 1): the home's own name, its entity's (geo.entity_name: written out, accents
     # folded, never an initialism), and its shorter written-out forms
@@ -6389,7 +6659,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                 off = country_outside_place(form, home_site, anchor, [column, *words[:2]], width, height,
                                             None, land_f, lb, ids, over_land=True)
                 if off is not None:
-                    spot, c_text, offground = CountrySpot(off[0], off[1], floored(COUNTRY_OUT_PX * (
+                    spot, c_text, offground = CountrySpot(off[0], off[1], map_floored(COUNTRY_OUT_PX * (
                         1.0 if height > width else min(width / 1920, height / 1080)), width, height), False), form, True
                     log.info("Map: the home's name %r has no place in its ground nor on open water; set off its ground "
                              "over the land beside it, with its leader (R3).", form)
@@ -6421,7 +6691,8 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     coastline = (land_u8 - cv2.erode(land_u8, np.ones((3, 3), np.uint8))) > 0
     borders = land_borders(ids[0], width, height) if ids is not None else None
     placed: FurnitureBar | None = None
-    bar, sbl = None, _scale_layout(scale_bar(site_lat, kf, narration, bar_range=scale_range(width, height)),
+    bar, sbl = None, _scale_layout(scale_bar(site_lat, kf, narration, bar_range=scale_range(width, height),
+                                               air=scale_label_air(width)),
                                    -10_000.0, -10_000.0, 1, (-10_001.0, -10_001.0, -10_000.0, -10_000.0))
     gbox = place_globe(width, height, land_f, words)
     # round 9 (coordinator R6): on an island close-up the globe stays at rest as its locator inset (the frame is
@@ -6448,7 +6719,8 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     labels: list[dict[str, Any]] = []
     name_px = round(map_name_px(width, height) * scale / zf)   # a neighbour's name map_name_px tall on the close-up
     ctx = ReliefContext(base_per_px=scale / zf, marker=to_base(*anchor),
-                        plates=tuple(box_to_base(b) for b in [lb] + ([cname.box] if cname else [])), wide=not portrait)
+                        plates=tuple(box_to_base(b) for b in [lb] + ([cname.box] if cname else [])), wide=not portrait,
+                        frame_width=width)
 
     # lander review of e7a03f1f: a small unnamed border loop (not the home's, not the site's ground) is held out of
     # the base and drawn by the frames once it encloses SMALL_LOOP_SHARE of the frame (deferred_loops_on)
@@ -6487,7 +6759,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                                   wh / 2 + (pv_base.cy - bh / 2) * kx_w / kx, kx_w)
         fv_w = span_close / span_open
         final_w = (ww / 2 * (1 - fv_w), wh / 2 * (1 - fv_w), ww / 2 * (1 + fv_w), wh / 2 * (1 + fv_w))
-        token = _RELIEF_CTX.set(ReliefContext(base_per_px=ww * fv_w / width, wide=True))
+        token = _RELIEF_CTX.set(ReliefContext(base_per_px=ww * fv_w / width, wide=True, frame_width=width))
         try:
             wide_base = relief_base(lat0, lon0, ww, wh, kx_w, coslat, home, pv_wide, final_w, transient=[],
                                     skip=frozenset(str(c.get("display") or "") for c in geo.countries()),
@@ -6760,7 +7032,8 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                    *((float(lab["box"][0]), float(lab["box"][1]), float(lab["box"][0] + lab["mask"].width),
                       float(lab["box"][1] + lab["mask"].height)) for lab in shown_rest)]
     placed = furniture_scale_bar(
-        scale_bar_family(lambda m: scale_bar(site_lat, kf, narration, m, bar_range=scale_range(width, height))),
+        scale_bar_family(lambda m: scale_bar(site_lat, kf, narration, m, bar_range=scale_range(width, height),
+                                             air=scale_label_air(width))),
         width, height, named_boxes, hard=home_line | coastline, soft=borders)
     if placed is None:
         omit_scale_bar(f"map {Path(out).name}" if out else "map",
@@ -6830,15 +7103,16 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             # straddling dark sea and a light fill: INK type judged whole, read glyph by glyph) gives way to the held
             # INK plate, the step no ground under it can undo
             raised = ((_LABEL_BOOST.get() or {}).get("approx") or (1.0, 0.0, "", 0))[3:4] or (0,)
+            ap_extra = plate_ring_extra([(ap_xy, "APPROX. LOCATION", f_ap, "ms", 4)], ap_ground.width)   # cycle 8
             got, rec_ap = plan_label(ap_ground, [(ap_xy, "APPROX. LOCATION", f_ap, "ms", 4)], (brand.STONE_LT,),
                                      target=boosted_target("approx", brand.PLACE_TARGET), halo_px=tok("place.halo_px"),
-                                     halo_max=tok("place.halo_max"),
+                                     halo_max=tok("place.halo_max"), extra=ap_extra,
                                      **({"only": ("plate", 0)} if raised[0] >= 2 else {}))
             if (not rec_ap.get("shown") or not got) and label_boost("approx") < math.inf:
                 # c7 round 3 (ruling B3): the raised target steers, the gate decides: the held plate at the gate
                 got, rec_ap = plan_label(ap_ground, [(ap_xy, "APPROX. LOCATION", f_ap, "ms", 4)], (brand.STONE_LT,),
                                          target=brand.TEXT_CONTRAST, halo_px=tok("place.halo_px"),
-                                         halo_max=tok("place.halo_max"), only=("plate", 0))
+                                         halo_max=tok("place.halo_max"), only=("plate", 0), extra=ap_extra)
             if not rec_ap.get("shown") or not got:
                 err = LayoutError(f"map declined: the site's qualifier 'APPROX. LOCATION' is under the "
                                   f"{brand.TEXT_CONTRAST}:1 gate on its delivered frame in every overlay-label step")
@@ -6969,10 +7243,10 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                 im = _draw_leader(im, lay.leader, k, _ease((t - t_pin - DOT_POP_S - 0.5) / 0.2))
             if bar:
                 ab, al = scale_bar_motion(t, t_bar)
-                if ab > 0:
-                    _draw_scale_bar(im, bar, sbl.x, sbl.y, ab)
+                if ab > 0:   # freeze cycle 8 (maps16): the figures and their ground first, the bar over them
                     for _n, pl in bar_plates:
                         im = draw_plate(im, pl, al)
+                    _draw_scale_bar(im, bar, sbl.x, sbl.y, ab)
             return im
 
     resting_frame = draw_frame(n - 1)
@@ -10057,6 +10331,14 @@ def label_floor(width: int, height: int) -> int:
 def floored(px: float, width: int, height: int) -> int:
     """`px` raised to the frame's label floor (label_floor)."""
     return max(round(px), label_floor(width, height))
+
+
+def map_floored(px: float, width: int, height: int) -> int:
+    """A map's or route's label `px` raised to its frame's label floor on EVERY ratio (freeze cycle 8, maps16, fix-list
+    item 7, the 16:9 label floor): TYPE_FLOOR's label row for the frame's canvas (27 px on 1080 x 1920, 30 on
+    1920 x 1080). The other graphics keep floored (9:16 only)."""
+    from .brand_system import label_floor_px
+    return max(round(px), math.ceil(label_floor_px(width, height) - 1e-6))
 
 
 def data_floored(px: float, width: int, height: int) -> int:
@@ -14675,6 +14957,11 @@ def _replans(what: str):
 
 
 @_replans("Route")
+ROUTE_HOME_RULE = ("a route names its home country wherever it names a country: in its fill, beside it on open water, "
+                   "or off its ground with its leader; a route naming its neighbours and not its home is not drawn "
+                   "(lander ruling R3, freeze cycle 7; routes from cycle 8)")
+
+
 def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT,
                  narration: str = "") -> Path | None:
     """The journey on the relief map (round 3, 2026-11-02: brought to the locator's standard): each leg a
@@ -15067,7 +15354,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     route_coast = (land_u8 - cv2.erode(land_u8, np.ones((3, 3), np.uint8))) > 0
     fam = scale_bar_family(lambda m: scale_bar(lat_c, kx / scale, narration,
                                                ROUTE_BAR_STEPS[0] if m is None else min(m, ROUTE_BAR_STEPS[0]),
-                                               bar_range=bar_range))
+                                               bar_range=bar_range, air=scale_label_air(width)))
     def furniture_layout(fb: FurnitureBar) -> dict[str, Any]:
         bar, x, y = fb.bar, fb.layout.x, fb.layout.y
         figs = [f for f in (ink_box(xy, text, bar_font, "ls", bar_font.size * SCALE_LABEL_TRACK)
@@ -15176,7 +15463,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     if blay:                                          # no neighbour's name on the bar or its figures
         bx0, by0, bx1, by1 = _union(blay["boxes"])
         words += (((bx0 - 8) * scale, (by0 - 42) * scale, (bx1 + 8) * scale, (by1 + 8) * scale),)
-    token = _RELIEF_CTX.set(ReliefContext(base_per_px=float(scale), wide=not portrait,
+    token = _RELIEF_CTX.set(ReliefContext(base_per_px=float(scale), wide=not portrait, frame_width=width,
                                           plates=tuple((b[0] * scale, b[1] * scale, b[2] * scale, b[3] * scale)
                                                        for b in [sp[4] for _, sp in plates])))
     named: list[str] = []
@@ -15280,9 +15567,23 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
         far = (-1e5, -1e5, -1e5 + 1, -1e5 + 1)
         r_text = str(home["display"]).upper()
         spot_r = country_spot(r_text, rings_r, home_r, land_f, far[:2], far, taken_r, [], width, height, ids=ids_r)
+        r_offground = False
+        if spot_r is None:
+            # freeze cycle 8 (maps16; c7 B5 and lander ruling R3 for routes): a home name with no place in its own
+            # ground nor on open water beside it (Andorra, San Marino) is set off its ground over the land round it,
+            # at the outside name's size, with its leader to its territory, as a locator sets it
+            off = country_outside_place(r_text, home_r, far[:2], taken_r, width, height, None, land_f, None, ids_r,
+                                        over_land=True)
+            if off is not None:
+                spot_r, r_offground = CountrySpot(off[0], off[1], map_floored(COUNTRY_OUT_PX * (
+                    1.0 if height > width else min(width / 1920, height / 1080)), width, height), False), True
+                log.info("Route: the home's name %r has no place in its ground nor on open water; set off its ground "
+                         "over the land beside it, with its leader (R3).", r_text)
         if spot_r is not None:
             r_cname = country_name(rest, r_text, spot_r, rings_r, home_r, land_f, far[:2], far, taken_r, [], width,
                                    height, ids_r)
+            if r_cname is not None and r_offground:
+                r_cname = dataclasses.replace(r_cname, offground=True)
         if r_cname is None:
             log.info("Route: no place names %s on the map.", r_text)
     r_cplates = country_plates(rest, r_cname) if r_cname is not None else []
@@ -15307,7 +15608,8 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     r_checks: list[NameCheck] = list(base_checks)
     table_r = view_country_table(width, height, to_frame_r)
     if r_cname is not None:
-        f_ = home_name_fault(r_cname.box, r_cname.inside, home_r, land_f, (-1e5, -1e5), k_px)
+        f_ = home_name_fault(r_cname.box, r_cname.inside, home_r, None if r_cname.offground else land_f, (-1e5, -1e5),
+                             k_px)
         r_checks.append(NameCheck("home", r_cname.text, r_cname.box, f_))
         if f_:
             r_cname, r_cplates = None, []
@@ -15363,6 +15665,19 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
         omit_scale_bar(f"route {Path(out).name}" if out else "route",
                        "no corner of the content box, at any shorter round length, is clear of the route's names, "
                        "path, stops and coasts")
+    if home is not None and str(home["display"]) not in named and r_cname is None:
+        # freeze cycle 8 (maps16; c7 B5, lander ruling R3 for routes): the home's name left out is recorded, always; a
+        # route that names a neighbour of it and not the home is a false impression, and is declined
+        r_text_ = str(home["display"]).upper()
+        others_r = [nm for nm in named if nm != home["display"]] + [n.name for n in r_near]
+        record_drop(f"route {Path(out).name}" if out else "route", f"the home's name {r_text_}", ROUTE_HOME_RULE,
+                    "no place in its ground, on open water beside it, or off its ground with its leader"
+                    + (f"; the route names {', '.join(sorted(str(o).upper() for o in others_r))}" if others_r else ""))
+        if others_r:
+            err = LayoutError(f"route declined: the home's name {r_text_!r} is not drawn while its neighbours are "
+                              "named")
+            err.code = "map_home_label_refused"
+            raise err
     r_nbplates = neighbour_plates(rest, r_near)
     # freeze cycle 7 (M1): a name planned again under its delivered-frame boost that cannot reach it is not drawn
     under_r = {n_ for n_, pl in r_nbplates + r_cplates if label_boost(n_) == math.inf}   # R2: after its deepest halo
@@ -15489,10 +15804,10 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
             if a > 0:
                 im = draw_plate(im, pl, a, round(8 * (1 - a)))
         ab, al = scale_bar_motion(t, t_bar)
-        if bar and ab > 0:
-            _draw_scale_bar(im, bar, bar_x, bar_y, ab)
+        if bar and ab > 0:   # freeze cycle 8 (maps16): the figures and their ground first, the bar over them
             for _n, pl in bar_plates:
                 im = draw_plate(im, pl, al)
+            _draw_scale_bar(im, bar, bar_x, bar_y, ab)
         return im
 
     # freeze cycle 7 (M1): the resting frame judged on its delivered views before anything is encoded; the names the

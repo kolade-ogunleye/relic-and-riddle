@@ -539,6 +539,15 @@ def lockup_line_faults(record: dict, measure, out) -> None:
         record["line_faults"] = kept + faults
     else:
         record.pop("line_faults", None)
+    # freeze cycle 8 round 2 (captype C4, panel ruling V1): the lockup's drawn rows as one block on the cover's record;
+    # a row end that is no legal line end is the engine's recorded last resort where its record says it took one
+    # (line_policy.FORM_LAST_RESORT_KEYS), or where the drawn record keeps it as a fault
+    took = any((record.get("lockup") or {}).get(k) for k in line_policy.FORM_LAST_RESORT_KEYS)
+    kept_lines = line_policy.fault_lines(faults)
+    line_policy.record_block(record, line_policy.line_block("title", rows, [
+        i in kept_lines or (took and i < len(rows) - 1 and bool(r.split())
+                            and not line_policy.brand_system.line_end_ok(r.split()[-1], last_resort=False))
+        for i, r in enumerate(rows)]))
 
 
 def _stack_rows(measure, out):

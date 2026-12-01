@@ -189,9 +189,36 @@ class AttributedSurfaces(dict):
         if labels:
             self.result.setdefault("type_records", {})[name] = {"data_labels": labels}
 
+    lines: list | None = None   # cycle 8 round 2 (ruling C4): the job's line_policy.line_records entries
+    lines_seen = 0
+    lines_claimed: set = set()
+    lines_last: list | None = None
+
+    def take_lines(self, name: str) -> None:
+        """Cycle 8 round 2 (captype ruling C4; panel ruling V1): the drawn-line blocks of the stills SAVED for this
+        surface (line_policy.line_records: each saved still publishes its layout's blocks, never a trial's) become
+        result["line_records"][name] (panel TY2). A still whose file stem is in the surface's name is that surface's
+        (a deck saves every slide before the board writes the first); else the stills saved since the job's previous
+        surface; a grid tile (the cover's crop) keeps its cover's blocks. A record only."""
+        if self.lines is None:
+            return
+        new = list(range(self.lines_seen, len(self.lines)))
+        self.lines_seen = len(self.lines)
+        free = [i for i in range(len(self.lines)) if i not in self.lines_claimed]
+        hit = [i for i in free if Path(self.lines[i]["still"]).stem and Path(self.lines[i]["still"]).stem in name]
+        pick = hit or [i for i in new if i not in self.lines_claimed]
+        self.lines_claimed.update(pick)
+        blocks = [dict(b) for i in pick for b in self.lines[i]["blocks"]]
+        if not blocks and name.endswith("__grid") and self.lines_last:
+            blocks = [dict(b, note="the grid tile is the cover's crop: its cover's lines") for b in self.lines_last]
+        if blocks:
+            self.lines_last = blocks
+            self.result.setdefault("line_records", {})[name] = blocks
+
     def __setitem__(self, name, rec) -> None:
         super().__setitem__(name, rec)
         self.take_drawn(name)
+        self.take_lines(name)
         try:
             from src.refusal import omissions
         except ImportError:
@@ -365,15 +392,23 @@ def main() -> None:
         except ImportError:
             draw_records = None
         drawing = draw_records() if draw_records is not None else contextlib.nullcontext(None)
+        try:   # cycle 8 round 2 (ruling C4): the job's saved stills' drawn-line blocks (take_lines)
+            from src.line_policy import line_records
+        except ImportError:
+            line_records = None
+        lining = line_records() if line_records is not None else contextlib.nullcontext(None)
         try:
-            with ctx as omitted, drawing as drawn:
+            with ctx as omitted, drawing as drawn, lining as lined:
                 result["surfaces"].drawn, result["surfaces"].drawn_seen = drawn, 0
+                surf = result["surfaces"]
+                surf.lines, surf.lines_seen, surf.lines_claimed, surf.lines_last = lined, 0, set(), None
                 fn()
             if omitted:
                 result.setdefault("omissions", {})[name] = [dict(r) for r in omitted]
         except Exception:  # noqa: BLE001  one failed case is recorded (both trees must fail alike), the rest render
             result["errors"][name] = traceback.format_exc()[-1200:]
         result["surfaces"].drawn = None
+        result["surfaces"].lines = None
         if board_deps is not None:
             board_deps.job_end(name)
         result["seconds"][name] = round(time.perf_counter() - t0, 2)

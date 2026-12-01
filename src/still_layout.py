@@ -110,7 +110,7 @@ def problems(record: Dict[str, Any]) -> List[str]:
     return out
 
 
-TEXT_RECORDS = ("line_faults", "type_fallbacks", "heading", "lockup")
+TEXT_RECORDS = ("line_faults", "type_fallbacks", "heading", "lockup", "line_records")   # line_records: cycle 8 C4
 
 
 def text_records(layout: Layout) -> Dict[str, Any]:
@@ -151,6 +151,10 @@ def save(still: Path, layout: Layout, recipe: Dict[str, Any], attempts: int = 1)
             data = {}
         data[still.name] = entry
         path.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+    # freeze cycle 8 round 2 (captype C4, panel ruling V1): the saved still's drawn-line blocks to the panel board's
+    # collector (line_policy.line_records), never a trial's: only a saved still publishes
+    from . import line_policy
+    line_policy.publish_lines(still.name, layout)
     return entry
 
 

@@ -2977,6 +2977,25 @@ class MultiFormatGenerator:
                 lay.meta["line_faults"] = [f for f in lay.meta.get("line_faults", []) if f.get("role") != "body"] + faults
         drawn = [r for r in rows if r.get("text")]
         form = getattr(_render_state, "heading_form", None)
+        if lay is not None and drawn:
+            # freeze cycle 8 round 2 (captype C4, panel ruling V1): the stack's drawn lines, once per block, on the
+            # slide's own layout: the heading as the engine set it (its last resorts from its form record), the body
+            # with the breaks its fitter kept as faults flagged last resort, the kicker and share lines as drawn, and
+            # the figure as the ONE lockup it is (its hedge, number and unit read in order: _stack's stat record)
+            from . import line_policy as _lp
+            blocks = _lp.rows_blocks([r for r in drawn if r["name"] in ("kicker", "share")])
+            if any(r["name"] == "heading" for r in drawn):
+                blocks.append(_lp.form_block("heading", form) if form is not None
+                              else _lp.rows_blocks([r for r in drawn if r["name"] == "heading"])[0])
+            body_lines = [r["text"] for r in drawn if r["name"] == "body"]
+            if body_lines:
+                kept = _lp.fault_lines(_lp.drawn_record(body_lines, self.BODY_MEASURE))
+                blocks.append(_lp.line_block("body", body_lines, [i in kept for i in range(len(body_lines))]))
+            stat_rows = [r for r in drawn if r["name"] == "stat"]
+            if stat_rows:
+                blocks.append(_lp.line_block("stat", [" ".join(" ".join(str(r["text"]).split()) for r in stat_rows)]))
+            for blk in blocks:
+                _lp.record_block(lay, blk)
         stack_bottom = bottom
         if fixed and drawn:   # round 7 (F3): the band is placed on absolute baselines; _stack keeps them
             stack_bottom = max(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[3] for r in drawn)

@@ -676,6 +676,21 @@ class VisualEngine:
         with Image.open(output_path) as saved:
             qa = youtube_thumbnail.downscale_check(saved.convert("RGB"), meta)
         import json
+        # freeze cycle 8 round 2 (captype C4, panel ruling V1): the thumbnail's drawn lines, once per block, from the
+        # plates it SAVED (never a solve attempt's): the title lockup's lines, the kicker, the figure as its ONE lockup
+        # (hedge, number, unit, dimension word in reading order) and the credit line
+        from . import line_policy as _lp
+        named = [(n, p) for n, p in (drawn_plates or []) if not getattr(p, "empty", False)]
+
+        def _of(*names):
+            return [p for n, p in named if n in names]
+        fig = sorted(_of("qualifier", "figure", "figure_unit", "figure_dim"), key=lambda p: (float(p.xy[1]), float(p.xy[0])))
+        line_records = [b for b in (
+            _lp.line_block("title", _lp.plates_lines(_of("title_1", "title_2", "title"))),
+            _lp.line_block("kicker", _lp.plates_lines(_of("kicker"))),
+            _lp.line_block("stat", [" ".join(" ".join(str(p.text).split()) for p in fig)] if fig else []),
+            _lp.line_block("label", _lp.plates_lines(_of("provenance")))) if b["lines"]]
+        _lp.publish_lines(output_path.name, blocks=line_records)
         output_path.with_suffix(".qa.json").write_text(json.dumps(
             {**{k: meta.get(k) for k in ("downscale", "downscale_ok", "downscale_fails", "title_overlap",
                                          "figure_withheld", "figure_declined", "tension_from", "text_over_focus",
@@ -685,7 +700,7 @@ class VisualEngine:
                                          "headline_withheld", "figure_hedged", "hook_ratio",
                                          "headline_chain")},
              # cycle 0 round 8: the drawn text of every line, for the release gate's figure check (figure_gate)
-             "encoding": encoding,
+             "encoding": encoding, "line_records": line_records,
              "elements": [{"name": n, "text": getattr(pl, "text", ""), "box": [int(v) for v in pl.box]}
                           for n, pl in (drawn_plates or []) if not getattr(pl, "empty", False)]},
             indent=1, ensure_ascii=False), encoding="utf-8", newline="\n")

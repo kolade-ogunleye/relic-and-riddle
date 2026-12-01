@@ -95,6 +95,10 @@ jobs:
         run: |
           uv export --locked --no-default-groups --no-emit-project --no-header --format requirements-txt -o "$RUNNER_TEMP/requirements.lock"
           diff -u requirements.lock "$RUNNER_TEMP/requirements.lock"
+      # QF-90: the notices name every package of the lock with the licence pip-licenses (dev group) reports
+      - name: THIRD_PARTY_NOTICES.md matches pip-licenses on the installed lock
+        if: matrix.shard == 1
+        run: python scripts/third_party_notices.py --check
       - name: Dependency advisories (fails on any advisory)
         if: matrix.shard == 1
         run: python -m pip_audit --strict --require-hashes --disable-pip --progress-spinner off -r "$RUNNER_TEMP/locked.txt"

@@ -1,0 +1,126 @@
+{
+ "_about": "Model and binary files under tools/ (gitignored): where each comes from, its licence and how it was made. THIRD_PARTY_NOTICES.md is the notice; tests/test_qf90_third_party_notices.py checks both and, where a file is present, its sha256. A file with provisioned false is optional and not installed on either host today.",
+ "files": [
+  {
+   "file": "tools/yunet.onnx",
+   "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+   "bytes": 232589,
+   "provisioned": true,
+   "required": true,
+   "used_by": [
+    "src/privacy.py",
+    "src/visual_critic.py"
+   ],
+   "source": "opencv_zoo models/face_detection_yunet/face_detection_yunet_2023mar.onnx (https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)",
+   "licence": "MIT",
+   "licence_text": "Copyright (c) 2020 Shiqi Yu (the model folder's LICENSE file)",
+   "converter": "none: the published ONNX file, unchanged",
+   "absent": "the face blur falls back to the Haar cascade; logged once per process and no blurred copy is cached (QF-90)"
+  },
+  {
+   "file": "tools/models/depth_anything_v2_small.onnx",
+   "sha256": "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c",
+   "bytes": 99060839,
+   "provisioned": true,
+   "required": false,
+   "used_by": [
+    "src/parallax.py"
+   ],
+   "source": "Depth Anything V2, Small checkpoint (https://github.com/DepthAnything/Depth-Anything-V2)",
+   "licence": "Apache-2.0",
+   "licence_text": "the Small checkpoint only; the Base, Large and Giant checkpoints are CC-BY-NC-4.0 and must not be used",
+   "converter": "not recorded: the ONNX export predates this manifest (open item: re-export with a committed script, as scripts/convert_realesrgan_onnx.py does)",
+   "absent": "the parallax move runs without a depth map"
+  },
+  {
+   "file": "tools/models/realesrgan_x4plus.onnx",
+   "sha256": "1dd781a70b7e849b473bf8cdb801f8cf1abfc42438de313048227691a854a3d3",
+   "bytes": 67051636,
+   "provisioned": true,
+   "required": false,
+   "used_by": [
+    "src/upscale.py"
+   ],
+   "source": "Real-ESRGAN release v0.1.0, asset RealESRGAN_x4plus.pth, sha256 4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1 (https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.1.0)",
+   "licence": "BSD-3-Clause",
+   "licence_text": "the Real-ESRGAN repository licence",
+   "converter": "scripts/convert_realesrgan_onnx.py (docs/upscaler.md)",
+   "absent": "the Vulkan build, then plain resizing"
+  },
+  {
+   "file": "tools/realesrgan/realesrgan-ncnn-vulkan.exe",
+   "sha256": "07e49f7cbb4ede01ae4dd4c399d3a7e5846e3d2085c3128eff881e55cb7b1a0c",
+   "bytes": 6161408,
+   "provisioned": true,
+   "required": false,
+   "used_by": [
+    "src/upscale.py"
+   ],
+   "source": "the portable Windows build of Real-ESRGAN-ncnn-vulkan from the Real-ESRGAN releases (https://github.com/xinntao/Real-ESRGAN/releases), with its models/ folder and the Visual C++ OpenMP runtime (vcomp140.dll)",
+   "licence": "MIT (Real-ESRGAN-ncnn-vulkan); BSD-3-Clause (the Real-ESRGAN models)",
+   "licence_text": "",
+   "converter": "none: the published build, unchanged",
+   "absent": "the ONNX model is used (production has no Vulkan device)"
+  },
+  {
+   "file": "tools/realesrgan/models/realesrgan-x4plus.bin",
+   "sha256": "713ee713b0353afaa27976f0563a64a5043bd70b9bd8936c2e26e25ebcdbcddf",
+   "bytes": 33424520,
+   "provisioned": true,
+   "required": false,
+   "used_by": [
+    "src/upscale.py"
+   ],
+   "source": "the same portable build's models/ folder",
+   "licence": "BSD-3-Clause",
+   "licence_text": "",
+   "converter": "none",
+   "absent": "as realesrgan-ncnn-vulkan.exe"
+  },
+  {
+   "file": "tools/realesrgan/models/realesrgan-x4plus.param",
+   "sha256": "35330ececcea33b6c397a72548e788d5d53becee4734c50b7fada36e89f10a86",
+   "bytes": 116029,
+   "provisioned": true,
+   "required": false,
+   "used_by": [
+    "src/upscale.py"
+   ],
+   "source": "the same portable build's models/ folder",
+   "licence": "BSD-3-Clause",
+   "licence_text": "",
+   "converter": "none",
+   "absent": "as realesrgan-ncnn-vulkan.exe"
+  },
+  {
+   "file": "tools/models/subject/u2net.onnx",
+   "sha256": null,
+   "bytes": null,
+   "provisioned": false,
+   "required": false,
+   "used_by": [
+    "src/photo_subject.py"
+   ],
+   "source": "U-2-Net (https://github.com/xuebinqin/U-2-Net)",
+   "licence": "Apache-2.0",
+   "licence_text": "",
+   "converter": "not provisioned; record the file's sha256 and its export here before installing it",
+   "absent": "no subject mask is derived (photo_subject.py)"
+  },
+  {
+   "file": "tools/models/subject/isnet-general-use.onnx",
+   "sha256": null,
+   "bytes": null,
+   "provisioned": false,
+   "required": false,
+   "used_by": [
+    "src/photo_subject.py"
+   ],
+   "source": "DIS / IS-Net general-use (https://github.com/xuebinqin/DIS)",
+   "licence": "Apache-2.0",
+   "licence_text": "",
+   "converter": "not provisioned; record the file's sha256 and its export here before installing it",
+   "absent": "no subject mask is derived (photo_subject.py)"
+  }
+ ]
+}

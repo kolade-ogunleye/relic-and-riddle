@@ -1,0 +1,14 @@
+{
+  "notices_present": true,
+  "manifest_present": true,
+  "lock_entries": 111,
+  "notice_rows": 111,
+  "pip_licenses_packages_compared": 110,
+  "notice_problems": [],
+  "manifest_entries": 8,
+  "provisioned_files_matching_sha256": 6,
+  "provisioned_files": 6,
+  "missing_model_warnings": 1,
+  "answer_marked_incomplete": true,
+  "acceptance": true
+}

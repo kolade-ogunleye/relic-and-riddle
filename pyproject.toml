@@ -38,6 +38,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "ruff==0.17.5",
+    "pip-licenses==5.5.5",   # THIRD_PARTY_NOTICES.md is checked against its output (QF-90)
 ]
 
 [tool.uv]

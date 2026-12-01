@@ -107,7 +107,11 @@ pip install -r requirements.txt
 
 ### 3. Optional tools
 * **Real-ESRGAN (Windows):** the portable [realesrgan-ncnn-vulkan](https://github.com/xinntao/Real-ESRGAN/releases) build in `tools/realesrgan/realesrgan-ncnn-vulkan.exe`.
-* **Depth Anything V2:** `depth_anything_v2_small.onnx` in `tools/models/`.
+* **Depth Anything V2:** `depth_anything_v2_small.onnx` in `tools/models/` (the Small checkpoint, Apache-2.0).
+* **YuNet face detector (face blur):** opencv_zoo's `face_detection_yunet_2023mar.onnx` saved as `tools/yunet.onnx`.
+  Without it the blur falls back to the Haar cascade, logs a warning once and caches no result.
+* Every file under `tools/` is listed with its source, licence, converter and sha256 in
+  [`tools/MANIFEST.json`](tools/MANIFEST.json); licences are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 * **Map data (Natural Earth, public domain):** `tools/` is gitignored, so a fresh clone or a deploy from
   GitHub has none of these files until they are fetched. A run logs a `Map data missing` WARNING naming each
   missing required file (the country outlines, the shaded relief, the 1:10m map subunits).

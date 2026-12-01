@@ -2639,7 +2639,7 @@ class MultiFormatGenerator:
 
     def _rows(self, d, px, heading: str, body: str, width: int, kicker: str = "", stat: str = "", h_spec=(112, 60),
               b_lines: int = 3, two_tone: bool | str = False, scale: float = 1.0, body_spec=None,
-              facebook_heading: bool = False):
+              facebook_heading: bool = False, referent: str = ""):
         """A slide's text stack, measured (sizes in design px x `scale`): an optional kicker, an optional figure
         (its unit beside it, smaller, in bone), the heading on one or two balanced lines, the body in balanced
         lines (BODY_SPEC, BODY_LEADING, at most BODY_MEASURE characters a line). `facebook_heading`: the heading
@@ -2663,7 +2663,10 @@ class MultiFormatGenerator:
             # (the figure face's colour), the unit beside the number, smaller; the dimension word after it in bone.
             from .figures import split_drawn
             hedge, num, unit_g, tail = split_drawn(stat)
-            unit = " ".join(x for x in (unit_g, tail) if x)
+            # freeze cycle 8 (captype item 3, figures.REFERENT_RULE): a figure names what it measures: with no dimension
+            # word of its own, the body's (`referent`, "EXTERNAL DIAMETER") takes the dimension word's place after the
+            # unit, in bone (a long one sets as the two-line lockup beside the figure, below)
+            unit = " ".join(x for x in (unit_g, tail or referent) if x)
             size, stacked = 225 * scale, []
             while True:
                 fs, fu = get_font(brand.DISPLAY_FONT, fx(size)), get_font(brand.DISPLAY_FONT, fx(max(40, size * 0.42)))
@@ -2766,7 +2769,7 @@ class MultiFormatGenerator:
     def _slide_text(self, im: Image.Image, lay, cw: int, chh: int, heading: str, body: str, kicker: str = "",
                     stat: str = "", full: bool = True, two_tone: bool | str = False, tight: bool = False, b_lines: int = 3,
                     h_spec=(112, 60), extra=None, content: bool = False, deep: bool = False,
-                    margin: int | None = None):
+                    margin: int | None = None, referent: str = ""):
         """Plans a slide's stack at the largest scale whose top clears KEY_TOP, its foot on the shared line; on a
         content slide (`content`) the kicker and the heading sit on the deck's fixed baselines
         (_content_baselines) while the stack fits them. Shades behind it (a full-bleed photo) and draws it.
@@ -2843,7 +2846,7 @@ class MultiFormatGenerator:
             for scale in scales:
                 try:
                     rows, short = self._rows(d, px, heading, body, width, kick, stat, h_spec, b_lines, two_tone,
-                                             scale, facebook_heading=content)
+                                             scale, facebook_heading=content, referent=referent if stat else "")
                     if extra:
                         rows = extra(rows, scale)
                 except TextFitError:   # QF-23: the next smaller scale before the copy is refused
@@ -3036,9 +3039,19 @@ class MultiFormatGenerator:
                                        else {"drawn": "", "source": "", "reason": "the body states no figure"})
             if stat:
                 lay.meta["stat"] = stat
+        # freeze cycle 8 (captype item 3, figures.REFERENT_RULE): a drawn length names what it measures, in the body's
+        # own words; none signed: recorded (the figure stays: the body under it is its signed statement)
+        referent = figures.stat_referent(fig, body) if stat else ""
+        if lay is not None and stat and fig is not None:
+            need = figures.is_length(fig.unit) and not fig.tail
+            lay.meta["stat_figure"]["referent"] = referent or fig.tail or (
+                None if need else "its unit names the measure")
+            if need and not referent:
+                lay.meta["stat_figure"]["referent_missing"] = ("the body names no dimension for this length: "
+                                                              + figures.REFERENT_RULE)
         tag = self._tag(self._get_card_category(card, "colossal_stat"), index)
         return self._slide_text(im, lay, cw, chh, heading, body, kicker=tag, stat=stat, full=False, tight=tight,
-                                b_lines=3, h_spec=(84, 52))   # its figure leads: bottom-aligned
+                                b_lines=3, h_spec=(84, 52), referent=referent)   # its figure leads: bottom-aligned
 
     def _render_debate(self, photo: Path, card: dict[str, Any], index: int, total: int, cw: int, chh: int, poll: dict[str, Any], f_small,
                        share: str = "", lay=None, tight: bool = False) -> Image.Image:
@@ -3368,7 +3381,7 @@ class MultiFormatGenerator:
         if archetype == "cover":
             hook_row = masthead.ink_row((getattr(lay, "plates", None) or {}).get("heading") or [])
             if form is None:
-                form = masthead.hook_form(size, hook_row, x0)
+                form = masthead.hook_form(size, hook_row, x0, "Facebook carousel cover" if facebook else "carousel cover")
         form = form or "line"
         # its room: up to Instagram's counter region (cw - 280 design px), never past it and never clipped
         pre, line_base, line_reach = im, base, base + px(300)   # the ground before the mark; the one-line form's

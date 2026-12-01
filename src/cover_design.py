@@ -847,9 +847,8 @@ def monument_figure(copy):
 QUALIFIERS = ("UP TO", "MORE THAN", "AT LEAST", "ABOUT", "ALMOST", "NEARLY", "OVER", "SOME", "AROUND", "ROUGHLY",
               "APPROX.", "APPROXIMATELY", "CIRCA", "EST.", "C.")
 _QUAL = "|".join(__import__("re").escape(q) for q in sorted(QUALIFIERS, key=len, reverse=True))
-_DIMENSIONS = ("diameter", "across", "wide", "width", "deep", "depth", "tall", "high", "height", "long", "length",
-               "thick", "circumference")
-_DIM_MODIFIERS = ("external", "internal", "outer", "inner")
+# the one referent vocabulary (freeze cycle 8: figures.REFERENT_WORDS / REFERENT_MODIFIERS)
+from .figures import REFERENT_MODIFIERS as _DIM_MODIFIERS, REFERENT_WORDS as _DIMENSIONS  # noqa: E402
 _HEDGE_WORDS = ("approximately", "about", "roughly", "almost", "nearly", "some", "up to", "more than", "over",
                 "at least", "around", "estimated", "an estimated", "circa")
 
@@ -973,23 +972,11 @@ def _numbers(text):
 
 
 def _dimension_near(text, start, end):
-    """The dimension word the claim itself uses nearest to the figure at text[start:end] ("EXTERNAL DIAMETER"),
-    from the same clause, or ""."""
-    import re
-    best = None
-    for m in re.finditer(r"\b(" + "|".join(_DIMENSIONS) + r")\b", text, re.IGNORECASE):
-        gap = start - m.end() if m.end() <= start else m.start() - end
-        clause = text[min(m.end(), start):max(m.start(), end)]
-        if gap > 60 or re.search(r"[;.]\s|\band\b", clause):
-            continue
-        if best is None or gap < best[0]:
-            best = (gap, m)
-    if best is None:
-        return ""
-    m = best[1]
-    word = m.group(1).upper()
-    before = re.search(r"\b(" + "|".join(_DIM_MODIFIERS) + r")\s+$", text[:m.start()], re.IGNORECASE)
-    return f"{before.group(1).upper()} {word}" if before else word
+    """The dimension word the claim itself uses nearest to the figure at text[start:end] ("EXTERNAL DIAMETER"), from
+    the same clause, or "": figures.figure_referent, the one referent reader (freeze cycle 8: an AND between the two
+    ends of a span no longer reads as a clause break, so "length between roughly 137 and 138 feet" names LENGTH)."""
+    from .figures import figure_referent
+    return figure_referent(text, start, end)
 
 
 def figure_check(copy, sheet=None, payload=None):

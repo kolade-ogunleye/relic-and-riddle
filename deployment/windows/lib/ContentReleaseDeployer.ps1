@@ -124,12 +124,25 @@ function Assert-ContentGit {
     return $Result.Stdout
 }
 
+function Test-ContentEarlierRelease {
+    # True when $Target is the checked-out HEAD or one of its ancestors: going there is a rollback, which may
+    # reach a release from before the hashed lock (QF-76 review O1). False for a forward release. A git error
+    # throws, so an unreadable history never counts as a rollback.
+    param([Parameter(Mandatory)][string]$Git, [Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Target)
+    $head = (Assert-ContentGit (Invoke-ContentGit -Git $Git -App $App -Arguments @('rev-parse', 'HEAD')) 'reading HEAD').Trim()
+    $ancestry = Invoke-ContentGit -Git $Git -App $App -Arguments @('merge-base', '--is-ancestor', $Target, $head)
+    if ($ancestry.ExitCode -eq 0) { return $true }
+    if ($ancestry.ExitCode -eq 1) { return $false }
+    throw "checking whether $Target is an earlier release failed (exit $($ancestry.ExitCode)): $($ancestry.Stderr.Trim())"
+}
+
 function Get-ContentRequirementsInstall {
     # The pip arguments that install a checked-out tree's dependencies (QF-76). The release's requirements.lock
     # is uv's hashed export of uv.lock (CI fails when it differs): --require-hashes refuses any file whose
     # sha256 is not listed, --no-deps installs exactly the locked set, and --only-binary never runs a package's
-    # build script. Only a tree from before the lock (reachable by restoring the previous release, never by a
-    # new one: -RequireHashedLock) installs its requirements.txt as it always did.
+    # build script. Only a tree from before the lock installs its requirements.txt as it always did: reachable
+    # by a rollback (an ancestor of the running release, or restoring the previous release), never by a
+    # forward release (-RequireHashedLock).
     param([Parameter(Mandatory)][string]$App, [switch]$RequireHashedLock)
     if (Test-Path -LiteralPath (Join-Path $App 'requirements.lock')) {
         return @('-m', 'pip', 'install', '--quiet', '--disable-pip-version-check', '--require-hashes', '--no-deps',
@@ -144,8 +157,9 @@ function Update-ContentTree {
     # production's copy unless the two differ only in line endings (then the release's is taken);
     # a real difference stops the update. Requirements are installed when they changed, from the
     # release's hashed requirements.lock (QF-76: every file checked against its sha256, no dependency
-    # resolution, wheels only). -RequireHashedLock (a new release) refuses a tree without that lock; without
-    # the switch (restoring the previous release) a tree from before the lock reinstalls the way it was installed.
+    # resolution, wheels only). -RequireHashedLock (a forward release) refuses a tree without that lock; without
+    # the switch (a rollback to an earlier release, or restoring the previous one: Test-ContentEarlierRelease) a
+    # tree from before the lock reinstalls the way it was installed.
     param(
         [Parameter(Mandatory)][string]$Git,
         [Parameter(Mandatory)][string]$App,

@@ -142,7 +142,11 @@ model and the wheels the release adds or changes (on the workstation: `pip downl
 window is short. Production data files
 the release does not change (fact sheets, credits, music usage) keep their local changes. The
 procedure never changes `.env`, identities, ACLs or the backup task, nor the posting mode:
-production keeps posting live. Rollback: the same procedure with the previous tag.
+production keeps posting live. Rollback: the same procedure with the previous tag and `-Rollback`
+(`Update-ContentReleaseTree.ps1 -Commit <earlier tag> -Rollback`). The tag must be an ancestor of the running commit. A
+release that has `requirements.lock` installs from it as above; a release from before the lock installs its
+`requirements.txt` the way it shipped (staged wheels, then PyPI). Without `-Rollback`, or for a commit that is not
+earlier, a release without the lock is refused (QF-76).
 
 Map data is not in the release either (`tools/` is gitignored). Fetch it once on the VM, from the app root:
 `python scripts/fetch_geodata.py` (country outlines; without them no maps are made),
@@ -187,7 +191,8 @@ follows its candidates). It installs it only when:
 It then writes `control\Pipeline.hold`. The launcher stops the daemon's worker tree while the
 managed task keeps running, the deployer checks the release out (installing changed
 requirements from the release's hashed `requirements.lock` with `--require-hashes --no-deps --only-binary=:all:`;
-a release without that lock is refused, QF-76), and the launcher runs the suite again under `LAB\rr-pipeline$` with production's
+a forward release without that lock is refused, while a rollback to an earlier commit from before the lock installs
+its `requirements.txt` as it did then, QF-76), and the launcher runs the suite again under `LAB\rr-pipeline$` with production's
 own `.env`. On a pass the hold is cleared, the daemon restarts on the release and must still be
 running 3 minutes later. Any failure returns the tree to the previous release, clears the hold and
 records the tag as refused. An interrupted deployment is rolled back on the deployer's next start.
@@ -207,7 +212,8 @@ tag (a manual change) pauses automatic deployment until a release is installed a
 `git -c gpg.format=ssh -c gpg.ssh.program=C:/Windows/System32/OpenSSH/ssh-keygen.exe -c user.signingkey="key::$(ssh-add -L)" tag -s v1.0.0-rcN -m "v1.0.0-rcN"`
 (Windows OpenSSH reaches the card through its agent; Git's bundled `ssh-keygen` does not),
 then push the tag. Only sign what passed the suite and the development test. To roll back, sign a
-new tag on the previous good commit; for an emergency, the elevated procedure above still works.
+new tag on the previous good commit (an ancestor of the running release, so it may predate the hashed lock); for an
+emergency, the elevated procedure above with `-Rollback` still works.
 
 **Installation (once).**
 1. Apply lab plays 50, 51 and 54. They provide `LAB\rr-deploy$` and its rights; play 54 also grants it git, the operator's MinGit winget package.

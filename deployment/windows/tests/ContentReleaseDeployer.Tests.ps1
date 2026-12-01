@@ -176,6 +176,73 @@ Describe 'Tree update' {
     }
 }
 
+Describe 'Rollback across the hashed lock (QF-76 O1)' {
+    BeforeAll {
+        # The deployer's own update step (Invoke-ContentReleaseDeployer.ps1; the wiring test below holds the two equal).
+        function Invoke-DeployerUpdate([string]$App, [string]$Target, [string]$Python) {
+            $forward = -not (Test-ContentEarlierRelease -Git $script:git -App $App -Target $Target)
+            Update-ContentTree -Git $script:git -App $App -Target $Target -Python $Python -RequireHashedLock:$forward
+        }
+    }
+    BeforeEach {
+        $script:repo = New-Repository
+        $script:first = (Invoke-ContentGit -Git $script:git -App $script:repo -Arguments @('rev-parse', 'HEAD')).Stdout.Trim()
+        $script:python = Join-Path $TestDrive 'python.cmd'
+        Set-Content -LiteralPath $script:python -Value '@echo pip %* > "%~dp0pip-called.txt"' -Encoding ASCII
+        Remove-Item -LiteralPath (Join-Path $TestDrive 'pip-called.txt') -ErrorAction SilentlyContinue
+        # production runs a release with the hashed lock; $script:first is the release before it
+        Set-Content -LiteralPath (Join-Path $script:repo 'requirements.txt') -Value 'pytest==9' -NoNewline
+        Set-Content -LiteralPath (Join-Path $script:repo 'requirements.lock') -Value "pytest==9 \`n    --hash=sha256:$('a' * 64)" -NoNewline
+        $script:locked = Commit -Dir $script:repo -Message 'locked release'
+    }
+
+    It 'a signed rollback tag on a release from before the lock installs it from its requirements.txt' {
+        $key = New-SigningKey 'operator'
+        Assert-ContentGit (Invoke-ContentGit -Git $script:git -App $script:repo -Arguments @('checkout', '--quiet', '--detach', $script:first)) 'tag point' | Out-Null
+        New-SignedTag -Dir $script:repo -Tag 'v1.0.1' -Key $key
+        Assert-ContentGit (Invoke-ContentGit -Git $script:git -App $script:repo -Arguments @('checkout', '--quiet', '--detach', $script:locked)) 'running release' | Out-Null
+        (Test-ContentReleaseSignature -Git $script:git -App $script:repo -Tag 'v1.0.1' -SignersFile (New-Signers 'operator' $key) -Signer 'operator').Valid | Should -BeTrue
+        $target = (Invoke-ContentGit -Git $script:git -App $script:repo -Arguments @('rev-parse', 'refs/tags/v1.0.1^{commit}')).Stdout.Trim()
+
+        (Invoke-DeployerUpdate -App $script:repo -Target $target -Python $script:python).RequirementsChanged | Should -BeTrue
+        (Invoke-ContentGit -Git $script:git -App $script:repo -Arguments @('rev-parse', 'HEAD')).Stdout.Trim() | Should -Be $script:first
+        $pip = (Get-Content (Join-Path $TestDrive 'pip-called.txt') -Raw).Trim()
+        $pip | Should -Match '-r requirements\.txt$'
+        $pip | Should -Not -Match 'require-hashes'
+    }
+
+    It 'a rollback to an earlier release that has the lock still installs it hashed' {
+        Set-Content -LiteralPath (Join-Path $script:repo 'requirements.lock') -Value "pytest==9 \`n    --hash=sha256:$('b' * 64)" -NoNewline
+        Commit -Dir $script:repo -Message 'newer locked release' | Out-Null
+        (Invoke-DeployerUpdate -App $script:repo -Target $script:locked -Python $script:python).RequirementsChanged | Should -BeTrue
+        (Get-Content (Join-Path $TestDrive 'pip-called.txt') -Raw) | Should -Match '--require-hashes .*-r requirements\.lock'
+    }
+
+    It 'refuses a forward release that drops the lock' {
+        Remove-Item -LiteralPath (Join-Path $script:repo 'requirements.lock')
+        Set-Content -LiteralPath (Join-Path $script:repo 'requirements.txt') -Value 'pytest==10' -NoNewline
+        $unlocked = Commit -Dir $script:repo -Message 'forward release without the lock'
+        Assert-ContentGit (Invoke-ContentGit -Git $script:git -App $script:repo -Arguments @('checkout', '--quiet', '--detach', $script:locked)) 'running release' | Out-Null
+        { Invoke-DeployerUpdate -App $script:repo -Target $unlocked -Python $script:python } | Should -Throw '*unhashed dependency install is refused*'
+        Test-Path (Join-Path $TestDrive 'pip-called.txt') | Should -BeFalse
+    }
+
+    It 'refuses a commit on another line of history (not an earlier release) without the lock' {
+        Assert-ContentGit (Invoke-ContentGit -Git $script:git -App $script:repo -Arguments @('checkout', '--quiet', '--detach', $script:first)) 'branch point' | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:repo 'requirements.txt') -Value 'pytest==8' -NoNewline
+        $side = Commit -Dir $script:repo -Message 'side release without the lock'
+        Assert-ContentGit (Invoke-ContentGit -Git $script:git -App $script:repo -Arguments @('checkout', '--quiet', '--detach', $script:locked)) 'running release' | Out-Null
+        Test-ContentEarlierRelease -Git $script:git -App $script:repo -Target $side | Should -BeFalse
+        Test-ContentEarlierRelease -Git $script:git -App $script:repo -Target $script:first | Should -BeTrue
+        Test-ContentEarlierRelease -Git $script:git -App $script:repo -Target $script:locked | Should -BeTrue
+        { Invoke-DeployerUpdate -App $script:repo -Target $side -Python $script:python } | Should -Throw '*unhashed dependency install is refused*'
+    }
+
+    It 'throws, never guesses a rollback, when the history cannot be read' {
+        { Test-ContentEarlierRelease -Git $script:git -App $script:repo -Target ('0' * 40) } | Should -Throw '*earlier release failed*'
+    }
+}
+
 Describe 'Hashed dependency install wiring (QF-76)' {
     BeforeAll {
         $script:windows = Join-Path $PSScriptRoot '..'
@@ -183,16 +250,33 @@ Describe 'Hashed dependency install wiring (QF-76)' {
         $script:manual = Get-Content (Join-Path $script:windows 'Update-ContentReleaseTree.ps1') -Raw
     }
 
-    It 'the deployer requires the lock for a new release and leaves the restore call as it was' {
-        $script:deployer | Should -Match 'Update-ContentTree -Git \$git -App \$app -Target \$target -Python \$python -RequireHashedLock'
+    It 'the deployer requires the lock for a forward release only and leaves the restore call as it was' {
+        $script:deployer | Should -Match '\$forward = -not \(Test-ContentEarlierRelease -Git \$git -App \$app -Target \$target\)'
+        $script:deployer | Should -Match 'Update-ContentTree -Git \$git -App \$app -Target \$target -Python \$python -RequireHashedLock:\$forward'
         $script:deployer | Should -Match 'Update-ContentTree -Git \$git -App \$app -Target \$State\.previous -Python \$python\)'
         $script:deployer | Should -Match "'requirements\.txt', 'requirements\.lock'"
     }
 
     It 'the elevated procedure installs offline with hashes and has no PyPI fallback' {
         $script:manual | Should -Match '--require-hashes --no-deps --only-binary=:all: `\s+--no-index --find-links'
-        $script:manual | Should -Not -Match 'installing from PyPI'
+        # PyPI appears only in the -Rollback branch for a release from before the lock (installed as it shipped)
+        $rollbackBranch = $script:manual.IndexOf('elseif ($Rollback -and $earlier)')
+        $rollbackBranch | Should -BeGreaterThan 0
+        ([regex]::Matches($script:manual, 'installing from PyPI')).Count | Should -Be 1
+        $script:manual.IndexOf('installing from PyPI') | Should -BeGreaterThan $rollbackBranch
+        $script:manual.IndexOf('installing from PyPI') | Should -BeLessThan $script:manual.IndexOf("throw 'The release has no hashed requirements.lock")
         $script:manual | Should -Match 'unhashed dependency install is refused'
+    }
+
+    It 'the elevated procedure rolls back to a release from before the lock only with -Rollback to an earlier commit (QF-76 O1)' {
+        $script:manual | Should -Match '\[switch\]\$Rollback'
+        $script:manual | Should -Match 'git merge-base --is-ancestor \$target \$previous'
+        $script:manual | Should -Match 'if \(\$Rollback -and -not \$earlier\) \{ throw'
+        $script:manual | Should -Match '\} elseif \(\$Rollback -and \$earlier\) \{'
+        # the lock is tried first, so a rollback to a release that has it still installs hashed and offline
+        $lockFirst = $script:manual.IndexOf("if (Test-Path -LiteralPath (Join-Path `$App 'requirements.lock')) {")
+        $lockFirst | Should -BeGreaterThan 0
+        $lockFirst | Should -BeLessThan $script:manual.IndexOf('elseif ($Rollback -and $earlier)')
     }
 }
 

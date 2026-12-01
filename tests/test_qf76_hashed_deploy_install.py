@@ -94,7 +94,9 @@ def test_the_deployer_installs_the_lock_with_hashes_and_no_resolution():
 
 def test_a_new_release_requires_the_lock_and_a_lock_change_is_installed():
     deployer = (WINDOWS / "Invoke-ContentReleaseDeployer.ps1").read_text("utf-8")
-    assert "Update-ContentTree -Git $git -App $app -Target $target -Python $python -RequireHashedLock" in deployer
+    # only a forward release must carry the lock; a signed tag on an earlier commit is the documented rollback (O1)
+    assert "$forward = -not (Test-ContentEarlierRelease -Git $git -App $app -Target $target)" in deployer
+    assert "Update-ContentTree -Git $git -App $app -Target $target -Python $python -RequireHashedLock:$forward" in deployer
     # the restore keeps its call (AGENTS.md: the rollback is not weakened or changed)
     assert "Update-ContentTree -Git $git -App $app -Target $State.previous -Python $python)" in deployer
     assert "'requirements.txt', 'requirements.lock')).ExitCode" in deployer
@@ -105,8 +107,22 @@ def test_a_new_release_requires_the_lock_and_a_lock_change_is_installed():
 def test_the_elevated_procedure_has_no_pypi_fallback():
     text = (WINDOWS / "Update-ContentReleaseTree.ps1").read_text("utf-8")
     body = text[text.index("param("):text.index("} catch {")]
-    assert "installing from PyPI" not in text
-    assert "--require-hashes --no-deps --only-binary=:all:" in body and "--no-index --find-links" in body
-    assert "-r requirements.lock" in body
-    assert "-r requirements.txt" not in body
+    # a forward release, or a rollback to one that has the lock: hashed, offline, no PyPI
+    locked = body[body.index("if (Test-Path -LiteralPath (Join-Path $App 'requirements.lock'))"):body.index("} elseif ($Rollback -and $earlier)")]
+    assert "--require-hashes --no-deps --only-binary=:all:" in locked and "--no-index --find-links" in locked
+    assert "-r requirements.lock" in locked
+    assert "PyPI" not in locked.replace("no PyPI fallback", "")
+    assert "-r requirements.txt" not in locked
+    # a release from before the lock installs as it shipped, only on -Rollback to an earlier commit (O1)
+    rollback = body[body.index("} elseif ($Rollback -and $earlier)"):body.index("} else {", body.index("} elseif ($Rollback -and $earlier)"))]
+    assert "-r requirements.txt" in rollback and "installing from PyPI" in rollback
+    assert text.count("installing from PyPI") == 1
+    assert "git merge-base --is-ancestor $target $previous" in body
+    assert "if ($Rollback -and -not $earlier) { throw" in body
     assert "unhashed dependency install is refused" in body
+
+
+def test_a_rollback_to_a_release_before_the_lock_is_documented():
+    doc = (WINDOWS.parents[1] / "docs" / "deployment.md").read_text("utf-8")
+    assert "`Update-ContentReleaseTree.ps1 -Commit <earlier tag> -Rollback`" in doc
+    assert "a forward release without that lock is refused" in doc

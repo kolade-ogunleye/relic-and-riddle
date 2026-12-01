@@ -17,13 +17,20 @@ missing or mismatched wheel stops the update, there is no PyPI fallback), place 
 the test suite, then write
 "ready <commit>". On any failure it returns the tree to the previous commit and signals that one
 instead, so the pipeline restarts on the version that was running.
+
+Rollback: the same procedure with the earlier tag and -Rollback. The target must be an ancestor of
+the running commit. A release that has requirements.lock installs from it exactly as above; a
+release from before the lock installs its requirements.txt the way it always did (staged wheels,
+then PyPI), because it has no lock to check against (QF-76 review O1). Without -Rollback, or for a
+commit that is not earlier, a release without the lock is refused.
 #>
 param(
     [Parameter(Mandatory)][string]$Commit,
     [string]$App = "$HOME\relic-and-riddle",
     [string]$Stage = "$HOME\relic-stage",
     [string]$HandoffFlag = "$HOME\relic-promote.flag",
-    [string]$ModelSha256 = '1dd781a70b7e849b473bf8cdb801f8cf1abfc42438de313048227691a854a3d3'
+    [string]$ModelSha256 = '1dd781a70b7e849b473bf8cdb801f8cf1abfc42438de313048227691a854a3d3',
+    [switch]$Rollback
 )
 $ErrorActionPreference = 'Stop'
 function Write-Step($text) { Write-Host ("[{0:HH:mm:ss}] {1}" -f (Get-Date), $text) }
@@ -41,6 +48,11 @@ $previous = (git rev-parse HEAD).Trim()
 $target = (git rev-parse "$Commit^{commit}").Trim()
 Write-Step "Updating $previous -> $target"
 try {
+    # A rollback must go to an earlier commit; only then may it reach a release from before the hashed lock.
+    git merge-base --is-ancestor $target $previous
+    $earlier = ($LASTEXITCODE -eq 0)
+    if ($LASTEXITCODE -gt 1) { throw "checking whether $target is earlier than $previous failed (exit $LASTEXITCODE)" }
+    if ($Rollback -and -not $earlier) { throw "-Rollback names $target, which is not an earlier commit than $previous." }
     # A file the release changes but production already holds identically (line endings aside) would block
     # checkout as a local change; take the release copy only when git sees no content difference.
     $releaseFiles = git diff --name-only HEAD $target
@@ -53,12 +65,21 @@ try {
     Invoke-Native { git checkout --quiet --detach $target } 'checkout'
     Write-Step "Checked out $(git describe --tags --always HEAD)"
 
-    if (-not (Test-Path -LiteralPath (Join-Path $App 'requirements.lock'))) {
-        throw 'The release has no hashed requirements.lock; an unhashed dependency install is refused.'
+    if (Test-Path -LiteralPath (Join-Path $App 'requirements.lock')) {
+        Invoke-Native { & $python -m pip install --quiet --disable-pip-version-check --require-hashes --no-deps --only-binary=:all: `
+            --no-index --find-links (Join-Path $Stage 'wheels') -r requirements.lock } 'hashed offline install (stage the missing wheels; no PyPI fallback)'
+        Write-Step 'Requirements installed (hashed, offline).'
+    } elseif ($Rollback -and $earlier) {
+        # A release from before the lock, installed the way it was when it shipped.
+        & $python -m pip install --quiet --no-index --find-links (Join-Path $Stage 'wheels') -r requirements.txt
+        if ($LASTEXITCODE) {
+            Write-Step 'Offline install incomplete; installing from PyPI.'
+            Invoke-Native { & $python -m pip install --quiet -r requirements.txt } 'pip install'
+        }
+        Write-Step 'Requirements installed (rollback to a release from before the hashed lock).'
+    } else {
+        throw 'The release has no hashed requirements.lock; an unhashed dependency install is refused (a rollback to an earlier release from before the lock: -Rollback).'
     }
-    Invoke-Native { & $python -m pip install --quiet --disable-pip-version-check --require-hashes --no-deps --only-binary=:all: `
-        --no-index --find-links (Join-Path $Stage 'wheels') -r requirements.lock } 'hashed offline install (stage the missing wheels; no PyPI fallback)'
-    Write-Step 'Requirements installed (hashed, offline).'
 
     $model = Join-Path $App 'tools\models\realesrgan_x4plus.onnx'
     New-Item -ItemType Directory -Force (Split-Path $model) | Out-Null

@@ -6843,6 +6843,9 @@ def graphic_caption_intrusion(clip: Path, rect: tuple[int, int, int, int], width
 RECON_BADGE_CLEAR = 12   # px at 1080 wide: the badge plate keeps this clear of a graphic's drawn elements
 
 
+BADGE_FORM_RULE = ("one AI badge form per format (freeze cycle 8, captype item 3): the label on ONE line in a corner, "
+                   "on its plate, in either corner; a corner whose one-line plate is not free yields by the placement "
+                   "rule (RECON_BADGE_RULE), never a second form")
 RECON_BADGE_CORNERS = ("top_left", "top_right")   # freeze cycle 6 (panel 7 C4): the badge's corner, then its alternative
 BADGE_PAD = (14, 10)   # px at 1080 (wide: scaled by the frame's height): the badge plate's padding on every surface
 BADGE_RADIUS = 8       # px at 1080: the badge plate's corner radius on every surface
@@ -6880,8 +6883,8 @@ def recon_badge_geometry(width: int, height: int, corner: str = "top_left") -> d
     and the thumbnail draw it). `corner` "top_left" (the badge's place): title-safe's corner on 16:9 (lane F cycle
     3, panel 4 PL r1); on 9:16 inside the Reel box below the Reel's top bar, 19 px in from its left edge and 12 px
     under its top (caption review 2026-11-02). "top_right" (freeze cycle 6, panel 7 C4: the documented alternative
-    where a graphic's drawn ink stands in the first corner): the same inset from the right edge; on 9:16 on two
-    lines (badge_lines: the separator replaced by the break), so the corner it takes is narrow. build_subtitles draws
+    where a graphic's drawn ink stands in the first corner): the same inset from the right edge, the same one line
+    (freeze cycle 8, BADGE_FORM_RULE: it was two lines on 9:16, a second form beside the graphic). build_subtitles draws
     here and clear_badge_intervals / badge_corner_for measure this box."""
     from .typography import get_font
     wide = width > height
@@ -6891,7 +6894,9 @@ def recon_badge_geometry(width: int, height: int, corner: str = "top_left") -> d
     pad_x, pad_y = round(BADGE_PAD[0] * scale), round(BADGE_PAD[1] * scale)
     b_top, b_bottom = _ink_band(_brand.BADGE_FONT, badge_px, badge_fs, BADGE_WEIGHT)
     font = get_font(_brand.BADGE_FONT, badge_px, weight=BADGE_WEIGHT)
-    lines = badge_lines() if (corner == "top_right" and not wide) else [RECON_BADGE_LABEL]
+    # freeze cycle 8 (captype item 3, panel 9 AD-A/C-11-badge-enc, TY-F2, BC-B2): ONE badge form per format, a one-line
+    # corner label, in either corner (BADGE_FORM_RULE); the two-line top-right form (cycle 6 C4) stood beside a stat
+    lines = [RECON_BADGE_LABEL]
     widths = [unkerned_length(font, ln) + 1.5 * len(ln) for ln in lines]
     hb = font.getbbox("H")
     step = round(BADGE_LEAD * (hb[3] - hb[1]))   # baseline to baseline, as the covers set their two-line label

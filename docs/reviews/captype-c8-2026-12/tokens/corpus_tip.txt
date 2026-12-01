@@ -1,0 +1,22 @@
+conj_ends: run_richat_structure_sahara_eye_1792740961_long chapter 9:16 ARCHAEOLOGICAL / EVIDENCE AND / REFUTED CLAIMS (recorded last resort)
+conj_ends: board chapter 9:16 ARCHAEOLOGICAL / EVIDENCE AND / REFUTED CLAIMS (recorded last resort)
+{
+ "counts": {
+  "rows": 2754,
+  "off_token": 0,
+  "declared": 212,
+  "gold_debate": 0,
+  "stat_rows": 28,
+  "stat_on_token": 28
+ },
+ "covers_checked": 72,
+ "conj_checked": 44,
+ "unit_space_worst": 0.471,
+ "unit_space_over_half_cap": 0,
+ "unit_space_labels": 60
+}
+off_token 0  gold_debate 0  conj_ends 2  unit_space_over_half_cap 0  cover_worse 0
+
+real	20m33.226s
+user	0m0.015s
+sys	0m0.000s

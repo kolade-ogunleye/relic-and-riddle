@@ -24,6 +24,8 @@ if sys.stdout and hasattr(sys.stdout, "reconfigure"):
 # where .env is read from.
 BASE_DIR = Path(os.getenv("RELIC_APP_ROOT") or Path(__file__).resolve().parent.parent).resolve()
 DATA_DIR = BASE_DIR / "data"
+# QF-111: this host's own copies of tracked files the runtime changes (src/host_state.py); gitignored
+HOST_STATE_DIR = DATA_DIR / "host"
 TOPICS_DIR = DATA_DIR / "topics"
 CURATED_SCRIPTS_DIR = DATA_DIR / "scripts"
 # QF-15: the offline English tagger for the payoff rule, shipped with the code (not the app root's data), hash-verified
@@ -357,7 +359,11 @@ def _approver_ids(raw: str) -> set:
 
 # The bot's own ID (token prefix) can never be an approver.
 TELEGRAM_APPROVER_IDS = _approver_ids(os.getenv("TELEGRAM_APPROVER_IDS", TELEGRAM_CHAT_ID)) - {TELEGRAM_BOT_TOKEN.split(":")[0]}
-APPROVAL_TIMEOUT_SECONDS = int(os.getenv("APPROVAL_TIMEOUT_SECONDS", "3600"))
+# How long a review card stays open at least (QF-70: 12 hours, a floor no setting lowers; a 1-hour window could close
+# while the operator slept). With scheduled posting the window runs to 20 minutes before the next free slot, between
+# this and 24 hours (main._approval_window). A window that passes undecided leaves the review pending and stale.
+REVIEW_WINDOW_FLOOR_SECONDS = 12 * 3600
+APPROVAL_TIMEOUT_SECONDS = max(REVIEW_WINDOW_FLOOR_SECONDS, int(os.getenv("APPROVAL_TIMEOUT_SECONDS") or REVIEW_WINDOW_FLOOR_SECONDS))
 
 
 def _positive_minutes(name: str, default: str, environment: dict[str, str] | None = None) -> float:

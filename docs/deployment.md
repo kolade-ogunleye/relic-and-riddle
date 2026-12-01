@@ -136,7 +136,12 @@ offline suite and writes `ready <commit>`; on any failure it returns to the prev
 signals that one. Stage beforehand in `<operator-home>\relic-stage`: the release git
 bundle (fetched into `refs/remotes/stage/release`, which does not touch the running tree), the
 model and the new dependency wheels, so the stopped window is short. Production data files
-the release does not change (fact sheets, credits, music usage) keep their local changes. The
+the release does not change (fact sheets, credits, music usage) keep their local changes. Since
+QF-111 the application never writes a tracked file: a host's own photo reviews, music approvals, fact sheets,
+geocoding lookups and added topics go to `data/host/` (gitignored, the same relative paths; `src/host_state.py`),
+which it reads first. A tracked file production changed in place before QF-111 still stops a release that changes
+it ("Production changed <file> differently from the release"): copy that file to `data/host/<file>` if no copy is
+there yet, restore the release's copy (`git checkout -- <file>`) and deploy again. The
 procedure never changes `.env`, identities, ACLs or the backup task, nor the posting mode:
 production keeps posting live. Rollback: the same procedure with the previous tag.
 
@@ -176,9 +181,12 @@ follows its candidates). It installs it only when:
 2. the release's offline suite passes in a worktree beside production, on 4 workers (once per
    candidate commit: the pass is remembered in `logs\Deploy\precheck-<tag>.json`, so a release
    waiting for production to be idle is not tested again every check);
-3. production is idle: no run producing, awaiting review or approved, no open review, no post due
-   within an hour, no daemon job holding a busy lease, clear of the daily run (15 minutes before
-   to 15 after), and no backup running.
+3. production is idle: no run producing, approved or publishing, no review decision waiting to be
+   acted on, no post due within an hour, no daemon job holding a busy lease, clear of the daily run
+   (15 minutes before to 15 after), and no backup running. An open, undecided review alone is idle
+   (QF-70): it is kept in the database, the production worker waiting on it is stopped with the
+   rest and the daemon resumes the wait after the restart; a review whose window passed stays
+   pending (stale) until it is resent or rejected.
 
 It then writes `control\Pipeline.hold`. The launcher stops the daemon's worker tree while the
 managed task keeps running, the deployer checks the release out (installing changed

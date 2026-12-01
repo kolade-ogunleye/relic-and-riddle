@@ -69,10 +69,10 @@ def test_no_row_ends_on_a_closed_word_on_real_narration(name):
 @pytest.mark.parametrize("name", RUN_IDS)
 def test_one_word_rows_only_for_the_dwell_and_recorded(name):
     """No row is one word unless the burst is one word, except where every construction without it leaves a burst
-    under the dwell; each such row is recorded (construct.lone_row_for_dwell) and is a content word."""
+    under the dwell; each such row is recorded (construct.lone_row) and is a content word."""
     words, emphasis = next((w, e) for n, w, e in _runs() if n == name)
     drawn, clip = _drawn(words, emphasis)
-    recorded = {e["text"] for e in clip["construct"]["lone_row_for_dwell"]}
+    recorded = {e["text"] for e in clip["construct"]["lone_row"]}
     for raw, form in drawn:
         rows = _rows(raw, form)
         if len(rows) < 2:
@@ -228,16 +228,23 @@ def test_the_ruled_hedge_row_is_no_line_defect_in_the_record():
 
 
 def test_one_word_rows_stay_rare_on_the_committed_narrations():
-    """A one-word row is a last resort for the dwell, never a cheaper form: over the committed real narrations the
-    construction builds 31 (2026-12-01, cycle 8 tip); without the lone tier the programme takes many more."""
+    """A word alone is a last resort, never a cheaper form. Restated 2026-12-01 (lander ruling F3 on the independent
+    review: a burst boundary is a line end to the viewer, so a one-word BURST is a word alone too, and one-word bursts
+    rank above one-word rows): over the committed real narrations the words set alone, one-word rows plus mid-sentence
+    one-word bursts, are 52 (round 3: 51 rows and 1 burst; round 2: 31 rows and 22 bursts, 53); without the lone tier
+    the programme takes many more."""
     total = 0
     for _, words, emphasis in _runs():
         drawn, _ = _drawn(words, emphasis)
-        for raw, form in drawn:
+        for n, (raw, form) in enumerate(drawn):
             rows = _rows(raw, form)
             if len(rows) > 1:
                 total += sum(len(r) == 1 for r in rows)
-    assert total <= 31
+            prev = drawn[n - 1][0][-1] if n else "."
+            if len(raw) == 1 and n + 1 < len(drawn) and not (vc.TERMINAL_PUNCT.search(prev)
+                                                             and vc.TERMINAL_PUNCT.search(raw[0])):
+                total += 1
+    assert total <= 52
 
 
 def test_wide_bursts_rarely_end_inside_a_phrase_on_real_narration():
@@ -288,7 +295,7 @@ def test_caption_lines_carry_their_last_resort_flag(tmp_path):
     rates = board_evidence.caption_rates(d["words"], ass.read_text(encoding="utf-8"), comp.last_reading_rate)
     lines = [ln for b in rates["bursts"] for ln in b["lines"]]
     assert lines and all("last_resort" in ln for ln in lines)
-    lone = comp.last_reading_rate["clip_size"]["construct"]["lone_row_for_dwell"]
+    lone = comp.last_reading_rate["clip_size"]["construct"]["lone_row"]
     flagged = [b for b in rates["bursts"] if any(ln["last_resort"] for ln in b["lines"])]
     assert len(flagged) >= len(lone)
     assert any(not ln["last_resort"] for ln in lines)

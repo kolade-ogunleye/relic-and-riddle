@@ -400,7 +400,7 @@ def caption_rates(words: list[dict[str, Any]], ass_text: str, record: dict[str, 
     cons = ((record or {}).get("clip_size") or {}).get("construct") or {}
     def _key(t: str) -> str:
         return re.sub(r"[^\w]", "", unicodedata.normalize("NFC", str(t))).lower()
-    lone_rec = {_key(e["text"]) for e in cons.get("lone_row_for_dwell", [])}
+    lone_rec = {_key(e["text"]) for e in cons.get("lone_row", [])}
     parted_rec = {_key(e["text"]) for e in cons.get("parted", [])}
     forced_rec = {_key(e.get("text", "")) for e in ((record or {}).get("clip_size") or {}).get("no_legal_form", [])}
     rows = []

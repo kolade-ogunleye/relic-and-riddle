@@ -23,7 +23,7 @@ narration found the next case. Here the order is reversed, and the faults are ex
    per-burst step, at most CAPTION_FORCED_RUNG_MAX a clip, never under the burst's floor). A row never ends on a closed
    word or inside a bond, at any cost. A row of ONE word is built only where every construction without it leaves a
    burst on screen under CAPTION_SPLIT_MIN_S (the dwell; trade-off order: a burst too short to read is a legibility
-   failure, a lone row a rhythm fault) or parts a bond, only of a content word, and recorded ("lone_row_for_dwell").
+   failure, a lone row a rhythm fault) or parts a bond, only of a content word, and recorded ("lone_row", with the reason read from the construction: why_kept).
 3. The bursts of each sentence are chosen by one dynamic programme, lexicographic in: hard bonds parted, closed words
    left ending a burst, bursts under the dwell, one-word rows, phrases parted across bursts, steps under the clip's
    size, then a soft cost (one line before two rows, strong cuts, balanced rows, no one-word bursts, no clause
@@ -50,13 +50,20 @@ WINDOW_WORDS = 10          # the longest burst the programme considers (two rows
 COST_BURST = 1.0           # each burst: fewer, fuller bursts where the rest is equal
 COST_TWO_ROWS = 1.5        # a two-row plate over a one-line plate (the plate keeps its height where it can)
 COST_JOINED = 2.0          # a burst past one burst's caps (two rows each within the caps)
-COST_ONE_WORD = 2.5        # a one-word burst mid-sentence (legal: its row is the burst)
 COST_STRADDLE = 1.0        # clause punctuation inside a burst
 COST_PAUSE_INSIDE = 1.5    # a voiced pause after clause punctuation inside a burst (the cut belongs there)
 COST_IMBALANCE = 1.0       # per budget width of difference between the two rows
 CUT_COST = {"clause": 0.0, "opener": 0.5, "neutral": 1.2}
 ROW_COST = {"clause": 0.0, "opener": 0.3, "neutral": 0.8, "seam": 0.6, "weak": 2.0, "name": 3.0}
-TIERS = ("hard", "glue", "short", "lone", "weak", "step")
+# Round 3 (lander rulings on the independent review, F1-F3): the tiers are ranked, not one weight for every bond. A
+# figure never leaves its unit (unit); then the dwell, a gate (short: no burst under CAPTION_SPLIT_MIN_S); then the
+# bonds by rank: a name or key term (name), a figure with its hedge or an attribution with its claim (figure), a
+# keep-together group or a range at its joiner (seam); then a closed word ending a burst (glue: a burst end is a line
+# end to the viewer); then a one-word burst inside a sentence (oneword); then a one-word row (lone), a phrase parted
+# (weak) and a step under the clip's size (step).
+TIERS = ("unit", "short", "name", "figure", "glue", "name_rows", "seam", "oneword", "lone", "weak", "step")
+BOND_TIER = {"unit": "unit", "name": "name", "key_term": "name", "figure": "figure", "hedge": "figure",
+             "claim": "figure", "keep_together": "seam", "atomic": "seam", "range_seam": "seam"}
 COST_WIDE_LENGTH = 0.35    # 16:9: per word away from CAPTION_WIDE_TARGET_WORDS
 
 
@@ -126,10 +133,23 @@ def boundary_classes(words: list[Any], emphasis: list[str] | None = None) -> lis
             if 0 <= k < n - 1 and k not in hard:
                 hard[k] = why
     mark(vc.name_bonds(raw), "name")
+    # round 3 (F9): an acronym leading a capitalised name is part of it (UNESCO WORLD HERITAGE): name_bonds reads
+    # title-case runs only
+    mark({k for k in range(n - 1) if len(vc._bare(raw[k])) >= 2 and raw[k].strip("\"'“”‘’(),.;:").isupper()
+          and raw[k].strip("\"'“”‘’(),.;:").isalpha() and not _closes(raw[k]) and raw[k + 1][:1].isupper()}, "name")
     mark(vc.unit_links(raw), "unit")
     mark({k - 1 for k in vc._line_policy.keep_together(raw)}, "keep_together")
     mark({k for k in range(n - 1) if vc._is_atomic_boundary(raw[k], raw[k + 1])}, "atomic")
     mark(vc.emphasis_bonds(dict_words, emphasis), "key_term")
+    # round 3 (F2): whatever bond holds it, a figure (or its scale word) before its unit is the unit bond, the top rank
+    # (104 | MILLION YEARS, 41.75 | METRES): a figure never parts from its unit, across rows or bursts
+    lp = vc._line_policy
+    unit_words = lp.UNITS | lp.SCALE_WORDS | lp.AREA_WORDS | lp.ERAS
+    for k in list(hard):
+        left = vc._bare(raw[k])
+        if (any(c.isdigit() for c in raw[k]) or left in lp.SCALE_WORDS or left in lp.AREA_WORDS) and (
+                vc._bare(raw[k + 1]) in unit_words):
+            hard[k] = "unit"
     bonds = vc.caption_bonds(raw)
     claims = vc.claim_bonds(raw)
     seams = {k - 1 for k in vc._line_policy.range_seams(raw)}
@@ -184,6 +204,8 @@ class _Run:
         self.timed = all("start" in w for w in words)
         self.forms: dict[tuple[int, int], Form | None] = {}
         self.costs: dict[tuple[int, int, int, int], tuple | None] = {}
+        self.banned_cuts: set[int] = set()                # round 3: the counterfactual (why_kept): no burst ends here
+        self.banned_bursts: set[tuple[int, int]] = set()  # ... and no such burst
 
     # -- forms -------------------------------------------------------------------------------------------------------
     def _row_ok(self, shown: list[str], size: int) -> bool:
@@ -268,8 +290,8 @@ class _Run:
             got = Form("one", 0, px, 0.0, False, "shrunk")
         if got is None and multi:
             got = self.form_at(i, j, self.size, lone=True)
-        if got is None and multi:
-            got = self.form_at(i, j, self.size, bond_rows=True) or self.form_at(i, j, self.size, True, True)
+        if got is None and multi:   # never a name across rows with a word alone (INSIDE THE CATHERINE / PALACE)
+            got = self.form_at(i, j, self.size, bond_rows=True)
         self.forms[key] = got
         return got
 
@@ -319,31 +341,35 @@ class _Run:
         if form is None:
             self.costs[key] = None
             return None
-        hard = glue = weak = 0
+        tiers = dict.fromkeys(TIERS, 0)
         soft = COST_BURST + form.cost
         if j < hi:   # the cut after the burst (a span's end is a sentence's end: no cut cost)
             cls, why = self.classes[j - 1]
             if cls in (HARD, SEAM):
-                hard += 2   # a bond parted across bursts weighs twice a name parted across two rows read at once
+                # a bond parted across bursts weighs twice a name set on two rows read at once
+                tiers[BOND_TIER.get(why, "seam")] += 2
             elif cls == GLUE:
-                glue += 1
+                tiers["glue"] += 1
             elif cls == WEAK:
-                weak += 1
+                tiers["weak"] += 1
             else:
                 soft += CUT_COST[why]
                 if vc._pause_break(self.words, j - 1):
                     soft -= 0.5
+            if cls in (HARD, SEAM) and self._closed(self.raw[j - 1]) and not _closes(self.raw[j - 1]):
+                tiers["glue"] += 1   # a bond cut on a closed word (94 AND | 104) also leaves the word ending a burst
         if j - i == 1 and hi - lo > 1:
-            soft += COST_ONE_WORD
+            tiers["oneword"] += 1   # a one-word burst inside a sentence (a one-word sentence is its own burst)
         for k in range(i, j - 1):
             if _closes(self.raw[k]):
                 soft += COST_STRADDLE
                 if self.timed and vc._pause_break(self.words, k):
                     soft += COST_PAUSE_INSIDE
-        short = int(self.on_screen(i, j) < vc.CAPTION_SPLIT_MIN_S - 1e-6)
-        lone = (int(form.k == 1) + int(form.k == j - i - 1)) if form.lone else 0   # each one-word row counts
-        hard += form.tag == "name_rows"   # a name parted across the rows counts as a parted bond
-        got = (hard, glue, short, lone, weak, int(form.tag == "step"), soft)
+        tiers["short"] = int(self.on_screen(i, j) < vc.CAPTION_SPLIT_MIN_S - 1e-6)
+        tiers["lone"] = (int(form.k == 1) + int(form.k == j - i - 1)) if form.lone else 0   # each one-word row
+        tiers["name_rows"] = int(form.tag == "name_rows")   # a name set across the two rows of one burst
+        tiers["step"] = int(form.tag == "step")
+        got = tuple(tiers[t] for t in TIERS) + (soft,)
         self.costs[key] = got
         return got
 
@@ -354,6 +380,8 @@ class _Run:
         for i in range(hi - 1, lo - 1, -1):
             cand = None
             for j in range(i + 1, min(hi, i + WINDOW_WORDS) + 1):
+                if (j < hi and j in self.banned_cuts) or (i, j) in self.banned_bursts:
+                    continue
                 rest = best.get(j)
                 if rest is None:
                     continue
@@ -369,6 +397,31 @@ class _Run:
         if got is None:   # unreachable: every single word has a form; kept as a guard
             raise RuntimeError("caption construction found no form for a sentence")
         return got
+
+
+def why_kept(run: _Run, lo: int, hi: int, chosen: tuple, tier: str, cuts: set[int] = frozenset(),
+             bursts: set[tuple[int, int]] = frozenset()) -> str:
+    """Round 3 (F9, a record reason true for the case): the reason a recorded fault stands, read from the
+    construction itself: the best construction of the sentence without it (no burst ending at `cuts`, none of
+    `bursts`), and the first tier it would make worse; or, where that construction holds as many faults of the same
+    `tier`, that no construction of the sentence avoids one. Nothing is re-cut: the record only."""
+    saved = run.banned_cuts, run.banned_bursts
+    run.banned_cuts, run.banned_bursts = set(cuts), set(bursts)
+    try:
+        alt = run.span(lo, hi)[0]
+    except RuntimeError:
+        return "no other construction of the sentence sets"
+    finally:
+        run.banned_cuts, run.banned_bursts = saved
+    own = TIERS.index(tier)
+    if alt[own] >= chosen[own] and all(alt[n] == chosen[n] for n in range(own)):
+        return f"no construction of the sentence has fewer {tier} faults at the line budget"
+    for n, name in enumerate(TIERS):
+        if alt[n] != chosen[n]:
+            more = alt[n] > chosen[n]
+            return (f"every other construction of the sentence is worse at a higher rank: {name} "
+                    f"{chosen[n]} -> {alt[n]}" if more else f"ranked: {name} {chosen[n]} -> {alt[n]}")
+    return "every other construction ties on the tiers; the soft cost decides"
 
 
 class _WideRun(_Run):
@@ -469,7 +522,8 @@ def construct(words: list[dict[str, Any]], emphasis: list[str] | None = None,
     words = list(words)
     if not words:
         return [], {}, {"px": vc.FONT_SIZE, "rule": CONSTRUCT_RULE, "trials": {}, "under": [], "steps": [],
-                        "two_line": [], "parted": [], "short": [], "lone_row_for_dwell": []}
+                        "two_line": [], "parted": [], "short": [], "lone_row": [], "name_rows": [],
+                        "closed_end": [], "one_word_burst": []}
     classes = boundary_classes(words, emphasis)
     spans = sentence_spans(words)
     span_of = {i: (lo, hi) for lo, hi in spans for i in range(lo, hi)}
@@ -491,7 +545,10 @@ def construct(words: list[dict[str, Any]], emphasis: list[str] | None = None,
     bursts = [words[i:j] for i, j in pick.cuts]
     forms: dict[tuple, tuple] = {}
     under, steps, two_line, parted, short, lone = [], [], [], [], [], []
+    name_rows, closed_end, one_word = [], [], []
+    chosen = {sp: run.span(*sp)[0] for sp in spans}
     for i, j in pick.cuts:
+        lo, hi = span_of[i]
         f = run.form(i, j)
         raw = tuple(run.raw[i:j])
         forms[raw] = (f.kind, f.k, f.size)
@@ -505,11 +562,22 @@ def construct(words: list[dict[str, Any]], emphasis: list[str] | None = None,
         elif f.tag == "shrunk":
             under.append({"text": " ".join(vc._phrase_words(list(raw))), "px": f.size})
         if f.kind == "two":
-            two_line.append({"text": " ".join(raw), "why": ["lone_row_for_dwell" if f.lone else
+            two_line.append({"text": " ".join(raw), "why": ["name_rows" if f.tag == "name_rows" else
+                                                            "lone_row" if f.lone else
                                                             "joined" if f.joined else "phrase_rows"]})
+        # round 3 (F9): each recorded fault names the reason it stands, read from the construction (why_kept)
+        if f.tag == "name_rows":
+            name_rows.append({"at": at, "text": text, "rule": CONSTRUCT_RULE,
+                              "why": why_kept(run, lo, hi, chosen[(lo, hi)], "name_rows", bursts={(i, j)})})
         if f.lone:
             lone.append({"at": at, "text": text, "rule": CONSTRUCT_RULE,
-                         "why": "every construction without a one-word row leaves a burst under the dwell"})
+                         "why": why_kept(run, lo, hi, chosen[(lo, hi)], "lone", bursts={(i, j)})})
+        if j - i == 1 and hi - lo > 1:
+            one_word.append({"at": at, "text": text, "rule": CONSTRUCT_RULE,
+                             "why": why_kept(run, lo, hi, chosen[(lo, hi)], "oneword", bursts={(i, j)})})
+        if j < hi and run._closed(run.raw[j - 1]) and not _closes(run.raw[j - 1]):
+            closed_end.append({"at": at, "text": text, "next": " ".join(run.raw[j:j + 3]), "rule": CONSTRUCT_RULE,
+                               "why": why_kept(run, lo, hi, chosen[(lo, hi)], "glue", cuts={j})})
         if j < len(words):
             cls, why = run.classes[j - 1]
             if cls != FREE:
@@ -522,5 +590,5 @@ def construct(words: list[dict[str, Any]], emphasis: list[str] | None = None,
                                        "soft": round(t.total[-1], 2), "bursts": len(t.cuts), "faulted": t.faulted}
                          for t in trials},
               "under": under, "steps": steps, "two_line": two_line, "parted": parted, "short": short,
-              "lone_row_for_dwell": lone}
+              "lone_row": lone, "name_rows": name_rows, "closed_end": closed_end, "one_word_burst": one_word}
     return bursts, forms, record

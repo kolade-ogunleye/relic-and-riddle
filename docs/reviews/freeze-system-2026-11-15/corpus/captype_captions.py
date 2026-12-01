@@ -13,7 +13,7 @@ ASS file; per run the composer's record.
 The judge reads the rows through THIS tree's vocabulary (one judge for base and tip). Per format and in total:
 
 - one_word_rows: a row of one word in a burst of more than one word. FAIL where the record does not name it
-  (clip_size.construct.lone_row_for_dwell: built only where every other construction leaves a burst under the dwell).
+  (clip_size.construct.lone_row: built only where every other construction leaves a burst under the dwell).
 - row_end_closed: a row (not the burst's last) ending on a closed word (never_end_end), the ruled hedge row aside
   (MORE THAN / 590 SQUARE FEET). FAIL on any.
 - composer_line_defect: the composer's own record (reading_rates "line_defect"). FAIL on any.
@@ -144,7 +144,7 @@ def judge(data: dict, quiet: bool = False) -> int:
             c["runs"] += 1
             rec = d[fmt]["record"]
             cons = (rec.get("clip_size") or {}).get("construct") or {}
-            lone_rec = {x["text"] for x in cons.get("lone_row_for_dwell", [])}
+            lone_rec = {x["text"] for x in cons.get("lone_row", [])}
             short_rec = {x["text"] for x in cons.get("short", [])} | {x.get("kept_short") for x in rec.get("recut", [])}
             parted = {x["text"] for x in cons.get("parted", [])}
             px = (rec.get("clip_size") or {}).get("px")

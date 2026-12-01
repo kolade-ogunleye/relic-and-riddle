@@ -104,3 +104,37 @@ Tool: `C:\tmp\qf-scratch-c8\captype\round2\c5\props.py` over the C2 A collection
    67, TIERS TO AROUND 199 AD, 137 FEET AND 138 FEET, WHO ACQUIRED IT IN 1912): each row is at most 23 characters
    (cap 28) and fits the measure in drawn px; the 4-word cap was the cycle 1-7 proxy for width, which the
    construction measures directly. The property (as a word count) is wrong for a width-built row.
+
+## C3: the YouTube thumbnail's wordmark at feed size
+Tool: `C:\tmp\qf-scratch-c8\captype\round2\c3\yt_mark.py` on the five freeze-panel cover fixtures (real heroes and
+payloads), per palette. The mark is drawn at ONE size in either form (`youtube_thumbnail.mast_px()` = 48 px on the
+1920 canvas, `masthead.draw(..., max_width=form_width(mast_px, form))`): the stacked form sets the same font at the
+same size on two lines, so its cap height is the one-line form's.
+
+| | one line (drawn) | stacked (same size) |
+|---|---|---|
+| cap height at full size | 34 px | 34 px |
+| cap at the 246 px feed width | 4.36 px | 4.36 px |
+| cap at the 168 px feed width | 2.98 px | 2.98 px |
+| group width | 488 px | 267 px |
+
+**Condition of the ruling: met as worded.** The one-line cap at 246 px is not under the stacked form's (equal), so the
+thumbnail keeps the one-line form (one form per surface type). Contrast at delivery, every fixture thumbnail:
+
+| palette | topic | hook ratio | ring contrast at 246 / 168 | full size as saved | after the platform re-encode |
+|---|---|---|---|---|---|
+| default | wieliczka | 0.791 | 3.93 / 1.80 | 11.75 | 4.19 |
+| default | greek_fire | 0.615 | 3.42 / 1.66 | 11.03 | 3.83 |
+| default | tunguska | 0.619 | 4.21 / 1.83 | 13.20 | 4.65 |
+| default | amber | 0.728 | 4.38 / 1.85 | 14.28 | 4.95 |
+| default | richat | 0.584 | 4.36 / 1.86 | 13.94 | 4.82 |
+| second-colours | wieliczka | 1.034 | 3.77 / 1.56 | 11.15 | 4.12 |
+| second-colours | greek_fire | 0.805 | 3.27 / 1.48 | 10.51 | 3.71 |
+| second-colours | tunguska | 0.809 | 4.01 / 1.59 | 11.68 | 4.57 |
+| second-colours | amber | 0.952 | 4.16 / 1.62 | 13.68 | 4.79 |
+| second-colours | richat | 0.764 | 4.17 / 1.63 | 13.65 | 4.67 |
+
+**For the lander (not changed here):** the platform gate at feed size (`downscale_check`) treats the mark as texture
+(`_TEXTURE`: no cap floor, no contrast gate). Gated like a line (7 px cap at 168, 4.5 at 246) it fails in BOTH forms
+(2.98 px; 3.3-4.4), so the stacked form would not fix it: only a larger mark (the `masthead.youtube_px` token, set by
+the hook-ratio rule against the narrowest real hook row) would, which is a token decision outside C3.

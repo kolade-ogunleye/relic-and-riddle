@@ -841,7 +841,6 @@
  ],
  "multi_format:MultiFormatGenerator._rows": [
   100.0,
-  126.0,
   168.0
  ],
  "multi_format:story_credit_fit": [
@@ -891,10 +890,7 @@
  ],
  "video_composer:_caption_text_width": [
   54.0,
-  61.0,
-  66.0,
-  74.0,
-  80.0
+  66.0
  ],
  "video_composer:_ink_band": [
   26.0
@@ -904,6 +900,9 @@
  ],
  "video_composer:_record_caption_faces": [
   1000.0
+ ],
+ "video_composer:recon_badge_geometry": [
+  26.0
  ],
  "video_composer:reel_cap_height": [
   68.0,
@@ -927,8 +926,5 @@
  "youtube_thumbnail:_render": [
   44.0,
   116.0
- ],
- "video_composer:recon_badge_geometry": [
-  26.0
  ]
 }

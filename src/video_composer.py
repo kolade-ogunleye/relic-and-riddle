@@ -64,6 +64,7 @@ from .config import (
     CAPTION_REEL_PAD_Y_EM,
     CAPTION_REEL_CLEARANCE,
     CAPTION_REEL_TEXT_WIDTH,
+    CAPTION_REEL_MEASURE,
     CAPTION_WORD_EASE_MS,
     CAPTION_PLATE_FADE_IN_MS,
     CAPTION_PLATE_FADE_OUT_MS,
@@ -591,7 +592,14 @@ REEL_PLATE_H = round(REEL_CAP_H + 2 * REEL_PAD_Y)   # one plate height per Reel
 # the width every Reel platform leaves free (safe_zones.REEL, 735 px). The pill is centred in that box, not on the
 # frame (reel_caption_centre_x): centred on the frame the organic box leaves 616 px (its right rail, 232 px, is wider
 # than its left, 113 px), which would cut every line to 560 px and form new bursts (QF-24).
-MAX_CAPTION_WIDTH = min(CAPTION_REEL_TEXT_WIDTH, _REEL_UI.box()[2] - _REEL_UI.box()[0] - 2 * REEL_PAD_X)
+_REEL_TEXT_ROOM = _REEL_UI.box()[2] - _REEL_UI.box()[0] - 2 * REEL_PAD_X   # 679 px: the Reel box less a plate pad a side
+# Freeze cycle 8 round 2 (ruling C2): config.CAPTION_REEL_MEASURE "safe_box" sets the captions on the whole box's text
+# room (the lander's B); the default keeps the reviewed 640 px (A).
+MAX_CAPTION_WIDTH = (_REEL_TEXT_ROOM if CAPTION_REEL_MEASURE == "safe_box"
+                     else min(CAPTION_REEL_TEXT_WIDTH, _REEL_TEXT_ROOM))
+if CAPTION_REEL_MEASURE not in ("reviewed", "safe_box"):
+    logging.getLogger(__name__).warning("RR_CAPTION_REEL_MEASURE=%r is neither 'reviewed' nor 'safe_box': the reviewed "
+                                        "%d px measure is used", CAPTION_REEL_MEASURE, MAX_CAPTION_WIDTH)
 
 
 def act_dissolve_transition() -> str:

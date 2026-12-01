@@ -2876,15 +2876,25 @@ def place_plate_set(rest: Image.Image, labels: Sequence[Sequence[tuple[tuple[flo
     surface's, not a planning trial's) recorded on the omission ledger (lane A cycle 4, record_drop)."""
     from .brand_system import tok
     from .typography import plan_label_set
-    boosted = [label_boost(k_) for k_ in ("place", "region")] + [
-        label_boost(k_) for k_ in (_LABEL_BOOST.get() or {}) if k_.startswith("stop")]   # a route's stop names
-    target = GATES["contrast.place"] * max(boosted)   # freeze cycle 7 (M1): raised by the delivered frame
+    keys = ["place", "region"] + [k_ for k_ in (_LABEL_BOOST.get() or {}) if k_.startswith("stop")]
+    checked = max((int(((_LABEL_BOOST.get() or {}).get(k_) or (1.0, 0, "", 0))[3]) for k_ in keys
+                   if label_boost(k_) == math.inf), default=0)
+    # freeze cycle 8 (maps16): the site's, its region's and a route's stop names are essential, so a check that finds
+    # one short does not withhold it at once: the set takes the overlay rule's held INK plate at the gate (the plate
+    # holds the measure's whole ring: plate_ring_extra), once; short again, it is withheld (the map then declined)
+    plate_now = checked == 1
+    target = GATES["contrast.place"] if checked == 0 else (brand.TEXT_CONTRAST if plate_now else math.inf)
     members = [{"ground": rest, "rows": [(xy, text, font, anchor, track) for xy, text, font, anchor in rows],
                 "colours": (brand.BONE,), "target": target, "halo_px": tok("place.halo_px"),
                 "halo_max": tok("place.halo_max"),   # cycle 8 (maps16): its plate holds the measure's whole ring
                 "extra": plate_ring_extra([(xy, text, font, anchor, track) for xy, text, font, anchor in rows],
                                           rest.width)} for rows in labels]
-    planned, set_rec = plan_label_set(members) if members else ([], None)
+    if plate_now:
+        from .typography import plan_label
+        planned = [plan_label(**m_, only=("plate", 0)) for m_ in members]
+        set_rec = {"uniform": True}
+    else:
+        planned, set_rec = plan_label_set(members) if members else ([], None)
     if set_rec and not set_rec.get("uniform"):
         log.warning("Map place labels: %s; each label keeps its own step %s.", set_rec.get("reason"),
                     set_rec.get("own_steps"))
@@ -5996,9 +6006,10 @@ def next_boosts(boosts: dict[str, tuple], short: dict[str, tuple], last_round: b
     """The boosts for the next plan, {label: (math.inf, the ratio it read, the view, times checked)}. Freeze cycle 8
     (maps16; decision maps-contrast-by-construction, 2026-11-30: no round 4 of the per-label ladder): a label's ground
     is known by construction (GroundCalm), so its delivered measure is a CHECK, never a search. A label short on it is
-    withheld at once and recorded (record_withheld_labels); an essential one (the home's name on a map of more than one
-    country, the site's name, its qualifier) declines the map. No target is raised, no halo deepened, no plate taken.
-    `last_round` is kept for callers."""
+    withheld at once and recorded (record_withheld_labels); the home's name on a map of more than one country declines
+    the map. The site's, its region's and a stop's names and the APPROX qualifier are essential too: they first take
+    the overlay rule's held plate at the gate, once (place_plate_set's `plate_now`, the APPROX plan), then decline.
+    No target is raised and no halo deepened. `last_round` is kept for callers."""
     out = dict(boosts)
     for name, sh in short.items():
         n = (tuple(out.get(name, ())) + (1.0, 0.0, "", 0)[len(out.get(name, ())):])[3]
@@ -14422,6 +14433,13 @@ ROUTE_ARROW_AT, ROUTE_ARROW_PX = 0.55, 18   # round 6: one arrowhead per leg, at
 ROUTE_LABEL_LAND_PX2 = 2000.0   # round 6: a stop's name keeps ROUTE_LABEL_LAND_AIR from other land masses this big
 ROUTE_LABEL_LAND_AIR = 16
 ROUTE_LEG_AIR = 16          # round 6: px a stop's name keeps from a leg's edge
+
+
+def route_mark_air(air: float, width: int) -> float:
+    """Freeze cycle 8 (maps16): the px a route's stop name keeps from a mark (a leg, a coast), at least the reach of
+    its known ground (ground_reach: the measure's ring as delivered), so no bright mark stands in the ring it is
+    judged against (on 16:9 the platform's ring reaches 20 frame px, past the 16 px these airs were set for)."""
+    return float(max(air, ground_reach(width)))
 ROUTE_NAME_AIR = 24         # round 4 review 4: px between two stops' names, over a name's own ~17 px line gap
 ROUTE_NAME_MARGIN = 16      # round 4 review 6: px a stop's name is nearer its own stop than any other
 ROUTE_CLUSTER_PX = 48       # round 4 review 6: stops closer than this are a cluster (a vague name accepted, logged)
@@ -14887,7 +14905,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     label_w = 380
     fixed: list[tuple[float, float, float, float]] = [(x - 26, y - 26, x + 26, y + 26) for x, y in pts]
     # round 6: a name keeps ROUTE_LEG_AIR from a leg's edge (the boxes below are cleared by 8 px more)
-    leg_half = ROUTE_LEG_W / 2 + ROUTE_LEG_CASE + ROUTE_LEG_AIR - 8
+    leg_half = ROUTE_LEG_W / 2 + ROUTE_LEG_CASE + route_mark_air(ROUTE_LEG_AIR, width) - 8   # cycle 8: ring clear
     other_land = route_other_land(land_parts, pts)
     for leg in legs:                                     # no name over a stop or the route itself
         for (xa, ya), (xb, yb) in itertools.pairwise(leg):
@@ -15046,7 +15064,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
                           (r[0] + tx, r[1] + base + step * j, r[2] + tx, r[3] + base + step * j))
                          for j, (ln, r) in enumerate(zip(lines, rels[anchor])) if r]
                 # round 6: a name on another land mass (ANTIKYTHERA WRECK on Crete) only after every place off it
-                a_ = ROUTE_LABEL_LAND_AIR
+                a_ = route_mark_air(ROUTE_LABEL_LAND_AIR, width)   # cycle 8: the coast outside its ring
                 on_land = other_land[k] is not None and _box_sum(other_land[k], (u[0] - a_, u[1] - a_, u[2] + a_,
                                                                                  u[3] + a_)) > 0
                 found.append(((vague, on_land, 1000 if hero else -round(min(near - dist, ROUTE_NAME_MARGIN)) if vague else 0,
@@ -15501,13 +15519,24 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
         # freeze cycle 8 (maps16; c7 B5, lander ruling R3 for routes): the home's name left out is recorded, always; a
         # route that names a neighbour of it and not the home is a false impression, and is declined
         r_text_ = str(home["display"]).upper()
-        others_r = [nm for nm in named if nm != home["display"]] + [n.name for n in r_near]
+        # the countries the route's own stops stand in are named for the route, not as the home's neighbours (a
+        # cross-border route, Aswan to Mardin, names EGYPT for its stops): only a country no stop stands in, named
+        # while the home is not, reads as the home's neighbour (R3)
+        ids_t, tab_t = table_r   # the country under each stop's point on the frame
+        stop_c = set()
+        for x_, y_ in pts:
+            yy, xx = int(y_) // 2, int(x_) // 2
+            if 0 <= yy < ids_t.shape[0] and 0 <= xx < ids_t.shape[1] and int(ids_t[yy, xx]) in tab_t:
+                stop_c.add(str(tab_t[int(ids_t[yy, xx])].get("display") or "").upper())
+        others_r = [nm for nm in [*(n_ for n_ in named if n_ != home["display"]), *(n.name for n in r_near)]
+                    if str(nm).upper() not in stop_c]
         record_drop(f"route {Path(out).name}" if out else "route", f"the home's name {r_text_}", ROUTE_HOME_RULE,
                     "no place in its ground, on open water beside it, or off its ground with its leader"
                     + (f"; the route names {', '.join(sorted(str(o).upper() for o in others_r))}" if others_r else ""))
         if others_r:
             err = LayoutError(f"route declined: the home's name {r_text_!r} is not drawn while its neighbours are "
-                              "named")
+                              f"named ({', '.join(sorted(str(o).upper() for o in others_r))}; the stops stand in "
+                              f"{', '.join(sorted(c_ for c_ in stop_c if c_)) or 'no country'})")
             err.code = "map_home_label_refused"
             raise err
     r_nbplates = neighbour_plates(rest, r_near)

@@ -235,3 +235,74 @@ def test_replanned_withholds_a_short_label_at_once_and_still_draws():
     assert graphics.replanned(go, "Test") == "drawn"
     assert len(seen) == 2 and seen[0] == {"neighbour_X": 1.0, "water_Y": 1.0}
     assert seen[1] == {"neighbour_X": float("inf"), "water_Y": float("inf")}
+
+
+def _micro_route(tmp_path, monkeypatch):
+    from test_freeze_c7_maps import _locked_world
+
+    from src import refusal
+    _locked_world(monkeypatch)
+    monkeypatch.setattr(graphics, "country_name_place", lambda *a, **k: None)   # the fill holds the name nowhere
+    from src import geo
+    pts = {"borgo": (42.6, 11.2), "old town": (42.0, 12.0)}
+    monkeypatch.setattr(geo, "locate", lambda topic: dict(
+        zip(("lat", "lon"), pts[topic["location"]["name"].lower()]), label=topic["location"]["name"],
+        approximate=False, matched="name", country=topic["location"]["country"]))
+    stops = [{"place": "Borgo", "country": "Bigland", "label": "Borgo", "latitude": 42.6, "longitude": 11.2},
+             {"place": "Old Town", "country": "Microland", "label": "Old Town", "latitude": 42.0, "longitude": 12.0}]
+    out = tmp_path / "route.mp4"
+    err = None
+    with refusal.collecting() as omitted, graphics.poster_only():
+        try:
+            graphics.render_route(stops, out, 1080, 1920)
+        except refusal.LayoutError as e:
+            err = e
+    lay = None
+    if (tmp_path / "route.mp4.layout.json").is_file():
+        lay = __import__("json").loads((tmp_path / "route.mp4.layout.json").read_text(encoding="utf-8"))
+    return err, lay, [dict(r) for r in omitted]
+
+
+def test_b5_a_route_into_a_microstate_names_its_home_or_is_declined(tmp_path, monkeypatch):
+    """c7 B5 / R3 for routes: a route whose home has no place in its fill nor on open water sets the home's name off
+    its ground with its leader; it never draws the neighbours named and the home not.
+    Revert: drop the off-ground place in render_route (country_outside_place(..., over_land=True))."""
+    err, lay, _om = _micro_route(tmp_path, monkeypatch)
+    assert err is None, err
+    country = (lay or {}).get("country") or {}
+    assert country.get("text") == "MICROLAND" and not country.get("inside") and country.get("leader"), lay
+
+
+def test_b5_a_route_that_cannot_name_its_home_records_it_and_declines_beside_named_neighbours(tmp_path, monkeypatch):
+    """c7 B5: where no place holds the home's name at all, the drop is on the ledger (Rimini to San Marino's was
+    not), and a route naming a country none of its stops stands in is declined.
+    Revert: drop the record_drop / decline block before r_nbplates in render_route."""
+    monkeypatch.setattr(graphics, "country_outside_place", lambda *a, **k: None)
+    err, lay, om = _micro_route(tmp_path, monkeypatch)
+    rows = [r for r in om if r.get("omitted") == "the home's name MICROLAND"]
+    if err is None:
+        named = [n for n in ((lay or {}).get("neighbours") or []) if n.upper() not in ("BIGLAND",)]
+        assert not named, (named, lay)
+    else:
+        assert getattr(err, "code", "") == "map_home_label_refused", err
+    assert rows and rows[0]["rule"] == graphics.ROUTE_HOME_RULE, om
+
+
+def test_a_site_name_short_on_its_check_takes_the_held_plate_once_then_is_withheld():
+    """The site's and a stop's names are essential: short on the delivered check once, the set takes the overlay
+    rule's held plate at the gate (holding the whole ring); short again, it is withheld (the map then declined).
+    Revert: place_plate_set without its `plate_now` branch (a short site name withheld at once)."""
+    import math
+    ground = _relief((1920, 1080), 60, 140)
+    font = get_font(brand.TEXT_FONT, 56, weight=700)
+    rows = [((500, 400), "CATHERINE PALACE", font, "ls")]
+    for n, plated in ((1, True), (2, False)):
+        token = graphics._LABEL_BOOST.set({"place": (math.inf, 4.1, "video_platform", n)})
+        try:
+            got = graphics.place_plate_set(ground, [rows])[0]
+        finally:
+            graphics._LABEL_BOOST.reset(token)
+        drawn = [p for p in got if not p.empty and p.contrast]
+        assert bool(drawn) is plated, (n, [(p.empty, p.contrast) for p in got])
+        if plated:
+            assert getattr(drawn[0], "backing", None) is not None

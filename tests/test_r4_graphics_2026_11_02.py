@@ -2122,6 +2122,7 @@ REVIEW9_ROUTES = {   # the reviewer's rr4 and rr8 (route_new.py, RSEED 2718) and
     "zigzag": [_stop("Izmir", "Smyrna"), _stop("Trabzon", "Trebizond"), _stop("Antalya", "Attaleia"),
                _stop("Kars", "Kars"), _stop("Bodrum", "Halicarnassus")],
 }
+REVIEW9_HOME_DECLINES = {("rr4", (1920, 1080)), ("rr8", (1920, 1080))}   # freeze cycle 8: see the test
 FAR_STOP_PX = 150     # a stop this far from every other is always named (rr4 9:16 stop 3 sat 172 px off, unnamed)
 
 
@@ -2137,6 +2138,17 @@ def test_route_names_hold_their_lines_and_far_stops_and_the_destination_are_name
         approximate=False, matched="name", country=topic["location"]["country"]))
     stops = graphics.route_stops(REVIEW9_ROUTES[case])
     seen = _stop_points(monkeypatch)
+    if (case, size) in REVIEW9_HOME_DECLINES:
+        # freeze cycle 8 (maps16, 2026-12-01; lander ruling R3 for routes, c7 B5, and fix-list item 7, the 16:9
+        # label floor): at 30 px no place holds the home's name on these cross-border 16:9 routes while a country
+        # none of their stops stands in is named, so the route is declined (recorded), never drawn naming the home's
+        # neighbour and not the home
+        from src import refusal
+        with pytest.raises(refusal.LayoutError) as e:
+            _render_fast(monkeypatch, lambda: graphics.render_route(stops, tmp_path / "r.mp4", width=size[0],
+                                                                    height=size[1]))
+        assert getattr(e.value, "code", "") == "map_home_label_refused", e.value
+        return
     with caplog.at_level("INFO", logger=graphics.log.name):
         st = _render_fast(monkeypatch, lambda: graphics.render_route(stops, tmp_path / "r.mp4", width=size[0],
                                                                      height=size[1]))

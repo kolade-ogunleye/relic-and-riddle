@@ -1604,7 +1604,7 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
 
 
 POST_ICON = {"pending": "🗓", "waiting": "⏳", "published": "✅", "failed": "❌", "unknown": "❓", "cancelled": "⏹",
-             "blocked": "⛔"}
+             "blocked": "⛔", "posting": "📤"}
 POST_NAME = {"reel": "Reel", "story": "Stories", "carousel": "Carousel"}
 
 
@@ -1656,7 +1656,7 @@ def _episode_bookings(db: PipelineDatabase) -> List[Tuple[str, List[Dict[str, An
     """Every run with bookings, those with something still to post first (soonest first), then the rest
     (newest first); each run's bookings in posting order: Reel, Stories, carousel."""
     every = db.list_scheduled_posts(("pending", "waiting", "published", "failed", "unknown", "cancelled", "expired",
-                                     "blocked"))
+                                     "blocked", "posting"))
     runs: Dict[str, List[Dict[str, Any]]] = {}
     for p in every:
         runs.setdefault(p["run_id"], []).append(p)
@@ -3313,7 +3313,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             try:
                 post_id = int(args.strip())
                 run_of = next((p["run_id"] for p in db.list_scheduled_posts(
-                    ("pending", "waiting", "published", "failed", "unknown", "cancelled", "expired", "blocked"))
+                    ("pending", "waiting", "published", "failed", "unknown", "cancelled", "expired", "blocked", "posting"))
                 if p["id"] == post_id), None)
                 result = action(post_id)
             except ValueError:

@@ -85,6 +85,11 @@ MAX_FACT_REVISIONS = 2  # rewrites of a Claude script that failed fact-checking,
 
 MISSED_SLOT_GRACE = timedelta(hours=3)
 SCHEDULED_POSTING_LOCK = "scheduled-posting"  # one post_due pass at a time across processes
+PHOTO_POSTING = "posting"   # a Stories or carousel booking whose upload has begun (db.POSTING_BOOKING, QF-69b)
+PHOTO_CLAIM_LOCK = "photo-booking:"   # + the booking id: held from a Stories/carousel claim to its outcome (QF-69b)
+PHOTO_UPLOAD_NAME = {"story": "Stories", "carousel": "carousel"}   # NOT_CANCELLED_PHOTOS' {name}
+POST_NAME_LOWER = {"story": "stories", "carousel": "carousel"}
+RETRY_BUSY = "🔁 Not retried: that booking is being posted now. Posting shows what happened."
 # The booking the current publish_run makes (PipelineCoordinator._publish_booking), checked under its upload lock
 _POSTING_BOOKING: contextvars.ContextVar[int | None] = contextvars.ContextVar("posting_booking", default=None)
 
@@ -1747,7 +1752,8 @@ class PipelineCoordinator:
             key = self.REVIEW_ACTED_PREFIX + run_id
             if stamp and self.db.get_setting(key) == stamp:
                 run = self.db.get_run(run_id) or {}
-                booked = self.db.list_scheduled_posts(("pending", "waiting", "published", "unknown", "failed"), run_id=run_id)
+                booked = self.db.list_scheduled_posts(("pending", "waiting", "published", "unknown", "failed", "posting"),
+                                                     run_id=run_id)
                 if run.get("status") != "pending_approval" or booked:
                     log.info("The Approve of %s was already acted on; not again.", run_id)
                     return decision, None
@@ -2096,12 +2102,21 @@ class PipelineCoordinator:
     def cancel_post(self, post_id: int) -> str:
         """Cancels a booking (operator, 2026-10-24). A Reel's Stories and carousel go with it, and the run
         is a post candidate again; a Stories or carousel booking goes alone."""
-        post = next((p for p in self.db.list_scheduled_posts(("pending", "waiting", "blocked")) if p["id"] == int(post_id)), None)
+        post = next((p for p in self.db.list_scheduled_posts(("pending", "waiting", "blocked", PHOTO_POSTING))
+                     if p["id"] == int(post_id)), None)
         if post is None:
             return "⏹ That booking is no longer pending."
         run_id = post["run_id"]
         if post["kind"] != "reel":
-            self.db.update_scheduled_post(post["id"], "cancelled", detail={"reason": "cancelled by the operator"})
+            # QF-69b: one compare-and-set with the poster's claim (db.cancel_photo_booking), never a blind write
+            cancelled = (self.db.cancel_photo_booking(post["id"]) if hasattr(self.db, "cancel_photo_booking") else
+                         _write_booking(self.db, post["id"], "cancelled", detail={"reason": "cancelled by the operator"},
+                                        expect=post.get("status")))
+            if cancelled is None:
+                from src.posting_view import NOT_CANCELLED_PHOTOS
+                return NOT_CANCELLED_PHOTOS.format(name=PHOTO_UPLOAD_NAME.get(post["kind"], post["kind"]))
+            if not cancelled:   # settled between the read and the cancel
+                return "⏹ That booking is no longer pending."
             return f"⏹ {post['kind'].capitalize()} booking cancelled for {html.escape(self.db.run_label(run_id))}."
         was = (self.db.get_run(run_id) or {}).get("status")
         cancelled = self._cancel_bookings(run_id, "cancelled by the operator")
@@ -2136,9 +2151,12 @@ class PipelineCoordinator:
         """Re-sends a partially published Stories frame or carousel to the platform(s) that failed, under a
         fresh idempotency key, so the platform that posted is never sent twice (operator, 2026-10-24: frame 3
         of the first Stories went to Facebook but not Instagram, and the only choice was to leave it)."""
-        post = next((p for p in self.db.list_scheduled_posts(("unknown", "failed")) if p["id"] == int(post_id)), None)
+        post = next((p for p in self.db.list_scheduled_posts(("unknown", "failed", PHOTO_POSTING))
+                     if p["id"] == int(post_id)), None)
         if post is None or post["kind"] not in ("story", "carousel"):
             return "🔁 Nothing to retry for that booking."
+        if post["status"] == PHOTO_POSTING:   # QF-69b: a retry (or its slot) is uploading it now
+            return RETRY_BUSY
         detail = dict(post.get("detail") or {})
         failed = dict(detail.get("failed") or {})
         if not failed:  # an older record: the platforms named in the error text
@@ -2177,17 +2195,71 @@ class PipelineCoordinator:
             return f"🔁 Not retried: {html.escape(broken)}."
         attempt = int(detail.get("retries") or 0) + 1
         platforms = sorted(failed)
-        res = self.publisher.publish_photos(post["run_id"], run.get("topic_id"), post["kind"], frames, caption=caption,
-                                            platforms=platforms, retry_tag=f"retry{attempt}-{'-'.join(platforms)}",
-                                            **({"first_comment": comment} if comment else {}))
-        new_detail = dict(detail, retries=attempt, last_retry={k: res.get(k) for k in ("status", "error", "post_urls")})
-        if res.get("status") == "published":
-            new_detail["failed"] = {}
-            self.db.update_scheduled_post(post["id"], "published", detail=new_detail)
-            label = html.escape(self.db.run_label(post["run_id"]))
-            return f"🔁 {', '.join(platforms)} retried for {label}: posted."
-        self.db.update_scheduled_post(post["id"], post["status"], detail=new_detail)
+        with self._photo_claim(post, retry=True) as claimed:
+            if not claimed:   # QF-69b: another retry (a second tap) has begun, or the booking changed since it was read
+                return RETRY_BUSY
+            res = self.publisher.publish_photos(post["run_id"], run.get("topic_id"), post["kind"], frames,
+                                                caption=caption, platforms=platforms,
+                                                retry_tag=f"retry{attempt}-{'-'.join(platforms)}",
+                                                **({"first_comment": comment} if comment else {}))
+            new_detail = dict(detail, retries=attempt,
+                              last_retry={k: res.get(k) for k in ("status", "error", "post_urls")})
+            if res.get("status") == "published":
+                new_detail["failed"] = {}
+                _write_booking(self.db, post["id"], "published", detail=new_detail, expect=PHOTO_POSTING)
+                label = html.escape(self.db.run_label(post["run_id"]))
+                return f"🔁 {', '.join(platforms)} retried for {label}: posted."
+            _write_booking(self.db, post["id"], post["status"], detail=new_detail, expect=PHOTO_POSTING)
         return f"🔁 Retry on {', '.join(platforms)} ended with status '{html.escape(str(res.get('status')))}': {html.escape(str(res.get('error') or '')[:200])}"
+
+    @contextlib.contextmanager
+    def _photo_claim(self, post: dict[str, Any], retry: bool = False):
+        """Claims a Stories or carousel booking for its upload (QF-69b), yielding whether this caller may upload.
+        The claim is a compare-and-set from the status the caller read to "posting", taken just before the upload
+        under the booking's own OS lock, which is held until the outcome is written: a cancel before the claim wins
+        and nothing is uploaded; a cancel after it is refused (db.cancel_photo_booking), and the outcome is written
+        over the claim only (expect="posting"), so "published" never replaces "cancelled". A claim whose holder died
+        mid-upload is found by _recover_photo_claims (its lock is free) and settled as "unknown", never re-sent."""
+        from src.publication_lock import publication_lock
+        db_path = getattr(self.db, "db_path", None)
+        with contextlib.ExitStack() as stack:
+            try:
+                if db_path is not None:
+                    stack.enter_context(publication_lock(db_path, PHOTO_CLAIM_LOCK + str(post["id"])))
+            except ValueError:   # its upload is under way in another process (or thread)
+                claimed = False
+            else:
+                claimed = _write_booking(self.db, post["id"], PHOTO_POSTING, expect=post.get("status"), detail=dict(
+                    post.get("detail") or {}, claim={"at": datetime.now(timezone.utc).isoformat(), "retry": retry}))
+            yield claimed
+
+    def _recover_photo_claims(self) -> None:
+        """A Stories or carousel booking left "posting" by a process that ended mid-upload (its lock is free) is set
+        "unknown" (QF-69b): some frames or platforms may be live, so it is never sent again by itself, and you are
+        asked to check, as for any upload whose answer never came. One still being uploaded (its lock held) is left."""
+        from src.publication_lock import exclusive
+        db_path = getattr(self.db, "db_path", None)
+        if db_path is None:
+            return
+        for post in self.db.list_scheduled_posts((PHOTO_POSTING,)):
+            with exclusive(db_path, PHOTO_CLAIM_LOCK + str(post["id"])) as mine:
+                if not mine:
+                    continue
+                detail = dict(post.get("detail") or {})
+                claim = detail.pop("claim", None) or {}
+                error = "the upload was interrupted before its answer came"
+                if claim.get("retry"):   # retry_post then refuses a blind repeat
+                    detail.update(retries=int(detail.get("retries") or 0) + 1,
+                                  last_retry={"status": "unknown", "error": error})
+                if not _write_booking(self.db, post["id"], "unknown", expect=PHOTO_POSTING,
+                                      detail=dict(detail, error=error)):
+                    continue
+            name = POST_NAME_LOWER.get(post["kind"], post["kind"])
+            log.warning("Booking %s (%s, %s) was left posting by an ended process; outcome unknown.", post["id"],
+                        post["kind"], post["run_id"])
+            _notice(self, f"⚠️ <b>Not sure the {name} posted</b> for {html.escape(self.db.run_label(post['run_id']))} "
+                          f"({error}). Not retried, to avoid a duplicate; please check.", section="needs",
+                    key=f"post-failed:{post['id']}", actions=self._episode_action(post["run_id"]))
 
     def _reel_failed_platforms(self, run_id: str) -> Tuple[List[str], int]:
         """The platforms a Reel did not reach, from its publication receipts (a partial Upload-Post outcome
@@ -2359,8 +2431,8 @@ class PipelineCoordinator:
         run = self.db.get_run(run_id) or {}
         if run.get("status") != "published" or not run.get("master_video_path"):
             return "📱 The Reel must be posted first; its Stories and carousel follow it."
-        live = [p for p in self.db.list_scheduled_posts(("pending", "waiting", "published", "unknown"), run_id=run_id)
-                if p["kind"] in ("story", "carousel")]
+        live = [p for p in self.db.list_scheduled_posts(("pending", "waiting", "published", "unknown", "posting"),
+                                                        run_id=run_id) if p["kind"] in ("story", "carousel")]
         if live:
             return "📱 Its Stories and carousel are already booked or posted: see Posting."
         lines = self._book_followers(run_id, Path(run["master_video_path"]).parent, datetime.now(timezone.utc))
@@ -2436,8 +2508,8 @@ class PipelineCoordinator:
             for booking in self.db.list_scheduled_posts(("failed", "unknown"), run_id=run_id):
                 if booking["kind"] == "reel":
                     self.db.update_scheduled_post(booking["id"], "published", detail={"posted_at": now.isoformat(), "retry": tag})
-            followers = [p for p in self.db.list_scheduled_posts(("pending", "waiting", "published"), run_id=run_id)
-                         if p["kind"] in ("story", "carousel")]
+            followers = [p for p in self.db.list_scheduled_posts(("pending", "waiting", "published", "posting"),
+                                                                 run_id=run_id) if p["kind"] in ("story", "carousel")]
             booked = []
             if not followers and POST_SCHEDULING:
                 booked = self._book_followers(run_id, Path(run["master_video_path"]).parent, now)
@@ -4328,6 +4400,7 @@ class PipelineCoordinator:
         #  - anything else (an upload in progress elsewhere, its lock held, a locked report, the network, a checker
         #    without a verdict): kept booked, tried again, said once per distinct error.
         from src.release import ReleaseBlocked
+        self._recover_photo_claims()   # QF-69b: a Stories or carousel upload its process never finished
         for post in self.db.list_scheduled_posts(("pending",)):
             try:
                 self._post_one_due(post, now)
@@ -4341,6 +4414,7 @@ class PipelineCoordinator:
                 else:
                     self._hold_booking(post, e)
         self._post_carousel_if_due(now)
+        self._recover_photo_claims()   # one whose upload raised in this pass is settled now, said once
 
     def _post_one_due(self, post: dict[str, Any], now: datetime) -> None:
         due = datetime.fromisoformat(post["due_at"])
@@ -4781,9 +4855,14 @@ class PipelineCoordinator:
                         + html.escape(str(e)[:300]), section="needs", key=f"post-failed:{post['id']}",
                          actions=[{"text": "Retry", "callback_data": f"retrypost:{post['id']}"}])
             return "failed"
-        res = self.publisher.publish_photos(post["run_id"], run["topic_id"], kind, files, caption=caption,
-                                            **({"first_comment": comment} if comment else {}))
-        self.db.update_scheduled_post(post["id"], res["status"], detail=res)
+        with self._photo_claim(post) as claimed:
+            if not claimed:   # QF-69b: cancelled (or changed) since this pass read it: nothing uploaded, written or said
+                log.info("Booking %s (%s, %s) not posted: cancelled or changed since it was read.", post["id"], kind,
+                         post["run_id"])
+                return "cancelled"
+            res = self.publisher.publish_photos(post["run_id"], run["topic_id"], kind, files, caption=caption,
+                                                **({"first_comment": comment} if comment else {}))
+            _write_booking(self.db, post["id"], res["status"], detail=res, expect=PHOTO_POSTING)
         name = {"story": "Stories", "carousel": "Carousel"}[kind]
         label = html.escape(self.db.run_label(post["run_id"]))
         held = "; ".join((res.get("held_platforms") or {}).values())   # QF-65a: AI media never posted unlabelled
@@ -5234,7 +5313,8 @@ class PipelineCoordinator:
                          post["id"], post["run_id"])
                 self.db.set_setting("carousel_posted_on", taken_on or "")
                 return
-            self._post_photos(post, run, "carousel")
+            if self._post_photos(post, run, "carousel") == "cancelled":   # QF-69b: cancelled meanwhile, not posted
+                self.db.set_setting("carousel_posted_on", taken_on or "")
 
     def _approved_fingerprint(self, run_id: str) -> str | None:
         """The run's review fingerprint when it is still the one on the review card you approved (QF-110: the

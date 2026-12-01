@@ -1,0 +1,65 @@
+{
+  "root": "base d4f77e00",
+  "safe": 0,
+  "of": 7,
+  "posted_after_a_cancel": 4,
+  "told_cancelled_yet_posted": 6,
+  "rows": [
+    {
+      "kind": "story",
+      "case": "before_start",
+      "reply": "⏹ Story booking cancelled for &quot;T&quot; (Derinkuyu Underground City) · 01 Dec 12:23.",
+      "uploads": 1,
+      "final": "published",
+      "safe": false
+    },
+    {
+      "kind": "carousel",
+      "case": "before_start",
+      "reply": "⏹ Carousel booking cancelled for &quot;T&quot; (Derinkuyu Underground City) · 01 Dec 12:23.",
+      "uploads": 1,
+      "final": "published",
+      "safe": false
+    },
+    {
+      "kind": "story",
+      "case": "during_pass",
+      "reply": "⏹ Story booking cancelled for &quot;T&quot; (Derinkuyu Underground City) · 01 Dec 12:23.",
+      "uploads": 1,
+      "final": "published",
+      "safe": false
+    },
+    {
+      "kind": "carousel",
+      "case": "during_pass",
+      "reply": "⏹ Carousel booking cancelled for &quot;T&quot; (Derinkuyu Underground City) · 01 Dec 12:23.",
+      "uploads": 1,
+      "final": "published",
+      "safe": false
+    },
+    {
+      "kind": "story",
+      "case": "after_begin",
+      "reply": "⏹ Story booking cancelled for &quot;T&quot; (Derinkuyu Underground City) · 01 Dec 12:23.",
+      "uploads": 1,
+      "final": "published",
+      "safe": false
+    },
+    {
+      "kind": "carousel",
+      "case": "after_begin",
+      "reply": "⏹ Carousel booking cancelled for &quot;T&quot; (Derinkuyu Underground City) · 01 Dec 12:23.",
+      "uploads": 1,
+      "final": "published",
+      "safe": false
+    },
+    {
+      "kind": "story",
+      "case": "retry_tap",
+      "reply": "🔁 instagram retried for &quot;T&quot; (Derinkuyu Underground City) · 01 Dec 12:23: posted.",
+      "uploads": 2,
+      "final": "published",
+      "safe": false
+    }
+  ]
+}

@@ -35,7 +35,7 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 FREEABLE_STATUSES = ("published", "rejected", "archived")
-LIVE_BOOKINGS = ("pending", "waiting", "blocked", "unknown")
+LIVE_BOOKINGS = ("pending", "waiting", "blocked", "unknown", "posting")   # posting: QF-69b
 # An explicit allowlist (QF-110 review 1): these folders, and loose files whose name ENDS in ".tmp". Nothing is
 # matched by a name pattern: the old pre-run purge's "*temp*" matched every file of a topic named "...temple..."
 # (kailasa_temple_monolith: its master, composition record and captions were deleted).

@@ -82,6 +82,8 @@ def check(db_path: str, now: Optional[datetime] = None) -> List[str]:
         for row in db.execute("SELECT run_id FROM runs WHERE status = 'pending_approval'"):
             if row["run_id"] not in undecided:   # decided and about to be acted on, or its card not recorded yet
                 reasons.append(f"run {row['run_id']} has a review decision awaiting action")
+        for row in db.execute("SELECT kind FROM scheduled_posts WHERE status = 'posting'"):   # QF-69b
+            reasons.append(f"a {row['kind']} post is being uploaded")
         for row in db.execute("SELECT kind, due_at FROM scheduled_posts WHERE status = 'pending'"):
             due = _parse(row["due_at"])
             if due and due - now <= POST_HORIZON:

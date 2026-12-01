@@ -2889,17 +2889,6 @@ def place_plate_set(rest: Image.Image, labels: Sequence[Sequence[tuple[tuple[flo
     if set_rec and not set_rec.get("uniform"):
         log.warning("Map place labels: %s; each label keeps its own step %s.", set_rec.get("reason"),
                     set_rec.get("own_steps"))
-    if math.inf > max(boosted, default=1.0) > 1.0:
-        # c7 round 3 (ruling B3): a raised target steers the step but never decides whether a label is drawn: one no
-        # step carries at its raised target takes the rule's held INK plate at the gate itself (its delivered frame
-        # then judges it)
-        from .typography import plan_label
-        for j, (m_, (plates_, rec_)) in enumerate(zip(members, planned)):
-            if not rec_["shown"]:
-                got_ = plan_label(m_["ground"], m_["rows"], m_["colours"], target=brand.TEXT_CONTRAST,
-                                  halo_px=m_["halo_px"], halo_max=m_["halo_max"], only=("plate", 0), extra=m_["extra"])
-                if got_[1].get("shown"):
-                    planned[j] = got_
     out = []
     for rows, (plates, rec) in zip(labels, planned):
         if not rec["shown"]:
@@ -4685,9 +4674,6 @@ def country_spot(name: str, rings: list[list[tuple[float, float]]], home: BoolAr
     return None
 
 
-HOME_REPLACE_TRIES = 3          # freeze cycle 7 (R2): other places inside the home's fill its name is tried at, raised
-
-
 def country_name(rest: Image.Image, name: str, spot: CountrySpot, rings: list[list[tuple[float, float]]],
                  home: BoolArray | None, land: BoolArray | None, anchor: tuple[float, float], label: Box,
                  keep_out: Sequence[Box], obstacles: Sequence[Box], width: int, height: int,
@@ -4705,20 +4691,8 @@ def country_name(rest: Image.Image, name: str, spot: CountrySpot, rings: list[li
         arr = np.asarray(rest.convert("RGB"))
         x0, y0, x1, y1 = (int(v) for v in spot.box)
         ground = np.median(arr[max(0, y0):max(1, y1), max(0, x0):max(1, x1)].reshape(-1, 3), axis=0)
-        need = boosted_target("country", brand.TEXT_CONTRAST)   # freeze cycle 7 (M1): raised by its delivered frame
-        # freeze cycle 7 (lander ruling R2): raised, the home's name is re-placed inside its own fill before it leaves it
+        need = brand.TEXT_CONTRAST   # freeze cycle 8: as drawn; its delivered frame is the check (next_boosts)
         spots = [spot]
-        if label_boost("country") > 1.0:
-            taken_in = [spot.box]
-            for _k in range(HOME_REPLACE_TRIES):
-                # re-placed at its own size only (country_name_place at the spot's px: never a smaller name)
-                got_alt = country_name_place(text, rings, anchor, label, list(keep_out) + taken_in, width, height,
-                                             spot.px)
-                if got_alt is None or tuple(got_alt[1]) in [tuple(b) for b in taken_in]:
-                    break
-                alt = CountrySpot(got_alt[0], got_alt[1], spot.px, True)
-                spots.append(alt)
-                taken_in.append(alt.box)
         for sp in spots:
             font = get_font(brand.TEXT_FONT, sp.px, weight=600)
             x0, y0, x1, y1 = (int(v) for v in sp.box)
@@ -4739,16 +4713,6 @@ def country_name(rest: Image.Image, name: str, spot: CountrySpot, rings: list[li
                         log.info("Map: the country's name in its fill at %.0f %% ink%s (%.2f:1 there).", 100 * ink,
                                  "" if sp is spot else ", re-placed inside its fill", plate.contrast)
                     return CountryName(text, sp.xy, font.size, fill, plate.box, True, ink, 0.0)
-        if label_boost("country") > 1.0:
-            # freeze cycle 7 (lander ruling R2): still short in its fill as INK type: the overlay-label rule's held INK
-            # plate, bone on it, in its fill (its own ground's step that no relief or scrim under it can undo), before it
-            # leaves its fill
-            for sp in spots:
-                font = get_font(brand.TEXT_FONT, sp.px, weight=600)
-                pl = _home_plate(rest, sp.xy, text, font, need)
-                if pl is not None:
-                    log.info("Map: the country's name on a held plate in its fill (%.2f:1 there).", pl.contrast)
-                    return CountryName(text, sp.xy, font.size, brand.BONE, pl.box, True, 1.0, 0.0, (), True)
         log.info("Map: no ink reaches %.1f:1 for the country's name in its fill; set outside it.", brand.TEXT_CONTRAST)
         spot2 = country_spot(text, rings, home, land, anchor, label, keep_out, obstacles, width, height, True, ids)
         if spot2 is None:
@@ -4768,42 +4732,16 @@ def country_plates(rest: Image.Image, cn: CountryName) -> list[tuple[str, TextPl
     return [("country" if j == 0 else f"country{j}", pl) for j, pl in enumerate(rows)]
 
 
-def _home_plate(rest: Image.Image, xy, text: str, font, target: float) -> TextPlate | None:
-    """The home's name on the overlay-label rule's held INK plate (typography.plan_label, step ("plate", 0)), bone on
-    it, planned to `target`; None where it does not reach it."""
-    from .brand_system import tok
-    from .typography import plan_label
-    rows_ = [(xy, text, font, "mm", font.size * COUNTRY_TRACK)]
-    plates, rec = plan_label(rest, rows_, (brand.BONE,),
-                             target=min(target, 21.0), halo_px=tok("place.halo_px"), halo_max=tok("place.halo_max"),
-                             only=("plate", 0), extra=plate_ring_extra(rows_, rest.width))
-    return plates[0] if rec.get("shown") and plates else None
-
-
 def country_plate(rest: Image.Image, cn: CountryName) -> TextPlate:
+    """The home's name on its known ground (freeze cycle 8, on_known_ground): in its fill its ground lifted toward the
+    margin, outside it calmed; its delivered frame is the check (next_boosts: short there, the map is declined)."""
     font = get_font(brand.TEXT_FONT, cn.px, weight=600)
-    if cn.plate:   # freeze cycle 7 (R2): the held plate in its fill
-        got = _home_plate(rest, cn.xy, cn.text, font, boosted_target("country", brand.TEXT_CONTRAST))
-        if got is not None:
-            return got
-    if cn.inside:   # freeze cycle 8 (maps16): its fill's ground under it lifted to the margin (on_known_ground)
+    if cn.inside:
         return on_known_ground(rest, lambda g: plan_text(g, cn.xy, cn.text, font, cn.fill, "mm",
                                                          track=font.size * COUNTRY_TRACK, halo_px=0), cn.fill)
-    if label_rung("country") >= HOME_OUT_PLATE_RUNG:
-        # round 3 (lander ruling R3): outside its fill and short on its delivered frame on its deepest halo: the held
-        # INK plate, bone on it, at the same size, at the gate (its delivered frame judges it; short there, declined)
-        got = _home_plate(rest, cn.xy, cn.text, font, brand.TEXT_CONTRAST)
-        if got is not None:
-            got.rung = HOME_OUT_PLATE_RUNG
-            return got
-    pl = on_known_ground(rest, lambda g: plan_text(   # cycle 8: on its known ground; M2: the least halo, from none
+    return on_known_ground(rest, lambda g: plan_text(   # M2: the least halo, from none
         g, cn.xy, cn.text, font, cn.fill, "mm", track=font.size * COUNTRY_TRACK,
         target=boosted_target("country", brand.PLACE_TARGET), halo_px=21), cn.fill)
-    pl.rung = HOME_OUT_PLATE_RUNG - 1    # outside on its halo: the held plate is the rung left (next_boosts)
-    return pl
-
-
-HOME_OUT_PLATE_RUNG = 4   # round 3 (R3): the home's name outside its fill on the held plate, after its deepest halo
 
 
 def _italic_mask(text: str, font: FreeTypeFont, track: float, slant: float = 0.21) -> Image.Image:
@@ -5055,92 +4993,30 @@ def record_water_drops(surface: str, dropped: Sequence[tuple[str, str]], drawn: 
             yield_part(surface, f"{NAME_ELEMENT['water']} {name.upper()}", WATER_NAME_RULE, why)
 
 
-# Freeze cycle 7, round 3 (lander ruling B3, 2026-11-30: a sea's name dropped once its raised target was out of reach,
-# with no ledger row). A sea's name meets the 4.5:1 gate on its DELIVERED frame; the target it is planned to on the
-# frame as drawn is the gate itself (a raised target never decides whether it is drawn). Its ladder, least intrusive
-# first: its opacity (WATER_ALPHA up to full), full opacity, its halo, its DEEPEST halo, the overlay rule's held INK
-# plate in its own colour, then on that plate in the rule's next colour, BONE (as typography.label_ladder steps a
-# label's colours on the plate: WATER_FILL reaches 6.4:1 on INK at most, and a thin italic name loses about 2 of it
-# to the platform's 4:2:0, so Odessa's BLACK SEA read 4.44 on the plate in its own colour). Each plan draws the first rung at or above the label's floor that measures the gate as drawn (the plate
-# where none does); a rung short on the delivered frame raises the floor past it (next_boosts: WATER_RUNG_NEXT), so the
-# delivered measure decides each rung; short on the plate, it is withheld and recorded (record_withheld_labels).
-WATER_RUNGS = ("opacity", "full", "halo", "deepest halo", "plate", "plate, bone")
-WATER_RUNG_NEXT = {0: 1, 1: 3, 2: 3, 3: 4, 4: 5}   # full opacity, the deepest halo, then the plate (ruling B3)
-
-
-def label_rung(key: str) -> int:
-    """A label's ladder floor on this render (the rung its delivered frame left it at; 0 unraised)."""
-    v = (_LABEL_BOOST.get() or {}).get(key)
-    return int(v[4]) if v and len(v) > 4 and v[4] is not None else 0
+# Freeze cycle 8 (maps16; decision maps-contrast-by-construction): a sea's name is set in full WATER_FILL on its known
+# ground (GroundCalm, LABEL_GROUND_RATIO). Its rescue ladder (cycle 7: opacity, halo, deepest halo, the held plate in
+# its colour, then BONE, each rung raised by the delivered frame) is retired: its delivered frame is the check, and a
+# name short there is withheld and recorded (next_boosts, record_withheld_labels).
+WATER_RUNGS = ("opacity", "full")   # the rung a sea's name records (1: full, on its known ground)
 
 
 def water_plate(rest: Image.Image, wl: WaterLabel) -> tuple[Image.Image, "_MaskPlate"] | None:
-    """The sea's name drawn on `rest` on the first rung of its ladder (WATER_RUNGS) at or above its floor
-    (label_rung) that measures brand.TEXT_CONTRAST as drawn, else on the held INK plate (its delivered frame judges it):
-    (the frame with it drawn, its measured _MaskPlate, `rung` set); None only where it is withheld (math.inf), which
-    record_withheld_labels records."""
-    key = f"water_{wl.name}"
-    if label_boost(key) == math.inf:
-        return None
-    floor = label_rung(key)
-    need = brand.TEXT_CONTRAST
+    """The sea's name drawn on `rest` in full WATER_FILL on its known ground: (the frame with it drawn, its measured
+    _MaskPlate, `rung` 1, `ground` its GroundCalm); None where its delivered check withheld it (math.inf), which
+    record_withheld_labels records. WATER_ALPHA's 75 % cannot stand the margin by construction ((86, 122, 133) on
+    SEA_TOP is 4.0:1 as drawn), so the name is drawn whole."""
     import numpy as np
-
-    from .brand_system import scaled, tok
-    from .typography import LabelBacking
-
-    def done(im, plate, rung):
-        plate.rung = rung
-        if rung > 0:
-            log.info("Map: %s on its %s (%s) to measure %.1f:1%s.", wl.name, WATER_RUNGS[rung],
-                     f"{100 * plate.alpha:.0f} %" if rung < 2 else f"halo {plate.halo:.2f}" if rung < 4 else "held",
-                     need, f" (floor {WATER_RUNGS[floor]})" if floor else "")
-        return im, plate
-    if floor <= 1:
-        # freeze cycle 8 (maps16): the sea's name in full WATER_FILL on its known ground (GroundCalm). WATER_ALPHA's
-        # 75 % cannot stand the margin by construction: (86, 122, 133) on SEA_TOP is 4.0:1 as drawn, so every sea
-        # name climbed the ladder from it
-        calm = GroundCalm(rest.size, [(np.asarray(wl.mask), wl.origin)], brand.WATER_FILL, ground_reach(rest.width))
-        im = calm.draw(rest.copy().convert("RGB"))
-        im.paste(brand.WATER_FILL, wl.origin, wl.mask)
-        plate = _MaskPlate(wl.name.upper(), wl.mask, wl.origin, brand.WATER_FILL, im)
-        plate.halo, plate.alpha, plate.ground = 0.0, 1.0, (None if calm.empty else calm)
-        if plate.contrast is not None and plate.contrast >= need:
-            return done(im, plate, 1)
-    step = float(tok("halo.step"))
-    px = max(12, round(wl.mask.height / 1.3))
-    depths = sorted({round(min(MAP_NAME_HALO, j * step), 4) for j in range(1, int(MAP_NAME_HALO / step) + 2)})
-    if floor >= 3:
-        depths = depths[-1:]
-    if floor <= 3:
-        for d in depths:
-            im = rest.copy()
-            halo = _name_halo(wl.mask, px, d)
-            im.paste(brand.INK, wl.origin, halo)
-            im.paste(brand.WATER_FILL, wl.origin, wl.mask)
-            plate = _MaskPlate(wl.name.upper(), wl.mask, wl.origin, brand.WATER_FILL, im)
-            plate.halo, plate.halo_mask, plate.alpha = d, halo, 1.0
-            if plate.contrast is not None and plate.contrast >= need:
-                return done(im, plate, 3 if d >= MAP_NAME_HALO else 2)
-    # the held INK plate (the overlay-label rule's plate, typography.LabelBacking): the rung no ground under it undoes
-    pad = max(float(tok("plate.label_pad")) * px, float(ground_reach(rest.width)))   # cycle 8: the whole ring
-    x0, y0 = wl.origin
-    bb = wl.mask.getbbox() or (0, 0, wl.mask.width, wl.mask.height)
-    backing = LabelBacking((x0 + bb[0] - pad, y0 + bb[1] - pad, x0 + bb[2] + pad, y0 + bb[3] + pad), rest.size,
-                           float(tok("plate.held")), scaled(tok("plate.radius"), rest.size[0]))
-    for rung, fill in ((4, brand.WATER_FILL), (5, brand.BONE)):
-        if floor > rung:
-            continue
-        im = backing.draw(rest.copy())
-        im.paste(fill, wl.origin, wl.mask)
-        plate = _MaskPlate(wl.name.upper(), wl.mask, wl.origin, fill, im)
-        plate.halo, plate.alpha, plate.backing = 0.0, 1.0, backing
-        if rung == 5 or (plate.contrast is not None and plate.contrast >= need):
-            break
-    if plate.contrast is None or plate.contrast < need:
-        log.info("Map: %s under %.1f:1 even on the held plate (%.2f:1); its delivered frame withholds it.", wl.name,
-                 need, plate.contrast or 0.0)
-    return done(im, plate, rung)
+    if label_boost(f"water_{wl.name}") == math.inf:
+        return None
+    calm = GroundCalm(rest.size, [(np.asarray(wl.mask), wl.origin)], brand.WATER_FILL, ground_reach(rest.width))
+    im = calm.draw(rest.copy().convert("RGB"))
+    im.paste(brand.WATER_FILL, wl.origin, wl.mask)
+    plate = _MaskPlate(wl.name.upper(), wl.mask, wl.origin, brand.WATER_FILL, im)
+    plate.halo, plate.alpha, plate.ground, plate.rung = 0.0, 1.0, (None if calm.empty else calm), 1
+    if plate.contrast is None or plate.contrast < brand.TEXT_CONTRAST:
+        log.info("Map: %s under %.1f:1 on its known ground as drawn (%.2f:1); its delivered check withholds it.",
+                 wl.name, brand.TEXT_CONTRAST, plate.contrast or 0.0)
+    return im, plate
 
 
 def water_box(w_: WaterLabel, pl: Any) -> Box:
@@ -5150,15 +5026,10 @@ def water_box(w_: WaterLabel, pl: Any) -> Box:
 
 
 def draw_water(im: Image.Image, w_: WaterLabel, pl: Any, a_w: float) -> None:
-    """A sea's name drawn on a frame (in place) at its fade `a_w`, on its rung: its plate or its halo, then its type."""
+    """A sea's name drawn on a frame (in place) at its fade `a_w`: its known ground, then its type."""
     g = getattr(pl, "ground", None)
     if g is not None:    # freeze cycle 8 (maps16): its known ground, at its fade
         g.draw(im, a_w)
-    b = getattr(pl, "backing", None)
-    if b is not None:
-        im.paste(b.draw(im, a_w))
-    elif getattr(pl, "halo_mask", None) is not None:   # c7 R2: the sea name's halo, where it came back
-        im.paste(brand.INK, w_.origin, pl.halo_mask.point(lambda v, a=a_w: int(v * a)))
     im.paste(tuple(pl.fill), w_.origin, w_.mask.point(lambda v, a=a_w * pl.alpha: int(v * a)))
 
 
@@ -5630,42 +5501,21 @@ def thin_unmeasured(plate: Any) -> bool:
 
 
 def neighbour_plates(rest: Image.Image, names: Sequence[NeighbourName]) -> list[tuple[str, TextPlate]]:
-    """The close-up's neighbour names as measured plates: MAP_NAME on the least ink halo that reaches the placement
-    target (freeze cycle 7, M2: none where the name clears it unaided; a MAP_NAME_HALO floor before), the target raised
-    by its delivered-frame boost (M1)."""
+    """The close-up's neighbour names as measured plates: MAP_NAME on its known ground (freeze cycle 8, GroundCalm),
+    planned to the placement target (its least halo, M2: none, as the known ground clears it); its delivered frame
+    is the check (next_boosts)."""
     out: list[tuple[str, TextPlate]] = []
     for nb in names:
         font = get_font(brand.TEXT_FONT, nb.px, weight=MAP_NAME_WEIGHT)
         pitch = round(font.size * 1.25)
         top = nb.xy[1] - pitch * (len(nb.rows) - 1) / 2
         key = f"neighbour_{nb.name.upper()}"
-        if label_rung(key) >= NEIGHBOUR_PLATE_RUNG:
-            # c7 round 3 (ruling B3): short on its delivered frame on its deepest halo: the overlay rule's held INK
-            # plate, at the gate (its delivered frame judges it; short there, it is withheld and recorded)
-            from .brand_system import tok
-            from .typography import plan_label
-            rows_ = [((nb.xy[0], top + pitch * j), r, font, "mm", 0) for j, r in enumerate(nb.rows)]
-            got, rec = plan_label(rest, rows_,
-                                  (brand.MAP_NAME,), target=brand.TEXT_CONTRAST, halo_px=tok("place.halo_px"),
-                                  halo_max=tok("place.halo_max"), only=("plate", 0),
-                                  extra=plate_ring_extra(rows_, rest.width))
-            if rec.get("shown") and got:
-                for pl in got:
-                    pl.rung = NEIGHBOUR_PLATE_RUNG
-                    out.append((key, pl))
-                log.info("Map: %s on the held plate (%.2f:1 as drawn).", nb.name.upper(), rec.get("contrast") or 0.0)
-                continue
         # freeze cycle 8 (maps16): planned on its known ground (on_known_ground): the halo search finds none needed
         rows_pl = on_known_ground(rest, lambda g, nb=nb, top=top, pitch=pitch, font=font, key=key: [
             _plan_thin(g, (nb.xy[0], top + pitch * j), r, font, brand.MAP_NAME, "mm", halo_px=21,
                        target=boosted_target(key, brand.PLACE_TARGET)) for j, r in enumerate(nb.rows)], brand.MAP_NAME)
-        for pl in rows_pl:
-            pl.rung = NEIGHBOUR_PLATE_RUNG - 1   # its halo: the plate is the rung left (next_boosts)
-            out.append((key, pl))
+        out += [(key, pl) for pl in rows_pl]
     return out
-
-
-NEIGHBOUR_PLATE_RUNG = 4   # a close-up name's held plate, after its deepest halo (WATER_RUNGS' numbering)
 
 
 SCALE_NAME_AIR = 56            # round 10 (review): px a neighbour's name keeps from the scale bar's box
@@ -5985,15 +5835,14 @@ def neighbour_name_fault(text: str, box: Box, table: tuple["npt.NDArray[np.uint1
 # delivery encoder and then the ONE platform model (multi_format.platform_encode, 960 px q70 4:2:0, every ratio:
 # ruling R1) for the video; and on
 # a 9:16 map, laid as the carousel's map slide lays its poster (q90 poster, 1440 wide, the slide's JPEG) and re-encoded.
-# A label under the gate on any is planned again on its own ladder (its target raised by its shortfall: label_boost;
-# the treatment the renderer already rules for it, chosen by measurement), up to LABEL_REPLAN_MAX times; one still
-# under is withheld (a name: not drawn, recorded; the site's own name cannot be: the map is declined, as before; the
-# scale bar's figures: the bar is left out, recorded). The slide's own ground over the map (its masthead scrim, its ink
-# foot) is answered by the slide (multi_format, MAP_SLIDE_LABELS), on the same boosts.
-LABEL_REPLAN_MAX = 3          # the times one label's target is raised before it is withheld
-LABEL_ROUNDS_CAP = 12         # plans of one map in all (each round raises or withholds at least one label)
-LABEL_BOOST_STEP = 1.03       # the least a boost grows by, on top of the measured shortfall
-HALO_DEEPEST_BOOST = 3.0      # a name's last raise asks 13.5:1: every halo planner then sets its deepest halo
+# Freeze cycle 8 (maps16): each label is drawn on its known ground (GroundCalm), so this is a CHECK, not a search: a
+# label under the gate on any view is withheld at once (a name: not drawn, recorded; the site's own name or the home's
+# on a map of more than one country cannot be: the map is declined; the scale bar's figures: the bar is left out,
+# recorded). The cycle-7 ladder (targets raised by the shortfall, deeper halos, held plates, up to three raises a
+# label) is retired. The slide's own ground over the map (its masthead scrim, its ink foot) is answered by the slide
+# (multi_format, MAP_SLIDE_LABELS), on the same boosts.
+LABEL_REPLAN_MAX = 1          # the plans after the first a label may take: one, to withhold it (multi_format reads it)
+LABEL_ROUNDS_CAP = 12         # plans of one map in all (each round withholds at least one label)
 MAP_LABEL_RULE = ("a map's label meets the 4.5:1 text gate on its delivered frame (drawn, re-encoded, as the slide "
                   "lays it), its treatment chosen there by measurement, else withheld (freeze cycle 7, M1)")
 _LABEL_BOOST: _ctxvars.ContextVar = _ctxvars.ContextVar("label_boost", default=None)
@@ -6008,8 +5857,7 @@ class _Replan(Exception):
 
 
 def label_boost(key: str) -> float:
-    """A label's boost on this render: 1.0 (none), else the ratio its plan must reach over the 4.5 gate (its planned
-    ratio over its delivered one, with LABEL_BOOST_STEP), or math.inf (withheld)."""
+    """A label's boost on this render: 1.0 (none), or math.inf (withheld: short on its delivered check)."""
     b = _LABEL_BOOST.get() or {}
     v = b.get(key)
     return float(v[0]) if v else 1.0
@@ -6080,7 +5928,7 @@ def platform_delivered(frame: Image.Image) -> Image.Image:
 
 
 def delivered_views(frame: Image.Image) -> list[tuple[str, Image.Image]]:
-    """(name, image) for each way a map's resting frame is delivered (see LABEL_REPLAN_MAX): drawn and the delivery
+    """(name, image) for each way a map's resting frame is delivered (see LABEL_ROUNDS_CAP): drawn and the delivery
     encoder's frame at the frame's size, the platform model's at its own (platform_delivered)."""
     views = [("drawn", frame)]
     vid = _delivery_roundtrip(frame)
@@ -6138,34 +5986,16 @@ def delivered_shortfalls(frame: Image.Image, plates: Sequence[tuple[str, Any]],
 
 
 def next_boosts(boosts: dict[str, tuple], short: dict[str, tuple], last_round: bool = False) -> dict[str, tuple]:
-    """The boosts for the next plan, {label: (boost, the ratio it read, the view, times raised)}: each short label's
-    plan raised to what its drawn ratio needs for the delivered one to reach the gate (drawn / delivered x
-    LABEL_BOOST_STEP, the gate's multiple; at least LABEL_BOOST_STEP over its last boost); withheld (math.inf) once it
-    was raised LABEL_REPLAN_MAX times, or on `last_round`."""
+    """The boosts for the next plan, {label: (math.inf, the ratio it read, the view, times checked)}. Freeze cycle 8
+    (maps16; decision maps-contrast-by-construction, 2026-11-30: no round 4 of the per-label ladder): a label's ground
+    is known by construction (GroundCalm), so its delivered measure is a CHECK, never a search. A label short on it is
+    withheld at once and recorded (record_withheld_labels); an essential one (the home's name on a map of more than one
+    country, the site's name, its qualifier) declines the map. No target is raised, no halo deepened, no plate taken.
+    `last_round` is kept for callers."""
     out = dict(boosts)
     for name, sh in short.items():
-        r, view = float(sh[0]), sh[1]
-        drawn = float(sh[2]) if len(sh) > 2 and sh[2] else brand.TEXT_CONTRAST
-        cur, _r, _v, n = (tuple(out.get(name, ())) + (1.0, 0.0, "", 0)[len(out.get(name, ())):])[:4]
-        need = max(cur * LABEL_BOOST_STEP, drawn / max(r, 1e-6) * LABEL_BOOST_STEP)
-        if n == LABEL_REPLAN_MAX - 1 and name.startswith(("neighbour_", "water_", "country")):
-            # lander ruling R2: before a name is withheld (or, the home's, the map declined), its halo at its deepest
-            need = max(need, HALO_DEEPEST_BOOST)
-        if name.startswith("water_"):
-            # round 3 (ruling B3): a sea's name climbs its ladder by its delivered measure: the rung it was drawn on
-            # (else its last floor) gives the next floor; short on the plate, it is withheld (recorded)
-            prev = tuple(out.get(name, ()))
-            drawn_rung = sh[3] if len(sh) > 3 and sh[3] is not None else (prev[4] if len(prev) > 4 else 0)
-            nxt = WATER_RUNG_NEXT.get(int(drawn_rung))
-            out[name] = (math.inf if last_round or nxt is None else need, r, view, n + 1, nxt)
-            continue
-        if (name.startswith(("neighbour_", "country")) and n >= LABEL_REPLAN_MAX and not last_round and len(sh) > 3
-                and sh[3] == NEIGHBOUR_PLATE_RUNG - 1):
-            # round 3 (ruling B3): a close-up name short on its deepest halo takes the held plate before it is withheld
-            out[name] = (need, r, view, n + 1, NEIGHBOUR_PLATE_RUNG)
-            continue
-        f = math.inf if last_round or n >= LABEL_REPLAN_MAX else need
-        out[name] = (f, r, view, n + 1)
+        n = (tuple(out.get(name, ())) + (1.0, 0.0, "", 0)[len(out.get(name, ())):])[3]
+        out[name] = (math.inf, float(sh[0]), sh[1], int(n) + 1)
     return out
 
 
@@ -7099,17 +6929,11 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             # label (without it an area reads as an exact place), so where no step carries it the map is declined
             from .brand_system import tok
             from .typography import plan_label
-            # the first raise tries the rule's steps in order; a step that still fails on the delivered frame (a line
-            # straddling dark sea and a light fill: INK type judged whole, read glyph by glyph) gives way to the held
-            # INK plate, the step no ground under it can undo
-            raised = ((_LABEL_BOOST.get() or {}).get("approx") or (1.0, 0.0, "", 0))[3:4] or (0,)
             ap_extra = plate_ring_extra([(ap_xy, "APPROX. LOCATION", f_ap, "ms", 4)], ap_ground.width)   # cycle 8
             got, rec_ap = plan_label(ap_ground, [(ap_xy, "APPROX. LOCATION", f_ap, "ms", 4)], (brand.STONE_LT,),
                                      target=boosted_target("approx", brand.PLACE_TARGET), halo_px=tok("place.halo_px"),
-                                     halo_max=tok("place.halo_max"), extra=ap_extra,
-                                     **({"only": ("plate", 0)} if raised[0] >= 2 else {}))
-            if (not rec_ap.get("shown") or not got) and label_boost("approx") < math.inf:
-                # c7 round 3 (ruling B3): the raised target steers, the gate decides: the held plate at the gate
+                                     halo_max=tok("place.halo_max"), extra=ap_extra)
+            if not rec_ap.get("shown") or not got:   # the held plate at the gate itself (c7 ruling B3)
                 got, rec_ap = plan_label(ap_ground, [(ap_xy, "APPROX. LOCATION", f_ap, "ms", 4)], (brand.STONE_LT,),
                                          target=brand.TEXT_CONTRAST, halo_px=tok("place.halo_px"),
                                          halo_max=tok("place.halo_max"), only=("plate", 0), extra=ap_extra)

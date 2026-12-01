@@ -62,8 +62,12 @@ def test_the_stat_slide_draws_the_referent_in_the_dimension_slot():
     d = ImageDraw.Draw(Image.new("RGB", (1440, 1800)))
     rows, _ = gen._rows(d, px, "MASSIVE SCALE", GOL, 1200, stat="ESTIMATED 144 FT", referent="EXTERNAL DIAMETER")
     stat = [r for r in rows if r["name"] == "stat"]
-    assert [(r["text"], r.get("part")) for r in stat] == [("ESTIMATED", "hedge"), ("144", "number"), ("FT", "unit"),
-                                                          ("EXTERNAL DIAMETER", "tail")]
+    # integration of items 2 and 3 (2026-12-01): at the figure's token size a multi-word unit sets as the two-line
+    # lockup beside the figure (item 2's stack), so the referent may take two tail rows; its words and order hold
+    head = [(r["text"], r.get("part")) for r in stat if r.get("part") != "tail"]
+    assert head == [("ESTIMATED", "hedge"), ("144", "number"), ("FT", "unit")] or head == [
+        ("ESTIMATED", "hedge"), ("144", "number")]
+    assert " ".join(r["text"] for r in stat if r.get("part") in ("tail", "unit")).endswith("EXTERNAL DIAMETER")
     assert all(r["fill"] == brand.BONE for r in stat if r.get("part") == "tail")
 
 

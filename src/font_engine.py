@@ -79,10 +79,14 @@ class FeaturedFont(ImageFont.FreeTypeFont):
     never a dropped letter, and GlyphRefused when no bundled face maps it."""
 
     def _span_widen(self, text, features) -> float:
-        """The px a figure span's dash spacing adds to `text` (span_extra_px each side of each span dash)."""
-        if not isinstance(text, str) or SPAN_DASH not in text:
+        """The px a figure span's dash spacing adds to `text` (span_extra_px each side of each span dash), less the
+        px a data label's unit spaces give back (unit_narrow_px: freeze cycle 8, the data.unit_gap token drawn)."""
+        if not isinstance(text, str):
             return 0.0
-        return 2 * span_extra_px(self, text, features) * len(span_dashes(text))
+        narrow = unit_narrow_px(self, text, features)
+        if SPAN_DASH not in text:
+            return -narrow
+        return 2 * span_extra_px(self, text, features) * len(span_dashes(text)) - narrow
 
     def getlength(self, text, mode="", direction=None, features=None, language=None):
         face = field_face(text, self)
@@ -136,7 +140,8 @@ class FeaturedFont(ImageFont.FreeTypeFont):
         if face is not self:
             return face.getmask2(text, mode, direction, features, language, stroke_width, anchor, ink, start,
                                  *args, **kwargs)
-        if mode in ("", "L", "1") and not direction and self._span_widen(text, features):
+        if mode in ("", "L", "1") and not direction and (self._span_widen(text, features)
+                                                         or unit_narrow_px(self, text, features)):
             return self._span_mask(text, mode, features, stroke_width, anchor, start)
         return super().getmask2(text, mode, direction, list(resolve_features(text, features)), language,
                                 stroke_width, anchor, ink, start, *args, **kwargs)
@@ -553,8 +558,79 @@ def span_extra_px(font, text, features=None) -> float:
 
 @lru_cache(maxsize=16384)
 def _shape(path: str, size: float, variations: tuple[tuple[str, float], ...], text: str,
-           tracking: float, features: tuple[str, ...], gap: float = 0.0) -> GlyphRun:
-    """The shaped run; `gap`: the span-dash token (em) its figure spans are opened to (0: as the face sets them)."""
+           tracking: float, features: tuple[str, ...], gap: float = 0.0, unit_gap: float = 0.0) -> GlyphRun:
+    """The shaped run; `gap`: the span-dash token (em) its figure spans are opened to (0: as the face sets them);
+    `unit_gap` (freeze cycle 8): the data.unit_gap token (em) each unit space is closed to (0: the face's own space)."""
+    run = _shape_spans(path, size, variations, text, tracking, features, gap)
+    spaces = unit_spaces(text) if unit_gap else ()
+    if not spaces or not run.glyphs:
+        return run
+    # each unit space (a figure, one space, its unit: "100 KM") closed so the ink gap from the figure's last glyph to
+    # the unit's first is unit_gap em; never opened (a face whose space is already that tight keeps it)
+    glyphs = list(run.glyphs)
+    shift_total = 0.0
+    for at in spaces:
+        before = [k for k, g in enumerate(glyphs) if g.cluster < at]
+        after = [k for k, g in enumerate(glyphs) if g.cluster > at]
+        if not before or not after:
+            continue
+        left, right = glyphs[before[-1]], glyphs[after[0]]
+        ink_l = _glyph_ink(path, size, variations, left.index)
+        ink_r = _glyph_ink(path, size, variations, right.index)
+        if ink_l is None or ink_r is None:
+            continue
+        now = (right.x + ink_r[0]) - (left.x + ink_l[2])
+        delta = min(0.0, unit_gap * size - now)
+        if delta:
+            for k in after:
+                g = glyphs[k]
+                glyphs[k] = Glyph(g.index, g.cluster, g.x + delta, g.y)
+            shift_total += delta
+    return GlyphRun(tuple(glyphs), run.advance + shift_total)
+
+
+# Freeze cycle 8 (captype, TY-A1 / TY-R10-MONO / TY-R1-DATA): the data.unit_gap token drawn by construction. A data
+# label set in the data face as one string ("100 KM", "0 M", "40 MI": scale bars, specimen lines, any drawing's own
+# figure with its unit) took the fixed-pitch face's whole word space between figure and unit, 1.0-1.05 cap, where the
+# rulers (ruler_label, two runs) join them at data.unit_gap (0.25 em, about 0.36 cap). Every draw, measure and mask of
+# the data face now closes such a space to the token, so no surface can set the whole word space there.
+def unit_spaces(text: str) -> tuple[int, ...]:
+    """The character indices of every space between a figure and its unit in `text` (typography's one figure reader:
+    "100 KM", "0 M", "1,073 FT"; never a space before a word that is not a unit, "2019 CC")."""
+    if not isinstance(text, str) or " " not in text or not any(c.isdigit() for c in text):
+        return ()
+    from .typography import _FIGURE, _figure_ok
+    return tuple(m.start("sep") for m in _FIGURE.finditer(text) if m.group("sep") == " " and _figure_ok(m))
+
+
+def unit_gap_em() -> float:
+    """The active brand's data.unit_gap token (em), read now."""
+    from .brand_system import tok
+    return float(tok("data.unit_gap"))
+
+
+def data_face(font) -> bool:
+    """Whether `font` is the active brand's data face (the data_label, credit and badge roles' family)."""
+    try:
+        from . import brand
+        return str(getattr(font, "_rr_family", "") or "") == str(brand.active().font("data"))
+    except Exception:  # noqa: BLE001  no brand configured: no data face
+        return False
+
+
+def unit_narrow_px(font, text, features=None) -> float:
+    """The px `font` closes `text`'s unit spaces by (0 unless `font` is the data face and the text has one)."""
+    if not isinstance(text, str) or not data_face(font) or not unit_spaces(text):
+        return 0.0
+    plain = _shape_spans(str(font.path), raster_px(font), getattr(font, "_rr_variations", ()), text, 0.0,
+                         resolve_features(text, features), dash_gap_em() if span_dashes(text) else 0.0)
+    closed = shape(text, font, 0, features)
+    return max(0.0, plain.advance - closed.advance)
+
+
+@lru_cache(maxsize=16384)
+def _shape_spans(path: str, size: float, variations: tuple[tuple[str, float], ...], text: str,
+                 tracking: float, features: tuple[str, ...], gap: float = 0.0) -> GlyphRun:
     if not text:
         return GlyphRun((), 0.0)
     dashes = span_dashes(text) if gap else ()
@@ -598,7 +674,8 @@ def shape(text: str, font, tracking: float = 0, features=None) -> GlyphRun:
     font = field_face(text, font)
     return _shape(str(font.path), raster_px(font), getattr(font, "_rr_variations", ()),
                   text, float(tracking), resolve_features(text, features),
-                  dash_gap_em() if span_dashes(text) else 0.0)
+                  dash_gap_em() if span_dashes(text) else 0.0,
+                  unit_gap_em() if data_face(font) and unit_spaces(text) else 0.0)
 
 
 @lru_cache(maxsize=16)
@@ -720,7 +797,7 @@ def draw_run(draw, xy, text: str, font, fill, anchor="la", tracking=0, stroke=0,
     in its field_face (QF-94)."""
     font = field_face(text, font)
     features = resolve_features(text, features)
-    if not tracking and not span_extra_px(font, text, features):
+    if not tracking and not span_extra_px(font, text, features) and not unit_narrow_px(font, text, features):
         draw.text(xy, text, font=font, fill=fill, anchor=anchor, features=list(features),
                   stroke_width=stroke, stroke_fill=stroke_fill)
         return tuple(round(value) for value in draw.textbbox(
@@ -753,7 +830,8 @@ def glyph_masks(size, xy, text: str, font, anchor="la", tracking=0, features=Non
     if not run.glyphs:
         return []
     placed, raster_features = _placed_glyphs(run, xy, text, font, anchor, features,
-                                             whole=not tracking and not span_extra_px(font, text, features))
+                                             whole=not tracking and not span_extra_px(font, text, features)
+                                             and not unit_narrow_px(font, text, features))
     out = []
     for (pos, char, raster_font), glyph in zip(placed, run.glyphs):
         box = _ImageDraw.Draw(_Image.new("L", (1, 1))).textbbox(pos, char, font=raster_font, anchor="ls",

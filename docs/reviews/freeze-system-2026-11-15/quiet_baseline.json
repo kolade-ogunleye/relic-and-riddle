@@ -1,0 +1,7 @@
+{
+ "baseline_s": 0.34,
+ "factor": 2.0,
+ "at": "2026-12-01",
+ "how": "the quiet end-card ground (board_speed.py, cycle 0 round 8 cProfile of one 16:9 end screen on this workstation: 0.34 s per ground); board_quiet.py's build is that ground's own arithmetic at 1920x1080 and measured the same as the real ground under the same load today (1.59 s against the RCA's 1.56 s at ~60 % CPU, 66-77 % clock); re-record with board_quiet.py --record on the next quiet machine",
+ "evidence": "queue/RCA-evidence-2026-12-01 section 3 (0.34 s quiet, 1.56 s contended: 4.6x; the board more than 2x slower) and HANDBACK-perf-c8 (P3 samples)"
+}

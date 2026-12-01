@@ -623,6 +623,12 @@ def prefetched(key):
 # a slot only while it draws itself (rows 1 and 2 run beside the surfaces jobs, the other rows after them), and gives
 # it back while it waits for a worker's draw (QueuedFuture.result). Every draw is the same pure function in the same
 # kind of process as before, so every output file is the same; only the order and the overlap change.
+# perf2 F3 (REVIEW-perf-c8): row 2's reveal draws go before the surfaces jobs (rank 0) in the one queue. Row 2 is
+# drawn by the board process in its own slot and waits for them; at rank 1 it waited until the last surfaces job was
+# taken, so rows 1 and 2 ran after the surfaces phase instead of beside it. Eight draws (~2300 s of work of a board's
+# ~15000): taken first, they end while the long surfaces jobs run, and the queue's tail (the longest surfaces jobs,
+# then the rank 1 draws) is unchanged.
+ROW2_RANK = -1
 COMPOSE_SECONDS = {"row 2 end screen": 470, "row 2 end card": 100, "end sequence": 400, "caption run": 120,
                    "then-and-now": 90, "callout": 60}   # s, a compose draw's default estimate (board.json has each's)
 
@@ -678,9 +684,12 @@ class QueuedFuture:
 
 class OneQueue:
     """`workers` slots shared by the surfaces jobs (one render process each), the compose draws (a process pool) and
-    the board process's own drawing; the surfaces jobs are taken first (the rows from 3 on wait for all of them), each
-    kind longest first, so the compose draws fill the slots while the board draws its own rows. put() before start() so the first item taken is
-    the longest; a put after start() joins the queue at its own length."""
+    the board process's own drawing. Taken by rank, each rank longest first: row 2's reveal draws (ROW2_RANK, perf2
+    F3: row 2 is drawn by the board process beside the surfaces jobs, never after the last of them is taken), then
+    the surfaces jobs (the rows from 3 on wait for all of them), then the other compose draws, which fill the slots
+    while the board draws. The board process takes its slot before any queue thread starts (main: board_enter()
+    before the surfaces thread), so rows 1 and 2 never wait for a surfaces job to end. put() before start() so the
+    first item taken is the first by rank and length; a put after start() joins the queue at its own."""
 
     def __init__(self, workers: int, pool_factory) -> None:
         import heapq
@@ -713,9 +722,10 @@ class OneQueue:
             self._cv.notify()
         return f
 
-    def submit_draw(self, label: str, est: float, fn, *a, **k) -> QueuedFuture:
-        """A compose draw: fn(*a, **k) in a pool process, as pool.submit ran it."""
-        return self.put(label, est, lambda: self.pool().submit(fn, *a, **k).result(), rank=1)
+    def submit_draw(self, label: str, est: float, fn, *a, rank: int = 1, **k) -> QueuedFuture:
+        """A compose draw: fn(*a, **k) in a pool process, as pool.submit ran it (after the surfaces jobs, unless
+        `rank` says otherwise)."""
+        return self.put(label, est, lambda: self.pool().submit(fn, *a, **k).result(), rank=rank)
 
     def start(self) -> None:
         import threading
@@ -850,16 +860,17 @@ def prefetch_compose(pool, rows: set[int], dev: Path, work: Path, clips: Path,
     import board_motion as bm
     done = []
 
-    def submit(label, fn, *a):
+    def submit(label, fn, *a, rank: int = 1):
         if isinstance(pool, OneQueue):
-            return pool.submit_draw(label, compose_estimate(label, prior or {}), be.captured, fn, *a)
+            return pool.submit_draw(label, compose_estimate(label, prior or {}), be.captured, fn, *a, rank=rank)
         return pool.submit(be.captured, fn, *a)
 
     def reveal(size, what):
         for g, rel in ROW2_GROUNDS.items():
             p = dev / "assets" / rel
             if p.is_file():
-                PREFETCH[(str(p), size)] = submit(f"row 2 {g} {what}", reveal_frame, str(p), size, str(dev))
+                PREFETCH[(str(p), size)] = submit(f"row 2 {g} {what}", reveal_frame, str(p), size, str(dev),
+                                                  rank=ROW2_RANK)
                 done.append(f"row 2 {g} {what}")
 
     def end(names):
@@ -873,7 +884,8 @@ def prefetch_compose(pool, rows: set[int], dev: Path, work: Path, clips: Path,
         for topic in END_TOPICS:   # the fixture frames extracted (cached) here once, before the workers read them
             bm._end_jobs(topic)
     # the order (the pool takes them first in, first out): row 2's end screens (~470 s each), the 16:9 end sequences
-    # (~800 s, the longest), row 2's end cards (~100 s), the other end sequences and the callout
+    # (~800 s, the longest), row 2's end cards (~100 s), the other end sequences and the callout. In the one queue the
+    # rank decides first: row 2's draws before the surfaces jobs (ROW2_RANK), the others after them.
     if 2 in rows:
         reveal(*REVEAL_SURFACES[0])
     if rows & {9, 12}:
@@ -2052,6 +2064,9 @@ def main() -> None:
             initargs=(str(tree), str(dev), str(here), a.brand)))
         if rows & {2, 7, 9, 11, 12}:
             compose_prefetched = prefetch_compose(queue, rows, dev, work, clips, compose_prior(a.timings))
+        # perf2 F3: the board process takes its slot now, before any queue thread starts (the surfaces thread starts
+        # them), so rows 1 and 2 are drawn beside the surfaces jobs, never after the first of them ends
+        queue.board_enter()
     surfaces_error: list[BaseException] = []
 
     def surfaces_phase() -> None:
@@ -2175,7 +2190,7 @@ def main() -> None:
             return default
 
     if queue is not None:
-        queue.board_enter()   # the board process draws in one of the queue's slots (it gives it back to wait)
+        queue.board_enter()   # held since before the surfaces thread (perf2 F3); given back to wait for a draw
     if 1 in rows:
         t0 = time.perf_counter()
         manifest["rows"]["1"] = row1_specimen(out, dev)

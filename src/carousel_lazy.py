@@ -337,6 +337,7 @@ def draw(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: 
     that could not run) is recorded but never reused."""
     from .font_engine import LEDGER_NAME, glyph_ledger_for_thread, on_surface
     from .multi_format import CAROUSEL_PHOTOS, PhotoMatchFailed, slide_alt_text
+    from .photo_fitness import loads_cleared
     from .typography import LayoutError
     run_dir = Path(run_dir)
     stage = run_dir / STAGE
@@ -358,7 +359,7 @@ def draw(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: 
     graphics = sorted((run_dir / "graphics").glob("graphic_*.jpg"))   # the run's posters (default: <output>/graphics)
     ledger = run_dir / LEDGER_NAME
     before = _line_count(ledger)
-    with glyph_ledger_for_thread(ledger):
+    with glyph_ledger_for_thread(ledger), loads_cleared():   # perf2 F5: the deck's kept pictures dropped after it
         try:
             slides = on_surface("carousel", generator.generate_carousel_sequence, stills, payload, stage,
                                 graphics=graphics, strict_match=True)

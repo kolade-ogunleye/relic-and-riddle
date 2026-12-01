@@ -60,6 +60,7 @@ it over every dev run's photographs and windows), not from the board's topics; t
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 from collections import OrderedDict
@@ -473,10 +474,27 @@ def _key(path: Path) -> tuple | None:
 
 # Stream perf P5 (queue/RCA-evidence-2026-12-01 addendum): one social job decoded and cleaned the same photograph
 # again for each slide (measured on Gol Gumbaz: 39 loads of 7 files, ~75 s of its 504 s). The clean picture is kept
-# per file (path, size, mtime), as the analysis above is; each caller gets its own copy. Bounded: LOAD_MEMO_BYTES,
-# the least recently used dropped first.
+# per file (path, size, mtime), as the analysis above is; each caller gets its own copy. Bounded by
+# config.photo_load_memo_bytes() (PHOTO_LOAD_MEMO_MB, perf2 F5: off unless set; the board sets 800, which the 7
+# photographs of one social job fit, 98 MB each at 8538x3840), the least recently used dropped first. A production
+# run's deck renders clear it when they end (loads_cleared).
 _loaded: OrderedDict[tuple, tuple[Image.Image, tuple[int, int, int, int]]] = OrderedDict()
-LOAD_MEMO_BYTES = 800_000_000   # the 7 photographs of one social job (98 MB each at 8538x3840) fit
+
+
+def clear_loaded() -> None:
+    """Drop every kept picture (the memory goes back at once)."""
+    with _cache_lock:
+        _loaded.clear()
+
+
+@contextlib.contextmanager
+def loads_cleared():
+    """Around a deck render (the Story frames, a carousel's two copies): the pictures it kept are dropped when it
+    ends, however it ends, so the rest of the process never holds them (perf2 F5)."""
+    try:
+        yield
+    finally:
+        clear_loaded()
 
 
 def load(path: Path) -> tuple[Image.Image, tuple[int, int, int, int]]:
@@ -493,10 +511,12 @@ def load(path: Path) -> tuple[Image.Image, tuple[int, int, int, int]]:
         whole = ImageOps.exif_transpose(im).convert("RGB")
     clean, box = without_caption_strip(whole)
     size = clean.width * clean.height * 3
-    if key and size <= LOAD_MEMO_BYTES:
+    from .config import photo_load_memo_bytes
+    limit = photo_load_memo_bytes()
+    if key and 0 < size <= limit:
         with _cache_lock:
             _loaded[key] = (clean.copy(), box)
-            while sum(v[0].width * v[0].height * 3 for v in _loaded.values()) > LOAD_MEMO_BYTES:
+            while sum(v[0].width * v[0].height * 3 for v in _loaded.values()) > limit:
                 _loaded.popitem(last=False)
     return clean, box
 

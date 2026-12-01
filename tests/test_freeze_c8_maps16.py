@@ -323,3 +323,151 @@ def test_a_route_stop_short_on_its_check_takes_the_plate_alone():
         graphics._LABEL_BOOST.reset(token)
     assert got[0][0].step == ("plate", 0), got[0][0].step
     assert got[1][0].step != ("plate", 0) and not got[1][0].empty, got[1][0].step
+
+
+# --- round 2, ruling M1: the platform reading is calibrated against labels of known drawn contrast ---------------
+
+def _grey_at(ground, ratio):
+    """The grey ink that stands `ratio` to the flat `ground` (the nearest of the 256 greys)."""
+    from src.typography import contrast_ratio
+    return min(((v, v, v) for v in range(256)), key=lambda c: abs(contrast_ratio(c, ground) - ratio))
+
+
+def _calibration_reads(size, px, ground, ratio, text="M A U R I T A N I A", encode=None):
+    """(drawn, native, old) for a map name of drawn contrast `ratio` on a flat `ground`: the native reading on the
+    platform model's own frame (the gate's), the old one on the model's frame scaled back to the frame's (c7)."""
+    from src.multi_format import platform_encode
+    g = Image.new("RGB", size, ground)
+    p = plan_text(g, (120, 300), text, get_font(brand.TEXT_FONT, px, weight=graphics.MAP_NAME_WEIGHT),
+                  _grey_at(ground, ratio), "la", target=1.0, max_halo=0.0)
+    frame = p.draw(g.copy())
+    model = encode(frame) if encode else graphics.platform_delivered(frame)
+    return (p.measure(frame), graphics.measure_scaled(p, model, frame.size),
+            graphics.measure_scaled(p, platform_encode(frame), frame.size))
+
+
+_GROUNDS = ((196, 176, 120), (28, 34, 44))      # a light (gold) ground under dark ink, a dark (navy) under light ink
+_RATIOS = (3.0, 4.5, 6.0, 8.0)
+
+
+@pytest.mark.parametrize("size", [(1920, 1080), (1080, 1920)])
+def test_m1_the_native_reading_recovers_known_drawn_contrast_at_every_map_label_size(size):
+    """M1 calibration: names of known drawn contrast (3.0, 4.5, 6.0, 8.0:1) through the platform model (960 px, q70,
+    4:2:0) read back within 10 % on flat grounds and in rank, at the map's floor and its largest name; the old reading
+    (the model's frame scaled back up, c7) does not (16:9: 22-57 % low). Revert: measure_scaled's surround from 1 px
+    (40 px 16:9 MAURITANIA reads 13 % low), or delivered_views' platform view scaled back up (platform_encode)."""
+    w, h = size
+    floor = graphics.map_floored(1, w, h)
+    errs_old = []
+    for px in (floor, graphics.map_name_px(w, h) if h > w else 48):
+        for ground in _GROUNDS:
+            reads = []
+            for ratio in _RATIOS:
+                drawn, nat, old = _calibration_reads(size, px, ground, ratio)
+                assert abs(drawn / ratio - 1) < 0.01, (drawn, ratio)
+                assert abs(nat / drawn - 1) <= 0.10, (size, px, ground, ratio, drawn, nat)
+                errs_old.append(old / drawn - 1)
+                reads.append(nat)
+            assert reads == sorted(reads), (size, px, ground, reads)
+    if w > h:
+        assert max(errs_old) < -0.10, errs_old      # the old reading fails every 16:9 case
+    else:
+        assert min(errs_old) < -0.10, errs_old      # and some 9:16 ones
+
+
+def test_m1_the_16x9_map_floor_is_where_the_encode_keeps_the_drawn_contrast():
+    """MAP_DELIVERED_PX: at the old 16:9 floor (30 px, 15 at the model's width) the q70 encode itself takes a 6:1 name
+    more than 10 % under its drawn ratio; the same reading on the same frame encoded at q95 reads back within 5 %
+    (so the reading is calibrated, the loss is the encode's). The map floor on 16:9 is 36 px (18 delivered), where it
+    holds within 10 %. Revert: MAP_DELIVERED_PX 0 (the floor back to 30 px)."""
+    assert graphics.map_floored(1, 1920, 1080) == 36
+    assert graphics.map_floored(1, 1080, 1920) == 27                     # 9:16 keeps TYPE_FLOOR's 27 px
+    def hi(f):
+        return graphics._jpeg(f.convert("RGB").resize((960, 540), Image.Resampling.LANCZOS), quality=95,
+                              subsampling=2)
+    q70, q95 = [], []
+    for ground in _GROUNDS:
+        for ratio in _RATIOS:
+            drawn, nat, _old = _calibration_reads((1920, 1080), 30, ground, ratio)
+            q70.append(nat / drawn - 1)
+            drawn, ctl, _old = _calibration_reads((1920, 1080), 30, ground, ratio, encode=hi)
+            q95.append(ctl / drawn - 1)
+    assert min(q70) < -0.10, q70
+    assert max(abs(e) for e in q95) <= 0.05, q95
+
+
+# --- round 2, ruling M4: a label's own marker dot and leader are not its ground ----------------------------------
+
+def test_m4_a_labels_own_dot_is_left_out_of_its_ring_on_every_view():
+    """M4: a light stop name set beside its own dot (bone ring in an ink keyline) reads its ground, not the dot: with the dot's pixels as its
+    own_marks it measures as on the bare ground, on the frame and on the platform model's frame; without them the dot
+    in its ring pulls it under the gate. Another label's dot stays ground. Revert: measure_scaled ignoring
+    own_marks (or typography's `exclude`)."""
+    size = (1920, 1080)
+    ground = Image.new("RGB", size, (98, 100, 106))     # BONE on it about 5.4:1
+    p = _name_plate(ground, "C I T A D E L", (400, 300), 36, fill=brand.BONE)
+    bare = p.draw(ground.copy())
+    dotted = graphics._draw_dot(bare.copy(), (388, 322), 1.0)   # its dot 1 px off its first letter
+    own = graphics.own_marks_between(dotted, bare)
+    assert own.any()
+    views = [(dotted, size), (graphics.platform_delivered(dotted), size)]
+    reads_bare = [graphics.measure_scaled(p, graphics.platform_delivered(bare) if im.size != size else bare, size)
+                  for im, _s in views]
+    without = [graphics.measure_scaled(p, im, s) for im, s in views]
+    p.own_marks = own
+    try:
+        with_own = [graphics.measure_scaled(p, im, s) for im, s in views]
+    finally:
+        del p.own_marks
+    assert min(without) < brand.TEXT_CONTRAST, without
+    for w_, b_ in zip(with_own, reads_bare):
+        assert w_ >= brand.TEXT_CONTRAST and abs(w_ / b_ - 1) < 0.08, (with_own, reads_bare)
+
+
+# --- round 2, ruling M2: the home's name short on its check takes the held plate where it stands, once ----------
+
+def test_m2_the_home_name_short_once_takes_the_held_plate_where_it_stands():
+    """M2 (Richat 16:9, MAURITANIA 4.43 on its x264 frame): the home's name short on its first delivered check is set
+    where it stands on the overlay rule's held INK plate, bone on it, at the gate, holding the measure's ring
+    (plate_ring_extra); label_checked counts the checks (a second shortfall declines the map). Revert:
+    home_plate_plates not called (the home's name dropped and the map declined on its first shortfall)."""
+    import math
+    rest = _relief((1920, 1080), 120, 200)
+    cn = graphics.CountryName("MAURITANIA", (900, 500), 48, (60, 50, 30), (700, 470, 1100, 530), True, 0.85, 0.0)
+    got = graphics.home_plate_plates(rest, cn)
+    assert [n for n, _p in got] == ["country"], got
+    pl = got[0][1]
+    assert getattr(pl, "backing", None) is not None and tuple(pl.fill) == tuple(brand.BONE[:3])
+    framed = pl.draw(rest.copy())
+    for _v, im in graphics.delivered_views(framed):
+        assert graphics.measure_scaled(pl, im, rest.size) >= brand.TEXT_CONTRAST
+    for n, want in ((1, 1), (2, 2)):
+        token = graphics._LABEL_BOOST.set({"country": (math.inf, 4.43, "video", n)})
+        try:
+            assert graphics.label_checked(["country"]) == want
+        finally:
+            graphics._LABEL_BOOST.reset(token)
+    assert graphics.label_checked(["country"]) == 0
+
+
+def test_m2_a_several_row_plate_holds_the_ring_past_its_longer_rows_end():
+    """M2, Kailasa 9:16 (root cause): the site's name KAILASA TEMPLE, over ELLORA CAVES on the held plate read 3.84 on
+    the platform's frame: the plate is cut into one band a row, each as wide as its row, and the comma's ring at the
+    end of the longer first row fell below the cut, beside the shorter second row, on the light ground. Each row's
+    width now carries a ring deep across the cut (plate_ring_extra). Revert: plate_ring_extra without the cross-cut
+    boxes (or measure_scaled joining rows by pasting a mask through itself, which read it 6.13)."""
+    import math
+    rest = Image.new("RGB", (1080, 1920), (196, 168, 104))         # the Deccan's light gold relief, flat
+    font = get_font(brand.TEXT_FONT, 50, weight=700)        # as drawn: rows 49 px apart, 6 px between their inks
+    rows = [((300, 790), "KAILASA TEMPLE,", font, "la"), ((335, 839), "ELLORA CAVES", font, "la")]
+    token = graphics._LABEL_BOOST.set({"place": (math.inf, 3.17, "video_platform", 1)})
+    try:
+        got = graphics.place_plate_set(rest, [rows])[0]
+    finally:
+        graphics._LABEL_BOOST.reset(token)
+    assert got and all(getattr(p, "backing", None) is not None for p in got)
+    frame = rest.copy()
+    for p in got:
+        frame = p.draw(frame)
+    named = [("place", p) for p in got]
+    assert not graphics.delivered_shortfalls(frame, named), graphics.delivered_shortfalls(frame, named)

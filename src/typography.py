@@ -769,13 +769,16 @@ def _ink_lum(lum, mask, fill=None) -> float | None:
     return None
 
 
-def ring_contrast(rgb, mask, origin=(0, 0), fill=None, light: bool = True, ink_fallback=None) -> float | None:
+def ring_contrast(rgb, mask, origin=(0, 0), fill=None, light: bool = True, ink_fallback=None,
+                  exclude=None) -> float | None:
     """WCAG ratio of one text element on `rgb` (H x W x 3 uint8 array), UNROUNDED: the glyphs' colour (`fill`, or,
     None, the ink as drawn on these pixels, _ink_lum, with `ink_fallback` where none of it is readable) against the
     worst (100 - RING_PCT) % of the ring 2-10 px outside the glyphs, judged by the ratio (_tail) whatever the fill's
     luminance; `light` is kept for the callers and decides nothing. `mask`: the element's glyph mask (uint8, 0/255)
     with its top-left at `origin`. None when the ring has too few pixels (the element is off the canvas) or no ink
-    colour is known (measure sweep r7 #9: never rel_luminance(None))."""
+    colour is known (measure sweep r7 #9: never rel_luminance(None)). `exclude` (bool, `mask`'s shape; None: nothing):
+    pixels that are not the element's ground (a map label's own marker and leader, freeze cycle 8 maps16 M4), left
+    out of the ring."""
     import cv2
     import numpy as np
     ox, oy = int(origin[0]), int(origin[1])
@@ -784,6 +787,8 @@ def ring_contrast(rgb, mask, origin=(0, 0), fill=None, light: bool = True, ink_f
     m = mask[max(0, -oy):max(0, -oy) + reg.shape[0], max(0, -ox):max(0, -ox) + reg.shape[1]]
     g = (m > 127).astype(np.uint8)
     ring = cv2.dilate(g, np.ones((_RING_OUTER, _RING_OUTER), np.uint8)) - cv2.dilate(g, np.ones((_RING_INNER, _RING_INNER), np.uint8))
+    if exclude is not None:
+        ring[np.asarray(exclude, bool)[max(0, -oy):max(0, -oy) + reg.shape[0], max(0, -ox):max(0, -ox) + reg.shape[1]]] = 0
     bg = reg[ring > 0]
     if len(bg) < 50:
         return None
@@ -897,7 +902,8 @@ def _components(ink, cluster=None):
 
 
 def glyph_contrast(rgb, mask, origin=(0, 0), fill=None, *, drawn: bool = True, parts=None,
-                   surround_from: int = 1, edge_pct: float | None = None) -> tuple[float | None, dict[str, Any]]:
+                   surround_from: int = 1, edge_pct: float | None = None,
+                   exclude=None) -> tuple[float | None, dict[str, Any]]:
     """THE per-glyph contrast of a text element, for all text (measure sweep r7 #4: the ring 2-10 px out passed a
     striped ground at 16.60 while the worst glyph read 4.38): (the worst glyph's ratio, UNROUNDED, or None when no
     glyph is measurable; detail). `rgb` (H x W x 3 uint8) and `mask` (the element's glyph mask, its top-left at
@@ -915,7 +921,8 @@ def glyph_contrast(rgb, mask, origin=(0, 0), fill=None, *, drawn: bool = True, p
     `surround_from` (glyph_parts) and `edge_pct` (drawn only; the caption gate's guard, lander ruling 2026-11-28): with
     the surround starting past the glyph's first px, that first px band (1 px outside the glyph, never a touched
     pixel) is still judged, at its `edge_pct` percentile by the ratio: a halo or outline as wide as the band itself
-    lifts the whole band and fails, while the few pixels an encode lights there do not."""
+    lifts the whole band and fails, while the few pixels an encode lights there do not. `exclude` (ring_contrast): left
+    out of every glyph's surround and band."""
     import numpy as np
     ox, oy = int(origin[0]), int(origin[1])
     h, w = mask.shape
@@ -927,6 +934,10 @@ def glyph_contrast(rgb, mask, origin=(0, 0), fill=None, *, drawn: bool = True, p
         return None, detail
     bands = [q[5] for q in parts] if guard and len(parts[0]) > 5 else []
     parts = [q[:5] for q in parts]
+    if exclude is not None:      # freeze cycle 8 (maps16 M4): a map label's own marker is not its ground
+        ex = np.asarray(exclude, bool).reshape(-1)
+        parts = [(c_, u_, np.asarray(r_)[~ex[np.asarray(r_, np.int64)]], co_, b_) for c_, u_, r_, co_, b_ in parts]
+        bands = [np.asarray(b_)[~ex[np.asarray(b_, np.int64)]] for b_ in bands]
     lum = np.full((h, w), np.nan, np.float32)
     ry0, rx0 = max(0, oy), max(0, ox)
     reg = rgb[ry0:max(0, oy + h), rx0:max(0, ox + w)]
@@ -991,14 +1002,14 @@ def text_contrast_detail(rgb, mask, origin=(0, 0), fill=None, parts=None, surrou
 
 
 def text_contrast(rgb, mask, origin=(0, 0), fill=None, parts=None, surround_from: int = 1,
-                  edge_pct: float | None = None) -> float | None:
+                  edge_pct: float | None = None, exclude=None) -> float | None:
     """A drawn text element's ratio on the delivered pixels `rgb`, UNROUNDED: the lower of its ring (ring_contrast,
     the ink as drawn) and its worst glyph (glyph_contrast, delivered). For an element measured without a TextPlate
     (a mask libass drew, a name drawn into a map's base, plates joined into one figure); TextPlate.measure is this
     with its shaped glyphs. `fill`: the drawn colour, used only where the ink has no readable core."""
-    vals = [ring_contrast(rgb, mask, origin, None, ink_fallback=fill),
+    vals = [ring_contrast(rgb, mask, origin, None, ink_fallback=fill, exclude=exclude),
             glyph_contrast(rgb, mask, origin, fill, drawn=True, parts=parts, surround_from=surround_from,
-                           edge_pct=edge_pct)[0]]
+                           edge_pct=edge_pct, exclude=exclude)[0]]
     vals = [v for v in vals if v is not None]
     return min(vals) if vals else None
 

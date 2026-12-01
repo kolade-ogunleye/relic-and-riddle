@@ -830,8 +830,9 @@ ROUTES = {
 # model is judged at its own size, where the 16:9 ring reaches 20 frame px: the first stop's three-row name, set 22 px
 # off its dot (the 34 px beside-offset made for a 10 px ring), reads the dot in its ring (2.4:1 on the held plate as
 # well) and is withheld, said and recorded. Moving the names off by the ring named fewer (3); recorded as an open item.
+# Round 2 (lander ruling M4): a label's own dot and leader are not its ground: 16:9 "five" names 5 of 5 again.
 HEAD_NAMED = {(1080, 1920): {"derinkuyu": 3, "sw_corner": 3, "five": 4, "ns": 2},
-              (1920, 1080): {"derinkuyu": 3, "sw_corner": 3, "five": 4, "ns": 1}}
+              (1920, 1080): {"derinkuyu": 3, "sw_corner": 3, "five": 5, "ns": 1}}
 
 
 @pytest.fixture

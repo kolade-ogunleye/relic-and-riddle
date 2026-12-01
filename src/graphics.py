@@ -2342,12 +2342,21 @@ def plate_ring_extra(rows: Sequence[tuple[Any, str, Any, str, float]], width: in
     pad = float(tok("plate.label_pad")) * float(rows[0][2].size)
     # the measure's ring is a square dilation: past a plate's rounded corner it reaches ~1.41x as far on the diagonal
     grow = max(0.0, 1.5 * ground_reach(width) - pad)
-    if grow <= 0:
-        return out
     for xy, text, font, anchor, track in rows:
-        bb = ink_box(xy, text, font, anchor, track)
+        bb = ink_box(xy, text, font, anchor, track) if grow > 0 else None
         if bb:
             out.append((bb[0] - grow, bb[1] - grow, bb[2] + grow, bb[3] + grow))
+    # round 2 (M2, Kailasa 9:16): a several-row plate is cut into one band a row at the midpoint between rows, each as
+    # wide as its own row: past the end of a longer row the ring under its descenders (KAILASA TEMPLE,'s comma) fell on
+    # the shorter row's side of the cut, off the plate (3.84 on its held plate). Each row's width is carried across
+    # the cut, a ring deep, into its neighbour's band.
+    reach = 1.5 * ground_reach(width)
+    boxes = sorted((bb for bb in (ink_box(*r_) for r_ in rows) if bb), key=lambda b: b[1])
+    for j, bb in enumerate(boxes):
+        if j + 1 < len(boxes):
+            out.append((bb[0] - reach, bb[3], bb[2] + reach, bb[3] + 2 * reach))
+        if j > 0:
+            out.append((bb[0] - reach, bb[1] - 2 * reach, bb[2] + reach, bb[1]))
     return out
 
 
@@ -4758,6 +4767,30 @@ def country_plates(rest: Image.Image, cn: CountryName) -> list[tuple[str, TextPl
     return [("country" if j == 0 else f"country{j}", pl) for j, pl in enumerate(rows)]
 
 
+def home_plate_plates(rest: Image.Image, cn: CountryName) -> list[tuple[str, TextPlate]]:
+    """Freeze cycle 8 (maps16 round 2, ruling M2; the c7 `_home_plate`, R2/R3): the home's name, every row of it, on
+    the overlay-label rule's held INK plate, bone on it, where it stands, planned to the gate; the plate holds the
+    measure's whole ring (plate_ring_extra). [] where the plate does not reach the gate."""
+    from .brand_system import tok
+    from .typography import plan_label
+    font = get_font(brand.TEXT_FONT, cn.px, weight=600)
+    rows = [(xy, r, font, "mm", font.size * COUNTRY_TRACK) for r, xy in cn.rows] or [
+        (cn.xy, cn.text, font, "mm", font.size * COUNTRY_TRACK)]
+    plates, rec = plan_label(rest, rows, (brand.BONE,), target=brand.TEXT_CONTRAST, halo_px=tok("place.halo_px"),
+                             halo_max=tok("place.halo_max"), only=("plate", 0),
+                             extra=plate_ring_extra(rows, rest.width))
+    if not rec.get("shown") or not plates:
+        return []
+    return [("country" if j == 0 else f"country{j}", pl) for j, pl in enumerate(plates)]
+
+
+def label_checked(keys: Sequence[str]) -> int:
+    """How many delivered checks found any of `keys` short on this render (0: none; next_boosts counts them)."""
+    b = _LABEL_BOOST.get() or {}
+    return max((int((tuple(b.get(k_) or ()) + (1.0, 0.0, "", 0))[3]) for k_ in keys
+                if label_boost(k_) == math.inf), default=0)
+
+
 def country_plate(rest: Image.Image, cn: CountryName) -> TextPlate:
     """The home's name on its known ground (freeze cycle 8, on_known_ground): in its fill its ground lifted toward the
     margin, outside it calmed; its delivered frame is the check (next_boosts: short there, the map is declined)."""
@@ -5943,6 +5976,15 @@ def slide_view(frame: Image.Image) -> Image.Image:
     return platform_delivered(_jpeg(big, **MultiFormatGenerator.CAROUSEL_JPEG))   # cycle 8 (J1): at the model's size
 
 
+# Freeze cycle 8 (maps16 round 2, lander ruling M1): the platform model's frame is read as the caption gate reads an
+# encoded frame (video_qa.CAPTION_SURROUND_FROM / CAPTION_EDGE_BAND_PCT, lander ruling 2026-11-28): a glyph's surround
+# starts 2 px outside its coverage, the 1 px band the q70 encode rings is judged at its median. Calibrated
+# (tests/test_freeze_c8_maps16.py::test_m1_*; docs/reviews/maps16-c8-2026-12, "M1"): labels of known drawn contrast
+# (3.0, 4.5, 6.0, 8.0:1) through the model read back within 10 % on flat grounds at every map label size, in rank.
+PLATFORM_SURROUND_FROM = 2
+PLATFORM_EDGE_PCT = 50
+
+
 def platform_delivered(frame: Image.Image) -> Image.Image:
     """`frame` as the platform model delivers it (multi_format.platform_encode's 960 px, q70, 4:2:0), at that size:
     not scaled back to the frame's (freeze cycle 8, maps16 J1)."""
@@ -5977,27 +6019,82 @@ def measure_scaled(plate: Any, im: Image.Image, size: tuple[int, int], rows: Seq
     import numpy as np
 
     from .typography import text_contrast
+    marks = getattr(plate, "own_marks", None)
     if im.size == tuple(size):
-        own = plate.measure(im)
+        if marks is None:
+            own = plate.measure(im)
+            ex = None
+        else:   # freeze cycle 8 (maps16 M4): the label's own marker and leader are not its ground
+            gh, gw = np.asarray(plate.glyphs).shape
+            ex = _marks_window(_spread(marks, OWN_MARK_SPILL), plate.origin, (gw, gh))
+            own = None if getattr(plate, "empty", False) else text_contrast(
+                np.asarray(im.convert("RGB")), plate.glyphs, plate.origin, plate.fill,
+                plate.glyph_parts() if hasattr(plate, "glyph_parts") else None, exclude=ex)
         alone = text_contrast(np.asarray(im.convert("RGB")), np.asarray(plate.glyphs), tuple(plate.origin),
-                              tuple(plate.fill))
+                              tuple(plate.fill), exclude=ex)
         vals = [v for v in (own, alone) if v is not None]
         return min(vals) if vals else None
-    canvas = Image.new("L", tuple(size), 0)
+    canvas = np.zeros((size[1], size[0]), np.uint8)
     # freeze cycle 8 (maps16): a label's other rows (`rows`) are its own ink, not its ground: on the platform's own
-    # frame a 16:9 label's rows lie inside each other's 10 px ring (Hippodrome's three rows read 2.5 on 13.96 drawn)
+    # frame a 16:9 label's rows lie inside each other's 10 px ring (Hippodrome's three rows read 2.5 on 13.96 drawn).
+    # Round 2: the rows' coverage joined by its maximum (pasting a mask through itself squared the antialiased edge,
+    # 128 -> 64, so the edge of a descender left the ink and a ring's worth of ground read 6.13 where it is 3.84)
     for p_ in [plate, *[r_ for r_ in rows if r_ is not plate]]:
         if getattr(p_, "glyphs", None) is None or getattr(p_, "empty", False):
             continue
-        g_ = Image.fromarray(np.asarray(p_.glyphs, np.uint8))
-        canvas.paste(g_, tuple(int(v) for v in p_.origin), g_)
-    big = np.asarray(canvas.resize(im.size, Image.Resampling.LANCZOS))
+        g_ = np.asarray(p_.glyphs, np.uint8)
+        ox_, oy_ = int(p_.origin[0]), int(p_.origin[1])
+        y0_, x0_ = max(0, oy_), max(0, ox_)
+        y1_, x1_ = min(size[1], oy_ + g_.shape[0]), min(size[0], ox_ + g_.shape[1])
+        if y1_ > y0_ and x1_ > x0_:
+            np.maximum(canvas[y0_:y1_, x0_:x1_], g_[y0_ - oy_:y1_ - oy_, x0_ - ox_:x1_ - ox_],
+                       out=canvas[y0_:y1_, x0_:x1_])
+    big = np.asarray(Image.fromarray(canvas).resize(im.size, Image.Resampling.LANCZOS))
     ys, xs = np.nonzero(big > 8)
     if not len(ys):
         return None
     x0, y0 = max(0, int(xs.min()) - 4), max(0, int(ys.min()) - 4)
     crop = big[y0:int(ys.max()) + 5, x0:int(xs.max()) + 5].copy()
-    return text_contrast(np.asarray(im.convert("RGB")), crop, (x0, y0), tuple(plate.fill))
+    ex = None
+    if marks is not None:   # M4: the own marks as the frame is scaled, any coverage, spread by the encode's spill
+        m_ = Image.fromarray(np.asarray(marks, np.uint8) * 255).resize(im.size, Image.Resampling.LANCZOS)
+        ex = _marks_window(_spread(np.asarray(m_) > 8, OWN_MARK_SPILL), (x0, y0), crop.shape[::-1])
+    # freeze cycle 8 (maps16 round 2, ruling M1, calibrated): on the model's own frame a glyph's surround starts
+    # PLATFORM_SURROUND_FROM px out, its first px band judged at its median (the caption gate's reading of an encoded
+    # frame, lander ruling 2026-11-28)
+    return text_contrast(np.asarray(im.convert("RGB")), crop, (x0, y0), tuple(plate.fill),
+                         surround_from=PLATFORM_SURROUND_FROM, edge_pct=PLATFORM_EDGE_PCT, exclude=ex)
+
+
+# Freeze cycle 8 (maps16 round 2, ruling M4): a label's own marker dot (or pin) and its leader are not its ground. A
+# plate may carry `own_marks` (bool, the frame's shape: own_marks_between), left out of its measure's ring and surround,
+# spread by OWN_MARK_SPILL px (the encode's spill round the mark) on each frame it is read on.
+OWN_MARK_SPILL = 2
+
+
+def own_marks_between(frame: Image.Image, bare: Image.Image) -> Any:
+    """The pixels where `frame` and the same frame drawn without a label's own marks (`bare`) differ: its marks."""
+    import numpy as np
+    return (np.asarray(frame.convert("RGB"), np.int16) != np.asarray(bare.convert("RGB"), np.int16)).any(axis=2)
+
+
+def _spread(mask: Any, px: int) -> Any:
+    import cv2
+    import numpy as np
+    m = np.asarray(mask, np.uint8)
+    return cv2.dilate(m, np.ones((2 * px + 1, 2 * px + 1), np.uint8)) > 0 if px > 0 else m > 0
+
+
+def _marks_window(mask: Any, origin: Sequence[int], wh: Sequence[int]) -> Any:
+    """`mask` (frame-sized) cut to the window of size `wh` at `origin` (False outside the frame)."""
+    import numpy as np
+    ox, oy, w, h = int(origin[0]), int(origin[1]), int(wh[0]), int(wh[1])
+    out = np.zeros((h, w), bool)
+    H, W = mask.shape
+    sx0, sy0, sx1, sy1 = max(0, ox), max(0, oy), min(W, ox + w), min(H, oy + h)
+    if sx1 > sx0 and sy1 > sy0:
+        out[sy0 - oy:sy1 - oy, sx0 - ox:sx1 - ox] = mask[sy0:sy1, sx0:sx1]
+    return out
 
 
 def delivered_shortfalls(frame: Image.Image, plates: Sequence[tuple[str, Any]],
@@ -6979,17 +7076,28 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                 raise err
             label_plates.append(("approx", got[0]))
     c_plates = country_plates(rest, cname) if cname is not None else []
-    if c_plates and label_boost("country") == math.inf:
+    home_keys = [n_ for n_, _p in c_plates] or ["country"]
+    if c_plates and label_checked(home_keys) == 1:
+        # freeze cycle 8 (maps16 round 2, M2): short on its first check, the home's name takes the overlay rule's held
+        # INK plate, bone on it, where it stands, at the gate, once (the plate holds the measure's whole ring); short
+        # again, the map is declined (essential on a map of more than one country)
+        c_plates = home_plate_plates(rest, cname)
+        if c_plates:
+            log.info("Map: the home's name %r on the held plate where it stands (short on its delivered check).",
+                     cname.text)
+    if any(label_boost(k_) == math.inf for k_ in home_keys) and label_checked(home_keys) != 1 and c_plates:
+        c_plates = []
+    if not c_plates and cname is not None and any(label_boost(k_) == math.inf for k_ in home_keys):
         # freeze cycle 7 (M1): set outside its fill and still under its delivered-frame boost: not drawn (recorded)
         b_ = _LABEL_BOOST.get() or {}
         b_["country"] = (math.inf,) + tuple(b_.get("country", (1.0, 0.0, ""))[1:])
         home_drop = f"under the {brand.TEXT_CONTRAST}:1 gate on its delivered frame at every ruled step"
         c_plates, cname, c_leader = [], None, None
-    if label_boost("country") == math.inf and visible:
+    if any(label_boost(k_) == math.inf for k_ in home_keys) and visible and not c_plates:
         # freeze cycle 7 (lander ruling R2): the home's name is ESSENTIAL on a map that shows more than one country:
         # re-placed in its fill, then outside it on its halo, and only then the map is declined (never drawn without it)
         err = LayoutError(f"map declined: the home's name {c_text!r} is under the {brand.TEXT_CONTRAST}:1 gate on its "
-                          "delivered frame in its fill, re-placed in it and outside it on its halo")
+                          "delivered frame where it stands and on the held plate there")
         err.code = "map_home_label_refused"
         raise err
     if bar and max(label_boost("scale"), label_boost("scale_secondary")) == math.inf:
@@ -7026,6 +7134,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     t_bar = MAP_PIN_AT + 0.5
     last: list[Image.Image] = []
     marker_masks: list[tuple[str, Image.Image]] = []
+    bare: set[str] = set()   # freeze cycle 8 (M4): marks left off a frame drawn to find a label's own marks
 
     def draw_frame(i: int, t_at: float | None = None) -> Image.Image:
         if True:   # freeze cycle 7 (M1): one frame on demand (the resting frame is judged before any is encoded)
@@ -7073,12 +7182,14 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             a_lab, rise = marker_label_motion(t, "pin" if style == "pin" and not area else "dot")
             for _n, pl in c_plates:
                 im = draw_plate(im, pl, a_lab)
-            if c_leader is not None and a_lab > 0:
+            if c_leader is not None and a_lab > 0 and "country" not in bare:
                 im = _draw_leader(im, c_leader, k * 0.75, 1.0, a_lab)
-            if site_leader is not None and a_lab > 0:
+            if site_leader is not None and a_lab > 0 and "site" not in bare:
                 im = _draw_leader(im, site_leader, k * 0.75, 1.0, a_lab)
             d = ImageDraw.Draw(im, "RGBA")
-            if area:      # the region as a soft area: a gold-edged disc that settles to its size
+            if "site" in bare:
+                pass
+            elif area:      # the region as a soft area: a gold-edged disc that settles to its size
                 a_ar = _ease((t - t_pin) / 0.35)
                 if a_ar > 0:
                     r = 70 * k * (1 + 0.08 * math.sin(math.pi * min(1.0, (t - t_pin) / 0.35)))
@@ -7098,7 +7209,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                     im = _draw_dot(im, anchor, k, s_, 1.0, (rd, ra))
             for _n, plate in label_plates:  # the site's name rises 12 px as it fades in
                 im = draw_plate(im, plate, a_lab, round(rise))
-            if lay.leader is not None:      # the leader draws from the label toward the dot once it is in
+            if lay.leader is not None and "site" not in bare:   # the leader draws from the label toward the dot
                 im = _draw_leader(im, lay.leader, k, _ease((t - t_pin - DOT_POP_S - 0.5) / 0.2))
             if bar:
                 ab, al = scale_bar_motion(t, t_bar)
@@ -7111,6 +7222,19 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     resting_frame = draw_frame(n - 1)
     t_rest = max((n - 1) / VIDEO_FPS, (int(_CLIP_DESIGN * VIDEO_FPS) - 1) / VIDEO_FPS)
     judged_frame = resting_frame if t_rest == (n - 1) / VIDEO_FPS else draw_frame(n - 1, t_rest)
+    # freeze cycle 8 (maps16 round 2, M4): a label's own marker (dot, pin, target, area) and leader are not its ground:
+    # the pixels they change on the judged frame are left out of that label's measure
+    for what, own in (("site", label_plates), ("country", c_plates)):
+        if own:
+            bare.add(what)
+            try:
+                f_ = draw_frame(n - 1, None if t_rest == (n - 1) / VIDEO_FPS else t_rest)
+            finally:
+                bare.discard(what)
+            m_ = own_marks_between(judged_frame, f_)
+            for _n, pl in own:
+                if pl is not None:
+                    pl.own_marks = m_
     measured = (label_plates + c_plates + bar_plates + nb_plates + [(f"neighbour_{nm.text}", nm) for nm in names]
                 # round 7 (review 6): a name drawn on the frames that is still shown at rest, measured too
                 + [(f"neighbour_{lab['name'].upper()}", _MaskPlate(str(lab["name"]).upper(), lab["mask"],
@@ -10197,7 +10321,17 @@ def map_floored(px: float, width: int, height: int) -> int:
     item 7, the 16:9 label floor): TYPE_FLOOR's label row for the frame's canvas (27 px on 1080 x 1920, 30 on
     1920 x 1080). The other graphics keep floored (9:16 only)."""
     from .brand_system import label_floor_px
-    return max(round(px), math.ceil(label_floor_px(width, height) - 1e-6))
+    from .multi_format import PLATFORM_WIDTH
+    delivered = MAP_DELIVERED_PX * width / PLATFORM_WIDTH
+    return max(round(px), math.ceil(label_floor_px(width, height) - 1e-6), math.ceil(delivered - 1e-6))
+
+
+# Freeze cycle 8 (maps16 round 2, M1 calibration): a map label is at least this many px at the platform model's width
+# (960). Under it the model's q70 encode itself takes the drawn contrast down (16:9 at 30 px, 15 delivered: 6.0:1 drawn
+# reads 4.8-5.2, within 5 % with the encode at q95: the encode, not the reading); from 18 px it reads back within 10 %.
+# 36 px on 16:9 at 1920 (34, 17 delivered, still read a letter-spaced name 10-14 % low); the 9:16 floor (27 px, 24
+# delivered) stands above it.
+MAP_DELIVERED_PX = 18
 
 
 def data_floored(px: float, width: int, height: int) -> int:
@@ -15608,6 +15742,8 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
             done_layers[k] = (layer.crop((x0, y0, x1, y1)), (x0, y0))
         return done_layers[k]
 
+    bare_stops: set[int] = set()   # freeze cycle 8 (M4): stops whose marks a frame leaves off
+
     def under(t: float) -> Image.Image:
         """The frame at `t` under the stops' names and the scale bar's figures."""
         # round 6: the globe fades out as the first leg starts drawing
@@ -15639,7 +15775,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
         d = ImageDraw.Draw(im, "RGBA")
         for k, (x, y) in enumerate(pts):
             s_, rd, ra = dot_motion(t, arrive[k] - 0.1)
-            if s_ <= 0:
+            if s_ <= 0 or k in bare_stops:
                 continue
             a = min(1.0, s_)
             im = _draw_dot(im, (x, y), k_px, s_, 1.0, (rd, ra))   # round 6: every stop the A.2 dot
@@ -15696,6 +15832,17 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     resting_frame = draw_frame(n - 1)
     t_rest = max((n - 1) / VIDEO_FPS, (int(_CLIP_DESIGN * VIDEO_FPS) - 1) / VIDEO_FPS)
     judged_frame = resting_frame if t_rest == (n - 1) / VIDEO_FPS else draw_frame(n - 1, t_rest)
+    # freeze cycle 8 (maps16 round 2, M4): a stop's own dot and leader are not its name's ground
+    t_j = None if t_rest == (n - 1) / VIDEO_FPS else t_rest
+    for k_ in sorted(set(stop_of.values())):
+        bare_stops.add(k_)
+        try:
+            m_ = own_marks_between(judged_frame, draw_frame(n - 1, t_j))
+        finally:
+            bare_stops.discard(k_)
+        for _n, pl in plates:
+            if stop_of.get(id(pl)) == k_:
+                pl.own_marks = m_
     sxb, syb = width / bw, height / bh
     base_names = []
     for lab in base_seen:

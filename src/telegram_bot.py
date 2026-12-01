@@ -94,15 +94,6 @@ REAP_GRACE_SECONDS = 30     # a run that has just ended is left to its own proce
 INTERRUPTED_ERROR = "Interrupted: the process making it ended (crash or stop) before it finished."
 # Replies that replace the card they came from (text only).
 EDIT_IN_PLACE = {"uadd", "tadd", "simpub", "rsn", "impok", "impno", "imprev"}
-TOASTS = {"imgok": "✅ Storyboard Approved!", "imgcancel": "✖ Cancelled", "mcancel": "✖ Cancelled",
-          "mnext": "⏭ Next Track", "uadd": "✅ Added to Queue",
-          "tadd": "✅ Added to Queue", "uskip": "✖ Skipped", "tskip": "✖ Skipped", "mdel": "🗑 Track Removed",
-          "mkeep": "✅ Track Kept", "qbump": "🚀 Bumped to #1", "qdrop": "🗑 Topic Dropped", "qrefresh": "🔄 Refreshed",
-          "qrender": "⚡ Run started", "qdoc": "🎬 Reel + documentary started", "cov": "📌 Cover Selected", "cstat": "📊 Status", "cprog": "⚡ Progress",
-          "caudit": "🛡️ Activity log", "ccov": "🎨 Covers", "cprop": "💡 Ideas", "cdisc": "🏛️ Discoveries",
-          "cmusic": "🎵 Music", "cpause": "⏸️ Paused", "cresume": "▶️ Resumed", "cdash": "🏛️ Dashboard",
-          "simpub": "🧪 Simulated", "rsn": "📝 Noted", "impok": "✅ Done", "impno": "✖ Declined",
-          "imprev": "↩ Reverted", "creviews": "🎬 Reviews", "cimprove": "🧭 Improvement", "cideas": "💡 Ideas", "canalytics": "📈 Audience"}
 
 # Plain names for jobs in /jobs and progress panels (never the internal button name).
 JOB_TITLES = {"ccar": "Carousel preview", "fetchimages": "Fetching images", "filmfind": "Finding archive film", "mfetch": "Finding documentary music", "caccounts": "Checking accounts",
@@ -774,7 +765,7 @@ def _with_publish_lines(card: str, posted: dict[str, Any], limit: int, reserve: 
       one message under telegram_pages.PAGE_ABOVE; the decided card, rebuilt with its badge, has neither (its
       receipt says what was booked). A card the findings already push past that keeps them in the reply.
     - the AI-label line (QF-65a) under the title, on every card with the record: brief (the label and its first
-      reason) in the room the fit gives up for it (card_fit_limit, ai_line_room), then whole once everything
+      reason) in the room the fit gives up for it (_ai_layout, ai_line_room), then whole once everything
       else is laid out when the room left takes it; the reply under the card has it whole otherwise."""
     from .telegram_pages import PAGE_ABOVE
     also = _also_posted(posted, posted.get("copy") or {})
@@ -2180,14 +2171,6 @@ class TelegramApprovalBot:
         if not _qf42_kept(fitted, before_fit, previews=False) and _tg_len(card) <= cap:
             return card, limit   # no fit keeps a caption named or the narration whole: the publish lines go to the reply
         return on_page(laid), fit_limit
-
-    @staticmethod
-    def card_fit_limit(script_payload: dict[str, Any], run_id: str, release: dict[str, Any] | None = None,
-                       reserve: int = 0) -> int:
-        """The room the card's narration, captions and findings are fitted in (_ai_layout): the page limit, or,
-        when the brief AI-label line (QF-65a) would change what else the card shows, what the card would fill
-        less the line's room (or, when that would cost what QF-42 keeps, the room left under the page cap)."""
-        return TelegramApprovalBot._ai_layout(script_payload, run_id, release, reserve)[1]
 
     @staticmethod
     def _fitted_card(script_payload: dict[str, Any], run_id: str, release: dict[str, Any] | None, limit: int) -> str:
@@ -3738,21 +3721,6 @@ class TelegramApprovalBot:
             self._layout = Layout(self)
         return self._layout
 
-    def close_layout(self) -> None:
-        """At shutdown: the panel is drawn once more (the offline notice just posted), then the renderer lease is
-        given up, so the next start renders at once instead of waiting up to 90 s for the old lease to expire."""
-        layout = getattr(self, "_layout", None)
-        if layout is None or not config.TELEGRAM_CLEAN_CHAT:
-            return
-        try:
-            layout.halt()
-            if layout.is_renderer():
-                layout.tick(force=True)
-        except Exception as e:  # noqa: BLE001 - a shutdown never fails on the panel
-            log.warning("Could not draw the notifications panel at shutdown: %s", e)
-        finally:
-            layout.release()
-
     # ------------------------------------------------------------ the ordered re-post (UI-01f)
     def _note_update(self, update: dict[str, Any]) -> None:
         """An update from the chat: the operator was active now (the re-post waits for an idle moment), its message
@@ -3961,8 +3929,8 @@ class TelegramApprovalBot:
 
     def service_stopped(self) -> None:
         """The bot or daemon stops cleanly: said on the dashboard and in the service-state item, then the renderer
-        lease is released (the next process takes it at once), as close_layout does. The renderer thread stops
-        first, so nothing draws after the stop line; only the renderer says it (the lease)."""
+        lease is released (the next process takes it at once). The renderer thread stops first, so nothing draws
+        after the stop line; only the renderer says it (the lease)."""
         layout = self.layout
         try:
             layout.halt()
@@ -6456,19 +6424,3 @@ class TelegramApprovalBot:
         finally:
             for old in [m for m in reminder if type(m) is int]:
                 self._delete_soon(old)  # each stayed after the approval, offering a dead button
-
-    def record_local_decision(self, run_id: str, decision: str) -> bool:
-        """CLI decision path. Returns False if the run already has a decision."""
-        if decision not in DECISIONS:   # never a card's pseudo-decision ("keep", "undo_approved": UI-02)
-            raise ValueError(f"Invalid decision '{decision}'")
-        if decision == "approved":  # the card's rule (send_review_card): a blocked version is not approved
-            from .release import release_problems
-            run = self.db.get_run(run_id) or {}
-            report = self._release_report(run)
-            problems = release_problems(report, dry_run=bool((report or {}).get("dry_run"))) if report else []
-            if problems:
-                raise ValueError("Release blocked, so it is not approved: " + "; ".join(problems))
-        applied = self.db.update_approval_decision(run_id, decision, decided_by="cli")
-        if applied:
-            self.dismiss_approval_buttons(run_id)
-        return applied

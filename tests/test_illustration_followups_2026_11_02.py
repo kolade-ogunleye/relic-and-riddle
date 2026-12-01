@@ -4,15 +4,13 @@
 2. a reconstruction's reference comparison may add only what the line and the descriptors describe;
 3. a sentence's capitalised first word is not a subject term unless the topic's title has it;
 4. a CC BY / CC BY-SA reference needs its artist, licence URL and source URL;
-5. a named subject goes map, then held shot: never an unmatched graphic between them;
-6. the legacy synthesize_gap_asset never draws a named subject without a reference.
+5. a named subject goes map, then held shot: never an unmatched graphic between them.
 
 No network and no model: every image, vision and museum call is a fake.
 """
 import inspect
 import io
 import json
-import logging
 import sys
 import types
 from pathlib import Path
@@ -284,27 +282,6 @@ def test_a_named_subject_never_takes_an_unmatched_graphic_after_the_map(planner)
 def test_a_kind_of_thing_still_takes_the_graphic(planner):
     out, report = _plan(planner, pc.KIND_OF_THING)   # control: the step itself is unchanged elsewhere
     assert out[1] == planner.graphic and any(g.get("beat") == 2 for g in report["graphic"])
-
-
-# ------------------------------------------------------------------ 6. the legacy path
-def test_legacy_gap_art_refuses_a_named_subject_without_a_reference(tmp_path, monkeypatch, caplog):
-    monkeypatch.setattr(image_gen, "is_available", lambda: True)
-    asked = []
-    monkeypatch.setattr(image_gen, "generate_raw_linework", lambda prompt: asked.append(prompt) or None)
-    with caplog.at_level(logging.INFO, logger=image_gen.log.name):
-        assert image_gen.synthesize_gap_asset(3, "The bronze gears turned.", "classical_antiquity", TOPIC, tmp_path,
-                                              visual=pc.NAMED_SUBJECT) is None
-        assert image_gen.synthesize_gap_asset(4, "The Pharos of Alexandria rose over the harbour.",
-                                              "classical_antiquity", TOPIC, tmp_path) is None
-    assert asked == [] and caplog.text.count("Legacy gap art refused") == 2
-    # an unnamed line is drawn as before, and the topic's title is never put in the prompt
-    assert image_gen.synthesize_gap_asset(5, "Bronze gears turned.", "classical_antiquity", TOPIC, tmp_path) is None
-    assert len(asked) == 1 and "Antikythera" not in asked[0] and "Subject:" not in asked[0]
-
-
-def test_the_planner_never_calls_the_legacy_path():
-    src = Path(scene_planner.__file__).read_text(encoding="utf-8")
-    assert "synthesize_gap_asset" not in src
 
 
 if __name__ == "__main__":  # pragma: no cover

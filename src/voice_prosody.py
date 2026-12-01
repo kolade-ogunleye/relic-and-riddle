@@ -17,9 +17,6 @@ MEASUREMENT_UNITS = (
     r"years?|centuries|millennia|degrees?|celsius|fahrenheit|gears?|teeth|columns?)"
 )
 
-# Historical date markers (e.g. 70 BC, 1513 AD)
-DATE_PATTERN = re.compile(r"\b(\d{1,4})\s*(BC|BCE|AD|CE)\b", re.IGNORECASE)
-
 # Measurement pattern: number (with commas or decimals) followed by unit
 MEASURE_PATTERN = re.compile(
     rf"\b(\d+(?:,\d+)*(?:\.\d+)?)\s*({MEASUREMENT_UNITS})\b",
@@ -139,15 +136,3 @@ class VoiceProsody:
         elif "azure" in prov:
             return cls.apply_prosody_azure(text)
         return text
-
-    @staticmethod
-    def strip_prosody(text: str) -> str:
-        """Removes all SSML tags and pacing ellipses, returning pure grammatical text
-        for token alignment and caption generation."""
-        # Strip XML/SSML tags
-        clean = re.sub(r"<[^>]+>", "", text)
-        # Collapse pacing ellipses
-        clean = re.sub(r"\s*\.\.\.\s*", " ", clean)
-        # Normalize whitespace
-        clean = re.sub(r"\s+", " ", clean).strip()
-        return clean

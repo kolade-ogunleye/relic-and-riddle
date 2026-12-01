@@ -351,10 +351,6 @@
    "seconds": 0.01,
    "skipped": 0
   },
-  "tests/test_eval_harness.py": {
-   "seconds": 0.03,
-   "skipped": 0
-  },
   "tests/test_eval_prompts.py": {
    "seconds": 0.0,
    "skipped": 0
@@ -1631,10 +1627,6 @@
    "seconds": 0.03,
    "skipped": 0
   },
-  "tests/test_substrate_compositor.py": {
-   "seconds": 0.1,
-   "skipped": 0
-  },
   "tests/test_sys_d2_spoken_spans.py": {
    "seconds": 0.2,
    "skipped": 0
@@ -2397,7 +2389,6 @@
   "tests/test_heading_r7.py::test_the_end_screen_kicker_takes_the_one_gate[bright]": 4.42,
   "tests/test_heading_r7.py::test_the_end_screen_kicker_takes_the_one_gate[ink]": 2.34,
   "tests/test_illustration_tier_2026_11_02.py::test_the_best_passing_candidate_is_kept_and_a_line_change_invalidates_the_cache": 2.54,
-  "tests/test_illustration_tier_2026_11_02.py::test_the_cache_is_keyed_by_the_line_not_the_beat": 3.85,
   "tests/test_illustration_tier_2026_11_02.py::test_the_engraving_is_bone_on_ink_never_coloured_and_never_stretched": 3.99,
   "tests/test_integrity_gates.py::test_a_reel_counts_its_music_track_once": 2.24,
   "tests/test_landmarks_2026_11_02.py::test_an_old_payload_with_retired_keys_still_renders_its_other_graphics": 3.83,

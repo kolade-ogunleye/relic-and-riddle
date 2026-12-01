@@ -68,7 +68,7 @@ def offline_v2_bot(db, monkeypatch):
     return bot, calls
 
 
-def test_telegram_card_store_cas(tmp_path):
+def test_telegram_card_store(tmp_path):
     db_file = tmp_path / "test_cas.db"
     db = PipelineDatabase(db_file)
 
@@ -81,20 +81,6 @@ def test_telegram_card_store_cas(tmp_path):
     retrieved = db.get_telegram_card("review:run1")
     assert retrieved is not None
     assert retrieved["revision"] == 1
-
-    # 3. Successful CAS update
-    success = db.cas_update_telegram_card("review:run1", 1, {"status": "approved"})
-    assert success is True
-    updated = db.get_telegram_card("review:run1")
-    assert updated["revision"] == 2
-    assert updated["payload"]["status"] == "approved"
-
-    # 4. Failed CAS update with stale revision
-    fail_success = db.cas_update_telegram_card("review:run1", 1, {"status": "rejected"})
-    assert fail_success is False
-    fail_updated = db.get_telegram_card("review:run1")
-    assert fail_updated["revision"] == 2
-    assert fail_updated["payload"]["status"] == "approved"
 
     # 5. List cards by topic
     cards = db.list_telegram_cards(topic_id=4908)

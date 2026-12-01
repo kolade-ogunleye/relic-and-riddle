@@ -22,11 +22,6 @@ def test_cues_do_not_misdescribe():
     assert set(cues) == {"sfx_hammer.wav", "sfx_stone_door.wav", "sfx_chisel.wav"}
 
 
-def test_cavern_wind_only_underground():
-    assert AudioEngine.is_underground(words("Tunnels and ventilation shafts ran under the city."))
-    assert not AudioEngine.is_underground(words("Roman concrete harbours still stand today."))
-
-
 def test_revelation_hit_is_a_real_revelation():
     assert AudioEngine.revelation_time(words("It would never be the same.")) is None
     assert AudioEngine.revelation_time(words("Then divers discovered a corroded lump.")) == 2.0

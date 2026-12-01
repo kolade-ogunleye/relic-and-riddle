@@ -158,31 +158,6 @@ def calm_center_y(im: Image.Image, candidates=(760, 960, 1160), band: int = 440)
     return min(candidates, key=score)
 
 
-def extract_foreground_mask(im: Image.Image) -> Tuple[Any, float]:
-    """Extract foreground subject mask using edge-saliency and Otsu thresholding.
-    Returns (mask_array, coverage_ratio)."""
-    import cv2
-    import numpy as np
-    arr = np.asarray(im.convert("RGB"))
-    gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY)
-    
-    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
-    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
-    mag = cv2.magnitude(gx, gy)
-    if float(mag.mean()) < 1.0:
-        return np.zeros(gray.shape, dtype=np.uint8), 0.0
-
-    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
-    _, mask = cv2.threshold(blurred, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    
-    border = np.concatenate([mask[0, :], mask[-1, :], mask[:, 0], mask[:, -1]])
-    if np.mean(border) > 128:
-        mask = cv2.bitwise_not(mask)
-        
-    coverage = float(np.count_nonzero(mask)) / mask.size
-    return mask, coverage
-
-
 def extract_curiosity_badge(script_payload: Dict[str, Any]) -> str:
     """Extracts a high-impact numerical or forensic curiosity badge from script facts or thumbnail."""
     copy = script_payload.get("thumbnail", {})

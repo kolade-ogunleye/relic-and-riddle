@@ -341,18 +341,6 @@ def pick_documentary_movements(primary_mood: str, num_movements: int = 3, exclud
     return chosen
 
 
-def mark_used(file: str) -> None:
-    """The old render-pick counter (`uses`). Nothing in the pipeline calls it since QF-84: a pick, a render or a dry
-    run is not a use; published uses come from the publication receipts (PipelineDatabase.music_published_uses)."""
-    from .publication_lock import publication_lock
-    with publication_lock(LIBRARY, "music-library"):
-        tracks = load_library(available_only=False)
-        for t in tracks:
-            if t["file"] == file:
-                t["uses"] = t.get("uses", 0) + 1
-        save_library(tracks)
-
-
 def music_note(music: dict[str, Any]) -> str:
     """The review card's music line: the source and the sound plan's mood, or why the music was held (QF-84: a
     missing mood is shown, never filled in)."""

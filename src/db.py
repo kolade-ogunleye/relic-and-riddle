@@ -1340,26 +1340,6 @@ class PipelineDatabase:
                 results.append(d)
             return results
 
-    def cas_update_telegram_card(self, card_id: str, old_revision: int, new_payload: Dict[str, Any],
-                                 message_id: Optional[int] = None, expires_at: Optional[str] = None) -> bool:
-        """Atomically updates a card's payload and increments revision iff revision == old_revision."""
-        now = _now()
-        payload_json = json.dumps(new_payload, ensure_ascii=False)
-        with self._conn() as conn:
-            if message_id is not None:
-                cur = conn.execute("""
-                    UPDATE telegram_cards
-                    SET revision = revision + 1, payload = ?, message_id = ?, expires_at = ?, updated_at = ?
-                    WHERE card_id = ? AND revision = ?
-                """, (payload_json, int(message_id), expires_at, now, card_id, int(old_revision)))
-            else:
-                cur = conn.execute("""
-                    UPDATE telegram_cards
-                    SET revision = revision + 1, payload = ?, expires_at = COALESCE(?, expires_at), updated_at = ?
-                    WHERE card_id = ? AND revision = ?
-                """, (payload_json, expires_at, now, card_id, int(old_revision)))
-            return cur.rowcount > 0
-
     def delete_telegram_card(self, card_id: str) -> bool:
         """Deletes a card record from the store."""
         with self._conn() as conn:

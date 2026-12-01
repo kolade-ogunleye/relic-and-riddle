@@ -15,7 +15,7 @@ from typing import ClassVar
 import pytest
 from PIL import Image
 
-from src import config, encoding, graphics
+from src import encoding, graphics
 from src import video_composer as vc
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -127,8 +127,8 @@ def test_splice_encodes_the_patched_master_with_the_production_encoder(monkeypat
 
 
 def test_no_delivery_path_reaches_the_hardware_probe():
-    """Only encoding.preview_video_encoder may use the probe (get_video_encoder); no other module in src/ or main.py,
-    and no design-freeze evidence script (docs/reviews/freeze-*/, reused by later reviews and freezes), names it, so
+    """No module in src/ or main.py other than encoding.py, and no design-freeze evidence script
+    (docs/reviews/freeze-*/, reused by later reviews and freezes), names the hardware probe (get_video_encoder), so
     no delivered or judged picture can follow the machine's hardware."""
     callers = []
     freeze = sorted(path for folder in (ROOT / "docs" / "reviews").glob("freeze-*") for path in folder.rglob("*.py"))
@@ -136,32 +136,9 @@ def test_no_delivery_path_reaches_the_hardware_probe():
         if path == ROOT / "src" / "encoding.py":
             continue
         text = path.read_text(encoding="utf-8")
-        if re.search(r"\bget_video_encoder\b|\bget_intermediate_video_encoder\b", text):
+        if re.search(r"\bget_video_encoder\b", text):
             callers.append(path.relative_to(ROOT).as_posix())
     assert callers == []
-
-
-def test_scratch_previews_follow_the_setting(monkeypatch):
-    preview = getattr(encoding, "preview_video_encoder", None)
-    assert callable(preview), "no preview encoder separate from delivery"
-    _machine(monkeypatch, nvenc=True)
-    monkeypatch.setattr(config, "VIDEO_PREVIEW_ENCODER", "production")
-    assert preview() == DELIVERY
-    monkeypatch.setattr(config, "VIDEO_PREVIEW_ENCODER", "fastest")
-    assert preview()[1] == "h264_nvenc"
-    _machine(monkeypatch, nvenc=False)
-    assert preview() == PRODUCTION
-
-
-def test_preview_setting_defaults_to_the_production_encoder():
-    import os
-    import sys
-    env = {k: v for k, v in os.environ.items() if k != "VIDEO_PREVIEW_ENCODER"}
-    code = "from src import config; print(getattr(config, 'VIDEO_PREVIEW_ENCODER', None))"
-    value = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True,
-                           timeout=120, check=False).stdout.strip().splitlines()
-    assert value and value[-1] == "production"
-    assert "VIDEO_PREVIEW_ENCODER" in (ROOT / ".env.example").read_text(encoding="utf-8")
 
 
 @pytest.mark.skipif(not HAS_FFMPEG, reason="needs ffmpeg")

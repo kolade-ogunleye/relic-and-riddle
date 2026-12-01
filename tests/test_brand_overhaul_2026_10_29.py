@@ -222,7 +222,7 @@ def test_timeline_four_events_one_line_labels_above_the_caption_band(tmp_path, m
     rec = json.loads(Path(str(out) + graphics.CONTRAST_SIDECAR).read_text(encoding="utf-8"))
     labels = [e for e in rec["elements"] if e["name"].startswith("label")]
     # One shared label size; a label that fits one line at it takes one (three here), the longest takes two at the
-    # same size rather than shrinking every label below the readable floor (art_direction.READABLE_FRACTION).
+    # same size rather than shrinking every label below the readable floor.
     assert sorted(e["name"] for e in labels).count("label2") == 2 and len(labels) == 5
     assert len({e["box"][3] - e["box"][1] for e in labels}) <= 2
     assert max(e["box"][3] for e in rec["elements"]) <= safe_zones.graphics_box()[3]

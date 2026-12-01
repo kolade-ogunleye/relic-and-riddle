@@ -160,36 +160,9 @@ def test_only_pure_style_remarks_on_a_badged_illustration_are_dropped(tmp_path):
     assert any("anachronistic" in t for _, t in kept) and any("instead of the temple" in t for _, t in kept)
 
 
-# ------------------------------------------------------------------ A3. synthesize_gap_asset (legacy path)
-def test_a_compositing_failure_returns_none_never_the_raw_file(tmp_path, monkeypatch):
-    monkeypatch.setattr(image_gen, "is_available", lambda: True)
-    monkeypatch.setattr(image_gen, "generate_raw_linework", lambda *a, **k: _png(_engraving((270, 480))))
-
-    def boom(*a, **k):
-        raise OSError("disk full")
-    monkeypatch.setattr(sc, "composite_linework_onto_substrate", boom)
-    assert image_gen.synthesize_gap_asset(4, "The wreck lay on the seabed.", "classical_antiquity", {}, tmp_path) is None
-    assert not list(tmp_path.glob("gap_gen_*")) and not list(tmp_path.glob("raw_gen_*"))
-
-
-def test_the_cache_is_keyed_by_the_line_not_the_beat(tmp_path, monkeypatch):
-    calls = []
-    monkeypatch.setattr(image_gen, "is_available", lambda: True)
-    monkeypatch.setattr(image_gen, "generate_raw_linework", lambda p, *a, **k: calls.append(p) or _png(_engraving((270, 480))))
-    first = image_gen.synthesize_gap_asset(2, "Bronze gears turned.", "classical_antiquity", {}, tmp_path)
-    again = image_gen.synthesize_gap_asset(7, "Bronze gears turned.", "classical_antiquity", {}, tmp_path)
-    other = image_gen.synthesize_gap_asset(2, "A wooden hull sank.", "classical_antiquity", {}, tmp_path)
-    assert first and first == again and len(calls) == 2 and other != first
-    # an older beat-numbered file made for another line is not reused
-    old = tmp_path / "gap_gen_beat_9.jpg"
-    _engraving((270, 480)).save(old)
-    lineage.record_graphic(old, Path(image_gen.__file__), {"line": "Something else entirely."})
-    assert image_gen.synthesize_gap_asset(9, "Marble columns stood.", "classical_antiquity", {}, tmp_path) != old
-
-
+# ------------------------------------------------------------------ A3. no run folder: no request
 def test_no_run_folder_means_no_generation(monkeypatch):
     monkeypatch.setattr(image_gen, "is_available", lambda: True)
-    assert image_gen.synthesize_gap_asset(2, "x", "classical_antiquity", {}, None) is None
     assert image_gen.illustrate_beat("x", {"era": "classical_antiquity"}, None)[0] is None
 
 
@@ -252,34 +225,6 @@ def test_an_unreachable_model_fails_closed(monkeypatch):
     monkeypatch.setattr(image_gen, "list_models", lambda timeout=15.0: None)   # no network
     assert image_gen.generate_image("draw") is None
     image_gen._STATUS.clear()
-
-
-# ------------------------------------------------------------------ A4. quarantine fails closed
-def test_quarantine_rejects_when_vision_is_unavailable_or_raises_or_ocr_is_missing(tmp_path, monkeypatch):
-    img = tmp_path / "g.jpg"
-    _engraving((1080, 1920)).save(img)
-    _fake_ocr(monkeypatch)
-    from src import free_llm
-    monkeypatch.setattr(free_llm, "ready", lambda: False)
-    ok, why = image_quarantine.verify_gap_asset(img, "line", "classical_antiquity")
-    assert not ok and "not available" in why
-    monkeypatch.setattr(free_llm, "ready", lambda: True)
-
-    def raises(*a, **k):
-        raise RuntimeError("quota")
-    monkeypatch.setattr(free_llm, "structured", raises)
-    assert not image_quarantine.verify_gap_asset(img, "line", "classical_antiquity")[0]
-    # the schema the prompt names ('passed') is the one read
-    monkeypatch.setattr(free_llm, "structured", lambda s, p, schema, **k: schema(passed=True))
-    assert image_quarantine.verify_gap_asset(img, "line", "classical_antiquity") == (True, "pass")
-    monkeypatch.setattr(free_llm, "structured", lambda s, p, schema, **k: schema(passed=False, reason="a cannon"))
-    assert image_quarantine.verify_gap_asset(img, "line", "classical_antiquity") == (False, "a cannon")
-    _no_ocr(monkeypatch)
-    monkeypatch.setattr(free_llm, "structured", lambda s, p, schema, **k: schema(passed=True))
-    ok, why = image_quarantine.verify_gap_asset(img, "line", "classical_antiquity")
-    assert not ok and "OCR" in why
-    _fake_ocr(monkeypatch, "SPQR Roma")
-    assert not image_quarantine.verify_gap_asset(img, "line", "classical_antiquity")[0]
 
 
 # ------------------------------------------------------------------ A5/B7/B9. the planner

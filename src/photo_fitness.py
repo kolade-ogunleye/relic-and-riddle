@@ -89,7 +89,6 @@ GRID = 9                  # candidate positions along each free axis
 MATTE_LUMA = 4            # digital black: a frame pixel (a photographed dark is lighter and uneven)
 MATTE_STD = 2.5
 MATTE_MEAN = 2.0
-MATTE_MIN_AREA = 0.003    # of the picture: a smaller dark corner is not a frame
 MATTE_MAX = 0.002         # of a crop: more than this of frame in it shows as an edge
 # Which dark is the FRAME (second review of cycle 5, B5 / B6: a shape-only rule took a night sky over a straight
 # horizon and a shelf against a black ground for frames, and missed a plate's foot border broken by its caption, a
@@ -143,7 +142,7 @@ FOCUS_KEEP = 0.995        # of a reviewed subject's box in view: all of it (type
 # (`focus_need` / `held_need` in the record), and a moved crop never shows less of it than the asked crop.
 # Window.hold_min: the least of the subject a window's `hold` must keep when it cannot keep all of it; under it the
 # window is unfit (the Reel cover then stands contained: the subject whole, smaller). 0 for the slide and Story
-# windows (the deck shows the photograph as it can); SUBJECT_CUT_MAX for the cover.
+# windows (the deck shows the photograph as it can); SUBJECT_WHOLE for the Reel cover (cover_design).
 SUBJECT_CUT_MAX = 0.85    # of a subject: a crop keeping less cuts it (the subject stream's failure measure)
 SUBJECT_WHOLE = 0.98      # of a subject in a cover's hold: nothing a viewer reads as cut (lander ruling, round 3)
 BUSY_EDGE = 24.0          # luma gradient: a strong edge (recorded as "busy"; half the boxes are over 0.19: no gate)

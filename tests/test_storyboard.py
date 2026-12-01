@@ -34,9 +34,3 @@ def test_storyboard_generation_and_persistence(tmp_path, monkeypatch):
     assert (topic_dir / "contact_sheet.jpg").is_file()
     with Image.open(topic_dir / "contact_sheet.jpg") as cs:
         assert cs.width > 0 and cs.height > 0
-
-    # Load storyboard
-    loaded = storyboard.load_storyboard(topic_dir)
-    assert loaded is not None
-    assert len(loaded) == len(sb)
-    assert loaded[0]["beat"] == 1

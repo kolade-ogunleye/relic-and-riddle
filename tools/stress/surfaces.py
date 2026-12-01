@@ -43,7 +43,6 @@ COST = {"cover": 3, "youtube": 2, "carousel_ig": 25, "carousel_fb": 25, "story":
         "endscreen": 650, "map_916": 150, "map_169": 120, "route_916": 900, "timeline_916": 30, "timeline_169": 30,
         "scale_916": 50, "scale_169": 50, "section_916": 30, "section_169": 30, "numbers_916": 50, "numbers_169": 30,
         "thennow_916": 50, "thennow_169": 50}
-REFUSALS = ("LayoutError",)
 BENIGN = ("len_2", "len_3", "len_3", "len_5", "apostrophe", "hyphen", "accented", "mixed_case", "all_caps")        # the one refusal type and every subclass (checked by isinstance in drive)
 
 

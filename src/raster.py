@@ -80,11 +80,6 @@ class Rings:
             pts = pts[::-1]
         self.path.addPoly([skia.Point(x, y) for x, y in pts], True)
 
-    def oval(self, box: Sequence[float]) -> None:
-        x0, y0, x1, y1 = _box(box)
-        rect = skia.Rect.MakeLTRB(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
-        self.path.addOval(rect, skia.PathDirection.kCW)    # an outer ring, the way round add() turns them
-
     def line(self, xy: Sequence[Any], fill: Any = None, width: float = 1) -> None:
         self.strokes.append((_points(xy), fill, float(width)))
 

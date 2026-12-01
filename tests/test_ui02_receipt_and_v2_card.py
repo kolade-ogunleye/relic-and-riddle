@@ -554,14 +554,6 @@ def test_v2_buttons_with_the_flag_off_are_never_a_decision(db, tmp_path, monkeyp
     assert db.get_run("v2u")["status"] == "pending_approval"
 
 
-def test_the_command_line_accepts_only_real_decisions(db, tmp_path, monkeypatch):
-    bot, _, _ = v2_review(db, tmp_path, monkeypatch)
-    for pseudo in ("keep", "undo_approved", "undo_rejected"):
-        with pytest.raises(ValueError):
-            bot.record_local_decision("v2u", pseudo)
-    assert db.get_approval("v2u")["decision"] == "pending"
-
-
 def test_the_expired_card_sweep_runs_and_an_archived_card_is_reaped_once(db, monkeypatch):
     """B10: the sweep was given the time as max_age_hours and never ran; archived cards were reaped every 6 h."""
     monkeypatch.setattr(config, "TELEGRAM_CARDS_V2", True)

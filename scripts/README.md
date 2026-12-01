@@ -1,9 +1,8 @@
 # scripts/
 
-Every file in this folder and in `scripts/archive/`, with its class (QF-79). `tests/test_qf79_script_inventory.py`
-fails when a script is added, removed or moved without a row here, when a row names a class not defined below, or
-when anything outside the archive refers to an archived script, or when an archived script starts without its
-override flag.
+Every file in this folder, with its class (QF-79). `tests/test_qf79_script_inventory.py` fails when a script is
+added, removed or moved without a row here, or when a row names a class not defined below. The archived one-offs
+and the stale Claude-only evals were deleted on 2026-12-01 (dead-code audit); git history keeps them.
 
 Run every Python script from the repository root with the project's virtual environment, for example
 `.venv\Scripts\python.exe scripts\release_gate.py --db data\pipeline.db`. Scripts that read settings use the
@@ -19,7 +18,6 @@ checkout's own `.env`; none copies or prints it.
 | `validation` | Release validation: prepares, renders and reviews a package locally, never publishing or messaging (except `telegram_acceptance.py`, development bot only). | Development or a validation workspace; see `docs/release-validation.md`. |
 | `eval` | Measures a quality, model, engine or encoder question before a decision. | Paid ones have a spend cap or a dry-run default; read the notes before running. |
 | `one-off` | A completed migration or reset that is still named by a document, the ledger or a test, so it stays where the reference points. | Do not run again without reading its doc; it was written for one state of the data. |
-| `archived` | A completed one-off nothing refers to any more, kept in `scripts/archive/` for history. | Not maintained; do not run. Each refuses to start, before it imports or writes anything, unless given `--i-know-this-is-archived` (see the archive notes below). |
 
 "Production" says whether the production environment runs or relies on the script. Safety lists network access,
 spend and what the script writes.
@@ -73,26 +71,8 @@ spend and what the script writes.
 | `visual_critic_plant.py` | validation | Plants known defects into copies of a judged set for `visual_critic.py plant` and `score` (QF-136). | Imported by `visual_critic.py`; not run on its own. | No. | Writes only its new output folder; no network. |
 | `vulkan_diagnostics.ps1` | validation | Read-only guest inventory for the Vulkan investigation (`docs/runtime-acceptance.md`). | `powershell -File scripts\vulkan_diagnostics.ps1` | Run on a host by the lab-approved guest account. | Read-only: no task registration, registry writes, driver installs, `.env` or API calls. |
 | `eval_harness.py` | eval | The evaluation harness base (QF-79): resumable draft loop over topics and variants plus the paired comparison, on `eval_prompts.py`; QF-17 extends it. | `eval_harness.py <results.jsonl> [--baseline current] [--candidate general]` (offline summary) | No. | The harness builds no engine and calls no provider; the caller's `draft` decides spend. The CLI only reads a results file. |
-| `eval_models.py` | eval | Stale: blind evals of Opus against Sonnet (scripts, second check, light tasks) while production writes with Gemini. Superseded by `eval_harness.py` for writer questions. | `eval_models.py estimate`; `eval_models.py run --max-usd 30` | No. | Paid Claude calls under `--max-usd`; `estimate` makes no call. |
-| `eval_facts_first.py` | eval | Stale: measures the verify-first pipeline with Claude models (builds on `eval_models.py`). | `eval_facts_first.py --max-usd 25` | No. | Paid Claude calls under `--max-usd`. |
 | `compare_light_engines.py` | eval | Whether a light-task model can stand in for the current one, before `FREE_LIGHT_MODEL` or `GROQ_LIGHT_FALLBACK` change. | `compare_light_engines.py --candidate groq` | No. | Network (free keys; may use the capped light paid fallback, cents); read-only on runs. |
 | `benchmark_encoders.py` | eval | Compares the configured CPU and hardware encoders on a mixed sample. | `benchmark_encoders.py <master> <output>` | No. | Local ffmpeg; writes the output folder. |
 | `look_at_stills.py` | eval | Runs the still-vision check over finished runs' Story frames and carousel slides (quality step 5). | `look_at_stills.py output/run_a [...]` | No. | Vision model calls on the configured engine (network); read-only on runs. |
 | `render_safe_zone_evidence.py` | eval | Safe-zone evidence frames with each platform's interface bands drawn over them. | `render_safe_zone_evidence.py output/run_<id> docs/reviews/safe-zones-<date> [--photos <folder>]` | No. | Local render; reads the run, writes the evidence folder. |
 | `motion_pilot.py` | eval | A small paid pilot of photo-animation providers against the free local parallax. | `motion_pilot.py` (list and estimate); `--apply` | No. | Paid (about $5) with `--apply`, recorded in the media ledger; network; writes `staging/motion_pilot/`. |
-| `archive/clean_dev_telegram.py` | archived | Swept the development chat's old messages once. | Do not run. | No. | With the flag: by path it stops at `import src`; with `-m` from the root it deletes the configured chat's messages through the Bot API (network) and resets the database's Telegram card state. |
-| `archive/generate_topic_bank.py` | archived | Generated the first 30-topic bank (`data/topics/topic_bank.json` at the time). | Do not run. | No. | With the flag, either way: it writes `scripts/data/topics/topic_bank.json` (a stray bank beside the archive, not the real one). No network. |
-| `archive/regenerate_queue.py` | archived | Rebuilt the SQLite topic queue from that bank. | Do not run. | No. | With the flag: by path it stops at `import src`; with `-m` from the root it deletes and rewrites the real database's topic rows. No network. |
-| `archive/rename_topics.py` | archived | Renamed the development forum topics once. | Do not run. | No. | With the flag: by path it stops at `import src`; with `-m` from the root it renames the configured chat's forum topics through the Bot API (network). |
-| `archive/reorder_topic_bank.py` | archived | Reordered the topic bank and the queue once. | Do not run. | No. | With the flag: by path it stops at `import src`; with `-m` from the root it rewrites the real topic bank and the database's topic rows. No network. |
-
-### Archive notes
-
-The archived files are the original one-offs, moved unchanged apart from a refusal at the top: without
-`--i-know-this-is-archived` each exits with status 1 and a message saying what it would do, before it imports
-anything from `src` or writes anything, whether started by path (`python scripts\archive\<name>.py`) or as a module
-(`python -m scripts.archive.<name>` from the repository root). With the flag they run as they were written. Started
-by path, their project root resolves to `scripts/`, so the four that import `src` stop at that import and
-`generate_topic_bank.py` writes under `scripts/data/`. Started with `-m` from the root, `src` imports and they act
-on the checkout's real database, `.env` settings and Telegram chat. None makes a paid call. Git history keeps the
-removed round-1 Telegram mock poster.

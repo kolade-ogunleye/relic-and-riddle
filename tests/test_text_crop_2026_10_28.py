@@ -45,7 +45,7 @@ def test_the_reason_logged_is_the_text_not_the_subject(monkeypatch, tmp_path, ca
                                          text_reason="an accession number label at the bottom edge",
                                          text_edge="bottom", text_box=[880, 330, 940, 600])
     monkeypatch.setattr("src.free_llm.structured", lambda *a, **k: verdict)
-    assert beat_images.picture_shows(p, "skull") == (False, "burned-in text: an accession number label at the bottom edge")
+    assert beat_images.screened_picture(p, "skull")[:2] == (False, "burned-in text: an accession number label at the bottom edge")
     look = beat_images.picture_look(p, "skull")
     assert look["text_edge"] == "bottom" and look["text_box"] == [880, 330, 940, 600]
 

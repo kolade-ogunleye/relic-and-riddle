@@ -6,8 +6,6 @@ rather than hand-picked, and one grammar for every graphic kind.
   strokes - spines, markers, leaders, rings. Gold stays the figure colour (numbers, years, depths), the
   brand's constant. When the sampled hue sits too close to gold, or nothing saturated is found, the accent
   is a cool complement so figures and structure never merge.
-- type_scale(width, height): one hierarchy for all kinds - figure : title : label : caption : eyebrow -
-  with every size at or above READABLE_FRACTION of the frame height (text must read on a phone).
 - MOTION: one timing table. A count-up finishes by COUNT_DONE_BY of the clip so the resting value is on
   screen for most of it (the automated check and the viewer both see it).
 - grade_bias(hero): a bounded warm/cool shift from the hero photograph, so a desert topic and a cold-sea
@@ -44,7 +42,6 @@ def __getattr__(name: str):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-READABLE_FRACTION = 0.022          # the smallest text, as a fraction of the frame height
 MIN_CONTRAST = 4.5                 # accent against the dark backdrop (WCAG AA for text)
 GOLD_HUE_CLEARANCE = 35.0          # degrees of hue the accent keeps from gold
 MOTION = {"reveal": 0.4, "count": 1.3, "stagger": 0.9, "count_done_by": 0.4, "push_in": 0.03}
@@ -147,15 +144,6 @@ def palette_from(hero: Optional[Path]) -> Dict[str, Any]:
         return dict(_default_palette(), source=f"default: no sampled hue in {Path(hero).name} stays clear of gold "
                                             "for colour-blind viewers")
     return dict(_default_palette(), source=f"default: no saturated hue in {Path(hero).name}")
-
-
-def type_scale(width: int, height: int) -> Dict[str, int]:
-    """Sizes for one frame: figure : title : label : caption : eyebrow, from a base that is a share of the
-    frame's shorter side, with the smallest size held at the readable minimum."""
-    base = int(min(width, height) * (0.17 if height > width else 0.12))
-    floor = int(height * READABLE_FRACTION)
-    sizes = {"figure": base, "title": int(base * 0.55), "label": int(base * 0.30), "caption": int(base * 0.26), "eyebrow": int(base * 0.22)}
-    return {k: max(v, floor) for k, v in sizes.items()}
 
 
 def count_start(index: int) -> float:

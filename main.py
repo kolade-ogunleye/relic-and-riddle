@@ -1843,10 +1843,6 @@ class PipelineCoordinator:
         return isinstance(error, ValueError) and (
             text.startswith("Release blocked") or "has no rendered video" in text or "unreviewed curated script" in text)
 
-    def _wait_for_review(self, run_id: str) -> Optional[str]:
-        """The decision alone (callers that act themselves); see _decide_review."""
-        return self._decide_review(run_id, lambda d: None)[0]
-
     def _settle_decision(self, run_id: str, topic_id: str, decision: str) -> None:
         """A review decided anything but Approve: the run's and the topic's state, the same whichever wait
         saw it (the run's own, a Resend's, or one resumed after a restart). The two paths had drifted:
@@ -4478,11 +4474,6 @@ class PipelineCoordinator:
                      actions=self._episode_action(post["run_id"]))
 
     CAROUSEL_CAPTION_MAX = 2200  # Instagram's caption and comment limit
-
-    @staticmethod
-    def _carousel_caption(payload: Dict[str, Any], slides: Optional[List[str]] = None) -> str:
-        """The carousel's caption (see _carousel_post)."""
-        return PipelineCoordinator._carousel_post(payload, slides)[0]
 
     def _carousel_request(self, run_id: str, payload: dict[str, Any], slides: list[str]) -> tuple[str, str]:
         """(caption, first comment) the carousel posts: its caption as the run's review card showed it (the
@@ -7250,7 +7241,7 @@ def main(argv=None) -> int:
         except KeyboardInterrupt:
             if config.TELEGRAM_CLEAN_CHAT:
                 # UI-01f (design §7.3): the dashboard's footer and the service-state item; the panel is drawn once
-                # more and the renderer lease given up (close_layout's job), so the next start renders at once
+                # more and the renderer lease given up (service_stopped), so the next start renders at once
                 bot.service_stopped()
             else:
                 bot.notify("🔴 <b>Studio Control Center Offline</b> • Service stopped.", record_alert=False,

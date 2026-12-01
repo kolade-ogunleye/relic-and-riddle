@@ -195,7 +195,7 @@ def test_a_two_panel_picture_keeps_one_panel():
     out, box, bands = hero_window.clean(im)
     assert any(k == "row" for k, _, _ in bands)
     assert box[3] <= 600 or box[1] >= 640                                       # one panel, never the gutter
-    assert hero_window.window_problems(out, [hero_window.panel_seams]) == []
+    assert hero_window.forbidden(out, [hero_window.panel_seams]) == []
 
 
 def test_a_straight_edge_or_a_printed_line_in_one_picture_is_not_a_seam():

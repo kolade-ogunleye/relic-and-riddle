@@ -35,7 +35,6 @@ import grounds as gr
 HERE = Path(__file__).resolve().parent
 ARTEFACT = re.compile(r"^(Narration is \d+ words|Narration does not end with terminal punctuation|closing_sentence is "
                       r"not the final sentence)")
-SYNTHETIC_KINDS = set(gr.GROUND_KINDS) - {"hero_crop"}
 
 
 # ------------------------------------------------------------------------------------------------ the base package

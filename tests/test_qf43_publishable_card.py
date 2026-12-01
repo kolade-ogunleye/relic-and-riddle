@@ -155,12 +155,12 @@ def test_what_else_is_posted_costs_the_card_nothing(narration_words):
     posted["copy"].update({f"alt.instagram.{n}": "A carved stone stair winds down into a dark hall. " * 4
                            for n in range(1, 11)})
     card = TelegramApprovalBot.format_card_text({**payload, "_publish_copy": posted}, "run_alt")
-    # QF-42's layout in the room the card's AI-label line leaves (QF-65a: card_fit_limit), pinned to the line's own
+    # QF-42's layout in the room the card's AI-label line leaves (QF-65a: _ai_layout), pinned to the line's own
     # room: the fit is untouched, or it is QF-42's card without the line less exactly that line and its newline
     reference = TelegramApprovalBot.format_card_text(_posted_payload(payload, posted), "run_alt")   # QF-42, no line
     brief = _ai_label_line(posted, brief=True)
     assert brief and (brief in card or _ai_label_line(posted) in card)
-    fit = TelegramApprovalBot.card_fit_limit({**payload, "_publish_copy": posted}, "run_alt")
+    fit = TelegramApprovalBot._ai_layout({**payload, "_publish_copy": posted}, "run_alt", None, 0)[1]
     assert fit == CARD_PAGE_LIMIT or _tg_len(reference) - fit == _tg_len(brief) + 1
     layout = TelegramApprovalBot.format_card_text(_posted_payload(payload, posted), "run_alt",
                                                   reserve=CARD_PAGE_LIMIT - fit)

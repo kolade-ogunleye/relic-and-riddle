@@ -26,6 +26,11 @@ import pytest
 from src import video_composer as vc
 
 
+# freeze cycle 8 (captype, operator decision 2026-12-01): the 9:16 / 16:9 bursts are built phrases first
+# (src/caption_construct.py); tests marked cycle7_captions pin the cycle 1-7 builder, kept as the measured
+# alternative (CAPTION_PHRASE_FIRST False), and run against it unchanged (tests/conftest.py cycle7_captions).
+
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "docs" / "reviews" / "freeze-panel-2026-11-04" / "fixtures"))
 import fixtures as _fx
@@ -168,6 +173,7 @@ def _valid_window(phrases, i, words) -> list | None:
 
 
 @pytest.mark.parametrize("name,words,emph,wide", CASES, ids=[c[0] for c in CASES])
+@pytest.mark.cycle7_captions
 def test_a_never_end_end_or_line_stays_only_where_no_valid_break_exists(name, words, emph, wide):
     forced: list = []
     strands: list = []
@@ -283,6 +289,7 @@ def test_the_composer_record_names_the_drawn_line_defects(tmp_path):
 
 
 @pytest.mark.parametrize("name,words,emph,wide", [c for c in CASES if not c[3]], ids=[c[0] for c in CASES if not c[3]])
+@pytest.mark.cycle7_captions
 def test_every_burst_over_the_caps_is_a_bond_or_in_the_bond_extra_record(name, words, emph, wide):
     """Ruling 5 (lander, 2026-11-20): the bond extra (+1 word / +2 characters) is used on a 9:16 burst only where it
     removes a defect, and is recorded. Every burst past MAX_BURST_WORDS or MAX_BURST_CHARS is either one bonded group

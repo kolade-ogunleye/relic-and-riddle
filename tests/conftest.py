@@ -329,6 +329,7 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "scale_evidence_checked: render_scale without evidence withholds the derived "
                             "figure, as in production (freeze c7 M4)")
     config.addinivalue_line("markers", "real_unesco: the test reads the real downloaded UNESCO site list (read only)")
+    config.addinivalue_line("markers", "cycle7_captions: the test pins the cycle 1-7 caption builder (cycle7_captions)")
 
 
 @pytest.fixture(autouse=True)
@@ -432,3 +433,19 @@ def plate_form_base(monkeypatch):
     block family is the default; a test pinning the integration-5 bands, hook plate or myth panel (base, kept for
     measurement and rollback) selects base explicitly; the block's own rules are pinned in tests/test_plate_form_c6.py."""
     monkeypatch.setenv("RR_PLATE_FORM", "base")
+
+
+@pytest.fixture(autouse=True)
+def cycle7_captions(request, monkeypatch):
+    """Freeze cycle 8, captype (operator decision 2026-12-01, redesign by construction): the 9:16 and 16:9 caption
+    bursts are built phrases first (src/caption_construct.py; its guards: tests/test_captype_c8_captions_2026_12_01.py).
+    A test marked `cycle7_captions` pins the cycle 1-7 builder and its repair passes, which stay in the code as the
+    measured alternative (video_composer.CAPTION_PHRASE_FIRST = False): the pin runs against that builder, unchanged."""
+    if request.node.get_closest_marker("cycle7_captions") is None:
+        yield
+        return
+    from src import video_composer
+    monkeypatch.setattr(video_composer, "CAPTION_PHRASE_FIRST", False)
+    video_composer._reel_caches_clear()
+    yield
+    video_composer._reel_caches_clear()

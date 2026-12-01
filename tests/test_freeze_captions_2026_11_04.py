@@ -61,6 +61,11 @@ from src.video_composer import (
 )
 
 
+# freeze cycle 8 (captype, operator decision 2026-12-01): the 9:16 / 16:9 bursts are built phrases first
+# (src/caption_construct.py); tests marked cycle7_captions pin the cycle 1-7 builder, kept as the measured
+# alternative (CAPTION_PHRASE_FIRST False), and run against it unchanged (tests/conftest.py cycle7_captions).
+
+
 @pytest.fixture
 def builder_phrasing(monkeypatch):
     """Freeze cycle 5 round 4 (second review T2): the PHRASE BUILDER's bursts (before the readable merge and the
@@ -312,6 +317,7 @@ def test_odessa_siege_is_one_burst():
 
 
 # ---------------------------------------------------------------- C3: lead-ins and function-word bursts
+@pytest.mark.cycle7_captions
 def test_rashtrakuta_lead_in_is_one_burst():
     """Never UNDER THE alone. N1 (operator decision, round 2): no burst shrinks below the 66 px bond floor to hold a
     name, so at 9:16 the four words (724 px at 66) break as UNDER | THE RASHTRAKUTA DYNASTY (a one-word lead-in
@@ -358,6 +364,7 @@ def _name_burst(p) -> bool:
 
 
 @pytest.mark.parametrize("nid", list(NARRATIONS))
+@pytest.mark.cycle7_captions
 def test_no_function_word_burst_and_reel_limits(nid):
     for wide in (False, True):
         phrases = layout(nid, wide)[1]
@@ -393,6 +400,7 @@ def test_a_fifth_word_needs_two_short_function_words_or_a_figure():
 # ---------------------------------------------------------------- C4: the shrink ladder
 @pytest.mark.usefixtures("builder_phrasing")
 @pytest.mark.parametrize("nid", list(NARRATIONS))
+@pytest.mark.cycle7_captions
 def test_reel_sizes_keep_to_the_ladder(nid):
     # SUPERSEDED for the delivered 9:16 phrasing by the lander ruling 2026-11-26 (D4: ONE size per clip, the largest rung 0.9 of its
     # bursts set at; held by tests/test_text_captions_c5b.py): this per-burst size pin holds the phrase builder.
@@ -569,6 +577,7 @@ def _drawn_measure(phrase) -> tuple[int, int]:
 
 
 @pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg is not on PATH")
+@pytest.mark.cycle7_captions
 def test_reel_measure_matches_libass_ink(tmp_path):
     require_raqm()
     for text, (size_pin, measure_pin, ink_pin) in REEL_MEASURE_RAQM.items():
@@ -629,6 +638,7 @@ KERN_WORST = {
 
 @pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg is not on PATH")
 @pytest.mark.parametrize("run,text", list(KERN_WORST))
+@pytest.mark.cycle7_captions
 def test_unkerned_measure_matches_libass_ink_on_real_bursts(run, text, tmp_path, monkeypatch):
     """The unkerned measure is within REEL_INK_OVER_MEASURE of the ink libass draws on the real bursts the kerned
     measure got most wrong; the kerned measure (raqm's layout, as before the decision) is more than 2 px short."""
@@ -699,6 +709,7 @@ def test_no_burst_runs_past_a_sentence_end(nid):
                     assert len(raw) - raw.index(w) - 1 >= 3, raw
 
 
+@pytest.mark.cycle7_captions
 def test_short_sentences_stand_alone_for_half_a_second():
     texts = _texts(layout("edge", False)[1])
     # fix round 1 (gate): HEAD 0036b18's NO. IT WAS (was: NO alone or NO. IT WAS HIDDEN ...)
@@ -712,12 +723,14 @@ def test_short_sentences_stand_alone_for_half_a_second():
                 assert hide - show >= config.CAPTION_SHORT_SENTENCE_MIN_S - 1e-6, (nid, _texts([p]), hide - show)
 
 
+@pytest.mark.cycle7_captions
 def test_wide_question_ends_its_burst():
     texts = _texts(layout("edge", True)[1])
     # fix round 1 (gate): HEAD 0036b18 joins NO. to the question's line (was: the line ends on MEMNON?)
     assert "DISMANTLED THE COLOSSI OF MEMNON? NO" in texts, texts
 
 
+@pytest.mark.cycle7_captions
 def test_a_short_sentence_under_half_a_second_joins_the_following_burst():
     words = [{"word": "No.", "start": 0.0, "dur": 0.15}, {"word": "It", "start": 0.2, "dur": 0.1},
              {"word": "was", "start": 0.33, "dur": 0.12}, {"word": "hidden.", "start": 0.48, "dur": 0.3},
@@ -734,6 +747,7 @@ def test_a_short_sentence_under_half_a_second_joins_the_following_burst():
 
 
 # ---------------------------------------------------------------- C7: figure units
+@pytest.mark.cycle7_captions
 def test_figure_units_exact():
     odessa = _texts(layout("odessa_catacombs", False)[1])
     # lander ruling 2026-11-26 (round 4, delivered phrasing): the date keeps its day in one burst with the clause it opens (was the
@@ -969,6 +983,7 @@ def test_dangling_ends_on_the_real_scripts(nid):
         assert found == set(), (nid, wide, sorted(found))
 
 
+@pytest.mark.cycle7_captions
 def test_cohesion_exact():
     names = _texts(layout("names", False)[1])
     assert ("AT DAWN," in names and "AND THE GREAT WALL OF GORGAN" in names) or (
@@ -1047,6 +1062,7 @@ DIGIT_SHORT = {
 
 
 @pytest.mark.parametrize("nid", REAL)
+@pytest.mark.cycle7_captions
 def test_reel_dwell(nid):
     phrases, tim, _ = reel_timings(nid)
     short = set()
@@ -1450,6 +1466,7 @@ def test_under_the_rashtrakuta_dynasty_breaks_before_the_article():
     assert all(round(vc._caption_ink_width(part, size)) <= 640 for part in (shown[:k], shown[k:]))
 
 
+@pytest.mark.cycle7_captions
 def test_tunguska_long_name():
     """Real run 1792930600. Fix round 1 (operator decisions 2026-11-04): PODKAMENNAYA TUNGUSKA RIVER is no name bond
     (HEAD 0036b18's name_bonds: THE PODKAMENNAYA TUNGUSKA RIVER is wider than one burst at 66 px), a two-line plate
@@ -1521,6 +1538,7 @@ def test_two_line_plates_never_rise_over_the_graphics(tmp_path):
     ("Inside the Mausoleum of the First Qin Emperor, mercury rivers may still flow.",
      "MAUSOLEUM OF THE FIRST QIN EMPEROR"),
 ])
+@pytest.mark.cycle7_captions
 def test_adversarial_long_names_stay_whole(text, name, wide):
     """Synthetic adversarial texts (labelled as such). Fix round 1 (merge note 2026-11-04: HEAD 0036b18's name_bonds):
     both names run past NAME_MAX_WORDS, so they are no name bond and keep HEAD's phrasing (was: the name in one burst,
@@ -1587,6 +1605,7 @@ def test_sidecar_keeps_each_name_bond_in_one_cue():
 
 
 # ---------------------------------------------------------------- N3: number words in names
+@pytest.mark.cycle7_captions
 def test_world_war_one_and_two_stay_whole():
     words, phrases = run_layout("voynich_manuscript")
     texts = _texts(phrases)
@@ -1643,6 +1662,7 @@ def test_review_sentence_voynich():
 A1_EXCEPTIONS: set = set()
 
 
+@pytest.mark.cycle7_captions
 def test_no_burst_ends_on_an_article():
     seen = set()
     for label, words, phrases, wide in _all_layouts():
@@ -1665,6 +1685,7 @@ def test_the_c8_article_endings_re_split():
 
 
 # ---------------------------------------------------------------- P1: pause breaks
+@pytest.mark.cycle7_captions
 def test_no_real_burst_holds_a_pause_after_punctuation():
     """Fix round 1 (gate): a burst holds a pause after punctuation only where HEAD 0036b18 keeps the pair too (was:
     never)."""
@@ -1678,6 +1699,7 @@ def test_no_real_burst_holds_a_pause_after_punctuation():
                 assert not (vc._pause_break(p, j) and start + j in head), (topic, _upper(p))
 
 
+@pytest.mark.cycle7_captions
 def test_pause_breaks_exact():
     tung = [" ".join(w["word"] for w in p) for p in run_layout("tunguska_event_1908")[1]]
     assert "local time," in tung
@@ -1689,6 +1711,7 @@ def test_pause_breaks_exact():
     assert any(t.endswith("site;") for t in richat) and any(t.startswith("timeline: dating") for t in richat)
 
 
+@pytest.mark.cycle7_captions
 def test_few_16x9_bursts_span_a_pause():
     words, phrases = run_layout("richat_structure_sahara_eye")
     head = _head_cuts(words, list(RUNS["richat_structure_sahara_eye"].get("emphasis_words") or []), True)
@@ -1981,6 +2004,7 @@ def _head_or_never_moved(case, fmt, raw, got, head):
     assert (got ^ head) <= moved, (case, fmt, sorted(got ^ head))
 
 
+@pytest.mark.cycle7_captions
 def test_head_regression_gate(monkeypatch):
     require_raqm()   # the HEAD cuts are raqm's (operator decision 2026-11-05)
     # freeze cycle 6 (panel 7 MO-C2, lander ruling; 2026-11-27): the 16:9 gate holds the PHRASE BUILDER's 16:9 bursts,
@@ -2044,6 +2068,7 @@ def test_head_regression_gate(monkeypatch):
     assert any(t.endswith("HIDING PLACE") for t in odessa) and not any(t.endswith(" HIDING") for t in odessa), odessa
 
 
+@pytest.mark.cycle7_captions
 def test_lone_word_bursts_are_head_or_forced():
     """Was test_lone_word_bursts_are_each_forced (against HEAD 5fdb5dc). Every one-word 9:16 burst is one HEAD 0036b18
     forms, or listed in LONE_FORCED with the cut that forces it (operator decision 2026-11-04)."""
@@ -2105,6 +2130,7 @@ def test_attributive_ing_end():
     assert not vc._attributive_end("a prominent Whispering Gallery".split(), 2)
 
 
+@pytest.mark.cycle7_captions
 def test_m1_pre_modifiers_and_proper_modifiers():
     for word in ("native", "dark", "prominent", "allied", "concentric", "visual", "human", "first"):
         assert vc._dangles(word) and word in vc.PRE_MODIFIERS

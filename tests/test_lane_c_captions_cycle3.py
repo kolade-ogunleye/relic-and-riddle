@@ -30,6 +30,11 @@ REAL = [c for c in _fx.load("captions")]
 REEL = [c for c in REAL if c["format"] == "9:16"]
 
 
+# freeze cycle 8 (captype, operator decision 2026-12-01): the 9:16 / 16:9 bursts are built phrases first
+# (src/caption_construct.py); tests marked cycle7_captions pin the cycle 1-7 builder, kept as the measured
+# alternative (CAPTION_PHRASE_FIRST False), and run against it unchanged (tests/conftest.py cycle7_captions).
+
+
 def _timed(text: str) -> list[dict]:
     words, at = [], 0.0
     for w in text.split():
@@ -133,6 +138,7 @@ def test_the_wide_plate_and_line_fade_at_a_pause(tmp_path):
     "THE ROMAN ARMY HAULED NEARLY 1,090 TONNES OF STONE.",
     "Altar copper salt 2560-2540 BC more than 535 meters of wall.",
 ])   # labelled synthetic narrations: upper-case copy (0 in real narration) and its lower-case control
+@pytest.mark.cycle7_captions
 def test_a_hedge_never_leaves_its_figure_whatever_its_case(text):
     words = _timed(text)
     bonds = vc.caption_bonds(words, names=False)
@@ -182,6 +188,7 @@ def test_an_era_range_is_one_figure_group():
 
 
 @pytest.mark.parametrize("text", GROUPS)
+@pytest.mark.cycle7_captions
 def test_no_burst_cut_falls_inside_a_settable_figure_group(text):
     words = _timed(text)
     phrases = vc.caption_phrases(words, None, False)
@@ -243,6 +250,7 @@ def test_the_wide_plate_keeps_to_the_plate_steps_within_a_run(tmp_path):
 
 
 # ---------------------------------------------------------------- lander rulings on 8f00b711
+@pytest.mark.cycle7_captions
 def test_a_group_closing_word_rides_line_two_with_the_bond_extra_and_is_recorded():
     # labelled synthetic narration: line 2 (AND 2 MILLION KM AWAY,) needs the +1 word to hold the closing word
     words = _timed("The probe drifted between 1 and 2 million km away, and the signal faded slowly.")
@@ -329,6 +337,7 @@ def _paced(text: str) -> list[dict]:
 
 
 @pytest.mark.parametrize("text,burst", NEVER_END_BEFORE_GROUP)
+@pytest.mark.cycle7_captions
 def test_a_figure_group_held_whole_leaves_no_never_end_burst_end_before_or_after_it(text, burst):
     phrases = vc.caption_phrases(_paced(text), None, False)
     texts = [" ".join(w["word"] for w in p) for p in phrases]
@@ -363,6 +372,7 @@ ANTIKYTHERA = "That astonishing scientific mastery vanished for over a thousand 
 
 
 @pytest.mark.parametrize("timing", [_paced, _timed])
+@pytest.mark.cycle7_captions
 def test_a_range_left_with_a_never_end_lead_in_splits_at_its_joiner_only(timing):
     recut: list = []
     phrases = vc.caption_phrases(timing(OBELISK), None, False, recut=recut)
@@ -385,6 +395,7 @@ def test_a_range_one_burst_holds_whole_is_not_split():
     assert vc.figure_split_cuts(phrases) == [] and vc.never_end_bursts(phrases) == []
 
 
+@pytest.mark.cycle7_captions
 def test_a_group_that_is_no_range_stays_whole_and_its_never_end_lead_in_is_recorded():
     raw = ANTIKYTHERA.split()
     assert vc.range_joiner_cuts(raw) == set()

@@ -32,6 +32,11 @@ BODIES = (
 )
 
 
+# freeze cycle 8 (captype, operator decision 2026-12-01): the 9:16 / 16:9 bursts are built phrases first
+# (src/caption_construct.py); tests marked cycle7_captions pin the cycle 1-7 builder, kept as the measured
+# alternative (CAPTION_PHRASE_FIRST False), and run against it unchanged (tests/conftest.py cycle7_captions).
+
+
 # ------------------------------------------------------------------------------------------- one vocabulary
 def test_one_function_word_vocabulary_for_every_surface():
     from src import design_cards, graphics
@@ -159,6 +164,7 @@ def _amber():
     return words, phrases, record
 
 
+@pytest.mark.cycle7_captions
 def test_caption_bursts_under_the_2026_11_26_ruling():
     words, phrases, record = _amber()
     assert [w for p in phrases for w in p] == words                       # every word, in order, its own time
@@ -245,6 +251,7 @@ def test_phrase_unit_reads_shapes_and_closed_classes_only():
     assert pu(["German"], "soldiers", "disassembled") is None
 
 
+@pytest.mark.cycle7_captions
 def test_the_readable_merge_adds_no_function_word_end_and_cuts_no_bond(monkeypatch):
     """Over the committed real caption words: against the phrase builder's bursts, the merge keeps every word, ends
     no further burst on a function word, makes no cut inside a bond, a name or a figure and its unit, and leaves no

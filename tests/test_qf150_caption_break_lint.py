@@ -37,8 +37,10 @@ SHEET = {"topic_id": "t1", "sources": [], "facts": [{"id": "f1", "statement": "x
 
 
 def _defects(phrases):
-    """The composer's own records (reading_rates' never_end and line_defect)."""
-    return vc.never_end_bursts(phrases) + vc.line_defect_bursts(phrases)
+    """The composer's own records (reading_rates' never_end and line_defect; freeze cycle 8, 2026-12-01: and the
+    construction's one-word rows for the dwell, clip_size.construct.lone_row_for_dwell)."""
+    lone = [e["text"] for e in ((vc._clip_state() or {}).get("construct") or {}).get("lone_row_for_dwell", [])]
+    return vc.never_end_bursts(phrases) + vc.line_defect_bursts(phrases) + lone
 
 
 # ------------------------------------------------------------------------------------------------ the prediction
@@ -66,8 +68,10 @@ def test_findings_are_exactly_the_composers_records_on_the_same_words(narration)
 def test_a_sentence_with_no_valid_break_is_flagged_by_name_and_its_rephrase_is_not():
     found = caption_break_findings(DIRTY)
     assert found and {f["sentence"] for f in found} == {FLAGGED}
-    assert found[0]["kind"] == "burst" and found[0]["shown"].endswith("in |")
-    assert vc.never_end_end(found[0]["shown"].split()[-2])                   # it ends on a never-end word
+    # freeze cycle 8 (captype, operator decision 2026-12-01): the phrase-first construction sets this sentence with a
+    # one-word row for the dwell (DEDICATED / IN AD 128 IN ITALY,), recorded, so the lint names that row (kind "line")
+    # where the cycle 1-7 builder ended a burst on IN
+    assert found[0]["kind"] == "line" and found[0]["shown"] == "Dedicated / in AD 128 in Italy,"
     assert caption_break_findings(CLEAN) == []
     assert caption_break_findings(BASE + " " + FIXED + " The dome still holds.") == []
 
@@ -75,7 +79,10 @@ def test_a_sentence_with_no_valid_break_is_flagged_by_name_and_its_rephrase_is_n
 def test_the_problem_names_the_sentence_and_the_break_and_asks_for_a_rephrase_keeping_facts():
     problems = caption_break_problems(DIRTY)
     assert len(problems) == 1 and problems[0].startswith(CAPTION_BREAK_PROBLEM)
-    assert f"“{FLAGGED}”" in problems[0] and "“Dedicated in |”" in problems[0]
+    # freeze cycle 8 (captype, operator decision 2026-12-01): the phrase-first construction sets this sentence with a
+    # one-word row for the dwell (DEDICATED / IN AD 128 IN ITALY,), recorded, so the lint names that row (kind "line")
+    # where the cycle 1-7 builder ended a burst on IN
+    assert f"“{FLAGGED}”" in problems[0] and "“Dedicated / in AD 128 in Italy,”" in problems[0]
     assert "Rephrase that clause" in problems[0] and "keeping every fact, figure, name and hedge" in problems[0]
     assert script_engine._caption_break_sentences(problems) == [FLAGGED]
     assert caption_break_problems(CLEAN) == []
@@ -97,7 +104,10 @@ def test_a_planning_failure_is_advice_lost_not_a_stopped_draft(monkeypatch):
 
 def test_the_record_names_each_kept_break():
     rec = caption_break_record(DIRTY)
-    assert rec == {"checked": True, "bursts": ["Dedicated in |"], "lines": [], "sentences": 1}
+    # freeze cycle 8 (captype, operator decision 2026-12-01): the phrase-first construction sets this sentence with a
+    # one-word row for the dwell (DEDICATED / IN AD 128 IN ITALY,), recorded, so the lint names that row (kind "line")
+    # where the cycle 1-7 builder ended a burst on IN
+    assert rec == {"checked": True, "bursts": [], "lines": ["Dedicated / in AD 128 in Italy,"], "sentences": 1}
     assert caption_break_record(CLEAN) == {"checked": True, "bursts": [], "lines": [], "sentences": 0}
 
 
@@ -203,7 +213,8 @@ def test_the_reviser_is_told_what_a_caption_finding_asks():
 def test_finalize_records_the_lint_and_the_stage_records_it_on_the_checked_narration(curated_payload):
     pkg = ScriptPackage.model_validate(dict(curated_payload, narration_script=DIRTY, emphasis_words=None))
     payload = ScriptEngine._finalize(pkg, {"id": "t1"}, origin="claude")
-    assert payload["caption_lint"] == {"checked": True, "bursts": ["Dedicated in |"], "lines": [], "sentences": 1,
+    # freeze cycle 8 (captype, 2026-12-01): the construction's one-word row for the dwell is the kept break (a line)
+    assert payload["caption_lint"] == {"checked": True, "bursts": [], "lines": ["Dedicated / in AD 128 in Italy,"], "sentences": 1,
                                        "edit": None}
     from pathlib import Path
     main = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")

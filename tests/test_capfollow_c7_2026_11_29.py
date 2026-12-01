@@ -19,6 +19,11 @@ from tests.cgate_words import word_states
 needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg with libass is needed")
 
 
+# freeze cycle 8 (captype, operator decision 2026-12-01): the 9:16 / 16:9 bursts are built phrases first
+# (src/caption_construct.py); tests marked cycle7_captions pin the cycle 1-7 builder, kept as the measured
+# alternative (CAPTION_PHRASE_FIRST False), and run against it unchanged (tests/conftest.py cycle7_captions).
+
+
 def _timed(text, step=0.45):
     return [{"word": w, "start": round(step * i, 3), "dur": round(step - 0.05, 3)} for i, w in enumerate(text.split())]
 
@@ -92,6 +97,7 @@ def test_a_burst_with_no_legal_form_steps_up_to_two_rungs_and_never_under_its_fl
     assert vc._row_rung(plain, vc.FONT_SIZE) is None
 
 
+@pytest.mark.cycle7_captions
 def test_the_clip_sets_during_world_war_two_whole_two_rungs_under_and_records_the_step():
     """End to end: DURING WORLD WAR TWO in a clip at the full size draws whole at the bond floor (ruling 2's intended
     outcome), recorded "row_rung" with steps 2, never DURING / WORLD WAR TWO nor DURING WORLD / WAR TWO."""
@@ -106,6 +112,7 @@ def test_the_clip_sets_during_world_war_two_whole_two_rungs_under_and_records_th
     assert [e["steps"] for e in clip["row_rung"] if e["text"] == "During World War Two"] == [2]
 
 
+@pytest.mark.cycle7_captions
 def test_the_build_record_lists_each_stepped_burst_with_its_steps(tmp_path):
     """build_subtitles' reading-rate record (the review card and the corpus read it) carries clip_size.row_rung."""
     text = ("Engineers dug deep tunnels under the busy harbour city during the long siege that summer. During World "
@@ -320,6 +327,7 @@ AMBER_WHEN = [("Investigations", 31.875, 0.842), ("conclude", 32.73, 0.459), ("t
               ("artillery.", 39.413, 0.625)]   # dev Amber 1792790550's own words and times
 
 
+@pytest.mark.cycle7_captions
 def test_an_attribution_hedge_shares_a_burst_with_its_claim_on_amber_1792790550():
     """SR1: MOST LIKELY and INCINERATED share a burst (the re-cut parted them: WAS MOST LIKELY | INCINERATED WHEN).
     With that held, WHEN KÖNIGSBERG CASTLE has no legal form, no rung and no re-cut: WHEN alone is its forced break,
@@ -486,6 +494,7 @@ def test_a_figure_in_words_must_match_its_signed_figure_exactly():
     assert figures.truth_faults("THREE MILLENNIA", ["some two millennia"])
 
 
+@pytest.mark.cycle7_captions
 def test_the_script_lint_asks_no_edit_for_a_break_the_layout_resolves():
     """Ruling 4: the captions' own closed words (MAY BE before a figure group held whole) are the layout's to resolve at
     render; the script-stage lint plans without them (planning_as_writer) and asks the writer for no edit."""

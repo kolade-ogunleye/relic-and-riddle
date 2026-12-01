@@ -25,6 +25,11 @@ RUNS = ROOT / "docs" / "reviews" / "freeze-panel-2026-11-04" / "fixtures" / "run
 CORPUS = ROOT / "docs" / "reviews" / "freeze-system-2026-11-15" / "corpus" / "captions_c6.py"
 
 
+# freeze cycle 8 (captype, operator decision 2026-12-01): the 9:16 / 16:9 bursts are built phrases first
+# (src/caption_construct.py); tests marked cycle7_captions pin the cycle 1-7 builder, kept as the measured
+# alternative (CAPTION_PHRASE_FIRST False), and run against it unchanged (tests/conftest.py cycle7_captions).
+
+
 def _corpus():
     spec = importlib.util.spec_from_file_location("captions_c6", CORPUS)
     mod = importlib.util.module_from_spec(spec)
@@ -69,6 +74,7 @@ def _cut_faults(cap: dict) -> list[str]:
 
 # ------------------------------------------------------------------------------------------------ C2 (16:9)
 
+@pytest.mark.cycle7_captions
 def test_wide_bursts_end_on_phrase_bounds_where_a_legal_cut_exists(tmp_path, monkeypatch):
     """Panel 7 MO-C2 (Richat 16:9): 'when a subsurface igneous' | 'intrusion deformed the overlying' | 'sedimentary
     rock'; 'this circular geological' | 'formation'. The 16:9 path re-cuts each sentence by phrase
@@ -158,6 +164,7 @@ def test_a_burst_one_rung_under_is_recorded_and_at_most_two_a_clip(tmp_path):
             assert any(e["text"] == r["text"] for e in clip["under"])
 
 
+@pytest.mark.cycle7_captions
 def test_every_forced_break_left_has_no_remedy(tmp_path):
     """The record 'no legal form' is true: the corpus enumeration (captions_c6._forced_proof) finds no remedy 1 or 2
     for any burst the composer still draws on a forced break, and no C1 line is drawn unrecorded."""
@@ -361,6 +368,7 @@ def test_the_thumbnail_badge_is_the_caption_badge_treatment():
 
 # ------------------------------------------------------------------------------------------------ corpus judge
 
+@pytest.mark.cycle7_captions
 def test_the_corpus_judge_finds_no_unrecorded_violation_on_the_committed_runs(tmp_path):
     """captions_c6.py's collector and judge over the panel catalogue's committed runs (both formats)."""
     out = tmp_path / "c.json"

@@ -22,6 +22,11 @@ CLIPS = {name: json.loads((FIX / f"{name}_caption_words.json").read_text(encodin
 GRID = 3.1   # s: the review's picture-cut grid (real cut lists are not stored with the runs)
 
 
+# freeze cycle 8 (captype, operator decision 2026-12-01): the 9:16 / 16:9 bursts are built phrases first
+# (src/caption_construct.py); tests marked cycle7_captions pin the cycle 1-7 builder, kept as the measured
+# alternative (CAPTION_PHRASE_FIRST False), and run against it unchanged (tests/conftest.py cycle7_captions).
+
+
 def _words(name: str) -> list[dict]:
     return [dict(w) for w in CLIPS[name]["words"]]
 
@@ -87,6 +92,7 @@ def test_the_clip_size_is_the_largest_rung_the_large_majority_of_bursts_set_at()
 
 
 @pytest.mark.parametrize("name", sorted(CLIPS))
+@pytest.mark.cycle7_captions
 def test_one_size_per_clip_and_every_other_size_is_recorded(name, tmp_path):
     bursts, rate = _built(name, tmp_path)
     clip = rate["clip_size"]
@@ -156,6 +162,7 @@ def test_the_reviews_wrong_no_legal_break_cases_set_on_one_line_where_the_size_h
 
 
 @pytest.mark.parametrize("name", sorted(CLIPS))
+@pytest.mark.cycle7_captions
 def test_no_legal_break_is_recorded_only_of_a_burst_drawn_with_the_fault(name, tmp_path):
     _, rate = _built(name, tmp_path)
     phrases = vc.caption_phrases(_words(name), CLIPS[name]["emphasis_words"])   # the same clip: the same forms
@@ -178,6 +185,7 @@ def test_no_legal_break_is_recorded_only_of_a_burst_drawn_with_the_fault(name, t
 
 # ------------------------------------------------------------------------------------ D6: no clause-straddling join
 @pytest.mark.parametrize("name", sorted(CLIPS))
+@pytest.mark.cycle7_captions
 def test_the_merge_joins_nothing_across_a_clause(name, monkeypatch):
     words = _words(name)
     after = [_raw(p) for p in vc.caption_phrases(words, CLIPS[name]["emphasis_words"])]
@@ -261,6 +269,7 @@ def test_the_clips_forms_are_its_own_and_never_reach_the_builder_or_the_next_cli
     assert vc.reel_caption_lines(list(probe)) == ((pure[1], pure[2]) if pure and pure[0] == "two" else None)
 
 
+@pytest.mark.cycle7_captions
 def test_without_the_merge_there_is_no_clip_fit_and_the_builder_forms_stand(monkeypatch):
     monkeypatch.setattr(vc, "_readable_merge", lambda phrases, *a, **k: phrases)
     phrases = vc.caption_phrases(_words("amber"), CLIPS["amber"]["emphasis_words"])
@@ -343,6 +352,7 @@ def _height_changes(phrases, lines) -> int:
 
 
 @pytest.mark.parametrize("name", sorted(CLIPS))
+@pytest.mark.cycle7_captions
 def test_capacity_aware_bursts_pump_the_plate_less_and_break_no_rule(name, monkeypatch):
     before, lines0, clip0, _ = _heights(name, False, monkeypatch)
     after, lines1, clip1, recut = _heights(name, True, monkeypatch)
@@ -371,6 +381,7 @@ def test_capacity_aware_bursts_pump_the_plate_less_and_break_no_rule(name, monke
 
 
 @pytest.mark.parametrize("name", sorted(CLIPS))
+@pytest.mark.cycle7_captions
 def test_every_two_line_burst_names_the_rule_that_keeps_it_on_two_lines(name, monkeypatch):
     after, lines, clip, _ = _heights(name, True, monkeypatch)
     named = {e["text"] for e in clip.get("two_line") or []} | {
@@ -391,6 +402,7 @@ def test_a_new_cut_never_parts_a_noun_phrase_over_two_modifiers():
 
 
 # ------------------------------------------------------------------- round 4: the shipped defaults; D9 on record
+@pytest.mark.cycle7_captions
 def test_the_shipped_caption_defaults_are_pinned():
     """Second review T1: the capacity pass and the clip's majority are the shipped behaviour (lander rulings R1 / R2,
     2026-11-26); turning either off fails here, whatever the other tests set for themselves."""

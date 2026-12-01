@@ -1,9 +1,15 @@
+import pytest
 from src.config import EMPHASIS_POP
 from src.video_composer import COL_EMPHASIS, COL_FUTURE  # the brand's caption colours since 2026-10-29
 from src.video_composer import VideoComposer, emphasis_indices
 
 WORDS = [{"word": w, "start": i * 0.4, "dur": 0.35} for i, w in
          enumerate("In 1963, a man found Derinkuyu, a city 280 feet deep. Derinkuyu still astonishes.".split())]
+
+
+# freeze cycle 8 (captype, operator decision 2026-12-01): the 9:16 / 16:9 bursts are built phrases first
+# (src/caption_construct.py); tests marked cycle7_captions pin the cycle 1-7 builder, kept as the measured
+# alternative (CAPTION_PHRASE_FIRST False), and run against it unchanged (tests/conftest.py cycle7_captions).
 
 
 def test_first_occurrence_of_each_term_only():
@@ -26,7 +32,10 @@ def test_ass_highlights_only_key_words_with_a_pop(tmp_path):
     assert gold and all("DERINKUYU" in t or "1963" in t or "280" in t for t in plain)
     if EMPHASIS_POP > 100:
         assert sum(f"\\fscx{EMPHASIS_POP}" in e for e in events) == 1  # one pop, when the word is spoken
-    assert COL_EMPHASIS not in "".join(e for e in events if "STILL" in re.sub(r"\{[^}]*\}", "", e).upper() or "ASTONISHES" in re.sub(r"\{[^}]*\}", "", e).upper())
+    # freeze cycle 8 (captype, 2026-12-01): the phrase-first bursts may hold DERINKUYU STILL ASTONISHES together, so the
+    # pin reads the words drawn gold (the text after a gold colour tag), not every event that holds STILL
+    drawn_gold = " ".join(re.findall(re.escape(COL_EMPHASIS) + r"[^}]*\}([^{]*)", "".join(events))).upper()
+    assert "STILL" not in drawn_gold and "ASTONISHES" not in drawn_gold
 
 
 def test_key_word_stays_grey_until_spoken(tmp_path):

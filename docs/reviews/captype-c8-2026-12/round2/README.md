@@ -161,3 +161,35 @@ the hook-ratio rule against the narrowest real hook row) would, which is a token
 | C5 GAPSIZE | `src/graphics.py` | 1 failed, 170 deselected in 19.87s |
 | test caches keyed by the builder | `tests/test_freeze_captions_2026_11_04.py` layout key | the cycle 1-7 pin reads the construction's cached bursts (`cache_demo.py`: stale True; reverted: CI 46689536436's 13 cycle7_captions failures) |
 | registry branch for the stacked form | `tests/surface_registry.py` | CI 46696797186 shard 4: test_every_declared_size_site_is_observed failed (masthead:stack_pitch); with it, 46707525010 shard 4 passed |
+
+## C4: line_records at the layout level (ruling V1)
+**Construction.** Each still renderer records every text block once, where it sets it, on the still's own layout:
+`{role, lines, last_resort[], faults}` (`line_policy.line_block / form_block / record_block`; one block per role per
+still, the last fit wins). Only a SAVED still publishes (`still_layout.save` and the thumbnail's, card's and end
+card's own save points -> `line_policy.publish_lines`), so a trial fit, a solve attempt or a discarded deck plan is
+never measured. The board's `render_surfaces.AttributedSurfaces.take_lines` puts the blocks on each surface
+(`surfaces.json line_records[<case>]`; by the still's folder/stem for a deck's two copies, else the stills saved since
+the job's previous surface; a grid tile keeps its cover's).
+
+| renderer | blocks | last_resort from |
+|---|---|---|
+| carousel stack (`multi_format._slide_text`) | kicker, heading, body, figure lockup (one line), share | heading: its engine form's record; body: faults its fitter kept |
+| Story frame | title rows, figure lockup, body | body: kept faults |
+| cover lockup (`cover_design.lockup_line_faults`) | title | the lockup record's last-resort keys, kept faults |
+| YouTube thumbnail (its saved plates) | title, kicker, figure lockup, credit | none recorded (the thumbnail's engine keeps no last-resort record: unrecorded) |
+| design cards (`card_line_records`) | every drawn field | kept faults; the chapter title's conjunction_end_last_resort |
+| end card / end screen / loop bridge | share lines, follow label | the tier's kept faults |
+
+**Pass mark, fast render of the owned surfaces** (`C:\tmp\qf-scratch-c8\captype\round2\c4\`: render_surfaces with
+the board's decks path; panel_measures.py over it; record `c4_measures_fast_board.json`): TY2 measured on 45 of the
+46 owned still cases (covers reel/grid/YouTube x2 topics, 16 carousel/Story slides of Gol Gumbaz through production's
+deck entry, 20 cards, end screen, end card, bridge); the one left, `bridge_follow` (FOLLOW with no share line),
+published nothing until 2eabc745 and is re-rendered below. Map and scale cases have no line record: their labels are
+the maps16 / layout streams' code (cross-stream note in the hand-back), and the map's scale-bar labels DO reach
+`type_records` (C5 board check: `map__amber_room_heist_1792790550__916`, 18 data-label rows, 200 KM ... 2 KM at
+0.353 cap).
+
+What the records now say (measured, not judged; K4 steps): one-word rows in two-line headings (THE WHISPERING / VAULT,
+ACOUSTIC / GUIDANCE, CARVED / FROM SOLID SALT, INTRODUCTION: / ...), the chapter act 4 title's recorded EVIDENCE AND
+(last_resort True, C6 note), ABOUT 40 KM / ACROSS on the hook card. These are the panel's TY2 material for the
+lander; nothing was changed to move them in this round.

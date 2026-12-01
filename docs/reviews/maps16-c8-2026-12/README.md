@@ -80,3 +80,109 @@ the bar.
 known ground; dark lift bound; platform at its own size; 16:9 floor; scale air; plate holds the ring; J2 floor; sea
 drops recorded; no raised target; APPROX plate at the gate; check withholds at once; route home off its ground; route
 home drop recorded; site plate-once; per-stop keys. Table: C:\tmp\qf-scratch-c8\maps16\revert.json.
+
+## Round 2 (rulings M1-M6, 2026-12-01)
+
+Render code 09781df4. Scripts in C:\tmp\qf-scratch-c8\maps16\round2\ (calib.py, calib2.py, kdiag.py, deliver2.py,
+revert2.py, compare.py).
+
+### M1: the platform reading, calibrated
+Synthetic map names of known drawn contrast (3.0, 4.5, 6.0, 8.0:1; grey ink on a flat gold and a flat navy ground;
+"E S T O N I A" letter-spaced and "MAURITANIA" solid, weight 500) through the platform model (960 px, q70, 4:2:0).
+Error of each reading against the drawn ratio, worst and best over grounds, ratios and both names (flat grounds):
+
+| frame | px (at 960) | c7: model scaled back up | c8 r1: own size, surround from 1 px | **M1: own size, encoded-frame surround** | rejected: plain coverage + M1 surround |
+|---|---|---|---|---|---|
+| 16:9 | 30 (15.0) | -59 .. -36 % | -33 .. -9 % | **-32 .. -8 %** | -23 .. -9 % |
+| 16:9 | 32 (16.0) | -57 .. -34 % | -16 .. -7 % | **-16 .. +0 %** | -14 .. -5 % |
+| 16:9 | 34 (17.0) | -54 .. -30 % | -14 .. -4 % | **-14 .. -4 %** | -12 .. -5 % |
+| 16:9 | 36 (18.0) | -48 .. -24 % | -10 .. -3 % | **-7 .. -2 %** | -9 .. -3 % |
+| 16:9 | 40 (20.0) | -51 .. -24 % | -13 .. -5 % | **-9 .. -3 %** | -10 .. -4 % |
+| 16:9 | 48 (24.0) | -50 .. -22 % | -11 .. +0 % | **-9 .. -2 %** | -11 .. +0 % |
+| 9:16 | 27 (24.0) | -23 .. -12 % | -10 .. -1 % | **-8 .. +3 %** | -11 .. +3 % |
+| 9:16 | 30 (26.7) | -35 .. -16 % | -9 .. +1 % | **-7 .. +1 %** | -7 .. +1 % |
+| 9:16 | 34 (30.2) | -31 .. -10 % | -6 .. -2 % | **-6 .. +3 %** | -4 .. +2 % |
+
+- Every reading ranks the four ratios correctly on every size and ground, flat and textured (0 violations in 72
+  series). The c7 reading (the model's frame scaled back up) is 22-59 % low on every 16:9 size and 10-35 % low on 9:16.
+- The M1 reading (the model's own size; a glyph's surround from 2 px, its first px band at its median: the caption
+  gate's reading of an encoded frame, lander ruling 2026-11-28) recovers every case within 10 % from 18 px at the
+  model's width (16:9 36 px, every 9:16 size). Round 1's own-size reading (surround from 1 px) is 10-13 % low at 40-48
+  px on 16:9 and at 27 px on 9:16.
+- Under 18 px at the model's width no reading recovers it: at 30 px (15 delivered) a 6:1 name reads 8-32 % low, and
+  the same reading of the same frame encoded at q95 instead of q70 reads within 5 %. The loss is the encode's, not the
+  instrument's. So map labels are floored at 18 px at the model's width (`MAP_DELIVERED_PX`): **36 px on 16:9** (was
+  30); 9:16 keeps TYPE_FLOOR's 27 (24 delivered). Judgement J9 (below): this changes an accepted base item.
+- Tried and rejected: the plain coverage for the label's mask (rows joined by their maximum, d92b4307): solid names
+  read up to 11 % low at 40-48 px (16:9) and 27 px (9:16). Round 1's compositing is kept.
+- Tests: `test_m1_the_native_reading_recovers_known_drawn_contrast_at_every_map_label_size` (both ratios, the floor
+  and the largest name, the c7 reading shown to fail), `test_m1_the_16x9_map_floor_is_where_the_encode_keeps_the_drawn_contrast`.
+- Proposed amendment to the c7 decision text (R1): "16:9 and 9:16 frames are gated on the project's platform model
+  (960 px, q70, 4:2:0) read at its own size, with the encoded-frame surround (2 px, first band at its median); map
+  labels are at least 18 px at the model's width."
+
+### M4: a label's own marks are not its ground
+`own_marks_between` takes the pixels a label's own marker (dot, pin, target, area disc) and leader change on the
+judged frame (the frame drawn again without them); `measure_scaled` leaves them, spread 2 px, out of that label's ring
+and glyph surround on every view (typography's `exclude`, opt-in, default unchanged). Other labels' marks stay ground.
+16:9 "five" now names **5 of 5** (re-pinned 4 -> 5 in test_r4_graphics); s4242 random routes pass both ratios.
+
+### M2: the three newly declined maps
+- **Richat 16:9** (1793474843): made at 09781df4, its home name in its fill at 85 % ink (6.04:1 as drawn). The
+  plate-once alternative for home names is in (`home_plate_plates`: short on its first check, the held INK plate,
+  bone on it, where it stands, at the gate; a second shortfall declines); test
+  `test_m2_the_home_name_short_once_takes_the_held_plate_where_it_stands`.
+- **Kailasa 9:16** root cause: inside the ring was the light gold relief below the plate. The site's name is set on
+  two rows (KAILASA TEMPLE, / ELLORA CAVES) on the held plate, and the plate is cut into one band a row at the
+  midpoint between rows, each as wide as its own row. The comma at the end of the longer first row hangs within a
+  ring of that cut, and past the second row's end the band below it is not plate. Not the pin or the region line.
+  Fix by construction: each row's width is carried a ring deep across the cut (`plate_ring_extra`). Test
+  `test_m2_a_several_row_plate_holds_the_ring_past_its_longer_rows_end` (1.70 on the platform view without it).
+  Evidence: round2/kailasa_comma_ring_r1plate_x4.jpg (the first-check frame, 4x).
+
+### M3 and the corpus, base -> tip (default palette, all 56 renders)
+Base 1a29f7ac (corpus_base), tip 09781df4 (corpus_tip3), poster only, 2 workers. "Under 4.5" is the independent
+measure (round2/deliver2.py on every chain: drawn, x264, the platform model at its own size with the M1 surround, the
+9:16 slide; plain coverage and the label's own marks left out: stricter than the gate by up to 11 %), the same
+instrument on both trees (the base has no own-mark records, so its pins count as ground).
+
+| | base | tip |
+|---|---|---|
+| 9:16 (28): names drawn / withheld for contrast / declined | 166 / 0 / 3 | **201 / 0 / 0** |
+| 9:16: halos / plates / under 4.5 (worst) | 64 / 39 / 5 (1.89) | **0 / 38 / 0 (4.68)** |
+| 16:9 (28): names drawn / withheld for contrast / declined | 113 / 99 / 0 | **198 / 0 / 0** |
+| 16:9: halos / plates / under 4.5 (worst) | 4 / 79 / 36 (1.89) | **0 / 25 / 0 (4.92)** |
+| median / worst / total runtime | 728 s / 2990 s / 13.8 h | **166 s / 576 s / 2.7 h** |
+
+- **9:16 measures better** (M3): every 9:16 render draws at least as many names as the base except one; the three
+  Aswan maps the base declined are drawn (11 names each); Kailasa 9:16 is drawn (8 names, base 7); Richat's ALGERIA
+  (withheld at round 1, 4.37 on the slide) is drawn on all six Richat 9:16 maps. No ladder code came back.
+- The one 9:16 loss: **Singing Colossi 9:16 has no scale bar** (10 -> 8 names): with its figures 19 px off the bar
+  (ruling M6, binding) no corner of the content box holds the bar clear of the names, pin and coasts at any round
+  length; recorded on the ledger. Scale bars omitted on 9:16: 10 base -> 11 tip; on 16:9: 7 -> 0.
+- The 4.68 worst is a label at the gate's own check (the independent reading is stricter); no label reads under 4.5
+  on any chain.
+- Per-render rows: round2/compare_default.txt; summaries round2/sum_base_r2.json, round2/sum_tip3.json.
+
+### Revert table (round 2)
+Each guard reverted alone in a clean tree, its test run (round2/revert2.py; rows 1-15 are round 1's, re-run):
+all 15 round-1 guards FAIL their test when reverted (proven). Round 2:
+
+| revert | test | result |
+|---|---|---|
+| M1 surround from 1 px | test_m1_the_native_reading_recovers_known_drawn_contrast_at_every_map_label_size | FAILS (proven, at 09781df4: 10.0 % low on the 9:16 floor's 8:1 case) |
+| MAP_DELIVERED_PX 0 (16:9 floor 30) | test_m1_the_16x9_map_floor_is_where_the_encode_keeps_the_drawn_contrast | FAILS (proven) |
+| own marks ignored | test_m4_a_labels_own_dot_is_left_out_of_its_ring_on_every_view | FAILS (proven) |
+| home plate never reaches | test_m2_the_home_name_short_once_takes_the_held_plate_where_it_stands | FAILS (proven) |
+| cross-cut row boxes dropped | test_m2_a_several_row_plate_holds_the_ring_past_its_longer_rows_end | FAILS (proven: 1.70) |
+| platform view scaled back up (c7) | test_the_platform_model_is_judged_at_its_own_size | FAILS (proven) |
+
+### Judgement calls (round 2)
+- J9: the 16:9 map label floor rises from 30 to 36 px (18 px at the model's width), forced by M1's pass mark: under
+  it the q70 encode itself takes the drawn contrast down. The lander accepted 30 px as base; one constant reverts it.
+  Its cascade: observed type sizes re-declared; place steps on 16:9 start at 36; the site's step stays from
+  place.px (48, 1.33x the place labels); rr8 16:9 now names its home and is drawn (re-pinned).
+- J10: the plain-coverage mask (d92b4307) was reverted after the calibration (09781df4); its corpus (corpus_tip2)
+  is superseded.
+- J11: the independent measure keeps the plain coverage (stricter than the gate) so the base's re-measure stands.
+- typography gained an opt-in `exclude` (ring and glyph surround); every caller that does not pass it is unchanged.

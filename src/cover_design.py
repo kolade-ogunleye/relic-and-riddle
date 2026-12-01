@@ -979,6 +979,24 @@ def _dimension_near(text, start, end):
     return figure_referent(text, start, end)
 
 
+def _signed_dimension(payload, value, unit):
+    """Freeze cycle 8 (figures.REFERENT_RULE; panel 9 AD-B-04-yt-ref: "ROUGHLY 137-138 FT" never said it was a length):
+    the dimension word the run's signed narration gives the figure `value` `unit` in its own clause ("the completed
+    monument's length between roughly 137 and 138 feet" -> "LENGTH"), read where the fact sheet signs the figure only in
+    the other unit or without the word; "" when the narration names none. Never invented: the narration's own word."""
+    from .figures import figure_referent
+    from .typography import _FIGURE, _figure_ok, _unit
+    text = str((payload or {}).get("narration_script") or "")
+    for m in _FIGURE.finditer(text):
+        info = _unit(m.group("unit"))
+        if (info and _figure_ok(m) and info[3].upper() == unit
+                and abs(float(m.group("num").replace(",", "")) - value) < 1e-9):
+            got = figure_referent(text, m.start(), m.end())
+            if got:
+                return got
+    return ""
+
+
 def figure_check(copy, sheet=None, payload=None):
     """What the fact sheet says about the copy's hero figure, or None (no measured figure, or no sheet to ask).
 
@@ -1023,6 +1041,7 @@ def figure_check(copy, sheet=None, payload=None):
             break
     if match is None:
         out["reason"] = "the figure is not in the fact sheet in this unit"
+        out["dimension"] = _signed_dimension(payload, value, unit)   # freeze cycle 8 (REFERENT_RULE)
         return out
     fact, statement, m = match
     out["fact_id"] = str(fact.get("id") or "")
@@ -1037,6 +1056,8 @@ def figure_check(copy, sheet=None, payload=None):
     out["hedged"] = bool(fact.get("disputed")) or bool(lead_word)
     out["drawn_qualifier"] = drawn_qualifier(qualifier, unit, lead_word, fact.get("hedge"))
     out["dimension"] = _dimension_near(statement, m.start(), m.end())
+    if not out["dimension"]:
+        out["dimension"] = _signed_dimension(payload, value, unit)   # freeze cycle 8 (REFERENT_RULE)
     if not out["dimension"]:
         for card in (payload or {}).get("stat_cards") or []:
             if isinstance(card, dict) and value in _numbers(card.get("value")):

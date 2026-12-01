@@ -544,7 +544,7 @@ def _conversion(text: str, toks, j: int) -> tuple[Figure | None, int]:
 # never invented. A figure of a length unit draws it; where the text names none the figure's referent is recorded
 # missing (REFERENT_RULE). A mass, area, time or count unit names its own measure.
 REFERENT_WORDS = ("diameter", "across", "wide", "width", "deep", "depth", "tall", "high", "height", "long", "length",
-                  "thick", "circumference")
+                  "thick", "circumference", "extent")
 REFERENT_MODIFIERS = ("external", "internal", "outer", "inner")
 REFERENT_GAP = 60   # characters: the dimension word stands this close to the figure, in its clause
 REFERENT_RULE = ("every stated figure names what it measures (freeze cycle 8, captype item 3): a length draws the "
@@ -553,11 +553,13 @@ REFERENT_RULE = ("every stated figure names what it measures (freeze cycle 8, ca
 
 def _clause_break(between: str) -> bool:
     """Whether the text between a dimension word and its figure crosses a clause: a sentence or semicolon break, or an
-    AND that does not join the two ends of a span ("between roughly 137 and 138 feet" stays one clause)."""
+    AND that does not join the two ends of a span ("between roughly 137 and 138 feet", "137 feet (41.75 m) and 138
+    feet" stay one clause)."""
     if re.search(r"[;.]\s", between):
         return True
     for m in re.finditer(r"\band\b", between, re.IGNORECASE):
-        if not re.search(r"\d\s*$", between[:m.start()]):
+        # the span's near end: a number, with its unit and a bracketed conversion ("137 feet (41.75 m) and")
+        if not re.search(r"\d\s*(?:[^\W\d]+\s*)?(?:\([^)]*\)\s*)?$", between[:m.start()]):
             return True
     return False
 
@@ -569,7 +571,8 @@ def figure_referent(text: str, start: int, end: int) -> str:
     best = None
     for m in re.finditer(r"\b(" + "|".join(REFERENT_WORDS) + r")\b", text, re.IGNORECASE):
         gap = start - m.end() if m.end() <= start else m.start() - end
-        if gap > REFERENT_GAP or _clause_break(text[min(m.end(), start):max(m.start(), end)]):
+        between = text[m.end():start] if m.end() <= start else text[end:m.start()]   # never the figure's own words
+        if gap > REFERENT_GAP or _clause_break(between):
             continue
         if best is None or gap < best[0]:
             best = (gap, m)

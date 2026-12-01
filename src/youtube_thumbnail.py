@@ -1049,7 +1049,11 @@ def _render(source, copy, focus, meta, figure, youtube_title, illustration, targ
         if faults:
             meta["figure_declined"] = "truth (drawn figure == signed figure): " + "; ".join(faults)
             found, q_fit = None, None
-    dimension =str((figure or {}).get("dimension") or "") if (found and found[1]) else ""
+    dimension = str((figure or {}).get("dimension") or "") if (found and found[1]) else ""
+    if found and found[1] and not dimension:
+        from .figures import REFERENT_RULE, is_length
+        if is_length(found[1]):   # freeze cycle 8: a length whose signed claim names no dimension is recorded
+            meta["referent_missing"] = f"{found[0]} {found[1]}: the claim names no dimension ({REFERENT_RULE})"
     year = None
     if not (found and found[1]) and "figure_declined" not in meta:
         # No measured figure: a year from the tagline or the eyebrow is the hero when the copy has one. With the
@@ -1139,8 +1143,17 @@ def _render(source, copy, focus, meta, figure, youtube_title, illustration, targ
         dim_lines = (dimension.split() if dimension and measure.textlength(dimension, font=f_dim) > 300 else (
             [dimension] if dimension else []))[:2] if unit else []
         # The numeral on its size steps, held at its feed floor, its unit at its own (round 8, lander ruling)
-        f_num, f_unit, meta["figure_form"] = _figure_fonts(
-            measure, number, unit, width, max((measure.textlength(t, font=f_dim) for t in dim_lines), default=0.0))
+        try:
+            f_num, f_unit, meta["figure_form"] = _figure_fonts(
+                measure, number, unit, width, max((measure.textlength(t, font=f_dim) for t in dim_lines), default=0.0))
+        except __import__("src.typography", fromlist=["x"]).LayoutError as e:
+            if not dim_lines:
+                raise
+            # freeze cycle 8 (REFERENT_RULE): the figure keeps its place when its dimension word does not fit beside it
+            # (a refused thumbnail is worse than an unnamed figure, which the record names)
+            meta["referent_missing"] = f"{number} {unit}: its dimension {dimension!r} does not fit ({e})"
+            dimension, dim_lines = "", []
+            f_num, f_unit, meta["figure_form"] = _figure_fonts(measure, number, unit, width, 0.0)
         q_lines, f_q, q_track = q_fit if (q_fit and qualifier) else ([], None, QUAL_TRACK)
         num_w = measure.textlength(number, font=f_num)
         q_h = (len(q_lines) * cap_height(f_q) + (len(q_lines) - 1) * QUAL_LEADING + 28) if f_q else 0

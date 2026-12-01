@@ -11,3 +11,9 @@ data/nlp/**/tokenizer binary
 data/nlp/**/key2row binary
 data/nlp/**/vectors binary
 data/nlp/**/*.bin binary
+
+# QF-78: the listening receipts are bound by their recorded sha256 (profile, metadata receipt, review); several were
+# written with CRLF, so line-ending normalisation would break the bindings.
+data/voice/listening-plan.json -text
+data/voice/listening/*.json -text
+data/voice/listening/audio/* binary

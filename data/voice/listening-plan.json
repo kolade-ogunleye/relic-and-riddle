@@ -1,0 +1,50 @@
+{
+  "status": "awaiting-operator-approval-and-production-profile",
+  "max_generation_calls": 9,
+  "max_usd": 5,
+  "no_retries_or_fallbacks": true,
+  "voices": [
+    {
+      "voice_id": "Lw3t0NVPjUgkx9YLkoH0",
+      "role": "narrator"
+    },
+    {
+      "voice_id": "1w3OV52WT559RUb0wB1h",
+      "role": "alternate"
+    },
+    {
+      "voice_id": "gU1DXju5uFxGMhSU2LRT",
+      "role": "alternate"
+    }
+  ],
+  "scripts": [
+    {
+      "id": "S1",
+      "text": "In 1963, a man renovating his house in Cappadocia knocked through a wall and found a tunnel. It led into Derinkuyu, an underground city carved roughly 280 feet (85 m) down into soft volcanic rock. Its levels held stables, wells, chapels and food stores, while dozens of ventilation shafts carried fresh air to the deepest rooms. Rolling stone doors, some weighing up to half a ton, sealed each level from the inside.",
+      "characters": 416,
+      "source": "data/scripts/derinkuyu_underground_city.json",
+      "source_sha256": "4131aa01fe0d640d1ac348d42467e7fc7aa000ccd4f65f73076227e1cb7b1280",
+      "text_sha256": "cf7f15d065f70a889216365770d9ed432e7516a0ac3289586505a8812fa5cf6a"
+    },
+    {
+      "id": "S2",
+      "text": "Can a quiet whisper travel across an estimated 144-foot masonry dome? Inside the dark gray basalt mausoleum of Gol Gumbaz in Bijapur, sound waves are guided continuously along the curved boundary of a prominent whispering gallery. This massive dome combines bricks of varying dimensions with lime mortar, gaining structural integrity without metal tension rings on pendentive systems attributed to Central Asian traditions. Construction began in the early 17th century and ceased in 1656 upon Mohammad Adil Shah's death, leaving several decorative elements unfinished.",
+      "characters": 568,
+      "source": "docs/reviews/freeze-panel-2026-11-04/fixtures/runs/run_gol_gumbaz_whispering_gallery_1793278143/words.json",
+      "source_sha256": "920620c7cc0f77c165bcdd91cdc5984890df250a8517130ddd45cdcf7ca2f0ff",
+      "text_sha256": "ccd86a1b9ecf8154dabb5c11b2cc34f143c8f33e4bec04ba3c88796f695cf3e6"
+    },
+    {
+      "id": "S3",
+      "text": "A massive circular desert formation served as a visual reference for space shuttle crews. Near Ouadane on the Adrar Plateau of Mauritania, a subsurface igneous intrusion deformed overlying sedimentary rock layers into concentric rings framed by gabbroic dikes. Geologists initially considered it an extraterrestrial impact crater, until analysis in 1969 proved suspected shock coesite was mislabeled barite. Dating shows the carbonatite rocks cooled between 94 and 104 million years ago, long before prehistoric humans left exceptional accumulations of Acheulean stone tools.",
+      "characters": 575,
+      "source": "docs/reviews/freeze-panel-2026-11-04/fixtures/runs/run_richat_structure_sahara_eye_1793474843/words.json",
+      "source_sha256": "bf9aca426bb5b1cafae6fa1b5cbe2c5065473a16d6ccc2f511ce0e9c05e1f49e",
+      "text_sha256": "f79ab006730d8d91d6f7380e29db3710f19bd6eaa469065e1e69eab87eb392c8"
+    }
+  ],
+  "total_characters": 4677,
+  "conservative_usd_per_1000_characters": 0.5,
+  "billing_rate_must_be_verified_for_actual_account_and_model": true,
+  "conservative_estimate_usd": 2.3385
+}

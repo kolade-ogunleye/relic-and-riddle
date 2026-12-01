@@ -1,0 +1,190 @@
+"""QF-78: the ElevenLabs narrator comes from data/voice/voices.json (no stock fallback), `health --live` and a real
+run's pre-flight fail on a voice id that is not the manifest's narrator or that the account does not hold
+(GET /v1/voices/{id}, QF-77's probe), the operator's blind listening record backs the narrator, and each take
+records the voice it was made with."""
+import hashlib
+import importlib.util
+import json
+import shutil
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import requests
+
+from src import config
+from src import narrator_manifest as nm
+from src.ops import PreFlightHealthChecker
+
+ROOT = Path(__file__).resolve().parent.parent
+VOICES = ROOT / "data" / "voice" / "voices.json"
+LISTENING = ROOT / "data" / "voice" / "listening"
+NARRATOR = "Lw3t0NVPjUgkx9YLkoH0"          # candidate B of the blind listening, the production narrator
+ALTERNATE = "1w3OV52WT559RUb0wB1h"
+STOCK = "pNInz6obpgDQGcFmaJgB"             # the stock "Adam" default before QF-78
+
+
+def manifest(tmp_path, rows):
+    path = tmp_path / "voices.json"
+    path.write_text(json.dumps({"voices": rows}), encoding="utf-8")
+    return path
+
+
+def test_the_manifest_names_the_listening_choice_as_narrator():
+    assert nm.narrator(VOICES)["voice_id"] == NARRATOR
+    assert nm.default_voice_id() == NARRATOR
+
+
+def test_the_narrator_is_chosen_by_role_not_by_order(tmp_path):
+    path = manifest(tmp_path, [{"role": "alternate", "voice_id": "other"}, {"role": "narrator", "voice_id": "chosen"}])
+    assert nm.default_voice_id(path) == "chosen"
+
+
+@pytest.mark.parametrize("rows", [[], [{"role": "alternate", "voice_id": "other"}],
+                                  [{"role": "narrator", "voice_id": " padded "}],
+                                  [{"role": "narrator", "voice_id": "a"}, {"role": "narrator", "voice_id": "b"}]])
+def test_a_missing_or_ambiguous_narrator_has_no_stock_fallback(tmp_path, rows):
+    path = manifest(tmp_path, rows)
+    assert nm.default_voice_id(path) == ""
+    assert nm.identity_problem(STOCK, path)
+
+
+def test_the_configured_default_is_the_manifest_narrator(monkeypatch, tmp_path):
+    # A fresh config module over an empty application root: no real .env is read.
+    monkeypatch.setenv("RELIC_APP_ROOT", str(tmp_path))
+    for value in (None, "", "  "):
+        if value is None:
+            monkeypatch.delenv("ELEVENLABS_VOICE_ID", raising=False)
+        else:
+            monkeypatch.setenv("ELEVENLABS_VOICE_ID", value)
+        spec = importlib.util.spec_from_file_location("src._qf78_config", config.__file__,
+                                                      submodule_search_locations=None)
+        settings = importlib.util.module_from_spec(spec)
+        settings.__package__ = "src"
+        spec.loader.exec_module(settings)
+        assert settings.ELEVENLABS_VOICE_ID == NARRATOR, value
+
+
+def test_identity_problems_name_the_case():
+    assert nm.identity_problem(NARRATOR) == ""
+    assert "is not in the voice manifest" in nm.identity_problem(STOCK)
+    assert "alternate voice, not the narrator" in nm.identity_problem(ALTERNATE)
+
+
+def _live(monkeypatch, voice_id, voice_status=200):
+    """Every credential a real run needs, with the network replaced: ElevenLabs Creator active, the voices endpoint
+    answering `voice_status` for the configured id, Gemini answering 200."""
+    for name, value in (("SCRIPT_ENGINE", "gemini"), ("GEMINI_FREE_API_KEY", "g-free"), ("GEMINI_API_KEY", ""),
+                        ("TELEGRAM_BOT_TOKEN", "123:abc"), ("TELEGRAM_CHAT_ID", "456"),
+                        ("TELEGRAM_APPROVER_IDS", [456]), ("UPLOAD_POST_API_KEY", "up"), ("UPLOAD_POST_USER", "u"),
+                        ("AZURE_SPEECH_KEY", ""), ("AZURE_SPEECH_REGION", ""), ("ELEVENLABS_API_KEY", "el-key"),
+                        ("ELEVENLABS_VOICE_ID", voice_id)):
+        monkeypatch.setattr(config, name, value, raising=False)
+    from src import audio_engine
+    monkeypatch.setattr(audio_engine.AudioEngine, "voice_quota",
+                        lambda self: {"tier": "creator", "status": "active", "used": 0, "limit": 100000})
+    asked = []
+
+    def get(url, **kwargs):
+        asked.append(url)
+        if "/v1/voices/" in url:
+            status = voice_status if url.endswith("/" + voice_id) else 404
+            return SimpleNamespace(status_code=status, json=lambda: {"name": "Relic & Riddle Narrator"})
+        return SimpleNamespace(status_code=200, json=lambda: {})
+    monkeypatch.setattr(requests, "get", get)
+    for check in ("check_ffmpeg", "check_ffprobe", "check_disk_space", "check_fonts", "check_network"):
+        monkeypatch.setattr(PreFlightHealthChecker, check, lambda self: (True, "stand-in"))
+    return asked
+
+
+def test_health_live_fails_when_the_id_is_not_in_voices_json(monkeypatch):
+    _live(monkeypatch, STOCK)
+    ok, message = PreFlightHealthChecker().check_live_credentials()
+    assert not ok and "is not in the voice manifest" in message
+    result = PreFlightHealthChecker().run_all(require_live=True)
+    assert not result["all_passed"] and not result["details"]["credentials"]["passed"]
+
+
+def test_health_live_fails_on_an_alternate_voice(monkeypatch):
+    _live(monkeypatch, ALTERNATE)
+    ok, message = PreFlightHealthChecker().check_live_credentials()
+    assert not ok and "not the narrator" in message
+
+
+def test_the_narrator_passes_and_its_voice_is_verified_on_the_account(monkeypatch):
+    asked = _live(monkeypatch, NARRATOR)
+    assert PreFlightHealthChecker().check_live_credentials() == (True, "Script, approval and publishing credentials configured")
+    ok, message = PreFlightHealthChecker().probe_live_services()
+    assert ok and f"ElevenLabs voice {NARRATOR} (Relic & Riddle Narrator) found" in message
+    assert f"https://api.elevenlabs.io/v1/voices/{NARRATOR}" in asked
+
+
+def test_health_live_fails_when_the_account_does_not_hold_the_voice(monkeypatch):
+    _live(monkeypatch, NARRATOR, voice_status=404)
+    ok, message = PreFlightHealthChecker().probe_live_services()
+    assert not ok and f"ElevenLabs has no voice {NARRATOR} on this account (HTTP 404)" in message
+    assert "No working commercially licensed voice" in message
+    ok, message = PreFlightHealthChecker().probe_live_services(dry_run=True)   # no other voice: a dry run fails too
+    assert not ok and f"ElevenLabs has no voice {NARRATOR}" in message
+
+
+def test_a_key_without_voice_read_access_is_a_note_not_a_failure(monkeypatch):
+    _live(monkeypatch, NARRATOR, voice_status=401)
+    ok, message = PreFlightHealthChecker().probe_live_services()
+    assert ok and f"ElevenLabs voice {NARRATOR} not verified (HTTP 401)" in message
+
+
+def test_a_dry_run_pre_flight_does_not_require_the_narrator(monkeypatch):
+    _live(monkeypatch, STOCK)
+    ok, message = PreFlightHealthChecker().check_live_credentials(dry_run=True)
+    assert "voice manifest" not in message
+
+
+def test_the_listening_record_backs_the_narrator():
+    assert nm.listening_problem() == ""
+    validation = json.loads((LISTENING / "validation.json").read_text(encoding="utf-8"))
+    review = json.loads((LISTENING / "review.json").read_text(encoding="utf-8"))
+    assert validation["selected_candidate"] == review["preferred_candidate"] == "B"
+    assert validation["selected_voice_id"] == NARRATOR and review["narrator_approved"] is True
+    assert len(review["clips"]) == 9 and all(len(c["scores"]) == 3 for c in review["clips"])
+    for clip in review["clips"]:                                   # the nine takes the operator heard, unchanged
+        assert hashlib.sha256((LISTENING / clip["file"]).read_bytes()).hexdigest() == clip["audio_sha256"]
+    means = {c: round(sum(x["scores"]["warmth"] for x in review["clips"] if x["candidate"] == c) / 3, 4) for c in "ABC"}
+    assert means == {"A": 3.6667, "B": 4.6667, "C": 4.3333}
+
+
+def test_a_changed_review_or_narrator_breaks_the_record(tmp_path):
+    copy = tmp_path / "listening"
+    shutil.copytree(LISTENING, copy)
+    review = copy / "review.json"
+    review.write_bytes(review.read_bytes().replace(b'"Natural"', b'"Robotic"', 1))
+    assert "does not match its recorded hash" in nm.listening_problem(copy)
+    other = manifest(tmp_path, [{"role": "narrator", "voice_id": ALTERNATE}])
+    assert "the listening record chose " + NARRATOR in nm.listening_problem(LISTENING, other)
+
+
+def test_the_pre_flight_fails_when_the_record_no_longer_backs_the_narrator(monkeypatch, tmp_path):
+    _live(monkeypatch, ALTERNATE)
+    monkeypatch.setattr(nm, "VOICES_FILE", manifest(tmp_path, [{"role": "narrator", "voice_id": ALTERNATE}]))
+    monkeypatch.setattr(nm.identity_problem, "__defaults__", (nm.VOICES_FILE,))
+    monkeypatch.setattr(nm.listening_problem, "__defaults__", (nm.LISTENING_DIR, nm.VOICES_FILE))
+    ok, message = PreFlightHealthChecker().check_live_credentials()
+    assert not ok and "the listening record chose " + NARRATOR in message
+
+
+@pytest.mark.parametrize("engine, expected", [
+    (SimpleNamespace(last_provider="elevenlabs", eleven_voice=NARRATOR, voice="en-US-BrianMultilingualNeural"),
+     {"voice_id": NARRATOR}),
+    (SimpleNamespace(last_provider="azure", eleven_voice=NARRATOR, voice="en-US-BrianMultilingualNeural"),
+     {"voice_id": "en-US-BrianMultilingualNeural"}),
+    (SimpleNamespace(last_provider="", eleven_voice=NARRATOR, voice="x"), {}),
+])
+def test_each_take_records_its_voice(engine, expected):
+    import main
+    assert main.voice_identity(engine) == expected
+
+
+def test_the_voice_record_carries_the_identity():
+    text = (ROOT / "main.py").read_text(encoding="utf-8")
+    write = text[text.index('voice_path.write_text(json.dumps({"provider": self.audio_engine.last_provider'):]
+    assert "**voice_identity(self.audio_engine)," in write[:200]

@@ -1,0 +1,47 @@
+{
+  "default_voice_id": "Lw3t0NVPjUgkx9YLkoH0",
+  "manifest_narrator": "Lw3t0NVPjUgkx9YLkoH0",
+  "default_is_manifest_narrator": true,
+  "health_live_credentials_stock_id_not_in_manifest": {
+    "passed": false,
+    "message": "Missing: the reviewed narrator: ELEVENLABS_VOICE_ID pNInz6obpgDQGcFmaJgB is not in the voice manifest (data/voice/voices.json); the narrator is Lw3t0NVPjUgkx9YLkoH0 (Relic & Riddle Narrator). Clear the setting to use it"
+  },
+  "health_live_credentials_narrator": {
+    "passed": true,
+    "message": "Script, approval and publishing credentials configured"
+  },
+  "health_live_services_voice_404": {
+    "passed": false,
+    "message": "No working commercially licensed voice; ElevenLabs has no voice Lw3t0NVPjUgkx9YLkoH0 on this account (HTTP 404)"
+  },
+  "voice_json_records_voice_id": true,
+  "listening_record": {
+    "present": true,
+    "review_sha256_matches": true,
+    "takes": 9,
+    "scores": 27,
+    "takes_matching_hash": 9,
+    "approved_sample_matches": true,
+    "chosen_candidate": "B",
+    "chosen_voice_id": "Lw3t0NVPjUgkx9YLkoH0",
+    "narrator_approved": true,
+    "mean_scores": {
+      "A": {
+        "warmth": 3.6667,
+        "pace": 4.3333,
+        "pronunciation": 4.3333
+      },
+      "B": {
+        "warmth": 4.6667,
+        "pace": 4.6667,
+        "pronunciation": 4.6667
+      },
+      "C": {
+        "warmth": 4.3333,
+        "pace": 4.3333,
+        "pronunciation": 4.3333
+      }
+    }
+  },
+  "acceptance": true
+}

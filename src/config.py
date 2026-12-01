@@ -269,7 +269,11 @@ GEMINI_MODEL = (os.getenv("GEMINI_MODEL") or "gemini-3.8-flash").strip()
 
 # Voice
 ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY", "")
-ELEVENLABS_VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID", "pNInz6obpgDQGcFmaJgB")
+# QF-78: empty takes the narrator from data/voice/voices.json (the operator's blind listening chose it,
+# data/voice/listening.md), never a stock voice; a configured id that is not that narrator fails the pre-flight.
+from .narrator_manifest import default_voice_id as _manifest_narrator  # noqa: E402  (reads data only)
+
+ELEVENLABS_VOICE_ID = (os.getenv("ELEVENLABS_VOICE_ID") or "").strip() or _manifest_narrator()
 # eleven_v4: ElevenLabs' recommended narration model (same credit rate as multilingual_v2). If it
 # rejects the timestamped request, the call falls back to ELEVENLABS_FALLBACK_MODEL.
 ELEVENLABS_MODEL = (os.getenv("ELEVENLABS_MODEL") or "eleven_v4").strip()

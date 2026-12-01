@@ -269,6 +269,15 @@ class CarouselCreditHold(ValueError):
         self.redraw = redraw or self.REDRAW
 
 
+def voice_identity(engine) -> dict:
+    """The voice a take was made with, for its voice.json (QF-78): the ElevenLabs voice id, or the Azure/Edge voice
+    name. No run recorded one before, so narrator continuity could not be audited from run records. {} when the
+    engine has none to say."""
+    provider = getattr(engine, "last_provider", "")
+    voice = getattr(engine, "eleven_voice", "") if provider == "elevenlabs" else getattr(engine, "voice", "")
+    return {"voice_id": voice} if provider and isinstance(voice, str) and voice.strip() else {}
+
+
 class PipelineCoordinator:
     def __init__(self, db: Optional[PipelineDatabase] = None, schedule_posts: bool = False):
         # schedule_posts: approved Reels wait for their posting slot (daemon); otherwise post at once (CLI).
@@ -2609,6 +2618,7 @@ class PipelineCoordinator:
             v_tier = getattr(self.audio_engine, "last_tier", None)   # QF-127: the tier and the basis of the status
             v_plan = None if v_tier is None else getattr(self.audio_engine, "last_plan_status", None)
             voice_path.write_text(json.dumps({"provider": self.audio_engine.last_provider,
+                                              **voice_identity(self.audio_engine),
                                               **({} if v_tier is None else {"tier": v_tier}),
                                               **({} if v_plan is None else {"plan_status": v_plan}),
                                               "licensed": self.audio_engine.last_licensed,

@@ -135,6 +135,24 @@ def group_width(size: float, x0: float = 0.0, text: str | None = None) -> float:
 # both copies (multi_format: the deck's masthead_form); a YouTube thumbnail decides for itself.
 HOOK_SURFACES = ("carousel cover", "Facebook carousel cover", "YouTube thumbnail")
 FORMS = ("line", "stacked")
+# Freeze cycle 8 (captype item 3; panel 9 TY-B1/D2, TY-R2-MASTFORM, BC-01, BC-B1: the wordmark drew stacked on the
+# dark Wieliczka thumbnail and carousel covers and on one line on every other copy of the same surface, so a channel
+# grid showed the mark in two shapes). ONE wordmark form per surface type, by rule, never by ground: the table below.
+# Every type takes the one-line form, the brand's mark on every other surface (end card, end screen, decks' interiors):
+# by the trade-off order one system across surfaces comes before hierarchy, and the stacked form for every hook surface
+# would have changed every cover and every slide of every deck (one form per post) to fix the minority that stacked. A
+# hook surface whose one-line group is over masthead.hook_ratio_max of its first title row is recorded at its ceiling
+# (hook_record, WORDMARK_FORM_RULE). The stacked form stays in the system (a brand may rule a type stacked here).
+WORDMARK_FORMS = {"carousel cover": "line", "Facebook carousel cover": "line", "YouTube thumbnail": "line"}
+WORDMARK_FORM_RULE = ("one wordmark form per surface type (freeze cycle 8, captype item 3): masthead.WORDMARK_FORMS, "
+                      "never chosen by the ground or the title row")
+
+
+def surface_form(surface: str) -> str:
+    """The wordmark form a surface type draws (WORDMARK_FORMS; "line" for a type it does not name, and for a brand
+    name with no stacked form)."""
+    form = WORDMARK_FORMS.get(surface, "line")
+    return form if form == "line" or stack_lines() is not None else "line"
 
 
 def ink_row(plates) -> float | None:
@@ -209,12 +227,11 @@ def hook_holds(group: float | None, row: float | None) -> bool:
     return r is None or r <= tok("masthead.hook_ratio_max") + 1e-9
 
 
-def hook_form(size: float, row: float | None, x0: float = 0.0) -> str:
-    """The form a hook surface whose first title row is `row` px of ink takes: "line" where the one-line group holds the
-    ratio (or there is no row, or the name has no stacked form), else "stacked"."""
-    if row is None or stack_lines(size=size) is None or hook_holds(form_width(size, "line", x0), row):
-        return "line"
-    return "stacked"
+def hook_form(size: float, row: float | None, x0: float = 0.0, surface: str = "carousel cover") -> str:
+    """The form a hook surface takes: its surface type's one form (surface_form, freeze cycle 8: WORDMARK_FORMS).
+    Until cycle 8 it was chosen per post from the title row (stacked where the one-line group was over the ratio),
+    which drew one surface type in two forms."""
+    return surface_form(surface)
 
 
 def hook_record(surface: str, form: str, group: float | None, row: float | None, size_px: float | None,
@@ -237,6 +254,8 @@ def hook_record(surface: str, form: str, group: float | None, row: float | None,
             why = "the stacked form, the masthead's narrowest form, is drawn"
         elif stack_lines() is None:
             why = "the brand name is one word: it has no stacked form"
+        elif surface_form(surface) == "line":
+            why = note or ("this surface type draws the one-line form: " + WORDMARK_FORM_RULE)
         else:
             why = note or "the stacked form was not drawn"
         rec["at_ceiling"] = True

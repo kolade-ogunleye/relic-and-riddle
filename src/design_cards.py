@@ -98,7 +98,9 @@ from .video_composer import TRANS_DUR
 log = logging.getLogger(__name__)
 
 VERSION = "design-cards-1"
-HOOK_SECONDS = 1.5
+# HOOK_SECONDS (the hook card's length), CAPTION_CLEAR (the composer's first caption may start here) and REVEAL (a
+# line's reveal) are the system tokens motion.hook_seconds, motion.caption_clear and motion.reveal since freeze cycle 8
+# (captype item 3, panel 9 BC-MT1; values unchanged: 1.5, 1.40, 0.40), read when drawn and served by __getattr__.
 # s: every hook element at full alpha before this (frames 0-32: frame 32 is 1.067 s). Freeze panel round 4 (review:
 # with H6's HOOK_FADE 0.16 a 1.10 hold left the type at 0.156 alpha at 1.22 s, against <= 0.10): 1.09, so the type
 # is at 0.092 at 1.22 s and gone at 1.25 (the plate and wash now leave with it: HOOK_GROUND_HOLD below).
@@ -116,9 +118,7 @@ HOOK_SECONDS = 1.5
 # as the plate trailing its type): derived from the tokens when read (hook_timing), so the plate can neither outlast
 # nor undercut its type; both leave on the same frame.
 HOOK_EMPTY_MAX = 0.10       # the ground's alpha on any frame whose type is gone (the type's own 0.10 rule, mirrored)
-CAPTION_CLEAR = 1.40        # s: the composer's first caption burst may start here
 HOOK_TARGET = 5.1           # the hook's planned contrast (the brand's own plate keeps PLACE_TARGET)
-REVEAL = 0.40               # s: a line's reveal
 RISE = 14                   # design px a revealing line rises from
 STEP_BACK = 0.40            # s: the myth's BONE -> STONE crossfade
 STRIKE_PEN = 0.45           # s: the pen across the widest myth line (a one-line myth's whole strike)
@@ -353,6 +353,14 @@ def _read(s: str) -> float:
 def _smoothstep(x: float) -> float:
     x = min(1.0, max(0.0, x))
     return x * x * (3 - 2 * x)
+
+
+_CYCLE8_MOTION = {"HOOK_SECONDS": "motion.hook_seconds", "CAPTION_CLEAR": "motion.caption_clear", "REVEAL": "motion.reveal"}
+
+
+def _reveal() -> float:
+    """A line's reveal (s): the token motion.reveal now (freeze cycle 8, BC-MT1; was the module constant REVEAL 0.40)."""
+    return float(_mtok("motion.reveal"))
 
 
 def hook_timing() -> dict[str, float]:
@@ -1658,6 +1666,8 @@ def __getattr__(name: str):
         return _BRAND_NAMES[name]()
     if name in ("HOOK_HOLD", "HOOK_FADE", "HOOK_GROUND_HOLD", "HOOK_GROUND_FADE", "LOOP_PUSH"):   # SYS-F-1, read now
         return hook_timing()[name]
+    if name in _CYCLE8_MOTION:   # freeze cycle 8 (BC-MT1): the motion tokens, read now
+        return float(_mtok(_CYCLE8_MOTION[name]))
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -2005,7 +2015,7 @@ def _chapter_total(card: _Card, anchors: dict, total_t: str, num_right: float, B
     CHAPTER_TOTAL_PX, CHAPTER_TOTAL_GAP after the numeral's advance, on its baseline, revealed CHAPTER_TOTAL_AFTER
     after the numeral starts."""
     card.text("total", total_t, brand.DISPLAY_FONT, None, CHAPTER_TOTAL_PX[wide], brand.GOLD,
-              num_right + CHAPTER_TOTAL_GAP[wide], Bn, ("ease", n_start + CHAPTER_TOTAL_AFTER, REVEAL), "display",
+              num_right + CHAPTER_TOTAL_GAP[wide], Bn, ("ease", n_start + CHAPTER_TOTAL_AFTER, _reveal()), "display",
               rise=False, target=CHAPTER_TOTAL_TARGET)
     anchors["total_fill"] = brand.hex_colour(brand.GOLD)
     anchors["total_placement"] = "after_numeral"
@@ -2027,13 +2037,13 @@ def _chapter_compose(spec: ChapterCard, geo: _Geo, rest: Image.Image, drift: Any
         H, _, R = _chapter_tall_block(P, lines)
         Bn = R + 340
         first = Bn + 56 + cap
-        _kicker(card, "kicker", "CHAPTER", tall_left, R, brand.GOLD, brand.GOLD, (0.10, 0.30), (0.15, REVEAL))
+        _kicker(card, "kicker", "CHAPTER", tall_left, R, brand.GOLD, brand.GOLD, (0.10, 0.30), (0.15, _reveal()))
         n_start, num_x = 0.25, tall_left
-        card.text("numeral", num, brand.DISPLAY_FONT, None, npx, brand.GOLD, num_x, Bn, ("ease", n_start, REVEAL), "display",
+        card.text("numeral", num, brand.DISPLAY_FONT, None, npx, brand.GOLD, num_x, Bn, ("ease", n_start, _reveal()), "display",
                   rise=False, settle=(n_start, FIGURE_SETTLE))
         baselines = [first + o for o in off]
         for k, (ln, b) in enumerate(zip(lines, baselines)):
-            card.text(f"title_{k}", ln, brand.DISPLAY_FONT, None, P, brand.BONE, tall_left, b, ("ease", t0 + dt * k, REVEAL, TITLE_ALPHA),
+            card.text(f"title_{k}", ln, brand.DISPLAY_FONT, None, P, brand.BONE, tall_left, b, ("ease", t0 + dt * k, _reveal(), TITLE_ALPHA),
                       "display")
         anchors.update(R=R, Bn=Bn, title_baselines=baselines, block_centre=round(R + H / 2, 1), block_h=H)
         if tall_left != TALL_LEFT:
@@ -2052,7 +2062,7 @@ def _chapter_compose(spec: ChapterCard, geo: _Geo, rest: Image.Image, drift: Any
         # C2: right-aligned on the video's numeral column, the numeral with its "/ N" (lane F cycle 2)
         num_x = edge - _width(num, f_num) - _total_width(total_t, True,
                                                          get_font(brand.DISPLAY_FONT, CHAPTER_TOTAL_PX[True]))
-        card.text("numeral", num, brand.DISPLAY_FONT, None, npx, brand.GOLD, num_x, Bn, ("ease", n_start, REVEAL), "display",
+        card.text("numeral", num, brand.DISPLAY_FONT, None, npx, brand.GOLD, num_x, Bn, ("ease", n_start, _reveal()), "display",
                   rise=False, settle=(n_start, FIGURE_SETTLE))
         div = (div_x, Bn - 310, div_x + 2, Bn)
         fill = _divider_fill(card, div)
@@ -2262,8 +2272,8 @@ def plan_myth_fact(spec: MythFact, sheet: dict, width: int = 1080, height: int =
         if host:
             f_src = get_font(brand.DATA_FONT, SOURCE_PX[False], weight=SOURCE_WEIGHT)
             t_src = max(fact_starts[-1] + 0.20, need(R_b + src_rel + max(_ink(host, f_src)[3], 12)))
-    rest_f = max(t_f + STEP_BACK, t_f + REVEAL, fact_starts[-1] + REVEAL, (t_src + REVEAL) if host else 0.0,
-                 fk_label + REVEAL)
+    rest_f = max(t_f + STEP_BACK, t_f + _reveal(), fact_starts[-1] + _reveal(), (t_src + _reveal()) if host else 0.0,
+                 fk_label + _reveal())
     seconds = max(MIN_SECONDS, max(rest_f + FACT_REST_HOLD, fact_starts[0] + max(2.0, _read(fact_t))) + TRANS_DUR)
     frames, seconds = _frames(seconds)
     if seconds > MAX_SECONDS:
@@ -3148,10 +3158,10 @@ def _myth_compose(spec: MythFact, geo: _Geo, P: int, m_lines: list[str], f_lines
     s_base = R + src_rel
     # a "misleading" myth is labelled so and struck with a broken pen (MYTH_DASH), never drawn as a false one
     _kicker(card, "myth", MISLEADING_LABEL if misleading else "MYTH", mx, M, brand.STONE_LT, brand.STONE_LT,
-            (MYTH_KICKER_IN, 0.30), (MYTH_KICKER_IN, REVEAL))
+            (MYTH_KICKER_IN, 0.30), (MYTH_KICKER_IN, _reveal()))
     myth_items = []
     for k, (ln, b) in enumerate(zip(m_lines, m_base)):
-        it = card.text(f"myth_{k}", ln, brand.DISPLAY_FONT, None, Pm, brand.BONE, mx, b, ("ease", 0.25 + 0.08 * k, REVEAL),
+        it = card.text(f"myth_{k}", ln, brand.DISPLAY_FONT, None, Pm, brand.BONE, mx, b, ("ease", 0.25 + 0.08 * k, _reveal()),
                        "display", record=True)
         it["back"] = (t_f, STEP_BACK)
         myth_items.append(it)
@@ -3211,10 +3221,10 @@ def _myth_compose(spec: MythFact, geo: _Geo, P: int, m_lines: list[str], f_lines
     card.items.append(strike)
     card.contrast = [(n, p) for n, p in card.contrast if not n.startswith("myth_") or n == "myth_label"]
     card.contrast += contrast_twins
-    _kicker(card, "fact", "FACT", fx, F, brand.GOLD, brand.GOLD, (tm.get("fk_rule", t_f), REVEAL),
-            (tm.get("fk_label", t_f), REVEAL))
+    _kicker(card, "fact", "FACT", fx, F, brand.GOLD, brand.GOLD, (tm.get("fk_rule", t_f), _reveal()),
+            (tm.get("fk_label", t_f), _reveal()))
     for k, (ln, b) in enumerate(zip(f_lines, f_base)):
-        card.text(f"fact_{k}", ln, brand.DISPLAY_FONT, None, P, brand.BONE, fx, b, ("ease", fact_starts[k], REVEAL), "display",
+        card.text(f"fact_{k}", ln, brand.DISPLAY_FONT, None, P, brand.BONE, fx, b, ("ease", fact_starts[k], _reveal()), "display",
                   runs=True)
     if host:
         # freeze panel M9: the SOURCE label (design chrome, like MYTH and FACT) then the signed field's host
@@ -3232,7 +3242,7 @@ def _myth_compose(spec: MythFact, geo: _Geo, P: int, m_lines: list[str], f_lines
                 try:
                     probe.text("source_label", SOURCE_LABEL, brand.TEXT_FONT, 800, lpx,
                                _mix(_source_label_fill(), _source_fill(), 0.1 * i), fx, s_base,
-                               ("ease", t_src, REVEAL), "chrome", track=SOURCE_LABEL_TRACK * lpx,
+                               ("ease", t_src, _reveal()), "chrome", track=SOURCE_LABEL_TRACK * lpx,
                                target=SOURCE_LABEL_TARGET)
                     start = i
                     break
@@ -3242,7 +3252,7 @@ def _myth_compose(spec: MythFact, geo: _Geo, P: int, m_lines: list[str], f_lines
         for i in range(start, 11):
             try:
                 card.text("source_label", SOURCE_LABEL, brand.TEXT_FONT, 800, lpx,
-                          _mix(_source_label_fill(), _source_fill(), 0.1 * i), fx, s_base, ("ease", t_src, REVEAL), "chrome",
+                          _mix(_source_label_fill(), _source_fill(), 0.1 * i), fx, s_base, ("ease", t_src, _reveal()), "chrome",
                           track=SOURCE_LABEL_TRACK * lpx, target=SOURCE_LABEL_TARGET)
                 break
             except CardRefused:
@@ -3251,7 +3261,7 @@ def _myth_compose(spec: MythFact, geo: _Geo, P: int, m_lines: list[str], f_lines
         lab = card.elements[-1].box
         sx = (lab[2] + geo.px(SOURCE_LABEL_GAP) - geo._ox) / geo.k
         card.text("source", host, brand.DATA_FONT, SOURCE_WEIGHT, SOURCE_PX[geo.wide], _source_fill(), sx, s_base,
-                  ("ease", t_src, REVEAL), "data", target=SOURCE_TARGET)
+                  ("ease", t_src, _reveal()), "data", target=SOURCE_TARGET)
     div_fill = None
     if geo.wide:
         low = max(m_base[-1], s_base if host else f_base[-1])
@@ -3969,24 +3979,24 @@ def plan_quote_card(spec: QuoteCard, sheet: dict, width: int = 1080, height: int
     mark_base = geo.y(M) - ink[1]
     mark_x = geo.x(x_mark)
     card.text("quote_mark", "“", brand.TEXT_FONT, 600, mark_px, brand.GOLD, (mark_x - geo._ox) / geo.k,
-              (mark_base - geo._oy) / geo.k, ("ease", 0.20, REVEAL), "mark", rise=False, settle=(0.20, FIGURE_SETTLE),
+              (mark_base - geo._oy) / geo.k, ("ease", 0.20, _reveal()), "mark", rise=False, settle=(0.20, FIGURE_SETTLE),
               record=False, target=NONTEXT_MIN, pivot_top=True, kind="mark")
     qp = card.items[-1]["parts"][0]
     card.marks.append(("quote_mark", _plate_mask(qp, rest.size)))
     baselines = [first + k * step for k in range(n)]
     for k, (ln, b) in enumerate(zip(lines, baselines)):
-        card.text(f"quote_{k}", ln, brand.TEXT_FONT, 600, P, brand.BONE, x_text, b, ("ease", 0.40, REVEAL), "running",
+        card.text(f"quote_{k}", ln, brand.TEXT_FONT, 600, P, brand.BONE, x_text, b, ("ease", 0.40, _reveal()), "running",
                   gold_tail=k == n - 1)
     rule_top = baselines[-1] + r_drop
     card.rect("rule", (x_text, rule_top, x_text + 44, rule_top + 4), brand.GOLD, ("ease", 0.30, 0.30), "x")
     sp_base = rule_top + sp_drop
     for j, sl in enumerate(sp_lines):
         card.text("speaker" if j == 0 else f"speaker_{j}", sl, brand.TEXT_FONT, 800, sp_px, brand.GOLD, x_text,
-                  sp_base + j * sp_step, ("ease", 0.30, REVEAL), "kicker", track=sp_track)
+                  sp_base + j * sp_step, ("ease", 0.30, _reveal()), "kicker", track=sp_track)
     for j, c in enumerate(cite):
         card.text("citation" if j == 0 else f"citation_{j}", c, brand.DATA_FONT, _mtok("credit.weight"), ci_px,
                   brand.STONE_LT, x_text,
-                  sp_base + sp_extra + ci_drop + j * ci_step, ("ease", 0.30, REVEAL), "data")
+                  sp_base + sp_extra + ci_drop + j * ci_step, ("ease", 0.30, _reveal()), "data")
     if not geo.wide:
         bottom = max(e.box[3] for e in card.elements)
         if bottom > geo.y(TALL_FOOT):
@@ -4835,7 +4845,7 @@ def plan_hook_frame(spec: HookFrame, sheet: dict, width: int = 1080, height: int
         if v is None or v < NONTEXT_MIN:
             raise CardRefused(f"the eyebrow rule reaches only {v}")
         nontext.append(("eyebrow_rule", mask))
-    frames, seconds = _frames(HOOK_SECONDS)
+    frames, seconds = _frames(float(_mtok("motion.hook_seconds")))
     contrast = [(nm, p) for nm, p in card.contrast]
     if spec.photo_kind == "generated":
         contrast += [("provenance", p) for p in lay.meta["plates"]["provenance"]]
@@ -4850,7 +4860,7 @@ def plan_hook_frame(spec: HookFrame, sheet: dict, width: int = 1080, height: int
     drawn_min = min(drawn.values()) if drawn else None
     meta = {"anchors": {"P": P, "lines": n, "baselines": geo["baselines"], "T": geo["T"], "E": geo["E"] if eyebrow
                         else None, "block_top": block_top, "L": L, "position": position, "margin": margin},
-            "caption_clear_until_s": CAPTION_CLEAR, "grid_proof": proof, "withheld": withheld, "focus": focus,
+            "caption_clear_until_s": float(_mtok("motion.caption_clear")), "grid_proof": proof, "withheld": withheld, "focus": focus,
             "scrim": scrim_rec, "mast_band": None, "diamond_contrast": diamond_c, "eyebrow_dropped": eyebrow_dropped,
             "masthead": lay.meta.get("masthead", {"shown": True}),
             "drawn_contrast": drawn, "drawn_contrast_min": drawn_min,

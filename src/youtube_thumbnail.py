@@ -338,7 +338,9 @@ def render(source: Image.Image, copy: dict[str, Any], focus: dict | None = None,
     im, plates, trial, targets, edge = solve("line")
     from . import masthead
     hook = trial.get("hook_ratio") or {}
-    if not hook.get("holds", True) and masthead.stack_lines() is not None:
+    # freeze cycle 8 (WORDMARK_FORM_RULE): the stacked form only where the surface type is ruled stacked
+    if (not hook.get("holds", True) and masthead.stack_lines() is not None
+            and masthead.surface_form("YouTube thumbnail") == "stacked"):
         # the stack's placement (lander ruling 2026-11-27, round 3): its first cap on the header line the one-line
         # form uses (shift 0.0), the second line below; where that touches the hook or fails a gate, centred on the
         # one-line baseline (masthead.STACK_SHIFT), recorded

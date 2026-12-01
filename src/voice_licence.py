@@ -181,6 +181,29 @@ def recovery(on_card: bool = False, resend: bool = True) -> str:
     return first + (f"On a real run, {how}." if on_card else f"Tap Resend review card; then, on a real run, {how}.")
 
 
+# Why an unlicensed voice is not posted, by its vendor (QF-34): the restriction is the text-to-speech vendor's
+# licence, which gives commercial use of its output to paid tiers only (module text; docs/sources.md "Voice
+# licences"), not a platform's policy. A blocked-voice message used to name Meta's Content Monetization Program.
+VENDOR_TERMS = {
+    "elevenlabs": "ElevenLabs' terms give commercial use of its voices to paid plans only",
+    "azure": "Azure Speech's product terms give commercial rights to its output on the paid tier only",
+    "edge-tts": "edge-tts is a test voice with no commercial licence from its vendor",
+}
+
+
+def vendor_reason(provider: Any) -> str:
+    """The voice vendor's licence term that keeps this voice from a commercial post, in one sentence."""
+    return VENDOR_TERMS.get(_tier(provider), "no commercial licence is recorded for this voice")
+
+
+def vendor_sentence(provider: Any) -> str:
+    """Why the voice is not posted, as the blocked-voice message says it: the vendor's licence term for a vendor the
+    table knows; for an unknown or missing provider the licence is unconfirmed, not refused (review F8)."""
+    if _tier(provider) in VENDOR_TERMS:
+        return f"The voice vendor's licence does not allow a commercial post: {vendor_reason(provider)}."
+    return "The voice vendor's licence is unconfirmed: no commercial licence is recorded for this voice."
+
+
 def provider_name(provider: Any) -> str:
     return PROVIDER_NAMES.get(_tier(provider), str(provider or "unknown"))
 

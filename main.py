@@ -883,6 +883,18 @@ class PipelineCoordinator:
             return []
         return [t.get("file") for t in chosen.get("tracks") or [] if t.get("file")] or ([chosen["file"]] if chosen.get("file") else [])
 
+    def _previous_music(self, fb: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """A regeneration not about the sound: the music selection of the run it replaces ({} when unreadable), so its
+        Eleven Music score is reused and no new one is bought (QF-33 round 3). None for a new run and for
+        Regenerate > Music / sound, which may make a new score."""
+        if not fb.get("from_run") or fb.get("reason") == "sound":
+            return None
+        try:
+            chosen = json.loads((OUTPUT_DIR / fb["from_run"] / "music_selection.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return chosen if isinstance(chosen, dict) else {}
+
     def produce_deep_dive(
         self,
         topic: Dict[str, Any],
@@ -1143,7 +1155,8 @@ class PipelineCoordinator:
                 (run_dir / "sound_plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
                 music = music_for(dict(payload, topic_id=topic.get("id")), vo_dur + 0.5, run_dir,
                                   self.audio_engine.voice_quota(), is_documentary=True,
-                                  mood_record=mood_record, published=self.db.music_published_uses())
+                                  mood_record=mood_record, published=self.db.music_published_uses(),
+                                  dry_run=dry_run, previous=self._previous_music(self._feedback()))
                 payload["music_note"] = music_note(music)
                 self.db.record_music_selection(run_id, music_selection_rows(music))
                 if music.get("credit"):
@@ -2756,7 +2769,8 @@ class PipelineCoordinator:
             music = music_for(dict(payload, topic_id=topic.get("id")), bed_seconds, run_dir,
                               self.audio_engine.voice_quota(),
                               exclude=self._previous_tracks(self._feedback()),  # "Music / sound": not the same track
-                              mood_record=mood_record, published=self.db.music_published_uses())
+                              mood_record=mood_record, published=self.db.music_published_uses(),
+                              dry_run=dry_run, previous=self._previous_music(self._feedback()))
             self.audio_engine.generate_ambient_bed(bed_seconds, bed_path, words=words,
                                                   music_path=music["path"], sr=profile.audio_sample_rate,
                                                   loop_seamless=profile.loop_seamless, sound_plan=plan,
@@ -5419,7 +5433,7 @@ class PipelineCoordinator:
                 f"🛑 <b>Blocked: unlicensed voice</b>\n\n"
                 f"Topic: <b>{html.escape(payload.get('title', tid))}</b>\n"
                 f"Voice used: <code>{html.escape(str(pub.get('provider', 'unlicensed')))}</code> (Unlicensed)\n\n"
-                f"Meta Content Monetization Program (CMP) policies prohibit commercial publishing without a commercial license.\n\n"
+                f"{html.escape(voice_licence.vendor_sentence(pub.get('provider')))}\n\n"
                 f"👉 <i>Options:</i>\n"
                 f"• Voice it again with ElevenLabs on a paid plan (Azure's free tier and edge-tts are test voices). "
                 f"{html.escape(voice_licence.recovery())}\n"
@@ -7081,6 +7095,23 @@ def main(argv=None) -> int:
         scheduler.add_job(heartbeat, CronTrigger(hour=hb_hour, minute=hb_minute, timezone=TIMEZONE),
                           max_instances=1, coalesce=True, misfire_grace_time=3600)
         scheduler.add_job(backup_check, "interval", hours=1, max_instances=1, coalesce=True)
+
+        def graph_dates_check():
+            # The Graph token's expiry and the Graph API version's expiration date (QF-34): a Needs-you notice at
+            # 14 days and again at 3 days. It only notifies; no post is held by it.
+            from src import graph_watch
+            graph_watch.notify_due(coordinator.db, bot)
+
+        scheduler.add_job(graph_dates_check, "interval", hours=6, max_instances=1, coalesce=True,
+                          next_run_time=datetime.now(timezone.utc))
+
+        def monetised_names_check():
+            # MONETISED_PLATFORMS names no platform this pipeline knows ("insta"): said once at start, in the log and
+            # as an ops notice; every platform then counts as monetised (fail closed; QF-33 review F4).
+            from src.music import monetised_setting_notice
+            monetised_setting_notice(bot)
+
+        scheduler.add_job(monetised_names_check, next_run_time=datetime.now(timezone.utc))
 
         def post_due():
             if is_paused(coordinator.db):

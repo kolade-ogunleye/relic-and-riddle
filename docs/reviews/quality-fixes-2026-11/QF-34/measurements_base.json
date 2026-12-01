@@ -1,0 +1,36 @@
+{
+  "photo_ai_flag_sent": true,
+  "graph_watch": {
+    "notices_sent": 0,
+    "lines": [],
+    "note": "no watch in this tree"
+  },
+  "publishing_modules_reading_the_watch": [],
+  "masker": {
+    "youtube_values": 7,
+    "shown_after_masking": [
+      "measure-live-access-token-0123456789",
+      "ya29.a0measureAccessTokenNotInAnySetting",
+      "1//0measureRefreshNotInAnySetting99",
+      "GOCSPX-measureOtherSecret9"
+    ]
+  },
+  "blocked_voice": {
+    "edge-tts": {
+      "names_meta": true,
+      "names_vendor_licence": false,
+      "text": "Commercial Voice License Required: This Reel was voiced using edge-tts (unlicensed: edge-tts: test runs only, no commercial licence). Meta Content Monetization Program (CMP) policies prohibit commercial publishing without a commercial license. Voice it again with ElevenLabs on a paid plan, or execute a simulated publish."
+    },
+    "azure": {
+      "names_meta": true,
+      "names_vendor_licence": false,
+      "text": "Commercial Voice License Required: This Reel was voiced using azure (unlicensed: Azure Speech F0: no commercial licence recorded for this tier). Meta Content Monetization Program (CMP) policies prohibit commercial publishing without a commercial license. Voice it again with ElevenLabs on a paid plan, or execute a simulated publish."
+    },
+    "elevenlabs": {
+      "names_meta": true,
+      "names_vendor_licence": false,
+      "text": "Commercial Voice License Required: This Reel was voiced using elevenlabs (unlicensed: ElevenLabs Free plan: no commercial licence). Meta Content Monetization Program (CMP) policies prohibit commercial publishing without a commercial license. Voice it again with ElevenLabs on a paid plan, or execute a simulated publish."
+    }
+  },
+  "main_notice_names_meta_programme": true
+}

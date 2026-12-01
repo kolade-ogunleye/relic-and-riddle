@@ -159,6 +159,23 @@ YOUTUBE_SHORTS = os.getenv("YOUTUBE_SHORTS", "true").strip().lower() in ("true",
 # The Reel's loop bridge FOLLOW (src/end_card.py LOOP_FOLLOW; QF-83). Off by default since the operator decision of
 # 2026-11-28 (clean loop, end_card.LOOP_FOLLOW_ON, which also gates it: a host .env still saying true cannot draw it).
 LOOP_FOLLOW_OVERLAY = os.getenv("LOOP_FOLLOW_OVERLAY", "false").strip().lower() in ("true", "1", "yes")
+# The platforms whose video posts are monetised (QF-33): a Reel or Short whose music is not recorded as safe from
+# Content ID claims (data/music/content_id.json) is held by the release gate when it would post to one of them.
+# Comma-separated: facebook, instagram, youtube. Default all three (fail closed); an empty value monetises none.
+MONETISED_PLATFORMS = frozenset(x.strip().lower() for x in os.getenv("MONETISED_PLATFORMS", "facebook,instagram,youtube").split(",")
+                                if x.strip())
+KNOWN_MONETISED_PLATFORMS = ("facebook", "instagram", "youtube")
+
+
+def unknown_monetised_platforms() -> list[str]:
+    """Names in MONETISED_PLATFORMS that are not a platform this pipeline posts video to ("insta"): said once at
+    start (log and an ops notice) and, failing closed, every platform then counts as monetised (lander, QF-33 F4)."""
+    return sorted(set(MONETISED_PLATFORMS) - set(KNOWN_MONETISED_PLATFORMS))
+
+
+def platform_monetised(platform: str) -> bool:
+    """Whether a video post to `platform` is monetised: listed, or any name in the setting is unrecognised."""
+    return platform in MONETISED_PLATFORMS or bool(unknown_monetised_platforms())
 YOUTUBE_SHORTS_PRIVACY = (os.getenv("YOUTUBE_SHORTS_PRIVACY") or YOUTUBE_PRIVACY).strip().lower()
 if YOUTUBE_SHORTS_PRIVACY not in ("public", "unlisted", "private"):
     YOUTUBE_SHORTS_PRIVACY = YOUTUBE_PRIVACY
@@ -283,6 +300,17 @@ try:
     ELEVENLABS_SEED = max(0, min(4294967295, int(os.getenv("ELEVENLABS_SEED") or 1)))
 except ValueError:
     ELEVENLABS_SEED = 1
+# One run's narration in ElevenLabs credits (1 credit per character): a 115-word script with its punctuation, rounded
+# up. The pre-flight needs this much left for a real run's voice (ops.PreFlightHealthChecker.NARRATION_CHARS).
+NARRATION_CREDITS_PER_RUN = 900
+# Credits an Eleven Music score must leave for the voice (QF-33 round 3): a score is generated only when the plan's
+# remaining credits cover the score's estimate plus this reserve; below it the run takes a library track cleared for
+# Content ID, then the synthesized drone, and the review card says why. Default: about 10 runs of narration.
+try:
+    ELEVENLABS_VOICE_RESERVE_CREDITS = max(0, int(os.getenv("ELEVENLABS_VOICE_RESERVE_CREDITS")
+                                                  or 10 * NARRATION_CREDITS_PER_RUN))
+except ValueError:
+    ELEVENLABS_VOICE_RESERVE_CREDITS = 10 * NARRATION_CREDITS_PER_RUN
 # A narration a little over the time limit is spoken up to this much faster instead of being rewritten
 # (each rewrite is a full model call and can overshoot both ways). 1.08 = at most 8% faster.
 SPEECH_SPEEDUP_MAX = max(1.0, min(1.15, float(os.getenv("SPEECH_SPEEDUP_MAX") or 1.08)))

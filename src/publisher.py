@@ -765,8 +765,7 @@ class MetaPublisher:
                 out["error"] = (
                     f"Commercial Voice License Required: This Reel was voiced using {provider} (unlicensed: "
                     f"{basis}). "
-                    "Meta Content Monetization Program (CMP) policies prohibit commercial publishing without "
-                    "a commercial license. Voice it again with ElevenLabs on a paid plan, "
+                    f"{voice_licence.vendor_sentence(provider)} Voice it again with ElevenLabs on a paid plan, "
                     "or execute a simulated publish.")
             out["blocked"] = True
             log.warning("Publishing BLOCKED for %s (%s): %s", run_id, what, out["error"])

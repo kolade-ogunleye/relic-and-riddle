@@ -1,0 +1,12 @@
+{
+  "library_tracks": 24,
+  "tracks_with_a_content_id_record": 0,
+  "rotating_tracks": 12,
+  "rotating_recorded_safe": 0,
+  "reels_held_one_per_rotating_track": 0,
+  "review_card_reason_example": [],
+  "drone_reel_held": false,
+  "cc_by_tracks": 17,
+  "cc_by_rotating_with_a_complete_credit_line": 9,
+  "credit_with_a_link_and_handle_in_the_title_keeps_them": true
+}

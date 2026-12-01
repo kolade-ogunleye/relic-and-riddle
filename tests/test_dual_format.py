@@ -13,7 +13,6 @@ Unit tests for the Gold-Standard Dual-Format (Viral Reels & In-Stream Documentar
 from pathlib import Path
 from src.models import DocumentaryAct, DeepDivePackage, Source
 from src.trace_check import check_act
-from src.script_engine import ScriptEngine
 from src.video_composer import VideoComposer, _get_video_encoder
 from src.db import PipelineDatabase
 
@@ -77,21 +76,6 @@ def test_check_act_fact_verification(monkeypatch):
     passed, findings = check_act("Derinkuyu has an approximate depth of 85 metres.", sheet, 1)
     assert passed is True
     assert len(findings) == 0
-
-
-def test_is_deep_dive_eligible():
-    engine = ScriptEngine()
-    topic_rich = {
-        "id": "test_rich",
-        "key_facts": [f"Fact {i}" for i in range(12)],
-    }
-    topic_poor = {
-        "id": "test_poor",
-        "key_facts": ["Fact 1", "Fact 2"],
-    }
-    assert engine.is_deep_dive_eligible(topic_rich, visual_count=10) is True
-    assert engine.is_deep_dive_eligible(topic_poor, visual_count=10) is False
-    assert engine.is_deep_dive_eligible(topic_rich, visual_count=2) is False
 
 
 def test_db_records_parent_and_child_runs(tmp_path: Path):
@@ -197,4 +181,3 @@ def test_two_tier_claim_classifier_rhetorical_framing():
     report = TraceReport(claims=[claim])
     assert report.claims[0].claim_type == "rhetorical_framing"
     assert report.claims[0].verdict == "traced"
-

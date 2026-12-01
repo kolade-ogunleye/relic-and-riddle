@@ -638,22 +638,6 @@ def clip_words(text: str, limit: int) -> str:
     return (cut or text[:limit - 1]) + "…"
 
 
-def button_run_name(db, run_id: str, limit: int = 26) -> str:
-    """A run named so that it fits on a button whole: its place (or a short title) and its time, which tells
-    two runs of one topic apart. The full label was cut to '"The Antikythera…' (operator, 2026-10-25)."""
-    run = db.get_run(run_id) or {}
-    topic = db.get_topic_by_id(run.get("topic_id", "")) or {}
-    name = (topic.get("location") or {}).get("name") or (run.get("script_payload") or {}).get("title") \
-        or topic.get("title") or run_id
-    when = ""
-    try:
-        from .local_time import local
-        when = local(run["created_at"]).strftime("%H:%M")
-    except (KeyError, TypeError, ValueError):
-        pass
-    return clip_words(name.strip('"'), limit - (len(when) + 1 if when else 0)) + (f" {when}" if when else "")
-
-
 def _sentence(text: str) -> str:
     """Capitalised as a sentence start ("… unconfigured. real runs stop" read as a typo)."""
     return text[:1].upper() + text[1:] if text else text

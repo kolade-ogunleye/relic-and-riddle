@@ -184,7 +184,7 @@ def test_the_look_asks_again_then_leaves_the_picture_out_when_it_cannot_run(monk
     monkeypatch.setattr("src.free_llm.structured", lambda *a, **k: calls.append(1) or (_ for _ in ()).throw(RuntimeError("quota")))
     p = tmp_path / "x.jpg"
     Image.new("RGB", (10, 10)).save(p, "JPEG")
-    assert beat_images.picture_shows(p, "a query") == (False, beat_images.UNAVAILABLE)
+    assert beat_images.screened_picture(p, "a query")[:2] == (False, beat_images.UNAVAILABLE)
     assert len(calls) == 2                                              # asked once more before giving up
     answers = iter([RuntimeError("overloaded")])
 
@@ -194,14 +194,14 @@ def test_the_look_asks_again_then_leaves_the_picture_out_when_it_cannot_run(monk
             raise err
         return beat_images.PictureVerdict(shows_subject=True, reason="the courtyard")
     monkeypatch.setattr("src.free_llm.structured", blip)
-    assert beat_images.picture_shows(p, "a query") == (True, "the courtyard")
+    assert beat_images.screened_picture(p, "a query")[:2] == (True, "the courtyard")
     monkeypatch.setattr("src.free_llm.structured", lambda *a, **k: beat_images.PictureVerdict(shows_subject=False, reason="a gift shop"))
-    assert beat_images.picture_shows(p, "a query") == (False, "a gift shop")
+    assert beat_images.screened_picture(p, "a query")[:2] == (False, "a gift shop")
     # 2026-10-25: a satellite image with its own caption strip reached a carousel slide, cut off by the crop
     monkeypatch.setattr("src.free_llm.structured", lambda *a, **k: beat_images.PictureVerdict(shows_subject=True, burned_in_text=True, reason="a scale bar and a caption"))
-    assert beat_images.picture_shows(p, "a query") == (False, "burned-in text: a scale bar and a caption")
+    assert beat_images.screened_picture(p, "a query")[:2] == (False, "burned-in text: a scale bar and a caption")
     monkeypatch.setattr(config, "PICTURE_VISION_CHECK", False)
-    assert beat_images.picture_shows(p, "a query") == (True, "not checked")
+    assert beat_images.screened_picture(p, "a query")[:2] == (True, "not checked")
 
 
 def test_topic_photos_with_printed_text_are_set_aside_once_and_cached(monkeypatch, tmp_path):

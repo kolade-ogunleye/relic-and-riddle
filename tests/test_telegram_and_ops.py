@@ -16,7 +16,7 @@ def test_wait_picks_up_cli_decision(db):
     db.create_run("r1", "01_topic")
     db.record_approval("r1", "01_topic")
     bot = TelegramApprovalBot(db=db, bot_token="", chat_id="")
-    assert bot.record_local_decision("r1", "approved")
+    assert db.update_approval_decision("r1", "approved", decided_by="cli")   # the review CLI's decision
     assert bot.wait_for_decision("r1", timeout_seconds=5) == "approved"
 
 

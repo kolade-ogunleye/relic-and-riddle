@@ -38,20 +38,6 @@ DEFAULT_BEAT_ARCHETYPES = [
 ]
 
 
-def load_storyboard(topic_dir: Path) -> Optional[List[Dict[str, Any]]]:
-    path = topic_dir / STORYBOARD_FILE
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(data, list):
-                return data
-            if isinstance(data, dict) and "beats" in data and isinstance(data["beats"], list):
-                return data["beats"]
-        except Exception as e:
-            log.warning("Could not load %s: %s", path, e)
-    return None
-
-
 def save_storyboard(topic_dir: Path, storyboard: List[Dict[str, Any]]) -> Path:
     path = topic_dir / STORYBOARD_FILE
     from .atomic_files import write_json

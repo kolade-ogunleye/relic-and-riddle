@@ -136,15 +136,3 @@ class VoiceProsody:
         elif "azure" in prov:
             return cls.apply_prosody_azure(text)
         return text
-
-    @staticmethod
-    def strip_prosody(text: str) -> str:
-        """Removes all SSML tags and pacing ellipses, returning pure grammatical text
-        for token alignment and caption generation."""
-        # Strip XML/SSML tags
-        clean = re.sub(r"<[^>]+>", "", text)
-        # Collapse pacing ellipses
-        clean = re.sub(r"\s*\.\.\.\s*", " ", clean)
-        # Normalize whitespace
-        clean = re.sub(r"\s+", " ", clean).strip()
-        return clean

@@ -33,7 +33,6 @@ def test_only_approved_tracks_are_picked_in_mood_first(library):
 
 
 def test_rotation_and_credit(library):
-    music.mark_used(music.pick_library_track("epic", 45)["file"])
     assert music.pick_library_track("melancholic", 45)["title"] == "Track 0"  # least used first
     assert music.credit_line({"license": "cc0"}) == ""
     assert "CC BY 4.0" in music.credit_line({"title": "T", "creator": "A", "license": "by", "license_version": "4.0"})
@@ -133,5 +132,4 @@ def test_procedural_foley_keyword_synthesis(tmp_path):
     assert gear.shape == (int(0.8 * 48000), 2)
     assert water.shape == (int(2.0 * 48000), 2)
     assert chisel.shape == (int(1.0 * 48000), 2)
-
 

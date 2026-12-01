@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from src import config
+from src import config, voice_licence
 from src.audio_engine import AudioEngine, NoLicensedVoice
 
 WORDS = [{"word": "Hi", "start": 0.0, "dur": 0.3}]
@@ -718,13 +718,13 @@ def test_the_subscription_call_gives_the_plan_and_status_as_the_table_reads_them
         raise_for_status=lambda: None, json=lambda: dict(answer)))
     quota = eng.voice_quota()
     assert (quota["tier"], quota.get("status"), quota["used"], quota["limit"]) == ("creator", "active", 10, 100)
-    assert eng.eleven_licensed()
+    assert voice_licence.elevenlabs_licence(eng.voice_quota())[0]
     for status in ("trialing", "past_due", "free", None):          # None: an answer with no status is not a paid state
         answer["status"] = status
-        assert not eng.eleven_licensed()
+        assert not voice_licence.elevenlabs_licence(eng.voice_quota())[0]
     assert eng.voice_quota()["status"] == "not reported"
     answer.update(tier="free", status="free")
-    assert not eng.eleven_licensed()
+    assert not voice_licence.elevenlabs_licence(eng.voice_quota())[0]
 
 
 # ---------------------------------------------------------------- VOICE_REQUIRE_LICENSED=false is never silent

@@ -48,8 +48,6 @@ def test_a_platform_that_cannot_be_measured_never_holds_back_the_next_snapshot(d
         "instagram": DOC_ANSWER["platforms"]["instagram"]["post_metrics"], "facebook": {"unavailable": "not found"}})
     assert audience.collect(db) == 2  # instagram measured, facebook recorded as unavailable
     assert audience.due_snapshots(db) == []  # the 1-day snapshot is complete; nothing retried forever
-    text = audience.analytics_text(db)
-    assert "Instagram (1d): 900 views" in text and "Facebook (1d): not measurable" in text
 
 
 def test_a_weak_video_is_filed_once_against_the_channels_own_median(db, monkeypatch):

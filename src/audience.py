@@ -1084,32 +1084,6 @@ def digest_lines(db) -> List[str]:
     return lines + carousels
 
 
-def analytics_text(db, limit: int = 8) -> str:
-    """/analytics: the latest published posts, every platform and post type, newest first."""
-    import html
-    rows = table(db)
-    if not rows:
-        return ("📈 <b>Audience</b>\n\nNothing measured yet. Each published post is measured 1, 3, 7 and 28 days "
-                "after posting (Instagram, Facebook and YouTube, Reels, Shorts and carousels), and each Story "
-                f"{STORY_SNAPSHOT_HOURS} hours after posting, before it expires.")
-    by_run: Dict[str, List[Dict[str, Any]]] = {}
-    for r in rows:
-        by_run.setdefault(r["run_id"], []).append(r)
-    order = sorted(by_run, key=lambda rid: max(x["fetched_at"] for x in by_run[rid]), reverse=True)[:limit]
-    lines = ["📈 <b>Audience</b> (latest snapshot per post)"]
-    for rid in order:
-        group = by_run[rid]
-        lines.append(f"\n<b>{html.escape(group[0]['title'][:60])}</b>")
-        for r in sorted(group, key=lambda x: x["platform"]):
-            platform, _, kind = r["platform"].partition("_")
-            label = PLATFORM_NAMES.get(platform, platform) + (f" {kind}" if kind else "")
-            value = "not measurable: " + html.escape(r["unavailable"][:80]) if r.get("unavailable") else _parts(r)
-            lines.append(f"• {label} ({r['snapshot']}): {value}")
-    if len(by_run) < MIN_FOR_PATTERNS:
-        lines.append(f"\n<i>Fewer than {MIN_FOR_PATTERNS} videos: descriptions, not patterns.</i>")
-    return "\n".join(lines)
-
-
 # ------------------------------------------------------------------ dashboard (read side)
 # The analytics dashboard (operator, 2026-10-28: "a consolidated analytics for all the platforms and separate
 # for each platform ... useful at a glance and easy to dive deeper"). These read audience_metrics only;

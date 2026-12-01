@@ -603,10 +603,6 @@ class AudioEngine:
     last_licensed: bool = False
     fallback_reason: str = ""
 
-    def eleven_licensed(self) -> bool:
-        """ElevenLabs output is licensed for commercial use only on a paid plan."""
-        return voice_licence.elevenlabs_licence(self.voice_quota())[0]
-
     def azure_licensed(self) -> bool:
         """Azure Speech output is licensed only on a paid tier the operator declared (never because a key is set)."""
         return voice_licence.licensed("azure", self.azure_tier)
@@ -738,7 +734,6 @@ class AudioEngine:
     # Continuous setting layers: the cavern wind for a story told under the ground, and from 2026-10-25 the
     # desert, the sea and the mountains, each only when the narration names that setting.
     SETTING_LAYERS = sfx_palette.layers()
-    UNDERGROUND_WORDS = set(SETTING_LAYERS["sfx_cavern_wind.wav"])
     # The revelation hit is for an actual finding.
     REVELATION_WORDS = {"discovered", "discovering", "rediscovered", "rediscovering", "uncovered", "revealed",
                         "unearthed", "secret", "impossible"}
@@ -756,39 +751,6 @@ class AudioEngine:
             if t is not None:
                 cues[name] = t
         return cues
-
-    @staticmethod
-    def music_envelope(moments: List[Dict[str, Any]], total: int, sr: int) -> np.ndarray:
-        """Per-sample music gain from the sound plan: a +2.5 dB swell over each reveal, a slow rise of
-        up to +2 dB through tension (until the next reveal or 4 s), a -3 dB dip for 2.5 s on calm.
-        Bounded to -6..+4 dB so the mix (and the narration ducking applied later) stays balanced."""
-        db = np.zeros(total, dtype=np.float32)
-
-        def span(t0: float, t1: float):
-            a, b = max(0, int(t0 * sr)), min(total, int(t1 * sr))
-            return a, b
-
-        reveals = sorted(m["t"] for m in moments if m.get("kind") == "reveal")
-        for m in moments:
-            t, kind = float(m["t"]), m.get("kind")
-            if kind == "reveal":
-                a, b = span(t - 0.3, t + 1.5)
-                if b > a:
-                    db[a:b] += 2.5 * np.sin(np.linspace(0, np.pi, b - a)) ** 2
-            elif kind == "tension":
-                end = next((r for r in reveals if r > t), t + 4.0)
-                a, b = span(t, end)
-                if b > a:
-                    db[a:b] += np.linspace(0.0, 2.0, b - a)
-            elif kind == "calm":
-                a, b = span(t, t + 2.5)
-                if b > a:
-                    db[a:b] -= 3.0 * np.sin(np.linspace(0, np.pi, b - a))
-        return (10 ** (np.clip(db, -6.0, 4.0) / 20)).astype(np.float32)
-
-    @classmethod
-    def is_underground(cls, words: Optional[Words]) -> bool:
-        return any(cls._spoken(w) & cls.UNDERGROUND_WORDS for w in words or [])
 
     @classmethod
     def setting_layer(cls, words: Optional[Words]) -> Optional[str]:

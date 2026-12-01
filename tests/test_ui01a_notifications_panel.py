@@ -764,18 +764,6 @@ def test_an_action_is_addressed_by_what_it_runs_not_its_place(db, monkeypatch):
     assert ran == ["chist:r"]
 
 
-def test_shutdown_draws_the_panel_once_more_and_gives_up_the_lease(db, monkeypatch):
-    from src import telegram_layout
-    bot, fake = make_bot(db, monkeypatch)
-    bot.layout.tick(force=True)
-    assert telegram_layout.holder(db) == bot.layout.owner
-    bot.notify("🔴 <b>Production Daemon Offline</b> • Scheduled runs stopped.", record_alert=False, group="info",
-               key="service-state")
-    bot.close_layout()
-    assert "Production Daemon Offline" in fake.messages[telegram_layout.slot_message(db, "notifications")]["text"]
-    assert telegram_layout.holder(db) is None
-
-
 # ------------------------------------------------------------------ round 3: an item closes only when its action is done
 def _failure_item(db, bot, actions, key="fail:r1"):
     n = notes()

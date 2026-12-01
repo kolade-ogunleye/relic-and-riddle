@@ -468,7 +468,8 @@ def construct(words: list[dict[str, Any]], emphasis: list[str] | None = None,
     vc = _vc()
     words = list(words)
     if not words:
-        return [], {}, {"px": vc.FONT_SIZE, "rule": CONSTRUCT_RULE}
+        return [], {}, {"px": vc.FONT_SIZE, "rule": CONSTRUCT_RULE, "trials": {}, "under": [], "steps": [],
+                        "two_line": [], "parted": [], "short": [], "lone_row_for_dwell": []}
     classes = boundary_classes(words, emphasis)
     spans = sentence_spans(words)
     span_of = {i: (lo, hi) for lo, hi in spans for i in range(lo, hi)}

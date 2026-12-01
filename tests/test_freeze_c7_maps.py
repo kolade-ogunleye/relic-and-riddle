@@ -637,24 +637,6 @@ def test_b3_every_withheld_sea_name_writes_a_ledger_row(tmp_path, monkeypatch):
         assert row is not None and "delivered frame" in row["reason"], (n, list(rows2))
 
 
-def test_r2_a_route_stops_boost_raises_the_place_label_sets_target():
-    """848b5690: a route's stop names take their delivered-frame boost (the set's step is chosen to the raised target)."""
-    from PIL import Image
-
-    from src import graphics
-    from src.typography import get_font
-    rest = Image.new("RGB", (1080, 1920), (80, 78, 72))
-    font = get_font("Montserrat", 40, weight=700)
-    plain = graphics.place_plate_set(rest, [[((300, 800), "SITE NAME", font, "la")]])[0][0]
-    tok = graphics._LABEL_BOOST.set({"stop0": (2.5, 3.0, "video_platform", 1)})
-    try:
-        raised = graphics.place_plate_set(rest, [[((300, 800), "SITE NAME", font, "la")]])[0][0]
-    finally:
-        graphics._LABEL_BOOST.reset(tok)
-    assert plain.step == ("halo", 0) and raised.step == ("plate", 0), (plain.step, raised.step)
-    assert raised.contrast >= 4.5 * 2.5 > plain.contrast, (plain.contrast, raised.contrast)
-
-
 def test_b2_the_renderer_ranks_neighbours_by_the_polygons_not_the_raster(monkeypatch):
     """N8 (B2 in the renderer): a country a pixel off the home's border on the frame, but not touching it in the data,
     is not ranked a neighbour by neighbours_in_view (the renderer's own path), however close it draws."""
@@ -811,5 +793,6 @@ def test_b3_odessa_black_sea_is_drawn_or_on_the_ledger(tmp_path, monkeypatch):
 # test_b3_next_boosts_walk_a_sea_name_up_its_rungs_then_withhold_it, test_r2_a_sea_name_takes_a_halo_before_it_is_let_go,
 # test_b3_a_raised_target_never_decides_whether_a_place_label_is_drawn, test_r2_the_home_name_is_re_placed_inside_its_
 # fill_before_its_plate, test_b3_a_close_up_name_and_the_home_name_outside_take_the_held_plate_after_their_deepest_halo.
+# test_r2_a_route_stops_boost_raises_the_place_label_sets_target (its successor: test_freeze_c8_maps16's per-stop plate-once test).
 # test_r1_one_platform_model_for_every_ratio is re-pinned (ruling J1 of cycle 8: the model judged at its own size).
 # Their successors: tests/test_freeze_c8_maps16.py (known ground, the check withholds at once, the model's own size).

@@ -826,8 +826,12 @@ ROUTES = {
     "ns": [_stop("Trabzon", "Trebizond"), _stop("Antalya", "Attaleia on the southern coast of Anatolia")],
 }
 # The stops commit HEAD named on these routes (the reviewer's fake-geo renders, before the globe and the lifted bar)
+# freeze cycle 8 (maps16, 2026-12-01, judgement J1 pending the lander's ruling): 16:9 "five" 5 -> 4. The platform
+# model is judged at its own size, where the 16:9 ring reaches 20 frame px: the first stop's three-row name, set 22 px
+# off its dot (the 34 px beside-offset made for a 10 px ring), reads the dot in its ring (2.4:1 on the held plate as
+# well) and is withheld, said and recorded. Moving the names off by the ring named fewer (3); recorded as an open item.
 HEAD_NAMED = {(1080, 1920): {"derinkuyu": 3, "sw_corner": 3, "five": 4, "ns": 2},
-              (1920, 1080): {"derinkuyu": 3, "sw_corner": 3, "five": 5, "ns": 1}}
+              (1920, 1080): {"derinkuyu": 3, "sw_corner": 3, "five": 4, "ns": 1}}
 
 
 @pytest.fixture

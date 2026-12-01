@@ -306,3 +306,20 @@ def test_a_site_name_short_on_its_check_takes_the_held_plate_once_then_is_withhe
         assert bool(drawn) is plated, (n, [(p.empty, p.contrast) for p in got])
         if plated:
             assert getattr(drawn[0], "backing", None) is not None
+
+
+def test_a_route_stop_short_on_its_check_takes_the_plate_alone():
+    """A route's stop names answer their own checks (`keys`): the short stop takes the held plate at the gate, the
+    other keeps its rule step; neither is raised.
+    Revert: place_plate_set ignoring `keys` (one stop's check then plates or withholds every stop)."""
+    import math
+    rest = Image.new("RGB", (1080, 1920), (80, 78, 72))
+    font = get_font("Montserrat", 40, weight=700)
+    labels = [[((300, 800), "SITE NAME", font, "la")], [((300, 1100), "OTHER STOP", font, "la")]]
+    token = graphics._LABEL_BOOST.set({"stop0": (math.inf, 3.0, "video_platform", 1)})
+    try:
+        got = graphics.place_plate_set(rest, labels, keys=["stop0", "stop1"])
+    finally:
+        graphics._LABEL_BOOST.reset(token)
+    assert got[0][0].step == ("plate", 0), got[0][0].step
+    assert got[1][0].step != ("plate", 0) and not got[1][0].empty, got[1][0].step

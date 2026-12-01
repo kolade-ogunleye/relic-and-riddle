@@ -73,8 +73,12 @@ def test_every_draw_of_a_role_font_is_checked():
 
 
 def test_colour_off_its_role_is_refused():
-    assert brand_system.token_problem("display_m", "carousel", 149.333, CW, colour=brand.GOLD)
+    # restated 2026-12-01 (lander ruling F5 on the independent review: the colour is checked at every draw that passes
+    # one): display_m takes GOLD for the ruled debate lockup (V10, ACCENT_LOCKUPS), so the refused colour is one off the
+    # palette roles; which run is gold stays the accent rule's check
+    assert brand_system.token_problem("display_m", "carousel", 149.333, CW, colour=(10, 200, 10))
     assert not brand_system.token_problem("display_m", "carousel", 149.333, CW, colour=brand.BONE)
+    assert not brand_system.token_problem("display_m", "carousel", 149.333, CW, colour=brand.GOLD)
 
 
 def test_declared_last_resort_is_named_never_implied():
@@ -186,15 +190,19 @@ def test_the_row_under_the_figure_clears_its_lowest_ink(stat, scale):
 
 
 def test_stat_stack_keeps_out_of_the_photo_window(tmp_path):
-    """The larger figure never takes the stack into the upper two thirds of the split's photo window."""
+    """The larger figure never takes the stack's copy onto the photo. Restated 2026-12-01 (lander ruling F4: keep the
+    hedge on its ground, or give it a known ground by construction): the copy with no plate of its own (stat, heading,
+    body; the kicker has its plate) stands below the whole photo window, or the split's ink rises under it, recorded."""
     from src.multi_format import MultiFormatGenerator as G
     ground = tmp_path / "g.jpg"
     Image.new("RGB", (CW, 1800), (120, 110, 100)).save(ground)
     card = {"heading": "Massive scale", "body": "By one estimate, the central dome has an external diameter of 44 "
                                                  "meters (144 feet)."}
     im, lay = G()._render_carousel_slide("colossal_stat", ground, ground, card, 1, 7, {}, "", False)
-    top = min(e["box"][1] for e in lay.elements if e["name"] in ("stat", "heading", "kicker", "body"))
-    assert top >= G._px(CW)(round(G.SPLIT_PHOTO_H * G.STAT_PHOTO_KEEP)) - 2
+    top = min(e["box"][1] for e in lay.elements if e["name"] in ("stat", "heading", "body"))
+    keep = G._px(CW)(round(G.SPLIT_PHOTO_H * G.STAT_PHOTO_KEEP))
+    ground = lay.meta.get("stat_ground")
+    assert top >= keep - 2 or (ground and ground["ink_from_y"] <= top), (top, keep, ground)
 
 
 # ------------------------------------------------------------------ R4: card titles and myth facts, no conjunction end

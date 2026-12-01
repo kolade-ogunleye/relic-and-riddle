@@ -186,3 +186,9 @@ all 15 round-1 guards FAIL their test when reverted (proven). Round 2:
   is superseded.
 - J11: the independent measure keeps the plain coverage (stricter than the gate) so the base's re-measure stands.
 - typography gained an opt-in `exclude` (ring and glyph surround); every caller that does not pass it is unchanged.
+
+### Other palettes (M5, stated subset)
+- **second** palette, 4 renders (Amber 1792790550 and Damascus 1792732472_short, both ratios), same instrument both
+  trees: names drawn 21 -> 29, withheld for contrast 8 -> 0, halos 5 -> 0, plates 6 -> 4, under 4.5 1 -> 0 (worst
+  4.02 -> 5.13), declined 0 -> 0, median 546 -> 201 s. 9:16: 13 -> 13 names.
+- **second-colours**: not run in round 2 (time box; the base needs about 12 min a render). Open.

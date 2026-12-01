@@ -88,11 +88,10 @@
    "criterion": "TY2",
    "field": "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)",
    "kinds": [
-    "bridge_follow",
     "map",
     "scale"
    ],
-   "n_cases": 3,
+   "n_cases": 2,
    "why": "no line record for this case on the board"
   },
   {
@@ -152,11 +151,22 @@
    "real_run": true,
    "criteria": {
     "TY2": {
-     "status": "unmeasured",
-     "needed": [
-      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
      ],
-     "why": "no line record for this case on the board"
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: no stop-word end, one-word row or value/unit split",
+     "findings": [],
+     "record": "merged/surfaces.json#line_records/bridge_follow__1_wieliczka_salt_mine"
     },
     "AD3": {
      "status": "unmeasured",

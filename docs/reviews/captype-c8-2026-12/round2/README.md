@@ -181,10 +181,7 @@ the job's previous surface; a grid tile keeps its cover's).
 | end card / end screen / loop bridge | share lines, follow label | the tier's kept faults |
 
 **Pass mark, fast render of the owned surfaces** (`C:\tmp\qf-scratch-c8\captype\round2\c4\`: render_surfaces with
-the board's decks path; panel_measures.py over it; record `c4_measures_fast_board.json`): TY2 measured on 45 of the
-46 owned still cases (covers reel/grid/YouTube x2 topics, 16 carousel/Story slides of Gol Gumbaz through production's
-deck entry, 20 cards, end screen, end card, bridge); the one left, `bridge_follow` (FOLLOW with no share line),
-published nothing until 2eabc745 and is re-rendered below. Map and scale cases have no line record: their labels are
+the board's decks path; panel_measures.py over it; record `c4_measures_fast_board.json`): **TY2 measured on all 46 owned still cases** (covers reel/grid/YouTube x2 topics, 16 carousel/Story slides of Gol Gumbaz through production's deck entry, 20 cards, end screen, end card, bridge, bridge with FOLLOW; the last re-rendered after 2eabc745, which put the follow label on the record). Map and scale cases have no line record: their labels are
 the maps16 / layout streams' code (cross-stream note in the hand-back), and the map's scale-bar labels DO reach
 `type_records` (C5 board check: `map__amber_room_heist_1792790550__916`, 18 data-label rows, 200 KM ... 2 KM at
 0.353 cap).

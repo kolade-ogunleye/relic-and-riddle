@@ -1132,6 +1132,29 @@ class PipelineDatabase:
                              f"AND status NOT IN ({posting_marks})", (_now(), run_id, *self.POSTING_RUN_STATUSES))
             return cur.rowcount
 
+    POSTING_BOOKING = "posting"   # a Stories or carousel booking whose upload has begun (QF-69b): never cancelled
+
+    def cancel_photo_booking(self, post_id: int, reason: str = "cancelled by the operator") -> bool | None:
+        """Cancels one Stories or carousel booking in one statement, only while it is still open (QF-69b). True when
+        it cancelled; None when it refused because its upload has begun ("posting") or ended (published or of
+        unknown outcome); False when it was already settled otherwise (cancelled, failed, expired, gone). The poster
+        claims the booking ("posting") by compare-and-set just before it uploads, so the two are serialized by the
+        database: a cancel before the claim wins and nothing is uploaded; a cancel after it is refused. QF-69b: the
+        cancel wrote "cancelled" unconditionally, so a booking cancelled during the pass or while its frames were
+        being uploaded still posted, was recorded "published", and the operator had been told "cancelled"."""
+        open_marks = ",".join("?" * len(self.OPEN_BOOKING_STATUSES))
+        with self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT status FROM scheduled_posts WHERE id = ?", (int(post_id),)).fetchone()
+            if row is None:
+                return False
+            if row["status"] in (self.POSTING_BOOKING, "published", "unknown"):
+                return None
+            cur = conn.execute(f"""UPDATE scheduled_posts SET status = 'cancelled', detail_json = ?, updated_at = ?
+                WHERE id = ? AND status IN ({open_marks})""",
+                               (json.dumps({"reason": reason}), _now(), int(post_id), *self.OPEN_BOOKING_STATUSES))
+            return cur.rowcount == 1
+
     def booking_open(self, post_id: int) -> bool:
         """True while the booking has not been cancelled, posted or settled (QF-69: the poster checks it under the
         run's upload lock, so a booking cancelled after the pass read it is never posted)."""

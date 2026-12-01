@@ -2778,6 +2778,13 @@ class MultiFormatGenerator:
                 unit_rows(unit, 0, y, 0)
             elif unit:
                 unit_rows(unit, int(d.textlength(num, font=fs)) + px(18), y, 0)
+            # freeze cycle 8 round 2 (captype C1): the gap under the figure runs from its lowest INK, not its baseline.
+            # A figure's comma or a unit's descender hangs below the baseline by about a fifth of its size: at the
+            # figure token (400 on 1440) the "," of 20,000 reached into the heading's capitals ("IT WEIGHED" read
+            # 1.57:1 under the gold), where the 30 px gap from the baseline had held at 300. By construction, for every
+            # figure and size: the row's descent is measured on the drawn runs on this baseline.
+            on_line = [r for r in rows if r.get("name") == "stat" and r["y"] == y]
+            y += max([0] + [d.textbbox((0, 0), r["text"], font=r["font"], anchor="ls")[3] for r in on_line])
             y += px(30 * scale)
         # Round 7 (F1, F2, F4, F5): the heading is set by the one engine (src/heading.py) on the type ladder, never fitted
         # to its measure: a cover (two_tone True) at display_xl, locked (the break and the band give way); a content

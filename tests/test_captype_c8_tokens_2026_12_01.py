@@ -169,6 +169,22 @@ def test_stat_heading_on_display_m():
                                                                                               CW)) for r in heads)
 
 
+@pytest.mark.parametrize("stat", ["ABOUT 20,000 PEOPLE", "1,200 TONS", "7,000–10,000 YEARS", "144 FT"])
+@pytest.mark.parametrize("scale", [1.0, 0.88, 0.84, 0.72])
+def test_the_row_under_the_figure_clears_its_lowest_ink(stat, scale):
+    """Round 2 (C1, 2026-12-01): the gap under the figure is measured from its lowest ink (a comma's tail hangs a fifth
+    of the size below the baseline): at the 400 token the "," of 20,000 touched IT WEIGHED (gold on bone, 1.57:1)."""
+    from src.multi_format import MultiFormatGenerator as G
+    px = G._px(CW)
+    d = ImageDraw.Draw(Image.new("RGB", (CW, 1800)))
+    rows = _rows(stat=stat, heading="IT WEIGHED 1,200 TONS", h_spec=(84, 52), scale=scale)
+    figs = [r for r in rows if r["name"] == "stat"]
+    low = max(d.textbbox((r.get("x", 0), r["y"]), r["text"], font=r["font"], anchor="ls")[3] for r in figs)
+    head = [r for r in rows if r["name"] == "heading"]
+    high = min(d.textbbox((r.get("x", 0), r["y"]), r["text"], font=r["font"], anchor="ls")[1] for r in head)
+    assert high - low >= px(30 * scale) - 1, (stat, scale, low, high)
+
+
 def test_stat_stack_keeps_out_of_the_photo_window(tmp_path):
     """The larger figure never takes the stack into the upper two thirds of the split's photo window."""
     from src.multi_format import MultiFormatGenerator as G

@@ -214,3 +214,43 @@ def test_key_term_name_alone_is_gold_at_every_mention():
     assert len(positions) == 2 and all(i in gold for i in positions)
     assert raw.index("Castle") in gold
     assert raw.index("night.") not in gold and raw.index("Bombers") not in gold
+
+
+def test_the_ruled_hedge_row_is_no_line_defect_in_the_record():
+    """WITH OVER / 13,000 POUNDS (the ruled hedge row with its lead-in, lander follow-up 2026-11-27) is built and the
+    composer's record (reel_line_defect, read by composer_line_defect) does not name it."""
+    words = _timed("Its panels were decorated with over 13,000 pounds of amber and gold leaf.")
+    drawn, _ = _drawn(words)
+    rows = [(raw, form) for raw, form in drawn if "13,000" in raw]
+    assert rows and rows[0][1][0] == "two" and rows[0][0][rows[0][1][1] - 1] == "over"
+    assert vc._line_break_defect(list(rows[0][0]), rows[0][1][1])   # the older predicate alone would name it
+    assert not vc.reel_line_defect(list(rows[0][0]))
+
+
+def test_one_word_rows_stay_rare_on_the_committed_narrations():
+    """A one-word row is a last resort for the dwell, never a cheaper form: over the committed real narrations the
+    construction builds 31 (2026-12-01, cycle 8 tip); without the lone tier the programme takes many more."""
+    total = 0
+    for _, words, emphasis in _runs():
+        drawn, _ = _drawn(words, emphasis)
+        for raw, form in drawn:
+            rows = _rows(raw, form)
+            if len(rows) > 1:
+                total += sum(len(r) == 1 for r in rows)
+    assert total <= 31
+
+
+def test_wide_bursts_rarely_end_inside_a_phrase_on_real_narration():
+    """16:9 on the committed real narrations: bursts ending mid-sentence on a closed word or inside a noun phrase are
+    2 with the construction (2026-12-01, cycle 8 tip; the cycle 1-7 builder: 22)."""
+    total = 0
+    for _, words, emphasis in _runs():
+        phrases = vc.caption_phrases([dict(w) for w in words], emphasis, widescreen=True)
+        flat = [w["word"] for w in words]
+        k = -1
+        for p in phrases[:-1]:
+            k += len(p)
+            if vc.TERMINAL_PUNCT.search(flat[k]):
+                continue
+            total += bool(vc.never_end_end(flat[k]) or vc.noun_phrase_cut(flat, k) is not None or vc._dangles(flat[k]))
+    assert total <= 2

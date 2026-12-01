@@ -71,10 +71,11 @@ _CACHE: dict = {}
 def _phrases(name, words, emph, wide):
     """The delivered phrasing, its clip's forms current (freeze cycle 5 round 4, T2: a 9:16 clip's burst forms are the
     clip's own, video_composer.clip_forms, read by reel_caption_lines until the next clip is built)."""
-    if name not in _CACHE:
+    key = (name, vc.CAPTION_PHRASE_FIRST)   # freeze cycle 8 round 2: keyed by the builder (cycle7_captions pins)
+    if key not in _CACHE:
         phrases = vc.caption_phrases(words, emph or None, wide)
-        _CACHE[name] = (phrases, vc.clip_forms())
-    phrases, forms = _CACHE[name]
+        _CACHE[key] = (phrases, vc.clip_forms())
+    phrases, forms = _CACHE[key]
     reg = vc._joined_raws()
     reg.clear()
     reg.update(forms)

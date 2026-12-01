@@ -697,8 +697,9 @@ SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "graphics:with_region_line": "A",     # lane A c2: the map label's region line under the name
     "masthead:font_for": "system",
     "masthead:group_width": "system",
-    # freeze c6 M1 "masthead:stack_pitch" (the stacked form's pitch) left the declared sites in freeze cycle 8: no
-    # surface type draws the stacked form (masthead.WORDMARK_FORMS, captype item 3), so no render reaches it
+    # freeze c6 M1: the stacked form's pitch, from the masthead's cap. Kept declared in freeze cycle 8 (round 2): the
+    # stacked form stays in the system (masthead.WORDMARK_FORMS may rule a type stacked) and its site is in the code
+    "masthead:stack_pitch": "system",
     "masthead:mark_geometry": "system",
     "masthead:plan": "system",
     "masthead:plan_at": "system",        # freeze cycle 5: the ruled order (plan adds the margin's longer reach)

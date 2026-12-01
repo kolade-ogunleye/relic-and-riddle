@@ -152,8 +152,9 @@ def _restore_forms(forms: dict) -> None:
 
 def layout(nid: str, wide: bool):
     """(words, phrases) of a narration as build_subtitles forms them (the delivered 9:16 phrasing), its clip's forms
-    current."""
-    key = (nid, wide)
+    current. Keyed by the builder (freeze cycle 8 round 2: a cycle7_captions pin never reads the construction's
+    phrasing an unmarked test cached first in the same process)."""
+    key = (nid, wide, vc.CAPTION_PHRASE_FIRST)
     if key not in _CACHE:
         text, emphasis = NARRATIONS[nid]
         words = timed(text)
@@ -1289,7 +1290,7 @@ _RUN_CACHE: dict = {}
 def run_layout(topic: str, wide: bool | None = None):
     """(words, phrases) of a real run as build_subtitles forms them (its own format unless `wide` says)."""
     wide = RUN_WIDE[topic] if wide is None else wide
-    key = (topic, wide)
+    key = (topic, wide, vc.CAPTION_PHRASE_FIRST)   # freeze cycle 8 round 2: keyed by the builder (see layout)
     if key not in _RUN_CACHE:
         c = RUNS[topic]
         words = _fx.words(c)

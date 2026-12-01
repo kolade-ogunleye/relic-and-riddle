@@ -7898,10 +7898,14 @@ def free_span_xy(box: tuple[float, float, float, float], xy: tuple[float, float]
 
 
 def span_font_px(label_px: int) -> int:
-    """The 9:16 on-segment span label's size: below the event labels' (TIMELINE_SPAN_RATIO), so the secondary
-    elapsed time never reads larger or heavier than the events it sits between; at least 8 px under them
-    (2026-11-03 hierarchy spec: 34 -> 26, 38 -> 29, 42 -> 32) and SPAN_MIN_PX (27, the 9:16 label floor) at least."""
-    return max(SPAN_MIN_PX, min(label_px - 8, round(label_px * TIMELINE_SPAN_RATIO)))
+    """The 9:16 on-segment span (gap) label's size: ONE token, the label role's floor tier on the tall canvas
+    (TYPE_FLOOR["tall"]["label"], 27 px = SPAN_MIN_PX), under the event labels (30 px token) so the secondary elapsed
+    time never reads larger than the events it sits between. Freeze cycle 8 round 2 (captype C5, panel 9
+    TY-R10-GAPSIZE: a 19 px cap matched neither the 30 px label nor the 24 px credit token, and larger labels drew it
+    at 29 or 32 px, sizes between tokens): never a size derived from the labels' (TIMELINE_SPAN_RATIO, the 2026-11-03
+    34 -> 26, 38 -> 29, 42 -> 32 spec, retired). `label_px` is kept for the callers; a label under the floor still
+    caps it (the callers' min with label - SPAN_UNDER_LABEL)."""
+    return SPAN_MIN_PX
 
 
 @dataclass(frozen=True)

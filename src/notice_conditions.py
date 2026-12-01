@@ -231,7 +231,3 @@ def announce_digest(db, bot) -> None:
     kick = getattr(getattr(bot, "layout", None), "kick", None)
     if callable(kick):
         kick()
-
-
-def is_condition(item: dict[str, Any]) -> bool:
-    return str(item.get("dedupe_key", "")).startswith(PREFIX)

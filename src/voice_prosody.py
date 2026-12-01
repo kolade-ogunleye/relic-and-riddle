@@ -17,9 +17,6 @@ MEASUREMENT_UNITS = (
     r"years?|centuries|millennia|degrees?|celsius|fahrenheit|gears?|teeth|columns?)"
 )
 
-# Historical date markers (e.g. 70 BC, 1513 AD)
-DATE_PATTERN = re.compile(r"\b(\d{1,4})\s*(BC|BCE|AD|CE)\b", re.IGNORECASE)
-
 # Measurement pattern: number (with commas or decimals) followed by unit
 MEASURE_PATTERN = re.compile(
     rf"\b(\d+(?:,\d+)*(?:\.\d+)?)\s*({MEASUREMENT_UNITS})\b",

@@ -730,11 +730,6 @@ class AudioEngine:
                "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path)]
         return float(subprocess.check_output(cmd, timeout=60).decode().strip())
 
-    @staticmethod
-    def _load_mono(path: Path) -> np.ndarray:
-        data, _ = sf.read(str(path))
-        return data[:, 0] if data.ndim > 1 else data
-
     # Sound effects play only where the narration says the action or thing they depict (first
     # matching word, whole words only: substrings put an ocean under "research").
     # Tuple format: (words, gain, optional_procedural_synth_name)

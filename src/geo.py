@@ -305,18 +305,11 @@ def _view_index(cs: list["Country"]) -> tuple[tuple[tuple[tuple[float, float, fl
     return ext, frozenset(encl)
 
 
-def enclaves() -> frozenset[tuple[int, int]]:
-    """(country index, polygon index) of every polygon that lies inside another country's hole (round 8 review:
-    Uzbekistan's Sokh and Shakhimardan in Kyrgyzstan's holes were cut out of the land as sea): a drawing pass
-    draws them after every other polygon, so the hole is filled with its own country's ground."""
-    return _view_index(countries())[1]
-
-
 def view_polygons(lon0: float, lat0: float, lon_half: float, lat_half: float
                   ) -> list[tuple[Country, list[Ring]]]:
     """Every country polygon (outer ring, holes) that reaches the view lon0 +- lon_half, lat0 +- lat_half, in
-    drawing order: the enclaves (enclaves()) last. Round 8 (review 6): where the view crosses the antimeridian a
-    polygon is also given shifted by 360 degrees, and where it passes a pole (an equirectangular view past -90 or
+    drawing order: the enclaves (polygons inside another country's hole) last. Round 8 (review 6): where the view
+    crosses the antimeridian a polygon is also given shifted by 360 degrees, and where it passes a pole (an equirectangular view past -90 or
     90) mirrored over it ((lon + 180, -180 - lat) is the same point of the sphere), so Antarctica no longer ends in
     a straight edge at 180 degrees and at the pole line. O(n) over the countries' extents, then the polygons near
     the view."""

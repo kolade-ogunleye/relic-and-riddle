@@ -1671,7 +1671,6 @@ _DATE_ERA = re.compile(r"\s*(?:(?P<bc>BCE|BC)|(?P<ad>AD|CE))\b")
 _FIGURE_LEADS = {"the", "a", "an", "in", "on", "at", "by", "of", "for", "from", "since", "after", "before", "until",
                  "over", "under", "nearly", "almost", "about", "around", "all", "its", "their", "only", "just",
                  "and", "or", "to", "with", "built", "found", "lost", "buried", "carved", "made"}
-_SINGLE_ESTIMATE = re.compile(r"\b(?:by one estimate|one estimate|a single estimate|one source)\b", re.IGNORECASE)
 _draft_sheet: _contextvars.ContextVar = _contextvars.ContextVar("script_draft_sheet", default=None)
 
 
@@ -1730,52 +1729,6 @@ def _same(n: _Figure, v: _Figure) -> bool:
     if n.unit == v.unit:
         return abs(n.value - v.value) <= 1e-9 * max(1.0, abs(v.value))
     return abs(n.base - v.base) <= 0.03 * abs(v.base)
-
-
-def _related(n: _Figure, v: _Figure, spread: float = 1.5) -> bool:
-    return n.kind == v.kind and bool(v.base) and n.base / spread <= v.base <= n.base * spread
-
-
-def _said(value: float) -> str:
-    return f"{value:,.0f}" if value >= 100 else f"{value:g}"
-
-
-def _ages(fact: Dict[str, Any], year: int) -> List[float]:
-    """How long ago each date in a fact was: "100 BC" -> 2126 in 2026, "1901" -> 125."""
-    ages = []
-    for f in _figures(f"{fact.get('statement', '')}"):
-        if f.kind is None and f.era == "bc":
-            ages.append(year + f.value - 1)
-        elif f.kind is None and (f.era == "ad" or (f.value == int(f.value) and 1000 <= f.value <= year)):
-            ages.append(year - f.value)
-    return ages
-
-
-def _stated_spans(text: str, facts: list[dict[str, Any]]) -> set:
-    """The indices (in _figures(text)'s order) of the two ends of each span ("40-50 KM", "94 to 104 million years")
-    that one disputed fact states end for end in the same unit: a disputed figure may stand in a headline as the
-    sheet's own span (round-3 panel, 2026-11-02), never as one number taken from it. A span with an end the sheet
-    gives only in another unit ("25-31 MILES" over "40 km (25 mi)" and "almost 50 km") is not stated; nor is one
-    from a fact only one estimate gives."""
-    marks = list(_FIGURE.finditer(text or ""))
-    figs = _figures(text)
-    if len(marks) != len(figs):
-        return set()
-    stated = set()
-    for i in range(len(figs) - 1):
-        a, b = figs[i], figs[i + 1]
-        if not (a.kind and a.kind == b.kind and _RANGE_JOIN.fullmatch(text[marks[i].end():marks[i + 1].start()])):
-            continue
-        size = _UNIT_SIZES.get(a.unit or "", (None, None))[1]
-        for f in facts:
-            if not f.get("disputed") or _SINGLE_ESTIMATE.search(f.get("hedge") or ""):
-                continue
-            vs = [v for v in _figures(f"{f.get('statement', '')} {f.get('hedge', '')}")
-                  if v.kind == a.kind and _UNIT_SIZES.get(v.unit or "", (None, None))[1] == size]
-            if all(any(abs(n.value - v.value) <= 1e-9 * max(1.0, v.value) for v in vs) for n in (a, b)):
-                stated |= {i, i + 1}
-                break
-    return stated
 
 
 def headline_problems(pkg: ScriptPackage, sheet: Optional[Dict[str, Any]] = None) -> List[str]:
@@ -2684,9 +2637,6 @@ def copy_problem_fields(problem: str, pkg: ScriptPackage) -> Optional[Tuple[str,
     fields = tuple(f for f, text in _copy_texts(pkg).items() if any(hit(text, p) for p in phrases))
     return fields or None
 
-
-def copy_only(problems: List[str], pkg: ScriptPackage) -> bool:
-    return bool(problems) and all(copy_problem_fields(p, pkg) is not None for p in problems)
 
 
 def _field_rules(fields: Tuple[str, ...]) -> str:

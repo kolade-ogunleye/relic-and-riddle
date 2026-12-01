@@ -2,13 +2,11 @@
 src/foley_engine.py
 ===================
 Pillar I: Beat-Accurate Diegetic Foley Engine.
-Sub-second alignment of licensed physical effects, category spectral shaping,
-and spatial environment convolution reverb (underground crypts, domes, desert open air).
+Category spectral shaping and spatial environment convolution reverb (underground crypts, domes, desert open
+air) for the effects audio_engine places and mixes.
 """
 
 import logging
-from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 try:
@@ -16,9 +14,6 @@ try:
 except ImportError:
     signal = None
 
-from . import sfx_palette
-from .config import SFX_DIR
-from .audio_provenance import sfx_rights
 
 log = logging.getLogger(__name__)
 
@@ -211,70 +206,3 @@ class FoleyEngine:
         except Exception as e:
             log.warning("Convolution reverb failed (%s); retaining dry audio.", e)
             return audio
-
-    @classmethod
-    def load_effect_audio(cls, name: str, fallback_synth_fn, sr: int = 48000) -> Tuple[np.ndarray, Optional[Dict[str, Any]]]:
-        """Loads licensed effect recording if verified rights exist, else evaluates procedural synth."""
-        path = SFX_DIR / name
-        rec = sfx_rights(path) if path.exists() else None
-        if rec is not None:
-            import subprocess
-            out = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "f32le", "-ac", "2", "-ar", str(sr), "-"],
-                                 capture_output=True, check=True, timeout=120).stdout
-            audio = np.frombuffer(out, dtype=np.float32).reshape(-1, 2).copy()
-            source_info = {"name": name, "path": str(path.resolve()), "sha256": rec["sha256"], "provider": rec.get("provider")}
-            return audio, source_info
-
-        # Procedural synth fallback
-        synth = fallback_synth_fn()
-        if synth.ndim == 1:
-            synth = np.column_stack((synth, synth))
-        return synth.astype(np.float32), None
-
-    @classmethod
-    def synthesize_diegetic_layer(cls, moments: List[Dict[str, Any]], total_duration: float, sr: int = 48000,
-                                  environment: Optional[str] = None,
-                                  synth_resolver = None) -> Tuple[np.ndarray, List[Dict[str, Any]]]:
-        """Renders all scheduled diegetic foley moments into a composite stereo track with
-        spectral filtering and room impulse convolution."""
-        total_samples = int(total_duration * sr)
-        foley_bed = np.zeros((total_samples, 2), dtype=np.float32)
-        sources_used: List[Dict[str, Any]] = []
-
-        cues = sfx_palette.cues()
-
-        for m in sorted(moments, key=lambda x: x.get("t", 0.0)):
-            effect_name = m.get("effect")
-            if not effect_name or effect_name not in cues:
-                continue
-
-            t_cue = float(m.get("t", 0.0))
-            if t_cue < 0.0 or t_cue >= total_duration - 0.2:
-                continue
-
-            cue_spec = cues[effect_name]
-            gain = cue_spec[1]
-            synth_name = cue_spec[2] if len(cue_spec) > 2 else "_synth_stone_grind"
-
-            def _resolve_synth():
-                if synth_resolver and hasattr(synth_resolver, synth_name):
-                    return getattr(synth_resolver, synth_name)(sr=sr)
-                # Fallback internal default
-                t_arr = np.arange(int(1.0 * sr)) / sr
-                s = np.sin(2 * np.pi * 120.0 * t_arr) * np.exp(-t_arr / 0.2) * 0.1
-                return np.column_stack((s, s))
-
-            audio, src_rec = cls.load_effect_audio(effect_name, _resolve_synth, sr=sr)
-            if src_rec and src_rec["name"] not in {s["name"] for s in sources_used}:
-                sources_used.append(src_rec)
-
-            category = cls.get_category(effect_name)
-            conditioned = cls.apply_spectral_filter(audio, category, sr=sr)
-            convolved = cls.apply_environment_reverb(conditioned, environment or "dry", wet=0.22, sr=sr)
-
-            i0 = int(t_cue * sr)
-            n_samples = max(0, min(len(convolved), total_samples - i0))
-            if n_samples > 0:
-                foley_bed[i0:i0 + n_samples] += convolved[:n_samples] * (gain * 0.40)
-
-        return foley_bed, sources_used

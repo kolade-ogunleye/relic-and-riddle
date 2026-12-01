@@ -38,7 +38,6 @@ log = logging.getLogger(__name__)
 
 CACHE_DIR = BASE_DIR / "cache" / "upscaled"
 MIN_CROP_WIDTH = int(VIDEO_WIDTH * 1.25)          # 1,350 px (ceiling headroom)
-NATIVE_HEADROOM_WIDTH = int(VIDEO_WIDTH * 1.20)   # 1,296 px (1.20x native optical coverage threshold)
 TARGET_CROP_WIDTH = VIDEO_WIDTH * 2                # the composer renders camera moves at 2x
 ONNX_MODEL = BASE_DIR / "tools" / "models" / "realesrgan_x4plus.onnx"
 TILE = 192        # model input per tile (fixed size: DirectML compiles one shape)

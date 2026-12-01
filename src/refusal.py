@@ -18,8 +18,9 @@ never a part dropped with only a log line, and never a surface delivered against
 - `Declined`: a renderer that has nothing it can draw as designed (no reference within range for a scale, fewer than
   two levels for a section). It raises this instead of returning None.
 - `OwnRecordFailed`: a surface whose own record fails its own gate (a planned or drawn ratio under its gate, a
-  recorded overlap or cut-off) after its one re-lay. It raises this instead of delivering (`require_gate` for rows of
-  ratios; still_layout.drawn for the stills' measured layouts).
+  recorded overlap or cut-off) after its one re-lay. It raises this instead of delivering (`require_no_problems` with
+  `failing_rows` for the stills' measured layouts, still_layout.drawn; `require_gate` for a surface's own rows of
+  ratios).
 - `omit` / `collecting`: a part of a drawn surface left out (a timeline event past the column's capacity, a stop
   whose label has no place) is a row on the ledger the caller opened, with the rule that left it out; with no ledger
   open there is nowhere to record it, so it is a refusal (fail closed), never a log line.

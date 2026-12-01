@@ -1022,11 +1022,8 @@ def checkers_ready() -> tuple[bool, str]:
     return True, ""
 
 
-PROVENANCE_FIELDS = ("prompt", "raw_sha256", "candidate_index", "judge_verdicts")   # QF-65c: every illustration's
-
-
 def _provenance_complete(inputs: dict[str, Any], prompt: str, best_raw: Path) -> bool:
-    """Whether a saved illustration's record carries the whole provenance (PROVENANCE_FIELDS) for this request: the
+    """Whether a saved illustration's record carries the whole provenance (QF-65c) for this request: the
     same prompt, the raw file's SHA-256 matching the kept best raw, a candidate index and the judges' verdicts."""
     index = inputs.get("candidate_index")
     verdicts = inputs.get("judge_verdicts")

@@ -12,8 +12,13 @@ data/nlp/**/key2row binary
 data/nlp/**/vectors binary
 data/nlp/**/*.bin binary
 
-# QF-78: the listening receipts are bound by their recorded sha256 (profile, metadata receipt, review); several were
-# written with CRLF, so line-ending normalisation would break the bindings.
+# QF-78: these four listening receipts are bound byte for byte by a sha256 recorded in another receipt (the plan by
+# the blind key, capture receipt, manifest, metadata receipt and review; the profile by the capture receipt, manifest
+# and review; the metadata receipt by the capture receipt and profile; review.json by validation.json and
+# listening.md). Two were written with CRLF, so normalisation would break the bindings. No receipt binds the other
+# listening files (listening.md, blind-key, capture-receipt, manifest, validation): they are LF like every text file.
 data/voice/listening-plan.json -text
-data/voice/listening/*.json -text
+data/voice/listening/review.json -text
+data/voice/listening/profile.json -text
+data/voice/listening/metadata-receipt.json -text
 data/voice/listening/audio/* binary

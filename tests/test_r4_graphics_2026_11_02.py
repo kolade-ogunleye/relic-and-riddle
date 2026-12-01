@@ -2127,7 +2127,8 @@ REVIEW9_ROUTES = {   # the reviewer's rr4 and rr8 (route_new.py, RSEED 2718) and
     "zigzag": [_stop("Izmir", "Smyrna"), _stop("Trabzon", "Trebizond"), _stop("Antalya", "Attaleia"),
                _stop("Kars", "Kars"), _stop("Bodrum", "Halicarnassus")],
 }
-REVIEW9_HOME_DECLINES = {("rr4", (1920, 1080)), ("rr8", (1920, 1080))}   # freeze cycle 8: see the test
+# freeze cycle 8: see the test. Round 2 (M1, the 16:9 map floor at 36 px): rr8 16:9 names its home and is drawn
+REVIEW9_HOME_DECLINES = {("rr4", (1920, 1080))}
 FAR_STOP_PX = 150     # a stop this far from every other is always named (rr4 9:16 stop 3 sat 172 px off, unnamed)
 
 

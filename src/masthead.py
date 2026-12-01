@@ -143,6 +143,7 @@ FORMS = ("line", "stacked")
 # would have changed every cover and every slide of every deck (one form per post) to fix the minority that stacked. A
 # hook surface whose one-line group is over masthead.hook_ratio_max of its first title row is recorded at its ceiling
 # (hook_record, WORDMARK_FORM_RULE). The stacked form stays in the system (a brand may rule a type stacked here).
+WORDMARK_FORM_BY_TYPE = True   # False: the cycle-6 per-post chooser (title row and ground), kept as the alternative
 WORDMARK_FORMS = {"carousel cover": "line", "Facebook carousel cover": "line", "YouTube thumbnail": "line"}
 WORDMARK_FORM_RULE = ("one wordmark form per surface type (freeze cycle 8, captype item 3): masthead.WORDMARK_FORMS, "
                       "never chosen by the ground or the title row")
@@ -230,7 +231,12 @@ def hook_holds(group: float | None, row: float | None) -> bool:
 def hook_form(size: float, row: float | None, x0: float = 0.0, surface: str = "carousel cover") -> str:
     """The form a hook surface takes: its surface type's one form (surface_form, freeze cycle 8: WORDMARK_FORMS).
     Until cycle 8 it was chosen per post from the title row (stacked where the one-line group was over the ratio),
-    which drew one surface type in two forms."""
+    which drew one surface type in two forms. WORDMARK_FORM_BY_TYPE False: that cycle-6 chooser (the measured
+    alternative, and the cycle-6 pins' builder)."""
+    if not WORDMARK_FORM_BY_TYPE:
+        if row is None or stack_lines(size=size) is None or hook_holds(form_width(size, "line", x0), row):
+            return "line"
+        return "stacked"
     return surface_form(surface)
 
 
@@ -254,7 +260,7 @@ def hook_record(surface: str, form: str, group: float | None, row: float | None,
             why = "the stacked form, the masthead's narrowest form, is drawn"
         elif stack_lines() is None:
             why = "the brand name is one word: it has no stacked form"
-        elif surface_form(surface) == "line":
+        elif WORDMARK_FORM_BY_TYPE and surface_form(surface) == "line":
             why = note or ("this surface type draws the one-line form: " + WORDMARK_FORM_RULE)
         else:
             why = note or "the stacked form was not drawn"

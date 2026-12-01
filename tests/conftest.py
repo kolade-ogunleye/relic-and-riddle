@@ -330,6 +330,8 @@ def pytest_configure(config):
                             "figure, as in production (freeze c7 M4)")
     config.addinivalue_line("markers", "real_unesco: the test reads the real downloaded UNESCO site list (read only)")
     config.addinivalue_line("markers", "cycle7_captions: the test pins the cycle 1-7 caption builder (cycle7_captions)")
+    config.addinivalue_line("markers", "cycle6_masthead: the test pins the cycle-6 per-post wordmark chooser")
+    config.addinivalue_line("markers", "cycle6_badge: the test pins the cycle-6 two-line top-right badge form")
 
 
 @pytest.fixture(autouse=True)
@@ -449,3 +451,25 @@ def cycle7_captions(request, monkeypatch):
     video_composer._reel_caches_clear()
     yield
     video_composer._reel_caches_clear()
+
+
+@pytest.fixture(autouse=True)
+def cycle6_masthead(request, monkeypatch):
+    """Freeze cycle 8, captype item 3 (brief: one wordmark form per surface type, by rule; masthead.WORDMARK_FORMS). A
+    test marked `cycle6_masthead` pins the cycle-6 per-post chooser (stacked where the title row needs it), kept as the
+    measured alternative (masthead.WORDMARK_FORM_BY_TYPE = False); it runs against that chooser unchanged."""
+    if request.node.get_closest_marker("cycle6_masthead") is not None:
+        from src import masthead
+        monkeypatch.setattr(masthead, "WORDMARK_FORM_BY_TYPE", False)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def cycle6_badge(request, monkeypatch):
+    """Freeze cycle 8, captype item 3 (brief: the AI badge is one form per format; video_composer.BADGE_FORM_RULE). A
+    test marked `cycle6_badge` pins the cycle-6 two-line top-right form, kept as the measured alternative
+    (video_composer.BADGE_ONE_FORM = False)."""
+    if request.node.get_closest_marker("cycle6_badge") is not None:
+        from src import video_composer
+        monkeypatch.setattr(video_composer, "BADGE_ONE_FORM", False)
+    yield

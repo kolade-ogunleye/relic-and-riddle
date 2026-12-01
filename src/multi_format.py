@@ -2676,6 +2676,11 @@ class MultiFormatGenerator:
             # stack's fit scale no longer reaches it (panel 9: a kicker at 0.92 x its token on a CTA slide)
             fk = role_font(brand.TEXT_FONT, "kicker", "carousel", 0, self._canvas_w(px), weight=tok("kicker.weight"),
                            surface="carousel kicker")
+            if scale < 1.0 and kicker_width(kicker, fk) > width:
+                # integration fix (2026-12-01): a kicker its token cannot hold whole keeps QF-23's rule, the stack's
+                # scale step (whole, one scale down: THE CALENDAR THAT OUTLIVED ITS EMPIRE) rather than a refused slide
+                fk = get_font(brand.TEXT_FONT, fx(type_px("kicker", "carousel") * 3 / 4 * scale),
+                              weight=tok("kicker.weight"))
             text, ks = _fit_kicker(kicker, fk, width)
             y += cap_height(fk)
             rows.append({"name": "kicker", "text": text, "font": fk, "fill": colour_of("kicker.colour"), "y": y,

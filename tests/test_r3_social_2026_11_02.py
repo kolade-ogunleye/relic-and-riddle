@@ -227,8 +227,10 @@ def test_the_closing_slide_puts_its_gold_on_an_ink_band_over_a_warm_photo(tmp_pa
     card = {"heading": "EARTH'S HIDDEN MARVELS", "body": "What wonders do you think look best from space?"}
     _, lay = M()._render_carousel_slide("debate", warm, photos[0], card, 6, 7, {}, "Send this to a friend.", False, subject="S")
     assert lay.meta.get("ink_band") and not lay.problems()
+    # freeze cycle 8 (captype item 2, panel 9 TY-D1; row-13 rule "an interior heading is bone", 2026-12-01): the
+    # closing (debate / CTA) heading is bone; the ink band still carries it over the warm photo
     gold = lay.plates["heading"][-1]
-    assert gold.fill == brand.GOLD and gold.contrast >= 7
+    assert gold.fill == brand.BONE and gold.contrast >= 7
     _, plain = M()._render_carousel_slide("debate", cool, photos[0], card, 6, 7, {}, "Send this.", False, subject="S")
     assert not plain.meta.get("ink_band")
 

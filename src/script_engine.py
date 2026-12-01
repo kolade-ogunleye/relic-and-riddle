@@ -2129,25 +2129,15 @@ def caption_break_findings(narration: str, emphasis: Optional[List[str]] = None,
         sid += bool(TERMINAL_PUNCT.search(w["word"]))
     with planning_as_writer():   # lander ruling 4: the captions' own closed words are the layout's, never an edit
         phrases = caption_phrases(words, emphasis)
-        from .video_composer import _clip_state
-        # freeze cycle 8 (captype): the caption construction never draws a line defect; a sentence it can set only
-        # with a one-word row (for the dwell) has no natural break there, so that row is the writer's to rephrase
-        construct = (_clip_state() or {}).get("construct") or {}
-        lone = {e["text"] for e in construct.get("lone_row_for_dwell", [])}
         return _break_findings(phrases, sentences, sentence_at, never_end_end, layout_resolved_end,
-                               reel_caption_lines, reel_line_defect, lone)
+                               reel_caption_lines, reel_line_defect)
 
 
 def _break_findings(phrases, sentences, sentence_at, never_end_end, layout_resolved_end, reel_caption_lines,
-                    reel_line_defect, lone: set | None = None) -> List[Dict[str, Any]]:
+                    reel_line_defect) -> List[Dict[str, Any]]:
     out, at = [], 0
     for k, p in enumerate(phrases):
         ws = [w["word"] for w in p]
-        lay = reel_caption_lines(ws)
-        if lone and lay and " ".join(ws[:lay[0]]) + " / " + " ".join(ws[lay[0]:]) in lone:
-            j = lay[0]
-            out.append({"kind": "line", "at": at + j - 1, "sentence": sentences[sentence_at[at + j - 1]],
-                        "phrase": " ".join(ws[max(0, j - 3):j + 2]), "shown": " ".join(ws[:j]) + " / " + " ".join(ws[j:])})
         # freeze cycle 7 round 3 (lander ruling 4): a burst or line ending only on the captions' own closed words
         # (an auxiliary, a pronoun, a contraction: layout_resolved_end) is the layout's to resolve at render, never a
         # writer's edit; the lint reads the system's never-end vocabulary, as at base

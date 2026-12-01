@@ -36,11 +36,16 @@ SHEET = {"topic_id": "t1", "sources": [], "facts": [{"id": "f1", "statement": "x
                                                      "hedge": "", "evidence": []}]}
 
 
+# freeze cycle 8 (captype, operator decision 2026-12-01): the caption construction draws no line defect and ends a
+# burst on a never-end word only where no construction holds the phrase (recorded), so this sentence no longer leaves a
+# defect for the lint to name; the tests marked cycle7_captions pin the lint on the cycle 1-7 builder (the measured
+# alternative, tests/conftest.py cycle7_captions). The lint itself is unchanged: it still names every burst the
+# construction ends on a never-end word.
+
+
 def _defects(phrases):
-    """The composer's own records (reading_rates' never_end and line_defect; freeze cycle 8, 2026-12-01: and the
-    construction's one-word rows for the dwell, clip_size.construct.lone_row_for_dwell)."""
-    lone = [e["text"] for e in ((vc._clip_state() or {}).get("construct") or {}).get("lone_row_for_dwell", [])]
-    return vc.never_end_bursts(phrases) + vc.line_defect_bursts(phrases) + lone
+    """The composer's own records (reading_rates' never_end and line_defect)."""
+    return vc.never_end_bursts(phrases) + vc.line_defect_bursts(phrases)
 
 
 # ------------------------------------------------------------------------------------------------ the prediction
@@ -65,29 +70,27 @@ def test_findings_are_exactly_the_composers_records_on_the_same_words(narration)
     assert sorted(f["shown"].rstrip(" |") for f in found) == sorted(recorded)
 
 
+@pytest.mark.cycle7_captions
 def test_a_sentence_with_no_valid_break_is_flagged_by_name_and_its_rephrase_is_not():
     found = caption_break_findings(DIRTY)
     assert found and {f["sentence"] for f in found} == {FLAGGED}
-    # freeze cycle 8 (captype, operator decision 2026-12-01): the phrase-first construction sets this sentence with a
-    # one-word row for the dwell (DEDICATED / IN AD 128 IN ITALY,), recorded, so the lint names that row (kind "line")
-    # where the cycle 1-7 builder ended a burst on IN
-    assert found[0]["kind"] == "line" and found[0]["shown"] == "Dedicated / in AD 128 in Italy,"
+    assert found[0]["kind"] == "burst" and found[0]["shown"].endswith("in |")
+    assert vc.never_end_end(found[0]["shown"].split()[-2])                   # it ends on a never-end word
     assert caption_break_findings(CLEAN) == []
     assert caption_break_findings(BASE + " " + FIXED + " The dome still holds.") == []
 
 
+@pytest.mark.cycle7_captions
 def test_the_problem_names_the_sentence_and_the_break_and_asks_for_a_rephrase_keeping_facts():
     problems = caption_break_problems(DIRTY)
     assert len(problems) == 1 and problems[0].startswith(CAPTION_BREAK_PROBLEM)
-    # freeze cycle 8 (captype, operator decision 2026-12-01): the phrase-first construction sets this sentence with a
-    # one-word row for the dwell (DEDICATED / IN AD 128 IN ITALY,), recorded, so the lint names that row (kind "line")
-    # where the cycle 1-7 builder ended a burst on IN
-    assert f"“{FLAGGED}”" in problems[0] and "“Dedicated / in AD 128 in Italy,”" in problems[0]
+    assert f"“{FLAGGED}”" in problems[0] and "“Dedicated in |”" in problems[0]
     assert "Rephrase that clause" in problems[0] and "keeping every fact, figure, name and hedge" in problems[0]
     assert script_engine._caption_break_sentences(problems) == [FLAGGED]
     assert caption_break_problems(CLEAN) == []
 
 
+@pytest.mark.cycle7_captions
 def test_the_lint_never_blocks_a_draft_and_is_filed_in_its_own_class():
     problems = caption_break_problems(DIRTY)
     assert problems and blocking_problems(problems) == []
@@ -102,15 +105,14 @@ def test_a_planning_failure_is_advice_lost_not_a_stopped_draft(monkeypatch):
     assert caption_break_record(DIRTY) == {"checked": False, "error": "no fonts"}
 
 
+@pytest.mark.cycle7_captions
 def test_the_record_names_each_kept_break():
     rec = caption_break_record(DIRTY)
-    # freeze cycle 8 (captype, operator decision 2026-12-01): the phrase-first construction sets this sentence with a
-    # one-word row for the dwell (DEDICATED / IN AD 128 IN ITALY,), recorded, so the lint names that row (kind "line")
-    # where the cycle 1-7 builder ended a burst on IN
-    assert rec == {"checked": True, "bursts": [], "lines": ["Dedicated / in AD 128 in Italy,"], "sentences": 1}
+    assert rec == {"checked": True, "bursts": ["Dedicated in |"], "lines": [], "sentences": 1}
     assert caption_break_record(CLEAN) == {"checked": True, "bursts": [], "lines": [], "sentences": 0}
 
 
+@pytest.mark.cycle7_captions
 def test_the_lint_is_wired_into_every_drafts_problems():
     pkg = ScriptPackage.model_construct(narration_script=DIRTY, emphasis_words=None)
     import inspect
@@ -149,6 +151,7 @@ def test_no_writer_call_when_nothing_is_flagged(monkeypatch, curated_payload):
     assert calls == [] and out is pkg and problems == []
 
 
+@pytest.mark.cycle7_captions
 def test_a_flagged_sentence_gets_one_edit_that_is_kept_when_it_fixes_the_break(monkeypatch, curated_payload):
     engine, pkg = _engine(monkeypatch, curated_payload, DIRTY)
     calls = _stub_writer(monkeypatch, engine, lambda n: n.replace(FLAGGED, FIXED))
@@ -169,6 +172,7 @@ def test_a_flagged_sentence_gets_one_edit_that_is_kept_when_it_fixes_the_break(m
     lambda n: n.replace(FLAGGED, FIXED + " It still stands."),                            # a sentence added
     lambda n: n,                                                                          # nothing fixed
 ])
+@pytest.mark.cycle7_captions
 def test_an_edit_that_changes_facts_or_other_sentences_or_fixes_nothing_is_not_kept(monkeypatch, curated_payload,
                                                                                      change):
     engine, pkg = _engine(monkeypatch, curated_payload, DIRTY)
@@ -189,6 +193,7 @@ def test_an_edit_that_brings_a_blocking_fault_is_not_kept(monkeypatch, curated_p
     assert out is pkg
 
 
+@pytest.mark.cycle7_captions
 def test_a_draft_going_back_for_a_rewrite_spends_no_caption_edit(monkeypatch, curated_payload):
     engine, pkg = _engine(monkeypatch, curated_payload, DIRTY, other=["Missing hashtags entirely."])
     calls = _stub_writer(monkeypatch, engine, lambda n: n.replace(FLAGGED, FIXED))
@@ -210,11 +215,11 @@ def test_the_reviser_is_told_what_a_caption_finding_asks():
 
 
 # ------------------------------------------------------------------------------------------------ the record
+@pytest.mark.cycle7_captions
 def test_finalize_records_the_lint_and_the_stage_records_it_on_the_checked_narration(curated_payload):
     pkg = ScriptPackage.model_validate(dict(curated_payload, narration_script=DIRTY, emphasis_words=None))
     payload = ScriptEngine._finalize(pkg, {"id": "t1"}, origin="claude")
-    # freeze cycle 8 (captype, 2026-12-01): the construction's one-word row for the dwell is the kept break (a line)
-    assert payload["caption_lint"] == {"checked": True, "bursts": [], "lines": ["Dedicated / in AD 128 in Italy,"], "sentences": 1,
+    assert payload["caption_lint"] == {"checked": True, "bursts": ["Dedicated in |"], "lines": [], "sentences": 1,
                                        "edit": None}
     from pathlib import Path
     main = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")

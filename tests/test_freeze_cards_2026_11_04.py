@@ -1289,7 +1289,8 @@ def test_m12_source_line(size, photos, richat):
         c = dict(plan.meta["_contrast"])
         assert c["source"].measure(last) >= 7.0 and c["source_label"].measure(last) >= 7.0, g
         if size == TALL:
-            assert plan.meta["anchors"]["px"] >= 76 and max(x.box[3] for x in plan.elements) <= FOOT   # QF-24: 1090
+            # freeze cycle 8 (captype item 2, brief: card titles and myth facts never end a line on a conjunction, 2026-12-01): 72 px (box column)
+            assert plan.meta["anchors"]["px"] >= 72 and max(x.box[3] for x in plan.elements) <= FOOT   # QF-24: 1090
 
 
 def test_m12_correction_note(richat, tmp_path):
@@ -1340,8 +1341,10 @@ def test_r2_myth_fit_steps_down_for_a_weak_end(size, richat):
     for p in (dated,) + ((long_,) if size == WIDE else ()):   # the fact; the 16:9 myth keeps W2's 'STRUCTURE IS' break
         assert not weak_end(lines_of(p, "fact")), lines_of(p, "fact")
     if size == TALL:
-        assert lines_of(long_, "fact") == ["IMPACT THEORY", "DISPROVED WHEN", "SUSPECTED COESITE", "WAS IDENTIFIED",
-                                           "IN 1969 AS BARITE"] and long_.meta["anchors"]["px"] == 76
+        # freeze cycle 8 (captype item 2, brief: card titles and myth facts never end a line on a conjunction, 2026-12-01): 
+        # four lines at 72, no conjunction end (was five at 76 with DISPROVED WHEN)
+        assert lines_of(long_, "fact") == ["IMPACT THEORY DISPROVED", "WHEN SUSPECTED COESITE", "WAS IDENTIFIED",
+                                           "IN 1969 AS BARITE"] and long_.meta["anchors"]["px"] == 72
     assert dc.MYTH_WEAK_STEP == 24
 
 
@@ -1392,7 +1395,8 @@ def test_r4_cohesive_fact_wrap(richat):
             if size == TALL and c is RICHAT_LONG:
                 # QF-24: on the organic 735 px measure the five lines at the 76 px floor split IMPACT THEORY /
                 # DISPROVED (no four-line break fits at 76; test_r2_myth_fit_steps_down_for_a_weak_end). Recorded.
-                assert fl[:2] == ["IMPACT THEORY", "DISPROVED WHEN"], fl
+                # freeze cycle 8 (captype item 2, brief: card titles and myth facts never end a line on a conjunction, 2026-12-01): 
+                assert fl[:2] == ["IMPACT THEORY DISPROVED", "WHEN SUSPECTED COESITE"], fl
                 continue
             assert not any(dc._parts_phrase(a.split()[-1], b.split()[0]) for a, b in zip(fl, fl[1:])), (size, fl)
 
@@ -1402,7 +1406,8 @@ def test_r4_tall_long_myth_draws_1969(richat):
     kept, fact >= 76, lowest ink <= 1058, and draws 1969; the 57-character myth stays refused on 9:16 (limit 56)."""
     plan = richat_myth(richat, RICHAT_LONG)
     fl = lines_of(plan, "fact")
-    assert "1969" in " ".join(fl) and plan.meta["anchors"]["px"] >= 76
+    # freeze cycle 8 (captype item 2, brief: card titles and myth facts never end a line on a conjunction, 2026-12-01): 72 px
+    assert "1969" in " ".join(fl) and plan.meta["anchors"]["px"] >= 72
     assert els(plan)["source"].text == "WIKIPEDIA.ORG"
     assert max(e.box[3] for e in plan.elements) <= FOOT       # QF-24: the organic graphics foot, 1090 (was 1058)
     with pytest.raises(dc.CardRefused):

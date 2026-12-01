@@ -6888,6 +6888,7 @@ RECON_BADGE_CLEAR = 12   # px at 1080 wide: the badge plate keeps this clear of 
 BADGE_FORM_RULE = ("one AI badge form per format (freeze cycle 8, captype item 3): the label on ONE line in a corner, "
                    "on its plate, in either corner; a corner whose one-line plate is not free yields by the placement "
                    "rule (RECON_BADGE_RULE), never a second form")
+BADGE_ONE_FORM = True   # False: the cycle-6 two-line top-right form (the measured alternative, the cycle-6 pins)
 RECON_BADGE_CORNERS = ("top_left", "top_right")   # freeze cycle 6 (panel 7 C4): the badge's corner, then its alternative
 BADGE_PAD = (14, 10)   # px at 1080 (wide: scaled by the frame's height): the badge plate's padding on every surface
 BADGE_RADIUS = 8       # px at 1080: the badge plate's corner radius on every surface
@@ -6938,7 +6939,7 @@ def recon_badge_geometry(width: int, height: int, corner: str = "top_left") -> d
     font = get_font(_brand.BADGE_FONT, badge_px, weight=BADGE_WEIGHT)
     # freeze cycle 8 (captype item 3, panel 9 AD-A/C-11-badge-enc, TY-F2, BC-B2): ONE badge form per format, a one-line
     # corner label, in either corner (BADGE_FORM_RULE); the two-line top-right form (cycle 6 C4) stood beside a stat
-    lines = [RECON_BADGE_LABEL]
+    lines = [RECON_BADGE_LABEL] if BADGE_ONE_FORM or wide or corner != "top_right" else badge_lines()
     widths = [unkerned_length(font, ln) + 1.5 * len(ln) for ln in lines]
     hb = font.getbbox("H")
     step = round(BADGE_LEAD * (hb[3] - hb[1]))   # baseline to baseline, as the covers set their two-line label

@@ -65,6 +65,7 @@ def test_the_stacked_lines_come_from_the_name_by_rule():
 
 
 @pytest.mark.parametrize("facebook", [False, True])
+@pytest.mark.cycle6_masthead
 def test_a_cover_with_a_short_first_row_takes_the_stacked_form_at_the_same_size(tmp_path, facebook):
     """Panel 7 PL3 (Richat, 'THE EYE', 536 / 555 px = 0.97): the cover drawn alone decides from its own first row."""
     _, lay = _cover(tmp_path, "THE EYE OF THE SAHARA", facebook)
@@ -84,6 +85,7 @@ def test_a_cover_whose_first_row_holds_the_ratio_keeps_the_one_line_form(tmp_pat
     assert lay.meta["masthead"]["form"] == "line" and lay.meta["hook_ratio"]["holds"]
 
 
+@pytest.mark.cycle6_masthead
 def test_a_first_row_even_the_stacked_form_cannot_hold_is_drawn_stacked_and_recorded_at_its_ceiling(tmp_path):
     _, lay = _cover(tmp_path, "EYE OF THE SAHARA")
     m, rec = lay.meta["masthead"], lay.meta["hook_ratio"]
@@ -114,6 +116,7 @@ SHORT_DECK = {"carousel_slides": [
     {"heading": "YOUR TAKE", "body": "What do you think shaped it?"}], "title": "T", "narration_script": ""}
 
 
+@pytest.mark.cycle6_masthead
 def test_one_form_per_post_every_slide_of_both_copies_takes_the_covers_form(tmp_path, monkeypatch):
     """The deck's covers take the stacked form, so every slide of the Instagram and the Facebook copy draws it (the
     mark never changes form or size inside the post), and a redraw keeps it (the recipe's masthead_form). The per-slide
@@ -196,6 +199,7 @@ def _forms(recs):
             for r in recs if any(e["name"] == "header_brand" for e in r["elements"])}
 
 
+@pytest.mark.cycle6_masthead
 def test_a_stacked_mark_that_darkens_the_photograph_sends_the_post_back_to_one_line(tmp_path, monkeypatch):
     """Gate 1 on real drawn pairs (lander ruling 2026-11-27, round 3): a stacked mark whose ground leaves the photograph
     darker than with the one-line mark anywhere (here 40 luma on a patch beside the mark) fails, and the WHOLE post
@@ -211,6 +215,7 @@ def test_a_stacked_mark_that_darkens_the_photograph_sends_the_post_back_to_one_l
     assert _forms(recs) == {"line"} and {r["recipe"]["masthead_form"] for r in recs} == {"line"}
 
 
+@pytest.mark.cycle6_masthead
 def test_a_stacked_mark_that_reads_lower_after_the_re_encode_sends_the_post_back_to_one_line(tmp_path, monkeypatch):
     """Gate 2 on real drawn pairs: the stacked mark softened inside its own box (no photograph darkened) reads more
     than 0.05 lower after the platform re-encode than the one-line mark, and the WHOLE post draws one line."""
@@ -238,6 +243,7 @@ def test_a_lighter_variant_is_not_darker_and_passes_the_ground_gate():
     assert masthead.darker_than(darker, a, [(0, 0, 400, 200)])["px"] == 0      # the marks' own boxes excluded
 
 
+@pytest.mark.cycle6_masthead
 def test_the_youtube_thumbnail_takes_the_stacked_form_where_its_own_first_row_needs_it(monkeypatch):
     """Wieliczka on YouTube (panel 7: 483 / 613 px = 0.79): the thumbnail decides for itself, at its one size (its
     stacked-form check held passing here; refused, the one-line form stays: below)."""
@@ -258,6 +264,7 @@ def test_the_youtube_thumbnail_takes_the_stacked_form_where_its_own_first_row_ne
     assert wide["hook_ratio"]["form"] == "line" and wide["hook_ratio"]["holds"]
 
 
+@pytest.mark.cycle6_masthead
 def test_a_youtube_stacked_form_that_fails_its_check_keeps_the_one_line_form(monkeypatch):
     monkeypatch.setattr(masthead, "stack_check", lambda stacked, line: {"ok": False, "why": "probe: reads lower"})
     meta: dict = {}

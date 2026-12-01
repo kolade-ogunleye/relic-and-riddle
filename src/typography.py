@@ -130,8 +130,13 @@ def role_font(name, role: str, canvas: str, tier: int = 0, width: float | None =
 def _role_font(name, size: float, weight: Optional[int], role: tuple) -> ImageFont.FreeTypeFont:
     """A font of its own for a role (never the shared get_font instance, which other callers draw untagged; a copy
     would reload the face without its variation instance), made as get_font makes it."""
-    font = get_font.__wrapped__(name, int(size) if float(size).is_integer() else size, weight=weight)
-    font._rr_role = role
+    # the uncached maker (a size observer that replaced get_font with a plain function is called as it is)
+    make = getattr(get_font, "__wrapped__", get_font)
+    font = make(name, int(size) if float(size).is_integer() else size, weight=weight)
+    try:
+        font._rr_role = role
+    except AttributeError:   # an observer's stand-in object that takes no attributes
+        pass
     return font
 
 

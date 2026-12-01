@@ -241,6 +241,7 @@ def _poster(tmp_path: Path, corners: list[str]) -> Path:
     return clip
 
 
+@pytest.mark.cycle6_badge
 def test_the_badge_takes_its_alternative_corner_over_a_graphic(tmp_path):
     """Panel 7 C4 (captions__amber_room_heist__badge__encoded: the plate overprinted the top of the '36'). Over a
     graphic whose ink stands in the badge's corner, the badge stands in its documented alternative (top right, two
@@ -258,6 +259,7 @@ def test_the_badge_takes_its_alternative_corner_over_a_graphic(tmp_path):
                               "why": rate["badge"][0]["why"]}] and rate["badge"][0]["why"]
 
 
+@pytest.mark.cycle6_badge
 def test_the_badge_yields_where_neither_corner_is_free_and_stays_on_a_photo(tmp_path):
     words, emph = _amber()
     clip = _poster(tmp_path, ["top_left", "top_right"])
@@ -308,6 +310,7 @@ def test_a_corner_is_judged_on_every_frame_the_badge_covers(tmp_path):
     assert [r["corner"] for r in plan] == ["top_left"]
 
 
+@pytest.mark.cycle6_badge
 def test_the_badge_never_jumps_corner_for_a_short_stretch(tmp_path):
     """Review B2: a 0.2 s crossfade over a graphic whose ink takes the badge's place does not move the badge to its
     alternative corner for 6 frames: it yields there, recorded; the illustration's own beat keeps its place."""

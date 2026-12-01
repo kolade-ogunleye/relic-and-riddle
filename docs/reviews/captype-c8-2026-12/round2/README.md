@@ -78,3 +78,29 @@ The 5 worst clips at A (most recorded construction faults) stay at 66 px under B
 Pairs (A left, B right; red ticks at x 113 and 848, the shared Reel box), each in default, second and second-colours:
 `c2_caption_measure/{richat_long,hal_saflieni,amber_1792801257,amber_1792781224_white,richat_short}_<palette>.jpg`.
 Times are the bursts where A and B draw different text. All numbers: `c2_caption_measure/measures.json`.
+
+## C5: the cycle 1-7 general properties the construction fails, case by case (dev corpus, A measure)
+Tool: `C:\tmp\qf-scratch-c8\captype\round2\c5\props.py` over the C2 A collection; every case:
+`c5/general_properties_corpus.json`. The three pins stay marked `cycle7_captions` (they hold the old builder).
+
+1. **captions_c6 `test_wide_bursts_end_on_phrase_bounds...`** (16:9 cut where `wide_cut_fault` names it, aligned to
+   the narration's own words and punctuation): **4 cuts in 895 16:9 bursts** (round 1 table: 47 noun-phrase cuts at
+   the base), each recorded in `construct.parted`: THAT THE UNDERGROUND NECROPOLIS | ORIGINALLY CONTAINED (Hal
+   Saflieni), ALONGSIDE MIDDLE STONE AGE ATERIAN | TOOLS (Richat long), ESTABLISHING AN OFFICIAL | GEOLOGICAL
+   HERITAGE SITE (Richat 1792778206), NEARLY ONE-THIRD | LARGER THAN ANY OBELISK (Aswan 1792985912). In each the
+   phrase is wider than the 16:9 line at its size, so a cut inside it is the only form that keeps the burst under
+   its measure: the property holds in aggregate (the pin's own test is "far fewer faulted cuts"); the 4 are trades.
+2. **round2 `test_a_burst_shorter_than_0_6_s_joins_a_neighbour`**: 3 bursts under 0.6 s, all recorded
+   (`construct.short`): THE ROOM 0.42 s (Amber 1792781224), HOUSED 0.43 s (Amber 1792801257) and **FROM 0.19 s (Aswan
+   1793056896)**. The first two are sentence-led words where joining parts a bond. **FROM is a real open defect**:
+   CALCULATIONS RANGING | FROM | NEARLY 1,090 TONNES / TO 1,168 TONNES. No construction holds FROM with its range at
+   either measure (FROM NEARLY 1,090 TONNES is 706 px at 66; A 640, B 679), and each alternative parts a figure
+   from its unit across rows (TY2 value/unit 8.0) or ends a row on FROM. Recorded, not hidden; left for the lander:
+   the property is right, the builder cannot meet it at this measure (1 of 1214 bursts).
+3. **freeze_captions `test_no_function_word_burst_and_reel_limits`**: (a) 3 one-word function bursts: ACROSS twice
+   (Richat short and long, "... 30 miles across." and "... 40 kilometres across": the sentence's last word, an
+   adverb there, so the pin's word list is wrong for it) and FROM (above). (b) 14 two-row bursts with a 5-word row
+   (SHORE OF THE BLACK SEA x4, ON AUGUST 5 AND LASTED x4, BY THE FIRES OF WAR, THE ROOM IN 36 HOURS, RANGED FROM 62 TO
+   67, TIERS TO AROUND 199 AD, 137 FEET AND 138 FEET, WHO ACQUIRED IT IN 1912): each row is at most 23 characters
+   (cap 28) and fits the measure in drawn px; the 4-word cap was the cycle 1-7 proxy for width, which the
+   construction measures directly. The property (as a word count) is wrong for a width-built row.

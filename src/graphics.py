@@ -4721,6 +4721,14 @@ def country_name(rest: Image.Image, name: str, spot: CountrySpot, rings: list[li
     return CountryName(text, spot.xy, spot.px, brand.COUNTRY_OUT_FILL, spot.box, False, 0.0, 0.9, spot.rows)
 
 
+def offground_fill() -> tuple[int, int, int]:
+    """Freeze cycle 8 (maps16; c7 re-review, "ANDORRA reads as a neighbour"): a home name set off its own ground over
+    the land beside it (a microstate, R3) is set in the home's own colour, GOLD_LIGHT (its coast's inner edge, the
+    globe's home), not the neighbours' STONE_LT: beside SPAIN and FRANCE at their weight it read as a third neighbour,
+    only the leader and the fill saying otherwise. On its known ground like every name."""
+    return tuple(brand.GOLD_LIGHT[:3])   # type: ignore[return-value]
+
+
 def country_plates(rest: Image.Image, cn: CountryName) -> list[tuple[str, TextPlate]]:
     """The home name's plates: one, or (lander ruling, cycle 3) one a row for a name set on two rows."""
     if not cn.rows:
@@ -6626,7 +6634,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     # round 3 (ruling N10: every drop recorded): each name the base leaves out here, and why (recorded at the end,
     # once the framing is final, unless the close-up names it after all)
     base_drops: dict[str, str] = {t_: f"under the {brand.TEXT_CONTRAST}:1 gate where the base draws it, on its "
-                                      "deepest halo" for t_ in weak}
+                                      "known ground" for t_ in weak}
     if weak:
         base, labels = build(weak)
         rest = resting(base)
@@ -6654,7 +6662,8 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             log.info("Map: the base's name(s) %s give way to the home's neighbour(s) %s.", ", ".join(sorted(drop)),
                      ", ".join(missing_adj))
             for t_ in drop:   # round 3 (N10: Rome's HUNGARY gave way to VATICAN, unrecorded)
-                base_drops.setdefault(t_, "it gave way to the home's unnamed neighbour(s) " + ", ".join(missing_adj))
+                # c7 re-review (ledger wording): true whether or not the neighbour is named in the end
+                base_drops.setdefault(t_, "it made room for the home's neighbour(s) " + ", ".join(missing_adj))
             weak = set(weak) | drop
             base, labels = build(weak)
             rest = resting(base)
@@ -6683,7 +6692,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         cname = country_name(rest, c_text, spot, rings, home_site, land_f, anchor, lb, [column], words[:2], width, height,
                              ids)
         if cname is not None and offground:
-            cname = dataclasses.replace(cname, offground=True)
+            cname = dataclasses.replace(cname, offground=True, fill=offground_fill())
     # round 6 review: the neighbours the base leaves unnamed on the close-up, named on their own land in view
     # round 8: the names the frames draw that are still shown at rest count as named too (Zambia was named twice,
     # its frame-drawn name and a close-up name beside it)
@@ -6921,8 +6930,8 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                                                    anchor[1] + r_ar], fill=(*brand.GOLD, 46),
                                                   outline=(*brand.GOLD, 230), width=4)
         if label_boost("approx") <= 1.0:
-            label_plates.append(("approx", plan_text(ap_ground, ap_xy, "APPROX. LOCATION", f_ap, brand.STONE_LT, "ms",
-                                                     track=4, halo_px=21)))   # c7 M2: the least halo, from none
+            label_plates.append(("approx", on_known_ground(ap_ground, lambda g: plan_text(   # cycle 8: known ground
+                g, ap_xy, "APPROX. LOCATION", f_ap, brand.STONE_LT, "ms", track=4, halo_px=21), brand.STONE_LT)))
         else:
             # freeze cycle 7 (M1): under the gate on its delivered frame: the overlay-label rule's steps (a halo up to
             # the cap, INK type, the held INK plate), planned to its boost. The qualifier is part of the site's own
@@ -15407,7 +15416,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
             r_cname = country_name(rest, r_text, spot_r, rings_r, home_r, land_f, far[:2], far, taken_r, [], width,
                                    height, ids_r)
             if r_cname is not None and r_offground:
-                r_cname = dataclasses.replace(r_cname, offground=True)
+                r_cname = dataclasses.replace(r_cname, offground=True, fill=offground_fill())
         if r_cname is None:
             log.info("Route: no place names %s on the map.", r_text)
     r_cplates = country_plates(rest, r_cname) if r_cname is not None else []

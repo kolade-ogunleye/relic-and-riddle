@@ -157,3 +157,63 @@ def test_j2_a_teal_land_beside_a_navy_sea_is_refused():
         assert bool(probs) is bad, (land, probs)
         if bad:
             assert any("whatever the sea is" in p for p in probs), probs
+
+
+# ---- the c7 lander's test follow-ups, written against the mechanism that survives the redesign (REVIEW-maps-c7,
+# "Lander ruling on the round-3 re-review": the sea-with-no-place row, base names never dropped at a raised target,
+# N5, the APPROX plate)
+
+def test_followup_1_a_sea_in_view_with_no_place_for_its_name_writes_a_ledger_row(tmp_path, monkeypatch):
+    """Follow-up 1 (J5 / N10): a sea in view whose own water holds no place for its name is on the ledger with
+    WATER_NAME_RULE (here a thin gulf between the coast world's home and its Black Sea).
+    Revert: record_water_drops' loop runs over [] (`for name, why in []:`)."""
+    import json
+
+    from test_freeze_c7_maps import _coast, _map
+
+    from src import geo
+    _coast(monkeypatch, tmp_path)
+    data = json.loads(geo.MARINE_FILE.read_text(encoding="utf-8"))
+    ring = [[33.0, 42.2], [37.0, 42.2], [37.0, 42.32], [33.0, 42.32], [33.0, 42.2]]
+    data["features"].append({"type": "Feature", "properties": {"name": "Gulf of Thin", "name_en": "Gulf of Thin",
+                                                               "featurecla": "gulf", "scalerank": 3},
+                             "geometry": {"type": "Polygon", "coordinates": [ring]}})
+    geo.MARINE_FILE.write_text(json.dumps(data), encoding="utf-8")
+    geo.marine_polygons.cache_clear()
+    place = {"lat": 41.2, "lon": 35.0, "label": "Sinop", "country": "Turkey", "approximate": False}
+    _rec, lay, omitted, _f = _map(tmp_path, place, (1080, 1920), "thin", monkeypatch)
+    assert "Gulf of Thin" not in lay["water"], lay["water"]
+    rows = {o["omitted"]: o for o in omitted}
+    row = rows.get("the sea's name GULF OF THIN")
+    assert row is not None and row["rule"] == graphics.WATER_NAME_RULE, list(rows)
+
+
+def test_followup_2_no_label_is_ever_planned_at_a_raised_target():
+    """Follow-up 2 (J3), against the surviving mechanism: the delivered measure is a check. A short label's next
+    boost is math.inf (withheld, recorded) on its first shortfall, never a finite raise, so no base name (nor any
+    label) is dropped at a raised target: there is none.
+    Revert: next_boosts raising a short label to its shortfall (the cycle-7 body)."""
+    import math
+    short = {"neighbour_ROMANIA": (4.0, "video_platform", 4.4, None), "water_Black Sea": (4.2, "video", 5.0, 1),
+             "country": (4.3, "video_platform", 6.0, None)}
+    out = graphics.next_boosts({}, short)
+    assert all(v[0] == math.inf for v in out.values()), out
+    assert all(graphics.boosted_target(k, 4.8) in (4.8, math.inf) for k in out)
+
+
+def test_followup_4_the_approx_qualifier_short_on_its_check_takes_the_held_plate_at_the_gate(tmp_path, monkeypatch):
+    """Follow-up 4: the qualifier is essential (an area read as an exact place is false), so where its delivered check
+    withholds it (math.inf) it takes the held INK plate at the gate itself before the map is declined.
+    Revert: drop the plate-at-the-gate call after the first plan_label (the map is then declined)."""
+    import math
+
+    from test_freeze_c7_maps import _coast, _map
+    _coast(monkeypatch, tmp_path)
+    place = {"lat": 41.0, "lon": 35.0, "label": "Pontus", "country": "Turkey", "approximate": True, "matched": "region"}
+    token = graphics._LABEL_BOOST.set({"approx": (math.inf, 4.1, "video_platform", 1)})
+    try:
+        _rec, _lay, _om, _f = _map(tmp_path, place, (1080, 1920), "approx", monkeypatch)
+    finally:
+        graphics._LABEL_BOOST.reset(token)
+    st = __import__("json").loads((tmp_path / "approx.mp4.labels.json").read_text(encoding="utf-8"))
+    assert any(r["text"] == "APPROX. LOCATION" for r in st["labels"]), [r["text"] for r in st["labels"]]

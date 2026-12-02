@@ -807,8 +807,12 @@
   21.0,
   26.0
  ],
+ "masthead:_light_full_lift": [
+  53.33
+ ],
  "masthead:font_for": [
   50.0,
+  53.33,
   54.0,
   56.0,
   58.0,
@@ -821,6 +825,7 @@
  ],
  "masthead:group_width": [
   50.0,
+  53.33,
   54.0,
   56.0,
   58.0,
@@ -831,8 +836,20 @@
   67.0,
   68.0
  ],
+ "masthead:plan": [
+  53.33
+ ],
+ "masthead:plan_at": [
+  53.33
+ ],
+ "masthead:plan_at.mk": [
+  53.33
+ ],
  "masthead:plan_on.at": [
   67.0
+ ],
+ "masthead:stack_pitch": [
+  53.33
  ],
  "multi_format:MultiFormatGenerator._deck_heading_tier": [
   100.0

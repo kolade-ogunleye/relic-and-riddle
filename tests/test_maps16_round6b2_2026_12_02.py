@@ -83,6 +83,29 @@ def test_a_two_row_name_plate_is_one_rounded_shape_not_stepped() -> None:
     assert top[0] <= min(stepped[0][0], stepped[1][0]) and top[2] >= max(stepped[0][2], stepped[1][2])
 
 
+def test_a_two_row_map_name_through_place_plate_set_is_one_plate_not_stepped() -> None:
+    """Re-review R5 (lander ruling, 2026-12-02): F5 guarded where the map draws it. A two-row site name of different
+    row widths, planned by place_plate_set on a ground only a held plate holds (black and white 8 px squares), gives
+    one plate box per row with equal x-extents, the bands meeting: one rounded shape.
+    Revert: place_plate_set's "one_plate" set to False (each row its own width) fails it."""
+    from PIL import Image
+
+    from src import brand
+    from src.graphics import get_font
+    rng = np.random.default_rng(7)
+    squares = rng.integers(0, 2, (H // 8, W // 8)).astype(np.uint8) * 255
+    ground = Image.fromarray(np.kron(squares, np.ones((8, 8), np.uint8))).convert("RGB")
+    font = get_font(brand.TEXT_FONT, 36, weight=700)
+    rows = [((540, 900), "KAILASA TEMPLE,", font, "ms"), ((540, 950), "ELLORA CAVES", font, "ms")]
+    assert abs(font.getlength(rows[0][1]) - font.getlength(rows[1][1])) > 20   # the rows differ in width
+    (plates,) = graphics.place_plate_set(ground, [rows])
+    boxes = [p.backing.parent.box for p in plates if getattr(p, "backing", None) is not None]
+    assert len(boxes) == 2, [p.text for p in plates]   # one held plate box per row
+    top, bottom = boxes
+    assert (top[0], top[2]) == (bottom[0], bottom[2]), (top, bottom)
+    assert top[3] == bottom[1], (top, bottom)
+
+
 def test_the_one_plate_still_keeps_off_its_marker() -> None:
     """F4 stays binding: a keep_off box beside the shorter row still cuts that row's band back."""
     top, bottom = _two_row_plate(True)

@@ -28,6 +28,7 @@ def test_an_untagged_site_added_to_a_panel_surface_module_is_listed(tmp_path, mo
     src = tmp_path / "src"
     src.mkdir()
     (src / "graphics.py").write_text(
+        "from PIL import Image, ImageDraw\n"
         "def new_label(d, t):\n"
         "    f = get_font(brand.TEXT_FONT, 31, weight=600)\n"
         "    g = fit_text(d, t, brand.TEXT_FONT, 40, 300, 2, 30)\n"
@@ -35,14 +36,49 @@ def test_an_untagged_site_added_to_a_panel_surface_module_is_listed(tmp_path, mo
         "    k = get_font(brand.TEXT_FONT, 31, role='headline')\n"
         "    return f, g, h, k\n", encoding="utf-8", newline="\n")
     (src / "design_cards.py").write_text(
+        "from PIL import ImageDraw\n"
         "def compose(card):\n"
         "    card.text('x', 'X', brand.TEXT_FONT, 800, 40, (1, 2, 3), 0, 0, ('static',), 'kicker')\n",
         encoding="utf-8", newline="\n")
     monkeypatch.setattr(font_role_sites, "_vocabulary", lambda _tree: {"label", "kicker"})
     untagged, bad = font_role_sites.scan(tmp_path)
     assert sorted((m, line, callee) for m, line, _f, callee in untagged) == [
-        ("design_cards", 2, "text"), ("graphics", 2, "get_font"), ("graphics", 3, "fit_text")]
-    assert bad == [("graphics", 5, "headline")]
+        ("design_cards", 3, "text"), ("graphics", 3, "get_font"), ("graphics", 4, "fit_text")]
+    assert bad == [("graphics", 6, "headline")]
+
+
+def test_a_raw_pil_font_in_a_drawing_module_is_listed_and_modules_are_derived(tmp_path, monkeypatch):
+    """Round 11b, ruling R7 (the reviewer's mutation, RR/mut_lister): a raw ImageFont.truetype appended to the real
+    end_card.py is listed beside an untagged get_font; a NEW module that draws is scanned without being listed
+    anywhere; a module that never draws is not scanned."""
+    src = tmp_path / "src"
+    src.mkdir()
+    end_card = (ROOT / "src" / "end_card.py").read_text(encoding="utf-8")
+    probes = ("\n\ndef _rr_probe_a(d, text):\n"
+              "    from PIL import ImageFont\n"
+              "    f = ImageFont.truetype(\"fonts/x.ttf\", 37)\n"
+              "    d.text((0, 0), text, font=f)\n"
+              "\n\ndef _rr_probe_b(d, text):\n"
+              "    from .typography import get_font\n"
+              "    d.text((0, 0), text, font=get_font(\"display\", 37))\n")
+    (src / "end_card.py").write_text(end_card + probes, encoding="utf-8", newline="\n")
+    (src / "new_surface.py").write_text(
+        "from PIL import ImageDraw\n"
+        "from PIL.ImageFont import FreeTypeFont as F\n"
+        "def draw(im, t):\n"
+        "    ImageDraw.Draw(im).text((0, 0), t, font=F('x.ttf', 41))\n"
+        "    return get_font('x', 41)\n", encoding="utf-8", newline="\n")
+    (src / "helper_only.py").write_text(
+        "def draw(d, t):\n"
+        "    draw_run(d, (0, 0), t, get_font('x', 43), (1, 2, 3))\n", encoding="utf-8", newline="\n")
+    (src / "no_canvas.py").write_text("def size():\n    return get_font('x', 45)\n", encoding="utf-8", newline="\n")
+    monkeypatch.setattr(font_role_sites, "_vocabulary", lambda _tree: set(font_role_sites.LIBASS))
+    assert font_role_sites.canvas_modules(tmp_path) == ["end_card", "helper_only", "new_surface"]
+    untagged, _bad = font_role_sites.scan(tmp_path)
+    n = end_card.count("\n")
+    assert sorted((m, line, callee) for m, line, _f, callee in untagged) == [
+        ("end_card", n + 5, "truetype"), ("end_card", n + 11, "get_font"), ("helper_only", 2, "get_font"),
+        ("new_surface", 4, "F"), ("new_surface", 5, "get_font")]
 
 
 def test_a_draw_records_its_role_size_canvas_colour_and_site():

@@ -43,3 +43,89 @@ def test_the_story_sequence_puts_the_withheld_body_on_the_runs_ledger():
     from src import multi_format as mf
     src = inspect.getsource(mf.MultiFormatGenerator.generate_story_sequence)
     assert "record_story_body_withheld(script_payload, i + 1, lay)" in src
+
+
+# ---------------------------------------------------------------- item 1: two band tops per ratio, by construction
+GEN_CARD_ONE = {"heading": "Global heritage", "body": "Named one of the top hundred heritage sites in 2022."}
+
+
+def _deck_slide(tmp_path, archetype, card, facebook=False):
+    from src.multi_format import MultiFormatGenerator
+    sr.clear_cache()
+    p = _photo(tmp_path)
+    return MultiFormatGenerator()._render_carousel_slide(archetype, p, p, card, 3, 7, {}, "", facebook,
+                                                          subject="SUBJECT")
+
+
+def _top(lay):
+    return min(b[1] for b in lay.meta["layout_record"]["text_boxes"] if b[1] > 300)
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("archetype", ["immersive", "editorial_split"])
+@pytest.mark.parametrize("facebook", [False, True])
+def test_a_one_line_slide_takes_the_second_band_position_with_no_empty_ink_band(tmp_path, archetype, facebook):
+    # Richat s06 (immersive, zoned) and Nazca s05 (editorial split): a one-line heading's kicker line sits 8 px under
+    # the second position; the photograph stood at the first over an empty ink band (a third band top)
+    from src.multi_format import MultiFormatGenerator as G
+    px = G._px(1440)
+    _im, lay = _deck_slide(tmp_path, archetype, GEN_CARD_ONE, facebook)
+    z = lay.meta["zones"]
+    first = px(G.SPLIT_PHOTO_H_FB if facebook else G.SPLIT_PHOTO_H)
+    assert z["mode"] in ("zoned", "split") and z["fallback"] is None
+    assert z["band_top"] == first + px(G.ZONE_STEP)
+    # the type under the band edge as on a two-line slide at the first (IG kicker 9 px under; the Facebook copy's
+    # shorter photograph, ruled 747/927, keeps its type on the same lines, SPLIT_PHOTO_H - SPLIT_PHOTO_H_FB lower)
+    assert 0 <= _top(lay) - z["band_top"] <= px(48) + px(G.SPLIT_PHOTO_H) - first
+
+
+def test_a_body_longer_than_the_frame_lifts_the_band_to_the_other_kicker_line(tmp_path):
+    # Aswan s04: a four-line body under a one-line heading lifted the band by its overflow (kicker 1025, between the
+    # deck's two kicker lines); the lift is whole display-line pitches, so the kicker lands on the two-line frame's
+    from src.multi_format import MultiFormatGenerator as G
+    long = dict(GEN_CARD_ONE, body="Surveys place the completed length between roughly 137 and 138 feet, drawn to "
+                                   "scale beside the Statue of Liberty, ground to torch tip, as the quarry shows it.")
+    _im, two = _deck_slide(tmp_path, "editorial_split", {"heading": "Unmatched weight of stone",
+                                                          "body": "Calculations range from 1,090 tonnes."})
+    (tmp_path / "b").mkdir()
+    _im, lay = _deck_slide(tmp_path / "b", "editorial_split", long)
+    b = lay.meta["baselines"]
+    assert b.get("lift") == 1 and two.meta["baselines"]["heading_lines"] == 2
+    assert b["kicker"] == two.meta["baselines"]["kicker"]
+    assert lay.meta["zones"]["band_top"] == G._px(1440)(G.SPLIT_PHOTO_H)
+
+
+# ---------------------------------------------------------------- item 2: the photo window's top edge
+def _hard_rows(im, y0=40, y1=900):
+    import numpy as np
+    a = np.asarray(im.convert("L"), np.float32)
+    frac = (np.abs(np.diff(a, axis=0)) > 30).mean(axis=1)
+    return [y for y in range(y0, y1) if frac[y] >= 0.8]
+
+
+def test_a_facebook_interior_photo_window_starts_at_the_canvas_top(tmp_path):
+    # Richat FB 03-07: no masthead on a Facebook interior slide, yet its window started under the masthead's box (y 151)
+    # on a hard full-width edge under an empty ink band
+    im, lay = _deck_slide(tmp_path, "editorial_split", GEN_CARD_ONE, facebook=True)
+    assert lay.meta["layout_record"]["photo"]["out_box"][1] == 0
+    assert _hard_rows(im) == []
+
+
+def test_an_instagram_window_under_the_masthead_fades_in_from_the_band_ink(tmp_path):
+    # Aswan IG 07: a bright photograph under the masthead's ink band started on a hard edge; it fades in over the keep
+    # margin above the held subject
+    import numpy as np
+    from PIL import Image
+
+    from src.multi_format import MultiFormatGenerator
+    sr.clear_cache()
+    folder = tmp_path / "topic"
+    folder.mkdir()
+    Image.fromarray(np.full((1200, 2000, 3), 235, np.uint8)).save(folder / "p.jpg")
+    im, lay = MultiFormatGenerator()._render_carousel_slide("editorial_split", folder / "p.jpg", folder / "p.jpg",
+                                                            GEN_CARD_ONE, 3, 7, {}, "", False, subject="SUBJECT")
+    top = int(lay.meta["layout_record"]["photo"]["out_box"][1])
+    assert top > 0
+    assert _hard_rows(im) == []

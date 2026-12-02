@@ -41,6 +41,7 @@ from .heading import (
     set_heading,
 )
 from .typography import (
+    font_tag,
     LayoutError,
     role_font,
     TextFitError,
@@ -496,7 +497,7 @@ def story_title_px(slides: list[dict[str, Any]], tight: bool = False, poll: dict
         if not fields:
             continue
         one = next((sz for sz in steps
-                    if all(d.textlength(t, font=get_font(brand.DISPLAY_FONT, sz)) <= STORY_TITLE_W for t in fields)),
+                    if all(d.textlength(t, font=get_font(brand.DISPLAY_FONT, sz, role='display_xl')) <= STORY_TITLE_W for t in fields)),
                    None)
         sizes.append(one or design)
     return max(floor, min(sizes)) if sizes else design
@@ -1098,7 +1099,7 @@ def story_body_lines(body: str, asks_poll: bool = False) -> int:
     if not body.strip():
         return 0
     d = ImageDraw.Draw(Image.new("RGB", (8, 8)))
-    return len(wrap_text(d, " ".join(body.split()), get_font(brand.TEXT_FONT, STORY_BODY_PX), story_body_width()))
+    return len(wrap_text(d, " ".join(body.split()), get_font(brand.TEXT_FONT, STORY_BODY_PX, role='body'), story_body_width()))
 
 
 _AUXILIARY = re.compile(r"^(?:would|will|do|does|did|is|are|was|were|can|could|should|shall|have|has|had|may|might|"
@@ -1674,16 +1675,16 @@ class MultiFormatGenerator:
         # size in balanced lines. The reveal frame with a measured figure is set as the covers' monument instead:
         # the figure huge in gold, its unit (and what the line says of it) under it, the other line as the title.
         k_px = 34 if tight else round(type_px("kicker", "tall"))
-        font_k = get_font(brand.TEXT_FONT, k_px, weight=tok("kicker.weight"))
+        font_k = get_font(brand.TEXT_FONT, k_px, weight=tok("kicker.weight"), role='kicker')
         while kicker and kicker_width(kicker, font_k) > max_w and font_k.size > 24:
-            font_k = get_font(brand.TEXT_FONT, font_k.size - 2, weight=tok("kicker.weight"))
+            font_k = get_font(brand.TEXT_FONT, font_k.size - 2, weight=tok("kicker.weight"), role='kicker')
         kicker, k_short = _fit_kicker(kicker, font_k, max_w)
         cap_k = cap_height(font_k)
         k_gap = kicker_gap(font_k.size)                           # F20: the one kicker gap
         hero = story_figure(l1, l2) if i == 1 and not asks_poll else None
         b_step = round(STORY_BODY_PX * brand_system.SPEC["lead.body"])
         b_gap = round(STORY_BODY_PX * tok("band.body_gap_tall"))  # title's last baseline to the body's first (F3)
-        font_p = get_font(brand.TEXT_FONT, 32 if tight else 36, weight=800)
+        font_p = get_font(brand.TEXT_FONT, 32 if tight else 36, weight=800, role='label')
         pointer = i == 0   # the hook frame carries the pointer (operator reversal, 2026-11-28)
         sticker = STORY_STICKER_H if asks_poll else 0
         room = text_floor - (sy0 + 30)                           # the height the whole block may take
@@ -1694,16 +1695,16 @@ class MultiFormatGenerator:
             """(rows, height) of the title at `size`: rows of (name, baseline offset from the title's top, text,
             font, fill, x offset). `fig_from`: the reveal figure's first step tried (STORY_FIGURE_STEPS[fig_from:])."""
             out, y = [], 0
-            f = get_font(brand.DISPLAY_FONT, size)
+            f = get_font(brand.DISPLAY_FONT, size, role='display_xl')
 
             def field_rows(name: str, text: str, gold: bool) -> None:
                 """One title field set by the engine at the Story's one size: one line, else a valid break (before a
                 stop word, no lone-word row); `gold`: the payoff field, gold but for the function words that open it."""
                 nonlocal y
-                form = set_field(text, lambda t, sz: d.textlength(t, font=get_font(brand.DISPLAY_FONT, sz)),
+                form = set_field(text, lambda t, sz: d.textlength(t, font=get_font(brand.DISPLAY_FONT, sz, role='display_xl')),
                                  title_w[0] if wrap else 10 ** 6, size, max_lines=2 if wrap else 1)
                 if form is None and wrap:   # the break gives way before the size (a lone row, recorded), never under
-                    form = set_heading(text, lambda t, sz: d.textlength(t, font=get_font(brand.DISPLAY_FONT, sz)),
+                    form = set_heading(text, lambda t, sz: d.textlength(t, font=get_font(brand.DISPLAY_FONT, sz, role='display_xl')),
                                        title_w[0], (size,), max_lines=1, locked_lines=2, balance_min=0.0)
                 if form is None:   # no break at this size: the field on one line (fits() then refuses it)
                     form = Form(tuple(text.split()), (), size, 0)
@@ -1793,7 +1794,7 @@ class MultiFormatGenerator:
         # title is never set under heading.story_floor (the old last resort drew 12 of 144 real frames wrapped at
         # 106 / 112). A frame no legal form holds is refused (QF-23), never drawn under a floor.
         trials += [(round(sz), False) for sz in brand_system.display_steps("tall", t_min) if round(sz) < t_size]
-        f_body = get_font(brand.TEXT_FONT, STORY_BODY_PX, weight=STORY_BODY_WEIGHT)
+        f_body = get_font(brand.TEXT_FONT, STORY_BODY_PX, weight=STORY_BODY_WEIGHT, role='body')
         n_body = len(wrap_text(d, " ".join(body.split()), f_body, max_w)) if body.strip() else 0
 
         def choose(sticker_h: int, lines: int):
@@ -1838,8 +1839,8 @@ class MultiFormatGenerator:
         t_rows, t_height = title_plan(size, wrap, fig_from)
         s1 = s2 = False
         if not fits((t_rows, t_height)):   # even the floor does not fit: one line each, whole or refused (QF-23)
-            l1, font_t, s1 = fit_line(d, l1, brand.DISPLAY_FONT, t_min, title_w[0], t_min)
-            l2, _, s2 = fit_line(d, l2, brand.DISPLAY_FONT, t_min, title_w[0], t_min)
+            l1, font_t, s1 = fit_line(d, l1, brand.DISPLAY_FONT, t_min, title_w[0], t_min, role='display_xl')
+            l2, _, s2 = fit_line(d, l2, brand.DISPLAY_FONT, t_min, title_w[0], t_min, role='display_xl')
             hero = None
             ct = cap_height(font_t)
             b1 = ct + accent_rise(d, l1, font_t)                       # lane D cycle 3: accents keep the gaps
@@ -1848,17 +1849,17 @@ class MultiFormatGenerator:
                                    brand.GOLD, 0)) if r[2]]
             t_height = t_rows[-1][1] if t_rows else 0
         n_room = max(1, (room - fixed - t_height - b_gap - 16) // b_step + 1)   # 16: the last line's descenders
-        body_lines, font_b, b_short = [], get_font(brand.TEXT_FONT, STORY_BODY_PX, weight=STORY_BODY_WEIGHT), False
+        body_lines, font_b, b_short = [], get_font(brand.TEXT_FONT, STORY_BODY_PX, weight=STORY_BODY_WEIGHT, role='body'), False
         # Never smaller than its design size (operator, 2026-10-25). The script stage keeps each body within three
         # lines at this size (story_body_lines); a longer one takes more lines while the box has room, and the frame
         # is refused when it has none (QF-23: TextFitError, never cut at a sentence or a word).
         if body.strip():
             body_lines, font_b, b_short = probe_text(d, body, brand.TEXT_FONT, STORY_BODY_PX, max_w, STORY_BODY_LINES,
-                                                   STORY_BODY_PX, quiet=True, weight=STORY_BODY_WEIGHT)
+                                                   STORY_BODY_PX, quiet=True, weight=STORY_BODY_WEIGHT, role='body')
             if b_short:
                 body_lines, font_b, b_short = fit_text(d, body, brand.TEXT_FONT, STORY_BODY_PX, max_w,
                                                        max(STORY_BODY_LINES, n_room), STORY_BODY_PX,
-                                                       weight=STORY_BODY_WEIGHT)
+                                                       weight=STORY_BODY_WEIGHT, role='body')
         lay.shortened = [n for n, short in (("kicker", k_short), ("title_1", s1), ("title_2", s2), ("body", b_short)) if short]
 
         # Baselines, relative to the block's top.
@@ -2028,7 +2029,7 @@ class MultiFormatGenerator:
         fit = probe_text if trial else fit_text
         lines, font, short = fit(d, text, family, size, round(width / getattr(px, "s", 1.0)), max_lines,
                                       min_size, **kw)
-        return lines, get_font(family, getattr(px, "exact", px)(font.size)), short
+        return lines, get_font(family, getattr(px, "exact", px)(font.size), role=font_tag(font)), short
 
     # The share of a full-bleed slide's height its photograph shows clear above the text stack, per archetype (the
     # stack stands on fixed baselines; measured on the dev runs' recorded layouts, the highest text top of each:
@@ -2447,14 +2448,14 @@ class MultiFormatGenerator:
         lines = self.BODY_LINES_TWO_LINE_FRAME if two else self.BODY_LINES_ONE_LINE_FRAME
         first_body = last - (lines - 1) * step
         top = self._deck_size()   # the deck's one content size (SYS-D-5): its cap and pitch set the frame
-        h = get_font(brand.DISPLAY_FONT, fx(top))
+        h = get_font(brand.DISPLAY_FONT, fx(top), role='display_l')
         h_last = first_body - round(b_size * tok("band.body_gap"))
         hb = h_last
         if two:
             # The second heading line at the design size (round 3: at its floor the two-line "IMPACT THEORY /
             # DISPROVED" missed the frame by a few px and dropped to bottom-aligned); both copies since lane D cycle 2.
             second = top
-            hb = h_last - round(cap_height(get_font(brand.DISPLAY_FONT, fx(second))) * brand_system.SPEC["lead.display"])
+            hb = h_last - round(cap_height(get_font(brand.DISPLAY_FONT, fx(second), role='display_l')) * brand_system.SPEC["lead.display"])
         k_size = fx(type_px("kicker", "carousel") * 3 / 4)
         return {"kicker": hb - cap_height(h) - kicker_gap(k_size), "heading": hb, "heading_last": h_last,
                 "first_body": first_body, "heading_lines": 2 if two else 1}
@@ -2497,7 +2498,7 @@ class MultiFormatGenerator:
                     if archetype in self.NON_CONTENT_ARCHETYPES:
                         continue
                     heading = typeset(clean(card.get("heading") or "")).upper()
-                    heading = " ".join(drawable(heading, get_font(brand.DISPLAY_FONT, 100)).split())
+                    heading = " ".join(drawable(heading, get_font(brand.DISPLAY_FONT, 100, role='display_l')).split())
                     if not heading.strip():
                         continue
                     try:
@@ -2592,7 +2593,7 @@ class MultiFormatGenerator:
         w = width
         while w >= px(420):
             got = self._fit_text(d, body, brand.TEXT_FONT, int(size), w, max_lines, int(min(floor, size)), px=px,
-                                 quiet=True, trial=True)
+                                 quiet=True, trial=True, role='body')
             lines, _, short = got
             first = first or got
             measure_ok = all(len(ln) <= self.BODY_MEASURE for ln in lines)
@@ -2604,13 +2605,13 @@ class MultiFormatGenerator:
             w -= px(16)
         chosen = chosen or fallback or first
         if chosen[2] and not trial:   # shortened even so: fitted once more at the full measure, logged
-            return self._fit_text(d, body, brand.TEXT_FONT, int(size), width, max_lines, int(min(floor, size)), px=px)
+            return self._fit_text(d, body, brand.TEXT_FONT, int(size), width, max_lines, int(min(floor, size)), px=px, role='body')
         lines, font, short = chosen
         if short or len(lines) < 2:
             return chosen
         from . import line_policy
         s = getattr(px, "s", 1.0)
-        design = get_font(brand.TEXT_FONT, int(size))                 # planned on the design canvas, like _fit_text
+        design = get_font(brand.TEXT_FONT, int(size), role='body')                 # planned on the design canvas, like _fit_text
         better = line_policy.set_lines(" ".join(body.split()), lambda t: d.textlength(t, font=design),
                                        round(width / s), max_lines, self.BODY_MEASURE)
         if (better and " ".join(better).split() == " ".join(lines).split()
@@ -2631,7 +2632,7 @@ class MultiFormatGenerator:
 
         def measure(line: str, size: float) -> float:
             if size not in fonts:
-                fonts[size] = get_font(brand.DISPLAY_FONT, size)
+                fonts[size] = get_font(brand.DISPLAY_FONT, size, role='display_l')
             return d.textlength(line, font=fonts[size])
 
         design = {k: round(v * 3 / 4, 2) for k, v in brand_system.TYPE["carousel"].items() if v}
@@ -2676,7 +2677,7 @@ class MultiFormatGenerator:
             form = set_heading(heading, measure, design_w, (fallback["display_m"],), extra_lines=3,
                                last_resort_floor=round(fallback["display_m"] * 0.9), final_floor=fallback["display_m"] * 0.6)
         if form is None:
-            raise TextFitError(heading, [heading], get_font(brand.DISPLAY_FONT, h_spec[0]), int(design_w), 2)
+            raise TextFitError(heading, [heading], get_font(brand.DISPLAY_FONT, h_spec[0], role='display_l'), int(design_w), 2)
         role = ("display_xl" if two_tone is True and h_spec[0] >= design["display_xl"]
                 else "display_l" if content else "display_m")
         canvas_px = getattr(px, "exact", px)(form.size)
@@ -2798,7 +2799,7 @@ class MultiFormatGenerator:
                     fs, fu, stacked, declared = f_num, f_unit, halves, "figure.long_span"
                     break
             if fs is None:
-                raise TextFitError(stat, [stat], get_font(brand.DISPLAY_FONT, fx(225)), int(width), 1)
+                raise TextFitError(stat, [stat], get_font(brand.DISPLAY_FONT, fx(225), role='figure'), int(width), 1)
             size = fs.size / getattr(px, "s", 1.0)   # design px (the hedge's size and the gaps below read it)
             gold = figure_colour()
             if hedge:
@@ -2849,7 +2850,7 @@ class MultiFormatGenerator:
         # slide at display_l, else its one fallback tier; a two-line break goes before a stop word. A cover lockup's
         # payoff run is gold on one line or two; an interior heading is bone but for a stated quantity.
         # what no bundled face draws (an emoji) is stripped before the engine sets the line (as _text did: 2026-10-29)
-        heading = " ".join(drawable(heading, get_font(brand.DISPLAY_FONT, 100)).split())
+        heading = " ".join(drawable(heading, get_font(brand.DISPLAY_FONT, 100, role='display_m')).split())
         form, font_h = (self._set_heading(d, px, heading, width, two_tone, scale, h_spec, facebook_heading)
                         if heading.strip() else (None, None))
         _render_state.heading_form = form
@@ -2958,7 +2959,7 @@ class MultiFormatGenerator:
                 spec = (getattr(_render_state, "tile_px", None) or self._deck_size(),)
                 # the gap is to the heading's highest ink: an accented capital ("ÇATALHÖYÜK") rises above the cap line
                 ink_top = min(ink(r, shift, 1) for r in heads if r["y"] + shift == first)
-                cap_top = first - cap_height(get_font(brand.DISPLAY_FONT, px.exact(spec[0])))
+                cap_top = first - cap_height(get_font(brand.DISPLAY_FONT, px.exact(spec[0]), role='display_l'))
                 # only a real rise moves it (an accent, 2 px or more): a capital's 1 px antialiasing overshoot keeps
                 # the deck's shared kicker line (_content_frame), so a deck keeps its two kicker positions
                 kb = (min(cap_top, ink_top) if ink_top < cap_top - 1 else cap_top) - kicker_gap(kick["font"].size)
@@ -3278,10 +3279,10 @@ class MultiFormatGenerator:
             # carousel body, its one fallback), never 36 x the stack's scale fitted down to 28
             share_px = self.BODY_SPEC[0] if scale >= 1.0 else self.BODY_SPEC[1]
             lines, f_share, sh_short = self._fit_text(d, share, brand.TEXT_FONT, share_px, width, 2, share_px, px=px,
-                                                      weight=SHARE_WEIGHT)
+                                                      weight=SHARE_WEIGHT, role='body')
             # Round 4 (2026-11-02): the ask one weight above the question (SHARE_WEIGHT), a second voice, and
             # a full body line of air above its gold rule (at one weight and 46 px the two read as one block).
-            f_share = get_font(brand.TEXT_FONT, f_share.size, weight=SHARE_WEIGHT)
+            f_share = get_font(brand.TEXT_FONT, f_share.size, weight=SHARE_WEIGHT, role='body')
             # Its break as the body's (round 4 review): never a line ending on "a" or "and" where another fits.
             lines = even_rag(d, lines, f_share, width, max([self.BODY_MEASURE] + [len(ln) for ln in lines]))
             if sh_short and lay is not None and "share" not in lay.shortened:
@@ -3550,7 +3551,7 @@ class MultiFormatGenerator:
                      protected=[("instagram_counter", self._ig_counter(cw))])
         lay.plates = {}
         px = self._px(cw)
-        f_small = get_font(brand.TEXT_FONT, px.exact(28))
+        f_small = get_font(brand.TEXT_FONT, px.exact(28), role='label')
         if archetype == "cover":
             im = self._render_cover(photo, card, cw, chh, lay=lay, tight=tight)
         elif archetype == "immersive":
@@ -4968,7 +4969,7 @@ def story_credit_fit(d, lines: list[str], width: int | None = None, probe: bool 
     sizes = [(c_px, False) for c_px in range(STORY_CREDIT_PX, STORY_CREDIT_MIN_PX - 1, -2)] + [(STORY_CREDIT_MIN_PX, True)]
     for c_px, broken in sizes:
         # the credit's lines in one face (QF-94): a fallback face for all of them when one needs it
-        base = get_font(brand.DATA_FONT, c_px, weight=_credit_weight())   # freeze cycle 4: the credit token
+        base = get_font(brand.DATA_FONT, c_px, weight=_credit_weight(), role='credit')   # freeze cycle 4: the credit token
         font_c = choose_face("\n".join(lines), base) if probe else field_font("\n".join(lines), base)
         if font_c is None:
             raise GlyphRefused("\n".join(lines), Path(str(base.path)).name, "")

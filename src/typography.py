@@ -153,6 +153,17 @@ def font_role(font) -> str | None:
     return got[0] if got else None
 
 
+def font_tag(font) -> str | None:
+    """Round 7 (lander ruling F5): the type role a font carries, made by role_font or tagged at its get_font site
+    (a fallback face: the font its field asked for), else None. A font refitted from another (another size of the
+    same field) is tagged with this, so it keeps its caller's role."""
+    for f in (font, getattr(font, "_rr_brand_font", None)):
+        got = font_role(f) or getattr(f, "_rr_tag", None)
+        if got:
+            return got
+    return None
+
+
 # No emoji in rendered art (the binding gates): Montserrat has none for emoji or their variation selector, so a
 # writer's emoji at the end of the carousel's closing line was drawn as two empty boxes, "□□" (production carousel,
 # 2026-10-29). Pictographs, dingbats, flags, the joiner and the variation selectors are removed wherever art text is
@@ -196,14 +207,15 @@ def text_size(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont
     return bb[2] - bb[0], bb[3] - bb[1]
 
 
-def fit_font(draw: ImageDraw.ImageDraw, text: str, name: str, size: int, max_width: int, min_size: int) -> ImageFont.FreeTypeFont:
+def fit_font(draw: ImageDraw.ImageDraw, text: str, name: str, size: int, max_width: int, min_size: int,
+             role: Optional[str] = None) -> ImageFont.FreeTypeFont:
     """Largest font <= size (down to min_size, the floor itself always tried) at which `text`'s DRAWN ink fits
     `max_width` on one line; TextFitError when not even the floor does (measure sweep r7 #8: the floor font came
     back regardless, and a live label drew 896 px of ink in a 546 px room, outside the Reel safe zone). A fit never
     hands back a font that overflows its room: the caller's surface is refused (LayoutError) instead."""
     font = None
     for s in list(range(size, min_size - 1, -2)) + ([min_size] if (size - min_size) % 2 else []) or [min_size]:
-        font = get_font(name, s)
+        font = get_font(name, s, role=role)
         if text_size(draw, text, font)[0] <= max_width:
             return font
     raise TextFitError(text, [text], font, max_width, 1)
@@ -371,13 +383,13 @@ def fit_lines(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont
     ratio = FIT_MIN_RATIO if min_ratio is None else min_ratio  # 1.0: never smaller (Story body, 2026-10-25)
     sizes = [font.size] + ([s for s in range(font.size - 2, int(font.size * ratio) - 1, -2)] if name else [])
     for size in sizes:
-        f = field_face(text, font if size == font.size else get_font(name, size))   # one face for the field
+        f = field_face(text, font if size == font.size else get_font(name, size, role=font_tag(font)))   # one face
         lines = wrap_text(draw, text, f, max_width)
         if len(lines) <= max_lines and all(line_width(draw, line, f) <= max_width for line in lines):
             if size != font.size:
                 _log.info("Text set at %dpx instead of %dpx to fit %d lines: %.60s", size, font.size, max_lines, text)
             return (balanced_wrap(draw, text, f, max_width) if len(lines) > 1 else lines), f
-    f = field_face(text, font if len(sizes) == 1 else get_font(name, sizes[-1]))
+    f = field_face(text, font if len(sizes) == 1 else get_font(name, sizes[-1], role=font_tag(font)))
     raise TextFitError(text, wrap_text(draw, text, f, max_width), f, max_width, max_lines)
 
 
@@ -412,7 +424,8 @@ def _wrap_fits(draw, text, font, max_width, stroke):
 
 def fit_text(draw: ImageDraw.ImageDraw, text: str, name: str, size: int, max_width: int, max_lines: int,
              min_size: int, stroke: int = 0, sentences: bool = True, weight: Optional[int] = None,
-             quiet: bool = False, balance: bool = True) -> Tuple[List[str], ImageFont.FreeTypeFont, bool]:
+             quiet: bool = False, balance: bool = True, role: Optional[str] = None
+             ) -> Tuple[List[str], ImageFont.FreeTypeFont, bool]:
     """Text fitted to a box with the font's real metrics (the shaped run: kerning and the default OpenType
     features, font_engine), so it can never run past the box (still-layout audit, 2026-10-28: a Story body cut at
     "35 meshing", a cover tagline missing). In order: wrap at the design size; step the size down by 2 px to
@@ -423,10 +436,10 @@ def fit_text(draw: ImageDraw.ImageDraw, text: str, name: str, size: int, max_wid
     2026-10-29) and a figure never breaks from its unit (glue)."""
     text = drawable(" ".join((text or "").split()), name)
     if not text:
-        return [], get_font(name, size, weight=weight), False
+        return [], get_font(name, size, weight=weight, role=role), False
     font = lines = None
     for s in list(range(size, min_size - 1, -2)) + ([min_size] if (size - min_size) % 2 else []) or [min_size]:
-        font = field_face(text, get_font(name, s, weight=weight))      # one face for the whole field (QF-94)
+        font = field_face(text, get_font(name, s, weight=weight, role=role))   # one face for the whole field (QF-94)
         lines, ok = _wrap_fits(draw, text, font, max_width, stroke)
         if ok and len(lines) <= max_lines:
             if s != size and not quiet:
@@ -448,10 +461,11 @@ def probe_text(*args, **kwargs) -> Tuple[List[str], ImageFont.FreeTypeFont, bool
 
 
 def fit_line(draw: ImageDraw.ImageDraw, text: str, name: str, size: int, max_width: int, min_size: int,
-             stroke: int = 0, quiet: bool = False) -> Tuple[str, ImageFont.FreeTypeFont, bool]:
+             stroke: int = 0, quiet: bool = False, role: Optional[str] = None) -> Tuple[str, ImageFont.FreeTypeFont, bool]:
     """One line that fits `max_width` (fit_font returned its floor size even when the text still overflowed):
     (text, font, False), else TextFitError (fit_text)."""
-    lines, font, short = fit_text(draw, text, name, size, max_width, 1, min_size, stroke=stroke, sentences=False, quiet=quiet)
+    lines, font, short = fit_text(draw, text, name, size, max_width, 1, min_size, stroke=stroke, sentences=False, quiet=quiet,
+                                  role=role)
     return (lines[0] if lines else ""), font, short
 
 

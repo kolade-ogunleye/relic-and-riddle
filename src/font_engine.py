@@ -20,6 +20,7 @@ import io
 import json
 import logging
 import math
+import sys
 import threading
 import unicodedata
 from contextlib import contextmanager
@@ -182,10 +183,13 @@ def _record_draw(font, text: str, got) -> None:
     rows = getattr(_DRAWS, "rows", None)
     if rows is None:
         return
-    role = getattr(font, "_rr_role", None)
-    row = {"text": text, "role": role[0] if role else getattr(font, "_rr_tag", None),
+    asked = brand_font(font)   # a fallback face (QF-94) draws for the font its field asked for, and keeps its role
+    role = getattr(font, "_rr_role", None) or getattr(asked, "_rr_role", None)
+    canvas, fill, site = _draw_context()
+    row = {"text": text, "role": role[0] if role else (getattr(font, "_rr_tag", None) or getattr(asked, "_rr_tag", None)),
            "face": str(getattr(font, "_rr_family", "") or ""),
-           "px": round(float(getattr(font, "size", 0) or 0), 2), "data_label": None}
+           "px": round(float(getattr(font, "size", 0) or 0), 2), "data_label": None,
+           "canvas": canvas, "fill": fill, "site": site, "token_role": tuple(role[:3]) if role else None}
     try:
         if data_face(font) and unit_spaces(text):
             row["data_label"] = _data_label_space(font, text, got)
@@ -193,6 +197,29 @@ def _record_draw(font, text: str, got) -> None:
         row["data_label"] = None
     if not rows or rows[-1]["text"] != text or rows[-1]["px"] != row["px"]:   # a halo or shadow pass draws it again
         rows.append(row)
+
+
+def _draw_context():
+    """Round 7 (lander ruling F5): the canvas a recorded draw lands on, its colour where one is passed and its site.
+    The canvas is the image of the OUTERMOST ImageDraw.text in the stack (a run rasterised on a scratch mask inside
+    a draw lands on the draw's own image), (w, h); the fill is that call's, an RGB(A) tuple or None; the site is the
+    innermost src module frame ("module:function"). A record only, read from the stack while records are open."""
+    canvas = fill = site = None
+    f = sys._getframe(2)
+    while f is not None:
+        code = f.f_code
+        if code.co_name == "text" and code.co_filename.endswith("ImageDraw.py") and "self" in f.f_locals:
+            loc = f.f_locals
+            im = getattr(loc["self"], "im", None)
+            if im is not None:
+                canvas = tuple(int(v) for v in im.size)
+            got = loc.get("fill")
+            fill = tuple(int(v) for v in got[:4]) if isinstance(got, (tuple, list)) else got
+        elif site is None and Path(code.co_filename).parent.name == "src" and Path(code.co_filename).stem not in (
+                "font_engine", "typography"):
+            site = f"{Path(code.co_filename).stem}:{code.co_name}"
+        f = f.f_back
+    return canvas, fill, site
 
 
 def _record_run_label(text: str, font, placed, raster_features) -> None:

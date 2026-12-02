@@ -577,7 +577,7 @@ def reel_render_px(fit: float) -> float:
 def reel_cap_height(fit: float) -> float:
     """The drawn cap height in px of a 9:16 caption at nominal size `fit`."""
     from .typography import get_font
-    return float(-get_font(_caption_family(), max(8, round(reel_render_px(fit)))).getbbox("H", anchor="ls")[1])
+    return float(-get_font(_caption_family(), max(8, round(reel_render_px(fit))), role='caption').getbbox("H", anchor="ls")[1])
 
 
 # The 9:16 plate's height follows the type (round 3: CAPTION_REEL_PAD_Y_EM of the cap height above and below the
@@ -1649,7 +1649,7 @@ def _record_caption_faces(words: list[Any], font_name: str, upper: bool) -> None
     caption face itself, never refusing it. Recorded here, once per build, because those measures are cached."""
     from .font_engine import choose_face, missing_glyphs, record_glyph_event, surface
     from .typography import get_font
-    font = get_font(font_name, _LIBASS_REF_PX)
+    font = get_font(font_name, _LIBASS_REF_PX, role='caption')
     with surface("captions"):
         for w in words:
             word = w.get("word", "") if isinstance(w, dict) else str(w)
@@ -1698,7 +1698,7 @@ def _caption_line_run(words: tuple[str, ...]):
     caption face (or the bundled face that maps it whole, QF-94; else the caption face itself), LIBASS_FEATURES."""
     from .font_engine import LIBASS_FEATURES, choose_face, shape, shape_in_face
     from .typography import get_font
-    font = get_font(_caption_family(), _LIBASS_REF_PX)
+    font = get_font(_caption_family(), _LIBASS_REF_PX, role='caption')
     text = " ".join(_caption_display_text(word) for word in words)
     text = text if CAPTION_SMALL_CAPS else text.upper()
     face = choose_face(text, font)
@@ -1770,8 +1770,8 @@ def _caption_text_width(words: list[str], size: int, sc_scale: int = CAPTION_SC_
     if drawn:
         return _caption_ink_width(list(words), size, sc_scale)
     from .typography import get_font
-    f_base = get_font("Anton", max(8, round(size)))
-    f_sc = get_font("Anton", max(16, round(size * (sc_scale / 100.0))))
+    f_base = get_font("Anton", max(8, round(size)), role='caption')
+    f_sc = get_font("Anton", max(16, round(size * (sc_scale / 100.0))), role='caption')
     total = 0.0
     for wi, word in enumerate(words):
         if wi > 0:
@@ -6749,12 +6749,13 @@ def ass_font_size(name: str, px: float, weight: int | None = None) -> int:
     return round(px * (asc + desc) / upm)
 
 
-def _ink_band(name: str, px: int, ass_size: int, weight: int | None = None) -> tuple[float, float]:
+def _ink_band(name: str, px: int, ass_size: int, weight: int | None = None, role: str | None = None
+              ) -> tuple[float, float]:
     """(cap top, descender bottom) of a line of this font, in px from the top of its libass line box."""
     from .typography import get_font
     _, asc, desc = _font_vmetrics(name, weight)
     baseline = asc * ass_size / (asc + desc)
-    _, top, _, bottom = get_font(name, px, weight=weight).getbbox("Hgjpy", anchor="ls")
+    _, top, _, bottom = get_font(name, px, weight=weight, role=role).getbbox("Hgjpy", anchor="ls")
     return baseline + top, baseline + bottom
 
 
@@ -6943,8 +6944,8 @@ def recon_badge_geometry(width: int, height: int, corner: str = "top_left") -> d
     badge_fs = ass_font_size(_brand.BADGE_FONT, badge_px, BADGE_WEIGHT)
     scale = height / 1080 if wide else 1
     pad_x, pad_y = round(BADGE_PAD[0] * scale), round(BADGE_PAD[1] * scale)
-    b_top, b_bottom = _ink_band(_brand.BADGE_FONT, badge_px, badge_fs, BADGE_WEIGHT)
-    font = get_font(_brand.BADGE_FONT, badge_px, weight=BADGE_WEIGHT)
+    b_top, b_bottom = _ink_band(_brand.BADGE_FONT, badge_px, badge_fs, BADGE_WEIGHT, role='badge')
+    font = get_font(_brand.BADGE_FONT, badge_px, weight=BADGE_WEIGHT, role='badge')
     # freeze cycle 8 (captype item 3, panel 9 AD-A/C-11-badge-enc, TY-F2, BC-B2): ONE badge form per format, a one-line
     # corner label, in either corner (BADGE_FORM_RULE); the two-line top-right form (cycle 6 C4) stood beside a stat
     lines = [RECON_BADGE_LABEL] if BADGE_ONE_FORM or wide or corner != "top_right" else badge_lines()
@@ -7180,7 +7181,7 @@ def _fits_wide(phrase: Any, max_width: int, max_chars: int | None = CAPTION_WIDE
     text = " ".join(_phrase_words(phrase))
     if max_chars is not None and len(text) > max_chars:
         return False
-    font = get_font(_brand.CAPTION_WIDE_FONT, CAPTION_WIDE_SIZE, weight=700)
+    font = get_font(_brand.CAPTION_WIDE_FONT, CAPTION_WIDE_SIZE, weight=700, role='caption_wide')
     return unkerned_length(font, text) + 2 * CAPTION_PAD_X <= max_width
 
 
@@ -7982,11 +7983,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             has_key = any(base + j in key for j in range(len(phrase)))
             shown = _phrase_words(phrase)
             if is_widescreen:
-                font = get_font(_brand.CAPTION_WIDE_FONT, wide_px, weight=700)
+                font = get_font(_brand.CAPTION_WIDE_FONT, wide_px, weight=700, role='caption_wide')
                 text_w = unkerned_length(font, " ".join(_ass_escape(w) for w in shown))   # as libass draws it
                 shrink = min(1.0, (max_caption_width - 2 * CAPTION_PAD_X) / max(1.0, text_w))
                 size_tag = f"{{\\fs{int(wide_fs * shrink)}}}" if shrink < 1.0 else ""
-                cap_top, desc_bottom = (v * shrink for v in _ink_band(_brand.CAPTION_WIDE_FONT, wide_px, wide_fs, 700))
+                cap_top, desc_bottom = (v * shrink for v in _ink_band(_brand.CAPTION_WIDE_FONT, wide_px, wide_fs, 700, role='caption_wide'))
                 box_w = round(text_w * shrink + CAPTION_PAD_X * 2)
                 box_h = round(desc_bottom - cap_top + CAPTION_PAD_Y * 2)
                 box_y = height - eff_margin_v - box_h

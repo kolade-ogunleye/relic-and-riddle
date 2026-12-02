@@ -511,7 +511,7 @@ def _lockup(measure, l1: str, l2: str, width: float, kickerless: bool = False, r
     ratio = tok("lockup.line_ratio")
 
     def width_at(t, sz):
-        return measure.textlength(t, font=get_font(brand.DISPLAY_FONT, sz))
+        return measure.textlength(t, font=get_font(brand.DISPLAY_FONT, sz, role='display_xl'))
 
     def runs_of(line_runs, font):
         out, dx = [], 0.0
@@ -548,7 +548,7 @@ def _lockup(measure, l1: str, l2: str, width: float, kickerless: bool = False, r
             if line_runs is None:
                 return None
             forms_.append(form)
-            font = get_font(brand.DISPLAY_FONT, sz)
+            font = get_font(brand.DISPLAY_FONT, sz, role='display_xl')
             rows += [(key, runs_of(lr, font)) for lr in line_runs]
             drawn_rows += [(" ".join(t for t, _ in lr), sz) for lr in line_runs]
         if len(rows) > 3:
@@ -565,11 +565,11 @@ def _lockup(measure, l1: str, l2: str, width: float, kickerless: bool = False, r
         if any(not end_ok(t.split()[-1]) for t, _ in drawn_rows[:-1]):
             return None
         if room is not None:
-            ch = cap_height(get_font(brand.DISPLAY_FONT, s2))
+            ch = cap_height(get_font(brand.DISPLAY_FONT, s2, role='display_xl'))
             if (len(rows) - 1) * int(ch * line_pitch()) + ch > room:
                 return None
         phrase = [f.record["phrase_exception"] for f in forms_ if f.record.get("phrase_exception")]
-        return rows, get_font(brand.DISPLAY_FONT, s1), get_font(brand.DISPLAY_FONT, s2), {
+        return rows, get_font(brand.DISPLAY_FONT, s1, role='display_xl'), get_font(brand.DISPLAY_FONT, s2, role='display_xl'), {
             "tier": tier, "sizes": [s1, s2], "ratio": ratio, "line1": f1, "line2": f2, "rows": len(rows),
             "drawn_rows": [t for t, _ in drawn_rows], "row_sizes": [sz for _, sz in drawn_rows], "seam": seam,
             **({"phrase_exception": phrase} if phrase else {})}
@@ -652,7 +652,7 @@ def _lockup(measure, l1: str, l2: str, width: float, kickerless: bool = False, r
     raise LayoutError(f"the YouTube headline {' / '.join(t for t in (l1, l2) if t)!r} is refused: "
                       + refusal_rule(f"{l1} {l2}", lambda t: width_at(t, sizes[-1]), width, sizes[-1],
                                      None if room is None else (room, cap_height(get_font(brand.DISPLAY_FONT,
-                                                                                          sizes[-1])))))
+                                                                                          sizes[-1], role='display_xl')))))
 
 
 def headline_bound() -> dict:
@@ -663,7 +663,7 @@ def headline_bound() -> dict:
     capital advance. It guides the writer; the gate is the render itself
     (src/cover_fit.py), so a line within the bound that still does not set goes back to the writer."""
     import string
-    font = get_font(brand.DISPLAY_FONT, feed_floor_px(HERO_FLOOR))
+    font = get_font(brand.DISPLAY_FONT, feed_floor_px(HERO_FLOOR), role='display_xl')
     from PIL import Image as _Image
     measure = ImageDraw.Draw(_Image.new("RGB", (8, 8)))
     advance = measure.textlength(string.ascii_uppercase, font=font) / len(string.ascii_uppercase)
@@ -734,7 +734,7 @@ def _title_form(measure, title: str, width: float, room: float):
     sizes = sorted({max(round(s), floor) for s in steps}, reverse=True)
 
     def width_at(t, sz):
-        return measure.textlength(t, font=get_font(brand.DISPLAY_FONT, sz))
+        return measure.textlength(t, font=get_font(brand.DISPLAY_FONT, sz, role='display_xl'))
     from .cover_design import head_noun_shape
     from .heading import Form
     words = title.split()
@@ -749,7 +749,7 @@ def _title_form(measure, title: str, width: float, room: float):
                                                                         "head_noun_shape": True})
             if form is None:
                 continue
-            f = get_font(brand.DISPLAY_FONT, sz)
+            f = get_font(brand.DISPLAY_FONT, sz, role='display_xl')
             ch = cap_height(f)
             if (len(form.lines) - 1) * int(ch * line_pitch()) + ch > room:
                 continue
@@ -759,7 +759,7 @@ def _title_form(measure, title: str, width: float, room: float):
             return list(form.lines), f, rec
     raise LayoutError(f"the YouTube title under the figure {title!r} is refused: "
                       + refusal_rule(title, lambda t: width_at(t, sizes[-1]), width, sizes[-1],
-                                     (room, cap_height(get_font(brand.DISPLAY_FONT, sizes[-1]))), max_rows=2))
+                                     (room, cap_height(get_font(brand.DISPLAY_FONT, sizes[-1], role='display_xl'))), max_rows=2))
 
 
 # Lane B cycle 1 (cover_fit and the render, one decision): the helpers whose result depends on the type column's
@@ -791,9 +791,9 @@ def _kicker_font(text: str, width: float):
     Round 8 (lander ruling: no surface draws under its floor): it no longer steps under the floor to fit."""
     from .brand_system import tok
     size = QUAL_PX
-    while cap_height(get_font(brand.TEXT_FONT, size, weight=tok("kicker.weight"))) * FEED_WIDTHS[0] / W < LINE_FLOOR:
+    while cap_height(get_font(brand.TEXT_FONT, size, weight=tok("kicker.weight"), role='kicker')) * FEED_WIDTHS[0] / W < LINE_FLOOR:
         size += 2
-    font = get_font(brand.TEXT_FONT, size, weight=tok("kicker.weight"))
+    font = get_font(brand.TEXT_FONT, size, weight=tok("kicker.weight"), role='kicker')
     ch = cap_height(font)
     if (tok("kicker.rule") + tok("kicker.rule_gap")) * ch + tracked_width(text, font, tok("kicker.track") * size) <= width:
         return font
@@ -837,8 +837,8 @@ def _figure_fonts(measure, number: str, unit: str, width: float, dim_w: float = 
     num_floor, unit_floor = feed_floor_px(HERO_FLOOR), feed_floor_px(LINE_FLOOR)
     sizes = sorted({max(s, num_floor) for s in FIGURE_STEPS}, reverse=True)
     for tier, s in enumerate(sizes):
-        f_num = get_font(brand.DISPLAY_FONT, s)
-        f_unit = get_font(brand.DISPLAY_FONT, max(80, round(s * UNIT_RATIO), unit_floor))
+        f_num = get_font(brand.DISPLAY_FONT, s, role='figure')
+        f_unit = get_font(brand.DISPLAY_FONT, max(80, round(s * UNIT_RATIO), unit_floor), role='figure')
         need = measure.textlength(number, font=f_num)
         if unit:
             need += FIGURE_UNIT_GAP + max(measure.textlength(unit, font=f_unit), dim_w)
@@ -883,9 +883,9 @@ def _qual_font(text: str, width: float):
     cap floor: one word cannot break, and the column beside a reviewed feature is ~660 px ("ESTIMATED" in
     Montserrat 800 is 710, "REDISCOVERED" 975). None when no such setting fits `width`."""
     size = QUAL_PX
-    while cap_height(get_font(brand.TEXT_FONT, size, weight=QUAL_WEIGHT)) * FEED_WIDTHS[0] / W < LINE_FLOOR:
+    while cap_height(get_font(brand.TEXT_FONT, size, weight=QUAL_WEIGHT, role='label')) * FEED_WIDTHS[0] / W < LINE_FLOOR:
         size += 4
-    font = get_font(brand.TEXT_FONT, size, weight=QUAL_WEIGHT)
+    font = get_font(brand.TEXT_FONT, size, weight=QUAL_WEIGHT, role='label')
     for track in (QUAL_TRACK, 0):
         if tracked_width(text, font, track) <= width:
             return [text], font, track
@@ -899,9 +899,9 @@ def _qual_font(text: str, width: float):
     if best:
         return best[1], font, QUAL_TRACK
     size = QUAL_PX
-    while cap_height(get_font(brand.DISPLAY_FONT, size)) * FEED_WIDTHS[0] / W < LINE_FLOOR:
+    while cap_height(get_font(brand.DISPLAY_FONT, size, role='display_m')) * FEED_WIDTHS[0] / W < LINE_FLOOR:
         size += 2
-    condensed = get_font(brand.DISPLAY_FONT, size)
+    condensed = get_font(brand.DISPLAY_FONT, size, role='display_m')
     for track in (QUAL_TRACK, 0):
         if tracked_width(text, condensed, track) <= width:
             return [text], condensed, track
@@ -1139,7 +1139,7 @@ def _render(source, copy, focus, meta, figure, youtube_title, illustration, targ
             else:
                 meta["title_overlap"] = True
         title = typeset(title)
-        f_dim = get_font(brand.TEXT_FONT, DIM_PX, weight=700)
+        f_dim = get_font(brand.TEXT_FONT, DIM_PX, weight=700, role='label')
         dim_lines = (dimension.split() if dimension and measure.textlength(dimension, font=f_dim) > 300 else (
             [dimension] if dimension else []))[:2] if unit else []
         # The numeral on its size steps, held at its feed floor, its unit at its own (round 8, lander ruling)
@@ -1335,7 +1335,7 @@ def _provenance(im: Image.Image):
     corner, in the badge's one treatment (freeze cycle 6, panel 7 BC: the caption badge's tokens: the badge face and
     weight, BONE, BADGE_TRACK, on an INK plate at BADGE_PLATE_OPACITY with BADGE_RADIUS corners, BADGE_PAD)."""
     from .video_composer import BADGE_PAD, BADGE_TRACK, BADGE_WEIGHT, RECON_BADGE_LABEL, badge_plate
-    f = get_font(brand.BADGE_FONT, 30, weight=BADGE_WEIGHT)
+    f = get_font(brand.BADGE_FONT, 30, weight=BADGE_WEIGHT, role='credit')
     w = tracked_width(RECON_BADGE_LABEL, f, BADGE_TRACK)
     y1 = H - 64
     im = badge_plate(im, (LEFT, y1 - cap_height(f) - 2 * BADGE_PAD[1], round(LEFT + w + 2 * BADGE_PAD[0]), y1),

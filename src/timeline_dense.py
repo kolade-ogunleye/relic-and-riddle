@@ -6,6 +6,7 @@ from math import ceil
 
 from PIL import Image, ImageDraw
 
+from .typography import font_tag
 from . import brand  # the faces are read when a timeline is planned (QF-35a)
 
 
@@ -41,7 +42,7 @@ def _plan(key, width, height):
             for rows in range(1, g.TALL_LABEL_ROWS_MAX + 1):
                 lines, _font, short = g._probe_tracked(probe, text.upper(), brand.TEXT_FONT, font.size,
                                                       measure - g.TALL_INK_RESERVE, rows, font.size, track,
-                                                      weight=g.TALL_LABEL_WEIGHT, quiet=True)
+                                                      weight=g.TALL_LABEL_WEIGHT, quiet=True, role=font_tag(font))
                 if short:
                     continue
                 if len(lines) > 1:

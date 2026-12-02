@@ -167,7 +167,7 @@ def _tagline_lines(measure, text, width, size, minimum=TAGLINE_MIN):
     """The deck on one line in Montserrat with TAGLINE_TRACK between letters: the room is reduced by the tracking,
     as the eyebrow's is (_eyebrow_lines). Returns (lines, font, shortened)."""
     room = width - TAGLINE_TRACK * max(0, len(text) - 1)
-    return fit_text(measure, text, brand.TEXT_FONT, max(minimum, size), int(room), 1, minimum, sentences=False)
+    return fit_text(measure, text, brand.TEXT_FONT, max(minimum, size), int(room), 1, minimum, sentences=False, role='body')
 
 
 def redundant_tagline(copy):
@@ -233,11 +233,11 @@ def _eyebrow_lines(measure, text, width, size=EYEBROW_PX):
     """The eyebrow (the system kicker, round 7 F20: its lead rule, then the words tracked kicker.track em) on one
     line in Montserrat 800, never under EYEBROW_MIN (refused there, QF-23: TextFitError). Returns (lines, font,
     shortened)."""
-    f = get_font(brand.TEXT_FONT, max(EYEBROW_MIN, size), weight=800)
+    f = get_font(brand.TEXT_FONT, max(EYEBROW_MIN, size), weight=800, role='kicker')
     rule, gap, _ = kicker_lead(f)
     room = width - rule - gap - kicker_track(f) * max(0, len(text) - 1)
     return fit_text(measure, text, brand.TEXT_FONT, max(EYEBROW_MIN, size), int(room), 1, EYEBROW_MIN,
-                    sentences=False, weight=800)
+                    sentences=False, weight=800, role='kicker')
 
 
 def hedge_line(copy, figure):
@@ -355,7 +355,7 @@ def _lockup(measure, copy, width, size, single_gold=True):
     grid_px = px_for_cap(brand.DISPLAY_FONT, GRID_HOOK["title_2"] / GRID_SCALE[0])
 
     def width_at(t, sz):
-        return measure.textlength(t, font=get_font(brand.DISPLAY_FONT, sz))
+        return measure.textlength(t, font=get_font(brand.DISPLAY_FONT, sz, role='display_xl'))
 
     def set_one(text, sz, gold):
         if not (l1 and l2):   # one field: a lockup of its own (its payoff gold unless the caller has one)
@@ -382,7 +382,7 @@ def _lockup(measure, copy, width, size, single_gold=True):
                 if big is not None:
                     grown, sz, runs = {"from": sz, "to": grid_px}, grid_px, big
                     s2 = grid_px
-            out[key] = (get_font(brand.DISPLAY_FONT, sz), runs)
+            out[key] = (get_font(brand.DISPLAY_FONT, sz, role='display_xl'), runs)
         if ok and l1 and l2 and not _stack_valid(measure, out, len(l1.split())):
             ok = False   # lane B cycle 1 (SYS-R8-2 open question 5): the stacked rows obey the heading rules too
         if ok and deferred is not None and deferred[1].get("first_row_lone"):
@@ -432,7 +432,7 @@ def _lockup(measure, copy, width, size, single_gold=True):
         if not text:
             continue
         lines, font, _ = fit_text(measure, text, brand.DISPLAY_FONT, round(size * LOCKUP_FALLBACK), width, 2,
-                                      min(64, size), sentences=False)
+                                      min(64, size), sentences=False, role='display_xl')
         off.append("title_1" if key == "line1" else "title_2")
         out[key] = (font, [[(ln, "accent" if gold else "plain")] for ln in lines])
     return out, {"tier": None, "off_ladder": off, "ratio": ratio, "line1": l1, "line2": l2}
@@ -588,7 +588,7 @@ def one_heading(width_at, l1, l2, width, sizes, max_lines=2):
         return None
     if unbalanced_lone(list(form.lines), [width_at(t, form.size) for t in form.lines]) is not None:
         return None
-    return form, get_font(brand.DISPLAY_FONT, form.size)
+    return form, get_font(brand.DISPLAY_FONT, form.size, role='display_xl')
 
 
 def _height(rows):
@@ -678,7 +678,7 @@ def _brand(im, lay, centered=False, paper=False, left=None, centre=540, grid_del
     profile, carousel, YouTube and end card. Cycle 0 round 7 removed the drawing path (it was unreached since QF-87:
     every caller passes `grid_delivery`, where the 64 px masthead is 5.2 px at the 124 px tile). `im` comes back
     untouched and lay.meta["masthead"] says why. No photograph is cut back to clear a band for it (_immersive)."""
-    font = get_font(brand.MASTHEAD_FONT, BRAND_PX, weight=700)
+    font = get_font(brand.MASTHEAD_FONT, BRAND_PX, weight=700, role='masthead')
     if lay is not None:
         lay.meta["masthead"] = {"shown": False, "cap_124": round(cap_h_of(font) * GRID_SCALE[0], 1),
                                 "reason": "operator ruling 2: no masthead on the Reel cover "
@@ -1464,7 +1464,7 @@ def _monument(im, copy, lay, tight, source, focus, figure=None):
     factor = 0.88 if tight else 1.0
     from .typography import fit_font, tracked_width
     # The unit block right of the figure: the unit, and under it the claim's dimension word (one or two lines).
-    dim_font = get_font(brand.TEXT_FONT, DIM_WORD_PX, weight=700)
+    dim_font = get_font(brand.TEXT_FONT, DIM_WORD_PX, weight=700, role='label')
     dim_lines = []
     if dimension:
         words = dimension.split()
@@ -1473,8 +1473,8 @@ def _monument(im, copy, lay, tight, source, focus, figure=None):
     dim_w = max([tracked_width(t, dim_font, DIM_WORD_TRACK) for t in dim_lines] or [0])
     reserve = max(240, int(dim_w) + 22) if unit else 0
     # The figure: as large as fits the width, up to 420 px (it is the cover's one idea).
-    num_font = fit_font(measure, number, brand.DISPLAY_FONT, int(420 * factor), width - reserve, 160)
-    unit_font = get_font(brand.DISPLAY_FONT, max(72, int(num_font.size * 0.33)))
+    num_font = fit_font(measure, number, brand.DISPLAY_FONT, int(420 * factor), width - reserve, 160, role='figure')
+    unit_font = get_font(brand.DISPLAY_FONT, max(72, int(num_font.size * 0.33)), role='figure')
     # The qualifier kicker, one line read in the 124 px profile grid (QUALIFIER_GRID_CAP, _qualifier_fit).
     q_lines, q_font, q_track = q_fit if q_fit else ([], None, QUALIFIER_TRACK)
     eyebrow_rows, title_rows, tag_rows = [], [], []
@@ -1533,7 +1533,7 @@ def _monument(im, copy, lay, tight, source, focus, figure=None):
     stack_right = min(1080, margin + max(widths))
     # Round 4: the box runs one deck cap height past the last line, so the STONE_LT deck sits on a dark field
     # over a pale facade and does not lean on its halo.
-    scrim_foot = 1434 + (cap_h_of(tag_rows[-1][1]) if tag_rows else cap_h_of(get_font(brand.TEXT_FONT, TAGLINE_PX)))
+    scrim_foot = 1434 + (cap_h_of(tag_rows[-1][1]) if tag_rows else cap_h_of(get_font(brand.TEXT_FONT, TAGLINE_PX, role='body')))
     im = _scrim(im, (margin, top, stack_right, scrim_foot), MONUMENT_SCRIM, MONUMENT_SCRIM_FEATHER)
     if lay is not None:
         lay.meta["scrim"] = {"box": [margin, top, stack_right, scrim_foot], "strength": MONUMENT_SCRIM,
@@ -1634,9 +1634,9 @@ def _qualifier_fit(text, width=MONUMENT_MEASURE):
     112 px kicker lines made the hedge the cover's second-largest mark and pushed the subject out of frame."""
     from .typography import tracked_width
     size = 60
-    while cap_h_of(get_font(brand.TEXT_FONT, size, weight=QUALIFIER_WEIGHT)) * GRID_SCALE[0] < QUALIFIER_GRID_CAP:
+    while cap_h_of(get_font(brand.TEXT_FONT, size, weight=QUALIFIER_WEIGHT, role='label')) * GRID_SCALE[0] < QUALIFIER_GRID_CAP:
         size += 2
-    font = get_font(brand.TEXT_FONT, size, weight=QUALIFIER_WEIGHT)
+    font = get_font(brand.TEXT_FONT, size, weight=QUALIFIER_WEIGHT, role='label')
     for track in (QUALIFIER_TRACK, 0.0):
         if tracked_width(text, font, track) <= width:
             return [text], font, track
@@ -1835,7 +1835,7 @@ def _render(im, copy, style, lay, tight, source, focus, figure):
             floor = {"eyebrow": EYEBROW_MIN, "qualifier": EYEBROW_MIN, "tagline": TAGLINE_MIN}.get(row["name"], 24)
             row["font"] = get_font(brand.DISPLAY_FONT if row["name"].startswith("title") else brand.TEXT_FONT,
                                    max(floor, int(row["font"].size * scale)),
-                                   weight=800 if row["name"] in ("eyebrow", "qualifier") else None)
+                                   weight=800 if row["name"] in ("eyebrow", "qualifier") else None, role="display_xl" if row["name"].startswith("title") else "body")
             row["height"] = text_size(ImageDraw.Draw(im), row["text"], row["font"])[1]
     if lay is not None:
         lay.shortened = shortened
@@ -1870,7 +1870,7 @@ def _render(im, copy, style, lay, tight, source, focus, figure):
 
         def off(r):
             return r["font"].getbbox(r["text"], anchor="lt")[1]
-        brand_foot = BRAND_TOP + get_font(brand.MASTHEAD_FONT, BRAND_PX, weight=700).getbbox(brand.MASTHEAD, anchor="lt")[3]
+        brand_foot = BRAND_TOP + get_font(brand.MASTHEAD_FONT, BRAND_PX, weight=700, role='masthead').getbbox(brand.MASTHEAD, anchor="lt")[3]
         top = brand_foot + MINIMAL_GAPS[0] - (off(rows[0]) if rows else 0)
         for a, b in pairwise(rows):
             if a["name"] == "eyebrow" and b["name"] != "eyebrow":
@@ -2023,7 +2023,7 @@ def _provenance(im, lay):
     two = badge_lines(RECON_BADGE_LABEL)
     for lines in [[RECON_BADGE_LABEL]] + ([two] if len(two) == 2 else []):
         for px in PROVENANCE_SIZES:
-            font = get_font(brand.BADGE_FONT, px, weight=BADGE_WEIGHT)
+            font = get_font(brand.BADGE_FONT, px, weight=BADGE_WEIGHT, role='credit')
             w = max(tracked_width(ln, font, BADGE_TRACK) for ln in lines) + 2 * PROVENANCE_PAD[0]
             if w <= room:
                 fit = (px, lines, font, round(w))

@@ -37,7 +37,6 @@
   420.0
  ],
  "cover_design:_paint": [
-  38.0,
   92.0,
   100.0,
   108.0,
@@ -64,9 +63,6 @@
   106.0,
   108.0,
   110.0
- ],
- "cover_design:_tagline_lines": [
-  38.0
  ],
  "cover_design:one_heading": [
   92.0,
@@ -931,14 +927,7 @@
   108.0,
   110.0
  ],
- "youtube_thumbnail:_qual_font": [
-  100.0,
-  104.0,
-  108.0,
-  116.0
- ],
  "youtube_thumbnail:_render": [
-  44.0,
-  116.0
+  44.0
  ]
 }

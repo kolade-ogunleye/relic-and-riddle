@@ -4500,7 +4500,7 @@ def current_poster(output_dir: Path, poster: Path, payload: dict[str, Any] | Non
     if kind == "scale":   # freeze cycle 7 (M4): a derived figure is drawn only where the run's evidence signs it
         from .visual_engine import evidence_figures
         evidence = evidence_figures(payload or {})
-    what = hashlib.sha256(json.dumps([spec, list(size), narration if kind == MAP_KIND else ""]
+    what = hashlib.sha256(json.dumps([spec, list(size), narration if kind in (MAP_KIND, "scale") else ""]
                                      + ([floor] if floor is not None else [])
                                      + ([sorted((n_, list(v)) for n_, v in boosts.items())] if boosts else [])
                                      + ([[repr(f) for f in evidence]] if evidence is not None else []), sort_keys=True,
@@ -4532,9 +4532,10 @@ def current_poster(output_dir: Path, poster: Path, payload: dict[str, Any] | Non
                     graphics._LABEL_BOOST.reset(tok_b)
             elif floor is not None:
                 made = graphics.render_scale(spec, out, width=size[0], height=size[1], drawing_floor=floor,
-                                             evidence=evidence)
+                                             evidence=evidence, narration=narration)   # captype F1: the run's form
             elif evidence is not None:
-                made = graphics.render_scale(spec, out, width=size[0], height=size[1], evidence=evidence)
+                made = graphics.render_scale(spec, out, width=size[0], height=size[1], evidence=evidence,
+                                             narration=narration)
             else:
                 made = getattr(graphics, renderer)(spec, out, width=size[0], height=size[1])
     except Exception as e:  # noqa: BLE001  a drawing that cannot be redrawn is not shown (the photo slide stays)

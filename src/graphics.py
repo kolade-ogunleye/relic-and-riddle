@@ -10244,7 +10244,8 @@ def pick_reference(feet: float) -> tuple[str, float, str] | None:
 
 
 def render_scale(fact: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT,
-                 drawing_floor: float | None = None, evidence: list | None = None) -> Path | None:
+                 drawing_floor: float | None = None, evidence: list | None = None,
+                 narration: str | None = None) -> Path | None:
     """The subject's size against a familiar landmark, to true proportion. 9:16 (2026-11-01 review, 5/10
     before): a depth is a shaft drilled down from a ground line with the landmark standing on its floor, a height
     a block risen beside the landmark on a shared baseline; the landmark is drawn as its silhouette, and one
@@ -10256,7 +10257,11 @@ def render_scale(fact: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     canvas of `width` x `height` (the slide's art box), every label at `drawing_floor` px or more (the carousel's
     TYPE_FLOOR, diagram_label_floor): never a video poster shrunk into a slide (labels fell to ~19 px).
     `evidence` (freeze cycle 7, M4): the run's signed figures (visual_engine.evidence_figures of its payload); a derived
-    figure is drawn only where they sign it (derived_figure_faults); None signs none (withheld, recorded)."""
+    figure is drawn only where they sign it (derived_figure_faults); None signs none (withheld, recorded).
+    `narration` (freeze cycle 8 captype F1, lander ruling on re-review r3): the run's narration. Every unit token the
+    graphic draws (the heading's figure and its conversion, the drawing's labels and rulers, the line of meaning) is
+    in the run's one form per unit (typography.run_unit_forms, read through scale_run_form): "ABOUT 138 FEET LONG"
+    where the narration says feet. None or empty: no run form (the drawing's own FT / M)."""
     feet = fact["value"] * (3.28084 if fact["unit"] == "m" else 1.0)
     ref = pick_reference(feet) if feet > 0 else None
     if ref is None:
@@ -10271,11 +10276,14 @@ def render_scale(fact: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     depth = fact.get("dimension") == "depth"
     feed = _FEED_PX.set(FEED_MIN_DELIVERED * width / FEED_PHONE_PT)   # landmark prototype: the least feed detail
     signed = _SCALE_EVIDENCE.set(list(evidence) if evidence is not None else None)
+    from .typography import run_unit_forms
+    forms = _SCALE_FORMS.set(run_unit_forms(narration or "") or None)
     try:
         if width < height or drawing_floor is not None:
             return _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, height, drawing_floor)
         return _render_scale_wide(fact, feet, ref_label, ref_feet, depth, out, width, height)
     finally:
+        _SCALE_FORMS.reset(forms)
         _SCALE_EVIDENCE.reset(signed)
         _FEED_PX.reset(feed)
 
@@ -10696,6 +10704,25 @@ def heading_clear(heads: list[tuple[float, float, float, float]], xa: float, xb:
     return max((b[3] for b in heads if b[0] < xb + gap and b[2] > xa - gap), default=top - gap) + gap
 
 
+# Freeze cycle 8, captype F1 (lander ruling on re-review r3: the scale graphic drew "ABOUT 138 FT LONG" where the run's
+# narration, captions, number card and cover say FEET): the scale graphic's ONE reader of the run's unit decision.
+# render_scale sets the run's forms (typography.run_unit_forms of its narration); every drawn unit token of the graphic
+# passes scale_run_form where its text is made (scale_figure, landmark_text, scale_statement, the rulers, the drawing's
+# subject figure and bracket note). The arithmetic and the operands' records keep the drawing's own FT / M
+# (scale_operands, measure_text): only the drawn unit words change, never a number.
+_SCALE_FORMS: _ctxvars.ContextVar = _ctxvars.ContextVar("scale_forms", default=None)
+
+
+def scale_run_form(text: str) -> str:
+    """`text` with every unit token in the run's one form (typography.house_units with the forms render_scale set);
+    unchanged where no run form is set (a caller without the narration)."""
+    forms = _SCALE_FORMS.get()
+    if not forms or not text:
+        return text
+    from .typography import house_units
+    return house_units(text, forms)
+
+
 def scale_figure(fact: dict[str, Any], feet: float, depth: bool) -> tuple[str, str]:
     """The scale graphic's figure in its two parts (round 3, 2026-11-02): the hedged lead figure and the dimension
     ("ABOUT 280 FT DEEP") and its conversion on its own line ("85 M"); the same figures as measurement_text, never
@@ -10704,7 +10731,7 @@ def scale_figure(fact: dict[str, Any], feet: float, depth: bool) -> tuple[str, s
     hedge = "ABOUT " if fact.get("approximate", True) else ""
     unit = lead_unit(fact)
     main, conversion = measure_text(feet, unit, signed_lead(fact, feet, unit))
-    return hedge + main + " " + dimension_word(fact, depth), conversion
+    return scale_run_form(hedge + main + " " + dimension_word(fact, depth)), scale_run_form(conversion)
 
 
 def dimension_word(fact: dict[str, Any], depth: bool | None = None) -> str:
@@ -10736,6 +10763,18 @@ def scale_meaning(fact: dict[str, Any], feet: float, ref_label: str, ref_feet: f
 
 
 SCALE_MEANING_PX = (36, 34)   # the 9:16 line of meaning's size and floor (round 3: it was the smallest text, 30-22)
+# Freeze cycle 8, captype F1: a landmark line ("The Statue of Liberty: about 305 feet tall.") is set on ONE row, so the
+# row that draws the landmark's figure names it (the drawn-figure gate's landmark-row rule, built in, never checked
+# after). Where the run's spelled unit no longer fits that row in the band, the ladder steps under it to this least
+# size (it stays at or over the 9:16 label floor); the band's sizes win wherever they hold the line whole.
+SCALE_MEANING_NAMED_MIN = 32
+SCALE_MEANING_NAMED_MIN_WIDE = 30   # the same, on 16:9 (its band is 36-32 design px)
+
+
+def landmark_split(rows_of: Sequence[Sequence[str]], roles: Sequence[str]) -> int:
+    """How many landmark lines of a line of meaning are set on more than one row (their figure's row may lose the
+    landmark's name): 0 when every landmark line is one row."""
+    return sum(1 for k, rows in enumerate(rows_of) if k < len(roles) and roles[k] == "landmark" and len(rows) > 1)
 SCALE_RULER_PX = 28           # the rulers' data-face figures on 9:16 (round 4: 26 before, an 18 px cap; freeze
 #                               cycle 5, review D5: at the label floor, never above the drawing's stated quantities)
 # Freeze cycle 5 (FIGURES, FIG-09: panel 6, the answer at the reference's size on every scale drawing): the drawing's
@@ -10839,7 +10878,12 @@ CONVERT_TOL_REF = 0.02    # a stated figure of the landmark within 2 % of the fi
 
 
 def landmark_text(ref_label: str, ref_feet: float, unit: str) -> str:
-    """The landmark's figure as a drawn label ("146.5 M", "ABOUT 481 FT"): reference_figure with its hedge."""
+    """The landmark's figure as a drawn label ("146.5 M", "ABOUT 481 FT"): reference_figure with its hedge, in the
+    run's unit form (scale_run_form)."""
+    return scale_run_form(_landmark_plain(ref_label, ref_feet, unit))
+
+
+def _landmark_plain(ref_label: str, ref_feet: float, unit: str) -> str:
     r = reference_figure(ref_label, ref_feet, unit)
     return ("ABOUT " if r["hedged"] else "") + r["text"]
 
@@ -10888,6 +10932,16 @@ def gap_words(text: str) -> str:
 
 def scale_statement(fact: dict[str, Any], feet: float, ref_label: str, ref_feet: float, depth: bool,
                     derive: bool = True) -> dict[str, Any]:
+    """_scale_statement with its drawn lines and note in the run's unit form (scale_run_form; captype F1)."""
+    out = _scale_statement(fact, feet, ref_label, ref_feet, depth, derive)
+    out["lines"] = [scale_run_form(ln) for ln in out["lines"]]
+    if out.get("note"):
+        out["note"] = scale_run_form(out["note"])
+    return out
+
+
+def _scale_statement(fact: dict[str, Any], feet: float, ref_label: str, ref_feet: float, depth: bool,
+                     derive: bool = True) -> dict[str, Any]:
     """The scale drawing's comparison (freeze cycle 5, FIGURES; lander ruling 2026-11-26, figures.DERIVED_RULE):
     {"lines": the line of meaning's sentences, "derived_line": the index of the line that states the derived figure
     (None when none is stated), "derivation": its record (figures.derivation: a depth's difference between the two
@@ -10906,7 +10960,7 @@ def scale_statement(fact: dict[str, Any], feet: float, ref_label: str, ref_feet:
 
     def say(v: float, own: bool = False) -> str:   # `own`: the subject's signed size, at its signed precision
         if not own and abs(v - ref_feet) < 1e-9:   # review 2 (N1): the landmark at its signed precision, hedged as signed
-            return lower(landmark_text(ref_label, ref_feet, u)).replace("ABOUT ", "about ")
+            return lower(_landmark_plain(ref_label, ref_feet, u)).replace("ABOUT ", "about ")
         return _ft(v, u, fact if own else None)
     # review 3c: "roles", one per line, the renderer's own record of what each line is ("subject": the subject and its
     # figure; "landmark": the landmark and its figure; "comparison": the relation and the derived figure), which the
@@ -11112,7 +11166,7 @@ def height_ruler(top_ft: float, unit: str = "FT") -> list[tuple[float, str]]:
     k = per_ft(unit)
     top = top_ft * k
     step = _ruler_step(top)
-    marks = [(0.0, f"0 {unit}")]
+    marks = [(0.0, scale_run_form(f"0 {unit}"))]
     v = step
     while v <= top + 1e-6:
         marks.append((v / k, f"{v:,}"))
@@ -11271,12 +11325,12 @@ def _depth_ruler(feet: float, hedge: str, unit: str = "FT",
     k = per_ft(unit)
     depth = feet * k
     step = _ruler_step(depth)
-    marks = [(0.0, f"0 {unit}", False)]
+    marks = [(0.0, scale_run_form(f"0 {unit}"), False)]
     v = step
     while v < depth - 1e-9:
         marks.append((v / k, f"{v:,}", False))
         v += step
-    marks.append((feet, f"{hedge}{_short(feet, unit, fact)}", True))
+    marks.append((feet, scale_run_form(f"{hedge}{_short(feet, unit, fact)}"), True))
     return marks
 
 
@@ -11595,18 +11649,21 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
     # F13 (ruling 3): the conversion is a stated quantity too: the figure face, gold, half the lead at most
     f_met = figure_font(conversion_px(f_fig.size, floor=floor))
     mean_lines, f_mean, mean_src = [], None, []
-    tried_mean: list[tuple[int, Any, list[str], list[int]]] = []
-    for px in range(SCALE_MEANING_PX[0], SCALE_MEANING_PX[1] - 1, -1):   # round 4: SemiBold, sentence case
-        f_mean = get_font(brand.TEXT_FONT, px, weight=600, role='label')
+    tried_mean: list[tuple[Any, ...]] = []   # (px, font, rows, row sources, (landmark lines split, under the band))
+    roles = list(statement.get("roles") or [])
+    for px in range(SCALE_MEANING_PX[0], min(SCALE_MEANING_PX[1], max(SCALE_MEANING_NAMED_MIN, floor)) - 1, -1):
+        f_mean = get_font(brand.TEXT_FONT, px, weight=600, role='label')   # round 4: SemiBold, sentence case
         rows_of = [ruled_rows(fit_text(probe, text, brand.TEXT_FONT, px, int(wide), 3, px, sentences=False, weight=600,
                                        quiet=True, role='label')[0], f_mean, int(wide), source=text)
                    for text in meaning]           # freeze cycle 3 (A-S2-2): the word rule
+        # captype F1: a split landmark line first, then a size under the band, are what the ladder avoids
         tried_mean.append((px, f_mean, [ln for rows in rows_of for ln in rows],
-                           [k for k, rows in enumerate(rows_of) for _ in rows]))
+                           [k for k, rows in enumerate(rows_of) for _ in rows],
+                           (landmark_split(rows_of, roles), int(px < SCALE_MEANING_PX[1]))))
     # freeze cycle 5 (FIGURES, the drawing's share of the box): the size of the ladder that sets the meaning on the
     # fewest rows (the largest of those); a row saved is a row of height the drawing takes. It stopped at the first
     # size within one extra row before, so a sentence a point smaller set whole kept its third row.
-    _px, f_mean, mean_lines, mean_src = min(tried_mean, key=lambda t: (len(t[2]), -t[0]))
+    _px, f_mean, mean_lines, mean_src, _named = min(tried_mean, key=lambda t: (t[4], len(t[2]), -t[0]))
     mean_step = int(cap_height(f_mean) * 1.75)
     y_sub = top + 10 + cap_height(f_sub)
     y_fig = y_sub + 24 + cap_height(f_fig)
@@ -11663,7 +11720,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         # 10 px under the figure's baseline; round 5 review: clearing the whole heading cost the well 20 %).
         above = max(0.0, ref_feet - feet)
         cx = (x0 + x1) / 2 + 30                            # a little right of centre: the ruler takes the left
-        note = statement["note"] or f"{hedge}{_short(gap, unit)}"   # the derived difference, as recorded
+        note = statement["note"] or scale_run_form(f"{hedge}{_short(gap, unit)}")   # the derived difference
         note_w = tracked_width(note, f_note, 2)
         floor_y = draw_bottom
         c_line = heading_clear(heads, x0, x1, top) + (2 if ref_feet > feet else 26)   # the 3 px line's top
@@ -11864,7 +11921,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         lying = subject_lying(fact)
         s0 = rule_x + 30
         f_blk = figure_font(max(28, floor))                 # stated quantities on the drawing: the figure face (r8)
-        blk_text = hedge + _short(feet, unit, fact)         # hedged like the figure, at its signed precision
+        blk_text = scale_run_form(hedge + _short(feet, unit, fact))   # hedged like the figure, signed precision
         f_subj = subject_figure_font(f_blk, blk_text, label_x1 - x0, 2)   # FIG-09: the subject's step
         ref_txt_w = tracked_width(landmark_text(ref_label, ref_feet, unit), f_blk, 2)
         c_rule = heading_clear(heads, x0, rule_x, top) + cap_height(f_rule_h) / 2 + 2
@@ -12178,9 +12235,22 @@ def _render_scale_wide(fact: dict[str, Any], feet: float, ref_label: str, ref_fe
     fits = [probe_text(probe, text, brand.TEXT_FONT, g.f(36), int(col), 2, g.f(32), sentences=False,
                      weight=600, quiet=True, role='label') for text in meaning]
     f_mean = get_font(brand.TEXT_FONT, min(f.size for _, f, _ in fits), weight=600, role='label')
-    mean_rows = [ruled_rows(fit_text(
-        probe, text, brand.TEXT_FONT, f_mean.size, int(col), 3, f_mean.size, sentences=False, weight=600,
-        quiet=True, role='label')[0], f_mean, int(col), source=text) for text in meaning]   # freeze cycle 3 (A-S2-2): the word rule
+
+    def mean_rows_at(px: int) -> list[list[str]]:
+        f_ = get_font(brand.TEXT_FONT, px, weight=600, role='label')
+        return [ruled_rows(fit_text(
+            probe, text, brand.TEXT_FONT, px, int(col), 3, px, sentences=False, weight=600,
+            quiet=True, role='label')[0], f_, int(col), source=text) for text in meaning]   # freeze cycle 3 (A-S2-2): the word rule
+    mean_rows = mean_rows_at(f_mean.size)
+    roles = list(statement.get("roles") or [])
+    if landmark_split(mean_rows, roles):
+        # captype F1 (as on 9:16, SCALE_MEANING_NAMED_MIN): a landmark line on one row, so its figure's row names it;
+        # the first size under the band that holds it whole, else the band's size as before
+        for px in range(f_mean.size - 1, g.f(SCALE_MEANING_NAMED_MIN_WIDE) - 1, -1):
+            got = mean_rows_at(px)
+            if not landmark_split(got, roles):
+                f_mean, mean_rows = get_font(brand.TEXT_FONT, px, weight=600, role='label'), got
+                break
     mean_lines = [ln for rows_ in mean_rows for ln in rows_]
     mean_src = [k for k, rows_ in enumerate(mean_rows) for _ in rows_]
     sub_lines = ruled_rows(sub_lines, f_sub, int(col), S(3))
@@ -12272,7 +12342,7 @@ def _render_scale_wide(fact: dict[str, Any], feet: float, ref_label: str, ref_fe
         bracket = (bx, min(top_y, line_y), max(top_y, line_y))
         # lane A cycle 1 (r8 AD R4): on its referent's ground beside the bracket (gap_note_x), as on 9:16; set right
         # of the shaft it sat on the rock, cut from its bracket by the wall, about 35 px from the heading column
-        gap_text = statement["note"] or f"{hedge}{_short(abs(ref_feet - feet), unit)}"   # the derived difference
+        gap_text = statement["note"] or scale_run_form(f"{hedge}{_short(abs(ref_feet - feet), unit)}")   # derived
         note_x = None
         for px in range(round(g.f(30)), round(g.f(24)) - 1, -2):
             f_note = figure_font(px)
@@ -12314,7 +12384,7 @@ def _render_scale_wide(fact: dict[str, Any], feet: float, ref_label: str, ref_fe
                         line_y - 0.5 if ft == 0 else line_y + ft * px_ft, "ruler"))
     else:
         f_blk = figure_font(g.f(30))
-        blk_text = hedge + _short(feet, unit, fact)
+        blk_text = scale_run_form(hedge + _short(feet, unit, fact))
         f_subj = subject_figure_font(f_blk, blk_text, (WIDE_TITLE_SAFE[2] - WIDE_TITLE_SAFE[0]) * g.k, S(1),
                                      g.f(SCALE_SUBJECT_FIGURE_PX))           # FIG-09: the subject's step
         lab_cx = max((shaft[0] + shaft[1]) / 2, rule_x + 16 + tracked_width(blk_text, f_subj, S(1)) / g.k / 2)
@@ -15615,7 +15685,8 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
         from .visual_engine import evidence_figures   # freeze cycle 7 (M4): a derived figure only where signed
         signed_ev = evidence_figures(payload)
         jobs.append(("scale", lambda: render_scale(payload["scale_fact"], work_dir / "graphic_scale.mp4", width=width,
-                                                   height=height, evidence=signed_ev)))
+                                                   height=height, evidence=signed_ev,
+                                                   narration=payload.get("narration_script") or "")))
     def _run_job(name, job):
         from .checkpoints import Checkpoints, file_inputs
         from .lineage import sidecar
@@ -15639,7 +15710,8 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
                   "brand": brand.fingerprint(),
                   "spec": {key: payload.get(key) for key in ("stat_cards", "cross_section", "route",
                            "timeline", "scale_fact")}}
-        if name in ("numbers", "map"):  # figures (a map's scale bar) in the narration's units (2026-10-29)
+        # figures (a map's scale bar) in the narration's units (2026-10-29); the scale graphic's unit form (captype F1)
+        if name in ("numbers", "map", "scale"):
             inputs["narration"] = payload.get("narration_script") or ""
         if name in PHOTO_BUILDERS:   # the photo's grade is part of the picture (QF-86)
             inputs["photo_grade_bias"] = bias

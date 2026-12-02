@@ -1059,8 +1059,8 @@ def caption_closed(word: str) -> bool:
         return False
     core = str(word or "").strip("\"'“”‘’()[],;:.!?")
     b = _bare(core)
-    return (b in FUNCTION_WORDS or b in CAPTION_PRONOUNS or bool(_AUX_CONTRACTION.fullmatch(core))
-            or bool(_PRONOUN_CONTRACTION.fullmatch(core)))
+    return (b in FUNCTION_WORDS or b in CAPTION_PRONOUNS or b in CAPTION_HEDGE_WORDS
+            or bool(_AUX_CONTRACTION.fullmatch(core)) or bool(_PRONOUN_CONTRACTION.fullmatch(core)))
 
 
 def never_end_bursts(phrases) -> list[str]:
@@ -2023,7 +2023,10 @@ def reel_line_defect(phrase: Any) -> bool:
     # POUNDS, AN ESTIMATED / 720 TONS) is a legal form, so the record no longer names it a line defect
     if _hedge_line_legal(list(shown), layout[0]):
         return False
-    return _line_break_defect(shown, layout[0])
+    k = layout[0]
+    if _bare(shown[k - 1]) in CAPTION_HEDGE_WORDS and hedge_quantity(shown[k]):
+        return False   # captype c8 round 10: a one-word hedge above its quantity (BEEN NEARLY / ONE-THIRD LARGER)
+    return _line_break_defect(shown, k)
 
 
 def _two_line_structure(shown: list[str], k: int, named: set[int]) -> tuple[int, int, int]:
@@ -2252,7 +2255,8 @@ CLIP_FORCED_FAULTS = ("article_line_end", "keep_together_split", "figure_group_s
 
 
 def _hedge_line_legal(shown: list[str], k: int) -> bool:
-    """Lander ruling, freeze cycle 6 round 2 (rule 2; the lead-in word: follow-up 2026-11-27): a MULTI-WORD hedge, with
+    """Lander ruling, freeze cycle 6 round 2 (rule 2; the lead-in word: follow-up 2026-11-27; round 10: or its counted
+    noun): a MULTI-WORD hedge, with
     the article or preposition leading into it, alone on line 1 directly above its figure with
     its unit on line 2 is a legal form (MORE THAN / 590 SQUARE FEET, BETWEEN ROUGHLY / 41.75 METRES): the figure keeps
     its unit and the hedge stands next to it. One word alone on a line stays illegal (WITH / OVER 13,000 POUNDS)."""
@@ -2265,7 +2269,13 @@ def _hedge_line_legal(shown: list[str], k: int) -> bool:
     if any(_norm(w) not in words or _ends_clause(w) for w in shown[lead:k]) or _ends_clause(shown[0]):
         return False
     units = MEASURE_UNITS | _line_policy.UNITS
-    return any(_norm(w) in units for w in shown[k + 1:])
+    if any(_norm(w) in units for w in shown[k + 1:]):
+        return True
+    # captype c8 round 10 (re-review R2: a hedge bonds to its figure, so OF APPROXIMATELY | 7,000 can't happen): the
+    # noun the figure counts stands in for a unit (OF APPROXIMATELY / 7,000 INDIVIDUALS): line 2 opens on the figure
+    # and its counted noun, a content word
+    return (k + 1 < len(shown) and not _ends_clause(shown[k]) and not caption_closed_word(shown[k + 1])
+            and shown[k + 1].strip("\"'“”‘’()[],;:.")[:1].isalpha())
 
 
 def hedge_line_form(raw: tuple[str, ...], size: int) -> int | None:
@@ -5982,6 +5992,9 @@ HEDGE_PHRASES: tuple[tuple[str, ...], ...] = (
     ("at", "least"), ("circa",), ("c",), ("ca",), ("between",),
 )
 HEDGE_PHRASES = tuple(sorted(HEDGE_PHRASES, key=len, reverse=True))
+# Captype c8 round 10 (re-review R3): the one-word hedges are closed words of the captions (caption_closed): a burst or
+# row never ends on APPROXIMATELY or NEARLY mid-sentence (an estimate is no participle: ESTIMATED stays open).
+CAPTION_HEDGE_WORDS = frozenset(h[0] for h in HEDGE_PHRASES if len(h) == 1) - {"estimated", "c", "ca"}
 # Attribution hedges (round 4): any key term's gold takes one with it, after at most one article (POSSIBLY THE
 # PHRYGIANS), so the emphasis never states as fact what the narration hedges.
 ATTRIBUTION_HEDGES: tuple[tuple[str, ...], ...] = tuple(sorted((
@@ -6328,6 +6341,70 @@ def caption_bonds(words: list[Any], names: bool = True) -> set[int]:
         return bonds
     named = name_bonds(raw)
     return bonds | named | lead_in_bonds(raw, bonds | named)
+
+
+# Captype c8 round 10 (re-review R2): a hedge of the composer's hedge list (HEDGE_PHRASES) and the figure it qualifies
+# are ONE bond, like a figure and its unit: OF APPROXIMATELY | 7,000 showed the hedge with nothing to hedge for 0.8 s.
+def hedge_figure_links(words: list[Any]) -> set[int]:
+    """The positions k where a hedge (HEDGE_PHRASES) ends on word k and the figure it qualifies starts at k + 1 (no
+    clause punctuation between): no burst ever parts them (caption_construct ranks it with a unit parted)."""
+    raw = [str(w.get("word", "")) if isinstance(w, dict) else str(w) for w in words]
+    tokens = [_norm(r) for r in raw]
+    out: set[int] = set()
+    for i in range(len(tokens)):
+        for hedge in HEDGE_PHRASES:
+            k = i + len(hedge) - 1
+            if tuple(tokens[i:k + 1]) == hedge and _is_figure_at(tokens, k + 1) and not _ends_clause(raw[k]):
+                out.add(k)
+                break
+    return out
+
+
+# Captype c8 round 10 (re-review R4): the word a measure's figure and unit take to say what they measure (40 KILOMETRES
+# ACROSS, 30 METRES TALL) is part of the measure, never a closed word ending it: the measure and its dimension word are
+# one bond (DIMENSION_WORDS, the 16:9 rule's list). ACROSS or AROUND is a dimension word only where no noun phrase
+# follows it (25 MILES ACROSS THE DESERT is a preposition).
+_DIMENSION_PREPOSITIONS = frozenset(("across", "around"))
+
+
+_FRACTION = re.compile(r"(?:[a-z]+-)?(?:half|halves|thirds?|quarters?|fifths?|tenths?)")
+
+
+def hedge_quantity(word: str) -> bool:
+    """Captype c8 round 10: what a one-word hedge row may stand above: a figure, or a spelled fraction (ONE-THIRD)."""
+    return _is_figure_at([_norm(word)], 0) or bool(_FRACTION.fullmatch(str(word).strip("\"'“”‘’()[],;:.!?").lower()))
+
+
+def dimension_after_measure(raw: list[str], k: int) -> bool:
+    """Whether raw[k] is the dimension word of the measure before it (a figure, its unit, then the word)."""
+    if not 2 <= k < len(raw) or _ends_clause(raw[k - 1]):
+        return False
+    tokens = [_norm(r) for r in raw[k - 2:k + 2]]
+    word = tokens[2]
+    if word not in DIMENSION_WORDS or tokens[1] not in (MEASURE_UNITS | _line_policy.UNITS) or not _is_figure_at(tokens, 0):
+        return False
+    if word in _DIMENSION_PREPOSITIONS and not _ends_clause(raw[k]) and k + 1 < len(raw):
+        nxt = _bare(raw[k + 1])
+        return not (nxt in _ARTICLES or nxt in LEAD_IN_WORDS or raw[k + 1][:1].isupper() and not raw[k + 1].isupper())
+    return True
+
+
+def dimension_links(words: list[Any]) -> set[int]:
+    """The positions k where a measure's unit (word k) meets its dimension word (word k + 1): one bond."""
+    raw = [str(w.get("word", "")) if isinstance(w, dict) else str(w) for w in words]
+    return {k - 1 for k in range(2, len(raw)) if dimension_after_measure(raw, k)}
+
+
+def caption_closed_end(raw: list[str], k: int) -> bool:
+    """The ONE closed-word test the caption composer builds with and every caption counter reads (captype c8 round 10,
+    re-review R3): word k ends a burst or row on a closed word (never_end_end: NEVER_END and caption_closed, the hedges
+    included), unless it is a measure's dimension word (40 KILOMETRES ACROSS)."""
+    return never_end_end(raw[k]) and not dimension_after_measure(raw, k)
+
+
+def caption_closed_word(word: str) -> bool:
+    """Whether `word` is a closed word whatever punctuation follows it (a one-word burst ACROSS, is still one)."""
+    return never_end_end(str(word or "").rstrip(",;:—-–"))
 
 
 # The words that lead into a bonded name or figure group and go with it (freeze pass C3, 2026-11-04: UNDER THE |

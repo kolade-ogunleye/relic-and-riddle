@@ -61,7 +61,8 @@ def test_no_row_ends_on_a_closed_word_on_real_narration(name):
         if form[0] != "two":
             continue
         k = form[1]
-        if vc.never_end_end(raw[k - 1]) and not cc._hedge_row(vc._phrase_words(list(raw)), k):
+        if vc.never_end_end(raw[k - 1]) and not cc._hedge_row(vc._phrase_words(list(raw)), k) and not (
+                vc._bare(raw[k - 1]) in vc.CAPTION_HEDGE_WORDS and vc.hedge_quantity(raw[k])):   # round 10
             bad.append(" ".join(raw[:k]) + " / " + " ".join(raw[k:]))
     assert bad == []
 
@@ -77,10 +78,12 @@ def test_one_word_rows_only_for_the_dwell_and_recorded(name):
         rows = _rows(raw, form)
         if len(rows) < 2:
             continue
-        for row in rows:
+        for r, row in enumerate(rows):
             if len(row) == 1:
                 text = " ".join(rows[0]) + " / " + " ".join(rows[1])
                 assert text in recorded, text
+                if r == 1 and vc.dimension_after_measure(list(raw), len(raw) - 1):
+                    continue   # round 10 (R4): a measure's dimension word (AT 40 KILOMETRES / ACROSS,)
                 assert not vc.never_end_end(row[0]) and vc._bare(row[0]) not in vc.FUNCTION_WORDS, text
 
 

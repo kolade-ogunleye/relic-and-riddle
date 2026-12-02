@@ -147,7 +147,9 @@ def test_a_multi_word_hedge_line_above_its_figure_with_its_unit_is_legal():
     assert vc.hedge_line_form(tuple("from nearly 1,090 tonnes".split()), vc.FONT_SIZE) == 2
     assert not vc._hedge_line_legal("with 13,000 pounds".split(), 1)          # one word alone on a line stays illegal
     assert not vc._hedge_line_legal("nearly 1,090 tonnes".split(), 1)
-    assert not vc._hedge_line_legal("of approximately 7,000 individuals".split(), 2)   # no unit: not a figure+unit
+    # captype c8 round 10 (re-review R2): the noun the figure counts stands in for its unit
+    assert vc._hedge_line_legal("of approximately 7,000 individuals".split(), 2)
+    assert not vc._hedge_line_legal("of approximately 7,000".split(), 2)          # the figure alone: no
     assert not vc._hedge_line_legal("and nearly 1,090 tonnes".split(), 2)     # a conjunction does not lead in
 
 

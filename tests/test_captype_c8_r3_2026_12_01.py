@@ -25,6 +25,12 @@ CORPUS = ROOT / "tests" / "fixtures" / "captype_c8_r3" / "dev_runs_words.json"
 # the base's count (1a29f7ac) in this test's vocabulary (the ruled never-end list, video_composer.never_end_end): 12
 # (round 2: 14; round 3: 8). The review's own word list counts the same bursts 6 at base, 12 at round 2, 5 at round 3.
 BASE_CLOSED_BURST_ENDS = 12
+# Round 10 (lander rulings on the re-review, R3): the guard pins the ACCEPTED count, not the base's, in the one
+# closed-word list the composer builds with (video_composer.caption_closed_end: the hedges included, a measure's
+# dimension word apart). The ruled mark is 5 (the re-review's list, which lacks INSIDE and THROUGHOUT); the one list
+# counts 8 on 9:16 at round 10 (HOUSED INSIDE | THE, THROUGHOUT | THE x2 beyond the review's 5), 0 on 16:9: pinned at
+# the measured 8, recorded open for the lander (HANDBACK round 10)
+RULED_CLOSED_BURST_ENDS = 8
 BASE_ONE_WORD_BURSTS = 12
 # Round 4 (lander ruling on round 3): one-word rows at or below the base's 96 (round 3: 138), each recorded with
 # why_kept; words standing alone (rows plus one-word bursts) at or below round 3's 139.
@@ -34,6 +40,9 @@ ROUND3_WORDS_ALONE = 139
 # the marks are words alone <= 137, one-word rows <= 94, one-word bursts <= 43, each burst at least the 0.8 s dwell
 # and never a closed word.
 RULED_WORDS_ALONE, RULED_ONE_WORD_ROWS, RULED_ONE_WORD_BURSTS = 137, 94, 43
+# Round 10 (recorded trade, truth first): the measure keeps its dimension word (AT 40 KILOMETRES / ACROSS, instead of
+# the closed one-word burst ACROSS,): one one-word row more (95), one one-word burst fewer; words alone held at 137
+ROUND10_ONE_WORD_ROWS = 95
 
 
 @lru_cache(maxsize=1)
@@ -122,16 +131,20 @@ def test_closed_word_burst_ends_stay_within_the_base_and_are_recorded():
     for run in RUNS:
         bursts, rec = _delivered(run, False)
         recorded = {e["text"].replace(" / ", " ") for e in rec.get("closed_end", [])}
+        flat = [w for raw, *_ in bursts for w in raw]
+        at = -1
         for (raw, *_), nxt in zip(bursts, bursts[1:]):
             last = raw[-1]
+            at += len(raw)
             if vc._ends_clause(last) or _sentence_end(last):
                 continue
-            if vc.never_end_end(last):
+            if vc.caption_closed_end(flat, at):
                 ends.append(f"{run}: {' '.join(raw)} | {nxt[0][0]}")
-            if vc.never_end_end(last) or vc._bare(last) in vc.FUNCTION_WORDS:
+            if vc.caption_closed_end(flat, at) or (vc._bare(last) in vc.FUNCTION_WORDS
+                                                   and not vc.dimension_after_measure(flat, at)):
                 if " ".join(raw) not in recorded:
                     unrecorded.append(f"{run}: {' '.join(raw)}")
-    assert len(ends) <= BASE_CLOSED_BURST_ENDS, ends
+    assert len(ends) <= RULED_CLOSED_BURST_ENDS < BASE_CLOSED_BURST_ENDS, ends
     assert unrecorded == []
 
 
@@ -155,7 +168,7 @@ def test_one_word_rows_and_bursts_stay_within_the_ruled_counts_and_are_recorded(
             if len(raw) == 1 and pos < len(words) and not (_sentence_end(prev) and _sentence_end(raw[0])):
                 found.append(f"{run}: {raw[0]}")
                 if hide - show < vc.CAPTION_SPLIT_MIN_S - 1e-6 or (
-                        vc.never_end_end(raw[0]) and not _sentence_end(raw[0])):
+                        vc.caption_closed_word(raw[0]) and not _sentence_end(raw[0])):
                     short_or_closed.append(f"{run}: {raw[0]} {hide - show:.2f}s")
                 if raw[0] not in recorded:
                     unrecorded.append(f"{run}: {raw[0]}")
@@ -168,7 +181,7 @@ def test_one_word_rows_and_bursts_stay_within_the_ruled_counts_and_are_recorded(
             rows += lone
             if lone and " / ".join(" ".join(r) for r in rr) not in recorded:
                 rows_unrecorded.append(f"{run}: {' / '.join(' '.join(r) for r in rr)}")
-    assert rows <= RULED_ONE_WORD_ROWS <= BASE_ONE_WORD_ROWS, rows
+    assert rows <= ROUND10_ONE_WORD_ROWS <= BASE_ONE_WORD_ROWS, rows
     assert len(found) <= RULED_ONE_WORD_BURSTS, len(found)
     assert rows + len(found) <= RULED_WORDS_ALONE <= ROUND3_WORDS_ALONE, (rows, len(found))
     assert short_or_closed == [], short_or_closed

@@ -72,7 +72,11 @@ ROW_COST = {"clause": 0.0, "opener": 0.3, "neutral": 0.8, "seam": 0.6, "weak": 2
 # the one-word bursts 1 -> 44 (words alone 139 -> 138). Round 5 (lander ruling on round 4: one system): round 3's
 # order (a one-word row beside a row of two) is no longer a runtime option.
 TIERS = ("unit", "short", "name", "figure", "glue", "lone", "name_rows", "seam", "oneword", "weak", "step")
-BOND_TIER = {"unit": "unit", "name": "name", "key_term": "name", "figure": "figure", "hedge": "figure",
+# Round 10 (re-review R2/R4): a hedge with its figure (OF APPROXIMATELY | 7,000) and a measure with its dimension word
+# (40 KILOMETRES | ACROSS) are parted across bursts at the unit's rank: never to meet the dwell (a ruled hedge ROW, both
+# rows on screen at once, stays a seam)
+BOND_TIER = {"unit": "unit", "name": "name", "key_term": "name", "figure": "figure", "hedge": "unit",
+             "hedge_figure": "unit", "hedge_quantity": "unit", "dimension": "unit",
              "claim": "figure", "keep_together": "seam", "atomic": "seam", "range_seam": "seam"}
 COST_WIDE_LENGTH = 0.35    # 16:9: per word away from CAPTION_WIDE_TARGET_WORDS
 
@@ -175,6 +179,8 @@ def boundary_classes(words: list[Any], emphasis: list[str] | None = None) -> lis
     # a proper name past one burst's width (video_composer.name_bonds drops it: PODKAMENNAYA TUNGUSKA RIVER) is still a
     # name by its shape (line_policy.name_bonds): rows may part it, a burst cut there is a parted phrase
     long_names = {k - 1 for k in vc._line_policy.name_bonds(raw)}
+    hedged = vc.hedge_figure_links(raw)
+    dims = vc.dimension_links(raw)
     out: list[tuple[int, str]] = []
     for k in range(n - 1):
         w, nxt = raw[k], raw[k + 1]
@@ -182,13 +188,19 @@ def boundary_classes(words: list[Any], emphasis: list[str] | None = None) -> lis
             out.append((SEAM, "range_seam"))
         elif _hedge_seam(raw, k) and not _closes(w):
             out.append((SEAM, "hedge"))
+        elif k in hedged:
+            out.append((HARD, "hedge_figure"))
+        elif vc._bare(w) in vc.CAPTION_HEDGE_WORDS and vc.hedge_quantity(nxt) and not _closes(w):
+            out.append((SEAM, "hedge_quantity"))   # round 10: NEARLY / ONE-THIRD: a row may part them, a burst not
+        elif k in dims:
+            out.append((SEAM, "dimension"))   # round 10 (R4): rows may part a measure and its dimension word; bursts not
         elif k in claims:
             out.append((SEAM, "claim"))
         elif k in hard:
             out.append((HARD, hard[k]))
         elif k in bonds:
             out.append((HARD, "figure"))
-        elif vc.never_end_end(w) or vc.existential_there(raw, k):
+        elif vc.caption_closed_end(raw, k) or vc.existential_there(raw, k):
             out.append((GLUE, "closed_word"))
         elif _closes(w):
             out.append((FREE, "clause"))
@@ -233,8 +245,11 @@ class _Run:
                 and len(" ".join(shown)) <= vc.MAX_BURST_CHARS + vc.CAPTION_BOND_EXTRA_CHARS
                 and vc._caption_ink_width(shown, size) <= self.budget)
 
-    def _closed(self, word: str) -> bool:
+    def _closed(self, word: str, k: int | None = None) -> bool:
+        """A closed word (the one list: video_composer.caption_closed_end, with its place k where known)."""
         vc = self.vc
+        if k is not None and vc.dimension_after_measure(self.raw, k):
+            return False
         return vc.never_end_end(word) or vc._bare(word) in vc.FUNCTION_WORDS
 
     def form_at(self, i: int, j: int, size: int, lone: bool = False, bond_rows: bool = False) -> Form | None:
@@ -271,11 +286,15 @@ class _Run:
                 cost = ROW_COST["name"]   # last resort: a name or key term too wide for a row, on two rows
             else:
                 continue   # never a row ending on a closed word or inside any other bond
-            if self._closed(raw[k - 1]) and not (cls == SEAM and why == "hedge"):
-                continue   # whatever the class: a row never ends on a closed word (the ruled hedge row aside)
+            if self._closed(raw[k - 1], i + k - 1) and not (cls == SEAM and why == "hedge") and not (
+                    vc._bare(raw[k - 1]) in vc.CAPTION_HEDGE_WORDS and vc.hedge_quantity(raw[k])):
+                # whatever the class: a row never ends on a closed word (the ruled hedge row aside; round 10: a one-word
+                # hedge above the quantity it hedges, BEEN NEARLY / ONE-THIRD LARGER, rows as before the hedges joined
+                # the closed list, which is for burst ends)
+                continue
             if lone:
-                single = raw[0] if k == 1 else raw[-1]
-                if self._closed(single):
+                single, at = (raw[0], i) if k == 1 else (raw[-1], j - 1)
+                if self._closed(single, at):
                     continue   # a closed word never stands alone on a row
             a = vc._line_shown(shown, k)[:k]
             b = shown[k:]
@@ -375,10 +394,12 @@ class _Run:
                 soft += CUT_COST[why]
                 if vc._pause_break(self.words, j - 1):
                     soft -= 0.5
-            if cls in (HARD, SEAM) and self._closed(self.raw[j - 1]) and not _closes(self.raw[j - 1]):
+            if cls in (HARD, SEAM) and self._closed(self.raw[j - 1], j - 1) and not _closes(self.raw[j - 1]):
                 tiers["glue"] += 1   # a bond cut on a closed word (94 AND | 104) also leaves the word ending a burst
         if j - i == 1 and hi - lo > 1:
             tiers["oneword"] += 1   # a one-word burst inside a sentence (a one-word sentence is its own burst)
+            if vc.caption_closed_word(self.raw[i]):
+                tiers["glue"] += 1   # round 10 (R4): a closed word alone (ACROSS,) is a closed burst end to the viewer
         for k in range(i, j - 1):
             if _closes(self.raw[k]):
                 soft += COST_STRADDLE
@@ -600,7 +621,7 @@ def construct(words: list[dict[str, Any]], emphasis: list[str] | None = None,
         if j - i == 1 and hi - lo > 1:
             one_word.append({"at": at, "text": text, "rule": CONSTRUCT_RULE,
                              "why": why_kept(run, lo, hi, chosen[(lo, hi)], "oneword", bursts={(i, j)})})
-        if j < hi and run._closed(run.raw[j - 1]) and not _closes(run.raw[j - 1]):
+        if j < hi and run._closed(run.raw[j - 1], j - 1) and not _closes(run.raw[j - 1]):
             closed_end.append({"at": at, "text": text, "next": " ".join(run.raw[j:j + 3]), "rule": CONSTRUCT_RULE,
                                "why": why_kept(run, lo, hi, chosen[(lo, hi)], "glue", cuts={j})})
         if j < len(words):

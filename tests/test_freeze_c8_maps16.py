@@ -475,3 +475,89 @@ def test_m2_a_several_row_plate_holds_the_ring_past_its_longer_rows_end():
         frame = p.draw(frame)
     named = [("place", p) for p in got]
     assert not graphics.delivered_shortfalls(frame, named), graphics.delivered_shortfalls(frame, named)
+
+
+# --- round 3 (review F3, F7, F10, F2): the known ground's own region, its wiring, the route's home plate ---------
+
+def _plan_on_known_ground(ground, text="E S T O N I A", xy=(400, 300), px=30):
+    font = get_font(brand.TEXT_FONT, px, weight=graphics.MAP_NAME_WEIGHT)
+    return graphics.on_known_ground(ground, lambda g: plan_text(g, xy, text, font, brand.MAP_NAME, "la", target=1.0,
+                                                                max_halo=0.0), brand.MAP_NAME)
+
+
+def test_f7_a_name_planned_through_on_known_ground_stands_the_ratio_as_drawn():
+    """F7 (the wiring, not the class): a light name planned through on_known_ground on bright relief carries its
+    known ground and, drawn as the frames draw it (draw_plate: the ground first), stands LABEL_GROUND_RATIO.
+    Revert: on_known_ground never calms (`if calm.empty:` -> `if True:`)."""
+    ground = _relief(lo=70, hi=150)
+    pl = _plan_on_known_ground(ground)
+    assert getattr(pl, "ground", None) is not None
+    framed = graphics.draw_plate(ground.copy(), pl)
+    assert pl.measure(framed) >= graphics.LABEL_GROUND_RATIO * 0.97
+
+
+class _TwoRegions:
+    """Resting-frame regions with a vertical border at x = `cut`: 1 to its left (the name's land), 2 to its right."""
+
+    def __init__(self, size, cut):
+        import numpy as np
+        self.size = size
+        self._ids = np.ones((size[1], size[0]), np.uint16)
+        self._ids[:, cut:] = 2
+
+    def region(self, box, ink):
+        return graphics.GroundRegions.region(self, box, ink)
+
+    def ids(self):
+        return self._ids
+
+
+def test_f3_the_known_ground_never_crosses_its_own_regions_edge():
+    """F3 (a): the known ground is clipped to the region its ink stands on, LABEL_GROUND_BORDER short of the edge:
+    a light name beside a bright neighbouring fill leaves that fill's pixels unchanged (it stained the home's gold
+    next to GERMANY, NEPAL, MOLDOVA). Revert: GroundCalm ignores `region` (the render's regions)."""
+    import numpy as np
+    ground = _relief(lo=70, hi=150)
+    cut = int(_plan_on_known_ground(ground).box[2]) + 8   # just past the name's ink: its ground's reach runs past it
+    token = graphics._GROUND_REGIONS.set(_TwoRegions(ground.size, cut))
+    try:
+        pl = _plan_on_known_ground(ground)
+    finally:
+        graphics._GROUND_REGIONS.reset(token)
+    calm = pl.ground
+    assert calm is not None and calm.box[2] > cut, calm.box
+    framed = np.asarray(graphics.draw_plate(ground.copy(), pl))
+    a = np.asarray(ground)
+    keep = graphics.LABEL_GROUND_BORDER
+    assert (framed[:, cut - keep:] == a[:, cut - keep:]).all()       # the other fill, and the border's own px
+    assert pl.measure(Image.fromarray(framed)) >= brand.TEXT_CONTRAST
+
+
+def test_f3_a_name_the_frames_draw_leaves_no_ground_in_the_base():
+    """F3 (b), root cause: a neighbour's name outside the close-up is drawn by the frames only while wholly inside
+    the safe box (map_label_plan), but its known ground was drawn into the map's base, so it stayed on every later
+    frame as a calmed pill with no name (Odessa, Kailasa, Wieliczka). The base is untouched; the ground is the
+    frames' own (transient_ground), clipped to the name's land. Revert: _place_name draws the ground into the base."""
+    import numpy as np
+    from PIL import ImageDraw
+    base = _relief((1200, 900), lo=70, hi=150)
+    before = np.asarray(base).copy()
+    font = get_font(brand.TEXT_FONT, 40, weight=graphics.MAP_NAME_WEIGHT)
+    draw = ImageDraw.Draw(base, "RGBA")
+    xy = (300.0, 150.0)
+    l_, t_, r_, b_ = draw.textbbox(xy, "LANDIA", font=font, anchor="mm")
+    land = [[[(100.0, 60.0), (520.0, 60.0), (520.0, 260.0), (100.0, 260.0)]]]
+    transient: list = []
+    ok = graphics._place_name({"display": "Landia"}, "LANDIA", font, xy, (l_, t_, r_, b_), 1200, 900, 1.0,
+                              (600.0, 400.0, 1100.0, 850.0), None, [], transient, draw, rings=land)
+    assert ok and transient and transient[0]["sprite"] is not None
+    assert (np.asarray(base) == before).all()
+    lab = {"name": "Landia", "box": tuple(int(v) for v in transient[0]["box"]),
+           "mask": transient[0]["sprite"], "ground_of": (transient[0]["sprite"],
+                                                        (transient[0]["region"][1], transient[0]["region"][0]))}
+    calm = graphics.transient_ground(lab, base.size, 1200)
+    assert calm is not None and not calm.empty
+    x0, y0, x1, y1 = calm.box
+    am = np.zeros((900, 1200), np.float32)
+    am[y0:y1, x0:x1] = calm.alpha_mask
+    assert am[100:200, 200:400].max() > 0.99 and am[:, 521:].max() == 0 and am[:57, :].max() == 0

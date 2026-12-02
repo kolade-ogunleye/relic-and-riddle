@@ -2081,7 +2081,7 @@ def relief_base(lat0: float, lon0: float, bw: int, bh: int, kx: float, coslat: f
             if c is not home and name_on_mask(home_np, (l, t, r, b)):
                 continue
             if _place_name(c, name, font, (x, y), (l, t, r, b), bw, bh, label_bottom_fraction, final_view, final_safe,
-                           placed, transient, draw):
+                           placed, transient, draw, rings=rings):
                 if named is not None:
                     named.append(str(c["display"]))
                 if named_boxes is not None:     # round 16 (review 4): its box too, for the name check
@@ -2193,6 +2193,63 @@ LABEL_GROUND_RING = 10        # px at the platform model's width: the measure's 
 LABEL_GROUND_FEATHER = 12     # px (frame) over which the calm eases back into the relief (6 read as a pill)
 LABEL_GROUND_LIGHT = 0.18     # a fill at or over this relative luminance is a light name (calmed under), else dark
 LABEL_GROUND_LIFT_PCT = 90    # a dark name's ground is lifted at most to this percentile of its own light
+LABEL_GROUND_BORDER = 3       # px (frame) the known ground stops short of its region's edge: the border line is kept
+LABEL_GROUND_REGION_SHARE = 0.02   # a region under at least this share of a name's ink is the name's own ground
+# Freeze cycle 8 (maps16 round 3, review F3): a name's known ground is clipped to ITS OWN REGION, the ground classes its
+# ink stands on (its country, the home's fill, the sea or open water), LABEL_GROUND_BORDER short of their edge: it never
+# darkens or lifts another fill, a coast or a border. A render sets the regions of its resting frame (GroundRegions in
+# _GROUND_REGIONS); a name drawn into the map's base carries its own (its country's land, region_from_rings).
+_GROUND_REGIONS: "_contextvars.ContextVar[GroundRegions | None]" = _contextvars.ContextVar("ground_regions",
+                                                                                            default=None)
+
+
+class GroundRegions:
+    """The resting frame's regions for the known ground: each frame pixel's country (0 the sea and open water,
+    view_country_ids at full resolution), made once, when the first name asks."""
+
+    def __init__(self, size: tuple[int, int], to_frame: Callable[[float, float], tuple[float, float]]):
+        self.size = (int(size[0]), int(size[1]))
+        self.to_frame = to_frame
+        self._ids: Any = None
+
+    def ids(self) -> Any:
+        if self._ids is None:
+            self._ids = view_country_ids(self.size[0], self.size[1], self.to_frame, None, down=1)[0]
+        return self._ids
+
+    def region(self, box: tuple[int, int, int, int], ink: Any) -> Any:
+        """The bool mask (`box`'s shape) of the regions under at least LABEL_GROUND_REGION_SHARE of `ink`."""
+        import numpy as np
+        x0, y0, x1, y1 = box
+        ids = self.ids()[y0:y1, x0:x1]
+        under = ids[ink > 0]
+        if not under.size:
+            return np.ones(ids.shape, bool)
+        vals, counts = np.unique(under, return_counts=True)
+        own = vals[counts >= LABEL_GROUND_REGION_SHARE * under.size]
+        return np.isin(ids, own)
+
+
+def ground_regions(size: tuple[int, int], to_frame: Callable[[float, float], tuple[float, float]]) -> None:
+    """Sets the resting frame's regions for this render's known grounds (render_map / render_route reset it)."""
+    _GROUND_REGIONS.set(GroundRegions(size, to_frame))
+
+
+def region_from_rings(rings: Sequence[Sequence[Sequence[tuple[float, float]]]]) -> Callable[[Any, Any], Any]:
+    """A region for GroundCalm from a country's polygons as drawn (outer ring, then holes): its land."""
+    def region(box: tuple[int, int, int, int], _ink: Any) -> Any:
+        import numpy as np
+        x0, y0, x1, y1 = box
+        m = Image.new("L", (x1 - x0, y1 - y0), 0)
+        d = ImageDraw.Draw(m)
+        for poly in rings:
+            if poly and len(poly[0]) >= 3:
+                d.polygon([(x - x0, y - y0) for x, y in poly[0]], fill=1)
+                for hole in poly[1:]:
+                    if len(hole) >= 3:
+                        d.polygon([(x - x0, y - y0) for x, y in hole], fill=0)
+        return np.asarray(m) > 0
+    return region
 
 
 def ground_reach(width: int) -> int:
@@ -2230,7 +2287,8 @@ class GroundCalm:
 
     def __init__(self, size: tuple[int, int], marks: Sequence[tuple[Any, tuple[int, int]]], fill: Sequence[int],
                  reach: float, feather: float = LABEL_GROUND_FEATHER, ratio: float = LABEL_GROUND_RATIO,
-                 ground: Image.Image | None = None):
+                 ground: Image.Image | None = None, region: Callable[[Any, Any], Any] | None = None,
+                 border: float = LABEL_GROUND_BORDER):
         import cv2
         import numpy as np
         self.fill = tuple(int(v) for v in fill[:3])
@@ -2264,6 +2322,18 @@ class GroundCalm:
         core = cv2.dilate(ink, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
         dist = cv2.distanceTransform((1 - core).astype(np.uint8), cv2.DIST_L2, 5)
         self.alpha_mask = np.clip(1.0 - dist / float(f + 1), 0.0, 1.0).astype(np.float32)
+        # round 3 (review F3): clipped to the name's own region, `border` px short of its edge (`region`, else the
+        # render's resting-frame regions where this ground is on that frame)
+        regions = _GROUND_REGIONS.get()
+        if region is None and regions is not None and tuple(int(v) for v in size) == regions.size:
+            region = regions.region
+        if region is not None:
+            own = np.asarray(region(self.box, ink), bool)
+            b_ = max(0, int(round(border)))
+            if b_:
+                own = cv2.erode(own.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * b_ + 1,
+                                                                                                   2 * b_ + 1))) > 0
+            self.alpha_mask = self.alpha_mask * own.astype(np.float32)
         if not self.light and ground is not None:
             # a dark name is lifted no further than its own ground's light (LABEL_GROUND_LIFT_PCT of it under the
             # footprint): the relief's dark bits under it come up to the fill's own level, never past it (a home name
@@ -2360,7 +2430,8 @@ def plate_ring_extra(rows: Sequence[tuple[Any, str, Any, str, float]], width: in
     return out
 
 
-def _base_known_ground(draw: ImageDraw.ImageDraw, glyph: Image.Image, origin: tuple[int, int], px: int) -> None:
+def _base_known_ground(draw: ImageDraw.ImageDraw, glyph: Image.Image, origin: tuple[int, int], px: int,
+                       region: Callable[[Any, Any], Any] | None = None, im: Image.Image | None = None) -> None:
     """A name drawn into the base gets its known ground there (GroundCalm, in base px: the reach of the frame's
     ground_reach on the resting view, from the render's ReliefContext; 0.7 of its size where none is set). The halo
     search after it (least_name_halo) then finds none needed."""
@@ -2368,16 +2439,18 @@ def _base_known_ground(draw: ImageDraw.ImageDraw, glyph: Image.Image, origin: tu
     ctx = _RELIEF_CTX.get()
     reach = (ground_reach(ctx.frame_width) * ctx.base_per_px if ctx is not None and ctx.frame_width
              else 0.7 * px)
-    feather = LABEL_GROUND_FEATHER * (ctx.base_per_px if ctx is not None and ctx.frame_width else px / MAP_NAME_PX)
-    im = draw._image   # type: ignore[attr-defined]
+    per = ctx.base_per_px if ctx is not None and ctx.frame_width else px / MAP_NAME_PX
+    im = draw._image if im is None else im   # type: ignore[attr-defined]
     if im.mode != "RGB":
         return
-    GroundCalm(im.size, [(np.asarray(glyph), origin)], brand.MAP_NAME, reach, feather).draw(im)
+    GroundCalm(im.size, [(np.asarray(glyph), origin)], brand.MAP_NAME, reach, LABEL_GROUND_FEATHER * per,
+               region=region, border=LABEL_GROUND_BORDER * per).draw(im)
 
 
 def _place_name(c: dict[str, Any], name: str, font, xy: tuple[float, float], ink: tuple[float, float, float, float],
                 bw: int, bh: int, label_bottom_fraction: float, final_view, final_safe, placed: list,
-                transient: list[dict[str, Any]] | None, draw: ImageDraw.ImageDraw) -> bool:
+                transient: list[dict[str, Any]] | None, draw: ImageDraw.ImageDraw,
+                rings: Sequence[Any] | None = None) -> bool:
     """Draws (or, see relief_base's `transient`, records) one neighbour's name at `xy` if its padded box is on the
     base, above the caption band, wholly inside or outside the close-up and clear of everything placed; True when
     it is placed."""
@@ -2411,17 +2484,34 @@ def _place_name(c: dict[str, Any], name: str, font, xy: tuple[float, float], ink
         # is drawn on the frames instead, only while it is wholly inside the safe box, fading out before.
         sprite = Image.new("L", (int(r - l) + 8, int(b - t) + 8), 0)
         ImageDraw.Draw(sprite).text((4 - l + x, 4 - t + y), drawable(name, font), font=font, fill=255, anchor="mm")
-        _base_known_ground(draw, sprite, (int(l - 4), int(t - 4)), font.size)   # freeze cycle 8 (maps16)
+        # freeze cycle 8 (maps16 round 3, review F3: its known ground was drawn into the base, where it stayed on
+        # every frame after the name faded, a calmed pill with no name in it): the known ground is the name's, drawn
+        # with it on each frame that shows it (the frames' own GroundCalm, transient_grounds); its halo is found on
+        # that ground, here on a calmed copy of the base round it
+        ctx_ = _RELIEF_CTX.get()
+        g_ = int(math.ceil((ground_reach(ctx_.frame_width) + LABEL_GROUND_FEATHER) * ctx_.base_per_px)) + 4             if ctx_ is not None and ctx_.frame_width else int(math.ceil(0.7 * font.size + LABEL_GROUND_FEATHER)) + 4
+        o_ = (int(l - 4), int(t - 4))
+        rb = (max(0, o_[0] - g_), max(0, o_[1] - g_), min(bw, o_[0] + sprite.width + g_),
+              min(bh, o_[1] + sprite.height + g_))
+        crop = draw._image.crop(rb).convert("RGB")   # type: ignore[attr-defined]
+        region = region_from_rings(rings) if rings else None
+        sub = None if region is None else (
+            lambda box, ink: region((box[0] + rb[0], box[1] + rb[1], box[2] + rb[0], box[3] + rb[1]), ink))
+        _base_known_ground(draw, sprite, (o_[0] - rb[0], o_[1] - rb[1]), font.size, region=sub, im=crop)
         # round 7 (review 6): its ink halo with it, as a name drawn into the base has ("GEORGIA" on Gobekli Tepe
         # 16:9 measured 1.6:1 with none, and was never recorded)
-        depth = least_name_halo(draw._image, sprite, (int(l - 4), int(t - 4)), font.size, target)   # M2
+        depth = least_name_halo(crop, sprite, (o_[0] - rb[0], o_[1] - rb[1]), font.size, target)   # M2
+        import numpy as np
+        own = (np.asarray(region(rb, None), np.uint8) * 255) if region is not None else None
         transient.append({"name": c["display"], "sprite": sprite,
                           "halo": _name_halo(sprite, font.size, depth) if depth > 0 else None, "halo_depth": depth,
-                          "box": (l - 4, t - 4, l - 4 + sprite.width, t - 4 + sprite.height)})
+                          "box": (l - 4, t - 4, l - 4 + sprite.width, t - 4 + sprite.height),
+                          "region": None if own is None else (Image.fromarray(own, "L"), rb)})
         return True
     glyph = Image.new("L", (int(r - l) + 8, int(b - t) + 8), 0)
     ImageDraw.Draw(glyph).text((4 - l + x, 4 - t + y), drawable(name, font), font=font, fill=255, anchor="mm")
-    _base_known_ground(draw, glyph, (int(l - 4), int(t - 4)), font.size)   # freeze cycle 8 (maps16)
+    _base_known_ground(draw, glyph, (int(l - 4), int(t - 4)), font.size,   # freeze cycle 8 (maps16); round 3: its
+                       region=region_from_rings(rings) if rings else None)   # own land (F3)
     # round 4: an ink halo under the name, so it is measured (and passes) on busy relief; freeze cycle 7 (M2): the
     # least that reaches the placement target on its own ground, none where it clears it unaided
     depth = least_name_halo(draw._image, glyph, (int(l - 4), int(t - 4)), font.size, target)
@@ -6157,6 +6247,7 @@ def replanned(render: Callable[[], Path | None], what: str) -> Path | None:
     for round_ in range(LABEL_ROUNDS_CAP):
         n0 = len(led) if led is not None else 0
         tok = _LABEL_BOOST.set(boosts)
+        rtok = _GROUND_REGIONS.set(None)   # round 3 (F3): each plan sets its resting frame's regions (ground_regions)
         try:
             return render()
         except _Replan as e:
@@ -6171,6 +6262,7 @@ def replanned(render: Callable[[], Path | None], what: str) -> Path | None:
             log.info("%s: label(s) under %.1f:1 on the delivered frame (%s); planned again (round %d).", what,
                      brand.TEXT_CONTRAST, e, round_ + 1)
         finally:
+            _GROUND_REGIONS.reset(rtok)
             _LABEL_BOOST.reset(tok)
     return None
 
@@ -6465,6 +6557,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     pv_frame = PolarProjection(lon0, site_lat, *anchor, kf)
     project = pv_base
     to_frame = pv_frame
+    ground_regions((width, height), to_frame)   # round 3 (F3): the known grounds' regions on the resting frame
 
     final_view = (bw / 2 - bw / 2 / zf, bh / 2 - bh / 2 / zf, bw / 2 + bw / 2 / zf, bh / 2 + bh / 2 / zf)
     to_base = lambda x, y: (final_view[0] + x * (final_view[2] - final_view[0]) / width,
@@ -7162,6 +7255,9 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                                                         ww_ / 2 + ww_ / 2 / wz_, wh_ / 2 + wh_ / 2 / wz_), width, height)
             for lab in plan[i]:
                 if lab["mask"] is not None:
+                    tg = transient_ground(lab, im.size, width)   # round 3 (F3): its known ground, with it
+                    if tg is not None and im.mode == "RGB":
+                        im = tg.draw(im, float(lab.get("alpha", 1.0)))
                     if lab.get("halo") is not None:
                         im.paste(brand.INK, lab["box"][:2], lab["halo"])
                     im.paste(brand.MAP_NAME, lab["box"][:2], lab["mask"])
@@ -7370,8 +7466,38 @@ def map_label_plan(labels: list[dict[str, Any]], zooms: list[float], width: int,
             if alpha < 1.0:
                 mask = mask.point(lambda v, a=alpha: int(v * a))
                 halo = None if halo is None else halo.point(lambda v, a=alpha: int(v * a))
-            plan[i].append({"name": lab["name"], "box": b, "mask": mask, "halo": halo})
+            # round 3 (review F3): its known ground drawn with it on this frame, its own land (transient_ground)
+            reg = lab.get("region")
+            rgn = None if reg is None else (frame_box(reg[1], zooms[i]), reg[0])
+            plan[i].append({"name": lab["name"], "box": b, "mask": mask, "halo": halo, "alpha": alpha,
+                            "ground_of": (lab["sprite"], rgn)})
     return plan
+
+
+def transient_ground(lab: dict[str, Any], size: tuple[int, int], width: int) -> "GroundCalm | None":
+    """Freeze cycle 8 (maps16 round 3, review F3): the known ground of a name the frames draw (map_label_plan), made
+    on the frame that shows it from its glyphs there and clipped to its own land (the region its base recorded);
+    None for a name drawn into the base, whose ground is in the base."""
+    import numpy as np
+    got = lab.get("ground_of")
+    if got is None or lab.get("mask") is None:
+        return None
+    sprite, rgn = got
+    b = lab["box"]
+    glyph = np.asarray(sprite.resize((b[2] - b[0], b[3] - b[1]), Image.BICUBIC))
+    region = None
+    if rgn is not None:
+        rb, rmask = rgn
+        rm = np.asarray(rmask.resize((max(1, rb[2] - rb[0]), max(1, rb[3] - rb[1])), Image.NEAREST)) > 0
+
+        def region(box, _ink, rb=rb, rm=rm):
+            out = np.zeros((box[3] - box[1], box[2] - box[0]), bool)
+            x0, y0 = max(box[0], rb[0]), max(box[1], rb[1])
+            x1, y1 = min(box[2], rb[0] + rm.shape[1]), min(box[3], rb[1] + rm.shape[0])
+            if x1 > x0 and y1 > y0:
+                out[y0 - box[1]:y1 - box[1], x0 - box[0]:x1 - box[0]] = rm[y0 - rb[1]:y1 - rb[1], x0 - rb[0]:x1 - rb[0]]
+            return out
+    return GroundCalm(size, [(glyph, (int(b[0]), int(b[1])))], brand.MAP_NAME, ground_reach(width), region=region)
 
 
 def get_text_bounds(width: int, height: int) -> tuple[int, int]:
@@ -15015,6 +15141,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     project = PolarProjection(lon_c, lat_c, (sx0 + sx1) / 2 * scale - local_cx * kx,
                               centre_y * scale + local_cy * kx, kx)
     to_frame_r = project.scaled(1 / scale)
+    ground_regions((width, height), to_frame_r)   # round 3 (F3): the known grounds' regions on the resting frame
 
     import numpy as np
     land_f, land_parts = route_land(project, scale, width, height, lon0, lat0, bw / (kx * coslat), bh / kx)
@@ -15584,6 +15711,17 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
         if r_cname is None:
             log.info("Route: no place names %s on the map.", r_text)
     r_cplates = country_plates(rest, r_cname) if r_cname is not None else []
+    r_home_keys = [n_ for n_, _p in r_cplates] or ["country"]
+    r_home_plate = bool(r_cplates) and label_checked(r_home_keys) == 1
+    if r_home_plate:
+        # freeze cycle 8 (maps16 round 3, review F10): as a map's (M2), the home's name short on its first delivered
+        # check takes the overlay rule's held INK plate where it stands, once; short again, the route is declined
+        held = home_plate_plates(rest, r_cname)
+        r_home_plate = bool(held)
+        if r_home_plate:   # [] where the plate does not reach the gate: the plates stay, short, and the route declines
+            r_cplates = held
+            log.info("Route: the home's name %r on the held plate where it stands (short on its delivered check).",
+                     r_cname.text)
     n_named = sum(1 for nm in named if home is None or nm != home["display"])
     want_r = max(0, 2 - n_named)
     if home is not None:     # round 13 (directive 3): an adjacent neighbour still unnamed takes a slot up to the most
@@ -15688,11 +15826,12 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
             raise err
     r_nbplates = neighbour_plates(rest, r_near)
     # freeze cycle 7 (M1): a name planned again under its delivered-frame boost that cannot reach it is not drawn
-    under_r = {n_ for n_, pl in r_nbplates + r_cplates if label_boost(n_) == math.inf}   # R2: after its deepest halo
+    under_r = {n_ for n_, pl in r_nbplates + r_cplates if label_boost(n_) == math.inf
+               and not (r_home_plate and n_ in r_home_keys)}   # round 3 (F10): the held plate is the home's one step
     if "country" in under_r and (r_near or any(nm != (home or {}).get("display") for nm in named)):
         # lander ruling R2: the home's name is essential on a map of more than one country: declined, never dropped
         err = LayoutError(f"route declined: the home's name is under the {brand.TEXT_CONTRAST}:1 gate on its delivered "
-                          "frame in its fill and outside it on its halo")
+                          "frame where it stands and on the held plate there")
         err.code = "map_home_label_refused"
         raise err
     if under_r:

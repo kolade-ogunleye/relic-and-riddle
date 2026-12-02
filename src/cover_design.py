@@ -1481,9 +1481,14 @@ def _monument(im, copy, lay, tight, source, focus, figure=None):
     # The qualifier kicker, one line read in the 124 px profile grid (QUALIFIER_GRID_CAP, _qualifier_fit).
     q_lines, q_font, q_track = q_fit if q_fit else ([], None, QUALIFIER_TRACK)
     eyebrow_rows, title_rows, tag_rows = [], [], []
+    # captype c8 round 9 (lander ruling on round 8: shortened copy is a truth matter, so it must be visible): the
+    # monument cover records a shortened eyebrow or tagline in lay.shortened, as the other covers' _rows do
+    mono_short = []
     if eyebrow:
-        lines, f_e, _ = _eyebrow_lines(measure, eyebrow, width)
+        lines, f_e, e_short = _eyebrow_lines(measure, eyebrow, width)
         eyebrow_rows = [(lines[0], f_e, brand.GOLD)]
+        if e_short:
+            mono_short.append("eyebrow")
     if titles:
         # Round 7 (F1, F21): the title lines are the cover's lockup, set by the heading engine at one size (104,
         # then its one fallback tier; never fitted): two-tone when both lines are left (2026-11-02), the payoff gold
@@ -1504,8 +1509,12 @@ def _monument(im, copy, lay, tight, source, focus, figure=None):
             lay.meta["lockup"] = rec
             lockup_line_faults(lay.meta, measure, got)
     if tagline:
-        lines, f_g, _ = _tagline_lines(measure, tagline, width, int(36 * factor))
+        lines, f_g, g_short = _tagline_lines(measure, tagline, width, int(36 * factor))
         tag_rows = [(lines[0], f_g, brand.STONE_LT)]
+        if g_short:
+            mono_short.append("tagline")
+    if lay is not None and mono_short:
+        lay.shortened = list(lay.shortened) + [n for n in mono_short if n not in lay.shortened]
 
     num_h = cap_h(num_font)
     q_h = cap_h_of(q_font) + QUALIFIER_GAP if q_font else 0

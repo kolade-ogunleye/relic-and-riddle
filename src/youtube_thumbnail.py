@@ -57,8 +57,6 @@ DIM_PX = 44               # the claim's dimension word under the unit (figure_di
                           # (brand_system.DECLARED_SIZES "label.youtube_dim", captype c8 round 8): the wide label
                           # token (34) does not stay legible at 320 px wide (its capitals 4.0 px, under the 5 px
                           # this step keeps; docs/reviews/captype-c8-2026-12/round8)
-QUAL_PX = 96              # the event kicker (_kicker_font), at least; raised until it
-                          # keeps LINE_FLOOR px of cap height at 168 px wide
 # brand.DISPLAY_FONT: r7: the kicker's face when one word cannot hold the floor in the text face (_qual_font)
 QUAL_WEIGHT, QUAL_TRACK = 800, 3   # brand.TEXT_FONT, the covers' eyebrow face (r5 review: in IBM Plex Mono
                                                             # the period took a full cell, "EST ." with a gap)
@@ -789,15 +787,19 @@ def _width_gate(fn):
 
 @_width_gate
 def _kicker_font(text: str, width: float):
-    """F20 on YouTube: the system kicker's face and weight at the least size whose cap holds LINE_FLOOR at 168 px
-    wide, when its rule, gap and tracked words fit `width` there; else None (not drawn, recorded by the caller).
-    Round 8 (lander ruling: no surface draws under its floor): it no longer steps under the floor to fit."""
-    from .brand_system import tok
-    size = QUAL_PX
-    while cap_height(get_font(brand.TEXT_FONT, size, weight=tok("kicker.weight"), role='kicker')) * FEED_WIDTHS[0] / W < LINE_FLOOR:
-        size += 2
+    """F20 on YouTube: the system kicker (its face and weight) at its token, TYPE["wide"]["kicker"] (40 px), when its
+    cap holds LINE_FLOOR at 168 px wide and its rule, gap and tracked words fit `width`; else None (not drawn,
+    recorded by the caller as headline_fill_dropped). Round 8 (lander ruling: no surface draws under its floor): it
+    never steps under the floor. Round 9 (lander ruling on round 8): render() reaches it (a headline line dropped
+    with a short eyebrow or tagline to fill it), so it is bounded to its token: it no longer grows from 96 px (QUAL_PX,
+    deleted) to the floor (about 114 px, off every kicker token). At the token its cap is 28 px, 2.45 px at 168 px
+    wide, under the 7 px floor, so on this canvas it is never drawn: every reach is a recorded drop."""
+    from .brand_system import TYPE, tok
+    size = TYPE["wide"]["kicker"]
     font = get_font(brand.TEXT_FONT, size, weight=tok("kicker.weight"), role='kicker')
     ch = cap_height(font)
+    if ch * FEED_WIDTHS[0] / W < LINE_FLOOR:
+        return None
     if (tok("kicker.rule") + tok("kicker.rule_gap")) * ch + tracked_width(text, font, tok("kicker.track") * size) <= width:
         return font
     return None
@@ -1291,7 +1293,8 @@ def _render(source, copy, focus, meta, figure, youtube_title, illustration, targ
             f_k = _kicker_font(kicker, width)
             if f_k is None:
                 meta["headline_fill_dropped"] = {"from": meta.pop("headline_fill_from", None), "text": kicker,
-                                                 "reason": "the kicker does not fit the column at the feed floor"}
+                                                 "reason": "the kicker at its token does not hold the feed floor "
+                                                           "or does not fit the column"}
                 kicker = ""
             else:
                 h_h += cap_height(f_k) + _kicker_gap(f_k)

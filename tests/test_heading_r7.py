@@ -301,8 +301,9 @@ def test_one_kicker_on_every_surface():
     # the carousel and the Story size from the ladder; one gap token
     assert multi_format.kicker_gap(40) == round(brand_system.tok("kicker.gap") * 40)
     # YouTube: the text face at the kicker's weight
-    f = youtube_thumbnail._kicker_font("SAHARA EYE", 1600)   # round 8: at its feed floor only (it needs the room)
-    assert f is not None and Path(f.path).name == Path(get_font(brand.TEXT_FONT, 80, weight=800).path).name
+    # round 9 (lander ruling on round 8): bounded to its 40 px token, whose cap (2.45 px at 168 px wide) is under the
+    # feed floor, so it is never drawn on YouTube (a recorded drop), however wide the room
+    assert youtube_thumbnail._kicker_font("SAHARA EYE", 1600) is None
 
 
 # ------------------------------------------------------------------ a renderer cannot break a heading without the engine

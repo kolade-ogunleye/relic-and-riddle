@@ -73,12 +73,11 @@ def test_a_one_line_slide_takes_the_second_band_position_with_no_empty_ink_band(
     px = G._px(1440)
     _im, lay = _deck_slide(tmp_path, archetype, GEN_CARD_ONE, facebook)
     z = lay.meta["zones"]
-    first = px(G.SPLIT_PHOTO_H_FB if facebook else G.SPLIT_PHOTO_H)
+    first = px(G.SPLIT_PHOTO_H)      # one split height for both copies (lander ruling on LF1)
     assert z["mode"] in ("zoned", "split") and z["fallback"] is None
     assert z["band_top"] == first + px(G.ZONE_STEP)
-    # the type under the band edge as on a two-line slide at the first (IG kicker 9 px under; the Facebook copy's
-    # shorter photograph, ruled 747/927, keeps its type on the same lines, SPLIT_PHOTO_H - SPLIT_PHOTO_H_FB lower)
-    assert 0 <= _top(lay) - z["band_top"] <= px(48) + px(G.SPLIT_PHOTO_H) - first
+    # the type under the band edge at the same offset on both copies
+    assert 0 <= _top(lay) - z["band_top"] <= px(48)
 
 
 def test_a_body_longer_than_the_frame_lifts_the_band_to_the_other_kicker_line(tmp_path):
@@ -130,3 +129,14 @@ def test_an_instagram_window_under_the_masthead_fades_in_from_the_band_ink(tmp_p
     top = int(lay.meta["layout_record"]["photo"]["out_box"][1])
     assert top > 0
     assert _hard_rows(im) == []
+
+
+def test_both_copies_put_a_one_line_kicker_at_one_offset_under_its_band_edge(tmp_path):
+    # lander ruling on LF1: the Facebook one-line type stood 241 px under its 927 edge (Instagram: 8 px under 1080);
+    # the mark is the same offset within 8 px on both copies
+    offs = []
+    for fb in (False, True):
+        (tmp_path / str(fb)).mkdir()
+        _im, lay = _deck_slide(tmp_path / str(fb), "editorial_split", GEN_CARD_ONE, fb)
+        offs.append(_top(lay) - lay.meta["zones"]["band_top"])
+    assert abs(offs[0] - offs[1]) <= 8

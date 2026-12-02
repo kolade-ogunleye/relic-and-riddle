@@ -1,0 +1,53 @@
+| run | gap above head | pad below head | gap above tip | pad below tip | lead head | lead tip | plate up px |
+|---|---|---|---|---|---|---|---|
+| amber_room_heist_1792790550 | 65 | 17 | 49 | 17 | 96 | 80 | 16 |
+| amber_room_heist_1792801257 | 65 | 35 | 49 | 35 | 96 | 80 | 16 |
+| amber_room_heist_1792805842 | 73 | 17 | 57 | 17 | 96 | 80 | 16 |
+| gol_gumbaz_whispering_gallery_179327 | 64 | 35 | 48 | 35 | 96 | 80 | 16 |
+| nazca_lines_runway_paradox_179296179 | 73 | 35 | 57 | 35 | 96 | 80 | 16 |
+| nazca_lines_runway_paradox_179324746 | 73 | 35 | 57 | 35 | 96 | 80 | 16 |
+| nazca_lines_runway_paradox_179325126 | 73 | 35 | 57 | 35 | 96 | 80 | 16 |
+| nazca_lines_runway_paradox_179326238 | 73 | 35 | 57 | 35 | 96 | 80 | 16 |
+| nazca_lines_runway_paradox_179326709 | 73 | 35 | 57 | 35 | 96 | 80 | 16 |
+| odessa_catacombs_1792970549 | 73 | 35 | 57 | 35 | 96 | 80 | 16 |
+| richat_structure_sahara_eye_17927370 | 73 | 17 | 57 | 17 | 96 | 80 | 16 |
+| richat_structure_sahara_eye_17927782 | 73 | 17 | 57 | 17 | 96 | 80 | 16 |
+| richat_structure_sahara_eye_17932726 | 73 | 17 | 57 | 17 | 96 | 80 | 16 |
+| richat_structure_sahara_eye_17934748 | 64 | 17 | 48 | 17 | 96 | 80 | 16 |
+| richat_structure_sahara_eye_17960465 | 73 | 17 | 57 | 17 | 96 | 80 | 16 |
+| roman_self_healing_concrete_17931613 | 64 | 17 | 48 | 17 | 96 | 80 | 16 |
+| roman_self_healing_concrete_17931639 | 64 | 35 | 48 | 35 | 96 | 80 | 16 |
+| roman_self_healing_concrete_17958576 | 64 | 17 | 48 | 17 | 96 | 80 | 16 |
+| singing_colossi_of_memnon_1792952878 | 64 | 35 | 48 | 35 | 96 | 80 | 16 |
+| trepanation_miracle_1792995462 | 64 | 35 | 48 | 35 | 96 | 80 | 16 |
+| unfinished_obelisk_aswan_1792985912 | 64 | 35 | 48 | 35 | 96 | 80 | 16 |
+| unfinished_obelisk_aswan_1792993374 | 65 | 35 | 49 | 35 | 96 | 80 | 16 |
+| unfinished_obelisk_aswan_1793056896 | 64 | 35 | 48 | 35 | 96 | 80 | 16 |
+| voynich_manuscript_1792965308 | 64 | 17 | 48 | 17 | 96 | 80 | 16 |
+| wieliczka_salt_mine_1792974672 | 64 | 35 | 48 | 35 | 96 | 80 | 16 |
+25 frames; gap above head 64 - 73 tip 48 - 57
+run_amber_room_heist_1792790550: changed rows (820, 876); body last ink bottom 771
+run_amber_room_heist_1792801257: changed rows (875, 1182); body last ink bottom 826
+run_amber_room_heist_1792805842: changed rows (828, 884); body last ink bottom 771
+run_gol_gumbaz_whispering_gallery_1793278143: changed rows (765, 1104); body last ink bottom 717
+run_nazca_lines_runway_paradox_1792961797: changed rows (828, 1073); body last ink bottom 771
+run_nazca_lines_runway_paradox_1793247464: changed rows (812, 1073); body last ink bottom 755
+run_nazca_lines_runway_paradox_1793251266: changed rows (812, 1073); body last ink bottom 755
+run_nazca_lines_runway_paradox_1793262388: changed rows (812, 1073); body last ink bottom 755
+run_nazca_lines_runway_paradox_1793267092: changed rows (812, 1096); body last ink bottom 755
+run_odessa_catacombs_1792970549: changed rows (820, 1126); body last ink bottom 763
+run_richat_structure_sahara_eye_1792737039_short: changed rows (291, 908); body last ink bottom 795
+run_richat_structure_sahara_eye_1792778206: changed rows (828, 884); body last ink bottom 771
+run_richat_structure_sahara_eye_1793272675: changed rows (789, 845); body last ink bottom 732
+run_richat_structure_sahara_eye_1793474843: changed rows (836, 892); body last ink bottom 788
+run_richat_structure_sahara_eye_1796046522: changed rows (899, 955); body last ink bottom 842
+run_roman_self_healing_concrete_1793161347: changed rows (962, 1018); body last ink bottom 914
+run_roman_self_healing_concrete_1793163918: changed rows (962, 1247); body last ink bottom 914
+run_roman_self_healing_concrete_1795857682: changed rows (812, 868); body last ink bottom 764
+run_singing_colossi_of_memnon_1792952878: changed rows (899, 1247); body last ink bottom 851
+run_trepanation_miracle_1792995462: changed rows (852, 1157); body last ink bottom 804
+run_unfinished_obelisk_aswan_1792985912: changed rows (899, 1247); body last ink bottom 851
+run_unfinished_obelisk_aswan_1792993374: changed rows (852, 1017); body last ink bottom 803
+run_unfinished_obelisk_aswan_1793056896: changed rows (828, 1017); body last ink bottom 780
+run_voynich_manuscript_1792965308: changed rows (852, 908); body last ink bottom 804
+run_wieliczka_salt_mine_1792974672: changed rows (828, 1104); body last ink bottom 780

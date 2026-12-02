@@ -41,6 +41,21 @@ def scale_evidence_unchecked(request):
 
 
 @pytest.fixture(autouse=True)
+def marine_cache_per_test(monkeypatch):
+    """geo.marine_polygons (an lru_cache) never outlives a test that pointed geo.MARINE_FILE elsewhere (ci1 round 4).
+    test_figure_truth_r7's map test patched MARINE_FILE to the synthetic world's missing file, so the cache held no
+    water; monkeypatch restored the path but not the cache, and a later test in the same worker found no Sea of
+    Marmara ("KeyError: 'Sea of Marmara'", "no water named {}"). This fixture depends on monkeypatch, so its
+    teardown runs first, while the test's patches still hold: a test that changed MARINE_FILE leaves the cache
+    cleared. Tests that keep the real file keep the cache (a reload is about 0.3 s per variant)."""
+    from src import geo
+    real = geo.MARINE_FILE
+    yield
+    if geo.MARINE_FILE != real:
+        geo.marine_polygons.cache_clear()
+
+
+@pytest.fixture(autouse=True)
 def default_licences(monkeypatch):
     """Tests see the default licence policy (no CC BY-SA), whatever the developer's .env says."""
     from src import config
@@ -370,10 +385,10 @@ KNOWN_FAILURES = {
     "tests/test_globe_relief_2026_11_03.py::test_home_relief_is_quiet_and_its_coast_has_no_teal[derinkuyu]",
     "tests/test_freeze_lane_a_c3.py::test_the_close_up_is_framed_on_the_site_with_named_context[paracas-16x9]",
     # run 46824073365 (every map test running): 32 more on int6's code, ruled the same way
-    "tests/test_round11_review_2026_11_04.py::test_lalibela_names_the_red_sea_and_the_gulf_of_aden_each_on_its_side",
+    # (ci1 round 4: the Lalibela seas, the smaller seas and the water at the site left this list. They failed only
+    # after test_figure_truth_r7's map test left geo.marine_polygons cached on a missing MARINE_FILE; with
+    # conftest.marine_cache_per_test they pass in any order.)
     "tests/test_round12_review_2026_11_04.py::test_schengen_16x9_frames_luxembourg_to_hold_its_name",
-    "tests/test_round12_review_2026_11_04.py::test_the_smaller_seas_are_loaded_and_ranked_minor",
-    "tests/test_round12_review_2026_11_04.py::test_the_water_at_the_site_is_named_first",
     "tests/test_round13_review_2026_11_04.py::test_the_sweep_draws_only_names_the_verifier_passes[42-16x9]",
     "tests/test_round13_review_2026_11_04.py::test_the_sweep_draws_only_names_the_verifier_passes[53-16x9]",
     "tests/test_round13_review_2026_11_04.py::test_the_sweep_draws_only_names_the_verifier_passes[54-16x9]",
@@ -428,22 +443,11 @@ KNOWN_FAILURES = {
 }
 
 
-# Of those, the ones that fail only after another test in the same worker leaves geo.marine_polygons cached on a
-# synthetic MARINE_FILE ("KeyError: 'Sea of Marmara'", "no water named {}" in run 46824073365) and pass alone or
-# in another order (XPASS in run 46844653402): not strict, so the shard plan's order does not decide the check.
-# The polluting test is maps16 round 6's to find; then these return to strict.
-ORDER_DEPENDENT = {
-    "tests/test_round11_review_2026_11_04.py::test_lalibela_names_the_red_sea_and_the_gulf_of_aden_each_on_its_side",
-    "tests/test_round12_review_2026_11_04.py::test_the_smaller_seas_are_loaded_and_ranked_minor",
-    "tests/test_round12_review_2026_11_04.py::test_the_water_at_the_site_is_named_first",
-}
-
 
 def pytest_collection_modifyitems(config, items):
     for item in items:
         if item.nodeid in KNOWN_FAILURES:
-            strict = item.nodeid not in ORDER_DEPENDENT
-            item.add_marker(pytest.mark.xfail(strict=strict, reason="maps16 round 6 (RULINGS-wave1)"))
+            item.add_marker(pytest.mark.xfail(strict=True, reason="maps16 round 6 (RULINGS-wave1)"))
 
 
 def pytest_configure(config):

@@ -300,10 +300,8 @@ def test_one_kicker_on_every_surface():
     assert els["kicker_rule"].box[3] - els["kicker_rule"].box[1] < 12                        # a flat bar, not a rule above
     # the carousel and the Story size from the ladder; one gap token
     assert multi_format.kicker_gap(40) == round(brand_system.tok("kicker.gap") * 40)
-    # YouTube: the text face at the kicker's weight
-    # round 9 (lander ruling on round 8): bounded to its 40 px token, whose cap (2.45 px at 168 px wide) is under the
-    # feed floor, so it is never drawn on YouTube (a recorded drop), however wide the room
-    assert youtube_thumbnail._kicker_font("SAHARA EYE", 1600) is None
+    # YouTube: no kicker (captype c8 round 10: the headline-fill branch, never drawable at its token, is deleted)
+    assert not hasattr(youtube_thumbnail, "_kicker_font")
 
 
 # ------------------------------------------------------------------ a renderer cannot break a heading without the engine

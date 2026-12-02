@@ -785,26 +785,6 @@ def _width_gate(fn):
     return gated
 
 
-@_width_gate
-def _kicker_font(text: str, width: float):
-    """F20 on YouTube: the system kicker (its face and weight) at its token, TYPE["wide"]["kicker"] (40 px), when its
-    cap holds LINE_FLOOR at 168 px wide and its rule, gap and tracked words fit `width`; else None (not drawn,
-    recorded by the caller as headline_fill_dropped). Round 8 (lander ruling: no surface draws under its floor): it
-    never steps under the floor. Round 9 (lander ruling on round 8): render() reaches it (a headline line dropped
-    with a short eyebrow or tagline to fill it), so it is bounded to its token: it no longer grows from 96 px (QUAL_PX,
-    deleted) to the floor (about 114 px, off every kicker token). At the token its cap is 28 px, 2.45 px at 168 px
-    wide, under the 7 px floor, so on this canvas it is never drawn: every reach is a recorded drop."""
-    from .brand_system import TYPE, tok
-    size = TYPE["wide"]["kicker"]
-    font = get_font(brand.TEXT_FONT, size, weight=tok("kicker.weight"), role='kicker')
-    ch = cap_height(font)
-    if ch * FEED_WIDTHS[0] / W < LINE_FLOOR:
-        return None
-    if (tok("kicker.rule") + tok("kicker.rule_gap")) * ch + tracked_width(text, font, tok("kicker.track") * size) <= width:
-        return font
-    return None
-
-
 # The figure's size steps (reference units; round 8: they were a continuous fit from NUM_MAX down to 160 in a column
 # less a fixed 300 px reservation for the unit), each held at the hero's feed floor; the unit at UNIT_RATIO of the
 # figure, never under its line floor (LINE_FLOOR at 168 px wide: "SQ MI" drew 6.0 px against 7 in the second palette)
@@ -850,34 +830,6 @@ def _figure_fonts(measure, number: str, unit: str, width: float, dim_w: float = 
         if need <= width:
             return f_num, f_unit, {"size": s, "unit_size": f_unit.size, "tier": tier}
     raise LayoutError(f"the figure {number} {unit} does not fit {round(width)} px at its feed floors")
-
-
-def _kicker_gap(font) -> int:
-    from .brand_system import tok
-    return round(tok("kicker.gap") * font.size)
-
-
-def _draw_kicker(im, x, baseline, text, font, feed_kw):
-    """The system kicker (src/multi_format.draw_kicker's device: a flat gold rule one cap long at mid-cap, then the
-    tracked capitals), planned at the thumbnail's feed target."""
-    from .brand_system import colour_of, tok
-    colour = colour_of("kicker.colour")
-    ch = cap_height(font)
-    bar_w, gap = max(8, round(ch * tok("kicker.rule"))), round(ch * tok("kicker.rule_gap"))
-    thick = max(3, round(ch * tok("kicker.rule_thick")))
-    mid = baseline - ch / 2
-    from .brand_system import GATES
-    from .multi_format import plan_kicker
-    kw = dict(feed_kw, target=max(feed_kw.get("target", 0), GATES["contrast.kicker"]))
-    plate, rec = plan_kicker(im, (x + bar_w + gap, baseline), text, font, colour, "ls",
-                             tok("kicker.track") * font.size,
-                             rule=(round(x), round(mid - thick / 2), round(x) + bar_w - 1, round(mid - thick / 2) + thick - 1),
-                             **kw)
-    if plate is None:   # fail closed under the kicker gate (sweep S1)
-        return im, None, rec
-    ImageDraw.Draw(im).rectangle([round(x), round(mid - thick / 2), round(x) + bar_w - 1,
-                                  round(mid - thick / 2) + thick - 1], fill=tuple(plate.fill))
-    return plate.draw(im), plate, rec
 
 
 def _qual_px(face: str, weight: int | None = None) -> int | None:
@@ -1268,55 +1220,22 @@ def _render(source, copy, focus, meta, figure, youtube_title, illustration, targ
                 l1, l2 = ("", _alone(fresh[0][1])) if fresh[0][0] == "line2" else (_alone(fresh[0][1]), "")
             else:
                 meta["title_overlap"] = True
-        kicker = ""
-        if bool(l1) != bool(l2) and ("figure_withheld" in meta or "figure_declined" in meta
-                                     or "headline_lines_dropped" in meta):
-            # Round 4: a withheld or declined figure left one headline line (Richat: "SAHARA EYE" alone, a third
-            # of the left half empty). The other line of the two-tone system comes from the verified copy: the
-            # eyebrow, else the tagline, when it is short, new to the headline and not the video title again.
-            kept = l1 or l2
-            fill = next(((k, _words(str(copy.get(k) or ""), 3)) for k in ("eyebrow", "tagline")
-                         if str(copy.get(k) or "").strip() and len(str(copy.get(k)).split()) <= 3
-                         and not _content(copy.get(k)) <= _content(kept)
-                         and not (youtube_title and len(_content(copy.get(k)) & _content(youtube_title)) >= 2)),
-                        None)
-            if fill:
-                meta["headline_fill_from"] = fill[0]
-                kicker = typeset(fill[1])
         h_lines, f_h, h_track = h_fit if (hedge and h_fit) else ([], None, QUAL_TRACK)
         h_h = (len(h_lines) * cap_height(f_h) + (len(h_lines) - 1) * QUAL_LEADING + HEDGE_GAP) if f_h else 0
-        f_k = None
-        if kicker:
-            # F20: the filled line is the system's kicker (text face 800, tracked, gold, the lead rule, the one gap)
-            # at the size that holds the feed floor (LINE_FLOOR at 168 px wide); one that does not fit the column at
-            # that size is not drawn (recorded): it was a bone Anton line competing with the headline (panel F20).
-            f_k = _kicker_font(kicker, width)
-            if f_k is None:
-                meta["headline_fill_dropped"] = {"from": meta.pop("headline_fill_from", None), "text": kicker,
-                                                 "reason": "the kicker at its token does not hold the feed floor "
-                                                           "or does not fit the column"}
-                kicker = ""
-            else:
-                h_h += cap_height(f_k) + _kicker_gap(f_k)
         # Round 7 (F1, F21) and round 8 (rulings 4, 5, 7): the headline is the YouTube lockup, set by the heading
         # engine in the run's one ruled form (the authored seam repaired, as on the Reel cover), line 2 at least
         # line 1's size, the pair on the wide display_xl ladder held at its feed floor, one line a field, else the
         # two-line tier; kickerless (no kicker, no hedge above it), the larger size on two lines first. Below the
         # ladder only as a recorded last resort; a headline no form sets is a recorded refusal (LayoutError).
-        lines, f, f2, lock = _lockup(measure, typeset(l1), typeset(l2), width, kickerless=not (f_k or f_h),
+        lines, f, f2, lock = _lockup(measure, typeset(l1), typeset(l2), width, kickerless=not f_h,
                                     room=band - h_h)
         meta["lockup"] = lock
         pitch = int(cap_height(f2) * line_pitch())
         y = round(centre - (pitch * (len(lines) - 1) + cap_height(f) + h_h) / 2 + h_h + cap_height(f))
-        if f_k:
-            im, p_k, meta["kicker"] = _draw_kicker(im, LEFT, y - cap_height(f) - _kicker_gap(f_k), kicker, f_k,
-                                                   feed("kicker", f_k))
-            if p_k is not None:
-                plates.append(("kicker", p_k))
         if f_h:
             # The hedge on its own line above the headline (round 4), as on the covers ("ESTIMATED"), at the
             # feed floor and gated like every other line (r7: it was texture).
-            foot = y - cap_height(f) - (cap_height(f_k) + _kicker_gap(f_k) if f_k else 0) - HEDGE_GAP
+            foot = y - cap_height(f) - HEDGE_GAP
             for k, line in enumerate(h_lines):
                 yh = foot - (len(h_lines) - 1 - k) * (cap_height(f_h) + QUAL_LEADING)
                 p_h = plan_text(im, (LEFT, yh), line, f_h, brand.BONE, "ls", h_track, **feed("qualifier", f_h))

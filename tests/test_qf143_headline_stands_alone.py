@@ -157,9 +157,8 @@ def test_a_whole_authored_line_stands_alone_when_it_reads_whole(line, stands) ->
         texts[n] = (joined[0] if joined else "").replace("’", "'")
     if stands:
         assert texts.get("title_1") == line, f"{line!r} is a whole line and must be drawn"
-        # the kicker over it is kept where it holds its feed floor, else dropped and recorded (round 8: never drawn
-        # under its floor; "STONE PUZZLE" does not fit the column at the floor)
-        assert texts.get("kicker") == "STONE PUZZLE" or meta["headline_fill_dropped"]["text"] == "STONE PUZZLE"
+        # no kicker fills it (captype c8 round 10: the YouTube headline-fill branch, never drawable, is deleted)
+        assert "kicker" not in texts and "headline_fill_dropped" not in meta
         assert "headline_fragment" not in meta
     else:
         assert line not in texts.values(), f"{line!r} dangles alone and must not be drawn"

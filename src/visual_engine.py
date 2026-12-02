@@ -694,7 +694,7 @@ class VisualEngine:
         output_path.with_suffix(".qa.json").write_text(json.dumps(
             {**{k: meta.get(k) for k in ("downscale", "downscale_ok", "downscale_fails", "title_overlap",
                                          "figure_withheld", "figure_declined", "tension_from", "text_over_focus",
-                                         "headline_fill_from", "tagline_dropped", "year_event", "ink_edge",
+                                         "tagline_dropped", "year_event", "ink_edge",
                                          "headline_from", "headline_dropped", "headline_lines_dropped",
                                          "headline_fragment", "headline_pair_kept", "headline_source",
                                          "headline_withheld", "figure_hedged", "hook_ratio",

@@ -8,7 +8,7 @@ from PIL import Image
 
 from src import brand, masthead
 from src import youtube_thumbnail as yt
-from src.brand_system import TYPE, tok
+from src.brand_system import tok
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -61,27 +61,14 @@ def test_without_the_construction_the_second_colours_fall_under_the_bar(monkeypa
         assert _stress_line()["best_tried"] < tok("contrast.masthead_palette")
 
 
-def test_the_youtube_kicker_is_reached_and_bounded_to_its_token():
-    """_kicker_font is reachable (render: one headline line dropped, a short eyebrow to fill it) and is bounded to
-    the wide kicker token; at the token its cap is under the feed floor, so the fill is a recorded drop, never a
-    kicker grown to about 114 px."""
-    seen = []
-    real = yt._kicker_font
-
-    def spy(text, width):
-        f = real(text, width)
-        seen.append(f)
-        return f
-    yt._kicker_font = spy
-    try:
-        meta = {}
-        yt.render(Image.new("RGB", (1920, 1080), (70, 64, 58)),
-                  {"line1": "SAHARA EYE", "line2": "THE EYE OF THE GREAT SAHARA DESERT", "eyebrow": "DESERT ANOMALY"},
-                  meta=meta)
-    finally:
-        yt._kicker_font = real
-    assert seen and all(f is None for f in seen)   # reached (render may ask on more than one pass), never a font
-    assert meta["headline_fill_dropped"]["text"] == "DESERT ANOMALY" and "headline_fill_from" not in meta
-    assert TYPE["wide"]["kicker"] == 40 and not hasattr(yt, "QUAL_PX")
-    for width in (600, 1600, 10_000):
-        assert yt._kicker_font("SAHARA EYE", width) is None
+def test_the_youtube_headline_fill_branch_is_gone():
+    """Round 10 (lander ruling on round 9): the YouTube headline-fill kicker could never draw (its 40 px token's cap is
+    2.45 px at 168 px wide, under the 7 px feed floor), so the branch is deleted: a lone headline line is set alone,
+    with no fill attempted or recorded."""
+    meta = {}
+    _, plates = yt.render(Image.new("RGB", (1920, 1080), (70, 64, 58)),
+                          {"line1": "SAHARA EYE", "line2": "THE EYE OF THE GREAT SAHARA DESERT",
+                           "eyebrow": "DESERT ANOMALY"}, meta=meta)
+    assert not {"headline_fill_from", "headline_fill_dropped"} & set(meta)
+    assert "kicker" not in {n for n, _ in plates}
+    assert not any(hasattr(yt, n) for n in ("_kicker_font", "_kicker_gap", "_draw_kicker", "QUAL_PX"))

@@ -311,7 +311,6 @@ def test_no_youtube_line_is_drawn_under_its_feed_floor(palette):
         f_num, f_unit, _ = yt._figure_fonts(_draw(), "830", "SQ MI", 904)
         assert cap_height(f_unit) * yt.FEED_WIDTHS[0] / yt.W >= yt.LINE_FLOOR
         assert cap_height(f_num) * yt.FEED_WIDTHS[0] / yt.W >= yt.HERO_FLOOR
-        assert yt._kicker_font("A KICKER FAR TOO WIDE FOR ANY COLUMN AT ALL", 600) is None
     assert drawn and (palette == "default" or refused)
 
 

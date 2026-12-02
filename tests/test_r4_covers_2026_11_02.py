@@ -356,20 +356,16 @@ def test_a_hook_failure_at_grid_size_redraws_in_another_fitting_style(tmp_path, 
 
 # --- the YouTube thumbnail ---------------------------------------------------------------------------------------
 
-def test_a_withheld_figure_fills_the_headline_from_the_verified_eyebrow() -> None:
+def test_a_withheld_figure_leaves_its_headline_line_alone() -> None:
     meta = {}
     _, plates = youtube_thumbnail.render(_photo().convert("RGB"), RICHAT, meta=meta,
                                          figure=figure_check(RICHAT, RICHAT_SHEET))
     by = {n: p for n, p in plates}
     heads = [p for n, p in plates if n.startswith("title")]
     assert " ".join(p.text for p in heads) == "SAHARA EYE"
-    # round 7 (F20): the fill line is the system kicker; where it cannot hold the column at its least size it is not
-    # drawn, and the record names it (headline_fill_dropped) -- an operator-visible trade, listed in the lane report
-    if "kicker" in by:
-        assert by["kicker"].text == "DESERT ANOMALY" and by["kicker"].box[3] < heads[0].box[1]
-        assert by["kicker"].font.size < heads[0].font.size and meta["headline_fill_from"] == "eyebrow"
-    else:
-        assert meta["headline_fill_dropped"]["text"] == "DESERT ANOMALY"
+    # captype c8 round 10: the fill kicker (F20) could never hold the feed floor at its token, so the branch is
+    # deleted: the lone line stands alone, no fill attempted or recorded
+    assert "kicker" not in by and not {"headline_fill_from", "headline_fill_dropped"} & set(meta)
     assert meta["downscale_ok"], meta["downscale_fails"]
 
 

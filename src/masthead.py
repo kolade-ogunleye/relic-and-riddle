@@ -982,6 +982,15 @@ def plan_at(im: Image.Image, x0: float, baseline: float, size: float, reach: flo
                 break
         if met is not None and met[3] > got:
             rec["levels_ceiling"], ground, p, got = met
+    # captype c8 round 10 (lander ruling on round 9: the light variant was drawn 5.53 on its least lift reaching the
+    # 5.5 gate while its palette is built to hold 5.6): where the name is still under contrast.masthead_palette, the
+    # light-ground variant is taken on its least lift reaching THAT bar as drawn (light_ink makes the full lift reach
+    # it on every stored light ground); a ground where the full lift does not reach it falls back to the gate, as before
+    drawn_bar = max(gate, tok("contrast.masthead_palette"))
+    if got < drawn_bar:
+        found = light(drawn_bar)
+        if found is not None and found[1] > got:
+            take_light(found)
     if got < gate:                         # bone cannot reach the gate: the light-ground variant, on its least lift
         found = light(gate)
         if found is not None:

@@ -698,6 +698,9 @@ SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "graphics:with_region_line": "A",     # lane A c2: the map label's region line under the name
     "masthead:font_for": "system",
     "masthead:group_width": "system",
+    # captype c8 round 10 (re-review R1): the light-ink construction's measure (masthead.light_ink): it sets the name
+    # on the validation frame at the fit ladder's size to judge a palette's INK under the full lift; it never draws
+    "masthead:_light_full_lift": "system",
     # freeze c6 M1: the stacked form's pitch, from the masthead's cap. Kept declared in freeze cycle 8 (round 2): the
     # stacked form stays in the system (masthead.WORDMARK_FORMS may rule a type stacked) and its site is in the code
     "masthead:stack_pitch": "system",
@@ -733,7 +736,6 @@ SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "video_composer:recon_badge_geometry": "C",   # freeze cycle 5: the badge's one geometry (was build_subtitles)
     "video_composer:_record_caption_faces": "C",
     "video_composer:reel_cap_height": "C",
-    "youtube_thumbnail:_kicker_font": "B",
     "youtube_thumbnail:_lockup": "B",              # lane B cycle 3: the refusal names its rule at the floor
     "youtube_thumbnail:_lockup.attempt": "B",
     "youtube_thumbnail:_lockup.width_at": "B",

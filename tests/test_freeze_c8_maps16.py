@@ -706,3 +706,41 @@ def test_r4_a_legend_corner_plate_never_covers_an_island_or_the_home():
     assert same is not None and same.corner == got.corner
     every = graphics.furniture_scale_bar(bars, w, h, [], hard=full, soft=None, whole=graphics.legend_keep_off(full, land))
     assert every is None                                             # the home's fill under every corner: no bar
+
+
+def test_r5_a_site_name_plate_never_meets_its_own_marker():
+    """Round 5 (lander ruling on round 4: a name and its own pin never overlap; Aswan's pin head stood inside the
+    plate of ASWAN GRANITE QUARRIES, the Q's tail under the baseline): every candidate position for a site name keeps
+    its plate's least reach (marker_plate_reach) plus PLATE_KEEP_OFF_AIR off its marker's box, so the held plate's
+    cut always clears it. Revert: plate_clear_shift returning 0 (the name at MARKER_LABEL_GAP, its plate on the pin)."""
+    from src import typography
+    assert typography.PLATE_KEEP_OFF_AIR == 4.0
+    for w, h in ((1920, 1080), (1080, 1920)):
+        for text in ("ASWAN GRANITE QUARRIES", "QUAY", "PARACAS"):
+            for anchor in ((w * 0.5, h * 0.5), (w * 0.3, h * 0.3)):
+                for style in ("pin", "dot", "leader"):
+                    lay = graphics.marker_layout(style, anchor, text, w, h)
+                    font = graphics.place_font(lay.font_px)
+                    for t, xy, a in lay.rows:
+                        b = graphics.ink_box(xy, t, font, a, 0)
+                        assert not graphics.plate_meets_marker(b, lay.marker_box, font), (w, text, anchor, style)
+                    for kb in graphics.leader_keep_off(lay, min(w, h) / 1080):
+                        g = graphics.marker_plate_reach(font) - 1.0
+                        lb = lay.label_box
+                        assert (kb[2] <= lb[0] - g or kb[0] >= lb[2] + g or kb[3] <= lb[1] - g
+                                or kb[1] >= lb[3] + g), (w, text, anchor, kb, lb)
+
+
+def test_r5_a_feature_floor_is_one_constant():
+    """Round 5 (lander ruling on round 4, the feature-size floor): an island under FEATURE_FLOOR_RING_SQUARES of the
+    measure's ring square may lie under a bar's plate; one at the floor is kept off."""
+    import numpy as np
+    assert graphics.FEATURE_FLOOR_RING_SQUARES == 1.0
+    w, h = 1080, 1920
+    r = graphics.ground_reach(w)
+    home = np.zeros((h, w), bool)
+    land = np.zeros((h, w), bool)
+    land[100:100 + r, 100:100 + r] = True                 # at the floor: a feature
+    land[400:400 + r - 2, 400:400 + r - 2] = True         # under it: not a shape at feed size
+    keep = graphics.legend_keep_off(home, land)
+    assert keep[100 + r // 2, 100 + r // 2] and not keep[400 + r // 2, 400 + r // 2]

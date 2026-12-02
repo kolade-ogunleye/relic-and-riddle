@@ -1250,6 +1250,13 @@ def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, label
     return None
 
 
+# Freeze cycle 8 (maps16, lander ruling on round 4, the feature-size floor): a feature (an island, a lake) delivered
+# smaller than the measure's own ring square (ground_reach squared on the frame: 196 px, about 14 x 14, on the
+# 1080-wide frame) can't be read as a feature at feed size, so a bar's plate may cover it. Islands, lakes and named
+# places at or above the floor stay uncovered. In ring squares, so it follows the frame's width.
+FEATURE_FLOOR_RING_SQUARES = 1.0
+
+
 def legend_keep_off(home: BoolArray, land: BoolArray) -> BoolArray:
     """Freeze cycle 8 (maps16 round 4, lander ruling on the plated bars: Richat's legend plate covered the Canary
     Islands): what a legend corner's plate never covers, by construction: the home's fill, every island (a piece of
@@ -1260,7 +1267,7 @@ def legend_keep_off(home: BoolArray, land: BoolArray) -> BoolArray:
     import cv2
     import numpy as np
     out = np.asarray(home) > 0
-    least = ground_reach(out.shape[1]) ** 2     # a feature under the measure's own ring square does not read as a shape
+    least = FEATURE_FLOOR_RING_SQUARES * ground_reach(out.shape[1]) ** 2     # under it, not a shape at feed size
     for m_ in ((np.asarray(land) > 0), ~(np.asarray(land) > 0)):
         _n, lab = cv2.connectedComponents(m_.astype(np.uint8), connectivity=8)
         edge = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
@@ -3320,6 +3327,53 @@ def _into_box_x(lb: Box, box: Box, tall: bool = True) -> float:
     return max(box[0] - lb[0], 0.0) + min(box[2] - lb[2], 0.0)
 
 
+def marker_plate_reach(font: FreeTypeFont) -> float:
+    """Freeze cycle 8 (maps16 round 5, lander ruling on round 4: a name and its own pin never overlap, standard
+    cartographic practice; Aswan's pin head stood inside its name's plate): px a site name's held plate reaches past
+    its ink toward its own marker at the least (typography.held_plate_hold of the plate's pad, the side cut back to
+    the marker) plus the air it keeps from it (PLATE_KEEP_OFF_AIR), and 1 px for the plate's px rounding."""
+    from .brand_system import tok
+    from .typography import PLATE_KEEP_OFF_AIR, held_plate_hold
+    return held_plate_hold(float(tok("plate.label_pad")) * float(font.size)) + PLATE_KEEP_OFF_AIR + 1.0
+
+
+def plate_meets_marker(lb: Box, mbox: Box, font: FreeTypeFont) -> bool:
+    """Whether a site name's plate (its ink box `lb` reached by marker_plate_reach) meets its marker's box: every
+    candidate position for the name excludes this (pin_layout, dot_layout, leader_layout, with_region_line), so the
+    held plate's cut (typography.held_plate_row) always clears the marker by construction."""
+    g = marker_plate_reach(font)
+    return lb[0] - g < mbox[2] and mbox[0] < lb[2] + g and lb[1] - g < mbox[3] and mbox[1] < lb[3] + g
+
+
+def plate_clear_shift(lb: Box, mbox: Box, font: FreeTypeFont, side: str) -> float:
+    """The least px a site name set `side` of its marker ("above", "below"/"flip", "right", "left") moves away from
+    it so its plate clears the marker (plate_meets_marker); 0 where it does already."""
+    if not plate_meets_marker(lb, mbox, font):
+        return 0.0
+    g = marker_plate_reach(font)
+    return max(0.0, {"above": lb[3] + g - mbox[1], "right": mbox[2] + g - lb[0],
+                     "left": lb[2] + g - mbox[0]}.get(side, mbox[3] + g - lb[1]))
+
+
+def _moved(rows, side: str, d: float):
+    """`rows` ((text, (x, baseline), anchor), ...) moved `d` px away from the marker on `side`."""
+    dx, dy = {"above": (0.0, -d), "right": (d, 0.0), "left": (-d, 0.0)}.get(side, (0.0, d))
+    return [(t, (xy[0] + dx, xy[1] + dy), a) for t, xy, a in rows]
+
+
+def clear_of_marker(rows, font: FreeTypeFont, mbox: Box, side: str):
+    """(rows, moved): a site name's rows set `side` of its marker, moved away from it by whole px until its plate
+    clears it (plate_clear_shift; the ink box is in whole px, so the shift is too)."""
+    moved = False
+    for _ in range(4):
+        lb = _rows_box(rows, font)
+        d = plate_clear_shift(lb, mbox, font, side) if lb else 0.0
+        if not d:
+            break
+        rows, moved = _moved(rows, side, float(math.ceil(d))), True
+    return rows, moved
+
+
 def pin_layout(anchor: tuple[float, float], text: str, width: int, height: int,
                box: Box | None = None, home: BoolArray | None = None, ground: str = "island") -> MarkerLayout:
     """The pin's site label (A.1): centred on the pin's x, the last row's baseline MARKER_LABEL_GAP above the head's
@@ -3332,11 +3386,24 @@ def pin_layout(anchor: tuple[float, float], text: str, width: int, height: int,
     cap = cap_height(font)
     head_top = anchor[1] - PIN_HEIGHT * k
     last_base = head_top - MARKER_LABEL_GAP * k
+    r = PIN_HEAD_D / 2 * k
+    mbox = (anchor[0] - r - PIN_STROKE * k, anchor[1] - PIN_HEIGHT * k - PIN_STROKE * k, anchor[0] + r + PIN_STROKE * k,
+            anchor[1] + PIN_SHADOW[1] * k)
+
+    def clear(rows_, side):   # maps16 round 5: the name's plate never meets its own pin (plate_meets_marker)
+        return clear_of_marker(rows_, font, mbox, side)
+
     rows = _label_rows(lines, font, anchor[0], last_base - step * (len(lines) - 1), "ms")
     lb = _rows_box(rows, font) or (anchor[0], last_base - cap, anchor[0], last_base)
     if (sx := _into_box_x(lb, box, height > width)):   # QF-24: inside the box's x-range, the least slide off the pin
         rows = _label_rows(lines, font, anchor[0] + sx, last_base - step * (len(lines) - 1), "ms")
         lb = _rows_box(rows, font) or lb
+    rows, moved = clear(rows, "above")
+    lb = _rows_box(rows, font) or lb
+    last_base = rows[-1][1][1] if rows else last_base
+    if moved:
+        log.info("Map: the site's name raised clear of its pin (its plate keeps %.0f px off the pin).",
+                 marker_plate_reach(font))
     position = "above"
     if lb[1] < box[1] + MARKER_LABEL_TOP_AIR:
         first_base = anchor[1] + PIN_SHADOW[1] * k / 2 + MARKER_LABEL_GAP * k + cap
@@ -3345,10 +3412,10 @@ def pin_layout(anchor: tuple[float, float], text: str, width: int, height: int,
         if (sx := _into_box_x(lb, box, height > width)):
             rows = _label_rows(lines, font, anchor[0] + sx, first_base, "ms")
             lb = _rows_box(rows, font) or lb
+        rows, _m = clear(rows, "flip")
+        lb = _rows_box(rows, font) or lb
+        first_base = rows[0][1][1] if rows else first_base
         position = "flip"
-    r = PIN_HEAD_D / 2 * k
-    mbox = (anchor[0] - r - PIN_STROKE * k, anchor[1] - PIN_HEIGHT * k - PIN_STROKE * k, anchor[0] + r + PIN_STROKE * k,
-            anchor[1] + PIN_SHADOW[1] * k)
     cover0 = island_cover([lb, mbox], home) if position == "above" else 0.0
     if cover0 > PIN_ISLAND_COVER_MAX:
         # round 11 (coordinator directive 4): the label and the pin over the island's own fill measured as the
@@ -3377,6 +3444,7 @@ def pin_layout(anchor: tuple[float, float], text: str, width: int, height: int,
                 lb2 = _rows_box(rows2, font) or lb
                 if (sx := _into_box_x(lb2, box, height > width)):   # QF-24: slid on into the box's x-range
                     rows2 = _label_rows(lines, font, anchor[0] + dx + sx, base_, "ms")
+            rows2, _m = clear(rows2, pos)
             lb2 = _rows_box(rows2, font) or lb
             if not (box[0] <= lb2[0] and lb2[2] <= box[2] and box[1] <= lb2[1] and lb2[3] <= box[3]):
                 continue
@@ -3447,6 +3515,8 @@ def dot_layout(anchor: tuple[float, float], text: str, width: int, height: int, 
             lb = _rows_box(rows, font)
             if lb is None:
                 continue
+            rows, _m = clear_of_marker(rows, font, mbox, pos)   # maps16 round 5: its plate never meets the dot
+            lb = _rows_box(rows, font) or lb
             if not (box[0] <= lb[0] and lb[2] <= box[2] and box[1] <= lb[1] and lb[3] <= box[3]):
                 continue
             if not _box_clear(lb, list(obstacles), MARKER_LABEL_CLEAR * k):
@@ -3455,6 +3525,34 @@ def dot_layout(anchor: tuple[float, float], text: str, width: int, height: int, 
                 continue
             return MarkerLayout("dot", anchor, tuple(rows), font.size, lb, pos, None, mbox)
     return leader_layout(anchor, lines, font, width, height, obstacles, land, box, "dot" if not leader_only else "leader")
+
+
+def leader_plate_gap(lb: Box, near: tuple[float, float], v: tuple[float, float], font: FreeTypeFont,
+                     k: float) -> float:
+    """Freeze cycle 8 (maps16 round 5): px from the label's nearest point back along the leader (-`v`) to the leader's
+    label end: MARKER_LEAD_LABEL_GAP, or past the name's plate where it reaches further (marker_plate_reach, plus the
+    leader's half width), so the leader's end box (leader_keep_off) lies wholly outside the plate's least reach on one
+    side and the held plate's cut clears it: no plate over its own leader."""
+    g = marker_plate_reach(font) + 2 * k
+    t = []
+    if v[0] > 1e-9:
+        t.append((near[0] - (lb[0] - g)) / v[0])
+    elif v[0] < -1e-9:
+        t.append(((lb[2] + g) - near[0]) / -v[0])
+    if v[1] > 1e-9:
+        t.append((near[1] - (lb[1] - g)) / v[1])
+    elif v[1] < -1e-9:
+        t.append(((lb[3] + g) - near[1]) / -v[1])
+    return max(MARKER_LEAD_LABEL_GAP * k, min(t) if t else 0.0)
+
+
+def leader_keep_off(layout: "MarkerLayout", k: float) -> list[Box]:
+    """The leader's box (its two ends, grown by its cased half width) a site name's held plate keeps off."""
+    if not layout.leader:
+        return []
+    (ax, ay), (bx, by) = layout.leader
+    w = 2 * k
+    return [(min(ax, bx) - w, min(ay, by) - w, max(ax, bx) + w, max(ay, by) + w)]
 
 
 def leader_layout(anchor: tuple[float, float], lines: list[str], font: FreeTypeFont, width: int, height: int,
@@ -3496,11 +3594,14 @@ def leader_layout(anchor: tuple[float, float], lines: list[str], font: FreeTypeF
                 continue
             if not (box[0] <= lb[0] and lb[2] <= box[2] and box[1] <= lb[1] and lb[3] <= box[3]):
                 continue
+            if plate_meets_marker(lb, mbox, font):     # maps16 round 5: the name's plate never meets its own dot
+                continue
             # the leader: from MARKER_LEAD_LABEL_GAP off the label's nearest point to MARKER_LEAD_RING_GAP off the ring
             nx, ny = min(max(x, lb[0]), lb[2]), min(max(y, lb[1]), lb[3])
             dist = math.hypot(nx - x, ny - y) or 1.0
             vx, vy = (nx - x) / dist, (ny - y) / dist
-            a = (nx - vx * MARKER_LEAD_LABEL_GAP * k, ny - vy * MARKER_LEAD_LABEL_GAP * k)
+            a = (nx - vx * leader_plate_gap(lb, (nx, ny), (vx, vy), font, k),
+                 ny - vy * leader_plate_gap(lb, (nx, ny), (vx, vy), font, k))
             b = (x + vx * ring, y + vy * ring)
             if math.dist(a, b) > MAP_LEADER_MAX * k + 0.5 or math.dist(a, b) < MAP_LEADER_MIN * k - 0.5:
                 continue
@@ -3558,7 +3659,8 @@ def label_plates_for(rest: Image.Image, layout: MarkerLayout) -> list[tuple[str,
     font = field_font(" ".join(t for t, _xy, _a in layout.rows), place_font(layout.font_px))
     rows = [(xy, text, font, anchor) for text, xy, anchor in layout.rows]
     rows += [(xy, text, field_font(text, place_font(px)), anchor) for text, xy, anchor, px in layout.extra]
-    plates = place_plates(rest, rows, keep_off=[layout.marker_box])
+    k = min(rest.size) / 1080
+    plates = place_plates(rest, rows, keep_off=[layout.marker_box] + leader_keep_off(layout, k))
     n = len(layout.rows)
     if n and all(getattr(p, "empty", False) for p in plates[:n]):
         # freeze cycle 3 (lane A, stress realism 4 / item 17: the real Kailasa map drew its marker with no name, the
@@ -3640,9 +3742,9 @@ def with_region_line(lay: MarkerLayout, text: str, width: int, height: int,
             continue
         # the label's own air to the marker is kept, not added to: the line ends no lower than the name's foot did
         # (a comma's tail aside) over its marker, and never touches the marker either way
-        if LayoutConstraintSolver.boxes_intersect(rb, mb, 0) or (
+        if plate_meets_marker(rb, mb, site) or (
                 over and (rb[3] > lb[3] + cap_height(f) * 0.3
-                          or LayoutConstraintSolver.boxes_intersect(name_box, mb, 0))):
+                          or plate_meets_marker(name_box, mb, site))):
             why = "under the name it would sit over the marker"
             continue
         LAST_REGION_LINE.update({"shown": True, "px": px, "box": list(rb), "side": "below", "rise": round(rise, 1)})

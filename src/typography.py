@@ -1398,7 +1398,15 @@ def label_ladder(colours, ink: bool = True, colour_held: bool = False) -> list[t
     return ([("halo", k) for k in range(n)] + ([("ink", -1)] if ink else []) + [("plate", k) for k in range(n)])
 
 
-PLATE_KEEP_OFF_AIR = 2.0   # px a held plate keeps from a box it never covers (its own marker)
+# Freeze cycle 8 (maps16 round 5, lander ruling on round 4: a name and its own pin never overlap, standard
+# cartographic practice): px a held plate keeps from a box it never covers (its own marker). The site name's
+# placement (graphics.plate_meets_marker) excludes every position closer than this, so the cut always clears.
+PLATE_KEEP_OFF_AIR = 4.0
+
+
+def held_plate_hold(pad: float) -> float:
+    """The least a held plate row reaches past its ink on a side cut back to a keep-off box (held_plate_row)."""
+    return min(pad, max(2.0, pad / 2))
 
 
 def held_plate_row(rect, ink, keep_off, pad: float):
@@ -1407,7 +1415,7 @@ def held_plate_row(rect, ink, keep_off, pad: float):
     back to it (of the cuts that clear it, the one that keeps the most plate), never closer to the row's `ink` than
     half its pad. A box no such cut clears leaves the row as it was (the plate the label needs comes first)."""
     x0, y0, x1, y1 = (float(v) for v in rect)
-    hold = min(pad, max(2.0, pad / 2))
+    hold = held_plate_hold(pad)
     for kb in keep_off:
         k0, k1, k2, k3 = (float(kb[0]) - PLATE_KEEP_OFF_AIR, float(kb[1]) - PLATE_KEEP_OFF_AIR,
                           float(kb[2]) + PLATE_KEEP_OFF_AIR, float(kb[3]) + PLATE_KEEP_OFF_AIR)

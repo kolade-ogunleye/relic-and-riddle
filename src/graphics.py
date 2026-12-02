@@ -1241,6 +1241,8 @@ def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, label
                     x0, y0 = max(0, int(pl[0])), max(0, int(pl[1]))
                     x1, y1 = min(width, math.ceil(pl[2])), min(height, math.ceil(pl[3]))
                     if x1 > x0 and y1 > y0 and _box_sum(ii_whole, (x0, y0, x1, y1)):
+                        log.info("Scale bar: the legend corner %s would cover %d px of the home, an island or a lake.",
+                                 corner, int(_box_sum(ii_whole, (x0, y0, x1, y1))))
                         continue
                 log.info("Scale bar: on its own plate%s (%s).", " at the legend corner" if legend else "", corner)
                 return FurnitureBar(pb, _scale_layout(pb, x, y, 1, b), ("legend-" if legend else "plate-") + corner,
@@ -1250,16 +1252,17 @@ def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, label
 
 def legend_keep_off(home: BoolArray, land: BoolArray) -> BoolArray:
     """Freeze cycle 8 (maps16 round 4, lander ruling on the plated bars: Richat's legend plate covered the Canary
-    Islands): what a legend corner's plate never covers, by construction: the home's fill and every island, a piece
-    of land wholly in view (touching no edge of the frame). A coast or border running on past the plate (a mainland's)
-    may pass under it; a whole feature may not."""
+    Islands): what a legend corner's plate never covers, by construction: the home's fill, every island (a piece of
+    land wholly in view, touching no edge of the frame) and every lake (a water body wholly in view). A coast or border
+    running on past the plate (a mainland's) may pass under it; a whole feature may not."""
     import cv2
     import numpy as np
-    land_u8 = (np.asarray(land) > 0).astype(np.uint8)
-    n, lab = cv2.connectedComponents(land_u8, connectivity=8)
-    edge = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
-    island = (lab > 0) & ~np.isin(lab, edge)
-    return island | (np.asarray(home) > 0)
+    out = np.asarray(home) > 0
+    for m_ in ((np.asarray(land) > 0), ~(np.asarray(land) > 0)):
+        _n, lab = cv2.connectedComponents(m_.astype(np.uint8), connectivity=8)
+        edge = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
+        out |= m_ & ~np.isin(lab, edge)
+    return out
 
 
 def scale_bar_family(make: Callable[[float | None], ScaleBar]) -> list[ScaleBar]:

@@ -71,7 +71,12 @@ ROW_COST = {"clause": 0.0, "opener": 0.3, "neutral": 0.8, "seam": 0.6, "weak": 2
 # ends stay at 8 (the lone tier merged with the one-word burst tier gives 138), so the one-word rows go 138 -> 94 and
 # the one-word bursts 1 -> 44 (words alone 139 -> 138). Round 5 (lander ruling on round 4: one system): round 3's
 # order (a one-word row beside a row of two) is no longer a runtime option.
-TIERS = ("unit", "short", "name", "figure", "glue", "lone", "name_rows", "seam", "oneword", "weak", "step")
+TIERS = ("unit", "short", "name", "figure", "glue", "lead_rows", "lone", "name_rows", "seam", "oneword", "weak", "step")
+# Round 11a (lander ruling on round 10: articles and prepositions bond forward to their noun phrase): a burst cut after a
+# preposition (HOUSED INSIDE | THE CATHERINE PALACE,) parts it from its object in time; where the prepositional phrase
+# sets on no single row, the burst takes the preposition at the end of row 1 above its noun phrase on row 2, both on
+# screen at once (video_composer.lead_in_row_legal), ranked under a closed burst end ("glue") and over every other
+# fault, so it is built only where it removes a closed burst end
 # Round 10 (re-review R2/R4): a hedge with its figure (OF APPROXIMATELY | 7,000) and a measure with its dimension word
 # (40 KILOMETRES | ACROSS) are parted across bursts at the unit's rank: never to meet the dwell (a ruled hedge ROW, both
 # rows on screen at once, stays a seam)
@@ -252,7 +257,8 @@ class _Run:
             return False
         return vc.never_end_end(word) or vc._bare(word) in vc.FUNCTION_WORDS
 
-    def form_at(self, i: int, j: int, size: int, lone: bool = False, bond_rows: bool = False) -> Form | None:
+    def form_at(self, i: int, j: int, size: int, lone: bool = False, bond_rows: bool = False,
+                lead_rows: bool = False) -> Form | None:
         """The burst words i..j-1 at `size`: one line, else two legal rows of two words or more each (with `lone`:
         rows of which one is a single content word, for the dwell; with `bond_rows`: a proper name parted across the
         rows, the last resort before a name is parted across bursts); None where no such form sets."""
@@ -274,7 +280,13 @@ class _Run:
             if lone and not (k == 1 or k == n - 1):
                 continue
             cls, why = self.classes[i + k - 1]
-            if cls == FREE:
+            # (the preposition's boundary: a closed word, or the lead-in bond into a name or figure: lead_in_bonds)
+            lead = lead_rows and cls in (GLUE, HARD) and vc.lead_in_row_legal(list(shown), k)
+            if lead_rows and not lead:
+                continue
+            if lead:
+                cost = ROW_COST["weak"]   # round 11a: a preposition above its noun phrase (lead_in_row_legal)
+            elif cls == FREE:
                 cost = ROW_COST[why]
             elif cls == SEAM:
                 if why == "hedge" and not _hedge_row(shown, k):
@@ -287,7 +299,7 @@ class _Run:
             else:
                 continue   # never a row ending on a closed word or inside any other bond
             if self._closed(raw[k - 1], i + k - 1) and not (cls == SEAM and why == "hedge") and not (
-                    vc._bare(raw[k - 1]) in vc.CAPTION_HEDGE_WORDS and vc.hedge_quantity(raw[k])):
+                    vc.hedge_above_quantity(list(raw), k)) and not lead:
                 # whatever the class: a row never ends on a closed word (the ruled hedge row aside; round 10: a one-word
                 # hedge above the quantity it hedges, BEEN NEARLY / ONE-THIRD LARGER, rows as before the hedges joined
                 # the closed list, which is for burst ends)
@@ -307,7 +319,8 @@ class _Run:
             joined = n > wcap or chars > ccap
             cost += COST_JOINED if joined else 0.0
             if best is None or cost < best.cost:
-                best = Form("two", k, size, cost, joined, "name_rows" if cls == HARD else "", lone)
+                best = Form("two", k, size, cost, joined, "lead_rows" if lead else "name_rows" if cls == HARD else "",
+                            lone)
         return best
 
     def form(self, i: int, j: int) -> Form | None:
@@ -330,6 +343,8 @@ class _Run:
             got = self.form_at(i, j, self.size, lone=True)
         if got is None and multi:   # never a name across rows with a word alone (INSIDE THE CATHERINE / PALACE)
             got = self.form_at(i, j, self.size, bond_rows=True)
+        if got is None and multi:   # round 11a: a preposition above its noun phrase (lead_in_row_legal)
+            got = self.form_at(i, j, self.size, lead_rows=True)
         self.forms[key] = got
         return got
 
@@ -408,6 +423,7 @@ class _Run:
         tiers["short"] = int(self.on_screen(i, j) < vc.CAPTION_SPLIT_MIN_S - 1e-6)
         tiers["lone"] = (int(form.k == 1) + int(form.k == j - i - 1)) if form.lone else 0   # each one-word row
         tiers["name_rows"] = int(form.tag == "name_rows")   # a name set across the two rows of one burst
+        tiers["lead_rows"] = int(form.tag == "lead_rows")   # round 11a: a preposition above its noun phrase
         tiers["step"] = int(form.tag == "step")
         got = tuple(tiers[t] for t in TIERS) + (soft,)
         self.costs[key] = got
@@ -569,7 +585,7 @@ def construct(words: list[dict[str, Any]], emphasis: list[str] | None = None,
     if not words:
         return [], {}, {"px": vc.FONT_SIZE, "rule": CONSTRUCT_RULE, "trials": {}, "under": [], "steps": [],
                         "two_line": [], "parted": [], "short": [], "lone_row": [], "name_rows": [],
-                        "closed_end": [], "one_word_burst": []}
+                        "closed_end": [], "one_word_burst": [], "lead_rows": []}
     classes = boundary_classes(words, emphasis)
     spans = sentence_spans(words)
     span_of = {i: (lo, hi) for lo, hi in spans for i in range(lo, hi)}
@@ -591,7 +607,7 @@ def construct(words: list[dict[str, Any]], emphasis: list[str] | None = None,
     bursts = [words[i:j] for i, j in pick.cuts]
     forms: dict[tuple, tuple] = {}
     under, steps, two_line, parted, short, lone = [], [], [], [], [], []
-    name_rows, closed_end, one_word = [], [], []
+    name_rows, closed_end, one_word, lead_rows = [], [], [], []
     chosen = {sp: run.span(*sp)[0] for sp in spans}
     for i, j in pick.cuts:
         lo, hi = span_of[i]
@@ -608,13 +624,16 @@ def construct(words: list[dict[str, Any]], emphasis: list[str] | None = None,
         elif f.tag == "shrunk":
             under.append({"text": " ".join(vc._phrase_words(list(raw))), "px": f.size})
         if f.kind == "two":
-            two_line.append({"text": " ".join(raw), "why": ["name_rows" if f.tag == "name_rows" else
+            two_line.append({"text": " ".join(raw), "why": [f.tag if f.tag in ("name_rows", "lead_rows") else
                                                             "lone_row" if f.lone else
                                                             "joined" if f.joined else "phrase_rows"]})
         # round 3 (F9): each recorded fault names the reason it stands, read from the construction (why_kept)
         if f.tag == "name_rows":
             name_rows.append({"at": at, "text": text, "rule": CONSTRUCT_RULE,
                               "why": why_kept(run, lo, hi, chosen[(lo, hi)], "name_rows", bursts={(i, j)})})
+        if f.tag == "lead_rows":
+            lead_rows.append({"at": at, "text": text, "rule": CONSTRUCT_RULE,
+                              "why": why_kept(run, lo, hi, chosen[(lo, hi)], "lead_rows", bursts={(i, j)})})
         if f.lone:
             lone.append({"at": at, "text": text, "rule": CONSTRUCT_RULE,
                          "why": why_kept(run, lo, hi, chosen[(lo, hi)], "lone", bursts={(i, j)})})
@@ -636,5 +655,6 @@ def construct(words: list[dict[str, Any]], emphasis: list[str] | None = None,
                                        "soft": round(t.total[-1], 2), "bursts": len(t.cuts), "faulted": t.faulted}
                          for t in trials},
               "under": under, "steps": steps, "two_line": two_line, "parted": parted, "short": short,
-              "lone_row": lone, "name_rows": name_rows, "closed_end": closed_end, "one_word_burst": one_word}
+              "lone_row": lone, "name_rows": name_rows, "closed_end": closed_end, "one_word_burst": one_word,
+              "lead_rows": lead_rows}
     return bursts, forms, record

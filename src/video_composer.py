@@ -1052,14 +1052,14 @@ class planning_as_writer:
         return False
 
 
-def caption_closed(word: str) -> bool:
+def caption_closed(word: str, hedges: bool = True) -> bool:
     """Whether `word` is one of the captions' closed words past NEVER_END (CAPTION_PRONOUNS, the auxiliaries of
     FUNCTION_WORDS, an auxiliary's or a pronoun's contraction). Off while planning as the writer (planning_as_writer)."""
     if getattr(_LAYOUT_ONLY, "off", False):
         return False
     core = str(word or "").strip("\"'“”‘’()[],;:.!?")
     b = _bare(core)
-    return (b in FUNCTION_WORDS or b in CAPTION_PRONOUNS or b in CAPTION_HEDGE_WORDS
+    return (b in FUNCTION_WORDS or b in CAPTION_PRONOUNS or (hedges and b in CAPTION_HEDGE_WORDS)
             or bool(_AUX_CONTRACTION.fullmatch(core)) or bool(_PRONOUN_CONTRACTION.fullmatch(core)))
 
 
@@ -1955,7 +1955,7 @@ def _hedge_break(shown: list[str], k: int) -> bool:
     for hedge in HEDGE_PHRASES:
         lead = k - len(hedge)
         if (0 <= lead <= LEAD_IN_MAX and tuple(toks[lead:]) == hedge and all(t in LEAD_IN_WORDS for t in toks[:lead])
-                and (len(hedge) > 1 or not never_end_end(shown[k - 1]))):
+                and (len(hedge) > 1 or not never_end_end(shown[k - 1]) or hedge_above_quantity(shown, k))):
             return True
     return False
 
@@ -1967,8 +1967,8 @@ def _line_break_defect(shown: list[str], k: int) -> bool:
     SQUARE MILES) is none."""
     if not 0 < k < len(shown):
         return False
-    if _hedge_break(shown, k):
-        return False
+    if _hedge_break(shown, k) or hedge_above_quantity(list(shown), k):
+        return False   # captype c8 round 11a: a pure one-word hedge above its quantity (AFTER NEARLY / TWO THOUSAND)
     return never_end_end(shown[k - 1]) or unit_link(shown[k - 1], shown[k])
 
 
@@ -2024,8 +2024,10 @@ def reel_line_defect(phrase: Any) -> bool:
     if _hedge_line_legal(list(shown), layout[0]):
         return False
     k = layout[0]
-    if _bare(shown[k - 1]) in CAPTION_HEDGE_WORDS and hedge_quantity(shown[k]):
+    if hedge_above_quantity(list(shown), k):
         return False   # captype c8 round 10: a one-word hedge above its quantity (BEEN NEARLY / ONE-THIRD LARGER)
+    if CAPTION_PHRASE_FIRST and lead_in_row_legal(list(shown), k):
+        return False   # captype c8 round 11a: a preposition above its noun phrase, both on screen (lead_in_row_legal)
     return _line_break_defect(shown, k)
 
 
@@ -2301,8 +2303,8 @@ def _break_faults(shown: list[str], k: int) -> list[str]:
     out = []
     if _hedge_break(shown, k):
         out.append("qualifier_line")
-    elif never_end_end(shown[k - 1]):
-        out.append("function_word_line_end")
+    elif never_end_end(shown[k - 1]) and not hedge_above_quantity(list(shown), k):
+        out.append("function_word_line_end")   # round 11a: a pure hedge above its quantity is the qualifier form
     if unit_link(shown[k - 1], shown[k]):
         out.append("unit_line")
     if _lone_function_line(shown, k) and "function_word_line_end" not in out:
@@ -2611,7 +2613,7 @@ def _hedge_seam(tokens: list[str], words: list[str], k: int) -> bool:
         lead = k - len(hedge)
         if (0 <= lead <= LEAD_IN_MAX and tuple(tokens[lead:k]) == hedge
                 and all(t in LEAD_IN_WORDS for t in tokens[:lead])
-                and (len(hedge) > 1 or not never_end_end(words[k - 1]))):
+                and (len(hedge) > 1 or not never_end_end(words[k - 1]) or hedge_above_quantity(words, k))):
             return True
     return False
 
@@ -4290,7 +4292,8 @@ def row_fault_detail(raw: Any, k: int) -> tuple[int, int, int, int, int, int]:
             or (not seam and (k in _policy_bonds(tuple(words)) or (k - 1) in _figure_bonds(list(shown))
                               or _is_atomic_boundary(shown[k - 1], shown[k]))))
     return (int(lone_closed_line(words, k)), int(article), int(bond),
-            int((never_end_end(shown[k - 1]) or existential_there(list(shown), k - 1)) and not article and not seam),
+            int((never_end_end(shown[k - 1]) or existential_there(list(shown), k - 1)) and not article and not seam
+                and not hedge_above_quantity(list(shown), k)),
             int(_hedge_break(list(shown), k) and not seam),
             int(_lone_short_line(words, k)))
 
@@ -6373,6 +6376,38 @@ _FRACTION = re.compile(r"(?:[a-z]+-)?(?:half|halves|thirds?|quarters?|fifths?|te
 def hedge_quantity(word: str) -> bool:
     """Captype c8 round 10: what a one-word hedge row may stand above: a figure, or a spelled fraction (ONE-THIRD)."""
     return _is_figure_at([_norm(word)], 0) or bool(_FRACTION.fullmatch(str(word).strip("\"'“”‘’()[],;:.!?").lower()))
+
+
+def lead_in_row_legal(shown: list[str], k: int) -> bool:
+    """Captype c8 round 11a (lander ruling on round 10: articles and prepositions bond forward to their noun phrase):
+    a two-row burst whose line 1 (two words or more) ends on a preposition directly above its object, a noun phrase
+    that fills line 2 to the burst's end (SOUND THROUGHOUT / THE CHAMBERS., HOUSED INSIDE / THE CATHERINE PALACE,).
+    The preposition and its noun phrase are on screen at once, where a burst cut there parts them in time. The
+    construction builds it only where the phrase sets on no single row (caption_construct, tier "lead_rows")."""
+    if not 2 <= k <= len(shown) - 2:
+        return False
+    prep, head = str(shown[k - 1]), str(shown[k])
+    if _ends_clause(prep) or any(_ends_clause(w) for w in shown[:k - 1]) or not _is_preposition(prep):
+        return False
+    if _is_preposition(head) or _bare(head) in _line_policy.brand_system.LINE_END_CONJUNCTIONS:
+        return False
+    if any(_ends_clause(w) or TERMINAL_PUNCT.search(w) for w in shown[k:-1]):
+        return False
+    return not never_end_end(shown[-1])
+
+
+def hedge_above_quantity(shown: list[str], k: int) -> bool:
+    """Captype c8 round 11a (CI 46889273747): a ROW break before word k that leaves a pure one-word hedge (a hedge of
+    CAPTION_HEDGE_WORDS that is no preposition or function word: NEARLY, ROUGHLY, APPROXIMATELY, not ABOUT or OVER)
+    directly above the quantity it hedges (FROM NEARLY / 1,090 TONNES, BEEN NEARLY / ONE-THIRD LARGER). The hedges
+    joined the closed list for BURST ends (round 10: nothing shows a hedge without its figure); on two rows of one
+    burst both are on screen at once, so the row keeps the qualifier rank it had before the hedges joined the list."""
+    if not 0 < k < len(shown):
+        return False
+    w = str(shown[k - 1])
+    if CLAUSE_PUNCT.search(w) or TERMINAL_PUNCT.search(w) or _bare(w) not in CAPTION_HEDGE_WORDS:
+        return False
+    return _bare(w) not in NEVER_END and not caption_closed(w, hedges=False) and hedge_quantity(shown[k])
 
 
 def dimension_after_measure(raw: list[str], k: int) -> bool:

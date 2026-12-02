@@ -283,6 +283,15 @@ def _youtube_stacked_form(ctx, size):
         masthead.WORDMARK_FORMS.update(saved)
 
 
+def _youtube_second_palette(ctx, size):
+    """Captype c8 round 11a (CI 46889273747): the masthead's light-ink construction (masthead.light_ink) derives a
+    palette's light name colour by measuring it on the validation frame (masthead:_light_full_lift); the default palette
+    is held by the corpus proof and skips it, so a palette with its own INK reaches the site."""
+    from src import brand, youtube_thumbnail
+    with brand.use(brand.DEFAULT_BRAND.derive("r11a second ink", palette={"INK": (8, 10, 16)})):
+        youtube_thumbnail.render(Image.open(ctx.flat), {"line1": "A CITY", "line2": "UNDER A FIELD"}, meta={})
+
+
 def _end_card(ctx, size):
     from src import end_card
     old = (end_card.SECONDS, end_card.END_SCREEN_SECONDS, end_card.reading_need)
@@ -619,6 +628,7 @@ def branches() -> dict[str, dict[str, Callable]]:
             "refused": _youtube_refused({"line1": "THE 1,200-TON", "line2": "BEDROCK MONSTER"}),
             "headline_bound": _youtube_headline_bound,
             "stacked_form": _youtube_stacked_form,
+            "second_palette": _youtube_second_palette,
         },
     }
     for s in RENDERABLE_STYLES:

@@ -28,9 +28,10 @@ BASE_CLOSED_BURST_ENDS = 12
 # Round 10 (lander rulings on the re-review, R3): the guard pins the ACCEPTED count, not the base's, in the one
 # closed-word list the composer builds with (video_composer.caption_closed_end: the hedges included, a measure's
 # dimension word apart). The ruled mark is 5 (the re-review's list, which lacks INSIDE and THROUGHOUT); the one list
-# counts 8 on 9:16 at round 10 (HOUSED INSIDE | THE, THROUGHOUT | THE x2 beyond the review's 5), 0 on 16:9: pinned at
-# the measured 8, recorded open for the lander (HANDBACK round 10)
-RULED_CLOSED_BURST_ENDS = 8
+# counts 8 on 9:16 at round 10 (HOUSED INSIDE | THE, THROUGHOUT | THE x2 beyond the review's 5), 0 on 16:9.
+# Round 11a (lander ruling on round 10, 2026-12-02: pinning the measured 8 is a ratchet up, not allowed; articles and
+# prepositions bond forward to their noun phrase by construction): back to the ruled 5 (caption_construct "lead_rows")
+RULED_CLOSED_BURST_ENDS = 5
 BASE_ONE_WORD_BURSTS = 12
 # Round 4 (lander ruling on round 3): one-word rows at or below the base's 96 (round 3: 138), each recorded with
 # why_kept; words standing alone (rows plus one-word bursts) at or below round 3's 139.
@@ -241,7 +242,7 @@ def test_every_recorded_fault_names_a_reason_read_from_the_construction():
     seen = 0
     for run in RUNS:
         rec = _delivered(run, False)[1]
-        for key in ("lone_row", "name_rows", "closed_end", "one_word_burst"):
+        for key in ("lone_row", "name_rows", "closed_end", "one_word_burst", "lead_rows"):
             for e in rec.get(key, []):
                 seen += 1
                 assert e["why"].startswith(starts), (run, key, e)

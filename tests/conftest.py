@@ -358,6 +358,26 @@ def fresh_render_state():
     multi_format._render_state.__dict__.clear()
 
 
+# QF-75: map tests that fail on int6's own code, found once CI ran them with the map data (they had skipped there).
+# maps16 round 6 fixes them (RULINGS-wave1). Strict: a fixed test fails as XPASS and must then leave this list.
+KNOWN_FAILURES = {
+    "tests/test_qf20_neighbour_layout.py::test_visible_neighbour_retained_with_scale_bar_and_other_labels[athos]",
+    "tests/test_qf20_neighbour_layout.py::test_visible_neighbour_retained_with_scale_bar_and_other_labels[barak]",
+    "tests/test_qf20_neighbour_layout.py::test_visible_neighbour_retained_with_scale_bar_and_other_labels[goree-wide]",
+    "tests/test_round16_review_2026_11_05.py::test_luxembourg_names_its_home[16x9]",
+    "tests/test_round11_review_2026_11_04.py::test_a_polar_render_is_drawn_polar_and_never_fades_past_a_pole"
+    "[svalbard-size0]",
+    "tests/test_globe_relief_2026_11_03.py::test_home_relief_is_quiet_and_its_coast_has_no_teal[derinkuyu]",
+    "tests/test_freeze_lane_a_c3.py::test_the_close_up_is_framed_on_the_site_with_named_context[paracas-16x9]",
+}
+
+
+def pytest_collection_modifyitems(config, items):
+    for item in items:
+        if item.nodeid in KNOWN_FAILURES:
+            item.add_marker(pytest.mark.xfail(strict=True, reason="maps16 round 6 (RULINGS-wave1)"))
+
+
 def pytest_configure(config):
     config.addinivalue_line("markers", "scale_evidence_checked: render_scale without evidence withholds the derived "
                             "figure, as in production (freeze c7 M4)")

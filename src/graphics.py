@@ -3275,14 +3275,15 @@ def pin_fallback(lay: "MarkerLayout", land: BoolArray | None, part: BoolArray | 
 def leader_marker(anchor: tuple[float, float], label: str, width: int, height: int, land: BoolArray | None,
                   part: BoolArray | None, k: float = 1.0) -> "MarkerLayout":
     """The honest fallback (round 13, directive 2): the dot at the site and its name on a leader, the name kept
-    MARKER_LABEL_CLEAR off the site's own island or small country (its box as an obstacle) so the dot alone stands
-    on it; the cover it leaves is logged where it is still over PIN_ISLAND_COVER_MAX."""
+    MARKER_LABEL_CLEAR off the site's own island or small country (its own ground, kept visible) so the dot alone
+    stands on it; the cover it leaves is logged where it is still over PIN_ISLAND_COVER_MAX.
+    Maps16 round 6b-1: the island's shape is kept clear, not its bounding box. The box held the sea round an island's
+    coast as well, so with the dot inside it, nearer the box's edges than MARKER_LABEL_CLEAR plus the longest leader
+    on every side (Hal Saflieni 16:9: 63 px to its right edge), no leader place was clear and the name fell back to
+    the first place inside the frame, over the island's own ground."""
     import cv2
     import numpy as np
-    obst: list[Box] = []
-    if part is not None and np.asarray(part).any():
-        ys, xs = np.nonzero(part)
-        obst.append((float(xs.min()), float(ys.min()), float(xs.max() + 1), float(ys.max() + 1)))
+    own = np.asarray(part, bool) if part is not None and np.asarray(part).any() else None
     # A nearby islet is still geographic information. The coast-width heuristic
     # alone can accept a long title covering all of a narrow secondary island.
     # Protect each small connected land component without turning an entire
@@ -3295,9 +3296,10 @@ def leader_marker(anchor: tuple[float, float], label: str, width: int, height: i
         limit = PART_SMALL_SHARE * (tb[2] - tb[0]) * (tb[3] - tb[1])
         small = np.flatnonzero(stats[:, cv2.CC_STAT_AREA] <= limit)
         protected = np.isin(components, small[small != 0])
+    if own is not None:
+        protected = own if protected is None else (protected | own)
     lines, font = marker_label_lines(label, width, height)
-    lay = leader_layout(anchor, lines, font, width, height, obst, land,
-                        keep_land_visible=protected)
+    lay = leader_layout(anchor, lines, font, width, height, (), land, keep_land_visible=protected)
     if part is not None and len(lines) == 1 and len(lines[0].split()) > 1 \
             and island_cover([lay.label_box], part) > PIN_ISLAND_COVER_MAX:
         # A one-row title with no clear leader place lies over its own island (Levuka 9:16: 20 % of Ovalau).
@@ -3306,7 +3308,7 @@ def leader_marker(anchor: tuple[float, float], label: str, width: int, height: i
         one_row = _tracked_w(lines[0], font, 0)
         two = route_name_lines(label, font, one_row * 0.75, 2)
         if two is not None and len(two) == 2:
-            lay2 = leader_layout(anchor, two, font, width, height, obst, land, keep_land_visible=protected)
+            lay2 = leader_layout(anchor, two, font, width, height, (), land, keep_land_visible=protected)
             if island_cover([lay2.label_box], part) < island_cover([lay.label_box], part):
                 log.info("Map: the dot's name set on two rows to keep off the site's own ground.")
                 lay = lay2

@@ -1253,15 +1253,20 @@ def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, label
 def legend_keep_off(home: BoolArray, land: BoolArray) -> BoolArray:
     """Freeze cycle 8 (maps16 round 4, lander ruling on the plated bars: Richat's legend plate covered the Canary
     Islands): what a legend corner's plate never covers, by construction: the home's fill, every island (a piece of
-    land wholly in view, touching no edge of the frame) and every lake (a water body wholly in view). A coast or border
-    running on past the plate (a mainland's) may pass under it; a whole feature may not."""
+    land wholly in view, touching no edge of the frame) and every lake (a water body wholly in view), of at least the
+    measure's ring square as delivered (ground_reach squared: a smaller islet does not read as a shape; Colossi 9:16's
+    33 px islet). A coast or border running on past the plate (a mainland's) may pass under it; a whole feature may
+    not."""
     import cv2
     import numpy as np
     out = np.asarray(home) > 0
+    least = ground_reach(out.shape[1]) ** 2     # a feature under the measure's own ring square does not read as a shape
     for m_ in ((np.asarray(land) > 0), ~(np.asarray(land) > 0)):
         _n, lab = cv2.connectedComponents(m_.astype(np.uint8), connectivity=8)
         edge = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
-        out |= m_ & ~np.isin(lab, edge)
+        sizes = np.bincount(lab.ravel())
+        small = np.nonzero(sizes < least)[0]
+        out |= m_ & ~np.isin(lab, edge) & ~np.isin(lab, small)
     return out
 
 

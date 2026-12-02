@@ -77,18 +77,32 @@ def test_a_secret_file_is_readable_by_its_owner_alone(tmp_path):
     assert secret.read_bytes() == b"secret\n"
     assert not list(tmp_path.glob(".private-*"))      # the staged copy is gone
     if os.name == "nt":
-        grants = _icacls_grants(secret)
-        user = f"{os.environ.get('USERDOMAIN', '')}\\{os.environ.get('USERNAME', '')}".lower()
-        # inheritance removed (no "(I)" entries); this user and SYSTEM hold full control; no ordinary principal
-        # (Users, Everyone, Authenticated Users) is granted anything. `/grant:r` leaves an explicit ACE the new file
-        # already carried: an elevated runner's Administrators ACE stays (recorded in HANDBACK-ci1.md).
-        assert grants and all("(I)" not in g for g in grants), grants
-        assert any("SYSTEM:(F)" in g for g in grants), grants
-        assert any(g.lower().startswith(user + ":") and g.endswith("(F)") for g in grants), (user, grants)
-        allowed = ("nt authority\\system:", "builtin\\administrators:", user + ":")
-        assert all(g.lower().startswith(allowed) for g in grants), grants
+        _assert_owner_and_system_alone(secret)
     else:
         assert secret.stat().st_mode & 0o777 == 0o600
+
+
+def _assert_owner_and_system_alone(path: Path) -> None:
+    """Exactly two entries, both explicit (no "(I)"): this user and SYSTEM with full control. No Administrators:
+    protect_file sets the whole DACL, so nothing the file carried survives, and Windows adds no entry to an explicit
+    protected DACL (the owner's implicit READ_CONTROL/WRITE_DAC is not an ACE; icacls does not list it). The
+    elevated GitHub runner is where the old icacls edit kept an explicit BUILTIN\\Administrators:(F) (ci1 review F7)."""
+    grants = sorted(g.lower() for g in _icacls_grants(path))
+    user = f"{os.environ.get('USERDOMAIN', '')}\\{os.environ.get('USERNAME', '')}".lower()
+    assert grants == sorted([f"{user}:(f)", "nt authority\\system:(f)"]), grants
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the Windows DACL branch")
+def test_protect_file_drops_every_entry_the_file_already_carried(tmp_path):
+    """By construction, not by the runner: an explicit grant to Users (and the inherited entries) present before
+    protect_file are all gone after it."""
+    secret = tmp_path / "carried"
+    secret.write_bytes(b"x")
+    subprocess.run(["icacls", str(secret), "/grant", "*S-1-5-32-545:(R)", "*S-1-5-32-544:(F)"],
+                   capture_output=True, check=True)
+    assert any("builtin\\users:" in g.lower() for g in _icacls_grants(secret))
+    backup_crypto.protect_file(secret)
+    _assert_owner_and_system_alone(secret)
 
 
 def test_an_exclusive_secret_is_never_replaced(tmp_path):

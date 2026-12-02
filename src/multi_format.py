@@ -1684,7 +1684,9 @@ class MultiFormatGenerator:
         hero = story_figure(l1, l2) if i == 1 and not asks_poll else None
         b_step = round(STORY_BODY_PX * brand_system.SPEC["lead.body"])
         b_gap = round(STORY_BODY_PX * tok("band.body_gap_tall"))  # title's last baseline to the body's first (F3)
-        font_p = get_font(brand.TEXT_FONT, 32 if tight else 36, weight=800, role='label')
+        # captype c8 round 8 (lander ruling on round 7): the pointer is a label at the tall label token (30), tight or
+        # not; it was 36 (32 tight), off the token
+        font_p = get_font(brand.TEXT_FONT, int(brand_system.role_px("label", "tall")), weight=800, role='label')
         pointer = i == 0   # the hook frame carries the pointer (operator reversal, 2026-11-28)
         sticker = STORY_STICKER_H if asks_poll else 0
         room = text_floor - (sy0 + 30)                           # the height the whole block may take

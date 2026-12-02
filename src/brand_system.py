@@ -1201,6 +1201,14 @@ DECLARED_SIZES: Mapping[str, tuple[str, str, float, float]] = MappingProxyType({
                           TYPE["carousel"]["kicker"] * 3 / 4 * 0.92 * 4 / 3),
     "figure.pair": ("the Story figure's qualifier and unit pair at the tall display ladder's least step", "tall",
                     TYPE_FALLBACK["tall"]["display_m"] - 0.5, TYPE_FALLBACK["tall"]["display_m"] + 0.5),
+    # captype c8 round 8 (lander ruling on round 7: "snap, or declare a thumbnail masthead step with its reason"):
+    # declared. The YouTube thumbnail's one masthead size is SYS-B-5's token masthead.youtube_px (48), the step of
+    # masthead.fit_ladder(64) at which masthead.hook_ratio_max holds on the worst real hook row (youtube_thumbnail.
+    # WORST_HOOK_ROW, measured_mast_px). The wide token (64) breaks that rule there: the mark would compete with the
+    # hook (panel 2 PL3). Legibility is not the reason: the drawn capitals at 320 px wide are recorded in round 8's
+    # README. Only youtube_thumbnail names it (masthead.draw role=).
+    "masthead.youtube": ("SYS-B-5: the YouTube thumbnail's one masthead step (masthead.youtube_px), hook ratio held",
+                         "wide", SYSTEM_TOKENS["masthead.youtube_px"], SYSTEM_TOKENS["masthead.youtube_px"]),
 })
 
 

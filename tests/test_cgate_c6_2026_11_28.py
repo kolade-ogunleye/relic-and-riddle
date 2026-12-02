@@ -99,14 +99,37 @@ def test_a_palette_whose_bone_cannot_stand_above_the_dim_is_refused():
     assert probs and "BONE" in probs[0]
 
 
-def test_an_accent_that_changes_less_than_a_plain_word_is_refused():
-    """Review fix 5 (lander ruling): dE00 GOLD-dim must be at least dE00 BONE-dim. The swapped-stone second palette
-    (a blue accent near the cool dim's lightness) is refused; its warm-stone fix and the default pass."""
-    r = brand.caption_dim_record(_second_swapped())
+def test_an_accent_that_changes_less_than_a_plain_word_is_separated_by_construction():
+    """Review fix 5 (lander ruling): dE00 GOLD-dim must be at least dE00 BONE-dim. Captype c8 round 8 (lander ruling on
+    round 6: by construction, not a refusal): the swapped-stone second palette (a blue accent near the cool dim's
+    lightness: dE00 18.5 under a plain word's 20.1 on the lightness step alone) derives its dim toward its own
+    luminance's grey by the least step that separates them (0.44: (151, 157, 160), 20.28 >= 20.27), its contrast kept;
+    the default and the warm-stone fix need no step and are untouched."""
+    cfg = _second_swapped()
+    r = brand.caption_dim_record(cfg)
+    assert r["neutral_step"] == 0.44 and r["rgb"] == (151, 157, 160)
+    assert r["de_gold_dim"] >= r["de_bone_dim"] and r["dim_on_plate"] >= r["target"]
+    assert r["bone_over_dim"] >= brand.CAPTION_DIM_STEP_MIN and not brand.caption_dim_problems(cfg)
+    # the least step: one step less leaves the accent nearer the dim than bone
+    base = tuple(round(b * 0.86 + p * 0.14) for b, p in zip(cfg.colour("STONE_LT"), r["plate"]))
+    grey = brand._grey_of(base)
+    prev = tuple(round(v * 0.57 + g * 0.43) for v, g in zip(base, grey))
+    assert brand.delta_e2000(cfg.colour("GOLD"), prev) < brand.delta_e2000(cfg.colour("BONE"), prev)
+    for kept in (brand.DEFAULT_BRAND, _second()):
+        assert brand.caption_dim_record(kept)["neutral_step"] == 0.0 and not brand.caption_dim_problems(kept)
+
+
+def test_an_accent_no_grey_dim_separates_is_refused():
+    """The construction's limit: a palette whose accent no dim up to the neutral grey separates from a plain word (a
+    near-grey accent at the dim's lightness) is refused when configured, as before."""
+    grey_accent = brand.DEFAULT_BRAND.derive("Grey accent", palette={"GOLD": (176, 170, 160)})
+    r = brand.caption_dim_record(grey_accent)
     assert r["de_gold_dim"] < r["de_bone_dim"]
-    probs = brand.caption_dim_problems(_second_swapped())
+    probs = brand.caption_dim_problems(grey_accent)
     assert probs and "accent" in probs[0] and "dE00" in probs[0]
-    assert not brand.caption_dim_problems(_second()) and not brand.caption_dim_problems(brand.DEFAULT_BRAND)
+    with pytest.raises(brand.BrandRefused, match="caption dim"):
+        brand.configure(grey_accent)
+    assert brand._active is brand.DEFAULT_BRAND
     assert round(brand.delta_e2000((243, 237, 226), (160, 154, 143)), 1) == 21.1
 
 

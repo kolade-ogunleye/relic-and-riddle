@@ -143,6 +143,46 @@ def accent_to_bar(rgb, grounds) -> tuple:
     raise ValueError(f"accent {rgb} cannot meet {bar:.2f} on {grounds} by lightness")
 
 
+# Captype c8 round 8 (lander ruling on round 6: "a gate switched off for a palette is a hidden failure"; board renders
+# run with validation ON in every palette): the evidence palettes are configured VALIDATED. Only these checks are
+# waived, each under its ruling, and each still runs: its problems are printed and recorded (brand.last_waived, the
+# board's refusal table). Every other check (caption_dim among them) refuses the palette as production would.
+EVIDENCE_WAIVERS = {
+    "second": {
+        "display": "operator ruling 6 (cycle 0 round 8): the second palette's Montserrat display is the fit corpus's "
+                   "refused evidence brand by design; every surface still refuses on its own floors",
+        "masthead_palette": "pre-existing (the same 5.49 with the round-5 accent): the test palettes' red/blue swap "
+                            "lifts INK, and the light variant reaches 5.49 on the bright stress ground, under 5.5; "
+                            "the masthead's own construction, not captype's (open for the lander)",
+    },
+    "second-colours": {
+        "masthead_palette": "pre-existing (the same 5.49 with the round-5 accent): the test palettes' red/blue swap "
+                            "lifts INK, and the light variant reaches 5.49 on the bright stress ground, under 5.5; "
+                            "the masthead's own construction, not captype's (open for the lander)",
+    },
+    "third": {
+        "display": "the third test brand's Cinzel display: like the second palette's Montserrat (operator ruling 6), "
+                   "the fit corpus's refused evidence face; every surface still refuses on its own floors",
+        "map_fill": "the third test brand moves every channel of every colour, greys and water included, by design "
+                    "(the re-theme mechanism's stress test): its sea leaves the water family",
+    },
+}
+
+
+def configure_validated(brand, cfg, palette: str) -> dict:
+    """`cfg` configured with validation ON (EVIDENCE_WAIVERS[palette] named); the waived checks' record, printed."""
+    try:
+        brand.configure(cfg, waive=EVIDENCE_WAIVERS.get(palette, {}))
+    except TypeError:   # a tree before round 8 (no waivers): validated as it was then
+        brand.configure(cfg)
+    waived = dict(getattr(brand, "last_waived", {}) or {})
+    for check, got in waived.items():
+        for why in got["problems"]:
+            print(f"brand {palette}: waived check {check} ({got['reason'][:80]}...): {str(why)[:300]}",
+                  file=sys.stderr, flush=True)
+    return waived
+
+
 def second_brand(brand, display: str | None = "Montserrat"):
     base = brand.DEFAULT_BRAND
 
@@ -331,11 +371,7 @@ def main() -> None:
         """Cycle 0 round 8 (ruling 6): a brand is validated when configured (BrandRefused). The board renders the test
         brands as evidence even where the fit corpus refuses them (every surface still refuses on its own floors),
         and records the corpus's verdict; a tree without validation takes the brand as before."""
-        try:
-            brand.configure(cfg, validate=False)
-        except TypeError:
-            brand.configure(cfg)
-            return None
+        configure_validated(brand, cfg, a.brand)   # round 8: validated, the ruled waivers named and recorded
         from src.brand_system import validate_display
         return validate_display(cfg)
     brand_validation = None

@@ -147,7 +147,10 @@ QUALIFIER_GRID_CAP = 9                               # px of cap height a qualif
 GRID_CONTRAST = GATES["contrast.grid"]   # a hook element's contrast on the 124 px tile (grid_proof), cycle 0 round 7
 MASTHEAD_GRID_CAP = GATES["masthead.grid_cap"]       # QF-87: a cover's masthead is this tall at 124 px wide, or absent
 EYEBROW_PX, EYEBROW_MIN, EYEBROW_TRACK = 40, 36, 4.0   # Montserrat 800 tracked capitals, every style (2026-11-02)
-TAGLINE_PX, TAGLINE_MIN = 38, 32                        # never under 32 px: at 24-30 it vanished in the grid
+# captype c8 round 8 (lander ruling on round 7): the tagline is body type at the tall body token's fallback step (40;
+# it was 38, fitted down to 32, off the token). One size: a deck that does not fit at it is shortened (recorded), never
+# set smaller; at 24-30 it vanished in the grid
+TAGLINE_PX = TAGLINE_MIN = 40
 TAGLINE_TRACK = 3.0     # round 4: the deck's tracked capitals (~+80/1000 at 38 px), like the eyebrow; it was the
                         # only untracked caps line in the system and clotted ("BUILT WITHOUT RINGS")
 _STOP = {"THE", "A", "AN", "OF", "IN", "AND", "ON", "AT", "TO", "BY"}

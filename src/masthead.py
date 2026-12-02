@@ -63,8 +63,10 @@ SCRIM_STEPS = 8     # bisection steps for the least scrim peak
 LEVELS_STEP = 5     # the levels ceiling is searched in steps of this (255 down to scrim.levels_floor)
 
 
-def font_for(size: float):
-    return get_font(brand.MASTHEAD_FONT, size, weight=tok("masthead.weight"), role="masthead")
+def font_for(size: float, role: str = "masthead"):
+    """The masthead's face at `size`. `role`: its type role, "masthead", or a declared exception the caller names
+    (brand_system.DECLARED_SIZES: the YouTube thumbnail's "masthead.youtube" step, captype c8 round 8)."""
+    return get_font(brand.MASTHEAD_FONT, size, weight=tok("masthead.weight"), role=role)
 
 
 FIT_STEP = 2.0   # px: the masthead's fit ladder steps down by this from its canvas size to its floor
@@ -694,7 +696,7 @@ MARGIN_REACH_FREE = 1.5           # past this a reach is taken only to draw a wi
 
 def plan(im: Image.Image, x0: float, baseline: float, size: float, reach: float | None = None,
          target: float | None = None, max_width: float | None = None, form: str = "line",
-         shift: float | None = None) -> tuple[Image.Image, Any, dict[str, Any]]:
+         shift: float | None = None, role: str = "masthead") -> tuple[Image.Image, Any, dict[str, Any]]:
     """`plan_at` with MARGIN above the gate (freeze cycle 5, stream PLATES; panel 6, eight of twelve lens-runs: real
     mastheads sat on the 5.5 floor: 5.51 with the halo exception, 5.55, 5.62). Where the ruled order at the surface's
     own reach ends short of the target, is withheld, or needs the halo exception, the same ruled order is solved
@@ -715,7 +717,7 @@ def plan(im: Image.Image, x0: float, baseline: float, size: float, reach: float 
     def short(rec):
         return (not rec.get("shown")) or rec.get("halo_exception") or float(rec.get("contrast") or 0.0) < goal
 
-    best = plan_at(im, x0, baseline, size, asked, target, max_width, floor=MARGIN, form=form, shift=shift)
+    best = plan_at(im, x0, baseline, size, asked, target, max_width, floor=MARGIN, form=form, shift=shift, role=role)
     best[2]["reach"] = round(asked)
     if short(best[2]) and best[2].get("fit_floor_px") is None:      # a group that does not fit its room stays refused
         first = best[2]
@@ -723,7 +725,7 @@ def plan(im: Image.Image, x0: float, baseline: float, size: float, reach: float 
             if k > MARGIN_REACH_FREE and best[2].get("shown") and not best[2].get("halo_exception"):
                 break   # drawn within the ruled caps: the photograph is not darkened further for margin alone
             trial = plan_at(im, x0, baseline, size, asked * k, target, max_width, floor=MARGIN, form=form,
-                            shift=shift)
+                            shift=shift, role=role)
             trial[2].update(reach=round(asked * k), margin_step=f"reach x{k:g}",
                             margin_from={"contrast": first.get("contrast"), "shown": first.get("shown"),
                                          "halo_exception": bool(first.get("halo_exception")),
@@ -743,7 +745,7 @@ def plan(im: Image.Image, x0: float, baseline: float, size: float, reach: float 
 
 def plan_at(im: Image.Image, x0: float, baseline: float, size: float, reach: float | None = None,
             target: float | None = None, max_width: float | None = None, floor: float | None = None,
-            form: str = "line", shift: float | None = None) -> tuple[Image.Image, Any, dict[str, Any]]:
+            form: str = "line", shift: float | None = None, role: str = "masthead") -> tuple[Image.Image, Any, dict[str, Any]]:
     """(the image with the masthead's ground solved, the name's TextPlate, the record). `x0`: the diamond's left
     point; `baseline`: the name's baseline; `reach`: where the top scrim has eased out (default: baseline + 6 caps);
     `max_width`: the room the group may take (default: the canvas less x0 each side). The record's `contrast` is the
@@ -761,7 +763,7 @@ def plan_at(im: Image.Image, x0: float, baseline: float, size: float, reach: flo
     asked = size
     fitted = next((s for s in fit_ladder(size) if form_width(s, form) <= room + 1e-9), None)   # the fit ladder
     size = fitted if fitted is not None else size
-    font = font_for(size)
+    font = font_for(size, role)
     spec = masthead_spec(size)
     xy = (x0 + 2 * spec["mark_r"] + spec["gap"], baseline)
     reach = baseline + 6 * cap_height(font) if reach is None else reach
@@ -1095,13 +1097,13 @@ def verify(ground: Image.Image, plate, diamond, edge: int, rec: dict[str, Any], 
 
 def draw(im: Image.Image, x0: float, baseline: float, size: float, reach: float | None = None,
          target: float | None = None, max_width: float | None = None, form: str = "line",
-         shift: float | None = None) -> tuple[Image.Image, Any, dict[str, Any], tuple[int, int, int, int] | None]:
+         shift: float | None = None, role: str = "masthead") -> tuple[Image.Image, Any, dict[str, Any], tuple[int, int, int, int] | None]:
     """The masthead drawn: (image, the name's plate, the record, the group's box including the diamond). When the
     record says `shown: False` (no ruled step reaches the gate, or the group does not fit its room) the image comes
     back untouched, the plate is None and the box is None. `form`: "line" or "stacked" (freeze cycle 6, M1: the
     diamond centred on the stack's cap block, placed by stack_offset)."""
     mode = im.mode
-    ground, p, rec = plan(im, x0, baseline, size, reach, target, max_width, form=form, shift=shift)
+    ground, p, rec = plan(im, x0, baseline, size, reach, target, max_width, form=form, shift=shift, role=role)
     if not rec["shown"]:
         return im, None, rec, None
     size = rec["size_px"]                                     # the size the fit ladder chose

@@ -657,11 +657,13 @@ def evidence_brand(tree: Path, brand_name: str):
 
 def configure_palette(tree: Path, brand_name: str) -> None:
     """The board process (or a compose worker) draws rows 1, 2, 12 and 13 in `brand_name`'s palette, as
-    render_surfaces.py --brand draws the surfaces (configured unvalidated: evidence, the corpus's verdict recorded)."""
+    render_surfaces.py --brand draws the surfaces: configured VALIDATED (captype c8 round 8), only the checks
+    render_surfaces.EVIDENCE_WAIVERS names waived, each still run and recorded."""
     cfg = evidence_brand(tree, brand_name)
     if cfg is not None:
+        import render_surfaces
         from src import brand
-        brand.configure(cfg, validate=False)
+        render_surfaces.configure_validated(brand, cfg, brand_name)
 
 
 def palette_record(brand_name: str, tree: Path) -> dict:
@@ -1923,7 +1925,7 @@ def main() -> None:
         took("surfaces (render_surfaces.py)", t0)
     from src import brand
     manifest["palette"] = palette_record(a.brand, tree)   # cycle 4: what this palette moves (BC4)
-    configure_palette(tree, a.brand)   # rows 1, 2, 12, 13 in the palette too (round 8: evidence, unvalidated)
+    configure_palette(tree, a.brand)   # rows 1, 2, 12, 13 in the palette too (captype c8 round 8: validated)
     import board_evidence as be
     if a.brand != "default":   # the configure-time validation's own list, in this palette's refusal table
         try:

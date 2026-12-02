@@ -53,8 +53,10 @@ LINE_WORDS = 3            # a headline line's budget on the no-figure path (QF-2
                           # whole, never cut); main.documentary_cover prefers a title split within it (QF-109)
 UNIT_RATIO = 0.5          # the unit beside the figure, at half its size
 TITLE_GAP_EM = 0.08       # the figure's baseline to the title's caps, in title ems
-DIM_PX = 44               # the claim's dimension word under the unit (figure_dim)
-QUAL_PX = 96              # the copy's qualifier over the figure (figure_qualifier), at least; raised until it
+DIM_PX = 34               # the claim's dimension word under the unit (figure_dim): the wide label token (captype c8
+                          # round 8, lander ruling on round 7: was 44, off the token; at 320 px wide it holds the
+                          # wide label floor, TYPE_FLOOR, which 30 px sets: docs/reviews/captype-c8-2026-12/round8)
+QUAL_PX = 96              # the event kicker (_kicker_font), at least; raised until it
                           # keeps LINE_FLOOR px of cap height at 168 px wide
 # brand.DISPLAY_FONT: r7: the kicker's face when one word cannot hold the floor in the text face (_qual_font)
 QUAL_WEIGHT, QUAL_TRACK = 800, 3   # brand.TEXT_FONT, the covers' eyebrow face (r5 review: in IBM Plex Mono
@@ -875,6 +877,18 @@ def _draw_kicker(im, x, baseline, text, font, feed_kw):
     return plate.draw(im), plate, rec
 
 
+def _qual_px(face: str, weight: int | None = None) -> int | None:
+    """The qualifier's size (captype c8 round 8, lander ruling on round 7: its role is display_m, sized from that
+    token): the least step of the wide display_m tiers (brand_system.role_sizes: 112, 136) whose cap in `face` holds
+    LINE_FLOOR px at 168 px wide; None when none does (the qualifier is then not set, and the figure not shown). It was
+    the text face grown from QUAL_PX in 4 px steps to the floor (116), a size on no token."""
+    from .brand_system import role_sizes
+    for s in sorted(role_sizes("display_m", "wide")):
+        if cap_height(get_font(face, int(s), weight=weight, role='display_m')) * FEED_WIDTHS[0] / W >= LINE_FLOOR:
+            return int(s)
+    return None
+
+
 @_width_gate
 def _qual_font(text: str, width: float):
     """(lines, font, track) for a qualifier or event kicker at LINE_FLOOR px of cap height at 168 px wide: one line
@@ -882,10 +896,10 @@ def _qual_font(text: str, width: float):
     lacks: "BY ONE / ESTIMATE" over the figure); else (r7) in Anton, the brand's condensed display face, at the same
     cap floor: one word cannot break, and the column beside a reviewed feature is ~660 px ("ESTIMATED" in
     Montserrat 800 is 710, "REDISCOVERED" 975). None when no such setting fits `width`."""
-    size = QUAL_PX
-    while cap_height(get_font(brand.TEXT_FONT, size, weight=QUAL_WEIGHT, role='label')) * FEED_WIDTHS[0] / W < LINE_FLOOR:
-        size += 4
-    font = get_font(brand.TEXT_FONT, size, weight=QUAL_WEIGHT, role='label')
+    size = _qual_px(brand.TEXT_FONT, QUAL_WEIGHT)
+    if size is None:
+        return None
+    font = get_font(brand.TEXT_FONT, size, weight=QUAL_WEIGHT, role='display_m')
     for track in (QUAL_TRACK, 0):
         if tracked_width(text, font, track) <= width:
             return [text], font, track
@@ -898,9 +912,9 @@ def _qual_font(text: str, width: float):
             best = (wide, [a, b])
     if best:
         return best[1], font, QUAL_TRACK
-    size = QUAL_PX
-    while cap_height(get_font(brand.DISPLAY_FONT, size, role='display_m')) * FEED_WIDTHS[0] / W < LINE_FLOOR:
-        size += 2
+    size = _qual_px(brand.DISPLAY_FONT)
+    if size is None:
+        return None
     condensed = get_font(brand.DISPLAY_FONT, size, role='display_m')
     for track in (QUAL_TRACK, 0):
         if tracked_width(text, condensed, track) <= width:
@@ -985,7 +999,7 @@ def _render(source, copy, focus, meta, figure, youtube_title, illustration, targ
     # group in the form, so the fit ladder lands on mast_px in either form
     im, name, meta["masthead"], _ = masthead.draw(im, LEFT, top + cap_height(f_brand), BRAND_PX,
                                                   max_width=masthead.form_width(mast_px(), form, LEFT) + 0.5,
-                                                  form=form, shift=shift)
+                                                  form=form, shift=shift, role="masthead.youtube")
     im = im.convert(mode)
     # Lane B c4 (panel 5 BC MG-02 / PL: "48 px drawn against 64 asked, room 488.5" read as a fit to each hook): the
     # size is the ruled token, not a measure of this thumbnail; the record says which rule set it.

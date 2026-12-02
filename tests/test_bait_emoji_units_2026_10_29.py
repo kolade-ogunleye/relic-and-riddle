@@ -109,14 +109,17 @@ def test_both_units_of_a_figure_count_up_together():
 
 # ------------------------------------------------------------------ 5. the narration's unit
 def test_figures_are_drawn_in_the_unit_the_narration_speaks():
+    # Restated 2026-12-02 (lander ruling R11, round 11b-2: one unit form per run, the narration's): the conversions are
+    # pinned as before; the drawn FORM follows the narration. DERINKUYU spells "280 feet (85 metres)", so FT -> FEET
+    # and M -> METRES there; RICHAT writes "40 km", so KM stays KM.
     assert spoken_units("40+ KM", RICHAT) == "25+ MILES"                              # Richat's cover, 29 Oct
     assert spoken_units("THE 40-KM SAHARA EYE", RICHAT) == "THE 25-MILE SAHARA EYE"
     assert spoken_units("50 km across", RICHAT) == "31 miles across"
     assert spoken_units("THE 25-MILE", RICHAT) == "THE 25-MILE"                      # already the narration's
-    assert spoken_units("85 M (280 FT)", DERINKUYU) == "280 FT (85 M)"                # both: the spoken one first
-    assert spoken_units("280 FT (85 M)", DERINKUYU) == "280 FT (85 M)"                # both, already in order
+    assert spoken_units("85 M (280 FT)", DERINKUYU) == "280 FEET (85 METRES)"         # both: the spoken one first
+    assert spoken_units("280 FT (85 M)", DERINKUYU) == "280 FEET (85 METRES)"         # both, already in order
     assert spoken_units("85 metres deep", DERINKUYU) == "280 feet deep"
-    assert spoken_units("85-M SHAFT", DERINKUYU) == "280-FT SHAFT"
+    assert spoken_units("85-M SHAFT", DERINKUYU) == "280-FOOT SHAFT"
     # never a figure the narration does not give: one it gives in one unit only is left as written
     assert spoken_units("60 KM", RICHAT) == "60 KM"
     assert spoken_units("5M VISITORS", RICHAT) == "5M VISITORS"                       # not metres
@@ -219,8 +222,10 @@ def test_a_two_unit_card_counts_both_units_on_the_frame(tmp_path, monkeypatch):
     figures = [t for t in drawn if re.fullmatch(r"[\d,.]+( ?[A-Z]+)?", t)]
     # cycle 0 round 7 (F13, ruling 3): the conversion "85 M" is set in the figure face, whose per-glyph measure
     # (font_engine.glyph_masks) rasterises its digits one by one: its own "8" and "5", never another figure
-    assert figures and set(figures) <= {"2", "8", "0", "5", "85 M"}, sorted(set(figures))
-    assert {"2", "8", "0", "85 M"} <= set(figures)                   # every one of them drawn
-    assert (recorded["figure"], recorded["unit"], recorded["secondary"]) == ("280", "FT", "85 M")
+    # Restated 2026-12-02 (lander ruling R11): DERINKUYU spells "280 feet (85 metres)", so the card draws FEET and
+    # "85 METRES" (was FT and "85 M"); the figure faces and the depth check are pinned as before.
+    assert figures and set(figures) <= {"2", "8", "0", "5", "85 METRES"}, sorted(set(figures))
+    assert {"2", "8", "0", "85 METRES"} <= set(figures)              # every one of them drawn
+    assert (recorded["figure"], recorded["unit"], recorded["secondary"]) == ("280", "FEET", "85 METRES")
     ft, m = int(recorded["figure"]), int(re.match(r"\d+", recorded["secondary"]).group())
     assert abs(ft * 0.3048 - m) <= 1.5, (ft, m)                     # the two drawn units: the same depth

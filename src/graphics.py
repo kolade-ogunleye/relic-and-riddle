@@ -12912,13 +12912,13 @@ def render_stat_cards(cards: list[dict[str, Any]], out: Path, photo: Path | None
     # as on every other surface; only signed pairs convert (typography.spoken_units)
     from .figures import names_from
     names_from(" ".join([narration] + [str(c.get("value") or "") for c in cards]))  # lander ruling 5 (round 3): numbers inside names read from the mixed-case narration
+    if width > height:   # round 11b-2 (R11): the 16:9 card converts its own figures, once, with the run's narration
+        return _render_stat_cards_landscape(cards, out, photo, width, height, narration=narration, lead=lead)
     cards = [dict(c, value=spoken_scale(figure_text(spoken_units(str(c.get("value") or ""), narration, lead)),
                                         narration),
                   label=spoken_units(str(c.get("label") or ""), narration, lead)) for c in cards[:2]]
     if not cards:
         return None
-    if width > height:
-        return _render_stat_cards_landscape(cards, out, photo, width, height, narration=narration, lead=lead)
     n = int(CLIP_SECONDS * VIDEO_FPS)
     top, bottom = get_text_bounds(width, height)
     x_text = inset_x0(width, height)                     # the shared inset edge (was M, 84)

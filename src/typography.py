@@ -650,7 +650,9 @@ def run_unit_forms(narration: str) -> dict:
     """{unit_key: (singular, plural) or the abbreviation} for EVERY unit of the table: the run's ONE form per unit
     (UNIT_FORM_RULE). A unit the narration writes takes the narration's first form, in its own spelling; any other
     unit is spelled (legibility: a spelled unit reads at a glance), in the narration's metric spelling (metre where it
-    writes "-metre", else meter)."""
+    writes "-metre", else meter).
+    Exempt (lander ruling on round 11b-2): the map scale bar (graphics.scale_bar). It is a cartographic ruler, and its
+    KM / MI labels are the ruler's axis labels in both systems, not the run's prose form of a unit."""
     if not (narration or "").strip():
         return {}         # no narration (a caller without the run): no run form, the variant rule alone
     metre = bool(_re_mod.search(r"metres?\b", narration or "", _re_mod.IGNORECASE))

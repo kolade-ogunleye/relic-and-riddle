@@ -86,3 +86,17 @@ def test_r11_the_number_card_draws_one_form_in_both_ratios(monkeypatch):
     for size in ((1080, 1920), (1920, 1080)):
         graphics.render_stat_cards(cards, graphics.Path("x.mp4"), None, *size, narration=GOL)
     assert drawn[(1080, 1920)] == drawn[(1920, 1080)] == ["Est. 144 feet (44 m)"], drawn
+
+
+def test_r11_the_16x9_number_card_reads_the_narration(monkeypatch):
+    """Lander ruling on round 11b-2: the 16:9 pass-through must bite. The narration spells POUNDS; without it the
+    variant rule alone would draw LB. The 16:9 card converts its figure once, with the run's narration."""
+    from src import graphics
+    drawn = {}
+    monkeypatch.setattr(graphics, "_stat_clip", lambda cards, plans, bg, out, n, w, h: drawn.setdefault((w, h), [
+        c["value"] for c in cards]) and out)
+    narration = "The panels held over 13,000 pounds of amber."
+    for size in ((1080, 1920), (1920, 1080)):
+        graphics.render_stat_cards([{"value": "Est. >13,000 lbs", "label": "Amber"}], graphics.Path("x.mp4"), None,
+                                   *size, narration=narration)
+    assert drawn[(1920, 1080)] == drawn[(1080, 1920)] == ["Est. >13,000 pounds"], drawn

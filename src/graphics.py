@@ -4527,12 +4527,11 @@ class CountrySpot:
     rows: tuple[tuple[str, tuple[float, float]], ...] = ()
 
 
-def home_name_rows(name: str, px: int, width: int, height: int) -> list[str] | None:
-    """Maps16 round 6a: a home name of two words or more on exactly two rows at `px`, broken at a phrase by the
+def home_name_rows(name: str, font: FreeTypeFont) -> list[str] | None:
+    """Maps16 round 6a: a home name of two words or more on exactly two rows in `font`, broken at a phrase by the
     site labels' break rules (route_name_lines: never a row of function words alone, the rows balanced), or None."""
     if len(name.split()) < 2:
         return None
-    font = get_font(brand.TEXT_FONT, px, weight=600)
     track = font.size * COUNTRY_TRACK
     two = route_name_lines(name, font, _tracked_w(" ".join(name.split()).upper(), font, track) - 1, 2, track=track)
     return two if two is not None and len(two) == 2 else None
@@ -4954,7 +4953,8 @@ def country_spot(name: str, rings: list[list[tuple[float, float]]], home: BoolAr
         # every form's one-row pass) is set in it on two rows broken at a phrase (BOSNIA AND / HERZEGOVINA), at each
         # size to the floor, before any place outside it
         for px in [px0] + small:
-            two = home_name_rows(name, px, width, height)
+            f2 = get_font(brand.TEXT_FONT, px, weight=600)
+            two = home_name_rows(name, f2)
             if two is None:
                 break
             for air_ in (None, COUNTRY_ANCHOR_AIR_MIN * k):
@@ -4962,7 +4962,6 @@ def country_spot(name: str, rings: list[list[tuple[float, float]]], home: BoolAr
                                          list(obstacles)), width, height, px, anchor_air=air_, rows=two)
                 if got is not None:
                     (cx, cy), b2 = got
-                    f2 = get_font(brand.TEXT_FONT, px, weight=600)
                     log.info("Map: the country's name set in its fill on two rows at %d px (%s).", px, " / ".join(two))
                     return CountrySpot(got[0], b2, px, True,
                                        tuple((r, (cx, cy + dy)) for r, dy in zip(two, country_row_offsets(two, f2))))
@@ -6604,6 +6603,13 @@ def render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heigh
         _SPAN_MEMO.reset(token)
 
 
+class _HomeTwoRows(Exception):
+    """Maps16 round 6a: a home name of two words or more that no framing holds on one row (_render_map_resolved)."""
+
+
+_HOME_TWO_ROWS: _ctxvars.ContextVar[bool] = _ctxvars.ContextVar("home_two_rows", default=False)
+
+
 def _render_map_resolved(place: dict[str, Any], out: Path, width: int, height: int, narration: str) -> Path | None:
     with geo.detail_view():
         found = geo.site_home(float(place["lon"]), float(place["lat"]), hint=str(place.get("country") or ""))
@@ -6633,8 +6639,19 @@ def _render_map_resolved(place: dict[str, Any], out: Path, width: int, height: i
                              found.km, geo.SITE_HINT_KM, home["display"])
                     place = {**place, "lon": moved[0], "lat": moved[1]}
         reason = "neutral or unmatched ground; no country name or highlight" if home is None and found.km == 0 else ""
-        return _render_map(place, out, width, height, narration, open_sea=home is None, home_entity=home,
-                           resolved=True, home_reason=reason)
+        try:
+            return _render_map(place, out, width, height, narration, open_sea=home is None, home_entity=home,
+                               resolved=True, home_reason=reason)
+        except _HomeTwoRows:
+            # maps16 round 6a: no framing held the home's name on one row in its fill, outside it or off its ground;
+            # the same framings again with its two-row form in the fill (home_name_rows) after the one-row forms
+            log.info("Map: the home's name has no one-row place at any framing; framed again with its two-row form.")
+            tok_ = _HOME_TWO_ROWS.set(True)
+            try:
+                return _render_map(place, out, width, height, narration, open_sea=home is None, home_entity=home,
+                                   resolved=True, home_reason=reason)
+            finally:
+                _HOME_TWO_ROWS.reset(tok_)
 
 
 def locator_marker_style(place: dict[str, Any], home: geo.Country | None, open_sea: bool = False) -> str:
@@ -6932,8 +6949,13 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         ids = view_country_ids(width, height, to_frame, home)
         refused: list[Box] = []
         last_fault = ""
-        # maps16 round 6a: every form on one row in its fill, then on two rows in it (home_name_rows), then outside
-        for outside, two_rows in ((False, False), (False, True), (True, False)):
+        # maps16 round 6a: every form on one row in its fill, then outside it, at every framing below; only where none
+        # holds it (_HomeTwoRows, raised before the decline) the framings again with its two-row form in the fill
+        # (home_name_rows) between the two. A frame that holds the name on one row keeps it (two rows at the first
+        # frame of 16:9 Bosnia, which a closer frame holds on one row, withheld AUSTRIA)
+        two_pass = _HOME_TWO_ROWS.get()
+        for outside, two_rows in (((False, False), (False, True), (True, False)) if two_pass else
+                                  ((False, False), (True, False))):
             for form in forms:
                 tries = 0
                 while spot is None and tries <= NAME_RETRIES:
@@ -7010,6 +7032,8 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                     log.info("Map: the home's name %r has no place in its ground nor on open water; set off its ground "
                              "over the land beside it, with its leader (R3).", form)
                     break
+        if spot is None and not _HOME_TWO_ROWS.get() and any(len(f_.split()) > 1 for f_ in forms):
+            raise _HomeTwoRows()
         if spot is None:
             home_drop = "fits neither its own fill nor open water beside it" + (f" (last: {last_fault})"
                                                                                  if last_fault else "")

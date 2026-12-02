@@ -99,10 +99,11 @@ def test_an_off_ground_name_over_another_label_or_the_marker_fails() -> None:
 
 # ---------------------------------------------------------------------------------------------- (b)
 def test_a_long_home_name_breaks_at_a_phrase_on_two_rows() -> None:
-    assert graphics.home_name_rows("BOSNIA AND HERZEGOVINA", 27, 1080, 1920) == ["BOSNIA AND", "HERZEGOVINA"]
-    assert graphics.home_name_rows("DEMOCRATIC REPUBLIC OF THE CONGO", 27, 1080, 1920) == [
+    F27 = graphics.get_font(graphics.brand.TEXT_FONT, 27, weight=600)
+    assert graphics.home_name_rows("BOSNIA AND HERZEGOVINA", F27) == ["BOSNIA AND", "HERZEGOVINA"]
+    assert graphics.home_name_rows("DEMOCRATIC REPUBLIC OF THE CONGO", F27) == [
         "DEMOCRATIC REPUBLIC", "OF THE CONGO"]
-    assert graphics.home_name_rows("ITALY", 27, 1080, 1920) is None
+    assert graphics.home_name_rows("ITALY", F27) is None
 
 
 def test_a_two_row_name_fits_a_fill_its_one_row_does_not() -> None:

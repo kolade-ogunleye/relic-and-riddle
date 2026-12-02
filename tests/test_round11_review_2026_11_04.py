@@ -265,7 +265,7 @@ def test_a_polar_render_is_drawn_polar_and_never_fades_past_a_pole(site, size, t
     # The bar's recorded box is left out of the row means; a void in the ground still moves them
     bar = json.loads((tmp_path / "m.mp4.scale.json").read_text(encoding="utf-8")).get("box")
     if bar:
-        x0, y0, x1, y1 = (int(round(v)) for v in bar)
+        x0, y0, x1, y1 = (round(v) for v in bar)
         last[max(0, y0):y1 + 1, max(0, x0):x1 + 1] = np.nan
     assert (np.abs(np.diff(np.nanmean(last[h // 4: 3 * h // 4], axis=(1, 2)))) < 40).all()
 

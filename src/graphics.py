@@ -10708,7 +10708,9 @@ def heading_clear(heads: list[tuple[float, float, float, float]], xa: float, xb:
 # narration, captions, number card and cover say FEET): the scale graphic's ONE reader of the run's unit decision.
 # render_scale sets the run's forms (typography.run_unit_forms of its narration); every drawn unit token of the graphic
 # passes scale_run_form where its text is made (scale_figure, landmark_text, scale_statement, the rulers, the drawing's
-# subject figure and bracket note). The arithmetic and the operands' records keep the drawing's own FT / M
+# subject figure and bracket note). Exempt (lander ruling on F1, as the map scale bar): the rulers' tick marks
+# (height_ruler, _depth_ruler: the zero, the steps, a depth's floor mark) are a ruler's axis labels and keep the short
+# form ("0 FT", "ABOUT 280 FT" at the floor). The arithmetic and the operands' records keep the drawing's own FT / M
 # (scale_operands, measure_text): only the drawn unit words change, never a number.
 _SCALE_FORMS: _ctxvars.ContextVar = _ctxvars.ContextVar("scale_forms", default=None)
 
@@ -10765,9 +10767,21 @@ def scale_meaning(fact: dict[str, Any], feet: float, ref_label: str, ref_feet: f
 SCALE_MEANING_PX = (36, 34)   # the 9:16 line of meaning's size and floor (round 3: it was the smallest text, 30-22)
 # Freeze cycle 8, captype F1: a landmark line ("The Statue of Liberty: about 305 feet tall.") is set on ONE row, so the
 # row that draws the landmark's figure names it (the drawn-figure gate's landmark-row rule, built in, never checked
-# after). Where the run's spelled unit no longer fits that row in the band, the ladder steps under it to this least
-# size (it stays at or over the 9:16 label floor); the band's sizes win wherever they hold the line whole.
-SCALE_MEANING_NAMED_MIN = 32
+# after). Where the run's spelled unit no longer fits that row in the band, the 9:16 ladder takes ONE step under it, to
+# the label role's token tier (meaning_named_px: 30 px at 1080 wide, over the 27 px label floor); 16:9 steps to
+# SCALE_MEANING_NAMED_MIN_WIDE. The band's sizes win wherever they hold the line whole.
+
+
+def meaning_named_px(width: int, height: int, floor: float) -> int | None:
+    """The one 9:16 size under the line of meaning's band (lander ruling on F1: "on the token ladder"): the label
+    role's own token tier on the tall canvas (brand_system.role_px, 30 px at 1080 wide), never under the label floor;
+    None when that tier is not under the band."""
+    from .brand_system import role_px
+    try:
+        px = round(role_px("label", "tall", width=width))
+    except Exception:  # noqa: BLE001  no tier: the band alone
+        return None
+    return px if floor <= px < SCALE_MEANING_PX[1] else None
 SCALE_MEANING_NAMED_MIN_WIDE = 30   # the same, on 16:9 (its band is 36-32 design px)
 
 
@@ -11166,7 +11180,7 @@ def height_ruler(top_ft: float, unit: str = "FT") -> list[tuple[float, str]]:
     k = per_ft(unit)
     top = top_ft * k
     step = _ruler_step(top)
-    marks = [(0.0, scale_run_form(f"0 {unit}"))]
+    marks = [(0.0, f"0 {unit}")]
     v = step
     while v <= top + 1e-6:
         marks.append((v / k, f"{v:,}"))
@@ -11325,12 +11339,12 @@ def _depth_ruler(feet: float, hedge: str, unit: str = "FT",
     k = per_ft(unit)
     depth = feet * k
     step = _ruler_step(depth)
-    marks = [(0.0, scale_run_form(f"0 {unit}"), False)]
+    marks = [(0.0, f"0 {unit}", False)]
     v = step
     while v < depth - 1e-9:
         marks.append((v / k, f"{v:,}", False))
         v += step
-    marks.append((feet, scale_run_form(f"{hedge}{_short(feet, unit, fact)}"), True))
+    marks.append((feet, f"{hedge}{_short(feet, unit, fact)}", True))
     return marks
 
 
@@ -11651,7 +11665,9 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
     mean_lines, f_mean, mean_src = [], None, []
     tried_mean: list[tuple[Any, ...]] = []   # (px, font, rows, row sources, (landmark lines split, under the band))
     roles = list(statement.get("roles") or [])
-    for px in range(SCALE_MEANING_PX[0], min(SCALE_MEANING_PX[1], max(SCALE_MEANING_NAMED_MIN, floor)) - 1, -1):
+    # the band's sizes, then (captype F1, lander ruling on F1: on the token ladder) the label role's own token tier
+    named_px = meaning_named_px(width, height, floor)
+    for px in [*range(SCALE_MEANING_PX[0], SCALE_MEANING_PX[1] - 1, -1), *([named_px] if named_px else [])]:
         f_mean = get_font(brand.TEXT_FONT, px, weight=600, role='label')   # round 4: SemiBold, sentence case
         rows_of = [ruled_rows(fit_text(probe, text, brand.TEXT_FONT, px, int(wide), 3, px, sentences=False, weight=600,
                                        quiet=True, role='label')[0], f_mean, int(wide), source=text)
@@ -12001,10 +12017,21 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         fig_pl, rows_n, tick, rec_n = referent_block(ground, landmark_text(ref_label, ref_feet, unit), f_blk, 2, note,
                                                      max(SCALE_REFERENT_NOTE_PX, floor), tick_r, tick_l, ref_top, 1.0,
                                                      clear_n)
+        f_ref = f_blk
+        # captype F1 (lander ruling on F1, Colossi "60 FEET"): a figure with no clear place in any form steps down its
+        # own size ladder, one px at a time to the 9:16 label floor, before it is given up
+        for px in range(f_blk.size - 1, max(1, floor) - 1, -1):
+            if fig_pl is not None:
+                break
+            f_ref = figure_font(px)
+            fig_pl, rows_n, tick, rec_n = referent_block(ground, landmark_text(ref_label, ref_feet, unit), f_ref, 2,
+                                                         note, max(SCALE_REFERENT_NOTE_PX, floor), tick_r, tick_l,
+                                                         ref_top, 1.0, clear_n)
+        ref_given_up = fig_pl is None
         name_only = landmark_note(ref_label, "")
         if fig_pl is not None and not rows_n and note != name_only:
             # freeze cycle 7 (M4): the named note has no place; the name alone, the referent note refused (recorded)
-            got = referent_block(ground, landmark_text(ref_label, ref_feet, unit), f_blk, 2, name_only,
+            got = referent_block(ground, landmark_text(ref_label, ref_feet, unit), f_ref, 2, name_only,
                                  max(SCALE_REFERENT_NOTE_PX, floor), tick_r, tick_l, ref_top, 1.0, clear_n)
             if got[1]:
                 log.warning("Scale: the referent note %r is refused: %s.", note, rec_n.get("reason"))
@@ -12027,6 +12054,14 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
             bracket = tick                                     # (x_from, y, x_to): the hairline tick
             plates += [(f"ref_note{k}", plan_text(ground, xy, ln, f, brand.STONE_LT, "ls", track=1))
                        for k, (ln, xy, f) in enumerate(rows_n)]
+        if ref_given_up:
+            # captype F1: no clear place down to the label floor; recorded, and (as a figure whose name has no place,
+            # c7 M4) the line of meaning states the landmark with its figure on a video drawing
+            record_drop(surface_of("scale", out), f"the landmark's figure {landmark_text(ref_label, ref_feet, unit)}",
+                        SCALE_DROP_RULE, f"no clear place in any form from {f_blk.size} px down to the label floor "
+                        f"{floor} px (" + str(rec_n.get("reason") or "no form holds it") + ")")
+            if not drawing:
+                labelled.add("reference")
         if note and not rows_n:
             log.warning("Scale: the referent note %r is refused: %s.", note, rec_n.get("reason"))
             record_drop(surface_of("scale", out), f"the referent note {note.upper()}", SCALE_DROP_RULE,
@@ -12244,7 +12279,7 @@ def _render_scale_wide(fact: dict[str, Any], feet: float, ref_label: str, ref_fe
     mean_rows = mean_rows_at(f_mean.size)
     roles = list(statement.get("roles") or [])
     if landmark_split(mean_rows, roles):
-        # captype F1 (as on 9:16, SCALE_MEANING_NAMED_MIN): a landmark line on one row, so its figure's row names it;
+        # captype F1 (as on 9:16, meaning_named_px): a landmark line on one row, so its figure's row names it;
         # the first size under the band that holds it whole, else the band's size as before
         for px in range(f_mean.size - 1, g.f(SCALE_MEANING_NAMED_MIN_WIDE) - 1, -1):
             got = mean_rows_at(px)

@@ -30,12 +30,14 @@ def poster(monkeypatch):
     monkeypatch.setattr(graphics, "graded_frame", lambda *a, **k: None)
 
 
-def _texts(tmp_path, fact, size, narration, floor=None) -> list[str]:
+def _texts(tmp_path, fact, size, narration, floor=None, axis=False) -> list[str]:
     out = tmp_path / f"{size[0]}x{size[1]}_{bool(narration)}_{floor}" / "graphics" / "graphic_scale.mp4"
     with refusal.collecting(), graphics.poster_only():
         graphics.render_scale(fact, out, width=size[0], height=size[1], drawing_floor=floor, narration=narration)
     side = json.loads(Path(str(out) + graphics.CONTRAST_SIDECAR).read_text(encoding="utf-8"))
-    return [str(e.get("text")) for e in side.get("elements", []) if isinstance(e, dict) and e.get("text")]
+    # the ruler's tick marks are axis labels (lander ruling on F1: exempt, short form); the stated figures are the rest
+    return [str(e.get("text")) for e in side.get("elements", []) if isinstance(e, dict) and e.get("text")
+            and (axis or not str(e.get("name") or "").startswith("ruler"))]
 
 
 @pytest.mark.parametrize("size", [(1080, 1920), (1920, 1080)], ids=["9x16", "16x9"])
@@ -55,10 +57,35 @@ def test_f1_the_revert_bites_without_the_decision(tmp_path, poster):
     assert "ABOUT 138 FT LONG" in texts and not any("FEET" in t for t in texts)
 
 
-def test_f1_a_depth_rulers_and_bracket_take_the_form(tmp_path, poster):
-    texts = _texts(tmp_path, SHAFT, (1080, 1920), SHAFT_NARRATION)
-    assert "ABOUT 280 FEET DEEP" in texts and "0 FEET" in texts, texts
-    assert not any(t.endswith(" FT") or " FT " in t for t in texts), texts
+def test_f1_a_depth_heading_takes_the_form_and_its_ruler_keeps_its_axis_labels(tmp_path, poster):
+    """Lander ruling on F1 (2026-12-02): the ruler's tick marks (zero, steps, the floor mark) are axis labels, exempt
+    as the map scale bar is; the stated figures follow the run."""
+    texts = _texts(tmp_path, SHAFT, (1080, 1920), SHAFT_NARRATION, axis=True)
+    assert "ABOUT 280 FEET DEEP" in texts and "0 FT" in texts, texts
+    assert "0 FEET" not in texts, texts
+
+
+def test_f1_the_ruler_marks_are_axis_labels_in_the_short_form():
+    assert graphics.height_ruler(60.0, "FT")[0] == (0.0, "0 FT")
+    tok = graphics._SCALE_FORMS.set({("length", "imperial", "ft"): ("foot", "feet")})
+    try:
+        assert graphics.height_ruler(60.0, "FT")[0] == (0.0, "0 FT")
+        assert graphics._depth_ruler(280.0, "ABOUT ", "FT")[-1][1] == "ABOUT 280 FT"
+        assert graphics.scale_run_form("ABOUT 280 FT DEEP") == "ABOUT 280 FEET DEEP"
+    finally:
+        graphics._SCALE_FORMS.reset(tok)
+
+
+COLOSSI = {"value": 60.0, "unit": "ft", "dimension": "height", "subject": "Colossi of Memnon", "approximate": False}
+COLOSSI_NARRATION = "Each statue rises some 60 feet above the plain."
+
+
+def test_f1_the_landmark_figure_steps_down_before_the_comparison_is_withheld(tmp_path, poster):
+    """Colossi 1792952878 9:16 (lander ruling on F1): "60 FEET" found no clear place at 28 px and the comparison was
+    withheld; stepped down its ladder (27 px, the label floor) it is placed and the comparison is drawn, as at base."""
+    texts = _texts(tmp_path, COLOSSI, (1080, 1920), COLOSSI_NARRATION)
+    assert "is nearly the same height." in texts, texts
+    assert "Mount Rushmore head, 60 feet," in texts, texts
 
 
 def test_f1_the_carousel_drawing_takes_the_form(tmp_path, poster):
@@ -96,7 +123,7 @@ def test_f1_every_render_scale_call_passes_the_narration():
 
 
 def _gate(tmp_path, fact, rows, narration):
-    d = tmp_path / f"run_{abs(hash(str(rows))) % 10 ** 8}"
+    d = tmp_path / f"run_{len(list(tmp_path.glob('run_*')))}"
     (d / "graphics").mkdir(parents=True)
     els = [{"name": n, "text": t, "planned": 7.0} for n, t in rows]
     (d / "graphics" / "graphic_scale.mp4.contrast.json").write_text(json.dumps({"elements": els}), encoding="utf-8")
@@ -111,6 +138,17 @@ def test_f1_the_gate_reads_a_spelled_unit_and_keeps_every_rule(tmp_path):
     assert any("graphic_scale.mp4 (figure)" in f for f in bare["faults"]), bare
     wrong = _gate(tmp_path, SHAFT, [("figure", "ABOUT 290 FEET DEEP")], SHAFT_NARRATION)   # not the signed value
     assert wrong["faults"], wrong
+
+
+def test_f1_an_unsigned_spelled_figure_still_fails_the_gate(tmp_path):
+    """Lander ruling on F1: the spelled-unit reader makes the gate see more, never less. A spelled figure that no
+    signed value states fails exactly as its abbreviation does; the hedge and the unit are still required."""
+    for drawn in ("ABOUT 290 FEET DEEP", "ABOUT 88 METRES", "ABOUT 280 METERS DEEP"):
+        res = _gate(tmp_path, SHAFT, [("figure", drawn)], SHAFT_NARRATION)
+        assert any("graphic_scale.mp4 (figure)" in f for f in res["faults"]), (drawn, res)
+    short = _gate(tmp_path, SHAFT, [("figure", "ABOUT 290 FT DEEP")], SHAFT_NARRATION)
+    spelled = _gate(tmp_path, SHAFT, [("figure", "ABOUT 290 FEET DEEP")], SHAFT_NARRATION)
+    assert len(short["faults"]) == len(spelled["faults"]) >= 1
 
 
 def test_f1_the_gate_parses_spelled_lengths_as_their_abbreviation():

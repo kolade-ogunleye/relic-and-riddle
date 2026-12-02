@@ -76,9 +76,11 @@ def check(root: Path) -> list[str]:
     return problems
 
 
-def hashed_lock(path: Path) -> tuple[dict[str, tuple[str, set[str]]], list[str]]:
-    """{name: (version, hashes)} of a pip hashed requirements file, and the lines that are not a hashed exact pin."""
-    entries: dict[str, tuple[str, set[str]]] = {}
+def hashed_lock(path: Path) -> tuple[dict[tuple[str, str], set[str]], list[str]]:
+    """{(name, version): hashes} of a pip hashed requirements file, and the lines that are not a hashed exact pin.
+    Keyed by name and version: a split resolution (one package locked at two versions for different platforms,
+    each line with its own marker) keeps both entries."""
+    entries: dict[tuple[str, str], set[str]] = {}
     problems: list[str] = []
     text = re.sub(r"\\\n", " ", path.read_text(encoding="utf-8"))      # join pip's continuation lines
     for raw in text.splitlines():
@@ -99,34 +101,44 @@ def hashed_lock(path: Path) -> tuple[dict[str, tuple[str, set[str]]], list[str]]
         if not hashes or "--hash=" in re.sub(r"--hash=sha256:[0-9a-f]{64}", "", line):
             problems.append(f"requirements.lock: {req.name}=={pins[0].version} has no sha256 hash, or a hash of "
                             f"another kind")
-        entries[canonicalize_name(req.name)] = (pins[0].version, hashes)
+        entries.setdefault((canonicalize_name(req.name), pins[0].version), set()).update(hashes)
     return entries, problems
 
 
-def production_closure(lock: dict) -> dict[str, str]:
-    """{name: version} of every uv.lock package the project's own dependencies reach (with requested extras), on
+def production_closure(lock: dict) -> set[tuple[str, str]]:
+    """{(name, version)} of every uv.lock package the project's own dependencies reach (with requested extras), on
     any platform: the set ``uv export --no-default-groups`` writes to requirements.lock. Dependency groups (dev)
-    are not followed."""
-    packages = {canonicalize_name(p["name"]): p for p in lock.get("package", [])}
-    projects = [p for p in packages.values() if {"virtual", "editable"} & set(p.get("source", {}))]
+    are not followed. A split resolution (one name locked at two versions, each with its resolution markers) is
+    followed by the version each dependency names, as uv writes it whenever a name is locked more than once."""
+    packages: dict[str, list[dict]] = {}
+    for p in lock.get("package", []):
+        packages.setdefault(canonicalize_name(p["name"]), []).append(p)
+    projects = [p for ps in packages.values() for p in ps if {"virtual", "editable"} & set(p.get("source", {}))]
     if len(projects) != 1:
         raise ValueError(f"uv.lock holds {len(projects)} project entries, expected 1")
-    seen: set[tuple[str, tuple[str, ...]]] = set()
+    seen: set[tuple[str, str, tuple[str, ...]]] = set()
     stack = list(projects[0].get("dependencies", []))
     while stack:
         dep = stack.pop()
         name = canonicalize_name(dep["name"])
-        key = (name, tuple(sorted(dep.get("extra", []))))
+        candidates = [p for p in packages.get(name, []) if dep.get("version") in (None, p["version"])]
+        if dep.get("source") and len(candidates) > 1:
+            candidates = [p for p in candidates if p.get("source") == dep["source"]]
+        if not candidates:
+            raise ValueError(f"uv.lock: a dependency on {name}{' ' + dep['version'] if dep.get('version') else ''} "
+                             f"that it does not lock")
+        if len(candidates) > 1:
+            raise ValueError(f"uv.lock: a dependency on {name} names no version, and it locks "
+                             f"{sorted(p['version'] for p in candidates)}")
+        pkg = candidates[0]
+        key = (name, pkg["version"], tuple(sorted(dep.get("extra", []))))
         if key in seen:
             continue
         seen.add(key)
-        pkg = packages.get(name)
-        if pkg is None:
-            raise ValueError(f"uv.lock: a dependency on {name} that it does not lock")
         stack.extend(pkg.get("dependencies", []))
         for extra in dep.get("extra", []):
             stack.extend(pkg.get("optional-dependencies", {}).get(extra, []))
-    return {name: packages[name]["version"] for name, _ in seen}
+    return {(name, version) for name, version, _ in seen}
 
 
 def lock_problems(root: Path) -> list[str]:
@@ -139,8 +151,9 @@ def lock_problems(root: Path) -> list[str]:
     locked: dict[tuple[str, str], set[str]] = {}
     for pkg in lock.get("package", []):
         artifacts = ([pkg["sdist"]] if "sdist" in pkg else []) + pkg.get("wheels", [])
-        locked[(canonicalize_name(pkg["name"]), pkg["version"])] = {str(a.get("hash", "")) for a in artifacts}
-    for name, (version, hashes) in sorted(entries.items()):
+        locked.setdefault((canonicalize_name(pkg["name"]), pkg["version"]), set()).update(
+            str(a.get("hash", "")) for a in artifacts)
+    for (name, version), hashes in sorted(entries.items()):
         known = locked.get((name, version))
         if known is None:
             problems.append(f"requirements.lock pins {name}=={version}, uv.lock does not lock it")
@@ -150,21 +163,21 @@ def lock_problems(root: Path) -> list[str]:
         needed = production_closure(lock)
     except ValueError as exc:
         problems.append(str(exc))
-        needed = {}
-    for name, version in sorted(needed.items()):
-        if name not in entries:
-            problems.append(f"uv.lock locks {name}=={version} for production, requirements.lock does not hold it "
-                            f"(--no-deps would install without it)")
-    for name in sorted(set(entries) - set(needed)):
+        needed = set()
+    for name, version in sorted(needed - set(entries)):
+        problems.append(f"uv.lock locks {name}=={version} for production, requirements.lock does not hold it "
+                        f"(--no-deps would install without it)")
+    for name, version in sorted(set(entries) - needed):
         if needed:
-            problems.append(f"requirements.lock holds {name}, which the project's dependencies do not reach in uv.lock")
+            problems.append(f"requirements.lock holds {name}=={version}, which the project's dependencies do not "
+                            f"reach in uv.lock")
     reqs, _ = requirements_pins(root / "requirements.txt")
     for req in reqs:
         name, version = canonicalize_name(req.name), next(iter(req.specifier)).version
-        held = entries.get(name)
-        if held is None or held[0] != version:
+        held = sorted(v for n, v in entries if n == name)
+        if version not in held:
             problems.append(f"requirements.txt pins {name}=={version}, requirements.lock "
-                            f"{'has ' + held[0] if held else 'does not hold it'}")
+                            f"{'has ' + ', '.join(held) if held else 'does not hold it'}")
     return problems
 
 

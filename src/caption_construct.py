@@ -26,8 +26,9 @@ narration found the next case. Here the order is reversed, and the faults are ex
    why_kept).
 3. The bursts of each sentence are chosen by one dynamic programme, lexicographic in TIERS (round 3, ranked): a
    figure parted from its unit, a burst under the dwell, a name parted, a figure parted from its hedge, a closed word
-   ending a burst, a name across the rows of one burst, a range or keep-together group cut at its joiner, a one-word
-   burst, a one-word row, a phrase parted, a step under the clip's size; then a soft cost (one line before two rows,
+   ending a burst, a one-word row (round 4: a word that must stand alone is its own burst), a name across the rows of
+   one burst, a range or keep-together group cut at its joiner, a one-word burst, a phrase parted, a step under the
+   clip's size; then a soft cost (one line before two rows,
    strong cuts, balanced rows, no clause straddled). Timing is the composer's own (burst_timings, per burst), so the
    dwell is met by construction.
 4. The clip's ONE size (lander ruling 2026-11-26, unchanged) is the largest CAPTION_LADDER rung whose construction is

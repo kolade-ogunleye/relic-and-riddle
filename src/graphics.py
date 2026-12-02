@@ -3594,14 +3594,25 @@ def leader_layout(anchor: tuple[float, float], lines: list[str], font: FreeTypeF
                 continue
             if not (box[0] <= lb[0] and lb[2] <= box[2] and box[1] <= lb[1] and lb[3] <= box[3]):
                 continue
-            if plate_meets_marker(lb, mbox, font):     # maps16 round 5: the name's plate never meets its own dot
-                continue
             # the leader: from MARKER_LEAD_LABEL_GAP off the label's nearest point to MARKER_LEAD_RING_GAP off the ring
             nx, ny = min(max(x, lb[0]), lb[2]), min(max(y, lb[1]), lb[3])
             dist = math.hypot(nx - x, ny - y) or 1.0
             vx, vy = (nx - x) / dist, (ny - y) / dist
-            a = (nx - vx * leader_plate_gap(lb, (nx, ny), (vx, vy), font, k),
-                 ny - vy * leader_plate_gap(lb, (nx, ny), (vx, vy), font, k))
+            # maps16 round 5: the leader starts past the name's plate (leader_plate_gap); the label moves out by the
+            # difference along its direction, so the drawn leader keeps its length and the candidates their order
+            more = leader_plate_gap(lb, (nx, ny), (vx, vy), font, k) - MARKER_LEAD_LABEL_GAP * k
+            if more > 0:
+                rows = [(t, (xy[0] + ux * more, xy[1] + uy * more), a_) for t, xy, a_ in rows]
+                lb = _rows_box(rows, font) or lb
+                if not (box[0] <= lb[0] and lb[2] <= box[2] and box[1] <= lb[1] and lb[3] <= box[3]):
+                    continue
+                nx, ny = min(max(x, lb[0]), lb[2]), min(max(y, lb[1]), lb[3])
+                dist = math.hypot(nx - x, ny - y) or 1.0
+                vx, vy = (nx - x) / dist, (ny - y) / dist
+            if plate_meets_marker(lb, mbox, font):     # maps16 round 5: the name's plate never meets its own dot
+                continue
+            g_ = leader_plate_gap(lb, (nx, ny), (vx, vy), font, k)
+            a = (nx - vx * g_, ny - vy * g_)
             b = (x + vx * ring, y + vy * ring)
             if math.dist(a, b) > MAP_LEADER_MAX * k + 0.5 or math.dist(a, b) < MAP_LEADER_MIN * k - 0.5:
                 continue
@@ -3617,11 +3628,11 @@ def leader_layout(anchor: tuple[float, float], lines: list[str], font: FreeTypeF
             if _box_clear(lb, list(obstacles), MARKER_LABEL_CLEAR * k) and coast_share(lb, land) <= MARKER_COAST_SHARE:
                 return lay
     if first is None:     # nothing inside the box at all: above the dot, the shortest leader
-        rows = _label_rows(lines, font, x, y - ring - MAP_LEADER_MIN * k - MARKER_LEAD_LABEL_GAP * k
-                           - step * (len(lines) - 1), "ms")
+        gl = max(MARKER_LEAD_LABEL_GAP * k, marker_plate_reach(font) + 2 * k)   # past the plate (round 5)
+        rows = _label_rows(lines, font, x, y - ring - MAP_LEADER_MIN * k - gl - step * (len(lines) - 1), "ms")
         lb = _rows_box(rows, font) or mbox
         first = MarkerLayout(style, anchor, tuple(rows), font.size, lb, "leader",
-                             ((x, lb[3] + MARKER_LEAD_LABEL_GAP * k), (x, y - ring)), mbox)
+                             ((x, lb[3] + gl), (x, y - ring)), mbox)
     log.info("Map: no clear place for the site's name on a leader; set at the first inside the box.")
     return first
 
@@ -3735,6 +3746,13 @@ def with_region_line(lay: MarkerLayout, text: str, width: int, height: int,
         rb = ink_box((x, base), text, f, anchor, 0)
         if rb is None:
             continue
+        if over and plate_meets_marker(rb, mb, site):   # maps16 round 5: the label rises on until its plate clears
+            more = float(math.ceil(rb[3] + marker_plate_reach(site) - mb[1]))
+            rise += more
+            rows = tuple((t, (xy[0], xy[1] - more), a) for t, xy, a in rows)
+            name_box = (name_box[0], name_box[1] - more, name_box[2], name_box[3] - more)
+            base -= more
+            rb = (rb[0], rb[1] - more, rb[2], rb[3] - more)
         if rb[2] - rb[0] > measure:
             continue
         if not (inside(rb) and inside(name_box)):

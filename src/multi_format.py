@@ -2999,9 +2999,16 @@ class MultiFormatGenerator:
             if held:
                 high = min(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[1] for r in held)
                 if high < px(top):
-                    rise = high - px(24)
-                    im = scrim(im.convert("RGB"), rise, chh, feather=px(120), target=0.0, cap=1.0, floor=1.0,
-                               colour=brand.INK2)
+                    # a plain ink ramp of its own (never scrim's luma-grown feather, which on a bright ground in the
+                    # second-colours palette inked the whole photo): ink from `rise` down, a linear fade of 120 design
+                    # px above it
+                    rise = max(0, high - px(24))
+                    fade = px(120)
+                    ramp = Image.new("L", (1, chh), 0)
+                    ramp.putdata([0 if y < rise - fade else 255 if y >= rise else round(255 * (y - rise + fade) / fade)
+                                  for y in range(chh)])
+                    im = Image.composite(Image.new("RGB", im.size, tuple(brand.INK2[:3])), im.convert("RGB"),
+                                         ramp.resize(im.size))
                     d = ImageDraw.Draw(im)
                     if lay is not None:
                         lay.meta["stat_ground"] = {

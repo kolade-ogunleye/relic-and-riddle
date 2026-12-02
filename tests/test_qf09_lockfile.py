@@ -96,7 +96,7 @@ def test_the_dev_group_holds_ruff():
     "pip install --require-hashes -r",
     "python scripts/check_lock.py",
     "python -m pip_audit --strict --require-hashes --disable-pip",
-    "python -m ruff --version",
+    "python scripts/lint_ratchet.py check",   # QF-27: ruff gates new findings (it printed its version before)
 ])
 def test_ci_installs_the_lock_and_fails_on_any_advisory(step):
     assert step in WORKFLOW.read_text("utf-8")

@@ -1,0 +1,24 @@
+# QF-27: the same gate CI runs, before the commit (opt in: `pip install pre-commit && pre-commit install`).
+# The ruff hook is the baseline ratchet (scripts/lint_ratchet.py), not plain ruff: the existing findings are
+# recorded in .github/ruff_baseline.json and only a new one fails. No hook rewrites files.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-yaml
+      - id: check-json
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: mixed-line-ending
+        args: [--fix=no]        # the tree is LF only; this reports, it does not rewrite
+      - id: check-added-large-files
+        args: [--maxkb=2048]    # the pack is ~400 MiB; a larger render belongs outside the repository
+  - repo: local
+    hooks:
+      - id: ruff-ratchet
+        name: no new ruff finding (scripts/lint_ratchet.py check)
+        language: python
+        additional_dependencies: [ruff==0.17.5]   # the lock's version (uv.lock, dev group)
+        entry: python scripts/lint_ratchet.py check
+        pass_filenames: false
+        types: [python]

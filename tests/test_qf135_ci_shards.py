@@ -52,7 +52,7 @@ def test_the_suite_runs_as_a_matrix_of_shards_and_one_aggregate_test_check():
         str(i) for i in range(1, shards + 1))
     assert re.search(r"^      fail-fast: false$", shard, re.MULTILINE)   # one failure does not hide another's
     test = _job("test")                             # the check name the lander and the operator read
-    assert re.search(r"^    needs: shard$", test, re.MULTILINE) and re.search(r"^    if: always\(\)$", test, re.MULTILINE)
+    assert re.search(r"^    needs: \[shard, lint, windows\]$", test, re.MULTILINE) and re.search(r"^    if: always\(\)$", test, re.MULTILINE)
     assert 'test "${{ needs.shard.result }}" = "success"' in test
     verify = [s for s in _steps(test) if "python scripts/ci_shards.py verify" in s]
     assert verify and '--shards "$SHARDS"' in verify[0] and _if(verify[0]) == "always()"
@@ -72,7 +72,7 @@ def test_every_shard_has_the_full_environment_and_runs_only_its_planned_units():
     for step in steps:
         if any(k in step for k in ("check_ffmpeg", "pip install", "uv lock --check", "pytest", "sha256sum")):
             assert _if(step) is None, step
-    once = ("python scripts/check_lock.py", "python -m pip_audit --strict", "python -m ruff --version",
+    once = ("python scripts/check_lock.py", "python -m pip_audit --strict",   # ruff: the lint job (QF-27)
             "python scripts/lint_topic_bank.py", "python -m unittest discover -s tests")
     for check in once:
         holding = [s for s in steps if check in s]

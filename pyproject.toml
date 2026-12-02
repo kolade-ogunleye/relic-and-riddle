@@ -1,4 +1,4 @@
-# Only what uv needs to lock the dependencies (uv.lock, with hashes); the tool configuration is QF-27.
+# What uv needs to lock the dependencies (uv.lock, with hashes), and the lint configuration (QF-27).
 # requirements.txt's pins, markers included, are the dependencies below and must agree with uv.lock; production
 # installs requirements.lock, uv's hashed export of uv.lock (QF-76; scripts/check_lock.py and CI check both).
 [project]
@@ -44,3 +44,22 @@ dev = [
 [tool.uv]
 package = false
 required-version = "==0.13.8"
+
+# QF-27: the lint gate. CI fails on a NEW finding only: scripts/lint_ratchet.py counts ruff's findings per file and
+# rule against .github/ruff_baseline.json, which may only shrink. The existing code is not reformatted (the freeze
+# streams edit the hot files); fix findings as files are touched, then `python scripts/lint_ratchet.py update`.
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+extend-exclude = ["docs"]
+
+[tool.ruff.lint]
+# pycodestyle, pyflakes, bugbear (zip without strict=, loop-variable closures, ...) and pyupgrade for 3.11
+select = ["E", "F", "W", "B", "UP"]
+
+# QF-27: pyright "basic" on new modules only: every .py under src/ and scripts/ that is not in
+# .github/pyright_legacy.txt (the modules that existed when the gate was added; the list may only shrink).
+[tool.pyright]
+pythonVersion = "3.11"
+typeCheckingMode = "basic"
+reportMissingModuleSource = false

@@ -15,6 +15,7 @@ Sub-commands (standard library only; the aggregate job installs nothing):
   plan    --collected FILE --shard I --shards N [--timings FILE]       print shard I's units, one per line
   verify  --artifacts DIR --shards N [--timings FILE] [--refresh FILE]  check the shards' artifacts (exit 1 on any)
   refresh --artifacts DIR [DIR ...] --out FILE [--label RUN ...]        timings from one or more runs' results
+  ratchet --old FILE [--timings FILE]                                   exit 1 when a skip baseline grew (QF-75)
 
 Timings live in .github/ci_shard_timings.json:
   {"suite": {"skipped": k, "runs": [...]},
@@ -297,6 +298,21 @@ def refresh(runs: list[Path], labels: list[str] | None = None) -> dict:
             "skipped_tests": sorted(skipped_ids)}
 
 
+def skip_growth(new: dict, old: dict) -> list[str]:
+    """How the skip baselines of `new` grew against `old` (QF-75: they only ratchet down): a file's baseline rose,
+    or the suite's did. A renamed file may carry its baseline to its new name while the suite's does not rise."""
+    problems = []
+    old_files, new_files = old.get("files", {}), new.get("files", {})
+    for f, row in sorted(new_files.items()):
+        before = int(old_files.get(f, {}).get("skipped", 0))
+        if f in old_files and int(row.get("skipped", 0)) > before:
+            problems.append(f"{f}: {before} -> {row['skipped']}")
+    new_suite, old_suite = new.get("suite", {}).get("skipped"), old.get("suite", {}).get("skipped")
+    if old_suite is not None and (new_suite is None or int(new_suite) > int(old_suite)):
+        problems.append(f"the suite: {old_suite} -> {new_suite}")
+    return problems
+
+
 def write_json(path: Path, data: dict) -> None:
     path.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8", newline="\n")
 
@@ -318,7 +334,19 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--artifacts", type=Path, nargs="+", required=True, help="one shard-artifact folder per run")
     r.add_argument("--out", type=Path, required=True)
     r.add_argument("--label", nargs="*", help="the runs' ids, recorded in the file")
+    k = sub.add_parser("ratchet")
+    k.add_argument("--old", type=Path, required=True, help="the timings file before this change")
+    k.add_argument("--timings", type=Path, default=TIMINGS)
     args = parser.parse_args(argv)
+    if args.command == "ratchet":
+        problems = skip_growth(load_timings(args.timings), load_timings(args.old))
+        for problem in problems:
+            print(f"FAIL: a skip baseline grew: {problem}")
+        if problems:
+            print("Skip baselines only ratchet down: make the test run in CI (data, a fixture) instead of skipping.")
+            return 1
+        print("OK: no skip baseline grew")
+        return 0
     if args.command == "refresh":
         write_json(args.out, refresh(args.artifacts, args.label))
         return 0

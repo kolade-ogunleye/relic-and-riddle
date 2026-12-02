@@ -52,4 +52,4 @@ def test_ci_installs_the_uv_that_pyproject_requires():
     assert required == "==0.13.8"
     workflow = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
     installs = re.findall(r"pip install uv==(\S+)", workflow)
-    assert installs == [required.removeprefix("==")]
+    assert installs and set(installs) == {required.removeprefix("==")}   # every job that installs uv (QF-27, QF-75)

@@ -1,0 +1,36 @@
+== none
+9 passed in 210.07s (0:03:30)
+== cap_reverted
+E         comparison failed
+FAILED tests/test_layout_c8_r9.py::test_a_carousel_photo_zone_draws_an_unreviewed_photograph_whole
+FAILED tests/test_layout_c8_r9.py::test_a_story_frame_draws_an_unreviewed_photograph_whole_in_its_photo_zone
+FAILED tests/test_layout_c8_r3.py::test_a_held_window_keeps_the_region_whole_in_its_keep_box_and_covers_the_zone_where_it_can
+3 failed, 6 passed in 283.57s (0:04:43)
+== central_region_held
+FAILED tests/test_layout_c8_r9.py::test_a_carousel_photo_zone_draws_an_unreviewed_photograph_whole
+FAILED tests/test_layout_c8_r9.py::test_a_story_frame_draws_an_unreviewed_photograph_whole_in_its_photo_zone
+2 failed, 7 passed in 240.27s (0:04:00)
+== story_full_bleed_kept
+FAILED tests/test_layout_c8_r9.py::test_a_story_frame_draws_an_unreviewed_photograph_whole_in_its_photo_zone
+1 failed, 8 passed in 233.00s (0:03:52)
+== then_marker_leaves
+E             comparison failed
+E             comparison failed
+FAILED tests/test_layout_c8_r9.py::test_the_encoded_band_clip_wipes_once_and_its_markers_stay[size0]
+FAILED tests/test_layout_c8_r9.py::test_the_encoded_band_clip_wipes_once_and_its_markers_stay[size1]
+FAILED tests/test_layout_c8_r9.py::test_the_encoded_then_marker_fades_in_from_the_first_frame_on_its_token[size0]
+FAILED tests/test_layout_c8_r9.py::test_the_encoded_then_marker_fades_in_from_the_first_frame_on_its_token[size1]
+4 failed, 5 passed in 230.21s (0:03:50)
+== now_before_landing
+E             comparison failed
+E             comparison failed
+FAILED tests/test_layout_c8_r9.py::test_the_encoded_now_marker_enters_on_the_tokens_after_the_landing[size0]
+FAILED tests/test_layout_c8_r9.py::test_the_encoded_now_marker_enters_on_the_tokens_after_the_landing[size1]
+2 failed, 7 passed in 215.47s (0:03:35)
+== then_lead_and_short_fade
+E             comparison failed
+E             comparison failed
+FAILED tests/test_layout_c8_r9.py::test_the_encoded_then_marker_fades_in_from_the_first_frame_on_its_token[size0]
+FAILED tests/test_layout_c8_r9.py::test_the_encoded_then_marker_fades_in_from_the_first_frame_on_its_token[size1]
+2 failed, 7 passed in 212.73s (0:03:32)
+== done

@@ -1,0 +1,2213 @@
+{
+ "primary": {
+  "rule": "PRIMARY gemini vs gdino-top",
+  "agree_iou": 0.5,
+  "box": "union",
+  "pad": 0.04,
+  "labelled": 93,
+  "both_answered": 91,
+  "agreed": 59,
+  "coverage_%": 63.4,
+  "contained": 57,
+  "contained_%": 96.6,
+  "wrong": 0,
+  "wrong_%": 0.0,
+  "mean_area": 0.754,
+  "misses": [
+   {
+    "id": "012",
+    "name": "damascus_steel_nanotubes/17_commons.jpg",
+    "iou_agree": 0.978,
+    "cover": 0.767,
+    "area": 0.395,
+    "iou_label": 0.683
+   },
+   {
+    "id": "037",
+    "name": "kailasa_temple_monolith/17_commons.jpg",
+    "iou_agree": 0.954,
+    "cover": 0.599,
+    "area": 0.238,
+    "iou_label": 0.574
+   }
+  ],
+  "rows": [
+   {
+    "id": "008",
+    "name": "damascus_steel_nanotubes/01_commons.jpg",
+    "iou_agree": 0.53,
+    "cover": 1.0,
+    "area": 0.556,
+    "iou_label": 0.434
+   },
+   {
+    "id": "009",
+    "name": "damascus_steel_nanotubes/05_commons.jpg",
+    "iou_agree": 0.952,
+    "cover": 1.0,
+    "area": 0.293,
+    "iou_label": 0.571
+   },
+   {
+    "id": "010",
+    "name": "damascus_steel_nanotubes/09_commons.jpg",
+    "iou_agree": 0.987,
+    "cover": 1.0,
+    "area": 0.665,
+    "iou_label": 0.828
+   },
+   {
+    "id": "011",
+    "name": "damascus_steel_nanotubes/13_commons.jpg",
+    "iou_agree": 0.964,
+    "cover": 1.0,
+    "area": 0.388,
+    "iou_label": 0.751
+   },
+   {
+    "id": "012",
+    "name": "damascus_steel_nanotubes/17_commons.jpg",
+    "iou_agree": 0.978,
+    "cover": 0.767,
+    "area": 0.395,
+    "iou_label": 0.683
+   },
+   {
+    "id": "015",
+    "name": "flannan_isle_lighthouse_disappearance/03_commons.jpg",
+    "iou_agree": 0.85,
+    "cover": 1.0,
+    "area": 0.991,
+    "iou_label": 0.944
+   },
+   {
+    "id": "016",
+    "name": "flannan_isle_lighthouse_disappearance/05_commons.jpg",
+    "iou_agree": 0.653,
+    "cover": 1.0,
+    "area": 0.931,
+    "iou_label": 0.604
+   },
+   {
+    "id": "018",
+    "name": "gobekli_tepe_enclosure_d/05_commons.jpg",
+    "iou_agree": 0.69,
+    "cover": 1.0,
+    "area": 1,
+    "iou_label": 0.62
+   },
+   {
+    "id": "023",
+    "name": "greek_fire_siphon/09_commons.jpg",
+    "iou_agree": 0.802,
+    "cover": 1.0,
+    "area": 1.0,
+    "iou_label": 0.755
+   },
+   {
+    "id": "024",
+    "name": "greek_fire_siphon/13_commons.jpg",
+    "iou_agree": 0.97,
+    "cover": 1.0,
+    "area": 0.767,
+    "iou_label": 0.843
+   },
+   {
+    "id": "026",
+    "name": "hal_saflieni_hypogeum/01_commons.jpg",
+    "iou_agree": 0.503,
+    "cover": 1.0,
+    "area": 1,
+    "iou_label": 0.635
+   },
+   {
+    "id": "029",
+    "name": "hal_saflieni_hypogeum/09_commons.jpg",
+    "iou_agree": 0.504,
+    "cover": 1.0,
+    "area": 1,
+    "iou_label": 0.517
+   },
+   {
+    "id": "030",
+    "name": "hal_saflieni_hypogeum/13_commons.jpg",
+    "iou_agree": 0.926,
+    "cover": 1.0,
+    "area": 0.671,
+    "iou_label": 0.907
+   },
+   {
+    "id": "031",
+    "name": "kailasa_temple_monolith/01_commons.jpg",
+    "iou_agree": 0.981,
+    "cover": 1.0,
+    "area": 0.998,
+    "iou_label": 0.943
+   },
+   {
+    "id": "032",
+    "name": "kailasa_temple_monolith/02_commons.jpg",
+    "iou_agree": 0.974,
+    "cover": 1.0,
+    "area": 0.674,
+    "iou_label": 0.867
+   },
+   {
+    "id": "034",
+    "name": "kailasa_temple_monolith/05_commons.jpg",
+    "iou_agree": 0.847,
+    "cover": 1.0,
+    "area": 0.292,
+    "iou_label": 0.625
+   },
+   {
+    "id": "037",
+    "name": "kailasa_temple_monolith/17_commons.jpg",
+    "iou_agree": 0.954,
+    "cover": 0.599,
+    "area": 0.238,
+    "iou_label": 0.574
+   },
+   {
+    "id": "038",
+    "name": "lycurgus_cup_nanotech/01_commons.jpg",
+    "iou_agree": 0.985,
+    "cover": 1.0,
+    "area": 0.837,
+    "iou_label": 0.904
+   },
+   {
+    "id": "039",
+    "name": "lycurgus_cup_nanotech/05_commons.jpg",
+    "iou_agree": 0.987,
+    "cover": 1.0,
+    "area": 0.767,
+    "iou_label": 0.822
+   },
+   {
+    "id": "040",
+    "name": "lycurgus_cup_nanotech/09_commons.jpg",
+    "iou_agree": 0.98,
+    "cover": 1.0,
+    "area": 0.914,
+    "iou_label": 0.866
+   },
+   {
+    "id": "041",
+    "name": "lycurgus_cup_nanotech/13_commons.jpg",
+    "iou_agree": 0.977,
+    "cover": 1.0,
+    "area": 0.868,
+    "iou_label": 0.871
+   },
+   {
+    "id": "042",
+    "name": "lycurgus_cup_nanotech/17_commons.jpg",
+    "iou_agree": 0.977,
+    "cover": 1.0,
+    "area": 0.864,
+    "iou_label": 0.835
+   },
+   {
+    "id": "043",
+    "name": "nazca_lines_runway_paradox/01_commons.jpg",
+    "iou_agree": 0.989,
+    "cover": 1.0,
+    "area": 0.982,
+    "iou_label": 0.907
+   },
+   {
+    "id": "044",
+    "name": "nazca_lines_runway_paradox/02_commons.jpg",
+    "iou_agree": 0.92,
+    "cover": 1.0,
+    "area": 0.435,
+    "iou_label": 0.735
+   },
+   {
+    "id": "049",
+    "name": "nazca_lines_runway_paradox/10_commons.jpg",
+    "iou_agree": 0.838,
+    "cover": 1.0,
+    "area": 0.18,
+    "iou_label": 0.508
+   },
+   {
+    "id": "060",
+    "name": "richat_structure_sahara_eye/02_commons.jpg",
+    "iou_agree": 0.733,
+    "cover": 1.0,
+    "area": 0.476,
+    "iou_label": 0.463
+   },
+   {
+    "id": "061",
+    "name": "richat_structure_sahara_eye/05_commons.jpg",
+    "iou_agree": 0.74,
+    "cover": 1.0,
+    "area": 0.533,
+    "iou_label": 0.631
+   },
+   {
+    "id": "069",
+    "name": "richat_structure_sahara_eye/19_commons.jpg",
+    "iou_agree": 0.809,
+    "cover": 1.0,
+    "area": 1,
+    "iou_label": 0.733
+   },
+   {
+    "id": "071",
+    "name": "roman_self_healing_concrete/03_commons.jpg",
+    "iou_agree": 0.991,
+    "cover": 1.0,
+    "area": 0.957,
+    "iou_label": 0.856
+   },
+   {
+    "id": "075",
+    "name": "roman_self_healing_concrete/11_commons.jpg",
+    "iou_agree": 0.608,
+    "cover": 1.0,
+    "area": 1,
+    "iou_label": 0.67
+   },
+   {
+    "id": "078",
+    "name": "roman_self_healing_concrete/21_commons.jpg",
+    "iou_agree": 0.983,
+    "cover": 1.0,
+    "area": 0.733,
+    "iou_label": 0.804
+   },
+   {
+    "id": "079",
+    "name": "roman_self_healing_concrete/25_commons.jpg",
+    "iou_agree": 0.747,
+    "cover": 1.0,
+    "area": 0.697,
+    "iou_label": 0.861
+   },
+   {
+    "id": "080",
+    "name": "singing_colossi_of_memnon/01_commons.jpg",
+    "iou_agree": 0.966,
+    "cover": 1.0,
+    "area": 0.587,
+    "iou_label": 0.772
+   },
+   {
+    "id": "081",
+    "name": "singing_colossi_of_memnon/05_commons.jpg",
+    "iou_agree": 0.973,
+    "cover": 1.0,
+    "area": 0.825,
+    "iou_label": 0.83
+   },
+   {
+    "id": "083",
+    "name": "singing_colossi_of_memnon/12_commons.jpg",
+    "iou_agree": 0.916,
+    "cover": 1.0,
+    "area": 0.039,
+    "iou_label": 0.343
+   },
+   {
+    "id": "088",
+    "name": "trepanation_miracle/09_commons.jpg",
+    "iou_agree": 0.994,
+    "cover": 1.0,
+    "area": 0.86,
+    "iou_label": 0.853
+   },
+   {
+    "id": "089",
+    "name": "trepanation_miracle/13_commons.jpg",
+    "iou_agree": 0.978,
+    "cover": 1.0,
+    "area": 0.964,
+    "iou_label": 0.925
+   },
+   {
+    "id": "090",
+    "name": "trepanation_miracle/17_commons.jpg",
+    "iou_agree": 0.988,
+    "cover": 1.0,
+    "area": 0.785,
+    "iou_label": 0.796
+   },
+   {
+    "id": "091",
+    "name": "unfinished_obelisk_aswan/01_commons.jpg",
+    "iou_agree": 0.988,
+    "cover": 1.0,
+    "area": 0.571,
+    "iou_label": 0.813
+   },
+   {
+    "id": "092",
+    "name": "unfinished_obelisk_aswan/05_commons.jpg",
+    "iou_agree": 0.806,
+    "cover": 1.0,
+    "area": 0.59,
+    "iou_label": 0.843
+   },
+   {
+    "id": "093",
+    "name": "unfinished_obelisk_aswan/09_commons.jpg",
+    "iou_agree": 0.895,
+    "cover": 1.0,
+    "area": 0.415,
+    "iou_label": 0.702
+   },
+   {
+    "id": "094",
+    "name": "unfinished_obelisk_aswan/10_commons.jpg",
+    "iou_agree": 0.892,
+    "cover": 1.0,
+    "area": 0.517,
+    "iou_label": 0.874
+   },
+   {
+    "id": "095",
+    "name": "unfinished_obelisk_aswan/11_commons.jpg",
+    "iou_agree": 0.881,
+    "cover": 1.0,
+    "area": 1,
+    "iou_label": 0.88
+   },
+   {
+    "id": "099",
+    "name": "voynich_manuscript/01_commons.jpg",
+    "iou_agree": 0.991,
+    "cover": 1.0,
+    "area": 1,
+    "iou_label": 0.872
+   },
+   {
+    "id": "100",
+    "name": "voynich_manuscript/05_commons.jpg",
+    "iou_agree": 0.988,
+    "cover": 1.0,
+    "area": 1,
+    "iou_label": 0.682
+   },
+   {
+    "id": "101",
+    "name": "voynich_manuscript/09_commons.jpg",
+    "iou_agree": 0.993,
+    "cover": 1.0,
+    "area": 1,
+    "iou_label": 0.739
+   },
+   {
+    "id": "102",
+    "name": "voynich_manuscript/11_commons.jpg",
+    "iou_agree": 0.991,
+    "cover": 1.0,
+    "area": 1,
+    "iou_label": 0.758
+   },
+   {
+    "id": "103",
+    "name": "voynich_manuscript/13_commons.jpg",
+    "iou_agree": 0.988,
+    "cover": 1.0,
+    "area": 1,
+    "iou_label": 0.774
+   },
+   {
+    "id": "104",
+    "name": "voynich_manuscript/14_commons.jpg",
+    "iou_agree": 0.995,
+    "cover": 1.0,
+    "area": 1,
+    "iou_label": 0.659
+   },
+   {
+    "id": "105",
+    "name": "voynich_manuscript/17_commons.jpg",
+    "iou_agree": 0.987,
+    "cover": 1.0,
+    "area": 1,
+    "iou_label": 0.334
+   },
+   {
+    "id": "109",
+    "name": "wieliczka_salt_mine/09_commons.jpg",
+    "iou_agree": 0.747,
+    "cover": 1.0,
+    "area": 1,
+    "iou_label": 0.738
+   },
+   {
+    "id": "110",
+    "name": "wieliczka_salt_mine/13_commons.jpg",
+    "iou_agree": 0.98,
+    "cover": 1.0,
+    "area": 0.655,
+    "iou_label": 0.852
+   },
+   {
+    "id": "115",
+    "name": "antikythera_mechanism/04_commons.jpg",
+    "iou_agree": 0.993,
+    "cover": 1.0,
+    "area": 0.961,
+    "iou_label": 0.928
+   },
+   {
+    "id": "116",
+    "name": "antikythera_mechanism/07_commons.jpg",
+    "iou_agree": 0.985,
+    "cover": 1.0,
+    "area": 0.792,
+    "iou_label": 0.845
+   },
+   {
+    "id": "117",
+    "name": "antikythera_mechanism/10_commons.jpg",
+    "iou_agree": 0.957,
+    "cover": 1.0,
+    "area": 0.812,
+    "iou_label": 0.875
+   },
+   {
+    "id": "119",
+    "name": "antikythera_mechanism/16_commons.jpg",
+    "iou_agree": 0.951,
+    "cover": 1.0,
+    "area": 0.463,
+    "iou_label": 0.75
+   },
+   {
+    "id": "120",
+    "name": "antikythera_mechanism/19_commons.jpg",
+    "iou_agree": 0.986,
+    "cover": 1.0,
+    "area": 0.947,
+    "iou_label": 0.872
+   },
+   {
+    "id": "122",
+    "name": "tunguska_event_1908/05_commons.jpg",
+    "iou_agree": 0.859,
+    "cover": 1.0,
+    "area": 1,
+    "iou_label": 0.92
+   },
+   {
+    "id": "123",
+    "name": "tunguska_event_1908/09_commons.jpg",
+    "iou_agree": 0.686,
+    "cover": 1.0,
+    "area": 0.609,
+    "iou_label": 0.815
+   }
+  ]
+ },
+ "sensitivity": [
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.5,
+   "box": "union",
+   "pad": 0.0,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 59,
+   "coverage_%": 63.4,
+   "contained": 57,
+   "contained_%": 96.6,
+   "wrong": 1,
+   "wrong_%": 1.7,
+   "mean_area": 0.675,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.668,
+     "area": 0.297,
+     "iou_label": 0.668
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.448,
+     "area": 0.166,
+     "iou_label": 0.448
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.5,
+   "box": "union",
+   "pad": 0.04,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 59,
+   "coverage_%": 63.4,
+   "contained": 57,
+   "contained_%": 96.6,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.754,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.767,
+     "area": 0.395,
+     "iou_label": 0.683
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.599,
+     "area": 0.238,
+     "iou_label": 0.574
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.5,
+   "box": "union",
+   "pad": 0.08,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 59,
+   "coverage_%": 63.4,
+   "contained": 58,
+   "contained_%": 98.3,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.812,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.758,
+     "area": 0.322,
+     "iou_label": 0.682
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.5,
+   "box": "gemini",
+   "pad": 0.0,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 59,
+   "coverage_%": 63.4,
+   "contained": 56,
+   "contained_%": 94.9,
+   "wrong": 1,
+   "wrong_%": 1.7,
+   "mean_area": 0.652,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.653,
+     "area": 0.29,
+     "iou_label": 0.653
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.439,
+     "area": 0.163,
+     "iou_label": 0.439
+    },
+    {
+     "id": "092",
+     "name": "unfinished_obelisk_aswan/05_commons.jpg",
+     "iou_agree": 0.806,
+     "cover": 0.803,
+     "area": 0.406,
+     "iou_label": 0.794
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.5,
+   "box": "gemini",
+   "pad": 0.04,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 59,
+   "coverage_%": 63.4,
+   "contained": 57,
+   "contained_%": 96.6,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.733,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.758,
+     "area": 0.388,
+     "iou_label": 0.68
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.588,
+     "area": 0.234,
+     "iou_label": 0.565
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.5,
+   "box": "gemini",
+   "pad": 0.08,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 59,
+   "coverage_%": 63.4,
+   "contained": 57,
+   "contained_%": 96.6,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.795,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.842,
+     "area": 0.482,
+     "iou_label": 0.677
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.746,
+     "area": 0.318,
+     "iou_label": 0.673
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.5,
+   "box": "mean",
+   "pad": 0.0,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 59,
+   "coverage_%": 63.4,
+   "contained": 56,
+   "contained_%": 94.9,
+   "wrong": 1,
+   "wrong_%": 1.7,
+   "mean_area": 0.636,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.661,
+     "area": 0.293,
+     "iou_label": 0.661
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.438,
+     "area": 0.162,
+     "iou_label": 0.438
+    },
+    {
+     "id": "123",
+     "name": "tunguska_event_1908/09_commons.jpg",
+     "iou_agree": 0.686,
+     "cover": 0.833,
+     "area": 0.414,
+     "iou_label": 0.832
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.5,
+   "box": "mean",
+   "pad": 0.04,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 59,
+   "coverage_%": 63.4,
+   "contained": 57,
+   "contained_%": 96.6,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.73,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.763,
+     "area": 0.391,
+     "iou_label": 0.682
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.587,
+     "area": 0.233,
+     "iou_label": 0.563
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.5,
+   "box": "mean",
+   "pad": 0.08,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 59,
+   "coverage_%": 63.4,
+   "contained": 57,
+   "contained_%": 96.6,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.799,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.846,
+     "area": 0.484,
+     "iou_label": 0.68
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.744,
+     "area": 0.317,
+     "iou_label": 0.671
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.6,
+   "box": "union",
+   "pad": 0.0,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 56,
+   "coverage_%": 60.2,
+   "contained": 54,
+   "contained_%": 96.4,
+   "wrong": 1,
+   "wrong_%": 1.8,
+   "mean_area": 0.668,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.668,
+     "area": 0.297,
+     "iou_label": 0.668
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.448,
+     "area": 0.166,
+     "iou_label": 0.448
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.6,
+   "box": "union",
+   "pad": 0.04,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 56,
+   "coverage_%": 60.2,
+   "contained": 54,
+   "contained_%": 96.4,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.749,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.767,
+     "area": 0.395,
+     "iou_label": 0.683
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.599,
+     "area": 0.238,
+     "iou_label": 0.574
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.6,
+   "box": "union",
+   "pad": 0.08,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 56,
+   "coverage_%": 60.2,
+   "contained": 55,
+   "contained_%": 98.2,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.808,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.758,
+     "area": 0.322,
+     "iou_label": 0.682
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.6,
+   "box": "gemini",
+   "pad": 0.0,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 56,
+   "coverage_%": 60.2,
+   "contained": 53,
+   "contained_%": 94.6,
+   "wrong": 1,
+   "wrong_%": 1.8,
+   "mean_area": 0.647,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.653,
+     "area": 0.29,
+     "iou_label": 0.653
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.439,
+     "area": 0.163,
+     "iou_label": 0.439
+    },
+    {
+     "id": "092",
+     "name": "unfinished_obelisk_aswan/05_commons.jpg",
+     "iou_agree": 0.806,
+     "cover": 0.803,
+     "area": 0.406,
+     "iou_label": 0.794
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.6,
+   "box": "gemini",
+   "pad": 0.04,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 56,
+   "coverage_%": 60.2,
+   "contained": 54,
+   "contained_%": 96.4,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.731,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.758,
+     "area": 0.388,
+     "iou_label": 0.68
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.588,
+     "area": 0.234,
+     "iou_label": 0.565
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.6,
+   "box": "gemini",
+   "pad": 0.08,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 56,
+   "coverage_%": 60.2,
+   "contained": 54,
+   "contained_%": 96.4,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.794,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.842,
+     "area": 0.482,
+     "iou_label": 0.677
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.746,
+     "area": 0.318,
+     "iou_label": 0.673
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.6,
+   "box": "mean",
+   "pad": 0.0,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 56,
+   "coverage_%": 60.2,
+   "contained": 53,
+   "contained_%": 94.6,
+   "wrong": 1,
+   "wrong_%": 1.8,
+   "mean_area": 0.638,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.661,
+     "area": 0.293,
+     "iou_label": 0.661
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.438,
+     "area": 0.162,
+     "iou_label": 0.438
+    },
+    {
+     "id": "123",
+     "name": "tunguska_event_1908/09_commons.jpg",
+     "iou_agree": 0.686,
+     "cover": 0.833,
+     "area": 0.414,
+     "iou_label": 0.832
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.6,
+   "box": "mean",
+   "pad": 0.04,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 56,
+   "coverage_%": 60.2,
+   "contained": 54,
+   "contained_%": 96.4,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.73,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.763,
+     "area": 0.391,
+     "iou_label": 0.682
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.587,
+     "area": 0.233,
+     "iou_label": 0.563
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.6,
+   "box": "mean",
+   "pad": 0.08,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 56,
+   "coverage_%": 60.2,
+   "contained": 54,
+   "contained_%": 96.4,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.798,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.846,
+     "area": 0.484,
+     "iou_label": 0.68
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.744,
+     "area": 0.317,
+     "iou_label": 0.671
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.7,
+   "box": "union",
+   "pad": 0.0,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 52,
+   "coverage_%": 55.9,
+   "contained": 50,
+   "contained_%": 96.2,
+   "wrong": 1,
+   "wrong_%": 1.9,
+   "mean_area": 0.655,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.668,
+     "area": 0.297,
+     "iou_label": 0.668
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.448,
+     "area": 0.166,
+     "iou_label": 0.448
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.7,
+   "box": "union",
+   "pad": 0.04,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 52,
+   "coverage_%": 55.9,
+   "contained": 50,
+   "contained_%": 96.2,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.738,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.767,
+     "area": 0.395,
+     "iou_label": 0.683
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.599,
+     "area": 0.238,
+     "iou_label": 0.574
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.7,
+   "box": "union",
+   "pad": 0.08,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 52,
+   "coverage_%": 55.9,
+   "contained": 51,
+   "contained_%": 98.1,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.799,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.758,
+     "area": 0.322,
+     "iou_label": 0.682
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.7,
+   "box": "gemini",
+   "pad": 0.0,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 52,
+   "coverage_%": 55.9,
+   "contained": 49,
+   "contained_%": 94.2,
+   "wrong": 1,
+   "wrong_%": 1.9,
+   "mean_area": 0.638,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.653,
+     "area": 0.29,
+     "iou_label": 0.653
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.439,
+     "area": 0.163,
+     "iou_label": 0.439
+    },
+    {
+     "id": "092",
+     "name": "unfinished_obelisk_aswan/05_commons.jpg",
+     "iou_agree": 0.806,
+     "cover": 0.803,
+     "area": 0.406,
+     "iou_label": 0.794
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.7,
+   "box": "gemini",
+   "pad": 0.04,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 52,
+   "coverage_%": 55.9,
+   "contained": 50,
+   "contained_%": 96.2,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.724,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.758,
+     "area": 0.388,
+     "iou_label": 0.68
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.588,
+     "area": 0.234,
+     "iou_label": 0.565
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.7,
+   "box": "gemini",
+   "pad": 0.08,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 52,
+   "coverage_%": 55.9,
+   "contained": 50,
+   "contained_%": 96.2,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.788,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.842,
+     "area": 0.482,
+     "iou_label": 0.677
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.746,
+     "area": 0.318,
+     "iou_label": 0.673
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.7,
+   "box": "mean",
+   "pad": 0.0,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 52,
+   "coverage_%": 55.9,
+   "contained": 50,
+   "contained_%": 96.2,
+   "wrong": 1,
+   "wrong_%": 1.9,
+   "mean_area": 0.634,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.661,
+     "area": 0.293,
+     "iou_label": 0.661
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.438,
+     "area": 0.162,
+     "iou_label": 0.438
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.7,
+   "box": "mean",
+   "pad": 0.04,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 52,
+   "coverage_%": 55.9,
+   "contained": 50,
+   "contained_%": 96.2,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.726,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.763,
+     "area": 0.391,
+     "iou_label": 0.682
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.587,
+     "area": 0.233,
+     "iou_label": 0.563
+    }
+   ]
+  },
+  {
+   "rule": "gdino-top",
+   "agree_iou": 0.7,
+   "box": "mean",
+   "pad": 0.08,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 52,
+   "coverage_%": 55.9,
+   "contained": 50,
+   "contained_%": 96.2,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.793,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.978,
+     "cover": 0.846,
+     "area": 0.484,
+     "iou_label": 0.68
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.744,
+     "area": 0.317,
+     "iou_label": 0.671
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.5,
+   "box": "union",
+   "pad": 0.0,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 59,
+   "coverage_%": 63.4,
+   "contained": 58,
+   "contained_%": 98.3,
+   "wrong": 1,
+   "wrong_%": 1.7,
+   "mean_area": 0.703,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.448,
+     "area": 0.166,
+     "iou_label": 0.448
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.5,
+   "box": "union",
+   "pad": 0.04,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 59,
+   "coverage_%": 63.4,
+   "contained": 58,
+   "contained_%": 98.3,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.776,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.599,
+     "area": 0.238,
+     "iou_label": 0.574
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.5,
+   "box": "union",
+   "pad": 0.08,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 59,
+   "coverage_%": 63.4,
+   "contained": 58,
+   "contained_%": 98.3,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.828,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.758,
+     "area": 0.322,
+     "iou_label": 0.682
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.5,
+   "box": "gemini",
+   "pad": 0.0,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 59,
+   "coverage_%": 63.4,
+   "contained": 55,
+   "contained_%": 93.2,
+   "wrong": 1,
+   "wrong_%": 1.7,
+   "mean_area": 0.664,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.655,
+     "cover": 0.653,
+     "area": 0.29,
+     "iou_label": 0.653
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.439,
+     "area": 0.163,
+     "iou_label": 0.439
+    },
+    {
+     "id": "052",
+     "name": "odessa_catacombs/01_commons.jpg",
+     "iou_agree": 0.51,
+     "cover": 0.807,
+     "area": 0.349,
+     "iou_label": 0.737
+    },
+    {
+     "id": "092",
+     "name": "unfinished_obelisk_aswan/05_commons.jpg",
+     "iou_agree": 0.735,
+     "cover": 0.803,
+     "area": 0.406,
+     "iou_label": 0.794
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.5,
+   "box": "gemini",
+   "pad": 0.04,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 59,
+   "coverage_%": 63.4,
+   "contained": 57,
+   "contained_%": 96.6,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.742,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.655,
+     "cover": 0.758,
+     "area": 0.388,
+     "iou_label": 0.68
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.588,
+     "area": 0.234,
+     "iou_label": 0.565
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.5,
+   "box": "gemini",
+   "pad": 0.08,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 59,
+   "coverage_%": 63.4,
+   "contained": 57,
+   "contained_%": 96.6,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.8,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.655,
+     "cover": 0.842,
+     "area": 0.482,
+     "iou_label": 0.677
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.746,
+     "area": 0.318,
+     "iou_label": 0.673
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.5,
+   "box": "mean",
+   "pad": 0.0,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 59,
+   "coverage_%": 63.4,
+   "contained": 55,
+   "contained_%": 93.2,
+   "wrong": 1,
+   "wrong_%": 1.7,
+   "mean_area": 0.653,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.655,
+     "cover": 0.823,
+     "area": 0.366,
+     "iou_label": 0.823
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.438,
+     "area": 0.162,
+     "iou_label": 0.438
+    },
+    {
+     "id": "052",
+     "name": "odessa_catacombs/01_commons.jpg",
+     "iou_agree": 0.51,
+     "cover": 0.786,
+     "area": 0.304,
+     "iou_label": 0.786
+    },
+    {
+     "id": "123",
+     "name": "tunguska_event_1908/09_commons.jpg",
+     "iou_agree": 0.686,
+     "cover": 0.833,
+     "area": 0.414,
+     "iou_label": 0.832
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.5,
+   "box": "mean",
+   "pad": 0.04,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 59,
+   "coverage_%": 63.4,
+   "contained": 58,
+   "contained_%": 98.3,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.745,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.587,
+     "area": 0.233,
+     "iou_label": 0.563
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.5,
+   "box": "mean",
+   "pad": 0.08,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 59,
+   "coverage_%": 63.4,
+   "contained": 58,
+   "contained_%": 98.3,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.811,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.744,
+     "area": 0.317,
+     "iou_label": 0.671
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.6,
+   "box": "union",
+   "pad": 0.0,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 53,
+   "coverage_%": 57.0,
+   "contained": 52,
+   "contained_%": 98.1,
+   "wrong": 1,
+   "wrong_%": 1.9,
+   "mean_area": 0.691,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.448,
+     "area": 0.166,
+     "iou_label": 0.448
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.6,
+   "box": "union",
+   "pad": 0.04,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 53,
+   "coverage_%": 57.0,
+   "contained": 52,
+   "contained_%": 98.1,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.768,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.599,
+     "area": 0.238,
+     "iou_label": 0.574
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.6,
+   "box": "union",
+   "pad": 0.08,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 53,
+   "coverage_%": 57.0,
+   "contained": 52,
+   "contained_%": 98.1,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.821,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.758,
+     "area": 0.322,
+     "iou_label": 0.682
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.6,
+   "box": "gemini",
+   "pad": 0.0,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 53,
+   "coverage_%": 57.0,
+   "contained": 50,
+   "contained_%": 94.3,
+   "wrong": 1,
+   "wrong_%": 1.9,
+   "mean_area": 0.66,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.655,
+     "cover": 0.653,
+     "area": 0.29,
+     "iou_label": 0.653
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.439,
+     "area": 0.163,
+     "iou_label": 0.439
+    },
+    {
+     "id": "092",
+     "name": "unfinished_obelisk_aswan/05_commons.jpg",
+     "iou_agree": 0.735,
+     "cover": 0.803,
+     "area": 0.406,
+     "iou_label": 0.794
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.6,
+   "box": "gemini",
+   "pad": 0.04,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 53,
+   "coverage_%": 57.0,
+   "contained": 51,
+   "contained_%": 96.2,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.742,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.655,
+     "cover": 0.758,
+     "area": 0.388,
+     "iou_label": 0.68
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.588,
+     "area": 0.234,
+     "iou_label": 0.565
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.6,
+   "box": "gemini",
+   "pad": 0.08,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 53,
+   "coverage_%": 57.0,
+   "contained": 51,
+   "contained_%": 96.2,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.801,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.655,
+     "cover": 0.842,
+     "area": 0.482,
+     "iou_label": 0.677
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.746,
+     "area": 0.318,
+     "iou_label": 0.673
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.6,
+   "box": "mean",
+   "pad": 0.0,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 53,
+   "coverage_%": 57.0,
+   "contained": 50,
+   "contained_%": 94.3,
+   "wrong": 1,
+   "wrong_%": 1.9,
+   "mean_area": 0.657,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "iou_agree": 0.655,
+     "cover": 0.823,
+     "area": 0.366,
+     "iou_label": 0.823
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.438,
+     "area": 0.162,
+     "iou_label": 0.438
+    },
+    {
+     "id": "123",
+     "name": "tunguska_event_1908/09_commons.jpg",
+     "iou_agree": 0.686,
+     "cover": 0.833,
+     "area": 0.414,
+     "iou_label": 0.832
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.6,
+   "box": "mean",
+   "pad": 0.04,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 53,
+   "coverage_%": 57.0,
+   "contained": 52,
+   "contained_%": 98.1,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.748,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.587,
+     "area": 0.233,
+     "iou_label": 0.563
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.6,
+   "box": "mean",
+   "pad": 0.08,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 53,
+   "coverage_%": 57.0,
+   "contained": 52,
+   "contained_%": 98.1,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.81,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.744,
+     "area": 0.317,
+     "iou_label": 0.671
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.7,
+   "box": "union",
+   "pad": 0.0,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 48,
+   "coverage_%": 51.6,
+   "contained": 47,
+   "contained_%": 97.9,
+   "wrong": 1,
+   "wrong_%": 2.1,
+   "mean_area": 0.684,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.448,
+     "area": 0.166,
+     "iou_label": 0.448
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.7,
+   "box": "union",
+   "pad": 0.04,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 48,
+   "coverage_%": 51.6,
+   "contained": 47,
+   "contained_%": 97.9,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.763,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.599,
+     "area": 0.238,
+     "iou_label": 0.574
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.7,
+   "box": "union",
+   "pad": 0.08,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 48,
+   "coverage_%": 51.6,
+   "contained": 47,
+   "contained_%": 97.9,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.816,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.758,
+     "area": 0.322,
+     "iou_label": 0.682
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.7,
+   "box": "gemini",
+   "pad": 0.0,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 48,
+   "coverage_%": 51.6,
+   "contained": 46,
+   "contained_%": 95.8,
+   "wrong": 1,
+   "wrong_%": 2.1,
+   "mean_area": 0.659,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.439,
+     "area": 0.163,
+     "iou_label": 0.439
+    },
+    {
+     "id": "092",
+     "name": "unfinished_obelisk_aswan/05_commons.jpg",
+     "iou_agree": 0.735,
+     "cover": 0.803,
+     "area": 0.406,
+     "iou_label": 0.794
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.7,
+   "box": "gemini",
+   "pad": 0.04,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 48,
+   "coverage_%": 51.6,
+   "contained": 47,
+   "contained_%": 97.9,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.743,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.588,
+     "area": 0.234,
+     "iou_label": 0.565
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.7,
+   "box": "gemini",
+   "pad": 0.08,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 48,
+   "coverage_%": 51.6,
+   "contained": 47,
+   "contained_%": 97.9,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.802,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.746,
+     "area": 0.318,
+     "iou_label": 0.673
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.7,
+   "box": "mean",
+   "pad": 0.0,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 48,
+   "coverage_%": 51.6,
+   "contained": 47,
+   "contained_%": 97.9,
+   "wrong": 1,
+   "wrong_%": 2.1,
+   "mean_area": 0.661,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.438,
+     "area": 0.162,
+     "iou_label": 0.438
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.7,
+   "box": "mean",
+   "pad": 0.04,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 48,
+   "coverage_%": 51.6,
+   "contained": 47,
+   "contained_%": 97.9,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.751,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.587,
+     "area": 0.233,
+     "iou_label": 0.563
+    }
+   ]
+  },
+  {
+   "rule": "gdino-union0.3",
+   "agree_iou": 0.7,
+   "box": "mean",
+   "pad": 0.08,
+   "labelled": 93,
+   "both_answered": 91,
+   "agreed": 48,
+   "coverage_%": 51.6,
+   "contained": 47,
+   "contained_%": 97.9,
+   "wrong": 0,
+   "wrong_%": 0.0,
+   "mean_area": 0.811,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "iou_agree": 0.954,
+     "cover": 0.744,
+     "area": 0.317,
+     "iou_label": 0.671
+    }
+   ]
+  }
+ ]
+}

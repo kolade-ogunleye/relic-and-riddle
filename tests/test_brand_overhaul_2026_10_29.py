@@ -98,20 +98,27 @@ def _story(tmp_path, i, count=3, poll=None, body="Stairways cut through the rock
 
 
 def test_story_frame_layout_contrast_and_safe_box(tmp_path, monkeypatch):
+    # restated 2026-12-02 (layout c8 r9, the test-only switch removed): the shipped Story copy budget applies;
+    # the hook (its pointer drawn) withholds this body whole; a reveal draws a body that fits the budget
     # the pointer is drawn on the hook frame (operator reversal of the 2026-11-26 ruling, 2026-11-28)
     im, lay = _story(tmp_path, 0)
     rec = lay.to_dict()
     assert not still_layout.problems(rec)
     names = [e["name"] for e in rec["elements"]]
-    assert names[:3] == ["kicker", "title_1", "title_2"] and "body" in names and "reel_pointer" in names
+    assert names[:3] == ["kicker", "title_1", "title_2"] and "body" not in names and "reel_pointer" in names
+    assert lay.meta["copy_budget"]["body"] == "withheld" and lay.meta["body_drawn"] == ""
+    _, rev = _story(tmp_path, 1, body="Stairways lead down to it.")
+    rec_rev = rev.to_dict()
+    assert not still_layout.problems(rec_rev) and "body" in [e["name"] for e in rec_rev["elements"]]
+    assert rev.meta["body_drawn"] == rev.meta["body_source"]
     sx0, sy0, sx1, sy1 = safe_zones.safe_box("story")
-    for e in rec["elements"]:
+    for e in rec["elements"] + rec_rev["elements"]:
         assert e["contrast"] >= 4.5, e                                     # measured on the bright photo
         assert sx0 <= e["box"][0] and e["box"][2] <= sx1 and sy0 <= e["box"][1] and e["box"][3] <= sy1
         assert e["box"][0] >= multi_format.STORY_MARGIN - 1                 # one left-aligned column
     t1, t2 = (next(e for e in rec["elements"] if e["name"] == n) for n in ("title_1", "title_2"))
     assert t1["fill"] == list(brand.BONE) and t2["fill"] == list(brand.GOLD) and t1["px"] == t2["px"]  # two-tone, one size
-    assert lay.meta["body_px"] >= multi_format.STORY_BODY_PX
+    assert rev.meta["body_px"] >= multi_format.STORY_BODY_PX
 
 
 def test_the_poll_frame_keeps_the_sticker_room_empty(tmp_path):

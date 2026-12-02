@@ -1,0 +1,74 @@
+{
+ "thennow__roman_self_healing_concrete__916": {
+  "then_kicker": {
+   "h264": 10.05,
+   "reencode": 7.63
+  },
+  "then_year": {
+   "h264": 9.95,
+   "reencode": 8.22
+  },
+  "now_kicker": {
+   "h264": 10.32,
+   "reencode": 9.31
+  },
+  "now_year": {
+   "h264": 10.24,
+   "reencode": 8.23
+  }
+ },
+ "thennow__roman_self_healing_concrete__169": {
+  "then_kicker": {
+   "h264": 10.04,
+   "reencode": 4.95
+  },
+  "then_year": {
+   "h264": 10.23,
+   "reencode": 5.93
+  },
+  "now_kicker": {
+   "h264": 10.33,
+   "reencode": 7.01
+  },
+  "now_year": {
+   "h264": 10.14,
+   "reencode": 6.29
+  }
+ },
+ "thennow__singing_colossi_of_memnon__916": {
+  "then_kicker": {
+   "h264": 10.1,
+   "reencode": 7.64
+  },
+  "then_year": {
+   "h264": 10.1,
+   "reencode": 8.23
+  },
+  "now_kicker": {
+   "h264": 10.33,
+   "reencode": 9.19
+  },
+  "now_year": {
+   "h264": 10.24,
+   "reencode": 8.28
+  }
+ },
+ "thennow__singing_colossi_of_memnon__169": {
+  "then_kicker": {
+   "h264": 10.0,
+   "reencode": 4.97
+  },
+  "then_year": {
+   "h264": 10.28,
+   "reencode": 6.01
+  },
+  "now_kicker": {
+   "h264": 10.29,
+   "reencode": 7.04
+  },
+  "now_year": {
+   "h264": 10.09,
+   "reencode": 6.08
+  }
+ }
+}

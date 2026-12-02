@@ -256,6 +256,7 @@ def production_deck(run: Path, payload: dict[str, Any], work: Path, generator: A
                                    "routed": routed[int(k)] if k is not None and len(routed) == len(paths) else None,
                                    "masthead": entry["masthead"] if entry.get("masthead") is not None
                                    else meta.get("masthead"),
+                                   "layout_record": entry.get("layout_record") or meta.get("layout_record"),
                                    "recorded": recorded.get(p.name) or {}, "omissions": []})
                 out["copies"][kind] = {"slides": slides, "stems": stems, "held": None}
                 if fb:   # what the publisher posts of this copy (publisher.py: facebook_pick over the copy's slides)

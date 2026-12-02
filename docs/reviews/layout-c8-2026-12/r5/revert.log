@@ -1,0 +1,11 @@
+== none
+5 passed, 23 deselected in 53.18s
+== src/multi_format.py
+FAILED tests/test_layout_c8_r3.py::test_an_untrusted_story_frame_keeps_its_photo_full_bleed_under_an_ink_copy_zone
+FAILED tests/test_layout_c8_r3.py::test_the_carousel_photo_zone_takes_the_picture_size_that_shows_more_of_its_subject
+FAILED tests/test_layout_c8_r3.py::test_each_photograph_of_a_two_photo_split_is_held_in_its_own_window_clear_of_the_fade
+3 failed, 2 passed, 23 deselected in 53.79s
+== src/subject_region.py
+FAILED tests/test_layout_c8_r3.py::test_an_untrusted_story_frame_keeps_its_photo_full_bleed_under_an_ink_copy_zone
+FAILED tests/test_subject_region_c8.py::test_the_story_credit_joins_the_text_block_when_the_foot_of_the_box_is_on_the_subject
+2 failed, 3 passed, 23 deselected in 49.42s

@@ -84,7 +84,33 @@ BAND_PAD = (40, 72)       # the hero stack is centred between the masthead's foo
 HEDGE_GAP = 22   # the headline path's hedge line (r7: at the qualifier kicker's feed floor, _qual_font) to the headline
 
 
-def _photo(source: Image.Image, focus: dict | None, meta: dict | None = None) -> Image.Image:
+def _zoned_photo(src: Image.Image, left: int, meta: dict | None, centre=(0.5, 0.5), why: str = "") -> Image.Image:
+    """Separated zones (design freeze cycle 8, stream LAYOUT, ruling R2; panel 9 CD-F7, the Richat "EYE" over the
+    rings): a photograph with no trusted subject box is drawn only right of the type column (x >= `left`, the
+    type's measured right edge plus FEATHER_PAD), cover-fitted there and centred, its left edge eased in over
+    SIDE_FEATHER inside its own zone; INK under the type. Nothing is drawn over the picture."""
+    sw, sh = src.size
+    zw = W - left
+    scale = max(zw / sw, H / sh)
+    w, h = round(sw * scale), round(sh * scale)
+    x0 = min(max(0, round(centre[0] * w - zw / 2)), w - zw)
+    y0 = min(max(0, round(centre[1] * h - H / 2)), h - H)
+    photo = src.resize((w, h), Image.Resampling.LANCZOS).crop((x0, y0, x0 + zw, y0 + H))
+    canvas = Image.new("RGB", (W, H), brand.INK)
+    canvas.paste(photo, (left, 0), _left_feather(photo.size, left))
+    if meta is not None:
+        meta["zones"] = {"mode": "zoned", "photo_left": left, "why": why or "no trusted subject box",
+                         "rule": "the photograph right of the type's edge + FEATHER_PAD, INK under the type (R2)"}
+        meta["zoom"] = round(scale / max(W / sw, H / sh), 3)
+        meta["focus_x"] = left + zw // 2
+        meta["photo_window"] = {"out_box": [left, 0, W, H],   # layout c8 L4: the crop (0-1 of the source) and where
+                                "crop": [round(x0 / w, 4), round(y0 / h, 4), round((x0 + zw) / w, 4),
+                                         round((y0 + H) / h, 4)]}
+    return canvas
+
+
+def _photo(source: Image.Image, focus: dict | None, meta: dict | None = None, zone_left: float | None = None
+           ) -> Image.Image:
     """The photograph filling the frame, its reviewed feature (else its centre) placed at x FOCUS_X. When the
     crop clamps at the photo's edge and leaves the feature left of FOCUS_MIN_X, it is enlarged (at most
     MAX_ZOOM) until the feature lands in FOCUS_LAND: on the ink side it sat under the headline."""
@@ -94,6 +120,8 @@ def _photo(source: Image.Image, focus: dict | None, meta: dict | None = None) ->
             meta["presentation"] = "essential_full_image"
         return fit_image(source, (W, H)).convert("RGB")
     src = ImageOps.exif_transpose(source).convert("RGB")
+    if not focus and zone_left is not None and zone_left + FEATHER_PAD < W - 320:
+        return _zoned_photo(src, round(zone_left + FEATHER_PAD), meta)
     sw, sh = src.size
     fill = max(W / sw, H / sh)
     fx, fy = 0.5, 0.5
@@ -126,12 +154,21 @@ def _photo(source: Image.Image, focus: dict | None, meta: dict | None = None) ->
             target = sum(FOCUS_LAND) / 2
             scale = fill * min(MAX_ZOOM, max(1.0, target / max(1.0, fx * sw * fill)))
             w, h, left, top = place(scale)
+    if (focus and zone_left is not None and zone_left + FEATHER_PAD < W - 320
+            and left + focus["focus_box"][0] * w < zone_left + FEATHER_PAD):
+        # the trusted subject runs under the type column (panel 9 CD-F7: the Richat "EYE" over the outer rings): the
+        # title's anchor is not clear, so the ruled fallback, separated zones, centred on the subject
+        return _zoned_photo(src, round(zone_left + FEATHER_PAD), meta, (fx, fy),
+                            "the trusted subject box reaches under the type column")
     photo = src.resize((w, h), Image.Resampling.LANCZOS)
     canvas = Image.new("RGB", (W, H))
     if left > 0:
         canvas = _side_field(photo, left, top)
     canvas.paste(photo, (left, top), _left_feather(photo.size, left) if left > 0 else None)
     if meta is not None:
+        ob = (max(0, left), max(0, top), min(W, left + w), min(H, top + h))   # layout c8 L4: the drawn window
+        meta["photo_window"] = {"out_box": list(ob), "crop": [round((ob[0] - left) / w, 4), round((ob[1] - top) / h, 4),
+                                                              round((ob[2] - left) / w, 4), round((ob[3] - top) / h, 4)]}
         if left > 0:
             meta["photo_side"] = {"left": left, "shown_height": round(H / h, 3), "full_width_shown": round(
                 H / (sh * fill), 3), "rule": f"a tall photograph covers x >= {PHOTO_SIDE_LEFT} and shows at least "
@@ -965,8 +1002,9 @@ def _render(source, copy, focus, meta, figure, youtube_title, illustration, targ
         meta["figure_withheld"] = {"number": fig.get("number"), "unit": fig.get("unit"), "reason": why,
                                    **_dropped_fields(copy, withheld_)}
         copy = withheld_
-    photo = _photo(source, focus, meta)
-    im = _gradient(photo, edge, meta.get("focus_x"))
+    photo = _photo(source, focus, meta, zone_left=edge)
+    # zoned: the type already stands on INK; no gradient darkens the photograph's own zone
+    im = photo.convert("RGBA") if (meta.get("zones") or {}).get("mode") == "zoned" else _gradient(photo, edge, meta.get("focus_x"))
     measure = ImageDraw.Draw(im)
     plates = []
 

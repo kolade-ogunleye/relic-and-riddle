@@ -404,8 +404,11 @@ def _body_gap_story():
     photo = Path(tempfile.gettempdir()) / "rr_probe_story_ground.png"
     if not photo.exists():
         Image.new("RGB", (1080, 1920), (40, 40, 44)).save(photo)
+    # restated 2026-12-02 (layout c8 r9, the test-only switch removed): the shipped Story copy budget applies;
+    # the token moves the body where the body is drawn: the probe is a reveal frame, whose short body fits the budget
+    # (the hook's pointer leaves no room for a body)
     _, lay = MultiFormatGenerator()._render_story_frame(
-        photo, {"kicker": "K", "line1": "Old rooms", "line2": "under salt", "body": "A short body."}, 0, 2, {})
+        photo, {"kicker": "K", "line1": "Old rooms", "line2": "under salt", "body": "A short body."}, 1, 2, {})
     return min(p.xy[1] for p in lay.plates["body"]) - max(p.xy[1] for p in lay.plates["title_2"])
 
 

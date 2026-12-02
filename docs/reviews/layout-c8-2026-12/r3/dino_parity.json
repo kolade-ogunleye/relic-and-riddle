@@ -1,0 +1,64 @@
+[
+ {
+  "photo": "damascus_steel_nanotubes/01_commons.jpg",
+  "prompts_equal": true,
+  "prompts": [
+   [
+    "damascus steel nanotubes"
+   ],
+   [
+    "damascus steel nanotubes"
+   ]
+  ],
+  "max_px": 1.15,
+  "seconds": 88.2
+ },
+ {
+  "photo": "lycurgus_cup_nanotech/01_commons.jpg",
+  "prompts_equal": true,
+  "prompts": [
+   [
+    "top view of the famed lycurgus cup in the british museum showing the glass both green and ruby red",
+    "lycurgus cup nanotech"
+   ],
+   [
+    "top view of the famed lycurgus cup in the british museum showing the glass both green and ruby red",
+    "lycurgus cup nanotech"
+   ]
+  ],
+  "max_px": 2.13,
+  "seconds": 40.9
+ },
+ {
+  "photo": "richat_structure_sahara_eye/14_commons.jpg",
+  "prompts_equal": true,
+  "prompts": [
+   [
+    "richat structure",
+    "richat structure sahara eye"
+   ],
+   [
+    "richat structure",
+    "richat structure sahara eye"
+   ]
+  ],
+  "max_px": 4.02,
+  "seconds": 33.0
+ },
+ {
+  "photo": "unfinished_obelisk_aswan/10_commons.jpg",
+  "prompts_equal": true,
+  "prompts": [
+   [
+    "unfinished obelisk - aswan - egypt",
+    "unfinished obelisk aswan"
+   ],
+   [
+    "unfinished obelisk - aswan - egypt",
+    "unfinished obelisk aswan"
+   ]
+  ],
+  "max_px": 27.15,
+  "seconds": 42.4
+ }
+]

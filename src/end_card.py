@@ -185,6 +185,8 @@ LOOP_MAX_MAD = 8.0                      # the bridge's last frame against frame 
 # taken from an encoded clip is not this measure (LOOP_SEAM_MEASURE, recorded with it).
 LOOP_SEAM_MEASURE = f"rgb_mad_8bit_{WIDTH}x{HEIGHT}_pre_encode"
 LOOP_CENTRE = 0.40                      # the line's vertical centre, as a share of the height (y 768: the Reel box)
+LOOP_UPPER = 0.20                       # layout c8: FOLLOW's second anchor (y 384), above the central region's weight
+LAST_FOLLOW_PLACEMENT: dict = {}        # the last FOLLOW placement planned (subject_region.place's record)
 FOLLOW_SIZES = range(40, 29, -1)
 FOLLOW_TRACK = 0.12      # the follow line's letter spacing, as a share of its size
 # The loop bridge's FOLLOW (QF-83; operator 2026-11-10: on in production, config.LOOP_FOLLOW_OVERLAY): the end card's
@@ -754,6 +756,22 @@ def _scrim(width: int) -> np.ndarray:
     return 1 - (1 - LANDSCAPE_RIGHT_DIM) * (3 * u * u - 2 * u ** 3)
 
 
+ENDSCREEN_ZONE_FEATHER = 200   # px: the ink zone's edge into the photograph (edge.slope_max: 2 luma / px on white)
+
+
+def endscreen_ink_x(width: int = LANDSCAPE_WIDTH) -> int:
+    """The 16:9 end screen's ink zone's right edge: the text column's (END_SCREEN_GAP short of the video slot)."""
+    return round((END_SCREEN_SLOTS["video"][0] - END_SCREEN_GAP) * width / LANDSCAPE_WIDTH)
+
+
+def endscreen_zone(width: int = LANDSCAPE_WIDTH) -> np.ndarray:
+    """Per column, the 16:9 end screen's ink zone at rest: 1 (INK) across the text column to endscreen_ink_x, then
+    a smoothstep fall over ENDSCREEN_ZONE_FEATHER px into the photograph, 0 beyond."""
+    x = np.arange(width, dtype=np.float32)
+    u = np.clip((x - endscreen_ink_x(width)) / ENDSCREEN_ZONE_FEATHER, 0, 1)
+    return (1 - (3 * u * u - 2 * u ** 3)).astype(np.float32)
+
+
 def matte_window(base: Image.Image) -> Optional[Tuple[np.ndarray, Dict[str, Any]]]:
     """The picture's window on `base` when it sits on a matte (see MATTE_LEVEL), else None: (distance in px from the
     matte at `base`'s size, 0 on the matte; the record). Found at half size: the picture is every pixel brighter than
@@ -917,8 +935,21 @@ def held_layout(text: str, width: int, height: int, *, credits: bool = False,
     return text, lay, seconds, rec
 
 
+FLAT_GROUND_STD = 3.0    # luma std over the whole frame: at or under it a last frame is flat (black or one colour)
+
+
+def flat_frame(im: Image.Image) -> bool:
+    """Whether a narration's last frame is FLAT (layout c8; panel 9 CD-F4: the Richat 16:9 master ends on a black
+    frame and its end screen showed no picture at all): its luma's spread over the frame at or under
+    FLAT_GROUND_STD."""
+    small = im.convert("RGB").resize((160, 90), Image.Resampling.BOX)
+    lum = np.asarray(small, np.float32) @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    return float(lum.std()) <= FLAT_GROUND_STD
+
+
 def frames(last: Image.Image, share: str, stats: dict[str, Any] | None = None, *, slot_frames: bool = False,
-           credits: bool = False, handoff: bool = True, room: float | None = None) -> Iterator[Image.Image]:
+           credits: bool = False, handoff: bool = True, room: float | None = None,
+           ground_photo: Image.Image | None = None) -> Iterator[Image.Image]:
     """The card's frames (RGB, FPS) over the narration's last frame: WIDTHxHEIGHT when `last` is upright, the 16:9
     YouTube end screen (1920x1080) when it is wide (`last` is cropped to the size, never stretched), for
     card_seconds: SECONDS (9:16) or END_SCREEN_SECONDS (16:9), held on until every line reads at the reading pace
@@ -935,10 +966,28 @@ def frames(last: Image.Image, share: str, stats: dict[str, Any] | None = None, *
     landscape = last.width > last.height
     width, height = (LANDSCAPE_WIDTH, LANDSCAPE_HEIGHT) if landscape else (WIDTH, HEIGHT)
     base = _cover(last, (width, height))
+    # Layout c8 (end screen by construction): a FLAT last frame (flat_frame: the master faded to black or to one
+    # colour) is no ground. With `ground_photo` (the last scene's photograph, the still the master's last scene was
+    # made from) the end screen is grounded on it, as its stand-in grounds are: the card opens on the flat frame (its
+    # first frame is still the narration's last) and the photograph comes up under the dim as the field eases in.
+    flat_from = None
+    if ground_photo is not None and flat_frame(last):
+        flat_from = np.asarray(base, np.float32)
+        base = _cover(ground_photo, (width, height))
+    if stats is not None:
+        stats["ground"] = {"flat_last": bool(flat_frame(last)),
+                           "ground": "last scene photo" if flat_from is not None else "last frame"}
     shape, soften_w, dim = fit_dim(base)
     if landscape:   # (rows,) -> (rows, columns): the dim and softening concentrate in the text column
         cols = _scrim(width)[None, :]
         shape, soften_w = shape * cols, soften_w * cols
+        # Layout c8 round 6 (lander ruling on round 3: the end screen in zones by construction): the text column is
+        # an INK zone at rest (endscreen_zone), the last frame's photograph the zone right of it; the record's
+        # subject is the photo zone's own region, which the column's text lies wholly outside
+        shape = np.maximum(shape, endscreen_zone(width)[None, :])
+        if stats is not None:
+            stats["zones"] = {"ink_to_x": endscreen_ink_x(width), "feather": ENDSCREEN_ZONE_FEATHER,
+                              "photo_zone": [endscreen_ink_x(width), 0, width, height]}
     soft_base = base.filter(ImageFilter.GaussianBlur(14))
     text = brand.HANDOFF_LINE if landscape and handoff else share
     text, lay, seconds, reading = held_layout(text, width, height, credits=credits, room=room)
@@ -958,6 +1007,9 @@ def frames(last: Image.Image, share: str, stats: dict[str, Any] | None = None, *
         sw = (field(t / SOFTEN_IN) * soften_w)[..., None]
         im = im * (1 - sw) + _pushed(soft_base, z, width, height) * sw
         dark = (field(t / dim_in) * shape)[..., None]
+        if flat_from is not None:   # the photograph comes up from the flat last frame on the field's ease
+            up = field(t / dim_in)
+            im = flat_from * (1 - up) + im * up
         return Image.fromarray((im * (1 - dark) + ink * dark).clip(0, 255).astype(np.uint8))
 
     # A last frame that holds its picture inside a frame of its own (freeze cycle 5, PHOTO-02: the Richat 16:9 end
@@ -1388,6 +1440,12 @@ def loop_bridge(last: Image.Image, first: Image.Image, share: str,
                      follow=follow_plate is not None, line=bool(line), crossfade=round(cf, 3), loop_dim=LOOP_DIM if dimmed else 0.0, push=close_push,
                      close_zoom=close_zoom, open_push=open_push, mix_last=round(mix, 4),
                      max_step_L=round(max(steps), 2))
+        # layout c8 L4 (panel ruling V1): the drawn text boxes, for the bridge's layout record (only those drawn: a
+        # clean loop's record carries no follow key, as before)
+        if lay:
+            stats["box"] = [round(v, 1) for v in lay["box"]]
+        if follow_plate is not None and getattr(follow_plate, "box", None):
+            stats["follow_box"] = [round(float(v), 1) for v in follow_plate.box]
         if lay and lay.get("line_faults"):   # freeze cycle 5 (TEXT): as end_card.frames records it
             stats["line_faults"] = lay["line_faults"]
         stats.setdefault("contrast", None)
@@ -1410,6 +1468,7 @@ def loop_bridge(last: Image.Image, first: Image.Image, share: str,
             stats.update(follow_requested=True, follow_skipped=follow_skipped,
                          contrast=(min(vals) if vals else 0.0) if follow_plate is not None else None,
                          follow_frames=len(follow_contrasts),
+                         follow_placement=dict(LAST_FOLLOW_PLACEMENT) if follow_plate is not None else None,
                          follow_box=list(follow_plate.box) if follow_plate is not None else None,
                          follow_size=LOOP_FOLLOW_SIZE if follow_plate is not None else None,
                          follow_halo=follow_plate.halo if follow_plate is not None else None,
@@ -1437,8 +1496,24 @@ def _follow_plate(a_img: Image.Image, b_img: Image.Image, a_rate: float, open_pu
     width, height = a_img.size
     font = get_font(brand.TEXT_FONT, LOOP_FOLLOW_SIZE, weight=800)
     spacing = LOOP_FOLLOW_SIZE * FOLLOW_TRACK
-    y = round(LOOP_CENTRE * height + cap_height(font) / 2)        # its baseline: the caps centred on LOOP_CENTRE
-    xy = (reel_column(width, height)[0], y)
+    # Layout c8 (subject-aware placement by construction): FOLLOW's legal anchors in order, its caps centred on
+    # LOOP_CENTRE (its place since QF-83), then on LOOP_UPPER; the first clear of the subject region is taken, else
+    # the kind's ruled fallback (the anchor with the least subject under it). A bridge is drawn from frames, so the
+    # region is the conservative central region of the frame (subject_region.frame_region).
+    from . import subject_region as _sr
+    from .safe_zones import safe_box
+    cap = cap_height(font)
+    word_w = sum(font.getlength(ch) for ch in LOOP_FOLLOW) + spacing * (len(LOOP_FOLLOW) - 1)
+    cx = reel_column(width, height)[0]
+    pad = round(cap * 0.9)
+    anchors = [(name, (cx - word_w / 2 - pad, c * height - cap / 2 - pad, cx + word_w / 2 + pad,
+                       c * height + cap / 2 + pad)) for name, c in (("centre", LOOP_CENTRE), ("upper", LOOP_UPPER))]
+    placed = _sr.place("follow", anchors, _sr.frame_region((width, height)), safe_box("reel", width, height))
+    centre = dict((("centre", LOOP_CENTRE), ("upper", LOOP_UPPER)))[placed["anchor"]]
+    LAST_FOLLOW_PLACEMENT.clear()
+    LAST_FOLLOW_PLACEMENT.update({k: placed[k] for k in ("anchor", "box", "on_subject", "clear", "fallback")})
+    y = round(centre * height + cap / 2)        # its baseline: the caps centred on the anchor's line
+    xy = (cx, y)
     up = [i for i in range(total) if follow_alpha(i, total) >= 1.0]
     outgoing = [_pushed(a_img, 1 + a_rate * (i + 1), width, height) for i in (up[0], up[-1])]
     incoming = [_pulled(b_img, 1 + open_push * (i - total), width, height) for i in (up[0], up[-1])]

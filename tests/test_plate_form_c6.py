@@ -288,9 +288,13 @@ def test_a_kicker_inside_its_block_takes_its_colour_and_on_a_band_frame_the_deck
 
 
 # ------------------------------------------------------------------------------------------------ Story
-def test_a_story_frames_credit_kicker_and_text_are_one_block_family(monkeypatch, tmp_path):
+def test_a_story_frames_credit_kicker_and_text_are_one_block_family(monkeypatch, tmp_path, trusted_subject):
     """Rules 1 and 4: the Story frame's kicker in its main block, no withheld pointer's room laid, and the credit a
     block of the same family (left edge, snap, record) chosen with the frame (one form)."""
+    # layout c8 round 3 (lander ruling L2, 2026-12-01): this pins the FULL-BLEED Story's band/credit mechanics; the
+    # zoned Story (the default) sets the text on ink, so the full-bleed frame is asked for here
+    # round 9: the switch is gone; the shipped path draws full-bleed for a trusted subject region clear of the copy
+    trusted_subject("story")
     from src.multi_format import MultiFormatGenerator
     monkeypatch.setenv(plate_form.ENV, "block")
     photo = tmp_path / "s.jpg"
@@ -489,9 +493,13 @@ def test_the_myth_plan_grows_its_block_to_the_drawn_lines(monkeypatch, tmp_path)
     assert seen and seen[0] >= 5
 
 
-def test_a_story_frames_drawn_credit_is_a_block_of_its_frame(monkeypatch, tmp_path):
+def test_a_story_frames_drawn_credit_is_a_block_of_its_frame(monkeypatch, tmp_path, trusted_subject):
     """Rule 4 at the frame: a Story frame with a credit lays the credit as a block of the frame's family (tag
     "credit", the frame's left edge), in the frame's one record, never a band of its own."""
+    # layout c8 round 3 (lander ruling L2, 2026-12-01): this pins the FULL-BLEED Story's band/credit mechanics; the
+    # zoned Story (the default) sets the text on ink, so the full-bleed frame is asked for here
+    # round 9: the switch is gone; the shipped path draws full-bleed for a trusted subject region clear of the copy
+    trusted_subject("story")
     from src.multi_format import MultiFormatGenerator
     monkeypatch.setenv(plate_form.ENV, "block")
     monkeypatch.setattr(multi_format, "story_credit", lambda photo, pages=None: {
@@ -503,7 +511,9 @@ def test_a_story_frames_drawn_credit_is_a_block_of_its_frame(monkeypatch, tmp_pa
     rec = (getattr(lay, "ground", None) or {}).get("plate_form") or {}
     assert rec.get("laid") == "block", rec
     tags = [b["tag"] for b in rec["blocks"]]
-    assert "credit" in tags, tags
+    # changed pin (layout c8, 2026-12-01: the credit's ruled fallback joins the frame's text block when the foot is on
+    # the subject region, one composition): the credit is then a block merged with the main one ("main+credit")
+    assert any("credit" in t.split("+") for t in tags), tags
     assert len({b["box"][0] for b in rec["blocks"]}) == 1, rec["blocks"]
 
 
@@ -526,12 +536,16 @@ def test_the_hooks_eyebrow_is_in_its_block(monkeypatch, tmp_path):
     assert sum(b["lines"] for b in rec["blocks"]) == len(drawn) + 1, (rec["blocks"], len(drawn))
 
 
-def test_the_switched_off_cta_share_rule_is_bases_pixels(monkeypatch, tmp_path):
+def test_the_switched_off_cta_share_rule_is_bases_pixels(monkeypatch, tmp_path, trusted_subject):
     """Switch off is shipped output (re-review step 1): the CTA slide's gold share rule and the 120 px above the
     share line, drawn with the form unset, equal base's pixels (fixture rendered at a9de76b3, the stream's base) to
     the pixel, so a refactor of shared drawing code cannot shift shipped pixels unnoticed."""
     from src.multi_format import MultiFormatGenerator
     monkeypatch.setenv(plate_form.ENV, "base")   # base selected (the default is block since 2026-11-28)
+    # layout c8 (2026-12-01, lander ruling R2): the full-bleed path's pixels (it ships for a trusted subject region
+    # clear of the stack; an untrusted photo is drawn in separated zones, tests/test_layout_c8_r2.py)
+    # round 9: the switch is gone; the shipped path draws full-bleed for a trusted subject region clear of the copy
+    trusted_subject("slide")
     rng = np.random.default_rng(7)
     rows = np.linspace(0, 1, 1920)[:, None, None]
     arr = np.array((235, 228, 214), float) * (1 - rows) + np.array((120, 110, 96), float) * rows
@@ -668,10 +682,14 @@ def test_a_pad_is_never_inside_the_measuring_ring(monkeypatch):
     assert rec["past_safe"] > 0 and rec["blocks"][0]["clamped"]
 
 
-def test_a_frames_form_ends_with_the_frame(monkeypatch, tmp_path):
+def test_a_frames_form_ends_with_the_frame(monkeypatch, tmp_path, trusted_subject):
     """Flip round (2026-11-28): a carousel or Story frame's form is reset when the frame is drawn, so a surface drawn
     after it in the same thread (a YouTube thumbnail's or a cover's kicker through plan_kicker) never inherits the
     block's colour step."""
+    # layout c8 round 3 (lander ruling L2, 2026-12-01): this pins the FULL-BLEED Story's band/credit mechanics; the
+    # zoned Story (the default) sets the text on ink, so the full-bleed frame is asked for here
+    # round 9: the switch is gone; the shipped path draws full-bleed for a trusted subject region clear of the copy
+    trusted_subject("story")
     from src.multi_format import MultiFormatGenerator
     monkeypatch.delenv(plate_form.ENV, raising=False)            # the default: block
     photo = tmp_path / "s.jpg"

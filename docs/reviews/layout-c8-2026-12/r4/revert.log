@@ -1,0 +1,25 @@
+== none
+32 passed in 386.40s (0:06:26)
+== revert src/subject_region.py
+FAILED tests/test_layout_c8_r3.py::test_no_rule_is_in_force_by_default_and_a_named_json_or_none_rule_is_configuration
+FAILED tests/test_layout_c8_r3.py::test_every_named_rule_is_measured_and_no_box_store_or_producer_ships
+FAILED tests/test_layout_c8_r3.py::test_an_untrusted_story_frame_puts_its_text_and_credit_on_ink_above_a_two_position_band_edge
+FAILED tests/test_layout_c8_r3.py::test_a_trusted_subject_the_text_and_credit_clear_keeps_the_full_bleed_story
+FAILED tests/test_layout_c8_r3.py::test_a_busy_strip_under_the_masthead_gets_the_ink_header_band_and_a_calm_one_does_not
+FAILED tests/test_layout_c8_r2.py::test_an_untrusted_photograph_puts_the_stack_on_ink_below_the_band_edge_never_over_the_picture[cover]
+FAILED tests/test_layout_c8_r2.py::test_an_untrusted_photograph_puts_the_stack_on_ink_below_the_band_edge_never_over_the_picture[immersive]
+FAILED tests/test_layout_c8_r2.py::test_a_trusted_box_clear_of_the_stack_keeps_the_full_bleed_slide
+FAILED tests/test_layout_c8_r2.py::test_a_carousel_slide_carries_its_layout_record_and_its_stack_is_clear_of_the_drawn_subject
+FAILED tests/test_subject_region_c8.py::test_the_story_credit_joins_the_text_block_when_the_foot_of_the_box_is_on_the_subject
+10 failed, 22 passed in 343.44s (0:05:43)
+== revert src/subject_boxes.py
+FAILED tests/test_layout_c8_r3.py::test_every_named_rule_is_measured_and_no_box_store_or_producer_ships
+FAILED tests/test_layout_c8_r3.py::test_a_photos_sidecar_is_its_box_cache_only_for_the_same_file
+2 failed, 30 passed in 374.92s (0:06:14)
+== revert src/multi_format.py
+FAILED tests/test_layout_c8_r3.py::test_an_untrusted_story_frame_puts_its_text_and_credit_on_ink_above_a_two_position_band_edge
+1 failed, 31 passed in 433.16s (0:07:13)
+== revert src/hero_photo.py
+FAILED tests/test_layout_c8_r2.py::test_a_first_still_the_cover_only_contains_gives_way_to_a_pool_still_that_fills_it
+1 failed, 31 passed in 401.20s (0:06:41)
+== done

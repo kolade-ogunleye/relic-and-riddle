@@ -1338,6 +1338,16 @@ class QualityAuditor:
                         continue
                     w, h = entry.get("size") or (1080, 1920)
                     drawn, source = entry.get("body_drawn"), entry.get("body_source")
+                    budget = entry.get("copy_budget") or {}
+                    if budget.get("body") == "withheld" and not drawn:
+                        # layout c8 round 6: the body withheld WHOLE by the Story copy budget (never cut) is not a
+                        # shortened text; the budget itself is checked below
+                        source = None
+                    if budget.get("over_by"):
+                        issues.append({"type": "story_copy_over_budget", "severity": "minor", "card": entry.get("frame"),
+                                       "issue": f"Story frame {entry.get('frame')}: its copy's ink foot is "
+                                                f"{budget.get('ink_foot')} px, {budget['over_by']} px over the Story "
+                                                f"copy budget ({budget.get('budget')} px): the photograph shows less"})
                     if source and drawn is not None and (drawn != source or not drawn.rstrip().endswith((".", "!", "?", "’", '"'))):
                         # A frame's text shortened or ending mid-sentence (a posted Kailasa frame, 2026-10-25).
                         issues.append({"type": "story_text_incomplete", "severity": "major", "card": entry.get("frame"),

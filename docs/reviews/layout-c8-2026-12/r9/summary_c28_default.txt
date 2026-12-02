@@ -1,0 +1,25 @@
+c28f3d3a default
+ exceptions (<0.75x base) / cut among them: {'carousel/fb': (12, 12), 'story': (3, 3)}
+   CUT ('1793247464__carousel__carousel_slide_02', 'm', 2.38, False, [934, 287])
+   CUT ('1793247464__fb__carousel_slide_07', 'm', 2.712, False, [1099, 516])
+   CUT ('1793251266__carousel__carousel_slide_02', 'm', 2.38, False, [934, 287])
+   CUT ('1793251266__carousel__carousel_slide_06', 'm', 2.614, False, [589, 287])
+   CUT ('1793262388__carousel__carousel_slide_02', 'm', 2.38, False, [934, 287])
+   CUT ('1793262388__fb__carousel_slide_07', 'm', 2.712, False, [1099, 516])
+   CUT ('1793267092__carousel__carousel_slide_02', 'm', 2.38, False, [934, 287])
+   CUT ('1793267092__fb__carousel_slide_07', 'm', 2.712, False, [1099, 516])
+   CUT ('1793272675__carousel__carousel_slide_04', 'm', 3.288, False, [1062, 287])
+   CUT ('1793272675__fb__carousel_slide_01', 'm', 3.216, False, [1436, 302])
+   CUT ('1793272675__story__story_02_reveal', 'm', 1.237, False, [1076, 773])
+   CUT ('1793474843__carousel__carousel_slide_02', 'm', 1.969, False, [1436, 648])
+   CUT ('1793474843__fb__carousel_slide_02', 'm', 1.833, False, [1436, 696])
+   CUT ('1793474843__story__story_02_reveal', 'm', 1.237, False, [1076, 773])
+   CUT ('1795857682__story__story_02_reveal', 'm', 1.109, False, [1076, 773])
+ type/credit on the labelled subject (glyph_share > 0.003): 2 [('1793272675__carousel__carousel_slide_02', 'c', 0.6662), ('1793272675__fb__carousel_slide_02', 'c', 0.6658)]
+ lost subjects: [('1793272675__carousel__carousel_slide_02', 'm'), ('1793272675__carousel__carousel_slide_07', 'c'), ('1793272675__fb__carousel_slide_02', 'm'), ('1793272675__fb__carousel_slide_07', 'c')]
+ band tops: {'IG': [900, 1080], 'FB': [747, 927], 'Story': [812, 970]}  fallbacks: []
+ masthead after re-encode: min 6.97  under 4.5: 0 of 44
+ Story subject clear of the bars: min (0.9639, '1793247464__story__story_02_reveal')  under 0.90: 0
+ drawn size vs base, carousel: n 43, min 0.463, median 1.000
+ drawn size vs base, fb: n 43, min 0.485, median 1.000
+ drawn size vs base, story: n 12, min 0.516, median 0.779

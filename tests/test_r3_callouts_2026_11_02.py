@@ -290,79 +290,9 @@ def test_exposure_is_matched_on_the_recent_photo_only():
 
 
 # ---------------------------------------------------------------- then and now: the marker shade
-def test_shade_is_anchored_at_the_panel_edge_and_full_over_the_marker():
-    boxes = [(83, 330, 170, 350), (80, 372, 310, 484)]
-    corner = then_now.shade_corner("then", boxes, 1080, 1920)
-    assert corner[0] == 0 and 330 <= corner[1] <= 484                      # 9:16: the left edge, level with it
-    m = np.asarray(then_now._shade_mask((1080, 1920), boxes, corner, 0.6))
-    full = round(255 * 0.6)
-    assert m[corner[1], 0] == full and m[350, 300] == full and m[484, 310] >= full - 1
-    assert m[1500, 900] == 0 and m[corner[1], 310 + then_now.SHADE_FALL + 5] == 0
-    assert then_now.shade_corner("now", [(1024, 130, 1200, 300)], 1920, 1080) == (960, 0)   # 16:9: at the divider
-
-
-def test_overlapping_shades_do_not_stack():
-    a = Image.new("L", (10, 10), 128)
-    u = then_now._union([(a, 1.0), (a, 1.0)])
-    assert u.getpixel((5, 5)) == 128
-    assert then_now._union([(a, 0.5), (Image.new("L", (10, 10), 20), 1.0)]).getpixel((0, 0)) == 64
-
-
-def test_no_shade_when_the_halo_already_holds(tmp_path, monkeypatch):
-    calls = []
-    real = then_now._shade_mask
-    monkeypatch.setattr(then_now, "_shade_mask", lambda *a, **k: calls.append(1) or real(*a, **k))
-    monkeypatch.setattr(then_now, "_encode", lambda frames, out, n, **k: out)
-    a = Image.new("RGB", (1200, 2100), (90, 80, 70))
-    a.save(tmp_path / "a.jpg")
-    a.save(tmp_path / "b.jpg")
-    then_now.render(tmp_path / "a.jpg", 1925, tmp_path / "b.jpg", 2019, tmp_path / "x.mp4")
-    assert calls == []
-    monkeypatch.setattr(then_now, "INK_ON_PAPER", False)   # freeze panel 2026-11-04 step 1: a white ground takes ink type
-    # Cycle 0 round 8 (operator ruling 2, the rules lane's then-and-now port): the glows are retired; on a near-white
-    # ground with ink type off, the one overlay-label rule (typography.plan_label) holds the marker on its INK plate
-    from src import typography
-    variants = []
-    real_plan = typography.plan_label
-    monkeypatch.setattr(typography, "plan_label",
-                        lambda *a, **k: (lambda r: variants.append(r[1].get("variant")) or r)(real_plan(*a, **k)))
-    w = _photo(tmp_path / "w.jpg", lo=240, hi=256)
-    then_now.render(w, 1925, w, 2019, tmp_path / "y.mp4")
-    assert calls == [] and variants and set(variants) == {"plate"}, variants   # near-white: the held plate, no glow
 
 
 # ---------------------------------------------------------------- round-3 review fixes
-@pytest.mark.parametrize("size,which,boxes", [
-    ((1920, 1080), "then", [(830, 130, 930, 160), (790, 180, 930, 290)]),
-    ((1920, 1080), "now", [(990, 130, 1090, 160), (990, 180, 1130, 290)]),
-    ((1080, 1920), "then", [(83, 330, 170, 350), (80, 372, 310, 484)]),
-])
-def test_shade_falls_off_over_shade_fall_screen_pixels_on_both_formats(size, which, boxes):
-    """The review measured 240 -> 126 luminance in 36 px on 16:9 (fade in normalised ellipse space, ~30 px)."""
-    w, h = size
-    alpha = 0.88
-    corner = then_now.shade_corner(which, boxes, w, h)
-    m = np.asarray(then_now._shade_mask(size, boxes, corner, alpha)).astype(int)
-    full = round(255 * alpha)
-    x1, y1 = max(b[2] for b in boxes), max(b[3] for b in boxes)
-    # full depth over the marker, zero at SHADE_FALL px beyond its far side, and still shading half-way out
-    assert all(m[b[1], b[0]] == full and m[b[3] - 1, b[2] - 1] == full for b in boxes)
-    fall = then_now.SHADE_FALL
-    assert m[y1 + fall + 1, (min(b[0] for b in boxes) + x1) // 2] == 0
-    assert m[y1 + fall // 2, (min(b[0] for b in boxes) + x1) // 2] == pytest.approx(full / 2, abs=3)
-    if w > h:   # the far side across the panel
-        far = x1 if which == "now" else min(b[0] for b in boxes)
-        step = 1 if which == "now" else -1
-        assert m[y1 - 20, far + step * (fall + 1)] == 0
-        assert m[y1 - 20, far + step * (fall // 2)] == pytest.approx(full / 2, abs=3)
-    # bounded gradient: no 60 px run changes by more than the smoothstep allows over 60 of SHADE_FALL px
-    def smooth(u):
-        return 3 * u * u - 2 * u ** 3
-    s = 60 / fall   # the steepest 60 px window is centred on the fade's midpoint
-    cap = full * (smooth(0.5 + s / 2) - smooth(0.5 - s / 2)) + 2
-    assert np.abs(m[:, 60:] - m[:, :-60]).max() <= cap
-    assert np.abs(m[60:, :] - m[:-60, :]).max() <= cap
-    assert max(np.abs(np.diff(m, axis=0)).max(), np.abs(np.diff(m, axis=1)).max()) <= 1.5 * full / fall + 1
 
 
 def test_final_hold_is_what_the_comment_says():

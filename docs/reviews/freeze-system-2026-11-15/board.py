@@ -1739,7 +1739,9 @@ SHARD_ONLY_KEYS = ("surfaces", "errors", "seconds", "story_title_px",   # merged
                    # attributes each row to the surface it was drawn into), and each frame's masthead record
                    "omissions", "surface_omissions", "masthead_records",
                    # cycle 5: each slide's photo choice (SYS-photo-c5-1), each Story frame's pointer (SYS-plates-c5-1)
-                   "photo_choice", "pointer_records")
+                   "photo_choice", "pointer_records",
+                   # cycle 8 (layout c8, panel instrument ruling V1): each photo frame's layout record
+                   "layout_records")
 SHARD_SAME_KEYS = ("src_sha256", "brand", "graphic_runs", "brand_validation")   # equal in every shard
 SHARD_UNION_KEYS = ("input_files",)   # cycle 3: {path: sha256} read by a shard (board_inputs.py), merged by union
 SHARD_SKIP_KEYS = ("count",)   # recomputed after the merge

@@ -1,0 +1,31 @@
+held: None
+carousel held: None
+  carousel_slide_01 cover line None
+  carousel_slide_02 immersive line None
+  carousel_slide_03 editorial_split line None
+  carousel_slide_04 immersive line None
+  carousel_slide_05 colossal_stat line None
+  carousel_slide_06 immersive line None
+  carousel_slide_07 debate line None
+fb held: None
+  carousel_slide_01 cover line None
+  carousel_slide_02 immersive None None
+  carousel_slide_03 editorial_split None None
+  carousel_slide_04 immersive None None
+  carousel_slide_05 colossal_stat None None
+  carousel_slide_06 immersive None None
+  carousel_slide_07 debate None None
+carousel carousel_slide_01.jpg recipe masthead_form: line | note: 
+carousel carousel_slide_02.jpg recipe masthead_form: line | note: 
+carousel carousel_slide_03.jpg recipe masthead_form: line | note: 
+carousel carousel_slide_04.jpg recipe masthead_form: line | note: 
+carousel carousel_slide_05.jpg recipe masthead_form: line | note: 
+carousel carousel_slide_06.jpg recipe masthead_form: line | note: 
+carousel carousel_slide_07.jpg recipe masthead_form: line | note: 
+carousel_fb carousel_slide_01.jpg recipe masthead_form: line | note: 
+carousel_fb carousel_slide_02.jpg recipe masthead_form: line | note: 
+carousel_fb carousel_slide_03.jpg recipe masthead_form: line | note: 
+carousel_fb carousel_slide_04.jpg recipe masthead_form: line | note: 
+carousel_fb carousel_slide_05.jpg recipe masthead_form: line | note: 
+carousel_fb carousel_slide_06.jpg recipe masthead_form: line | note: 
+carousel_fb carousel_slide_07.jpg recipe masthead_form: line | note: 

@@ -1,0 +1,3 @@
+credit_not_drawn: 2 failed, 1 passed in 75.22s (0:01:15)
+pd_rule_for_all: 3 failed in 58.15s
+gate_trusts_record: 1 failed, 2 passed in 83.47s (0:01:23)

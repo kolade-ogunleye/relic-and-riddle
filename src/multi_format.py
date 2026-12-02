@@ -727,6 +727,45 @@ def _ring(im: Image.Image, box, pad: int = GROUND_RING) -> Image.Image:
     return im.crop((max(0, x0 - pad), max(0, y0 - pad), min(W, x1 + pad), min(H, y1 + pad)))
 
 
+MASTHEAD_SPREAD_MAX = 48.0   # luma p95 - p5 under the masthead's box: above it the strip holds an edge or an object
+
+
+def masthead_calm(im: Image.Image, box) -> dict[str, Any]:
+    """Whether the ground under the masthead's box is calm (layout c8 L3): its texture (ground_energy) at most
+    GROUND_ENERGY_MAX and its luma spread (p95 - p5) at most MASTHEAD_SPREAD_MAX: an even sky, wall or ink. A wing,
+    a horizon or a building edge under the mark is not."""
+    import numpy as np
+    x0, y0, x1, y1 = (int(round(v)) for v in box)
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(im.width, x1), min(im.height, y1)
+    if x1 <= x0 or y1 <= y0:
+        return {"calm": True, "energy": 0.0, "spread": 0.0}
+    a = np.asarray(im.convert("L").crop((x0, y0, x1, y1)), np.float32)
+    spread = float(np.percentile(a, 95) - np.percentile(a, 5))
+    energy = ground_energy(im, (x0, y0, x1, y1))
+    return {"calm": bool(energy <= GROUND_ENERGY_MAX and spread <= MASTHEAD_SPREAD_MAX), "energy": round(energy, 2),
+            "spread": round(spread, 1)}
+
+
+def header_band(im: Image.Image, bottom: float, fade: int) -> Image.Image:
+    """The reserved ink header band (layout c8 L3): INK2 from the frame's top to `bottom`, then a smoothstep fade over
+    `fade` px into the picture (the same ink the split slides' text panel stands on)."""
+    import numpy as np
+    rgb = im.convert("RGB")
+    a = np.asarray(rgb, np.float32).copy()
+    h = a.shape[0]
+    b = int(round(min(h, max(0, bottom))))
+    ink = np.array(brand.INK2[:3], np.float32)
+    a[:b] = ink
+    f = int(min(fade, h - b))
+    if f > 0:
+        t = np.arange(f, dtype=np.float32) / f
+        t = (t * t * (3 - 2 * t))[:, None, None]
+        a[b:b + f] = ink * (1 - t) + a[b:b + f] * t
+    out = Image.fromarray(a.round().astype(np.uint8))
+    return out.convert(im.mode) if im.mode != "RGB" else out
+
+
 def ground_energy(im: Image.Image, box) -> float:
     """The texture behind a line: the RMS of the luma less its 6 px blur, over the line's box and GROUND_RING px
     round it (0-255 luma units; a flat ground is 0)."""
@@ -755,6 +794,175 @@ def gold_clash(im: Image.Image, box, gold=None) -> float:
     dh = np.minimum(dh, 1 - dh) * 360
     near = (dh <= GOLD_HUE_SEP) & (hsv[..., 1] >= gs * 0.5) & (hsv[..., 2] >= 0.3)
     return round(float(near.mean()), 3)
+
+
+# Layout c8 round 5 (lander rulings on round 4, revised F4; F3 by an enumerated construction set): the Story's
+# photograph is FULL-BLEED at the frame's own window (story_window: the base crop and scale, so the drawn subject is
+# never smaller than before), and the copy (text block and credit) stands on an INK ZONE across the frame. Two
+# constructions, each with two quantised band edges, scored on the subject region's area left visible in the
+# frame's clear window (the rows clear of the platform's top bar, STORY_BAR_TOP, and reply bar, STORY_BAR_FOOT):
+#   "copy_top":    ink from the frame's top to the band edge (the first of STORY_BAND_TOPS at least
+#                  STORY_ZONE_GAP under the ink's foot), the photograph fading in below it;
+#   "copy_bottom": the copy moved to end at the safe box's foot, ink from the band edge (the first of
+#                  STORY_BAND_BOTTOMS with the copy fitting under it) to the frame's foot, the photograph above.
+# The gates come first (copy inside the Story safe box; copy off the subject: the ink zone spans the frame's width
+# from its edge, so no subject pixel shows beyond the copy); then the larger visible subject area; a tie keeps
+# "copy_top" (the sequence's one text anchor). The platform bar at the photograph's other end takes an ink fade
+# (STORY_BAR_FADE) when the region would leave more than STORY_BAR_SHARE of its visible rows there (revised F4: at
+# least 90 % of the subject's visible pixels clear of the bars). A copy that fits neither construction's edges takes
+# the ONE ruled fallback: "copy_top" with the edge STORY_ZONE_GAP under the ink's foot ("band_below_block").
+# copy_top's two band edges (round 6, the copy budget): measured on the 18 dev Story frames at the type tokens with
+# the body withheld (r6 budget_base.json; 787 as drawn), the ink's foot is 594-787 on a reveal and 870-943 on a hook
+# (the pointer), so 812 holds every reveal and 970 every hook, each at STORY_ZONE_GAP under its foot (950/1060 before)
+STORY_BAND_TOPS = (812, 970)
+STORY_BAND_BOTTOMS = (600, 470)     # copy_bottom: the band edge over the copy (it ends at the safe box's foot)
+STORY_ZONE_GAP = 24
+STORY_ZONE_FADE = 64       # px of the photograph at the band edge that fade into the ink
+STORY_BAR_TOP = 269        # the organic Story's top bar (= the safe box's top inset)
+STORY_BAR_FOOT = 340       # the organic Story's reply bar (lander assumption, round 4 rulings; to check on a capture)
+STORY_BAR_FADE = (40, 60)  # the bar's ink fade: from this far inside the clear window to this far into the bar
+STORY_BAR_SHARE = 0.10
+
+
+def _story_clear(subj, box) -> bool:
+    """A box clears a trusted subject: at most CLEAR_MAX of the box on it AND at most CLEAR_MAX of the subject's own
+    area under it (panel instrument V3: overlap <= 0.02 of the subject box)."""
+    from . import subject_region as _sr
+    sb = subj.box
+    if sb is None:
+        return True
+    ix = max(0.0, min(box[2], sb[2]) - max(box[0], sb[0]))
+    iy = max(0.0, min(box[3], sb[3]) - max(box[1], sb[1]))
+    s_area = max(1e-9, (sb[2] - sb[0]) * (sb[3] - sb[1]))
+    return _sr.share_of(subj, box) <= _sr.CLEAR_MAX and ix * iy / s_area <= _sr.CLEAR_MAX
+
+
+def _story_construction(kind: str, edge: int, sb) -> dict[str, Any]:
+    """One Story construction scored on the subject region `sb` (frame px, or None): whether the far bar takes its
+    fade, and the region's area left visible (in the clear window when the bar is faded)."""
+    H, W = VIDEO_HEIGHT, VIDEO_WIDTH
+    vis = (edge, H) if kind == "copy_top" else (0, edge)
+    rec: dict[str, Any] = {"construction": kind, "edge": int(edge), "bar_fade": False, "subject_px": 0}
+    if sb is None:
+        return rec
+    sw = max(0.0, min(W, sb[2]) - max(0, sb[0]))
+    rows = max(0.0, min(vis[1], sb[3]) - max(vis[0], sb[1]))
+    bar = (H - STORY_BAR_FOOT, H) if kind == "copy_top" else (0, STORY_BAR_TOP)
+    in_bar = max(0.0, min(vis[1], bar[1], sb[3]) - max(vis[0], bar[0], sb[1]))
+    rec["bar_fade"] = bool(rows and in_bar / rows > STORY_BAR_SHARE)
+    lo, hi = vis
+    if rec["bar_fade"]:
+        lo, hi = (lo, H - STORY_BAR_FOOT) if kind == "copy_top" else (STORY_BAR_TOP, hi)
+    rec["subject_px"] = int(sw * max(0.0, min(hi, sb[3]) - max(lo, sb[1])))
+    return rec
+
+
+STORY_INK_FOOT = STORY_BAND_TOPS[0] - STORY_ZONE_GAP   # the copy budget: the zoned frame's ink foot (round 6)
+STORY_INK_FOOT_RULED = 540     # the lander's mark (round-5 rulings); measured unreachable at the type tokens (r6)
+
+
+def story_copy_budget(foot: int, foot_without_body: int | None, zoned: bool = True) -> dict[str, Any]:
+    """The Story copy budget (layout c8 round 6): {"budget", "ink_foot", "ink_foot_with_body", "body", "over_by"}.
+    The body ("drawn" | "withheld" | "none") is drawn whole when the frame's ink foot with it stays within
+    STORY_INK_FOOT (the lower quantised band edge less STORY_ZONE_GAP), else withheld whole. `foot_without_body` is
+    None for a frame with no body; a frame that is not zoned (zones off, the poll frame) keeps its body."""
+    rec: dict[str, Any] = {"budget": STORY_INK_FOOT, "ruled": STORY_INK_FOOT_RULED, "ink_foot_with_body": int(foot)}
+    if foot_without_body is None:
+        body, final = "none", foot
+    elif not zoned or foot <= STORY_INK_FOOT:
+        body, final = "drawn", foot
+    else:
+        body, final = "withheld", foot_without_body
+    # over the budget only past the upper band edge (the ruled fallback): a hook's pointer and credit hold its foot
+    # under the upper edge by construction
+    rec.update(body=body, ink_foot=int(final), over_by=max(0, int(final) - (STORY_BAND_TOPS[-1] - STORY_ZONE_GAP)))
+    return rec
+
+
+def story_zone_plan(photo: Path, window: dict | None, text_box, credit_x, credit_h: int, foot_top: int | None,
+                    under_top: int) -> dict[str, Any]:
+    """The Story frame's zones: {"mode": "full_bleed" | "zoned", "construction", "band_top", "fallback",
+    "credit_top", "text_shift", "bar_fade", "constructions" (each one's score), "subject", "region", "reason"}.
+    Full-bleed with no ink zone for a TRUSTED region (subject_region.trusted) that the text block and the credit both
+    clear; else the better of the two constructions above, the photograph full-bleed under both."""
+    from . import subject_region as _sr
+    size = (VIDEO_WIDTH, VIDEO_HEIGHT)
+    fit_ = (window or {}).get("fit") or {}
+    full = _sr.frame_subject(photo, size, (window or {}).get("centering", (0.5, 0.5)),
+                             box=fit_.get("box") if fit_.get("moved") else None)
+    region = {k: full.rec.get(k) for k in ("source", "confidence", "box")}
+    out: dict[str, Any] = {"region": region, "fallback": None, "subject": full}
+    if _sr.trusted(full.rec):
+        tops = ([foot_top] if foot_top is not None else []) + [min(foot_top if foot_top is not None else under_top,
+                                                                   under_top)]
+        credits = [t for t in tops if credit_h and _story_clear(full, (credit_x[0], t - 8, credit_x[1],
+                                                                        t + credit_h + 6))]
+        if _story_clear(full, text_box) and (not credit_h or credits):
+            out.update(mode="full_bleed", band_top=None, credit_top=(credits[0] if credits else None),
+                       reason="trusted subject clear of the text and the credit")
+            return out
+    from .safe_zones import safe_box
+    sx0, sy0, sx1, sy1 = safe_box("story", VIDEO_WIDTH, VIDEO_HEIGHT)
+    text_top = text_box[1] + 8
+    ink_foot = (under_top + credit_h + 6) if credit_h else text_box[3]
+    ink_h = ink_foot - text_top
+    sb = full.box
+    cands = []
+    top_edge = next((b for b in STORY_BAND_TOPS if b >= ink_foot + STORY_ZONE_GAP), None)
+    if top_edge is not None:
+        cands.append(dict(_story_construction("copy_top", top_edge, sb), text_shift=0))
+    room = sy1 - 10
+    bot_edge = next((b for b in STORY_BAND_BOTTOMS if b + STORY_ZONE_GAP + ink_h <= room), None)
+    if bot_edge is not None:
+        cands.append(dict(_story_construction("copy_bottom", bot_edge, sb),
+                          text_shift=int(bot_edge + STORY_ZONE_GAP - text_top)))
+    if not cands:
+        cands.append(dict(_story_construction("copy_top", int(ink_foot + STORY_ZONE_GAP), sb), text_shift=0))
+        out["fallback"] = "band_below_block"
+    pick = max(cands, key=lambda c: (c["subject_px"], c["construction"] == "copy_top"))
+    shift = pick["text_shift"]
+    # the subject as the frame SHOWS it: the region's rows under the ink zone (and a faded bar) are not drawn, so the
+    # copy on the ink lies on none of it (the same picture mapping, its out box cut to the photograph's open rows)
+    H = VIDEO_HEIGHT
+    if pick["construction"] == "copy_top":
+        v0, v1 = pick["edge"], (H - STORY_BAR_FOOT if pick["bar_fade"] else H)
+    else:
+        v0, v1 = (STORY_BAR_TOP if pick["bar_fade"] else 0), pick["edge"]
+    ox0, oy0, ox1, oy1 = full.out_box
+    c0, c1, c2, c3 = full.crop
+    fy = lambda y: c1 + (y - oy0) / max(1e-9, oy1 - oy0) * (c3 - c1)  # noqa: E731
+    out["subject"] = _sr.Subject(full.rec, (ox0, v0, ox1, v1), (c0, fy(v0), c2, fy(v1)), full.rbox)
+    out.update(mode="zoned", construction=pick["construction"], band_top=pick["edge"], text_shift=shift,
+               bar_fade=pick["bar_fade"], credit_top=(under_top + shift if credit_h else None),
+               constructions=[{k: c[k] for k in ("construction", "edge", "bar_fade", "subject_px")} for c in cands],
+               reason=("subject region not trusted (" + str(region["source"]) + ")") if not _sr.trusted(full.rec)
+               else "trusted subject under the text or the credit")
+    return out
+
+
+def story_zone_ground(base: Image.Image, zone: dict[str, Any]) -> Image.Image:
+    """The ink zone laid on the full-bleed photograph (before any text): the palette's ink token from the frame's
+    edge to the band edge, the photograph fading in over STORY_ZONE_FADE px; the far platform bar's ink fade when
+    the plan asks for it."""
+    import numpy as np
+    H = VIDEO_HEIGHT
+    y = np.arange(H, dtype=np.float32)
+
+    def ramp(a: float, b: float) -> np.ndarray:      # 0 at a, 1 at b (smoothstep), either direction
+        t = np.clip((y - a) / (b - a), 0.0, 1.0)
+        return t * t * (3 - 2 * t)
+    e = float(zone["band_top"])
+    top = zone.get("construction", "copy_top") == "copy_top"
+    alpha = ramp(e + STORY_ZONE_FADE, e) if top else ramp(e - STORY_ZONE_FADE, e)
+    if zone.get("bar_fade"):
+        a, b = STORY_BAR_FADE
+        bar = (ramp(H - STORY_BAR_FOOT - a, H - STORY_BAR_FOOT + b) if top
+               else ramp(STORY_BAR_TOP + a, STORY_BAR_TOP - b))
+        alpha = np.maximum(alpha, bar)
+    arr = np.asarray(base.convert("RGB"), np.float32)
+    ink = np.array(brand.INK2[:3], np.float32)
+    al = alpha[:, None, None]
+    return Image.fromarray((arr * (1 - al) + ink * al).round().astype(np.uint8))
 
 
 def story_ground(base: Image.Image, d, rows, x: float, top: float, block: float, plain=(), band_on=None):
@@ -1634,6 +1842,12 @@ class MultiFormatGenerator:
             c_bottom = sy1 - 10
             c_top = c_bottom - len(c_drawn) * c_lead
             c_w = max(text_size(d, ln, font_c)[0] for ln in c_drawn)
+            text_floor = c_top - STORY_CREDIT_GAP
+        def credit_band(c_top: int) -> None:
+            """The credit's band and record with its first line's top at `c_top` (layout c8: called once the
+            frame's text block is placed, at the anchor subject_region.place chose)."""
+            nonlocal base, d, band_on, credit_items
+            c_bottom = c_top + len(c_drawn) * c_lead
             backing = (x - 16, c_top - 8, x + c_w + 16, c_bottom + 6)
             before = _contrast(base, backing, c_fill)
             # A soft band of ink across the frame, not a box (a feathered rectangle read as a caption bar, 2026-10-29);
@@ -1660,7 +1874,7 @@ class MultiFormatGenerator:
             credit.update(drawn=c_drawn, px=c_px, backing=list(backing), contrast_unshaded=before,
                           contrast=_contrast(c_band, backing, c_fill),
                           complete=all(drawable(line, font_c) == line for line in credit["lines"]))  # no glyph missing
-            text_floor = c_top - STORY_CREDIT_GAP
+
         kicker = typeset(slide["kicker"]).upper()
         l1, l2 = story_fields(slide, poll if asks_poll else None)
         body = typeset(slide["body"])
@@ -1855,48 +2069,125 @@ class MultiFormatGenerator:
                                                        weight=STORY_BODY_WEIGHT)
         lay.shortened = [n for n, short in (("kicker", k_short), ("title_1", s1), ("title_2", s2), ("body", b_short)) if short]
 
-        # Baselines, relative to the block's top.
-        rows: list[tuple[str, float, str, Any, Any, float, int]] = []   # (name, baseline, text, font, fill, track, dx)
-        y0 = cap_k + k_gap if kicker else 0
-        for name, yy, txt, f, fill, dx in t_rows:
-            rows.append((name, y0 + yy, txt, f, fill, 0, dx))
-        y = y0 + t_height
-        sticker_at = None
-        if sticker:   # the poll sticker's room, directly under the question (2026-11-02 round 2)
-            sticker_at = y + STORY_STICKER_GAP
-            y = sticker_at + sticker + STORY_STICKER_GAP - b_gap + cap_height(font_b)
-        title_base = y
-        for j, line in enumerate(body_lines):
-            y = title_base + b_gap + j * b_step
-            rows.append(("body", y, line, font_b, brand.BONE, 0, 0))
-        pointer_rec = None
-        if pointer:  # No arrow on the pointer (operator, 2026-10-28): the words say where to go.
-            pointer_rec = {"shown": True, "text": STORY_POINTER}
-            y += 96
-            # In bone (2026-11-01): gold is the frame's one first read (the title's second line); the kicker's
-            # gold rule and capitals are the brand's kicker, and a third gold line competed with both.
-            # Lane D cycle 4 (PL r1 + r2, converging): the pointer names the tap target every Story has, the account
-            # header that opens the profile where the Reel posted first (main posts a Story only once its Reel is
-            # published); "IN OUR NEW REEL" promised a link no sticker carried (the Story API posts none)
-            rows.append(("reel_pointer", y, STORY_POINTER, font_p, brand.BONE, font_p.size * 0.11, 0))
-        bottom = max([d.textbbox((x, yy), txt, font=f, anchor="ls")[3] for _, yy, txt, f, _, _, _ in rows]
-                     + ([sticker_at + sticker] if sticker else []))
-        block = bottom
-        top_cand = sy0 + 40 + block // 2
-        # One text anchor across the sequence (round 3, 2026-11-02): every frame's kicker sets at the same top y, so a
-        # tap to the next frame keeps the eye in place (calm_center_y's per-frame choice set the hook 160-340 px lower
-        # for no narrative reason). The scrim and each line's measured halo hold the contrast on any photo.
-        cy = top_cand
-        top = max(sy0 + 30, min(cy - block // 2, text_floor - block))   # above the photo credit, when there is one
+        def lay_rows(body_lines: list[str]):
+            """(rows, sticker_at, pointer_rec, block, top): the frame's rows with these body lines, baselines relative
+            to the block's top, and the block's top at the sequence's one text anchor."""
+            rows: list[tuple[str, float, str, Any, Any, float, int]] = []   # (name, baseline, text, font, fill, track, dx)
+            y0 = cap_k + k_gap if kicker else 0
+            for name, yy, txt, f, fill, dx in t_rows:
+                rows.append((name, y0 + yy, txt, f, fill, 0, dx))
+            y = y0 + t_height
+            sticker_at = None
+            if sticker:   # the poll sticker's room, directly under the question (2026-11-02 round 2)
+                sticker_at = y + STORY_STICKER_GAP
+                y = sticker_at + sticker + STORY_STICKER_GAP - b_gap + cap_height(font_b)
+            title_base = y
+            for j, line in enumerate(body_lines):
+                y = title_base + b_gap + j * b_step
+                rows.append(("body", y, line, font_b, brand.BONE, 0, 0))
+            pointer_rec = None
+            if pointer:  # No arrow on the pointer (operator, 2026-10-28): the words say where to go.
+                pointer_rec = {"shown": True, "text": STORY_POINTER}
+                y += 96
+                # In bone (2026-11-01): gold is the frame's one first read (the title's second line); the kicker's
+                # gold rule and capitals are the brand's kicker, and a third gold line competed with both.
+                # Lane D cycle 4 (PL r1 + r2, converging): the pointer names the tap target every Story has, the
+                # account header that opens the profile where the Reel posted first (main posts a Story only once its
+                # Reel is published); "IN OUR NEW REEL" promised a link no sticker carried (the Story API posts none)
+                rows.append(("reel_pointer", y, STORY_POINTER, font_p, brand.BONE, font_p.size * 0.11, 0))
+            bottom = max([d.textbbox((x, yy), txt, font=f, anchor="ls")[3] for _, yy, txt, f, _, _, _ in rows]
+                         + ([sticker_at + sticker] if sticker else []))
+            block = bottom
+            # One text anchor across the sequence (round 3, 2026-11-02): every frame's kicker sets at the same top y,
+            # so a tap to the next frame keeps the eye in place (calm_center_y's per-frame choice set the hook 160-340
+            # px lower for no narrative reason). The scrim and each line's measured halo hold the contrast on any photo.
+            cy = sy0 + 40 + block // 2
+            top = max(sy0 + 30, min(cy - block // 2, text_floor - block))   # above the photo credit, when there is one
+            return rows, sticker_at, pointer_rec, block, top
+
+        def ink_foot(block: int, top: int) -> int:
+            """The copy's ink foot on the zoned frame: the text block, then the credit under it at its gap."""
+            return int(top + block + (STORY_CREDIT_GAP + len(c_drawn) * c_lead + 6 if credit["required"] else 8))
+        rows, sticker_at, pointer_rec, block, top = lay_rows(body_lines)
+        # Layout c8 round 6 (lander ruling on round 5, the Story copy budget): the zoned frame's copy has a budget,
+        # its ink foot at most STORY_INK_FOOT, so the photograph keeps the rows under it (story_copy_budget). The
+        # body is the copy that gives way, WHOLE (never cut at a word or a sentence, never set under its token):
+        # over the budget it is withheld from the frame and recorded (copy_budget); its text stays the slide's,
+        # fact-checked with it as before. The title, the kicker, the pointer and the credit are never cut.
+        budget = story_copy_budget(ink_foot(block, top), ink_foot(*lay_rows([])[3:]) if body_lines else None,
+                                   zoned=not asks_poll)
+        if budget["body"] == "withheld":
+            body_lines = []
+            rows, sticker_at, pointer_rec, block, top = lay_rows(body_lines)
         shade_rows, shade_block = rows, block
+        # Layout c8 round 3 (lander ruling L2, the zoned Story): the frame is drawn in SEPARATED ZONES by construction,
+        # an INK zone from the frame's top holding the text block and the credit (inside the Story safe box, at the
+        # sequence's one text anchor) and a PHOTO zone from the band edge to the frame's foot. Full-bleed stays only
+        # where the photograph's subject region is TRUSTED (ruling L1) and the text block and the credit both clear
+        # it (story_zone_plan). Recorded in lay.meta["zones"].
+        zone = story_zone_plan(photo, window, (x - 16, top - 8, x + max_w + 16, top + block + 8),
+                               (x - 16, x + (c_w if credit["required"] else 0) + 16),
+                               (len(c_drawn) * c_lead) if credit["required"] else 0,
+                               (sy1 - 10 - len(c_drawn) * c_lead) if credit["required"] else None,
+                               top + block + STORY_CREDIT_GAP)
+        if zone["mode"] == "zoned":
+            # round 5 (revised F4): the photograph stays full-bleed; the ink zone is laid on it before any text
+            base = story_zone_ground(base, zone)
+            d = ImageDraw.Draw(base)
+            top += zone["text_shift"]        # 0 for "copy_top"; "copy_bottom" ends the copy at the safe box's foot
+        if credit["required"] and zone["mode"] == "zoned":
+            # the credit sits in the ink zone directly under the text block (its "under_block" anchor), by construction
+            # off the photograph: recorded with the zone's subject (the photo zone's), on which it lies 0
+            from . import subject_region as _sr
+            c_top = zone["credit_top"]
+            c_h = len(c_drawn) * c_lead
+            placed = _sr.place("credit", [("under_block", (x - 16, c_top - 8, x + c_w + 16, c_top + c_h + 6))],
+                               zone["subject"], (sx0, sy0, sx1, sy1))
+            credit["placement"] = {k: placed[k] for k in ("anchor", "on_subject", "clear", "fallback", "region")}
+            credit["placement"].update(subject=placed["subject"], zone="ink")
+            credit_band(c_top)
+        elif credit["required"]:
+            # Layout c8 (subject-aware placement by construction): the credit's anchors in order, the foot of the
+            # Story box (its place since 2026-10-29) and directly under the text block; the first clear of the
+            # photograph's subject region is taken, else the kind's ruled fallback (join the text block: under it
+            # at the block gap, one composition, never a second box over the subject). The block itself is laid
+            # as before (text_floor keeps the foot's room), so its text and size never change.
+            from . import subject_region as _sr
+            c_h = len(c_drawn) * c_lead
+            foot_top = sy1 - 10 - c_h
+            under_top = min(foot_top, top + block + STORY_CREDIT_GAP)
+            fit_ = (window or {}).get("fit") or {}
+            subj = _sr.frame_subject(photo, (VIDEO_WIDTH, VIDEO_HEIGHT), (window or {}).get("centering", (0.5, 0.5)),
+                                     box=fit_.get("box") if fit_.get("moved") else None)
+            anchors = [(name, (x - 16, t - 8, x + c_w + 16, t + c_h + 6))
+                       for name, t in (("foot", foot_top), ("under_block", under_top))]
+            placed = _sr.place("credit", anchors, subj, (sx0, sy0, sx1, sy1))
+            chosen = "under_block" if placed["fallback"] == "join_text_block" else placed["anchor"]
+            c_top = dict((("foot", foot_top), ("under_block", under_top)))[chosen]
+            credit["placement"] = {k: placed[k] for k in ("anchor", "on_subject", "clear", "fallback", "region")}
+            credit["placement"].update(anchor=chosen, on_subject=next(r["on_subject"] for r in placed["tried"]
+                                                                       if r["anchor"] == chosen),
+                                       subject=placed["subject"])
+            credit_band(c_top)
         # Operator decision 2026-11-28 (the Story points to the Reel again): the pointer row is drawn, so the band
         # is laid for the drawn rows; the withheld-pointer 'ghost' room of 2026-11-26 is gone (opfb stream).
         extra = [tuple(credit["backing"])] if credit.get("backing") else []
         if formed:   # the block family: the kicker (drawn apart, above the rows) in the frame's main block, the credit
             extra = ([(kicker_ink_box(x, top + cap_k, kicker, font_k), tuple(colour_of("kicker.colour")[:3]), "main")]
                      if kicker else []) + credit_items
-        base, shaded_rows, ground = story_ground(base, d, shade_rows, x, top, shade_block, plain=extra,
-                                                 band_on=band_on)
+        if zone["mode"] == "zoned":
+            # Layout c8 review F7: the ink zone IS the text's known ground, the palette's ink token in one shade: no
+            # scrim and no block plate on it (a plate of another near-black floated inside the ink in the second
+            # palettes). Recorded in the ground's shape, at step 0.
+            from . import band_edge
+            need = band_edge.text_strength(base, [(d.textbbox((x + r[6], top + r[1]), r[2], font=r[3], anchor="ls"),
+                                                   r[4]) for r in shade_rows if r[2]], brand.INK)
+            ground = {"scrim_target": 0.0, "energy": 0.0, "gold_clash": 0.0, "gold_to_bone": False,
+                      "text_band": text_band_record(need, 0.0), "zone_ground": "ink"}
+            shaded_rows = shade_rows
+        else:
+            base, shaded_rows, ground = story_ground(base, d, shade_rows, x, top, shade_block, plain=extra,
+                                                     band_on=band_on)
         rows = shaded_rows
         lay.ground = ground
         im = base.convert("RGBA")
@@ -1947,6 +2238,7 @@ class MultiFormatGenerator:
                     **({"kickers": kickers} if kickers else {}),
                     "body_source": " ".join(body.split()), "body_drawn": " ".join(body_lines),
                     "body_px": font_b.size, "body_lines": len(body_lines),
+                    "copy_budget": budget,
                     # freeze cycle 5 (review D2): the line-break violations left in the body lines this frame drew
                     **({"line_faults": _story_faults} if _story_faults else {}),
                     "title_px": size, "story_title_px": story_px, "window": window, "title_measure": title_w[0], "story_size_off": size != t_size,
@@ -1956,6 +2248,19 @@ class MultiFormatGenerator:
                     "ground": ground,
                     **({"pointer": pointer_rec} if pointer_rec else {}),
                     **({"hero_figure": hero["number"]} if hero else {})}
+        lay.meta["zones"] = {k: v for k, v in zone.items() if k != "subject"}
+        try:   # the panel's layout record (ruling V1): the subject region through the frame's photo window
+            from . import subject_region as _sr
+            if zone["mode"] == "zoned":
+                subj_w = zone["subject"]
+            else:
+                fit_w = (window or {}).get("fit") or {}
+                subj_w = _sr.frame_subject(photo, (VIDEO_WIDTH, VIDEO_HEIGHT),
+                                           (window or {}).get("centering", (0.5, 0.5)),
+                                           box=fit_w.get("box") if fit_w.get("moved") else None)
+            lay.meta["layout_record"] = _sr.layout_record(subj_w, (VIDEO_WIDTH, VIDEO_HEIGHT), lay.elements, photo)
+        except Exception as e:  # noqa: BLE001  a record, never a reason to lose the frame
+            lay.meta["layout_record"] = {"error": f"{type(e).__name__}: {e}"[:200]}
         return base, lay
 
     # 4:5 is the tallest ratio Meta's content-publishing API accepts for feed images (4:5 to 1.91:1);
@@ -2256,6 +2561,9 @@ class MultiFormatGenerator:
     # drops out whole rather than half cut. IG_COUNTER is checked on every slide (still_layout `protected`), so
     # nothing we draw ever lands under the counter.
     HEADER_Y = 70
+    MASTHEAD_BAND = True        # layout c8 L3: an ink header band behind the masthead on a ground not measured calm
+    MASTHEAD_BAND_FADE = 48     # design px under the masthead's box over which the band fades into the photograph
+    MASTHEAD_DELIVERED_MIN = 4.5  # the mark's ratio after the platform re-encode a calm strip must give (else the band)
     # Lane D cycle 3 (lander rulings, peer evidence evidence/peers/fb_feed/peer_01.png): Facebook shows the posted
     # photos as a collage of centre squares (FACEBOOK_COLLAGE), and peers brand the collage once. The Facebook cover's
     # masthead sits inside its centre square, FB_HEADER_INSET under its top (FB_SQUARE_TOP: (1350 - 1080) / 2 design
@@ -2330,6 +2638,11 @@ class MultiFormatGenerator:
             return im, bottom
         low = max(d.textbbox((x + r.get("x", 0), r["y"]), r["text"], font=r["font"], anchor="ls")[3] for r in drawn)
         off = bottom - low
+        if getattr(_render_state, "probe", None) is not None:
+            # layout c8 (_photo_ground): the stack's highest ink, measured, nothing drawn and nothing recorded
+            _render_state.probe = min(d.textbbox((x + r.get("x", 0), off + r["y"]), r["text"], font=r["font"],
+                                                 anchor="ls")[1] for r in drawn)
+            return im, _render_state.probe
         by_name: dict[str, list] = {}
         for r in drawn:
             if r.get("kicker"):
@@ -2856,7 +3169,7 @@ class MultiFormatGenerator:
                     return rows, short
                 low = max(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[3] for r in drawn)
                 high = min(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[1] for r in drawn)
-                if bottom - (low - high) >= px(self.KEY_TOP):
+                if bottom - (low - high) >= max(px(self.KEY_TOP), getattr(_render_state, "key_floor", None) or 0):
                     return rows, short
             log.warning("Carousel slide text taller than the key area at its smallest scale: %.60s", heading)
             return rows, short
@@ -2938,7 +3251,127 @@ class MultiFormatGenerator:
             lay.meta["heading"] = form.as_record()   # the engine's form, as drawn (tests hold drawn == engine)
         return im.convert("RGB")
 
-    def _split_ground(self, photo: Path, cw: int, chh: int, photo2: Path = None) -> Image.Image:
+    # Design freeze cycle 8, stream LAYOUT (lander ruling R2): a full-bleed archetype's photograph carries the type only
+    # when its subject region is TRUSTED (subject_region.trusted: a reviewed or accepted box) and lies clear of the
+    # stack; otherwise the slide is drawn in SEPARATED ZONES, by construction: the photograph above the band edge (the
+    # split slides' own photo height, so every photo-and-ink slide of a deck has one band edge) and the stack on the
+    # ink below it, never over the picture. When the stack (after its own scale ladder) reaches above that edge, the
+    # ONE ruled fallback: the photo zone ends ZONE_GAP above the stack's top ink (recorded "photo_zone_shrunk").
+    # The band edge is quantised: the split height, or ZONE_STEP lower when the stack's top leaves that room.
+    ZONE_GAP = 24            # design px between the band edge and the stack's highest ink (the fallback's air)
+    ZONE_MIN = 420           # design px: the shortest photo zone the fallback may leave
+    ZONE_STEP = 135          # design px: the band's second position, this far under the first (two band tops, CD3)
+    HELD_FADE = 90           # design px over the photo zone's foot the held subject keeps clear of (the band's fade)
+    # Layout c8 round 8 (lander ruling on round 7, Gol Gumbaz 1793278143 s02): the archetypes whose stack lies outside
+    # the content slides' shared kicker and heading lines, so it takes its own scale ladder down to clear the band
+    # edge before the zone is shrunk (the closing question, and the figure slide's bottom-aligned figure lockup).
+    ZONE_LADDER = ("debate", "colossal_stat")
+    # design px between a SPLIT slide's photograph foot and its stack's top ink: none. The split's fade lies above its
+    # foot, so a stack under the foot stands on INK; the deck's content lines sit 9-25 canvas px under the 675 split
+    # on the real two-line frames (Richat 1793272675 s05: 25), so ZONE_GAP there would move every such slide's band
+    # edge off the deck's two band tops (CD3) for no subject gain (the recorded subject ends at the foot).
+    SPLIT_GAP = 0
+
+    def _stack_probe(self, text, cw: int, chh: int):
+        """probe(floor=None): the stack's highest ink as `text(im, lay, full)` would draw it with the key floor
+        `floor` (_stack measures it; nothing is drawn and nothing recorded)."""
+        def probe(floor=None) -> int:
+            _render_state.probe = chh          # the stack is measured, not drawn (_stack)
+            _render_state.key_floor = floor
+            try:
+                text(Image.new("RGB", (cw, chh), brand.INK2), None, False)
+                return int(_render_state.probe)
+            finally:
+                _render_state.probe = None
+                _render_state.key_floor = None
+        return probe
+
+    def _zone_edge(self, archetype: str, ph: int, top: int, probe, zone: dict[str, Any], px,
+                   step: bool = True, gap: int | None = None) -> tuple[int, int | None, str | None]:
+        """(band edge, key floor, fallback) of a photo zone over a stack whose top ink is `top`: the first band
+        position `ph`; ZONE_STEP lower when `step` and the stack leaves that room; when the stack reaches above it, a
+        ZONE_LADDER archetype's own scale ladder down to clear it (the key floor, re-probed), and else the ONE ruled
+        fallback, the zone ending ZONE_GAP above the stack's top ink ("photo_zone_shrunk"). `gap`: that air in
+        design px (default ZONE_GAP)."""
+        fallback, floor = None, None
+        g = px(self.ZONE_GAP if gap is None else gap)
+        if step and top - g >= ph + px(self.ZONE_STEP):
+            ph += px(self.ZONE_STEP)       # the band's second (lower) position: a short stack gives the photo more
+        elif top - g < ph:
+            # review F5 (two band tops by construction): a stack outside the content slides' shared kicker line
+            # (ZONE_LADDER) takes its own scale ladder down until it clears the first position; a content slide keeps
+            # the deck's kicker and heading lines (round 7, F3) and, like a laddered stack that cannot clear at its
+            # smallest scale, shrinks the zone (recorded "photo_zone_shrunk", counted)
+            if archetype in self.ZONE_LADDER:
+                floor = ph + g
+                top = probe(floor)
+                zone["stack_top"], zone["stack_ladder"] = top, True
+            if top - g < ph:
+                ph = max(px(self.ZONE_MIN), top - g)
+                fallback = "photo_zone_shrunk"
+        return ph, floor, fallback
+
+    def _split_zoned(self, photo: Path, archetype: str, cw: int, chh: int, text, lay=None,
+                     photo2: Path | None = None) -> Image.Image:
+        """Layout c8 round 8 (lander ruling on round 7: Gol Gumbaz 1793278143 s02's figure reached 155 px into the
+        photo zone): a split archetype's ground and stack (`text(im, lay, full)`) under the zone rule the full-bleed
+        archetypes' separated zones use (_zone_edge, with SPLIT_GAP), so the stack's top ink lies at or under the
+        photograph's foot by construction, and the photograph's subject, which ends at that foot, is never under
+        type. The split keeps its first band position (step=False: the split height every split slide has drawn
+        since before cycle 8). Recorded in lay.meta["zones"] (mode "split")."""
+        px = self._px(cw)
+        facebook = bool(getattr(_render_state, "facebook", False))
+        ph = px(self.SPLIT_PHOTO_H_FB if facebook else self.SPLIT_PHOTO_H)
+        probe = self._stack_probe(text, cw, chh)
+        top = probe()
+        zone = {"archetype": archetype, "stack_top": top}
+        ph, floor, fallback = self._zone_edge(archetype, ph, top, probe, zone, px, step=False, gap=self.SPLIT_GAP)
+        zone.update(mode="split", band_top=ph, fallback=fallback,
+                    reason="the stack clears the first band position" if floor is None and fallback is None
+                    else "the stack's own scale ladder clears the first band position" if fallback is None
+                    else "the stack reaches above the first band position")
+        if lay is not None:
+            lay.meta["zones"] = zone
+        _render_state.key_floor = floor
+        try:
+            return text(self._split_ground(photo, cw, chh, photo2, ph=ph), lay, False)
+        finally:
+            _render_state.key_floor = None
+
+    def _photo_ground(self, photo: Path, archetype: str, cw: int, chh: int, text, lay=None) -> Image.Image:
+        """The ground and the stack of a full-bleed archetype (cover, immersive, debate): `text(im, lay, full)` draws
+        the stack on `im`. Full-bleed (as before) when the photograph's subject region is trusted and clear of the
+        stack; else separated zones (_split_ground at the zone's height). Recorded in
+        lay.meta["zones"]."""
+        from . import subject_region as sr
+        px = self._px(cw)
+        view = (0, 0, cw, round(chh * self.PHOTO_VIEW[archetype]))
+        probe = self._stack_probe(text, cw, chh)
+        top = probe()
+        subj = sr.frame_subject(photo, (cw, chh))
+        rec = {k: subj.rec.get(k) for k in ("source", "confidence", "box")}
+        on = sr.share_of(subj, (0, top, cw, chh)) if top < chh else 0.0
+        facebook = bool(getattr(_render_state, "facebook", False))
+        ph = px(self.SPLIT_PHOTO_H_FB if facebook else self.SPLIT_PHOTO_H)
+        zone = {"archetype": archetype, "region": rec, "stack_top": top, "stack_on_subject": on}
+        if sr.trusted(subj.rec) and on <= sr.CLEAR_MAX:
+            zone.update(mode="full_bleed", reason="trusted subject region clear of the stack")
+            if lay is not None:
+                lay.meta["zones"] = zone
+            return text(self._fill(photo, (cw, chh), view=view), lay, True)
+        ph, floor, fallback = self._zone_edge(archetype, ph, top, probe, zone, px)
+        zone.update(mode="zoned", band_top=ph, fallback=fallback,
+                    reason=("subject region not trusted (" + str(rec["source"]) + ")") if not sr.trusted(subj.rec)
+                    else "trusted subject region under the stack")
+        if lay is not None:
+            lay.meta["zones"] = zone
+        _render_state.key_floor = floor
+        try:
+            return text(self._split_ground(photo, cw, chh, ph=ph), lay, False)
+        finally:
+            _render_state.key_floor = None
+
+    def _split_ground(self, photo: Path, cw: int, chh: int, photo2: Path = None, ph: int | None = None) -> Image.Image:
         """Photo over ink: the photo (or two, stacked) across the top, fading into the ink panel the text sits on.
         Cycle 0 round 7 (panel F8, F9): the fade is the band-edge token's (scrim -> band_edge.feather: its length
         grows with the luma step, so a bright ground is no lid), the same for one photo or two, ending where the
@@ -2946,19 +3379,83 @@ class MultiFormatGenerator:
         8 px gutter between two pictures of one subject read as a seam inside one composite picture)."""
         from .brand_system import tok
         px = self._px(cw)
-        ph = px(self.SPLIT_PHOTO_H_FB if getattr(_render_state, "facebook", False) else self.SPLIT_PHOTO_H)
+        if ph is None:
+            ph = px(self.SPLIT_PHOTO_H_FB if getattr(_render_state, "facebook", False) else self.SPLIT_PHOTO_H)
         im = Image.new("RGB", (cw, chh), brand.INK2)
         if photo2 is None:
-            im.paste(self._fill(photo, (cw, ph + px(150)), view=(0, 0, cw, ph)), (0, 0))
+            # layout c8 (R2, by construction): the photograph is drawn down to its view's foot only and fades out
+            # above it; the stack below stands on INK, never on the picture. Review F3 (round 4): the photo zone is
+            # SUBJECT-CENTRED (subject_region.held_window at the zone's own picture size, as drawn before): the
+            # photograph's subject region is centred between the masthead's band and the fade and held there as far
+            # as the picture's edges allow (the top-aligned crop had cut the Richat Eye out of the zone).
+            from . import subject_region as _sr
+            # the picture starts under the masthead's box (the mark always stands on the ink: a known ground by
+            # construction, never over the photograph's subject or a foreign object at its top)
+            mbox = getattr(_render_state, "masthead_box", None)
+            p_top = min(int(mbox[3]), ph // 3) if mbox else 0
+            k_top = p_top + (px(24) if mbox else 0)
+            # layout c8 round 5 (F3 by an enumerated construction set): two picture sizes, scored on the subject
+            # region's area left in the zone's clear rows (keep): "zone" (the zone's own covering size, r4) and
+            # "full" (the full-bleed slide's covering size, as the base drew it: a large subject keeps its size and
+            # runs on under the band's fade). The larger wins; a tie keeps "zone". Recorded in the window record.
+            keep = (0, k_top, cw, max(k_top + 1, ph - px(self.HELD_FADE)))
+            tried, held = [], None
+            for name, cover in (("zone", (cw, ph + px(150) - p_top)), ("full", (cw, chh))):
+                h_ = _sr.held_subject(photo, (0, p_top, cw, ph), keep, cover_to=cover)
+                if h_ is None:
+                    continue
+                sb = h_[0].box
+                area = 0.0 if sb is None else (max(0.0, min(sb[2], keep[2]) - max(sb[0], keep[0]))
+                                               * max(0.0, min(sb[3], keep[3]) - max(sb[1], keep[1])))
+                tried.append({"construction": name, "subject_px": int(area)})
+                if held is None or area > tried[0]["subject_px"]:
+                    held = h_
+                    tried[-1]["picked"] = True
+                    if len(tried) > 1:
+                        tried[0].pop("picked", None)
+            if held is None:
+                im.paste(self._fill(photo, (cw, ph + px(150)), view=(0, 0, cw, ph)).crop((0, 0, cw, ph)), (0, 0))
+            else:
+                subj, st, clean = held
+                _sr.held_paste(im, clean, (0, p_top, cw, ph), st)
+                _render_state.held_subject = subj
+                rec_w = getattr(_render_state, "window_rec", None)
+                if rec_w is not None:     # the slide's window record (freeze cycle 5), the held window's own form
+                    rec_w.append({"photo": Path(photo).name, "size": [cw, ph], "held": [round(v, 4) for v in st],
+                                  "constructions": tried,
+                                  "crop": [round(v, 4) for v in subj.crop],
+                                  "fit": {"fit": True, "problems": [], "matte": 0, "rule": "subject_held"}})
         else:
             # Two whole photographs with an ink gutter (2026-11-02 design review); the lower one runs on under the
             # band's fade as the single photo does, so the fade has room without eating its picture.
+            # Layout c8 round 5 (F3, the enumerated set's two-photo split): each photograph is SUBJECT-HELD in its own
+            # window (subject_region.held_window at the window's covering size), the lower one's subject clear of
+            # the band's fade (it had run on under the fade, and its subject was lost: Nazca FB s06).
+            from . import subject_region as _sr
             gutter = px(tok("plate.gutter"))
             half = (ph + px(40) - gutter) // 2
-            im.paste(self._fill(photo, (cw, half)), (0, 0))
-            im.paste(self._fill(photo2, (cw, ph + px(150) - half - gutter), top=False,
-                                view=(0, 0, cw, max(1, ph - half - gutter))), (0, half + gutter))
-        return scrim(im, ph + px(60), chh, feather=px(40 if photo2 is not None else 180), target=0.0, cap=1.0,
+            low = max(1, ph - half - gutter)
+            fade = px(40)
+            wins = [(photo, (0, 0, cw, half), (0, 0, cw, half)),
+                    (photo2, (0, half + gutter, cw, ph), (0, half + gutter, cw, max(half + gutter + 1, ph - fade)))]
+            rec_w = getattr(_render_state, "window_rec", None)
+            for k, (p_, box, keep) in enumerate(wins):
+                held = _sr.held_subject(p_, box, keep, cover_to=(box[2] - box[0], box[3] - box[1]))
+                if held is None:
+                    if k == 0:
+                        im.paste(self._fill(p_, (cw, half)), (0, 0))
+                    else:
+                        im.paste(self._fill(p_, (cw, ph + px(150) - half - gutter), top=False,
+                                            view=(0, 0, cw, low)).crop((0, 0, cw, low)), (0, half + gutter))
+                    continue
+                _sr.held_paste(im, held[2], box, held[1])
+                if rec_w is not None:
+                    rec_w.append({"photo": Path(p_).name, "size": [box[2] - box[0], box[3] - box[1]],
+                                  "out_box": list(box), "held": [round(v, 4) for v in held[1]],
+                                  "crop": [round(v, 4) for v in held[0].crop], "construction": "split_held",
+                                  "fit": {"fit": True, "problems": [], "matte": 0, "rule": "subject_held"}})
+        _render_state.drawn_view = ph       # the photograph's foot on this slide (the layout record clips to it)
+        return scrim(im, ph, chh, feather=px(40 if photo2 is not None else 180), target=0.0, cap=1.0,
                      floor=1.0, colour=brand.INK2)
 
     def _render_cover(self, photo: Path, card: dict[str, Any], cw: int, chh: int,
@@ -2967,35 +3464,42 @@ class MultiFormatGenerator:
         Facebook copy the cover is the collage's tall 2:3 hero tile, which shows the slide's centre 2:3 (x 120-1320 at
         1440): its text column is FB_COVER_MARGIN in from each side, so no letter is cut (round 4, 2026-11-02:
         "THE EYE OF" lost its T, the body its first letters)."""
-        im = self._fill(photo, (cw, chh), view=(0, 0, cw, round(chh * self.PHOTO_VIEW["cover"])))
-        facebook = bool(getattr(_render_state, "facebook", False))
-        return self._slide_text(im, lay, cw, chh, card["heading"].upper(), card["body"], two_tone=True, tight=tight,
-                                b_lines=3, h_spec=(150, 72), margin=self.FB_COVER_MARGIN if self._fb_cover_inset() else None)
+        def text(im, lay_, full):
+            return self._slide_text(im, lay_, cw, chh, card["heading"].upper(), card["body"], two_tone=True,
+                                    tight=tight, b_lines=3, h_spec=(150, 72), full=full,
+                                    margin=self.FB_COVER_MARGIN if self._fb_cover_inset() else None)
+        return self._photo_ground(photo, "cover", cw, chh, text, lay)
 
     def _render_immersive(self, photo: Path, card: dict[str, Any], index: int, cw: int, chh: int,
                           lay=None, tight: bool = False) -> Image.Image:
         """Full-bleed photograph, the stack over an ink gradient at its foot."""
-        im = self._fill(photo, (cw, chh), view=(0, 0, cw, round(chh * self.PHOTO_VIEW["immersive"])))
         tag = self._tag(self._get_card_category(card, "immersive"), index)
-        return self._slide_text(im, lay, cw, chh, card["heading"].upper(), card["body"], kicker=tag, tight=tight,
-                                two_tone="wrap", h_spec=(112, 60), content=True)
+
+        def text(im, lay_, full):
+            return self._slide_text(im, lay_, cw, chh, card["heading"].upper(), card["body"], kicker=tag, tight=tight,
+                                    two_tone="wrap", h_spec=(112, 60), content=True, full=full)
+        return self._photo_ground(photo, "immersive", cw, chh, text, lay)
 
     def _render_comparison(self, photo1: Path, photo2: Path, card: dict[str, Any], index: int, cw: int, chh: int,
                            lay=None, tight: bool = False) -> Image.Image:
         """Two photographs stacked over the ink panel. No "REF A // SURFACE CONTEXT" labels over them: every
         comparison slide said so, whatever it showed (platform audit, 2026-10-28)."""
-        im = self._split_ground(photo1, cw, chh, photo2)
         tag = self._tag(self._get_card_category(card, "comparison"), index)
-        return self._slide_text(im, lay, cw, chh, card["heading"].upper(), card["body"], kicker=tag, full=False,
-                                tight=tight, two_tone="wrap", b_lines=4, h_spec=(96, 56), content=True)
+
+        def text(im, lay_, full):
+            return self._slide_text(im, lay_, cw, chh, card["heading"].upper(), card["body"], kicker=tag, full=False,
+                                    tight=tight, two_tone="wrap", b_lines=4, h_spec=(96, 56), content=True)
+        return self._split_zoned(photo1, "comparison", cw, chh, text, lay, photo2)
 
     def _render_blueprint(self, photo: Path, card: dict[str, Any], index: int, cw: int, chh: int,
                           lay=None, tight: bool = False) -> Image.Image:
         """A structure slide: the split layout (the drafting grid it drew was decoration that said nothing)."""
-        im = self._split_ground(photo, cw, chh)
         tag = self._tag(self._get_card_category(card, "blueprint"), index)
-        return self._slide_text(im, lay, cw, chh, card["heading"].upper(), card["body"], kicker=tag, full=False,
-                                tight=tight, two_tone="wrap", b_lines=4, h_spec=(96, 56), content=True)
+
+        def text(im, lay_, full):
+            return self._slide_text(im, lay_, cw, chh, card["heading"].upper(), card["body"], kicker=tag, full=False,
+                                    tight=tight, two_tone="wrap", b_lines=4, h_spec=(96, 56), content=True)
+        return self._split_zoned(photo, "blueprint", cw, chh, text, lay)
 
     def _render_colossal_stat(self, photo: Path, card: dict[str, Any], index: int, cw: int, chh: int,
                               lay=None, tight: bool = False) -> Image.Image:
@@ -3008,7 +3512,6 @@ class MultiFormatGenerator:
         BY ARCHEOLOGICAL RECORD" pill (platform audit, 2026-10-28)."""
         from . import figures
         heading, body = card["heading"].upper(), card["body"]
-        im = self._split_ground(photo, cw, chh)
         fig = figures.stat_figure(body)
         # Lane D cycle 1 (carry-in 4): the figure is drawn whole WITH its era ("9500–9000 BCE", "ABOUT 2560 BC"),
         # the era in the unit's place and bone (src/figures.py: an era is never gold): round 8 drew it without
@@ -3037,8 +3540,11 @@ class MultiFormatGenerator:
             if stat:
                 lay.meta["stat"] = stat
         tag = self._tag(self._get_card_category(card, "colossal_stat"), index)
-        return self._slide_text(im, lay, cw, chh, heading, body, kicker=tag, stat=stat, full=False, tight=tight,
-                                b_lines=3, h_spec=(84, 52))   # its figure leads: bottom-aligned
+
+        def text(im, lay_, full):
+            return self._slide_text(im, lay_, cw, chh, heading, body, kicker=tag, stat=stat, full=False, tight=tight,
+                                    b_lines=3, h_spec=(84, 52))   # its figure leads: bottom-aligned
+        return self._split_zoned(photo, "colossal_stat", cw, chh, text, lay)
 
     def _render_debate(self, photo: Path, card: dict[str, Any], index: int, total: int, cw: int, chh: int, poll: dict[str, Any], f_small,
                        share: str = "", lay=None, tight: bool = False) -> Image.Image:
@@ -3046,10 +3552,9 @@ class MultiFormatGenerator:
         share-and-follow line (operator decision 2026-10-25) as a sentence under a short gold rule. No "TELL US IN
         THE COMMENTS" footer (operator decision 2026-10-29: a second ask beside the share line)."""
         px = self._px(cw)
-        im = self._fill(photo, (cw, chh), view=(0, 0, cw, round(chh * self.PHOTO_VIEW["debate"])))
         tag = self._tag(self._get_card_category(card, "debate"), index)
         width = cw - 2 * px(self.MARGIN)
-        d = ImageDraw.Draw(im)
+        d = ImageDraw.Draw(Image.new("RGB", (cw, chh), brand.INK2))   # measures the share line only
         rule = {}
 
         def with_share(rows, scale):
@@ -3074,9 +3579,12 @@ class MultiFormatGenerator:
 
         # Round 3 (2026-11-02): over a warm or gold photo the gold line has no hue contrast ("HIDDEN MARVELS" in gold
         # over the gold cave measured 4.88), so the stack sits on an ink lower band.
-        warm = warm_ground(im, (0, chh // 2, cw, chh))
-        im = self._slide_text(im, lay, cw, chh, card["heading"].upper(), card["body"], kicker=tag, two_tone=True,
-                              tight=tight, b_lines=3, h_spec=(112, 60), extra=with_share, deep=warm)
+        def text(im_, lay_, full):
+            warm = full and warm_ground(im_, (0, chh // 2, cw, chh))
+            return self._slide_text(im_, lay_, cw, chh, card["heading"].upper(), card["body"], kicker=tag,
+                                    two_tone=True, tight=tight, b_lines=3, h_spec=(112, 60), extra=with_share,
+                                    deep=warm, full=full)
+        im = self._photo_ground(photo, "debate", cw, chh, text, lay)
         share_box = next((e["box"] for e in (lay.elements if lay is not None else []) if e["name"] == "share"), None)
         if share_box and "y" in rule:
             # The gold rule: 6 design px tall, 96 wide, its own height above the share line's first cap.
@@ -3276,10 +3784,12 @@ class MultiFormatGenerator:
     def _render_editorial_split(self, photo: Path, card: dict[str, Any], index: int, cw: int, chh: int,
                                 lay=None, tight: bool = False) -> Image.Image:
         """Photo over ink, the stack on the ink panel."""
-        im = self._split_ground(photo, cw, chh)
         tag = self._tag(self._get_card_category(card, "editorial_split"), index)
-        return self._slide_text(im, lay, cw, chh, card["heading"].upper(), card["body"], kicker=tag, full=False,
-                                tight=tight, two_tone="wrap", b_lines=4, h_spec=(96, 56), content=True)
+
+        def text(im, lay_, full):
+            return self._slide_text(im, lay_, cw, chh, card["heading"].upper(), card["body"], kicker=tag, full=False,
+                                    tight=tight, two_tone="wrap", b_lines=4, h_spec=(96, 56), content=True)
+        return self._split_zoned(photo, "editorial_split", cw, chh, text, lay)
 
     @_holds_text_contrast
     def _render_carousel_slide(self, archetype: str, photo: Path, photo_next: Path, card: dict[str, Any], i: int,
@@ -3324,6 +3834,8 @@ class MultiFormatGenerator:
         _render_state.masthead_box = self._masthead_box(cw, bool(facebook), archetype,
                                                         inset=self._fb_cover_inset() and archetype == "cover")
         _render_state.window_rec = []
+        _render_state.drawn_view = None
+        _render_state.held_subject = None
         lay = Layout("carousel", (cw, chh), self._zone(cw, chh), tight=tight,
                      protected=[("instagram_counter", self._ig_counter(cw))])
         lay.plates = {}
@@ -3370,6 +3882,27 @@ class MultiFormatGenerator:
             if form is None:
                 form = masthead.hook_form(size, hook_row, x0)
         form = form or "line"
+        if not (facebook and archetype != "cover"):
+            # layout c8 round 3 (lander ruling L3): the masthead always stands on a KNOWN ground. When the photograph's
+            # strip under the mark is not measured calm (masthead_calm), a reserved INK header band is drawn across the
+            # slide's top behind it (the Nazca wing, the comparison slides' upper photograph); recorded.
+            mb = self._masthead_box(cw, bool(facebook), archetype,
+                                    inset=self._fb_cover_inset() and archetype == "cover", form=form)
+            calm = masthead_calm(im, mb)
+            if calm["calm"] and self.MASTHEAD_BAND:
+                # a calm strip is a known ground only where the mark reads there after the platform re-encode
+                # (Richat s03: calm and bright, 4.04 delivered): a trial mark, measured as delivered
+                trial = masthead.draw(im.convert("RGB"), x0, base, size, reach=base + px(300),
+                                      max_width=cw - px(280) - x0, form=form)
+                delivered = masthead.platform_contrast(trial)
+                calm["delivered"] = delivered
+                if delivered is not None and delivered < self.MASTHEAD_DELIVERED_MIN:
+                    calm["calm"], calm["why"] = False, "the mark reads under MASTHEAD_DELIVERED_MIN after re-encode"
+            if not calm["calm"] and self.MASTHEAD_BAND:
+                im = header_band(im, mb[3], px(self.MASTHEAD_BAND_FADE))
+            if isinstance(getattr(lay, "meta", None), dict):
+                lay.meta["masthead_ground"] = {**calm, "band": (not calm["calm"]) and self.MASTHEAD_BAND,
+                                               "band_bottom": mb[3]}
         # its room: up to Instagram's counter region (cw - 280 design px), never past it and never clipped
         pre, line_base, line_reach = im, base, base + px(300)   # the ground before the mark; the one-line form's
         if facebook and archetype != "cover":
@@ -3427,6 +3960,26 @@ class MultiFormatGenerator:
             lay.meta["masthead"] = {k: v for k, v in mrec.items() if k != "box"}
         if strip and not facebook:
             im = swipe_strip(im, lay, strip)
+        if archetype != "diagram" and isinstance(getattr(lay, "meta", None), dict):
+            # the panel's layout record (ruling V1): the subject region through the window the photo was drawn in
+            try:
+                from . import subject_region as _sr
+                w0 = (lay.meta.get("windows") or [None])[0]
+                held = getattr(_render_state, "held_subject", None)
+                if held is not None or w0:
+                    if held is not None:      # the subject-held photo zone (review F3): its own window
+                        subj = held
+                    else:
+                        fit = w0.get("fit") or {}
+                        subj = _sr.frame_subject(photo, tuple(w0["size"]), tuple(w0.get("centering") or (0.5, 0.5)),
+                                                 box=fit.get("box") if fit.get("moved") else None)
+                    foot = getattr(_render_state, "drawn_view", None) or chh
+                    g = lay.meta.get("masthead_ground") or {}
+                    head = float(g["band_bottom"]) if g.get("band") else 0.0   # L3: no photograph under the band
+                    lay.meta["layout_record"] = _sr.layout_record(subj, (cw, chh), lay.elements, photo,
+                                                                  clip=(0, head, cw, foot))
+            except Exception as e:  # noqa: BLE001  a record, never a reason to lose the slide
+                lay.meta["layout_record"] = {"error": f"{type(e).__name__}: {e}"[:200]}
         return im, lay
 
     def generate_carousel_sequence(self, scene_images: list[Path], script_payload: dict[str, Any], output_dir: Path,

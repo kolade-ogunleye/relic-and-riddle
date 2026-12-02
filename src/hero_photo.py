@@ -99,20 +99,61 @@ def relevance(path: Path) -> tuple[int, float] | None:
     return None
 
 
-def fills_cover(path: Path) -> bool:
-    """Whether the photo can fill the Reel cover at full width (freeze cycle 5; src/photo_fitness.py): one of
-    cover_design.cover_windows takes a fit crop of it. A photo that cannot goes out in the contained window on INK, a
-    smaller picture in the profile grid: UNFIT_PENALTY, so a strong still that fills the cover is the hero instead.
-    True when the photo cannot be read here (score() has already returned None for it)."""
-    from . import photo_fitness as pf
-    from .cover_design import cover_windows
+def _drawn_source(path: Path):
+    """The hero as the cover draws it (photo_hygiene.clean_hero: without its caption or label strip) and its trusted
+    subject focus re-expressed on that picture (subject_region.placement_focus: a reviewed box by default), or None."""
+    from .image_presentation import full_image
+    from .photo_hygiene import clean_hero
+    from .subject_region import placement_focus
+    with Image.open(path) as im:
+        src = ImageOps.exif_transpose(im).convert("RGB")
+    src.info["essential_full_image"] = full_image(Path(path))
+    return clean_hero(src, placement_focus(Path(path)))
+
+
+def fills_cover(path: Path, judged: bool = True) -> bool:
+    """Whether the photo fills the Reel cover at full width (freeze cycle 5; src/photo_fitness.py), judged on the
+    photograph AS DRAWN (layout c8 review F2: after clean_hero) by the cover's own ladder (cover_design._filled).
+    `judged` (the pick's question, review F1): a portrait photograph without a trusted subject box never counts as
+    filling, since only a central stand-in would say where its subject is; `judged=False` answers what the cover
+    draws (it frames such a portrait about the central region). A photo that cannot fill goes out in the contained
+    window on INK: UNFIT_PENALTY. True when the photo cannot be read here (score() has already returned None)."""
+    from .cover_design import COVER_TYPE_TOP, _filled
     try:
-        a = pf.analysis_of(Path(path))
-        if a.focus is None and a.size[1] > a.size[0]:   # cover_design._filled: an unreviewed portrait stays whole
+        src, focus = _drawn_source(Path(path))
+        if judged and focus is None and src.size[1] > src.size[0]:
             return False
-        return any(pf.place(Path(path), window)["fit"] for _mode, window in cover_windows())
+        return _filled(src, focus, COVER_TYPE_TOP, None) is not None
     except (OSError, ValueError):
         return True
+
+
+def drawn_subject_area(path: Path) -> float | None:
+    """The trusted subject's area as the Reel cover draws it (px on the 1080x1920 canvas): through the full-width
+    crop when the photo fills (cover_design._filled's composition), else through the contained window above the
+    type. None without a trusted subject box (review F1: never a central stand-in)."""
+    from .cover_design import COVER_TYPE_TOP, _filled
+
+    class _Lay:
+        meta: dict = {}
+    try:
+        src, focus = _drawn_source(Path(path))
+    except (OSError, ValueError):
+        return None
+    if focus is None:
+        return None
+    sw, sh = src.size
+    fx0, fy0, fx1, fy1 = focus["focus_box"]
+    lay = _Lay()
+    lay.meta = {}
+    if _filled(src, focus, COVER_TYPE_TOP, lay) is not None and lay.meta.get("composition"):
+        bx0, by0, bx1, by1 = lay.meta["composition"]["source_box"]
+        k = 1080 / max(1e-9, bx1 - bx0)
+        ix = max(0.0, min(fx1 * sw, bx1) - max(fx0 * sw, bx0))
+        iy = max(0.0, min(fy1 * sh, by1) - max(fy0 * sh, by0))
+        return ix * iy * k * k
+    k = min(1080 / sw, COVER_TYPE_TOP / sh)
+    return (fx1 - fx0) * sw * (fy1 - fy0) * sh * k * k
 
 
 def toneless(path: Path) -> bool:
@@ -156,6 +197,22 @@ def pick(scene_media: list[Path], strong_stems: set | None = None) -> Path:
         return gain if gain >= SWITCH_MARGIN else None
 
     wins = {p: g for p in raw if p != first and (g := beats(p)) is not None}
+    if not wins and not fills_cover(first):
+        # Design freeze cycle 8, stream LAYOUT (lander ruling R3, amended by the review's F1): a first still the Reel
+        # cover can only show as the contained inset gives way, with no margin, to a strong still of the run's own pool
+        # that FILLS the cover, of relevance known and at least the first's, ONLY where both carry a trusted subject
+        # box and the candidate's subject, as the cover draws it, is at least as large as the first's (relevance says
+        # a photo is about the topic, not that the cover shows it: the Richat Eye had given way to an orbital view
+        # where the Eye is a speck). No trusted box: the storyboard's hero stays.
+        first_area = drawn_subject_area(first)
+        filling = [] if first_area is None else [
+            p for p in raw if p != first and rel[p] is not None and rel[first] is not None and rel[p] >= rel[first]
+            and fills_cover(p) and (drawn_subject_area(p) or 0.0) >= first_area]
+        if filling:
+            best = max(filling, key=lambda p: (rel[p], fit.get(p, raw[p])))
+            log.info("Hero photo: %s over the first still %s (the first is contained on the Reel cover; this one "
+                     "fills it with its subject at least as large).", best.name, first.name)
+            return best
     if not wins:
         return first
     best = max(wins, key=lambda p: wins[p])

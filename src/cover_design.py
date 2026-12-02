@@ -725,18 +725,21 @@ def _filled(source, focus, top, lay):
     if focus:
         fx0, fy0, fx1, fy1 = focus["focus_box"]
         fbox = (fx0 * sw, fy0 * sh, fx1 * sw, fy1 * sh)
+    region_focus = None
     if fbox is None and sh > sw:
-        # An unreviewed PORTRAIT photograph stays whole (review of cycle 5, B2): a full-width crop of it keeps a
-        # band of its height, and nothing says which band holds the subject (the Memnon statue's head and chest
-        # fell above the profile tile; a pillar's capital and a temple's tower were cut). Until a reviewed subject
-        # box exists for it, the cover takes the contained window on INK: the photograph once, whole.
-        if lay is not None:
-            lay.meta["photo_fit"] = {"fit": False, "tried": [], "layout": "contain",
-                                     "reason": "the Reel cover's full-width photograph: an unreviewed portrait "
-                                               "photograph is shown whole (no subject box to crop it by; rule: "
-                                               "a photograph is fit for the window it is put in, "
-                                               "src/photo_fitness.py)"}
-        return None
+        # An unreviewed PORTRAIT photograph (review of cycle 5, B2: a full-width crop keeps a band of its height, and
+        # nothing said which band holds the subject; it stood contained, the small inset on INK panel 9 flagged on
+        # the bright Aswan and near-white Antikythera covers). Layout c8: the photograph's subject REGION says it
+        # (subject_region: reviewed or accepted box, else the conservative central region, the labelled subjects'
+        # median extent). The ladder judges each full-width window with the region as its subject, held whole
+        # (SUBJECT_WHOLE) in the window's hold: where it fits, the photograph runs edge to edge and the type stands
+        # on its known ground (the INK field of photo_over_ink, or full_bleed's shade); where it does not, the
+        # cover stays contained, recorded.
+        from . import subject_region as _sr
+        rec_r = _sr.central()
+        rb = rec_r["box"]
+        fbox = (rb[0] * sw, rb[1] * sh, rb[2] * sw, rb[3] * sh)
+        region_focus = {k: rec_r[k] for k in ("source", "confidence", "box")}
     analysis = pf.analyse(src, fbox)
     foot = min(1920, int(top) - COVER_INK_CLEAR)
     tried = []
@@ -749,7 +752,8 @@ def _filled(source, focus, top, lay):
     else:
         if lay is not None:
             lay.meta["photo_fit"] = {"fit": False, "tried": tried, "layout": "contain",
-                                     "reason": pf.reason(tried[-1], "the Reel cover's full-width photograph")}
+                                     "reason": pf.reason(tried[-1], "the Reel cover's full-width photograph"),
+                                     **({"subject_region": region_focus} if region_focus else {})}
         return None
     im = Image.new("RGBA", (1080, 1920), brand.INK + (255,))
     im.paste(pf.crop(src, rec["box"], size).convert("RGBA"), (0, 0))
@@ -758,11 +762,12 @@ def _filled(source, focus, top, lay):
     bx0, by0, bx1, by1 = rec["box"]
     k = size[0] / (bx1 - bx0)
     if lay is not None:
-        lay.meta["photo_fit"] = {"fit": True, "layout": mode, "tried": tried}
+        lay.meta["photo_fit"] = {"fit": True, "layout": mode, "tried": tried,
+                                 **({"subject_region": region_focus} if region_focus else {})}
         comp = {"version": DESIGN_VERSION, "mode": mode, "source_size": [sw, sh],
                 "source_box": [round(v, 1) for v in rec["box"]], "image_box": [0, 0, size[0], size[1]],
                 "upscale": rec["upscale"], "source_coverage": 1.0, "full_width": True}
-        if fbox is not None:
+        if fbox is not None and region_focus is None:
             protected = [max(0, math.floor((fbox[0] - bx0) * k)), max(0, math.floor((fbox[1] - by0) * k)),
                          min(size[0], math.ceil((fbox[2] - bx0) * k)), min(size[1], math.ceil((fbox[3] - by0) * k))]
             if rec.get("held", 1.0) < pf.FOCUS_KEEP and window.hold is not None:

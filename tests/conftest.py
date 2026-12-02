@@ -428,10 +428,22 @@ KNOWN_FAILURES = {
 }
 
 
+# Of those, the ones that fail only after another test in the same worker leaves geo.marine_polygons cached on a
+# synthetic MARINE_FILE ("KeyError: 'Sea of Marmara'", "no water named {}" in run 46824073365) and pass alone or
+# in another order (XPASS in run 46844653402): not strict, so the shard plan's order does not decide the check.
+# The polluting test is maps16 round 6's to find; then these return to strict.
+ORDER_DEPENDENT = {
+    "tests/test_round11_review_2026_11_04.py::test_lalibela_names_the_red_sea_and_the_gulf_of_aden_each_on_its_side",
+    "tests/test_round12_review_2026_11_04.py::test_the_smaller_seas_are_loaded_and_ranked_minor",
+    "tests/test_round12_review_2026_11_04.py::test_the_water_at_the_site_is_named_first",
+}
+
+
 def pytest_collection_modifyitems(config, items):
     for item in items:
         if item.nodeid in KNOWN_FAILURES:
-            item.add_marker(pytest.mark.xfail(strict=True, reason="maps16 round 6 (RULINGS-wave1)"))
+            strict = item.nodeid not in ORDER_DEPENDENT
+            item.add_marker(pytest.mark.xfail(strict=strict, reason="maps16 round 6 (RULINGS-wave1)"))
 
 
 def pytest_configure(config):

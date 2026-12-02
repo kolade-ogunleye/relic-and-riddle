@@ -738,6 +738,7 @@ SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "youtube_thumbnail:_lockup.width_at": "B",
     "youtube_thumbnail:mast_size_rule": "B",       # freeze c6 M4: the mark's one size, its feed capitals recorded
     "youtube_thumbnail:_qual_font": "B",
+    "youtube_thumbnail:_qual_px": "B",             # captype c8 r8: the qualifier's display_m step (role_sizes)
     "youtube_thumbnail:_render": "B",
     "youtube_thumbnail:_figure_fonts": "B",        # cycle 0 round 8: the figure and unit held at their feed floors
     "youtube_thumbnail:_title_form": "B",          # cycle 0 round 8 (ruling 7): the figure title's ladder + two-line tier

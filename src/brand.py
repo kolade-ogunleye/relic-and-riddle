@@ -571,6 +571,11 @@ def caption_dim_target() -> float:
 # a palette whose bone sits near the bar (a bone at 6:1 on the plate would leave dim and bone 1.09 apart).
 CAPTION_DIM_STEP_MIN = 2.0
 
+# The least perceptible margin (dE00) by which the accent must change more than a plain word as it is spoken: dE00
+# GOLD-dim >= BONE-dim + CAPTION_DIM_ACCENT_MARGIN (captype c8 round 9, lander ruling on round 8: "a margin of 0.016
+# dE00 is a pass by rounding, not by construction"; 1.0 dE00 is about one just-noticeable difference).
+CAPTION_DIM_ACCENT_MARGIN = 1.0
+
 
 def caption_plate_ground(cfg: "BrandConfig | None" = None) -> RGB:
     """The caption plate as the viewer sees it at its worst: the palette's INK at config.COL_BACK's alpha composited
@@ -610,13 +615,19 @@ def caption_dim_record(cfg: "BrandConfig | None" = None) -> dict[str, Any]:
     # luminance (its contrast on the plate kept) by the least CAPTION_DIM_STEP that makes the accent change at least as
     # much as a plain word (dE00 GOLD-dim >= BONE-dim); a palette that holds the rule already is untouched (the
     # default: 25.9 >= 21.1). Only a palette that no grey up to the neutral one separates is refused (problems below).
+    # Round 9 (lander ruling on round 8): "at least as much" is by CAPTION_DIM_ACCENT_MARGIN, a perceptible margin, not
+    # a tie: the second palettes' dim moves 0.44 -> 0.73 of the way to grey (margin 0.016 -> 1.10 dE00); the default
+    # (margin 4.8) and the third test brand (7.6) are untouched.
+    def separated(c: RGB) -> bool:
+        return delta_e2000(gold, c) >= delta_e2000(bone, c) + CAPTION_DIM_ACCENT_MARGIN
+
     neutral = 0.0
-    if best is not None and delta_e2000(gold, rgb) < delta_e2000(bone, rgb):
+    if best is not None and not separated(rgb):
         grey = _grey_of(rgb)
         for k in range(1, n + 1):
             t = k * CAPTION_DIM_STEP
             c = tuple(round(v * (1 - t) + g * t) for v, g in zip(rgb, grey))
-            if _ratio(c, plate) + 1e-12 >= target and delta_e2000(gold, c) >= delta_e2000(bone, c):
+            if _ratio(c, plate) + 1e-12 >= target and separated(c):
                 rgb, neutral = c, t
                 break
     return {"rgb": tuple(rgb), "from": CAPTION_DIM_FROM, "step": round(best_s or 0.0, 4),
@@ -651,10 +662,11 @@ def caption_dim_problems(cfg: "BrandConfig") -> list[str]:
     elif r["bone_over_dim"] < CAPTION_DIM_STEP_MIN:
         out.append(f"caption dim {r['rgb']}: spoken BONE stands {r['bone_over_dim']:.2f}:1 above it, under "
                    f"{CAPTION_DIM_STEP_MIN}:1 (spoken and unspoken words would not read apart)")
-    elif r["de_gold_dim"] < r["de_bone_dim"]:
-        out.append(f"caption dim {r['rgb']}: the accent (GOLD {cfg.colour('GOLD')}) changes by dE00 {r['de_gold_dim']:.1f} "
-                   f"as it is spoken, less than a plain word (BONE, dE00 {r['de_bone_dim']:.1f}): an accent word would "
-                   "read apart from the words still to come less than any other word (lander ruling 2026-11-28)")
+    elif r["de_gold_dim"] < r["de_bone_dim"] + CAPTION_DIM_ACCENT_MARGIN:
+        out.append(f"caption dim {r['rgb']}: the accent (GOLD {cfg.colour('GOLD')}) changes by dE00 {r['de_gold_dim']:.2f} "
+                   f"as it is spoken, not {CAPTION_DIM_ACCENT_MARGIN} more than a plain word (BONE, dE00 "
+                   f"{r['de_bone_dim']:.2f}): an accent word would not read apart from the words still to come more "
+                   "than any other word (lander ruling 2026-11-28; margin: ruling on captype c8 round 8)")
     return out
 
 

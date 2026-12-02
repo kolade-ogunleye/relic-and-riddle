@@ -282,6 +282,8 @@ jobs:
           uv export --locked --all-groups --no-emit-project --format requirements-txt -o "$env:RUNNER_TEMP/locked.txt"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           pip install --require-hashes -r "$env:RUNNER_TEMP/locked.txt"
+      # The one deselected test draws a card with Pillow's raqm layout, which needs a FriBiDi DLL this image lacks
+      # (the Linux shards run it).
       - name: Windows paths and the suites that run through them
         run: >-
           python -m pytest -q -n 4
@@ -290,6 +292,7 @@ jobs:
           tests/test_onedrive_backup.py tests/test_qf72_backup_freshness.py tests/test_publication_recovery.py
           tests/test_qf93_directml_device.py tests/test_qf09_lockfile.py tests/test_maintenance.py
           tests/test_production_reset.py
+          --deselect tests/test_backup_recovery.py::test_restore_marker_blocks_runtime_and_direct_publishers
       - name: Windows launcher adapter tests
         working-directory: deployment/windows/runtime
         run: python -m unittest discover -s tests -p "test_*.py" -v

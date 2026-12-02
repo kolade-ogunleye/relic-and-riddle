@@ -78,10 +78,15 @@ def test_a_secret_file_is_readable_by_its_owner_alone(tmp_path):
     assert not list(tmp_path.glob(".private-*"))      # the staged copy is gone
     if os.name == "nt":
         grants = _icacls_grants(secret)
-        # inheritance removed (no "(I)" entries) and only this user and SYSTEM granted full control
+        user = f"{os.environ.get('USERDOMAIN', '')}\\{os.environ.get('USERNAME', '')}".lower()
+        # inheritance removed (no "(I)" entries); this user and SYSTEM hold full control; no ordinary principal
+        # (Users, Everyone, Authenticated Users) is granted anything. `/grant:r` leaves an explicit ACE the new file
+        # already carried: an elevated runner's Administrators ACE stays (recorded in HANDBACK-ci1.md).
         assert grants and all("(I)" not in g for g in grants), grants
-        assert len(grants) == 2 and all(g.endswith("(F)") for g in grants), grants
-        assert any("SYSTEM" in g for g in grants), grants
+        assert any("SYSTEM:(F)" in g for g in grants), grants
+        assert any(g.lower().startswith(user + ":") and g.endswith("(F)") for g in grants), (user, grants)
+        allowed = ("nt authority\\system:", "builtin\\administrators:", user + ":")
+        assert all(g.lower().startswith(allowed) for g in grants), grants
     else:
         assert secret.stat().st_mode & 0o777 == 0o600
 

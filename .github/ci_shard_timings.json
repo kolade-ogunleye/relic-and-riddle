@@ -1,6 +1,6 @@
 {
  "suite": {
-  "skipped": 409,
+  "skipped": 410,
   "runs": [
    "45334404878",
    "45357943761"
@@ -1810,6 +1810,10 @@
   "tests/test_freeze_c7_maps.py": {
    "seconds": 300.0,
    "skipped": 4
+  },
+  "tests/test_maps16_round6b2_2026_12_02.py": {
+   "seconds": 12.0,
+   "skipped": 1
   }
  },
  "tests": {
@@ -3320,6 +3324,7 @@
   "tests/test_freeze_board_c3.py::test_run_loop_motion_reads_the_runs_own_record",
   "tests/test_freeze_board_c3.py::test_social_draws_only_what_production_delivers",
   "tests/test_freeze_board_c3.py::test_wide_end_screen_ground_says_what_it_is",
+  "tests/test_freeze_c7_maps.py::test_b3_odessa_black_sea_is_drawn_or_on_the_ledger",
   "tests/test_freeze_c7_maps.py::test_m1_nazca_every_label_holds_the_gate_on_its_delivered_views[size0]",
   "tests/test_freeze_c7_maps.py::test_m1_nazca_every_label_holds_the_gate_on_its_delivered_views[size1]",
   "tests/test_freeze_c7_maps.py::test_m5_rome_names_no_non_neighbour_on_frances_side",
@@ -3376,6 +3381,7 @@
   "tests/test_graphics.py::test_map_names_no_indeterminate_area_and_keeps_names_off_reserved_space",
   "tests/test_graphics.py::test_stored_coordinates_used_only_when_inside_the_country",
   "tests/test_integrity_gates.py::test_unesco_evidence_reaches_the_fact_sheet",
+  "tests/test_maps16_round6b2_2026_12_02.py::test_n5_seeded_a_name_the_final_base_draws_on_a_blocked_side_is_dropped_and_recorded",
   "tests/test_parallax.py::test_depth_map_is_normalised_and_image_sized",
   "tests/test_privacy_blur_2026_10_28.py::test_amber_room_mirror_box_is_not_blurred_when_the_verifier_refuses",
   "tests/test_privacy_blur_2026_10_28.py::test_roman_photo_19_head_and_body_boxes_blur_as_soft_heads",
@@ -3720,7 +3726,6 @@
   "tests/test_unesco_and_upgrades.py::test_control_discover_umore_and_duplicate_uadd",
   "tests/test_unesco_and_upgrades.py::test_discover_engineering_wonders",
   "tests/test_unesco_and_upgrades.py::test_discover_pagination_with_offset",
-  "tests/test_unesco_and_upgrades.py::test_unesco_matching_and_evidence",
-  "tests/test_freeze_c7_maps.py::test_b3_odessa_black_sea_is_drawn_or_on_the_ledger"
+  "tests/test_unesco_and_upgrades.py::test_unesco_matching_and_evidence"
  ]
 }

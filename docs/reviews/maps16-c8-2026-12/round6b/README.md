@@ -1,6 +1,6 @@
 # maps16 round 6b-1 (lander rulings on round 6a, items 0-2), 2026-12-02
 
-Tip 8aae9e8e (render code). Scratch and scripts: `C:\tmp\qf-scratch-c8\maps16\round6b\`.
+Tip 8aae9e8e (render code). Scratch and scripts: `the scratch folder qf-scratch-c8\maps16\round6b\`.
 
 ## Step 1: the 3 Amber route 16:9 "calm-stain" rows are the stops' own ink glyphs
 `amber_route_169_stain_crops.jpg` shows each crop three times, top to bottom: base, round 5, and round 5 with the

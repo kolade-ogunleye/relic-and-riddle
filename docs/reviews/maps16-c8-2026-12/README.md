@@ -2,7 +2,7 @@
 
 Base 1a29f7ac (claude/freeze-int6), tip 307c4de9 for every render below (render code frozen there; later commits are
 tests and docs). Dev corpus: every unique dev-run map input (27 maps) plus the Amber route, both ratios, poster
-only (the resting frame the gate judges), harness and measure scripts in C:\tmp\qf-scratch-c8\maps16\.
+only (the resting frame the gate judges), harness and measure scripts in the scratch folder qf-scratch-c8\maps16\.
 
 ## What changed
 - **A known ground under every map name** (`GroundCalm`, `on_known_ground`): under each name's glyphs, grown by the
@@ -79,11 +79,11 @@ the bar.
 ## Revert table (each guard reverted alone, its test run: `revert.py`, all 15 FAIL when reverted)
 known ground; dark lift bound; platform at its own size; 16:9 floor; scale air; plate holds the ring; J2 floor; sea
 drops recorded; no raised target; APPROX plate at the gate; check withholds at once; route home off its ground; route
-home drop recorded; site plate-once; per-stop keys. Table: C:\tmp\qf-scratch-c8\maps16\revert.json.
+home drop recorded; site plate-once; per-stop keys. Table: the scratch folder qf-scratch-c8\maps16\revert.json.
 
 ## Round 2 (rulings M1-M6, 2026-12-01)
 
-Render code 09781df4. Scripts in C:\tmp\qf-scratch-c8\maps16\round2\ (calib.py, calib2.py, kdiag.py, deliver2.py,
+Render code 09781df4. Scripts in the scratch folder qf-scratch-c8\maps16\round2\ (calib.py, calib2.py, kdiag.py, deliver2.py,
 revert2.py, compare.py).
 
 ### M1: the platform reading, calibrated
@@ -195,7 +195,7 @@ all 15 round-1 guards FAIL their test when reverted (proven). Round 2:
 
 ## Round 3 (review F1, F2, F3, F10; tip 72dcbf58, render code f65436f7)
 
-Scratch: `C:\tmp\qf-scratch-c8\maps16\round3\` (the reviewer's corpus, harness and measure, copied with paths only
+Scratch: `the scratch folder qf-scratch-c8\maps16\round3\` (the reviewer's corpus, harness and measure, copied with paths only
 changed; geo cache private). Corpus `corpus_r3`: 56 default renders, 7 second, 10 second-colours.
 
 **F3, root cause (proved before the fix).** An instrumented render (`dbg_harness.py`; its PNGs are byte-identical to

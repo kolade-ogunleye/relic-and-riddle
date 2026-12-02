@@ -1,7 +1,7 @@
 # maps16 round 6a (lander rulings on round 5v, items a, b, c), 2026-12-02
 
 Base 114d9d69, tip 071b707f (render code). Each pair is half size, base | tip, default palette. Scratch and scripts:
-`C:\tmp\qf-scratch-c8\maps16\round6a\`.
+`the scratch folder qf-scratch-c8\maps16\round6a\`.
 
 ## What changed
 - **(a) Microstates** (Vatican, San Marino, Liechtenstein, Andorra, Macao, Monaco): a home that cannot hold its own

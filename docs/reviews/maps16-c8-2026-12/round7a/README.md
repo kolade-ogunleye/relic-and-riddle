@@ -1,6 +1,6 @@
 # maps16 c8, round 7a: R1, R5, R2 (lander rulings on the re-review of rounds 3-6, 2026-12-02)
 
-Scratch: `C:\tmp\qf-scratch-c8\maps16\round7a\` (renders `tip\` at d23d9663 from a snapshot worktree, `base\`
+Scratch: `the scratch folder qf-scratch-c8\maps16\round7a\` (renders `tip\` at d23d9663 from a snapshot worktree, `base\`
 at 6f5a3741 for the Hal palettes the reviewer's corpus lacks; measures `hal_measure.py`, `rmeasure.py` (the
 reviewer's instrument, output path local), `ident.py`).
 

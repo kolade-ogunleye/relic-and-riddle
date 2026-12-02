@@ -3715,9 +3715,9 @@ class ScriptEngine:
 
     @staticmethod
     def _finalize(pkg: ScriptPackage, topic: Dict[str, Any], origin: str, fact_sheet_used: bool = False) -> Dict[str, Any]:
-        payload = pkg.model_dump()
         if not config.CALLOUTS_ENABLED:   # drawn only by the photo callouts: an unchecked label never signs a figure
-            payload["photo_labels"] = None
+            pkg = pkg.model_copy(update={"photo_labels": None})
+        payload = pkg.model_dump()
         # A surgical edit can leave a space before a full stop ("a cataclysm struck ." was voiced and captioned
         # on the Tunguska development run, 2026-10-25): tidied in every public text before the checks.
         for key in ("narration_script", "hook_sentence", "closing_sentence", "payoff_sentence", "caption",

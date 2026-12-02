@@ -1408,6 +1408,11 @@ GLOBE_SITE_RING = 22      # px: and the 2 px INK ring round it, the home fill sh
 # globe's shadow (the 3:1 non-text floor, spec B); GOLD's measures 3.5:1 or more on land and sea alike: brand.GLOBE_LIMB.
 MAP_LEADER_MAX = 48       # round 6: px, the longest leader from a site label to its dot (60 before)
 MAP_LEADER_MIN = 24       # and the shortest
+# Maps16 round 6b-2 (lander ruling, option 2): a dot's leader may run past MAP_LEADER_MAX, up to twice it, ONLY when
+# the site's own landmass is all that keeps every standard leader place off it (a close-up framed on a small island:
+# Hal Saflieni 9:16 at 0.70 degrees). Standard cartographic practice: a leader runs longer to reach open water, and
+# twice the standard length still reads as one short tie to its dot.
+MAP_LEADER_OWN_GROUND_MAX = 2 * MAP_LEADER_MAX
 
 
 def globe_box(width: int, height: int, corner: str = "tr", shrink: float = 1.0) -> tuple[int, int, int, int]:
@@ -3299,7 +3304,24 @@ def leader_marker(anchor: tuple[float, float], label: str, width: int, height: i
     if own is not None:
         protected = own if protected is None else (protected | own)
     lines, font = marker_label_lines(label, width, height)
-    lay = leader_layout(anchor, lines, font, width, height, (), land, keep_land_visible=protected)
+
+    def place(rows: list[str]) -> MarkerLayout:
+        lay_ = leader_layout(anchor, rows, font, width, height, (), land, keep_land_visible=protected,
+                             fallback=False)
+        if lay_ is None and own is not None:
+            # Round 6b-2: a longer leader (MAP_LEADER_OWN_GROUND_MAX) only when the site's own landmass is all that
+            # blocks the standard one: a standard place clears everything once its own ground is not kept clear.
+            others = protected & ~own
+            if leader_layout(anchor, rows, font, width, height, (), land, keep_land_visible=others,
+                             fallback=False) is not None:
+                lay_ = leader_layout(anchor, rows, font, width, height, (), land, keep_land_visible=protected,
+                                     max_len=MAP_LEADER_OWN_GROUND_MAX, fallback=False)
+                if lay_ is not None:
+                    log.info("Map: the dot's name on a longer leader (up to %d px) to clear the site's own ground.",
+                             MAP_LEADER_OWN_GROUND_MAX)
+        # none: the ruled fallback, the first place inside the box (logged; its cover is logged below)
+        return lay_ or leader_layout(anchor, rows, font, width, height, (), land, keep_land_visible=protected)
+    lay = place(lines)
     if part is not None and len(lines) == 1 and len(lines[0].split()) > 1 \
             and island_cover([lay.label_box], part) > PIN_ISLAND_COVER_MAX:
         # A one-row title with no clear leader place lies over its own island (Levuka 9:16: 20 % of Ovalau).
@@ -3308,7 +3330,7 @@ def leader_marker(anchor: tuple[float, float], label: str, width: int, height: i
         one_row = _tracked_w(lines[0], font, 0)
         two = route_name_lines(label, font, one_row * 0.75, 2)
         if two is not None and len(two) == 2:
-            lay2 = leader_layout(anchor, two, font, width, height, (), land, keep_land_visible=protected)
+            lay2 = place(two)
             if island_cover([lay2.label_box], part) < island_cover([lay.label_box], part):
                 log.info("Map: the dot's name set on two rows to keep off the site's own ground.")
                 lay = lay2
@@ -3559,11 +3581,13 @@ def leader_keep_off(layout: "MarkerLayout", k: float) -> list[Box]:
 
 def leader_layout(anchor: tuple[float, float], lines: list[str], font: FreeTypeFont, width: int, height: int,
                   obstacles: Sequence[Box] = (), land: BoolArray | None = None, box: Box | None = None,
-                  style: str = "leader", keep_land_visible: BoolArray | None = None) -> MarkerLayout:
+                  style: str = "leader", keep_land_visible: BoolArray | None = None,
+                  max_len: int = MAP_LEADER_MAX, fallback: bool = True) -> MarkerLayout | None:
     """The leader layout (A.3): the site's name off the dot on a leader MAP_LEADER_MIN-MAP_LEADER_MAX long, from
     MARKER_LEAD_LABEL_GAP short of the label to MARKER_LEAD_RING_GAP short of the dot's ring; past MAP_LEADER_MAX the
     label moves round the dot (eight directions) instead of the leader lengthening. The first clear place wins; none
-    clear, the first inside the box (logged)."""
+    clear, the first inside the box (logged), or None with `fallback` False. `max_len` is MAP_LEADER_MAX except for
+    leader_marker's own-ground retry (MAP_LEADER_OWN_GROUND_MAX)."""
     k = min(width, height) / 1080
     box = box or get_text_box(width, height)
     step = round(cap_height(font) * 1.22)
@@ -3577,7 +3601,7 @@ def leader_layout(anchor: tuple[float, float], lines: list[str], font: FreeTypeF
     tall = height > width
     dirs = ((0, -1), (0, 1), (1, -1), (-1, -1), (1, 1), (-1, 1), (1, 0), (-1, 0)) if tall else \
         ((1, -1), (-1, -1), (1, 1), (-1, 1), (1, 0), (-1, 0), (0, -1), (0, 1))
-    for length in range(MAP_LEADER_MIN, MAP_LEADER_MAX + 1, 6):
+    for length in range(MAP_LEADER_MIN, max_len + 1, 6):
         for dx, dy in dirs:
             nrm = math.hypot(dx, dy)
             ux, uy = dx / nrm, dy / nrm
@@ -3616,7 +3640,7 @@ def leader_layout(anchor: tuple[float, float], lines: list[str], font: FreeTypeF
             g_ = leader_plate_gap(lb, (nx, ny), (vx, vy), font, k)
             a = (nx - vx * g_, ny - vy * g_)
             b = (x + vx * ring, y + vy * ring)
-            if math.dist(a, b) > MAP_LEADER_MAX * k + 0.5 or math.dist(a, b) < MAP_LEADER_MIN * k - 0.5:
+            if math.dist(a, b) > max_len * k + 0.5 or math.dist(a, b) < MAP_LEADER_MIN * k - 0.5:
                 continue
             lay = MarkerLayout(style, anchor, tuple(rows), font.size, lb, "leader", (a, b), mbox)
             if first is None:
@@ -3629,6 +3653,8 @@ def leader_layout(anchor: tuple[float, float], lines: list[str], font: FreeTypeF
                     continue
             if _box_clear(lb, list(obstacles), MARKER_LABEL_CLEAR * k) and coast_share(lb, land) <= MARKER_COAST_SHARE:
                 return lay
+    if not fallback:
+        return None
     if first is None:     # nothing inside the box at all: above the dot, the shortest leader
         gl = max(MARKER_LEAD_LABEL_GAP * k, marker_plate_reach(font) + 2 * k)   # past the plate (round 5)
         rows = _label_rows(lines, font, x, y - ring - MAP_LEADER_MIN * k - gl - step * (len(lines) - 1), "ms")

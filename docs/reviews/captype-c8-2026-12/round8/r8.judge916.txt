@@ -1,0 +1,11 @@
+916 {'runs': 37, 'composer_line_defect': 0, 'bursts': 1193, 'two_row': 492, 'row_end_closed_hedge_row': 5, 'one_word_rows': 94, 'burst_end_closed': 5, 'np_cut_strict': 1} clip_px {'66': 36, '74': 1}
+--- SHORT (0)
+--- ROW_END_CLOSED (0)
+--- BURST_END_CLOSED (5)
+   greek_fire_siphon_1792735284_short 23.87s on oil could not  | be
+   richat_structure_sahara_eye_17927370 32.51s cooled between 94 and  | 104
+   tunguska_event_1908_1792930600 4.16s time, near  | the
+   unfinished_obelisk_aswan_1792985912 2.22s a granite monolith / that would have  | been
+   voynich_manuscript_1792965308 26.34s to Zipf's law / where the most  | common
+--- NP_CUT_STRICT (1)
+   wieliczka_salt_mine_1792974672 27.84s as one of the original / UNESCO World Heritage  | Sites [name]

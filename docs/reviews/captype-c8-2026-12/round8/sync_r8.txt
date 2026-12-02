@@ -1,0 +1,7 @@
+runs 37 words 4142 reveals 3867 median reveal-spoken -0.067 min -0.215 max -0.004
+late >0.10s: 0
+
+early < -0.30s: 0
+
+word not on screen at its spoken start: 0
+

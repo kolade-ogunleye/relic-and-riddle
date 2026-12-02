@@ -608,3 +608,87 @@ def test_f10_a_routes_home_name_short_once_takes_the_held_plate_where_it_stands(
     assert err is None, err
     assert calls and calls[0] == ("MICROLAND", True), calls
     assert ((lay or {}).get("country") or {}).get("text") == "MICROLAND", lay
+
+
+def test_r4_a_neighbours_ring_lies_on_its_own_land_where_the_land_holds_it(monkeypatch):
+    """Round 4 (CYPRUS on Damascus, BRAZIL on Nazca 16:9: each name's measured ring reached its border or coast line,
+    the clipped known ground left the line light and the delivered check withheld the name): a neighbour's place
+    keeps its measured ring as delivered (ground_reach, plus LABEL_GROUND_BORDER) wholly on its country wherever the
+    country holds such a place, at a smaller step before a ring that crosses its edge.
+    Revert: close_neighbours' place grown NEIGHBOUR_AIR (6 px) only."""
+    width, height = 1920, 1080
+    air = graphics.ground_reach(width) + graphics.LABEL_GROUND_BORDER
+    # a land 30 px taller than the name's box: a place grown 6 px fits anywhere in its middle; a place grown by the
+    # ring fits only at the land's own depth, with the name at its middle
+    x0, y0, x1, y1 = 500, 400, 1300, 400 + 2 * air + 60
+    ring = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    country = {"display": "Mauritania", "names": {"mauritania"}, "label_rank": 2, "type": "Sovereign country",
+               "polygons": [[ring]]}
+    monkeypatch.setattr(graphics, "_view_polygons", lambda *_a: [(country, [ring])])
+    names = graphics.close_neighbours(width, height, None, lambda x, y: (x, y), [], set())
+    assert len(names) == 1
+    b = names[0].box
+    assert x0 + air <= b[0] and b[2] <= x1 - air and y0 + air <= b[1] and b[3] <= y1 - air, (b, air)
+
+
+def test_r4_a_held_plate_never_covers_its_own_marker():
+    """Round 4 (review F4: the site's held plate reached over its own pin head, 12 of 25 by eye): the marker's box is
+    a keep-out for its own label's plate, by construction (typography.held_plate_row): the pin's pixels are the
+    ground's, the plate drawn or not, and the plate still holds the name's ink.
+    Revert: place_plates without keep_off (the plate's ring-and-a-half reaches over the pin)."""
+    import numpy as np
+    ground = Image.new("RGB", (1920, 1080), (200, 190, 170))
+    import math
+    font = graphics.place_font(48)
+    xy = (900, 500)
+    ink = graphics.ink_box(xy, "PARACAS", font, "ls", 0)
+    pin = (ink[0] + 40, ink[3] + 14, ink[0] + 80, ink[3] + 54)     # under the name, inside the plate's reach
+    reach = graphics.plate_ring_extra([(xy, "PARACAS", font, "ls", 0)], 1920)
+    assert any(r[3] > pin[1] for r in reach)                         # the plate would reach the pin
+    token = graphics._LABEL_BOOST.set({"place": (math.inf, 3.9, "video_platform", 1)})   # the held plate, once
+    try:
+        plain = graphics.place_plates(ground, [(xy, "PARACAS", font, "ls")])
+        kept = graphics.place_plates(ground, [(xy, "PARACAS", font, "ls")], keep_off=[pin])
+    finally:
+        graphics._LABEL_BOOST.reset(token)
+    for plates, covers in ((plain, True), (kept, False)):
+        assert plates and not plates[0].empty and getattr(plates[0], "backing", None) is not None
+        out = np.asarray(plates[0].draw(ground.copy()).convert("RGB"), float)
+        g = np.asarray(ground, float)
+        x0, y0, x1, y1 = (int(v) for v in pin)
+        changed = bool(np.abs(out[y0:y1, x0:x1] - g[y0:y1, x0:x1]).max() > 0)
+        assert changed is covers, (covers, plates[0].backing.record())
+        box = plates[0].backing.record()["box"] if "box" in plates[0].backing.record() else None
+        if box is not None:
+            assert box[0] <= ink[0] and box[2] >= ink[2] and box[1] <= ink[1] and box[3] >= ink[3]
+
+
+def test_r4_a_legend_corner_plate_never_covers_an_island_or_the_home():
+    """Round 4 (lander ruling: Richat's legend plate covered the Canary Islands): a legend corner's plate may lie over
+    a coast that runs on past it (a mainland's), never over a whole feature: an island wholly in view or the home's
+    fill (legend_keep_off). Revert: furniture_scale_bar's legend corner without `whole`."""
+    import numpy as np
+    w, h = 1080, 1920
+    bars = graphics.scale_bar_family(lambda m: graphics.scale_bar(25.0, 7.0, "", m, bar_range=graphics.scale_range(w, h),
+                                                                   air=graphics.scale_label_air(w)))
+    full = np.ones((h, w), bool)
+    land = np.zeros((h, w), bool)
+    home = np.zeros((h, w), bool)
+    got = graphics.furniture_scale_bar(bars, w, h, [], hard=full, soft=None, whole=graphics.legend_keep_off(home, land))
+    assert got is not None and got.corner.startswith("legend-")
+    pl = graphics.scale_bar_plate(got.bar, got.layout.box, (w, h)).box
+    x0, y0, x1, y1 = (int(v) for v in pl)
+    islands = land.copy()
+    islands[y0 + 10:y1 - 10, x0 + 10:x0 + 40] = True                 # an island wholly in view under that plate
+    keep = graphics.legend_keep_off(home, islands)
+    assert keep[y0 + 20, x0 + 20]
+    moved = graphics.furniture_scale_bar(bars, w, h, [], hard=full, soft=None, whole=keep)
+    assert moved is None or moved.corner != got.corner
+    mainland = land.copy()
+    mainland[y0 + 10:, :] = True                                     # land running off the frame's edge
+    assert not graphics.legend_keep_off(home, mainland).any()
+    same = graphics.furniture_scale_bar(bars, w, h, [], hard=full, soft=None,
+                                        whole=graphics.legend_keep_off(home, mainland))
+    assert same is not None and same.corner == got.corner
+    every = graphics.furniture_scale_bar(bars, w, h, [], hard=full, soft=None, whole=graphics.legend_keep_off(full, land))
+    assert every is None                                             # the home's fill under every corner: no bar

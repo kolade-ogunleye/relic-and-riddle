@@ -1137,13 +1137,14 @@ class FurnitureBar:
 
 def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, labels: Sequence[Box],
                         hard: BoolArray | None = None, soft: BoolArray | None = None,
-                        box: Box | None = None) -> FurnitureBar | None:
+                        box: Box | None = None, whole: BoolArray | None = None) -> FurnitureBar | None:
     """The bar's place by the furniture rule above, of `bars` (the first the preferred length, then shorter ones),
     or None (the caller records the omission). Lander ruling (cycle 3): every mark is HARD: `hard` (the route's
     path, the stops' dots, coasts, the home's outline) and `soft` (the land borders) alike; the bar's line and ticks
     keep SCALE_MARK_PAD from each, its figures that plus their halo (SCALE_LABEL_HALO_PX: the 9:16 Amber route's
-    halo smeared Russia's outline), and the whole bar SCALE_LABEL_PAD from every name. O(bars x corners x steps^2)
-    box tests on summed-area tables."""
+    halo smeared Russia's outline), and the whole bar SCALE_LABEL_PAD from every name. `whole`: the features a legend
+    corner's plate never covers (the home's fill and every island wholly in view: legend_keep_off). O(bars x corners
+    x steps^2) box tests on summed-area tables."""
     import cv2
     import numpy as np
     tall = height > width
@@ -1207,8 +1208,9 @@ def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, label
     # freeze cycle 8 (maps16 round 3, lander ruling on F2: a map never loses its bar against base; shorter round bars
     # were tried above): the bar and its figures on their own held plate (the plate is the figures' ground, a land
     # border may pass under it, never a coast, the home's outline, the pin or a word), then the legend corner: the
-    # plate at a corner of the content box, clear of every word (SCALE_LABEL_PAD), whatever marks are under it.
-    # M6's air between the bar and its figures is kept.
+    # plate at a corner of the content box, clear of every word (SCALE_LABEL_PAD); a coast or border may run under it
+    # (round 4 ruling: the legend corner keeps a bar the map has), never a whole feature: no pixel of `whole` (the
+    # home's fill, an island). M6's air between the bar and its figures is kept.
     g_ = scale_plate_grow(width)
     ii_strict = None
     if hard is not None:
@@ -1216,6 +1218,7 @@ def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, label
         grown_h = cv2.dilate((np.asarray(hard) > 0).astype(np.uint8),
                              cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
         ii_strict = _integral(grown_h > 0)
+    ii_whole = _integral(np.asarray(whole) > 0) if whole is not None else None
     for legend in (False, True):
         for bar in bars:
             pb = dataclasses.replace(bar, plate=True)
@@ -1234,10 +1237,29 @@ def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, label
                     x1, y1 = min(width, math.ceil(pl[2])), min(height, math.ceil(pl[3]))
                     if x1 > x0 and y1 > y0 and _box_sum(ii_strict, (x0, y0, x1, y1)):
                         continue
+                if legend and ii_whole is not None:
+                    x0, y0 = max(0, int(pl[0])), max(0, int(pl[1]))
+                    x1, y1 = min(width, math.ceil(pl[2])), min(height, math.ceil(pl[3]))
+                    if x1 > x0 and y1 > y0 and _box_sum(ii_whole, (x0, y0, x1, y1)):
+                        continue
                 log.info("Scale bar: on its own plate%s (%s).", " at the legend corner" if legend else "", corner)
                 return FurnitureBar(pb, _scale_layout(pb, x, y, 1, b), ("legend-" if legend else "plate-") + corner,
                                     count(pl))
     return None
+
+
+def legend_keep_off(home: BoolArray, land: BoolArray) -> BoolArray:
+    """Freeze cycle 8 (maps16 round 4, lander ruling on the plated bars: Richat's legend plate covered the Canary
+    Islands): what a legend corner's plate never covers, by construction: the home's fill and every island, a piece
+    of land wholly in view (touching no edge of the frame). A coast or border running on past the plate (a mainland's)
+    may pass under it; a whole feature may not."""
+    import cv2
+    import numpy as np
+    land_u8 = (np.asarray(land) > 0).astype(np.uint8)
+    n, lab = cv2.connectedComponents(land_u8, connectivity=8)
+    edge = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
+    island = (lab > 0) & ~np.isin(lab, edge)
+    return island | (np.asarray(home) > 0)
 
 
 def scale_bar_family(make: Callable[[float | None], ScaleBar]) -> list[ScaleBar]:
@@ -3010,7 +3032,7 @@ def place_font(px: float) -> FreeTypeFont:
 
 
 def place_plates(rest: Image.Image, rows: Sequence[tuple[tuple[float, float], str, Any, str]],
-                 track: float = 0) -> list[TextPlate]:
+                 track: float = 0, keep_off: Sequence[Box] = ()) -> list[TextPlate]:
     """One place label's rows ((xy, text, font, anchor) each) as measured plates, one variant for the whole label, by
     the ONE overlay-label rule (typography.plan_label; operator ruling 2, 2026-11-17): BONE on an INK halo of one
     spread (place.halo_px) never deeper than place.halo_max, reaching the placement target (contrast.place, 4.8, so the
@@ -3019,18 +3041,20 @@ def place_plates(rest: Image.Image, rows: Sequence[tuple[tuple[float, float], st
     retired. One variant per label (round 7 integration: an INK row beside bone rows sat in their halos and drew at
     3.1:1). A label no variant carries is returned empty (nothing drawn) and logged. A label is a set of one
     (place_plate_set)."""
-    return place_plate_set(rest, [rows], track)[0]
+    return place_plate_set(rest, [rows], track, keep_off=[keep_off])[0]
 
 
 def place_plate_set(rest: Image.Image, labels: Sequence[Sequence[tuple[tuple[float, float], str, Any, str]]],
                     track: float = 0, surface: str | None = None,
-                    keys: Sequence[str] | None = None) -> list[list[TextPlate]]:
+                    keys: Sequence[str] | None = None,
+                    keep_off: Sequence[Sequence[Box]] | None = None) -> list[list[TextPlate]]:
     """A map's place labels (each a list of rows, as place_plates takes) planned as ONE set (SYS-R8 integration,
     lander ruling 4; operator ruling 2 applied per set, as the then-and-now pair and the end screen: typography.
     plan_label_set): every label on one treatment, the least intrusive step that holds on every label's ground, each
     on its own step only where no one step holds for all (the gates are never traded). Returns each label's plates,
     in order; a label no step carries is returned empty (nothing drawn) and logged, and with `surface` (the drawn
-    surface's, not a planning trial's) recorded on the omission ledger (lane A cycle 4, record_drop)."""
+    surface's, not a planning trial's) recorded on the omission ledger (lane A cycle 4, record_drop). `keep_off`: per
+    label, the boxes its held plate never covers (its own marker, maps16 round 4: typography.held_plate_row)."""
     from .brand_system import tok
     from .typography import plan_label_set
     def checked_of(ks: Sequence[str]) -> int:
@@ -3047,7 +3071,9 @@ def place_plate_set(rest: Image.Image, labels: Sequence[Sequence[tuple[tuple[flo
                 "colours": (brand.BONE,), "target": t_, "halo_px": tok("place.halo_px"),
                 "halo_max": tok("place.halo_max"),   # cycle 8 (maps16): its plate holds the measure's whole ring
                 "extra": plate_ring_extra([(xy, text, font, anchor, track) for xy, text, font, anchor in rows],
-                                          rest.width)} for rows, t_ in zip(labels, targets)]
+                                          rest.width),
+                "keep_off": tuple(tuple(b) for b in ((keep_off[j] if keep_off else None) or ()))}
+               for j, (rows, t_) in enumerate(zip(labels, targets))]
     fresh = [j for j, c_ in enumerate(each) if c_ == 0]
     planned_f, set_rec = plan_label_set([members[j] for j in fresh]) if fresh else ([], None)
     from .typography import plan_label
@@ -3524,7 +3550,7 @@ def label_plates_for(rest: Image.Image, layout: MarkerLayout) -> list[tuple[str,
     font = field_font(" ".join(t for t, _xy, _a in layout.rows), place_font(layout.font_px))
     rows = [(xy, text, font, anchor) for text, xy, anchor in layout.rows]
     rows += [(xy, text, field_font(text, place_font(px)), anchor) for text, xy, anchor, px in layout.extra]
-    plates = place_plates(rest, rows)
+    plates = place_plates(rest, rows, keep_off=[layout.marker_box])
     n = len(layout.rows)
     if n and all(getattr(p, "empty", False) for p in plates[:n]):
         # freeze cycle 3 (lane A, stress realism 4 / item 17: the real Kailasa map drew its marker with no name, the
@@ -5261,6 +5287,7 @@ def map_name_px(width: int, height: int) -> int:
 
 NEIGHBOUR_PX_STEPS = (0, 2, 4, 6) # round 8 (review 5): px under map_name_px a neighbour's name may step down to fit
 NEIGHBOUR_FINE_STEP = 4           # round 10: px, the grid the stepped-down sizes are tried on
+NEIGHBOUR_AIR = 6                 # px a name's box clears its country's edge where no place holds its ring (round 4)
 NEIGHBOUR_LAND_SHARE = 0.55       # and, where it fits wholly on no land, the least share of its box on its country
 
 
@@ -5572,6 +5599,7 @@ def close_neighbours(width: int, height: int, home: geo.Country | None,
 
     def full(b: Box) -> int:
         return (math.ceil(b[2]) - int(b[0])) * (math.ceil(b[3]) - int(b[1]))
+    ring_air = ground_reach(width) + LABEL_GROUND_BORDER
     for area, c, arr in sorted(cands, key=lambda t: rank.get(id(t[1]), (0.0, 0.0, -t[0]))):
         if len(out) >= wanted:
             break
@@ -5602,10 +5630,14 @@ def close_neighbours(width: int, height: int, home: geo.Country | None,
         # A narrow country can hold its name at a readable size while not holding
         # the artificial spaces between every letter. Preserve all existing
         # successful spaced layouts before trying these complete normal forms.
-        attempts = [(dpx, options) for dpx in NEIGHBOUR_PX_STEPS] + [
-            (dpx, compact_options) for dpx in NEIGHBOUR_PX_STEPS
-        ]
-        for dpx, row_options in attempts:
+        # Freeze cycle 8 (maps16 round 4): a place whose measured ring as delivered (ground_reach, plus the
+        # LABEL_GROUND_BORDER the clipped ground keeps) lies wholly on the country first, at every size and form, so
+        # the name's known ground reaches its whole ring and no border or coast line stands in it (CYPRUS, BRAZIL);
+        # only where the country holds no such place, the NEIGHBOUR_AIR place (its ground clipped short of the line,
+        # the delivered check then decides).
+        attempts = [(air, dpx, opts) for air in (ring_air, NEIGHBOUR_AIR)
+                    for opts in (options, compact_options) for dpx in NEIGHBOUR_PX_STEPS]
+        for air, dpx, row_options in attempts:
             font = get_font(brand.TEXT_FONT, max(1, map_floored(px0 - dpx * k, width, height)), weight=MAP_NAME_WEIGHT)
             ys_, xs_ = grids[bool(dpx)]
             for relaxed in (False,):      # round 15 (directive 2): never partly over the sea
@@ -5617,9 +5649,9 @@ def close_neighbours(width: int, height: int, home: geo.Country | None,
                     if area < (2 if relaxed else 4) * hw * hh * 1.2:
                         why["area"] = why.get("area", 0) + 1
                         continue
-                    ok = depth[ys_, xs_] >= (1 if relaxed else hh + 6)
+                    ok = depth[ys_, xs_] >= (1 if relaxed else hh + air)
                     candidates_y, candidates_x = ys_[ok].astype(float), xs_[ok].astype(float)
-                    if ridge is not None and depth[int(round(ridge[0])), int(round(ridge[1]))] >= hh + 6:
+                    if ridge is not None and depth[int(round(ridge[0])), int(round(ridge[1]))] >= hh + air:
                         candidates_y = np.concatenate([[ridge[0]], candidates_y])
                         candidates_x = np.concatenate([[ridge[1]], candidates_x])
                     order = np.argsort(-depth[np.round(candidates_y).astype(int), np.round(candidates_x).astype(int)],
@@ -5630,7 +5662,7 @@ def close_neighbours(width: int, height: int, home: geo.Country | None,
                         if not inside_tb(b):
                             why["box"] = why.get("box", 0) + 1
                             continue
-                        grown = (b[0] - 6, b[1] - 6, b[2] + 6, b[3] + 6)
+                        grown = (b[0] - air, b[1] - air, b[2] + air, b[3] + air)
                         if not relaxed:
                             if _box_sum(ii, grown) < full(grown):
                                 why["land"] = why.get("land", 0) + 1
@@ -5653,10 +5685,12 @@ def close_neighbours(width: int, height: int, home: geo.Country | None,
                 if done is not None:
                     break
             if done is not None:
-                if dpx or relaxed or row_options is compact_options:
-                    log.info("Map: the neighbour %s named at %d px%s.", c["display"], font.size,
+                if dpx or relaxed or row_options is compact_options or air != ring_air:
+                    log.info("Map: the neighbour %s named at %d px%s%s.", c["display"], font.size,
                              ", normal letter spacing" if row_options is compact_options
-                             else ", partly over the sea" if relaxed else "")
+                             else ", partly over the sea" if relaxed else "",
+                             "" if air == ring_air else f"; no place on its land holds its ring ({ring_air} px), "
+                             f"set {air} px clear of its edge")
                 break
         if done is not None:
             out.append(done)
@@ -7142,7 +7176,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     placed = furniture_scale_bar(
         scale_bar_family(lambda m: scale_bar(site_lat, kf, narration, m, bar_range=scale_range(width, height),
                                              air=scale_label_air(width))),
-        width, height, named_boxes, hard=home_line | coastline, soft=borders)
+        width, height, named_boxes, hard=home_line | coastline, soft=borders, whole=legend_keep_off(home_f, land_f))
     if placed is None:
         omit_scale_bar(f"map {Path(out).name}" if out else "map",
                        "no corner of the content box, at any shorter round length, is clear of the names, the pin, "
@@ -10501,7 +10535,8 @@ def floored(px: float, width: int, height: int) -> int:
 def map_floored(px: float, width: int, height: int) -> int:
     """A map's or route's label `px` raised to its frame's label floor on EVERY ratio (freeze cycle 8, maps16, fix-list
     item 7, the 16:9 label floor): TYPE_FLOOR's label row for the frame's canvas (27 px on 1080 x 1920, 30 on
-    1920 x 1080). The other graphics keep floored (9:16 only)."""
+    1920 x 1080), raised to MAP_DELIVERED_PX at the platform model's width (36 px on 1920 x 1080; round 2, J9). The
+    other graphics keep floored (9:16 only)."""
     from .brand_system import label_floor_px
     from .multi_format import PLATFORM_WIDTH
     delivered = MAP_DELIVERED_PX * width / PLATFORM_WIDTH
@@ -10509,8 +10544,10 @@ def map_floored(px: float, width: int, height: int) -> int:
 
 
 # Freeze cycle 8 (maps16 round 2, M1 calibration): a map label is at least this many px at the platform model's width
-# (960). Under it the model's q70 encode itself takes the drawn contrast down (16:9 at 30 px, 15 delivered: 6.0:1 drawn
-# reads 4.8-5.2, within 5 % with the encode at q95: the encode, not the reading); from 18 px it reads back within 10 %.
+# (960). Under it the model's q70 encode takes the drawn contrast down (16:9 at 30 px, 15 delivered: 6.0:1 drawn reads
+# 4.8-5.2 on the gate's reading, within 5 % with the encode at q95; the review's independent reading lost 8-11 %, so
+# how much is the encode's depends on the instrument, review F8); from 18 px it reads back within 10 %. The floor
+# stands on legibility at feed size (J9), not on the size of that loss.
 # 36 px on 16:9 at 1920 (34, 17 delivered, still read a letter-spaced name 10-14 % low); the 9:16 floor (27 px, 24
 # delivered) stands above it.
 MAP_DELIVERED_PX = 18
@@ -15991,8 +16028,10 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     # one variant per stop's name (all its rows), and the route's names ONE set on one treatment (SYS-R8 integration,
     # ruling 4: place_plate_set)
     names = list(by_name)
+    # maps16 round 4 (review F4): a stop's held plate never covers a stop's dot (its own or another's)
+    dots = [(x - DOT_D * k_px / 2, y - DOT_D * k_px / 2, x + DOT_D * k_px / 2, y + DOT_D * k_px / 2) for x, y in pts]
     sets = place_plate_set(ground_last, [[(sp[0], sp[1], sp[2], sp[3]) for sp in by_name[nm]] for nm in names],
-                           track=2, surface=surface_of("route", out), keys=names)
+                           track=2, surface=surface_of("route", out), keys=names, keep_off=[dots] * len(names))
     planned = {name: iter(pls) for name, pls in zip(names, sets)}
     plates = [(name, next(planned[name])) for name, _sp in plates]
     for name, pls in zip(names, sets):   # cycle 8: a stop's name its delivered check withheld, said as a last resort

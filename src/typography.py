@@ -1398,14 +1398,39 @@ def label_ladder(colours, ink: bool = True, colour_held: bool = False) -> list[t
     return ([("halo", k) for k in range(n)] + ([("ink", -1)] if ink else []) + [("plate", k) for k in range(n)])
 
 
+PLATE_KEEP_OFF_AIR = 2.0   # px a held plate keeps from a box it never covers (its own marker)
+
+
+def held_plate_row(rect, ink, keep_off, pad: float):
+    """Freeze cycle 8 (maps16 round 4, review F4: the site's held plate covered its own pin head): a held plate row's
+    rectangle kept off each `keep_off` box (grown PLATE_KEEP_OFF_AIR) by construction: the side facing the box is cut
+    back to it (of the cuts that clear it, the one that keeps the most plate), never closer to the row's `ink` than
+    half its pad. A box no such cut clears leaves the row as it was (the plate the label needs comes first)."""
+    x0, y0, x1, y1 = (float(v) for v in rect)
+    hold = min(pad, max(2.0, pad / 2))
+    for kb in keep_off:
+        k0, k1, k2, k3 = (float(kb[0]) - PLATE_KEEP_OFF_AIR, float(kb[1]) - PLATE_KEEP_OFF_AIR,
+                          float(kb[2]) + PLATE_KEEP_OFF_AIR, float(kb[3]) + PLATE_KEEP_OFF_AIR)
+        if k2 <= x0 or k0 >= x1 or k3 <= y0 or k1 >= y1:
+            continue
+        cuts = [(x0, y0, min(x1, k0), y1), (max(x0, k2), y0, x1, y1), (x0, y0, x1, min(y1, k1)), (x0, max(y0, k3), x1, y1)]
+        legal = [c for c in cuts if c[0] <= ink[0] - hold and c[1] <= ink[1] - hold and c[2] >= ink[2] + hold
+                 and c[3] >= ink[3] + hold]
+        if legal:
+            x0, y0, x1, y1 = max(legal, key=lambda c: (c[2] - c[0]) * (c[3] - c[1]))
+    return (x0, y0, x1, y1)
+
+
 def plan_label(ground: Image.Image, rows, colours, *, target: float, halo_px: int | None = None,
                halo_max: float | None = None, dark_ground: Image.Image | None = None, extra=(),
                ink: bool = True, start: str = "colour", only: tuple | None = None, colour_held: bool = False,
+               keep_off=(),
                ) -> tuple[list[TextPlate], dict[str, Any]]:
     """An overlay label's rows ((xy, text, font, anchor, track) each) planned by the ONE rule above, every row in one
     variant: (plates, record). `colours` are the label's own fills in order (a kicker: gold, then bone); `ground` is
     the brightest picture it sits on (where bone is weakest), `dark_ground` the darkest (where INK type is weakest;
-    default `ground`); `extra` boxes the plate must also hold (a kicker's rule). `halo_px` is the halo's one spread
+    default `ground`); `extra` boxes the plate must also hold (a kicker's rule); `keep_off` boxes the plate never
+    covers (a map label's own marker: held_plate_row). `halo_px` is the halo's one spread
     (default the label halo's, tok("halo.label_spread") em) and `halo_max` its cap, never above tok("halo.label_max").
     A variant holds when every row reaches `target` as planned AND drawn together, on every ground. `ink` False skips
     the light-ground INK variant (a label whose colour carries meaning there, or a ground with line art under it).
@@ -1484,7 +1509,9 @@ def plan_label(ground: Image.Image, rows, colours, *, target: float, halo_px: in
         for j, i in enumerate(order):   # one plate per row, hugging its ink (and the devices in its rows)
             own = [bare[i].box] + [tuple(b) for b in extra if cuts[j] <= (b[1] + b[3]) / 2 <= cuts[j + 1]]
             top_row, bottom_row = j == 0, j == len(order) - 1
-            row = LabelBacking((min(b[0] for b in own) - pad, cuts[j], max(b[2] for b in own) + pad, cuts[j + 1]),
+            rect = held_plate_row((min(b[0] for b in own) - pad, cuts[j], max(b[2] for b in own) + pad, cuts[j + 1]),
+                                  bare[i].box, keep_off, pad)
+            row = LabelBacking(rect,
                                ground.size, float(tok("plate.held")), scaled(tok("plate.radius"), ground.size[0]),
                                corners=(top_row, top_row, bottom_row, bottom_row))
             out_bands[i] = row.band(row.box[1], row.box[3])

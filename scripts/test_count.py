@@ -15,7 +15,9 @@ artifact's collected.txt):
     python scripts/test_count.py --write COLLECTED      # rewrite the README's number
 
 Without COLLECTED the suite is collected here (no test runs). --write refuses that on Windows, whose collection is
-not CI's. Exit status 1 when the numbers differ (--check), 2 when --write is refused.
+not CI's. Exit status 1 when the numbers differ (--check), 2 when --write is refused. A collection with no "tests
+collected" line (the collection itself failed) is said in one line: --notice still exits 0 (the suite step has
+failed already), --check and --write exit 1.
 """
 
 import argparse
@@ -66,8 +68,18 @@ def main(argv: list[str]) -> int:
         print(f"--write needs {FROM_CI}: Windows collects Windows-only tests that CI's Linux runner does not.")
         return 2
     text = Path(args.collected).read_text(encoding="utf-8") if args.collected else collect()
-    count = collected(text)
     readme = README.read_text(encoding="utf-8")
+    try:
+        count = collected(text)
+    except ValueError:
+        where = args.collected or "this collection"
+        if args.notice:
+            print(f"::notice title=README test count::no 'tests collected' line in {where}: the collection failed, "
+                  "so there is no count to compare (see the suite step)")
+            return 0
+        print(f"No 'tests collected' line in {where}: the collection failed, so there is no count. "
+              "Fix the collection first (pytest --collect-only -q).")
+        return 1
     if args.write:
         README.write_bytes(MARKER.sub(f"<!-- test-count -->{count:,}<!-- /test-count -->", readme, count=1).encode())
         print(f"README.md: {count:,} tests")

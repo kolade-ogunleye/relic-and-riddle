@@ -5967,14 +5967,22 @@ def _voice_gate_off_line(publisher: Any, run_id: str, what: str = "", lead: str 
     return f"{lead}⚠️ {html.escape(str(said))}" if said else ""
 
 
+def _start_notice_errors() -> tuple[type[BaseException], ...]:
+    """What a start notice catches and logs: the store, the network and whatever the sender can raise on a message it
+    cannot build or send (a ValueError or TypeError from a malformed item, a KeyError or IndexError from its fields, a
+    RuntimeError from a closed client). Named, not `except Exception`; a notice never stops a start (REVIEW-ops0 b)."""
+    import sqlite3
+
+    import requests
+    return (sqlite3.Error, OSError, AttributeError, requests.RequestException, ValueError, TypeError, LookupError,
+            RuntimeError)
+
+
 def say_voice_gate(db, bot, dry_run: bool) -> None:
     """At a service's start (QF-127): with VOICE_REQUIRE_LICENSED=false on a process whose runs are real, the one
     Needs-you item "Voice licence gate is off" (key voice-gate-off, replaced, never stacked); with the gate on, or
     on a dry-run process (`dry_run`: the mode the bot or the daemon starts its runs in), nothing is said and an
     earlier item is resolved. Never stops a start: what the store or the sender can raise is logged."""
-    import sqlite3
-
-    import requests
     try:
         note = voice_licence.gate_off_note(dry=bool(dry_run))
         if note:
@@ -5985,7 +5993,7 @@ def say_voice_gate(db, bot, dry_run: bool) -> None:
                               actions=[{"text": "📊 Status", "callback_data": "cstat:"}])
         elif config.TELEGRAM_CLEAN_CHAT:
             notifications.close_key(db, voice_licence.GATE_OFF_KEY)
-    except (sqlite3.Error, OSError, AttributeError, requests.RequestException) as e:   # a notice never stops a start
+    except _start_notice_errors() as e:   # a notice never stops a start
         log.warning("The voice licence gate's state was not said: %s", e)
 
 
@@ -5999,10 +6007,6 @@ def say_narrator_identity(db, bot) -> None:
     checks the narrator, so a development bot would otherwise hear of it only from health --live or a real run's
     pre-flight. With the narrator in order nothing is said and an earlier item is resolved. Data only, no request;
     never stops a start: what the store or the sender can raise is logged."""
-    import sqlite3
-
-    import requests
-
     from src.ops import PreFlightHealthChecker
     try:
         problems = PreFlightHealthChecker.narrator_problems() if config.is_configured(config.ELEVENLABS_API_KEY) else []
@@ -6015,7 +6019,7 @@ def say_narrator_identity(db, bot) -> None:
                               actions=[{"text": "📊 Status", "callback_data": "cstat:"}])
         elif config.TELEGRAM_CLEAN_CHAT:
             notifications.close_key(db, NARRATOR_KEY)
-    except (sqlite3.Error, OSError, AttributeError, requests.RequestException) as e:   # a notice never stops a start
+    except _start_notice_errors() as e:   # a notice never stops a start
         log.warning("The narrator's state was not said: %s", e)
 
 

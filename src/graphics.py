@@ -4938,7 +4938,7 @@ def country_spot(name: str, rings: list[list[tuple[float, float]]], home: BoolAr
                  anchor: tuple[float, float], label: Box, keep_out: Sequence[Box], obstacles: Sequence[Box],
                  width: int, height: int, skip_inside: bool = False,
                  ids: tuple["npt.NDArray[np.uint16]", int] | None = None,
-                 inside_only: bool = False) -> CountrySpot | None:
+                 inside_only: bool = False, two_rows: bool = False) -> CountrySpot | None:
     """The country's name's place (A.4), on geometry: inside its fill at COUNTRY_PX (country_name_place); where it
     does not fit there, outside it at COUNTRY_OUT_PX (country_outside_place: 12 px off its border on the sea or the
     land next to it, nearer the home than any third country); where no such place is, inside the fill at the COUNTRY_SMALL_PX steps (logged); else None (logged, FM1:
@@ -4948,6 +4948,25 @@ def country_spot(name: str, rings: list[list[tuple[float, float]]], home: BoolAr
     px0 = map_floored((COUNTRY_PX if tall else COUNTRY_PX_WIDE) * k, width, height)
     # the reduced sizes, never under the 9:16 label floor (cycle 0 round 7, F16: 24-20 px set a 14-17 px cap)
     small = list(dict.fromkeys(px for px in (map_floored(p_ * k, width, height) for p_ in COUNTRY_SMALL_PX) if px < px0))
+    if not skip_inside and two_rows:
+        # maps16 round 6a (lander ruling on round 5v, 2026-12-02: BOSNIA AND HERZEGOVINA and DEMOCRATIC REPUBLIC OF
+        # THE CONGO declined on 9:16): a long name that no form holds on one row in its fill (the caller's pass after
+        # every form's one-row pass) is set in it on two rows broken at a phrase (BOSNIA AND / HERZEGOVINA), at each
+        # size to the floor, before any place outside it
+        for px in [px0] + small:
+            two = home_name_rows(name, px, width, height)
+            if two is None:
+                break
+            for air_ in (None, COUNTRY_ANCHOR_AIR_MIN * k):
+                got = country_name_place(name, rings, anchor, label, list(keep_out) + ([] if air_ is None else
+                                         list(obstacles)), width, height, px, anchor_air=air_, rows=two)
+                if got is not None:
+                    (cx, cy), b2 = got
+                    f2 = get_font(brand.TEXT_FONT, px, weight=600)
+                    log.info("Map: the country's name set in its fill on two rows at %d px (%s).", px, " / ".join(two))
+                    return CountrySpot(got[0], b2, px, True,
+                                       tuple((r, (cx, cy + dy)) for r, dy in zip(two, country_row_offsets(two, f2))))
+        return None
     if not skip_inside:
         why: list[str] = []
         got = country_name_place(name, rings, anchor, label, keep_out, width, height, px0, reasons=why)
@@ -4969,22 +4988,6 @@ def country_spot(name: str, rings: list[list[tuple[float, float]]], home: BoolAr
                 log.info("Map: the country's name set in its fill at %d px, nearer the marker (%d px off it at "
                          "least): its fill holds it nowhere further.", px, round(COUNTRY_ANCHOR_AIR_MIN * k))
                 return CountrySpot(got[0], got[1], px, True)
-        # maps16 round 6a (lander ruling on round 5v, 2026-12-02: BOSNIA AND HERZEGOVINA and DEMOCRATIC REPUBLIC OF
-        # THE CONGO declined on 9:16): a long name the fill holds on no single row is set in it on two rows broken at
-        # a phrase (BOSNIA AND / HERZEGOVINA), at each size to the floor, before any place outside it
-        for px in [px0] + small:
-            two = home_name_rows(name, px, width, height)
-            if two is None:
-                break
-            for air_ in (None, COUNTRY_ANCHOR_AIR_MIN * k):
-                got = country_name_place(name, rings, anchor, label, list(keep_out) + ([] if air_ is None else
-                                         list(obstacles)), width, height, px, reasons=why, anchor_air=air_, rows=two)
-                if got is not None:
-                    (cx, cy), b2 = got
-                    f2 = get_font(brand.TEXT_FONT, px, weight=600)
-                    log.info("Map: the country's name set in its fill on two rows at %d px (%s).", px, " / ".join(two))
-                    return CountrySpot(got[0], b2, px, True,
-                                       tuple((r, (cx, cy + dy)) for r, dy in zip(two, country_row_offsets(two, f2))))
         # round 11 (directive 5): the log says why: the fill too small, or the marker and the words keeping the
         # name out of a fill that would hold it
         if inside_only:          # the caller tries a shorter form inside before any outside place
@@ -6929,12 +6932,14 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         ids = view_country_ids(width, height, to_frame, home)
         refused: list[Box] = []
         last_fault = ""
-        for outside in (False, True):
+        # maps16 round 6a: every form on one row in its fill, then on two rows in it (home_name_rows), then outside
+        for outside, two_rows in ((False, False), (False, True), (True, False)):
             for form in forms:
                 tries = 0
                 while spot is None and tries <= NAME_RETRIES:
                     got_ = country_spot(form, rings, home_site, land_f, anchor, lb, [column, *refused], words[:2],
-                                        width, height, skip_inside=outside, ids=ids, inside_only=not outside)
+                                        width, height, skip_inside=outside, ids=ids, inside_only=not outside,
+                                        two_rows=two_rows)
                     if got_ is None:
                         break
                     fault = home_name_fault(got_.box, got_.inside, home_f if got_.inside else home_site, land_f,

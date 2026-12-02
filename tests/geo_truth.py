@@ -10,6 +10,8 @@ Rules (directive 2, LEADER OR DROP):
 - the home's name inside its fill: every point on ground of a feature whose names include the text (within
   TOL_KM, the drawing's own rasterisation), never on another feature's ground only;
 - the home's name outside its fill: every point on open water (no feature's ground, no ice shelf), and a leader;
+  set off its ground over other land (a microstate; lander ruling on maps16 round 5v, 2026-12-02): only on a held
+  plate, with a leader that reaches its own ground, covering no other labelled place or marker (offground_faults);
 - a neighbour's name: every point on ground of a feature of that name, none on another's only;
 - a water name: every point off all ground, on the smallest named marine polygon there (oceans split at the
   equator, as the IHO does), and that polygon's name is the text;
@@ -206,6 +208,53 @@ def site_features(lon: float, lat: float) -> tuple[list[Feature], float]:
     return ([best[1]], best[0]) if best else ([], math.inf)
 
 
+OFFGROUND_REACH_PX = 6.0   # px: a leader's ground end this near its home's polygon reaches it (it is pulled 3 px in)
+CHECK_INSET_PX = 2.0       # px: the sidecar's checked points keep this inside the name's box (the sidecar's format)
+MARKER_KEEP_PX = 14.0      # px: the site's marker, round its anchor (the renderer's site-leader box)
+
+
+def _boxes_meet(a, b) -> bool:
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def offground_faults(lay: dict, chk: dict, own: list) -> list[str]:
+    """Lander ruling on maps16 round 5v (2026-12-02), restating round 15's "an outside home name never over other
+    land" for a microstate, which cannot hold its own name (the c7 ruling: off-ground home names in the home's gold,
+    with a leader). A home name set off its ground over other land is right only where all of these hold:
+    (1) it sits on a held plate (known ground); (2) a leader reaches the home's own ground; (3) its plate covers no
+    other labelled place or marker; (4) no open water was within the leader's reach (checked by the renderer's
+    country_outside_place ordering, tests/test_maps16_round6a_2026_12_02.py)."""
+    country, text = lay["country"], chk["text"]
+    out: list[str] = []
+    if not country.get("plate"):
+        out.append(f"off-ground home {text} not on a held plate")
+    lead = country.get("leader_lonlat")
+    pts = chk["lonlat"]
+    if not lead or len(pts) < 2:
+        out.append(f"off-ground home {text} has no leader to its ground")
+    else:
+        bx = chk["box"]
+        lat0 = pts[0][1]
+        km = math.hypot((pts[1][0] - pts[0][0]) * math.cos(math.radians(lat0)), pts[1][1] - pts[0][1]) * 111.2
+        km_px = km / max(1.0, bx[2] - bx[0] - 2 * CHECK_INSET_PX)
+        if not _near(own, *lead[-1], max(0.05, OFFGROUND_REACH_PX * km_px)):
+            out.append(f"off-ground home {text}: its leader ends at ({lead[-1][0]:.4f}, {lead[-1][1]:.4f}), off its "
+                       f"own ground")
+    b = chk["box"]
+    pad = 0.35 * (b[3] - b[1])                      # the held plate's pad round the name's ink
+    plate = (b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad)
+    others = [(o["kind"], o["text"], o["box"]) for o in lay.get("name_checks", []) if o is not chk and o["kind"] != "home"]
+    if lay.get("label_box"):
+        others.append(("site", str(lay.get("label")), lay["label_box"]))
+    ax, ay = lay.get("anchor") or (None, None)
+    if ax is not None:
+        others.append(("marker", "", (ax - MARKER_KEEP_PX, ay - MARKER_KEEP_PX, ax + MARKER_KEEP_PX, ay + MARKER_KEEP_PX)))
+    for kind, name, ob in others:
+        if _boxes_meet(plate, ob):
+            out.append(f"off-ground home {text} covers the {kind} {name}".rstrip())
+    return out
+
+
 def faults(lay: dict) -> list[str]:
     """Every fault of a layout sidecar's drawn names (empty where all are right)."""
     out: list[str] = []
@@ -265,6 +314,9 @@ def faults(lay: dict) -> list[str]:
                         out.append(f"home {text} at ({lo:.3f}, {la:.3f}) off its own ground, on "
                                    f"{[f.props.get('NAME') for f in on] or 'the sea'}")
                         break
+                elif on and country.get("offground"):
+                    out.extend(offground_faults(lay, chk, own))
+                    break
                 elif on:
                     out.append(f"outside home {text} over land at ({lo:.3f}, {la:.3f}): {on[0].props.get('NAME')}")
                     break

@@ -4527,6 +4527,17 @@ class CountrySpot:
     rows: tuple[tuple[str, tuple[float, float]], ...] = ()
 
 
+def home_name_rows(name: str, px: int, width: int, height: int) -> list[str] | None:
+    """Maps16 round 6a: a home name of two words or more on exactly two rows at `px`, broken at a phrase by the
+    site labels' break rules (route_name_lines: never a row of function words alone, the rows balanced), or None."""
+    if len(name.split()) < 2:
+        return None
+    font = get_font(brand.TEXT_FONT, px, weight=600)
+    track = font.size * COUNTRY_TRACK
+    two = route_name_lines(name, font, _tracked_w(" ".join(name.split()).upper(), font, track) - 1, 2, track=track)
+    return two if two is not None and len(two) == 2 else None
+
+
 def country_row_offsets(rows: Sequence[str], font: FreeTypeFont) -> list[float]:
     """The centre offsets of a home name's rows (lander ruling, cycle 3: a home name wider than the Reel box is set on
     two balanced rows), a site label's step apart (cap x 1.22), the block centred on 0."""
@@ -4669,7 +4680,8 @@ def home_rings(home: geo.Country, to_frame: Callable[[float, float], tuple[float
 def country_name_place(name: str, rings: list[list[tuple[float, float]]], anchor: tuple[float, float],
                        label: Box, keep_out: Sequence[Box], width: int, height: int,
                        px: int | None = None, reasons: list[str] | None = None,
-                       anchor_air: float | None = None) -> tuple[tuple[float, float], Box] | None:
+                       anchor_air: float | None = None, rows: Sequence[str] | None = None
+                       ) -> tuple[tuple[float, float], Box] | None:
     """Where the country's name fits inside its frame-clipped fill (A.4; round 9, R5): its box, COUNTRY_IN_PAD inside
     the edge, wholly in the clipped rings' fill (rings_fill), its centre COUNTRY_ANCHOR_AIR from the anchor and its box
     COUNTRY_LABEL_AIR from the site's label (and out of `keep_out`); of those places the one that keeps the most
@@ -4681,7 +4693,11 @@ def country_name_place(name: str, rings: list[list[tuple[float, float]]], anchor
     size = round((COUNTRY_PX if tall else COUNTRY_PX_WIDE) * k) if px is None else px
     font = get_font(brand.TEXT_FONT, size, weight=600)
     track = font.size * COUNTRY_TRACK
-    rel = ink_box((0.0, 0.0), name, font, "mm", track)
+    if rows:      # maps16 round 6a: the two-row block (home_name_rows), its rows a site label's step apart
+        boxes = [ink_box((0.0, dy), r, font, "mm", track) for r, dy in zip(rows, country_row_offsets(rows, font))]
+        rel = _union([b for b in boxes if b]) if all(boxes) else None
+    else:
+        rel = ink_box((0.0, 0.0), name, font, "mm", track)
     if rel is None or not rings:
         return None
     import cv2
@@ -4840,7 +4856,11 @@ def country_outside_place(name: str, home: BoolArray | None, anchor: tuple[float
     has_home = home is not None and bool(np.asarray(home).any())
     if has_home:
         ground |= np.asarray(home, bool)
+    ii_wet = None
     if over_land:
+        # maps16 round 6a (lander ruling on round 5v, 2026-12-02): open water within the leader's reach is preferred
+        # where it exists; a place over the land beside the home only where none is
+        ii_wet = _integral(cv2.dilate(ground.astype(np.uint8), disc) > 0)
         ground = np.asarray(home, bool).copy() if has_home else np.zeros((height, width), bool)
     ii_land = _integral(cv2.dilate(ground.astype(np.uint8), disc) > 0)
     if has_home:
@@ -4887,9 +4907,10 @@ def country_outside_place(name: str, home: BoolArray | None, anchor: tuple[float
                     dh = math.dist((x, y), anchor)
                     if dh > near_px:
                         continue
-                cands.append((dh, math.dist((x, y), aim), float(x), float(y), b))
-        cands.sort(key=lambda c: (round(c[0] / (6 * k)), c[1]))
-        return cands
+                wet = 0 if ii_wet is None or not _box_sum(ii_wet, b) else 1
+                cands.append((dh, math.dist((x, y), aim), float(x), float(y), b, wet))
+        cands.sort(key=lambda c: (c[5], round(c[0] / (6 * k)), c[1]))
+        return [c[:5] for c in cands]
     cands = gather(COUNTRY_ANCHOR_AIR * k)
     if not cands and has_home:
         # a fill a few px across (Malta) sits under the marker: the name then keeps only MARKER_LABEL_CLEAR from
@@ -4948,6 +4969,22 @@ def country_spot(name: str, rings: list[list[tuple[float, float]]], home: BoolAr
                 log.info("Map: the country's name set in its fill at %d px, nearer the marker (%d px off it at "
                          "least): its fill holds it nowhere further.", px, round(COUNTRY_ANCHOR_AIR_MIN * k))
                 return CountrySpot(got[0], got[1], px, True)
+        # maps16 round 6a (lander ruling on round 5v, 2026-12-02: BOSNIA AND HERZEGOVINA and DEMOCRATIC REPUBLIC OF
+        # THE CONGO declined on 9:16): a long name the fill holds on no single row is set in it on two rows broken at
+        # a phrase (BOSNIA AND / HERZEGOVINA), at each size to the floor, before any place outside it
+        for px in [px0] + small:
+            two = home_name_rows(name, px, width, height)
+            if two is None:
+                break
+            for air_ in (None, COUNTRY_ANCHOR_AIR_MIN * k):
+                got = country_name_place(name, rings, anchor, label, list(keep_out) + ([] if air_ is None else
+                                         list(obstacles)), width, height, px, reasons=why, anchor_air=air_, rows=two)
+                if got is not None:
+                    (cx, cy), b2 = got
+                    f2 = get_font(brand.TEXT_FONT, px, weight=600)
+                    log.info("Map: the country's name set in its fill on two rows at %d px (%s).", px, " / ".join(two))
+                    return CountrySpot(got[0], b2, px, True,
+                                       tuple((r, (cx, cy + dy)) for r, dy in zip(two, country_row_offsets(two, f2))))
         # round 11 (directive 5): the log says why: the fill too small, or the marker and the words keeping the
         # name out of a fill that would hold it
         if inside_only:          # the caller tries a shorter form inside before any outside place
@@ -5033,6 +5070,14 @@ def country_name(rest: Image.Image, name: str, spot: CountrySpot, rings: list[li
                 # fill's own ground (its median) as colours, else the last; then judged on its lifted ground
                 if _contrast_ratio(fill, tuple(int(v) for v in ground)) < LABEL_GROUND_RATIO and ink != inks[-1]:
                     continue
+                if sp.rows:   # maps16 round 6a: a two-row name in its fill, each row on its known ground
+                    rws = on_known_ground(rest, lambda g, sp=sp, font=font, fill=fill: [plan_text(
+                        g, xy_, r_, font, fill, "mm", track=font.size * COUNTRY_TRACK, halo_px=0)
+                        for r_, xy_ in sp.rows], fill)
+                    cs = [p_.contrast for p_ in rws]
+                    if all(c_ is not None for c_ in cs) and min(cs) >= need:
+                        return CountryName(text, sp.xy, font.size, fill, sp.box, True, ink, 0.0, sp.rows)
+                    continue
                 plate = on_known_ground(rest, lambda g, sp=sp, font=font, fill=fill: plan_text(
                     g, sp.xy, text, font, fill, "mm", track=font.size * COUNTRY_TRACK, halo_px=0), fill)
                 if plate.contrast is not None and plate.contrast >= need:
@@ -5061,6 +5106,10 @@ def country_plates(rest: Image.Image, cn: CountryName) -> list[tuple[str, TextPl
     if not cn.rows:
         return [("country", country_plate(rest, cn))]
     font = get_font(brand.TEXT_FONT, cn.px, weight=600)
+    if cn.inside:   # maps16 round 6a: two rows in its fill, as one row there (no halo, its ground lifted)
+        rows = on_known_ground(rest, lambda g: [plan_text(g, xy, r, font, cn.fill, "mm", track=font.size * COUNTRY_TRACK,
+                                                          halo_px=0) for r, xy in cn.rows], cn.fill)
+        return [("country" if j == 0 else f"country{j}", pl) for j, pl in enumerate(rows)]
     rows = on_known_ground(rest, lambda g: [   # freeze cycle 8 (maps16): on its known ground; M2's least halo, from none
         plan_text(g, xy, r, font, cn.fill, "mm", track=font.size * COUNTRY_TRACK,
                   target=boosted_target("country", brand.PLACE_TARGET), halo_px=21) for r, xy in cn.rows], cn.fill)
@@ -5076,7 +5125,9 @@ def home_plate_plates(rest: Image.Image, cn: CountryName) -> list[tuple[str, Tex
     font = get_font(brand.TEXT_FONT, cn.px, weight=600)
     rows = [(xy, r, font, "mm", font.size * COUNTRY_TRACK) for r, xy in cn.rows] or [
         (cn.xy, cn.text, font, "mm", font.size * COUNTRY_TRACK)]
-    plates, rec = plan_label(rest, rows, (brand.BONE,), target=brand.TEXT_CONTRAST, halo_px=tok("place.halo_px"),
+    # maps16 round 6a: a name off its own ground keeps the home's own colour (offground_fill) on its plate
+    plates, rec = plan_label(rest, rows, (cn.fill if cn.offground else brand.BONE,), target=brand.TEXT_CONTRAST,
+                             halo_px=tok("place.halo_px"),
                              halo_max=tok("place.halo_max"), only=("plate", 0),
                              extra=plate_ring_extra(rows, rest.width))
     if not rec.get("shown") or not plates:
@@ -6416,6 +6467,11 @@ def _marks_window(mask: Any, origin: Sequence[int], wh: Sequence[int]) -> Any:
     return out
 
 
+def label_family(name: str) -> str:
+    """The label a plate's record name is a row of: the home name's rows are named country, country1, ..."""
+    return "country" if name.startswith("country") and name[7:].isdigit() else name
+
+
 def delivered_shortfalls(frame: Image.Image, plates: Sequence[tuple[str, Any]],
                          views: list[tuple[str, Image.Image]] | None = None) -> dict[str, tuple[float, str, float]]:
     """{label: (its lowest ratio, the view, its ratio on the frame as drawn, its ladder rung or None)} for each plate
@@ -6426,7 +6482,9 @@ def delivered_shortfalls(frame: Image.Image, plates: Sequence[tuple[str, Any]],
         if plate is None or getattr(plate, "empty", False):
             continue
         drawn = plate.measure(views[0][1])
-        rows = [p_ for n_, p_ in plates if n_ == name and p_ is not None]
+        # maps16 round 6a: a home name's rows (country, country1: country_plates) are one label's own ink, as a
+        # label's rows under one name are (Bosnia's two rows in its fill read 2.66 with the other row as ground)
+        rows = [p_ for n_, p_ in plates if label_family(n_) == label_family(name) and p_ is not None]
         for vname, im in views:
             r = measure_scaled(plate, im, frame.size, rows)
             if r is not None and r < brand.TEXT_CONTRAST and (name not in out or r < out[name][0]):
@@ -7397,7 +7455,17 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                 err.code = "map_site_label_refused"
                 raise err
             label_plates.append(("approx", got[0]))
-    c_plates = country_plates(rest, cname) if cname is not None else []
+    c_plates = []
+    if cname is not None and cname.offground:
+        # maps16 round 6a (lander ruling on round 5v, 2026-12-02): a home name set off its own ground over the land
+        # beside it (a microstate, R3) sits on the held plate by construction: an opaque known ground over another
+        # country's land, the plate and the leader saying whose it is
+        c_plates = home_plate_plates(rest, cname)
+        if c_plates:
+            cname = dataclasses.replace(cname, plate=True)
+            log.info("Map: the home's name %r off its ground, on its held plate (R3).", cname.text)
+    if cname is not None and not c_plates:
+        c_plates = country_plates(rest, cname)
     home_keys = [n_ for n_, _p in c_plates] or ["country"]
     if c_plates and label_checked(home_keys) == 1:
         # freeze cycle 8 (maps16 round 2, M2): short on its first check, the home's name takes the overlay rule's held
@@ -7405,6 +7473,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         # again, the map is declined (essential on a map of more than one country)
         c_plates = home_plate_plates(rest, cname)
         if c_plates:
+            cname = dataclasses.replace(cname, plate=True)
             log.info("Map: the home's name %r on the held plate where it stands (short on its delivered check).",
                      cname.text)
     if any(label_boost(k_) == math.inf for k_ in home_keys) and label_checked(home_keys) != 1 and c_plates:
@@ -7614,7 +7683,11 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             "position": lay.position, "leader": [list(p) for p in lay.leader] if lay.leader else None,
             "country": None if cname is None else {"text": cname.text, "box": list(cname.box), "inside": cname.inside, "rows": [r_ for r_, _xy in cname.rows],
                                                    "ink": cname.ink,
-                                                   "leader": [list(p_) for p_ in c_leader] if c_leader else None},
+                                                   "leader": [list(p_) for p_ in c_leader] if c_leader else None,
+                                                   # maps16 round 6a: for the off-ground check outside the renderer
+                                                   "offground": cname.offground, "plate": cname.plate,
+                                                   "leader_lonlat": [list(from_frame(*p_)) for p_ in c_leader]
+                                                   if c_leader else None},
             "site_leader": [list(p_) for p_ in site_leader] if site_leader else None,
             "home_drop": home_drop if cname is None else "",
             "globe": list(gbox) if gbox else None, "span_close": span_close,

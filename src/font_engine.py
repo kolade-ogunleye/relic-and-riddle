@@ -183,7 +183,8 @@ def _record_draw(font, text: str, got) -> None:
     if rows is None:
         return
     role = getattr(font, "_rr_role", None)
-    row = {"text": text, "role": role[0] if role else None, "face": str(getattr(font, "_rr_family", "") or ""),
+    row = {"text": text, "role": role[0] if role else getattr(font, "_rr_tag", None),
+           "face": str(getattr(font, "_rr_family", "") or ""),
            "px": round(float(getattr(font, "size", 0) or 0), 2), "data_label": None}
     try:
         if data_face(font) and unit_spaces(text):

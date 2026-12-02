@@ -74,7 +74,8 @@ def fallback_files(name: str) -> list[str]:
 
 
 @lru_cache(maxsize=96, typed=True)
-def get_font(name: str, size: int, fonts_dir: Path = FONTS_DIR, weight: Optional[int] = None) -> ImageFont.FreeTypeFont:
+def get_font(name: str, size: int, fonts_dir: Path = FONTS_DIR, weight: Optional[int] = None,
+             role: Optional[str] = None) -> ImageFont.FreeTypeFont:
     """A bundled font at `size`; `weight` picks an instance of a variable font (the type hierarchy uses
     Montserrat 500/600/700 and Cinzel 700) or a static family's file (IBM Plex Mono 500/600), else the pinned
     default. `name` may be the display role's brand.DisplayFace (cycle 0 round 8, ruling 6): `size` is then in the
@@ -109,6 +110,12 @@ def get_font(name: str, size: int, fonts_dir: Path = FONTS_DIR, weight: Optional
             values.append(value)
         font.set_variation_by_axes(values)
         font._rr_variations = tuple((axis[0], value) for axis, value in zip(axes, values))
+    if role is not None:
+        # freeze cycle 8 round 4 (lander ruling F5): a panel surface's font site names its type role (a TYPE role, or
+        # a DECLARED_SIZES exception "role.rule"); the font is its own cache entry (role is in the key) and every draw
+        # of it is recorded with that role (font_engine.draw_records), so off-token draws are counted per role. The
+        # site's canvas is its caller's: refusal at the draw stays role_font's (a role, canvas and tier)
+        font._rr_tag = str(role)
     return font
 
 

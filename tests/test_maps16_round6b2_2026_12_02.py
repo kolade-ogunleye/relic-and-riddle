@@ -8,6 +8,7 @@ import math
 
 import numpy as np
 
+from omission_ledger import omission_ledger  # noqa: F401  (autouse: renders record into a ledger, as make_all)
 from src import graphics
 
 W, H = 1080, 1920

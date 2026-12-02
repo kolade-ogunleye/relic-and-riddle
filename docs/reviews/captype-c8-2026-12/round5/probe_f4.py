@@ -1,4 +1,4 @@
-"""probe_f4.py <tree> <outdir> <brand> : production's deck entry for Gol (jobs_social) with every slide's delivered and
+"""probe_f4.py <tree> <outdir> <brand> <dev checkout> : production's deck entry for Gol (jobs_social) with every slide's delivered and
 platform contrast per plate dumped (element, text, box, fill, delivered, platform)."""
 import json, runpy, sys
 from pathlib import Path
@@ -55,6 +55,6 @@ def probe(lay, path):
         plat.save(out / (p.parent.name + "_" + p.stem + "_platform.png"))
     (out / "probe.json").write_text(json.dumps(DUMP, indent=1), encoding="utf-8", newline="\n")
 mf._delivered_contrast = probe
-sys.argv = ["render_surfaces.py", str(tree), r"C:\Users\omokolade\GitHub\relic-and-riddle", str(out / "surfaces.json"),
+sys.argv = ["render_surfaces.py", str(tree), sys.argv[4], str(out / "surfaces.json"),
             "--keep", str(out / "png"), "--jobs", r"C:\tmp\qf-scratch-c8\captype\r3\jobs_social.txt", "--brand", brand]
 runpy.run_path(str(tree / "docs/reviews/quality-fixes-2026-11/QF-35a/render_surfaces.py"), run_name="__main__")

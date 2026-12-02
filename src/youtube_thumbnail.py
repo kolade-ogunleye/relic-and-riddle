@@ -53,9 +53,10 @@ LINE_WORDS = 3            # a headline line's budget on the no-figure path (QF-2
                           # whole, never cut); main.documentary_cover prefers a title split within it (QF-109)
 UNIT_RATIO = 0.5          # the unit beside the figure, at half its size
 TITLE_GAP_EM = 0.08       # the figure's baseline to the title's caps, in title ems
-DIM_PX = 34               # the claim's dimension word under the unit (figure_dim): the wide label token (captype c8
-                          # round 8, lander ruling on round 7: was 44, off the token; at 320 px wide it holds the
-                          # wide label floor, TYPE_FLOOR, which 30 px sets: docs/reviews/captype-c8-2026-12/round8)
+DIM_PX = 44               # the claim's dimension word under the unit (figure_dim): a DECLARED thumbnail label step
+                          # (brand_system.DECLARED_SIZES "label.youtube_dim", captype c8 round 8): the wide label
+                          # token (34) does not stay legible at 320 px wide (its capitals 4.0 px, under the 5 px
+                          # this step keeps; docs/reviews/captype-c8-2026-12/round8)
 QUAL_PX = 96              # the event kicker (_kicker_font), at least; raised until it
                           # keeps LINE_FLOOR px of cap height at 168 px wide
 # brand.DISPLAY_FONT: r7: the kicker's face when one word cannot hold the floor in the text face (_qual_font)
@@ -895,30 +896,27 @@ def _qual_font(text: str, width: float):
     (tracked, else untracked), else two at the word break that balances them (16:9 has the height the 9:16 cover
     lacks: "BY ONE / ESTIMATE" over the figure); else (r7) in Anton, the brand's condensed display face, at the same
     cap floor: one word cannot break, and the column beside a reviewed feature is ~660 px ("ESTIMATED" in
-    Montserrat 800 is 710, "REDISCOVERED" 975). None when no such setting fits `width`."""
-    size = _qual_px(brand.TEXT_FONT, QUAL_WEIGHT)
-    if size is None:
-        return None
-    font = get_font(brand.TEXT_FONT, size, weight=QUAL_WEIGHT, role='display_m')
-    for track in (QUAL_TRACK, 0):
-        if tracked_width(text, font, track) <= width:
-            return [text], font, track
-    words = text.split()
-    best = None
-    for k in range(1, len(words)):
-        a, b = " ".join(words[:k]), " ".join(words[k:])
-        wide = max(tracked_width(a, font, QUAL_TRACK), tracked_width(b, font, QUAL_TRACK))
-        if wide <= width and (best is None or wide < best[0]):
-            best = (wide, [a, b])
-    if best:
-        return best[1], font, QUAL_TRACK
-    size = _qual_px(brand.DISPLAY_FONT)
-    if size is None:
-        return None
-    condensed = get_font(brand.DISPLAY_FONT, size, role='display_m')
-    for track in (QUAL_TRACK, 0):
-        if tracked_width(text, condensed, track) <= width:
-            return [text], condensed, track
+    Montserrat 800 is 710, "REDISCOVERED" 975). Round 8 (captype c8): each face at its display_m step (_qual_px), and
+    the condensed face also on two lines: the text face's step is 136 (112 does not hold the floor in it), and a
+    two-line hedge that fit at 116 ("ESTIMATED / MORE THAN") would otherwise withhold its figure. None when no such
+    setting fits `width`."""
+    for face, weight in ((brand.TEXT_FONT, QUAL_WEIGHT), (brand.DISPLAY_FONT, None)):
+        size = _qual_px(face, weight)
+        if size is None:
+            continue
+        font = get_font(face, size, weight=weight, role='display_m')
+        for track in (QUAL_TRACK, 0):
+            if tracked_width(text, font, track) <= width:
+                return [text], font, track
+        words = text.split()
+        best = None
+        for k in range(1, len(words)):
+            a, b = " ".join(words[:k]), " ".join(words[k:])
+            wide = max(tracked_width(a, font, QUAL_TRACK), tracked_width(b, font, QUAL_TRACK))
+            if wide <= width and (best is None or wide < best[0]):
+                best = (wide, [a, b])
+        if best:
+            return best[1], font, QUAL_TRACK
     return None
 
 
@@ -1153,7 +1151,7 @@ def _render(source, copy, focus, meta, figure, youtube_title, illustration, targ
             else:
                 meta["title_overlap"] = True
         title = typeset(title)
-        f_dim = get_font(brand.TEXT_FONT, DIM_PX, weight=700, role='label')
+        f_dim = get_font(brand.TEXT_FONT, DIM_PX, weight=700, role='label.youtube_dim')
         dim_lines = (dimension.split() if dimension and measure.textlength(dimension, font=f_dim) > 300 else (
             [dimension] if dimension else []))[:2] if unit else []
         # The numeral on its size steps, held at its feed floor, its unit at its own (round 8, lander ruling)

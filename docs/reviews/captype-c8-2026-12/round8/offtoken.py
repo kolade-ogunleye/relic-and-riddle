@@ -3,7 +3,7 @@ Round 7 (lander ruling F5): every text line the panel surfaces draw, recorded at
 its role, size, canvas, colour and site), counted against the token table.
 
     python offtoken.py collect <tree> <dev checkout> <out.json> [--runs a,b,...] [--registry] [--no-runs] [--ig-only]
-                               [--fb-only] [--parts deck,story,cover]   (round 8)
+                               [--fb-only] [--parts deck,story,cover,youtube]   (round 8; cover includes youtube)
     python offtoken.py judge <tree> <out.json> [<more.json> ...]
 
 collect: per dev run with a verified script (read-only), the run's carousel deck (Instagram and Facebook copies, every
@@ -101,13 +101,12 @@ def collect(tree: Path, dev: Path, out: Path, runs: list[str] | None, registry: 
                                                                              title_px=title_px))
             d = work / run.name
             d.mkdir(parents=True, exist_ok=True)
-            if "cover" not in parts:
-                out.write_text(json.dumps(res, indent=0, ensure_ascii=False), encoding="utf-8", newline=chr(10))
-                continue
-            surface(f"{run.name}|cover|reel+grid",
-                    lambda: VisualEngine().generate_thumbnails(photo, payload, d, variants=False, style="badge"))
-            surface(f"{run.name}|cover|youtube",
-                    lambda: VisualEngine().generate_youtube_thumbnail(photo, payload, d / "yt.jpg"))
+            if "cover" in parts:
+                surface(f"{run.name}|cover|reel+grid",
+                        lambda: VisualEngine().generate_thumbnails(photo, payload, d, variants=False, style="badge"))
+            if "cover" in parts or "youtube" in parts:
+                surface(f"{run.name}|cover|youtube",
+                        lambda: VisualEngine().generate_youtube_thumbnail(photo, payload, d / "yt.jpg"))
             out.write_text(json.dumps(res, indent=0, ensure_ascii=False), encoding="utf-8", newline=chr(10))   # per run
     if registry:
         import surface_registry

@@ -1207,6 +1207,14 @@ DECLARED_SIZES: Mapping[str, tuple[str, str, float, float]] = MappingProxyType({
     # WORST_HOOK_ROW, measured_mast_px). The wide token (64) breaks that rule there: the mark would compete with the
     # hook (panel 2 PL3). Legibility is not the reason: the drawn capitals at 320 px wide are recorded in round 8's
     # README. Only youtube_thumbnail names it (masthead.draw role=).
+    # captype c8 round 8 (lander ruling on round 7: "snap to 34 if it stays legible at 320 px; otherwise declare a
+    # thumbnail label step"): declared. The YouTube figure's dimension word (youtube_thumbnail.DIM_PX, the figure's
+    # referent: REFERENT_RULE) at 34 px sets capitals 4.0 px tall at 320 px wide (x-height 3.2), under the 4.4 px at
+    # which this system's own record calls the masthead's capitals "a texture" (youtube_thumbnail.mast_size_rule,
+    # cap_px_at_feed at 246); at 44 they are 5.2 px (x-height 4.0), the least a capital keeps distinct strokes in
+    # (5 raster rows). Measured and shown in docs/reviews/captype-c8-2026-12/round8 (README, stills at 320 px).
+    "label.youtube_dim": ("the YouTube figure's dimension word: a thumbnail label step legible at 320 px wide", "wide",
+                          44, 44),
     "masthead.youtube": ("SYS-B-5: the YouTube thumbnail's one masthead step (masthead.youtube_px), hook ratio held",
                          "wide", SYSTEM_TOKENS["masthead.youtube_px"], SYSTEM_TOKENS["masthead.youtube_px"]),
 })

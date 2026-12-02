@@ -1206,19 +1206,27 @@ def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, label
                 continue
             return FurnitureBar(bar, _scale_layout(bar, x, y, 1, b), corner, 0)
     # freeze cycle 8 (maps16 round 3, lander ruling on F2: a map never loses its bar against base; shorter round bars
-    # were tried above): the bar and its figures on their own held plate (the plate is the figures' ground, a land
-    # border may pass under it, never a coast, the home's outline, the pin or a word), then the legend corner: the
-    # plate at a corner of the content box, clear of every word (SCALE_LABEL_PAD); a coast or border may run under it
-    # (round 4 ruling: the legend corner keeps a bar the map has), never a whole feature: no pixel of `whole` (the
-    # home's fill, an island). M6's air between the bar and its figures is kept.
+    # were tried above): the bar and its figures on their own held plate, then the legend corner: the plate at a corner
+    # of the content box, clear of every word (SCALE_LABEL_PAD), never on a whole feature (`whole`: the home's fill, an
+    # island or lake at the feature floor). Round 7b (rulings R6 + R7, "boundaries are truth"): either plate covers no
+    # drawn border and no coast (`hard` | `soft`: every coast, an islet's under the feature floor too, the home's
+    # outline, a border). Ruled fallback when every corner hits one: of the places clear of every word and whole
+    # feature, the one whose plate covers the fewest border and coast px, recorded (corner "fallback-...", its px in
+    # `soft`). M6's air between the bar and its figures is kept.
     g_ = scale_plate_grow(width)
-    ii_strict = None
-    if hard is not None:
-        r = max(1, int(round(pad)))
-        grown_h = cv2.dilate((np.asarray(hard) > 0).astype(np.uint8),
-                             cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
-        ii_strict = _integral(grown_h > 0)
+    lines = None
+    for m_ in (hard, soft):
+        if m_ is not None:
+            lines = (np.asarray(m_) > 0) if lines is None else (lines | (np.asarray(m_) > 0))
+    ii_lines = _integral(lines) if lines is not None else None
     ii_whole = _integral(np.asarray(whole) > 0) if whole is not None else None
+
+    def under(ii: Any, pl: Box) -> int:
+        x0, y0 = max(0, int(pl[0])), max(0, int(pl[1]))
+        x1, y1 = min(width, math.ceil(pl[2])), min(height, math.ceil(pl[3]))
+        return 0 if ii is None or x1 <= x0 or y1 <= y0 else int(_box_sum(ii, (x0, y0, x1, y1)))
+    least: tuple[int, int, FurnitureBar] | None = None
+    order = 0
     for legend in (False, True):
         for bar in bars:
             pb = dataclasses.replace(bar, plate=True)
@@ -1232,21 +1240,21 @@ def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, label
                     continue
                 if any(LayoutConstraintSolver.boxes_intersect(pl, lb, label_pad) for lb in labels):
                     continue
-                if not legend and ii_strict is not None:
-                    x0, y0 = max(0, int(pl[0])), max(0, int(pl[1]))
-                    x1, y1 = min(width, math.ceil(pl[2])), min(height, math.ceil(pl[3]))
-                    if x1 > x0 and y1 > y0 and _box_sum(ii_strict, (x0, y0, x1, y1)):
-                        continue
-                if legend and ii_whole is not None:
-                    x0, y0 = max(0, int(pl[0])), max(0, int(pl[1]))
-                    x1, y1 = min(width, math.ceil(pl[2])), min(height, math.ceil(pl[3]))
-                    if x1 > x0 and y1 > y0 and _box_sum(ii_whole, (x0, y0, x1, y1)):
-                        log.info("Scale bar: the legend corner %s would cover %d px of the home, an island or a lake.",
-                                 corner, int(_box_sum(ii_whole, (x0, y0, x1, y1))))
-                        continue
-                log.info("Scale bar: on its own plate%s (%s).", " at the legend corner" if legend else "", corner)
-                return FurnitureBar(pb, _scale_layout(pb, x, y, 1, b), ("legend-" if legend else "plate-") + corner,
-                                    count(pl))
+                if under(ii_whole, pl):
+                    continue
+                covered = under(ii_lines, pl)
+                kind = ("legend-" if legend else "plate-") + corner
+                if not covered:
+                    log.info("Scale bar: on its own plate%s (%s).", " at the legend corner" if legend else "", corner)
+                    return FurnitureBar(pb, _scale_layout(pb, x, y, 1, b), kind, count(pl))
+                order += 1
+                if least is None or covered < least[0]:
+                    least = (covered, order, FurnitureBar(pb, _scale_layout(pb, x, y, 1, b), "fallback-" + kind,
+                                                          covered))
+    if least is not None:
+        log.info("Scale bar: every plate place covers a border or coast; the ruled fallback %s covers %d px of them.",
+                 least[2].corner, least[0])
+        return least[2]
     return None
 
 
@@ -1641,6 +1649,7 @@ RELIEF_BLUR_TALL, RELIEF_BLUR_WIDE = 1.2, 1.6
 RELIEF_NEAR_PX, RELIEF_NEAR_AMP, RELIEF_FEATHER = 120.0, 0.15, 60.0
 RELIEF_NEIGHBOUR = (brand.MAP_RELIEF_ENVELOPE["LAND_TINT"][0],
                     brand.MAP_RELIEF_ENVELOPE["LAND_TINT"][1] - brand.MAP_RELIEF_ENVELOPE["LAND_TINT"][0])
+RELIEF_FLAT_HILL = 0.75     # the hillshade of flat ground (and of a view drawn with no relief): the fills' flat level
 RELIEF_ISLAND_PX2 = 1500.0
 COAST_MIN_WATER = 4000.0          # base px: a water body under this takes no coast mark (a lake district's pools)
 RELIEF_ISLAND_MIN = 6.0
@@ -1947,7 +1956,7 @@ def relief_base(lat0: float, lon0: float, bw: int, bh: int, kx: float, coslat: f
             w_ = max(RELIEF_COARSE_FLOOR, 2.0 - mag / RELIEF_MAX_MAG)
             hill = float(hill.mean()) + (hill - float(hill.mean())) * w_
     else:
-        hill = np.full((bh, bw), 0.75, dtype=np.float32)
+        hill = np.full((bh, bw), RELIEF_FLAT_HILL, dtype=np.float32)
 
     lon_half, lat_half = lon_span / 2 + 2, lat_span / 2 + 2
     land_m, home_m, home_big = Image.new("L", (bw, bh), 0), Image.new("L", (bw, bh), 0), Image.new("L", (bw, bh), 0)
@@ -2290,19 +2299,18 @@ def least_name_halo(ground: Image.Image, glyph: Image.Image, origin: tuple[int, 
 # Freeze cycle 8 (maps16; decision maps-contrast-by-construction, 2026-11-30, and REDESIGN-BY-CONSTRUCTION,
 # 2026-12-01): A KNOWN GROUND UNDER EVERY MAP NAME, BY CONSTRUCTION. A map's name is no longer rescued after the fact
 # (a halo searched for, a plate, a raised target, the map planned again): the ground it is set on is made known first.
-# Under each name's footprint (its glyphs grown by the reach of the measure's ring on the delivered frame, then eased
-# back to the relief over LABEL_GROUND_FEATHER) the ground is CALMED for a light name (each pixel brighter than the
-# name's cap is scaled down to it in linear light, hue kept: the relief's highlights and bright coasts under it go
-# quiet, the darker relief is untouched) or LIFTED for a dark one (each pixel darker than its floor is eased toward
-# BONE). Cap and floor are set so the name stands LABEL_GROUND_RATIO to its ground as drawn: a margin that survives
-# the delivery and the platform model (960 px, q70, 4:2:0) as the reader receives it. The calm is part of the name: it
-# fades in and out with it. The delivered measure (delivered_shortfalls) stays as the CHECK that the construction met
-# the 4.5 gate, never a search.
+# Under each name (round 7b, rulings R3 + R4: every row of it) lies ONE rounded field built from its box, padded by the
+# reach of the measure's ring on the delivered frame and eased back over LABEL_GROUND_FEATHER, clipped to the name's own
+# region. Inside it the relief is replaced by the region's flat fill (field_tone), so the ground is even by
+# construction; where that fill would not stand LABEL_GROUND_RATIO to the name, the field is the palette's calm tone
+# for that ground (the fill at the name's cap, or floor, never past the ground's own darkest or lightest flat fill).
+# The ratio is a margin that survives the delivery and the platform model (960 px, q70, 4:2:0) as the reader receives
+# it. The field is part of the name: it fades in and out with it. The delivered measure (delivered_shortfalls) stays as
+# the CHECK that the construction met the 4.5 gate, never a search.
 LABEL_GROUND_RATIO = 6.0      # a name to its calmed (or lifted) ground, as drawn
 LABEL_GROUND_RING = 10        # px at the platform model's width: the measure's ring reach (typography._RING_OUTER)
 LABEL_GROUND_FEATHER = 12     # px (frame) over which the calm eases back into the relief (6 read as a pill)
 LABEL_GROUND_LIGHT = 0.18     # a fill at or over this relative luminance is a light name (calmed under), else dark
-LABEL_GROUND_LIFT_PCT = 90    # a dark name's ground is lifted at most to this percentile of its own light
 LABEL_GROUND_BORDER = 3       # px (frame) the known ground stops short of its region's edge: the border line is kept
 LABEL_GROUND_REGION_SHARE = 0.02   # a region under at least this share of a name's ink is the name's own ground
 # Freeze cycle 8 (maps16 round 3, review F3): a name's known ground is clipped to ITS OWN REGION, the ground classes its
@@ -2391,31 +2399,36 @@ def _to_srgb(c: Any) -> Any:
 
 
 class GroundCalm:
-    """A name's known ground (see LABEL_GROUND_RATIO): on `size`, under the union of `marks` ((L mask array, origin)
-    each: the name's glyphs as they are drawn), grown by `reach` px and eased out over `feather` px. draw() applies it
-    at `alpha` (with the name's own fade); `box` and `alpha_mask` are its footprint."""
+    """A name's known ground (see LABEL_GROUND_RATIO; round 7b, rulings R3 + R4): ONE rounded field on `size` built
+    from the box of `marks` ((L mask array, origin) each: the label's glyphs, every row of it), padded by `reach` px
+    with corners of that radius, eased out over `feather` px and clipped to the label's own region. Inside it the
+    ground is the region's flat fill (field_tone), so it is even by construction. draw() applies it at `alpha` (with
+    the name's own fade); `box` and `alpha_mask` are its footprint, `water` the field's sea pixels (None: all land)."""
 
     def __init__(self, size: tuple[int, int], marks: Sequence[tuple[Any, tuple[int, int]]], fill: Sequence[int],
                  reach: float, feather: float = LABEL_GROUND_FEATHER, ratio: float = LABEL_GROUND_RATIO,
-                 ground: Image.Image | None = None, region: Callable[[Any, Any], Any] | None = None,
-                 border: float = LABEL_GROUND_BORDER):
+                 region: Callable[[Any, Any], Any] | None = None, border: float = LABEL_GROUND_BORDER):
         import cv2
         import numpy as np
         self.fill = tuple(int(v) for v in fill[:3])
         self.light, self.level = ground_cap(self.fill, ratio)
         self.ratio = float(ratio)
+        self.size = (int(size[0]), int(size[1]))
         grow = int(math.ceil(reach + feather)) + 1
         marks = [(np.asarray(m), (int(o[0]), int(o[1]))) for m, o in marks]
         marks = [(m, o) for m, o in marks if m.size and m.any()]
         self.empty = not marks
         self.box: tuple[int, int, int, int] = (0, 0, 0, 0)
         self.alpha_mask: Any = None
+        self.water: Any = None
+        self._regions: GroundRegions | None = None
+        self._tone: Any = None
         if self.empty:
             return
         x0 = max(0, min(o[0] for _m, o in marks) - grow)
         y0 = max(0, min(o[1] for _m, o in marks) - grow)
-        x1 = min(int(size[0]), max(o[0] + m.shape[1] for m, o in marks) + grow)
-        y1 = min(int(size[1]), max(o[1] + m.shape[0] for m, o in marks) + grow)
+        x1 = min(self.size[0], max(o[0] + m.shape[1] for m, o in marks) + grow)
+        y1 = min(self.size[1], max(o[1] + m.shape[0] for m, o in marks) + grow)
         if x1 <= x0 or y1 <= y0:
             self.empty = True
             return
@@ -2427,16 +2440,24 @@ class GroundCalm:
             w_, h_ = min(m.shape[1] - sx0, ink.shape[1] - dx0), min(m.shape[0] - sy0, ink.shape[0] - dy0)
             if w_ > 0 and h_ > 0:
                 ink[dy0:dy0 + h_, dx0:dx0 + w_] |= (m[sy0:sy0 + h_, sx0:sx0 + w_] > 0).astype(np.uint8)
+        ys, xs = np.nonzero(ink)
+        if not ys.size:
+            self.empty = True
+            return
         r = max(1, int(round(reach)))
         f = max(1, int(round(feather)))
-        core = cv2.dilate(ink, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+        core = np.zeros_like(ink)
+        core[ys.min():ys.max() + 1, xs.min():xs.max() + 1] = 1     # the name's box, every row: one field
+        core = cv2.dilate(core, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
         dist = cv2.distanceTransform((1 - core).astype(np.uint8), cv2.DIST_L2, 5)
         self.alpha_mask = np.clip(1.0 - dist / float(f + 1), 0.0, 1.0).astype(np.float32)
         # round 3 (review F3): clipped to the name's own region, `border` px short of its edge (`region`, else the
         # render's resting-frame regions where this ground is on that frame)
         regions = _GROUND_REGIONS.get()
-        if region is None and regions is not None and tuple(int(v) for v in size) == regions.size:
+        if region is None and regions is not None and self.size == regions.size:
             region = regions.region
+            self._regions = regions
+            self.water = regions.ids()[y0:y1, x0:x1] == 0
         if region is not None:
             own = np.asarray(region(self.box, ink), bool)
             b_ = max(0, int(round(border)))
@@ -2444,43 +2465,87 @@ class GroundCalm:
                 own = cv2.erode(own.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * b_ + 1,
                                                                                                    2 * b_ + 1))) > 0
             self.alpha_mask = self.alpha_mask * own.astype(np.float32)
-        if not self.light and ground is not None:
-            # a dark name is lifted no further than its own ground's light (LABEL_GROUND_LIFT_PCT of it under the
-            # footprint): the relief's dark bits under it come up to the fill's own level, never past it (a home name
-            # in its gold fill is not set on a bleached patch)
-            g = np.asarray(ground.crop(self.box).convert("RGB"), np.float32) / 255.0
-            yg = _to_linear(g) @ np.array([0.2126, 0.7152, 0.0722], np.float32)
-            sel = yg[self.alpha_mask >= 1.0]
-            if sel.size:
-                self.level = min(self.level, float(np.percentile(sel, LABEL_GROUND_LIFT_PCT)))
+            # round 7b (R3): ONE field per name: where the clip leaves pieces (a corner of the field over a lake or past
+            # a bend of its region's edge), the largest is the name's field and the rest are dropped
+            n_, lab_, st_, _c = cv2.connectedComponentsWithStats((self.alpha_mask > 0).astype(np.uint8), connectivity=8)
+            if n_ > 2:
+                self.alpha_mask = self.alpha_mask * (lab_ == 1 + int(np.argmax(st_[1:, cv2.CC_STAT_AREA])))
+
+    def tones(self, im: Image.Image) -> tuple[Any, Any]:
+        """(land, water) linear RGB of the field (field_tone): fixed at the first draw, so every frame of the fade shows
+        the same field. The sea's flat fill is its gradient as drawn at the field's height (the median of the resting
+        frame's sea across those rows)."""
+        import numpy as np
+        if self._tone is None:
+            sea = None
+            if self._regions is not None and im.size == self._regions.size:
+                y0, y1 = self.box[1], self.box[3]
+                rows = np.asarray(im.crop((0, y0, im.width, y1)).convert("RGB"))
+                open_ = self._regions.ids()[y0:y1] == 0
+                if open_.any():
+                    sea = tuple(float(v) for v in np.median(rows[open_], axis=0))
+            self._tone = (field_tone(self.fill, False, self.ratio), field_tone(self.fill, True, self.ratio, sea))
+        return self._tone
 
     def draw(self, im: Image.Image, alpha: float = 1.0, dy: int = 0) -> Image.Image:
-        """The calmed (or lifted) ground on `im` (RGB, changed in place and returned), at `alpha`."""
+        """The known ground on `im` (RGB, changed in place and returned), at `alpha`."""
         import numpy as np
         if self.empty or alpha <= 0 or self.alpha_mask is None:
             return im
+        land, water = self.tones(im)
         x0, y0, x1, y1 = self.box
         y0, y1 = y0 + int(dy), y1 + int(dy)
         cx0, cy0, cx1, cy1 = max(0, x0), max(0, y0), min(im.width, x1), min(im.height, y1)
         if cx1 <= cx0 or cy1 <= cy0:
             return im
-        a = self.alpha_mask[cy0 - y0:cy1 - y0, cx0 - x0:cx1 - x0] * float(min(1.0, alpha))
+        sl = (slice(cy0 - y0, cy1 - y0), slice(cx0 - x0, cx1 - x0))
+        a = self.alpha_mask[sl] * float(min(1.0, alpha))
         src = np.asarray(im.crop((cx0, cy0, cx1, cy1)).convert("RGB"), np.float32) / 255.0
-        lin = _to_linear(src)
-        lum = np.array([0.2126, 0.7152, 0.0722], np.float32)
-        y = lin @ lum
-        if self.light:
-            out = lin * np.where(y > self.level, self.level / np.maximum(y, 1e-6), 1.0)[..., None]
-        else:
-            bone = _to_linear(np.asarray(brand.BONE[:3], np.float32) / 255.0)
-            yb = float(bone @ lum)
-            t = np.clip(np.where(y < self.level, (self.level - y) / np.maximum(yb - y, 1e-6), 0.0), 0.0, 1.0)
-            out = lin + (bone - lin) * t[..., None]
-        res = src + (_to_srgb(out) - src) * a[..., None]
+        tone = np.broadcast_to(land, src.shape).copy()
+        if self.water is not None:
+            tone[self.water[sl]] = water
+        res = src + (_to_srgb(tone) - src) * a[..., None]
         if im.mode != "RGB":
             im = im.convert("RGB")
         im.paste(Image.fromarray(np.clip(np.rint(res * 255.0), 0, 255).astype(np.uint8), "RGB"), (cx0, cy0))
         return im
+
+
+def field_tone(fill: Sequence[int], water: bool, ratio: float = LABEL_GROUND_RATIO,
+               sea: Sequence[float] | None = None) -> Any:
+    """Round 7b (rulings R3 + R4 and their addendum): a known ground's tone (linear RGB) for a name in `fill` on
+    water or land. It is the ground's flat fill (water: the sea as drawn there, `sea`, else its gradient's mid; land:
+    the home's flat fill for a dark name, the neighbours' for a light one) where that already stands `ratio` to the
+    name. Otherwise it is the palette's calm tone for that ground: the flat fill (its hue kept, in linear light) at the
+    name's cap (light) or floor (dark), never past the ground's own darkest (light name) or lightest (dark name) flat
+    fill: a field darker than any sea read as a black cloud (second palettes: their sea name cannot reach the ratio
+    on any ground, its cap is black)."""
+    import numpy as np
+    lum = np.array([0.2126, 0.7152, 0.0722], np.float32)
+    light, level = ground_cap(fill, ratio)
+
+    def lin(c: Sequence[float], k: float = 1.0) -> Any:     # a fill shaded by `k` as relief_base shades it (sRGB)
+        return _to_linear(np.clip(np.asarray(c[:3], np.float32) * k, 0, 255) / 255.0)
+    top, deep = lin(brand.SEA_TOP), lin(brand.SEA_DEEP)
+    if water:
+        flat = lin(sea) if sea is not None else (top + deep) / 2
+        dark_end, light_end = deep, top
+    elif light:
+        n0, n1 = RELIEF_NEIGHBOUR
+        flat = lin(brand.LAND_TINT, n0 + n1 * RELIEF_FLAT_HILL)
+        dark_end, light_end = lin(brand.LAND_TINT, n0), lin(brand.LAND_TINT, n0 + n1)
+    else:
+        flat = lin(brand.HOME_TINT, float(_soft_floor(np.zeros(1, np.float32), RELIEF_HOME_FLOOR)[0]))
+        dark_end, light_end = lin(brand.HOME_TINT, RELIEF_HOME_FLOOR), lin(brand.HOME_TINT)
+    y = float(flat @ lum)
+    if light and y > level:
+        flat = flat * max(level, float(dark_end @ lum)) / max(y, 1e-6)
+    elif not light and y < level:
+        bone = lin(brand.BONE)
+        aim = min(level, float(light_end @ lum))
+        t = min(1.0, max(0.0, (aim - y) / max(float(bone @ lum) - y, 1e-6)))
+        flat = flat + (bone - flat) * t
+    return flat
 
 
 def plate_marks(plates: Sequence[Any]) -> list[tuple[Any, tuple[int, int]]]:
@@ -2499,7 +2564,7 @@ def on_known_ground(rest: Image.Image, plan: Callable[[Image.Image], Any], fill:
     carries the calm (`plate.ground`, drawn first by draw_plate, at the plate's own alpha)."""
     first = plan(rest)
     rows = first if isinstance(first, list) else [first]
-    calm = GroundCalm(rest.size, plate_marks(rows), fill, ground_reach(width or rest.width), ground=rest)
+    calm = GroundCalm(rest.size, plate_marks(rows), fill, ground_reach(width or rest.width))
     if calm.empty:
         return first
     again = plan(calm.draw(rest.copy().convert("RGB")))
@@ -4878,8 +4943,8 @@ def country_outside_place(name: str, home: BoolArray | None, anchor: tuple[float
     COUNTRY_ANCHOR_AIR from the anchor (then, for a fill a few px across, only MARKER_LABEL_CLEAR), its box
     COUNTRY_LABEL_AIR from the site's label and MARKER_LABEL_CLEAR from `obstacles`. Of those places the one
     nearest the home's ground, then nearest `aim`; it is drawn with a leader to that ground (ground_leader). None
-    where no place is. `ids` is unused (kept for callers). O(w h) over a 6 px grid, each box tested in O(1) on
-    summed-area tables. `px`: the size (COUNTRY_OUT_PX by default). `over_land` (freeze cycle 7 round 3, lander ruling
+    where no place is. `ids` (the view's countries) gives an off-ground held plate its border and coast keep-out
+    (round 7b). O(w h) over a 6 px grid, each box tested in O(1) on summed-area tables. `px`: the size (COUNTRY_OUT_PX by default). `over_land` (freeze cycle 7 round 3, lander ruling
     R3: a home whose name has no place in its own ground nor on open water beside it): off its own ground over any
     land too (the home's ground and COUNTRY_OUT_AIR round it still kept clear, the third-land-nearer rule waived: the
     leader and the label's held plate say whose it is)."""
@@ -4909,6 +4974,17 @@ def country_outside_place(name: str, home: BoolArray | None, anchor: tuple[float
         ii_wet = _integral(cv2.dilate(ground.astype(np.uint8), disc) > 0)
         ground = np.asarray(home, bool).copy() if has_home else np.zeros((height, width), bool)
     ii_land = _integral(cv2.dilate(ground.astype(np.uint8), disc) > 0)
+    ii_lines, plate_pad = None, 0
+    if over_land and ids is not None:
+        # round 7b (rulings R6 + R7, "boundaries are truth"): after the water-first preference, the held plate keeps
+        # off every drawn border and coast (where the view's countries or the sea meet); the ruled fallback is the place
+        # whose plate covers the fewest of their px, recorded
+        idm = np.asarray(ids[0])
+        edge = np.zeros(idm.shape, bool)
+        edge[:, 1:] |= idm[:, 1:] != idm[:, :-1]
+        edge[1:, :] |= idm[1:, :] != idm[:-1, :]
+        ii_lines = _integral(cv2.resize(edge.astype(np.uint8), (width, height), interpolation=cv2.INTER_NEAREST) > 0)
+        plate_pad = ground_reach(width)
     if has_home:
         h8 = np.asarray(home, bool)
         d_home = cv2.distanceTransform((~h8).astype(np.uint8), cv2.DIST_L2, 5)
@@ -4954,9 +5030,12 @@ def country_outside_place(name: str, home: BoolArray | None, anchor: tuple[float
                     if dh > near_px:
                         continue
                 wet = 0 if ii_wet is None or not _box_sum(ii_wet, b) else 1
-                cands.append((dh, math.dist((x, y), aim), float(x), float(y), b, wet))
-        cands.sort(key=lambda c: (c[5], round(c[0] / (6 * k)), c[1]))
-        return [c[:5] for c in cands]
+                lines = 0 if ii_lines is None else int(_box_sum(ii_lines, (
+                    max(0, int(b[0] - plate_pad)), max(0, int(b[1] - plate_pad)),
+                    min(width, math.ceil(b[2] + plate_pad)), min(height, math.ceil(b[3] + plate_pad)))))
+                cands.append((dh, math.dist((x, y), aim), float(x), float(y), b, wet, lines))
+        cands.sort(key=lambda c: (c[5], c[6], round(c[0] / (6 * k)), c[1]))
+        return [c[:5] + (c[6],) for c in cands]
     cands = gather(COUNTRY_ANCHOR_AIR * k)
     if not cands and has_home:
         # a fill a few px across (Malta) sits under the marker: the name then keeps only MARKER_LABEL_CLEAR from
@@ -4967,7 +5046,7 @@ def country_outside_place(name: str, home: BoolArray | None, anchor: tuple[float
                      round(COUNTRY_ANCHOR_AIR * k))
     if not cands:
         return None
-    for dh, _da, x, y, b in cands:
+    for dh, _da, x, y, b, lines in cands:
         if has_home and dh >= LEADER_TOUCH_PX * k:
             leader = ground_leader(b, home, k)
             if leader is None or math.dist(*leader) < 28 * k:
@@ -4976,6 +5055,9 @@ def country_outside_place(name: str, home: BoolArray | None, anchor: tuple[float
             # entire drawn leader stays clear of the platform bands.
             if any(not (tb[0] <= px <= tb[2] and tb[1] <= py <= tb[3]) for px, py in leader):
                 continue
+        if lines:
+            log.info("Map: %r off its ground: every place's held plate covers a border or coast; the ruled fallback "
+                     "covers %d px of them.", name, lines)
         return (x, y), b
     return None
 

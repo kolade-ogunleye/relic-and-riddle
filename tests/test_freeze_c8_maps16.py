@@ -47,28 +47,49 @@ def test_a_light_names_known_ground_stands_the_ratio_as_drawn():
     assert (a[outside] == b[outside]).all()
 
 
-def test_a_dark_names_ground_is_lifted_never_past_its_own_light():
-    """A dark name (the home's INK in its fill) has its ground's dark relief lifted toward its floor, but never past
-    LABEL_GROUND_LIFT_PCT of the ground's own light: no bleached patch in the home fill.
-    Revert: drop the `ground=` bound in GroundCalm (level stays the ratio's floor)."""
+def test_r3_r4_a_names_known_ground_is_one_even_field_from_its_box():
+    """Round 7b (lander rulings R3 + R4, 2026-12-02; restates "a dark name's ground is lifted never past its own
+    light", whose relief-shaped lift read as pale patches under RUSSIA): under a name, every row of it, the ground is
+    ONE rounded field built from the name's box, and inside it the relief is replaced by one even tone: the flat fill
+    where that stands the ratio (the home's INK on HOME_TINT), so the field's L* spread is under 1.
+    Revert: the field grown from the glyphs (core = dilate(ink)) or the relief kept (tone = src)."""
+    import cv2
     import numpy as np
     gold = np.asarray(brand.HOME_TINT, np.float32)
     rng = np.random.default_rng(3)
     shade = 0.86 + 0.14 * rng.random((1080, 1920, 1)).astype(np.float32)
     ground = Image.fromarray(np.clip(gold * shade, 0, 255).astype(np.uint8), "RGB")
-    p = _name_plate(ground, "H O M E L A N D", fill=brand.INK)
-    fill = tuple(round(v * 0.45 + i * 0.55) for v, i in zip(brand.HOME_TINT, brand.INK))   # COUNTRY_INK's blend
-    calm = graphics.GroundCalm(ground.size, graphics.plate_marks([p]), fill, graphics.ground_reach(1920),
-                               ground=ground)
-    out = np.asarray(calm.draw(ground.copy()), np.float32) / 255
-    src = np.asarray(ground, np.float32) / 255
+    rows = [_name_plate(ground, "H O M E", (400, 300), fill=brand.INK),
+            _name_plate(ground, "L A N D S W I D E", (400, 345), fill=brand.INK)]
+    calm = graphics.GroundCalm(ground.size, graphics.plate_marks(rows), brand.INK, graphics.ground_reach(1920))
+    a = calm.alpha_mask
+    assert cv2.connectedComponents((a > 0.02).astype(np.uint8), connectivity=8)[0] - 1 == 1
     x0, y0, x1, y1 = calm.box
+    ink = [(np.nonzero(np.asarray(p.glyphs) > 0), p.origin) for p in rows]
+    right = max(int(o[0] + xs.max()) for (ys, xs), o in ink)               # the longer row's end
+    (ys0, xs0), o0 = ink[0]
+    assert o0[0] + xs0.max() < right - 60                                   # the short row ends well before it
+    gap = (right - 5 - x0, int(o0[1] + ys0.min()) + 2 - y0)                 # beside the short row, under its line
+    assert a[gap[1], gap[0]] >= 0.999, "the field is the box's, not the glyphs'"
+    out = np.asarray(calm.draw(ground.copy()), np.float32)[y0:y1, x0:x1] / 255
+    lin = graphics._to_linear(out) @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    L = np.where(lin > 0.008856, 116 * np.cbrt(lin) - 16, 903.3 * lin)[a >= 0.999]
+    assert np.percentile(L, 95) - np.percentile(L, 5) < 1.0
 
-    def lum(a):
-        lin = graphics._to_linear(a)
-        return lin @ np.array([0.2126, 0.7152, 0.0722], np.float32)
-    assert calm.level <= np.percentile(lum(src[y0:y1, x0:x1]), graphics.LABEL_GROUND_LIFT_PCT) + 1e-6
-    assert lum(out[y0:y1, x0:x1]).max() <= lum(src[y0:y1, x0:x1]).max() + 1e-3, "the home fill bleached under its name"
+
+def test_r3_a_sea_names_field_is_never_darker_than_the_seas_own_darkest_fill():
+    """Round 7b (R3 and its addendum: the second palettes' black cloud): a sea's name whose ratio no ground can reach
+    (its cap is black) takes the palette's calm tone for water, the sea's own darkest flat fill, never black.
+    Revert: field_tone without the ground's own darkest bound."""
+    import numpy as np
+    lum = np.array([0.2126, 0.7152, 0.0722], np.float32)
+    deep = graphics._to_linear(np.asarray(brand.SEA_DEEP, np.float32) / 255) @ lum
+    ink = (110, 136, 166)                                         # the second palettes' sea name: cap 0
+    assert graphics.ground_cap(ink)[1] == 0.0
+    tone = graphics.field_tone(ink, True, sea=brand.SEA_TOP)
+    assert float(tone @ lum) >= deep - 1e-6
+    flat = graphics.field_tone(brand.MAP_NAME, True, sea=brand.SEA_TOP)   # 8.5:1 on the sea: its flat fill, unchanged
+    assert np.allclose(flat, graphics._to_linear(np.asarray(brand.SEA_TOP, np.float32) / 255), atol=1e-6)
 
 
 def test_the_platform_model_is_judged_at_its_own_size():
@@ -575,10 +596,11 @@ def test_f2_a_bar_with_no_clear_place_keeps_its_figures_on_its_own_plate_then_th
                                                                    air=air))
     assert bars
     full = np.ones((h, w), bool)
+    # round 7b (R6 + R7): borders and coasts both keep a plate off; with every place on one, the ruled fallback
     soft_only = graphics.furniture_scale_bar(bars, w, h, [], hard=None, soft=full)
-    assert soft_only is not None and soft_only.bar.plate and soft_only.corner.startswith("plate-")
+    assert soft_only is not None and soft_only.bar.plate and soft_only.corner.startswith("fallback-")
     hard_all = graphics.furniture_scale_bar(bars, w, h, [], hard=full, soft=None)
-    assert hard_all is not None and hard_all.bar.plate and hard_all.corner.startswith("legend-")
+    assert hard_all is not None and hard_all.bar.plate and hard_all.corner.startswith("fallback-")
     for fb in (soft_only, hard_all):
         assert fb.bar.air == air                                       # M6 binding
         plate = graphics.scale_bar_plate(fb.bar, fb.layout.box, (w, h))
@@ -689,7 +711,7 @@ def test_r4_a_legend_corner_plate_never_covers_an_island_or_the_home():
     land = np.zeros((h, w), bool)
     home = np.zeros((h, w), bool)
     got = graphics.furniture_scale_bar(bars, w, h, [], hard=full, soft=None, whole=graphics.legend_keep_off(home, land))
-    assert got is not None and got.corner.startswith("legend-")
+    assert got is not None and got.corner.startswith("fallback-")    # round 7b: a coast under every place
     pl = graphics.scale_bar_plate(got.bar, got.layout.box, (w, h)).box
     x0, y0, x1, y1 = (int(v) for v in pl)
     islands = land.copy()
@@ -697,7 +719,9 @@ def test_r4_a_legend_corner_plate_never_covers_an_island_or_the_home():
     keep = graphics.legend_keep_off(home, islands)
     assert keep[y0 + 20, x0 + 20]
     moved = graphics.furniture_scale_bar(bars, w, h, [], hard=full, soft=None, whole=keep)
-    assert moved is None or moved.corner != got.corner
+    if moved is not None:                                            # round 7b: the fallback's place moves off it
+        q = [int(v) for v in graphics.scale_bar_plate(moved.bar, moved.layout.box, (w, h)).box]
+        assert not keep[max(0, q[1]):q[3], max(0, q[0]):q[2]].any()
     mainland = land.copy()
     mainland[y0 + 10:, :] = True                                     # land running off the frame's edge
     assert not graphics.legend_keep_off(home, mainland).any()

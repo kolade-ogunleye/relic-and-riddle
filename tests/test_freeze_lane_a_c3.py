@@ -117,8 +117,9 @@ def test_furniture_bar_corner_order_never_on_a_mark(size):
     everything = np.ones((h, w), bool)
     # freeze c8 maps16 round 3 (lander ruling on F2: a map never loses its bar against base): with every corner on a
     # mark, the bar takes the legend corner on its own plate; only words over every corner leave it out (recorded)
+    # round 7b (R6 + R7): a mark under every place leaves the ruled fallback, the place covering the fewest marks
     legend = graphics.furniture_scale_bar(_fam(w=w, h=h), w, h, [], hard=everything)
-    assert legend is not None and legend.bar.plate and legend.corner.startswith("legend-")
+    assert legend is not None and legend.bar.plate and legend.corner.startswith("fallback-")
     assert graphics.furniture_scale_bar(_fam(w=w, h=h), w, h, [(0, 0, w, h)], hard=everything) is None
 
 

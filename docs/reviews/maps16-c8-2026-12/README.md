@@ -222,8 +222,9 @@ Pairs (`round3/`): f3_kailasa_169_second-colours, f3_kailasa_916_second-colours,
 f3_wieliczka_169_default (round 2 | round 3); f2_colossi_916_default and f10_sanmarino_169_default (base | round 2 |
 round 3).
 
-**Open (regression found by the no-regression run, not fixed):** 4 neighbour names are now withheld for contrast
-(CYPRUS, Damascus 16:9 default and second; BRAZIL, both Nazca 16:9 default and the second render). Their measured ring
+**Open (regression found by the no-regression run, not fixed):** 5 neighbour-name instances are now withheld for
+contrast, all 16:9: CYPRUS on Damascus (default 3.56, second 3.49) and BRAZIL on Nazca (1792961797 default 2.29,
+1793247464 default 2.29 and second 2.11). Their measured ring
 reaches the light border or coast line beside them; round 2's calm dimmed that line. Proposed: placement keeps a name's
 ring inside its own region (the neighbour and base-name placement air from 6 px to the delivered ring), then rerun the
 corpus.

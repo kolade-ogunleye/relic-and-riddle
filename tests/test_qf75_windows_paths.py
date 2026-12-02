@@ -92,12 +92,16 @@ def _assert_owner_and_system_alone(path: Path) -> None:
     assert grants == sorted([f"{user}:(f)", "nt authority\\system:(f)"]), grants
 
 
-@pytest.mark.skipif(os.name != "nt", reason="the Windows DACL branch")
 def test_protect_file_drops_every_entry_the_file_already_carried(tmp_path):
     """By construction, not by the runner: an explicit grant to Users (and the inherited entries) present before
-    protect_file are all gone after it."""
+    protect_file are all gone after it (elsewhere: group and other bits set before are cleared)."""
     secret = tmp_path / "carried"
     secret.write_bytes(b"x")
+    if os.name != "nt":
+        secret.chmod(0o666)
+        backup_crypto.protect_file(secret)
+        assert secret.stat().st_mode & 0o777 == 0o600
+        return
     subprocess.run(["icacls", str(secret), "/grant", "*S-1-5-32-545:(R)", "*S-1-5-32-544:(F)"],
                    capture_output=True, check=True)
     assert any("builtin\\users:" in g.lower() for g in _icacls_grants(secret))

@@ -73,3 +73,16 @@ def test_r11_the_still_path_reads_the_run_decision(monkeypatch):
     monkeypatch.setattr(typography, "run_unit_forms", lambda narration: {("area", "imperial", "sq mi"): "sq mi"})
     assert typography.spoken_units("830 SQUARE MILES", TUNGUSKA) == "830 SQ MI"
     assert publishable.run_units({"narration_script": TUNGUSKA})("830 square miles") == "830 sq mi"
+
+
+def test_r11_the_number_card_draws_one_form_in_both_ratios(monkeypatch):
+    """The 16:9 number card converted its figure without the narration, so a unit the voice abbreviates ("(44 m)")
+    drew spelled there and abbreviated on 9:16. Both ratios now draw the run's form."""
+    from src import graphics
+    drawn = {}
+    monkeypatch.setattr(graphics, "_stat_clip", lambda cards, plans, bg, out, n, w, h: drawn.setdefault((w, h), [
+        c["value"] for c in cards]) and out)
+    cards = [{"value": "Est. 144 ft (44 meters)", "label": "External dome diameter"}]
+    for size in ((1080, 1920), (1920, 1080)):
+        graphics.render_stat_cards(cards, graphics.Path("x.mp4"), None, *size, narration=GOL)
+    assert drawn[(1080, 1920)] == drawn[(1920, 1080)] == ["Est. 144 feet (44 m)"], drawn

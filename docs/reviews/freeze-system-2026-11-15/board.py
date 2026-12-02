@@ -77,7 +77,7 @@ ROWS = {   # row -> (name, render_surfaces name prefixes)
     6: ("story", ("social__",)),
     7: ("captions", ("captions__",)),
     8: ("cards", ("card__",)),
-    9: ("endscreen_bridge", ("endscreen__", "endcard__", "bridge__", "bridge_follow__")),
+    9: ("endscreen_bridge", ("endcard__", "bridge__", "bridge_follow__")),   # LF1: the 16:9 end screen retired
     10: ("graphics", ("map__", "numbers__", "timeline__", "scale__", "route__", "timeline_dense__", "cross_section__")),
     11: ("thennow_callout_badge", ("thennow__", "callouts__", "captions__")),
 }
@@ -888,12 +888,10 @@ def prefetch_compose(pool, rows: set[int], dev: Path, work: Path, clips: Path,
     # rank decides first: row 2's draws before the surfaces jobs (ROW2_RANK), the others after them.
     if 2 in rows:
         reveal(*REVEAL_SURFACES[0])
-    if rows & {9, 12}:
-        end(bm.END_NAMES[:1])
     if 2 in rows:
         reveal(*REVEAL_SURFACES[1])
     if rows & {9, 12}:
-        end(bm.END_NAMES[1:])
+        end(bm.END_NAMES)
     if rows & {11, 12}:   # cycle 4: the callout's held frame and its clip are one draw
         PREFETCH["callout held"] = submit("row 11 callout held frame and row 12 callout clip", bx.callout_held, work,
                                           clips)
@@ -1168,19 +1166,6 @@ def end_motion(out: Path, clips: Path, topic: str, suffix: str, clip_rec) -> lis
         clip_rec(seq, "9, 12", f"{name} of the catalogue's {seq.topic} case {seq.index}"
                  + (f" ({cls}: {why})" if cls != be.REAL else "") + bridge_note(seq))
     where = f" ({topic})" if suffix else ""
-    # the 16:9 end screen: every 3rd frame, and its curves
-    es = end.get("endscreen_169")
-    if es is not None:
-        sheet(bm.strip(es, scale_h=270, label=f"end screen 16:9{where} "), out / f"row12_motion_endscreen{suffix}",
-              tile_h=270, cols=6)
-        t = [i / bm.FPS for i in range(es.n)]
-        bm.plot({"frame mean": (t, es.luma), **{k: (t, v) for k, v in es.regions.items()}},
-                f"16:9 end screen ({es.topic}, case {es.index}): luma of the decoded clip per frame", "luma (0-255)",
-                (0, 255)).save(out / f"row12_motion_endscreen{suffix}_curves.png")
-        bm.plot({"frame-to-frame MAD": (t, es.mad)}, f"16:9 end screen{where}: frame-to-frame mean absolute difference",
-                "MAD (0-255)", (0, max(10.0, max(es.mad) * 1.1))).save(out / f"row12_motion_endscreen{suffix}_steps.png")
-        made += [f"row12_motion_endscreen{suffix}", f"row12_motion_endscreen{suffix}_curves",
-                 f"row12_motion_endscreen{suffix}_steps"]
     # the 9:16 end card: every kept frame of its reveal, the share block's rise (measured) and the curves
     ec = end.get("endcard_916")
     if ec is not None:
@@ -2375,10 +2360,6 @@ def main() -> None:
                 if ec is not None:
                     add({"name": f"endcard__{ec.index}_{ec.topic}__rest", "image": ec.kept[ec.n - 1],
                          "label": f"at rest: frame {ec.n - 1} (t={(ec.n - 1) / bm.FPS:.3f}s), production encode"})
-                es = end.get("endscreen_169")
-                if es is not None:
-                    add({"name": f"endscreen__{es.index}_{es.topic}__rest", "image": es.kept[es.n - 1],
-                         "label": f"at rest: frame {es.n - 1} (t={(es.n - 1) / bm.FPS:.3f}s), production encode"})
         if r == 11:
             for item in extra("callout held frame", lambda: callout_items(work, clips), []):
                 add(item)

@@ -206,7 +206,9 @@ def _case(fx, topic: str, fmt: str):
 END_TOPIC = "unfinished_obelisk_aswan"   # the first board ground: row 12's unsuffixed sheets (as before cycle 3)
 # cycle 3 (MO r1/r2, p3 MO-5): every ground gets each end sequence its catalogue case allows, and the loop bridge both
 # ways it can ship: with FOLLOW (config.LOOP_FOLLOW_OVERLAY) and without (the composer's QF-83 fallback ladder)
-END_NAMES = ("endscreen_169", "endcard_916", "bridge_follow_916", "bridge_916")
+# LF1 (lander ruling, 2026-12-02): the 16:9 end screen is retired from the board: production never makes it
+# (video_composer.compose_video ends only a 9:16 master on a card; end_card.frames has no caller in src)
+END_NAMES = ("endcard_916", "bridge_follow_916", "bridge_916")
 PREFETCH: dict[tuple[str, str], Any] = {}   # (topic, name) -> Future of board_evidence.captured(draw_end, ...)
 
 
@@ -232,16 +234,8 @@ def _end_jobs(topic: str) -> dict[str, Any]:
 
     from src import end_card
     fx = _fx()
-    iw, wide = _case(fx, topic, "16:9")
     it, tall = _case(fx, topic, "9:16")
     jobs: dict[str, Any] = {}
-    if wide is not None:
-        last_w, cls, why = wide_last(fx, wide)
-        import board_evidence as be
-        be.WIDE_GROUNDS[iw] = (cls, why)
-        kw_w = wide_ground_kw(fx, wide)   # layout c8: the last scene's photo for a flat last frame
-        jobs["endscreen_169"] = ((1920, 1080), lambda st: end_card.frames(last_w, wide["share_line"], st, **kw_w),
-                                 iw, wide)
     if tall is not None:
         last_t = _still(fx, tall.get("last_frame", {}).get("from") or tall.get("last"))
         first = Image.open(fx.frame(tall["first_frame"]["from"], 0.0)).convert("RGB")
@@ -268,21 +262,6 @@ def _dims(path: Path) -> tuple[int, int] | None:
         return w, h
     except (ValueError, OSError, subprocess.SubprocessError):
         return None
-
-
-def wide_ground_kw(fx, case) -> dict[str, Any]:
-    """Layout c8: end_card.frames' `ground_photo` for a 16:9 case, the catalogue's named last-scene photo (the
-    still its last scene was made from), when the tree's renderer takes one; else no keyword (an older tree)."""
-    import inspect
-
-    from src import end_card
-    photo = (case.get("last_frame") or {}).get("photo")
-    if not photo or "ground_photo" not in inspect.signature(end_card.frames).parameters:
-        return {}
-    try:
-        return {"ground_photo": _still(fx, photo)}
-    except Exception:   # noqa: BLE001  no photo on disk: the renderer keeps its last frame
-        return {}
 
 
 def wide_last(fx, case) -> tuple[Any, str, str]:

@@ -274,7 +274,7 @@ _GRAPHICS_PLAN_NO_LABELS = create_model(
     **{name: (f.annotation, f) for name, f in GraphicsPlan.model_fields.items() if name != "photo_labels"})
 
 
-def _graphics_request() -> Tuple[str, type]:
+def _graphics_request() -> tuple[str, type]:
     """The graphics plan's prompt and schema. Photo labels feed only the photo callouts (src/callouts.py), so while
     CALLOUTS_ENABLED is off the writer is not asked for them and the schema has no field for them: nothing is drawn
     from them, so nothing is spent planning, validating or fact-checking them. Read at call time, as callouts does."""

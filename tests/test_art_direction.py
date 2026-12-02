@@ -49,8 +49,14 @@ def test_the_palette_is_recorded_for_the_run_and_read_by_the_renderers(tmp_path)
     assert ad.accent() == ad.DEFAULT_PALETTE["accent"]
     from src import graphics
     import threading
-    seen = []
-    threading.Thread(target=lambda: (graphics.make_all({}, {}, tmp_path, palette=pal), seen.append(ad.accent()))).start()
-    import time
-    time.sleep(0.5)
+    seen, done = [], threading.Event()
+
+    def worker():
+        try:
+            graphics.make_all({}, {}, tmp_path, palette=pal)
+            seen.append(ad.accent())
+        finally:
+            done.set()   # the wait ends when the worker does, however long it takes under load (no fixed sleep)
+    threading.Thread(target=worker, daemon=True).start()
+    assert done.wait(timeout=120), "the graphics worker did not finish"
     assert seen == [tuple(pal["accent"])]                      # made active inside the worker thread

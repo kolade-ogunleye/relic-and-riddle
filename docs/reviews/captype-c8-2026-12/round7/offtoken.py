@@ -95,8 +95,7 @@ def collect(tree: Path, dev: Path, out: Path, runs: list[str] | None, registry: 
                     lambda: VisualEngine().generate_thumbnails(photo, payload, d, variants=False, style="badge"))
             surface(f"{run.name}|cover|youtube",
                     lambda: VisualEngine().generate_youtube_thumbnail(photo, payload, d / "yt.jpg"))
-            out.write_text(json.dumps(res, indent=0, ensure_ascii=False), encoding="utf-8", newline="
-")   # per run
+            out.write_text(json.dumps(res, indent=0, ensure_ascii=False), encoding="utf-8", newline=chr(10))   # per run
     if registry:
         import surface_registry
         surface("registry|render_all", lambda: res.setdefault("registry_keys",

@@ -228,3 +228,48 @@ contrast, all 16:9: CYPRUS on Damascus (default 3.56, second 3.49) and BRAZIL on
 reaches the light border or coast line beside them; round 2's calm dimmed that line. Proposed: placement keeps a name's
 ring inside its own region (the neighbour and base-name placement air from 6 px to the delivered ring), then rerun the
 corpus.
+
+## Round 5 and 5v (render code 2eda398c; verification round 5v, no code changes)
+
+Round 5 fixed the Aswan pin under its plate by placement (`round5/aswan_169_pin_r4_vs_r5.jpg`) and diagnosed the Hal
+Saflieni 16:9 faint region as a base artefact (`round5/hal_saflieni_169_faint_region.jpg`). Round 5v ran the full
+corpus at 2eda398c (56 default + 7 second + 10 second-colours renders, 3 workers; 76 render files made, 0 errors) and
+the reviewer's measures over it. CI 46826706382 (2eda398c): green, all 8 shards and `test`.
+
+### Counts base -> round 3 -> round 5 (compare5.py; same stems as base)
+| set | ratio | n | declined | names | withheld (contrast) | bars | rmeasure worst / < 4.5 | bars lost vs base |
+|---|---|---|---|---|---|---|---|---|
+| default | 9:16 | 28 | 3 -> 0 -> 0 | 133 -> 156 -> 156 | 0 -> 0 -> 0 | 15 -> 27 -> 22 | 5.67 / 0 | 0 |
+| default | 16:9 | 28 | 0 -> 0 -> 0 | 70 -> 136 -> 138 | 99 -> 3 -> 1 | 21 -> 28 -> 28 | 5.74 / 0 | 0 |
+| second | 9:16 | 4 | 0 -> 0 -> 0 | 21 -> 21 -> 21 | 0 -> 0 -> 0 | 3 -> 4 -> 4 | 5.27 / 0 | 0 |
+| second | 16:9 | 3 | 0 -> 0 -> 0 | 9 -> 18 -> 18 | 12 -> 1 -> 1 | 2 -> 3 -> 3 | 5.33 / 0 | 0 |
+| second-colours | 9:16 | 5 | 1 -> 0 -> 0 | 25 -> 32 -> 32 | 0 -> 0 -> 0 | 3 -> 5 -> 5 | 5.28 / 0 | 0 |
+| second-colours | 16:9 | 5 | 0 -> 0 -> 0 | 13 -> 28 -> 28 | 21 -> 0 -> 0 | 4 -> 5 -> 5 | 5.33 / 0 | 0 |
+
+Median seconds per render (shared machine): default 9:16 498 -> 185 -> 209, 16:9 943 -> 190 -> 191.
+Default 9:16 bars 27 -> 22 against round 3: Roman 9:16 x2 and Richat 9:16 x3 have none now (neither had one at base);
+each refused legend corner is logged ("would cover N px of the home, an island or a lake").
+
+### Reviewer-measure pass marks (round 3 -> round 5)
+| measure | pass mark | round 3 | round 5 |
+|---|---|---|---|
+| labels under 4.5 (rmeasure) | 0 | 0 (575 rows, worst 5.27) | 0 (568 rows, worst 5.27) |
+| declined | 0 | 0 | 0 |
+| withheld names that round 2 drew | 0 (CYPRUS only with proof) | 5 (CYPRUS x2, BRAZIL x3) | 2, both CYPRUS (Damascus 16:9 default 3.56, second 3.49), each with the log "no place on its land holds its ring (... eroded by every form is empty)" |
+| scale bars lost against base | 0 | 0 | 0 (Colossi 9:16 keeps its bar, legend lr) |
+| bar plates over named places, islands or lakes at or above the floor | 0 | not measured | 0 of 7 plated bars over a drawn label (barmeasure.py); the 7 crops show no whole island or lake under a plate |
+| ghost regions (ghost.py, framings that agree) | 0 | 0 named (Hal Saflieni region open) | 0 (default 53 pairs, second 7, second-colours 9) |
+| calm crossing a boundary (stain.py, aligned frames >= 0.97) | 0 | second-colours 0; default 10 held-plate rows + Damascus LEBANON | second and second-colours 0; default 9 aligned rows >= 200 px, the same labels as round 3 at equal or fewer px: Richat ADRAR PLATEAU (region plate), Amber CATHERINE PALACE (site plate, map and route 9:16), KHOLAT SYAKHL (route 9:16 plate), and Amber route 16:9 CATHERINE / PALACE / KHOLAT SYAKHL (ink, no plate: 2342 / 2342 / 3684 px, unchanged since round 3, cause not diagnosed) |
+| own pin under a site plate (f4measure.py) | 0 | not measured | 0 (default 58 plates, second 9, second-colours 12); Aswan 9:16 QUARRIES row 0 px |
+
+### Confirmations (`round5/round5v_confirmations.jpg`, `round5/roman_916_no_bar.jpg`, `round5/round5v_plated_bars.jpg`)
+- CYPRUS: withheld on Damascus 16:9 default (3.56) and second (3.49). The log has the proof: "no place on its land
+  holds its ring (25 px: the land eroded by every form is empty)".
+- BRAZIL: drawn on Nazca 1793247464 16:9 default and second, and on 1792961797 default.
+- Colossi 9:16: its bar is drawn, on a plate at the legend corner lr, over a mainland coast.
+- Roman 9:16 (1793161347, 1795857682): no bar. The ll corner would cover 6484 px of the home and ul 191 px of a
+  feature, so both are refused. That matches base, where Roman 9:16 had no bar either.
+- Aswan 9:16 row 2 (QUARRIES): 0 own-mark px under the plate in default and second-colours
+  (`round5/aswan_916_r3_vs_r5.jpg`).
+- Hal Saflieni 16:9: the leader layout at round 3 and at round 5 (`round5/hal_saflieni_169_leader_r3_vs_r5.jpg`). Its
+  log records "no clear place for the site's name on a leader; set at the first inside the box".

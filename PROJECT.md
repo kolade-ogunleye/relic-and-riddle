@@ -200,6 +200,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/still_layout.py` | The measured layout of each still (Story frame, Reel cover, carousel slide), checked after it is drawn (still-layout audit, 2026-10-28: production...) |
 | `src/still_vision.py` | A look at each rendered Story frame and carousel slide before it reaches the review card (quality step 5, 2026-10-25). |
 | `src/storyboard.py` | Script-First Storyboard Generator & Beat Synchronizer. |
+| `src/subject_region.py` | One subject region per photograph and the one placement rule every overlay on it follows (design-freeze cycle 8, LAYOUT stream). |
 | `src/substrate_compositor.py` | Physical Substrate Compositor for Era-Conditioned Historical Illustrations. |
 | `src/telegram_bot.py` | Human-in-the-loop approval. |
 | `src/telegram_commands.py` | Public operator commands (the "/" menu and Help), grouped by what the operator is doing. |

@@ -780,6 +780,9 @@ RUNTIME_SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "masthead:plan_at.mk": "system",      # SYS-B-2: lane B c2's masthead fit ladder on YouTube (sized at run time)
     "masthead:plan_on.at": "system",
     "multi_format:MultiFormatGenerator._stack": "D",
+    # round 4 (CI): the stat figure's unit, a role font (figure.unit, DECLARED_SIZES) made in _rows' unit_font helper;
+    # the figure's steps (FIGURE_STEPS: 293.3 and 346.7 px on 1440) now reach _rows and _stack as role fonts
+    "multi_format:MultiFormatGenerator._rows.unit_font": "D",
 })
 
 # Heading break vocabulary: one list for every surface (there were five).

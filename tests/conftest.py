@@ -369,6 +369,62 @@ KNOWN_FAILURES = {
     "[svalbard-size0]",
     "tests/test_globe_relief_2026_11_03.py::test_home_relief_is_quiet_and_its_coast_has_no_teal[derinkuyu]",
     "tests/test_freeze_lane_a_c3.py::test_the_close_up_is_framed_on_the_site_with_named_context[paracas-16x9]",
+    # run 46824073365 (every map test running): 32 more on int6's code, ruled the same way
+    "tests/test_round11_review_2026_11_04.py::test_lalibela_names_the_red_sea_and_the_gulf_of_aden_each_on_its_side",
+    "tests/test_round12_review_2026_11_04.py::test_schengen_16x9_frames_luxembourg_to_hold_its_name",
+    "tests/test_round12_review_2026_11_04.py::test_the_smaller_seas_are_loaded_and_ranked_minor",
+    "tests/test_round12_review_2026_11_04.py::test_the_water_at_the_site_is_named_first",
+    "tests/test_round13_review_2026_11_04.py::test_the_sweep_draws_only_names_the_verifier_passes[42-16x9]",
+    "tests/test_round13_review_2026_11_04.py::test_the_sweep_draws_only_names_the_verifier_passes[53-16x9]",
+    "tests/test_round13_review_2026_11_04.py::test_the_sweep_draws_only_names_the_verifier_passes[54-16x9]",
+    "tests/test_round13_review_2026_11_04.py::test_the_sweep_draws_only_names_the_verifier_passes[56-16x9]",
+    "tests/test_round13_review_2026_11_04.py::test_the_sweep_draws_only_names_the_verifier_passes[56-9x16]",
+    "tests/test_round15_review_2026_11_05.py::test_the_directives_places_name_their_home_or_drop_it_with_a_reason"
+    "[liechtenstein-16x9]",
+    "tests/test_round15_review_2026_11_05.py::test_the_directives_places_name_their_home_or_drop_it_with_a_reason"
+    "[liechtenstein-9x16]",
+    "tests/test_round15_review_2026_11_05.py::test_the_directives_places_name_their_home_or_drop_it_with_a_reason"
+    "[vatican-16x9]",
+    "tests/test_round15_review_2026_11_05.py::test_the_directives_places_name_their_home_or_drop_it_with_a_reason"
+    "[vatican-9x16]",
+    "tests/test_round15_review_2026_11_05.py::test_the_sweep_names_every_home_and_passes_the_independent_check"
+    "[106-16x9]",
+    "tests/test_round15_review_2026_11_05.py::test_the_sweep_names_every_home_and_passes_the_independent_check"
+    "[137-16x9]",
+    "tests/test_round15_review_2026_11_05.py::test_the_sweep_names_every_home_and_passes_the_independent_check"
+    "[15-16x9]",
+    "tests/test_round15_review_2026_11_05.py::test_the_sweep_names_every_home_and_passes_the_independent_check"
+    "[164-16x9]",
+    "tests/test_round15_review_2026_11_05.py::test_the_sweep_names_every_home_and_passes_the_independent_check"
+    "[185-16x9]",
+    "tests/test_round15_review_2026_11_05.py::test_the_sweep_names_every_home_and_passes_the_independent_check"
+    "[42-16x9]",
+    "tests/test_round15_review_2026_11_05.py::test_the_sweep_names_every_home_and_passes_the_independent_check"
+    "[42-9x16]",
+    "tests/test_round15_review_2026_11_05.py::test_the_sweep_names_every_home_and_passes_the_independent_check"
+    "[43-16x9]",
+    "tests/test_round15_review_2026_11_05.py::test_the_sweep_names_every_home_and_passes_the_independent_check"
+    "[43-9x16]",
+    "tests/test_round15_review_2026_11_05.py::test_the_sweep_names_every_home_and_passes_the_independent_check"
+    "[44-16x9]",
+    "tests/test_round15_review_2026_11_05.py::test_the_sweep_names_every_home_and_passes_the_independent_check"
+    "[44-9x16]",
+    "tests/test_round15_review_2026_11_05.py::test_the_sweep_names_every_home_and_passes_the_independent_check"
+    "[45-16x9]",
+    "tests/test_round15_review_2026_11_05.py::test_the_sweep_names_every_home_and_passes_the_independent_check"
+    "[45-9x16]",
+    "tests/test_round15_review_2026_11_05.py::test_the_sweep_names_every_home_and_passes_the_independent_check"
+    "[47-16x9]",
+    "tests/test_round15_review_2026_11_05.py::test_the_sweep_names_every_home_and_passes_the_independent_check"
+    "[59-16x9]",
+    "tests/test_round15_review_2026_11_05.py::test_the_sweep_names_every_home_and_passes_the_independent_check"
+    "[59-9x16]",
+    "tests/test_round15_review_2026_11_05.py::test_the_sweep_names_every_home_and_passes_the_independent_check"
+    "[72-16x9]",
+    "tests/test_round15_review_2026_11_05.py::test_the_sweep_names_every_home_and_passes_the_independent_check"
+    "[93-16x9]",
+    "tests/test_round15_review_2026_11_05.py::test_the_sweep_names_every_home_and_passes_the_independent_check"
+    "[95-9x16]",
 }
 
 

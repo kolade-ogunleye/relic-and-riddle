@@ -209,7 +209,11 @@ def test_no_name_across_rows_beside_a_word_alone():
                 bad.append(f"{run}: {e['text']}")
     assert bad == []
     bursts = _delivered("run_amber_room_heist_1792801257", False)[0]
-    assert any(" ".join(raw).startswith("the Catherine Palace") for raw, *_ in bursts)
+    # round 11a (lander ruling on round 10, 2026-12-02: a preposition bonds forward to its noun phrase; was: a burst
+    # opens on THE CATHERINE PALACE, after HOUSED INSIDE |, a closed burst end): the name stays whole on row 2 of the
+    # burst that holds its preposition, HOUSED INSIDE / THE CATHERINE PALACE,
+    assert any(" ".join(raw).startswith("Housed inside the Catherine Palace") and len(rows[0]) == 2
+               for raw, rows, *_ in bursts), [" ".join(raw) for raw, *_ in bursts][:4]
 
 
 def test_a_name_too_wide_for_a_row_is_never_set_beside_a_word_alone():

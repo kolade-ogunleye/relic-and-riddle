@@ -1413,6 +1413,18 @@ MAP_LEADER_MIN = 24       # and the shortest
 # Hal Saflieni 9:16 at 0.70 degrees). Standard cartographic practice: a leader runs longer to reach open water, and
 # twice the standard length still reads as one short tie to its dot.
 MAP_LEADER_OWN_GROUND_MAX = 2 * MAP_LEADER_MAX
+# maps16 round 7a (lander ruling on re-review R2, 2026-12-02): "the site's name is the word nearest its marker" is
+# truth. The longer leader moves the name off its dot, so when it fires the country's name keeps out of the disc round
+# the marker whose radius is the site name box's nearest distance plus SITE_NAME_DISC_AIR (site_name_disc); with no
+# legal place outside it, the country's name is withheld (ledger: SITE_NAME_DISC_DROP).
+SITE_NAME_DISC_AIR = 8
+SITE_NAME_DISC_DROP = "site name holds the marker's nearest place"
+
+
+def site_name_disc(lay: "MarkerLayout", k: float = 1.0) -> float:
+    """The radius (frame px) round the marker the country's name keeps out of: 0 (none) unless the site's name is on
+    the own-ground longer leader, then its box's nearest distance plus SITE_NAME_DISC_AIR."""
+    return box_distance(lay.anchor, lay.label_box) + SITE_NAME_DISC_AIR * k if lay.own_ground else 0.0
 
 
 def globe_box(width: int, height: int, corner: str = "tr", shrink: float = 1.0) -> tuple[int, int, int, int]:
@@ -3010,6 +3022,9 @@ class MarkerLayout:
     # lane A cycle 2 (lander ruling 1): the site's region line, a member row of the same label in its own (place
     # step) size: ((text, (x, baseline), anchor, px), ...); label_box includes it (with_region_line)
     extra: tuple[tuple[str, tuple[float, float], str, int], ...] = ()
+    # maps16 round 7a (lander ruling on re-review R2): the name is on the own-ground longer leader
+    # (MAP_LEADER_OWN_GROUND_MAX); the country's name then keeps out of the site-name disc (site_name_disc)
+    own_ground: bool = False
 
 
 # ---- the place-label role (cycle 0 round 7, panel F14): a map's site name and a route's stop names are one element,
@@ -3321,6 +3336,7 @@ def leader_marker(anchor: tuple[float, float], label: str, width: int, height: i
                 if lay_ is not None:
                     log.info("Map: the dot's name on a longer leader (up to %d px) to clear the site's own ground.",
                              MAP_LEADER_OWN_GROUND_MAX)
+                    lay_ = dataclasses.replace(lay_, own_ground=True)
         # none: the ruled fallback, the first place inside the box (logged; its cover is logged below)
         return lay_ or leader_layout(anchor, rows, font, width, height, (), land, keep_land_visible=protected)
     lay = place(lines)
@@ -4709,14 +4725,15 @@ def home_rings(home: geo.Country, to_frame: Callable[[float, float], tuple[float
 def country_name_place(name: str, rings: list[list[tuple[float, float]]], anchor: tuple[float, float],
                        label: Box, keep_out: Sequence[Box], width: int, height: int,
                        px: int | None = None, reasons: list[str] | None = None,
-                       anchor_air: float | None = None, rows: Sequence[str] | None = None
-                       ) -> tuple[tuple[float, float], Box] | None:
+                       anchor_air: float | None = None, rows: Sequence[str] | None = None,
+                       site_disc: float = 0.0) -> tuple[tuple[float, float], Box] | None:
     """Where the country's name fits inside its frame-clipped fill (A.4; round 9, R5): its box, COUNTRY_IN_PAD inside
     the edge, wholly in the clipped rings' fill (rings_fill), its centre COUNTRY_ANCHOR_AIR from the anchor and its box
     COUNTRY_LABEL_AIR from the site's label (and out of `keep_out`); of those places the one that keeps the most
     clearance from the edge, ties to the pole of inaccessibility (polylabel). None where it does not fit (or the
     clip leaves nothing), so the caller tries a smaller size, then outside. `px`: the size (COUNTRY_PX / _WIDE by
-    default). O(w h) on the fill's distance transform and a 4 px grid."""
+    default). O(w h) on the fill's distance transform and a 4 px grid. `site_disc` (site_name_disc): the box keeps
+    that far off the anchor at every size (no smaller-size share)."""
     tall = height > width
     k = 1.0 if tall else min(width / 1920, height / 1080)
     size = round((COUNTRY_PX if tall else COUNTRY_PX_WIDE) * k) if px is None else px
@@ -4766,7 +4783,7 @@ def country_name_place(name: str, rings: list[list[tuple[float, float]]], anchor
     # (a name stepped down to fit a small fill, a tier under the site's, may sit to 0.6 of that: St Gall's fill is
     # 146 px tall in the box, the pin in it)
     base_px = round((COUNTRY_PX if tall else COUNTRY_PX_WIDE) * k)
-    ok &= np.hypot(bdx, bdy) >= (d_lab if size >= base_px else COUNTRY_SMALL_LAB_SHARE * d_lab)
+    ok &= np.hypot(bdx, bdy) >= max(site_disc, d_lab if size >= base_px else COUNTRY_SMALL_LAB_SHARE * d_lab)
     fits = ok.copy()
     for ob, grow in [(label, air)] + [(b, 0.0) for b in keep_out]:
         ok &= ~((gx + rel[0] < ob[2] + grow) & (gx + rel[2] > ob[0] - grow)
@@ -4852,8 +4869,8 @@ def country_outside_place(name: str, home: BoolArray | None, anchor: tuple[float
                           width: int, height: int, aim: tuple[float, float] | None = None,
                           land: BoolArray | None = None, label: Box | None = None,
                           ids: tuple["npt.NDArray[np.uint16]", int] | None = None,
-                          px: int | None = None, rows: Sequence[str] | None = None, over_land: bool = False
-                          ) -> tuple[tuple[float, float], Box] | None:
+                          px: int | None = None, rows: Sequence[str] | None = None, over_land: bool = False,
+                          site_disc: float = 0.0) -> tuple[tuple[float, float], Box] | None:
     """The name set outside its fill (A.4 fallback). Round 15 (coordinator directive 2, LEADER OR DROP): only over
     open water: its box, grown COUNTRY_OUT_AIR, on no land of any size (the home's or any other: the tiers that let
     it sit on a neighbour's land, as RUSSIA did on Lithuania, are gone), within COUNTRY_NEAR_PX of the home's ground
@@ -4918,8 +4935,8 @@ def country_outside_place(name: str, home: BoolArray | None, anchor: tuple[float
                 b = (rel[0] + x, rel[1] + y, rel[2] + x, rel[3] + y)
                 if _box_sum(ii_land, b):
                     continue                           # over land, or nearer it than COUNTRY_OUT_AIR
-                if math.dist((x, y), anchor) < anchor_air:
-                    continue
+                if math.dist((x, y), anchor) < anchor_air or box_distance(anchor, b) < site_disc:
+                    continue                           # (site_disc: site_name_disc, maps16 round 7a)
                 if label is not None and LayoutConstraintSolver.boxes_intersect(b, label, label_air):
                     continue
                 if any(LayoutConstraintSolver.boxes_intersect(b, o, MARKER_LABEL_CLEAR * k) for o in obstacles):
@@ -4967,11 +4984,12 @@ def country_spot(name: str, rings: list[list[tuple[float, float]]], home: BoolAr
                  anchor: tuple[float, float], label: Box, keep_out: Sequence[Box], obstacles: Sequence[Box],
                  width: int, height: int, skip_inside: bool = False,
                  ids: tuple["npt.NDArray[np.uint16]", int] | None = None,
-                 inside_only: bool = False, two_rows: bool = False) -> CountrySpot | None:
+                 inside_only: bool = False, two_rows: bool = False, site_disc: float = 0.0) -> CountrySpot | None:
     """The country's name's place (A.4), on geometry: inside its fill at COUNTRY_PX (country_name_place); where it
     does not fit there, outside it at COUNTRY_OUT_PX (country_outside_place: 12 px off its border on the sea or the
     land next to it, nearer the home than any third country); where no such place is, inside the fill at the COUNTRY_SMALL_PX steps (logged); else None (logged, FM1:
-    no crash). `skip_inside`: straight to the outside place (the fill measured too dark for any ink)."""
+    no crash). `skip_inside`: straight to the outside place (the fill measured too dark for any ink). `site_disc`
+    (site_name_disc): every place keeps out of that disc round the anchor."""
     tall = height > width
     k = 1.0 if tall else min(width / 1920, height / 1080)
     px0 = map_floored((COUNTRY_PX if tall else COUNTRY_PX_WIDE) * k, width, height)
@@ -4989,7 +5007,8 @@ def country_spot(name: str, rings: list[list[tuple[float, float]]], home: BoolAr
                 break
             for air_ in (None, COUNTRY_ANCHOR_AIR_MIN * k):
                 got = country_name_place(name, rings, anchor, label, list(keep_out) + ([] if air_ is None else
-                                         list(obstacles)), width, height, px, anchor_air=air_, rows=two)
+                                         list(obstacles)), width, height, px, anchor_air=air_, rows=two,
+                                         site_disc=site_disc)
                 if got is not None:
                     (cx, cy), b2 = got
                     log.info("Map: the country's name set in its fill on two rows at %d px (%s).", px, " / ".join(two))
@@ -4998,12 +5017,14 @@ def country_spot(name: str, rings: list[list[tuple[float, float]]], home: BoolAr
         return None
     if not skip_inside:
         why: list[str] = []
-        got = country_name_place(name, rings, anchor, label, keep_out, width, height, px0, reasons=why)
+        got = country_name_place(name, rings, anchor, label, keep_out, width, height, px0, reasons=why,
+                                 site_disc=site_disc)
         if got is not None:
             return CountrySpot(got[0], got[1], px0, True)
         # round 9 (R5): inside the fill at a reduced size wherever it fits there, before any outside place
         for px in small:
-            got = country_name_place(name, rings, anchor, label, keep_out, width, height, px, reasons=why)
+            got = country_name_place(name, rings, anchor, label, keep_out, width, height, px, reasons=why,
+                                     site_disc=site_disc)
             if got is not None:
                 log.info("Map: the country's name set in its fill at %d px (%d %s).", px, px0,
                          "is kept out by the marker and its name" if why[:1] == ["kept out"] else "does not fit")
@@ -5012,7 +5033,7 @@ def country_spot(name: str, rings: list[list[tuple[float, float]]], home: BoolAr
         # COUNTRY_ANCHOR_AIR_MIN, its box kept clear of the marker and its name (`obstacles`), at every size
         for px in [px0] + small:
             got = country_name_place(name, rings, anchor, label, list(keep_out) + list(obstacles), width, height,
-                                     px, reasons=why, anchor_air=COUNTRY_ANCHOR_AIR_MIN * k)
+                                     px, reasons=why, anchor_air=COUNTRY_ANCHOR_AIR_MIN * k, site_disc=site_disc)
             if got is not None:
                 log.info("Map: the country's name set in its fill at %d px, nearer the marker (%d px off it at "
                          "least): its fill holds it nowhere further.", px, round(COUNTRY_ANCHOR_AIR_MIN * k))
@@ -5032,7 +5053,7 @@ def country_spot(name: str, rings: list[list[tuple[float, float]]], home: BoolAr
     pole = fill_pole(rings) if rings else None
     out_px = map_floored(COUNTRY_OUT_PX * k, width, height)
     out = country_outside_place(name, home, anchor, list(keep_out) + list(obstacles), width, height,
-                                pole[:2] if pole else None, land, label, ids)
+                                pole[:2] if pole else None, land, label, ids, site_disc=site_disc)
     if out is None:
         # QF-24 (9:16; 16:9 unchanged): a name wider than the text box at COUNTRY_OUT_PX (the organic Reel box is
         # 735 px wide, 88 fewer than the ads box: FRENCH SOUTHERN AND ANTARCTIC LANDS measures 802 px at 24) steps
@@ -5044,7 +5065,7 @@ def country_spot(name: str, rings: list[list[tuple[float, float]]], home: BoolAr
         steps = [px for px in small if px < out_px]
         for px in (steps if tall and wide is not None and wide[2] - wide[0] > tb[2] - tb[0] else []):
             out = country_outside_place(name, home, anchor, list(keep_out) + list(obstacles), width, height,
-                                        pole[:2] if pole else None, land, label, ids, px=px)
+                                        pole[:2] if pole else None, land, label, ids, px=px, site_disc=site_disc)
             if out is not None:
                 log.info("Map: the country's name set outside its fill at %d px: %d px wide at %d, the text box "
                          "%d.", px, round(wide[2] - wide[0]), out_px, round(tb[2] - tb[0]))
@@ -5060,7 +5081,8 @@ def country_spot(name: str, rings: list[list[tuple[float, float]]], home: BoolAr
         two = route_name_lines(name, f2, tb2[2] - tb2[0] - 2 * COUNTRY_OUT_AIR * k, 2, track=f2.size * COUNTRY_TRACK)
         if two is not None and len(two) == 2:
             out = country_outside_place(name, home, anchor, list(keep_out) + list(obstacles), width, height,
-                                        pole[:2] if pole else None, land, label, ids, px=px2, rows=two)
+                                        pole[:2] if pole else None, land, label, ids, px=px2, rows=two,
+                                        site_disc=site_disc)
             if out is not None:
                 (cx, cy), b2 = out
                 log.info("Map: the country's name set outside its fill on two rows at %d px.", px2)
@@ -5073,7 +5095,8 @@ def country_spot(name: str, rings: list[list[tuple[float, float]]], home: BoolAr
 def country_name(rest: Image.Image, name: str, spot: CountrySpot, rings: list[list[tuple[float, float]]],
                  home: BoolArray | None, land: BoolArray | None, anchor: tuple[float, float], label: Box,
                  keep_out: Sequence[Box], obstacles: Sequence[Box], width: int, height: int,
-                 ids: tuple["npt.NDArray[np.uint16]", int] | None = None) -> CountryName | None:
+                 ids: tuple["npt.NDArray[np.uint16]", int] | None = None,
+                 site_disc: float = 0.0) -> CountryName | None:
     """The home country's name (A.4) at `spot`, planned on the resting frame `rest` (where its ground is final):
     inside the fill Montserrat 600 tracked COUNTRY_TRACK, INK at COUNTRY_INK with no halo, the ink raised in steps
     (logged) until it measures brand.TEXT_CONTRAST; where no ink reaches it, outside the fill on the sea
@@ -5118,7 +5141,8 @@ def country_name(rest: Image.Image, name: str, spot: CountrySpot, rings: list[li
                                  "" if sp is spot else ", re-placed inside its fill", plate.contrast)
                     return CountryName(text, sp.xy, font.size, fill, plate.box, True, ink, 0.0)
         log.info("Map: no ink reaches %.1f:1 for the country's name in its fill; set outside it.", brand.TEXT_CONTRAST)
-        spot2 = country_spot(text, rings, home, land, anchor, label, keep_out, obstacles, width, height, True, ids)
+        spot2 = country_spot(text, rings, home, land, anchor, label, keep_out, obstacles, width, height, True, ids,
+                             site_disc=site_disc)
         if spot2 is None:
             return None
         spot = spot2
@@ -6945,6 +6969,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     else:
         column = (lb[0] - reach, lb[1], anchor[0], lb[3])
     words: list[tuple[float, float, float, float]] = [lb, lay.marker_box]
+    disc = site_name_disc(lay, k)     # maps16 round 7a (R2): 0 unless the name is on the own-ground longer leader
     rings = home_rings(home, to_frame, (sx0, sy0, sx1, sy1)) if home is not None else []
     if isinstance(rings, HomeRings):
         rings.allow = allowed_home_parts(home_f, anchor, k)
@@ -6991,7 +7016,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                 while spot is None and tries <= NAME_RETRIES:
                     got_ = country_spot(form, rings, home_site, land_f, anchor, lb, [column, *refused], words[:2],
                                         width, height, skip_inside=outside, ids=ids, inside_only=not outside,
-                                        two_rows=two_rows)
+                                        two_rows=two_rows, site_disc=disc)
                     if got_ is None:
                         break
                     fault = home_name_fault(got_.box, got_.inside, home_f if got_.inside else home_site, land_f,
@@ -7021,7 +7046,9 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         # reaches polar latitudes is framed closer the same way (Bamburgh 9:16
         # dropped UNITED KINGDOM from a fill that holds it one step closer).
         big_fill = int(np.count_nonzero(home_f)) >= HOME_ZOOM_FILL_PX * k * k
-        if spot is None and not home_pan and zoom * HOME_ZOOM_STEP >= HOME_ZOOM_MIN and not area and big_fill:
+        # (maps16 round 7a, R2: a name kept out by the site-name disc is withheld by ruling, never reframed)
+        if spot is None and not disc and not home_pan and zoom * HOME_ZOOM_STEP >= HOME_ZOOM_MIN and not area \
+                and big_fill:
             # round 16 (review 1: Luxembourg's 250 x 420 px fill held no name beside LUXEMBOURG CITY, a regression
             # against HEAD): a fill large enough to be a country, not a speck, that holds its name nowhere is drawn
             # closer (HOME_ZOOM_STEP a time, to HOME_ZOOM_MIN) before the name is dropped
@@ -7029,7 +7056,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             return _render_map(place, out, width, height, narration, open_sea, home_entity=home, resolved=True,
                                zoom=zoom * HOME_ZOOM_STEP, home_reason=home_reason, marker_policy=style,
                                view_shift=view_shift, pan_zoom=zoom if pan_zoom is None else pan_zoom)
-        if spot is None and not area and big_fill and home_pan < len(HOME_PANS):
+        if spot is None and not disc and not area and big_fill and home_pan < len(HOME_PANS):
             # lander review of c2ec4035 (Bamburgh 9:16: UNITED KINGDOM was held only by panning the site to x 0.875):
             # where no span holds the home's name, the site is panned toward the edge of the middle third of the
             # content box, away from the home's ground (across, down or up, then both), at the first span; never
@@ -7055,7 +7082,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             # then the held plate, judged on its delivered frame: country_plate); only then is the map declined
             for form in forms:
                 off = country_outside_place(form, home_site, anchor, [column, *words[:2]], width, height,
-                                            None, land_f, lb, ids, over_land=True)
+                                            None, land_f, lb, ids, over_land=True, site_disc=disc)
                 if off is not None:
                     spot, c_text, offground = CountrySpot(off[0], off[1], map_floored(COUNTRY_OUT_PX * (
                         1.0 if height > width else min(width / 1920, height / 1080)), width, height), False), form, True
@@ -7065,8 +7092,9 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         if spot is None and not _HOME_TWO_ROWS.get() and any(len(f_.split()) > 1 for f_ in forms):
             raise _HomeTwoRows()
         if spot is None:
-            home_drop = "fits neither its own fill nor open water beside it" + (f" (last: {last_fault})"
-                                                                                 if last_fault else "")
+            home_drop = ("fits neither its own fill nor open water beside it" + (f" (last: {last_fault})"
+                                                                                  if last_fault else "")
+                         + (f"; the {SITE_NAME_DISC_DROP} (its disc, {disc:.0f} px)" if disc else ""))
             log.warning("Map: name check: the home's name %r %s in any form; not named.", c_text, home_drop)
             # lander ruling (cycle 3): a home name no place holds, on one row or two, is recorded on the ledger; the
             # home-unnamed rule decides whether the map stands
@@ -7252,7 +7280,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             waters.append((w_, got[1]))
     if cname is not None and spot is not None:
         cname = country_name(rest, c_text, spot, rings, home_site, land_f, anchor, lb, [column], words[:2], width, height,
-                             ids)
+                             ids, site_disc=disc)
         if cname is not None and offground:
             cname = dataclasses.replace(cname, offground=True, fill=offground_fill())
     # round 6 review: the neighbours the base leaves unnamed on the close-up, named on their own land in view

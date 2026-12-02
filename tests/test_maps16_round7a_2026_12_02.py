@@ -38,7 +38,7 @@ def test_a_smaller_in_fill_name_keeps_out_of_the_disc() -> None:
 def test_with_no_legal_place_outside_the_disc_the_country_name_is_withheld_and_recorded(tmp_path, monkeypatch,
                                                                                          fake_geo, caplog):  # noqa: F811
     """The ruled fallback: a disc no place clears (its air widened past the frame) withholds TURKEY with a ledger row
-    naming the rule (after the ladder's closer and panned views found none either). The cycle-7 R3 rule then decides whether the
+    naming the rule (the ladder's closer and panned views closed here). The cycle-7 R3 rule then decides whether the
     map stands: this one names TURKEY's neighbours, so it is declined (a map naming the neighbours and not the home).
     Revert: site_name_disc returning 0 (the disc never drawn) names TURKEY and fails this."""
     import logging
@@ -50,6 +50,10 @@ def test_with_no_legal_place_outside_the_disc_the_country_name_is_withheld_and_r
     caplog.set_level(logging.INFO, logger="src.graphics")
     monkeypatch.setattr(graphics, "MAP_MARKER_STYLE", "leader")
     monkeypatch.setattr(graphics, "SITE_NAME_DISC_AIR", 4000)
+    # the ladder's reframing steps closed (a closer view here takes the standard leader, so no disc): only the
+    # fallback is left to show
+    monkeypatch.setattr(graphics, "HOME_ZOOM_MIN", 10.0)
+    monkeypatch.setattr(graphics, "HOME_PANS", ())
     with pytest.raises(LayoutError, match="site name holds the marker's nearest place"):
         _render_fast(monkeypatch, lambda: graphics.render_map(PLACE, tmp_path / "m.mp4", width=1080, height=1920))
     assert "longer leader" in caplog.text          # the own-ground leader fired (the disc's only trigger)

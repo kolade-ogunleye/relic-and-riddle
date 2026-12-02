@@ -520,6 +520,22 @@ def _on_world(job, world, place=None):
     return go
 
 
+def _seeded(go, boosts: dict):
+    """`go` planned from `boosts` (graphics._LABEL_BOOST, as replanned carries them into its next plan): a branch the
+    render reaches only after a delivered check found a label short. Freeze c8 maps16 round 3 (review F1): the home's
+    name short once (M2) takes the held plate where it stands (graphics.home_plate_plates, a size site of its own)."""
+    def run(ctx, size):
+        from src import graphics
+        token = graphics._LABEL_BOOST.set(dict(boosts))
+        try:
+            go(ctx, size)
+        finally:
+            graphics._LABEL_BOOST.reset(token)
+    if hasattr(go, "canvases"):
+        run.canvases = go.canvases
+    return run
+
+
 def _thin_geo(tmp: Path):
     """A home country far longer than it is wide, so its name fits in its fill at no size (set outside it)."""
     from src import geo
@@ -574,7 +590,10 @@ def branches() -> dict[str, dict[str, Callable]]:
                                 # lane A cycle 3 (final): a home name set on two rows, 9:16 only
                                 "long_home": _only("tall", _on_world("map", _long_home_geo, {
                                     "lat": -49.35, "lon": 70.22, "label": "Port-aux-Francais",
-                                    "country": "French Southern and Antarctic Lands", "approximate": False}))},
+                                    "country": "French Southern and Antarctic Lands", "approximate": False})),
+                                # freeze c8 maps16 round 3 (F1): the home's name short on its first delivered check
+                                "home_plate": _seeded(_on_world("map", _same_geo), {
+                                    "country": (float("inf"), 4.43, "video_platform", 1)})},
         "graphics.render_route": {"coast": _on_world("route", _coast_geo)},
         "story.frame": {
             "hero": _story_slide({"kicker": "UNDERGROUND", "line1": "280 FEET", "line2": "BELOW THE HILL",

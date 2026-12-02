@@ -95,7 +95,8 @@ def _fam(lat=45.0, ppd=60.0, w=1080, h=1920):
 @pytest.mark.parametrize("size", [(1080, 1920), (1920, 1080)])
 def test_furniture_bar_corner_order_never_on_a_mark(size):
     """The furniture ruling: lower-left first; a mark there sends it to the next corner; the bar's padded box never
-    meets a label or a hard mark; with every corner taken, None (the caller records the omission)."""
+    meets a label or a hard mark; with every corner on a mark, the legend corner on the bar's own plate (c8 maps16
+    round 3, F2); with every corner under a word, None (the caller records the omission)."""
     import numpy as np
     w, h = size
     tb = graphics.get_text_box(w, h)
@@ -114,7 +115,11 @@ def test_furniture_bar_corner_order_never_on_a_mark(size):
     again = graphics.furniture_scale_bar(_fam(w=w, h=h), w, h, [label], hard=hard)
     assert again is None or not graphics.LayoutConstraintSolver.boxes_intersect(again.layout.box, label, pad)
     everything = np.ones((h, w), bool)
-    assert graphics.furniture_scale_bar(_fam(w=w, h=h), w, h, [], hard=everything) is None
+    # freeze c8 maps16 round 3 (lander ruling on F2: a map never loses its bar against base): with every corner on a
+    # mark, the bar takes the legend corner on its own plate; only words over every corner leave it out (recorded)
+    legend = graphics.furniture_scale_bar(_fam(w=w, h=h), w, h, [], hard=everything)
+    assert legend is not None and legend.bar.plate and legend.corner.startswith("legend-")
+    assert graphics.furniture_scale_bar(_fam(w=w, h=h), w, h, [(0, 0, w, h)], hard=everything) is None
 
 
 def test_furniture_bar_prefers_a_quiet_place_over_borders():

@@ -664,6 +664,7 @@ class ScaleBar:
     length: float
     km_per_deg_lat: float
     air: float = 12.0   # SCALE_LABEL_AIR; freeze cycle 8 (maps16): a map's bar takes scale_label_air(width)
+    plate: bool = False   # round 3 (review F2): the bar and its figures on their own held plate (scale_bar_plate)
 
     @property
     def value(self) -> float:
@@ -926,10 +927,32 @@ def _draw_scale_bar(im: Image.Image, bar: ScaleBar, x: float, y: float, ab: floa
     d.line([(min(x, x1), y), (max(x, x1), y)], fill=(*brand.SCALE_LINE, 255), width=SCALE_LINE_W)
 
 
-def _with_bar(rest: Image.Image, bar: ScaleBar, x: float, y: float) -> Image.Image:
+def scale_plate_grow(width: int) -> float:
+    """Freeze cycle 8 (maps16 round 3, review F2): px a scale bar's own plate reaches past the bar's box (its line,
+    ticks and figures' ink), so the figures' measured ring is on the plate: the measure's ring as delivered
+    (ground_reach), 1.5x for the square ring past a rounded corner (as plate_ring_extra)."""
+    return 1.5 * ground_reach(width)
+
+
+def scale_bar_plate(bar: ScaleBar, box: Box, size: tuple[int, int]) -> Any:
+    """The held INK plate under a bar set on its own plate (`bar.plate`): the bar's box grown by scale_plate_grow;
+    None for a bar without one."""
+    if not bar.plate:
+        return None
+    from .brand_system import scaled, tok
+    from .typography import LabelBacking
+    g_ = scale_plate_grow(size[0])
+    return LabelBacking((box[0] - g_, box[1] - g_, box[2] + g_, box[3] + g_), size, float(tok("plate.held")),
+                        scaled(tok("plate.radius"), size[0]))
+
+
+def _with_bar(rest: Image.Image, bar: ScaleBar, x: float, y: float, box: Box | None = None) -> Image.Image:
     """`rest` with the bar drawn: the ground its labels are planned on (their ticks stand in the ring they are
-    measured against, so the halo is solved for them)."""
+    measured against, so the halo is solved for them); a bar on its own plate (`box` its layout box) on it."""
     im = rest.copy()
+    plate = scale_bar_plate(bar, box, im.size) if box is not None else None
+    if plate is not None:
+        im = plate.draw(im.convert("RGB"))
     _draw_scale_bar(im, bar, x, y, 1.0)
     return im
 
@@ -1181,6 +1204,39 @@ def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, label
             if any(count((p[0] + x, p[1] + y, p[2] + x, p[3] + y)) for p in foot):
                 continue
             return FurnitureBar(bar, _scale_layout(bar, x, y, 1, b), corner, 0)
+    # freeze cycle 8 (maps16 round 3, lander ruling on F2: a map never loses its bar against base; shorter round bars
+    # were tried above): the bar and its figures on their own held plate (the plate is the figures' ground, a land
+    # border may pass under it, never a coast, the home's outline, the pin or a word), then the legend corner: the
+    # plate at a corner of the content box, clear of every word (SCALE_LABEL_PAD), whatever marks are under it.
+    # M6's air between the bar and its figures is kept.
+    g_ = scale_plate_grow(width)
+    ii_strict = None
+    if hard is not None:
+        r = max(1, int(round(pad)))
+        grown_h = cv2.dilate((np.asarray(hard) > 0).astype(np.uint8),
+                             cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+        ii_strict = _integral(grown_h > 0)
+    for legend in (False, True):
+        for bar in bars:
+            pb = dataclasses.replace(bar, plate=True)
+            seen: set[str] = set()
+            for corner, (x, y), b in places(pb):
+                if legend and corner in seen:
+                    continue        # the legend corner: the corner's own place only
+                seen.add(corner)
+                pl = (b[0] - g_, b[1] - g_, b[2] + g_, b[3] + g_)
+                if pl[0] < 0 or pl[1] < 0 or pl[2] > width or pl[3] > height:
+                    continue
+                if any(LayoutConstraintSolver.boxes_intersect(pl, lb, label_pad) for lb in labels):
+                    continue
+                if not legend and ii_strict is not None:
+                    x0, y0 = max(0, int(pl[0])), max(0, int(pl[1]))
+                    x1, y1 = min(width, math.ceil(pl[2])), min(height, math.ceil(pl[3]))
+                    if x1 > x0 and y1 > y0 and _box_sum(ii_strict, (x0, y0, x1, y1)):
+                        continue
+                log.info("Scale bar: on its own plate%s (%s).", " at the legend corner" if legend else "", corner)
+                return FurnitureBar(pb, _scale_layout(pb, x, y, 1, b), ("legend-" if legend else "plate-") + corner,
+                                    count(pl))
     return None
 
 
@@ -7194,8 +7250,9 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         omit_scale_bar(f"map {Path(out).name}" if out else "map", f"its figures are under the {brand.TEXT_CONTRAST}:1 "
                        "gate on the delivered frame at every ruled step (freeze cycle 7, M1)")
         bar = None
-    bar_plates = (_scale_bar_plates(_with_bar(rest, bar, sbl.x, sbl.y), bar, sbl.x, sbl.y,
+    bar_plates = (_scale_bar_plates(_with_bar(rest, bar, sbl.x, sbl.y, sbl.box), bar, sbl.x, sbl.y,
                                     px=scale_label_font(width, height).size) if bar else [])   # F16: the 9:16 floor
+    bar_plate = scale_bar_plate(bar, sbl.box, (width, height)) if bar else None   # round 3 (F2)
     # the context globe: centred on the site's longitude, turning into it (cached per tenth of a degree)
     lon_half_c = (bw / zf_last / 2) / (kx * coslat)
     lat_half_c = (bh / zf_last / 2) / kx
@@ -7307,6 +7364,8 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             if bar:
                 ab, al = scale_bar_motion(t, t_bar)
                 if ab > 0:   # freeze cycle 8 (maps16): the figures and their ground first, the bar over them
+                    if bar_plate is not None:   # round 3 (F2): its own plate under both, in with the line
+                        im = bar_plate.draw(im, min(1.0, ab))
                     for _n, pl in bar_plates:
                         im = draw_plate(im, pl, al)
                     _draw_scale_bar(im, bar, sbl.x, sbl.y, ab)

@@ -561,3 +561,26 @@ def test_f3_a_name_the_frames_draw_leaves_no_ground_in_the_base():
     am = np.zeros((900, 1200), np.float32)
     am[y0:y1, x0:x1] = calm.alpha_mask
     assert am[100:200, 200:400].max() > 0.99 and am[:, 521:].max() == 0 and am[:57, :].max() == 0
+
+
+def test_f2_a_bar_with_no_clear_place_keeps_its_figures_on_its_own_plate_then_the_legend_corner():
+    """F2 (Singing Colossi 9:16 lost its bar at M6's air): where no corner place is clear, the bar and its figures
+    take their own held plate (a land border may pass under it, never a hard mark), then the legend corner (the
+    content box's corner, clear of every word); M6's air between the bar and its figures is kept.
+    Revert: furniture_scale_bar returns None after the clear places (the bar omitted)."""
+    import numpy as np
+    w, h = 1080, 1920
+    air = graphics.scale_label_air(w)
+    bars = graphics.scale_bar_family(lambda m: graphics.scale_bar(25.0, 7.0, "", m, bar_range=graphics.scale_range(w, h),
+                                                                   air=air))
+    assert bars
+    full = np.ones((h, w), bool)
+    soft_only = graphics.furniture_scale_bar(bars, w, h, [], hard=None, soft=full)
+    assert soft_only is not None and soft_only.bar.plate and soft_only.corner.startswith("plate-")
+    hard_all = graphics.furniture_scale_bar(bars, w, h, [], hard=full, soft=None)
+    assert hard_all is not None and hard_all.bar.plate and hard_all.corner.startswith("legend-")
+    for fb in (soft_only, hard_all):
+        assert fb.bar.air == air                                       # M6 binding
+        plate = graphics.scale_bar_plate(fb.bar, fb.layout.box, (w, h))
+        g_ = graphics.scale_plate_grow(w)
+        assert plate is not None and plate.box[0] <= fb.layout.box[0] - g_ + 1 and plate.box[3] >= fb.layout.box[3] + g_ - 1

@@ -11,11 +11,9 @@
 import numpy as np
 import pytest
 
-from src import geo, graphics
+from src import graphics
 from tests import geo_truth
 
-needs_data = pytest.mark.skipif(not (geo.available() and geo.COUNTRIES_10M_FILE.is_file()),
-                                reason="Natural Earth data not fetched")
 
 
 # ---------------------------------------------------------------------------------------------- (a) rule 4
@@ -66,35 +64,38 @@ def _vatican_lay(**country) -> tuple[dict, dict]:
     return lay, chk
 
 
-@needs_data
+def _vatican() -> list:
+    """The home's own ground for the restated check, without the Natural Earth download (CI has none): Vatican City's
+    extent (lon 12.4457-12.4584, lat 41.9002-41.9075) as one polygon, the shape geo_truth.features_named returns."""
+    ring = [[12.4457, 41.9002], [12.4584, 41.9002], [12.4584, 41.9075], [12.4457, 41.9075], [12.4457, 41.9002]]
+    return [geo_truth.Feature({"NAME": "Vatican"}, {"type": "Polygon", "coordinates": [ring]})]
+
+
 def test_the_restated_check_passes_a_plated_name_with_its_leader() -> None:
     lay, chk = _vatican_lay()
-    assert geo_truth.offground_faults(lay, chk, geo_truth.features_named("VATICAN")) == []
+    assert geo_truth.offground_faults(lay, chk, _vatican()) == []
 
 
-@needs_data
 def test_an_off_ground_name_not_on_a_held_plate_fails() -> None:
     lay, chk = _vatican_lay(plate=False)
-    assert any("held plate" in f for f in geo_truth.offground_faults(lay, chk, geo_truth.features_named("VATICAN")))
+    assert any("held plate" in f for f in geo_truth.offground_faults(lay, chk, _vatican()))
 
 
-@needs_data
 def test_an_off_ground_name_whose_leader_misses_its_ground_fails() -> None:
     lay, chk = _vatican_lay(leader_lonlat=[[12.4552, 41.9007], [12.4700, 41.8950]])
-    assert any("leader" in f for f in geo_truth.offground_faults(lay, chk, geo_truth.features_named("VATICAN")))
+    assert any("leader" in f for f in geo_truth.offground_faults(lay, chk, _vatican()))
     lay, chk = _vatican_lay(leader_lonlat=None)
-    assert any("leader" in f for f in geo_truth.offground_faults(lay, chk, geo_truth.features_named("VATICAN")))
+    assert any("leader" in f for f in geo_truth.offground_faults(lay, chk, _vatican()))
 
 
-@needs_data
 def test_an_off_ground_name_over_another_label_or_the_marker_fails() -> None:
     lay, chk = _vatican_lay()
     lay["name_checks"].append({"kind": "neighbour", "text": "ITALY", "box": [1100, 600, 1250, 630], "fault": "",
                                "lonlat": []})
-    assert any("ITALY" in f for f in geo_truth.offground_faults(lay, chk, geo_truth.features_named("VATICAN")))
+    assert any("ITALY" in f for f in geo_truth.offground_faults(lay, chk, _vatican()))
     lay, chk = _vatican_lay()
     lay["anchor"] = [1000.0, 625.0]
-    assert any("marker" in f for f in geo_truth.offground_faults(lay, chk, geo_truth.features_named("VATICAN")))
+    assert any("marker" in f for f in geo_truth.offground_faults(lay, chk, _vatican()))
 
 
 # ---------------------------------------------------------------------------------------------- (b)

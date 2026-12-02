@@ -234,26 +234,12 @@ jobs:
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           BEFORE: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          base="$(python scripts/lint_ratchet.py base --landing "origin/$LANDING_BRANCH" --pr-base "$PR_BASE" --before "$BEFORE")"
-          echo "comparing with $base ($(git log -1 --format='%h %s' "$base"))"
-          status=0
-          python scripts/lint_ratchet.py since --base "$base" || status=1
-          if git show "$base:.github/ci_shard_timings.json" > "$RUNNER_TEMP/old_timings.json" 2>/dev/null; then
-            python scripts/ci_shards.py ratchet --old "$RUNNER_TEMP/old_timings.json" || status=1
-          fi
-          exit $status
+        run: python scripts/lint_ratchet.py gate --strict --landing "origin/$LANDING_BRANCH" --pr-base "$PR_BASE" --before "$BEFORE"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Pyright basic on new modules
-        run: |
-          set -euo pipefail
-          mapfile -t modules < <(python scripts/lint_ratchet.py new-modules)
-          if [ "${#modules[@]}" -eq 0 ]; then echo "no new modules"; exit 0; fi
-          printf 'pyright %s on: %s\n' "$PYRIGHT_VERSION" "${modules[*]}"
-          npx --yes "pyright@$PYRIGHT_VERSION" --pythonpath "$(command -v python)" "${modules[@]}"
+      - name: Pyright basic on new modules (the workflow's PYRIGHT_VERSION, through npx)
+        run: python scripts/lint_ratchet.py pyright
 
   windows:
     # QF-75: the Windows-only branches (msvcrt publication lock, icacls on secret files, the ctypes DXGI adapter

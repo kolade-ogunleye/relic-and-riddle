@@ -15,10 +15,28 @@ repos:
         args: [--maxkb=2048]    # the pack is ~400 MiB; a larger render belongs outside the repository
   - repo: local
     hooks:
+      # The lint job's three checks, the same commands (ci1 review F4). They run on every commit, whatever is staged:
+      # a change to the baselines or to pyproject.toml alone is checked too.
       - id: ruff-ratchet
         name: no new ruff finding (scripts/lint_ratchet.py check)
         language: python
         additional_dependencies: [ruff==0.17.5]   # the lock's version (uv.lock, dev group)
         entry: python scripts/lint_ratchet.py check
         pass_filenames: false
-        types: [python]
+        always_run: true
+      # compared with the merge base with origin/<the workflow's LANDING_BRANCH>, or with HEAD in a clone without it
+      - id: lint-since-base
+        name: nothing grew since the merge base (scripts/lint_ratchet.py gate)
+        language: python
+        additional_dependencies: [ruff==0.17.5]
+        entry: python scripts/lint_ratchet.py gate
+        pass_filenames: false
+        always_run: true
+      # pyright resolves imports against the project's environment, so this hook runs the environment's python
+      # (`uv sync --all-groups`) and needs Node's npx, like CI
+      - id: pyright-new-modules
+        name: pyright basic on new modules (scripts/lint_ratchet.py pyright)
+        language: system
+        entry: python scripts/lint_ratchet.py pyright
+        pass_filenames: false
+        always_run: true

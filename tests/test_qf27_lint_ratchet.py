@@ -23,10 +23,10 @@ def test_the_committed_baseline_may_only_shrink():
     assert lint_ratchet.grown({"src/a.py": {"E501": 1}}, old) == []
     assert lint_ratchet.grown({"src/a.py": {"E501": 3}, "src/b.py": {"F401": 1}}, old) == [
         "src/a.py E501: 2 -> 3", "rule E501 in total: 2 -> 3"]
-    # a rename carries its entry; a new file's entry that raises a rule's total does not pass
-    assert lint_ratchet.grown({"src/a.py": {"E501": 2}, "src/b2.py": {"F401": 1}}, old) == []
+    # a git rename carries its entry (review F3: only a rename does); a new file's entry is growth
+    assert lint_ratchet.grown({"src/a.py": {"E501": 2}, "src/b2.py": {"F401": 1}}, old, {"src/b.py": "src/b2.py"}) == []
     assert lint_ratchet.grown({"src/a.py": {"E501": 2}, "src/b.py": {"F401": 1}, "src/n.py": {"F401": 1}}, old) == [
-        "rule F401 in total: 1 -> 2"]
+        "src/n.py F401: 0 -> 1 (a new entry: only a git rename carries one)", "rule F401 in total: 1 -> 2"]
 
 
 def test_pyright_checks_the_modules_added_after_the_gate():
@@ -146,3 +146,116 @@ def test_on_the_landing_branch_itself_the_push_is_compared_with_its_previous_tip
     _commit(repo, {"b.txt": "2"}, "two")
     assert lint_ratchet.compare_base("landing", before=base, cwd=repo) == base       # the whole push
     assert lint_ratchet.compare_base("landing", before="0" * 40, cwd=repo) == one    # else the first parent
+
+
+def test_a_new_noqa_is_a_new_finding(tmp_path):
+    """Review F3: a file-level `# ruff: noqa` or a per-line `# noqa` hides nothing from the gate."""
+    for name, text in (("file-level", "# ruff: noqa\nimport os\nimport sys\nimport json\n"),
+                       ("per-line", "import os\nimport sys\nimport json  # noqa: F401\n")):
+        repo, base = _repo(tmp_path / name)
+        _commit(repo, {"main.py": text}, name)
+        problems = lint_ratchet.since(base, repo)
+        assert len(problems) == 1 and "`json` imported but unused" in problems[0], (name, problems)
+        assert lint_ratchet.counts(lint_ratchet.ruff_findings(repo), repo) == {"main.py": {"F401": 3}}
+
+
+def test_a_narrowed_ruff_configuration_fails(tmp_path):
+    """Review F3: a narrowed select, a new per-file ignore or exclude, or a ruff.toml in a subfolder hides a finding
+    the base's configuration reports."""
+    narrowed = {
+        "select": '[tool.ruff.lint]\nselect = ["E"]\n',
+        "per-file-ignores": '[tool.ruff.lint]\nselect = ["F"]\n'
+                            '[tool.ruff.lint.per-file-ignores]\n"main.py" = ["F401"]\n',
+        "exclude": '[tool.ruff]\nextend-exclude = ["main.py"]\n[tool.ruff.lint]\nselect = ["F"]\n',
+    }
+    for name, config in narrowed.items():
+        repo, base = _repo(tmp_path / name)
+        _commit(repo, {"pyproject.toml": config, ".github/ruff_baseline.json": {"files": {}}}, name)
+        problems = lint_ratchet.since(base, repo)
+        assert problems and all("hides a finding the base's reports: main.py F401" in p for p in problems), \
+            (name, problems)
+    repo, base = _repo(tmp_path / "widened")     # a wider rule set hides nothing
+    _commit(repo, {"pyproject.toml": '[tool.ruff.lint]\nselect = ["F", "E"]\n'}, "widened")
+    assert lint_ratchet.since(base, repo) == []
+    repo, base = _repo(tmp_path / "nested")      # a subfolder's ruff.toml is not read
+    _commit(repo, {"pkg/ruff.toml": '[lint]\nselect = ["E"]\n', "pkg/mod.py": "import re\n"}, "nested")
+    problems = lint_ratchet.since(base, repo)
+    assert len(problems) == 1 and "pkg/mod.py F401 `re` imported" in problems[0], problems
+
+
+def _module(extra=0):
+    body = "".join(f"value_{i} = {i} * 2  # a line of the module\n" for i in range(12))
+    return "import os\nimport sys\n" + body + "".join(f"added_{i} = {i}\n" for i in range(extra))
+
+
+def test_only_a_true_rename_carries_findings_and_the_baseline_entry(tmp_path):
+    """Review F3: a deleted file's entry cannot move onto an unrelated new file, and a "rename" under 90 % similarity
+    is a new file."""
+    assert lint_ratchet.grown({"b.py": {"F401": 2}}, {"a.py": {"F401": 2}}) == \
+        ["b.py F401: 0 -> 2 (a new entry: only a git rename carries one)"]
+    assert lint_ratchet.grown({"b.py": {"F401": 2}}, {"a.py": {"F401": 2}}, {"a.py": "b.py"}) == []
+    assert lint_ratchet.grown({"a.py": {"F401": 2}, "b.py": {"F401": 2}}, {"a.py": {"F401": 2}}, {"a.py": "b.py"})
+    for extra, expect_new in ((0, False), (6, True)):    # identical (100 %) and about 70 % similar
+        repo = tmp_path / f"r{extra}"
+        repo.mkdir()
+        _git(repo, "init", "-q", "-b", "landing")
+        base = _commit(repo, {"pyproject.toml": '[tool.ruff.lint]\nselect = ["F"]\n', "main.py": _module(),
+                              ".github/ruff_baseline.json": {"files": {"main.py": {"F401": 2}}}}, "landing")
+        _git(repo, "checkout", "-q", "-b", "stream")
+        (repo / "main.py").unlink()
+        _commit(repo, {"app.py": _module(extra), ".github/ruff_baseline.json": {"files": {"app.py": {"F401": 2}}}},
+                "rename")
+        problems = lint_ratchet.since(base, repo)
+        if expect_new:
+            assert any("new finding since the base: app.py F401 `os`" in p for p in problems), problems
+            assert any("baseline grew: app.py F401: 0 -> 2" in p for p in problems), problems
+        else:
+            assert problems == [], problems
+
+
+def test_legacy_update_regenerates_the_pyright_legacy_list(tmp_path, monkeypatch, capsys):
+    """Review F5: the list keeps its tracked entries, drops deleted modules and, with --base, takes in every module
+    of that commit (the landing tip at a merge); the stream's own new modules stay checked."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "landing")
+    landing = _commit(repo, {"src/old.py": "x = 1\n", "src/landed.py": "y = 2\n",
+                             ".github/pyright_legacy.txt": "# header\nsrc/old.py\nsrc/gone.py\n"}, "landing")
+    _commit(repo, {"src/mine.py": "z = 3\n"}, "stream")
+    assert lint_ratchet.regenerated_legacy(repo) == ["src/old.py"]
+    assert lint_ratchet.regenerated_legacy(repo, landing) == ["src/landed.py", "src/old.py"]
+    monkeypatch.setattr(lint_ratchet, "ROOT", repo)
+    monkeypatch.setattr(lint_ratchet, "LEGACY", repo / ".github" / "pyright_legacy.txt")
+    assert lint_ratchet.main(["legacy-update", "--base", landing]) == 0
+    assert lint_ratchet.LEGACY.read_text(encoding="utf-8").splitlines()[-2:] == ["src/landed.py", "src/old.py"]
+    capsys.readouterr()
+    assert lint_ratchet.main(["new-modules"]) == 0
+    assert capsys.readouterr().out.split() == ["src/mine.py"]
+
+
+def test_pre_commit_runs_the_lint_jobs_commands():
+    """Review F4: pre-commit runs the same check, gate and pyright commands as the lint job, on every commit."""
+    import re
+    root = lint_ratchet.ROOT
+    workflow = (root / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+    lint = workflow[workflow.index("\n  lint:\n"):workflow.index("\n  windows:\n")]
+    assert re.findall(r"run: python scripts/lint_ratchet\.py (\w+)", lint) == ["check", "gate", "pyright"]
+    config = (root / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+    local = config[config.index("- repo: local"):]
+    assert re.findall(r"entry: python scripts/lint_ratchet\.py (\w+)", local) == ["check", "gate", "pyright"]
+    hooks = local.split("      - id: ")[1:]
+    assert len(hooks) == 3 and all("always_run: true" in h and "pass_filenames: false" in h and "types:" not in h
+                                   for h in hooks)
+    assert lint_ratchet.workflow_env("LANDING_BRANCH") and lint_ratchet.workflow_env("PYRIGHT_VERSION")
+
+
+def test_the_gate_without_a_landing_branch(tmp_path, capsys):
+    """CI (--strict) fails without a base; pre-commit in a clone without the landing branch compares with HEAD."""
+    repo, _ = _repo(tmp_path)
+    _commit(repo, {"README.md": "x\n"}, "head")
+    assert lint_ratchet.gate("origin/none", strict=True, root=repo)[0].startswith("no merge base")
+    assert lint_ratchet.gate("origin/none", root=repo) == []
+    (repo / "main.py").write_text("import os\nimport sys\nimport re\n", encoding="utf-8", newline="\n")
+    problems = lint_ratchet.gate("origin/none", root=repo)
+    assert len(problems) == 1 and "`re` imported but unused" in problems[0], problems
+    assert "comparing the working tree with HEAD" in capsys.readouterr().out

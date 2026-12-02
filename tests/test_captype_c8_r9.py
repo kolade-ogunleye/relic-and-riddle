@@ -80,7 +80,7 @@ def test_the_youtube_kicker_is_reached_and_bounded_to_its_token():
                   meta=meta)
     finally:
         yt._kicker_font = real
-    assert seen == [None]
+    assert seen and all(f is None for f in seen)   # reached (render may ask on more than one pass), never a font
     assert meta["headline_fill_dropped"]["text"] == "DESERT ANOMALY" and "headline_fill_from" not in meta
     assert TYPE["wide"]["kicker"] == 40 and not hasattr(yt, "QUAL_PX")
     for width in (600, 1600, 10_000):

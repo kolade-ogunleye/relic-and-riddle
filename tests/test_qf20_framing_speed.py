@@ -79,14 +79,16 @@ def test_a_dot_title_over_its_own_island_takes_its_two_row_form(monkeypatch) -> 
     calls = []
 
     def fake_layout(anchor, lines, font, w, h, obstacles=(), land_=None, box=None, style="leader",
-                    keep_land_visible=None):
+                    keep_land_visible=None, max_len=None, fallback=True):
         calls.append(list(lines))
+        if not fallback:   # maps16 round 6b-2: no clear place (the searches before the ruled fallback)
+            return None
         lb = (320.0, 720.0, 760.0, 790.0) if len(lines) == 1 else (580.0, 760.0, 800.0, 880.0)
         return graphics.MarkerLayout("leader", anchor, (), font.size, lb, "leader", (anchor, anchor),
                                      (anchor[0] - 9, anchor[1] - 9, anchor[0] + 9, anchor[1] + 9))
     monkeypatch.setattr(graphics, "leader_layout", fake_layout)
     lay = graphics.leader_marker((540.0, 760.0), "Levuka, Ovalau", width, height, land, part)
-    assert calls[0] == ["LEVUKA, OVALAU"] and len(calls[1]) == 2
+    assert calls[0] == ["LEVUKA, OVALAU"] and any(len(c) == 2 for c in calls[1:])
     assert lay.label_box == (580.0, 760.0, 800.0, 880.0)
     assert graphics.island_cover([lay.label_box], part) <= graphics.PIN_ISLAND_COVER_MAX
 

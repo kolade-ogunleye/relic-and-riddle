@@ -14,6 +14,8 @@ env:
   FFMPEG_SHA256: 86aa72199be1f828fa895e1c854e27241a66e038ba23b091ae3b78b5f00814ac
   # QF-27: the pinned pyright release the lint job runs on new modules (npm verifies the package's integrity)
   PYRIGHT_VERSION: 1.1.414
+  # The branch streams land on: the lint job compares with HEAD's merge base with it (ci1 review F1).
+  LANDING_BRANCH: claude/qf-ci-int6
 
 jobs:
   geodata:
@@ -204,7 +206,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         id: python
         with:
@@ -225,29 +227,21 @@ jobs:
           pip install --require-hashes -r "$RUNNER_TEMP/locked.txt"
       - name: No new ruff finding (the baseline ratchet)
         run: python scripts/lint_ratchet.py check
-      # Compared with the commit before this change: the push's previous tip, the pull request's base, else HEAD^1.
-      - name: The lint and skip baselines only shrink
+      # Compared with HEAD's merge base with the landing branch (a pull request's base), so growth in any commit of
+      # the push, or of an earlier push, is seen (ci1 review F1); no base found fails. Findings are compared tree with
+      # tree, by file, rule and message, so a fixed finding does not make room for a new one (F2).
+      - name: Nothing grew since the merge base (findings, lint and skip baselines)
         env:
-          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          set -uo pipefail
-          base=""
-          if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] && git fetch --quiet --depth=1 origin "$BEFORE"; then
-            base="$BEFORE"
-          elif git rev-parse --verify --quiet HEAD^1 >/dev/null; then
-            base="$(git rev-parse HEAD^1)"
-          fi
-          if [ -z "$base" ]; then echo "no earlier commit to compare with"; exit 0; fi
-          echo "comparing with $base"
-          old="$RUNNER_TEMP/old"
-          mkdir -p "$old"
-          for f in ruff_baseline.json pyright_legacy.txt ci_shard_timings.json; do
-            git show "$base:.github/$f" > "$old/$f" 2>/dev/null || rm -f "$old/$f"
-          done
+          set -euo pipefail
+          base="$(python scripts/lint_ratchet.py base --landing "origin/$LANDING_BRANCH" --pr-base "$PR_BASE" --before "$BEFORE")"
+          echo "comparing with $base ($(git log -1 --format='%h %s' "$base"))"
           status=0
-          python scripts/lint_ratchet.py shrink-only --old "$old/ruff_baseline.json" --old-legacy "$old/pyright_legacy.txt" || status=1
-          if [ -f "$old/ci_shard_timings.json" ]; then
-            python scripts/ci_shards.py ratchet --old "$old/ci_shard_timings.json" || status=1
+          python scripts/lint_ratchet.py since --base "$base" || status=1
+          if git show "$base:.github/ci_shard_timings.json" > "$RUNNER_TEMP/old_timings.json" 2>/dev/null; then
+            python scripts/ci_shards.py ratchet --old "$RUNNER_TEMP/old_timings.json" || status=1
           fi
           exit $status
       - uses: actions/setup-node@v4

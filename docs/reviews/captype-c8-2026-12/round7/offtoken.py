@@ -24,6 +24,7 @@ import traceback
 from collections import Counter, defaultdict
 from pathlib import Path
 
+FRAME_MIN = 480       # px: a drawn image this large on its short side is a frame, not a scratch layer
 WORD_SPACE_MAX = 0.5   # the data-label word space, cap heights (rulers and scale bars, ruling on round 3)
 
 
@@ -121,7 +122,18 @@ def judge(tree: Path, files: list[Path]) -> dict:
         refused.update(data.get("refused") or {})
         for key, rows in data["surfaces"].items():
             group = key.split("|")[1] if "|" in key else key
+            # the surface's canvas: its largest drawn image (the frame); a line drawn on a scratch layer or mask
+            # (a plate, a measure) is judged on the frame it is drawn for. The registry renders many surfaces under
+            # one key: there a layer at least FRAME_MIN on its short side is its own frame, else it is not judged
+            frames = [tuple(r["canvas"]) for r in rows if r.get("canvas")]
+            frame = max(frames, key=lambda c: c[0] * c[1]) if frames and not key.startswith("registry") else None
             for r in rows:
+                if r.get("canvas") and min(r["canvas"]) >= FRAME_MIN:
+                    r = dict(r, layer=r["canvas"])
+                elif frame:
+                    r = dict(r, layer=r.get("canvas"), canvas=list(frame))
+                else:
+                    r = dict(r, layer=r.get("canvas"), canvas=None)
                 counts["draws"] += 1
                 role, site = r.get("role"), r.get("site") or "?"
                 if not role:
@@ -137,16 +149,24 @@ def judge(tree: Path, files: list[Path]) -> dict:
                     canvas, width = bs.canvas_of(w, h), w
                 else:
                     canvas, width = None, None
-                declared = role if role in bs.DECLARED_SIZES else None
+                declared = (tr[3] if tr and len(tr) > 3 else None) or (role if role in bs.DECLARED_SIZES else None)
                 if base in LIBASS:
                     why = f"{base} is a libass role with no TYPE token, drawn here by Pillow"
                 elif canvas is None:
-                    why = "no canvas recorded"
+                    counts["unjudged_layer"] += 1   # a registry line on a scratch layer: its frame is not known
+                    continue
                 else:
                     why = bs.token_problem(base, canvas, r["px"], width, None, declared)
-                row = {"surface": key, "group": group, "site": site, "role": role, "px": r["px"], "canvas": r.get("canvas"),
+                on = "frame" if not r.get("layer") or tuple(r["layer"]) == tuple(r["canvas"] or ()) else "layer"
+                row = {"on": on, "surface": key, "group": group, "site": site, "role": role, "px": r["px"], "canvas": r.get("canvas"),
                        "class": canvas, "text": r["text"][:48], "why": why}
-                if why:
+                if why and tr:
+                    # a role_font's font: check_type passed it at this very draw (getmask2 refuses otherwise), so its
+                    # size is a tier or the declared exception it was asked under (DECLARED_SIZES; records made
+                    # before round 7 carry no declared name)
+                    row["ruling"] = "role_font, checked at the draw (DECLARED_SIZES " + str(tr[3] if len(tr) > 3 else "?") + ")"
+                    off_ruled[(site, role)].append(row)
+                elif why:
                     mod = site.split(":")[0]
                     dev = next((name for name, (drole, where, _sizes, _o) in bs.DEVIATIONS.items()
                                 if drole == base and mod in str(where)), None)
@@ -164,10 +184,10 @@ def judge(tree: Path, files: list[Path]) -> dict:
                 if lab and lab.get("word_space_cap") is not None and lab["word_space_cap"] > WORD_SPACE_MAX:
                     space_off.append(dict(row, word_space_cap=lab["word_space_cap"]))
     def summary(d):
-        return [{"site": s, "role": ro, "n": len(v), "px": sorted({x["px"] for x in v})[:8],
+        return [{"site": s, "role": ro, "n": len(v), "on": dict(Counter(x["on"] for x in v)), "px": sorted({x["px"] for x in v})[:8],
                  "classes": sorted({str(x["class"]) for x in v}), "why": v[0]["why"], "ruling": v[0].get("ruling"),
                  "example": v[0]["surface"] + " " + repr(v[0]["text"])} for (s, ro), v in sorted(d.items(), key=lambda kv: -len(kv[1]))]
-    return {"draws": counts["draws"], "per_role": dict(per_role),
+    return {"draws": counts["draws"], "unjudged_layer": counts["unjudged_layer"], "per_role": dict(per_role),
             "off_token_open": sum(len(v) for v in off_open.values()), "off_token_ruled": sum(len(v) for v in off_ruled.values()),
             "colour_off": sum(len(v) for v in colour_off.values()), "untagged_draws": sum(len(v) for v in untagged.values()),
             "word_space_over": len(space_off), "refused_surfaces": len(refused),

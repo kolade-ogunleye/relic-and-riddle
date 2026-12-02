@@ -189,7 +189,7 @@ def _record_draw(font, text: str, got) -> None:
     row = {"text": text, "role": role[0] if role else (getattr(font, "_rr_tag", None) or getattr(asked, "_rr_tag", None)),
            "face": str(getattr(font, "_rr_family", "") or ""),
            "px": round(float(getattr(font, "size", 0) or 0), 2), "data_label": None,
-           "canvas": canvas, "fill": fill, "site": site, "token_role": tuple(role[:3]) if role else None}
+           "canvas": canvas, "fill": fill, "site": site, "token_role": tuple(role[:4]) if role else None}
     try:
         if data_face(font) and unit_spaces(text):
             row["data_label"] = _data_label_space(font, text, got)

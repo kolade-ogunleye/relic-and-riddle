@@ -160,6 +160,10 @@ def test_the_first_band_position_is_base_s_for_facebook_ladder_archetypes_only()
         assert G.band_first(arch, False) == G.SPLIT_PHOTO_H
     for arch in ("editorial_split", "blueprint", "comparison", "immersive", "cover"):
         assert G.band_first(arch, True) == G.band_first(arch, False) == G.SPLIT_PHOTO_H
+    # the pickers ask the renderer's question: the figure slide's window ends at its first band position
+    px = G._px(1440)
+    assert G.photo_window("colossal_stat", True).view[3] == px(G.SPLIT_PHOTO_H_FB_LADDER)
+    assert G.photo_window("colossal_stat", False).view[3] == px(G.SPLIT_PHOTO_H)
 
 
 def test_a_facebook_closing_question_or_figure_is_not_scaled_below_base(tmp_path):

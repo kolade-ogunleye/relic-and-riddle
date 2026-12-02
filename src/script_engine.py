@@ -23,7 +23,7 @@ import threading
 import time
 from typing import Callable, Dict, Any, List, NamedTuple, Optional, Tuple
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, create_model
 
 from .config import (CURATED_SCRIPTS_DIR, HARD_DURATION_CEILING, SECOND_CHECK_ENABLED, TARGET_DURATION_MAX,
                      TARGET_DURATION_MIN, TARGET_WORD_COUNT_MIN, TARGET_WORD_COUNT_MAX,
@@ -267,6 +267,21 @@ GRAPHICS_PROMPT = """Plan the graphics for this script.
 - cross_section: only for underground or vertical structures where the research gives the total depth and the depth of 2-5 levels or features; otherwise null.
 - route: only when the story follows a journey or movement between real places (2-5 stops, in order, each with a short label); otherwise null.
 - photo_labels: 2-4 physical features named in the narration that a photo of the site could show (e.g. "ventilation shaft", "rolling stone door"); null if none."""
+PHOTO_LABELS_LINE = GRAPHICS_PROMPT[GRAPHICS_PROMPT.index("\n- photo_labels:"):]
+# GraphicsPlan without photo_labels: the graphics request while CALLOUTS_ENABLED is off (_graphics_request)
+_GRAPHICS_PLAN_NO_LABELS = create_model(
+    "GraphicsPlan", __doc__=GraphicsPlan.__doc__,
+    **{name: (f.annotation, f) for name, f in GraphicsPlan.model_fields.items() if name != "photo_labels"})
+
+
+def _graphics_request() -> tuple[str, type]:
+    """The graphics plan's prompt and schema. Photo labels feed only the photo callouts (src/callouts.py), so while
+    CALLOUTS_ENABLED is off the writer is not asked for them and the schema has no field for them: nothing is drawn
+    from them, so nothing is spent planning, validating or fact-checking them. Read at call time, as callouts does."""
+    if config.CALLOUTS_ENABLED:
+        return GRAPHICS_PROMPT, GraphicsPlan
+    return GRAPHICS_PROMPT.replace(PHOTO_LABELS_LINE, ""), _GRAPHICS_PLAN_NO_LABELS
+
 
 BANNED_ENDINGS = {"when", "until", "because", "and", "or", "so", "that", "while", "as", "but", "if", "the", "a", "of"}
 BANNED_TROPES = [
@@ -2361,7 +2376,7 @@ def validate_structure(pkg: ScriptPackage) -> List[str]:
             problems.append("cross_section needs 2-5 levels ordered top to bottom, within the total depth.")
     if pkg.route is not None and not 2 <= len(pkg.route) <= 5:
         problems.append("route needs 2-5 stops (or null).")
-    if pkg.photo_labels is not None and (not 2 <= len(pkg.photo_labels) <= 4 or any(len(x) > 28 for x in pkg.photo_labels)):
+    if config.CALLOUTS_ENABLED and pkg.photo_labels is not None and (not 2 <= len(pkg.photo_labels) <= 4 or any(len(x) > 28 for x in pkg.photo_labels)):
         problems.append("photo_labels needs 2-4 short labels (at most 28 characters each).")
     for term in pkg.emphasis_words or []:
         if term.lower() not in pkg.narration_script.lower():
@@ -3599,16 +3614,20 @@ class ScriptEngine:
     def _with_graphics(self, core, notes: str, retrieved: List[Source], feedback: str) -> ScriptPackage:
         """The finished script with its planned graphics (optional: a failure leaves them out) and only
         sources the research retrieved."""
+        prompt, schema = _graphics_request()
         try:
             extras = _structured(
                 GRAPHICS_SYSTEM,
                 f"<narration>\n{core.narration_script}\n</narration>\n\n<research_notes>\n{notes}\n</research_notes>\n\n"
-                + GRAPHICS_PROMPT + feedback, GraphicsPlan, effort="medium")  # revision notes and hedges cover graphics too
+                + prompt + feedback, schema, effort="medium")  # revision notes and hedges cover graphics too
         except LLMError as e:
             log.warning("Graphics planning failed (%s); this script has no planned graphics.", e)
             extras = GraphicsPlan()
         core_fields = {k: v for k, v in core.model_dump().items() if k in ScriptCore.model_fields}
-        pkg = ScriptPackage(**{**core_fields, **{k: v for k, v in extras.model_dump().items() if v is not None}})
+        planned = {k: v for k, v in extras.model_dump().items() if v is not None}
+        if not config.CALLOUTS_ENABLED:   # never planned while off; a model that sends them anyway is not kept
+            planned.pop("photo_labels", None)
+        pkg = ScriptPackage(**{**core_fields, **planned})
         retrieved_urls = {s.url for s in retrieved}
         pkg.sources = [s for s in pkg.sources if s.url in retrieved_urls] or retrieved
         return pkg
@@ -3696,6 +3715,8 @@ class ScriptEngine:
 
     @staticmethod
     def _finalize(pkg: ScriptPackage, topic: Dict[str, Any], origin: str, fact_sheet_used: bool = False) -> Dict[str, Any]:
+        if not config.CALLOUTS_ENABLED:   # drawn only by the photo callouts: an unchecked label never signs a figure
+            pkg = pkg.model_copy(update={"photo_labels": None})
         payload = pkg.model_dump()
         # A surgical edit can leave a space before a full stop ("a cataclysm struck ." was voiced and captioned
         # on the Tunguska development run, 2026-10-25): tidied in every public text before the checks.

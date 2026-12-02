@@ -38,8 +38,8 @@ def test_every_requirement_is_hashed_and_the_lock_holds_the_whole_set():
     entries, problems = check_lock.hashed_lock(ROOT / "requirements.lock")
     assert problems == []
     assert len(entries) > 60                      # the transitive closure, not only the 29 direct pins (--no-deps)
-    assert all(hashes for _, hashes in entries.values())
-    pins = {n: v for n, (v, _) in entries.items()}
+    assert all(hashes for hashes in entries.values())
+    pins = dict(entries.keys())                                  # no split resolution today: one per name
     assert pins["pillow"] == "13.0.0" and "ruff" not in pins      # production set: no dev group
 
 
@@ -103,7 +103,8 @@ def test_a_lock_entry_production_does_not_need_is_a_disagreement(tmp_path):
         (tmp_path / name).write_bytes((ROOT / name).read_bytes())
     lock = tomllib.loads((ROOT / "uv.lock").read_text("utf-8"))
     needed = check_lock.production_closure(lock)
-    extra = next(p for p in lock["package"] if canonicalize_name(p["name"]) not in needed and "virtual" not in p.get("source", {}))
+    extra = next(p for p in lock["package"] if (canonicalize_name(p["name"]), p["version"]) not in needed
+                 and "virtual" not in p.get("source", {}))
     hashes = " ".join(f"--hash={a['hash']}" for a in extra.get("wheels", [])[:1])
     (tmp_path / "requirements.lock").write_text((ROOT / "requirements.lock").read_text("utf-8")
                                                 + f"{extra['name']}=={extra['version']} {hashes}\n", encoding="utf-8", newline="\n")
@@ -114,7 +115,7 @@ def test_a_lock_entry_production_does_not_need_is_a_disagreement(tmp_path):
 def test_the_production_closure_is_exactly_the_committed_lock():
     lock = tomllib.loads((ROOT / "uv.lock").read_text("utf-8"))
     entries, _ = check_lock.hashed_lock(ROOT / "requirements.lock")
-    assert {n: v for n, (v, _) in entries.items()} == check_lock.production_closure(lock)
+    assert set(entries) == check_lock.production_closure(lock)
 
 
 def test_ci_fails_when_the_lock_differs_from_its_export():

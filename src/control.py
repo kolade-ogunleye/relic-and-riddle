@@ -894,7 +894,7 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
         lines.append(f"   ◦ {e(db.run_label(p['run_id']))}")
     if len(pending) > 3:  # every capped list says so (review, 2026-10-25: 6 waiting, 3 listed)
         lines.append(f"   <i>…and {len(pending) - 3} more in Reviews</i>")
-    upcoming = db.list_scheduled_posts(("pending", "waiting"))
+    upcoming = db.list_scheduled_posts(("pending", "waiting", "posting"))   # QF-69b: an upload in flight still counts
     if upcoming:
         from .post_schedule import fmt
         from .posting_view import carousel_outlook, spacing_wait, spacing_words
@@ -905,7 +905,7 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
         for p in upcoming[:6]:
             slot = plan.get(p["id"]) if not p["due_at"] else None   # a carousel's real slot, as Posting shows it
             wait = spacing_wait(db, p, outlook=outlook) if not p["due_at"] else None   # QF-73: a wait says so
-            when = fmt(datetime.fromisoformat(p["due_at"])) if p["due_at"] else (
+            when = "posting now" if p["status"] == "posting" else fmt(datetime.fromisoformat(p["due_at"])) if p["due_at"] else (
                 spacing_words(wait, slot) if wait else fmt(slot) if slot else "after its Reel")
             lines.append(f"   ◦ {names.get(p['kind'], p['kind'])} {e(when)} — {e(db.run_label(p['run_id']))}")
         if len(upcoming) > 6:
@@ -1825,7 +1825,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     lines.append(queue_line(len(queued), ready))
     if next_t:
         lines.append(f"➡️ Next up: <b>{e(next_t['title'])}</b>")
-    booked = db.list_scheduled_posts(("pending", "waiting"))
+    booked = db.list_scheduled_posts(("pending", "waiting", "posting"))   # QF-69b: an upload in flight still waits
     lines.append("🗓 Posting: " + e(next_slot_line(db, booked)))
     lines += ["", "<b>This month</b>", spend_summary(db).replace("💳 This month · ", "💳 ")]
     lines += ["", "<b>Last 7 days</b>", health_line(db).replace("Last 7 days · ", "").replace(" · median", "\n⏱ median")]
@@ -3270,7 +3270,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if not run_id:
                 text, buttons = posting_panel(db)
                 return f"🗓 There is no episode {html.escape(number or '?')} on Posting.\n\n" + text, buttons + [[HOME]]
-            posts = db.list_scheduled_posts(("pending", "waiting", "failed", "unknown"), run_id=run_id)
+            posts = db.list_scheduled_posts(("pending", "waiting", "failed", "unknown", "posting"), run_id=run_id)
             reel = next((p for p in posts if p["kind"] == "reel" and p["status"] == "pending"), None)
             if verb == "now":
                 return handle("postnowask", db.run_key(run_id))
@@ -3282,7 +3282,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 failed_reel = next((p for p in posts if p["kind"] == "reel" and p["status"] in ("failed", "unknown")), None)
                 if failed_reel:
                     return handle("retryreel", db.run_key(run_id))
-                other = next((p for p in posts if p["kind"] != "reel" and p["status"] in ("failed", "unknown")), None)
+                # A failed or unknown booking first; one being posted only when nothing else is (RETRY_BUSY then).
+                other = next((p for p in posts if p["kind"] != "reel" and p["status"] in ("failed", "unknown")), None)\
+                    or next((p for p in posts if p["kind"] != "reel" and p["status"] == "posting"), None)
                 if other:
                     return handle("retrypost", str(other["id"]))
             text, buttons = posting_episode(db, run_id)

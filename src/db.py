@@ -726,7 +726,7 @@ class PipelineDatabase:
                 AND EXISTS (SELECT 1 FROM runs WHERE runs.run_id=approvals.run_id AND status='pending_approval')
                 AND NOT EXISTS (SELECT 1 FROM settings WHERE key=? AND value=approvals.decision_timestamp)
                 AND NOT EXISTS (SELECT 1 FROM scheduled_posts WHERE scheduled_posts.run_id=approvals.run_id
-                                AND status IN ('pending', 'waiting', 'blocked', 'published', 'unknown'))
+                                AND status IN ('pending', 'waiting', 'blocked', 'posting', 'published', 'unknown'))
                 AND NOT EXISTS (SELECT 1 FROM publications WHERE publications.run_id=approvals.run_id
                                 AND status IN ('published', 'unknown'))""",
                 (UNDONE_BY, expires, run_id, decision, message_id, cutoff, REVIEW_CLAIM_PREFIX + run_id))

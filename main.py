@@ -87,8 +87,7 @@ MISSED_SLOT_GRACE = timedelta(hours=3)
 SCHEDULED_POSTING_LOCK = "scheduled-posting"  # one post_due pass at a time across processes
 PHOTO_POSTING = "posting"   # a Stories or carousel booking whose upload has begun (db.POSTING_BOOKING, QF-69b)
 PHOTO_CLAIM_LOCK = "photo-booking:"   # + the booking id: held from a Stories/carousel claim to its outcome (QF-69b)
-PHOTO_UPLOAD_NAME = {"story": "Stories", "carousel": "carousel"}   # NOT_CANCELLED_PHOTOS' {name}
-POST_NAME_LOWER = {"story": "stories", "carousel": "carousel"}
+PHOTO_UPLOAD_NAME = {"story": "Stories", "carousel": "carousel"}   # NOT_CANCELLED_PHOTOS' {name}, the recovery notice's
 RETRY_BUSY = "🔁 Not retried: that booking is being posted now. Posting shows what happened."
 # The booking the current publish_run makes (PipelineCoordinator._publish_booking), checked under its upload lock
 _POSTING_BOOKING: contextvars.ContextVar[int | None] = contextvars.ContextVar("posting_booking", default=None)
@@ -558,12 +557,15 @@ class PipelineCoordinator:
     def _inherit_graphics_data(self, tid: str, parent_run_id: Optional[str], payload: Dict[str, Any]) -> None:
         """The verified graphics data a documentary inherits into `payload` (fields it lacks): the parent Reel's, else
         the topic's curated script's. One place, read by the payload and by the thumbnail's copy-stage fit check
-        (lane B cycle 1: the thumbnail's badge is read from these fields, so the check reads them too)."""
+        (lane B cycle 1: the thumbnail's badge is read from these fields, so the check reads them too). Photo labels
+        only while CALLOUTS_ENABLED is on: off, they are neither checked nor drawn, so they never sign a figure."""
+        keys = ("stat_cards", "cross_section", "timeline", "scale_fact", "route")\
+            + (("photo_labels",) if config.CALLOUTS_ENABLED else ())
         if parent_run_id:
             parent_run = self.db.get_run(parent_run_id)
             if parent_run and parent_run.get("script_payload"):
                 p_pay = parent_run["script_payload"]
-                for k in ("stat_cards", "cross_section", "timeline", "scale_fact", "route", "photo_labels"):
+                for k in keys:
                     if p_pay.get(k) and not payload.get(k):
                         payload[k] = p_pay[k]
                 # lane B cycle 3: the parent Reel's signed hook lines, read only by the YouTube thumbnail's ranked
@@ -577,7 +579,7 @@ class PipelineCoordinator:
         if curated_path.exists():
             try:
                 c_data = json.loads(curated_path.read_text(encoding="utf-8"))
-                for k in ("stat_cards", "cross_section", "timeline", "scale_fact", "route", "photo_labels"):
+                for k in keys:
                     if c_data.get(k) and not payload.get(k):
                         payload[k] = c_data[k]
             except Exception:
@@ -2259,11 +2261,11 @@ class PipelineCoordinator:
                 if not _write_booking(self.db, post["id"], "unknown", expect=PHOTO_POSTING,
                                       detail=dict(detail, error=error)):
                     continue
-            name = POST_NAME_LOWER.get(post["kind"], post["kind"])
-            log.warning("Booking %s (%s, %s) was left posting by an ended process; outcome unknown.", post["id"],
-                        post["kind"], post["run_id"])
+            name = PHOTO_UPLOAD_NAME.get(post["kind"], post["kind"])
+            log.warning("Booking %s (%s, %s) was left posting by an upload that ended without an answer; "
+                        "outcome unknown.", post["id"], post["kind"], post["run_id"])
             _notice(self, f"⚠️ <b>Not sure the {name} posted</b> for {html.escape(self.db.run_label(post['run_id']))} "
-                          f"({error}). Not retried, to avoid a duplicate; please check.", section="needs",
+                          f"({error}). Not retried, to avoid a duplicate post. Check Facebook and Instagram.", section="needs",
                     key=f"post-failed:{post['id']}", actions=self._episode_action(post["run_id"]))
 
     def _reel_failed_platforms(self, run_id: str) -> Tuple[List[str], int]:
@@ -5968,14 +5970,22 @@ def _voice_gate_off_line(publisher: Any, run_id: str, what: str = "", lead: str 
     return f"{lead}⚠️ {html.escape(str(said))}" if said else ""
 
 
+def _start_notice_errors() -> tuple[type[BaseException], ...]:
+    """What a start notice catches and logs: the store, the network and whatever the sender can raise on a message it
+    cannot build or send (a ValueError or TypeError from a malformed item, a KeyError or IndexError from its fields, a
+    RuntimeError from a closed client). Named, not `except Exception`; a notice never stops a start (REVIEW-ops0 b)."""
+    import sqlite3
+
+    import requests
+    return (sqlite3.Error, OSError, AttributeError, requests.RequestException, ValueError, TypeError, LookupError,
+            RuntimeError)
+
+
 def say_voice_gate(db, bot, dry_run: bool) -> None:
     """At a service's start (QF-127): with VOICE_REQUIRE_LICENSED=false on a process whose runs are real, the one
     Needs-you item "Voice licence gate is off" (key voice-gate-off, replaced, never stacked); with the gate on, or
     on a dry-run process (`dry_run`: the mode the bot or the daemon starts its runs in), nothing is said and an
     earlier item is resolved. Never stops a start: what the store or the sender can raise is logged."""
-    import sqlite3
-
-    import requests
     try:
         note = voice_licence.gate_off_note(dry=bool(dry_run))
         if note:
@@ -5986,8 +5996,8 @@ def say_voice_gate(db, bot, dry_run: bool) -> None:
                               actions=[{"text": "📊 Status", "callback_data": "cstat:"}])
         elif config.TELEGRAM_CLEAN_CHAT:
             notifications.close_key(db, voice_licence.GATE_OFF_KEY)
-    except (sqlite3.Error, OSError, AttributeError, requests.RequestException) as e:   # a notice never stops a start
-        log.warning("The voice licence gate's state was not said: %s", e)
+    except _start_notice_errors() as e:   # a notice never stops a start
+        log.warning("The voice licence gate's state was not said: %r", e)
 
 
 NARRATOR_KEY = "narrator-identity"
@@ -6000,10 +6010,6 @@ def say_narrator_identity(db, bot) -> None:
     checks the narrator, so a development bot would otherwise hear of it only from health --live or a real run's
     pre-flight. With the narrator in order nothing is said and an earlier item is resolved. Data only, no request;
     never stops a start: what the store or the sender can raise is logged."""
-    import sqlite3
-
-    import requests
-
     from src.ops import PreFlightHealthChecker
     try:
         problems = PreFlightHealthChecker.narrator_problems() if config.is_configured(config.ELEVENLABS_API_KEY) else []
@@ -6016,8 +6022,8 @@ def say_narrator_identity(db, bot) -> None:
                               actions=[{"text": "📊 Status", "callback_data": "cstat:"}])
         elif config.TELEGRAM_CLEAN_CHAT:
             notifications.close_key(db, NARRATOR_KEY)
-    except (sqlite3.Error, OSError, AttributeError, requests.RequestException) as e:   # a notice never stops a start
-        log.warning("The narrator's state was not said: %s", e)
+    except _start_notice_errors() as e:   # a notice never stops a start
+        log.warning("The narrator's state was not said: %r", e)
 
 
 def _receipt_platforms(requested: list[str], shorts: bool) -> list[str]:

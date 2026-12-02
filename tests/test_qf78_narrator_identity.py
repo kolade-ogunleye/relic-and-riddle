@@ -90,6 +90,8 @@ def _live(monkeypatch, voice_id, voice_status=200):
         if "/v1/voices/" in url:
             status = voice_status if url.endswith("/" + voice_id) else 404
             return SimpleNamespace(status_code=status, json=lambda: {"name": "Relic & Riddle Narrator"})
+        if "/uploadposts/users/" in url:   # QF-77: the configured Upload-Post profile answers
+            return SimpleNamespace(status_code=200, json=lambda: {"success": True, "profile": {}})
         return SimpleNamespace(status_code=200, json=lambda: {})
     monkeypatch.setattr(requests, "get", get)
     for check in ("check_ffmpeg", "check_ffprobe", "check_disk_space", "check_fonts", "check_network"):

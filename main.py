@@ -1786,6 +1786,24 @@ class PipelineCoordinator:
                     self.db.set_setting(key, "")  # a passing failure: a later wait (or a resend) acts on it again
                 raise
 
+    def _note_voice_provider(self, run_id: str, payload: dict[str, Any], provider: str) -> None:
+        """QF-77: records the narrator provider on the payload and, when it differs from the latest real
+        publication's, a `voice_provider_review` the card's voice note says and auto-approval honours. A publication
+        from before the record (no `voice_provider`) is no change."""
+        from src.provider_watch import voice_provider_change
+        payload["voice_provider"] = provider
+        try:
+            change = voice_provider_change(self.db, run_id, provider)
+        except Exception as e:  # noqa: BLE001 - a lookup failure is no evidence of a change
+            log.debug("Voice provider comparison failed: %s", e)
+            change = None
+        if change:
+            payload["voice_provider_review"] = change
+            payload["voice_note"] = (payload.get("voice_note", "") + "\n⚠️ Listen before approving: the "
+                                     f"narrator changed from {change['previous'].title()} to {change['current'].title()}.")
+        else:
+            payload.pop("voice_provider_review", None)
+
     def _auto_approve_allowed(self, run_id: str, payload: dict[str, Any] | None, auto_approve: bool,
                               scenes: list[Any] | tuple[Any, ...] = ()) -> bool:
         """Whether the auto-approve flag may decide this run: never when it shows an AI illustration (operator,
@@ -1796,12 +1814,16 @@ class PipelineCoordinator:
             return False
         from src.image_gen import auto_approve_refusal
         why = auto_approve_refusal(payload, scenes)
+        change = (payload or {}).get("voice_provider_review")
+        if not why and change:   # QF-77: a new narrator is heard by the operator before it posts
+            why = f"the narrator changed from {change.get('previous')} to {change.get('current')}"
         if not why:
             return True
         log.warning("%s: %s; sent for review instead.", run_id, why)
         try:
             _notice(self, f"🏛 <b>Auto-approve refused</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n"
-                        + html.escape(why) + "\nThe review card lists each illustration with its reference(s).", section="needs", run=run_id,
+                        + html.escape(why) + ("\nListen to the voiceover on the review card." if change and why.startswith("the narrator")
+                                              else "\nThe review card lists each illustration with its reference(s)."), section="needs", run=run_id,
                          key=f"autoapprove-illustration:{run_id}", replace=True,   # QF-88c: one item per run
                          actions=[{"text": "🎬 Reviews", "callback_data": "creviews:"}])
         except Exception as e:  # noqa: BLE001 - the refusal stands whether or not the alert is delivered
@@ -2809,6 +2831,7 @@ class PipelineCoordinator:
         payload["voice_note"] = (f"🎙️ Voice: {v_prov.title()} ({lic_badge})"
                                  + (f", read {round((speech_speed - 1) * 100)}% faster to fit the time limit"
                                     if speech_speed > 1 else ""))
+        self._note_voice_provider(run_id, payload, v_prov)
         vo_dur = self.audio_engine.get_duration(vo_path)
         timer.record("voiceover", time.perf_counter() - t0)
         log.info("Voiceover: %.2fs, %d words timed.", vo_dur, len(words))
@@ -6475,6 +6498,17 @@ def busy_lease(db: PipelineDatabase, job: str):
             log.debug("Could not clear the %s lease: %s", job, e)
 
 
+def leases_held(db: PipelineDatabase) -> list[str]:
+    """The daemon jobs holding a busy_lease now (their names); an unreadable database counts as busy."""
+    try:
+        with db._conn() as conn:
+            rows = conn.execute("SELECT key FROM settings WHERE key LIKE 'busy:%' AND COALESCE(value, '') != ''")
+            return [r[0][len("busy:"):] for r in rows]
+    except Exception as e:  # noqa: BLE001 - unknown is busy: a key never changes under a job it cannot see
+        log.debug("Lease check failed: %s", e)
+        return ["unknown"]
+
+
 PRODUCTION_LEASE = "the production run"   # scripts/release_gate.py names it too
 
 
@@ -7635,7 +7669,8 @@ def main(argv=None) -> int:
             # A key the operator adds to .env is used without a restart where the code reads it at each use
             # (operator, 2026-10-28: production's restart needs an administrator). Said once, by name only.
             from src.env_sync import pick_up_credentials as take
-            taken = take()
+            # QF-77: a changed (rotated) key waits for the daemon's next idle moment: no run, no daemon job leased
+            taken = take(idle=lambda: not run_lock.locked() and not leases_held(coordinator.db))
             if taken:
                 log.info("Credential(s) taken in from .env without a restart: %s", ", ".join(taken))
                 bot.notify("🔑 Now in use, no restart needed: " + ", ".join(f"<code>{k}</code>" for k in taken)
@@ -7683,6 +7718,16 @@ def main(argv=None) -> int:
 
         scheduler.add_job(weekly_policy_watch, CronTrigger(day_of_week="wed", hour=hb_hour, minute=hb_minute,
                                                            timezone=TIMEZONE), max_instances=1, coalesce=True,
+                          misfire_grace_time=3600)
+
+        def weekly_model_check():
+            # QF-77: each configured Gemini model id still served; a retired or unknown one is one Needs-you notice
+            # (said again only after it was fixed and broke again). Metadata reads only; nothing is changed.
+            from src import provider_watch
+            provider_watch.notify_models(coordinator.db, bot)
+
+        scheduler.add_job(weekly_model_check, CronTrigger(day_of_week="thu", hour=hb_hour, minute=hb_minute,
+                                                          timezone=TIMEZONE), max_instances=1, coalesce=True,
                           misfire_grace_time=3600)
 
         review_waits: set = set()  # runs this process is waiting on (the sweep must not start a second)

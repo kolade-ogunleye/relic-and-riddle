@@ -1719,7 +1719,7 @@ JOB_SECONDS = {"endcard": 410, "cards": 406, "route": 291, "map": 155, "callouts
                "thennow": 55, "numbers": 47, "cross-section": 47, "timeline_dense": 21, "captions": 19, "timeline": 15,
                "cover": 8}
 SHARD_ONLY_KEYS = ("surfaces", "errors", "seconds", "story_title_px",   # merged by union (a job's own records)
-                   "retired", "rerouted", "bridge_ladder", "wide_grounds",   # cycle 3: retired frames not drawn, slides re-routed
+                   "retired", "rerouted", "bridge_ladder",   # cycle 3: retired frames not drawn, slides re-routed
                    # cycle 4: the omission ledger per job (SYS batch 3, lane A) and per surface (render_surfaces.py
                    # attributes each row to the surface it was drawn into), and each frame's masthead record
                    "omissions", "surface_omissions", "masthead_records",
@@ -2204,9 +2204,7 @@ def main() -> None:
             [q.stem for q in (out / "surfaces").glob("*__fb_carousel_slide_*.png")], surfaces_rec, dev), {})
         be.FB_UNPOSTED.update(n for v in unposted.values() for n in v)
         manifest["fb_unposted"] = unposted
-    for rec in ((surfaces_rec or {}).get("wide_grounds") or {}).values():   # cycle 3: each 16:9 ground's pairing
-        be.WIDE_GROUNDS[int(rec["index"])] = (rec["class"], rec["why"])
-    for k in ("retired", "rerouted", "bridge_ladder", "wide_grounds"):   # cycle 3: production today, not as recorded
+    for k in ("retired", "rerouted", "bridge_ladder"):   # cycle 3: production today, not as recorded
         if (surfaces_rec or {}).get(k):
             manifest[k] = surfaces_rec[k]
     for r, (name, prefixes) in sorted(ROWS.items()):

@@ -254,59 +254,6 @@ def _end_jobs(topic: str) -> dict[str, Any]:
     return {n: jobs[n] for n in END_NAMES if n in jobs}
 
 
-def _dims(path: Path) -> tuple[int, int] | None:
-    try:
-        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
-                            "-of", "csv=p=0", str(path)], capture_output=True, text=True, timeout=60)
-        w, h = (int(x) for x in r.stdout.strip().split(",")[:2])
-        return w, h
-    except (ValueError, OSError, subprocess.SubprocessError):
-        return None
-
-
-def wide_last(fx, case) -> tuple[Any, str, str]:
-    """(image, pairing class, why) for a 16:9 end-screen case's narration last frame (cycle 3, lane E): the
-    run's own 16:9 master's last frame where the run has one (REAL); else the case's recorded last frame, REAL when it
-    is landscape and the catalogue does not call it a stand-in, else STAND-IN, saying what it is: for a 9:16 last frame,
-    the run's landscape scene photo the catalogue names (operator ruling, cycle 3: what a 16:9 master would be built
-    from), else the 9:16 frame centre-cropped to 16:9."""
-    from PIL import Image, ImageOps
-    run = Path(fx.path(case["run"]))
-    # the run's masters: every video beside its composition record (<stem>.mp4 + <stem>.composition.json)
-    masters = [c.with_name(c.name[:-len(".composition.json")] + ".mp4") for c in sorted(run.glob("*.composition.json"))]
-    masters = [m for m in masters if m.is_file()]
-    for m in masters:
-        d = _dims(m)
-        if d and d[0] > d[1]:
-            comp = json.loads(m.with_name(m.stem + ".composition.json").read_text(encoding="utf-8"))
-            start = (comp.get("end_card") or {}).get("start_s")
-            if start:   # the master carries its end screen: the narration's last frame is the one before it
-                t = max(0.0, float(start) - 1 / FPS)
-                im = Image.open(fx.frame(m, t)).convert("RGB")
-                return im, "REAL", f"the run's own 16:9 master ({m.name}) at {t:.3f} s, its narration's last frame"
-            im = Image.open(fx.frame(m, last=True)).convert("RGB")
-            return im, "REAL", f"the run's own 16:9 master's last frame ({m.name}; it carries no end screen)"
-    src = case.get("last_frame", {}).get("from") or case.get("last")
-    im = _still(fx, src)
-    masters = [f"{m.name} {(_dims(m) or ('?', '?'))[0]}x{(_dims(m) or ('?', '?'))[1]}" for m in masters]
-    no_master = (f"the run has no 16:9 master ({', '.join(masters)})" if masters else "the run has no master")
-    photo = case.get("last_frame", {}).get("photo")
-    if im.width < im.height and photo:   # operator ruling (cycle 3): the run's landscape scene photo the catalogue
-        ph = _still(fx, photo)            # names, the source a 16:9 master would be built from
-        if ph.width > ph.height:
-            return (ImageOps.fit(ph, (1920, 1080), Image.LANCZOS), "STAND-IN",
-                    f"{no_master}: its landscape scene photo ({Path(str(photo)).name}, {ph.width}x{ph.height}), the "
-                    "catalogue's named source for its last scene, stands in for a 16:9 narration's last frame")
-    if im.width < im.height:
-        return (ImageOps.fit(im, (1920, 1080), Image.LANCZOS), "STAND-IN",
-                f"{no_master}: its 9:16 last frame ({Path(str(src)).name}, {im.width}x{im.height}) centre-cropped "
-                "to 16:9 stands in for a 16:9 narration's last frame")
-    if "stands in" in str(case.get("label") or ""):
-        return (im, "STAND-IN",   # as drawn before: a landscape still goes to the renderer as it is
-                f"{no_master}: its landscape last-scene still ({Path(str(src)).name}) stands in")
-    return im, "REAL", f"the run's own landscape last frame ({Path(str(src)).name})"
-
-
 class BridgeNotShipped(ValueError):
     """Every rung of the composer's loop-bridge ladder fails its gate: the Reel ends at the narration, no bridge."""
 
@@ -397,11 +344,7 @@ def _encode_end(surface: str, make, stats: dict[str, Any], path: Path, size) -> 
     except BridgeNotShipped as e:
         be.REFUSED.append((surface, "not shipped (the composer's bridge ladder)", str(e)[:400]))
         return None
-    codec = None
-    if path.name.startswith("endscreen_169"):   # cycle 4 (lane E): the end screen's own encoder, as its renderer names it
-        from src import end_card
-        codec = end_card.end_screen_encoder() if hasattr(end_card, "end_screen_encoder") else None
-    return be.guarded(surface, encode, frames, path, size, codec=codec)
+    return be.guarded(surface, encode, frames, path, size)
 
 
 def draw_end(clips: Path, topic: str, name: str) -> dict[str, Any]:
@@ -475,9 +418,6 @@ def _end_regions(name: str, stats: dict[str, Any], size) -> dict[str, tuple]:
         reg["FOLLOW line" if stats.get("follow") else "share block"] = tuple(int(round(v)) for v in stats["box"])
     if stats.get("follow_box"):
         reg["FOLLOW box"] = tuple(int(round(v)) for v in stats["follow_box"])
-    if name == "endscreen_169":   # the field: the text column (left) and under the video slot (right)
-        reg["field x 300-500"] = (300, round(h * 0.22), 500, h)
-        reg["field x 1500-1700"] = (1500, round(h * 0.22), 1700, h)
     return {k: (max(0, b[0]), max(0, b[1]), min(w, max(b[0] + 1, b[2])), min(h, max(b[1] + 1, b[3])))
             for k, b in reg.items()}
 

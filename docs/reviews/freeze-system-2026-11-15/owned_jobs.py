@@ -3,9 +3,8 @@
     python owned_jobs.py <tree> <dev checkout> <out> --jobs <file> [--brand default|second|second-colours]
                          [--timings <a board's surfaces.json>] [--workers 2] [--factor 3]
 
-Run directly, render_surfaces.py cannot import board_motion: the 16:9 end screen is then drawn on the catalogue's
-still photo instead of the run's own 16:9 master's last frame (wide_last) and the loop bridges are not laddered, a
-different picture from the board's. This entry point starts each job as board.py does (run_surfaces.py: the board's
+Run directly, render_surfaces.py cannot import board_motion: the loop bridges are then not laddered, a different
+picture from the board's. This entry point starts each job as board.py does (run_surfaces.py: the board's
 tools on the path, the exact memo, the input record; the same arguments, environment and working directory), one
 process per job, `workers` at a time, longest first, so a builder's evidence is the board's pictures.
 

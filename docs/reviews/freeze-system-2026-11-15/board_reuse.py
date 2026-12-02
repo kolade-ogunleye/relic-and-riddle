@@ -72,7 +72,7 @@ NATIVE_ENV = ("PYTHONHASHSEED", "PYTHONUTF8", "PYTHONPATH", "PYTHONOPTIMIZE", "T
               "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS", "RELIC_APP_ROOT")
 # surfaces.json keys by what names their entries (board.py merge_shards classifies the same keys)
 BY_JOB = ("seconds", "omissions")
-BY_SURFACE = ("surfaces", "story_title_px", "retired", "rerouted", "bridge_ladder", "wide_grounds",
+BY_SURFACE = ("surfaces", "story_title_px", "retired", "rerouted", "bridge_ladder",
               "surface_omissions", "masthead_records", "photo_choice", "pointer_records", "layout_records")
 BY_EITHER = ("errors",)
 # surfaces.json keys that say how the board was made, not what was drawn (composed_inputs leaves them out)

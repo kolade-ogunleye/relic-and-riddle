@@ -192,3 +192,38 @@ all 15 round-1 guards FAIL their test when reverted (proven). Round 2:
   trees: names drawn 21 -> 29, withheld for contrast 8 -> 0, halos 5 -> 0, plates 6 -> 4, under 4.5 1 -> 0 (worst
   4.02 -> 5.13), declined 0 -> 0, median 546 -> 201 s. 9:16: 13 -> 13 names.
 - **second-colours**: not run in round 2 (time box; the base needs about 12 min a render). Open.
+
+## Round 3 (review F1, F2, F3, F10; tip 72dcbf58, render code f65436f7)
+
+Scratch: `C:\tmp\qf-scratch-c8\maps16\round3\` (the reviewer's corpus, harness and measure, copied with paths only
+changed; geo cache private). Corpus `corpus_r3`: 56 default renders, 7 second, 10 second-colours.
+
+**F3, root cause (proved before the fix).** An instrumented render (`dbg_harness.py`; its PNGs are byte-identical to
+the review's sc_tip) logged every GroundCalm made and drawn (`dbg/*.calm.jsonl`):
+- every known ground drawn into a map's base came from `_place_name`'s frames-only branch (Odessa 9:16 sc: 38 of 38;
+  Kailasa 16:9 sc: 21 of 21; none from the drawn-into-base branch). Those names are drawn by the frames only while
+  wholly inside the safe box and then fade; their calm stayed in the base on every later frame: the ghost pills.
+  No frame-space calm meets any ghost box (`calm_at.py`).
+- `GroundCalm` calmed every pixel of its footprint whatever region it was in: the stains over borders and coasts.
+- Intervention: with the fix, ghost.py finds 0 regions against base on Kailasa 16:9 sc and Odessa 9:16 sc
+  (agreement 1.000), and against round 2 exactly the reviewer's three Odessa boxes, now lighter.
+
+**Fix by construction.** The known ground is clipped to the regions under the name's ink (`GroundRegions`, the resting
+frame's countries and sea, set once per plan), 3 px short of their edge; a base name to its own land; a frames-only
+name's ground is drawn with it on each frame (`transient_ground`), its halo found on a calmed copy.
+
+**F2.** Shorter round bars are tried first (Colossi 9:16 has no dual-unit one: 100 MI has no KM tick that reads); then
+the bar and its figures on their own held plate (a land border may pass under it); then the legend corner. M6 air
+kept. 12 renders now take a plate (3 plate, 9 legend corner), 11 of them 9:16 maps with no bar at base or round 2.
+
+**F10.** Rimini to Guaita Tower is drawn at both ratios; SAN MARINO on the held plate (16:9 16.7:1, 9:16 10.9:1).
+
+Pairs (`round3/`): f3_kailasa_169_second-colours, f3_kailasa_916_second-colours, f3_odessa_916_second-colours,
+f3_wieliczka_169_default (round 2 | round 3); f2_colossi_916_default and f10_sanmarino_169_default (base | round 2 |
+round 3).
+
+**Open (regression found by the no-regression run, not fixed):** 4 neighbour names are now withheld for contrast
+(CYPRUS, Damascus 16:9 default and second; BRAZIL, both Nazca 16:9 default and the second render). Their measured ring
+reaches the light border or coast line beside them; round 2's calm dimmed that line. Proposed: placement keeps a name's
+ring inside its own region (the neighbour and base-name placement air from 6 px to the delivered ring), then rerun the
+corpus.

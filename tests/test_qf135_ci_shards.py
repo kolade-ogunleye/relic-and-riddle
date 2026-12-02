@@ -64,7 +64,7 @@ def test_every_shard_has_the_full_environment_and_runs_only_its_planned_units():
     text = "\n".join(steps)
     for needed in ("libfribidi0", "sha256sum --check --strict", "python scripts/check_ffmpeg.py", "pip install uv==",
                    "uv lock --check", "pip install --require-hashes -r", "python -m pytest --collect-only -q",
-                   "python scripts/ci_shards.py plan", "python -m pytest -q -n 4 --junitxml=",
+                   "python scripts/ci_shards.py plan", "python -m pytest -q -n 4 --dist worksteal --junitxml=",
                    '"@$RUNNER_TEMP/shard/files.txt"'):
         assert needed in text, needed
     # The environment, collection and test steps run on every shard; only the shard-independent repository checks
@@ -322,3 +322,27 @@ def test_the_committed_timings_cover_the_suite_and_its_skip_baseline():
     assert all(cs.file_of(t) in files for t in list(data["tests"]) + data["skipped_tests"])
     on_disk = {p.relative_to(ROOT).as_posix() for p in (ROOT / "tests").glob("test_*.py")}
     assert set(files) <= on_disk     # no row for a removed file
+
+
+def test_a_together_group_of_a_split_file_runs_in_one_shard():
+    """ci1 round 4: tests sharing one session-scoped render are one unit, so the render is paid once, in one shard;
+    the rest of their (split) file still spreads over every shard."""
+    cs = _cs()
+    ids = _ids({"tests/test_big.py": 40, "tests/test_s1.py": 2})
+    tests = {f"tests/test_big.py::test_{n}": 50.0 for n in range(10)}
+    timings = _timings({"tests/test_big.py": {"seconds": 800.0, "skipped": 0},
+                        "tests/test_s1.py": {"seconds": 4.0, "skipped": 0}}, tests)
+    group = frozenset(f"tests/test_big.py::test_{n}" for n in (0, 3, 7))
+    plan = cs.plan(ids, 4, timings, together=(group,))
+    own = cs.owners(ids, plan)
+    assert len({own[i] for i in group}) == 1                                    # one shard holds the whole group
+    assert {own[i] for i in ids if cs.file_of(i) == "tests/test_big.py"} == {1, 2, 3, 4}
+    flat = [u for us in plan for u in us]
+    assert len(flat) == len(set(flat)) and all(own[i] for i in ids)            # every test once, in some shard
+    assert not any(u.startswith("together") for u in flat)                     # pytest gets the ids, not the key
+    assert plan == cs.plan(list(reversed(ids)), 4, timings, together=(group,))
+    # The committed groups name real tests of their file.
+    for g in cs.TOGETHER:
+        for i in g:
+            path, name = i.split("::")
+            assert f"def {name}(" in (ROOT / path).read_text(encoding="utf-8"), i

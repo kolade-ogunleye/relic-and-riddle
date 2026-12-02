@@ -45,6 +45,17 @@ FILES = "files.txt"           # per-shard artifact: the units the shard ran (pyt
 XPASS = "xfail-marked test passes unexpectedly"
 SPLIT_FRACTION = 0.2          # a file heavier than this part of one shard's load is split into its test ids
 TEST_ROW_SECONDS = 2.0        # refresh keeps a row for every test at least this long (mean over the runs)
+# Tests that share one session-scoped fixture made once per pytest session (and once per shard under xdist, through a
+# file lock): split into single ids over several shards, each shard would pay it again. Each group is one unit, so
+# its tests run in one shard. ci1 round 4: the brand_system_r4 observer tests share one render of every surface.
+TOGETHER: tuple[frozenset[str], ...] = (
+    frozenset(f"tests/test_brand_system_r4.py::{t}" for t in (
+        "test_every_observed_type_size_is_on_the_ladder_or_declared",
+        "test_with_the_block_form_on_every_observed_size_and_surface_is_the_same",
+        "test_the_observed_renders_cover_every_surface_module",
+        "test_the_observer_renders_every_registered_surface",
+        "test_every_declared_size_site_is_observed")),
+)
 
 
 def read_ids(text: str) -> list[str]:
@@ -108,11 +119,13 @@ def weights_per_test(ids: list[str], timings: dict) -> dict[str, float]:
     return out
 
 
-def plan(ids: list[str], shards: int, timings: dict, split_fraction: float = SPLIT_FRACTION) -> list[list[str]]:
+def plan(ids: list[str], shards: int, timings: dict, split_fraction: float = SPLIT_FRACTION,
+         together: tuple[frozenset[str], ...] = TOGETHER) -> list[list[str]]:
     """The units each shard runs: a whole test file, or one test id of a file heavier than `split_fraction` of one
     shard's share (so no shard is bounded by one file). Longest processing time first: units by weight (ties by
     name) onto the least-loaded shard (ties by index). Deterministic for a given collection and timings; every
-    collected test is in exactly one unit of exactly one shard."""
+    collected test is in exactly one unit of exactly one shard. The ids of a split file that share a `together`
+    group are placed as one unit (their summed weight), all on the same shard."""
     if shards < 1:
         raise ValueError("shards must be >= 1")
     ids = sorted(ids)   # the collection's order does not change the plan (float sums included)
@@ -122,17 +135,25 @@ def plan(ids: list[str], shards: int, timings: dict, split_fraction: float = SPL
         members.setdefault(file_of(i), []).append(i)
     file_w = {f: sum(w[i] for i in m) for f, m in members.items()}
     share = sum(file_w.values()) / shards
+    group_of = {i: g for g, group in enumerate(together) for i in group}
     units: dict[str, float] = {}
+    grouped: dict[str, list[str]] = {}       # a together unit's key -> its test ids
     for f, fw in file_w.items():
         if shards > 1 and fw > split_fraction * share:
-            units.update((i, w[i]) for i in members[f])
+            for i in members[f]:
+                if i in group_of:
+                    key = f"together {group_of[i]}"
+                    units[key] = units.get(key, 0.0) + w[i]
+                    grouped.setdefault(key, []).append(i)
+                else:
+                    units[i] = w[i]
         else:
             units[f] = fw
     loads = [0.0] * shards
     out: list[list[str]] = [[] for _ in range(shards)]
     for u in sorted(units, key=lambda u: (-units[u], u)):
         k = min(range(shards), key=lambda j: (loads[j], j))
-        out[k].append(u)
+        out[k].extend(grouped.get(u, [u]))
         loads[k] += units[u]
     return [sorted(us) for us in out]
 

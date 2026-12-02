@@ -200,7 +200,9 @@ def test_stat_stack_keeps_out_of_the_photo_window(tmp_path):
                                                  "meters (144 feet)."}
     im, lay = G()._render_carousel_slide("colossal_stat", ground, ground, card, 1, 7, {}, "", False)
     top = min(e["box"][1] for e in lay.elements if e["name"] in ("stat", "heading", "body"))
-    keep = G._px(CW)(round(G.SPLIT_PHOTO_H * G.STAT_PHOTO_KEEP))
+    # round 4 (lander ruling: S1 must fail when its rule is reverted): the WHOLE photo window, a constant of the slide,
+    # never the keep fraction the code under test sets (a reverted 2/3 keep then moved this bound with it)
+    keep = G._px(CW)(G.SPLIT_PHOTO_H)
     ground = lay.meta.get("stat_ground")
     assert top >= keep - 2 or (ground and ground["ink_from_y"] <= top), (top, keep, ground)
 

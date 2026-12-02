@@ -115,32 +115,9 @@ def _turn(rgb, degrees: float):
 
 
 # Freeze c8 captype round 6 (lander design ruling on round 5, F4): a palette's accent meets the block family's drawn bar
-# (plate_form: target x block.encode_margin, 8.40) on every ground it is drawn on, the opaque block INK and the split
-# panel INK2. Where the moved accent is short, it is retuned by lightness only (HLS: hue and saturation kept), only as far
-# as needed. The test brand's red/blue-swapped gold (48, 182, 242) reached 8.32 on INK and 7.60 on INK2; it becomes
-# (75, 191, 244): 9.20 on INK, 8.41 on INK2. The default gold already meets it (10.60 / 9.74) and is not touched.
-ACCENT_GROUNDS = ("INK", "INK2")
-
-
-def accent_to_bar(rgb, grounds) -> tuple:
-    """`rgb` raised in HLS lightness (hue and saturation kept) to the least step that meets the drawn bar on every one of
-    `grounds`; returned unchanged when it already does."""
-    import colorsys
-
-    import numpy as np
-
-    from src import plate_form as pf
-    bar = pf.tk("target") * pf.tk("block.encode_margin")
-
-    def worst(c):
-        return min(pf.ratio(float(pf.rel_lum(np.asarray(c, np.float32))), float(pf.rel_lum(np.asarray(g, np.float32))))
-                   for g in grounds)
-    h, l, s = colorsys.rgb_to_hls(*(c / 255 for c in rgb))
-    for i in range(1001):
-        c = tuple(round(v * 255) for v in colorsys.hls_to_rgb(h, min(1.0, l + i / 2000), s))
-        if worst(c) >= bar:
-            return tuple(rgb) if i == 0 else c
-    raise ValueError(f"accent {rgb} cannot meet {bar:.2f} on {grounds} by lightness")
+# (8.40) on INK and INK2. The test brand's red/blue-swapped gold (48, 182, 242) reached 8.32 on INK and 7.60 on INK2; it is
+# retuned by lightness to (75, 191, 244): 9.20 / 8.41. Round 11b (ruling R8): the rule and its retune live in src
+# (brand.accent_to_bar, brand.accent_bar_problems, a configure check), so every brand is held to it, not only these.
 
 
 # Captype c8 round 8 (lander ruling on round 6: "a gate switched off for a palette is a hidden failure"; board renders
@@ -192,7 +169,7 @@ def second_brand(brand, display: str | None = "Montserrat"):
     palette = {k: move(k, v) for k, v in base.palette.items()}
     gl = base.colour("GOLD_LIGHT")
     palette["GLOBE_HOME"] = (gl[1], gl[0], gl[2])
-    palette["GOLD"] = accent_to_bar(palette["GOLD"], [palette[k] for k in ACCENT_GROUNDS])
+    palette["GOLD"] = brand.accent_to_bar(palette["GOLD"], [palette[k] for k in brand.ACCENT_GROUNDS])
     return base.derive("Second test brand", palette=palette, fonts={"display": display or base.fonts["display"]},
                        text={"masthead": "SECOND TEST BRAND", "follow": "FOLLOW FOR THE NEXT ONE",
                              "handoff": "The next one is waiting."})

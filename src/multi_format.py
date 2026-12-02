@@ -113,6 +113,12 @@ STORY_POINTER = "FULL STORY ON OUR PROFILE"   # the hook frame's pointer to the 
 # the block where the design laid it and recorded on the frame (lay.meta["pointer"]: shown).
 
 
+# Round 11b (ruling R10): the pointer's room is built from its drawn token, not the 36 px it was drawn at. Its baseline
+# sits STORY_POINTER_LEAD em of its own size below the body's last baseline, and the frame plans STORY_POINTER_ROOM em
+# for it: the approved 96 and 110 px at 36 px (lane D cycle 4), so 80 and 92 px at the 30 px label token.
+STORY_POINTER_LEAD = 96 / 36
+STORY_POINTER_ROOM = 110 / 36
+
 STORY_BODY_WEIGHT = 600  # Montserrat SemiBold (2026-11-02 round 2: stated, so a default elsewhere cannot thin it)
 STORY_TITLE_W = 860      # the title's measure: three lines at its design size before it shrinks (2026-11-02)
 STORY_TITLE_LINES = 3
@@ -1688,6 +1694,7 @@ class MultiFormatGenerator:
         # not; it was 36 (32 tight), off the token
         font_p = get_font(brand.TEXT_FONT, int(brand_system.role_px("label", "tall")), weight=800, role='label')
         pointer = i == 0   # the hook frame carries the pointer (operator reversal, 2026-11-28)
+        p_room = round(STORY_POINTER_ROOM * font_p.size) if pointer else 0
         sticker = STORY_STICKER_H if asks_poll else 0
         room = text_floor - (sy0 + 30)                           # the height the whole block may take
 
@@ -1800,7 +1807,7 @@ class MultiFormatGenerator:
         n_body = len(wrap_text(d, " ".join(body.split()), f_body, max_w)) if body.strip() else 0
 
         def choose(sticker_h: int, lines: int):
-            fixed_ = (cap_k + k_gap if kicker else 0) + (110 if pointer else 0) + (
+            fixed_ = (cap_k + k_gap if kicker else 0) + p_room + (
                 sticker_h + 2 * STORY_STICKER_GAP if sticker_h else 0)
             need = (lines - 1) * b_step + b_gap + 12 if lines else 0
             for size_, wrap_ in trials:
@@ -1834,7 +1841,7 @@ class MultiFormatGenerator:
         got = got or (t_min, False, None, 0)   # one line a field at the floor: drawn whole or refused below
         size, wrap, fixed, fig_from = got
         if fixed is None:
-            fixed = (cap_k + k_gap if kicker else 0) + (110 if pointer else 0) + (
+            fixed = (cap_k + k_gap if kicker else 0) + p_room + (
                 sticker + 2 * STORY_STICKER_GAP if sticker else 0)
         if asks_poll and not sticker:
             lay.meta_room = [0, POLL_STICKER_ROOM[0], VIDEO_WIDTH, POLL_STICKER_ROOM[1]]
@@ -1881,7 +1888,7 @@ class MultiFormatGenerator:
         pointer_rec = None
         if pointer:  # No arrow on the pointer (operator, 2026-10-28): the words say where to go.
             pointer_rec = {"shown": True, "text": STORY_POINTER}
-            y += 96
+            y += round(STORY_POINTER_LEAD * font_p.size)
             # In bone (2026-11-01): gold is the frame's one first read (the title's second line); the kicker's
             # gold rule and capitals are the brand's kicker, and a third gold line competed with both.
             # Lane D cycle 4 (PL r1 + r2, converging): the pointer names the tap target every Story has, the account

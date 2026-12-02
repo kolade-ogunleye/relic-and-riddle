@@ -162,7 +162,7 @@ def test_m3_the_test_palettes_map_tokens_pass_and_still_move_every_role(display)
     # drawn bar on its grounds (captype c8 round 6, lander design ruling on round 5)
     gold = base.colour("GOLD")
     swapped = (gold[2], gold[1], gold[0])
-    assert tuple(cfg.colour("GOLD")) == rs.accent_to_bar(swapped, [cfg.colour(k) for k in rs.ACCENT_GROUNDS])
+    assert tuple(cfg.colour("GOLD")) == brand.accent_to_bar(swapped, [cfg.colour(k) for k in brand.ACCENT_GROUNDS])
     assert tuple(cfg.colour("INK2")) == tuple(reversed(base.colour("INK2")))
 
 

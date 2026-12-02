@@ -785,7 +785,55 @@ class BrandRefused(ValueError):
         super().__init__(f"brand {name!r}: its display type does not set the fit corpus: " + "; ".join(fails))
 
 
-VALIDATION_CHECKS = ("display", "map_fill", "handoff", "caption_dim", "masthead_palette")
+# The accent bar (captype c8 round 6, lander design ruling on round 5; moved here from the evidence tool by ruling R8,
+# round 11b): a brand's accent (GOLD) meets the block family's drawn bar (plate_form: target x block.encode_margin, 8.40)
+# on every ground it is drawn on, the opaque block INK and the split panel INK2. A brand whose accent is short is refused
+# at configure, naming the accent_to_bar retune (lightness only, hue and saturation kept) or saying none exists.
+ACCENT_GROUNDS = ("INK", "INK2")
+
+
+def _accent_bar() -> float:
+    from . import plate_form as pf
+    return float(pf.tk("target") * pf.tk("block.encode_margin"))
+
+
+def _accent_ratios(rgb, grounds) -> list[float]:
+    import numpy as np
+
+    from . import plate_form as pf
+    lum = float(pf.rel_lum(np.asarray(rgb, np.float32)))
+    return [pf.ratio(lum, float(pf.rel_lum(np.asarray(g, np.float32)))) for g in grounds]
+
+
+def accent_to_bar(rgb, grounds) -> RGB:
+    """`rgb` raised in HLS lightness (hue and saturation kept) to the least step that meets the drawn bar on every one of
+    `grounds`; returned unchanged when it already does. ValueError when no lightness reaches it."""
+    import colorsys
+    bar = _accent_bar()
+    h, l, s = colorsys.rgb_to_hls(*(c / 255 for c in rgb))
+    for i in range(1001):
+        c = tuple(round(v * 255) for v in colorsys.hls_to_rgb(h, min(1.0, l + i / 2000), s))
+        if min(_accent_ratios(c, grounds)) >= bar:
+            return tuple(rgb) if i == 0 else c
+    raise ValueError(f"accent {tuple(rgb)} cannot meet {bar:.2f} on {list(grounds)} by lightness")
+
+
+def accent_bar_problems(cfg: "BrandConfig") -> list[str]:
+    """Why `cfg`'s accent misses the drawn bar on its grounds ([]: it meets it), with the retune that would meet it."""
+    gold, grounds = tuple(cfg.colour("GOLD")), [tuple(cfg.colour(k)) for k in ACCENT_GROUNDS]
+    got, bar = _accent_ratios(gold, grounds), _accent_bar()
+    if min(got) >= bar:
+        return []
+    at = ", ".join(f"{r:.2f}:1 on {k} {g}" for k, g, r in zip(ACCENT_GROUNDS, grounds, got))
+    try:
+        fix = f"accent_to_bar retunes it to {accent_to_bar(gold, grounds)}"
+    except ValueError:
+        fix = "no lightness of its hue reaches the bar: choose another accent"
+    return [f"accent GOLD {gold} is {at}, under the drawn bar {bar:.2f}:1 (plate_form target x block.encode_margin): "
+            f"{fix}"]
+
+
+VALIDATION_CHECKS = ("display", "map_fill", "handoff", "caption_dim", "accent_bar", "masthead_palette")
 # The last VALIDATED configure's waived checks (an evidence harness's record): {check: {"reason", "problems"}}.
 last_waived: dict[str, dict[str, Any]] = {}
 
@@ -810,7 +858,8 @@ def configure(config: BrandConfig | None, validate: bool = True,
         fails: list[str] = []
         for check, run in (("display", validate_display), ("map_fill", map_fill_problems),   # SYS batch 2: map fills
                            ("handoff", handoff_problems),                                    # SYS-E-3: the hand-off line
-                           ("caption_dim", caption_dim_problems)):                           # c6 cgate: unspoken words
+                           ("caption_dim", caption_dim_problems),                            # c6 cgate: unspoken words
+                           ("accent_bar", accent_bar_problems)):                             # R8: accent on its grounds
             got = run(config)
             if check in waive:
                 waived[check] = {"reason": waive[check], "problems": list(got)}

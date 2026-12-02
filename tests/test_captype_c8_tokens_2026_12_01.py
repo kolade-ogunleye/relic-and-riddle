@@ -296,7 +296,7 @@ def test_r6_the_palettes_accent_meets_the_drawn_bar_on_every_ground_it_is_drawn_
     with brand.use(cfg, validate=False):
         accent = tuple(colour_of("kicker.colour"))
         assert accent == tuple(brand.GOLD)
-        for ground in rs.ACCENT_GROUNDS:
+        for ground in brand.ACCENT_GROUNDS:
             assert _cr(accent, cfg.colour(ground)) >= bar, (palette, ground)
     if palette == "default":
         assert accent == (242, 182, 48)

@@ -171,6 +171,7 @@ GATES: Mapping[str, Any] = MappingProxyType({
     "contrast.kicker": 5.5,           # small gold capitals (a 960 px q70 re-encode measured 5.5 -> 4.83-5.01)
     "contrast.masthead_gate": 5.5,    # operator ruling round 3 (2): the gate
     "contrast.masthead_target": 6.5,  # and the target
+    "contrast.masthead_palette": 5.6,  # a palette's masthead roles on the stored grounds: the gate + 0.1 (captype c8 r9)
     "contrast.high": 7.0,             # an ink figure / source line where ruled (chapter total, then-and-now)
     "contrast.mark": 3.0,             # WCAG 1.4.11: an essential mark against its ground
     "contrast.grid": 3.0,             # a hook element on the 124 px profile-grid tile (cover_design.grid_proof)

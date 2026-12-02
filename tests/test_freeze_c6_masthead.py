@@ -374,8 +374,9 @@ def test_the_palette_check_refuses_a_pair_under_the_gate_and_accepts_one_over_it
 def test_the_palettes_readings_on_the_stress_ground_are_pinned_as_data():
     """The shipped default and the second colour set measured on the stored stress ground, each held to its dated pin
     (tests/fixtures/masthead_stress_readings.json) within its tolerance: DATA, not a refusal that hangs on 0.01. The
-    default's one-line form reads 0.12 over the gate, its stacked form 5.05; the second colours 0.01 under it on one line
-    (refused on Windows), 4.94 stacked. The assertion message carries every reading, so another platform's values are on record."""
+    default's one-line form reads 0.12 over the gate, its stacked form 5.05; the second colours read 0.01 under it on one
+    line and 4.94 stacked until captype c8 round 9 constructed their light-variant ink (masthead.light_ink): 5.61 and
+    5.05. The assertion message carries every reading, so another platform's values are on record."""
     sys.path.insert(0, str(ROOT / "docs" / "reviews" / "quality-fixes-2026-11" / "QF-35a"))
     import render_surfaces
     pin = json.loads((ROOT / "tests" / "fixtures" / "masthead_stress_readings.json").read_text(encoding="utf-8"))

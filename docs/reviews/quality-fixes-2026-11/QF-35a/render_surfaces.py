@@ -147,18 +147,13 @@ def accent_to_bar(rgb, grounds) -> tuple:
 # run with validation ON in every palette): the evidence palettes are configured VALIDATED. Only these checks are
 # waived, each under its ruling, and each still runs: its problems are printed and recorded (brand.last_waived, the
 # board's refusal table). Every other check (caption_dim among them) refuses the palette as production would.
+# Round 9 (lander ruling on round 8: a waived gate is a hidden failure): the masthead_palette waiver of both second
+# palettes is removed; their light-variant ink is constructed (masthead.light_ink: (18, 14, 11) -> (14, 11, 8)) and the
+# check passes at 5.61 against its 5.6 bar (contrast.masthead_palette).
 EVIDENCE_WAIVERS = {
     "second": {
         "display": "operator ruling 6 (cycle 0 round 8): the second palette's Montserrat display is the fit corpus's "
                    "refused evidence brand by design; every surface still refuses on its own floors",
-        "masthead_palette": "pre-existing (the same 5.49 with the round-5 accent): the test palettes' red/blue swap "
-                            "lifts INK, and the light variant reaches 5.49 on the bright stress ground, under 5.5; "
-                            "the masthead's own construction, not captype's (open for the lander)",
-    },
-    "second-colours": {
-        "masthead_palette": "pre-existing (the same 5.49 with the round-5 accent): the test palettes' red/blue swap "
-                            "lifts INK, and the light variant reaches 5.49 on the bright stress ground, under 5.5; "
-                            "the masthead's own construction, not captype's (open for the lander)",
     },
     "third": {
         "display": "the third test brand's Cinzel display: like the second palette's Montserrat (operator ruling 6), "

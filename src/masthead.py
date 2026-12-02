@@ -632,6 +632,97 @@ def stress_ground(bright: float, dark: float, split: float, spread: float, blur:
 
 _palette_checked: dict[tuple, tuple[str, ...]] = {}
 
+# Captype c8 round 9 (lander ruling on round 8: "a waived gate is a hidden failure"; fix the masthead-palette check by
+# construction with a margin, 5.6 or more). ROOT CAUSE of the second palettes' 5.49: on BRIGHT_STRESS the name crosses
+# from near white onto the dark part (level 40), so bone cannot reach the gate (5.16 with every ruled step) and the
+# light variant carries it: the name in INK on the bone LIFT, which is capped at scrim.masthead_peak (0.60). Its worst
+# glyph stands over the dark part, where the lifted ground is 0.6 x BONE over level 40. The red/blue swap gives that
+# pair a lighter INK (18, 14, 11), Y 0.0047 against the default's 0.0043, and a dimmer BONE (226, 237, 243), Y 0.831
+# against 0.850 (the lifted ground darker): INK on the lifted ground reads 5.49, the default's pair 5.62. Measured
+# swaps on the stress ground: second with the default's INK 5.53, with its BONE 5.58, with both 5.62.
+# CONSTRUCTION: the light variant's name colour is the palette's masthead.colour_light (INK) moved toward black in
+# linear light (its hue kept) by the least amount that makes it reach contrast.masthead_palette on every stored LIGHT
+# ground (mean >= LIGHT_GROUND_MIN: near white, bright stone, and the stress ground) under the full lift. The lifted
+# ground does not depend on the ink (the lift is bone; the light variant takes no halo), so the judged ratio scales as
+# 1 / (Y_ink + 0.05): the ink's luminance is computed from the reading, then checked (1 % further at a time, if the
+# 8-bit rounding leaves it short). A palette that holds the bar already keeps INK untouched (the default: 16.97 /
+# 11.68 / 5.62); one that no ink down to black lifts to the bar keeps INK and is refused by palette_problems. Nothing
+# else moves: the lift, the peak, the halo caps, bone and every other use of INK are unchanged.
+LIGHT_GROUND_MIN = 200
+_light_inks: dict[tuple, tuple[tuple, dict[str, Any]]] = {}
+
+
+def _light_grounds() -> list[tuple[str, Image.Image]]:
+    out = [(name, validation_ground(mean, spread, blur)) for name, mean, spread, blur in VALIDATION_GROUNDS
+           if mean >= LIGHT_GROUND_MIN]
+    return out + [(BRIGHT_STRESS[0], stress_ground(*BRIGHT_STRESS[1:]))]
+
+
+def _light_full_lift(ground: Image.Image, ink) -> float:
+    """The light variant's judged ratio on `ground` (the validation frame, one line) under the FULL lift, in `ink`."""
+    from .typography import plan_text
+    w, h, x0, base, size, reach, room = VALIDATION_FRAME
+    size = next((s for s in fit_ladder(size) if form_width(s, "line") <= room + 1e-9), size)
+    font, spec = font_for(size), masthead_spec(size)
+    xy = (x0 + 2 * spec["mark_r"] + spec["gap"], base)
+    peak, bone = tok("scrim.masthead_peak"), colour_of("masthead.colour_dark")
+    g = top_scrim(ground.convert("RGB"), peak, _slope_reach(ground, float(reach), peak, bone, ink, True), bone)
+    q = plan_text(g, xy, brand.MASTHEAD, font, tuple(ink), "ls", spec["track"],
+                  target=tok("contrast.masthead_target"), min_halo=0.0, max_halo=0.0)
+    return judge(g, q)
+
+
+def light_ink_record() -> dict[str, Any]:
+    """The active palette's light-variant name colour and its measures: {"rgb", "from", "factor", "bar", "readings"
+    (ground -> ratio with the palette's own colour under the full lift), "after" (the same with rgb), "ok"}."""
+    light_ink()
+    return dict(_light_inks[_palette_key(brand.active())][1])
+
+
+def light_ink():
+    """The light variant's name colour for the active palette (LIGHT_GROUND_MIN's note), derived once per palette."""
+    key = _palette_key(brand.active())
+    if key not in _light_inks:
+        _light_inks[key] = _derive_light_ink()
+    return _light_inks[key][0]
+
+
+def _derive_light_ink():
+    ink = tuple(colour_of("masthead.colour_light"))
+    bar = tok("contrast.masthead_palette")
+    rec: dict[str, Any] = {"from": ink, "rgb": ink, "factor": 1.0, "bar": bar, "ok": True}
+    if _palette_key(brand.active()) == _palette_key(brand.DEFAULT_BRAND):   # held by the corpus proof (5.62 worst)
+        return ink, rec
+    grounds = _light_grounds()
+    readings = {name: _light_full_lift(g, ink) for name, g in grounds}
+    rec["readings"] = {k: round(v, 3) for k, v in readings.items()}
+    if min(readings.values()) >= bar:
+        return ink, rec
+
+    def lin(v):
+        v /= 255
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+
+    def enc(y):
+        s = 12.92 * y if y <= 0.0031308 else 1.055 * y ** (1 / 2.4) - 0.055
+        return max(0, min(255, int(s * 255)))   # rounded DOWN: never lighter than asked
+
+    y_ink = 0.2126 * lin(ink[0]) + 0.7152 * lin(ink[1]) + 0.0722 * lin(ink[2])
+    y_need = min((y_ink + 0.05) * r / bar - 0.05 for r in readings.values())
+    f = max(0.0, y_need / y_ink) if y_ink > 0 else 0.0
+    while True:
+        c = tuple(enc(lin(v) * f) for v in ink)
+        after = {name: _light_full_lift(g, c) for name, g in grounds}
+        if min(after.values()) >= bar or f <= 0.0:
+            break
+        f = max(0.0, f - 0.01)
+    rec.update(factor=round(f, 4), after={k: round(v, 3) for k, v in after.items()})
+    if min(after.values()) < bar:
+        rec["ok"] = False   # no ink down to black reaches the bar: INK kept, and palette_problems refuses
+        return ink, rec
+    rec["rgb"] = c
+    return c, rec
+
 
 def _palette_key(cfg) -> tuple:
     """The roles the palette check reads (its cache key)."""
@@ -652,6 +743,7 @@ def palette_problems(config) -> list[str]:
     if key in _palette_checked:
         return list(_palette_checked[key])
     w, h, x0, base, size, reach, room = VALIDATION_FRAME
+    bar = tok("contrast.masthead_palette")
     fails, notes = [], []
     with brand.use(config, validate=False):
         grounds = [(name, validation_ground(mean, spread, blur)) for name, mean, spread, blur in VALIDATION_GROUNDS]
@@ -659,11 +751,13 @@ def palette_problems(config) -> list[str]:
         forms = ("line", "stacked") if stack_lines() else ("line",)   # freeze cycle 6: both lockup forms
         for (name, ground), form in ((g, f) for g in grounds for f in forms):
             _, _, rec = plan(ground, x0, base, size, reach=reach, max_width=room, form=form)
-            if not rec.get("shown") and rec.get("fit_floor_px") is None:
+            short = not rec.get("shown") or float(rec.get("best_tried") or 0.0) < bar   # round 9: with a margin
+            if short and rec.get("fit_floor_px") is None:
                 line = (f"masthead on a {name}{'' if form == 'line' else ' (stacked form)'} ground: the name reaches "
                         f"at best {rec.get('best_tried')}:1 ({rec.get('best_step')}; {config.name}: "
-                        f"masthead.colour_dark best {rec.get('best_dark')}, masthead.colour_light best "
-                        f"{rec.get('best_light')}), under the {tok('contrast.masthead_gate')}:1 gate")
+                        f"masthead.colour_dark best {rec.get('best_dark')}, masthead.colour_light "
+                        f"{tuple(light_ink())} best {rec.get('best_light')}), under the palette bar {bar}:1 "
+                        f"(contrast.masthead_palette: the {tok('contrast.masthead_gate')}:1 gate + 0.1)")
                 # the one-line form is the brand's mark: refused; the stacked form is a hook remedy that falls back to
                 # one line wherever it fails (multi_format: the post's fallback), so its failure is a NOTE
                 (fails if form == "line" else notes).append(line)
@@ -775,13 +869,13 @@ def plan_at(im: Image.Image, x0: float, baseline: float, size: float, reach: flo
         pitch, top = stack_pitch(size), stack_offset(size, shift)
         return StackPlate([plan_text(ground, (xy[0], xy[1] + top + k * pitch), t, font, fill, "ls", spec["track"],
                                      **kw) for k, t in enumerate(lines)], brand.MASTHEAD)
-    bone, ink = colour_of("masthead.colour_dark"), colour_of("masthead.colour_light")
+    bone, ink = colour_of("masthead.colour_dark"), light_ink()
     # round 7 (sweep: an accepted scrim stepped 0.58-0.70 luma/px): the top-edge shapes (dark scrim, light lift,
     # levels) never step faster than scrim.slope_max. Smoothstep's steepest slope is 1.5 x its rise over its reach;
     # the rise is what the shape can move this ground's brightest band (95th percentile luma over the reach) by: the
     # scrim's full alpha toward INK (or the lift's toward bone) plus the levels' drop. A dark ground keeps its reach.
     reach, lift_reach = (_slope_reach(im, float(reach), peak_max, bone, ink, lift) for lift in (False, True))
-    bone, ink = colour_of("masthead.colour_dark"), colour_of("masthead.colour_light")
+    bone, ink = colour_of("masthead.colour_dark"), light_ink()
     base = im.convert("RGB")
     width = form_width(size, form)
     rec: dict[str, Any] = {"form": form, **({"lines": list(lines), "stack_shift": STACK_SHIFT if shift is None
@@ -989,7 +1083,7 @@ def plan_on(ground: Image.Image, xy, anchor: str, font, track: float, text: str 
     from .typography import plan_text
     text = brand.MASTHEAD if text is None else text
     target, gate = tok("contrast.masthead_target"), tok("contrast.masthead_gate")
-    bone, ink = colour_of("masthead.colour_dark"), colour_of("masthead.colour_light")
+    bone, ink = colour_of("masthead.colour_dark"), light_ink()
     cap, step, inc = tok("halo.masthead_max"), tok("halo.step"), tok("halo.exception_step")
     seen: dict[str, Any] = {"best": 0.0, "step": None, "dark": 0.0, "light": 0.0}
 

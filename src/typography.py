@@ -1317,7 +1317,8 @@ class LabelBacking:
     (4x). A label of several rows lays one plate per row, each hugging its row's ink, the rows' plates meeting half
     way between the rows with square inner corners (plan_label): one stepped plate, no seam, no doubled alpha, and no
     plate reaching past its own row's words over a neighbour's (a route's country name read 1.04:1 under a two-row
-    stop name's single plate)."""
+    stop name's single plate). A map name (plan_label one_plate, maps16 round 6b-2) gives every row the rows' whole
+    width instead: one rounded shape inside the label's own placed box, which other words already keep clear of."""
 
     SS = 4
 
@@ -1434,13 +1435,15 @@ def held_plate_row(rect, ink, keep_off, pad: float):
 def plan_label(ground: Image.Image, rows, colours, *, target: float, halo_px: int | None = None,
                halo_max: float | None = None, dark_ground: Image.Image | None = None, extra=(),
                ink: bool = True, start: str = "colour", only: tuple | None = None, colour_held: bool = False,
-               keep_off=(),
+               keep_off=(), one_plate: bool = False,
                ) -> tuple[list[TextPlate], dict[str, Any]]:
     """An overlay label's rows ((xy, text, font, anchor, track) each) planned by the ONE rule above, every row in one
     variant: (plates, record). `colours` are the label's own fills in order (a kicker: gold, then bone); `ground` is
     the brightest picture it sits on (where bone is weakest), `dark_ground` the darkest (where INK type is weakest;
     default `ground`); `extra` boxes the plate must also hold (a kicker's rule); `keep_off` boxes the plate never
-    covers (a map label's own marker: held_plate_row). `halo_px` is the halo's one spread
+    covers (a map label's own marker: held_plate_row). `one_plate`: a several-row label's held plate is one rounded
+    shape over every row (each row's band as wide as the widest), not a stepped one (maps16 round 6b-2, review F5;
+    a `keep_off` cut still trims its own row). `halo_px` is the halo's one spread
     (default the label halo's, tok("halo.label_spread") em) and `halo_max` its cap, never above tok("halo.label_max").
     A variant holds when every row reaches `target` as planned AND drawn together, on every ground. `ink` False skips
     the light-ground INK variant (a label whose colour carries meaning there, or a ground with line art under it).
@@ -1516,11 +1519,15 @@ def plan_label(ground: Image.Image, rows, colours, *, target: float, halo_px: in
                                                     for j in range(len(order) - 1)] + [max(b[3] for b in boxes) + pad])
         out_bands = {}
         out = ground
+        spans = []
         for j, i in enumerate(order):   # one plate per row, hugging its ink (and the devices in its rows)
             own = [bare[i].box] + [tuple(b) for b in extra if cuts[j] <= (b[1] + b[3]) / 2 <= cuts[j + 1]]
+            spans.append((min(b[0] for b in own) - pad, max(b[2] for b in own) + pad))
+        if one_plate:   # every row's band the rows' whole width: one rounded shape, its outline unstepped
+            spans = [(min(s[0] for s in spans), max(s[1] for s in spans))] * len(spans)
+        for j, i in enumerate(order):
             top_row, bottom_row = j == 0, j == len(order) - 1
-            rect = held_plate_row((min(b[0] for b in own) - pad, cuts[j], max(b[2] for b in own) + pad, cuts[j + 1]),
-                                  bare[i].box, keep_off, pad)
+            rect = held_plate_row((spans[j][0], cuts[j], spans[j][1], cuts[j + 1]), bare[i].box, keep_off, pad)
             row = LabelBacking(rect,
                                ground.size, float(tok("plate.held")), scaled(tok("plate.radius"), ground.size[0]),
                                corners=(top_row, top_row, bottom_row, bottom_row))

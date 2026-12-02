@@ -2517,7 +2517,8 @@ def plate_ring_extra(rows: Sequence[tuple[Any, str, Any, str, float]], width: in
     # round 2 (M2, Kailasa 9:16): a several-row plate is cut into one band a row at the midpoint between rows, each as
     # wide as its own row: past the end of a longer row the ring under its descenders (KAILASA TEMPLE,'s comma) fell on
     # the shorter row's side of the cut, off the plate (3.17 on its held plate, round 1). Each row's width is carried across
-    # the cut, a ring deep, into its neighbour's band.
+    # the cut, a ring deep, into its neighbour's band. Round 6b-2 (F5): a map name's plate (plan_label one_plate) is
+    # the rows' whole width on every band, so its outline no longer steps; the scale bar's rows keep their own bands.
     reach = 1.5 * ground_reach(width)
     boxes = sorted((bb for bb in (ink_box(*r_) for r_ in rows) if bb), key=lambda b: b[1])
     for j, bb in enumerate(boxes):
@@ -3092,7 +3093,8 @@ def place_plate_set(rest: Image.Image, labels: Sequence[Sequence[tuple[tuple[flo
                 "halo_max": tok("place.halo_max"),   # cycle 8 (maps16): its plate holds the measure's whole ring
                 "extra": plate_ring_extra([(xy, text, font, anchor, track) for xy, text, font, anchor in rows],
                                           rest.width),
-                "keep_off": tuple(tuple(b) for b in ((keep_off[j] if keep_off else None) or ()))}
+                "keep_off": tuple(tuple(b) for b in ((keep_off[j] if keep_off else None) or ())),
+                "one_plate": True}   # maps16 round 6b-2 (F5): a two-row name on one rounded plate
                for j, (rows, t_) in enumerate(zip(labels, targets))]
     fresh = [j for j, c_ in enumerate(each) if c_ == 0]
     planned_f, set_rec = plan_label_set([members[j] for j in fresh]) if fresh else ([], None)
@@ -5159,7 +5161,7 @@ def home_plate_plates(rest: Image.Image, cn: CountryName) -> list[tuple[str, Tex
     plates, rec = plan_label(rest, rows, (cn.fill if cn.offground else brand.BONE,), target=brand.TEXT_CONTRAST,
                              halo_px=tok("place.halo_px"),
                              halo_max=tok("place.halo_max"), only=("plate", 0),
-                             extra=plate_ring_extra(rows, rest.width))
+                             extra=plate_ring_extra(rows, rest.width), one_plate=True)   # round 6b-2 (F5)
     if not rec.get("shown") or not plates:
         return []
     return [("country" if j == 0 else f"country{j}", pl) for j, pl in enumerate(plates)]

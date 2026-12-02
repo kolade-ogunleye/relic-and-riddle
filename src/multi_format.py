@@ -3434,15 +3434,6 @@ class MultiFormatGenerator:
                                   "constructions": tried,
                                   "crop": [round(v, 4) for v in subj.crop],
                                   "fit": {"fit": True, "problems": [], "matte": 0, "rule": "subject_held"}})
-            if held is not None and p_top > 0:
-                import numpy as np
-                # LF1 (lander ruling on the early read): a window that starts under the masthead's band fades in from
-                # the band's ink over the keep margin above the subject (k_top), never a hard full-width edge on a
-                # bright photograph (Aswan IG 07, y 151); the held subject lies under the ramp's foot by construction
-                ramp = np.linspace(0.0, 1.0, k_top - p_top, endpoint=False, dtype=np.float32)[:, None, None]
-                a = np.asarray(im, np.float32)
-                a[p_top:k_top] = a[p_top:k_top] * ramp + np.array(brand.INK2, np.float32) * (1.0 - ramp)
-                im = Image.fromarray(a.round().astype(np.uint8))
         else:
             # Two whole photographs with an ink gutter (2026-11-02 design review); the lower one runs on under the
             # band's fade as the single photo does, so the fade has room without eating its picture.

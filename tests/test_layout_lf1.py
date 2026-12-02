@@ -114,8 +114,9 @@ def test_a_facebook_interior_photo_window_starts_at_the_canvas_top(tmp_path):
 
 
 def test_an_instagram_window_under_the_masthead_fades_in_from_the_band_ink(tmp_path):
-    # Aswan IG 07: a bright photograph under the masthead's ink band started on a hard edge; it fades in over the keep
-    # margin above the held subject
+    # a guard, not a revert test: an Instagram window under the masthead's band shows no hard edge (the masthead's own
+    # top-edge ground softens it; a fade-in ramp was built and removed as unneeded: its revert failed no test, and
+    # Aswan IG 07 measures 52 % of the width at y 151, under the ruled 80 %)
     import numpy as np
     from PIL import Image
 

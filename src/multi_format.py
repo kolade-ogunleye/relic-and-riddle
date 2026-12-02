@@ -1742,6 +1742,7 @@ class MultiFormatGenerator:
                 hedges = slide_hedged(story_hedged, "Story", i + 1, "frame")
                 if hedges:   # lane B c3c: the figures drawn with their signed hedge, on the frame's own record
                     lay.meta["figure_hedged"] = recipe["figure_hedged"] = hedges
+                record_story_body_withheld(script_payload, i + 1, lay)   # LF1: the run's ledger (review card)
             layout.append({**lay.meta, "frame": name})
             base.save(path, quality=95)
             _delivered_contrast(lay, path)
@@ -2261,6 +2262,7 @@ class MultiFormatGenerator:
             lay.meta["layout_record"] = _sr.layout_record(subj_w, (VIDEO_WIDTH, VIDEO_HEIGHT), lay.elements, photo)
         except Exception as e:  # noqa: BLE001  a record, never a reason to lose the frame
             lay.meta["layout_record"] = {"error": f"{type(e).__name__}: {e}"[:200]}
+        record_story_body_withheld(None, i + 1, lay)   # LF1: on the open omissions ledger (the board's record)
         return base, lay
 
     # 4:5 is the tallest ratio Meta's content-publishing API accepts for feed images (4:5 to 1.91:1);
@@ -4599,18 +4601,46 @@ def record_masthead_withheld(script_payload: dict[str, Any] | None, surface: str
     m = (getattr(lay, "meta", None) or {}).get("masthead") or {}
     if not m or m.get("shown") or m.get("fb_interior") or m.get("by_rule"):
         return None
-    name, omitted = f"{surface} slide {slide}", "the masthead"
-    why = str(m.get("reason") or "its record gives no reason")
-    row = {"surface": name, "omitted": omitted, "rule": MASTHEAD_RULE, "drawn": True, "slide": slide,
-           "reason": f"drawn without {omitted!r}: {why} (rule: {MASTHEAD_RULE})"}
+    return record_drawn_without(script_payload, f"{surface} slide {slide}", "the masthead", MASTHEAD_RULE,
+                                str(m.get("reason") or "its record gives no reason"), slide=slide)
+
+
+def record_drawn_without(script_payload: dict[str, Any] | None, name: str, omitted: str, rule: str, why: str,
+                         **extra: Any) -> dict[str, Any]:
+    """A surface delivered without a part (`omitted`) under `rule`, once: on the run's ledger as a drawn-without row
+    (payload["layout_holds"]: the review card and the release gate name it) when a payload is given, and on the open
+    omissions ledger when one is open (the evidence board's surfaces.json), never twice on either (a frame drawn
+    again in the same round records nothing new). Returns the row."""
+    from . import refusal
+    row = {"surface": name, "omitted": omitted, "rule": rule, "drawn": True, **extra,
+           "reason": f"drawn without {omitted!r}: {why} (rule: {rule})"}
     if script_payload is not None:
         holds = script_payload.setdefault("layout_holds", [])
         if not any(h.get("surface") == name and h.get("omitted") == omitted for h in holds if isinstance(h, dict)):
             holds.append(row)
             log.warning("%s: %s", name, row["reason"])
-    with contextlib.suppress(refusal.Declined):   # no ledger open: the run's own ledger above holds the record
-        refusal.omit(name, omitted, MASTHEAD_RULE, why)
+    if not any(r.get("surface") == name and r.get("omitted") == omitted for r in refusal.omissions()):
+        with contextlib.suppress(refusal.Declined):   # no ledger open: the run's own ledger above holds the record
+            refusal.omit(name, omitted, rule, why)
     return row
+
+
+# LF1 (2026-12-02, lander ruling on the early read): a Story body the copy budget withholds is a drawn-without row,
+# like every other part a rule leaves off (truth: no unrecorded withholding; the frame's copy_budget says why)
+STORY_BUDGET_RULE = "a Story body over the zoned frame's copy budget is withheld whole (multi_format.story_copy_budget)"
+
+
+def record_story_body_withheld(script_payload: dict[str, Any] | None, frame: int, lay) -> dict[str, Any] | None:
+    """A Story frame (`frame`, 1-based) drawn without its signed body because story_copy_budget withheld it, on the
+    ledgers (record_drawn_without). Returns the row, None when the body was drawn or the frame has none."""
+    meta = getattr(lay, "meta", None) or {}
+    b = meta.get("copy_budget") or {}
+    if b.get("body") != "withheld":
+        return None
+    why = (f"its ink foot with the body ({b.get('ink_foot_with_body')} px) passes the copy budget "
+           f"({b.get('budget')} px), so the photograph keeps the rows under it")
+    return record_drawn_without(script_payload, f"Story frame {frame}", str(meta.get("body_source") or "the body"),
+                                STORY_BUDGET_RULE, why, slide=frame)
 
 
 REDRAWN_DIR = "graphics_redrawn"   # <run>/graphics_redrawn/<brand+code key>/graphic_<kind>.jpg (cycle 0 round 8)

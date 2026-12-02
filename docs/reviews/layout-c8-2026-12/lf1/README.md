@@ -112,3 +112,38 @@ Pairs (half-size, base on the left, tip on the right):
 - item1_1793474843_ig_s05: 1793474843 IG s05.
 - item2_richat_fb_s03: Richat FB s03.
 - item2_nazca_fb_s04: Nazca FB s04.
+
+## LF1 completion (lander rulings on LF1, 2026-12-02)
+
+**Code changes since the rulings:**
+- 04b87cf2 retires item 3:
+  - The board's 16:9 end-screen case is dropped from render_surfaces (now recorded as `retired`), from board_motion
+    END_NAMES and its job, and from row 9.
+  - end_card.frames' `ground_photo`, `flat_frame` and FLAT_GROUND_STD are deleted, along with
+    board_motion.wide_ground_kw and their two tests.
+  - The main.py:4028 comment is fixed.
+- cfc501d2: the FB one-line kicker.
+  - **Root cause:** the Facebook copy's own split height (SPLIT_PHOTO_H_FB 560, from round 2) predates the content
+    frame both copies share (lane D cycle 2). Its type stands on Instagram's kicker lines, so its 747/927 edges left
+    about 162 px of empty ink above the kicker, where Instagram leaves 9.
+  - **Fix:** the constant is deleted. Both copies take 900/1080, which is the ruled value moved, with that reason.
+
+**Board rows 5 and 6 at the tip**, drawn through production's entry by board.py at cfc501d2, are in
+C:\tmp\qf-scratch-c8\layoutfix\board. The base board is C:\tmp\panel-10-pre\A. The figures below come from bm.py
+(bm_base.txt, bm_tip.txt).
+
+| mark | base board | tip board |
+|---|---|---|
+| band edges per deck and ratio (IG / FB) | IG {877, 883, 900}; FB {747, 927} | IG and FB {900, 1080}; Gol Gumbaz {883 (s02 figure slide, the recorded `photo_zone_shrunk`), 900} |
+| hard edges at a window top (y < 300) | 18 | **0** |
+| IG vs FB kicker offset under the band edge, same slide | FB is 109-153 px further down on 19 of 25 pairs | **0 px on 23 of 25 pairs** |
+| Story frames carrying the item-4 row | 0 of 8 | **8 of 8**, including Richat 01 and 02 |
+
+The two exceptions are Nazca s02 in each Nazca run, a comparison slide. Both copies share the edge, 900, but the type
+top is 944 on IG and 973 on FB (+29). The two copies wrap the heading differently (the FB caption cleaning); this is
+not a band position.
+
+**Richat IG s02 re-rendered at cfc501d2:** subject visible 125,438 -> 125,438 and glyph share 0.6662 -> 0.6662,
+identical to base (richat_ig_s02_rerender.json). The earlier drop came from the ramp.
+
+**Not done in the time box:** the second and second-colours palettes, base -> tip.

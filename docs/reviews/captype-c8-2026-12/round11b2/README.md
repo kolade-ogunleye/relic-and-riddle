@@ -38,3 +38,29 @@ Tunguska drew SQUARE MILES on the cover and captions, and SQ MI on the number ca
   whose narration writes no km or miles figure, so 0 runs are mixed. It is left for the lander.
 </content>
 </invoke>
+
+## Completion under the lander's rulings on round 11b-2 (2026-12-02)
+- **Map scale bar: exempt, recorded** in the `run_unit_forms` docstring. A scale bar is a cartographic ruler: its
+  KM / MI labels are the ruler's axis labels in both systems, not the run's prose form of a unit.
+- **16 pins restated** with literal expected strings and a dated R11 note. Their conversion behaviour is pinned as
+  before.
+  - `test_sys_d2_spoken_spans.py`: 14 cases;
+  - `test_bait_emoji_units_2026_10_29.py`: 2 tests, the Derinkuyu "280 FEET (85 METRES)" and the card's FEET and
+    "85 METRES".
+- **16:9 number card:** `render_stat_cards` hands it the raw cards and the narration, so it converts once, with no
+  narration-less second pass.
+  - Dropping the narration fails `test_r11_the_16x9_number_card_reads_the_narration` (POUNDS against LB).
+  - Number-card plans are unchanged by the move (`fit_tip2` equals `fit_tip`).
+- **Captions:** the reviewer's rr_collect (with graphic_clips) on 37 runs gives a delivered ASS md5-identical to
+  11b-1 on all 74 files. The rr_judge (shared list) and extra10 summaries equal 11b-1's on both ratios.
+- **Revert table:**
+
+  | reverted | tests that fail |
+  |---|---|
+  | `spoken_units` no longer reads the decision | 12 |
+  | `publishable.run_units` no longer reads it | 2 |
+  | the narration dropped from the 16:9 card | 2 |
+
+- **Pairs:** `pairs/`, the 9:16 number card's last frame, base on the left and tip on the right, at half size. They
+  cover the 5 runs whose card steps down: Amber 1792805842, Amber 1792790550, Gol Gumbaz 1793278143, Nazca
+  1792961797 and Richat 1792778206.

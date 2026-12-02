@@ -36,3 +36,17 @@ tip table), `revert.py` (R8 and R10 reverted one at a time against `tests/test_c
 - Pixels change only from the pointer down, except on Richat 1792737039, where the centred block moves 8 px as a
   whole.
 - The pairs (before left, after right, half size) are in `pairs/`.
+
+## Item 0 (11a carry-overs)
+- CI 46931610961 on 9afbb0ee: every job is green (shards 1-8 and `test`).
+- Skip diff by name against base 46617589580: 0 new and 0 gone (409 of 12924 at base, 409 of 13105 at the tip).
+- The local brand_system_r4 F: the timed-out run was sequential, and its F was test 93 of 136 in collection order.
+  That test is `test_every_observed_type_size_is_on_the_ladder_or_declared`, the shard-6 failure of 46915889406 that
+  9afbb0ee's fixture entry fixed. It is green in CI shard 6 of 46931610961.
+- `rr_judge_shared.py` is the reviewer's judge with its row-end measure on the shared list
+  (`video_composer.caption_closed_end`).
+  - The ruled hedge rows and the lead rows are counted apart; the guard is 3 lead rows.
+  - The judge's own-list count is kept as `row_end_closed_ownlist`.
+  - Tip, 9:16: row_end_closed 0, hedge rows 13, lead rows 3 (HOUSED INSIDE, SOUND THROUGHOUT, FAMOUS THROUGHOUT),
+    guard ok. 16:9: all 0.
+- The repo guard is `RULED_LEAD_ROWS = 3` in `tests/test_captype_c8_r11a.py`.

@@ -107,6 +107,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/gemini.py` | Minimal client for Google's Gemini Interactions API (v1beta/interactions), used as the free, independent fallback for the second fact check. |
 | `src/geo.py` | Where a topic is, for the locator-map graphic. |
 | `src/graph_watch.py` | The Graph token's expiry and the Graph API version's sunset, watched (QF-34) |
+| `src/provider_watch.py` | Upload-Post pre-flight probe, weekly Gemini model-id check, narrator provider change (QF-77) |
 | `src/graphic_match.py` | Which narration a graphic belongs to. |
 | `src/graphics.py` | Original animated graphics made by the channel itself: a locator map, a timeline and a scale comparison. |
 | `src/groq.py` | Second free model for LIGHT, TEXT-ONLY tasks (sound plan, /ask, issue sorting, rule drafting, callouts, image search terms) when the free Gemini quota is... |

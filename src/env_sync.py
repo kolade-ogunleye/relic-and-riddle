@@ -188,34 +188,38 @@ def main(argv=None) -> int:
 LIVE_CREDENTIALS = ("EUROPEANA_API_KEY", "SMITHSONIAN_API_KEY")
 
 
-def _plain(value: str) -> str:
-    """A .env value as src/config's loader reads it: matching quotes removed, an inline comment dropped."""
-    v = value.strip()
-    if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
-        return v[1:-1]
-    for mark in (" #", "\t#"):
-        if mark in v:
-            v = v.split(mark, 1)[0].strip()
-    return v
-
-
-def pick_up_credentials(env_path: Path = None) -> List[str]:
-    """Takes into this process each LIVE_CREDENTIALS key that runs empty now and has a value in .env, and returns
-    their names (never a value). A key already set is never changed here: a changed key waits for a restart, so a
-    run never switches key part way. Never raises."""
+def pick_up_credentials(env_path: Path = None, idle=None) -> List[str]:
+    """Takes into this process each LIVE_CREDENTIALS key whose .env value differs from the one in use, and returns
+    their names (never a value). A key that runs empty is taken at once (nothing used it). A key already set that
+    .env changed (a rotation, QF-77) is taken only when `idle()` says no run or daemon job holds a lease, so a run
+    never switches key part way; while busy it waits for a later call. Without `idle` a changed key waits, as
+    before; a key set in the real environment is never replaced. Never raises."""
     try:
         from src import config
         env_path = env_path or globals()["ROOT"] / ".env"
-        values = names_and_values(env_path)
+        values = config.read_env_file(env_path)   # start-up's own reading (first line wins): no flip-flop
     except Exception:
         return []
-    taken = []
+    taken, changed = [], []
     for name in LIVE_CREDENTIALS:
-        value = _plain(values.get(name, ""))
-        if value and not getattr(config, name, ""):
-            os.environ[name] = value
-            setattr(config, name, value)
+        value = values.get(name, "")
+        current = getattr(config, name, "")
+        if value and not current:
             taken.append(name)
+        elif value and value != current and name in config.ENV_FILE_KEYS:   # a real environment value wins
+            changed.append(name)
+    if changed:
+        try:
+            now_idle = bool(idle and idle())
+        except Exception:  # noqa: BLE001 - an idle check that fails counts as busy: the key waits
+            now_idle = False
+        if now_idle:
+            taken.extend(changed)
+    for name in taken:
+        value = values[name]
+        os.environ[name] = value
+        setattr(config, name, value)
+        config.ENV_FILE_KEYS.add(name)   # from .env now: a later change to it is taken the same way
     return taken
 
 

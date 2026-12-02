@@ -162,7 +162,6 @@ class V2CardUnavailable(ValueError):
     stand-in value (UI-02)."""
 
 
-V2_VOICE_NAMES = {"azure": "Azure Speech", "elevenlabs": "ElevenLabs"}
 # The run's notes the live card lists (_card_text), shown on the V2 card under its findings
 V2_NOTE_KEYS = ("scene_plan_note", "topic_origin_note", "fact_sheet_note", "hook_signal_note", "payoff_note",
                 "picture_lines_note", "voice_note", "music_note", "motion_note", "graphics_note",
@@ -2324,6 +2323,10 @@ class TelegramApprovalBot:
             text += "\n" + html.escape(voice_flag)
         elif script_payload.get("voice_note"):
             text += "\n" + _format_note(script_payload["voice_note"])
+        from .provider_watch import voice_change_line
+        voice_change = voice_change_line(script_payload.get("voice_provider_review"))
+        if voice_change:   # QF-77: its own line, shown whatever the voice line above says
+            text += "\n" + _format_note(voice_change)
         if script_payload.get("music_note"):
             text += "\n" + _format_note(script_payload["music_note"])
         if script_payload.get("motion_note"):
@@ -2909,6 +2912,10 @@ class TelegramApprovalBot:
                   and not (voice_flag and k == "voice_note")]   # the saved note still says "Commercially Licensed"
         if voice_flag:   # said among the findings, not only in the details row
             found.append(voice_flag)
+        from .provider_watch import voice_change_line, voice_name
+        voice_change = voice_change_line(payload.get("voice_provider_review"))
+        if voice_change:   # QF-77: the narrator changed since the last post, whatever the voice note says
+            found.append(voice_change)
         if found:
             blocks.append({"type": "details", "summary": f"🔎 Findings and notes · {len(found)}",
                            "blocks": [{"type": "list", "items": [{"blocks": [{"type": "paragraph", "text": f}]}
@@ -2938,7 +2945,7 @@ class TelegramApprovalBot:
             details.append(row("Written by", origin_label(str(payload["origin"]))))
         voice = _run_json(run_dir, "voice.json")
         if voice.get("provider"):
-            details.append(row("Voice", f"{V2_VOICE_NAMES.get(voice['provider'], voice['provider'])} · "
+            details.append(row("Voice", f"{voice_name(voice['provider'])} · "
                                         + ("licensed" if record_licensed(voice) else
                                            NOT_LICENSED if voice.get("licensed") else "not licensed")))
         music = str(_run_json(run_dir, "music_selection.json").get("credit") or "")

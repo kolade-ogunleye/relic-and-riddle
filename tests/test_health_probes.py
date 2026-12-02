@@ -20,6 +20,7 @@ def configured(monkeypatch):
     monkeypatch.setattr(config, "AZURE_SPEECH_KEY", "a" * 32)
     monkeypatch.setattr(config, "AZURE_SPEECH_REGION", "eastus")
     monkeypatch.setattr(config, "ELEVENLABS_API_KEY", "")
+    monkeypatch.setattr(config, "UPLOAD_POST_API_KEY", "")   # QF-77: its probe has its own tests
     calls = []
 
     def reply(status):

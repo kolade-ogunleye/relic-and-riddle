@@ -618,18 +618,32 @@ def test_r4_a_neighbours_ring_lies_on_its_own_land_where_the_land_holds_it(monke
     Revert: close_neighbours' place grown NEIGHBOUR_AIR (6 px) only."""
     width, height = 1920, 1080
     air = graphics.ground_reach(width) + graphics.LABEL_GROUND_BORDER
-    # a land 30 px taller than the name's box: a place grown 6 px fits anywhere in its middle; a place grown by the
-    # ring fits only at the land's own depth, with the name at its middle
-    x0, y0, x1, y1 = 500, 400, 1300, 400 + 2 * air + 60
-    ring = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
-    country = {"display": "Mauritania", "names": {"mauritania"}, "label_rank": 2, "type": "Sovereign country",
-               "polygons": [[ring]]}
-    monkeypatch.setattr(graphics, "_view_polygons", lambda *_a: [(country, [ring])])
-    names = graphics.close_neighbours(width, height, None, lambda x, y: (x, y), [], set())
-    assert len(names) == 1
-    b = names[0].box
-    assert x0 + air <= b[0] and b[2] <= x1 - air and y0 + air <= b[1] and b[3] <= y1 - air, (b, air)
 
+    def place(rings):
+        country = {"display": "Mauritania", "names": {"mauritania"}, "label_rank": 2, "type": "Sovereign country",
+                   "polygons": [rings]}
+        monkeypatch.setattr(graphics, "_view_polygons", lambda *_a: [(country, rings)])
+        return graphics.close_neighbours(width, height, None, lambda x, y: (x, y), [], set())
+    big = place([[(300, 250), (1600, 250), (1600, 850), (300, 850)]])
+    assert len(big) == 1
+    w_, h_ = big[0].box[2] - big[0].box[0], big[0].box[3] - big[0].box[1]
+    # the land's deepest part (a block 12 px wider than the name each side: it holds the name 6 px clear, not its
+    # ring) and, joined to it, a band that holds the ring
+    bx0, by0 = 400, 300
+    bx1, by1 = bx0 + w_ + 24, by0 + 500
+    band_y0, band_y1 = by0, by0 + h_ + 2 * air + 8
+    ring = [(bx0, by0), (bx1, by0), (bx1, band_y0), (bx1 + w_ + 2 * air + 60, band_y0),
+            (bx1 + w_ + 2 * air + 60, band_y1), (bx1, band_y1), (bx1, by1), (bx0, by1)]
+    names = place([ring])
+    assert len(names) == 1
+    import numpy as np
+    from PIL import ImageDraw
+    m = Image.new("L", (width, height), 0)
+    ImageDraw.Draw(m).polygon(ring, fill=1)
+    land = np.asarray(m) > 0
+    b = names[0].box
+    x0, y0, x1, y1 = int(b[0] - air), int(b[1] - air), int(np.ceil(b[2] + air)), int(np.ceil(b[3] + air))
+    assert land[y0:y1, x0:x1].all(), (b, air)                       # the measured ring wholly on its own land
 
 def test_r4_a_held_plate_never_covers_its_own_marker():
     """Round 4 (review F4: the site's held plate reached over its own pin head, 12 of 25 by eye): the marker's box is

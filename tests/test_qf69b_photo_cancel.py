@@ -181,7 +181,7 @@ def test_a_claim_left_by_an_ended_process_is_settled_unknown_never_resent(db, tm
     assert _status(db, post) == "posting" and c.notices == []
     c._post_due(datetime.now(UTC))   # its process has ended: the lock is free
     assert _status(db, post) == "unknown" and uploads == []
-    assert len(c.notices) == 1 and "Not sure the stories posted" in c.notices[0]
+    assert len(c.notices) == 1 and "Not sure the Stories posted" in c.notices[0] and "Check Facebook and Instagram" in c.notices[0]
     assert c.cancel_post(post) == "⏹ That booking is no longer pending."
 
 

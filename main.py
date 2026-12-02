@@ -87,8 +87,7 @@ MISSED_SLOT_GRACE = timedelta(hours=3)
 SCHEDULED_POSTING_LOCK = "scheduled-posting"  # one post_due pass at a time across processes
 PHOTO_POSTING = "posting"   # a Stories or carousel booking whose upload has begun (db.POSTING_BOOKING, QF-69b)
 PHOTO_CLAIM_LOCK = "photo-booking:"   # + the booking id: held from a Stories/carousel claim to its outcome (QF-69b)
-PHOTO_UPLOAD_NAME = {"story": "Stories", "carousel": "carousel"}   # NOT_CANCELLED_PHOTOS' {name}
-POST_NAME_LOWER = {"story": "stories", "carousel": "carousel"}
+PHOTO_UPLOAD_NAME = {"story": "Stories", "carousel": "carousel"}   # NOT_CANCELLED_PHOTOS' {name}, the recovery notice's
 RETRY_BUSY = "🔁 Not retried: that booking is being posted now. Posting shows what happened."
 # The booking the current publish_run makes (PipelineCoordinator._publish_booking), checked under its upload lock
 _POSTING_BOOKING: contextvars.ContextVar[int | None] = contextvars.ContextVar("posting_booking", default=None)
@@ -2259,11 +2258,11 @@ class PipelineCoordinator:
                 if not _write_booking(self.db, post["id"], "unknown", expect=PHOTO_POSTING,
                                       detail=dict(detail, error=error)):
                     continue
-            name = POST_NAME_LOWER.get(post["kind"], post["kind"])
-            log.warning("Booking %s (%s, %s) was left posting by an ended process; outcome unknown.", post["id"],
-                        post["kind"], post["run_id"])
+            name = PHOTO_UPLOAD_NAME.get(post["kind"], post["kind"])
+            log.warning("Booking %s (%s, %s) was left posting by an upload that ended without an answer; "
+                        "outcome unknown.", post["id"], post["kind"], post["run_id"])
             _notice(self, f"⚠️ <b>Not sure the {name} posted</b> for {html.escape(self.db.run_label(post['run_id']))} "
-                          f"({error}). Not retried, to avoid a duplicate; please check.", section="needs",
+                          f"({error}). Not retried, to avoid a duplicate post. Check Facebook and Instagram.", section="needs",
                     key=f"post-failed:{post['id']}", actions=self._episode_action(post["run_id"]))
 
     def _reel_failed_platforms(self, run_id: str) -> Tuple[List[str], int]:

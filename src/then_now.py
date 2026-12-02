@@ -442,7 +442,7 @@ def kicker_px() -> dict[str, int]:
 def kicker_font(key: str) -> Any:
     """The THEN / NOW kicker's font: the system kicker (text face, kicker.weight) at kicker_px()[key]."""
     from .brand_system import FACE, tok
-    return get_font(brand.active().font(FACE["kicker"]), kicker_px()[key], weight=tok("kicker.weight"))
+    return get_font(brand.active().font(FACE["kicker"]), kicker_px()[key], weight=tok("kicker.weight"), role="kicker")
 
 
 def kicker_track(key: str) -> float:

@@ -64,7 +64,7 @@ LEVELS_STEP = 5     # the levels ceiling is searched in steps of this (255 down 
 
 
 def font_for(size: float):
-    return get_font(brand.MASTHEAD_FONT, size, weight=tok("masthead.weight"))
+    return get_font(brand.MASTHEAD_FONT, size, weight=tok("masthead.weight"), role="masthead")
 
 
 FIT_STEP = 2.0   # px: the masthead's fit ladder steps down by this from its canvas size to its floor

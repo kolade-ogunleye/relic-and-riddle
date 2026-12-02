@@ -23,8 +23,8 @@ def _plan(key, width, height):
     box = g.safe_zones.graphics_box(width, height)
     spine = g.inset_x0(width, height) + round(16 * width / g.VIDEO_WIDTH)
     left = spine + round(56 * width / g.VIDEO_WIDTH)
-    font = get_font(brand.TEXT_FONT, g.TALL_LABEL_MIN_PX, weight=g.TALL_LABEL_WEIGHT)
-    gap_font = get_font(brand.TEXT_FONT, g.SPAN_MIN_PX, weight=g.TALL_SPAN_WEIGHT)
+    font = get_font(brand.TEXT_FONT, g.TALL_LABEL_MIN_PX, weight=g.TALL_LABEL_WEIGHT, role="label")
+    gap_font = get_font(brand.TEXT_FONT, g.SPAN_MIN_PX, weight=g.TALL_SPAN_WEIGHT, role="data_label")
     label_cap, gap_cap = g.cap_height(font), g.cap_height(gap_font)
     track, pitch = g.tall_track(font.size), round(font.size * g.TALL_LEADING)
     probe = ImageDraw.Draw(Image.new("L", (8, 8)))
@@ -59,7 +59,7 @@ def _plan(key, width, height):
     best = None
     best_rank = None
     for year_px in range(128, 1, -1):
-        year_font = get_font(brand.DISPLAY_FONT, year_px)
+        year_font = get_font(brand.DISPLAY_FONT, year_px, role="figure")
         cap = g.cap_height(year_font)
         if cap < g.TALL_YEAR_RATIO_LAST * label_cap:
             break
@@ -141,9 +141,9 @@ def _fits_both_formats(key):
     events = [{"year": year, "label": label, "approximate": approximate} for year, label, approximate in key]
     if plan(events, 1080, 1920) is None:
         return False
-    label = get_font(brand.TEXT_FONT, 34, weight=800)
-    year = get_font(brand.DISPLAY_FONT, 72)
-    span_font = get_font(brand.TEXT_FONT, g.WIDE_SPAN_MIN_PX, weight=700)
+    label = get_font(brand.TEXT_FONT, 34, weight=800, role="label")
+    year = get_font(brand.DISPLAY_FONT, 72, role="figure")
+    span_font = get_font(brand.TEXT_FONT, g.WIDE_SPAN_MIN_PX, weight=700, role="data_label")
     widths = []
     year_widths = []
     for event in events:

@@ -694,12 +694,12 @@ def _shapes(measure: ImageDraw.ImageDraw, label: str, fmt: str, top: int | None 
     words = text.split()
     sizes = [s for s in label_sizes(fmt) if top is None or s <= top] or label_sizes(fmt)[-1:]
     for s in sizes:
-        font = get_font(brand.TEXT_FONT, s, weight=700)
+        font = get_font(brand.TEXT_FONT, s, weight=700, role="label")
         track = LABEL_TRACK * s
         out = _fitting(measure, text, font, track, max_w, ruled)
         if out:
             return [_Shape(lines, font, track, fmt, measure) for lines in out]
-    font = get_font(brand.TEXT_FONT, sizes[-1], weight=700)   # nothing fits: the smallest size, on two lines
+    font = get_font(brand.TEXT_FONT, sizes[-1], weight=700, role="label")   # nothing fits: the smallest size, on two lines
     mid = max(1, len(words) // 2)
     lines = [" ".join(words[:mid]), " ".join(words[mid:])] if len(words) > 1 else [text]
     return [_Shape(lines, font, LABEL_TRACK * sizes[-1], fmt, measure)]

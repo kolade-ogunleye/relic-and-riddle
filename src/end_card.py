@@ -397,7 +397,7 @@ def _masthead(max_w: int, room: float | None = None, canvas: str = "tall") -> di
 
     def at(size):
         spec = masthead_spec(size)
-        font = get_font(brand.MASTHEAD_FONT, size, weight=spec["weight"])
+        font = get_font(brand.MASTHEAD_FONT, size, weight=spec["weight"], role="masthead")
         r, gap = round(spec["mark_r"]), round(spec["gap"])
         from .masthead import group_width
         group = group_width(size)   # round 7: the one fit width (masthead.group_width, its drawn bounds)
@@ -415,7 +415,7 @@ def _masthead(max_w: int, room: float | None = None, canvas: str = "tall") -> di
     best = None
     for size in range(start, 140):
         spec = masthead_spec(size)
-        font = get_font(brand.MASTHEAD_FONT, size, weight=spec["weight"])
+        font = get_font(brand.MASTHEAD_FONT, size, weight=spec["weight"], role="masthead")
         track = spec["track"]
         r, gap = round(spec["mark_r"]), round(spec["gap"])
         from .masthead import group_width
@@ -464,7 +464,7 @@ def layout(share: str, width: int = WIDTH, height: int = HEIGHT) -> dict[str, An
                 (5, (44, 40, 36)))   # the last step only when the floor (above the subscribe slot) bites
         m = landscape_masthead(max_w)
         # the column's kicker: the system's kicker face at the wide canvas's size (end_screen_extras draws it)
-        kfont = get_font(brand.TEXT_FONT, type_px("kicker", "wide"), weight=tok("kicker.weight"))
+        kfont = get_font(brand.TEXT_FONT, type_px("kicker", "wide"), weight=tok("kicker.weight"), role="kicker")
         top0 = y0 + m["font"].getbbox("R", anchor="lt")[3] + 40 + 70 + _column_kicker_step(kfont)
         floor = END_SCREEN_SLOTS["subscribe"][1] - END_SCREEN_GAP
     else:
@@ -481,7 +481,7 @@ def layout(share: str, width: int = WIDTH, height: int = HEIGHT) -> dict[str, An
         held = None
         for size in sizes:
             # the share line's words are planned one by one: all in the line's face (QF-94)
-            font = field_font(" ".join(words), get_font(brand.TEXT_FONT, size, weight=SHARE_WEIGHT))
+            font = field_font(" ".join(words), get_font(brand.TEXT_FONT, size, weight=SHARE_WEIGHT, role="body"))
             got = _balanced(words, font, max_w, max_lines)
             if got and floor is not None and top0 + len(got) * round(size * 1.24) > floor:
                 got = None   # it would run into the subscribe slot: fewer lines or a smaller size
@@ -513,7 +513,7 @@ def layout(share: str, width: int = WIDTH, height: int = HEIGHT) -> dict[str, An
     follow = not landscape and not says_follow(share)
     follow_font = spacing = follow_w = None
     for size in FOLLOW_SIZES:  # the largest follow line that fits the safe width
-        follow_font, spacing = get_font(brand.TEXT_FONT, size, weight=800), size * FOLLOW_TRACK
+        follow_font, spacing = get_font(brand.TEXT_FONT, size, weight=800, role="body"), size * FOLLOW_TRACK
         follow_w = _tracked_width(follow_font, brand.FOLLOW_LINE, spacing)
         if follow_w <= max_w - 20:
             break
@@ -845,7 +845,7 @@ def end_screen_extras(width: int = LANDSCAPE_WIDTH, lay: dict[str, Any] | None =
     rule_w, rule_gap = max(8, round(ch * tok("kicker.rule"))), round(ch * tok("kicker.rule_gap"))
     thick = max(3, round(ch * tok("kicker.rule_thick")))
     mid = kick_baseline - ch / 2
-    cfont = get_font(brand.DATA_FONT, CREDITS_SIZE, weight=tok("credit.weight"))   # freeze cycle 4: the token
+    cfont = get_font(brand.DATA_FONT, CREDITS_SIZE, weight=tok("credit.weight"), role="credit")   # freeze cycle 4: the token
     return {"kicker": {"text": KICKER, "font": kfont, "xy": (kx, kick_baseline), "track": tok("kicker.track") * size,
                        "text_xy": (kx + rule_w + rule_gap, kick_baseline),
                        "rule": (kx, round(mid - thick / 2), kx + rule_w - 1, round(mid - thick / 2) + thick - 1),
@@ -1420,7 +1420,7 @@ def _follow_plate(a_img: Image.Image, b_img: Image.Image, a_rate: float, open_pu
     under 4.5:1 mid-crossfade (QF-83 real_data)."""
     from .typography import cap_height, drawable, plan_label
     width, height = a_img.size
-    font = get_font(brand.TEXT_FONT, LOOP_FOLLOW_SIZE, weight=800)
+    font = get_font(brand.TEXT_FONT, LOOP_FOLLOW_SIZE, weight=800, role="body")
     spacing = LOOP_FOLLOW_SIZE * FOLLOW_TRACK
     y = round(LOOP_CENTRE * height + cap_height(font) / 2)        # its baseline: the caps centred on LOOP_CENTRE
     xy = (reel_column(width, height)[0], y)

@@ -1553,13 +1553,15 @@ class MultiFormatGenerator:
         # Multi-platform publishing manifest with dedicated platform packages
         hashtags_list = script_payload.get("hashtags") or ["#Archaeology", "#AncientHistory", "#HistoryBuff", "#AncientTechnology"]
         hashtags_str = " ".join(hashtags_list)
-        first_comment = script_payload.get("first_comment", "")
-        title = script_payload.get("title", "")
+        from .publishable import run_units
+        units = run_units(script_payload)   # the run's one form per unit (typography.UNIT_FORM_RULE, ruling R11)
+        first_comment = units(script_payload.get("first_comment", ""))
+        title = units(script_payload.get("title", ""))
         clean_title = re.sub(r"[^\w\s\-\:\,\']", "", title).strip()
         if len(clean_title) > 60:
             clean_title = clean_title[:57].rstrip() + "..."
 
-        ig_caption = script_payload.get("caption", "")
+        ig_caption = units(script_payload.get("caption", ""))
         fb_caption = f"{clean_title}\n\n{first_comment}\n\nWeigh in with your thoughts in the comments."  # no "below" (operator, 2026-10-28)
         yt_desc = f"{title}\n\n{script_payload.get('narration_script', '')}\n\n{first_comment}\n\n{hashtags_str}"
         yt_tags = [h.lstrip("#").lower() for h in hashtags_list] + ["archaeology", "ancient history", "documentary", "history mysteries"]

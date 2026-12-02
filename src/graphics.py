@@ -12918,7 +12918,7 @@ def render_stat_cards(cards: list[dict[str, Any]], out: Path, photo: Path | None
     if not cards:
         return None
     if width > height:
-        return _render_stat_cards_landscape(cards, out, photo, width, height, lead=lead)
+        return _render_stat_cards_landscape(cards, out, photo, width, height, narration=narration, lead=lead)
     n = int(CLIP_SECONDS * VIDEO_FPS)
     top, bottom = get_text_bounds(width, height)
     x_text = inset_x0(width, height)                     # the shared inset edge (was M, 84)

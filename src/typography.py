@@ -611,8 +611,74 @@ def _number(raw: str) -> float:
 # case. The table decides, never a topic list; a spelled unit (POUNDS, FEET) and the abbreviation itself are unchanged.
 # Applied to every still surface's figure text through spoken_units (the one path every still's copy takes). The
 # captions draw the narration's own words (truth: drawn == spoken) and are out of this rule's scope.
-UNIT_FORM_RULE = ("one drawn form per unit (freeze cycle 8, captype item 3): an abbreviation variant (LBS) is drawn as "
-                  "the unit table's one abbreviation (LB) on every still surface; captions draw the spoken word")
+UNIT_FORM_RULE = ("one drawn form per unit per run (freeze cycle 8, captype item 3 and lander ruling R11): the run's form "
+                  "for a unit is the one its narration writes (captions draw the narration and the YouTube description "
+                  "quotes it, word for word); every still surface, the YouTube title and the post copy draw that form "
+                  "(830 SQ MI -> 830 SQUARE MILES where the voice says square miles); a unit the narration does not "
+                  "write is spelled, in the narration's metric spelling (44 M -> 44 METERS, LBS -> POUNDS)")
+
+# Freeze cycle 8, round 11b-2 (lander ruling R11, Tunguska "OVER 830 SQUARE MILES" on the cover against "830 SQ MI" on
+# the number card): the root cause was that each surface drew the unit token its own source field carried, the signed
+# stat card's short form ("Est. >830 sq mi") on the number card and the badge, the prose's spelled form everywhere
+# else. ONE place now decides the run's form per unit (run_unit_forms, from the narration, which the captions and the
+# YouTube description draw verbatim and so cannot change), and every drawn path reads it (spoken_units, title_units).
+# Trade-off order: truth (a caption is the voice's own word) > legibility (a spelled unit reads at a glance; miles has
+# no abbreviation that does) > fit: every surface sets the spelled form on its own ladder (round 11b-2 renders).
+_ABBREVIATED = frozenset(info[3] for info in _UNITS.values() if info[3] not in ("miles", "tonnes")) | {"mi", "lbs"}
+
+
+def unit_key(token: str):
+    """The unit a token writes, whatever its form: (dimension, system, abbreviation); None for no unit."""
+    info = _unit(token)
+    return (info[0], info[1], info[3]) if info else None
+
+
+def _spelled(key, metre: bool):
+    """A unit's spelled form as (singular, plural): the table's spelling of the run's convention (metre or meter, read
+    from the narration), never the "-gramme" variant."""
+    singulars = [i[2] for t, i in _UNITS.items() if (i[0], i[1], i[3]) == key and t not in _ABBREVIATED]
+    if not singulars:
+        return None
+    pick = [w for w in singulars if w.endswith("re") == metre and not w.endswith("gramme")] or singulars
+    singular = pick[0]
+    plural = next((t for t, i in _UNITS.items() if i[2] == singular and t != singular and t not in _ABBREVIATED),
+                  singular)
+    return (singular, plural)
+
+
+def run_unit_forms(narration: str) -> dict:
+    """{unit_key: (singular, plural) or the abbreviation} for EVERY unit of the table: the run's ONE form per unit
+    (UNIT_FORM_RULE). A unit the narration writes takes the narration's first form, in its own spelling; any other
+    unit is spelled (legibility: a spelled unit reads at a glance), in the narration's metric spelling (metre where it
+    writes "-metre", else meter)."""
+    if not (narration or "").strip():
+        return {}         # no narration (a caller without the run): no run form, the variant rule alone
+    metre = bool(_re_mod.search(r"metres?\b", narration or "", _re_mod.IGNORECASE))
+    forms: dict = {}
+    for m in _FIGURE.finditer(narration or ""):
+        info = _unit(m.group("unit"))
+        if not info or not _figure_ok(m):
+            continue
+        key, token = (info[0], info[1], info[3]), " ".join(m.group("unit").lower().split())
+        if key not in forms:
+            forms[key] = info[3] if token in _ABBREVIATED else _spelled(key, info[2].endswith("re")) or info[3]
+            if not isinstance(forms[key], str) and info[2] not in forms[key]:
+                forms[key] = (info[2], next((t for t, i in _UNITS.items() if i[2] == info[2] and t != info[2]
+                                             and t not in _ABBREVIATED), info[2]))
+    for info in _UNITS.values():
+        key = (info[0], info[1], info[3])
+        if key not in forms:
+            forms[key] = _spelled(key, metre) or key[2]
+    return forms
+
+
+def _cased(word: str, like: str) -> str:
+    """`word` in the drawn token's case: capitals, a title-cased spelled unit ("Square Miles"), else as written (an
+    abbreviation is never title-cased: "Km")."""
+    if like.isupper():
+        return word.upper()
+    spelled = word not in _ABBREVIATED
+    return word.title() if like[:1].isupper() and spelled else word
 
 
 def unit_variants() -> dict[str, str]:
@@ -621,26 +687,43 @@ def unit_variants() -> dict[str, str]:
     return {tok: info[3] for tok, info in _UNITS.items() if info[2] == info[3] and tok != info[3]}
 
 
-def house_units(text: str) -> str:
-    """`text` with each figure's (or span's) unit drawn in its one form (UNIT_FORM_RULE): an abbreviation variant
-    becomes the abbreviation, keeping the drawn case ("13,000 LBS" -> "13,000 LB", "6 lbs" -> "6 lb")."""
+def house_units(text: str, forms: dict | None = None) -> str:
+    """`text` with each figure's (or span's) unit drawn in its one form (UNIT_FORM_RULE), keeping the drawn case:
+    with `forms` (run_unit_forms), the run's form: the narration's ("830 SQ MI" -> "830 SQUARE MILES", singular for one
+    and before a noun: "144-FT" -> "144-FOOT"), else the unit's spelled form ("44 M" -> "44 METERS");
+    without, an abbreviation variant becomes the abbreviation ("13,000 LBS" -> "13,000 LB", "6 lbs" -> "6 lb")."""
     if not text:
         return text or ""
     variants = unit_variants()
 
     def one(m) -> str:
         unit = m.group("unit")
-        form = variants.get(unit.lower())
-        if form is None:
+        key = unit_key(unit) if _unit_ok(m.group("sep"), unit) else None
+        run_form = forms.get(key) if key and forms else None
+        if isinstance(run_form, tuple) and " ".join(unit.lower().split()) not in _ABBREVIATED:
+            return m.group(0)     # spelled already: the run's form (its spelling, metre or meter, is the writer's)
+        if isinstance(run_form, tuple):
+            num = m.groupdict().get("num") or m.groupdict().get("hi") or ""
+            one_of = m.group("sep") == "-" or (num and _number(num) == 1 and not m.groupdict().get("plus"))
+            form = run_form[0] if one_of else run_form[1]
+        elif isinstance(run_form, str):
+            form = run_form
+        else:
+            form = variants.get(unit.lower())
+        if form is None or form == unit.lower():
             return m.group(0)
-        form = form.upper() if unit.isupper() else form
-        return m.group(0)[:m.start("unit") - m.start()] + form + m.group(0)[m.end("unit") - m.start():]
+        return m.group(0)[:m.start("unit") - m.start()] + _cased(form, unit) + m.group(0)[m.end("unit") - m.start():]
     return _SPAN.sub(one, _FIGURE.sub(one, text))
 
 
 def spoken_units(text: str, narration: str, lead: str | None = None) -> str:
-    """_spoken_units (the narration's unit for each figure), then house_units (one drawn form per unit)."""
-    return house_units(_spoken_units(text, narration, lead))
+    """_spoken_units (the narration's unit for each figure), then house_units (the run's one form per unit)."""
+    return house_units(_spoken_units(text, narration, lead), run_unit_forms(narration))
+
+
+def title_units(text: str, narration: str) -> str:
+    """A text surface that converts no unit (the YouTube title, the post copy) in the run's one form per unit."""
+    return house_units(text, run_unit_forms(narration))
 
 
 def _spoken_units(text: str, narration: str, lead: str | None = None) -> str:

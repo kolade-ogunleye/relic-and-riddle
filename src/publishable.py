@@ -150,6 +150,14 @@ def topic_for(db: Any, topic_id: str) -> dict[str, Any] | None:
         return None
 
 
+def run_units(payload: dict[str, Any]):
+    """The posted text's unit writer: each figure's unit in the run's one form (typography.UNIT_FORM_RULE, lander
+    ruling R11), read from the payload's narration as every drawn surface reads it."""
+    from .typography import run_unit_forms, house_units
+    forms = run_unit_forms(str(payload.get("narration_script") or ""))
+    return lambda text: house_units(str(text or ""), forms) if text else (text or "")
+
+
 def envelope_metadata(payload: dict[str, Any], topic: dict[str, Any] | None,
                       ai_label: dict[str, Any] | None = None) -> dict[str, Any]:
     """A Reel envelope's metadata, from the allowlisted payload fields only. `ai_label`: the post's AI label as
@@ -157,16 +165,17 @@ def envelope_metadata(payload: dict[str, Any], topic: dict[str, Any] | None,
     from .config import META_IS_AI_GENERATED
     from .publisher import with_disclosure
     final, _ = publishable_hashtags(payload.get("hashtags") or [], hashtag_candidates(topic))
+    units = run_units(payload)
     return {
-        "title": retag(payload["title"], final),
-        "caption": with_disclosure(retag(payload["caption"], final), payload),
+        "title": retag(units(payload["title"]), final),
+        "caption": with_disclosure(retag(units(payload["caption"]), final), payload),
         "location": payload.get("location", {}),
         "hashtags": final,
         "meta_topic_categories": payload.get("meta_topic_categories", []),
-        "first_comment": retag(payload.get("first_comment", ""), final),
+        "first_comment": retag(units(payload.get("first_comment", "")), final),
         "is_ai_generated": bool(ai_label.get("on")) if isinstance(ai_label, dict) else META_IS_AI_GENERATED,
-        "youtube_title": retag(payload.get("youtube_title", ""), final),
-        "description": (with_disclosure(retag(payload.get("description", ""), final), payload)
+        "youtube_title": retag(units(payload.get("youtube_title", "")), final),
+        "description": (with_disclosure(retag(units(payload.get("description", "")), final), payload)
                         if payload.get("description") else ""),
         "tags": list(payload.get("tags", [])),
     }
@@ -236,7 +245,7 @@ CAROUSEL_PLATFORMS = ("instagram", "facebook")   # each gets its own carousel re
 def carousel_base(payload: dict[str, Any], final: list[str]) -> str:
     """The carousel's own caption (the Reel caption for a script without one) carrying no hashtag outside `final`:
     the text the carousel post starts from (main.PipelineCoordinator._carousel_post) and the card shows."""
-    return retag((payload.get("carousel_caption") or "").strip() or payload.get("caption", ""), final)
+    return retag(run_units(payload)((payload.get("carousel_caption") or "").strip() or payload.get("caption", "")), final)
 
 
 def carousel_captions(base: str) -> dict[str, str]:

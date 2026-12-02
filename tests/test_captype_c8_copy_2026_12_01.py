@@ -80,15 +80,24 @@ def test_the_hero_reads_the_narrations_dimension_where_the_sheet_signs_another_u
 
 
 # ------------------------------------------------------------------------------------------------ UNIT_FORM_RULE
+# Restated 2026-12-02 (lander ruling R11, round 11b-2: one unit form per run ACROSS surfaces): the run's form is the
+# narration's, so with a narration that says "pounds" every LBS / LB variant draws POUNDS; without a narration the
+# variant rule alone holds (LBS -> LB), as this pin first said.
 @pytest.mark.parametrize("text, want", [
-    ("Est. over 13,000 lbs", "Est. over 13,000 lb"),
-    ("OVER 13,000 LBS", "OVER 13,000 LB"),
-    ("5-10 lbs", "5-10 lb"),
-    ("13,000 POUNDS", "13,000 POUNDS"),   # a spelled unit is a word, not a variant
-    ("13,000 lb", "13,000 lb"),
+    ("Est. over 13,000 lbs", "Est. over 13,000 pounds"),
+    ("OVER 13,000 LBS", "OVER 13,000 POUNDS"),
+    ("5-10 lbs", "5-10 pounds"),
+    ("13,000 POUNDS", "13,000 POUNDS"),
+    ("13,000 lb", "13,000 pounds"),
 ])
 def test_one_drawn_form_per_unit(text, want):
     assert typography.spoken_units(text, "it held over 13,000 pounds (6 tonnes) of amber") == want
+
+
+@pytest.mark.parametrize("text, want", [("Est. over 13,000 lbs", "Est. over 13,000 lb"), ("OVER 13,000 LBS", "OVER 13,000 LB"),
+                                        ("13,000 POUNDS", "13,000 POUNDS"), ("13,000 lb", "13,000 lb")])
+def test_one_drawn_form_per_unit_without_a_narration(text, want):
+    assert typography.house_units(text) == want
 
 
 def test_the_unit_variants_come_from_the_table():

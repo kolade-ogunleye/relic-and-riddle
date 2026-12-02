@@ -69,17 +69,9 @@ ROW_COST = {"clause": 0.0, "opener": 0.3, "neutral": 0.8, "seam": 0.6, "weak": 2
 # a seam cut and a one-word burst, so a word that must stand alone stands as its own burst. Measured on the 37 dev
 # runs (fast.py, round 4): a word alone, as a row or a burst, cannot fall under about 135 while the closed-word burst
 # ends stay at 8 (the lone tier merged with the one-word burst tier gives 138), so the one-word rows go 138 -> 94 and
-# the one-word bursts 1 -> 44 (words alone 139 -> 138). config.CAPTION_WORD_ALONE "row" keeps round 3's order.
-TIERS_BURST_ALONE = ("unit", "short", "name", "figure", "glue", "lone", "name_rows", "seam", "oneword", "weak", "step")
-TIERS_ROW_ALONE = ("unit", "short", "name", "figure", "glue", "name_rows", "seam", "oneword", "lone", "weak", "step")
-
-
-def _tiers() -> tuple[str, ...]:
-    from . import config
-    return TIERS_ROW_ALONE if getattr(config, "CAPTION_WORD_ALONE", "burst") == "row" else TIERS_BURST_ALONE
-
-
-TIERS = _tiers()
+# the one-word bursts 1 -> 44 (words alone 139 -> 138). Round 5 (lander ruling on round 4: one system): round 3's
+# order (a one-word row beside a row of two) is no longer a runtime option.
+TIERS = ("unit", "short", "name", "figure", "glue", "lone", "name_rows", "seam", "oneword", "weak", "step")
 BOND_TIER = {"unit": "unit", "name": "name", "key_term": "name", "figure": "figure", "hedge": "figure",
              "claim": "figure", "keep_together": "seam", "atomic": "seam", "range_seam": "seam"}
 COST_WIDE_LENGTH = 0.35    # 16:9: per word away from CAPTION_WIDE_TARGET_WORDS

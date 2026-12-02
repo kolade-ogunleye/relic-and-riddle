@@ -867,11 +867,6 @@ CAPTION_REEL_TEXT_WIDTH = 640                  # px at the 1080 x 1920 reference
 # (safe_zones.REEL, x 113-848 at 1080) less the plate's ink pad a side, 679 px, centred on the box. Not switched
 # here: the lander decides on the pixels. Any other value reads as "reviewed" and the composer says so once.
 CAPTION_REEL_MEASURE = (os.getenv("RR_CAPTION_REEL_MEASURE") or "reviewed").strip().lower()
-# Freeze cycle 8 round 4 (lander ruling on round 3: one-word rows at or below the base's 96; the cycle-8 brief: never a
-# one-word row unless the burst is one word): where a word must stand alone (no legal row or burst holds it with a
-# neighbour), "burst" (the default) sets it as a burst of its own, "row" as a row of one word beside a row of two or
-# more (round 3's order, kept for the lander's comparison). Any other value reads as "burst" (caption_construct).
-CAPTION_WORD_ALONE = (os.getenv("RR_CAPTION_WORD_ALONE") or "burst").strip().lower()
 # Words ease in over CAPTION_WORD_EASE_MS instead of cutting on; the plate fades in (CAPTION_PLATE_FADE_IN_MS) only where
 # it really appears after a pause and out (CAPTION_PLATE_FADE_OUT_MS) only where it leaves before one. Between bursts
 # heard back to back its width keeps to at most CAPTION_PLATE_STEPS sizes per run, so it no longer strobes every burst.

@@ -30,6 +30,10 @@ BASE_ONE_WORD_BURSTS = 12
 # why_kept; words standing alone (rows plus one-word bursts) at or below round 3's 139.
 BASE_ONE_WORD_ROWS = 96
 ROUND3_WORDS_ALONE = 139
+# Round 5 (lander ruling on round 4, 2026-12-01): a word that must stand alone is its own burst, not a one-word row;
+# the marks are words alone <= 137, one-word rows <= 94, one-word bursts <= 43, each burst at least the 0.8 s dwell
+# and never a closed word.
+RULED_WORDS_ALONE, RULED_ONE_WORD_ROWS, RULED_ONE_WORD_BURSTS = 137, 94, 43
 
 
 @lru_cache(maxsize=1)
@@ -134,22 +138,25 @@ def test_closed_word_burst_ends_stay_within_the_base_and_are_recorded():
 def test_one_word_rows_and_bursts_stay_within_the_ruled_counts_and_are_recorded():
     """F3 restated in round 4 (lander ruling on round 3: one-word rows 96 -> 138 not accepted; the cycle-8 brief:
     never a one-word row unless the burst is one word). A word that must stand alone stands as its own burst
-    (caption_construct.TIERS_BURST_ALONE): one-word rows at most the base's 96 and each recorded (lone_row); one-word
+    (caption_construct.TIERS): one-word rows at most the base's 96 and each recorded (lone_row); one-word
     bursts inside a sentence each recorded with its reason; words alone (rows plus bursts) at most round 3's 139.
     F3's earlier bound (one-word bursts at most the base's 12) cannot hold with it: on these runs a word alone, row or
     burst, does not fall under about 135 while the closed-word burst ends hold (round-4 README, fast.py), so the
     bound moved to the words-alone total, recorded for the lander."""
-    found, unrecorded = [], []
+    found, unrecorded, short_or_closed = [], [], []
     for run in RUNS:
         bursts, rec = _delivered(run, False)
         recorded = {e["text"] for e in rec.get("one_word_burst", [])}
         words = [w for raw, *_ in bursts for w in raw]
         pos = 0
-        for raw, *_ in bursts:
+        for raw, _rows, show, hide in bursts:
             prev = words[pos - 1] if pos else "."
             pos += len(raw)
             if len(raw) == 1 and pos < len(words) and not (_sentence_end(prev) and _sentence_end(raw[0])):
                 found.append(f"{run}: {raw[0]}")
+                if hide - show < vc.CAPTION_SPLIT_MIN_S - 1e-6 or (
+                        vc.never_end_end(raw[0]) and not _sentence_end(raw[0])):
+                    short_or_closed.append(f"{run}: {raw[0]} {hide - show:.2f}s")
                 if raw[0] not in recorded:
                     unrecorded.append(f"{run}: {raw[0]}")
     rows, rows_unrecorded = 0, []
@@ -161,8 +168,10 @@ def test_one_word_rows_and_bursts_stay_within_the_ruled_counts_and_are_recorded(
             rows += lone
             if lone and " / ".join(" ".join(r) for r in rr) not in recorded:
                 rows_unrecorded.append(f"{run}: {' / '.join(' '.join(r) for r in rr)}")
-    assert rows <= BASE_ONE_WORD_ROWS, rows
-    assert rows + len(found) <= ROUND3_WORDS_ALONE, (rows, len(found))
+    assert rows <= RULED_ONE_WORD_ROWS <= BASE_ONE_WORD_ROWS, rows
+    assert len(found) <= RULED_ONE_WORD_BURSTS, len(found)
+    assert rows + len(found) <= RULED_WORDS_ALONE <= ROUND3_WORDS_ALONE, (rows, len(found))
+    assert short_or_closed == [], short_or_closed
     assert unrecorded == [] and rows_unrecorded == [], (unrecorded, rows_unrecorded)
 
 

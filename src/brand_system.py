@@ -1168,7 +1168,10 @@ ROLE_COLOURS: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "display_m": ("BONE", "GOLD", "INK"),    # the debate / CTA / card title (row 13, cycle 8; V10: the debate lockup)
     "figure": ("GOLD", "BONE", "INK"),       # figure.colour; bone only on the gold-on-gold fallback
     "kicker": ("GOLD", "BONE", "INK"),       # kicker.colour, then the ladder's colour steps
-    "body": ("BONE", "INK"),
+    # STONE_LT (captype c8 round 8): the Reel cover's tagline, the deck under the lockup, drawn in stone since the
+    # covers' round 2 (2026-11-02). It was off its size token (38), so its colour was never judged; at the body token
+    # (40) the judge read it, and the stone step is the cover's secondary voice (9.1:1 on INK), not a stray colour
+    "body": ("BONE", "INK", "STONE_LT"),
     "label": ("BONE", "INK", "GOLD"),
     "data_label": ("BONE", "INK", "SCALE_LINE", "STONE_LT"),
     "credit": ("BONE", "INK", "STONE_LT"),

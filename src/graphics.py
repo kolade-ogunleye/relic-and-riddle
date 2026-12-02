@@ -5637,6 +5637,7 @@ def close_neighbours(width: int, height: int, home: geo.Country | None,
         # the delivered check then decides).
         attempts = [(air, dpx, opts) for air in (ring_air, NEIGHBOUR_AIR)
                     for opts in (options, compact_options) for dpx in NEIGHBOUR_PX_STEPS]
+        ring_room = [False]    # whether the land holds the ring anywhere in the box (any form, any size)
         for air, dpx, row_options in attempts:
             font = get_font(brand.TEXT_FONT, max(1, map_floored(px0 - dpx * k, width, height)), weight=MAP_NAME_WEIGHT)
             ys_, xs_ = grids[bool(dpx)]
@@ -5654,6 +5655,18 @@ def close_neighbours(width: int, height: int, home: geo.Country | None,
                     if ridge is not None and depth[int(round(ridge[0])), int(round(ridge[1]))] >= hh + air:
                         candidates_y = np.concatenate([[ridge[0]], candidates_y])
                         candidates_x = np.concatenate([[ridge[1]], candidates_x])
+                    if air == ring_air and not relaxed:
+                        # round 4: the land's own exact places for the ring (the land eroded by the grown box), so
+                        # a place between the grid's is found, and none found proves the land holds none
+                        kh, kw_ = 2 * math.ceil(hh + air) + 1, 2 * math.ceil(hw + air) + 1
+                        er = cv2.erode(mask.astype(np.uint8), np.ones((kh, kw_), np.uint8),
+                                       borderType=cv2.BORDER_CONSTANT, borderValue=0)
+                        ey, ex = np.nonzero(er[y0:y1, x0:x1])
+                        if ey.size:
+                            ring_room[0] = True
+                            pick = np.argsort(-depth[ey + y0, ex + x0], kind="stable")[:400]
+                            candidates_y = np.concatenate([candidates_y, (ey[pick] + y0).astype(float)])
+                            candidates_x = np.concatenate([candidates_x, (ex[pick] + x0).astype(float)])
                     order = np.argsort(-depth[np.round(candidates_y).astype(int), np.round(candidates_x).astype(int)],
                                        kind="stable")
                     for i in order:
@@ -5689,7 +5702,8 @@ def close_neighbours(width: int, height: int, home: geo.Country | None,
                     log.info("Map: the neighbour %s named at %d px%s%s.", c["display"], font.size,
                              ", normal letter spacing" if row_options is compact_options
                              else ", partly over the sea" if relaxed else "",
-                             "" if air == ring_air else f"; no place on its land holds its ring ({ring_air} px), "
+                             "" if air == ring_air else f"; no place on its land holds its ring ({ring_air} px"
+                             f"{'' if ring_room[0] else ': the land eroded by every form is empty'}), "
                              f"set {air} px clear of its edge")
                 break
         if done is not None:

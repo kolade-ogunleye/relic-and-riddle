@@ -261,3 +261,49 @@ def test_a_referent_sets_after_the_unit_which_keeps_its_size(scale):
     assert all(r["fill"] == brand.BONE and r["font"].size < unit["font"].size for r in tails)
     assert tails[-1]["y"] == num["y"] and min(r["x"] for r in tails) > unit["x"]
 
+
+
+# ---------------------------------------------------------------- round 6: the accent token meets the drawn bar
+def _rs():
+    import sys
+    from pathlib import Path
+    qf35a = Path(__file__).resolve().parents[1] / "docs" / "reviews" / "quality-fixes-2026-11" / "QF-35a"
+    if str(qf35a) not in sys.path:
+        sys.path.insert(0, str(qf35a))
+    import render_surfaces
+    return render_surfaces
+
+
+def _cr(a, b) -> float:
+    from src import plate_form as pf
+    return pf.ratio(float(pf.rel_lum(np.asarray(a, np.float32))), float(pf.rel_lum(np.asarray(b, np.float32))))
+
+
+@pytest.mark.parametrize("palette", ["default", "second", "second-colours"])
+def test_r6_the_palettes_accent_meets_the_drawn_bar_on_every_ground_it_is_drawn_on(palette):
+    """Lander design ruling on round 5 (F4): the accent (GOLD, the kicker and figure colour) reaches target x
+    block.encode_margin (8.40) on INK and INK2. The second palettes' red/blue-swapped gold (48, 182, 242: 8.32 / 7.60)
+    is retuned by HLS lightness only, to (75, 191, 244); the default gold is untouched."""
+    import colorsys
+
+    from src import plate_form as pf
+    from src.brand_system import colour_of
+    rs = _rs()
+    cfg = brand.DEFAULT_BRAND if palette == "default" else rs.second_brand(
+        brand, "Montserrat" if palette == "second" else None)
+    bar = pf.tk("target") * pf.tk("block.encode_margin")
+    assert bar == pytest.approx(8.40)
+    with brand.use(cfg, validate=False):
+        accent = tuple(colour_of("kicker.colour"))
+        assert accent == tuple(brand.GOLD)
+        for ground in rs.ACCENT_GROUNDS:
+            assert _cr(accent, cfg.colour(ground)) >= bar, (palette, ground)
+    if palette == "default":
+        assert accent == (242, 182, 48)
+        return
+    assert accent == (75, 191, 244)
+    old, new = (colorsys.rgb_to_hls(*(v / 255 for v in c)) for c in ((48, 182, 242), accent))
+    assert abs(old[0] - new[0]) * 360 < 0.5 and abs(old[2] - new[2]) < 0.01 and new[1] > old[1]
+    # only as far as needed: one lightness step less is short of the bar on INK2
+    less = tuple(round(v * 255) for v in colorsys.hls_to_rgb(old[0], new[1] - 0.004, old[2]))
+    assert _cr(less, cfg.colour("INK2")) < bar

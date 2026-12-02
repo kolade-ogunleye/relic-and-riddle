@@ -117,10 +117,13 @@ def judge(tree: Path, files: list[Path]) -> dict:
     space_off: list = []
     per_role: Counter = Counter()
     refused = {}
-    for f in files:
+    merged: dict = {}
+    for f in files:   # a surface collected by two shards is counted once
         data = json.loads(Path(f).read_text(encoding="utf-8"))
         refused.update(data.get("refused") or {})
-        for key, rows in data["surfaces"].items():
+        merged.update(data["surfaces"])
+    if True:
+        for key, rows in merged.items():
             group = key.split("|")[1] if "|" in key else key
             # the surface's canvas: its largest drawn image (the frame); a line drawn on a scratch layer or mask
             # (a plate, a measure) is judged on the frame it is drawn for. The registry renders many surfaces under
@@ -128,7 +131,7 @@ def judge(tree: Path, files: list[Path]) -> dict:
             frames = [tuple(r["canvas"]) for r in rows if r.get("canvas")]
             frame = max(frames, key=lambda c: c[0] * c[1]) if frames and not key.startswith("registry") else None
             for r in rows:
-                if r.get("canvas") and min(r["canvas"]) >= FRAME_MIN:
+                if r.get("canvas") and not frame and min(r["canvas"]) >= FRAME_MIN:
                     r = dict(r, layer=r["canvas"])
                 elif frame:
                     r = dict(r, layer=r.get("canvas"), canvas=list(frame))
@@ -184,7 +187,8 @@ def judge(tree: Path, files: list[Path]) -> dict:
                 if lab and lab.get("word_space_cap") is not None and lab["word_space_cap"] > WORD_SPACE_MAX:
                     space_off.append(dict(row, word_space_cap=lab["word_space_cap"]))
     def summary(d):
-        return [{"site": s, "role": ro, "n": len(v), "on": dict(Counter(x["on"] for x in v)), "px": sorted({x["px"] for x in v})[:8],
+        return [{"site": s, "role": ro, "n": len(v), "lines": len({(x["surface"], x["text"], x["px"]) for x in v}),
+                 "surfaces": len({x["surface"] for x in v}), "on": dict(Counter(x["on"] for x in v)), "px": sorted({x["px"] for x in v})[:8],
                  "classes": sorted({str(x["class"]) for x in v}), "why": v[0]["why"], "ruling": v[0].get("ruling"),
                  "example": v[0]["surface"] + " " + repr(v[0]["text"])} for (s, ro), v in sorted(d.items(), key=lambda kv: -len(kv[1]))]
     return {"draws": counts["draws"], "unjudged_layer": counts["unjudged_layer"], "per_role": dict(per_role),

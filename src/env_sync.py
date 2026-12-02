@@ -188,17 +188,6 @@ def main(argv=None) -> int:
 LIVE_CREDENTIALS = ("EUROPEANA_API_KEY", "SMITHSONIAN_API_KEY")
 
 
-def _plain(value: str) -> str:
-    """A .env value as src/config's loader reads it: matching quotes removed, an inline comment dropped."""
-    v = value.strip()
-    if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
-        return v[1:-1]
-    for mark in (" #", "\t#"):
-        if mark in v:
-            v = v.split(mark, 1)[0].strip()
-    return v
-
-
 def pick_up_credentials(env_path: Path = None, idle=None) -> List[str]:
     """Takes into this process each LIVE_CREDENTIALS key whose .env value differs from the one in use, and returns
     their names (never a value). A key that runs empty is taken at once (nothing used it). A key already set that
@@ -208,12 +197,12 @@ def pick_up_credentials(env_path: Path = None, idle=None) -> List[str]:
     try:
         from src import config
         env_path = env_path or globals()["ROOT"] / ".env"
-        values = names_and_values(env_path)
+        values = config.read_env_file(env_path)   # start-up's own reading (first line wins): no flip-flop
     except Exception:
         return []
     taken, changed = [], []
     for name in LIVE_CREDENTIALS:
-        value = _plain(values.get(name, ""))
+        value = values.get(name, "")
         current = getattr(config, name, "")
         if value and not current:
             taken.append(name)
@@ -227,7 +216,7 @@ def pick_up_credentials(env_path: Path = None, idle=None) -> List[str]:
         if now_idle:
             taken.extend(changed)
     for name in taken:
-        value = _plain(values[name])
+        value = values[name]
         os.environ[name] = value
         setattr(config, name, value)
         config.ENV_FILE_KEYS.add(name)   # from .env now: a later change to it is taken the same way

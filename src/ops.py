@@ -354,10 +354,11 @@ class PreFlightHealthChecker:
                     notes.append(f"{name} OK")
             except requests.RequestException as e:
                 problems.append(f"{name} unreachable ({type(e).__name__})")
-        from .provider_watch import REACHABLE, upload_post_probe
+        from .provider_watch import REACHABLE, UNREACHABLE, upload_post_probe
         upload = upload_post_probe()   # QF-77: a refused key or an unreachable publisher is said before a run
-        if upload:
-            (notes if upload[0] == REACHABLE else problems).append(upload[1])
+        if upload:   # a dry run publishes nothing: an unreachable publisher is a note there; a refused key is not
+            ok = upload[0] == REACHABLE or (dry_run and upload[0] == UNREACHABLE)
+            (notes if ok else problems).append(upload[1])
         if problems:
             return False, "; ".join(problems)
         return True, "; ".join(notes) or "Live services answered"

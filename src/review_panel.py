@@ -647,7 +647,10 @@ class ReviewPanel:
         kept = [_plain(payload[k]) for k in V2_NOTE_KEYS
                 if payload.get(k) and _plain(payload[k]) and not (voice_flag and k == "voice_note")]
         chip = [n for n in kept if voice_flag and SENSITIVE_CHIP in n]
-        notes = ([voice_flag] if voice_flag else []) + chip + found + [n for n in kept if n not in chip]
+        from .provider_watch import voice_change_line
+        change = voice_change_line(payload.get("voice_provider_review"))   # QF-77: own line, never cut for room
+        notes = ([voice_flag] if voice_flag else []) + ([change] if change else []) + chip + found + [
+            n for n in kept if n not in chip]
         if not release or not release.get("checks"):
             lede = "⚠️ <b>Release gate not run yet</b>"
         elif stop:

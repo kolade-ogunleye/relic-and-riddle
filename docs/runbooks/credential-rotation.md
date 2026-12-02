@@ -14,7 +14,11 @@ changed a key in `.env` and wants to know when it takes effect.
 - When the key is taken in, the **🔑 Now in use** info notice names it, never its value.
 - A key set in the host's real environment always wins over `.env` and is never replaced.
 - Every other key is read once at start: it needs a restart.
-- A run's worker reads `.env` again each time it starts.
+- On production, the daemon starts each run's worker with its own environment, so a worker never reads `.env`
+  again: a changed key that is not live needs a restart there too. Only the development bot's workers
+  (`python main.py bot`) read `.env` again each time they start.
+- If `.env` sets a key twice, the first line counts, at start and every two minutes alike. Start-up's notice
+  names the duplicate; delete the extra line.
 
 **Check.**
 

@@ -1788,8 +1788,8 @@ class PipelineCoordinator:
 
     def _note_voice_provider(self, run_id: str, payload: dict[str, Any], provider: str) -> None:
         """QF-77: records the narrator provider on the payload and, when it differs from the latest real
-        publication's, a `voice_provider_review` the card's voice note says and auto-approval honours. A publication
-        from before the record (no `voice_provider`) is no change."""
+        publication's, a `voice_provider_review` the review card says on its own line and auto-approval honours. A
+        publication from before the record (no `voice_provider`) is no change."""
         from src.provider_watch import voice_provider_change
         payload["voice_provider"] = provider
         try:
@@ -1797,10 +1797,8 @@ class PipelineCoordinator:
         except Exception as e:  # noqa: BLE001 - a lookup failure is no evidence of a change
             log.debug("Voice provider comparison failed: %s", e)
             change = None
-        if change:
+        if change:   # its own card line (never inside voice_note, which the QF-127 overclaim line replaces)
             payload["voice_provider_review"] = change
-            payload["voice_note"] = (payload.get("voice_note", "") + "\n⚠️ Listen before approving: the "
-                                     f"narrator changed from {change['previous'].title()} to {change['current'].title()}.")
         else:
             payload.pop("voice_provider_review", None)
 
@@ -1816,7 +1814,8 @@ class PipelineCoordinator:
         why = auto_approve_refusal(payload, scenes)
         change = (payload or {}).get("voice_provider_review")
         if not why and change:   # QF-77: a new narrator is heard by the operator before it posts
-            why = f"the narrator changed from {change.get('previous')} to {change.get('current')}"
+            from src.provider_watch import voice_name
+            why = f"the narrator changed from {voice_name(change.get('previous'))} to {voice_name(change.get('current'))}"
         if not why:
             return True
         log.warning("%s: %s; sent for review instead.", run_id, why)
@@ -7729,6 +7728,9 @@ def main(argv=None) -> int:
         scheduler.add_job(weekly_model_check, CronTrigger(day_of_week="thu", hour=hb_hour, minute=hb_minute,
                                                           timezone=TIMEZONE), max_instances=1, coalesce=True,
                           misfire_grace_time=3600)
+        from src.provider_watch import model_check_due
+        if model_check_due(coordinator.db):   # the daemon was down across the weekly slot: catch up once now
+            scheduler.add_job(weekly_model_check, next_run_time=datetime.now(UTC))
 
         review_waits: set = set()  # runs this process is waiting on (the sweep must not start a second)
 

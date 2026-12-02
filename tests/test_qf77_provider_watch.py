@@ -34,9 +34,13 @@ class _Http:
 
 @pytest.fixture
 def upload_post(monkeypatch):
+    """Upload-Post configured with fake values; the retry's pause is recorded, never slept (the list it returns)."""
     monkeypatch.setattr(config, "UPLOAD_POST_API_KEY", "up-fake-key")
     monkeypatch.setattr(config, "UPLOAD_POST_USER", "fake_profile")
     monkeypatch.setattr(config, "UPLOAD_POST_BASE_URL", "https://upload.example/api")
+    paused = []
+    monkeypatch.setattr(provider_watch, "_sleep", paused.append)
+    return paused
 
 
 PROFILE = {"success": True, "profile": {"username": "fake_profile", "social_accounts": {}}}
@@ -69,13 +73,49 @@ def test_upload_post_unreachable_says_why(upload_post, http, words):
     assert status == provider_watch.UNREACHABLE and words in msg and "up-fake-key" not in msg
 
 
+class _Seq(_Http):
+    """Answers each status of `statuses` in turn (a profile body for 200)."""
+
+    def __init__(self, *statuses):
+        super().__init__()
+        self.statuses = list(statuses)
+
+    def get(self, url, **kw):
+        self.asked.append(url)
+        status = self.statuses.pop(0)
+        if isinstance(status, Exception):
+            raise status
+        return types.SimpleNamespace(status_code=status, json=lambda: PROFILE if status == 200 else {})
+
+
+@pytest.mark.parametrize("first", [503, 429, requests.Timeout()])
+def test_a_passing_unreachable_answer_is_asked_once_more(upload_post, first):
+    http = _Seq(first, 200)
+    status, _ = provider_watch.upload_post_probe(http)
+    assert status == provider_watch.REACHABLE and len(http.asked) == 2
+    assert len(upload_post) == 1 and 5 <= upload_post[0] <= 10   # one pause of 5 to 10 s between the two
+
+
+def test_a_lasting_unreachable_answer_is_asked_twice_then_said(upload_post):
+    http = _Seq(503, 502)
+    status, msg = provider_watch.upload_post_probe(http)
+    assert status == provider_watch.UNREACHABLE and "HTTP 502" in msg and len(http.asked) == 2
+
+
+@pytest.mark.parametrize("code", [401, 403, 404])
+def test_a_refused_key_is_never_retried(upload_post, code):
+    http = _Seq(code, 200)
+    status, _ = provider_watch.upload_post_probe(http)
+    assert status == provider_watch.AUTH_FAILED and len(http.asked) == 1 and upload_post == []
+
+
 def test_upload_post_not_configured_is_not_probed(monkeypatch):
     monkeypatch.setattr(config, "UPLOAD_POST_API_KEY", "")
     http = _Http(200, PROFILE)
     assert provider_watch.upload_post_probe(http) is None and http.asked == []
 
 
-def _preflight(monkeypatch, upload_status, upload_body=PROFILE):
+def _preflight(monkeypatch, upload_status, upload_body=PROFILE, dry_run=False):
     """The live pre-flight with Azure on a declared paid tier answering 200, Gemini answering 200, and Upload-Post
     answering `upload_status` (all stand-ins)."""
     from src.ops import PreFlightHealthChecker
@@ -89,7 +129,7 @@ def _preflight(monkeypatch, upload_status, upload_body=PROFILE):
         return types.SimpleNamespace(status_code=200, json=dict)
     monkeypatch.setattr(requests, "get", get)
     monkeypatch.setattr(requests, "post", lambda url, **kw: types.SimpleNamespace(status_code=200, json=dict))
-    return PreFlightHealthChecker().probe_live_services()
+    return PreFlightHealthChecker().probe_live_services(dry_run=dry_run)
 
 
 def test_preflight_passes_with_upload_post_reachable(upload_post, monkeypatch):
@@ -104,24 +144,36 @@ def test_preflight_fails_on_a_refused_upload_post_key(upload_post, monkeypatch):
 
 def test_preflight_fails_when_upload_post_is_unreachable(upload_post, monkeypatch):
     ok, msg = _preflight(monkeypatch, 502, {})
-    assert not ok and "Upload-Post did not answer (HTTP 502)" in msg
+    assert not ok and "Upload-Post did not answer (HTTP 502)" in msg and len(upload_post) == 1   # after its retry
+
+
+def test_a_dry_runs_preflight_notes_an_unreachable_upload_post(upload_post, monkeypatch):
+    ok, msg = _preflight(monkeypatch, 502, {}, dry_run=True)   # a dry run publishes nothing
+    assert ok and "Upload-Post did not answer (HTTP 502)" in msg
+
+
+def test_a_dry_runs_preflight_still_fails_on_a_refused_upload_post_key(upload_post, monkeypatch):
+    ok, msg = _preflight(monkeypatch, 401, dry_run=True)
+    assert not ok and "Upload-Post rejected the API key (HTTP 401)" in msg
 
 
 # ------------------------------------------------------------------ 2. weekly Gemini model-id check
 
 
 class _Models:
-    """Gemini models.get stand-in: ids in `served` answer 200, `refused` keys 403, the rest 404; `down` raises."""
+    """Gemini models.get stand-in: ids in `served` answer 200, `refused` keys `refused_code`, the rest 404; `down`
+    raises."""
 
-    def __init__(self, served, refused=(), down=False):
+    def __init__(self, served, refused=(), down=False, refused_code=403):
         self.served, self.refused, self.down, self.asked = set(served), set(refused), down, []
+        self.refused_code = refused_code
 
     def get(self, url, headers=None, **kw):
         self.asked.append(url)
         if self.down:
             raise requests.ConnectionError()
         if headers.get("x-goog-api-key") in self.refused:
-            return types.SimpleNamespace(status_code=403)
+            return types.SimpleNamespace(status_code=self.refused_code)
         model = url.rsplit("/", 1)[-1]
         return types.SimpleNamespace(status_code=200 if model in self.served else 404)
 
@@ -199,6 +251,50 @@ def test_a_refused_key_is_said(models):
     db, bot = _Db(), _Bot()
     lines = provider_watch.notify_models(db, bot, _Models(ALL, refused={"g-paid"}))
     assert lines == ["GEMINI_API_KEY was refused when checking gemini-paid (HTTP 403)"]
+
+
+def test_a_key_answered_400_is_refused_not_a_retired_model(models):
+    # Gemini answers an invalid or deleted key with HTTP 400 (API_KEY_INVALID); an unknown id is 404
+    lines = provider_watch.notify_models(_Db(), _Bot(), _Models(ALL, refused={"g-paid"}, refused_code=400))
+    assert lines == ["GEMINI_API_KEY was refused when checking gemini-paid (HTTP 400)"]
+
+
+def test_a_new_problem_relists_every_lasting_one(models):
+    db, bot = _Db(), _Bot()
+    provider_watch.notify_models(db, bot, _Models(ALL - {"gemini-checker"}))
+    lines = provider_watch.notify_models(db, bot, _Models(ALL - {"gemini-checker", "gemini-paid"}))
+    assert len(lines) == 1 and "gemini-paid" in lines[0]          # the new one, returned
+    text = bot.said[-1][0]   # the clean chat replaces the open notice in place: it must still name the first
+    assert "gemini-checker" in text and "🆕 gemini-paid" in text and "🆕 gemini-checker" not in text
+    assert provider_watch.notify_models(db, bot, _Models(ALL - {"gemini-checker", "gemini-paid"})) == []
+    assert len(bot.said) == 2
+
+
+def test_the_weekly_check_is_due_when_never_answered_or_over_a_week_old(models):
+    from datetime import UTC, datetime, timedelta
+    db, bot = _Db(), _Bot()
+    assert provider_watch.model_check_due(db)                                     # never checked
+    provider_watch.notify_models(db, bot, _Models(ALL, down=True))
+    assert provider_watch.model_check_due(db)                                     # no answer is no check
+    provider_watch.notify_models(db, bot, _Models(ALL))
+    assert not provider_watch.model_check_due(db)
+    now = datetime.now(UTC)
+    assert not provider_watch.model_check_due(db, now + timedelta(days=6))
+    assert provider_watch.model_check_due(db, now + timedelta(days=8))            # down across the slot
+    db.settings[provider_watch.MODEL_CHECKED_KEY] = "garbage"
+    assert provider_watch.model_check_due(db)
+    assert provider_watch.model_check_due(types.SimpleNamespace()) is False   # unreadable: never breaks a start
+
+
+def test_the_daemon_catches_up_a_missed_weekly_check_at_start():
+    import inspect
+
+    import main
+    source = inspect.getsource(main)
+    at = source.index("scheduler.add_job(weekly_model_check, CronTrigger(")
+    block = source[at:at + 700]
+    assert "if model_check_due(coordinator.db):" in block
+    assert "scheduler.add_job(weekly_model_check, next_run_time=datetime.now(UTC))" in block
 
 
 def test_an_undelivered_notice_is_tried_again(models):
@@ -279,6 +375,20 @@ def test_a_key_from_the_real_environment_is_never_replaced(env_file, monkeypatch
     assert getattr(config, KEY) == "old-fake-value"
 
 
+def test_a_duplicated_key_reads_as_start_up_reads_it_with_no_flip_flop(tmp_path, monkeypatch):
+    import os
+    path = tmp_path / ".env"
+    path.write_text(f"{KEY}=fake-first\n{KEY}=fake-second\n", encoding="utf-8")
+    at_start = config.read_env_file(path)[KEY]          # what the daemon started with (the first line counts)
+    assert at_start == "fake-first"
+    monkeypatch.setattr(config, KEY, at_start)
+    monkeypatch.setattr(config, "ENV_FILE_KEYS", {KEY})
+    monkeypatch.setenv(KEY, at_start)
+    for _ in range(3):   # idle ticks: nothing to take, no "Now in use" notice
+        assert env_sync.pick_up_credentials(path, idle=lambda: True) == []
+    assert getattr(config, KEY) == "fake-first" and os.environ[KEY] == "fake-first"
+
+
 def test_leases_held_reads_the_daemon_leases(db):
     import main
     assert main.leases_held(db) == []
@@ -353,10 +463,66 @@ def test_the_run_payload_and_auto_approve_follow_the_flag(db, previous, flagged)
     main.PipelineCoordinator._note_voice_provider(me, "new", payload, "elevenlabs")
     assert payload["voice_provider"] == "elevenlabs"
     assert ("voice_provider_review" in payload) is flagged
-    assert ("Listen before approving" in payload["voice_note"]) is flagged
+    assert payload["voice_note"] == "🎙️ Voice: Elevenlabs (🟢 Commercially Licensed)"   # never appended to
     allowed = main.PipelineCoordinator._auto_approve_allowed(me, "new", payload, True)
     assert allowed is (not flagged)
     if flagged:
-        assert "narrator changed from azure to elevenlabs" in alerts[0] and "Listen to the voiceover" in alerts[0]
+        assert "narrator changed from Azure Speech to ElevenLabs" in alerts[0] and "Listen to the voiceover" in alerts[0]
     else:
         assert alerts == []
+
+
+# ------------------------------------------------------------------ 5. the change line on every review surface
+
+CHANGE = {"previous": "azure", "current": "elevenlabs"}
+CHANGE_LINE = "Listen before approving:</b> the narrator changed from Azure Speech to ElevenLabs."
+
+
+def test_the_change_line_uses_display_names():
+    assert provider_watch.voice_change_line(CHANGE) == ("⚠️ Listen before approving: the narrator changed from "
+                                                        "Azure Speech to ElevenLabs.")
+    assert provider_watch.voice_change_line(None) == "" and provider_watch.voice_change_line({}) == ""
+    assert provider_watch.voice_name("edge-tts") == "Edge TTS" and provider_watch.voice_name("other") == "Other"
+
+
+@pytest.mark.parametrize("voice", [{"provider": "azure", "licensed": True},          # the QF-127 overclaim shown
+                                   {"provider": "elevenlabs", "licensed": True}])    # the saved voice note shown
+def test_the_live_card_shows_the_change_line_whatever_the_voice_line(db, tmp_path, monkeypatch, voice):
+    from src.telegram_bot import TelegramApprovalBot
+    from tests.test_qf127_voice_licence_gate import FLAG, old_master
+    payload = old_master(db, tmp_path, monkeypatch, voice)
+    payload["voice_provider_review"] = CHANGE
+    card = TelegramApprovalBot.format_card_text(payload, "r1")
+    assert CHANGE_LINE in card and card.count("Listen before approving") == 1
+    assert (FLAG in card) is (voice["provider"] == "azure")
+
+
+def test_the_v2_findings_keep_the_change_line_beside_the_overclaim(db, tmp_path, monkeypatch):
+    from src.voice_licence import overclaim_flag
+    from tests.test_ui02_receipt_and_v2_card import fixture_run, offline_bot
+    monkeypatch.setattr(config, "TELEGRAM_CARDS_V2", True)
+    bot, _ = offline_bot(db, monkeypatch)
+    root, payload, report = fixture_run(db, tmp_path, monkeypatch)
+    payload["voice_provider_review"] = CHANGE
+    blocks = bot._v2_review_plan(root.name, payload, report, root)["blocks"]
+    findings = next(b for b in blocks if b.get("summary", "").startswith("🔎 Findings"))
+    said = [item["blocks"][0]["text"] for item in findings["blocks"][0]["items"]]
+    flag = overclaim_flag({"provider": "azure", "licensed": True})
+    assert flag in said and provider_watch.voice_change_line(CHANGE) in said   # the real run is an Azure overclaim
+
+
+def test_the_review_panel_keeps_the_change_line_beside_the_overclaim(db, tmp_path, monkeypatch):
+    from tests import test_ui01e_review_panel as panel
+    from tests.test_qf127_voice_licence_gate import panel_review
+    made = panel.a_review
+
+    def with_change(db, tmp_path, monkeypatch, run_id, **kw):   # the run's saved payload, as the voice stage leaves it
+        root, payload = made(db, tmp_path, monkeypatch, run_id, **kw)
+        payload["voice_provider_review"] = CHANGE
+        db.update_run(run_id, "pending_approval", script_payload=payload)
+        return root, payload
+    monkeypatch.setattr(panel, "a_review", with_change)
+    text, _, _ = panel_review(db, tmp_path, monkeypatch, None)   # the real run: an Azure take saved as licensed
+    notes = text.split("Notes to check", 1)[1].split("• ")
+    assert "Voice not commercially licensed" in text
+    assert notes[2].startswith("⚠️ Listen before approving: the narrator changed from Azure Speech to ElevenLabs.")

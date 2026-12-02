@@ -1,7 +1,7 @@
 # Runbook: narrator provider changed
 
-**Symptom.** A review card's voice note ends with `⚠️ Listen before approving: the narrator changed from <A> to
-<B>.` With the auto-approve flag set, a Needs-you notice, **Auto-approve refused**, says the same, and the run waits
+**Symptom.** A review card shows its own line, right after the voice line, `⚠️ Listen before approving: the
+narrator changed from <A> to <B>.` (for example, from Azure Speech to ElevenLabs). With the auto-approve flag set, a Needs-you notice, **Auto-approve refused**, says the same, and the run waits
 for review.
 
 **Why.** Each run records its narrator provider (`voice_provider` in the run's payload). The run is compared with

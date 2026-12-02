@@ -8,7 +8,9 @@
 - `Upload-Post unreachable (<error>)`, `did not answer (HTTP 5xx)` or `gave an answer that is not a profile`:
   no usable answer from Upload-Post.
 
-A failing probe stops the run before anything is spent. Nothing was uploaded.
+An unreachable answer is asked once more after a few seconds; a refused key (401, 403 or 404) is not. A real run's
+failing probe stops the run before anything is spent; nothing was uploaded. A dry run publishes nothing, so for it
+an unreachable Upload-Post is only a note, while a refused key still stops it.
 
 **Check.**
 

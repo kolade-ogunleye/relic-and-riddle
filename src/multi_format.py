@@ -2739,6 +2739,14 @@ class MultiFormatGenerator:
             steps = brand_system.role_sizes("figure", "carousel", cw_)
             steps = steps[min(len(steps) - 1, max(0, round((1.0 - scale) / 0.08))):]
             halves = [h for h in split_balanced(unit) if h] if unit and len(unit.split()) > 1 else []
+            # captype round 5 (F4): a referent of two words or more is its own bone lockup AFTER the unit, and the
+            # unit (the accent run) keeps the unit's size beside the number (0.42, the hedge's size). Round 4 set the
+            # unit inside the referent's lockup at 0.3: the accent run fell from 126 to 88 px on the Gol Gumbaz
+            # Facebook slide, and an accent run that small does not keep 4.5:1 through the platform re-encode where
+            # the palette's accent is short of the encode bar on the ink (second-colours: 7.56 delivered, 4.37 after).
+            ref_halves = ([h for h in split_balanced(referent) if h]
+                          if unit_g and referent and not tail and len(referent.split()) > 1 else [])
+            ref_font = None
 
             def unit_font(step_: float, ratio: float):
                 """round 3 (F5): the unit's font is the figure role's declared unit size, checked at every draw"""
@@ -2751,6 +2759,12 @@ class MultiFormatGenerator:
                 if d.textlength(num, font=f_num) + (px(18) + d.textlength(unit, font=f_unit) if unit else 0) <= width:
                     fs, fu = f_num, f_unit
                     break
+                if ref_halves:
+                    f_ref = unit_font(step, 0.3)
+                    if d.textlength(num, font=f_num) + px(18) + d.textlength(unit_g, font=f_unit) + px(22) + max(
+                            d.textlength(h, font=f_ref) for h in ref_halves) <= width:
+                        fs, fu, stacked, ref_font = f_num, f_unit, ref_halves, f_ref
+                        break
                 if halves:
                     # A long unit ("MILLION YEARS AGO") is set as a two-line lockup beside the figure, its foot on the
                     # figure's baseline, rather than shrinking the figure or adding a row under it (round 3).
@@ -2802,7 +2816,15 @@ class MultiFormatGenerator:
                     rows.append({"name": "stat", "text": text_, "font": fu, "y": yy, "x": x,
                                  "fill": gold if is_gold else brand.BONE, "part": "unit" if is_gold else "tail"})
                     x += int(d.textlength(text_ + " ", font=fu))
-            if unit and stacked:
+            if unit and stacked and ref_font is not None:
+                ux = int(d.textlength(num, font=fs)) + px(18)
+                unit_rows(unit_g, ux, y, 0)
+                ux += int(d.textlength(unit_g, font=fu)) + px(22)
+                step = round(cap_height(ref_font) * 1.25)
+                for j, half in enumerate(stacked):
+                    rows.append({"name": "stat", "text": half, "font": ref_font, "x": ux, "fill": brand.BONE,
+                                 "y": y - (len(stacked) - 1 - j) * step, "part": "tail"})
+            elif unit and stacked:
                 ux = int(d.textlength(num, font=fs)) + px(22)
                 step = round(cap_height(fu) * 1.25)
                 done = 0

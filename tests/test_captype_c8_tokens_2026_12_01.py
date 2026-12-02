@@ -241,3 +241,23 @@ def test_a_balanced_cover_stack_stands():
     d = ImageDraw.Draw(Image.new("RGB", (8, 8)))
     out, rec = cd._lockup(d, {"line1": "THE VANISHED", "line2": "AMBER ROOM"}, 912, 120)
     assert "best_balance" not in rec and rec.get("form") is None
+
+
+# ------------------------------------------------------------------ round 5 (lander rulings on round 4, F4)
+@pytest.mark.parametrize("scale", [1.0, 0.92])
+def test_a_referent_sets_after_the_unit_which_keeps_its_size(scale):
+    """F4 (round 5): a referent of two words or more ("EXTERNAL DIAMETER", the body's) is its own bone lockup after
+    the unit; the unit, the accent run, keeps the unit's size beside the number (0.42 of it, the hedge's size), never
+    the lockup's 0.3 (round 4 drew the Gol Gumbaz Facebook unit at 88 px instead of 123)."""
+    rows = _rows(stat="ESTIMATED 144 FT", heading="MASSIVE SCALE", h_spec=(84, 52), scale=scale,
+                 referent="EXTERNAL DIAMETER")
+    stat = [r for r in rows if r["name"] == "stat"]
+    num = next(r for r in stat if r.get("part") == "number")
+    unit = next(r for r in stat if r.get("part") == "unit")
+    tails = [r for r in stat if r.get("part") == "tail"]
+    assert unit["text"] == "FT" and unit["y"] == num["y"]
+    assert unit["font"].size == pytest.approx(num["font"].size * 0.42, rel=0.02)
+    assert [r["text"] for r in tails] == ["EXTERNAL", "DIAMETER"]
+    assert all(r["fill"] == brand.BONE and r["font"].size < unit["font"].size for r in tails)
+    assert tails[-1]["y"] == num["y"] and min(r["x"] for r in tails) > unit["x"]
+

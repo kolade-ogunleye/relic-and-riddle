@@ -63,7 +63,22 @@ ROW_COST = {"clause": 0.0, "opener": 0.3, "neutral": 0.8, "seam": 0.6, "weak": 2
 # keep-together group or a range at its joiner (seam); then a closed word ending a burst (glue: a burst end is a line
 # end to the viewer); then a one-word burst inside a sentence (oneword); then a one-word row (lone), a phrase parted
 # (weak) and a step under the clip's size (step).
-TIERS = ("unit", "short", "name", "figure", "glue", "name_rows", "seam", "oneword", "lone", "weak", "step")
+# Round 4 (lander ruling on round 3: one-word rows at or below the base's 96, 0 wherever a legal alternative exists;
+# the cycle-8 brief: never a one-word row unless the burst is one word): a one-word row ranks above a name across rows,
+# a seam cut and a one-word burst, so a word that must stand alone stands as its own burst. Measured on the 37 dev
+# runs (fast.py, round 4): a word alone, as a row or a burst, cannot fall under about 135 while the closed-word burst
+# ends stay at 8 (the lone tier merged with the one-word burst tier gives 138), so the one-word rows go 138 -> 94 and
+# the one-word bursts 1 -> 44 (words alone 139 -> 138). config.CAPTION_WORD_ALONE "row" keeps round 3's order.
+TIERS_BURST_ALONE = ("unit", "short", "name", "figure", "glue", "lone", "name_rows", "seam", "oneword", "weak", "step")
+TIERS_ROW_ALONE = ("unit", "short", "name", "figure", "glue", "name_rows", "seam", "oneword", "lone", "weak", "step")
+
+
+def _tiers() -> tuple[str, ...]:
+    from . import config
+    return TIERS_ROW_ALONE if getattr(config, "CAPTION_WORD_ALONE", "burst") == "row" else TIERS_BURST_ALONE
+
+
+TIERS = _tiers()
 BOND_TIER = {"unit": "unit", "name": "name", "key_term": "name", "figure": "figure", "hedge": "figure",
              "claim": "figure", "keep_together": "seam", "atomic": "seam", "range_seam": "seam"}
 COST_WIDE_LENGTH = 0.35    # 16:9: per word away from CAPTION_WIDE_TARGET_WORDS
@@ -118,8 +133,17 @@ def _hedge_row(shown: list[str], k: int) -> bool:
     if not 2 <= k < len(shown) or not vc.HYPHEN_MEASURE.match(shown[k].strip("\"'“”‘’()[]")):
         return False
     words = {w for h in vc.HEDGE_PHRASES for w in h}
-    lead = 1 if (vc._bare(shown[0]) in vc._ARTICLES or vc._is_preposition(shown[0])) and vc._norm(shown[1]) in words else 0
-    return not any(vc._norm(w) not in words or vc._ends_clause(w) for w in shown[lead:k]) and not vc._ends_clause(shown[0])
+    # the hedge's lead-in: an article, a preposition, or a preposition and its article (round 4, the Gol hook's
+    # ACROSS AN ESTIMATED / 144-FOOT MASONRY: the hedge row whole, never ESTIMATED | 144-FOOT across bursts)
+    lead = 0
+    if vc._is_preposition(shown[0]) and len(shown) > 2 and vc._bare(shown[1]) in vc._ARTICLES:
+        lead = 2
+    elif vc._bare(shown[0]) in vc._ARTICLES or vc._is_preposition(shown[0]):
+        lead = 1
+    if lead and not (lead < k and vc._norm(shown[lead]) in words):
+        lead = 0
+    return not any(vc._norm(w) not in words or vc._ends_clause(w) for w in shown[lead:k]) and not any(
+        vc._ends_clause(w) for w in shown[:lead + 1])
 
 
 def boundary_classes(words: list[Any], emphasis: list[str] | None = None) -> list[tuple[int, str]]:
@@ -509,11 +533,17 @@ def clip_size_pick(trials: list[Trial]) -> Trial:
     bursts, the larger on a tie."""
     vc = _vc()
     step = TIERS.index("step")
+    # round 4 (pinned cases: DIVERS FOUND / THE HAL | SAFLIENI HYPOGEUM, a name parted, and WHERE THE | PHARAOHS
+    # REST, a closed-word burst end, both to keep 80 px): the gate and bond tiers down to a closed-word burst end (a
+    # unit or name parted, a burst under the dwell, a figure from its hedge, ruling F3's closed end "0 wherever a legal
+    # alternative exists") are never traded for size: a rung qualifies only with the fewest of them any rung reaches
+    gate = TIERS.index("glue") + 1
+    least = min(t.total[:gate] for t in trials)
     for t in trials:   # CAPTION_LADDER order: the largest first
-        if t.total[step] <= vc.CAPTION_FORCED_RUNG_MAX and t.cuts and (
+        if t.total[:gate] == least and t.total[step] <= vc.CAPTION_FORCED_RUNG_MAX and t.cuts and (
                 1 - t.faulted / len(t.cuts) >= vc.CAPTION_CLIP_MAJORITY - 1e-9):
             return t
-    return min(trials, key=lambda t: (t.faulted, t.total[step] > vc.CAPTION_FORCED_RUNG_MAX, -t.size))
+    return min(trials, key=lambda t: (t.total[:gate], t.faulted, t.total[step] > vc.CAPTION_FORCED_RUNG_MAX, -t.size))
 
 
 def construct(words: list[dict[str, Any]], emphasis: list[str] | None = None,

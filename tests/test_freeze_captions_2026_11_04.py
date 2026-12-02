@@ -1459,12 +1459,27 @@ def test_under_the_rashtrakuta_dynasty_breaks_before_the_article():
     phrases = caption_phrases(words)
     # QF-87 (decision QF-24/QF-87 layout, 2026-11-09): one burst on two lines at the bond floor, its first line
     # never ending on the article (was UNDER | THE RASHTRAKUTA DYNASTY on one line each)
-    assert _texts(phrases) == ["UNDER THE RASHTRAKUTA DYNASTY"]
-    k, size = vc.reel_caption_lines(phrases[0])
-    assert size == vc._caption_fit_size(phrases[0]) == CAPTION_BOND_MIN_SIZE
-    shown = vc._phrase_words(phrases[0])
-    assert shown[k - 1].lower() != "the"
-    assert all(round(vc._caption_ink_width(part, size)) <= 640 for part in (shown[:k], shown[k:]))
+    # freeze cycle 8 round 4 (restated; lander ruling on captype round 3: a name across rows never sits beside a word
+    # alone): UNDER THE RASHTRAKUTA / DYNASTY is that form (DYNASTY alone on its row), so the four words alone, with
+    # nothing around them, set as UNDER THE RASHTRAKUTA | DYNASTY, recorded as a parted name; in a narration the name
+    # takes the next words on its row (the names narration: UNDER THE RASHTRAKUTA / DYNASTY, SCULPTORS CUT). The rule
+    # this pin held stays: no burst or row ends on the article, and UNDER THE never stands alone
+    from src import caption_construct as cc
+    forms = vc.clip_forms()
+    for p in phrases:
+        raw = tuple(w["word"] for w in p)
+        assert vc._bare(raw[-1]) != "the" and " ".join(raw).lower() != "under the", _texts(phrases)
+        form = forms.get(raw)
+        if form and form[0] == "two":
+            assert vc._bare(raw[form[1] - 1]) != "the" and form[1] not in (1, len(raw) - 1), (raw, form)
+    rec = cc.construct(words)[2]
+    assert any(e["bond"] == "name" for e in rec["parted"]) or _texts(phrases) == ["UNDER THE RASHTRAKUTA DYNASTY"]
+    for p in phrases:   # every row it draws inside the 640 px ink budget
+        raw = tuple(w["word"] for w in p)
+        form = forms.get(raw) or ("one", 0, CAPTION_BOND_MIN_SIZE)
+        shown = vc._phrase_words(list(raw))
+        parts = (shown[:form[1]], shown[form[1]:]) if form[0] == "two" else (shown,)
+        assert all(round(vc._caption_ink_width(part, form[2])) <= 640 for part in parts), (raw, form)
 
 
 @pytest.mark.cycle7_captions

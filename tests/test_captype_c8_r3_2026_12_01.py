@@ -26,6 +26,10 @@ CORPUS = ROOT / "tests" / "fixtures" / "captype_c8_r3" / "dev_runs_words.json"
 # (round 2: 14; round 3: 8). The review's own word list counts the same bursts 6 at base, 12 at round 2, 5 at round 3.
 BASE_CLOSED_BURST_ENDS = 12
 BASE_ONE_WORD_BURSTS = 12
+# Round 4 (lander ruling on round 3): one-word rows at or below the base's 96 (round 3: 138), each recorded with
+# why_kept; words standing alone (rows plus one-word bursts) at or below round 3's 139.
+BASE_ONE_WORD_ROWS = 96
+ROUND3_WORDS_ALONE = 139
 
 
 @lru_cache(maxsize=1)
@@ -127,8 +131,14 @@ def test_closed_word_burst_ends_stay_within_the_base_and_are_recorded():
     assert unrecorded == []
 
 
-def test_one_word_bursts_stay_within_the_base_and_are_recorded():
-    """F3: one-word bursts inside a sentence at most the base's 12, each recorded with its reason."""
+def test_one_word_rows_and_bursts_stay_within_the_ruled_counts_and_are_recorded():
+    """F3 restated in round 4 (lander ruling on round 3: one-word rows 96 -> 138 not accepted; the cycle-8 brief:
+    never a one-word row unless the burst is one word). A word that must stand alone stands as its own burst
+    (caption_construct.TIERS_BURST_ALONE): one-word rows at most the base's 96 and each recorded (lone_row); one-word
+    bursts inside a sentence each recorded with its reason; words alone (rows plus bursts) at most round 3's 139.
+    F3's earlier bound (one-word bursts at most the base's 12) cannot hold with it: on these runs a word alone, row or
+    burst, does not fall under about 135 while the closed-word burst ends hold (round-4 README, fast.py), so the
+    bound moved to the words-alone total, recorded for the lander."""
     found, unrecorded = [], []
     for run in RUNS:
         bursts, rec = _delivered(run, False)
@@ -142,8 +152,18 @@ def test_one_word_bursts_stay_within_the_base_and_are_recorded():
                 found.append(f"{run}: {raw[0]}")
                 if raw[0] not in recorded:
                     unrecorded.append(f"{run}: {raw[0]}")
-    assert len(found) <= BASE_ONE_WORD_BURSTS, found
-    assert unrecorded == []
+    rows, rows_unrecorded = 0, []
+    for run in RUNS:
+        bursts, rec = _delivered(run, False)
+        recorded = {e["text"] for e in rec.get("lone_row", [])}
+        for raw, rr, *_ in bursts:
+            lone = sum(len(r) == 1 for r in rr) if len(rr) > 1 else 0
+            rows += lone
+            if lone and " / ".join(" ".join(r) for r in rr) not in recorded:
+                rows_unrecorded.append(f"{run}: {' / '.join(' '.join(r) for r in rr)}")
+    assert rows <= BASE_ONE_WORD_ROWS, rows
+    assert rows + len(found) <= ROUND3_WORDS_ALONE, (rows, len(found))
+    assert unrecorded == [] and rows_unrecorded == [], (unrecorded, rows_unrecorded)
 
 
 def test_when_stays_with_its_clause_on_the_real_amber_run():
@@ -167,6 +187,19 @@ def test_no_name_across_rows_beside_a_word_alone():
     assert bad == []
     bursts = _delivered("run_amber_room_heist_1792801257", False)[0]
     assert any(" ".join(raw).startswith("the Catherine Palace") for raw, *_ in bursts)
+
+
+def test_a_name_too_wide_for_a_row_is_never_set_beside_a_word_alone():
+    """F9 guard, made real in round 4 (lander ruling on round 3: T4 must fail when its rule is reverted; the corpus
+    has no Catherine-form case left to catch). BENEATH CONSTANTINOPLE HIPPODROME: one line is past the budget at
+    66 px, two rows of two words do not exist, so the only two-row forms are a name across rows beside a word alone
+    (BENEATH CONSTANTINOPLE / HIPPODROME) or a closed word alone: the burst has no form, and the programme cuts
+    elsewhere. Any topic: the rule is the form, not the words."""
+    raw = "beneath Constantinople Hippodrome".split()
+    words = [{"word": w, "start": 0.6 * k, "end": 0.6 * k + 0.5} for k, w in enumerate(raw)]
+    run = cc._Run(words, cc.boundary_classes(words), 66)
+    got = run.form(0, len(raw))
+    assert got is None or not (got.tag == "name_rows" and got.lone), got
 
 
 def test_an_acronym_leads_its_name():

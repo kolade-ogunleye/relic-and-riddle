@@ -305,7 +305,17 @@ def test_a_bonded_run_shrinks_rather_than_leave_its_figure_at_80_px(text, run, t
             intervals.setdefault((f[1], f[2]), []).append(
                 re.sub(r"\{[^}]*\}", "", f[9]).replace(CAPTION_HIDDEN, " ").split())
     shown = [[w for part in parts for w in part] for parts in intervals.values()]
-    assert any(" ".join(run.split()) in " ".join(e) for e in shown)
+    # freeze cycle 8 round 4 (restated; lander rulings F1/F2 on captype c8, accepted in round 3): the ranked tiers put
+    # the dwell above a hedge (unit > dwell > name > hedge). At this pin's 0.3 s a word THEY REMOVED alone is under
+    # 0.8 s and no row holds THEY REMOVED AN ESTIMATED or AN ESTIMATED 200,000 TONS, so the hedge may leave its figure
+    # (THEY REMOVED / AN ESTIMATED | 200,000 TONS / OF ROCK), recorded as a parted bond; the figure never leaves its
+    # unit, and the run is whole wherever the dwell allows it
+    figure_unit = " ".join(run.split()[-2:])
+    assert any(figure_unit in " ".join(e) for e in shown)
+    if not any(" ".join(run.split()) in " ".join(e) for e in shown):
+        from src import caption_construct as cc
+        _b, _f, rec = cc.construct(words)
+        assert any(p["class"] in ("hard", "seam") and p["bond"] in ("figure", "hedge") for p in rec["parted"]), rec
 
 
 def test_a_dot_env_left_at_72_px_is_warned_about():

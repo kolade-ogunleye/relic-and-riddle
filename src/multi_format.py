@@ -2343,7 +2343,7 @@ class MultiFormatGenerator:
         if archetype in cls.PHOTO_VIEW:
             return pf.Window((cw, chh), view=(0, 0, cw, round(chh * cls.PHOTO_VIEW[archetype])), protected=prot,
                              name=f"carousel {archetype}")
-        ph = px(cls.SPLIT_PHOTO_H)
+        ph = px(cls.band_first(archetype, facebook))
         if archetype == "comparison":
             gutter = px(tok("plate.gutter"))
             half = (ph + px(40) - gutter) // 2
@@ -2630,10 +2630,22 @@ class MultiFormatGenerator:
     # The Facebook cover's side inset, design px: the 2:3 hero tile's centre crop starts 90 design px (120 at 1440) in
     # from each side, plus a 45 design px (60) gutter: the text column is x 180-1260 on the 1440 slide (round 4).
     FB_COVER_MARGIN = 135
-    # LF1 (lander ruling on LF1): ONE split height for both copies. The Facebook copy's own 560 (round 2) predates
-    # the one content frame both copies share (lane D cycle 2): its type stands on Instagram's kicker lines, so its
-    # 747 / 927 band positions left 162 canvas px of empty ink between photograph and kicker where Instagram leaves 9
+    # LF1 (lander ruling on LF1): ONE split height for both copies' content slides. The Facebook copy's own 560
+    # (round 2) predates the one content frame both copies share (lane D cycle 2): its type stands on Instagram's
+    # kicker lines, so its 747 / 927 band positions left 162 canvas px of empty ink between photograph and kicker
+    # where Instagram leaves 9.
     SPLIT_PHOTO_H = 675
+    # LF1 review S1-1 (lander ruling, option (a), legibility over one system): the ZONE_LADDER archetypes stand on no
+    # shared kicker line; their stack scales down until it clears the first band position, so at 675 the Facebook
+    # copy's closing question and figure lockup were set up to 32 % smaller than base. On Facebook they keep base's
+    # first position, 560 (747 / 927 canvas at 1440): the ruled exception to two band tops per ratio.
+    SPLIT_PHOTO_H_FB_LADDER = 560
+
+    @classmethod
+    def band_first(cls, archetype: str, facebook: bool) -> int:
+        """The first band position (design px) of a photo-and-ink slide: SPLIT_PHOTO_H, or on Facebook
+        SPLIT_PHOTO_H_FB_LADDER for a ZONE_LADDER archetype (LF1 review S1-1)."""
+        return cls.SPLIT_PHOTO_H_FB_LADDER if facebook and archetype in cls.ZONE_LADDER else cls.SPLIT_PHOTO_H
 
     def _stack(self, im: Image.Image, lay, rows: list[dict[str, Any]], x: int, bottom: int, plates: dict[str, list]):
         """Draws `rows` (each {"name", "text", "font", "fill", "y": its baseline relative to the stack's top,
@@ -3331,8 +3343,7 @@ class MultiFormatGenerator:
         type. LF1: the split takes the deck's second band position too, as a zoned slide does, when its stack starts
         under it (a one-line heading's kicker line), so no split shows an empty ink band above its type. Recorded in lay.meta["zones"] (mode "split")."""
         px = self._px(cw)
-        facebook = bool(getattr(_render_state, "facebook", False))
-        ph = px(self.SPLIT_PHOTO_H)
+        ph = px(self.band_first(archetype, bool(getattr(_render_state, "facebook", False))))
         probe = self._stack_probe(text, cw, chh)
         top = probe()
         zone = {"archetype": archetype, "stack_top": top}
@@ -3362,8 +3373,7 @@ class MultiFormatGenerator:
         subj = sr.frame_subject(photo, (cw, chh))
         rec = {k: subj.rec.get(k) for k in ("source", "confidence", "box")}
         on = sr.share_of(subj, (0, top, cw, chh)) if top < chh else 0.0
-        facebook = bool(getattr(_render_state, "facebook", False))
-        ph = px(self.SPLIT_PHOTO_H)
+        ph = px(self.band_first(archetype, bool(getattr(_render_state, "facebook", False))))
         zone = {"archetype": archetype, "region": rec, "stack_top": top, "stack_on_subject": on}
         if sr.trusted(subj.rec) and on <= sr.CLEAR_MAX:
             zone.update(mode="full_bleed", reason="trusted subject region clear of the stack")

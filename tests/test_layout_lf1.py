@@ -140,3 +140,58 @@ def test_both_copies_put_a_one_line_kicker_at_one_offset_under_its_band_edge(tmp
         _im, lay = _deck_slide(tmp_path / str(fb), "editorial_split", GEN_CARD_ONE, fb)
         offs.append(_top(lay) - lay.meta["zones"]["band_top"])
     assert abs(offs[0] - offs[1]) <= 8
+
+
+# ------------------------------------------- LF1 review S1-1: the Facebook closing question and figure keep base's scale
+LADDER_CARDS = {
+    "colossal_stat": ({"heading": "A FIGURE",
+                       "body": "A massive stone cornice projects outward by 11.5 feet over the gallery below."}, ""),
+    "debate": ({"heading": "Was the whispering gallery an accident of the dome or a design?",
+                "body": "A clap at one side of the gallery returns seven times, and a whisper carries across "
+                        "thirty-eight metres of open air. Which was it built for?"}, "Send this to someone who argues."),
+}
+
+
+def test_the_first_band_position_is_base_s_for_facebook_ladder_archetypes_only():
+    # lander ruling on the LF1 review, option (a): two band positions per archetype family on Facebook
+    from src.multi_format import MultiFormatGenerator as G
+    for arch in G.ZONE_LADDER:
+        assert G.band_first(arch, True) == G.SPLIT_PHOTO_H_FB_LADDER == 560
+        assert G.band_first(arch, False) == G.SPLIT_PHOTO_H
+    for arch in ("editorial_split", "blueprint", "comparison", "immersive", "cover"):
+        assert G.band_first(arch, True) == G.band_first(arch, False) == G.SPLIT_PHOTO_H
+
+
+def test_a_facebook_closing_question_or_figure_is_not_scaled_below_base(tmp_path):
+    # LF1 review S1-1: at 675 the Facebook debate and figure stacks that cleared base's 747 but not 900 took their
+    # scale ladder (Richat s05 figure -32 %, Nazca and Gol Gumbaz s07 -8 %). Each stack below clears 747 at full
+    # scale and reaches above 900: the Facebook copy draws it at full scale, every element at least Instagram's size
+    from src.multi_format import MultiFormatGenerator as G
+    px = G._px(1440)
+    for arch, (card, share) in LADDER_CARDS.items():
+        drawn = {}
+        for fb in (False, True):
+            d = tmp_path / f"{arch}{fb}"
+            d.mkdir()
+            sr.clear_cache()
+            p = _photo(d)
+            _im, lay = G()._render_carousel_slide(arch, p, p, card, 6, 7, {}, share, fb, subject="SUBJECT")
+            drawn[fb] = ({e["name"]: e["box"][3] - e["box"][1] for e in lay.elements if e.get("box")},
+                         lay.meta["zones"])
+        z = drawn[True][1]
+        assert z["band_top"] == px(G.SPLIT_PHOTO_H_FB_LADDER) and z["fallback"] is None, arch
+        assert not z.get("stack_ladder"), arch
+        assert drawn[False][1].get("stack_ladder") or drawn[False][1]["fallback"], arch   # the card bites at 675
+        for name, h in drawn[False][0].items():
+            if name != "header_brand":
+                assert drawn[True][0][name] >= h, (arch, name)
+
+
+def test_the_pickers_facebook_interior_window_protects_no_masthead_box():
+    # LF1 fix 2b (review S3-1: its revert failed no test). Not redundant with 2a: 2a is the renderer's state (a
+    # Facebook interior slide draws no masthead); 2b is the photo pickers' question (_slide_unfit asks photo_window),
+    # which would otherwise judge a photograph unfit for the Facebook copy over a mark that copy never draws
+    from src.multi_format import MultiFormatGenerator as G
+    for arch in ("cover", "immersive", "comparison", "blueprint", "colossal_stat", "debate", "editorial_split"):
+        assert G.photo_window(arch, False).protected, arch
+        assert bool(G.photo_window(arch, True).protected) == (arch == "cover"), arch

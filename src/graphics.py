@@ -7046,9 +7046,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         # reaches polar latitudes is framed closer the same way (Bamburgh 9:16
         # dropped UNITED KINGDOM from a fill that holds it one step closer).
         big_fill = int(np.count_nonzero(home_f)) >= HOME_ZOOM_FILL_PX * k * k
-        # (maps16 round 7a, R2: a name kept out by the site-name disc is withheld by ruling, never reframed)
-        if spot is None and not disc and not home_pan and zoom * HOME_ZOOM_STEP >= HOME_ZOOM_MIN and not area \
-                and big_fill:
+        if spot is None and not home_pan and zoom * HOME_ZOOM_STEP >= HOME_ZOOM_MIN and not area and big_fill:
             # round 16 (review 1: Luxembourg's 250 x 420 px fill held no name beside LUXEMBOURG CITY, a regression
             # against HEAD): a fill large enough to be a country, not a speck, that holds its name nowhere is drawn
             # closer (HOME_ZOOM_STEP a time, to HOME_ZOOM_MIN) before the name is dropped
@@ -7056,7 +7054,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             return _render_map(place, out, width, height, narration, open_sea, home_entity=home, resolved=True,
                                zoom=zoom * HOME_ZOOM_STEP, home_reason=home_reason, marker_policy=style,
                                view_shift=view_shift, pan_zoom=zoom if pan_zoom is None else pan_zoom)
-        if spot is None and not disc and not area and big_fill and home_pan < len(HOME_PANS):
+        if spot is None and not area and big_fill and home_pan < len(HOME_PANS):
             # lander review of c2ec4035 (Bamburgh 9:16: UNITED KINGDOM was held only by panning the site to x 0.875):
             # where no span holds the home's name, the site is panned toward the edge of the middle third of the
             # content box, away from the home's ground (across, down or up, then both), at the first span; never

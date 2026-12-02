@@ -3,7 +3,8 @@
 "The site's name is the word nearest its marker" is truth, not restated. When the own-ground longer leader fires
 (round 6b-2, MAP_LEADER_OWN_GROUND_MAX), the country's name keeps out of the disc round the marker whose radius is the
 site name box's nearest distance plus SITE_NAME_DISC_AIR (graphics.site_name_disc) and takes its next legal place
-outside it. With none legal it is withheld with a ledger row (SITE_NAME_DISC_DROP), never reframed."""
+outside it, at every step of the home name's ladder (in its fill, on open water, framed closer, panned, off its
+ground: R3). With none legal at any step it is withheld with a ledger row (SITE_NAME_DISC_DROP)."""
 from omission_ledger import omission_ledger  # noqa: F401  (autouse: renders record into a ledger, as make_all)
 from src import graphics
 from tests.test_map_marker_2026_11_03 import PLACE
@@ -37,7 +38,7 @@ def test_a_smaller_in_fill_name_keeps_out_of_the_disc() -> None:
 def test_with_no_legal_place_outside_the_disc_the_country_name_is_withheld_and_recorded(tmp_path, monkeypatch,
                                                                                          fake_geo, caplog):  # noqa: F811
     """The ruled fallback: a disc no place clears (its air widened past the frame) withholds TURKEY with a ledger row
-    naming the rule, and the map is not reframed (no closer view, no pan). The cycle-7 R3 rule then decides whether the
+    naming the rule (after the ladder's closer and panned views found none either). The cycle-7 R3 rule then decides whether the
     map stands: this one names TURKEY's neighbours, so it is declined (a map naming the neighbours and not the home).
     Revert: site_name_disc returning 0 (the disc never drawn) names TURKEY and fails this."""
     import logging
@@ -54,4 +55,3 @@ def test_with_no_legal_place_outside_the_disc_the_country_name_is_withheld_and_r
     assert "longer leader" in caplog.text          # the own-ground leader fired (the disc's only trigger)
     rows = [r for r in LAST_OMITTED if r["omitted"] == "the home's name TURKEY"]
     assert rows and graphics.SITE_NAME_DISC_DROP in str(rows[0]["reason"]), LAST_OMITTED
-    assert "framed closer" not in caplog.text and "the site panned" not in caplog.text

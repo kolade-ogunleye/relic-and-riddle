@@ -75,3 +75,16 @@ def test_the_three_round_10_cases_are_lead_rows_and_recorded():
 
 def test_a_lead_row_ranks_under_a_closed_burst_end_and_over_every_other_fault():
     assert cc.TIERS.index("glue") < cc.TIERS.index("lead_rows") < cc.TIERS.index("lone")
+
+
+# Lander ruling on round 11a (2026-12-02): lead rows only as the last form fallback, each recorded in
+# construct.lead_rows; the 3 known are the ceiling (guard 3), none on 16:9.
+RULED_LEAD_ROWS = 3
+
+
+@pytest.mark.parametrize("wide", r3.RATIOS)
+def test_lead_rows_stay_at_the_three_ruled_and_are_recorded(wide):
+    rows = [(run, e["text"]) for run in r3.RUNS for e in r3._delivered(run, wide)[1].get("lead_rows", [])]
+    assert len(rows) <= (0 if wide else RULED_LEAD_ROWS) == (0 if wide else 3), rows
+    if not wide:
+        assert sorted(t for _r, t in rows) == sorted(CASES.values()), rows

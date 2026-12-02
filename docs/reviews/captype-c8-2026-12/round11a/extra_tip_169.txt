@@ -1,0 +1,8 @@
+169 {"hedge_burst": 0, "hedge_row_other": 0, "hedge_row_ruled": 0, "figure_split": 0, "late_frame": 0, "unseen": 0, "one_burst_closed": 0, "burst_end_closed_shared": 7}
+burst_end_closed_shared ('run_nazca_lines_runway_paradox_1792961797', 15.72, 'exposing light-colored clay earth beneath', 'Morning')
+burst_end_closed_shared ('run_nazca_lines_runway_paradox_1792961797', 28.2, 'to align trenches that', 'by')
+burst_end_closed_shared ('run_nazca_lines_runway_paradox_1793247464', 14.25, 'light-colored clay earth beneath', 'Morning')
+burst_end_closed_shared ('run_nazca_lines_runway_paradox_1793251266', 14.25, 'light-colored clay earth beneath', 'Morning')
+burst_end_closed_shared ('run_nazca_lines_runway_paradox_1793262388', 14.25, 'light-colored clay earth beneath', 'Morning')
+burst_end_closed_shared ('run_nazca_lines_runway_paradox_1793267092', 14.25, 'light-colored clay earth beneath', 'Morning')
+burst_end_closed_shared ('run_richat_structure_sahara_eye_1792737039_short', 10.78, 'from 25 to nearly 30 miles across', 'It')

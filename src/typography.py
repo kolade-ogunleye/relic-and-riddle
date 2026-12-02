@@ -1422,8 +1422,10 @@ def held_plate_row(rect, ink, keep_off, pad: float):
         if k2 <= x0 or k0 >= x1 or k3 <= y0 or k1 >= y1:
             continue
         cuts = [(x0, y0, min(x1, k0), y1), (max(x0, k2), y0, x1, y1), (x0, y0, x1, min(y1, k1)), (x0, max(y0, k3), x1, y1)]
-        legal = [c for c in cuts if c[0] <= ink[0] - hold and c[1] <= ink[1] - hold and c[2] >= ink[2] + hold
-                 and c[3] >= ink[3] + hold]
+        # only the side cut is held to the ink (round 5: a lower row's top is the cut between rows, nearer its ink
+        # than the hold, and refused every cut, so Aswan 9:16's QUARRIES plate stayed on the pin)
+        legal = [c for side, c in enumerate(cuts) if (c[2] >= ink[2] + hold, c[0] <= ink[0] - hold,
+                                                      c[3] >= ink[3] + hold, c[1] <= ink[1] - hold)[side]]
         if legal:
             x0, y0, x1, y1 = max(legal, key=lambda c: (c[2] - c[0]) * (c[3] - c[1]))
     return (x0, y0, x1, y1)

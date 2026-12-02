@@ -744,3 +744,15 @@ def test_r5_a_feature_floor_is_one_constant():
     land[400:400 + r - 2, 400:400 + r - 2] = True         # under it: not a shape at feed size
     keep = graphics.legend_keep_off(home, land)
     assert keep[100 + r // 2, 100 + r // 2] and not keep[400 + r // 2, 400 + r // 2]
+
+
+def test_r5_a_lower_row_plate_is_cut_off_its_marker():
+    """Round 5 (Aswan 9:16, QUARRIES over the pin: 70 px of the pin under the plate): a lower row's top is the cut
+    between rows, nearer its ink than the hold; only the side cut back is held to the ink, so the cut off the marker
+    is legal. Revert: every side held to the ink (no cut; the plate stays on the pin)."""
+    from src import typography
+    ink = (408, 640, 673, 684)
+    pin = (508, 698, 572, 794)
+    got = typography.held_plate_row((380, 637.5, 700, 720), ink, [pin], 16.8)
+    assert got[3] <= pin[1] - typography.PLATE_KEEP_OFF_AIR and got[3] >= ink[3] + typography.held_plate_hold(16.8)
+    assert got[1] == 637.5

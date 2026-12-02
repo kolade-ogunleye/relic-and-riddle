@@ -140,7 +140,7 @@ def grown(new: dict[str, dict[str, int]], old: dict[str, dict[str, int]],
     carried = {n: o for o, n in (renamed or {}).items() if o in old and o not in new}
     problems = []
     for f, rules in sorted(new.items()):
-        before = old.get(f) if f in old else old.get(carried.get(f, ""), {})
+        before = old[f] if f in old else old.get(carried.get(f, ""), {})
         for rule, n in sorted(rules.items()):
             if int(n) > int(before.get(rule, 0)):
                 problems.append(f"{f} {rule}: {before.get(rule, 0)} -> {n}"

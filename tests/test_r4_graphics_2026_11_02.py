@@ -2146,9 +2146,9 @@ def test_route_names_hold_their_lines_and_far_stops_and_the_destination_are_name
     seen = _stop_points(monkeypatch)
     if (case, size) in REVIEW9_HOME_DECLINES:
         # freeze cycle 8 (maps16, 2026-12-01; lander ruling R3 for routes, c7 B5, and fix-list item 7, the 16:9
-        # label floor): at 30 px no place holds the home's name on these cross-border 16:9 routes while a country
-        # none of their stops stands in is named, so the route is declined (recorded), never drawn naming the home's
-        # neighbour and not the home
+        # label floor): at the floor (36 px, round 2's J9) no place holds the home's name on these cross-border 16:9
+        # routes while a country none of their stops stands in is named, so the route is declined (recorded), never
+        # drawn naming the home's neighbour and not the home
         from src import refusal
         with pytest.raises(refusal.LayoutError) as e:
             _render_fast(monkeypatch, lambda: graphics.render_route(stops, tmp_path / "r.mp4", width=size[0],

@@ -33,7 +33,7 @@ def test_narrow_neighbour_keeps_its_complete_name_without_lowering_the_font_floo
 
     width, height = size
     # cycle 0 r7 (F16): the least size a neighbour's name is drawn at, raised to the 9:16 label floor (27 px); freeze
-    # cycle 8 (maps16, fix-list item 7, 2026-12-01): and to the 16:9 floor (30 px) on 16:9 (graphics.map_floored)
+    # cycle 8 (maps16, fix-list item 7, 2026-12-01): and to the 16:9 floor (36 px, round 2's J9) on 16:9 (graphics.map_floored)
     floor = graphics.map_floored(graphics.map_name_px(width, height) - max(graphics.NEIGHBOUR_PX_STEPS), width, height)
     font = graphics.get_font("Montserrat", floor, weight=graphics.MAP_NAME_WEIGHT)
     probe = ImageDraw.Draw(Image.new("L", (8, 8)))

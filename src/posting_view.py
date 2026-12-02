@@ -450,7 +450,7 @@ def posting_panel(db, page: int = 0) -> Tuple[str, List[List[Dict[str, str]]]]:
     pages = max(1, (len(episodes) + LIST_PAGE - 1) // LIST_PAGE)
     page = max(0, min(page, pages - 1))
     shown = episodes[page * LIST_PAGE:(page + 1) * LIST_PAGE]
-    booked = db.list_scheduled_posts(("pending", "waiting"))
+    booked = db.list_scheduled_posts(("pending", "waiting", "posting"))   # as the dashboard counts it (QF-69b)
     lines = ["🗓 <b>Posting</b>" + (f" · page {page + 1} of {pages}" if pages > 1 else ""),
              html.escape(_first_upper(next_slot_line(db, booked)))]
     if is_paused(db):

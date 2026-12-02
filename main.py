@@ -557,12 +557,15 @@ class PipelineCoordinator:
     def _inherit_graphics_data(self, tid: str, parent_run_id: Optional[str], payload: Dict[str, Any]) -> None:
         """The verified graphics data a documentary inherits into `payload` (fields it lacks): the parent Reel's, else
         the topic's curated script's. One place, read by the payload and by the thumbnail's copy-stage fit check
-        (lane B cycle 1: the thumbnail's badge is read from these fields, so the check reads them too)."""
+        (lane B cycle 1: the thumbnail's badge is read from these fields, so the check reads them too). Photo labels
+        only while CALLOUTS_ENABLED is on: off, they are neither checked nor drawn, so they never sign a figure."""
+        keys = ("stat_cards", "cross_section", "timeline", "scale_fact", "route")\
+            + (("photo_labels",) if config.CALLOUTS_ENABLED else ())
         if parent_run_id:
             parent_run = self.db.get_run(parent_run_id)
             if parent_run and parent_run.get("script_payload"):
                 p_pay = parent_run["script_payload"]
-                for k in ("stat_cards", "cross_section", "timeline", "scale_fact", "route", "photo_labels"):
+                for k in keys:
                     if p_pay.get(k) and not payload.get(k):
                         payload[k] = p_pay[k]
                 # lane B cycle 3: the parent Reel's signed hook lines, read only by the YouTube thumbnail's ranked
@@ -576,7 +579,7 @@ class PipelineCoordinator:
         if curated_path.exists():
             try:
                 c_data = json.loads(curated_path.read_text(encoding="utf-8"))
-                for k in ("stat_cards", "cross_section", "timeline", "scale_fact", "route", "photo_labels"):
+                for k in keys:
                     if c_data.get(k) and not payload.get(k):
                         payload[k] = c_data[k]
             except Exception:
@@ -5994,7 +5997,7 @@ def say_voice_gate(db, bot, dry_run: bool) -> None:
         elif config.TELEGRAM_CLEAN_CHAT:
             notifications.close_key(db, voice_licence.GATE_OFF_KEY)
     except _start_notice_errors() as e:   # a notice never stops a start
-        log.warning("The voice licence gate's state was not said: %s", e)
+        log.warning("The voice licence gate's state was not said: %r", e)
 
 
 NARRATOR_KEY = "narrator-identity"
@@ -6020,7 +6023,7 @@ def say_narrator_identity(db, bot) -> None:
         elif config.TELEGRAM_CLEAN_CHAT:
             notifications.close_key(db, NARRATOR_KEY)
     except _start_notice_errors() as e:   # a notice never stops a start
-        log.warning("The narrator's state was not said: %s", e)
+        log.warning("The narrator's state was not said: %r", e)
 
 
 def _receipt_platforms(requested: list[str], shorts: bool) -> list[str]:

@@ -3282,7 +3282,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 failed_reel = next((p for p in posts if p["kind"] == "reel" and p["status"] in ("failed", "unknown")), None)
                 if failed_reel:
                     return handle("retryreel", db.run_key(run_id))
-                other = next((p for p in posts if p["kind"] != "reel" and p["status"] in ("failed", "unknown", "posting")), None)
+                # A failed or unknown booking first; one being posted only when nothing else is (RETRY_BUSY then).
+                other = next((p for p in posts if p["kind"] != "reel" and p["status"] in ("failed", "unknown")), None)\
+                    or next((p for p in posts if p["kind"] != "reel" and p["status"] == "posting"), None)
                 if other:
                     return handle("retrypost", str(other["id"]))
             text, buttons = posting_episode(db, run_id)

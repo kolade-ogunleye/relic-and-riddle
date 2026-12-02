@@ -17,7 +17,8 @@ artifact's collected.txt):
 Without COLLECTED the suite is collected here (no test runs). --write refuses that on Windows, whose collection is
 not CI's. Exit status 1 when the numbers differ (--check), 2 when --write is refused. A collection with no "tests
 collected" line (the collection itself failed) is said in one line: --notice still exits 0 (the suite step has
-failed already), --check and --write exit 1.
+failed already), --check and --write exit 1. A partial collection ("N tests collected, K errors") is not the suite's
+count: --write refuses it (exit 1) and leaves the README alone.
 """
 
 import argparse
@@ -30,6 +31,7 @@ ROOT = Path(__file__).resolve().parent.parent
 README = ROOT / "README.md"
 MARKER = re.compile(r"<!-- test-count -->([\d,]+)<!-- /test-count -->")
 COLLECTED = re.compile(r"^(?:(\d+)/)?(\d+) tests? collected")
+ERRORS = re.compile(r"\b\d+ errors?\b")
 FROM_CI = "collected.txt from this CI run's shard-1 artifact (shard-1/collected.txt)"
 
 
@@ -41,6 +43,14 @@ def collected(text: str) -> int:
         if m:
             return int(m.group(1) or m.group(2))
     raise ValueError("no 'tests collected' line in the collection output")
+
+
+def partial(text: str) -> bool:
+    """True when the collection's "tests collected" line also reports errors (a file that failed to import)."""
+    for line in reversed(text.strip().splitlines()):
+        if COLLECTED.match(line.strip()):
+            return bool(ERRORS.search(line))
+    return False
 
 
 def readme_count(text: str) -> int:
@@ -79,6 +89,10 @@ def main(argv: list[str]) -> int:
             return 0
         print(f"No 'tests collected' line in {where}: the collection failed, so there is no count. "
               "Fix the collection first (pytest --collect-only -q).")
+        return 1
+    if args.write and partial(text):
+        print(f"The collection in {args.collected or 'this collection'} reported errors, so {count:,} is a partial "
+              "count; README.md is unchanged. Fix the collection first (pytest --collect-only -q).")
         return 1
     if args.write:
         README.write_bytes(MARKER.sub(f"<!-- test-count -->{count:,}<!-- /test-count -->", readme, count=1).encode())

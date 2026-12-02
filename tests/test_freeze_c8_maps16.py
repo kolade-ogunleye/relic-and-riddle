@@ -584,3 +584,27 @@ def test_f2_a_bar_with_no_clear_place_keeps_its_figures_on_its_own_plate_then_th
         plate = graphics.scale_bar_plate(fb.bar, fb.layout.box, (w, h))
         g_ = graphics.scale_plate_grow(w)
         assert plate is not None and plate.box[0] <= fb.layout.box[0] - g_ + 1 and plate.box[3] >= fb.layout.box[3] + g_ - 1
+
+
+def test_f10_a_routes_home_name_short_once_takes_the_held_plate_where_it_stands(tmp_path, monkeypatch):
+    """F10 (Rimini to Guaita Tower 16:9: SAN MARINO, off its ground with its leader, read 3.99 on the platform's
+    view and the route was declined): as a map's (M2), the route's home name short on its first delivered check is
+    set where it stands on the held INK plate, once, and the route is drawn.
+    Revert: render_route without its r_home_plate block (the route declined: map_home_label_refused)."""
+    import math
+    calls = []
+    real = graphics.home_plate_plates
+
+    def spy(rest, cn):
+        got = real(rest, cn)
+        calls.append((cn.text, bool(got)))
+        return got
+    monkeypatch.setattr(graphics, "home_plate_plates", spy)
+    token = graphics._LABEL_BOOST.set({"country": (math.inf, 3.99, "video_platform", 1)})
+    try:
+        err, lay, _om = _micro_route(tmp_path, monkeypatch)
+    finally:
+        graphics._LABEL_BOOST.reset(token)
+    assert err is None, err
+    assert calls and calls[0] == ("MICROLAND", True), calls
+    assert ((lay or {}).get("country") or {}).get("text") == "MICROLAND", lay

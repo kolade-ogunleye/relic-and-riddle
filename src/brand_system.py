@@ -1248,6 +1248,15 @@ def token_problem(role: str, canvas: str, px: float, width: float | None = None,
         allowed = ROLE_COLOURS.get(base)
         if allowed is not None:
             from . import brand
+            # round 4 (lander ruling, CI first): a role whose colour is a system token (kicker.colour, figure.colour)
+            # may be drawn in the palette role that token names on the active brand, so a brand that retunes it
+            # (a TEAL kicker) draws it; the table's roles stay the ladder's steps
+            try:
+                own = tok(f"{base}.colour")
+            except KeyError:
+                own = None
+            if isinstance(own, str) and own not in allowed:
+                allowed = (*allowed, own)
             names = {n: tuple(int(v) for v in getattr(brand, n)[:3]) for n in allowed if hasattr(brand, n)}
             rgb = tuple(int(v) for v in colour[:3]) if isinstance(colour, (tuple, list)) else None
             if isinstance(colour, str) and colour not in allowed:

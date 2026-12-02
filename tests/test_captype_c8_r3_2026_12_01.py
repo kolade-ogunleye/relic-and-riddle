@@ -191,11 +191,11 @@ def test_no_name_across_rows_beside_a_word_alone():
 
 def test_a_name_too_wide_for_a_row_is_never_set_beside_a_word_alone():
     """F9 guard, made real in round 4 (lander ruling on round 3: T4 must fail when its rule is reverted; the corpus
-    has no Catherine-form case left to catch). BENEATH CONSTANTINOPLE HIPPODROME: one line is past the budget at
+    has no Catherine-form case left to catch). BENEATH SACSAYHUAMAN FORTRESS: one line is past the budget at
     66 px, two rows of two words do not exist, so the only two-row forms are a name across rows beside a word alone
-    (BENEATH CONSTANTINOPLE / HIPPODROME) or a closed word alone: the burst has no form, and the programme cuts
-    elsewhere. Any topic: the rule is the form, not the words."""
-    raw = "beneath Constantinople Hippodrome".split()
+    (BENEATH SACSAYHUAMAN / FORTRESS, the form the reverted rule builds) or a closed word alone: the burst has no
+    form, and the programme cuts elsewhere. Any topic: the rule is the form, not the words."""
+    raw = "beneath Sacsayhuaman Fortress".split()
     words = [{"word": w, "start": 0.6 * k, "end": 0.6 * k + 0.5} for k, w in enumerate(raw)]
     run = cc._Run(words, cc.boundary_classes(words), 66)
     got = run.form(0, len(raw))

@@ -2997,7 +2997,13 @@ class MultiFormatGenerator:
             # row first; the kicker keeps its plate), fading above it as the split's own fade does. Recorded.
             held = [r for r in rows if r.get("text") and r["name"] != "kicker"]
             if held:
-                high = min(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[1] for r in held)
+                # round 4: the rows' y are the stack's own (stack_at's measure: the lowest ink sits on `bottom`, where
+                # _stack sets it); round 3 read them as the slide's, so `high` was near 0 and the ink covered the
+                # whole photo on every stat slide no scale kept off the window (Gol Gumbaz slide 02, IG and FB)
+                low = max(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[3]
+                          for r in rows if r.get("text"))
+                high = bottom - (low - min(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[1]
+                                           for r in held))
                 if high < px(top):
                     # a plain ink ramp of its own (never scrim's luma-grown feather, which on a bright ground in the
                     # second-colours palette inked the whole photo): ink from `rise` down, a linear fade of 120 design

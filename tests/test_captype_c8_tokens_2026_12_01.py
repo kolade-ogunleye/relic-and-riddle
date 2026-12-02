@@ -205,6 +205,9 @@ def test_stat_stack_keeps_out_of_the_photo_window(tmp_path):
     keep = G._px(CW)(G.SPLIT_PHOTO_H)
     ground = lay.meta.get("stat_ground")
     assert top >= keep - 2 or (ground and ground["ink_from_y"] <= top), (top, keep, ground)
+    # round 4: the raised ink starts just above the copy (24 design px), never over the whole photo (round 3 read the
+    # stack's own y as the slide's: ink from y 0 on Gol Gumbaz slide 02)
+    assert ground is None or ground["ink_from_y"] >= top - G._px(CW)(24) - 2, (top, ground)
 
 
 # ------------------------------------------------------------------ R4: card titles and myth facts, no conjunction end

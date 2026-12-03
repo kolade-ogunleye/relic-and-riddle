@@ -35,9 +35,38 @@ in `telegram_ui.SCREENS`. Button labels are at most 21 characters, callback data
 
 **Tests:** `tests/test_qf154_reviews_pointers_2026_12_03.py` (7, on temporary databases).
 
-## Revert table
+## Fix round (review FIX FIRST, 2026-12-03)
 
-Each change was reverted alone in `src/control.py`, and the new test file was run against it.
+- **S2-1:** the blocked line says `see 🔔 Needs you` only when Needs you has an open `fail:<run>` or `gate:<run>`
+  item for one of the counted runs (`notifications.has_open`). Otherwise it says `their Details say why`. The
+  button still opens the newest run's Details.
+- **S2-2 and the S3 cap (one rule):** "earlier dry runs" now means the finished dry runs History lists that are
+  not among the post candidates Reviews lists. `post_candidates` now picks runs by when they finished, newest
+  first: it filters by window and sorts by `updated_at`, where it used to stop at the first older row of the
+  `created_at` order. Its window (48 h) and cap (3) are unchanged. A run re-rendered in place (old `created_at`,
+  recent `updated_at`) is now a candidate, and a fourth candidate trails the list under the earlier-dry-runs
+  pointer, so no finished render is in neither list.
+- **S3-2:** a dry run's History page offers no Post for real when its own release-gate line failed.
+- **S3-1:** the blocked pointer names up to three runs, then `and N more`, like the dry-run pointer.
+- **S3-3:** the same pointers also trail a non-empty Reviews. They appear under the candidate list, and under the
+  reviews-waiting list. That list shows no candidates, so all of History's dry runs are named there.
+- History list pages are unchanged. No flags, decisions or windows change. Nothing approves a blocked run.
+
+### Fix-round revert table
+
+| Revert | Result | Failing tests |
+|---|---|---|
+| F1 'see Needs you' unconditional | 5 failed, 7 passed | a_failure_after_rendering_that_the_gate_did_not_hold_is_named_as_such, a_run_blocked_at_the_release_gate_is_pointed_to_with_its_details_and_no_approve, both_pointers_together, the_blocked_list_is_capped_at_three_then_and_n_more, the_pointers_trail_a_non_empty_reviews_list |
+| F2a post_candidates stops at the first older row again | 1 failed, 11 passed | a_dry_run_rerendered_in_place_is_a_candidate_and_none_is_in_neither_list |
+| F2b earlier dry runs by their own age test, not 'not a listed candidate' | 2 failed, 10 passed | a_fourth_candidate_trails_the_list_as_an_earlier_dry_run, the_pointers_trail_a_non_empty_reviews_list |
+| F3 History Post for real despite a failed gate line | 1 failed, 11 passed | history_offers_no_post_for_real_where_its_release_gate_line_failed |
+| F4 blocked pointer names only the newest | 2 failed, 10 passed | a_run_blocked_at_the_release_gate_is_pointed_to_with_its_details_and_no_approve, the_blocked_list_is_capped_at_three_then_and_n_more |
+| F5a no pointers under the candidate list | 4 failed, 8 passed | a_dry_run_rerendered_in_place_is_a_candidate_and_none_is_in_neither_list, a_fourth_candidate_trails_the_list_as_an_earlier_dry_run, old_dry_runs_are_pointed_to_history, the_pointers_trail_a_non_empty_reviews_list |
+| F5b no pointers under the reviews-waiting list | 1 failed, 11 passed | the_pointers_trail_a_non_empty_reviews_list |
+
+## Revert table (first round)
+
+First round: each change was reverted alone in `src/control.py`, and the new test file was run against it.
 
 | Revert | Result | Failing tests |
 |---|---|---|
@@ -54,7 +83,7 @@ Each change was reverted alone in `src/control.py`, and the new test file was ru
 
 ## Renders
 
-Rendered by calling the command handler on temporary databases, at base `1cd045e1` and after. These are Telegram
+Rendered by calling the command handler on temporary databases, at base `1cd045e1` and after the fix round. These are Telegram
 HTML strings (`&quot;` is how the screen escapes the label's quotes), each followed by its buttons as
 `[text] → callback_data`. The run labels show local times.
 
@@ -97,8 +126,8 @@ After:
 ```text
 No reviews are waiting.
 
-⛔ 1 blocked at the release gate · see 🔔 Needs you
-  • &quot;The Dancing Plague&quot; · 03 Dec 11:24
+⛔ 1 blocked at the release gate · their Details say why
+  • &quot;The Dancing Plague&quot; · 03 Dec 13:05
 
 Buttons:
   [⛔ Newest blocked run] → chist:1
@@ -124,9 +153,9 @@ After:
 No reviews are waiting.
 
 2 earlier dry runs · in 📚 History
-<i>Past the two-day window for post candidates; Post for real is on each one's page.</i>
-  • &quot;The Dancing Plague&quot; · 01 Dec 04:24
-  • &quot;Claw of Archimedes&quot; · 30 Nov 21:24
+<i>Not listed here as post candidates; Post for real is on each one's page.</i>
+  • &quot;The Dancing Plague&quot; · 01 Dec 06:05
+  • &quot;Claw of Archimedes&quot; · 30 Nov 23:05
 
 Buttons:
   [🚀 Newest dry run] → chist:1
@@ -151,13 +180,13 @@ After:
 ```text
 No reviews are waiting.
 
-⛔ 1 blocked at the release gate · see 🔔 Needs you
-  • &quot;The Dancing Plague&quot; · 03 Dec 11:24
+⛔ 1 blocked at the release gate · their Details say why
+  • &quot;The Dancing Plague&quot; · 03 Dec 13:05
 
 2 earlier dry runs · in 📚 History
-<i>Past the two-day window for post candidates; Post for real is on each one's page.</i>
-  • &quot;Claw of Archimedes&quot; · 01 Dec 04:24
-  • &quot;Great Wall of Gorgan&quot; · 30 Nov 21:24
+<i>Not listed here as post candidates; Post for real is on each one's page.</i>
+  • &quot;Claw of Archimedes&quot; · 01 Dec 06:05
+  • &quot;Great Wall of Gorgan&quot; · 30 Nov 23:05
 
 Buttons:
   [⛔ Newest blocked run] → chist:1
@@ -184,14 +213,51 @@ After:
 No reviews are waiting.
 
 6 earlier dry runs · in 📚 History
-<i>Past the two-day window for post candidates; Post for real is on each one's page.</i>
-  • &quot;The Dancing Plague&quot; · 01 Dec 04:24
-  • &quot;Claw of Archimedes&quot; · 30 Nov 21:24
-  • &quot;Great Wall of Gorgan&quot; · 30 Nov 14:24
+<i>Not listed here as post candidates; Post for real is on each one's page.</i>
+  • &quot;The Dancing Plague&quot; · 01 Dec 06:05
+  • &quot;Claw of Archimedes&quot; · 30 Nov 23:05
+  • &quot;Great Wall of Gorgan&quot; · 30 Nov 16:05
   • and 3 more
 
 Buttons:
   [🚀 Newest dry run] → chist:1
+  [📚 Review history] → chistory:
+  [🏠 Dashboard] → cdash:
+```
+
+### Post candidate with a blocked run and an older dry run (fix round)
+
+Before (1cd045e1):
+
+```text
+🚀 <b>Post candidates</b> · finished dry runs of the last two days; each asks you to confirm.
+
+1. &quot;Claw of Archimedes&quot; · 03 Dec 15:05
+
+Buttons:
+  [🚀 Post for real (1)] → postreal:2
+  [📚 Review history] → chistory:
+  [🏠 Dashboard] → cdash:
+```
+
+After:
+
+```text
+🚀 <b>Post candidates</b> · finished dry runs of the last two days; each asks you to confirm.
+
+1. &quot;Claw of Archimedes&quot; · 03 Dec 15:05
+
+⛔ 1 blocked at the release gate · their Details say why
+  • &quot;The Dancing Plague&quot; · 03 Dec 13:05
+
+1 earlier dry run · in 📚 History
+<i>Not listed here as post candidates; Post for real is on each one's page.</i>
+  • &quot;Great Wall of Gorgan&quot; · 30 Nov 23:05
+
+Buttons:
+  [🚀 Post for real (1)] → postreal:2
+  [⛔ Newest blocked run] → chist:1
+  [🚀 Newest dry run] → chist:3
   [📚 Review history] → chistory:
   [🏠 Dashboard] → cdash:
 ```
@@ -201,7 +267,7 @@ Buttons:
 Before (1cd045e1):
 
 ```text
-📄 <b>&quot;The Dancing Plague&quot; · 01 Dec 04:24</b>
+📄 <b>&quot;The Dancing Plague&quot; · 01 Dec 06:05</b>
 Test run (not posted) · Run ID: <code>run_d0</code>
 
 <b>How it did</b>
@@ -215,7 +281,7 @@ Buttons:
 After:
 
 ```text
-📄 <b>&quot;The Dancing Plague&quot; · 01 Dec 04:24</b>
+📄 <b>&quot;The Dancing Plague&quot; · 01 Dec 06:05</b>
 Test run (not posted) · Run ID: <code>run_d0</code>
 
 <b>How it did</b>

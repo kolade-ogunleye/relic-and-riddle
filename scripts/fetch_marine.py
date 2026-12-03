@@ -21,8 +21,8 @@ sys.path.insert(0, str(ROOT))
 from scripts.fetch_geodata import download
 from src.geo import ICE_SHELVES_FILE, MARINE_FILE, read_shapefile_zip
 
-URL = "https://naciscdn.org/naturalearth/10m/physical/ne_10m_geography_marine_polys.zip"
-URL_ICE = "https://naciscdn.org/naturalearth/50m/physical/ne_50m_antarctic_ice_shelves_polys.zip"
+URL = "https://naciscdn.org/naturalearth/5.1.2/10m/physical/ne_10m_geography_marine_polys.zip"
+URL_ICE = "https://naciscdn.org/naturalearth/5.1.2/50m/physical/ne_50m_antarctic_ice_shelves_polys.zip"
 MAX_BYTES = 10_000_000
 KEEP_PROPS = ("name", "name_en", "label", "featurecla", "scalerank", "min_label")
 MUST_HAVE = ("Caribbean Sea", "Red Sea", "North Pacific Ocean", "Gulf of Finland")

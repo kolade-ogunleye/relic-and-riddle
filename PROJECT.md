@@ -33,8 +33,15 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
   equals `pytest --collect-only -q` on CI's Linux runner (CI: `scripts/test_count.py`).
 - CI (`.github/workflows/tests.yml`): 8 shards; shard 1 also runs the repository checks
   (`scripts/check_lock.py`, the `requirements.lock` export diff, `scripts/third_party_notices.py --check`, the README
-  test count, the topic-bank lint, the launcher adapter tests).
-- Windows-only: the Pester suites in `deployment/windows/tests` (`Invoke-Pester`), not yet in CI (QF-75).
+  test count, the topic-bank lint, the launcher adapter tests). The shards run with the Natural Earth map data
+  (the `map data` job fetches and caches it, pinned in `.github/geodata.sha256`); no test file may skip more than its
+  baseline in `.github/ci_shard_timings.json`, and the baselines only ratchet down (QF-75).
+- CI `lint` job: ruff fails on a new finding only (`scripts/lint_ratchet.py`, `.github/ruff_baseline.json`, which
+  equals the tree and only shrinks; findings, baselines and the legacy list are compared with the merge base with
+  the landing branch, `LANDING_BRANCH` in the workflow); pyright basic on modules not in `.github/pyright_legacy.txt` (QF-27). `.pre-commit-config.yaml` runs
+  the same ratchet locally.
+- CI `windows` job (windows-latest): the msvcrt and ctypes (DXGI, secret-file DACL) paths and the backup and lock suites, the launcher
+  adapter tests, and the Pester suites in `deployment/windows/tests` and `deployment/windows/runtime/tests/unit`.
 - Each quality-fix row's metric: `python docs/reviews/quality-fixes-2026-11/<ID>/measure.py <repo root>`; the ledger is
   `docs/reviews/quality-fixes-2026-11/STATUS.md`.
 

@@ -1,0 +1,7 @@
+# QF-75: the Natural Earth map data CI fetches with the repository's own scripts (scripts/fetch_geodata.py --10m,
+# fetch_marine.py, fetch_relief.py; docs/deployment.md) and caches. Checked after every fetch and every restore.
+e097c67281996c167dd861d82ed1b249c065b6ce6a710e927a510f4dfde77e05  tools/geo/ne_10m_admin_0_map_subunits.geojson
+e3de852990f0f0ff916e9f07a4caa1044e0338b9b1411d8dbd45127bd4a38daa  tools/geo/ne_10m_geography_marine_polys.geojson
+3e458fc036ad0a66411f2c1e6cac49c5d7bfb81cb1123bc513b22511a2b7fdeb  tools/geo/ne_50m_admin_0_countries.geojson
+67b7ae8ec051b4858b4771a1881e2b2ce4d64208bf60be221b6fa9330cfc4ab7  tools/geo/ne_50m_antarctic_ice_shelves_polys.geojson
+18d7e9171f860abd1108a5ac064946d15ad9b5b68d0644e97194e47ee4e93f5a  tools/geo/relief/SR_HR.tif

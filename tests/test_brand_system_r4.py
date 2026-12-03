@@ -189,11 +189,34 @@ def _off_ladder(seen):
 _OBSERVATION: dict = {}
 
 
-def _observe_in_a_fresh_process(tmp_path, with_modules: bool = False):
-    """The observation, run once per test session (both tests read it)."""
+@pytest.fixture(scope="session")
+def observation(tmp_path_factory):
+    """The observation (render_all under the observer, in a fresh interpreter), made ONCE per test session and shared
+    by every observer test (ci1 round 4: each xdist worker and each shard had made its own, about 17 min each). Under
+    xdist the first worker to need it makes it under a file lock in the session's shared temp root; the others read
+    that result. _OBSERVATION holds it in each worker as before."""
+    import os
+
+    from filelock import FileLock
     if "result" not in _OBSERVATION:
-        _OBSERVATION["result"] = _run_observation(tmp_path)
-    observed, modules = _OBSERVATION["result"]
+        base = tmp_path_factory.getbasetemp()
+        root = base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
+        cache = root / "brand_system_r4_observation.json"
+        with FileLock(str(cache) + ".lock"):
+            if cache.is_file():
+                data = json.loads(cache.read_text(encoding="utf-8"))
+            else:
+                observed, modules = _run_observation(root / "brand_system_r4_observation")
+                data = {"result": [observed, modules], "sites": _OBSERVATION["sites"],
+                        "rendered": _OBSERVATION["rendered"]}
+                cache.write_text(json.dumps(data), encoding="utf-8")
+        _OBSERVATION.update(result=tuple(data["result"]), sites=data["sites"], rendered=data["rendered"])
+    return _OBSERVATION["result"]
+
+
+def _observe_in_a_fresh_process(observation, with_modules: bool = False):
+    """The session's observation (the `observation` fixture: made once, shared by every test reading it)."""
+    observed, modules = observation
     return (observed, modules) if with_modules else observed
 
 
@@ -216,11 +239,11 @@ def _run_observation(tmp_path, **extra_env):
     return observed, json.loads(mods[len("MODULES="):])
 
 
-def test_every_observed_type_size_is_on_the_ladder_or_declared(tmp_path):
+def test_every_observed_type_size_is_on_the_ladder_or_declared(observation):
     """Every size any font is made at during the renders is on the ladder or declared for its site (the committed
     observation, exactly: nothing new, nothing gone), and every such site is in brand_system.SIZE_SITES."""
     import os
-    observed = _observe_in_a_fresh_process(tmp_path)
+    observed = _observe_in_a_fresh_process(observation)
     if os.environ.get("RR_WRITE_OBSERVED"):
         OBSERVED.write_text(json.dumps(observed, indent=1) + chr(10), encoding="utf-8", newline=chr(10))
     declared = json.loads(OBSERVED.read_text(encoding="utf-8"))
@@ -233,12 +256,12 @@ def test_every_observed_type_size_is_on_the_ladder_or_declared(tmp_path):
     assert not set(brand_system.RUNTIME_SIZE_SITES) & set(brand_system.SIZE_SITES)   # each declared once
 
 
-def test_with_the_block_form_on_every_observed_size_and_surface_is_the_same(tmp_path):
+def test_with_the_block_form_on_every_observed_size_and_surface_is_the_same(observation, tmp_path):
     """PLATEFORM (re-review of cycle 6, step 2.1): the registry observed with RR_PLATE_FORM=block (the form the
     default flip would ship) makes exactly the committed sizes and the same surfaces as with the switch off, so a size
     or surface the block form adds is declared before it can ship. In its own interpreter, like the observation."""
     import os
-    want = _observe_in_a_fresh_process(tmp_path)
+    want = _observe_in_a_fresh_process(observation)
     sites, rendered = list(_OBSERVATION["sites"]), list(_OBSERVATION["rendered"])
     # the default is block since lander ruling 2026-11-28 (third review, MERGE + FLIP): the other state is base
     other = "base" if (os.environ.get("RR_PLATE_FORM") or "block") == "block" else "block"
@@ -249,34 +272,34 @@ def test_with_the_block_form_on_every_observed_size_and_surface_is_the_same(tmp_
     _OBSERVATION["sites"], _OBSERVATION["rendered"] = sites, rendered
 
 
-def test_the_observed_renders_cover_every_surface_module(tmp_path):
+def test_the_observed_renders_cover_every_surface_module(observation):
     """The render list is complete: every module that declares a size site (SIZE_SITES, RUNTIME_SIZE_SITES) makes at
     least one font during render_all (round 5: then-and-now had been left out, so its sizes went unobserved)."""
-    _, modules = _observe_in_a_fresh_process(tmp_path, with_modules=True)
+    _, modules = _observe_in_a_fresh_process(observation, with_modules=True)
     declared = {site.split(":")[0] for site in list(brand_system.SIZE_SITES) + list(brand_system.RUNTIME_SIZE_SITES)}
     assert declared <= set(modules), sorted(declared - set(modules))
 
 
-def test_the_observer_renders_every_registered_surface(tmp_path):
+def test_the_observer_renders_every_registered_surface(observation):
     """Round 6 (adversary r5-3: a hand list left out the monument cover): the observed renders are exactly the surface
     variants the code declares (tests/surface_registry.py: cover styles, carousel archetypes in both copies, card
     planners and graphic renderers on each canvas they draw, ...), each rendered."""
     import sys
     sys.path.insert(0, str(ROOT / "tests"))
     import surface_registry
-    _observe_in_a_fresh_process(tmp_path)
+    _observe_in_a_fresh_process(observation)
     assert _OBSERVATION["rendered"] == surface_registry.registry()
     assert "cover.monument:tall" in _OBSERVATION["rendered"]
     assert "graphics.render_timeline[events=2]:tall" in _OBSERVATION["rendered"]   # round 7: branches, not just kinds
     assert any(site.startswith("cover_design:_monument") for site in _OBSERVATION["sites"])
 
 
-def test_every_declared_size_site_is_observed(tmp_path):
+def test_every_declared_size_site_is_observed(observation):
     """Cycle 0 round 7 (sweep-paths #4: the registry enumerated KINDS, so branches no declaration ever saw were never
     drawn): every declared size site (brand_system.SIZE_SITES and RUNTIME_SIZE_SITES) makes a font during the
     observed renders, so each one's sizes are held by the committed observation. A site no render reaches needs the
     input that reaches it (a branch in tests/surface_registry.py), or it is dead code."""
-    _observe_in_a_fresh_process(tmp_path)
+    _observe_in_a_fresh_process(observation)
     declared = set(brand_system.SIZE_SITES) | set(brand_system.RUNTIME_SIZE_SITES)
     unobserved = sorted(declared - set(_OBSERVATION["sites"]))
     assert unobserved == [], f"declared size sites no observed render reaches: {unobserved}"

@@ -864,3 +864,44 @@ def test_r3_a_land_field_is_the_land_as_drawn_round_it():
     drawn = (40, 38, 34)                                  # darker than LAND_TINT's flat fill, 6:1 to the name
     px = _field_on(drawn, False, brand.MAP_NAME)
     assert px.size and np.abs(px.astype(int) - np.array(drawn)).max() <= 1
+
+
+def _palettes(land=None):
+    """Every palette the maps are measured on: default, second (Montserrat), second-colours (default face), third;
+    `land` replaces the default LAND_TINT first (the others derive from it)."""
+    import runpy
+    from pathlib import Path
+    rs = runpy.run_path(str(Path(__file__).resolve().parents[1] / "docs/reviews/quality-fixes-2026-11/QF-35a/"
+                            "render_surfaces.py"), run_name="rs")
+    base = brand.DEFAULT_BRAND
+    if land is not None:
+        base = base.derive(base.name, palette={**dict(base.palette), "LAND_TINT": tuple(land)})
+    old = brand.DEFAULT_BRAND
+    brand.DEFAULT_BRAND = base
+    try:
+        return {"default": base, "second": rs["second_brand"](brand, "Montserrat"),
+                "second-colours": rs["second_brand"](brand, None), "third": rs["third_brand"](brand)}
+    finally:
+        brand.DEFAULT_BRAND = old
+
+
+def _land_sea_cvd_short(palettes):
+    from src import colour_vision
+    out = []
+    for name, cfg in palettes.items():
+        land = cfg.colour("LAND_TINT")
+        for sea in ("SEA_TOP", "SEA_DEEP"):
+            for vision, de in colour_vision.pair_distance(land, cfg.colour(sea)).items():
+                if de < colour_vision.MIN_DE00:
+                    out.append((name, sea, vision, de))
+    return out
+
+
+def test_r7d_the_land_tint_stays_apart_from_the_sea_under_every_vision_on_every_palette():
+    """Round 7d (r4 re-review, lander ruling): LAND_TINT, darkened in 7c to (48, 45, 41) so the neighbour ink stands
+    6:1 on its flat fill, keeps the project's colour-vision margin (colour_vision.MIN_DE00, CIEDE2000) to SEA_TOP and
+    SEA_DEEP under every simulated vision, on every palette. One step darker (the 7c search's 1 % step of the old
+    (56, 53, 48): x0.84 = (47, 45, 40)) falls under it on the third palette (9.8), so the tint has no darker room."""
+    assert brand.DEFAULT_BRAND.colour("LAND_TINT") == (48, 45, 41)
+    assert _land_sea_cvd_short(_palettes()) == []
+    assert _land_sea_cvd_short(_palettes(land=(47, 45, 40))), "one step darker must fall under the margin"

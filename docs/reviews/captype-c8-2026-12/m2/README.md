@@ -43,7 +43,7 @@ The measures are review m1's:
 | default: slides with a box under both parents | - | - | 4 (IG s07 x3, FB Richat s05) | **1** (FB Richat s05 figure 263 -> 257, ruled OK) |
 | default: slides under int6's visible - 2 points | - | - | 1 (Gol IG s02 24.8 %) | **0** (Gol IG s02 93.7 % >= 92.9) |
 | second: under both parents / visible | - | - | 1 (Gol IG s02 body, S2-3) / 0 (Gol and Richat only) | **0 / 0** (50 slides) |
-| second-colours, Gol and Nazca 1793247464: under both parents / visible | no board | - | no board | **0 / 0** (26 slides) |
+| second-colours, Gol, Nazca 1793247464 and Richat: under both parents / visible | no board | - | no board | **1 / 0** (38 slides; the 1 is FB Richat s05's figure 263 -> 257, the case ruled OK on default) |
 | Gol IG s02 window, default | dome in frame | 883, zone, 94.9 % | 811, full, 24.8 % | 811, zone, 93.7 % |
 | IG s07 debate heading ink (Gol, Nazca x2) | 130 | 120 | 112 | **130** |
 | second Gol IG s02 body / figure lockup | 47 / - | 47 / 137 | 44 / 135 | **47 / 135** |
@@ -56,7 +56,7 @@ The measures are review m1's:
 **Every photo window the M2-a rule moved** (the crop changed and the region shows more):
 - default: 38 of 50 slides, each visible fraction up by 38.9 points or more;
 - second: 34 of 50;
-- second-colours: 14 of 26.
+- second-colours: 14 of 26 (Gol, Nazca 1793247464) plus Richat's.
 
 Against int6, the only fall is Gol IG s02: 1.2 points, within the 2-point mark. Most of these windows now show more
 of the photograph at a smaller scale (see the Nazca and Richat pairs). That is the ruled trade-off, subject
@@ -74,6 +74,6 @@ M2-a.
 - `s02_ig_nazca47464_default.jpg`, `s01_ig_richat_default.jpg`: two of the windows M2-a moved.
 
 ## Not measured
-- Second-colours for Richat 1793272675 and Nazca 1793251266: see the hand-back.
+- Second-colours for Nazca 1793251266 (the time box; its twin, Nazca 1793247464, was measured).
 - No 754fa13d or df9bbb40 board exists for second-colours. Mark (1) needs 754fa13d only where a box is under
   int6, and there is no such box.

@@ -859,15 +859,18 @@
  ],
  "multi_format:MultiFormatGenerator._rows": [
   100.0,
+  253.333,
   293.333,
   346.667
  ],
  "multi_format:MultiFormatGenerator._rows.unit_font": [
+  106.4,
   123.2,
   145.6,
   168.0
  ],
  "multi_format:MultiFormatGenerator._stack": [
+  253.333,
   293.333
  ],
  "multi_format:story_credit_fit": [

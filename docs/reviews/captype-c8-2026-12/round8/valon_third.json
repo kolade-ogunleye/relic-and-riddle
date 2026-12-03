@@ -1,0 +1,36 @@
+{
+ "third": {
+  "configured": true,
+  "waived": {
+   "display": {
+    "reason": "the third test brand's Cinzel display: like the second palette's Montserrat (operator ruling 6), the fit corpus's refused evidence face; every surface still refuses on its own floors",
+    "n": 8,
+    "problems": [
+     "youtube: 'THE SECRET WEAPON' does not set in 2 line(s) of 904 px at 301 (display Cinzel, cap 0.532)",
+     "youtube: 'THE 6-TON ROOM' does not set in 2 line(s) of 904 px at 301 (display Cinzel, cap 0.532)",
+     "reel: 'THE WHISPERING VAULT' does not set in 2 line(s) of 912 px at 171 (display Cinzel, cap 0.532)",
+     "reel: 'IMPACT THEORY DISPROVED' does not set in 2 line(s) of 912 px at 171 (display Cinzel, cap 0.532)",
+     "reel: '830 SQUARE MILES' does not set in 2 line(s) of 912 px at 171 (display Cinzel, cap 0.532)",
+     "reel: 'THE EYE OF THE SAHARA' does not set in 2 line(s) of 912 px at 171 (display Cinzel, cap 0.532)",
+     "youtube: 'CARVED FROM' does not set in 2 line(s) of 904 px at 301 (display Cinzel, cap 0.532)",
+     "card_tall: 'INTERNATIONAL HERITAGE RECOGNITION' does not set in 3 line(s) of 735 px at 84 (display Cinzel, cap 0.532)"
+    ]
+   },
+   "map_fill": {
+    "reason": "the third test brand moves every channel of every colour, greys and water included, by design (the re-theme mechanism's stress test): its sea leaves the water family",
+    "n": 9,
+    "problems": [
+     "map water SEA (26, 11, 6) is not in the water family (hue 15 deg, chroma 6.7: water hues 170-250, or neutral under chroma 6)",
+     "map water SEA_TOP (34, 14, 22) is not in the water family (hue 336 deg, chroma 11.5: water hues 170-250, or neutral under chroma 6)",
+     "map water WATER_FILL (167, 110, 154) is not in the water family (hue 314 deg, chroma 33.0: water hues 170-250, or neutral under chroma 6)",
+     "map land LAND (55, 40, 36) reads as the water colour SEA (26, 11, 6): 3 deg of CIELAB hue from it (more than 60 wanted), CIEDE2000 1.4 at equal lightness (at least 8)",
+     "map land LAND (55, 40, 36) reads as the water colour SEA_TOP (34, 14, 22): 45 deg of CIELAB hue from it (more than 60 wanted), CIEDE2000 7.4 at equal lightness (at least 8)",
+     "map land LAND_TINT (65, 56, 36) reads as the water colour SEA (26, 11, 6): 51 deg of CIELAB hue from it (more than 60 wanted), CIEDE2000 10.6 at equal lightness (at least 8)",
+     "map land NEUTRAL_LAND (73, 57, 52) reads as the water colour SEA (26, 11, 6): 6 deg of CIELAB hue from it (more than 60 wanted), CIEDE2000 1.6 at equal lightness (at least 8)",
+     "map land NEUTRAL_LAND (73, 57, 52) reads as the water colour SEA_TOP (34, 14, 22): 48 deg of CIELAB hue from it (more than 60 wanted), CIEDE2000 7.8 at equal lightness (at least 8)",
+     "map land GLOBE_LAND (126, 117, 96) reads as the water colour SEA (26, 11, 6): 54 deg of CIELAB hue from it (more than 60 wanted), CIEDE2000 10.6 at equal lightness (at least 8)"
+    ]
+   }
+  }
+ }
+}

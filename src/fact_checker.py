@@ -111,7 +111,8 @@ class ClaimFactChecker:
                              f"total depth {cs['total_depth_ft']:g} ft; "
                              + "; ".join(f"{lv['label']} at {lv['depth_ft']:g} ft" for lv in cs["levels"]))
         on_screen += [f"Route stop: {s['place']}, {s['country']} - {s['label']}" for s in payload.get("route") or []]
-        if payload.get("photo_labels"):
+        from . import config
+        if payload.get("photo_labels") and config.CALLOUTS_ENABLED:   # drawn only by the photo callouts
             on_screen.append("Photo labels (features said to be visible): " + ", ".join(payload["photo_labels"]))
         return (
             f"<narration>\n{payload['narration_script']}\n</narration>\n\n"
@@ -136,7 +137,8 @@ class ClaimFactChecker:
         notes, retrieved = gemini.research(SYSTEM_PROMPT, self._material(payload))
         report = gemini.structured(
             "You structure fact-check results faithfully, without re-judging them.",
-            STRUCTURE_PROMPT.format(notes=notes, sources=format_sources(retrieved)), FactCheckReport)
+            STRUCTURE_PROMPT.format(notes=notes, sources=format_sources(retrieved)), FactCheckReport,
+            thinking="medium")   # the effort the Claude path asks for (QF-99)
         return report, {s.url for s in retrieved}
 
     @llm_task("second_check")

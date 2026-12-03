@@ -147,7 +147,10 @@ QUALIFIER_GRID_CAP = 9                               # px of cap height a qualif
 GRID_CONTRAST = GATES["contrast.grid"]   # a hook element's contrast on the 124 px tile (grid_proof), cycle 0 round 7
 MASTHEAD_GRID_CAP = GATES["masthead.grid_cap"]       # QF-87: a cover's masthead is this tall at 124 px wide, or absent
 EYEBROW_PX, EYEBROW_MIN, EYEBROW_TRACK = 40, 36, 4.0   # Montserrat 800 tracked capitals, every style (2026-11-02)
-TAGLINE_PX, TAGLINE_MIN = 38, 32                        # never under 32 px: at 24-30 it vanished in the grid
+# captype c8 round 8 (lander ruling on round 7): the tagline is body type at the tall body token's fallback step (40;
+# it was 38, fitted down to 32, off the token). One size: a deck that does not fit at it is shortened (recorded), never
+# set smaller; at 24-30 it vanished in the grid
+TAGLINE_PX = TAGLINE_MIN = 40
 TAGLINE_TRACK = 3.0     # round 4: the deck's tracked capitals (~+80/1000 at 38 px), like the eyebrow; it was the
                         # only untracked caps line in the system and clotted ("BUILT WITHOUT RINGS")
 _STOP = {"THE", "A", "AN", "OF", "IN", "AND", "ON", "AT", "TO", "BY"}
@@ -167,7 +170,7 @@ def _tagline_lines(measure, text, width, size, minimum=TAGLINE_MIN):
     """The deck on one line in Montserrat with TAGLINE_TRACK between letters: the room is reduced by the tracking,
     as the eyebrow's is (_eyebrow_lines). Returns (lines, font, shortened)."""
     room = width - TAGLINE_TRACK * max(0, len(text) - 1)
-    return fit_text(measure, text, brand.TEXT_FONT, max(minimum, size), int(room), 1, minimum, sentences=False)
+    return fit_text(measure, text, brand.TEXT_FONT, max(minimum, size), int(room), 1, minimum, sentences=False, role='body')
 
 
 def redundant_tagline(copy):
@@ -233,11 +236,11 @@ def _eyebrow_lines(measure, text, width, size=EYEBROW_PX):
     """The eyebrow (the system kicker, round 7 F20: its lead rule, then the words tracked kicker.track em) on one
     line in Montserrat 800, never under EYEBROW_MIN (refused there, QF-23: TextFitError). Returns (lines, font,
     shortened)."""
-    f = get_font(brand.TEXT_FONT, max(EYEBROW_MIN, size), weight=800)
+    f = get_font(brand.TEXT_FONT, max(EYEBROW_MIN, size), weight=800, role='kicker')
     rule, gap, _ = kicker_lead(f)
     room = width - rule - gap - kicker_track(f) * max(0, len(text) - 1)
     return fit_text(measure, text, brand.TEXT_FONT, max(EYEBROW_MIN, size), int(room), 1, EYEBROW_MIN,
-                    sentences=False, weight=800)
+                    sentences=False, weight=800, role='kicker')
 
 
 def hedge_line(copy, figure):
@@ -355,7 +358,7 @@ def _lockup(measure, copy, width, size, single_gold=True):
     grid_px = px_for_cap(brand.DISPLAY_FONT, GRID_HOOK["title_2"] / GRID_SCALE[0])
 
     def width_at(t, sz):
-        return measure.textlength(t, font=get_font(brand.DISPLAY_FONT, sz))
+        return measure.textlength(t, font=get_font(brand.DISPLAY_FONT, sz, role='display_xl'))
 
     def set_one(text, sz, gold):
         if not (l1 and l2):   # one field: a lockup of its own (its payoff gold unless the caller has one)
@@ -382,7 +385,7 @@ def _lockup(measure, copy, width, size, single_gold=True):
                 if big is not None:
                     grown, sz, runs = {"from": sz, "to": grid_px}, grid_px, big
                     s2 = grid_px
-            out[key] = (get_font(brand.DISPLAY_FONT, sz), runs)
+            out[key] = (get_font(brand.DISPLAY_FONT, sz, role='display_xl'), runs)
         if ok and l1 and l2 and not _stack_valid(measure, out, len(l1.split())):
             ok = False   # lane B cycle 1 (SYS-R8-2 open question 5): the stacked rows obey the heading rules too
         if ok and deferred is not None and deferred[1].get("first_row_lone"):
@@ -394,7 +397,7 @@ def _lockup(measure, copy, width, size, single_gold=True):
                         **({"line2_grown": grown} if grown else {})}
             bal = lone_balance(measure, out) if (l1 and l2) else None
             if bal is None:
-                return got
+                return _best_balance(measure, got, width_at, width) if (l1 and l2) else got
             # lane B cycle 3 (B-S2-2: CARVED / FROM SOLID SALT at balance 0.43): a stacked one-word row under the
             # engine's balance minimum waits, as the heading engine's own staging has it (SYS-D-5: an unbalanced
             # break after both tiers' balanced forms and one-line forms)
@@ -432,10 +435,40 @@ def _lockup(measure, copy, width, size, single_gold=True):
         if not text:
             continue
         lines, font, _ = fit_text(measure, text, brand.DISPLAY_FONT, round(size * LOCKUP_FALLBACK), width, 2,
-                                      min(64, size), sentences=False)
+                                      min(64, size), sentences=False, role='display_xl')
         off.append("title_1" if key == "line1" else "title_2")
         out[key] = (font, [[(ln, "accent" if gold else "plain")] for ln in lines])
     return out, {"tier": None, "off_ladder": off, "ratio": ratio, "line1": l1, "line2": l2}
+
+
+def _best_balance(measure, got, width_at, width):
+    """Freeze cycle 8 (captype item 2, panel 9 TY-R3-BREAK: THE ROOM / STOLEN IN 36 HOURS at balance 0.50 where THE ROOM
+    STOLEN / IN 36 HOURS, 0.66, is legal at the same size): a stacked two-field lockup whose rows balance under
+    heading.balance_min (two rows: the field seam's own form) yields to the same words set as ONE heading at the same
+    size on two rows (one_heading: the
+    engine's legal breaks, the payoff gold from the copy's field seam) when that form balances better; recorded
+    (form "one heading", best_balance). Else the stack stands as it was."""
+    from .brand_system import SPEC
+    out, rec = got
+    rows, widths = _stack_rows(measure, out)
+    if len(rows) != 2 or max(widths) <= 0:   # two rows only: a three-row reshuffle re-cuts the copy's phrases
+        return got
+    bal = min(widths) / max(widths)
+    if bal >= SPEC["heading.balance_min"]:
+        return got
+    sz = rec["sizes"][0]
+    one = one_heading(width_at, rec["line1"], rec["line2"], width, [sz], max_lines=len(rows))
+    if one is None:
+        return got
+    form, font = one
+    ws = [width_at(t, form.size) for t in form.lines]
+    if form.size != sz or len(form.lines) != len(rows) or min(ws) / max(ws) <= bal + 1e-9:
+        return got
+    return {"line1": (font, form.runs())}, {
+        **rec, "form": "one heading", "drawn_rows": list(form.lines),
+        "best_balance": {"ruled": rows, "ruled_balance": round(bal, 3), "rows": list(form.lines),
+                         "balance": round(min(ws) / max(ws), 3),
+                         "rule": "the legal break of the best balance at the same size (freeze cycle 8, captype)"}}
 
 
 def _stack_valid(measure, out, seam):
@@ -509,6 +542,15 @@ def lockup_line_faults(record: dict, measure, out) -> None:
         record["line_faults"] = kept + faults
     else:
         record.pop("line_faults", None)
+    # freeze cycle 8 round 2 (captype C4, panel ruling V1): the lockup's drawn rows as one block on the cover's record;
+    # a row end that is no legal line end is the engine's recorded last resort where its record says it took one
+    # (line_policy.FORM_LAST_RESORT_KEYS), or where the drawn record keeps it as a fault
+    took = any((record.get("lockup") or {}).get(k) for k in line_policy.FORM_LAST_RESORT_KEYS)
+    kept_lines = line_policy.fault_lines(faults)
+    line_policy.record_block(record, line_policy.line_block("title", rows, [
+        i in kept_lines or (took and i < len(rows) - 1 and bool(r.split())
+                            and not line_policy.brand_system.line_end_ok(r.split()[-1], last_resort=False))
+        for i, r in enumerate(rows)]))
 
 
 def _stack_rows(measure, out):
@@ -549,7 +591,7 @@ def one_heading(width_at, l1, l2, width, sizes, max_lines=2):
         return None
     if unbalanced_lone(list(form.lines), [width_at(t, form.size) for t in form.lines]) is not None:
         return None
-    return form, get_font(brand.DISPLAY_FONT, form.size)
+    return form, get_font(brand.DISPLAY_FONT, form.size, role='display_xl')
 
 
 def _height(rows):
@@ -639,7 +681,7 @@ def _brand(im, lay, centered=False, paper=False, left=None, centre=540, grid_del
     profile, carousel, YouTube and end card. Cycle 0 round 7 removed the drawing path (it was unreached since QF-87:
     every caller passes `grid_delivery`, where the 64 px masthead is 5.2 px at the 124 px tile). `im` comes back
     untouched and lay.meta["masthead"] says why. No photograph is cut back to clear a band for it (_immersive)."""
-    font = get_font(brand.MASTHEAD_FONT, BRAND_PX, weight=700)
+    font = get_font(brand.MASTHEAD_FONT, BRAND_PX, weight=700, role='masthead')
     if lay is not None:
         lay.meta["masthead"] = {"shown": False, "cap_124": round(cap_h_of(font) * GRID_SCALE[0], 1),
                                 "reason": "operator ruling 2: no masthead on the Reel cover "
@@ -725,18 +767,21 @@ def _filled(source, focus, top, lay):
     if focus:
         fx0, fy0, fx1, fy1 = focus["focus_box"]
         fbox = (fx0 * sw, fy0 * sh, fx1 * sw, fy1 * sh)
+    region_focus = None
     if fbox is None and sh > sw:
-        # An unreviewed PORTRAIT photograph stays whole (review of cycle 5, B2): a full-width crop of it keeps a
-        # band of its height, and nothing says which band holds the subject (the Memnon statue's head and chest
-        # fell above the profile tile; a pillar's capital and a temple's tower were cut). Until a reviewed subject
-        # box exists for it, the cover takes the contained window on INK: the photograph once, whole.
-        if lay is not None:
-            lay.meta["photo_fit"] = {"fit": False, "tried": [], "layout": "contain",
-                                     "reason": "the Reel cover's full-width photograph: an unreviewed portrait "
-                                               "photograph is shown whole (no subject box to crop it by; rule: "
-                                               "a photograph is fit for the window it is put in, "
-                                               "src/photo_fitness.py)"}
-        return None
+        # An unreviewed PORTRAIT photograph (review of cycle 5, B2: a full-width crop keeps a band of its height, and
+        # nothing said which band holds the subject; it stood contained, the small inset on INK panel 9 flagged on
+        # the bright Aswan and near-white Antikythera covers). Layout c8: the photograph's subject REGION says it
+        # (subject_region: reviewed or accepted box, else the conservative central region, the labelled subjects'
+        # median extent). The ladder judges each full-width window with the region as its subject, held whole
+        # (SUBJECT_WHOLE) in the window's hold: where it fits, the photograph runs edge to edge and the type stands
+        # on its known ground (the INK field of photo_over_ink, or full_bleed's shade); where it does not, the
+        # cover stays contained, recorded.
+        from . import subject_region as _sr
+        rec_r = _sr.central()
+        rb = rec_r["box"]
+        fbox = (rb[0] * sw, rb[1] * sh, rb[2] * sw, rb[3] * sh)
+        region_focus = {k: rec_r[k] for k in ("source", "confidence", "box")}
     analysis = pf.analyse(src, fbox)
     foot = min(1920, int(top) - COVER_INK_CLEAR)
     tried = []
@@ -749,7 +794,8 @@ def _filled(source, focus, top, lay):
     else:
         if lay is not None:
             lay.meta["photo_fit"] = {"fit": False, "tried": tried, "layout": "contain",
-                                     "reason": pf.reason(tried[-1], "the Reel cover's full-width photograph")}
+                                     "reason": pf.reason(tried[-1], "the Reel cover's full-width photograph"),
+                                     **({"subject_region": region_focus} if region_focus else {})}
         return None
     im = Image.new("RGBA", (1080, 1920), brand.INK + (255,))
     im.paste(pf.crop(src, rec["box"], size).convert("RGBA"), (0, 0))
@@ -758,11 +804,12 @@ def _filled(source, focus, top, lay):
     bx0, by0, bx1, by1 = rec["box"]
     k = size[0] / (bx1 - bx0)
     if lay is not None:
-        lay.meta["photo_fit"] = {"fit": True, "layout": mode, "tried": tried}
+        lay.meta["photo_fit"] = {"fit": True, "layout": mode, "tried": tried,
+                                 **({"subject_region": region_focus} if region_focus else {})}
         comp = {"version": DESIGN_VERSION, "mode": mode, "source_size": [sw, sh],
                 "source_box": [round(v, 1) for v in rec["box"]], "image_box": [0, 0, size[0], size[1]],
                 "upscale": rec["upscale"], "source_coverage": 1.0, "full_width": True}
-        if fbox is not None:
+        if fbox is not None and region_focus is None:
             protected = [max(0, math.floor((fbox[0] - bx0) * k)), max(0, math.floor((fbox[1] - by0) * k)),
                          min(size[0], math.ceil((fbox[2] - bx0) * k)), min(size[1], math.ceil((fbox[3] - by0) * k))]
             if rec.get("held", 1.0) < pf.FOCUS_KEEP and window.hold is not None:
@@ -847,9 +894,8 @@ def monument_figure(copy):
 QUALIFIERS = ("UP TO", "MORE THAN", "AT LEAST", "ABOUT", "ALMOST", "NEARLY", "OVER", "SOME", "AROUND", "ROUGHLY",
               "APPROX.", "APPROXIMATELY", "CIRCA", "EST.", "C.")
 _QUAL = "|".join(__import__("re").escape(q) for q in sorted(QUALIFIERS, key=len, reverse=True))
-_DIMENSIONS = ("diameter", "across", "wide", "width", "deep", "depth", "tall", "high", "height", "long", "length",
-               "thick", "circumference")
-_DIM_MODIFIERS = ("external", "internal", "outer", "inner")
+# the one referent vocabulary (freeze cycle 8: figures.REFERENT_WORDS / REFERENT_MODIFIERS)
+from .figures import REFERENT_MODIFIERS as _DIM_MODIFIERS, REFERENT_WORDS as _DIMENSIONS  # noqa: E402
 _HEDGE_WORDS = ("approximately", "about", "roughly", "almost", "nearly", "some", "up to", "more than", "over",
                 "at least", "around", "estimated", "an estimated", "circa")
 
@@ -973,23 +1019,17 @@ def _numbers(text):
 
 
 def _dimension_near(text, start, end):
-    """The dimension word the claim itself uses nearest to the figure at text[start:end] ("EXTERNAL DIAMETER"),
-    from the same clause, or ""."""
-    import re
-    best = None
-    for m in re.finditer(r"\b(" + "|".join(_DIMENSIONS) + r")\b", text, re.IGNORECASE):
-        gap = start - m.end() if m.end() <= start else m.start() - end
-        clause = text[min(m.end(), start):max(m.start(), end)]
-        if gap > 60 or re.search(r"[;.]\s|\band\b", clause):
-            continue
-        if best is None or gap < best[0]:
-            best = (gap, m)
-    if best is None:
-        return ""
-    m = best[1]
-    word = m.group(1).upper()
-    before = re.search(r"\b(" + "|".join(_DIM_MODIFIERS) + r")\s+$", text[:m.start()], re.IGNORECASE)
-    return f"{before.group(1).upper()} {word}" if before else word
+    """The dimension word the claim itself uses nearest to the figure at text[start:end] ("EXTERNAL DIAMETER"), from
+    the same clause, or "": figures.figure_referent, the one referent reader (freeze cycle 8: an AND between the two
+    ends of a span no longer reads as a clause break, so "length between roughly 137 and 138 feet" names LENGTH)."""
+    from .figures import figure_referent
+    return figure_referent(text, start, end)
+
+
+def _signed_dimension(payload, value, unit):
+    """The dimension word the run's signed narration gives this figure (figures.signed_referent); "" for none."""
+    from .figures import signed_referent
+    return signed_referent(str((payload or {}).get("narration_script") or ""), value, unit)
 
 
 def figure_check(copy, sheet=None, payload=None):
@@ -1036,6 +1076,7 @@ def figure_check(copy, sheet=None, payload=None):
             break
     if match is None:
         out["reason"] = "the figure is not in the fact sheet in this unit"
+        out["dimension"] = _signed_dimension(payload, value, unit)   # freeze cycle 8 (REFERENT_RULE)
         return out
     fact, statement, m = match
     out["fact_id"] = str(fact.get("id") or "")
@@ -1050,6 +1091,8 @@ def figure_check(copy, sheet=None, payload=None):
     out["hedged"] = bool(fact.get("disputed")) or bool(lead_word)
     out["drawn_qualifier"] = drawn_qualifier(qualifier, unit, lead_word, fact.get("hedge"))
     out["dimension"] = _dimension_near(statement, m.start(), m.end())
+    if not out["dimension"]:
+        out["dimension"] = _signed_dimension(payload, value, unit)   # freeze cycle 8 (REFERENT_RULE)
     if not out["dimension"]:
         for card in (payload or {}).get("stat_cards") or []:
             if isinstance(card, dict) and value in _numbers(card.get("value")):
@@ -1429,7 +1472,7 @@ def _monument(im, copy, lay, tight, source, focus, figure=None):
     factor = 0.88 if tight else 1.0
     from .typography import fit_font, tracked_width
     # The unit block right of the figure: the unit, and under it the claim's dimension word (one or two lines).
-    dim_font = get_font(brand.TEXT_FONT, DIM_WORD_PX, weight=700)
+    dim_font = get_font(brand.TEXT_FONT, DIM_WORD_PX, weight=700, role='label')
     dim_lines = []
     if dimension:
         words = dimension.split()
@@ -1438,14 +1481,19 @@ def _monument(im, copy, lay, tight, source, focus, figure=None):
     dim_w = max([tracked_width(t, dim_font, DIM_WORD_TRACK) for t in dim_lines] or [0])
     reserve = max(240, int(dim_w) + 22) if unit else 0
     # The figure: as large as fits the width, up to 420 px (it is the cover's one idea).
-    num_font = fit_font(measure, number, brand.DISPLAY_FONT, int(420 * factor), width - reserve, 160)
-    unit_font = get_font(brand.DISPLAY_FONT, max(72, int(num_font.size * 0.33)))
+    num_font = fit_font(measure, number, brand.DISPLAY_FONT, int(420 * factor), width - reserve, 160, role='figure')
+    unit_font = get_font(brand.DISPLAY_FONT, max(72, int(num_font.size * 0.33)), role='figure')
     # The qualifier kicker, one line read in the 124 px profile grid (QUALIFIER_GRID_CAP, _qualifier_fit).
     q_lines, q_font, q_track = q_fit if q_fit else ([], None, QUALIFIER_TRACK)
     eyebrow_rows, title_rows, tag_rows = [], [], []
+    # captype c8 round 9 (lander ruling on round 8: shortened copy is a truth matter, so it must be visible): the
+    # monument cover records a shortened eyebrow or tagline in lay.shortened, as the other covers' _rows do
+    mono_short = []
     if eyebrow:
-        lines, f_e, _ = _eyebrow_lines(measure, eyebrow, width)
+        lines, f_e, e_short = _eyebrow_lines(measure, eyebrow, width)
         eyebrow_rows = [(lines[0], f_e, brand.GOLD)]
+        if e_short:
+            mono_short.append("eyebrow")
     if titles:
         # Round 7 (F1, F21): the title lines are the cover's lockup, set by the heading engine at one size (104,
         # then its one fallback tier; never fitted): two-tone when both lines are left (2026-11-02), the payoff gold
@@ -1466,8 +1514,12 @@ def _monument(im, copy, lay, tight, source, focus, figure=None):
             lay.meta["lockup"] = rec
             lockup_line_faults(lay.meta, measure, got)
     if tagline:
-        lines, f_g, _ = _tagline_lines(measure, tagline, width, int(36 * factor))
+        lines, f_g, g_short = _tagline_lines(measure, tagline, width, int(36 * factor))
         tag_rows = [(lines[0], f_g, brand.STONE_LT)]
+        if g_short:
+            mono_short.append("tagline")
+    if lay is not None and mono_short:
+        lay.shortened = list(lay.shortened) + [n for n in mono_short if n not in lay.shortened]
 
     num_h = cap_h(num_font)
     q_h = cap_h_of(q_font) + QUALIFIER_GAP if q_font else 0
@@ -1498,7 +1550,7 @@ def _monument(im, copy, lay, tight, source, focus, figure=None):
     stack_right = min(1080, margin + max(widths))
     # Round 4: the box runs one deck cap height past the last line, so the STONE_LT deck sits on a dark field
     # over a pale facade and does not lean on its halo.
-    scrim_foot = 1434 + (cap_h_of(tag_rows[-1][1]) if tag_rows else cap_h_of(get_font(brand.TEXT_FONT, TAGLINE_PX)))
+    scrim_foot = 1434 + (cap_h_of(tag_rows[-1][1]) if tag_rows else cap_h_of(get_font(brand.TEXT_FONT, TAGLINE_PX, role='body')))
     im = _scrim(im, (margin, top, stack_right, scrim_foot), MONUMENT_SCRIM, MONUMENT_SCRIM_FEATHER)
     if lay is not None:
         lay.meta["scrim"] = {"box": [margin, top, stack_right, scrim_foot], "strength": MONUMENT_SCRIM,
@@ -1599,9 +1651,9 @@ def _qualifier_fit(text, width=MONUMENT_MEASURE):
     112 px kicker lines made the hedge the cover's second-largest mark and pushed the subject out of frame."""
     from .typography import tracked_width
     size = 60
-    while cap_h_of(get_font(brand.TEXT_FONT, size, weight=QUALIFIER_WEIGHT)) * GRID_SCALE[0] < QUALIFIER_GRID_CAP:
+    while cap_h_of(get_font(brand.TEXT_FONT, size, weight=QUALIFIER_WEIGHT, role='label')) * GRID_SCALE[0] < QUALIFIER_GRID_CAP:
         size += 2
-    font = get_font(brand.TEXT_FONT, size, weight=QUALIFIER_WEIGHT)
+    font = get_font(brand.TEXT_FONT, size, weight=QUALIFIER_WEIGHT, role='label')
     for track in (QUALIFIER_TRACK, 0.0):
         if tracked_width(text, font, track) <= width:
             return [text], font, track
@@ -1800,7 +1852,7 @@ def _render(im, copy, style, lay, tight, source, focus, figure):
             floor = {"eyebrow": EYEBROW_MIN, "qualifier": EYEBROW_MIN, "tagline": TAGLINE_MIN}.get(row["name"], 24)
             row["font"] = get_font(brand.DISPLAY_FONT if row["name"].startswith("title") else brand.TEXT_FONT,
                                    max(floor, int(row["font"].size * scale)),
-                                   weight=800 if row["name"] in ("eyebrow", "qualifier") else None)
+                                   weight=800 if row["name"] in ("eyebrow", "qualifier") else None, role="display_xl" if row["name"].startswith("title") else "body")
             row["height"] = text_size(ImageDraw.Draw(im), row["text"], row["font"])[1]
     if lay is not None:
         lay.shortened = shortened
@@ -1835,7 +1887,7 @@ def _render(im, copy, style, lay, tight, source, focus, figure):
 
         def off(r):
             return r["font"].getbbox(r["text"], anchor="lt")[1]
-        brand_foot = BRAND_TOP + get_font(brand.MASTHEAD_FONT, BRAND_PX, weight=700).getbbox(brand.MASTHEAD, anchor="lt")[3]
+        brand_foot = BRAND_TOP + get_font(brand.MASTHEAD_FONT, BRAND_PX, weight=700, role='masthead').getbbox(brand.MASTHEAD, anchor="lt")[3]
         top = brand_foot + MINIMAL_GAPS[0] - (off(rows[0]) if rows else 0)
         for a, b in pairwise(rows):
             if a["name"] == "eyebrow" and b["name"] != "eyebrow":
@@ -1988,7 +2040,7 @@ def _provenance(im, lay):
     two = badge_lines(RECON_BADGE_LABEL)
     for lines in [[RECON_BADGE_LABEL]] + ([two] if len(two) == 2 else []):
         for px in PROVENANCE_SIZES:
-            font = get_font(brand.BADGE_FONT, px, weight=BADGE_WEIGHT)
+            font = get_font(brand.BADGE_FONT, px, weight=BADGE_WEIGHT, role='credit')
             w = max(tracked_width(ln, font, BADGE_TRACK) for ln in lines) + 2 * PROVENANCE_PAD[0]
             if w <= room:
                 fit = (px, lines, font, round(w))

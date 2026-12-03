@@ -29,6 +29,7 @@ log = logging.getLogger(__name__)
 
 # Brand tokens (src/brand.py, visual overhaul 2026-10-29): the one gold and the bone text every surface shares.
 from . import brand as _brand
+from . import host_state
 GOLD = _brand.rgba(_brand.GOLD)
 WHITE = _brand.rgba(_brand.BONE)
 # The styles a Reel cover can go out in (cover_selector.fitting; selection is fixed to one since QF-82). lower_third
@@ -49,6 +50,119 @@ def cover_text_zone() -> Tuple[int, int, int, int]:
     from .safe_zones import cover_box
     x0, y0, x1, y1 = cover_box(VIDEO_WIDTH, VIDEO_HEIGHT)
     return x0 + 60, y0 + 20, x1 - 60, y1 - 20
+
+
+def _shift_record(rec: Dict[str, Any], dy: float, canvas: Tuple[int, int]) -> Dict[str, Any]:
+    """A layout record moved up by `dy` px onto a `canvas` cut from its frame (the grid tile): boxes clipped to it,
+    a box wholly outside dropped."""
+    W, H = canvas
+
+    def mv(b):
+        if not b:
+            return None
+        c = [max(0.0, b[0]), max(0.0, b[1] - dy), min(float(W), b[2]), min(float(H), b[3] - dy)]
+        return [round(v, 1) for v in c] if c[2] > c[0] and c[3] > c[1] else None
+    out = dict(rec, canvas=[W, H], subject_box=mv(rec.get("subject_box")),
+               text_boxes=[b for b in (mv(x) for x in rec.get("text_boxes") or []) if b],
+               plate_boxes=[b for b in (mv(x) for x in rec.get("plate_boxes") or []) if b])
+    if isinstance(rec.get("photo"), dict):
+        ph = dict(rec["photo"])
+        ob = ph["out_box"]
+        ph["out_box"] = [ob[0], round(ob[1] - dy, 1), ob[2], round(ob[3] - dy, 1)]
+        out["photo"] = ph
+    return out
+
+
+def cover_layout_records(hero: Path, lay) -> Dict[str, Any]:
+    """{"layout_record", "layout_record_grid"} of a Reel cover (layout c8 L4, panel ruling V1): the subject region of
+    the hero (subject_region.region: reviewed, accepted, else central) through the cover's recorded composition
+    (source_box of the drawn hero into image_box), the cover's text boxes; the grid tile's is the same cut to its
+    square (grid_crop). The drawn hero is the cleaned one (photo_hygiene.clean_hero): its source px are taken as the
+    file's (a caption strip it cut shifts the box by that strip; recorded as the note)."""
+    from . import subject_region as sr
+    try:
+        comp = (getattr(lay, "meta", None) or {}).get("composition") or {}
+        ib = comp.get("image_box")
+        with Image.open(hero) as im:
+            whole = ImageOps.exif_transpose(im).size
+        ss = comp.get("source_size") or list(whole)
+        sb = comp.get("source_box") or [0, 0, ss[0], ss[1]]
+        rec = sr.region(hero)
+        if ib:
+            subj = sr.Subject(rec, out_box=ib, crop=(sb[0] / ss[0], sb[1] / ss[1], sb[2] / ss[0], sb[3] / ss[1]))
+        else:
+            subj = sr.frame_subject(hero, (VIDEO_WIDTH, VIDEO_HEIGHT))
+        full = sr.layout_record(subj, (VIDEO_WIDTH, VIDEO_HEIGHT), lay.elements, hero,
+                                clip=(0, 0, VIDEO_WIDTH, VIDEO_HEIGHT),
+                                note="cover: the hero's source px taken as the file's (clean_hero)")
+        top = max(0, min(VIDEO_HEIGHT - VIDEO_WIDTH, VIDEO_HEIGHT // 2 - VIDEO_WIDTH // 2))
+        return {"layout_record": full, "layout_record_grid": _shift_record(full, top, (VIDEO_WIDTH, VIDEO_WIDTH))}
+    except Exception as e:  # noqa: BLE001  a record, never a reason to lose the cover
+        return {"layout_record": {"error": f"{type(e).__name__}: {e}"[:200]}}
+
+
+# Layout c8 round 7 (L5, lander ruling on round 3, 2026-12-01: the 1:1 grid tile cut the Aswan obelisk's tip, the
+# subject running above the centre square): the grid tile is built from the cover's photo zone where the centre
+# square would cut the subject. The subject is production's (cover_layout_records: subject_region.region through the
+# cover's composition; the central region where no box is reviewed), never a corpus-only box. When the subject lies
+# whole in the centre square, the tile is that square (unchanged). Else, on a cover whose photo zone ends inside the
+# square above an INK type band (photo_over_ink, contain), the tile keeps the square's rows from the photo zone's foot
+# down (the hook type at its own pixels, size and place) and scales the whole photo zone to fit the rows above,
+# never cropping inside it, bottom-set on INK so its fade still meets the band. The one ruled fallback (a full-bleed
+# cover, or type set on the photo zone): the centre square, recorded with the subject's whole share in it.
+def grid_tile(cover: Image.Image, rec: Dict[str, Any] | None, comp: Dict[str, Any] | None
+              ) -> Tuple[Image.Image, Dict[str, Any]]:
+    """(the 1:1 profile-grid tile of a 9:16 cover, its layout record with "grid_rule"): see the comment above."""
+    W = VIDEO_WIDTH
+    top = max(0, min(VIDEO_HEIGHT - W, VIDEO_HEIGHT // 2 - W // 2))
+    rec = rec if isinstance(rec, dict) and "subject_box" in rec else None
+    shifted = _shift_record(rec, top, (W, W)) if rec else {}
+    sb = (rec or {}).get("subject_box")
+    ib = (comp or {}).get("image_box")
+    square = cover.crop((0, top, W, top + W))
+    if not sb or not ib or (sb[1] >= top - 0.5 and sb[3] <= top + W + 0.5):
+        return square, {**shifted, "grid_rule": "centre_square"}
+    whole = round(max(0.0, min(sb[3], top + W) - max(sb[1], top)) / max(1e-9, sb[3] - sb[1]), 3)
+    foot = int(round(ib[3]))
+    texts = (rec or {}).get("text_boxes") or []
+    if (comp or {}).get("mode") == "full_bleed" or not top < foot < top + W or any(b[1] < foot for b in texts):
+        return square, {**shifted, "grid_rule": "centre_square_fallback", "subject_whole_share": whole}
+    area = foot - top
+    zone = cover.crop(tuple(int(round(v)) for v in ib))
+    s = min(W / zone.width, area / zone.height)
+    w, h = max(1, round(zone.width * s)), max(1, round(zone.height * s))
+    x, y = (W - w) // 2, area - h
+    tile = Image.new("RGB", (W, W), tuple(_brand.INK))
+    tile.paste(zone.resize((w, h), Image.Resampling.LANCZOS), (x, y))
+    tile.paste(cover.crop((0, foot, W, top + W)), (0, area))
+
+    def mapped(b):
+        return [round(x + (b[0] - ib[0]) * s, 1), round(y + (b[1] - ib[1]) * s, 1),
+                round(x + (b[2] - ib[0]) * s, 1), round(y + (b[3] - ib[1]) * s, 1)]
+    out = {**shifted, "subject_box": mapped(sb), "grid_rule": "photo_zone_fitted",
+           "grid_fit": {"scale": round(s, 4), "photo_box": [x, y, x + w, y + h], "band_top": area,
+                        "centre_square_subject_whole_share": whole}}
+    if isinstance(rec.get("photo"), dict):
+        out["photo"] = {**rec["photo"], "out_box": mapped(rec["photo"]["out_box"])}
+    return tile, out
+
+
+def youtube_layout_record(hero: Path, meta: Dict[str, Any], plates) -> Dict[str, Any]:
+    """The YouTube thumbnail's layout record (layout c8 L4, panel ruling V1): the hero's subject region through the
+    window the photograph was drawn in (meta["photo_window"]: its canvas box and its crop of the source, the cleaned
+    hero's px taken as the file's), and every drawn plate's box but the brand's."""
+    from . import subject_region as sr
+    from .youtube_thumbnail import H as YH, W as YW
+    try:
+        win = meta.get("photo_window")
+        rec = sr.region(hero)
+        subj = sr.Subject(rec, out_box=win["out_box"], crop=win["crop"]) if win else sr.frame_region((YW, YH))
+        els = [{"name": "title", "box": list(p.box)} for n, p in (plates or []) if n != "brand" and getattr(p, "box", None)]
+        return sr.layout_record(subj, (YW, YH), els, hero if win else None, clip=(0, 0, YW, YH),
+                                note=None if win else "essential full image: the frame's central region",
+                                ground=None if win else "contained_photo")
+    except Exception as e:  # noqa: BLE001  a record, never a reason to lose the thumbnail
+        return {"error": f"{type(e).__name__}: {e}"[:200]}
 
 
 def grid_crop(cover: Image.Image) -> Image.Image:
@@ -100,7 +214,7 @@ def redraw_cover(path: Path, recipe: Dict[str, Any]) -> Dict[str, Any]:
         engine._hero_source = ImageOps.exif_transpose(source).convert("RGBA")
     from .image_presentation import full_image
     engine._hero_source.info["essential_full_image"] = full_image(Path(recipe["hero"]))
-    from .photo_subject import subject_focus as reviewed_focus
+    from .subject_region import placement_focus as reviewed_focus   # layout c8: the reviewed box
     from .photo_hygiene import clean_hero
     engine._hero_focus_reviewed = reviewed_focus(Path(recipe["hero"]), recipe.get("focus"))
     engine._hero_source, engine._hero_focus = clean_hero(engine._hero_source, engine._hero_focus_reviewed)
@@ -122,8 +236,10 @@ def redraw_cover(path: Path, recipe: Dict[str, Any]) -> Dict[str, Any]:
     os.replace(tmp, path)
     from .cover_design import delivered_contrast
     delivered_contrast(lay, path)
-    if path.name == "thumbnail_cover.jpg":
-        save_cover_jpeg(grid_crop(out), path.with_name("thumbnail_profile_grid.jpg"), "grid")
+    if path.name == "thumbnail_cover.jpg":     # layout c8 r7 (L5): the tile from the photo zone (grid_tile)
+        recs = cover_layout_records(Path(recipe["hero"]), lay)
+        tile, _ = grid_tile(out, recs.get("layout_record"), lay.meta.get("composition"))
+        save_cover_jpeg(tile, path.with_name("thumbnail_profile_grid.jpg"), "grid")
     prior = still_layout.load(path) or {}
     return still_layout.save(path, lay, {**recipe, "focus": engine._hero_focus_reviewed, "encoding": encoding,
                                         "composition": lay.meta.get("composition"),
@@ -155,31 +271,6 @@ def calm_center_y(im: Image.Image, candidates=(760, 960, 1160), band: int = 440)
         a, b = int((cy - band / 2) * scale), int((cy + band / 2) * scale)
         return float(clutter[max(0, a):b].mean()) * (0.95 if cy == 960 else 1.0)
     return min(candidates, key=score)
-
-
-def extract_foreground_mask(im: Image.Image) -> Tuple[Any, float]:
-    """Extract foreground subject mask using edge-saliency and Otsu thresholding.
-    Returns (mask_array, coverage_ratio)."""
-    import cv2
-    import numpy as np
-    arr = np.asarray(im.convert("RGB"))
-    gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY)
-    
-    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
-    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
-    mag = cv2.magnitude(gx, gy)
-    if float(mag.mean()) < 1.0:
-        return np.zeros(gray.shape, dtype=np.uint8), 0.0
-
-    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
-    _, mask = cv2.threshold(blurred, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    
-    border = np.concatenate([mask[0, :], mask[-1, :], mask[:, 0], mask[:, -1]])
-    if np.mean(border) > 128:
-        mask = cv2.bitwise_not(mask)
-        
-    coverage = float(np.count_nonzero(mask)) / mask.size
-    return mask, coverage
 
 
 def extract_curiosity_badge(script_payload: Dict[str, Any]) -> str:
@@ -231,7 +322,7 @@ class VisualEngine:
         topic_dir = self.assets_dir / tid
         resolved: List[Path] = []
 
-        if (topic_dir / CREDITS_FILE).exists():
+        if host_state.exists(topic_dir / CREDITS_FILE):   # shipped or this host's own record (QF-111)
             credits = load_credits(topic_dir)
             if not credits["reviewed"]:
                 raise MissingAssetsError(
@@ -257,6 +348,13 @@ class VisualEngine:
                 p for p in topic_dir.iterdir()
                 if p.suffix.lower() in (".jpg", ".jpeg", ".png") and p.name != CONTACT_SHEET
             )
+            # Photos you supplied have no record; a fetched photo (its download evidence beside it) or an upload
+            # always has one. Without it, nothing says it was reviewed: never used (QF-111 review 1).
+            fetched = [p for p in resolved if Path(str(p) + ".quality.json").exists() or p.name.startswith("telegram_")]
+            if fetched:
+                raise MissingAssetsError(
+                    f"The photo record of '{tid}' (credits.json) is missing, so its {len(fetched)} fetched or uploaded "
+                    "photos are not used: none of them can be shown as reviewed. Fetch the set again from /photos.")
             from .image_review import distinct_photos
             from .photo_pool import refresh
             records = [{"file": path.name} for path in resolved]
@@ -279,7 +377,7 @@ class VisualEngine:
         """The approved pool's context shots beyond the video's usual cap (image_review.reserve_photos), best
         first: used only where a picture would otherwise repeat. Empty for a pool not approved or without credits."""
         topic_dir = self.assets_dir / topic["id"]
-        if not (topic_dir / CREDITS_FILE).exists():
+        if not host_state.exists(topic_dir / CREDITS_FILE):
             return []
         credits = load_credits(topic_dir)
         if not credits.get("reviewed"):
@@ -365,7 +463,7 @@ class VisualEngine:
             self._hero_source = ImageOps.exif_transpose(source).convert("RGBA")
         from .image_presentation import full_image
         self._hero_source.info["essential_full_image"] = full_image(Path(hero_image_path))
-        from .photo_subject import subject_focus as reviewed_focus
+        from .subject_region import placement_focus as reviewed_focus   # layout c8: the reviewed box
         from .photo_hygiene import clean_hero
         self._hero_focus_reviewed = reviewed_focus(Path(hero_image_path))
         self._hero_source, self._hero_focus = clean_hero(self._hero_source, self._hero_focus_reviewed)
@@ -391,6 +489,11 @@ class VisualEngine:
             if self._tagline_fallback:
                 lay.meta.setdefault("tagline_fallback", self._tagline_fallback)
             out = out.convert("RGB")
+            # layout c8 L4 (panel ruling V1): the cover's and its grid tile's records; r7 (L5): the tile itself
+            recs = cover_layout_records(hero_image_path, lay)
+            tile, grid_rec = grid_tile(out, recs.get("layout_record"), lay.meta.get("composition"))
+            if "layout_record" in recs and "error" not in recs["layout_record"]:
+                recs["layout_record_grid"] = grid_rec
             encoding = save_cover_jpeg(out, path, "reel")
             from .cover_design import delivered_contrast
             delivered_contrast(lay, path)
@@ -411,10 +514,13 @@ class VisualEngine:
                                               if lay.meta.get(k)}),
                                           **({"style_refit": self._style_refit}
                                              if enforce and getattr(self, "_style_refit", None) else {}),
+                                          # layout c8 L4 (panel ruling V1): the cover's and its grid tile's records
+                                          **recs,
                                           **grid}, attempts)
             proof = lay.meta.get("grid_proof") or {}
             if proof and not proof.get("ok"):
                 log.warning("Cover %s (%s) at profile-grid size: %s", path.name, chosen, "; ".join(proof["fails"]))
+            self._grid_tile = tile
             return out
 
         from .refusal import LayoutError
@@ -452,7 +558,8 @@ class VisualEngine:
                     continue
             else:
                 raise
-        save_cover_jpeg(grid_crop(final_916), out_1x1_path, "grid")
+        tile = getattr(self, "_grid_tile", None)
+        save_cover_jpeg(tile if tile is not None else grid_crop(final_916), out_1x1_path, "grid")
         log.info("Covers generated (%s): %s, %s", chosen, out_916_path.name, out_1x1_path.name)
         return out_916_path, out_1x1_path
 
@@ -676,16 +783,32 @@ class VisualEngine:
         with Image.open(output_path) as saved:
             qa = youtube_thumbnail.downscale_check(saved.convert("RGB"), meta)
         import json
+        # freeze cycle 8 round 2 (captype C4, panel ruling V1): the thumbnail's drawn lines, once per block, from the
+        # plates it SAVED (never a solve attempt's): the title lockup's lines, the kicker, the figure as its ONE lockup
+        # (hedge, number, unit, dimension word in reading order) and the credit line
+        from . import line_policy as _lp
+        named = [(n, p) for n, p in (drawn_plates or []) if not getattr(p, "empty", False)]
+
+        def _of(*names):
+            return [p for n, p in named if n in names]
+        fig = sorted(_of("qualifier", "figure", "figure_unit", "figure_dim"), key=lambda p: (float(p.xy[1]), float(p.xy[0])))
+        line_records = [b for b in (
+            _lp.line_block("title", _lp.plates_lines(_of("title_1", "title_2", "title"))),
+            _lp.line_block("kicker", _lp.plates_lines(_of("kicker"))),
+            _lp.line_block("stat", [" ".join(" ".join(str(p.text).split()) for p in fig)] if fig else []),
+            _lp.line_block("label", _lp.plates_lines(_of("provenance")))) if b["lines"]]
+        _lp.publish_lines(output_path.name, blocks=line_records)
+        meta["layout_record"] = youtube_layout_record(hero_image_path, meta, drawn_plates)   # layout c8 L4 (V1)
         output_path.with_suffix(".qa.json").write_text(json.dumps(
-            {**{k: meta.get(k) for k in ("downscale", "downscale_ok", "downscale_fails", "title_overlap",
+            {**{k: meta.get(k) for k in ("layout_record", "downscale", "downscale_ok", "downscale_fails", "title_overlap",
                                          "figure_withheld", "figure_declined", "tension_from", "text_over_focus",
-                                         "headline_fill_from", "tagline_dropped", "year_event", "ink_edge",
+                                         "tagline_dropped", "year_event", "ink_edge",
                                          "headline_from", "headline_dropped", "headline_lines_dropped",
                                          "headline_fragment", "headline_pair_kept", "headline_source",
                                          "headline_withheld", "figure_hedged", "hook_ratio",
                                          "headline_chain")},
              # cycle 0 round 8: the drawn text of every line, for the release gate's figure check (figure_gate)
-             "encoding": encoding,
+             "encoding": encoding, "line_records": line_records,
              "elements": [{"name": n, "text": getattr(pl, "text", ""), "box": [int(v) for v in pl.box]}
                           for n, pl in (drawn_plates or []) if not getattr(pl, "empty", False)]},
             indent=1, ensure_ascii=False), encoding="utf-8", newline="\n")
@@ -715,7 +838,7 @@ class VisualEngine:
 def _topic_folder(photo: Path) -> Path:
     """The folder holding a photo's credits: its own, or, for a derived copy (a caption-strip crop under
     cache/text_crop), its original's, through its lineage record (PR review, 2026-11-02)."""
-    if (photo.parent / "credits.json").is_file():
+    if host_state.exists(photo.parent / "credits.json"):
         return photo.parent
     try:
         from .lineage import source_chain
@@ -723,7 +846,7 @@ def _topic_folder(photo: Path) -> Path:
     except (OSError, ValueError, KeyError):
         sources = []
     for src in reversed(sources):
-        if (src.parent / "credits.json").is_file():
+        if host_state.exists(src.parent / "credits.json"):
             return src.parent
     return photo.parent
 
@@ -817,7 +940,7 @@ def youtube_render_inputs(script_payload: Dict[str, Any], hero_image_path: Path 
                            "youtube_title": script_payload.get("youtube_title") or None,
                            "reveal": reveal_line(script_payload)}
     if hero_image_path is not None:
-        from .photo_subject import subject_focus as reviewed_focus
+        from .subject_region import placement_focus as reviewed_focus   # layout c8: the reviewed box
         from .image_presentation import full_image
         from .photo_hygiene import clean_hero
         from .scene_planner import is_illustration

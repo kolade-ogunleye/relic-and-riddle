@@ -19,8 +19,6 @@ log = logging.getLogger(__name__)
 FREQ_SUB_BASS = 120.0
 FREQ_MID_CROSSOVER = 800.0
 FREQ_AIR = 4500.0
-FREQ_SUBSONIC_HP = 20.0
-FREQ_ULTRASONIC_LP = 20000.0
 
 
 class StemComposer:

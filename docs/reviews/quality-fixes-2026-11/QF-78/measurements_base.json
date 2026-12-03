@@ -1,0 +1,22 @@
+{
+  "default_voice_id": "pNInz6obpgDQGcFmaJgB",
+  "manifest_narrator": "Lw3t0NVPjUgkx9YLkoH0",
+  "default_is_manifest_narrator": false,
+  "health_live_credentials_stock_id_not_in_manifest": {
+    "passed": true,
+    "message": "Script, approval and publishing credentials configured"
+  },
+  "health_live_credentials_narrator": {
+    "passed": true,
+    "message": "Script, approval and publishing credentials configured"
+  },
+  "health_live_services_voice_404": {
+    "passed": true,
+    "message": "ElevenLabs creator plan OK (100000 characters left); GEMINI_FREE_API_KEY OK"
+  },
+  "voice_json_records_voice_id": false,
+  "listening_record": {
+    "present": false
+  },
+  "acceptance": false
+}

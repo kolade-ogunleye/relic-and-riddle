@@ -93,6 +93,11 @@ def test_every_frame_sets_its_kicker_at_one_top_y(tmp_path) -> None:
     for i, (s, c) in enumerate(zip(slides, colours)):
         _, lay = _frame(tmp_path, s, i, POLL if i == 2 else None, colour=c)
         tops.append(next(e["box"][3] for e in lay.elements if e["name"] == "kicker"))
+    # changed pin (layout c8 round 4, 2026-12-01, rulings L2 and review F4): the zoned Story sets its block under the
+    # photo zone's band edge, one of TWO positions; busy and calm photos still never move it
+    if lay.meta.get("zones", {}).get("mode") == "zoned":
+        assert len({round(t / 3) for t in tops}) <= 2
+        return
     assert max(tops) - min(tops) <= 2
 
 
@@ -220,7 +225,11 @@ def test_the_masthead_gets_a_top_edge_gradient_only_where_the_photo_needs_it(tmp
     assert multi_format._contrast(shaded.convert("RGB"), (107, 87, 800, 139), brand.BONE) > 0
 
 
-def test_the_closing_slide_puts_its_gold_on_an_ink_band_over_a_warm_photo(tmp_path, photos) -> None:
+def test_the_closing_slide_puts_its_gold_on_an_ink_band_over_a_warm_photo(tmp_path, photos, monkeypatch, trusted_subject) -> None:
+    # layout c8 (2026-12-01, lander ruling R2): this tests the full-bleed band path, which ships for a TRUSTED subject
+    # region clear of the stack; an untrusted photo is drawn in separated zones (tests/test_layout_c8_r2.py)
+    # round 9: the switch is gone; the shipped path draws full-bleed for a trusted subject region clear of the copy
+    trusted_subject("slide")
     warm = _photo(tmp_path / "gold.jpg", (196, 150, 60))
     cool = _photo(tmp_path / "blue.jpg", (70, 90, 120))
     assert warm_ground(Image.open(warm), (0, 0, 1200, 1600)) and not warm_ground(Image.open(cool), (0, 0, 1200, 1600))
@@ -242,12 +251,14 @@ def test_display_typography_changes_glyphs_never_words() -> None:
     assert typeset("the '60s") == "the ’60s"
 
 
-def test_slides_and_frames_draw_the_typeset_glyphs(photos, tmp_path) -> None:
+def test_slides_and_frames_draw_the_typeset_glyphs(photos, tmp_path, monkeypatch) -> None:
+    # restated 2026-12-02 (layout c8 r9, the test-only switch removed): the shipped Story copy budget applies;
+    # the Story body typeset here is drawn on a reveal frame (the hook's pointer leaves no room for one)
     card = {"heading": "EARTH'S MARVELS", "body": "Rocks cooled 94 - 104 million years ago..."}
     _, lay = M()._render_carousel_slide("editorial_split", photos[0], photos[1], card, 3, 7, {}, "", False, subject="S")
     drawn = " ".join(p.text for ps in lay.plates.values() for p in ps)
     assert "EARTH’S" in drawn and "'" not in drawn and "94–104" in drawn
-    _, st = _frame(tmp_path, {"kicker": "IT'S OLD", "line1": "EARTH'S EYE", "line2": "SEEN...", "body": "It's 94 - 104 Ma."}, 0)
+    _, st = _frame(tmp_path, {"kicker": "IT'S OLD", "line1": "EARTH'S EYE", "line2": "SEEN...", "body": "It's 94 - 104 Ma."}, 1)
     drawn = " ".join(p.text for ps in st.plates.values() for p in ps)
     assert "'" not in drawn and "…" in drawn and "94–104" in drawn
 

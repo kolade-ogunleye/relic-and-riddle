@@ -379,7 +379,11 @@ def test_the_qualifier_sits_inline_on_the_numerals_baseline(tmp_path) -> None:
 
 
 @pytest.mark.usefixtures("plate_form_base")   # base pinned: lander ruling 2026-11-28, third review MERGE + FLIP (the default is block)
-def test_a_busy_ground_gets_a_deeper_scrim_and_a_flat_one_does_not(tmp_path) -> None:
+def test_a_busy_ground_gets_a_deeper_scrim_and_a_flat_one_does_not(monkeypatch, tmp_path, trusted_subject) -> None:
+    # layout c8 round 3 (lander ruling L2, 2026-12-01): this pins the FULL-BLEED Story's band/credit mechanics; the
+    # zoned Story (the default) sets the text on ink, so the full-bleed frame is asked for here
+    # round 9: the switch is gone; the shipped path draws full-bleed for a trusted subject region clear of the copy
+    trusted_subject("story")
     slide = {"kicker": "ORBITAL MYSTERY", "line1": "THE DESERT EYE", "line2": "SEEN FROM SPACE",
              "body": "A colossal concentric formation marks the desert."}
     _, flat = _story(tmp_path, slide, 0)

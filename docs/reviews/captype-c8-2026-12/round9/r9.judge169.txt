@@ -1,0 +1,5 @@
+169 {'runs': 37, 'composer_line_defect': 0, 'bursts': 895} clip_px {'None': 37}
+--- SHORT (0)
+--- ROW_END_CLOSED (0)
+--- BURST_END_CLOSED (0)
+--- NP_CUT_STRICT (0)

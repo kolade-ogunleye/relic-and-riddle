@@ -1,0 +1,2 @@
+FAILED tests/test_captype_c8_r7_font_roles.py::test_a_raw_pil_font_in_a_drawing_module_is_listed_and_modules_are_derived
+1 failed, 5 passed in 15.79s

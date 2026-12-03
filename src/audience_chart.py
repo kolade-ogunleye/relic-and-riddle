@@ -45,8 +45,6 @@ PLATFORMS: Tuple[Tuple[str, str, Tuple[int, int, int], str], ...] = (
     ("facebook", "Facebook", TEAL, "square"),
 )
 NAMES = {p: n for p, n, _, _ in PLATFORMS}
-# audience.dashboard() channels: YouTube is the Shorts channel; the long documentary is not a Reel.
-CHANNEL = {"instagram": "ig", "youtube": "yt", "facebook": "fb"}
 
 W = 1200                 # canvas width; Telegram shows a photo at ~400 px in the chat, a third of this
 PREVIEW_W = 400

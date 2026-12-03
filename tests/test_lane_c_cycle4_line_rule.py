@@ -42,6 +42,11 @@ SYNTHETIC = [
 ]
 
 
+# freeze cycle 8 (captype, operator decision 2026-12-01): the 9:16 / 16:9 bursts are built phrases first
+# (src/caption_construct.py); tests marked cycle7_captions pin the cycle 1-7 builder, kept as the measured
+# alternative (CAPTION_PHRASE_FIRST False), and run against it unchanged (tests/conftest.py cycle7_captions).
+
+
 def _timed(text: str) -> list[dict]:
     words, at = [], 0.0
     for w in text.split():
@@ -87,6 +92,7 @@ def _two_line_text(p) -> str:
 
 
 @pytest.mark.parametrize("label,words,emph", CASES, ids=[c[0] for c in CASES])
+@pytest.mark.cycle7_captions
 def test_every_two_line_burst_is_legal_or_recorded_as_having_no_legal_split(label, words, emph):
     phrases, rec = _layout(words, emph)
     kept = {(e["text"], e["at"]) for e in rec if e["into"] is None}

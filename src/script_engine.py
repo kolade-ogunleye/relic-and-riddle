@@ -23,7 +23,7 @@ import threading
 import time
 from typing import Callable, Dict, Any, List, NamedTuple, Optional, Tuple
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, create_model
 
 from .config import (CURATED_SCRIPTS_DIR, HARD_DURATION_CEILING, SECOND_CHECK_ENABLED, TARGET_DURATION_MAX,
                      TARGET_DURATION_MIN, TARGET_WORD_COUNT_MIN, TARGET_WORD_COUNT_MAX,
@@ -267,6 +267,21 @@ GRAPHICS_PROMPT = """Plan the graphics for this script.
 - cross_section: only for underground or vertical structures where the research gives the total depth and the depth of 2-5 levels or features; otherwise null.
 - route: only when the story follows a journey or movement between real places (2-5 stops, in order, each with a short label); otherwise null.
 - photo_labels: 2-4 physical features named in the narration that a photo of the site could show (e.g. "ventilation shaft", "rolling stone door"); null if none."""
+PHOTO_LABELS_LINE = GRAPHICS_PROMPT[GRAPHICS_PROMPT.index("\n- photo_labels:"):]
+# GraphicsPlan without photo_labels: the graphics request while CALLOUTS_ENABLED is off (_graphics_request)
+_GRAPHICS_PLAN_NO_LABELS = create_model(
+    "GraphicsPlan", __doc__=GraphicsPlan.__doc__,
+    **{name: (f.annotation, f) for name, f in GraphicsPlan.model_fields.items() if name != "photo_labels"})
+
+
+def _graphics_request() -> tuple[str, type]:
+    """The graphics plan's prompt and schema. Photo labels feed only the photo callouts (src/callouts.py), so while
+    CALLOUTS_ENABLED is off the writer is not asked for them and the schema has no field for them: nothing is drawn
+    from them, so nothing is spent planning, validating or fact-checking them. Read at call time, as callouts does."""
+    if config.CALLOUTS_ENABLED:
+        return GRAPHICS_PROMPT, GraphicsPlan
+    return GRAPHICS_PROMPT.replace(PHOTO_LABELS_LINE, ""), _GRAPHICS_PLAN_NO_LABELS
+
 
 BANNED_ENDINGS = {"when", "until", "because", "and", "or", "so", "that", "while", "as", "but", "if", "the", "a", "of"}
 BANNED_TROPES = [
@@ -1671,7 +1686,6 @@ _DATE_ERA = re.compile(r"\s*(?:(?P<bc>BCE|BC)|(?P<ad>AD|CE))\b")
 _FIGURE_LEADS = {"the", "a", "an", "in", "on", "at", "by", "of", "for", "from", "since", "after", "before", "until",
                  "over", "under", "nearly", "almost", "about", "around", "all", "its", "their", "only", "just",
                  "and", "or", "to", "with", "built", "found", "lost", "buried", "carved", "made"}
-_SINGLE_ESTIMATE = re.compile(r"\b(?:by one estimate|one estimate|a single estimate|one source)\b", re.IGNORECASE)
 _draft_sheet: _contextvars.ContextVar = _contextvars.ContextVar("script_draft_sheet", default=None)
 
 
@@ -1730,52 +1744,6 @@ def _same(n: _Figure, v: _Figure) -> bool:
     if n.unit == v.unit:
         return abs(n.value - v.value) <= 1e-9 * max(1.0, abs(v.value))
     return abs(n.base - v.base) <= 0.03 * abs(v.base)
-
-
-def _related(n: _Figure, v: _Figure, spread: float = 1.5) -> bool:
-    return n.kind == v.kind and bool(v.base) and n.base / spread <= v.base <= n.base * spread
-
-
-def _said(value: float) -> str:
-    return f"{value:,.0f}" if value >= 100 else f"{value:g}"
-
-
-def _ages(fact: Dict[str, Any], year: int) -> List[float]:
-    """How long ago each date in a fact was: "100 BC" -> 2126 in 2026, "1901" -> 125."""
-    ages = []
-    for f in _figures(f"{fact.get('statement', '')}"):
-        if f.kind is None and f.era == "bc":
-            ages.append(year + f.value - 1)
-        elif f.kind is None and (f.era == "ad" or (f.value == int(f.value) and 1000 <= f.value <= year)):
-            ages.append(year - f.value)
-    return ages
-
-
-def _stated_spans(text: str, facts: list[dict[str, Any]]) -> set:
-    """The indices (in _figures(text)'s order) of the two ends of each span ("40-50 KM", "94 to 104 million years")
-    that one disputed fact states end for end in the same unit: a disputed figure may stand in a headline as the
-    sheet's own span (round-3 panel, 2026-11-02), never as one number taken from it. A span with an end the sheet
-    gives only in another unit ("25-31 MILES" over "40 km (25 mi)" and "almost 50 km") is not stated; nor is one
-    from a fact only one estimate gives."""
-    marks = list(_FIGURE.finditer(text or ""))
-    figs = _figures(text)
-    if len(marks) != len(figs):
-        return set()
-    stated = set()
-    for i in range(len(figs) - 1):
-        a, b = figs[i], figs[i + 1]
-        if not (a.kind and a.kind == b.kind and _RANGE_JOIN.fullmatch(text[marks[i].end():marks[i + 1].start()])):
-            continue
-        size = _UNIT_SIZES.get(a.unit or "", (None, None))[1]
-        for f in facts:
-            if not f.get("disputed") or _SINGLE_ESTIMATE.search(f.get("hedge") or ""):
-                continue
-            vs = [v for v in _figures(f"{f.get('statement', '')} {f.get('hedge', '')}")
-                  if v.kind == a.kind and _UNIT_SIZES.get(v.unit or "", (None, None))[1] == size]
-            if all(any(abs(n.value - v.value) <= 1e-9 * max(1.0, v.value) for v in vs) for n in (a, b)):
-                stated |= {i, i + 1}
-                break
-    return stated
 
 
 def headline_problems(pkg: ScriptPackage, sheet: Optional[Dict[str, Any]] = None) -> List[str]:
@@ -2408,7 +2376,7 @@ def validate_structure(pkg: ScriptPackage) -> List[str]:
             problems.append("cross_section needs 2-5 levels ordered top to bottom, within the total depth.")
     if pkg.route is not None and not 2 <= len(pkg.route) <= 5:
         problems.append("route needs 2-5 stops (or null).")
-    if pkg.photo_labels is not None and (not 2 <= len(pkg.photo_labels) <= 4 or any(len(x) > 28 for x in pkg.photo_labels)):
+    if config.CALLOUTS_ENABLED and pkg.photo_labels is not None and (not 2 <= len(pkg.photo_labels) <= 4 or any(len(x) > 28 for x in pkg.photo_labels)):
         problems.append("photo_labels needs 2-4 short labels (at most 28 characters each).")
     for term in pkg.emphasis_words or []:
         if term.lower() not in pkg.narration_script.lower():
@@ -2684,9 +2652,6 @@ def copy_problem_fields(problem: str, pkg: ScriptPackage) -> Optional[Tuple[str,
     fields = tuple(f for f, text in _copy_texts(pkg).items() if any(hit(text, p) for p in phrases))
     return fields or None
 
-
-def copy_only(problems: List[str], pkg: ScriptPackage) -> bool:
-    return bool(problems) and all(copy_problem_fields(p, pkg) is not None for p in problems)
 
 
 def _field_rules(fields: Tuple[str, ...]) -> str:
@@ -3649,16 +3614,20 @@ class ScriptEngine:
     def _with_graphics(self, core, notes: str, retrieved: List[Source], feedback: str) -> ScriptPackage:
         """The finished script with its planned graphics (optional: a failure leaves them out) and only
         sources the research retrieved."""
+        prompt, schema = _graphics_request()
         try:
             extras = _structured(
                 GRAPHICS_SYSTEM,
                 f"<narration>\n{core.narration_script}\n</narration>\n\n<research_notes>\n{notes}\n</research_notes>\n\n"
-                + GRAPHICS_PROMPT + feedback, GraphicsPlan, effort="medium")  # revision notes and hedges cover graphics too
+                + prompt + feedback, schema, effort="medium")  # revision notes and hedges cover graphics too
         except LLMError as e:
             log.warning("Graphics planning failed (%s); this script has no planned graphics.", e)
             extras = GraphicsPlan()
         core_fields = {k: v for k, v in core.model_dump().items() if k in ScriptCore.model_fields}
-        pkg = ScriptPackage(**{**core_fields, **{k: v for k, v in extras.model_dump().items() if v is not None}})
+        planned = {k: v for k, v in extras.model_dump().items() if v is not None}
+        if not config.CALLOUTS_ENABLED:   # never planned while off; a model that sends them anyway is not kept
+            planned.pop("photo_labels", None)
+        pkg = ScriptPackage(**{**core_fields, **planned})
         retrieved_urls = {s.url for s in retrieved}
         pkg.sources = [s for s in pkg.sources if s.url in retrieved_urls] or retrieved
         return pkg
@@ -3746,6 +3715,8 @@ class ScriptEngine:
 
     @staticmethod
     def _finalize(pkg: ScriptPackage, topic: Dict[str, Any], origin: str, fact_sheet_used: bool = False) -> Dict[str, Any]:
+        if not config.CALLOUTS_ENABLED:   # drawn only by the photo callouts: an unchecked label never signs a figure
+            pkg = pkg.model_copy(update={"photo_labels": None})
         payload = pkg.model_dump()
         # A surgical edit can leave a space before a full stop ("a cataclysm struck ." was voiced and captioned
         # on the Tunguska development run, 2026-10-25): tidied in every public text before the checks.
@@ -3873,12 +3844,6 @@ class ScriptEngine:
             log.info("Free second check unavailable (%s); escalating to Claude second_opinion fallback.", result[3])
             return self.fact_checker.second_opinion(payload)
         return result
-
-    def is_deep_dive_eligible(self, topic: Dict[str, Any], visual_count: int = 0) -> bool:
-        """Determines if a topic has sufficient fact density and visual assets for a 4-minute documentary."""
-        sheet = self._sheet(topic)
-        facts_count = len(sheet.get("facts", [])) if sheet else len(topic.get("key_facts", []))
-        return facts_count >= 8 and (visual_count == 0 or visual_count >= 6)
 
     def generate_deep_dive(self, topic: Dict[str, Any], feedback: str = "") -> DeepDivePackage:
         """Generates a complete 5-act long-form documentary script package (~3:30 to 5:00 min)."""

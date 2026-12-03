@@ -6,10 +6,8 @@ Pre-render quarantine for generated illustrations (the illustration tier, src/im
 Every check FAILS CLOSED (2026-11-02, QA lead): a checker that is unavailable, raises, or cannot read the image
 rejects the candidate. A generated picture that was never looked at is never shown.
 
-Two entry points:
-- verify_gap_asset(path, line, era): the original three-stage gate (dimensions, local OCR, vision), kept for
-  callers of the legacy path.
-- score_candidate(raw, final, spec, ...): the illustration rubric. ALL must pass, else the candidate is rejected:
+The entry point is score_candidate(raw, final, spec, ...), the illustration rubric. ALL must pass, else the
+candidate is rejected:
     1. ink coverage (bright line pixels of the raw dark-ground image) within INK_COVERAGE;
     2. a dark ground before any overlay: at least DARK_SHARE of the pixels L* < DARK_L, and low chroma;
     3. resolution: the fitted frame's short side >= MIN_SHORT_SIDE, no upscale over MAX_UPSCALE, a sharpness floor;
@@ -87,25 +85,6 @@ def _note_verdict(judge: str, verdict: Any = None, error: str = "") -> None:
     records.append(entry)
 
 
-# ------------------------------------------------------------------ the legacy three-stage gate
-def check_dimensions_and_quality(image_path: Path, aspect: str = "9:16") -> tuple[bool, str]:
-    """Ensures the asset meets minimum broadcast resolution and the frame's orientation."""
-    try:
-        with Image.open(image_path) as im:
-            w, h = im.size
-            portrait = aspect != "16:9"
-            short, long_ = (w, h) if portrait else (h, w)
-            if short < 540 or long_ < 960:
-                return False, f"Resolution too low ({w}x{h}; minimum 540x960)"
-            ratio = (h / max(1, w)) if portrait else (w / max(1, h))
-            if ratio < 1.3:
-                return False, (f"Aspect ratio too wide for 9:16 vertical broadcast ({ratio:.2f})" if portrait
-                               else f"Aspect ratio too tall for 16:9 broadcast ({ratio:.2f})")
-        return True, PASS
-    except (OSError, ValueError) as e:
-        return False, f"Corrupted image file: {e}"
-
-
 def _ocr_words(image: Image.Image) -> list[str] | None:
     """Real-word tokens local OCR reads in the image; None when OCR is not available or fails."""
     try:
@@ -136,12 +115,6 @@ def check_ocr_text_quick(image_path: Path) -> tuple[bool, str]:
     return True, PASS
 
 
-class QuarantineVerdict(BaseModel):
-    """The vision gate's answer. The prompt names these exact fields (it said 'pass' while the schema said 'passed')."""
-    passed: bool
-    reason: str = ""
-
-
 def _image(path: Path, max_side: int = 1024) -> dict[str, Any]:
     """An image content block for free_llm.structured (src/llm.image_block)."""
     from .llm import image_block
@@ -169,43 +142,6 @@ def _vision_ready() -> bool:
         return bool(free_llm.ready())
     except Exception:  # noqa: BLE001 - an unknown state is "not ready" (fail closed)
         return False
-
-
-def check_historical_anachronism(image_path: Path, line_text: str, era: str) -> tuple[bool, str]:
-    """Vision check for anachronism, text and cartoon styling. FAILS CLOSED when unavailable or failing."""
-    from . import free_llm
-    if not _vision_ready():
-        return False, "The vision check is not available: a generated image is never shown unchecked"
-    system = ("You verify a generated historical illustration for a short documentary before it is shown. "
-              "Return a JSON object with the fields 'passed' (boolean) and 'reason' (string).")
-    prompt = (f"Narration sentence: '{line_text}'\nHistorical era: '{era}'\n\n"
-              "Inspect the image for:\n"
-              "1. Disqualifying anachronisms (modern technology, modern ships or clothing in an earlier era).\n"
-              "2. Any visible letters, words, numbers, fake signatures, watermarks or labels.\n"
-              "3. Cartoon, anime or video-game styling.\n"
-              "4. Anything that could be mistaken for a real photograph.\n"
-              "If any of these is present set passed=false with a short reason; otherwise passed=true.")
-    try:
-        verdict = free_llm.structured(system, [prompt, _image(image_path)], QuarantineVerdict, role="checker",
-                                      task_class="light")
-    except Exception as e:  # noqa: BLE001 - fail closed on any checker failure
-        log.info("Quarantine vision check failed (%s); rejected.", e)
-        return False, f"The vision check failed: {e}"
-    if not isinstance(verdict, QuarantineVerdict) or not verdict.passed:
-        return False, (getattr(verdict, "reason", "") or "Failed the vision check")
-    return True, PASS
-
-
-def verify_gap_asset(image_path: Path, line_text: str, era: str, aspect: str = "9:16") -> tuple[bool, str]:
-    """The three-stage pre-render gate (dimensions, local OCR, vision); every stage fails closed."""
-    for check in (lambda: check_dimensions_and_quality(image_path, aspect), lambda: check_ocr_text_quick(image_path),
-                  lambda: check_historical_anachronism(image_path, line_text, era)):
-        ok, reason = check()
-        if not ok:
-            log.warning("Gap asset %s quarantined: %s", Path(image_path).name, reason)
-            return False, reason
-    log.info("Gap asset %s PASSED quarantine gate.", Path(image_path).name)
-    return True, PASS
 
 
 # ------------------------------------------------------------------ the illustration rubric (2026-11-02)

@@ -371,7 +371,10 @@ def test_story_titles_take_three_lines_of_860_px_before_shrinking(tmp_path) -> N
     assert len(titles) <= 3 and all(p.box[2] - multi_format.STORY_MARGIN <= multi_format.STORY_TITLE_W + 8
                                     for p in titles)
     assert titles[0].font.size >= 128
-    assert all(p.font.size == lay.plates["body"][0].font.size for p in lay.plates["body"])
+    # restated 2026-12-01 (layout c8 r7, lander ruling on round 6: the Story copy budget accepted): a body the budget
+    # withholds whole has no plates; a drawn one keeps one size
+    body = lay.plates.get("body") or []
+    assert all(p.font.size == body[0].font.size for p in body)
     assert multi_format.STORY_BODY_WEIGHT == 600
 
 

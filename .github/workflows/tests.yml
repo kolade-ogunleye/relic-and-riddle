@@ -89,6 +89,16 @@ jobs:
       - name: requirements.txt (the production install source) agrees with uv.lock
         if: matrix.shard == 1
         run: python scripts/check_lock.py
+      # QF-76: production installs requirements.lock with --require-hashes --no-deps; it must be uv's export of uv.lock
+      - name: requirements.lock (the hashed production install) is the export of uv.lock
+        if: matrix.shard == 1
+        run: |
+          uv export --locked --no-default-groups --no-emit-project --no-header --format requirements-txt -o "$RUNNER_TEMP/requirements.lock"
+          diff -u requirements.lock "$RUNNER_TEMP/requirements.lock"
+      # QF-90: the notices name every package of the lock with the licence pip-licenses (dev group) reports
+      - name: THIRD_PARTY_NOTICES.md matches pip-licenses on the installed lock
+        if: matrix.shard == 1
+        run: python scripts/third_party_notices.py --check
       - name: Dependency advisories (fails on any advisory)
         if: matrix.shard == 1
         run: python -m pip_audit --strict --require-hashes --disable-pip --progress-spinner off -r "$RUNNER_TEMP/locked.txt"
@@ -113,6 +123,16 @@ jobs:
       # The units go through pytest's @file argument (one per line; test ids can hold spaces and brackets).
       - name: Test suite, this shard's units
         run: python -m pytest -q -n 4 --junitxml="$RUNNER_TEMP/shard/junit.xml" "@$RUNNER_TEMP/shard/files.txt"
+      # QF-91: the README's test count is the suite's own, read from the collection made above. Enforced only where
+      # the README ships (the integration CI refs and the baseline); a stream ref gets a notice and leaves the line
+      # alone, so streams never conflict on it. The lander writes it in each integration merge commit from that
+      # integration run's shard-1 artifact: python scripts/test_count.py --write shard-1/collected.txt
+      - name: README test count equals the collected suite
+        if: matrix.shard == 1 && (startsWith(github.ref_name, 'claude/qf-ci-int') || github.ref_name == 'remediation/baseline')
+        run: python scripts/test_count.py --check "$RUNNER_TEMP/shard/collected.txt"
+      - name: README test count (a notice on a stream ref)
+        if: matrix.shard == 1 && !(startsWith(github.ref_name, 'claude/qf-ci-int') || github.ref_name == 'remediation/baseline')
+        run: python scripts/test_count.py --notice "$RUNNER_TEMP/shard/collected.txt"
       - name: Shard results for the aggregate check
         if: always()
         uses: actions/upload-artifact@v4

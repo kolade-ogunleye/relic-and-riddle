@@ -1,0 +1,155 @@
+{
+ "unaligned": [],
+ "P1_wide_phrase_cut": [
+  {
+   "run": "run_hal_saflieni_hypogeum_1792949304",
+   "cut": "that the underground necropolis | originally contained the remains",
+   "fault": "phrase_unit"
+  },
+  {
+   "run": "run_richat_structure_sahara_eye_1792740961_long",
+   "cut": "alongside Middle Stone Age Aterian | tools dating",
+   "fault": "phrase_unit"
+  },
+  {
+   "run": "run_richat_structure_sahara_eye_1792778206",
+   "cut": "establishing an official | geological heritage site.",
+   "fault": "phrase_unit"
+  },
+  {
+   "run": "run_unfinished_obelisk_aswan_1792985912",
+   "cut": "that would have been nearly one-third | larger than any obelisk ever erected.",
+   "fault": "phrase_unit"
+  }
+ ],
+ "P2_under_0_6_s": [
+  {
+   "run": "run_amber_room_heist_1792781224",
+   "fmt": "916",
+   "burst": "The room",
+   "s": 0.42,
+   "recorded": true
+  },
+  {
+   "run": "run_amber_room_heist_1792801257",
+   "fmt": "916",
+   "burst": "Housed",
+   "s": 0.43,
+   "recorded": true
+  },
+  {
+   "run": "run_unfinished_obelisk_aswan_1793056896",
+   "fmt": "916",
+   "burst": "from",
+   "s": 0.19,
+   "recorded": true
+  }
+ ],
+ "P3": [
+  {
+   "run": "run_amber_room_heist_1792781224",
+   "kind": "over_caps_row",
+   "burst": "swallowed / by the fires of war",
+   "row": "by the fires of war"
+  },
+  {
+   "run": "run_amber_room_heist_1792805842",
+   "kind": "over_caps_row",
+   "burst": "the room in 36 hours / and shipped",
+   "row": "the room in 36 hours"
+  },
+  {
+   "run": "run_damascus_steel_nanotubes_1792732472_short",
+   "kind": "over_caps_row",
+   "burst": "Damascus steel / ranged from 62 to 67",
+   "row": "ranged from 62 to 67"
+  },
+  {
+   "run": "run_odessa_catacombs_1792970549",
+   "kind": "over_caps_row",
+   "burst": "on the northwestern / shore of the Black Sea",
+   "row": "shore of the Black Sea"
+  },
+  {
+   "run": "run_odessa_catacombs_1792970549",
+   "kind": "over_caps_row",
+   "burst": "Siege of Odesa began / on August 5 and lasted",
+   "row": "on August 5 and lasted"
+  },
+  {
+   "run": "run_odessa_catacombs_1793098390",
+   "kind": "over_caps_row",
+   "burst": "on the northwestern / shore of the Black Sea",
+   "row": "shore of the Black Sea"
+  },
+  {
+   "run": "run_odessa_catacombs_1793098390",
+   "kind": "over_caps_row",
+   "burst": "Siege of Odesa began / on August 5 and lasted",
+   "row": "on August 5 and lasted"
+  },
+  {
+   "run": "run_odessa_catacombs_1793100750",
+   "kind": "over_caps_row",
+   "burst": "on the northwestern / shore of the Black Sea",
+   "row": "shore of the Black Sea"
+  },
+  {
+   "run": "run_odessa_catacombs_1793100750",
+   "kind": "over_caps_row",
+   "burst": "Siege of Odesa began / on August 5 and lasted",
+   "row": "on August 5 and lasted"
+  },
+  {
+   "run": "run_odessa_catacombs_1793159709",
+   "kind": "over_caps_row",
+   "burst": "on the northwestern / shore of the Black Sea",
+   "row": "shore of the Black Sea"
+  },
+  {
+   "run": "run_odessa_catacombs_1793159709",
+   "kind": "over_caps_row",
+   "burst": "Siege of Odesa began / on August 5 and lasted",
+   "row": "on August 5 and lasted"
+  },
+  {
+   "run": "run_richat_structure_sahara_eye_1792737039_short",
+   "kind": "function_only",
+   "burst": "across"
+  },
+  {
+   "run": "run_richat_structure_sahara_eye_1792740961_long",
+   "kind": "function_only",
+   "burst": "across"
+  },
+  {
+   "run": "run_singing_colossi_of_memnon_1792952878",
+   "kind": "over_caps_row",
+   "burst": "of the statue's upper / tiers to around 199 AD",
+   "row": "tiers to around 199 AD"
+  },
+  {
+   "run": "run_unfinished_obelisk_aswan_1793056896",
+   "kind": "over_caps_row",
+   "burst": "between roughly / 137 feet and 138 feet",
+   "row": "137 feet and 138 feet"
+  },
+  {
+   "run": "run_unfinished_obelisk_aswan_1793056896",
+   "kind": "function_only",
+   "burst": "from"
+  },
+  {
+   "run": "run_voynich_manuscript_1792965308",
+   "kind": "over_caps_row",
+   "burst": "dealer Wilfrid Voynich / who acquired it in 1912",
+   "row": "who acquired it in 1912"
+  }
+ ],
+ "counts": {
+  "P1": 4,
+  "P2": 3,
+  "P3_function_only": 3,
+  "P3_over_caps": 14
+ }
+}

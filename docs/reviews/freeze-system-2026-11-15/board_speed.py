@@ -16,11 +16,20 @@ The memo lives for one _gate_lines call: at most one card's opaque frames (<= 30
 from __future__ import annotations
 
 import hashlib
+import os
 from typing import Any
+
+# perf2 F5 (queue/REVIEW-perf-c8, lander ruling): photo_fitness.load's memo (src config PHOTO_LOAD_MEMO_MB, off by
+# default, so a production run never holds it) is on at 800 MB in every board and evidence process: install() is the
+# one call each of them makes (board.py, its compose workers, run_surfaces.py for every surfaces job, so owned_jobs.py
+# too), and the memo is exact (the same pixels, measured on the Gol Gumbaz social job). An explicit value wins
+# (PHOTO_LOAD_MEMO_MB=0 measures the board without it); the subprocesses a board starts inherit it.
+BOARD_PHOTO_LOAD_MEMO_MB = "800"
 
 
 def install() -> None:
-    """Memoise the card ground inside end_card._gate_lines (idempotent)."""
+    """Memoise the card ground inside end_card._gate_lines (idempotent), and turn the photo-load memo on."""
+    os.environ.setdefault("PHOTO_LOAD_MEMO_MB", BOARD_PHOTO_LOAD_MEMO_MB)
     from src import end_card
     real = end_card._gate_lines
     if getattr(real, "board_memo", False):

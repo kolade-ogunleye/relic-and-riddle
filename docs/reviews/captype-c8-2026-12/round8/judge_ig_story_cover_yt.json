@@ -1,0 +1,171 @@
+{
+ "draws": 310728,
+ "unjudged_layer": 0,
+ "per_role": {
+  "masthead": 227975,
+  "display_xl": 6769,
+  "body": 40071,
+  "display_l": 4366,
+  "kicker": 7880,
+  "display_m": 1708,
+  "label": 2718,
+  "credit": 18100,
+  "figure": 1141
+ },
+ "off_token_open": 0,
+ "off_token_ruled": 3835,
+ "colour_off": 0,
+ "untagged_draws": 0,
+ "word_space_over": 0,
+ "refused_surfaces": 4,
+ "exempt_measure_only": {
+  "masthead:group_width": {
+   "n": 40601,
+   "why": "measures the group's ink width on its own scratch, never composited"
+  }
+ },
+ "open": [],
+ "ruled": [
+  {
+   "site": "multi_format:_render_story_frame",
+   "role": "display_xl",
+   "n": 1837,
+   "lines": 971,
+   "surfaces": 60,
+   "on": {
+    "frame": 137,
+    "layer": 1700
+   },
+   "px": [
+    106.0,
+    112.0,
+    120.0,
+    138.0
+   ],
+   "classes": [
+    "tall"
+   ],
+   "why": "display_xl at 106.00 px is off its token tiers on the tall canvas (150, 124 px)",
+   "ruling": "DEVIATIONS['Story title']: multi_format: one size per Story (story_title_px) on the tall display ladder's steps (150, 138, 124, 120, 112; round 8), one line a field down to heading.story_one_line_floo",
+   "example": "run_amber_room_heist_1792781224|story|frame_01 'STRIPPED FROM WALLS'"
+  },
+  {
+   "site": "cover_design:_paint",
+   "role": "display_xl",
+   "n": 977,
+   "lines": 559,
+   "surfaces": 36,
+   "on": {
+    "frame": 84,
+    "layer": 893
+   },
+   "px": [
+    92.0,
+    108.0
+   ],
+   "classes": [
+    "tall"
+   ],
+   "why": "display_xl at 108.00 px is off its token tiers on the tall canvas (150, 124 px)",
+   "ruling": "DEVIATIONS['Reel cover titles']: cover_design: the style's line-1 size (100-120) x lockup.line_ratio, one fallback tier x 0.8, each line at least the grid floor's size (round 8, ruling 7: px_for_cap o",
+   "example": "run_amber_room_heist_1792781224|cover|reel+grid 'GONE IN'"
+  },
+  {
+   "site": "multi_format:_stack",
+   "role": "figure",
+   "n": 671,
+   "lines": 246,
+   "surfaces": 18,
+   "on": {
+    "frame": 120,
+    "layer": 551
+   },
+   "px": [
+    53.33,
+    64.0,
+    67.2,
+    76.0,
+    88.0,
+    89.6,
+    123.2,
+    160.0
+   ],
+   "classes": [
+    "carousel"
+   ],
+   "why": "figure at 88.00 px is off its token tiers on the carousel canvas (400, 346.667, 293.333, 253.333, 213.333 px)",
+   "ruling": "role_font, checked at the draw (DECLARED_SIZES ?)",
+   "example": "run_richat_structure_sahara_eye_1792737039_short|ig|slide_04|colossal_stat 'MILLION'"
+  },
+  {
+   "site": "youtube_thumbnail:_render",
+   "role": "figure",
+   "n": 204,
+   "lines": 52,
+   "surfaces": 7,
+   "on": {
+    "frame": 56,
+    "layer": 148
+   },
+   "px": [
+    110.0,
+    130.0,
+    150.0,
+    220.0,
+    260.0,
+    300.0
+   ],
+   "classes": [
+    "wide"
+   ],
+   "why": "figure at 220.00 px is off its token tiers on the wide canvas (360, 312, 264, 228, 192 px)",
+   "ruling": "DEVIATIONS['YouTube figure']: youtube_thumbnail.FIGURE_STEPS: brand_system.FIGURE_STEPS (round 8: was a fit 300 -> 160), held at the hero's feed floor; the unit at UNIT_RATIO, at least its line floor",
+   "example": "run_richat_structure_sahara_eye_1792737039_short|cover|youtube '2'"
+  },
+  {
+   "site": "youtube_thumbnail:_render",
+   "role": "display_xl",
+   "n": 128,
+   "lines": 44,
+   "surfaces": 4,
+   "on": {
+    "frame": 8,
+    "layer": 120
+   },
+   "px": [
+    112.0,
+    136.0,
+    152.0
+   ],
+   "classes": [
+    "wide"
+   ],
+   "why": "display_xl at 112.00 px is off its token tiers on the wide canvas (190, 160 px)",
+   "ruling": "DEVIATIONS['YouTube headline']: youtube_thumbnail: the ladder 190 / 160 held at the hero's feed floor, one line a field, else the two-line tier (round 8, ruling 7); else refused (LayoutError: nothing ",
+   "example": "run_richat_structure_sahara_eye_1792737039_short|cover|youtube 'DESERT PHENOMENON'"
+  },
+  {
+   "site": "multi_format:_stack",
+   "role": "display_l",
+   "n": 18,
+   "lines": 14,
+   "surfaces": 1,
+   "on": {
+    "frame": 1,
+    "layer": 17
+   },
+   "px": [
+    149.33
+   ],
+   "classes": [
+    "carousel"
+   ],
+   "why": "display_l at 149.33 px is off its token tiers on the carousel canvas (184, 165.333 px)",
+   "ruling": "role_font, checked at the draw (DECLARED_SIZES ?)",
+   "example": "run_damascus_steel_nanotubes_1792732472_short|ig|slide_04|immersive 'THE DAMASCUS FORGE'"
+  }
+ ],
+ "colour": [],
+ "untagged": [],
+ "word_space": []
+}

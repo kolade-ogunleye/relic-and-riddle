@@ -77,7 +77,7 @@ ROWS = {   # row -> (name, render_surfaces name prefixes)
     6: ("story", ("social__",)),
     7: ("captions", ("captions__",)),
     8: ("cards", ("card__",)),
-    9: ("endscreen_bridge", ("endscreen__", "endcard__", "bridge__", "bridge_follow__")),
+    9: ("endscreen_bridge", ("endcard__", "bridge__", "bridge_follow__")),   # LF1: the 16:9 end screen retired
     10: ("graphics", ("map__", "numbers__", "timeline__", "scale__", "route__", "timeline_dense__", "cross_section__")),
     11: ("thennow_callout_badge", ("thennow__", "callouts__", "captions__")),
 }
@@ -616,6 +616,176 @@ def prefetched(key):
     return be.replay(PREFETCH.pop(key))
 
 
+# Stream perf P2 (queue/RCA-evidence-2026-12-01, option B): one queue, no barrier. Before it, the surfaces jobs ran
+# `workers` at a time and only then did the compose draws start, in workers-1 processes while the board process mostly
+# waited for them (~62 min per palette at ~2 effective workers, and the surfaces straggler's tail). Now every surfaces
+# job and every compose draw is one item of one queue, longest first, `workers` slots in all: the board process takes
+# a slot only while it draws itself (rows 1 and 2 run beside the surfaces jobs, the other rows after them), and gives
+# it back while it waits for a worker's draw (QueuedFuture.result). Every draw is the same pure function in the same
+# kind of process as before, so every output file is the same; only the order and the overlap change.
+# perf2 F3 (REVIEW-perf-c8): row 2's reveal draws go before the surfaces jobs (rank 0) in the one queue. Row 2 is
+# drawn by the board process in its own slot and waits for them; at rank 1 it waited until the last surfaces job was
+# taken, so rows 1 and 2 ran after the surfaces phase instead of beside it. Eight draws (~2300 s of work of a board's
+# ~15000): taken first, they end while the long surfaces jobs run, and the queue's tail (the longest surfaces jobs,
+# then the rank 1 draws) is unchanged.
+ROW2_RANK = -1
+COMPOSE_SECONDS = {"row 2 end screen": 470, "row 2 end card": 100, "end sequence": 400, "caption run": 120,
+                   "then-and-now": 90, "callout": 60}   # s, a compose draw's default estimate (board.json has each's)
+
+
+def compose_prior(timings: Path | None) -> dict[str, float]:
+    """The previous board's compose draw seconds (board.json beside --timings' surfaces.json), else none."""
+    p = timings.resolve().parent / "board.json" if timings else None
+    if p is None or not p.is_file():
+        return {}
+    try:
+        q = (json.loads(p.read_text(encoding="utf-8")).get("workers") or {}).get("queue") or {}
+    except ValueError:
+        return {}
+    return {k: float(v) for k, v in (q.get("seconds") or {}).items() if not k.startswith("surfaces ")}
+
+
+def compose_estimate(label: str, prior: dict[str, float]) -> float:
+    """A compose draw's estimated seconds: the previous board's (board.json workers.queue.seconds) or its kind's."""
+    if label in prior:
+        return float(prior[label])
+    if label.startswith("row 2 "):
+        return COMPOSE_SECONDS["row 2 end screen" if "end screen" in label else "row 2 end card"]
+    for kind, s in COMPOSE_SECONDS.items():
+        if label.startswith(kind) or kind in label:
+            return s
+    return 60.0
+
+
+class QueuedFuture:
+    """A queue item's result. result() called by the board process while it holds its slot gives the slot back for
+    the wait (a worker draws meanwhile) and takes it again after."""
+
+    def __init__(self, queue: "OneQueue") -> None:
+        import concurrent.futures
+        self._queue, self._f = queue, concurrent.futures.Future()
+
+    def result(self, timeout: float | None = None):
+        q = self._queue
+        if self._f.done() or not q.board_holds():
+            return self._f.result(timeout)
+        q.board_leave()
+        try:
+            return self._f.result(timeout)
+        finally:
+            q.board_enter()
+
+    def done(self) -> bool:
+        return self._f.done()
+
+    def cancel(self) -> bool:
+        return self._f.cancel()
+
+
+class OneQueue:
+    """`workers` slots shared by the surfaces jobs (one render process each), the compose draws (a process pool) and
+    the board process's own drawing. Taken by rank, each rank longest first: row 2's reveal draws (ROW2_RANK, perf2
+    F3: row 2 is drawn by the board process beside the surfaces jobs, never after the last of them is taken), then
+    the surfaces jobs (the rows from 3 on wait for all of them), then the other compose draws, which fill the slots
+    while the board draws. The board process takes its slot before any queue thread starts (main: board_enter()
+    before the surfaces thread), so rows 1 and 2 never wait for a surfaces job to end. put() before start() so the
+    first item taken is the first by rank and length; a put after start() joins the queue at its own."""
+
+    def __init__(self, workers: int, pool_factory) -> None:
+        import heapq
+        import itertools
+        import threading
+        self._heapq, self._seq = heapq, itertools.count()
+        self.workers = max(1, workers)
+        self._slots = threading.Semaphore(self.workers)
+        self._cv = threading.Condition()
+        self._heap: list = []
+        self._closed = False
+        self._pool, self._pool_factory = None, pool_factory
+        self._threads: list = []
+        self._board = threading.local()
+        self.seconds: dict[str, float] = {}
+        self.order: list[str] = []
+
+    def pool(self):
+        with self._cv:
+            if self._pool is None:
+                self._pool = self._pool_factory()
+            return self._pool
+
+    def put(self, label: str, est: float, fn, *a, rank: int = 0, **k) -> QueuedFuture:
+        """Run fn(*a, **k) in a queue thread (it blocks on its own process: a render subprocess, or the pool). Items
+        are taken by `rank` (0 first), then longest first."""
+        f = QueuedFuture(self)
+        with self._cv:
+            self._heapq.heappush(self._heap, (int(rank), -float(est), next(self._seq), label, fn, a, k, f))
+            self._cv.notify()
+        return f
+
+    def submit_draw(self, label: str, est: float, fn, *a, rank: int = 1, **k) -> QueuedFuture:
+        """A compose draw: fn(*a, **k) in a pool process, as pool.submit ran it (after the surfaces jobs, unless
+        `rank` says otherwise)."""
+        return self.put(label, est, lambda: self.pool().submit(fn, *a, **k).result(), rank=rank)
+
+    def start(self) -> None:
+        import threading
+        with self._cv:
+            if self._threads:
+                return
+            self._threads = [threading.Thread(target=self._run, daemon=True) for _ in range(self.workers)]
+        for t in self._threads:
+            t.start()
+
+    def _run(self) -> None:
+        while True:
+            with self._cv:
+                while not self._heap and not self._closed:
+                    self._cv.wait()
+                if not self._heap:
+                    return
+                _rank, _neg, _n, label, fn, a, k, f = self._heapq.heappop(self._heap)
+            if not f._f.set_running_or_notify_cancel():
+                continue
+            self._slots.acquire()
+            t0 = time.perf_counter()
+            self.order.append(label)
+            try:
+                f._f.set_result(fn(*a, **k))
+            except BaseException as e:  # noqa: BLE001  raised where the board takes the result
+                f._f.set_exception(e)
+            finally:
+                self.seconds[label] = round(time.perf_counter() - t0, 1)
+                self._slots.release()
+
+    def board_holds(self) -> bool:
+        return getattr(self._board, "held", False)
+
+    def board_enter(self) -> None:
+        """The board process starts drawing: it takes a slot (waiting for one)."""
+        if not self.board_holds():
+            self._slots.acquire()
+            self._board.held = True
+
+    def board_leave(self) -> None:
+        if self.board_holds():
+            self._board.held = False
+            self._slots.release()
+
+    def close(self) -> None:
+        """Cancel what was never taken, finish what runs, stop the threads and the pool."""
+        self.board_leave()
+        with self._cv:
+            self._closed = True
+            for item in self._heap:
+                item[-1].cancel()
+            self._heap.clear()
+            self._cv.notify_all()
+        for t in self._threads:
+            t.join()
+        if self._pool is not None:
+            self._pool.shutdown(wait=True, cancel_futures=True)
+
+
 def _worker_init(tree: str, dev: str, here: str, brand_name: str) -> None:
     """A compose worker set up as main() sets up the board process (environment, paths, the exact memo, the brand)."""
     os.environ.update(FONT_SIZE="80", PYTHONIOENCODING="utf-8", RR_FIXTURE_REPO=dev)
@@ -657,11 +827,13 @@ def evidence_brand(tree: Path, brand_name: str):
 
 def configure_palette(tree: Path, brand_name: str) -> None:
     """The board process (or a compose worker) draws rows 1, 2, 12 and 13 in `brand_name`'s palette, as
-    render_surfaces.py --brand draws the surfaces (configured unvalidated: evidence, the corpus's verdict recorded)."""
+    render_surfaces.py --brand draws the surfaces: configured VALIDATED (captype c8 round 8), only the checks
+    render_surfaces.EVIDENCE_WAIVERS names waived, each still run and recorded."""
     cfg = evidence_brand(tree, brand_name)
     if cfg is not None:
+        import render_surfaces
         from src import brand
-        brand.configure(cfg, validate=False)
+        render_surfaces.configure_validated(brand, cfg, brand_name)
 
 
 def palette_record(brand_name: str, tree: Path) -> dict:
@@ -679,53 +851,62 @@ def palette_record(brand_name: str, tree: Path) -> dict:
             "text_changed": {k: [base.text.get(k), v] for k, v in cfg.text.items() if base.text.get(k) != v}}
 
 
-def prefetch_compose(pool, rows: set[int], dev: Path, work: Path, clips: Path) -> list[str]:
+def prefetch_compose(pool, rows: set[int], dev: Path, work: Path, clips: Path,
+                     prior: dict[str, float] | None = None) -> list[str]:
     """Submit the composed rows' slow independent draws (longest first, in the order the rows take them up): row 2's
     end screen and end card at REVEAL_S per ground, the row 9 / 12 end sequences (drawn and encoded; decoded in this
-    process) and row 11's callout held frame. Each is a pure function of its inputs; nothing it writes is shared."""
+    process) and row 11's callout held frame. Each is a pure function of its inputs; nothing it writes is shared.
+    `pool`: a process pool, or the board's OneQueue (stream perf P2: each draw an item, by its estimate)."""
     import board_evidence as be
     import board_extras as bx
     import board_motion as bm
     done = []
 
+    def submit(label, fn, *a, rank: int = 1):
+        if isinstance(pool, OneQueue):
+            return pool.submit_draw(label, compose_estimate(label, prior or {}), be.captured, fn, *a, rank=rank)
+        return pool.submit(be.captured, fn, *a)
+
     def reveal(size, what):
         for g, rel in ROW2_GROUNDS.items():
             p = dev / "assets" / rel
             if p.is_file():
-                PREFETCH[(str(p), size)] = pool.submit(be.captured, reveal_frame, str(p), size, str(dev))
+                PREFETCH[(str(p), size)] = submit(f"row 2 {g} {what}", reveal_frame, str(p), size, str(dev),
+                                                  rank=ROW2_RANK)
                 done.append(f"row 2 {g} {what}")
 
     def end(names):
         for topic in END_TOPICS:
             for name in bm.end_names(topic):
                 if name in names:
-                    bm.PREFETCH[(topic, name)] = pool.submit(be.captured, bm.draw_end, clips, topic, name)
+                    bm.PREFETCH[(topic, name)] = submit(f"end sequence {name} ({topic})", bm.draw_end, clips, topic,
+                                                        name)
                     done.append(f"end sequence {name} ({topic})")
     if rows & {9, 12}:
         for topic in END_TOPICS:   # the fixture frames extracted (cached) here once, before the workers read them
             bm._end_jobs(topic)
     # the order (the pool takes them first in, first out): row 2's end screens (~470 s each), the 16:9 end sequences
-    # (~800 s, the longest), row 2's end cards (~100 s), the other end sequences and the callout
+    # (~800 s, the longest), row 2's end cards (~100 s), the other end sequences and the callout. In the one queue the
+    # rank decides first: row 2's draws before the surfaces jobs (ROW2_RANK), the others after them.
     if 2 in rows:
         reveal(*REVEAL_SURFACES[0])
-    if rows & {9, 12}:
-        end(bm.END_NAMES[:1])
     if 2 in rows:
         reveal(*REVEAL_SURFACES[1])
     if rows & {9, 12}:
-        end(bm.END_NAMES[1:])
+        end(bm.END_NAMES)
     if rows & {11, 12}:   # cycle 4: the callout's held frame and its clip are one draw
-        PREFETCH["callout held"] = pool.submit(be.captured, bx.callout_held, work, clips)
+        PREFETCH["callout held"] = submit("row 11 callout held frame and row 12 callout clip", bx.callout_held, work,
+                                          clips)
         done.append("row 11 callout held frame and row 12 callout clip")
     if 7 in rows:   # cycle 5: each caption fixture's whole run (row 7)
         for topic, tag in bx.caption_run_cases():
-            PREFETCH[("caption run", topic, tag)] = pool.submit(be.captured, bx.caption_run, str(TREE[0]), work,
-                                                                clips, topic, tag)
+            PREFETCH[("caption run", topic, tag)] = submit(f"caption run {topic} {tag}", bx.caption_run, str(TREE[0]),
+                                                           work, clips, topic, tag)
             done.append(f"caption run {topic} {tag}")
     if 12 in rows:   # cycle 4: the then-and-now clips (row 12)
         for topic, tag, _size, _case in bm.thennow_cases():
-            bm.MOTION_PREFETCH[("thennow", topic, tag)] = pool.submit(be.captured, bm.draw_thennow, clips, work,
-                                                                      topic, tag)
+            bm.MOTION_PREFETCH[("thennow", topic, tag)] = submit(f"then-and-now clip {topic} {tag}", bm.draw_thennow,
+                                                                 clips, work, topic, tag)
             done.append(f"then-and-now clip {topic} {tag}")
     return done
 
@@ -987,19 +1168,6 @@ def end_motion(out: Path, clips: Path, topic: str, suffix: str, clip_rec) -> lis
         clip_rec(seq, "9, 12", f"{name} of the catalogue's {seq.topic} case {seq.index}"
                  + (f" ({cls}: {why})" if cls != be.REAL else "") + bridge_note(seq))
     where = f" ({topic})" if suffix else ""
-    # the 16:9 end screen: every 3rd frame, and its curves
-    es = end.get("endscreen_169")
-    if es is not None:
-        sheet(bm.strip(es, scale_h=270, label=f"end screen 16:9{where} "), out / f"row12_motion_endscreen{suffix}",
-              tile_h=270, cols=6)
-        t = [i / bm.FPS for i in range(es.n)]
-        bm.plot({"frame mean": (t, es.luma), **{k: (t, v) for k, v in es.regions.items()}},
-                f"16:9 end screen ({es.topic}, case {es.index}): luma of the decoded clip per frame", "luma (0-255)",
-                (0, 255)).save(out / f"row12_motion_endscreen{suffix}_curves.png")
-        bm.plot({"frame-to-frame MAD": (t, es.mad)}, f"16:9 end screen{where}: frame-to-frame mean absolute difference",
-                "MAD (0-255)", (0, max(10.0, max(es.mad) * 1.1))).save(out / f"row12_motion_endscreen{suffix}_steps.png")
-        made += [f"row12_motion_endscreen{suffix}", f"row12_motion_endscreen{suffix}_curves",
-                 f"row12_motion_endscreen{suffix}_steps"]
     # the 9:16 end card: every kept frame of its reveal, the share block's rise (measured) and the curves
     ec = end.get("endcard_916")
     if ec is not None:
@@ -1553,12 +1721,16 @@ JOB_SECONDS = {"endcard": 410, "cards": 406, "route": 291, "map": 155, "callouts
                "thennow": 55, "numbers": 47, "cross-section": 47, "timeline_dense": 21, "captions": 19, "timeline": 15,
                "cover": 8}
 SHARD_ONLY_KEYS = ("surfaces", "errors", "seconds", "story_title_px",   # merged by union (a job's own records)
-                   "retired", "rerouted", "bridge_ladder", "wide_grounds",   # cycle 3: retired frames not drawn, slides re-routed
+                   "retired", "rerouted", "bridge_ladder",   # cycle 3: retired frames not drawn, slides re-routed
                    # cycle 4: the omission ledger per job (SYS batch 3, lane A) and per surface (render_surfaces.py
                    # attributes each row to the surface it was drawn into), and each frame's masthead record
                    "omissions", "surface_omissions", "masthead_records",
                    # cycle 5: each slide's photo choice (SYS-photo-c5-1), each Story frame's pointer (SYS-plates-c5-1)
-                   "photo_choice", "pointer_records")
+                   "photo_choice", "pointer_records",
+                    # cycle 8 (lander ruling V1): each surface's measured data labels (panel TY4); line_records (TY2)
+                    # is listed for the renderers' own drawn-line records still to come; (layout c8, V1) each photo
+                    # frame's layout record
+                    "line_records", "type_records", "layout_records")
 SHARD_SAME_KEYS = ("src_sha256", "brand", "graphic_runs", "brand_validation")   # equal in every shard
 SHARD_UNION_KEYS = ("input_files",)   # cycle 3: {path: sha256} read by a shard (board_inputs.py), merged by union
 SHARD_SKIP_KEYS = ("count",)   # recomputed after the merge
@@ -1631,45 +1803,55 @@ def offered_jobs(here: Path, tree: Path, dev: Path, per_kind: int, brand_name: s
 
 def run_jobs(base: list[str], common: list[str], keep: list[str], out: Path, env: dict, names: list[str],
              prior: dict[str, float], workers: int, tree: Path, before: dict[str, str] | None, tmp: Path,
-             clean: bool = True) -> dict:
+             clean: bool = True, queue: "OneQueue | None" = None) -> dict:
     """One render process per job, `workers` at a time, longest first (cycle 5, fix 1): what a job reads, imports
     or leaves in a module is then its own, so its record (board_deps.py) is whole and does not depend on which jobs
-    shared its process. Merged into <out>/surfaces.json and <out>/DEPS.json as the shards were."""
+    shared its process. Merged into <out>/surfaces.json and <out>/DEPS.json as the shards were. `queue` (stream perf
+    P2): each job is an item of the board's one queue, beside the compose draws, instead of these threads."""
     import threading
 
     import board_deps
     est = {k: float(prior.get(k) or JOB_SECONDS.get(k.split(" ")[0], 60)) for k in names}
-    queue = sorted(names, key=lambda k: (-est[k], names.index(k)))
+    todo = sorted(names, key=lambda k: (-est[k], names.index(k)))
     lock = threading.Lock()
     failed: dict[int, int] = {}
     wall: dict[str, float] = {}
     env = dict(env, BOARD_DEPS_SKIP=os.pathsep.join([str(out), str(tmp)]))
 
+    def run_one(name: str) -> None:
+        k = names.index(name)
+        (tmp / f"job{k}.jobs").write_text(f"{name}\n", encoding="utf-8", newline="\n")
+        t0 = time.perf_counter()
+        with open(tmp / f"job{k}.log", "w", encoding="utf-8") as log:
+            rc = subprocess.run(base + [str(tmp / f"job{k}.json")] + keep + common
+                                + ["--jobs", str(tmp / f"job{k}.jobs")], stdout=log, stderr=subprocess.STDOUT,
+                                env=env).returncode
+        wall[name] = round(time.perf_counter() - t0, 1)
+        if rc:
+            failed[k] = rc
+            print(f"board: surfaces job {name!r} failed ({rc}):\n"
+                  + (tmp / f"job{k}.log").read_text(encoding="utf-8", errors="replace")[-3000:], file=sys.stderr)
+
     def worker() -> None:
         while True:
             with lock:
-                if not queue:
+                if not todo:
                     return
-                name = queue.pop(0)
-            k = names.index(name)
-            (tmp / f"job{k}.jobs").write_text(f"{name}\n", encoding="utf-8", newline="\n")
-            t0 = time.perf_counter()
-            with open(tmp / f"job{k}.log", "w", encoding="utf-8") as log:
-                rc = subprocess.run(base + [str(tmp / f"job{k}.json")] + keep + common
-                                    + ["--jobs", str(tmp / f"job{k}.jobs")], stdout=log, stderr=subprocess.STDOUT,
-                                    env=env).returncode
-            wall[name] = round(time.perf_counter() - t0, 1)
-            if rc:
-                failed[k] = rc
-                print(f"board: surfaces job {name!r} failed ({rc}):\n"
-                      + (tmp / f"job{k}.log").read_text(encoding="utf-8", errors="replace")[-3000:], file=sys.stderr)
-    print(f"board: surfaces: {len(names)} jobs, one process each, {workers} at a time, logs in {tmp}",
-          file=sys.stderr, flush=True)
-    threads = [threading.Thread(target=worker, daemon=True) for _ in range(max(1, min(workers, len(names))))]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+                name = todo.pop(0)
+            run_one(name)
+    print(f"board: surfaces: {len(names)} jobs, one process each, {workers} at a time"
+          + (" in the board's one queue" if queue is not None else "") + f", logs in {tmp}", file=sys.stderr, flush=True)
+    if queue is not None:
+        futures = [queue.put(f"surfaces {name}", est[name], run_one, name) for name in todo]
+        queue.start()
+        for f in futures:
+            f.result()
+    else:
+        threads = [threading.Thread(target=worker, daemon=True) for _ in range(max(1, min(workers, len(names))))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
     if failed:
         raise RuntimeError(f"surfaces jobs {sorted(names[k] for k in failed)[:6]} failed (logs in {tmp})")
     merged = merge_shards([json.loads((tmp / f"job{k}.json").read_text(encoding="utf-8")) for k in range(len(names))])
@@ -1691,7 +1873,7 @@ def run_jobs(base: list[str], common: list[str], keep: list[str], out: Path, env
 
 def run_surfaces(here: Path, tree: Path, dev: Path, out: Path, per_kind: int, brand_name: str, workers: int,
                  timings: Path | None, subset: Path | None, deps: bool = False,
-                 before: dict[str, str] | None = None, clean: bool = True) -> dict:
+                 before: dict[str, str] | None = None, clean: bool = True, queue: "OneQueue | None" = None) -> dict:
     """render_surfaces.py through run_surfaces.py into <out>/surfaces and <out>/surfaces.json. With `deps` (the
     default, cycle 5): one process per job (run_jobs), each recording everything its job can depend on
     (board_deps.py) into <out>/DEPS.json; a record only, the surfaces are the same bytes. Without: one process, or
@@ -1727,7 +1909,7 @@ def run_surfaces(here: Path, tree: Path, dev: Path, out: Path, per_kind: int, br
         except ValueError:
             prior = {}
     if deps:
-        return run_jobs(base, common, keep, out, env, names, prior, workers, tree, before, tmp, clean)
+        return run_jobs(base, common, keep, out, env, names, prior, workers, tree, before, tmp, clean, queue)
     shards = [s for s in shard_jobs(names, prior, workers) if s]
     procs = []
     for k, jobs in enumerate(shards):
@@ -1857,7 +2039,28 @@ def main() -> None:
     t0 = time.perf_counter()   # cycle 5: board_reuse, the not-code inputs outside git (toolchain, tools/ data)
     reuse_env = manifest["reuse_env"] = board_reuse.environment(tree)
     took("reuse environment (toolchain, tools/ data hashed)", t0)
-    if rows & set(ROWS) and not a.no_surfaces:
+    # stream perf P2: with --workers and the per-job record (the default), one queue for the surfaces jobs and the
+    # compose draws (OneQueue), no barrier between them; the reuse board and --no-deps keep the two phases
+    one_queue = a.workers > 1 and not a.no_deps and not a.reuse
+    queue = None
+    import board_extras as bx
+    work = Path(tempfile.mkdtemp(prefix="board-"))
+    clips = out / "clips"
+    compose_prefetched = None
+    if one_queue:
+        import multiprocessing
+        from concurrent.futures import ProcessPoolExecutor
+        queue = OneQueue(a.workers, lambda: ProcessPoolExecutor(
+            a.workers, mp_context=multiprocessing.get_context("spawn"), initializer=_worker_init,
+            initargs=(str(tree), str(dev), str(here), a.brand)))
+        if rows & {2, 7, 9, 11, 12}:
+            compose_prefetched = prefetch_compose(queue, rows, dev, work, clips, compose_prior(a.timings))
+        # perf2 F3: the board process takes its slot now, before any queue thread starts (the surfaces thread starts
+        # them), so rows 1 and 2 are drawn beside the surfaces jobs, never after the first of them ends
+        queue.board_enter()
+    surfaces_error: list[BaseException] = []
+
+    def surfaces_phase() -> None:
         t0 = time.perf_counter()
         subset = a.surface_jobs.resolve() if a.surface_jobs else None
         timings = a.timings.resolve() if a.timings else None
@@ -1885,7 +2088,8 @@ def main() -> None:
             manifest["workers"] = {"surfaces": run_surfaces(here, tree, dev, out, a.per_kind, a.brand, a.workers,
                                                             timings, subset, deps=not a.no_deps,
                                                             before=stamp.get("untracked"),
-                                                            clean=stamp.get("dirty_vs_head") is False)}
+                                                            clean=stamp.get("dirty_vs_head") is False,
+                                                            queue=queue)}
         else:
             todo = board_reuse.to_render(plan)
             print(f"board: reuse of {plan['prev']['dir']} ({plan['prev']['head'][:10]}): {len(todo)} of "
@@ -1918,9 +2122,28 @@ def main() -> None:
                                  "record": board_reuse.REUSE_NAME}
             print(f"board: reuse: {plan['counts']}", file=sys.stderr, flush=True)
         took("surfaces (render_surfaces.py)", t0)
+
+    surfaces_thread = None
+    if rows & set(ROWS) and not a.no_surfaces:
+        if queue is not None:   # the surfaces jobs run beside rows 1 and 2; the board waits for them before row 3
+            import threading
+
+            def phase() -> None:
+                try:
+                    surfaces_phase()
+                except BaseException as e:  # noqa: BLE001  raised in the board process after the join
+                    surfaces_error.append(e)
+                finally:
+                    queue.start()
+            surfaces_thread = threading.Thread(target=phase, daemon=True)
+            surfaces_thread.start()
+        else:
+            surfaces_phase()
+    elif queue is not None:
+        queue.start()
     from src import brand
     manifest["palette"] = palette_record(a.brand, tree)   # cycle 4: what this palette moves (BC4)
-    configure_palette(tree, a.brand)   # rows 1, 2, 12, 13 in the palette too (round 8: evidence, unvalidated)
+    configure_palette(tree, a.brand)   # rows 1, 2, 12, 13 in the palette too (captype c8 round 8: validated)
     import board_evidence as be
     if a.brand != "default":   # the configure-time validation's own list, in this palette's refusal table
         try:
@@ -1936,14 +2159,10 @@ def main() -> None:
                                    str(why)[:400]))
         except ImportError:
             pass
-    import board_extras as bx
-    import board_motion as bm
-    work = Path(tempfile.mkdtemp(prefix="board-"))
-    clips = out / "clips"
     manifest["labels"], manifest["errors"], manifest["sheets"] = {}, {}, {}
     manifest.setdefault("clips", {})
     pool = None
-    if a.workers > 1 and rows & {2, 7, 9, 11, 12}:
+    if queue is None and a.workers > 1 and rows & {2, 7, 9, 11, 12}:
         import multiprocessing
         from concurrent.futures import ProcessPoolExecutor
         n = max(1, a.workers - 1)   # the board process composes beside them: `workers` processes in all
@@ -1961,6 +2180,8 @@ def main() -> None:
             print(f"board: {name} failed:\n{manifest['errors'][name]}", file=sys.stderr)
             return default
 
+    if queue is not None:
+        queue.board_enter()   # held since before the surfaces thread (perf2 F3); given back to wait for a draw
     if 1 in rows:
         t0 = time.perf_counter()
         manifest["rows"]["1"] = row1_specimen(out, dev)
@@ -1969,6 +2190,16 @@ def main() -> None:
         t0 = time.perf_counter()
         manifest["rows"]["2"] = row2_masthead(out, dev, work)
         took("row 2", t0)
+    if surfaces_thread is not None:   # P2: the rows from 3 on read the surfaces
+        queue.board_leave()
+        surfaces_thread.join()
+        if surfaces_error:
+            queue.close()
+            raise surfaces_error[0]
+        queue.board_enter()
+    if queue is not None and compose_prefetched is not None:
+        manifest.setdefault("workers", {})["compose"] = {"processes": a.workers, "one_queue": True,
+                                                         "prefetched": compose_prefetched}
     from PIL import Image
     sj = out / "surfaces.json"
     surfaces_rec = json.loads(sj.read_text(encoding="utf-8")) if sj.is_file() else None
@@ -1977,9 +2208,7 @@ def main() -> None:
             [q.stem for q in (out / "surfaces").glob("*__fb_carousel_slide_*.png")], surfaces_rec, dev), {})
         be.FB_UNPOSTED.update(n for v in unposted.values() for n in v)
         manifest["fb_unposted"] = unposted
-    for rec in ((surfaces_rec or {}).get("wide_grounds") or {}).values():   # cycle 3: each 16:9 ground's pairing
-        be.WIDE_GROUNDS[int(rec["index"])] = (rec["class"], rec["why"])
-    for k in ("retired", "rerouted", "bridge_ladder", "wide_grounds"):   # cycle 3: production today, not as recorded
+    for k in ("retired", "rerouted", "bridge_ladder"):   # cycle 3: production today, not as recorded
         if (surfaces_rec or {}).get(k):
             manifest[k] = surfaces_rec[k]
     for r, (name, prefixes) in sorted(ROWS.items()):
@@ -2133,10 +2362,6 @@ def main() -> None:
                 if ec is not None:
                     add({"name": f"endcard__{ec.index}_{ec.topic}__rest", "image": ec.kept[ec.n - 1],
                          "label": f"at rest: frame {ec.n - 1} (t={(ec.n - 1) / bm.FPS:.3f}s), production encode"})
-                es = end.get("endscreen_169")
-                if es is not None:
-                    add({"name": f"endscreen__{es.index}_{es.topic}__rest", "image": es.kept[es.n - 1],
-                         "label": f"at rest: frame {es.n - 1} (t={(es.n - 1) / bm.FPS:.3f}s), production encode"})
         if r == 11:
             for item in extra("callout held frame", lambda: callout_items(work, clips), []):
                 add(item)
@@ -2181,6 +2406,12 @@ def main() -> None:
         pool.shutdown(wait=True, cancel_futures=True)
         PREFETCH.clear()
         bm.PREFETCH.clear()
+    if queue is not None:
+        queue.close()
+        PREFETCH.clear()
+        bm.PREFETCH.clear()
+        manifest.setdefault("workers", {})["queue"] = {"slots": a.workers, "order": queue.order,
+                                                       "seconds": queue.seconds}
     shutil.rmtree(work, ignore_errors=True)
     for clip_name in manifest.get("clips") or {}:   # cycle 5: the clips' tiers too
         stem = Path(clip_name).stem

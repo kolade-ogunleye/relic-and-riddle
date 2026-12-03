@@ -1,0 +1,4193 @@
+{
+ "schema": "panel-measures/1",
+ "boards_dir": "pm",
+ "stopwords": {
+  "file": "C:\\tmp\\qf-handoff\\tools\\panel_stopwords.json",
+  "sha256": "3efe8237b7c2bbd5ea6f17e7fd200a5a00ba125e69734fd31a251af3f4b56a6e",
+  "source": {
+   "src/brand_system.py": "18ac130b4f9975891e3c5df1fccebd3d3b01350edcd1413374e9d0a9cd6646c4",
+   "src/line_policy.py": "2c84d711025403553081c7bdec24a331b035613a1f440fe5432438e5dccabfb3",
+   "data/never_end_words.json": "c61d6307568502e6572b71feb949d2b4fa49fefc108d4fb3103fcc18bf7c1e86"
+  }
+ },
+ "thresholds": {
+  "TY2_steps": {
+   "stopword_end_last_resort": 9.0,
+   "stopword_end": 8.5,
+   "one_word_row": 8.0,
+   "value_unit_split": 8.0
+  },
+  "TY4_bands_cap": [
+   [
+    0.5,
+    10.0
+   ],
+   [
+    0.75,
+    9.0
+   ],
+   [
+    1.0,
+    8.5
+   ],
+   [
+    null,
+    8.0
+   ]
+  ],
+  "subject_clear_share": 0.02,
+  "subject_gone_share": 0.98
+ },
+ "fields_needed": [
+  {
+   "criterion": "TY2",
+   "field": "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)",
+   "kinds": [
+    "cover",
+    "endcard",
+    "endscreen",
+    "social"
+   ],
+   "n_cases": 88,
+   "why": "no line record for this case on the board"
+  }
+ ],
+ "cases": {
+  "A/cover__amber_room_heist__grid": {
+   "board": "A",
+   "case": "cover__amber_room_heist__grid",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__amber_room_heist__grid: subject box [203, 84, 877, 614] (central); 2 text/plate box(es); covered share 0.000; cover: the hero's source px taken as the file's (clean_hero)",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__amber_room_heist__grid"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__amber_room_heist__grid: subject box [203, 84, 877, 614] (central); 2 text/plate box(es); covered share 0.000; cover: the hero's source px taken as the file's (clean_hero)",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__amber_room_heist__grid"
+    }
+   }
+  },
+  "A/cover__amber_room_heist__reel": {
+   "board": "A",
+   "case": "cover__amber_room_heist__reel",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__amber_room_heist__reel: subject box [0, 134, 1080, 984] (central); 2 text/plate box(es); covered share 0.000; cover: the hero's source px taken as the file's (clean_hero)",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__amber_room_heist__reel"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__amber_room_heist__reel: subject box [0, 134, 1080, 984] (central); 2 text/plate box(es); covered share 0.000; cover: the hero's source px taken as the file's (clean_hero)",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__amber_room_heist__reel"
+    }
+   }
+  },
+  "A/cover__amber_room_heist__youtube": {
+   "board": "A",
+   "case": "cover__amber_room_heist__youtube",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__amber_room_heist__youtube: subject box [800, 130, 1920, 950] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__amber_room_heist__youtube"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__amber_room_heist__youtube: subject box [800, 130, 1920, 950] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__amber_room_heist__youtube"
+    }
+   }
+  },
+  "A/cover__greek_fire_siphon__grid": {
+   "board": "A",
+   "case": "cover__greek_fire_siphon__grid",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__greek_fire_siphon__grid: subject box [228, 163, 852, 510] (central); 2 text/plate box(es); covered share 0.000; cover: the hero's source px taken as the file's (clean_hero)",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__greek_fire_siphon__grid"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__greek_fire_siphon__grid: subject box [228, 163, 852, 510] (central); 2 text/plate box(es); covered share 0.000; cover: the hero's source px taken as the file's (clean_hero)",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__greek_fire_siphon__grid"
+    }
+   }
+  },
+  "A/cover__greek_fire_siphon__reel": {
+   "board": "A",
+   "case": "cover__greek_fire_siphon__reel",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__greek_fire_siphon__reel: subject box [228, 583, 852, 930] (central); 2 text/plate box(es); covered share 0.000; cover: the hero's source px taken as the file's (clean_hero)",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__greek_fire_siphon__reel"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__greek_fire_siphon__reel: subject box [228, 583, 852, 930] (central); 2 text/plate box(es); covered share 0.000; cover: the hero's source px taken as the file's (clean_hero)",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__greek_fire_siphon__reel"
+    }
+   }
+  },
+  "A/cover__greek_fire_siphon__youtube": {
+   "board": "A",
+   "case": "cover__greek_fire_siphon__youtube",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__greek_fire_siphon__youtube: subject box [927, 130, 1920, 950] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__greek_fire_siphon__youtube"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__greek_fire_siphon__youtube: subject box [927, 130, 1920, 950] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__greek_fire_siphon__youtube"
+    }
+   }
+  },
+  "A/cover__richat_structure_sahara_eye__grid": {
+   "board": "A",
+   "case": "cover__richat_structure_sahara_eye__grid",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__richat_structure_sahara_eye__grid: subject box [196, 245, 884, 626] (central); 1 text/plate box(es); covered share 0.000; cover: the hero's source px taken as the file's (clean_hero)",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__richat_structure_sahara_eye__grid"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__richat_structure_sahara_eye__grid: subject box [196, 245, 884, 626] (central); 1 text/plate box(es); covered share 0.000; cover: the hero's source px taken as the file's (clean_hero)",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__richat_structure_sahara_eye__grid"
+    }
+   }
+  },
+  "A/cover__richat_structure_sahara_eye__reel": {
+   "board": "A",
+   "case": "cover__richat_structure_sahara_eye__reel",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__richat_structure_sahara_eye__reel: subject box [196, 665, 884, 1046] (central); 1 text/plate box(es); covered share 0.000; cover: the hero's source px taken as the file's (clean_hero)",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__richat_structure_sahara_eye__reel"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__richat_structure_sahara_eye__reel: subject box [196, 665, 884, 1046] (central); 1 text/plate box(es); covered share 0.000; cover: the hero's source px taken as the file's (clean_hero)",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__richat_structure_sahara_eye__reel"
+    }
+   }
+  },
+  "A/cover__richat_structure_sahara_eye__youtube": {
+   "board": "A",
+   "case": "cover__richat_structure_sahara_eye__youtube",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__richat_structure_sahara_eye__youtube: subject box [968, 130, 1920, 950] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__richat_structure_sahara_eye__youtube"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__richat_structure_sahara_eye__youtube: subject box [968, 130, 1920, 950] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__richat_structure_sahara_eye__youtube"
+    }
+   }
+  },
+  "A/cover__tunguska_event_1908__grid": {
+   "board": "A",
+   "case": "cover__tunguska_event_1908__grid",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__tunguska_event_1908__grid: subject box [199, 86, 880, 632] (central); 2 text/plate box(es); covered share 0.000; cover: the hero's source px taken as the file's (clean_hero)",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__tunguska_event_1908__grid"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__tunguska_event_1908__grid: subject box [199, 86, 880, 632] (central); 2 text/plate box(es); covered share 0.000; cover: the hero's source px taken as the file's (clean_hero)",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__tunguska_event_1908__grid"
+    }
+   }
+  },
+  "A/cover__tunguska_event_1908__reel": {
+   "board": "A",
+   "case": "cover__tunguska_event_1908__reel",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__tunguska_event_1908__reel: subject box [0, 137, 1080, 1001] (central); 2 text/plate box(es); covered share 0.000; cover: the hero's source px taken as the file's (clean_hero)",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__tunguska_event_1908__reel"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__tunguska_event_1908__reel: subject box [0, 137, 1080, 1001] (central); 2 text/plate box(es); covered share 0.000; cover: the hero's source px taken as the file's (clean_hero)",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__tunguska_event_1908__reel"
+    }
+   }
+  },
+  "A/cover__tunguska_event_1908__youtube": {
+   "board": "A",
+   "case": "cover__tunguska_event_1908__youtube",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__tunguska_event_1908__youtube: subject box [921, 130, 1920, 950] (central); 4 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__tunguska_event_1908__youtube"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__tunguska_event_1908__youtube: subject box [921, 130, 1920, 950] (central); 4 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__tunguska_event_1908__youtube"
+    }
+   }
+  },
+  "A/cover__wieliczka_salt_mine__grid": {
+   "board": "A",
+   "case": "cover__wieliczka_salt_mine__grid",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__wieliczka_salt_mine__grid: subject box [203, 84, 877, 614] (central); 2 text/plate box(es); covered share 0.000; cover: the hero's source px taken as the file's (clean_hero)",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__wieliczka_salt_mine__grid"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__wieliczka_salt_mine__grid: subject box [203, 84, 877, 614] (central); 2 text/plate box(es); covered share 0.000; cover: the hero's source px taken as the file's (clean_hero)",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__wieliczka_salt_mine__grid"
+    }
+   }
+  },
+  "A/cover__wieliczka_salt_mine__reel": {
+   "board": "A",
+   "case": "cover__wieliczka_salt_mine__reel",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__wieliczka_salt_mine__reel: subject box [0, 134, 1080, 984] (central); 2 text/plate box(es); covered share 0.000; cover: the hero's source px taken as the file's (clean_hero)",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__wieliczka_salt_mine__reel"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__wieliczka_salt_mine__reel: subject box [0, 134, 1080, 984] (central); 2 text/plate box(es); covered share 0.000; cover: the hero's source px taken as the file's (clean_hero)",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__wieliczka_salt_mine__reel"
+    }
+   }
+  },
+  "A/cover__wieliczka_salt_mine__youtube": {
+   "board": "A",
+   "case": "cover__wieliczka_salt_mine__youtube",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__wieliczka_salt_mine__youtube: subject box [915, 130, 1920, 950] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__wieliczka_salt_mine__youtube"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/cover__wieliczka_salt_mine__youtube: subject box [915, 130, 1920, 950] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/cover__wieliczka_salt_mine__youtube"
+    }
+   }
+  },
+  "A/endcard__1_wieliczka_salt_mine": {
+   "board": "A",
+   "case": "endcard__1_wieliczka_salt_mine",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/endcard__1_wieliczka_salt_mine: subject box [162, 230, 918, 1690] (central); 1 text/plate box(es); covered share 0.015",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/endcard__1_wieliczka_salt_mine"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/endcard__1_wieliczka_salt_mine: subject box [162, 230, 918, 1690] (central); 1 text/plate box(es); covered share 0.015",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/endcard__1_wieliczka_salt_mine"
+    }
+   }
+  },
+  "A/endcard__2_unfinished_obelisk_aswan": {
+   "board": "A",
+   "case": "endcard__2_unfinished_obelisk_aswan",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/endcard__2_unfinished_obelisk_aswan: subject box [162, 230, 918, 1690] (central); 1 text/plate box(es); covered share 0.015",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/endcard__2_unfinished_obelisk_aswan"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/endcard__2_unfinished_obelisk_aswan: subject box [162, 230, 918, 1690] (central); 1 text/plate box(es); covered share 0.015",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/endcard__2_unfinished_obelisk_aswan"
+    }
+   }
+  },
+  "A/endcard__3_nazca_lines_runway_paradox": {
+   "board": "A",
+   "case": "endcard__3_nazca_lines_runway_paradox",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/endcard__3_nazca_lines_runway_paradox: subject box [162, 230, 918, 1690] (central); 1 text/plate box(es); covered share 0.015",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/endcard__3_nazca_lines_runway_paradox"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/endcard__3_nazca_lines_runway_paradox: subject box [162, 230, 918, 1690] (central); 1 text/plate box(es); covered share 0.015",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/endcard__3_nazca_lines_runway_paradox"
+    }
+   }
+  },
+  "A/endcard__4_odessa_catacombs": {
+   "board": "A",
+   "case": "endcard__4_odessa_catacombs",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/endcard__4_odessa_catacombs: subject box [162, 230, 918, 1690] (central); 1 text/plate box(es); covered share 0.015",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/endcard__4_odessa_catacombs"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/endcard__4_odessa_catacombs: subject box [162, 230, 918, 1690] (central); 1 text/plate box(es); covered share 0.015",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/endcard__4_odessa_catacombs"
+    }
+   }
+  },
+  "A/endcard__5_nazca_lines_runway_paradox": {
+   "board": "A",
+   "case": "endcard__5_nazca_lines_runway_paradox",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/endcard__5_nazca_lines_runway_paradox: subject box [162, 230, 918, 1690] (central); 1 text/plate box(es); covered share 0.015",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/endcard__5_nazca_lines_runway_paradox"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/endcard__5_nazca_lines_runway_paradox: subject box [162, 230, 918, 1690] (central); 1 text/plate box(es); covered share 0.015",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/endcard__5_nazca_lines_runway_paradox"
+    }
+   }
+  },
+  "A/endscreen__0_richat_structure_sahara_eye": {
+   "board": "A",
+   "case": "endscreen__0_richat_structure_sahara_eye",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/endscreen__0_richat_structure_sahara_eye: subject box [1172, 130, 1788, 950] (central); 1 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/endscreen__0_richat_structure_sahara_eye"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/endscreen__0_richat_structure_sahara_eye: subject box [1172, 130, 1788, 950] (central); 1 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/endscreen__0_richat_structure_sahara_eye"
+    }
+   }
+  },
+  "A/endscreen__6_wieliczka_salt_mine": {
+   "board": "A",
+   "case": "endscreen__6_wieliczka_salt_mine",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/endscreen__6_wieliczka_salt_mine: subject box [1172, 130, 1788, 950] (central); 1 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/endscreen__6_wieliczka_salt_mine"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/endscreen__6_wieliczka_salt_mine: subject box [1172, 130, 1788, 950] (central); 1 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/endscreen__6_wieliczka_salt_mine"
+    }
+   }
+  },
+  "A/endscreen__7_unfinished_obelisk_aswan": {
+   "board": "A",
+   "case": "endscreen__7_unfinished_obelisk_aswan",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/endscreen__7_unfinished_obelisk_aswan: subject box [1172, 130, 1788, 950] (central); 1 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/endscreen__7_unfinished_obelisk_aswan"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/endscreen__7_unfinished_obelisk_aswan: subject box [1172, 130, 1788, 950] (central); 1 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/endscreen__7_unfinished_obelisk_aswan"
+    }
+   }
+  },
+  "A/endscreen__8_roman_self_healing_concrete": {
+   "board": "A",
+   "case": "endscreen__8_roman_self_healing_concrete",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/endscreen__8_roman_self_healing_concrete: subject box [1172, 130, 1788, 950] (central); 1 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/endscreen__8_roman_self_healing_concrete"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/endscreen__8_roman_self_healing_concrete: subject box [1172, 130, 1788, 950] (central); 1 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/endscreen__8_roman_self_healing_concrete"
+    }
+   }
+  },
+  "A/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_01": {
+   "board": "A",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_01",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_01: subject box [0, 152, 1440, 842] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_01"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_01: subject box [0, 152, 1440, 842] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_01"
+    }
+   }
+  },
+  "A/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_02": {
+   "board": "A",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_02",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_02: subject box [0, 152, 1440, 842] (central); 4 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_02"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_02: subject box [0, 152, 1440, 842] (central); 4 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_02"
+    }
+   }
+  },
+  "A/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_03": {
+   "board": "A",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_03",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_03: subject box [0, 152, 1440, 842] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_03"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_03: subject box [0, 152, 1440, 842] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_03"
+    }
+   }
+  },
+  "A/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_04": {
+   "board": "A",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_04",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_04: subject box [0, 152, 1440, 842] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_04"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_04: subject box [0, 152, 1440, 842] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_04"
+    }
+   }
+  },
+  "A/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_05": {
+   "board": "A",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_05",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_05: subject box [0, 152, 1440, 842] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_05"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_05: subject box [0, 152, 1440, 842] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_05"
+    }
+   }
+  },
+  "A/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_06": {
+   "board": "A",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_06",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_06: subject box [0, 152, 1440, 842] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_06"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_06: subject box [0, 152, 1440, 842] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_06"
+    }
+   }
+  },
+  "A/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_07": {
+   "board": "A",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_07",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_07: subject box [0, 152, 1440, 842] (central); 5 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_07"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_07: subject box [0, 152, 1440, 842] (central); 5 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_07"
+    }
+   }
+  },
+  "A/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_01": {
+   "board": "A",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_01",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_01: subject box [0, 292, 1440, 747] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_01"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_01: subject box [0, 292, 1440, 747] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_01"
+    }
+   }
+  },
+  "A/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_02": {
+   "board": "A",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_02",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_02: subject box [0, 152, 1440, 747] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_02"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_02: subject box [0, 152, 1440, 747] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_02"
+    }
+   }
+  },
+  "A/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_03": {
+   "board": "A",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_03",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_03: subject box [0, 152, 1440, 747] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_03"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_03: subject box [0, 152, 1440, 747] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_03"
+    }
+   }
+  },
+  "A/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_04": {
+   "board": "A",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_04",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_04: subject box [0, 152, 1440, 866] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_04"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_04: subject box [0, 152, 1440, 866] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_04"
+    }
+   }
+  },
+  "A/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_05": {
+   "board": "A",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_05",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_05: subject box [0, 152, 1440, 747] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_05"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_05: subject box [0, 152, 1440, 747] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_05"
+    }
+   }
+  },
+  "A/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_06": {
+   "board": "A",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_06",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_06: subject box [0, 152, 1440, 866] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_06"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_06: subject box [0, 152, 1440, 866] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_06"
+    }
+   }
+  },
+  "A/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_07": {
+   "board": "A",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_07",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_07: subject box [0, 152, 1440, 747] (central); 4 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_07"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_07: subject box [0, 152, 1440, 747] (central); 4 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_07"
+    }
+   }
+  },
+  "A/social__gol_gumbaz_whispering_gallery_1793278143__story_story_01_hook": {
+   "board": "A",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__story_story_01_hook",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__story_story_01_hook: subject box [0, 970, 1080, 1580] (central); 5 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__story_story_01_hook"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__story_story_01_hook: subject box [0, 970, 1080, 1580] (central); 5 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__story_story_01_hook"
+    }
+   }
+  },
+  "A/social__gol_gumbaz_whispering_gallery_1793278143__story_story_02_reveal": {
+   "board": "A",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__story_story_02_reveal",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__story_story_02_reveal: subject box [0, 812, 1080, 1580] (central); 4 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__story_story_02_reveal"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__story_story_02_reveal: subject box [0, 812, 1080, 1580] (central); 4 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__gol_gumbaz_whispering_gallery_1793278143__story_story_02_reveal"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_01": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_01",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_01: subject box [0, 207, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_01"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_01: subject box [0, 207, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_01"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_02": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_02",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_02: subject box [0, 152, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_02"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_02: subject box [0, 152, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_02"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_03": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_03",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_03: subject box [0, 152, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_03"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_03: subject box [0, 152, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_03"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_04": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_04",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_04: subject box [0, 152, 1440, 1080] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_04"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_04: subject box [0, 152, 1440, 1080] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_04"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_05": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_05",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_05: subject box [0, 152, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_05"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_05: subject box [0, 152, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_05"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_06": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_06",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_06: subject box [216, 152, 1224, 460] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_06"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_06: subject box [216, 152, 1224, 460] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_06"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_07": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_07",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_07: subject box [0, 152, 1440, 900] (central); 5 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_07"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_07: subject box [0, 152, 1440, 900] (central); 5 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_07"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_01": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_01",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_01: subject box [0, 347, 1440, 747] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_01"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_01: subject box [0, 347, 1440, 747] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_01"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_02": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_02",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_02: subject box [0, 152, 1440, 927] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_02"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_02: subject box [0, 152, 1440, 927] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_02"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_03": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_03",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_03: subject box [0, 152, 1440, 747] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_03"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_03: subject box [0, 152, 1440, 747] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_03"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_04": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_04",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_04: subject box [0, 152, 1440, 927] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_04"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_04: subject box [0, 152, 1440, 927] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_04"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_05": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_05",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_05: subject box [0, 152, 1440, 747] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_05"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_05: subject box [0, 152, 1440, 747] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_05"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_06": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_06",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_06: subject box [216, 0, 1224, 384] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_06"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_06: subject box [216, 0, 1224, 384] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_06"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_07": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_07",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_07: subject box [0, 152, 1440, 747] (central); 4 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_07"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_07: subject box [0, 152, 1440, 747] (central); 4 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__fb_carousel_slide_07"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793247464__story_story_01_hook": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793247464__story_story_01_hook",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__story_story_01_hook: subject box [0, 970, 1080, 1580] (central); 5 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__story_story_01_hook"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__story_story_01_hook: subject box [0, 970, 1080, 1580] (central); 5 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__story_story_01_hook"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793247464__story_story_02_reveal": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793247464__story_story_02_reveal",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__story_story_02_reveal: subject box [0, 812, 1080, 1580] (central); 4 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__story_story_02_reveal"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__story_story_02_reveal: subject box [0, 812, 1080, 1580] (central); 4 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793247464__story_story_02_reveal"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_01": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_01",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_01: subject box [0, 207, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_01"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_01: subject box [0, 207, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_01"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_02": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_02",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_02: subject box [0, 152, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_02"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_02: subject box [0, 152, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_02"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_03": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_03",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_03: subject box [0, 152, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_03"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_03: subject box [0, 152, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_03"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_04": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_04",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_04: subject box [0, 152, 1440, 1080] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_04"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_04: subject box [0, 152, 1440, 1080] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_04"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_05": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_05",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_05: subject box [0, 152, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_05"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_05: subject box [0, 152, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_05"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_06": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_06",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_06: subject box [216, 152, 1224, 460] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_06"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_06: subject box [216, 152, 1224, 460] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_06"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_07": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_07",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_07: subject box [0, 152, 1440, 900] (central); 5 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_07"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_07: subject box [0, 152, 1440, 900] (central); 5 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_07"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_01": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_01",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_01: subject box [0, 347, 1440, 747] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_01"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_01: subject box [0, 347, 1440, 747] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_01"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_02": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_02",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_02: subject box [0, 152, 1440, 927] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_02"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_02: subject box [0, 152, 1440, 927] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_02"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_03": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_03",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_03: subject box [0, 152, 1440, 747] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_03"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_03: subject box [0, 152, 1440, 747] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_03"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_04": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_04",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_04: subject box [0, 152, 1440, 927] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_04"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_04: subject box [0, 152, 1440, 927] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_04"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_05": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_05",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_05: subject box [0, 152, 1440, 747] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_05"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_05: subject box [0, 152, 1440, 747] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_05"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_06": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_06",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_06: subject box [216, 0, 1224, 384] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_06"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_06: subject box [216, 0, 1224, 384] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_06"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_07": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_07",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_07: subject box [0, 152, 1440, 747] (central); 4 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_07"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_07: subject box [0, 152, 1440, 747] (central); 4 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__fb_carousel_slide_07"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793251266__story_story_01_hook": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793251266__story_story_01_hook",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__story_story_01_hook: subject box [0, 970, 1080, 1580] (central); 5 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__story_story_01_hook"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__story_story_01_hook: subject box [0, 970, 1080, 1580] (central); 5 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__story_story_01_hook"
+    }
+   }
+  },
+  "A/social__nazca_lines_runway_paradox_1793251266__story_story_02_reveal": {
+   "board": "A",
+   "case": "social__nazca_lines_runway_paradox_1793251266__story_story_02_reveal",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__story_story_02_reveal: subject box [0, 812, 1080, 1580] (central); 4 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__story_story_02_reveal"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__story_story_02_reveal: subject box [0, 812, 1080, 1580] (central); 4 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__nazca_lines_runway_paradox_1793251266__story_story_02_reveal"
+    }
+   }
+  },
+  "A/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_01": {
+   "board": "A",
+   "case": "social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_01",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_01: subject box [0, 207, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_01"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_01: subject box [0, 207, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_01"
+    }
+   }
+  },
+  "A/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_02": {
+   "board": "A",
+   "case": "social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_02",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_02: subject box [0, 152, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_02"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_02: subject box [0, 152, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_02"
+    }
+   }
+  },
+  "A/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_03": {
+   "board": "A",
+   "case": "social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_03",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_03: subject box [0, 152, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_03"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_03: subject box [0, 152, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_03"
+    }
+   }
+  },
+  "A/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_04": {
+   "board": "A",
+   "case": "social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_04",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_04: subject box [0, 152, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_04"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_04: subject box [0, 152, 1440, 900] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_04"
+    }
+   }
+  },
+  "A/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_05": {
+   "board": "A",
+   "case": "social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_05",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_05: subject box [0, 152, 1440, 900] (central); 4 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_05"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_05: subject box [0, 152, 1440, 900] (central); 4 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_05"
+    }
+   }
+  },
+  "A/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_06": {
+   "board": "A",
+   "case": "social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_06",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_06: subject box [0, 152, 1440, 1080] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_06"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_06: subject box [0, 152, 1440, 1080] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_06"
+    }
+   }
+  },
+  "A/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_07": {
+   "board": "A",
+   "case": "social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_07",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_07: subject box [0, 152, 1440, 900] (central); 5 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_07"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_07: subject box [0, 152, 1440, 900] (central); 5 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__carousel_carousel_slide_07"
+    }
+   }
+  },
+  "A/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_01": {
+   "board": "A",
+   "case": "social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_01",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_01: subject box [0, 347, 1440, 747] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_01"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_01: subject box [0, 347, 1440, 747] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_01"
+    }
+   }
+  },
+  "A/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_02": {
+   "board": "A",
+   "case": "social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_02",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_02: subject box [0, 152, 1440, 927] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_02"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_02: subject box [0, 152, 1440, 927] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_02"
+    }
+   }
+  },
+  "A/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_03": {
+   "board": "A",
+   "case": "social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_03",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_03: subject box [0, 152, 1440, 747] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_03"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_03: subject box [0, 152, 1440, 747] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_03"
+    }
+   }
+  },
+  "A/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_04": {
+   "board": "A",
+   "case": "social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_04",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_04: subject box [0, 152, 1440, 927] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_04"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_04: subject box [0, 152, 1440, 927] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_04"
+    }
+   }
+  },
+  "A/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_05": {
+   "board": "A",
+   "case": "social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_05",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_05: subject box [0, 152, 1440, 747] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_05"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_05: subject box [0, 152, 1440, 747] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_05"
+    }
+   }
+  },
+  "A/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_06": {
+   "board": "A",
+   "case": "social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_06",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_06: subject box [0, 152, 1440, 927] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_06"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_06: subject box [0, 152, 1440, 927] (central); 2 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_06"
+    }
+   }
+  },
+  "A/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_07": {
+   "board": "A",
+   "case": "social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_07",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_07: subject box [0, 152, 1440, 747] (central); 4 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_07"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_07: subject box [0, 152, 1440, 747] (central); 4 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__fb_carousel_slide_07"
+    }
+   }
+  },
+  "A/social__richat_structure_sahara_eye_1793272675__story_story_01_hook": {
+   "board": "A",
+   "case": "social__richat_structure_sahara_eye_1793272675__story_story_01_hook",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__story_story_01_hook: subject box [0, 970, 1080, 1580] (central); 5 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__story_story_01_hook"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__story_story_01_hook: subject box [0, 970, 1080, 1580] (central); 5 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__story_story_01_hook"
+    }
+   }
+  },
+  "A/social__richat_structure_sahara_eye_1793272675__story_story_02_reveal": {
+   "board": "A",
+   "case": "social__richat_structure_sahara_eye_1793272675__story_story_02_reveal",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "AD3": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "AD3.subject_overlap",
+      "AD3.face_overlap"
+     ],
+     "judged_items": [
+      "AD3.safe_box",
+      "AD3.ground"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__story_story_02_reveal: subject box [0, 812, 1080, 1580] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__story_story_02_reveal"
+    },
+    "CD1": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "CD1.subject_overlap",
+      "CD1.photo_absent"
+     ],
+     "judged_items": [
+      "CD1.dominance",
+      "CD1.flat_share",
+      "CD1.edge_object"
+     ],
+     "measurement": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__story_story_02_reveal: subject box [0, 812, 1080, 1580] (central); 3 text/plate box(es); covered share 0.000",
+     "findings": [],
+     "record": "A/surfaces.json#layout_records/social__richat_structure_sahara_eye_1793272675__story_story_02_reveal"
+    }
+   }
+  }
+ }
+}

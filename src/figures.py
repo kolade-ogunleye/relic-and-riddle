@@ -538,6 +538,93 @@ def _conversion(text: str, toks, j: int) -> tuple[Figure | None, int]:
 
 
 # ------------------------------------------------------------------------------------------------ the stat slide
+# Freeze cycle 8 (captype item 3; panel 9 AD-P9-03 "ESTIMATED / 144 FT / MASSIVE SCALE", AD-B-04-yt-ref "ROUGHLY
+# 137-138 FT / ASWAN, EGYPT": a drawn length that never says what it measures). The one referent reader for every
+# surface: the signed text's OWN dimension word nearest to the figure in its clause ("EXTERNAL DIAMETER", "LENGTH"),
+# never invented. A figure of a length unit draws it; where the text names none the figure's referent is recorded
+# missing (REFERENT_RULE). A mass, area, time or count unit names its own measure.
+REFERENT_WORDS = ("diameter", "across", "wide", "width", "deep", "depth", "tall", "high", "height", "long", "length",
+                  "thick", "circumference", "extent")
+REFERENT_MODIFIERS = ("external", "internal", "outer", "inner")
+REFERENT_GAP = 60   # characters: the dimension word stands this close to the figure, in its clause
+REFERENT_RULE = ("every stated figure names what it measures (freeze cycle 8, captype item 3): a length draws the "
+                 "signed text's own dimension word from the figure's clause; none signed: recorded, never invented")
+
+
+def _clause_break(between: str) -> bool:
+    """Whether the text between a dimension word and its figure crosses a clause: a sentence or semicolon break, or an
+    AND that does not join the two ends of a span ("between roughly 137 and 138 feet", "137 feet (41.75 m) and 138
+    feet" stay one clause)."""
+    if re.search(r"[;.]\s", between):
+        return True
+    for m in re.finditer(r"\band\b", between, re.IGNORECASE):
+        # the span's near end: a number, with its unit and a bracketed conversion ("137 feet (41.75 m) and")
+        if not re.search(r"\d\s*(?:[^\W\d]+\s*)?(?:\([^)]*\)\s*)?$", between[:m.start()]):
+            return True
+    return False
+
+
+def figure_referent(text: str, start: int, end: int) -> str:
+    """The dimension word the text itself uses nearest to the figure at text[start:end], from the same clause, with
+    its modifier ("EXTERNAL DIAMETER", "LENGTH"), upper case; "" when it names none."""
+    text = str(text or "")
+    best = None
+    for m in re.finditer(r"\b(" + "|".join(REFERENT_WORDS) + r")\b", text, re.IGNORECASE):
+        gap = start - m.end() if m.end() <= start else m.start() - end
+        between = text[m.end():start] if m.end() <= start else text[end:m.start()]   # never the figure's own words
+        if gap > REFERENT_GAP or _clause_break(between):
+            continue
+        if best is None or gap < best[0]:
+            best = (gap, m)
+    if best is None:
+        return ""
+    m = best[1]
+    before = re.search(r"\b(" + "|".join(REFERENT_MODIFIERS) + r")\s+$", text[:m.start()], re.IGNORECASE)
+    word = m.group(1).upper()
+    return f"{before.group(1).upper()} {word}" if before else word
+
+
+def is_length(unit: str) -> bool:
+    """Whether a drawn unit measures a length (FT, M, KM, MILES ...), the dimension a figure must name."""
+    from .typography import _UNITS
+    u = str(unit or "").lower()
+    return any(info[0] == "length" and (tok == u or info[3] == u) for tok, info in _UNITS.items())
+
+
+def stat_referent(fig: Figure | None, text: str, narration: str = "") -> str:
+    """The referent a drawn stat figure carries (REFERENT_RULE): "" when it needs none (not a length, or its own
+    dimension word follows the unit: "144 FT TALL"), else figure_referent of its clause, else (round 3, F6) the word
+    the run's signed narration gives the same figure in its own clause (signed_referent: "a maximum depth of 327
+    meters" -> DEPTH); "" when neither signs one."""
+    if fig is None or fig.tail or not is_length(fig.unit):
+        return ""
+    got = figure_referent(text, fig.start, fig.end)
+    if got or not narration:
+        return got
+    try:
+        value = float(str(fig.lo).replace(",", ""))
+    except ValueError:
+        return ""
+    return signed_referent(narration, value, fig.unit)
+
+
+def signed_referent(narration: str, value: float, unit: str) -> str:
+    """Freeze cycle 8 (REFERENT_RULE; panel 9 AD-B-04-yt-ref): the dimension word the run's signed narration gives the
+    figure `value` `unit` in its own clause ("the completed monument's length between roughly 137 and 138 feet" ->
+    LENGTH); "" when the narration names none. Never invented: the narration's own word. One reader for the cover
+    (cover_design.figure_check) and the stat slide (stat_referent)."""
+    from .typography import _FIGURE, _figure_ok, _unit
+    text = str(narration or "")
+    for m in _FIGURE.finditer(text):
+        info = _unit(m.group("unit"))
+        if (info and _figure_ok(m) and info[3].upper() == str(unit).upper()
+                and abs(float(m.group("num").replace(",", "")) - value) < 1e-9):
+            got = figure_referent(text, m.start(), m.end())
+            if got:
+                return got
+    return ""
+
+
 def stat_figure(body: str, lead: str | None = None) -> Figure | None:
     """The figure a carousel stat slide draws: the body's first figure with a unit or a scale word (a measured size,
     a count of people or levels, a span), whole, with its hedge; None when the body states none (the slide's no-figure

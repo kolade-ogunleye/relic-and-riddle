@@ -702,3 +702,129 @@ def _best_breaks(words, m, w, width, bonds, widow, soft=None):
                 if end not in table[line] or cand[0] < table[line][end][0]:
                     table[line][end] = cand
     return table[m].get(n, INF)
+
+
+# ------------------------------------------------------------------------------------------------ the drawn lines
+# Freeze cycle 8 round 2 (captype ruling C4; panel ruling V1, PANEL-INSTRUMENT-2026-12-01): the panel measures TY2
+# (line ends) from the renderer's own record of the lines it set, never by reading glyphs (a tracked or figure run
+# rasterises one glyph at a time, so the draw log cannot say which glyphs make a line). Each still renderer records
+# every text block ONCE, where it lays the block out (the fitter's output as drawn), on the still's own layout:
+# {"role", "lines", "last_resort" (per line: the fitter took this line's end as a recorded last resort), "faults"
+# (violations() of the drawn lines)}. A trial fit never reaches the record: the block lives on the layout of the still
+# it was drawn on, and only a SAVED still publishes its blocks (still_layout.save -> publish_lines), so a deck's or a
+# thumbnail's discarded attempts are never measured.
+import threading as _threading
+from contextlib import contextmanager as _contextmanager
+
+
+class _Collector:
+    """The open collector, process-wide: a deck renders its slides on worker threads (multi_format's pool), and every
+    one of them publishes to the one collector the board opened (a thread-local one saw none of them)."""
+    rows = None
+    lock = _threading.Lock()
+
+
+_LINES = _Collector()
+LINE_ROLES = ("heading", "body", "kicker", "label", "stat", "share", "title", "caption")
+# a heading form's record keys that say the engine took a form outside its preferred breaks (heading.py)
+FORM_LAST_RESORT_KEYS = ("conjunction_end", "locked_last_resort", "keep_together_last_resort", "phrase_exception",
+                         "first_row_lone", "lone_last_resort", "off_ladder", "conjunction_end_last_resort")
+
+
+def line_block(role: str, lines: Sequence[str], last_resort: Sequence[bool] | None = None,
+               faults: list[dict] | None = None) -> dict:
+    """One text block's record: its drawn lines (top to bottom, whitespace collapsed), a last-resort flag per line
+    (missing flags are False) and its faults (violations() of the drawn lines when the caller gives none)."""
+    rows = [" ".join(str(ln).split()) for ln in lines if str(ln or "").strip()]
+    flags = [bool(x) for x in (last_resort or [])][:len(rows)]
+    flags += [False] * (len(rows) - len(flags))
+    return {"role": str(role), "lines": rows, "last_resort": flags,
+            "faults": [dict(f) for f in (violations(rows) if faults is None else faults)]}
+
+
+def fault_lines(faults: Sequence[dict] | None) -> set[int]:
+    """The line indices a fitter's recorded faults name (wrap's record, drawn_record): each is a break the fitter
+    kept because no legal one fits, i.e. a recorded last resort."""
+    return {int(f["line"]) for f in (faults or []) if isinstance(f, dict) and isinstance(f.get("line"), int)
+            and f.get("fault") in VIOLATIONS}
+
+
+def form_block(role: str, form) -> dict | None:
+    """The block of a heading engine form as drawn (heading.Form): its lines; a line whose end is no legal line end
+    is flagged last resort when the form's record says the engine took a last-resort form (FORM_LAST_RESORT_KEYS)."""
+    if form is None:
+        return None
+    lines = list(getattr(form, "lines", ()) or ())
+    rec = getattr(form, "record", None) or {}
+    took = any(rec.get(k) for k in FORM_LAST_RESORT_KEYS)
+    flags = [took and i < len(lines) - 1 and bool(ln.split())
+             and not brand_system.line_end_ok(ln.split()[-1], last_resort=False) for i, ln in enumerate(lines)]
+    return line_block(role, lines, flags)
+
+
+def record_block(layout, block: dict | None) -> None:
+    """Keeps `block` on the still's layout (layout.meta["line_records"]; `layout` may be the meta dict itself). A
+    still has one block per role: a later block of the same role replaces the earlier (a re-fit on the same layout),
+    so only the lines set last are on the record. A record only."""
+    meta = layout if isinstance(layout, dict) else getattr(layout, "meta", None)
+    if block is None or not block.get("lines") or not isinstance(meta, dict):
+        return
+    meta["line_records"] = [b for b in meta.get("line_records") or [] if b.get("role") != block["role"]] + [block]
+
+
+def rows_blocks(rows: Sequence[dict], roles: dict[str, str] | None = None) -> list[dict]:
+    """Blocks from a stack's drawn rows ({"name", "text", "y", optional "x"}): one block per row name, its lines the
+    rows on one baseline joined left to right (a two-tone heading's runs make one line). `roles` maps a row name to
+    its role (default: the name)."""
+    by: dict[str, dict[float, list]] = {}
+    for r in rows:
+        if not str(r.get("text") or "").strip():
+            continue
+        by.setdefault(r["name"], {}).setdefault(round(float(r["y"])), []).append(r)
+    out = []
+    for name, lines in by.items():
+        drawn = [" ".join(str(r["text"]) for r in sorted(lines[y], key=lambda r: float(r.get("x", 0)))) for y in sorted(lines)]
+        out.append(line_block((roles or {}).get(name, name), drawn))
+    return out
+
+
+@_contextmanager
+def line_records():
+    """Collects the blocks every SAVED still publishes inside the block (publish_lines), from any thread: yields a
+    list of {"still": <folder>/<file name>, "blocks": [...]}. Off unless a caller opens it (the panel board, one job
+    at a time). A record only."""
+    was = _LINES.rows
+    _LINES.rows = []
+    try:
+        yield _LINES.rows
+    finally:
+        _LINES.rows = was
+
+
+def publish_lines(still_name: str, layout=None, blocks: Sequence[dict] | None = None) -> None:
+    """A saved still's blocks (`blocks`, else layout.meta["line_records"]) to the open collector, if any."""
+    rows = _LINES.rows
+    if rows is None:
+        return
+    if blocks is None:
+        meta = getattr(layout, "meta", None)
+        if not isinstance(meta, dict):
+            return
+        blocks = meta.get("line_records") or []
+    with _LINES.lock:
+        rows.append({"still": str(still_name), "blocks": [dict(b) for b in blocks]})
+
+
+def plates_lines(plates: Sequence) -> list[str]:
+    """Drawn lines from text plates (typography.TextPlate: .text, .xy, .font): plates on one baseline (within a third
+    of the larger size) joined left to right, top to bottom."""
+    ps = sorted([p for p in plates if not getattr(p, "empty", False) and str(getattr(p, "text", "")).strip()],
+                key=lambda p: (float(p.xy[1]), float(p.xy[0])))
+    lines: list[list] = []
+    for p in ps:
+        size = float(getattr(p.font, "size", 0) or 0)
+        if lines and abs(float(p.xy[1]) - float(lines[-1][0].xy[1])) <= max(size, float(lines[-1][0].font.size)) / 3:
+            lines[-1].append(p)
+        else:
+            lines.append([p])
+    return [" ".join(" ".join(str(q.text).split()) for q in sorted(ln, key=lambda q: float(q.xy[0]))) for ln in lines]

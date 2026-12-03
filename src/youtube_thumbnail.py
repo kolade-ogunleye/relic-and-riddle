@@ -53,9 +53,10 @@ LINE_WORDS = 3            # a headline line's budget on the no-figure path (QF-2
                           # whole, never cut); main.documentary_cover prefers a title split within it (QF-109)
 UNIT_RATIO = 0.5          # the unit beside the figure, at half its size
 TITLE_GAP_EM = 0.08       # the figure's baseline to the title's caps, in title ems
-DIM_PX = 44               # the claim's dimension word under the unit (figure_dim)
-QUAL_PX = 96              # the copy's qualifier over the figure (figure_qualifier), at least; raised until it
-                          # keeps LINE_FLOOR px of cap height at 168 px wide
+DIM_PX = 44               # the claim's dimension word under the unit (figure_dim): a DECLARED thumbnail label step
+                          # (brand_system.DECLARED_SIZES "label.youtube_dim", captype c8 round 8): the wide label
+                          # token (34) does not stay legible at 320 px wide (its capitals 4.0 px, under the 5 px
+                          # this step keeps; docs/reviews/captype-c8-2026-12/round8)
 # brand.DISPLAY_FONT: r7: the kicker's face when one word cannot hold the floor in the text face (_qual_font)
 QUAL_WEIGHT, QUAL_TRACK = 800, 3   # brand.TEXT_FONT, the covers' eyebrow face (r5 review: in IBM Plex Mono
                                                             # the period took a full cell, "EST ." with a gap)
@@ -84,7 +85,33 @@ BAND_PAD = (40, 72)       # the hero stack is centred between the masthead's foo
 HEDGE_GAP = 22   # the headline path's hedge line (r7: at the qualifier kicker's feed floor, _qual_font) to the headline
 
 
-def _photo(source: Image.Image, focus: dict | None, meta: dict | None = None) -> Image.Image:
+def _zoned_photo(src: Image.Image, left: int, meta: dict | None, centre=(0.5, 0.5), why: str = "") -> Image.Image:
+    """Separated zones (design freeze cycle 8, stream LAYOUT, ruling R2; panel 9 CD-F7, the Richat "EYE" over the
+    rings): a photograph with no trusted subject box is drawn only right of the type column (x >= `left`, the
+    type's measured right edge plus FEATHER_PAD), cover-fitted there and centred, its left edge eased in over
+    SIDE_FEATHER inside its own zone; INK under the type. Nothing is drawn over the picture."""
+    sw, sh = src.size
+    zw = W - left
+    scale = max(zw / sw, H / sh)
+    w, h = round(sw * scale), round(sh * scale)
+    x0 = min(max(0, round(centre[0] * w - zw / 2)), w - zw)
+    y0 = min(max(0, round(centre[1] * h - H / 2)), h - H)
+    photo = src.resize((w, h), Image.Resampling.LANCZOS).crop((x0, y0, x0 + zw, y0 + H))
+    canvas = Image.new("RGB", (W, H), brand.INK)
+    canvas.paste(photo, (left, 0), _left_feather(photo.size, left))
+    if meta is not None:
+        meta["zones"] = {"mode": "zoned", "photo_left": left, "why": why or "no trusted subject box",
+                         "rule": "the photograph right of the type's edge + FEATHER_PAD, INK under the type (R2)"}
+        meta["zoom"] = round(scale / max(W / sw, H / sh), 3)
+        meta["focus_x"] = left + zw // 2
+        meta["photo_window"] = {"out_box": [left, 0, W, H],   # layout c8 L4: the crop (0-1 of the source) and where
+                                "crop": [round(x0 / w, 4), round(y0 / h, 4), round((x0 + zw) / w, 4),
+                                         round((y0 + H) / h, 4)]}
+    return canvas
+
+
+def _photo(source: Image.Image, focus: dict | None, meta: dict | None = None, zone_left: float | None = None
+           ) -> Image.Image:
     """The photograph filling the frame, its reviewed feature (else its centre) placed at x FOCUS_X. When the
     crop clamps at the photo's edge and leaves the feature left of FOCUS_MIN_X, it is enlarged (at most
     MAX_ZOOM) until the feature lands in FOCUS_LAND: on the ink side it sat under the headline."""
@@ -94,6 +121,8 @@ def _photo(source: Image.Image, focus: dict | None, meta: dict | None = None) ->
             meta["presentation"] = "essential_full_image"
         return fit_image(source, (W, H)).convert("RGB")
     src = ImageOps.exif_transpose(source).convert("RGB")
+    if not focus and zone_left is not None and zone_left + FEATHER_PAD < W - 320:
+        return _zoned_photo(src, round(zone_left + FEATHER_PAD), meta)
     sw, sh = src.size
     fill = max(W / sw, H / sh)
     fx, fy = 0.5, 0.5
@@ -126,12 +155,21 @@ def _photo(source: Image.Image, focus: dict | None, meta: dict | None = None) ->
             target = sum(FOCUS_LAND) / 2
             scale = fill * min(MAX_ZOOM, max(1.0, target / max(1.0, fx * sw * fill)))
             w, h, left, top = place(scale)
+    if (focus and zone_left is not None and zone_left + FEATHER_PAD < W - 320
+            and left + focus["focus_box"][0] * w < zone_left + FEATHER_PAD):
+        # the trusted subject runs under the type column (panel 9 CD-F7: the Richat "EYE" over the outer rings): the
+        # title's anchor is not clear, so the ruled fallback, separated zones, centred on the subject
+        return _zoned_photo(src, round(zone_left + FEATHER_PAD), meta, (fx, fy),
+                            "the trusted subject box reaches under the type column")
     photo = src.resize((w, h), Image.Resampling.LANCZOS)
     canvas = Image.new("RGB", (W, H))
     if left > 0:
         canvas = _side_field(photo, left, top)
     canvas.paste(photo, (left, top), _left_feather(photo.size, left) if left > 0 else None)
     if meta is not None:
+        ob = (max(0, left), max(0, top), min(W, left + w), min(H, top + h))   # layout c8 L4: the drawn window
+        meta["photo_window"] = {"out_box": list(ob), "crop": [round((ob[0] - left) / w, 4), round((ob[1] - top) / h, 4),
+                                                              round((ob[2] - left) / w, 4), round((ob[3] - top) / h, 4)]}
         if left > 0:
             meta["photo_side"] = {"left": left, "shown_height": round(H / h, 3), "full_width_shown": round(
                 H / (sh * fill), 3), "rule": f"a tall photograph covers x >= {PHOTO_SIDE_LEFT} and shows at least "
@@ -338,7 +376,9 @@ def render(source: Image.Image, copy: dict[str, Any], focus: dict | None = None,
     im, plates, trial, targets, edge = solve("line")
     from . import masthead
     hook = trial.get("hook_ratio") or {}
-    if not hook.get("holds", True) and masthead.stack_lines() is not None:
+    # freeze cycle 8 (WORDMARK_FORM_RULE): the stacked form only where the surface type is ruled stacked
+    if (not hook.get("holds", True) and masthead.stack_lines() is not None
+            and (masthead.surface_form("YouTube thumbnail") == "stacked" or not masthead.WORDMARK_FORM_BY_TYPE)):
         # the stack's placement (lander ruling 2026-11-27, round 3): its first cap on the header line the one-line
         # form uses (shift 0.0), the second line below; where that touches the hook or fails a gate, centred on the
         # one-line baseline (masthead.STACK_SHIFT), recorded
@@ -509,7 +549,7 @@ def _lockup(measure, l1: str, l2: str, width: float, kickerless: bool = False, r
     ratio = tok("lockup.line_ratio")
 
     def width_at(t, sz):
-        return measure.textlength(t, font=get_font(brand.DISPLAY_FONT, sz))
+        return measure.textlength(t, font=get_font(brand.DISPLAY_FONT, sz, role='display_xl'))
 
     def runs_of(line_runs, font):
         out, dx = [], 0.0
@@ -546,7 +586,7 @@ def _lockup(measure, l1: str, l2: str, width: float, kickerless: bool = False, r
             if line_runs is None:
                 return None
             forms_.append(form)
-            font = get_font(brand.DISPLAY_FONT, sz)
+            font = get_font(brand.DISPLAY_FONT, sz, role='display_xl')
             rows += [(key, runs_of(lr, font)) for lr in line_runs]
             drawn_rows += [(" ".join(t for t, _ in lr), sz) for lr in line_runs]
         if len(rows) > 3:
@@ -563,11 +603,11 @@ def _lockup(measure, l1: str, l2: str, width: float, kickerless: bool = False, r
         if any(not end_ok(t.split()[-1]) for t, _ in drawn_rows[:-1]):
             return None
         if room is not None:
-            ch = cap_height(get_font(brand.DISPLAY_FONT, s2))
+            ch = cap_height(get_font(brand.DISPLAY_FONT, s2, role='display_xl'))
             if (len(rows) - 1) * int(ch * line_pitch()) + ch > room:
                 return None
         phrase = [f.record["phrase_exception"] for f in forms_ if f.record.get("phrase_exception")]
-        return rows, get_font(brand.DISPLAY_FONT, s1), get_font(brand.DISPLAY_FONT, s2), {
+        return rows, get_font(brand.DISPLAY_FONT, s1, role='display_xl'), get_font(brand.DISPLAY_FONT, s2, role='display_xl'), {
             "tier": tier, "sizes": [s1, s2], "ratio": ratio, "line1": f1, "line2": f2, "rows": len(rows),
             "drawn_rows": [t for t, _ in drawn_rows], "row_sizes": [sz for _, sz in drawn_rows], "seam": seam,
             **({"phrase_exception": phrase} if phrase else {})}
@@ -650,7 +690,7 @@ def _lockup(measure, l1: str, l2: str, width: float, kickerless: bool = False, r
     raise LayoutError(f"the YouTube headline {' / '.join(t for t in (l1, l2) if t)!r} is refused: "
                       + refusal_rule(f"{l1} {l2}", lambda t: width_at(t, sizes[-1]), width, sizes[-1],
                                      None if room is None else (room, cap_height(get_font(brand.DISPLAY_FONT,
-                                                                                          sizes[-1])))))
+                                                                                          sizes[-1], role='display_xl')))))
 
 
 def headline_bound() -> dict:
@@ -661,7 +701,7 @@ def headline_bound() -> dict:
     capital advance. It guides the writer; the gate is the render itself
     (src/cover_fit.py), so a line within the bound that still does not set goes back to the writer."""
     import string
-    font = get_font(brand.DISPLAY_FONT, feed_floor_px(HERO_FLOOR))
+    font = get_font(brand.DISPLAY_FONT, feed_floor_px(HERO_FLOOR), role='display_xl')
     from PIL import Image as _Image
     measure = ImageDraw.Draw(_Image.new("RGB", (8, 8)))
     advance = measure.textlength(string.ascii_uppercase, font=font) / len(string.ascii_uppercase)
@@ -732,7 +772,7 @@ def _title_form(measure, title: str, width: float, room: float):
     sizes = sorted({max(round(s), floor) for s in steps}, reverse=True)
 
     def width_at(t, sz):
-        return measure.textlength(t, font=get_font(brand.DISPLAY_FONT, sz))
+        return measure.textlength(t, font=get_font(brand.DISPLAY_FONT, sz, role='display_xl'))
     from .cover_design import head_noun_shape
     from .heading import Form
     words = title.split()
@@ -747,7 +787,7 @@ def _title_form(measure, title: str, width: float, room: float):
                                                                         "head_noun_shape": True})
             if form is None:
                 continue
-            f = get_font(brand.DISPLAY_FONT, sz)
+            f = get_font(brand.DISPLAY_FONT, sz, role='display_xl')
             ch = cap_height(f)
             if (len(form.lines) - 1) * int(ch * line_pitch()) + ch > room:
                 continue
@@ -757,7 +797,7 @@ def _title_form(measure, title: str, width: float, room: float):
             return list(form.lines), f, rec
     raise LayoutError(f"the YouTube title under the figure {title!r} is refused: "
                       + refusal_rule(title, lambda t: width_at(t, sizes[-1]), width, sizes[-1],
-                                     (room, cap_height(get_font(brand.DISPLAY_FONT, sizes[-1]))), max_rows=2))
+                                     (room, cap_height(get_font(brand.DISPLAY_FONT, sizes[-1], role='display_xl'))), max_rows=2))
 
 
 # Lane B cycle 1 (cover_fit and the render, one decision): the helpers whose result depends on the type column's
@@ -780,22 +820,6 @@ def _width_gate(fn):
                 hook(gated, fn, bound)
         return fn(*args, **kw)
     return gated
-
-
-@_width_gate
-def _kicker_font(text: str, width: float):
-    """F20 on YouTube: the system kicker's face and weight at the least size whose cap holds LINE_FLOOR at 168 px
-    wide, when its rule, gap and tracked words fit `width` there; else None (not drawn, recorded by the caller).
-    Round 8 (lander ruling: no surface draws under its floor): it no longer steps under the floor to fit."""
-    from .brand_system import tok
-    size = QUAL_PX
-    while cap_height(get_font(brand.TEXT_FONT, size, weight=tok("kicker.weight"))) * FEED_WIDTHS[0] / W < LINE_FLOOR:
-        size += 2
-    font = get_font(brand.TEXT_FONT, size, weight=tok("kicker.weight"))
-    ch = cap_height(font)
-    if (tok("kicker.rule") + tok("kicker.rule_gap")) * ch + tracked_width(text, font, tok("kicker.track") * size) <= width:
-        return font
-    return None
 
 
 # The figure's size steps (reference units; round 8: they were a continuous fit from NUM_MAX down to 160 in a column
@@ -835,8 +859,8 @@ def _figure_fonts(measure, number: str, unit: str, width: float, dim_w: float = 
     num_floor, unit_floor = feed_floor_px(HERO_FLOOR), feed_floor_px(LINE_FLOOR)
     sizes = sorted({max(s, num_floor) for s in FIGURE_STEPS}, reverse=True)
     for tier, s in enumerate(sizes):
-        f_num = get_font(brand.DISPLAY_FONT, s)
-        f_unit = get_font(brand.DISPLAY_FONT, max(80, round(s * UNIT_RATIO), unit_floor))
+        f_num = get_font(brand.DISPLAY_FONT, s, role='figure')
+        f_unit = get_font(brand.DISPLAY_FONT, max(80, round(s * UNIT_RATIO), unit_floor), role='figure')
         need = measure.textlength(number, font=f_num)
         if unit:
             need += FIGURE_UNIT_GAP + max(measure.textlength(unit, font=f_unit), dim_w)
@@ -845,32 +869,16 @@ def _figure_fonts(measure, number: str, unit: str, width: float, dim_w: float = 
     raise LayoutError(f"the figure {number} {unit} does not fit {round(width)} px at its feed floors")
 
 
-def _kicker_gap(font) -> int:
-    from .brand_system import tok
-    return round(tok("kicker.gap") * font.size)
-
-
-def _draw_kicker(im, x, baseline, text, font, feed_kw):
-    """The system kicker (src/multi_format.draw_kicker's device: a flat gold rule one cap long at mid-cap, then the
-    tracked capitals), planned at the thumbnail's feed target."""
-    from .brand_system import colour_of, tok
-    colour = colour_of("kicker.colour")
-    ch = cap_height(font)
-    bar_w, gap = max(8, round(ch * tok("kicker.rule"))), round(ch * tok("kicker.rule_gap"))
-    thick = max(3, round(ch * tok("kicker.rule_thick")))
-    mid = baseline - ch / 2
-    from .brand_system import GATES
-    from .multi_format import plan_kicker
-    kw = dict(feed_kw, target=max(feed_kw.get("target", 0), GATES["contrast.kicker"]))
-    plate, rec = plan_kicker(im, (x + bar_w + gap, baseline), text, font, colour, "ls",
-                             tok("kicker.track") * font.size,
-                             rule=(round(x), round(mid - thick / 2), round(x) + bar_w - 1, round(mid - thick / 2) + thick - 1),
-                             **kw)
-    if plate is None:   # fail closed under the kicker gate (sweep S1)
-        return im, None, rec
-    ImageDraw.Draw(im).rectangle([round(x), round(mid - thick / 2), round(x) + bar_w - 1,
-                                  round(mid - thick / 2) + thick - 1], fill=tuple(plate.fill))
-    return plate.draw(im), plate, rec
+def _qual_px(face: str, weight: int | None = None) -> int | None:
+    """The qualifier's size (captype c8 round 8, lander ruling on round 7: its role is display_m, sized from that
+    token): the least step of the wide display_m tiers (brand_system.role_sizes: 112, 136) whose cap in `face` holds
+    LINE_FLOOR px at 168 px wide; None when none does (the qualifier is then not set, and the figure not shown). It was
+    the text face grown from QUAL_PX in 4 px steps to the floor (116), a size on no token."""
+    from .brand_system import role_sizes
+    for s in sorted(role_sizes("display_m", "wide")):
+        if cap_height(get_font(face, int(s), weight=weight, role='display_m')) * FEED_WIDTHS[0] / W >= LINE_FLOOR:
+            return int(s)
+    return None
 
 
 @_width_gate
@@ -879,30 +887,27 @@ def _qual_font(text: str, width: float):
     (tracked, else untracked), else two at the word break that balances them (16:9 has the height the 9:16 cover
     lacks: "BY ONE / ESTIMATE" over the figure); else (r7) in Anton, the brand's condensed display face, at the same
     cap floor: one word cannot break, and the column beside a reviewed feature is ~660 px ("ESTIMATED" in
-    Montserrat 800 is 710, "REDISCOVERED" 975). None when no such setting fits `width`."""
-    size = QUAL_PX
-    while cap_height(get_font(brand.TEXT_FONT, size, weight=QUAL_WEIGHT)) * FEED_WIDTHS[0] / W < LINE_FLOOR:
-        size += 4
-    font = get_font(brand.TEXT_FONT, size, weight=QUAL_WEIGHT)
-    for track in (QUAL_TRACK, 0):
-        if tracked_width(text, font, track) <= width:
-            return [text], font, track
-    words = text.split()
-    best = None
-    for k in range(1, len(words)):
-        a, b = " ".join(words[:k]), " ".join(words[k:])
-        wide = max(tracked_width(a, font, QUAL_TRACK), tracked_width(b, font, QUAL_TRACK))
-        if wide <= width and (best is None or wide < best[0]):
-            best = (wide, [a, b])
-    if best:
-        return best[1], font, QUAL_TRACK
-    size = QUAL_PX
-    while cap_height(get_font(brand.DISPLAY_FONT, size)) * FEED_WIDTHS[0] / W < LINE_FLOOR:
-        size += 2
-    condensed = get_font(brand.DISPLAY_FONT, size)
-    for track in (QUAL_TRACK, 0):
-        if tracked_width(text, condensed, track) <= width:
-            return [text], condensed, track
+    Montserrat 800 is 710, "REDISCOVERED" 975). Round 8 (captype c8): each face at its display_m step (_qual_px), and
+    the condensed face also on two lines: the text face's step is 136 (112 does not hold the floor in it), and a
+    two-line hedge that fit at 116 ("ESTIMATED / MORE THAN") would otherwise withhold its figure. None when no such
+    setting fits `width`."""
+    for face, weight in ((brand.TEXT_FONT, QUAL_WEIGHT), (brand.DISPLAY_FONT, None)):
+        size = _qual_px(face, weight)
+        if size is None:
+            continue
+        font = get_font(face, size, weight=weight, role='display_m')
+        for track in (QUAL_TRACK, 0):
+            if tracked_width(text, font, track) <= width:
+                return [text], font, track
+        words = text.split()
+        best = None
+        for k in range(1, len(words)):
+            a, b = " ".join(words[:k]), " ".join(words[k:])
+            wide = max(tracked_width(a, font, QUAL_TRACK), tracked_width(b, font, QUAL_TRACK))
+            if wide <= width and (best is None or wide < best[0]):
+                best = (wide, [a, b])
+        if best:
+            return best[1], font, QUAL_TRACK
     return None
 
 
@@ -965,8 +970,9 @@ def _render(source, copy, focus, meta, figure, youtube_title, illustration, targ
         meta["figure_withheld"] = {"number": fig.get("number"), "unit": fig.get("unit"), "reason": why,
                                    **_dropped_fields(copy, withheld_)}
         copy = withheld_
-    photo = _photo(source, focus, meta)
-    im = _gradient(photo, edge, meta.get("focus_x"))
+    photo = _photo(source, focus, meta, zone_left=edge)
+    # zoned: the type already stands on INK; no gradient darkens the photograph's own zone
+    im = photo.convert("RGBA") if (meta.get("zones") or {}).get("mode") == "zoned" else _gradient(photo, edge, meta.get("focus_x"))
     measure = ImageDraw.Draw(im)
     plates = []
 
@@ -983,7 +989,7 @@ def _render(source, copy, focus, meta, figure, youtube_title, illustration, targ
     # group in the form, so the fit ladder lands on mast_px in either form
     im, name, meta["masthead"], _ = masthead.draw(im, LEFT, top + cap_height(f_brand), BRAND_PX,
                                                   max_width=masthead.form_width(mast_px(), form, LEFT) + 0.5,
-                                                  form=form, shift=shift)
+                                                  form=form, shift=shift, role="masthead.youtube")
     im = im.convert(mode)
     # Lane B c4 (panel 5 BC MG-02 / PL: "48 px drawn against 64 asked, room 488.5" read as a fit to each hook): the
     # size is the ruled token, not a measure of this thumbnail; the record says which rule set it.
@@ -1047,7 +1053,11 @@ def _render(source, copy, focus, meta, figure, youtube_title, illustration, targ
         if faults:
             meta["figure_declined"] = "truth (drawn figure == signed figure): " + "; ".join(faults)
             found, q_fit = None, None
-    dimension =str((figure or {}).get("dimension") or "") if (found and found[1]) else ""
+    dimension = str((figure or {}).get("dimension") or "") if (found and found[1]) else ""
+    if found and found[1] and not dimension:
+        from .figures import REFERENT_RULE, is_length
+        if is_length(found[1]):   # freeze cycle 8: a length whose signed claim names no dimension is recorded
+            meta["referent_missing"] = f"{found[0]} {found[1]}: the claim names no dimension ({REFERENT_RULE})"
     year = None
     if not (found and found[1]) and "figure_declined" not in meta:
         # No measured figure: a year from the tagline or the eyebrow is the hero when the copy has one. With the
@@ -1133,12 +1143,21 @@ def _render(source, copy, focus, meta, figure, youtube_title, illustration, targ
             else:
                 meta["title_overlap"] = True
         title = typeset(title)
-        f_dim = get_font(brand.TEXT_FONT, DIM_PX, weight=700)
+        f_dim = get_font(brand.TEXT_FONT, DIM_PX, weight=700, role='label.youtube_dim')
         dim_lines = (dimension.split() if dimension and measure.textlength(dimension, font=f_dim) > 300 else (
             [dimension] if dimension else []))[:2] if unit else []
         # The numeral on its size steps, held at its feed floor, its unit at its own (round 8, lander ruling)
-        f_num, f_unit, meta["figure_form"] = _figure_fonts(
-            measure, number, unit, width, max((measure.textlength(t, font=f_dim) for t in dim_lines), default=0.0))
+        try:
+            f_num, f_unit, meta["figure_form"] = _figure_fonts(
+                measure, number, unit, width, max((measure.textlength(t, font=f_dim) for t in dim_lines), default=0.0))
+        except __import__("src.typography", fromlist=["x"]).LayoutError as e:
+            if not dim_lines:
+                raise
+            # freeze cycle 8 (REFERENT_RULE): the figure keeps its place when its dimension word does not fit beside it
+            # (a refused thumbnail is worse than an unnamed figure, which the record names)
+            meta["referent_missing"] = f"{number} {unit}: its dimension {dimension!r} does not fit ({e})"
+            dimension, dim_lines = "", []
+            f_num, f_unit, meta["figure_form"] = _figure_fonts(measure, number, unit, width, 0.0)
         q_lines, f_q, q_track = q_fit if (q_fit and qualifier) else ([], None, QUAL_TRACK)
         num_w = measure.textlength(number, font=f_num)
         q_h = (len(q_lines) * cap_height(f_q) + (len(q_lines) - 1) * QUAL_LEADING + 28) if f_q else 0
@@ -1239,54 +1258,22 @@ def _render(source, copy, focus, meta, figure, youtube_title, illustration, targ
                 l1, l2 = ("", _alone(fresh[0][1])) if fresh[0][0] == "line2" else (_alone(fresh[0][1]), "")
             else:
                 meta["title_overlap"] = True
-        kicker = ""
-        if bool(l1) != bool(l2) and ("figure_withheld" in meta or "figure_declined" in meta
-                                     or "headline_lines_dropped" in meta):
-            # Round 4: a withheld or declined figure left one headline line (Richat: "SAHARA EYE" alone, a third
-            # of the left half empty). The other line of the two-tone system comes from the verified copy: the
-            # eyebrow, else the tagline, when it is short, new to the headline and not the video title again.
-            kept = l1 or l2
-            fill = next(((k, _words(str(copy.get(k) or ""), 3)) for k in ("eyebrow", "tagline")
-                         if str(copy.get(k) or "").strip() and len(str(copy.get(k)).split()) <= 3
-                         and not _content(copy.get(k)) <= _content(kept)
-                         and not (youtube_title and len(_content(copy.get(k)) & _content(youtube_title)) >= 2)),
-                        None)
-            if fill:
-                meta["headline_fill_from"] = fill[0]
-                kicker = typeset(fill[1])
         h_lines, f_h, h_track = h_fit if (hedge and h_fit) else ([], None, QUAL_TRACK)
         h_h = (len(h_lines) * cap_height(f_h) + (len(h_lines) - 1) * QUAL_LEADING + HEDGE_GAP) if f_h else 0
-        f_k = None
-        if kicker:
-            # F20: the filled line is the system's kicker (text face 800, tracked, gold, the lead rule, the one gap)
-            # at the size that holds the feed floor (LINE_FLOOR at 168 px wide); one that does not fit the column at
-            # that size is not drawn (recorded): it was a bone Anton line competing with the headline (panel F20).
-            f_k = _kicker_font(kicker, width)
-            if f_k is None:
-                meta["headline_fill_dropped"] = {"from": meta.pop("headline_fill_from", None), "text": kicker,
-                                                 "reason": "the kicker does not fit the column at the feed floor"}
-                kicker = ""
-            else:
-                h_h += cap_height(f_k) + _kicker_gap(f_k)
         # Round 7 (F1, F21) and round 8 (rulings 4, 5, 7): the headline is the YouTube lockup, set by the heading
         # engine in the run's one ruled form (the authored seam repaired, as on the Reel cover), line 2 at least
         # line 1's size, the pair on the wide display_xl ladder held at its feed floor, one line a field, else the
         # two-line tier; kickerless (no kicker, no hedge above it), the larger size on two lines first. Below the
         # ladder only as a recorded last resort; a headline no form sets is a recorded refusal (LayoutError).
-        lines, f, f2, lock = _lockup(measure, typeset(l1), typeset(l2), width, kickerless=not (f_k or f_h),
+        lines, f, f2, lock = _lockup(measure, typeset(l1), typeset(l2), width, kickerless=not f_h,
                                     room=band - h_h)
         meta["lockup"] = lock
         pitch = int(cap_height(f2) * line_pitch())
         y = round(centre - (pitch * (len(lines) - 1) + cap_height(f) + h_h) / 2 + h_h + cap_height(f))
-        if f_k:
-            im, p_k, meta["kicker"] = _draw_kicker(im, LEFT, y - cap_height(f) - _kicker_gap(f_k), kicker, f_k,
-                                                   feed("kicker", f_k))
-            if p_k is not None:
-                plates.append(("kicker", p_k))
         if f_h:
             # The hedge on its own line above the headline (round 4), as on the covers ("ESTIMATED"), at the
             # feed floor and gated like every other line (r7: it was texture).
-            foot = y - cap_height(f) - (cap_height(f_k) + _kicker_gap(f_k) if f_k else 0) - HEDGE_GAP
+            foot = y - cap_height(f) - HEDGE_GAP
             for k, line in enumerate(h_lines):
                 yh = foot - (len(h_lines) - 1 - k) * (cap_height(f_h) + QUAL_LEADING)
                 p_h = plan_text(im, (LEFT, yh), line, f_h, brand.BONE, "ls", h_track, **feed("qualifier", f_h))
@@ -1320,7 +1307,7 @@ def _provenance(im: Image.Image):
     corner, in the badge's one treatment (freeze cycle 6, panel 7 BC: the caption badge's tokens: the badge face and
     weight, BONE, BADGE_TRACK, on an INK plate at BADGE_PLATE_OPACITY with BADGE_RADIUS corners, BADGE_PAD)."""
     from .video_composer import BADGE_PAD, BADGE_TRACK, BADGE_WEIGHT, RECON_BADGE_LABEL, badge_plate
-    f = get_font(brand.BADGE_FONT, 30, weight=BADGE_WEIGHT)
+    f = get_font(brand.BADGE_FONT, 30, weight=BADGE_WEIGHT, role='credit')
     w = tracked_width(RECON_BADGE_LABEL, f, BADGE_TRACK)
     y1 = H - 64
     im = badge_plate(im, (LEFT, y1 - cap_height(f) - 2 * BADGE_PAD[1], round(LEFT + w + 2 * BADGE_PAD[0]), y1),

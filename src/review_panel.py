@@ -647,7 +647,10 @@ class ReviewPanel:
         kept = [_plain(payload[k]) for k in V2_NOTE_KEYS
                 if payload.get(k) and _plain(payload[k]) and not (voice_flag and k == "voice_note")]
         chip = [n for n in kept if voice_flag and SENSITIVE_CHIP in n]
-        notes = ([voice_flag] if voice_flag else []) + chip + found + [n for n in kept if n not in chip]
+        from .provider_watch import voice_change_line
+        change = voice_change_line(payload.get("voice_provider_review"))   # QF-77: own line, never cut for room
+        notes = ([voice_flag] if voice_flag else []) + ([change] if change else []) + chip + found + [
+            n for n in kept if n not in chip]
         if not release or not release.get("checks"):
             lede = "⚠️ <b>Release gate not run yet</b>"
         elif stop:
@@ -1563,7 +1566,11 @@ class ReviewPanel:
                 def cancel() -> str:
                     reply = command_handler("cancelpost", booking)
                     reply = reply[0] if isinstance(reply, tuple) else reply
-                    notes.close_key(self.db, f"posted:{run_id}", notes.HANDLED)
+                    # A cancel refused because the Reel began to post (QF-69) keeps the item: it is not undone.
+                    # Decided by the cancel's own answer, not the run's state read afterwards.
+                    from .posting_view import NOT_CANCELLED
+                    if NOT_CANCELLED not in str(reply):
+                        notes.close_key(self.db, f"posted:{run_id}", notes.HANDLED)
                     self._redraw_notes()
                     return notes.clip(notes.plain(reply or "Booking cancelled."), 190)
                 return cancel

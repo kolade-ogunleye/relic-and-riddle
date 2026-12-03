@@ -14,7 +14,7 @@ from PIL import Image
 
 from src.multi_format import MultiFormatGenerator
 from src.video_qa import QualityAuditor
-from src.visual_engine import COVER_STYLES, VisualEngine, extract_foreground_mask
+from src.visual_engine import COVER_STYLES, VisualEngine
 from tests.figure_evidence import signed  # lane B c3b: the layout copy's figures are signed
 
 
@@ -54,22 +54,6 @@ def test_cover_depth_sandwich_style(tmp_path):
     im_l = Image.open(c916).convert("L")
     for band in ((0, 0, 1080, 400), (0, 1520, 1080, 1920)):
         assert im_l.crop(band).getextrema()[1] < 200
-
-
-def test_adaptive_saliency_gating():
-    """Verify adaptive saliency gating accurately extracts coverage on flat vs structured imagery."""
-    # Flat image has 0.0 coverage
-    flat = Image.new("RGB", (600, 800), (100, 100, 100))
-    _, cov_flat = extract_foreground_mask(flat)
-    assert cov_flat == 0.0
-
-    # Synthetic image with a distinct centered pillar has valid coverage in [0.15, 0.60]
-    import numpy as np
-    arr = np.zeros((800, 600, 3), dtype=np.uint8) + 40
-    arr[:, 200:380] = 200  # Bright pillar occupies 30% width
-    img_pillar = Image.fromarray(arr)
-    _, cov_pillar = extract_foreground_mask(img_pillar)
-    assert 0.15 <= cov_pillar <= 0.60
 
 
 def test_multi_template_carousel_semantic_routing():

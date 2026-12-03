@@ -134,7 +134,7 @@ def main() -> int:
                                                    then_now.kicker_track(key)),
                                                   (str(years[which]), then_now.year_font(key), f, 0))]
                     clip = then_now.panel_box(which, w, h)
-                    pad = then_now.PAPER_PAD
+                    pad = 24     # then_now.PAPER_PAD until layout c8 r8 deleted the place search
                     return (max(clip[0], min(b[0] for b in bx) - pad), max(clip[1], min(b[1] for b in bx) - pad),
                             min(clip[2], max(b[2] for b in bx) + pad), min(clip[3], max(b[3] for b in bx) + pad))
 

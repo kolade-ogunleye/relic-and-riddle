@@ -331,15 +331,20 @@ def test_logs_persist_to_a_masked_rotating_file(monkeypatch, tmp_path):
 
 
 def test_rewriting_the_music_library_never_drops_tracks_whose_audio_is_missing(tmp_path, monkeypatch):
-    # A fresh machine has library.json (tracked) but not the audio (git-ignored) until it is copied.
+    # A fresh machine has library.json (tracked) but not all the audio (git-ignored) until it is copied. Keep on the
+    # one track whose audio is here (the live rewrite, music.approve_track) must not rewrite the library as that track.
     import json as _json
     from src import music
     lib = tmp_path / "library.json"
-    lib.write_text(_json.dumps([{"file": "a/x.mp3", "title": "X", "mood": "a", "reviewed": True},
-                                {"file": "a/y.mp3", "title": "Y", "mood": "a", "reviewed": True}]), encoding="utf-8")
+    records = [{"file": "a/x.mp3", "title": "X", "mood": "a", "reviewed": False, "source_url": "u1"},
+               {"file": "a/y.mp3", "title": "Y", "mood": "a", "reviewed": True, "source_url": "u2"}]
+    lib.write_text(_json.dumps(records), encoding="utf-8")
     monkeypatch.setattr(music, "LIBRARY", lib)
     monkeypatch.setattr(music, "MUSIC_DIR", tmp_path)
-    assert music.load_library() == []                      # nothing to pick here...
-    music.mark_used("a/x.mp3")
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "x.mp3").write_bytes(b"audio")       # y's audio has not been copied yet
+    assert [t["file"] for t in music.load_library()] == ["a/x.mp3"]   # only x to pick here...
+    assert "Kept" in music.approve_track(music.track_key(records[0]))
     kept = _json.loads(lib.read_text(encoding="utf-8"))
-    assert [t["file"] for t in kept] == ["a/x.mp3", "a/y.mp3"] and kept[0]["uses"] == 1   # ...but nothing lost
+    assert [t["file"] for t in kept] == ["a/x.mp3", "a/y.mp3"]           # ...but nothing lost
+    assert kept[0]["reviewed"] is True and kept[1]["source_url"] == "u2"

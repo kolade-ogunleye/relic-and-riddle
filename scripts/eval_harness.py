@@ -1,8 +1,7 @@
 """
 The evaluation harness base (QF-79): the loop every writer eval runs, built on scripts/eval_prompts.py, the only
 eval that measures the production writer on the configured engine. QF-17 (narration on a stronger model) extends
-it with its own variants and scorers instead of reviving the stale Claude-only comparisons (eval_models.py,
-eval_facts_first.py).
+it with its own variants and scorers (the stale Claude-only comparisons it superseded were removed on 2026-12-01).
 
 The harness itself never builds an engine and never calls a provider: the caller passes `draft`, a function from a
 topic to a scored row. A live run passes eval_prompts.score_draft bound to a ScriptEngine (the configured writer,

@@ -1,0 +1,2739 @@
+{
+ "cases": 65,
+ "settings": 390,
+ "touching": 8,
+ "under_token": 384,
+ "min_gap_px": -7,
+ "rows": [
+  {
+   "stat": "OVER 6 TONNES",
+   "heading": "THE LOST AMBER ROOM",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "OVER 6 TONNES",
+   "heading": "THE LOST AMBER ROOM",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "OVER 6 TONNES",
+   "heading": "THE LOST AMBER ROOM",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "OVER 6 TONNES",
+   "heading": "THE LOST AMBER ROOM",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "OVER 6 TONNES",
+   "heading": "THE LOST AMBER ROOM",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "OVER 6 TONNES",
+   "heading": "THE LOST AMBER ROOM",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "1716",
+   "heading": "A DIPLOMATIC GIFT",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "1716",
+   "heading": "A DIPLOMATIC GIFT",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "1716",
+   "heading": "A DIPLOMATIC GIFT",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "1716",
+   "heading": "A DIPLOMATIC GIFT",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "1716",
+   "heading": "A DIPLOMATIC GIFT",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "1716",
+   "heading": "A DIPLOMATIC GIFT",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "1941",
+   "heading": "THE 36-HOUR HEIST",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "1941",
+   "heading": "THE 36-HOUR HEIST",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "1941",
+   "heading": "THE 36-HOUR HEIST",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "1941",
+   "heading": "THE 36-HOUR HEIST",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "1941",
+   "heading": "THE 36-HOUR HEIST",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "1941",
+   "heading": "THE 36-HOUR HEIST",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "1944",
+   "heading": "VANISHED IN 1944",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "1944",
+   "heading": "VANISHED IN 1944",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "1944",
+   "heading": "VANISHED IN 1944",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "1944",
+   "heading": "VANISHED IN 1944",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "1944",
+   "heading": "VANISHED IN 1944",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "1944",
+   "heading": "VANISHED IN 1944",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "1997",
+   "heading": "SURVIVING TRACES",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "1997",
+   "heading": "SURVIVING TRACES",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "1997",
+   "heading": "SURVIVING TRACES",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "1997",
+   "heading": "SURVIVING TRACES",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "1997",
+   "heading": "SURVIVING TRACES",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "1997",
+   "heading": "SURVIVING TRACES",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "36 HOURS",
+   "heading": "LOOTED IN 36 HOURS",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "36 HOURS",
+   "heading": "LOOTED IN 36 HOURS",
+   "scale": 0.92,
+   "gap_px": 32,
+   "token_px": 37
+  },
+  {
+   "stat": "36 HOURS",
+   "heading": "LOOTED IN 36 HOURS",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "36 HOURS",
+   "heading": "LOOTED IN 36 HOURS",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "36 HOURS",
+   "heading": "LOOTED IN 36 HOURS",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "36 HOURS",
+   "heading": "LOOTED IN 36 HOURS",
+   "scale": 0.72,
+   "gap_px": 25,
+   "token_px": 29
+  },
+  {
+   "stat": "1944",
+   "heading": "CRATED IN A BASEMENT",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "1944",
+   "heading": "CRATED IN A BASEMENT",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "1944",
+   "heading": "CRATED IN A BASEMENT",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "1944",
+   "heading": "CRATED IN A BASEMENT",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "1944",
+   "heading": "CRATED IN A BASEMENT",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "1944",
+   "heading": "CRATED IN A BASEMENT",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "1944",
+   "heading": "THE PAPER TRAIL ENDS",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "1944",
+   "heading": "THE PAPER TRAIL ENDS",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "1944",
+   "heading": "THE PAPER TRAIL ENDS",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "1944",
+   "heading": "THE PAPER TRAIL ENDS",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "1944",
+   "heading": "THE PAPER TRAIL ENDS",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "1944",
+   "heading": "THE PAPER TRAIL ENDS",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "1997",
+   "heading": "A SURVIVING FRAGMENT",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "1997",
+   "heading": "A SURVIVING FRAGMENT",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "1997",
+   "heading": "A SURVIVING FRAGMENT",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "1997",
+   "heading": "A SURVIVING FRAGMENT",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "1997",
+   "heading": "A SURVIVING FRAGMENT",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "1997",
+   "heading": "A SURVIVING FRAGMENT",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "1716",
+   "heading": "A ROYAL DIPLOMATIC GIFT",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "1716",
+   "heading": "A ROYAL DIPLOMATIC GIFT",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "1716",
+   "heading": "A ROYAL DIPLOMATIC GIFT",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "1716",
+   "heading": "A ROYAL DIPLOMATIC GIFT",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "1716",
+   "heading": "A ROYAL DIPLOMATIC GIFT",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "1716",
+   "heading": "A ROYAL DIPLOMATIC GIFT",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "36 HOURS",
+   "heading": "LOOTED BEHIND WALLPAPER",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "36 HOURS",
+   "heading": "LOOTED BEHIND WALLPAPER",
+   "scale": 0.92,
+   "gap_px": 32,
+   "token_px": 37
+  },
+  {
+   "stat": "36 HOURS",
+   "heading": "LOOTED BEHIND WALLPAPER",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "36 HOURS",
+   "heading": "LOOTED BEHIND WALLPAPER",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "36 HOURS",
+   "heading": "LOOTED BEHIND WALLPAPER",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "36 HOURS",
+   "heading": "LOOTED BEHIND WALLPAPER",
+   "scale": 0.72,
+   "gap_px": 25,
+   "token_px": 29
+  },
+  {
+   "stat": "1997",
+   "heading": "RECOVERED FRAGMENTS",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "1997",
+   "heading": "RECOVERED FRAGMENTS",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "1997",
+   "heading": "RECOVERED FRAGMENTS",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "1997",
+   "heading": "RECOVERED FRAGMENTS",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "1997",
+   "heading": "RECOVERED FRAGMENTS",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "1997",
+   "heading": "RECOVERED FRAGMENTS",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "1941",
+   "heading": "STRIPPED IN 36 HOURS",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "1941",
+   "heading": "STRIPPED IN 36 HOURS",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "1941",
+   "heading": "STRIPPED IN 36 HOURS",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "1941",
+   "heading": "STRIPPED IN 36 HOURS",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "1941",
+   "heading": "STRIPPED IN 36 HOURS",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "1941",
+   "heading": "STRIPPED IN 36 HOURS",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "1997",
+   "heading": "SURFACED MOSAIC",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "1997",
+   "heading": "SURFACED MOSAIC",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "1997",
+   "heading": "SURFACED MOSAIC",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "1997",
+   "heading": "SURFACED MOSAIC",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "1997",
+   "heading": "SURFACED MOSAIC",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "1997",
+   "heading": "SURFACED MOSAIC",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "3",
+   "heading": "CENTURIES OF TRADE",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "3",
+   "heading": "CENTURIES OF TRADE",
+   "scale": 0.92,
+   "gap_px": 32,
+   "token_px": 37
+  },
+  {
+   "stat": "3",
+   "heading": "CENTURIES OF TRADE",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "3",
+   "heading": "CENTURIES OF TRADE",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "3",
+   "heading": "CENTURIES OF TRADE",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "3",
+   "heading": "CENTURIES OF TRADE",
+   "scale": 0.72,
+   "gap_px": 25,
+   "token_px": 29
+  },
+  {
+   "stat": "ESTIMATED 44 M",
+   "heading": "MASSIVE SCALE",
+   "scale": 1.0,
+   "gap_px": 38,
+   "token_px": 40
+  },
+  {
+   "stat": "ESTIMATED 44 M",
+   "heading": "MASSIVE SCALE",
+   "scale": 0.92,
+   "gap_px": 35,
+   "token_px": 37
+  },
+  {
+   "stat": "ESTIMATED 44 M",
+   "heading": "MASSIVE SCALE",
+   "scale": 0.84,
+   "gap_px": 32,
+   "token_px": 34
+  },
+  {
+   "stat": "ESTIMATED 44 M",
+   "heading": "MASSIVE SCALE",
+   "scale": 0.88,
+   "gap_px": 33,
+   "token_px": 35
+  },
+  {
+   "stat": "ESTIMATED 44 M",
+   "heading": "MASSIVE SCALE",
+   "scale": 0.8,
+   "gap_px": 30,
+   "token_px": 32
+  },
+  {
+   "stat": "ESTIMATED 44 M",
+   "heading": "MASSIVE SCALE",
+   "scale": 0.72,
+   "gap_px": 27,
+   "token_px": 29
+  },
+  {
+   "stat": "1656",
+   "heading": "UNFINISHED MONUMENT",
+   "scale": 1.0,
+   "gap_px": 34,
+   "token_px": 40
+  },
+  {
+   "stat": "1656",
+   "heading": "UNFINISHED MONUMENT",
+   "scale": 0.92,
+   "gap_px": 31,
+   "token_px": 37
+  },
+  {
+   "stat": "1656",
+   "heading": "UNFINISHED MONUMENT",
+   "scale": 0.84,
+   "gap_px": 29,
+   "token_px": 34
+  },
+  {
+   "stat": "1656",
+   "heading": "UNFINISHED MONUMENT",
+   "scale": 0.88,
+   "gap_px": 30,
+   "token_px": 35
+  },
+  {
+   "stat": "1656",
+   "heading": "UNFINISHED MONUMENT",
+   "scale": 0.8,
+   "gap_px": 27,
+   "token_px": 32
+  },
+  {
+   "stat": "1656",
+   "heading": "UNFINISHED MONUMENT",
+   "scale": 0.72,
+   "gap_px": 25,
+   "token_px": 29
+  },
+  {
+   "stat": "10",
+   "heading": "MEDIEVAL GREEK FIRE",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "10",
+   "heading": "MEDIEVAL GREEK FIRE",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "10",
+   "heading": "MEDIEVAL GREEK FIRE",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "10",
+   "heading": "MEDIEVAL GREEK FIRE",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "10",
+   "heading": "MEDIEVAL GREEK FIRE",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "10",
+   "heading": "MEDIEVAL GREEK FIRE",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "3 LEVELS",
+   "heading": "HAL SAFLIENI HYPOGEUM",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "3 LEVELS",
+   "heading": "HAL SAFLIENI HYPOGEUM",
+   "scale": 0.92,
+   "gap_px": 32,
+   "token_px": 37
+  },
+  {
+   "stat": "3 LEVELS",
+   "heading": "HAL SAFLIENI HYPOGEUM",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "3 LEVELS",
+   "heading": "HAL SAFLIENI HYPOGEUM",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "3 LEVELS",
+   "heading": "HAL SAFLIENI HYPOGEUM",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "3 LEVELS",
+   "heading": "HAL SAFLIENI HYPOGEUM",
+   "scale": 0.72,
+   "gap_px": 25,
+   "token_px": 29
+  },
+  {
+   "stat": "1902",
+   "heading": "ACCIDENTAL DISCOVERY",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "1902",
+   "heading": "ACCIDENTAL DISCOVERY",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "1902",
+   "heading": "ACCIDENTAL DISCOVERY",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "1902",
+   "heading": "ACCIDENTAL DISCOVERY",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "1902",
+   "heading": "ACCIDENTAL DISCOVERY",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "1902",
+   "heading": "ACCIDENTAL DISCOVERY",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "APPROXIMATELY 7,000",
+   "heading": "RESTING PLACE OF 7,000",
+   "scale": 1.0,
+   "gap_px": -7,
+   "token_px": 40
+  },
+  {
+   "stat": "APPROXIMATELY 7,000",
+   "heading": "RESTING PLACE OF 7,000",
+   "scale": 0.92,
+   "gap_px": -4,
+   "token_px": 37
+  },
+  {
+   "stat": "APPROXIMATELY 7,000",
+   "heading": "RESTING PLACE OF 7,000",
+   "scale": 0.84,
+   "gap_px": -1,
+   "token_px": 34
+  },
+  {
+   "stat": "APPROXIMATELY 7,000",
+   "heading": "RESTING PLACE OF 7,000",
+   "scale": 0.88,
+   "gap_px": 0,
+   "token_px": 35
+  },
+  {
+   "stat": "APPROXIMATELY 7,000",
+   "heading": "RESTING PLACE OF 7,000",
+   "scale": 0.8,
+   "gap_px": -3,
+   "token_px": 32
+  },
+  {
+   "stat": "APPROXIMATELY 7,000",
+   "heading": "RESTING PLACE OF 7,000",
+   "scale": 0.72,
+   "gap_px": 3,
+   "token_px": 29
+  },
+  {
+   "stat": "AROUND 4000",
+   "heading": "CENTURIES OF USE",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "AROUND 4000",
+   "heading": "CENTURIES OF USE",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "AROUND 4000",
+   "heading": "CENTURIES OF USE",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "AROUND 4000",
+   "heading": "CENTURIES OF USE",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "AROUND 4000",
+   "heading": "CENTURIES OF USE",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "AROUND 4000",
+   "heading": "CENTURIES OF USE",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "34",
+   "heading": "CAVE 16 SANCTUARY",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "34",
+   "heading": "CAVE 16 SANCTUARY",
+   "scale": 0.92,
+   "gap_px": 32,
+   "token_px": 37
+  },
+  {
+   "stat": "34",
+   "heading": "CAVE 16 SANCTUARY",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "34",
+   "heading": "CAVE 16 SANCTUARY",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "34",
+   "heading": "CAVE 16 SANCTUARY",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "34",
+   "heading": "CAVE 16 SANCTUARY",
+   "scale": 0.72,
+   "gap_px": 25,
+   "token_px": 29
+  },
+  {
+   "stat": "56",
+   "heading": "COSMOLOGICAL PLAN",
+   "scale": 1.0,
+   "gap_px": 34,
+   "token_px": 40
+  },
+  {
+   "stat": "56",
+   "heading": "COSMOLOGICAL PLAN",
+   "scale": 0.92,
+   "gap_px": 31,
+   "token_px": 37
+  },
+  {
+   "stat": "56",
+   "heading": "COSMOLOGICAL PLAN",
+   "scale": 0.84,
+   "gap_px": 29,
+   "token_px": 34
+  },
+  {
+   "stat": "56",
+   "heading": "COSMOLOGICAL PLAN",
+   "scale": 0.88,
+   "gap_px": 30,
+   "token_px": 35
+  },
+  {
+   "stat": "56",
+   "heading": "COSMOLOGICAL PLAN",
+   "scale": 0.8,
+   "gap_px": 27,
+   "token_px": 32
+  },
+  {
+   "stat": "56",
+   "heading": "COSMOLOGICAL PLAN",
+   "scale": 0.72,
+   "gap_px": 25,
+   "token_px": 29
+  },
+  {
+   "stat": "12 CENTURIES",
+   "heading": "FORGOTTEN INGENUITY",
+   "scale": 1.0,
+   "gap_px": 38,
+   "token_px": 40
+  },
+  {
+   "stat": "12 CENTURIES",
+   "heading": "FORGOTTEN INGENUITY",
+   "scale": 0.92,
+   "gap_px": 35,
+   "token_px": 37
+  },
+  {
+   "stat": "12 CENTURIES",
+   "heading": "FORGOTTEN INGENUITY",
+   "scale": 0.84,
+   "gap_px": 32,
+   "token_px": 34
+  },
+  {
+   "stat": "12 CENTURIES",
+   "heading": "FORGOTTEN INGENUITY",
+   "scale": 0.88,
+   "gap_px": 33,
+   "token_px": 35
+  },
+  {
+   "stat": "12 CENTURIES",
+   "heading": "FORGOTTEN INGENUITY",
+   "scale": 0.8,
+   "gap_px": 30,
+   "token_px": 32
+  },
+  {
+   "stat": "12 CENTURIES",
+   "heading": "FORGOTTEN INGENUITY",
+   "scale": 0.72,
+   "gap_px": 27,
+   "token_px": 29
+  },
+  {
+   "stat": "ESTIMATED 134 M",
+   "heading": "MASSIVE ANIMAL SHAPES",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "ESTIMATED 134 M",
+   "heading": "MASSIVE ANIMAL SHAPES",
+   "scale": 0.92,
+   "gap_px": 32,
+   "token_px": 37
+  },
+  {
+   "stat": "ESTIMATED 134 M",
+   "heading": "MASSIVE ANIMAL SHAPES",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "ESTIMATED 134 M",
+   "heading": "MASSIVE ANIMAL SHAPES",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "ESTIMATED 134 M",
+   "heading": "MASSIVE ANIMAL SHAPES",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "ESTIMATED 134 M",
+   "heading": "MASSIVE ANIMAL SHAPES",
+   "scale": 0.72,
+   "gap_px": 25,
+   "token_px": 29
+  },
+  {
+   "stat": "21",
+   "heading": "MODERN DRONE FINDS",
+   "scale": 1.0,
+   "gap_px": 39,
+   "token_px": 40
+  },
+  {
+   "stat": "21",
+   "heading": "MODERN DRONE FINDS",
+   "scale": 0.92,
+   "gap_px": 36,
+   "token_px": 37
+  },
+  {
+   "stat": "21",
+   "heading": "MODERN DRONE FINDS",
+   "scale": 0.84,
+   "gap_px": 33,
+   "token_px": 34
+  },
+  {
+   "stat": "21",
+   "heading": "MODERN DRONE FINDS",
+   "scale": 0.88,
+   "gap_px": 34,
+   "token_px": 35
+  },
+  {
+   "stat": "21",
+   "heading": "MODERN DRONE FINDS",
+   "scale": 0.8,
+   "gap_px": 31,
+   "token_px": 32
+  },
+  {
+   "stat": "21",
+   "heading": "MODERN DRONE FINDS",
+   "scale": 0.72,
+   "gap_px": 28,
+   "token_px": 29
+  },
+  {
+   "stat": "500 BC–AD 500",
+   "heading": "TWO ANCIENT ERAS",
+   "scale": 1.0,
+   "gap_px": 34,
+   "token_px": 40
+  },
+  {
+   "stat": "500 BC–AD 500",
+   "heading": "TWO ANCIENT ERAS",
+   "scale": 0.92,
+   "gap_px": 31,
+   "token_px": 37
+  },
+  {
+   "stat": "500 BC–AD 500",
+   "heading": "TWO ANCIENT ERAS",
+   "scale": 0.84,
+   "gap_px": 29,
+   "token_px": 34
+  },
+  {
+   "stat": "500 BC–AD 500",
+   "heading": "TWO ANCIENT ERAS",
+   "scale": 0.88,
+   "gap_px": 30,
+   "token_px": 35
+  },
+  {
+   "stat": "500 BC–AD 500",
+   "heading": "TWO ANCIENT ERAS",
+   "scale": 0.8,
+   "gap_px": 27,
+   "token_px": 32
+  },
+  {
+   "stat": "500 BC–AD 500",
+   "heading": "TWO ANCIENT ERAS",
+   "scale": 0.72,
+   "gap_px": 25,
+   "token_px": 29
+  },
+  {
+   "stat": "ESTIMATED 73 DAYS",
+   "heading": "THE 73-DAY SIEGE",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "ESTIMATED 73 DAYS",
+   "heading": "THE 73-DAY SIEGE",
+   "scale": 0.92,
+   "gap_px": 32,
+   "token_px": 37
+  },
+  {
+   "stat": "ESTIMATED 73 DAYS",
+   "heading": "THE 73-DAY SIEGE",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "ESTIMATED 73 DAYS",
+   "heading": "THE 73-DAY SIEGE",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "ESTIMATED 73 DAYS",
+   "heading": "THE 73-DAY SIEGE",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "ESTIMATED 73 DAYS",
+   "heading": "THE 73-DAY SIEGE",
+   "scale": 0.72,
+   "gap_px": 25,
+   "token_px": 29
+  },
+  {
+   "stat": "40–50 KM ACROSS",
+   "heading": "THE EYE OF THE SAHARA",
+   "scale": 1.0,
+   "gap_px": 34,
+   "token_px": 40
+  },
+  {
+   "stat": "40–50 KM ACROSS",
+   "heading": "THE EYE OF THE SAHARA",
+   "scale": 0.92,
+   "gap_px": 31,
+   "token_px": 37
+  },
+  {
+   "stat": "40–50 KM ACROSS",
+   "heading": "THE EYE OF THE SAHARA",
+   "scale": 0.84,
+   "gap_px": 29,
+   "token_px": 34
+  },
+  {
+   "stat": "40–50 KM ACROSS",
+   "heading": "THE EYE OF THE SAHARA",
+   "scale": 0.88,
+   "gap_px": 30,
+   "token_px": 35
+  },
+  {
+   "stat": "40–50 KM ACROSS",
+   "heading": "THE EYE OF THE SAHARA",
+   "scale": 0.8,
+   "gap_px": 27,
+   "token_px": 32
+  },
+  {
+   "stat": "40–50 KM ACROSS",
+   "heading": "THE EYE OF THE SAHARA",
+   "scale": 0.72,
+   "gap_px": 25,
+   "token_px": 29
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "ANCIENT VOLCANISM",
+   "scale": 1.0,
+   "gap_px": 36,
+   "token_px": 40
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "ANCIENT VOLCANISM",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "ANCIENT VOLCANISM",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "ANCIENT VOLCANISM",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "ANCIENT VOLCANISM",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "ANCIENT VOLCANISM",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "APPROXIMATELY 98.2 MILLION YEARS AGO",
+   "heading": "HYDROTHERMAL CENTER",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "APPROXIMATELY 98.2 MILLION YEARS AGO",
+   "heading": "HYDROTHERMAL CENTER",
+   "scale": 0.92,
+   "gap_px": 32,
+   "token_px": 37
+  },
+  {
+   "stat": "APPROXIMATELY 98.2 MILLION YEARS AGO",
+   "heading": "HYDROTHERMAL CENTER",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "APPROXIMATELY 98.2 MILLION YEARS AGO",
+   "heading": "HYDROTHERMAL CENTER",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "APPROXIMATELY 98.2 MILLION YEARS AGO",
+   "heading": "HYDROTHERMAL CENTER",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "APPROXIMATELY 98.2 MILLION YEARS AGO",
+   "heading": "HYDROTHERMAL CENTER",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "40 KM ACROSS",
+   "heading": "MASSIVE SCALE",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "40 KM ACROSS",
+   "heading": "MASSIVE SCALE",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "40 KM ACROSS",
+   "heading": "MASSIVE SCALE",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "40 KM ACROSS",
+   "heading": "MASSIVE SCALE",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "40 KM ACROSS",
+   "heading": "MASSIVE SCALE",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "40 KM ACROSS",
+   "heading": "MASSIVE SCALE",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "ANCIENT COOLING",
+   "scale": 1.0,
+   "gap_px": 36,
+   "token_px": 40
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "ANCIENT COOLING",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "ANCIENT COOLING",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "ANCIENT COOLING",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "ANCIENT COOLING",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "ANCIENT COOLING",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "145,000 YEARS AGO",
+   "heading": "HERITAGE AND TOOLS",
+   "scale": 1.0,
+   "gap_px": 5,
+   "token_px": 40
+  },
+  {
+   "stat": "145,000 YEARS AGO",
+   "heading": "HERITAGE AND TOOLS",
+   "scale": 0.92,
+   "gap_px": 2,
+   "token_px": 37
+  },
+  {
+   "stat": "145,000 YEARS AGO",
+   "heading": "HERITAGE AND TOOLS",
+   "scale": 0.84,
+   "gap_px": -1,
+   "token_px": 34
+  },
+  {
+   "stat": "145,000 YEARS AGO",
+   "heading": "HERITAGE AND TOOLS",
+   "scale": 0.88,
+   "gap_px": 0,
+   "token_px": 35
+  },
+  {
+   "stat": "145,000 YEARS AGO",
+   "heading": "HERITAGE AND TOOLS",
+   "scale": 0.8,
+   "gap_px": -3,
+   "token_px": 32
+  },
+  {
+   "stat": "145,000 YEARS AGO",
+   "heading": "HERITAGE AND TOOLS",
+   "scale": 0.72,
+   "gap_px": 3,
+   "token_px": 29
+  },
+  {
+   "stat": "1969",
+   "heading": "IMPACT THEORY DISPROVED",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "1969",
+   "heading": "IMPACT THEORY DISPROVED",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "1969",
+   "heading": "IMPACT THEORY DISPROVED",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "1969",
+   "heading": "IMPACT THEORY DISPROVED",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "1969",
+   "heading": "IMPACT THEORY DISPROVED",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "1969",
+   "heading": "IMPACT THEORY DISPROVED",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "2022",
+   "heading": "GLOBAL HERITAGE",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "2022",
+   "heading": "GLOBAL HERITAGE",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "2022",
+   "heading": "GLOBAL HERITAGE",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "2022",
+   "heading": "GLOBAL HERITAGE",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "2022",
+   "heading": "GLOBAL HERITAGE",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "2022",
+   "heading": "GLOBAL HERITAGE",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "ABOUT 70 M WIDE",
+   "heading": "CONCENTRIC RING DIKES",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "ABOUT 70 M WIDE",
+   "heading": "CONCENTRIC RING DIKES",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "ABOUT 70 M WIDE",
+   "heading": "CONCENTRIC RING DIKES",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "ABOUT 70 M WIDE",
+   "heading": "CONCENTRIC RING DIKES",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "ABOUT 70 M WIDE",
+   "heading": "CONCENTRIC RING DIKES",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "ABOUT 70 M WIDE",
+   "heading": "CONCENTRIC RING DIKES",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "ESTIMATED 10–20 DEGREES",
+   "heading": "MAGMA AND UPLIFT",
+   "scale": 1.0,
+   "gap_px": 36,
+   "token_px": 40
+  },
+  {
+   "stat": "ESTIMATED 10–20 DEGREES",
+   "heading": "MAGMA AND UPLIFT",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "ESTIMATED 10–20 DEGREES",
+   "heading": "MAGMA AND UPLIFT",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "ESTIMATED 10–20 DEGREES",
+   "heading": "MAGMA AND UPLIFT",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "ESTIMATED 10–20 DEGREES",
+   "heading": "MAGMA AND UPLIFT",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "ESTIMATED 10–20 DEGREES",
+   "heading": "MAGMA AND UPLIFT",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "1969",
+   "heading": "IMPACT DISPROVED",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "1969",
+   "heading": "IMPACT DISPROVED",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "1969",
+   "heading": "IMPACT DISPROVED",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "1969",
+   "heading": "IMPACT DISPROVED",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "1969",
+   "heading": "IMPACT DISPROVED",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "1969",
+   "heading": "IMPACT DISPROVED",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "DEEP TIME AGE",
+   "scale": 1.0,
+   "gap_px": 36,
+   "token_px": 40
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "DEEP TIME AGE",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "DEEP TIME AGE",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "DEEP TIME AGE",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "DEEP TIME AGE",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "DEEP TIME AGE",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "ROUGHLY 145,000–29,000 YEARS AGO",
+   "heading": "STONE AGE ARTIFACTS",
+   "scale": 1.0,
+   "gap_px": 19,
+   "token_px": 40
+  },
+  {
+   "stat": "ROUGHLY 145,000–29,000 YEARS AGO",
+   "heading": "STONE AGE ARTIFACTS",
+   "scale": 0.92,
+   "gap_px": 16,
+   "token_px": 37
+  },
+  {
+   "stat": "ROUGHLY 145,000–29,000 YEARS AGO",
+   "heading": "STONE AGE ARTIFACTS",
+   "scale": 0.84,
+   "gap_px": 13,
+   "token_px": 34
+  },
+  {
+   "stat": "ROUGHLY 145,000–29,000 YEARS AGO",
+   "heading": "STONE AGE ARTIFACTS",
+   "scale": 0.88,
+   "gap_px": 14,
+   "token_px": 35
+  },
+  {
+   "stat": "ROUGHLY 145,000–29,000 YEARS AGO",
+   "heading": "STONE AGE ARTIFACTS",
+   "scale": 0.8,
+   "gap_px": 11,
+   "token_px": 32
+  },
+  {
+   "stat": "ROUGHLY 145,000–29,000 YEARS AGO",
+   "heading": "STONE AGE ARTIFACTS",
+   "scale": 0.72,
+   "gap_px": 8,
+   "token_px": 29
+  },
+  {
+   "stat": "1969",
+   "heading": "THE DISPROVED CRATER",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "1969",
+   "heading": "THE DISPROVED CRATER",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "1969",
+   "heading": "THE DISPROVED CRATER",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "1969",
+   "heading": "THE DISPROVED CRATER",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "1969",
+   "heading": "THE DISPROVED CRATER",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "1969",
+   "heading": "THE DISPROVED CRATER",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "VOLCANIC DOME",
+   "scale": 1.0,
+   "gap_px": 36,
+   "token_px": 40
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "VOLCANIC DOME",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "VOLCANIC DOME",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "VOLCANIC DOME",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "VOLCANIC DOME",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "94–104 MILLION YEARS AGO",
+   "heading": "VOLCANIC DOME",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "2022",
+   "heading": "HERITAGE SITE",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "2022",
+   "heading": "HERITAGE SITE",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "2022",
+   "heading": "HERITAGE SITE",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "2022",
+   "heading": "HERITAGE SITE",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "2022",
+   "heading": "HERITAGE SITE",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "2022",
+   "heading": "HERITAGE SITE",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "AD 128",
+   "heading": "THE PANTHEON'S DOME",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "AD 128",
+   "heading": "THE PANTHEON'S DOME",
+   "scale": 0.92,
+   "gap_px": 32,
+   "token_px": 37
+  },
+  {
+   "stat": "AD 128",
+   "heading": "THE PANTHEON'S DOME",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "AD 128",
+   "heading": "THE PANTHEON'S DOME",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "AD 128",
+   "heading": "THE PANTHEON'S DOME",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "AD 128",
+   "heading": "THE PANTHEON'S DOME",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "AD 128",
+   "heading": "ROME'S MASTERPIECE",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "AD 128",
+   "heading": "ROME'S MASTERPIECE",
+   "scale": 0.92,
+   "gap_px": 32,
+   "token_px": 37
+  },
+  {
+   "stat": "AD 128",
+   "heading": "ROME'S MASTERPIECE",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "AD 128",
+   "heading": "ROME'S MASTERPIECE",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "AD 128",
+   "heading": "ROME'S MASTERPIECE",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "AD 128",
+   "heading": "ROME'S MASTERPIECE",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "1350 BC",
+   "heading": "SACRED GUARDIANS",
+   "scale": 1.0,
+   "gap_px": 34,
+   "token_px": 40
+  },
+  {
+   "stat": "1350 BC",
+   "heading": "SACRED GUARDIANS",
+   "scale": 0.92,
+   "gap_px": 31,
+   "token_px": 37
+  },
+  {
+   "stat": "1350 BC",
+   "heading": "SACRED GUARDIANS",
+   "scale": 0.84,
+   "gap_px": 29,
+   "token_px": 34
+  },
+  {
+   "stat": "1350 BC",
+   "heading": "SACRED GUARDIANS",
+   "scale": 0.88,
+   "gap_px": 30,
+   "token_px": 35
+  },
+  {
+   "stat": "1350 BC",
+   "heading": "SACRED GUARDIANS",
+   "scale": 0.8,
+   "gap_px": 27,
+   "token_px": 32
+  },
+  {
+   "stat": "1350 BC",
+   "heading": "SACRED GUARDIANS",
+   "scale": 0.72,
+   "gap_px": 25,
+   "token_px": 29
+  },
+  {
+   "stat": "60 FT TALL",
+   "heading": "COLOSSAL SCALE",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "60 FT TALL",
+   "heading": "COLOSSAL SCALE",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "60 FT TALL",
+   "heading": "COLOSSAL SCALE",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "60 FT TALL",
+   "heading": "COLOSSAL SCALE",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "60 FT TALL",
+   "heading": "COLOSSAL SCALE",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "60 FT TALL",
+   "heading": "COLOSSAL SCALE",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "27 BC",
+   "heading": "THE EARTHQUAKE OF 27 BC",
+   "scale": 1.0,
+   "gap_px": 38,
+   "token_px": 40
+  },
+  {
+   "stat": "27 BC",
+   "heading": "THE EARTHQUAKE OF 27 BC",
+   "scale": 0.92,
+   "gap_px": 35,
+   "token_px": 37
+  },
+  {
+   "stat": "27 BC",
+   "heading": "THE EARTHQUAKE OF 27 BC",
+   "scale": 0.84,
+   "gap_px": 32,
+   "token_px": 34
+  },
+  {
+   "stat": "27 BC",
+   "heading": "THE EARTHQUAKE OF 27 BC",
+   "scale": 0.88,
+   "gap_px": 33,
+   "token_px": 35
+  },
+  {
+   "stat": "27 BC",
+   "heading": "THE EARTHQUAKE OF 27 BC",
+   "scale": 0.8,
+   "gap_px": 30,
+   "token_px": 32
+  },
+  {
+   "stat": "27 BC",
+   "heading": "THE EARTHQUAKE OF 27 BC",
+   "scale": 0.72,
+   "gap_px": 27,
+   "token_px": 29
+  },
+  {
+   "stat": "AROUND AD 199",
+   "heading": "ROMAN RECONSTRUCTION",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "AROUND AD 199",
+   "heading": "ROMAN RECONSTRUCTION",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "AROUND AD 199",
+   "heading": "ROMAN RECONSTRUCTION",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "AROUND AD 199",
+   "heading": "ROMAN RECONSTRUCTION",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "AROUND AD 199",
+   "heading": "ROMAN RECONSTRUCTION",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "AROUND AD 199",
+   "heading": "ROMAN RECONSTRUCTION",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "7,000–10,000 YEARS",
+   "heading": "OLDEST KNOWN SURGERY",
+   "scale": 1.0,
+   "gap_px": 38,
+   "token_px": 40
+  },
+  {
+   "stat": "7,000–10,000 YEARS",
+   "heading": "OLDEST KNOWN SURGERY",
+   "scale": 0.92,
+   "gap_px": 35,
+   "token_px": 37
+  },
+  {
+   "stat": "7,000–10,000 YEARS",
+   "heading": "OLDEST KNOWN SURGERY",
+   "scale": 0.84,
+   "gap_px": 32,
+   "token_px": 34
+  },
+  {
+   "stat": "7,000–10,000 YEARS",
+   "heading": "OLDEST KNOWN SURGERY",
+   "scale": 0.88,
+   "gap_px": 33,
+   "token_px": 35
+  },
+  {
+   "stat": "7,000–10,000 YEARS",
+   "heading": "OLDEST KNOWN SURGERY",
+   "scale": 0.8,
+   "gap_px": 30,
+   "token_px": 32
+  },
+  {
+   "stat": "7,000–10,000 YEARS",
+   "heading": "OLDEST KNOWN SURGERY",
+   "scale": 0.72,
+   "gap_px": 27,
+   "token_px": 29
+  },
+  {
+   "stat": "ESTIMATED 80 PERCENT",
+   "heading": "RISING SURVIVAL RATES",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "ESTIMATED 80 PERCENT",
+   "heading": "RISING SURVIVAL RATES",
+   "scale": 0.92,
+   "gap_px": 32,
+   "token_px": 37
+  },
+  {
+   "stat": "ESTIMATED 80 PERCENT",
+   "heading": "RISING SURVIVAL RATES",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "ESTIMATED 80 PERCENT",
+   "heading": "RISING SURVIVAL RATES",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "ESTIMATED 80 PERCENT",
+   "heading": "RISING SURVIVAL RATES",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "ESTIMATED 80 PERCENT",
+   "heading": "RISING SURVIVAL RATES",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "30",
+   "heading": "THE TUNGUSKA PUZZLE",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "30",
+   "heading": "THE TUNGUSKA PUZZLE",
+   "scale": 0.92,
+   "gap_px": 32,
+   "token_px": 37
+  },
+  {
+   "stat": "30",
+   "heading": "THE TUNGUSKA PUZZLE",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "30",
+   "heading": "THE TUNGUSKA PUZZLE",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "30",
+   "heading": "THE TUNGUSKA PUZZLE",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "30",
+   "heading": "THE TUNGUSKA PUZZLE",
+   "scale": 0.72,
+   "gap_px": 25,
+   "token_px": 29
+  },
+  {
+   "stat": "OVER 830 SQ MI",
+   "heading": "RADIAL FLATTENING",
+   "scale": 1.0,
+   "gap_px": 23,
+   "token_px": 40
+  },
+  {
+   "stat": "OVER 830 SQ MI",
+   "heading": "RADIAL FLATTENING",
+   "scale": 0.92,
+   "gap_px": 22,
+   "token_px": 37
+  },
+  {
+   "stat": "OVER 830 SQ MI",
+   "heading": "RADIAL FLATTENING",
+   "scale": 0.84,
+   "gap_px": 21,
+   "token_px": 34
+  },
+  {
+   "stat": "OVER 830 SQ MI",
+   "heading": "RADIAL FLATTENING",
+   "scale": 0.88,
+   "gap_px": 22,
+   "token_px": 35
+  },
+  {
+   "stat": "OVER 830 SQ MI",
+   "heading": "RADIAL FLATTENING",
+   "scale": 0.8,
+   "gap_px": 19,
+   "token_px": 32
+  },
+  {
+   "stat": "OVER 830 SQ MI",
+   "heading": "RADIAL FLATTENING",
+   "scale": 0.72,
+   "gap_px": 19,
+   "token_px": 29
+  },
+  {
+   "stat": "10–15 MEGATONS",
+   "heading": "MASSIVE EXPLOSION",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "10–15 MEGATONS",
+   "heading": "MASSIVE EXPLOSION",
+   "scale": 0.92,
+   "gap_px": 32,
+   "token_px": 37
+  },
+  {
+   "stat": "10–15 MEGATONS",
+   "heading": "MASSIVE EXPLOSION",
+   "scale": 0.84,
+   "gap_px": 29,
+   "token_px": 34
+  },
+  {
+   "stat": "10–15 MEGATONS",
+   "heading": "MASSIVE EXPLOSION",
+   "scale": 0.88,
+   "gap_px": 30,
+   "token_px": 35
+  },
+  {
+   "stat": "10–15 MEGATONS",
+   "heading": "MASSIVE EXPLOSION",
+   "scale": 0.8,
+   "gap_px": 27,
+   "token_px": 32
+  },
+  {
+   "stat": "10–15 MEGATONS",
+   "heading": "MASSIVE EXPLOSION",
+   "scale": 0.72,
+   "gap_px": 25,
+   "token_px": 29
+  },
+  {
+   "stat": "ROUGHLY 41.75–42 M",
+   "heading": "MASSIVE SCALE",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "ROUGHLY 41.75–42 M",
+   "heading": "MASSIVE SCALE",
+   "scale": 0.92,
+   "gap_px": 32,
+   "token_px": 37
+  },
+  {
+   "stat": "ROUGHLY 41.75–42 M",
+   "heading": "MASSIVE SCALE",
+   "scale": 0.84,
+   "gap_px": 29,
+   "token_px": 34
+  },
+  {
+   "stat": "ROUGHLY 41.75–42 M",
+   "heading": "MASSIVE SCALE",
+   "scale": 0.88,
+   "gap_px": 30,
+   "token_px": 35
+  },
+  {
+   "stat": "ROUGHLY 41.75–42 M",
+   "heading": "MASSIVE SCALE",
+   "scale": 0.8,
+   "gap_px": 27,
+   "token_px": 32
+  },
+  {
+   "stat": "ROUGHLY 41.75–42 M",
+   "heading": "MASSIVE SCALE",
+   "scale": 0.72,
+   "gap_px": 25,
+   "token_px": 29
+  },
+  {
+   "stat": "ROUGHLY 41.75–42 M",
+   "heading": "COLOSSAL SCALE",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "ROUGHLY 41.75–42 M",
+   "heading": "COLOSSAL SCALE",
+   "scale": 0.92,
+   "gap_px": 32,
+   "token_px": 37
+  },
+  {
+   "stat": "ROUGHLY 41.75–42 M",
+   "heading": "COLOSSAL SCALE",
+   "scale": 0.84,
+   "gap_px": 29,
+   "token_px": 34
+  },
+  {
+   "stat": "ROUGHLY 41.75–42 M",
+   "heading": "COLOSSAL SCALE",
+   "scale": 0.88,
+   "gap_px": 30,
+   "token_px": 35
+  },
+  {
+   "stat": "ROUGHLY 41.75–42 M",
+   "heading": "COLOSSAL SCALE",
+   "scale": 0.8,
+   "gap_px": 27,
+   "token_px": 32
+  },
+  {
+   "stat": "ROUGHLY 41.75–42 M",
+   "heading": "COLOSSAL SCALE",
+   "scale": 0.72,
+   "gap_px": 25,
+   "token_px": 29
+  },
+  {
+   "stat": "NEARLY 1,090–1,168 TONNES",
+   "heading": "UNMATCHED WEIGHT",
+   "scale": 1.0,
+   "gap_px": 14,
+   "token_px": 40
+  },
+  {
+   "stat": "NEARLY 1,090–1,168 TONNES",
+   "heading": "UNMATCHED WEIGHT",
+   "scale": 0.92,
+   "gap_px": 11,
+   "token_px": 37
+  },
+  {
+   "stat": "NEARLY 1,090–1,168 TONNES",
+   "heading": "UNMATCHED WEIGHT",
+   "scale": 0.84,
+   "gap_px": 8,
+   "token_px": 34
+  },
+  {
+   "stat": "NEARLY 1,090–1,168 TONNES",
+   "heading": "UNMATCHED WEIGHT",
+   "scale": 0.88,
+   "gap_px": 9,
+   "token_px": 35
+  },
+  {
+   "stat": "NEARLY 1,090–1,168 TONNES",
+   "heading": "UNMATCHED WEIGHT",
+   "scale": 0.8,
+   "gap_px": 6,
+   "token_px": 32
+  },
+  {
+   "stat": "NEARLY 1,090–1,168 TONNES",
+   "heading": "UNMATCHED WEIGHT",
+   "scale": 0.72,
+   "gap_px": 3,
+   "token_px": 29
+  },
+  {
+   "stat": "ROUGHLY 137–138 FT",
+   "heading": "RECORD-BREAKING SCALE",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "ROUGHLY 137–138 FT",
+   "heading": "RECORD-BREAKING SCALE",
+   "scale": 0.92,
+   "gap_px": 32,
+   "token_px": 37
+  },
+  {
+   "stat": "ROUGHLY 137–138 FT",
+   "heading": "RECORD-BREAKING SCALE",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "ROUGHLY 137–138 FT",
+   "heading": "RECORD-BREAKING SCALE",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "ROUGHLY 137–138 FT",
+   "heading": "RECORD-BREAKING SCALE",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "ROUGHLY 137–138 FT",
+   "heading": "RECORD-BREAKING SCALE",
+   "scale": 0.72,
+   "gap_px": 25,
+   "token_px": 29
+  },
+  {
+   "stat": "2014",
+   "heading": "PARCHMENT ORIGIN",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "2014",
+   "heading": "PARCHMENT ORIGIN",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "2014",
+   "heading": "PARCHMENT ORIGIN",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "2014",
+   "heading": "PARCHMENT ORIGIN",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "2014",
+   "heading": "PARCHMENT ORIGIN",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "2014",
+   "heading": "PARCHMENT ORIGIN",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  },
+  {
+   "stat": "ESTIMATED 20–25",
+   "heading": "THE UNIDENTIFIED SCRIPT",
+   "scale": 1.0,
+   "gap_px": 34,
+   "token_px": 40
+  },
+  {
+   "stat": "ESTIMATED 20–25",
+   "heading": "THE UNIDENTIFIED SCRIPT",
+   "scale": 0.92,
+   "gap_px": 31,
+   "token_px": 37
+  },
+  {
+   "stat": "ESTIMATED 20–25",
+   "heading": "THE UNIDENTIFIED SCRIPT",
+   "scale": 0.84,
+   "gap_px": 29,
+   "token_px": 34
+  },
+  {
+   "stat": "ESTIMATED 20–25",
+   "heading": "THE UNIDENTIFIED SCRIPT",
+   "scale": 0.88,
+   "gap_px": 30,
+   "token_px": 35
+  },
+  {
+   "stat": "ESTIMATED 20–25",
+   "heading": "THE UNIDENTIFIED SCRIPT",
+   "scale": 0.8,
+   "gap_px": 27,
+   "token_px": 32
+  },
+  {
+   "stat": "ESTIMATED 20–25",
+   "heading": "THE UNIDENTIFIED SCRIPT",
+   "scale": 0.72,
+   "gap_px": 25,
+   "token_px": 29
+  },
+  {
+   "stat": "287–300 KM",
+   "heading": "MASSIVE LABYRINTH",
+   "scale": 1.0,
+   "gap_px": 36,
+   "token_px": 40
+  },
+  {
+   "stat": "287–300 KM",
+   "heading": "MASSIVE LABYRINTH",
+   "scale": 0.92,
+   "gap_px": 33,
+   "token_px": 37
+  },
+  {
+   "stat": "287–300 KM",
+   "heading": "MASSIVE LABYRINTH",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "287–300 KM",
+   "heading": "MASSIVE LABYRINTH",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "287–300 KM",
+   "heading": "MASSIVE LABYRINTH",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "287–300 KM",
+   "heading": "MASSIVE LABYRINTH",
+   "scale": 0.72,
+   "gap_px": 25,
+   "token_px": 29
+  },
+  {
+   "stat": "ESTIMATED 327 M",
+   "heading": "PLUNGING DEPTHS",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "ESTIMATED 327 M",
+   "heading": "PLUNGING DEPTHS",
+   "scale": 0.92,
+   "gap_px": 32,
+   "token_px": 37
+  },
+  {
+   "stat": "ESTIMATED 327 M",
+   "heading": "PLUNGING DEPTHS",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "ESTIMATED 327 M",
+   "heading": "PLUNGING DEPTHS",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "ESTIMATED 327 M",
+   "heading": "PLUNGING DEPTHS",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "ESTIMATED 327 M",
+   "heading": "PLUNGING DEPTHS",
+   "scale": 0.72,
+   "gap_px": 25,
+   "token_px": 29
+  },
+  {
+   "stat": "1978",
+   "heading": "GLOBAL HERITAGE",
+   "scale": 1.0,
+   "gap_px": 35,
+   "token_px": 40
+  },
+  {
+   "stat": "1978",
+   "heading": "GLOBAL HERITAGE",
+   "scale": 0.92,
+   "gap_px": 32,
+   "token_px": 37
+  },
+  {
+   "stat": "1978",
+   "heading": "GLOBAL HERITAGE",
+   "scale": 0.84,
+   "gap_px": 30,
+   "token_px": 34
+  },
+  {
+   "stat": "1978",
+   "heading": "GLOBAL HERITAGE",
+   "scale": 0.88,
+   "gap_px": 31,
+   "token_px": 35
+  },
+  {
+   "stat": "1978",
+   "heading": "GLOBAL HERITAGE",
+   "scale": 0.8,
+   "gap_px": 28,
+   "token_px": 32
+  },
+  {
+   "stat": "1978",
+   "heading": "GLOBAL HERITAGE",
+   "scale": 0.72,
+   "gap_px": 26,
+   "token_px": 29
+  }
+ ]
+}

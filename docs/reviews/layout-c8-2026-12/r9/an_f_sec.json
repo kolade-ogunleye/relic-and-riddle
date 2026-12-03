@@ -1,0 +1,4846 @@
+{
+ "1793247464__carousel__carousel_slide_01": {
+  "kind": "carousel",
+  "archetype": "cover",
+  "base": {
+   "m": {
+    "label": "127",
+    "vis": 168536,
+    "bbox": [
+     0,
+     990,
+     1098,
+     1438
+    ],
+    "glyph_share": 0.1098,
+    "other_share": 0.6556,
+    "aspect_ratio": 0.888,
+    "edge": true
+   },
+   "c": {
+    "label": "047",
+    "vis": 1195,
+    "bbox": [
+     610,
+     1220,
+     994,
+     1314
+    ],
+    "glyph_share": 0.3958,
+    "other_share": 0.9669,
+    "aspect_ratio": 2.987,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "127",
+    "vis": 103984,
+    "bbox": [
+     348,
+     611,
+     882,
+     805
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.997,
+    "edge": false
+   },
+   "c": {
+    "label": "047",
+    "vis": 1187,
+    "bbox": [
+     610,
+     1220,
+     994,
+     1314
+    ],
+    "glyph_share": 0.3958,
+    "other_share": 0.9671,
+    "aspect_ratio": 2.987,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 1080,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 6.63
+ },
+ "1793247464__carousel__carousel_slide_02": {
+  "kind": "carousel",
+  "archetype": "comparison",
+  "base": {
+   "m": {
+    "label": "047",
+    "vis": 400989,
+    "bbox": [
+     476,
+     27,
+     1410,
+     460
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0106,
+    "aspect_ratio": 1.577,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 253472,
+    "bbox": [
+     389,
+     492,
+     978,
+     921
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.749,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "047",
+    "vis": 128289,
+    "bbox": [
+     603,
+     173,
+     1050,
+     460
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.139,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 60302,
+    "bbox": [
+     598,
+     527,
+     815,
+     804
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.998,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793247464__carousel__carousel_slide_03": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "base": {
+   "m": {
+    "label": "044",
+    "vis": 530949,
+    "bbox": [
+     343,
+     112,
+     1015,
+     902
+    ],
+    "glyph_share": 0.0056,
+    "other_share": 0.0056,
+    "aspect_ratio": 1.083,
+    "edge": false
+   },
+   "c": {
+    "label": "049",
+    "vis": 0
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "044",
+    "vis": 169727,
+    "bbox": [
+     515,
+     243,
+     880,
+     708
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.0,
+    "edge": false
+   },
+   "c": {
+    "label": "049",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793247464__carousel__carousel_slide_04": {
+  "kind": "carousel",
+  "archetype": "immersive",
+  "base": {
+   "m": {
+    "label": "049",
+    "vis": 286182,
+    "bbox": [
+     558,
+     558,
+     989,
+     1583
+    ],
+    "glyph_share": 0.0463,
+    "other_share": 0.3541,
+    "aspect_ratio": 1.003,
+    "edge": false
+   },
+   "c": {
+    "label": "047",
+    "vis": 0
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "049",
+    "vis": 82398,
+    "bbox": [
+     650,
+     424,
+     836,
+     867
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.001,
+    "edge": false
+   },
+   "c": {
+    "label": "047",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 1080,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793247464__carousel__carousel_slide_05": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "base": {
+   "m": {
+    "label": "047",
+    "vis": 584539,
+    "bbox": [
+     442,
+     319,
+     1438,
+     902
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.249,
+    "edge": false
+   },
+   "c": {
+    "label": "127",
+    "vis": 0
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "047",
+    "vis": 245491,
+    "bbox": [
+     569,
+     356,
+     1146,
+     780
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.995,
+    "edge": false
+   },
+   "c": {
+    "label": "127",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793247464__carousel__carousel_slide_06": {
+  "kind": "carousel",
+  "archetype": "comparison",
+  "base": {
+   "m": {
+    "label": "127",
+    "vis": 120666,
+    "bbox": [
+     260,
+     278,
+     921,
+     460
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.315,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 253472,
+    "bbox": [
+     389,
+     492,
+     978,
+     921
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.749,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "127",
+    "vis": 36570,
+    "bbox": [
+     499,
+     253,
+     817,
+     368
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.002,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 60302,
+    "bbox": [
+     598,
+     527,
+     815,
+     804
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.998,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793247464__carousel__carousel_slide_07": {
+  "kind": "carousel",
+  "archetype": "debate",
+  "base": {
+   "m": {
+    "label": "044",
+    "vis": 914281,
+    "bbox": [
+     103,
+     181,
+     1203,
+     1583
+    ],
+    "glyph_share": 0.0537,
+    "other_share": 0.4092,
+    "aspect_ratio": 0.999,
+    "edge": false
+   },
+   "c": {
+    "label": "127",
+    "vis": 1917,
+    "bbox": [
+     163,
+     951,
+     1043,
+     1086
+    ],
+    "glyph_share": 0.2302,
+    "other_share": 0.9839,
+    "aspect_ratio": 2.361,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "044",
+    "vis": 169727,
+    "bbox": [
+     515,
+     243,
+     880,
+     708
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.0,
+    "edge": false
+   },
+   "c": {
+    "label": "127",
+    "vis": 1882,
+    "bbox": [
+     163,
+     951,
+     1043,
+     1086
+    ],
+    "glyph_share": 0.2304,
+    "other_share": 0.9842,
+    "aspect_ratio": 2.361,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793247464__story__story_01_hook": {
+  "kind": "story",
+  "archetype": null,
+  "base": {
+   "m": {
+    "label": "127",
+    "vis": 138578,
+    "bbox": [
+     0,
+     1056,
+     403,
+     1536
+    ],
+    "glyph_share": 0.0267,
+    "other_share": 0.2836,
+    "aspect_ratio": 0.304,
+    "edge": true,
+    "safe_vis": 0.0724,
+    "bars_clear": 1.0
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "127",
+    "vis": 85536,
+    "bbox": [
+     202,
+     1263,
+     688,
+     1439
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.0,
+    "edge": false,
+    "safe_vis": 0.0,
+    "bars_clear": 1.0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 812,
+   "band_edge": null,
+   "fallback": null,
+   "construction": "copy_top"
+  },
+  "tip_mast": null,
+  "tip_story": {
+   "body_source": "Builders etched massive geoglyphs into the Nazca Desert floor.",
+   "body_drawn": "",
+   "copy_budget": {
+    "budget": 788,
+    "ruled": 540,
+    "ink_foot_with_body": 892,
+    "body": "withheld",
+    "ink_foot": 754,
+    "over_by": 0
+   },
+   "text_box": [
+    84,
+    308,
+    996,
+    596
+   ],
+   "safe_box": [
+    65,
+    269,
+    1015,
+    1248
+   ]
+  }
+ },
+ "1793247464__story__story_02_reveal": {
+  "kind": "story",
+  "archetype": null,
+  "base": {
+   "m": {
+    "label": "047",
+    "vis": 1133354,
+    "bbox": [
+     53,
+     582,
+     1079,
+     1918
+    ],
+    "glyph_share": 0.0148,
+    "other_share": 0.1783,
+    "aspect_ratio": 0.562,
+    "edge": true,
+    "safe_vis": 0.3428,
+    "bars_clear": 0.6916
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "047",
+    "vis": 342000,
+    "bbox": [
+     362,
+     1080,
+     1044,
+     1579
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.999,
+    "edge": false,
+    "safe_vis": 0.3213,
+    "bars_clear": 1.0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 812,
+   "band_edge": null,
+   "fallback": null,
+   "construction": "copy_top"
+  },
+  "tip_mast": null,
+  "tip_story": {
+   "body_source": "Surveys discovered wooden stakes positioned at the ends of several lines.",
+   "body_drawn": "",
+   "copy_budget": {
+    "budget": 788,
+    "ruled": 540,
+    "ink_foot_with_body": 796,
+    "body": "withheld",
+    "ink_foot": 650,
+    "over_by": 0
+   },
+   "text_box": [
+    84,
+    308,
+    996,
+    500
+   ],
+   "safe_box": [
+    65,
+    269,
+    1015,
+    1248
+   ]
+  }
+ },
+ "1793251266__carousel__carousel_slide_01": {
+  "kind": "carousel",
+  "archetype": "cover",
+  "base": {
+   "m": {
+    "label": "113",
+    "vis": 251156,
+    "bbox": [
+     1,
+     918,
+     1139,
+     1348
+    ],
+    "glyph_share": 0.0927,
+    "other_share": 0.4869,
+    "aspect_ratio": 0.846,
+    "edge": true
+   },
+   "c": {
+    "label": "047",
+    "vis": 1195,
+    "bbox": [
+     610,
+     1220,
+     994,
+     1314
+    ],
+    "glyph_share": 0.3958,
+    "other_share": 0.9669,
+    "aspect_ratio": 2.987,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "113",
+    "vis": 109020,
+    "bbox": [
+     319,
+     579,
+     900,
+     766
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.994,
+    "edge": false
+   },
+   "c": {
+    "label": "047",
+    "vis": 1187,
+    "bbox": [
+     610,
+     1220,
+     994,
+     1314
+    ],
+    "glyph_share": 0.3958,
+    "other_share": 0.9671,
+    "aspect_ratio": 2.987,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 1080,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 6.63
+ },
+ "1793251266__carousel__carousel_slide_02": {
+  "kind": "carousel",
+  "archetype": "comparison",
+  "base": {
+   "m": {
+    "label": "047",
+    "vis": 400989,
+    "bbox": [
+     476,
+     27,
+     1410,
+     460
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0106,
+    "aspect_ratio": 1.577,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 253472,
+    "bbox": [
+     389,
+     492,
+     978,
+     921
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.749,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "047",
+    "vis": 128289,
+    "bbox": [
+     603,
+     173,
+     1050,
+     460
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.139,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 60302,
+    "bbox": [
+     598,
+     527,
+     815,
+     804
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.998,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793251266__carousel__carousel_slide_03": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "base": {
+   "m": {
+    "label": "044",
+    "vis": 530949,
+    "bbox": [
+     343,
+     112,
+     1015,
+     902
+    ],
+    "glyph_share": 0.0056,
+    "other_share": 0.0056,
+    "aspect_ratio": 1.083,
+    "edge": false
+   },
+   "c": {
+    "label": "049",
+    "vis": 0
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "044",
+    "vis": 169727,
+    "bbox": [
+     515,
+     243,
+     880,
+     708
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.0,
+    "edge": false
+   },
+   "c": {
+    "label": "049",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793251266__carousel__carousel_slide_04": {
+  "kind": "carousel",
+  "archetype": "immersive",
+  "base": {
+   "m": {
+    "label": "049",
+    "vis": 286182,
+    "bbox": [
+     558,
+     558,
+     989,
+     1583
+    ],
+    "glyph_share": 0.0463,
+    "other_share": 0.3541,
+    "aspect_ratio": 1.003,
+    "edge": false
+   },
+   "c": {
+    "label": "047",
+    "vis": 0
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "049",
+    "vis": 82398,
+    "bbox": [
+     650,
+     424,
+     836,
+     867
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.001,
+    "edge": false
+   },
+   "c": {
+    "label": "047",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 1080,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793251266__carousel__carousel_slide_05": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "base": {
+   "m": {
+    "label": "047",
+    "vis": 584539,
+    "bbox": [
+     442,
+     319,
+     1438,
+     902
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.249,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 0
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "047",
+    "vis": 245491,
+    "bbox": [
+     569,
+     356,
+     1146,
+     780
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.995,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793251266__carousel__carousel_slide_06": {
+  "kind": "carousel",
+  "archetype": "comparison",
+  "base": {
+   "m": {
+    "label": "044",
+    "vis": 266739,
+    "bbox": [
+     389,
+     0,
+     978,
+     460
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0184,
+    "aspect_ratio": 1.631,
+    "edge": true
+   },
+   "c": {
+    "label": "113",
+    "vis": 72625,
+    "bbox": [
+     274,
+     804,
+     921,
+     916
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.847,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "044",
+    "vis": 65625,
+    "bbox": [
+     561,
+     173,
+     844,
+     405
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0005,
+    "aspect_ratio": 1.553,
+    "edge": false
+   },
+   "c": {
+    "label": "113",
+    "vis": 22952,
+    "bbox": [
+     536,
+     673,
+     803,
+     759
+    ],
+    "glyph_share": 0.0004,
+    "other_share": 0.0004,
+    "aspect_ratio": 0.993,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793251266__carousel__carousel_slide_07": {
+  "kind": "carousel",
+  "archetype": "debate",
+  "base": {
+   "m": {
+    "label": "113",
+    "vis": 73028,
+    "bbox": [
+     0,
+     918,
+     1140,
+     1350
+    ],
+    "glyph_share": 0.1157,
+    "other_share": 0.8478,
+    "aspect_ratio": 0.844,
+    "edge": true
+   },
+   "c": {
+    "label": "113",
+    "vis": 1917,
+    "bbox": [
+     163,
+     951,
+     1043,
+     1086
+    ],
+    "glyph_share": 0.2302,
+    "other_share": 0.9839,
+    "aspect_ratio": 2.085,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "113",
+    "vis": 64061,
+    "bbox": [
+     411,
+     488,
+     859,
+     631
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.002,
+    "edge": false
+   },
+   "c": {
+    "label": "113",
+    "vis": 1882,
+    "bbox": [
+     163,
+     951,
+     1043,
+     1086
+    ],
+    "glyph_share": 0.2304,
+    "other_share": 0.9842,
+    "aspect_ratio": 2.085,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793251266__story__story_01_hook": {
+  "kind": "story",
+  "archetype": null,
+  "base": {
+   "m": {
+    "label": "113",
+    "vis": 144630,
+    "bbox": [
+     0,
+     979,
+     449,
+     1440
+    ],
+    "glyph_share": 0.0288,
+    "other_share": 0.3013,
+    "aspect_ratio": 0.311,
+    "edge": true,
+    "safe_vis": 0.283,
+    "bars_clear": 1.0
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "113",
+    "vis": 75816,
+    "bbox": [
+     205,
+     1234,
+     691,
+     1390
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.996,
+    "edge": false,
+    "safe_vis": 0.0897,
+    "bars_clear": 1.0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 812,
+   "band_edge": null,
+   "fallback": null,
+   "construction": "copy_top"
+  },
+  "tip_mast": null,
+  "tip_story": {
+   "body_source": "Builders etched massive geoglyphs into the Nazca Desert floor.",
+   "body_drawn": "",
+   "copy_budget": {
+    "budget": 788,
+    "ruled": 540,
+    "ink_foot_with_body": 892,
+    "body": "withheld",
+    "ink_foot": 754,
+    "over_by": 0
+   },
+   "text_box": [
+    84,
+    308,
+    996,
+    596
+   ],
+   "safe_box": [
+    65,
+    269,
+    1015,
+    1248
+   ]
+  }
+ },
+ "1793251266__story__story_02_reveal": {
+  "kind": "story",
+  "archetype": null,
+  "base": {
+   "m": {
+    "label": "047",
+    "vis": 1133354,
+    "bbox": [
+     53,
+     582,
+     1079,
+     1918
+    ],
+    "glyph_share": 0.0148,
+    "other_share": 0.1783,
+    "aspect_ratio": 0.562,
+    "edge": true,
+    "safe_vis": 0.3428,
+    "bars_clear": 0.6916
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "047",
+    "vis": 342000,
+    "bbox": [
+     362,
+     1080,
+     1044,
+     1579
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.999,
+    "edge": false,
+    "safe_vis": 0.3213,
+    "bars_clear": 1.0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 812,
+   "band_edge": null,
+   "fallback": null,
+   "construction": "copy_top"
+  },
+  "tip_mast": null,
+  "tip_story": {
+   "body_source": "Surveys discovered wooden stakes positioned at the ends of several lines.",
+   "body_drawn": "",
+   "copy_budget": {
+    "budget": 788,
+    "ruled": 540,
+    "ink_foot_with_body": 796,
+    "body": "withheld",
+    "ink_foot": 650,
+    "over_by": 0
+   },
+   "text_box": [
+    84,
+    308,
+    996,
+    500
+   ],
+   "safe_box": [
+    65,
+    269,
+    1015,
+    1248
+   ]
+  }
+ },
+ "1793262388__carousel__carousel_slide_01": {
+  "kind": "carousel",
+  "archetype": "cover",
+  "base": {
+   "m": {
+    "label": "113",
+    "vis": 251156,
+    "bbox": [
+     1,
+     918,
+     1139,
+     1348
+    ],
+    "glyph_share": 0.0927,
+    "other_share": 0.4869,
+    "aspect_ratio": 0.846,
+    "edge": true
+   },
+   "c": {
+    "label": "047",
+    "vis": 1195,
+    "bbox": [
+     610,
+     1220,
+     994,
+     1314
+    ],
+    "glyph_share": 0.3958,
+    "other_share": 0.9669,
+    "aspect_ratio": 2.987,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "113",
+    "vis": 109020,
+    "bbox": [
+     319,
+     579,
+     900,
+     766
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.994,
+    "edge": false
+   },
+   "c": {
+    "label": "047",
+    "vis": 1187,
+    "bbox": [
+     610,
+     1220,
+     994,
+     1314
+    ],
+    "glyph_share": 0.3958,
+    "other_share": 0.9671,
+    "aspect_ratio": 2.987,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 1080,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 6.63
+ },
+ "1793262388__carousel__carousel_slide_02": {
+  "kind": "carousel",
+  "archetype": "comparison",
+  "base": {
+   "m": {
+    "label": "047",
+    "vis": 400989,
+    "bbox": [
+     476,
+     27,
+     1410,
+     460
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0106,
+    "aspect_ratio": 1.577,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 253472,
+    "bbox": [
+     389,
+     492,
+     978,
+     921
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.749,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "047",
+    "vis": 128289,
+    "bbox": [
+     603,
+     173,
+     1050,
+     460
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.139,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 60302,
+    "bbox": [
+     598,
+     527,
+     815,
+     804
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.998,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793262388__carousel__carousel_slide_03": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "base": {
+   "m": {
+    "label": "044",
+    "vis": 530949,
+    "bbox": [
+     343,
+     112,
+     1015,
+     902
+    ],
+    "glyph_share": 0.0056,
+    "other_share": 0.0056,
+    "aspect_ratio": 1.083,
+    "edge": false
+   },
+   "c": {
+    "label": "049",
+    "vis": 0
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "044",
+    "vis": 169727,
+    "bbox": [
+     515,
+     243,
+     880,
+     708
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.0,
+    "edge": false
+   },
+   "c": {
+    "label": "049",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793262388__carousel__carousel_slide_04": {
+  "kind": "carousel",
+  "archetype": "immersive",
+  "base": {
+   "m": {
+    "label": "049",
+    "vis": 286182,
+    "bbox": [
+     558,
+     558,
+     989,
+     1583
+    ],
+    "glyph_share": 0.0463,
+    "other_share": 0.3541,
+    "aspect_ratio": 1.003,
+    "edge": false
+   },
+   "c": {
+    "label": "047",
+    "vis": 0
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "049",
+    "vis": 82398,
+    "bbox": [
+     650,
+     424,
+     836,
+     867
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.001,
+    "edge": false
+   },
+   "c": {
+    "label": "047",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 1080,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793262388__carousel__carousel_slide_05": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "base": {
+   "m": {
+    "label": "047",
+    "vis": 584539,
+    "bbox": [
+     442,
+     319,
+     1438,
+     902
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.249,
+    "edge": false
+   },
+   "c": {
+    "label": "113",
+    "vis": 0
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "047",
+    "vis": 245491,
+    "bbox": [
+     569,
+     356,
+     1146,
+     780
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.995,
+    "edge": false
+   },
+   "c": {
+    "label": "113",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793262388__carousel__carousel_slide_06": {
+  "kind": "carousel",
+  "archetype": "comparison",
+  "base": {
+   "m": {
+    "label": "113",
+    "vis": 134990,
+    "bbox": [
+     274,
+     238,
+     921,
+     446
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.995,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 253472,
+    "bbox": [
+     389,
+     492,
+     978,
+     921
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.749,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "113",
+    "vis": 38405,
+    "bbox": [
+     482,
+     234,
+     828,
+     345
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.997,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 60302,
+    "bbox": [
+     598,
+     527,
+     815,
+     804
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.998,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793262388__carousel__carousel_slide_07": {
+  "kind": "carousel",
+  "archetype": "debate",
+  "base": {
+   "m": {
+    "label": "044",
+    "vis": 914281,
+    "bbox": [
+     103,
+     181,
+     1203,
+     1583
+    ],
+    "glyph_share": 0.0537,
+    "other_share": 0.4092,
+    "aspect_ratio": 0.999,
+    "edge": false
+   },
+   "c": {
+    "label": "113",
+    "vis": 1917,
+    "bbox": [
+     163,
+     951,
+     1043,
+     1086
+    ],
+    "glyph_share": 0.2302,
+    "other_share": 0.9839,
+    "aspect_ratio": 2.085,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "044",
+    "vis": 169727,
+    "bbox": [
+     515,
+     243,
+     880,
+     708
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.0,
+    "edge": false
+   },
+   "c": {
+    "label": "113",
+    "vis": 1882,
+    "bbox": [
+     163,
+     951,
+     1043,
+     1086
+    ],
+    "glyph_share": 0.2304,
+    "other_share": 0.9842,
+    "aspect_ratio": 2.085,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793262388__story__story_01_hook": {
+  "kind": "story",
+  "archetype": null,
+  "base": {
+   "m": {
+    "label": "113",
+    "vis": 144630,
+    "bbox": [
+     0,
+     979,
+     449,
+     1440
+    ],
+    "glyph_share": 0.0288,
+    "other_share": 0.3013,
+    "aspect_ratio": 0.311,
+    "edge": true,
+    "safe_vis": 0.283,
+    "bars_clear": 1.0
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "113",
+    "vis": 75816,
+    "bbox": [
+     205,
+     1234,
+     691,
+     1390
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.996,
+    "edge": false,
+    "safe_vis": 0.0897,
+    "bars_clear": 1.0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 812,
+   "band_edge": null,
+   "fallback": null,
+   "construction": "copy_top"
+  },
+  "tip_mast": null,
+  "tip_story": {
+   "body_source": "Builders etched massive geoglyphs into the Nazca Desert floor.",
+   "body_drawn": "",
+   "copy_budget": {
+    "budget": 788,
+    "ruled": 540,
+    "ink_foot_with_body": 892,
+    "body": "withheld",
+    "ink_foot": 754,
+    "over_by": 0
+   },
+   "text_box": [
+    84,
+    308,
+    996,
+    596
+   ],
+   "safe_box": [
+    65,
+    269,
+    1015,
+    1248
+   ]
+  }
+ },
+ "1793262388__story__story_02_reveal": {
+  "kind": "story",
+  "archetype": null,
+  "base": {
+   "m": {
+    "label": "047",
+    "vis": 1133354,
+    "bbox": [
+     53,
+     582,
+     1079,
+     1918
+    ],
+    "glyph_share": 0.0148,
+    "other_share": 0.1783,
+    "aspect_ratio": 0.562,
+    "edge": true,
+    "safe_vis": 0.3428,
+    "bars_clear": 0.6916
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "047",
+    "vis": 342000,
+    "bbox": [
+     362,
+     1080,
+     1044,
+     1579
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.999,
+    "edge": false,
+    "safe_vis": 0.3213,
+    "bars_clear": 1.0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 812,
+   "band_edge": null,
+   "fallback": null,
+   "construction": "copy_top"
+  },
+  "tip_mast": null,
+  "tip_story": {
+   "body_source": "Surveys discovered wooden stakes positioned at the ends of several lines.",
+   "body_drawn": "",
+   "copy_budget": {
+    "budget": 788,
+    "ruled": 540,
+    "ink_foot_with_body": 796,
+    "body": "withheld",
+    "ink_foot": 650,
+    "over_by": 0
+   },
+   "text_box": [
+    84,
+    308,
+    996,
+    500
+   ],
+   "safe_box": [
+    65,
+    269,
+    1015,
+    1248
+   ]
+  }
+ },
+ "1793267092__carousel__carousel_slide_01": {
+  "kind": "carousel",
+  "archetype": "cover",
+  "base": {
+   "m": {
+    "label": "113",
+    "vis": 251156,
+    "bbox": [
+     1,
+     918,
+     1139,
+     1348
+    ],
+    "glyph_share": 0.0927,
+    "other_share": 0.4869,
+    "aspect_ratio": 0.846,
+    "edge": true
+   },
+   "c": {
+    "label": "047",
+    "vis": 1195,
+    "bbox": [
+     610,
+     1220,
+     994,
+     1314
+    ],
+    "glyph_share": 0.3958,
+    "other_share": 0.9669,
+    "aspect_ratio": 2.987,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "113",
+    "vis": 109020,
+    "bbox": [
+     319,
+     579,
+     900,
+     766
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.994,
+    "edge": false
+   },
+   "c": {
+    "label": "047",
+    "vis": 1187,
+    "bbox": [
+     610,
+     1220,
+     994,
+     1314
+    ],
+    "glyph_share": 0.3958,
+    "other_share": 0.9671,
+    "aspect_ratio": 2.987,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 1080,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 6.63
+ },
+ "1793267092__carousel__carousel_slide_02": {
+  "kind": "carousel",
+  "archetype": "comparison",
+  "base": {
+   "m": {
+    "label": "047",
+    "vis": 400989,
+    "bbox": [
+     476,
+     27,
+     1410,
+     460
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0106,
+    "aspect_ratio": 1.577,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 253472,
+    "bbox": [
+     389,
+     492,
+     978,
+     921
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.749,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "047",
+    "vis": 128289,
+    "bbox": [
+     603,
+     173,
+     1050,
+     460
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.139,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 60302,
+    "bbox": [
+     598,
+     527,
+     815,
+     804
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.998,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793267092__carousel__carousel_slide_03": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "base": {
+   "m": {
+    "label": "044",
+    "vis": 530949,
+    "bbox": [
+     343,
+     112,
+     1015,
+     902
+    ],
+    "glyph_share": 0.0056,
+    "other_share": 0.0056,
+    "aspect_ratio": 1.083,
+    "edge": false
+   },
+   "c": {
+    "label": "049",
+    "vis": 0
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "044",
+    "vis": 169727,
+    "bbox": [
+     515,
+     243,
+     880,
+     708
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.0,
+    "edge": false
+   },
+   "c": {
+    "label": "049",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793267092__carousel__carousel_slide_04": {
+  "kind": "carousel",
+  "archetype": "immersive",
+  "base": {
+   "m": {
+    "label": "049",
+    "vis": 286182,
+    "bbox": [
+     558,
+     558,
+     989,
+     1583
+    ],
+    "glyph_share": 0.0463,
+    "other_share": 0.3541,
+    "aspect_ratio": 1.003,
+    "edge": false
+   },
+   "c": {
+    "label": "047",
+    "vis": 0
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "049",
+    "vis": 82398,
+    "bbox": [
+     650,
+     424,
+     836,
+     867
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.001,
+    "edge": false
+   },
+   "c": {
+    "label": "047",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 1080,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793267092__carousel__carousel_slide_05": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "base": {
+   "m": {
+    "label": "047",
+    "vis": 584539,
+    "bbox": [
+     442,
+     319,
+     1438,
+     902
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.249,
+    "edge": false
+   },
+   "c": {
+    "label": "113",
+    "vis": 0
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "047",
+    "vis": 245491,
+    "bbox": [
+     569,
+     356,
+     1146,
+     780
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.995,
+    "edge": false
+   },
+   "c": {
+    "label": "113",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793267092__carousel__carousel_slide_06": {
+  "kind": "carousel",
+  "archetype": "comparison",
+  "base": {
+   "m": {
+    "label": "113",
+    "vis": 134990,
+    "bbox": [
+     274,
+     238,
+     921,
+     446
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.995,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 253472,
+    "bbox": [
+     389,
+     492,
+     978,
+     921
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.749,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "113",
+    "vis": 38405,
+    "bbox": [
+     482,
+     234,
+     828,
+     345
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.997,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 60302,
+    "bbox": [
+     598,
+     527,
+     815,
+     804
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.998,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793267092__carousel__carousel_slide_07": {
+  "kind": "carousel",
+  "archetype": "debate",
+  "base": {
+   "m": {
+    "label": "044",
+    "vis": 914281,
+    "bbox": [
+     103,
+     181,
+     1203,
+     1583
+    ],
+    "glyph_share": 0.0537,
+    "other_share": 0.4092,
+    "aspect_ratio": 0.999,
+    "edge": false
+   },
+   "c": {
+    "label": "113",
+    "vis": 1917,
+    "bbox": [
+     163,
+     951,
+     1043,
+     1086
+    ],
+    "glyph_share": 0.2302,
+    "other_share": 0.9839,
+    "aspect_ratio": 2.085,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "044",
+    "vis": 169727,
+    "bbox": [
+     515,
+     243,
+     880,
+     708
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.0,
+    "edge": false
+   },
+   "c": {
+    "label": "113",
+    "vis": 1882,
+    "bbox": [
+     163,
+     951,
+     1043,
+     1086
+    ],
+    "glyph_share": 0.2304,
+    "other_share": 0.9842,
+    "aspect_ratio": 2.085,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793267092__story__story_01_hook": {
+  "kind": "story",
+  "archetype": null,
+  "base": {
+   "m": {
+    "label": "113",
+    "vis": 144630,
+    "bbox": [
+     0,
+     979,
+     449,
+     1440
+    ],
+    "glyph_share": 0.0288,
+    "other_share": 0.3013,
+    "aspect_ratio": 0.311,
+    "edge": true,
+    "safe_vis": 0.283,
+    "bars_clear": 1.0
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "113",
+    "vis": 75816,
+    "bbox": [
+     205,
+     1234,
+     691,
+     1390
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.996,
+    "edge": false,
+    "safe_vis": 0.0897,
+    "bars_clear": 1.0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 812,
+   "band_edge": null,
+   "fallback": null,
+   "construction": "copy_top"
+  },
+  "tip_mast": null,
+  "tip_story": {
+   "body_source": "Builders etched massive geoglyphs into the Nazca Desert floor.",
+   "body_drawn": "",
+   "copy_budget": {
+    "budget": 788,
+    "ruled": 540,
+    "ink_foot_with_body": 892,
+    "body": "withheld",
+    "ink_foot": 754,
+    "over_by": 0
+   },
+   "text_box": [
+    84,
+    308,
+    996,
+    596
+   ],
+   "safe_box": [
+    65,
+    269,
+    1015,
+    1248
+   ]
+  }
+ },
+ "1793267092__story__story_02_reveal": {
+  "kind": "story",
+  "archetype": null,
+  "base": {
+   "m": {
+    "label": "047",
+    "vis": 1133354,
+    "bbox": [
+     53,
+     582,
+     1079,
+     1918
+    ],
+    "glyph_share": 0.0148,
+    "other_share": 0.1783,
+    "aspect_ratio": 0.562,
+    "edge": true,
+    "safe_vis": 0.3428,
+    "bars_clear": 0.6916
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "047",
+    "vis": 342000,
+    "bbox": [
+     362,
+     1080,
+     1044,
+     1579
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.999,
+    "edge": false,
+    "safe_vis": 0.3213,
+    "bars_clear": 1.0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 812,
+   "band_edge": null,
+   "fallback": null,
+   "construction": "copy_top"
+  },
+  "tip_mast": null,
+  "tip_story": {
+   "body_source": "Surveys discovered wooden stakes positioned at the ends of several lines.",
+   "body_drawn": "",
+   "copy_budget": {
+    "budget": 788,
+    "ruled": 540,
+    "ink_foot_with_body": 796,
+    "body": "withheld",
+    "ink_foot": 650,
+    "over_by": 0
+   },
+   "text_box": [
+    84,
+    308,
+    996,
+    500
+   ],
+   "safe_box": [
+    65,
+    269,
+    1015,
+    1248
+   ]
+  }
+ },
+ "1793272675__carousel__carousel_slide_01": {
+  "kind": "carousel",
+  "archetype": "cover",
+  "base": {
+   "m": {
+    "label": "061",
+    "vis": 1340884,
+    "bbox": [
+     2,
+     250,
+     1438,
+     1459
+    ],
+    "glyph_share": 0.0362,
+    "other_share": 0.2317,
+    "aspect_ratio": 0.803,
+    "edge": false
+   },
+   "c": {
+    "label": "062",
+    "vis": 1787,
+    "bbox": [
+     657,
+     1240,
+     1229,
+     1334
+    ],
+    "glyph_share": 0.3721,
+    "other_share": 0.9669,
+    "aspect_ratio": 4.462,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "061",
+    "vis": 365927,
+    "bbox": [
+     418,
+     306,
+     1151,
+     803
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.998,
+    "edge": false
+   },
+   "c": {
+    "label": "062",
+    "vis": 1779,
+    "bbox": [
+     657,
+     1240,
+     1229,
+     1334
+    ],
+    "glyph_share": 0.3721,
+    "other_share": 0.967,
+    "aspect_ratio": 4.462,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 1080,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 6.63
+ },
+ "1793272675__carousel__carousel_slide_02": {
+  "kind": "carousel",
+  "archetype": "immersive",
+  "base": {
+   "m": {
+    "label": "062",
+    "vis": 12690,
+    "bbox": [
+     531,
+     1573,
+     801,
+     1620
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 4.213,
+    "edge": false
+   },
+   "c": {
+    "label": "067",
+    "vis": 125438,
+    "bbox": [
+     9,
+     585,
+     1438,
+     1028
+    ],
+    "glyph_share": 0.6662,
+    "other_share": 0.8032,
+    "aspect_ratio": 2.171,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "062",
+    "vis": 9945,
+    "bbox": [
+     638,
+     797,
+     755,
+     882
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.009,
+    "edge": false
+   },
+   "c": {
+    "label": "067",
+    "vis": 43269,
+    "bbox": [
+     138,
+     436,
+     1290,
+     792
+    ],
+    "glyph_share": 0.6912,
+    "other_share": 0.895,
+    "aspect_ratio": 2.178,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 1080,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793272675__carousel__carousel_slide_03": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "base": {
+   "m": {
+    "label": "067",
+    "vis": 101501,
+    "bbox": [
+     345,
+     637,
+     734,
+     898
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0003,
+    "aspect_ratio": 1.003,
+    "edge": false
+   },
+   "c": {
+    "label": "069",
+    "vis": 0
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "067",
+    "vis": 17120,
+    "bbox": [
+     566,
+     518,
+     726,
+     625
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.007,
+    "edge": false
+   },
+   "c": {
+    "label": "069",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793272675__carousel__carousel_slide_04": {
+  "kind": "carousel",
+  "archetype": "comparison",
+  "base": {
+   "m": {
+    "label": "069",
+    "vis": 481819,
+    "bbox": [
+     117,
+     0,
+     1179,
+     460
+    ],
+    "glyph_share": 0.0171,
+    "other_share": 0.0174,
+    "aspect_ratio": 2.051,
+    "edge": true
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "069",
+    "vis": 145144,
+    "bbox": [
+     430,
+     173,
+     941,
+     456
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0001,
+    "aspect_ratio": 1.604,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793272675__carousel__carousel_slide_06": {
+  "kind": "carousel",
+  "archetype": "immersive",
+  "base": {
+   "c": {
+    "label": "065",
+    "vis": 0
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "c": {
+    "label": "065",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 1080,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793272675__carousel__carousel_slide_07": {
+  "kind": "carousel",
+  "archetype": "debate",
+  "base": {
+   "m": {
+    "label": "065",
+    "vis": 19031,
+    "bbox": [
+     557,
+     863,
+     801,
+     941
+    ],
+    "glyph_share": 0.0001,
+    "other_share": 0.0001,
+    "aspect_ratio": 1.622,
+    "edge": false
+   },
+   "c": {
+    "label": "061",
+    "vis": 9678,
+    "bbox": [
+     2,
+     153,
+     1438,
+     1092
+    ],
+    "glyph_share": 0.8146,
+    "other_share": 0.9787,
+    "aspect_ratio": 1.034,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "065",
+    "vis": 3402,
+    "bbox": [
+     666,
+     470,
+     747,
+     512
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.0,
+    "edge": false
+   },
+   "c": {
+    "label": "061",
+    "vis": 6506,
+    "bbox": [
+     167,
+     233,
+     1307,
+     1092
+    ],
+    "glyph_share": 0.4658,
+    "other_share": 0.9899,
+    "aspect_ratio": 0.898,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793272675__story__story_01_hook": {
+  "kind": "story",
+  "archetype": null,
+  "base": {
+   "m": {
+    "label": "061",
+    "vis": 768605,
+    "bbox": [
+     1,
+     266,
+     1079,
+     1564
+    ],
+    "glyph_share": 0.054,
+    "other_share": 0.4523,
+    "aspect_ratio": 0.562,
+    "edge": true,
+    "safe_vis": 0.3833,
+    "bars_clear": 0.9944
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "061",
+    "vis": 202390,
+    "bbox": [
+     316,
+     1109,
+     861,
+     1479
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.996,
+    "edge": false,
+    "safe_vis": 0.3757,
+    "bars_clear": 1.0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 970,
+   "band_edge": null,
+   "fallback": null,
+   "construction": "copy_top"
+  },
+  "tip_mast": null,
+  "tip_story": {
+   "body_source": "A colossal concentric formation marks the vast Mauritanian desert.",
+   "body_drawn": "",
+   "copy_budget": {
+    "budget": 788,
+    "ruled": 540,
+    "ink_foot_with_body": 929,
+    "body": "withheld",
+    "ink_foot": 791,
+    "over_by": 0
+   },
+   "text_box": [
+    84,
+    308,
+    996,
+    583
+   ],
+   "safe_box": [
+    65,
+    269,
+    1015,
+    1248
+   ]
+  }
+ },
+ "1793272675__story__story_02_reveal": {
+  "kind": "story",
+  "archetype": null,
+  "base": {
+   "m": {
+    "label": "069",
+    "vis": 1689056,
+    "bbox": [
+     1,
+     3,
+     1079,
+     1898
+    ],
+    "glyph_share": 0.0294,
+    "other_share": 0.1768,
+    "aspect_ratio": 0.505,
+    "edge": true,
+    "safe_vis": 0.3351,
+    "bars_clear": 0.6227
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "069",
+    "vis": 546459,
+    "bbox": [
+     96,
+     877,
+     878,
+     1572
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.0,
+    "edge": false,
+    "safe_vis": 0.5337,
+    "bars_clear": 1.0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 812,
+   "band_edge": null,
+   "fallback": null,
+   "construction": "copy_top"
+  },
+  "tip_mast": null,
+  "tip_story": {
+   "body_source": "Subsurface igneous intrusion pushed sedimentary rock upward into concentric rings.",
+   "body_drawn": "Subsurface igneous intrusion pushed sedimentary rock upward into concentric rings.",
+   "copy_budget": {
+    "budget": 788,
+    "ruled": 540,
+    "ink_foot_with_body": 705,
+    "body": "drawn",
+    "ink_foot": 705,
+    "over_by": 0
+   },
+   "text_box": [
+    83,
+    308,
+    996,
+    697
+   ],
+   "safe_box": [
+    65,
+    269,
+    1015,
+    1248
+   ]
+  }
+ },
+ "1793474843__carousel__carousel_slide_01": {
+  "kind": "carousel",
+  "archetype": "cover",
+  "base": {
+   "c": {
+    "label": "069",
+    "vis": 1787,
+    "bbox": [
+     657,
+     1286,
+     1229,
+     1380
+    ],
+    "glyph_share": 0.3721,
+    "other_share": 0.9669,
+    "aspect_ratio": 5.407,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "c": {
+    "label": "069",
+    "vis": 1779,
+    "bbox": [
+     657,
+     1286,
+     1229,
+     1380
+    ],
+    "glyph_share": 0.3721,
+    "other_share": 0.967,
+    "aspect_ratio": 5.407,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 1080,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 6.63
+ },
+ "1793474843__carousel__carousel_slide_02": {
+  "kind": "carousel",
+  "archetype": "immersive",
+  "base": {
+   "m": {
+    "label": "069",
+    "vis": 2146490,
+    "bbox": [
+     2,
+     2,
+     1438,
+     1780
+    ],
+    "glyph_share": 0.0336,
+    "other_share": 0.1643,
+    "aspect_ratio": 0.718,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "069",
+    "vis": 664320,
+    "bbox": [
+     230,
+     185,
+     1093,
+     951
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.001,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 1080,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793474843__carousel__carousel_slide_03": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "base": {
+   "c": {
+    "label": "066",
+    "vis": 0
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "c": {
+    "label": "066",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793474843__carousel__carousel_slide_04": {
+  "kind": "carousel",
+  "archetype": "immersive",
+  "base": {
+   "m": {
+    "label": "066",
+    "vis": 666342,
+    "bbox": [
+     698,
+     485,
+     1439,
+     1472
+    ],
+    "glyph_share": 0.0096,
+    "other_share": 0.0945,
+    "aspect_ratio": 0.648,
+    "edge": true
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "066",
+    "vis": 174600,
+    "bbox": [
+     658,
+     409,
+     1108,
+     797
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.0,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 1080,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.15
+ },
+ "1793474843__story__story_02_reveal": {
+  "kind": "story",
+  "archetype": null,
+  "base": {
+   "m": {
+    "label": "069",
+    "vis": 1729353,
+    "bbox": [
+     1,
+     3,
+     1079,
+     1898
+    ],
+    "glyph_share": 0.0201,
+    "other_share": 0.1577,
+    "aspect_ratio": 0.505,
+    "edge": true,
+    "safe_vis": 0.3506,
+    "bars_clear": 0.6315
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "069",
+    "vis": 546459,
+    "bbox": [
+     96,
+     877,
+     878,
+     1572
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.0,
+    "edge": false,
+    "safe_vis": 0.5337,
+    "bars_clear": 1.0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 812,
+   "band_edge": null,
+   "fallback": null,
+   "construction": "copy_top"
+  },
+  "tip_mast": null,
+  "tip_story": {
+   "body_source": "A rising igneous intrusion pushed the crust into concentric rings.",
+   "body_drawn": "A rising igneous intrusion pushed the crust into concentric rings.",
+   "copy_budget": {
+    "budget": 788,
+    "ruled": 540,
+    "ink_foot_with_body": 668,
+    "body": "drawn",
+    "ink_foot": 668,
+    "over_by": 0
+   },
+   "text_box": [
+    83,
+    308,
+    996,
+    660
+   ],
+   "safe_box": [
+    65,
+    269,
+    1015,
+    1248
+   ]
+  }
+ },
+ "1795857682__story__story_02_reveal": {
+  "kind": "story",
+  "archetype": null,
+  "base": {
+   "m": {
+    "label": "071",
+    "vis": 1582534,
+    "bbox": [
+     1,
+     2,
+     1079,
+     1916
+    ],
+    "glyph_share": 0.0318,
+    "other_share": 0.2359,
+    "aspect_ratio": 0.449,
+    "edge": true,
+    "safe_vis": 0.2788,
+    "bars_clear": 0.5858
+   }
+  },
+  "base_zones": {
+   "mode": null,
+   "band_top": null,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "071",
+    "vis": 581064,
+    "bbox": [
+     115,
+     877,
+     965,
+     1557
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.996,
+    "edge": false,
+    "safe_vis": 0.5455,
+    "bars_clear": 1.0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 812,
+   "band_edge": null,
+   "fallback": null,
+   "construction": "copy_top"
+  },
+  "tip_mast": null,
+  "tip_story": {
+   "body_source": "Hot mixing with quicklime allowed concrete to repair its cracks.",
+   "body_drawn": "",
+   "copy_budget": {
+    "budget": 788,
+    "ruled": 540,
+    "ink_foot_with_body": 816,
+    "body": "withheld",
+    "ink_foot": 670,
+    "over_by": 0
+   },
+   "text_box": [
+    84,
+    308,
+    996,
+    500
+   ],
+   "safe_box": [
+    65,
+    269,
+    1015,
+    1248
+   ]
+  }
+ },
+ "1793247464__fb__carousel_slide_01": {
+  "kind": "fb",
+  "archetype": "cover",
+  "tip": {
+   "m": {
+    "label": "127",
+    "vis": 40746,
+    "bbox": [
+     488,
+     589,
+     822,
+     711
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.992,
+    "edge": false
+   },
+   "c": {
+    "label": "047",
+    "vis": 1187,
+    "bbox": [
+     610,
+     1220,
+     994,
+     1314
+    ],
+    "glyph_share": 0.3958,
+    "other_share": 0.9671,
+    "aspect_ratio": 2.987,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 927,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.16
+ },
+ "1793247464__fb__carousel_slide_02": {
+  "kind": "fb",
+  "archetype": "comparison",
+  "tip": {
+   "m": {
+    "label": "047",
+    "vis": 102102,
+    "bbox": [
+     622,
+     111,
+     996,
+     384
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.002,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 37107,
+    "bbox": [
+     624,
+     444,
+     795,
+     661
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.004,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793247464__fb__carousel_slide_03": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "tip": {
+   "m": {
+    "label": "044",
+    "vis": 94111,
+    "bbox": [
+     567,
+     228,
+     839,
+     574
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.001,
+    "edge": false
+   },
+   "c": {
+    "label": "049",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793247464__fb__carousel_slide_04": {
+  "kind": "fb",
+  "archetype": "immersive",
+  "tip": {
+   "m": {
+    "label": "049",
+    "vis": 52895,
+    "bbox": [
+     664,
+     377,
+     813,
+     732
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.001,
+    "edge": false
+   },
+   "c": {
+    "label": "047",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 927,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793247464__fb__carousel_slide_05": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "tip": {
+   "m": {
+    "label": "047",
+    "vis": 135765,
+    "bbox": [
+     607,
+     312,
+     1038,
+     627
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.0,
+    "edge": false
+   },
+   "c": {
+    "label": "127",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793247464__fb__carousel_slide_06": {
+  "kind": "fb",
+  "archetype": "comparison",
+  "tip": {
+   "m": {
+    "label": "127",
+    "vis": 25536,
+    "bbox": [
+     535,
+     211,
+     801,
+     307
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.004,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 37107,
+    "bbox": [
+     624,
+     444,
+     795,
+     661
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.004,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793247464__fb__carousel_slide_07": {
+  "kind": "fb",
+  "archetype": "debate",
+  "tip": {
+   "m": {
+    "label": "044",
+    "vis": 94111,
+    "bbox": [
+     567,
+     228,
+     839,
+     574
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.001,
+    "edge": false
+   },
+   "c": {
+    "label": "127",
+    "vis": 1882,
+    "bbox": [
+     163,
+     951,
+     1043,
+     1086
+    ],
+    "glyph_share": 0.2304,
+    "other_share": 0.9842,
+    "aspect_ratio": 2.361,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793251266__fb__carousel_slide_01": {
+  "kind": "fb",
+  "archetype": "cover",
+  "tip": {
+   "m": {
+    "label": "113",
+    "vis": 42465,
+    "bbox": [
+     470,
+     570,
+     833,
+     687
+    ],
+    "glyph_share": 0.0001,
+    "other_share": 0.0001,
+    "aspect_ratio": 0.992,
+    "edge": false
+   },
+   "c": {
+    "label": "047",
+    "vis": 1187,
+    "bbox": [
+     610,
+     1220,
+     994,
+     1314
+    ],
+    "glyph_share": 0.3958,
+    "other_share": 0.9671,
+    "aspect_ratio": 2.987,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 927,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.16
+ },
+ "1793251266__fb__carousel_slide_02": {
+  "kind": "fb",
+  "archetype": "comparison",
+  "tip": {
+   "m": {
+    "label": "047",
+    "vis": 102102,
+    "bbox": [
+     622,
+     111,
+     996,
+     384
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.002,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 37107,
+    "bbox": [
+     624,
+     444,
+     795,
+     661
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.004,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793251266__fb__carousel_slide_03": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "tip": {
+   "m": {
+    "label": "044",
+    "vis": 94111,
+    "bbox": [
+     567,
+     228,
+     839,
+     574
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.001,
+    "edge": false
+   },
+   "c": {
+    "label": "049",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793251266__fb__carousel_slide_04": {
+  "kind": "fb",
+  "archetype": "immersive",
+  "tip": {
+   "m": {
+    "label": "049",
+    "vis": 52895,
+    "bbox": [
+     664,
+     377,
+     813,
+     732
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.001,
+    "edge": false
+   },
+   "c": {
+    "label": "047",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 927,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793251266__fb__carousel_slide_05": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "tip": {
+   "m": {
+    "label": "047",
+    "vis": 135765,
+    "bbox": [
+     607,
+     312,
+     1038,
+     627
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.0,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793251266__fb__carousel_slide_06": {
+  "kind": "fb",
+  "archetype": "comparison",
+  "tip": {
+   "m": {
+    "label": "044",
+    "vis": 70500,
+    "bbox": [
+     588,
+     38,
+     823,
+     338
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.998,
+    "edge": false
+   },
+   "c": {
+    "label": "113",
+    "vis": 14200,
+    "bbox": [
+     576,
+     557,
+     785,
+     625
+    ],
+    "glyph_share": 0.0008,
+    "other_share": 0.0008,
+    "aspect_ratio": 0.983,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793251266__fb__carousel_slide_07": {
+  "kind": "fb",
+  "archetype": "debate",
+  "tip": {
+   "m": {
+    "label": "113",
+    "vis": 35620,
+    "bbox": [
+     491,
+     410,
+     824,
+     517
+    ],
+    "glyph_share": 0.0003,
+    "other_share": 0.0003,
+    "aspect_ratio": 0.995,
+    "edge": false
+   },
+   "c": {
+    "label": "113",
+    "vis": 1882,
+    "bbox": [
+     163,
+     951,
+     1043,
+     1086
+    ],
+    "glyph_share": 0.2304,
+    "other_share": 0.9842,
+    "aspect_ratio": 2.085,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793262388__fb__carousel_slide_01": {
+  "kind": "fb",
+  "archetype": "cover",
+  "tip": {
+   "m": {
+    "label": "113",
+    "vis": 42465,
+    "bbox": [
+     470,
+     570,
+     833,
+     687
+    ],
+    "glyph_share": 0.0001,
+    "other_share": 0.0001,
+    "aspect_ratio": 0.992,
+    "edge": false
+   },
+   "c": {
+    "label": "047",
+    "vis": 1187,
+    "bbox": [
+     610,
+     1220,
+     994,
+     1314
+    ],
+    "glyph_share": 0.3958,
+    "other_share": 0.9671,
+    "aspect_ratio": 2.987,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 927,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.16
+ },
+ "1793262388__fb__carousel_slide_02": {
+  "kind": "fb",
+  "archetype": "comparison",
+  "tip": {
+   "m": {
+    "label": "047",
+    "vis": 102102,
+    "bbox": [
+     622,
+     111,
+     996,
+     384
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.002,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 37107,
+    "bbox": [
+     624,
+     444,
+     795,
+     661
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.004,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793262388__fb__carousel_slide_03": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "tip": {
+   "m": {
+    "label": "044",
+    "vis": 94111,
+    "bbox": [
+     567,
+     228,
+     839,
+     574
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.001,
+    "edge": false
+   },
+   "c": {
+    "label": "049",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793262388__fb__carousel_slide_04": {
+  "kind": "fb",
+  "archetype": "immersive",
+  "tip": {
+   "m": {
+    "label": "049",
+    "vis": 52895,
+    "bbox": [
+     664,
+     377,
+     813,
+     732
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.001,
+    "edge": false
+   },
+   "c": {
+    "label": "047",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 927,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793262388__fb__carousel_slide_05": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "tip": {
+   "m": {
+    "label": "047",
+    "vis": 135765,
+    "bbox": [
+     607,
+     312,
+     1038,
+     627
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.0,
+    "edge": false
+   },
+   "c": {
+    "label": "113",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793262388__fb__carousel_slide_06": {
+  "kind": "fb",
+  "archetype": "comparison",
+  "tip": {
+   "m": {
+    "label": "113",
+    "vis": 26588,
+    "bbox": [
+     521,
+     196,
+     810,
+     288
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.005,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 37107,
+    "bbox": [
+     624,
+     444,
+     795,
+     661
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.004,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793262388__fb__carousel_slide_07": {
+  "kind": "fb",
+  "archetype": "debate",
+  "tip": {
+   "m": {
+    "label": "044",
+    "vis": 94111,
+    "bbox": [
+     567,
+     228,
+     839,
+     574
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.001,
+    "edge": false
+   },
+   "c": {
+    "label": "113",
+    "vis": 1882,
+    "bbox": [
+     163,
+     951,
+     1043,
+     1086
+    ],
+    "glyph_share": 0.2304,
+    "other_share": 0.9842,
+    "aspect_ratio": 2.085,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793267092__fb__carousel_slide_01": {
+  "kind": "fb",
+  "archetype": "cover",
+  "tip": {
+   "m": {
+    "label": "113",
+    "vis": 42465,
+    "bbox": [
+     470,
+     570,
+     833,
+     687
+    ],
+    "glyph_share": 0.0001,
+    "other_share": 0.0001,
+    "aspect_ratio": 0.992,
+    "edge": false
+   },
+   "c": {
+    "label": "047",
+    "vis": 1187,
+    "bbox": [
+     610,
+     1220,
+     994,
+     1314
+    ],
+    "glyph_share": 0.3958,
+    "other_share": 0.9671,
+    "aspect_ratio": 2.987,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 927,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.16
+ },
+ "1793267092__fb__carousel_slide_02": {
+  "kind": "fb",
+  "archetype": "comparison",
+  "tip": {
+   "m": {
+    "label": "047",
+    "vis": 102102,
+    "bbox": [
+     622,
+     111,
+     996,
+     384
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.002,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 37107,
+    "bbox": [
+     624,
+     444,
+     795,
+     661
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.004,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793267092__fb__carousel_slide_03": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "tip": {
+   "m": {
+    "label": "044",
+    "vis": 94111,
+    "bbox": [
+     567,
+     228,
+     839,
+     574
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.001,
+    "edge": false
+   },
+   "c": {
+    "label": "049",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793267092__fb__carousel_slide_04": {
+  "kind": "fb",
+  "archetype": "immersive",
+  "tip": {
+   "m": {
+    "label": "049",
+    "vis": 52895,
+    "bbox": [
+     664,
+     377,
+     813,
+     732
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.001,
+    "edge": false
+   },
+   "c": {
+    "label": "047",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 927,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793267092__fb__carousel_slide_05": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "tip": {
+   "m": {
+    "label": "047",
+    "vis": 135765,
+    "bbox": [
+     607,
+     312,
+     1038,
+     627
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.0,
+    "edge": false
+   },
+   "c": {
+    "label": "113",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793267092__fb__carousel_slide_06": {
+  "kind": "fb",
+  "archetype": "comparison",
+  "tip": {
+   "m": {
+    "label": "113",
+    "vis": 26588,
+    "bbox": [
+     521,
+     196,
+     810,
+     288
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.005,
+    "edge": false
+   },
+   "c": {
+    "label": "044",
+    "vis": 37107,
+    "bbox": [
+     624,
+     444,
+     795,
+     661
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.004,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793267092__fb__carousel_slide_07": {
+  "kind": "fb",
+  "archetype": "debate",
+  "tip": {
+   "m": {
+    "label": "044",
+    "vis": 94111,
+    "bbox": [
+     567,
+     228,
+     839,
+     574
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.001,
+    "edge": false
+   },
+   "c": {
+    "label": "113",
+    "vis": 1882,
+    "bbox": [
+     163,
+     951,
+     1043,
+     1086
+    ],
+    "glyph_share": 0.2304,
+    "other_share": 0.9842,
+    "aspect_ratio": 2.085,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793272675__fb__carousel_slide_01": {
+  "kind": "fb",
+  "archetype": "cover",
+  "tip": {
+   "m": {
+    "label": "061",
+    "vis": 158223,
+    "bbox": [
+     521,
+     391,
+     1004,
+     718
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.999,
+    "edge": false
+   },
+   "c": {
+    "label": "062",
+    "vis": 1779,
+    "bbox": [
+     657,
+     1229,
+     1229,
+     1323
+    ],
+    "glyph_share": 0.3721,
+    "other_share": 0.967,
+    "aspect_ratio": 4.462,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 927,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.16
+ },
+ "1793272675__fb__carousel_slide_02": {
+  "kind": "fb",
+  "archetype": "immersive",
+  "tip": {
+   "m": {
+    "label": "062",
+    "vis": 6485,
+    "bbox": [
+     654,
+     676,
+     748,
+     745
+    ],
+    "glyph_share": 0.0002,
+    "other_share": 0.0002,
+    "aspect_ratio": 0.999,
+    "edge": false
+   },
+   "c": {
+    "label": "067",
+    "vis": 27749,
+    "bbox": [
+     253,
+     387,
+     1177,
+     672
+    ],
+    "glyph_share": 0.6929,
+    "other_share": 0.8953,
+    "aspect_ratio": 2.182,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 927,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793272675__fb__carousel_slide_03": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "tip": {
+   "m": {
+    "label": "067",
+    "vis": 9460,
+    "bbox": [
+     606,
+     432,
+     725,
+     512
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0063,
+    "aspect_ratio": 1.001,
+    "edge": false
+   },
+   "c": {
+    "label": "069",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793272675__fb__carousel_slide_04": {
+  "kind": "fb",
+  "archetype": "comparison",
+  "tip": {
+   "m": {
+    "label": "069",
+    "vis": 162640,
+    "bbox": [
+     477,
+     0,
+     905,
+     380
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.001,
+    "edge": true
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793272675__fb__carousel_slide_06": {
+  "kind": "fb",
+  "archetype": "immersive",
+  "tip": {
+   "c": {
+    "label": "065",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 927,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793272675__fb__carousel_slide_07": {
+  "kind": "fb",
+  "archetype": "debate",
+  "tip": {
+   "m": {
+    "label": "065",
+    "vis": 3714,
+    "bbox": [
+     663,
+     483,
+     748,
+     527
+    ],
+    "glyph_share": 0.0067,
+    "other_share": 0.007,
+    "aspect_ratio": 1.002,
+    "edge": false
+   },
+   "c": {
+    "label": "061",
+    "vis": 6835,
+    "bbox": [
+     167,
+     236,
+     1307,
+     1092
+    ],
+    "glyph_share": 0.5093,
+    "other_share": 0.9892,
+    "aspect_ratio": 0.901,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 927,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793474843__fb__carousel_slide_01": {
+  "kind": "fb",
+  "archetype": "cover",
+  "tip": {
+   "c": {
+    "label": "069",
+    "vis": 1779,
+    "bbox": [
+     657,
+     1286,
+     1229,
+     1380
+    ],
+    "glyph_share": 0.3721,
+    "other_share": 0.967,
+    "aspect_ratio": 5.407,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 927,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.16
+ },
+ "1793474843__fb__carousel_slide_02": {
+  "kind": "fb",
+  "archetype": "immersive",
+  "tip": {
+   "m": {
+    "label": "069",
+    "vis": 428198,
+    "bbox": [
+     327,
+     185,
+     1019,
+     800
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.0,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 927,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793474843__fb__carousel_slide_03": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "tip": {
+   "c": {
+    "label": "066",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 747,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ },
+ "1793474843__fb__carousel_slide_04": {
+  "kind": "fb",
+  "archetype": "immersive",
+  "tip": {
+   "m": {
+    "label": "066",
+    "vis": 112632,
+    "bbox": [
+     670,
+     364,
+     1031,
+     676
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.998,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 927,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": null
+ }
+}

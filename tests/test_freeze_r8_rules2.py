@@ -20,7 +20,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw
 
-from src import brand, brand_system, end_card, heading, multi_format, then_now, typography
+from src import brand, brand_system, end_card, heading, multi_format, typography
 from src import video_composer as vc
 from src.brand_system import GATES, tok
 
@@ -122,8 +122,10 @@ def test_a_kicker_forced_off_its_ground_falls_back_and_says_so():
     assert getattr(multi_format._render_state, "kicker_step", None) is None   # restored on exit
 
 
-# The guard: every renderer that draws a SET of overlay labels plans it through the set planner.
-SET_RENDERERS = [(then_now.render, "plan_label_set"), (end_card.frames, "plan_label_set"),
+# The guard: every renderer that draws a SET of overlay labels plans it through the set planner. Restated 2026-12-01
+# (layout c8 r8, lander ruling on round 7): then_now.render sets its markers on the divider band's INK by construction
+# (no overlay label set to plan); its guards are tests/test_layout_c8_r7.py and _r8.py.
+SET_RENDERERS = [(end_card.frames, "plan_label_set"),
                  (multi_format.MultiFormatGenerator.generate_carousel_sequence, "deck_kicker_step"),
                  (multi_format.MultiFormatGenerator.generate_story_sequence, "deck_kicker_step"),
                  (multi_format.redraw_carousel_slide, "kicker_set"), (multi_format.redraw_story_frame, "kicker_set")]

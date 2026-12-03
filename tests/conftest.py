@@ -9,6 +9,10 @@ sys.path.insert(0, str(ROOT))
 
 from src import audio_engine  # noqa: E402
 from src.db import PipelineDatabase  # noqa: E402
+from tests import tracked_writes
+
+# QF-111: no code a test runs may write a path the release owns (tests/tracked_writes.py); installed before any test.
+_TRACKED_GUARD = tracked_writes.install()
 
 CURATED = ROOT / "data" / "scripts" / "derinkuyu_underground_city.json"
 
@@ -311,6 +315,35 @@ def no_repo_writes(monkeypatch, tmp_path_factory):
     if music.LIBRARY.exists():
         library.write_bytes(music.LIBRARY.read_bytes())
     monkeypatch.setattr(music, "LIBRARY", library)
+    # QF-111: this host's own copies of tracked files (src/host_state.py): never the developer's data/host/.
+    monkeypatch.setattr("src.config.HOST_STATE_DIR", sandbox / "host")
+
+
+@pytest.fixture(autouse=True)
+def tracked_tree_untouched():
+    """QF-111: a test fails when the code it ran wrote, replaced or deleted a path the release owns: a tracked file,
+    or any path in the checkout git does not ignore (the write itself is refused, so the tree stays as it was).
+    Runtime state belongs in gitignored places (src/host_state.py, the DB)."""
+    _TRACKED_GUARD.take()
+    yield
+    found = _TRACKED_GUARD.take()
+    assert not found, "release-owned paths written by the code under test (QF-111):\n" + "\n".join(found)
+
+
+def pytest_sessionstart(session):
+    if not hasattr(session.config, "workerinput"):   # the controller (or a run without xdist), once
+        session.config._tracked_tree_before = tracked_writes.tree_state()
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """QF-111: a child process a test started (a script) is outside the audit hook: the checkout's tracked and
+    not-ignored files must be as the session found them, or the run fails with the files named."""
+    if hasattr(session.config, "workerinput") or not hasattr(session.config, "_tracked_tree_before"):
+        return
+    changed = tracked_writes.changed_since(session.config._tracked_tree_before, tracked_writes.tree_state())
+    if changed:
+        sys.stderr.write("\nQF-111: the test run changed release-owned files: " + ", ".join(changed) + "\n")
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 @pytest.fixture(autouse=True)
@@ -329,6 +362,9 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "scale_evidence_checked: render_scale without evidence withholds the derived "
                             "figure, as in production (freeze c7 M4)")
     config.addinivalue_line("markers", "real_unesco: the test reads the real downloaded UNESCO site list (read only)")
+    config.addinivalue_line("markers", "cycle7_captions: the test pins the cycle 1-7 caption builder (cycle7_captions)")
+    config.addinivalue_line("markers", "cycle6_masthead: the test pins the cycle-6 per-post wordmark chooser")
+    config.addinivalue_line("markers", "cycle6_badge: the test pins the cycle-6 two-line top-right badge form")
 
 
 @pytest.fixture(autouse=True)
@@ -432,3 +468,61 @@ def plate_form_base(monkeypatch):
     block family is the default; a test pinning the integration-5 bands, hook plate or myth panel (base, kept for
     measurement and rollback) selects base explicitly; the block's own rules are pinned in tests/test_plate_form_c6.py."""
     monkeypatch.setenv("RR_PLATE_FORM", "base")
+
+
+@pytest.fixture(autouse=True)
+def cycle7_captions(request, monkeypatch):
+    """Freeze cycle 8, captype (operator decision 2026-12-01, redesign by construction): the 9:16 and 16:9 caption
+    bursts are built phrases first (src/caption_construct.py; its guards: tests/test_captype_c8_captions_2026_12_01.py).
+    A test marked `cycle7_captions` pins the cycle 1-7 builder and its repair passes, which stay in the code as the
+    measured alternative (video_composer.CAPTION_PHRASE_FIRST = False): the pin runs against that builder, unchanged."""
+    if request.node.get_closest_marker("cycle7_captions") is None:
+        yield
+        return
+    from src import video_composer
+    monkeypatch.setattr(video_composer, "CAPTION_PHRASE_FIRST", False)
+    video_composer._reel_caches_clear()
+    yield
+    video_composer._reel_caches_clear()
+
+
+@pytest.fixture(autouse=True)
+def cycle6_masthead(request, monkeypatch):
+    """Freeze cycle 8, captype item 3 (brief: one wordmark form per surface type, by rule; masthead.WORDMARK_FORMS). A
+    test marked `cycle6_masthead` pins the cycle-6 per-post chooser (stacked where the title row needs it), kept as the
+    measured alternative (masthead.WORDMARK_FORM_BY_TYPE = False); it runs against that chooser unchanged."""
+    if request.node.get_closest_marker("cycle6_masthead") is not None:
+        from src import masthead
+        monkeypatch.setattr(masthead, "WORDMARK_FORM_BY_TYPE", False)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def cycle6_badge(request, monkeypatch):
+    """Freeze cycle 8, captype item 3 (brief: the AI badge is one form per format; video_composer.BADGE_FORM_RULE). A
+    test marked `cycle6_badge` pins the cycle-6 two-line top-right form, kept as the measured alternative
+    (video_composer.BADGE_ONE_FORM = False)."""
+    if request.node.get_closest_marker("cycle6_badge") is not None:
+        from src import video_composer
+        monkeypatch.setattr(video_composer, "BADGE_ONE_FORM", False)
+    yield
+
+
+@pytest.fixture
+def trusted_subject(monkeypatch):
+    """Layout c8 round 9 (lander ruling on the re-review: the test-only zone switches removed): `use(surface)` gives
+    every photograph a REVIEWED subject region clear of that surface's copy, so the shipped path draws the full-bleed
+    layout (subject_region.trusted, the region clear of the stack, the text block and the credit). "slide": a band
+    across the picture's top, over the carousel's foot stack; "story": a band under the Story's top text block and over
+    its foot credit; "youtube": the frame's right third, clear of the type column. `box` overrides it (0-1)."""
+    from src import subject_region as sr
+    boxes = {"slide": (0.40, 0.03, 0.60, 0.12), "story": (0.40, 0.66, 0.60, 0.74), "youtube": (0.72, 0.30, 0.95, 0.70)}
+
+    def use(surface: str = "slide", box=None):
+        rec = {"box": list(box or boxes[surface]), "source": "reviewed", "confidence": 1.0, "version": sr.VERSION,
+               "method": sr.METHOD}
+        monkeypatch.setattr(sr, "region", lambda path: dict(rec))
+        sr.clear_cache()
+        return {"focus_box": list(rec["box"]), "sha256": "", "reviewed": "test", "source": "reviewed"}
+    yield use
+    sr.clear_cache()

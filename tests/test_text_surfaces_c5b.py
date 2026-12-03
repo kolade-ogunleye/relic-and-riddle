@@ -83,10 +83,11 @@ def test_myth_card_line_ends_are_on_the_design_record(size, richat_sheet):
         assert left(lines) <= recorded(rec.get("line_faults"), lines), (field, lines)
     if size == TALL:
         # panel 6 TEXT-01: IMPACT THEORY / DISPROVED WHEN / ...: the 9:16 myth card had no record of it at all
+        # freeze cycle 8 (captype item 2, brief: card titles and myth facts never end a line on a conjunction, 2026-12-01): 
+        # the fact now sets in the box column at 72 px with no line ending on WHEN (was DISPROVED WHEN at 76, recorded)
         fact = field_lines(plan, "fact")
-        assert any(ln.split()[-1] == "WHEN" for ln in fact[:-1]), fact
-        assert line_policy.FUNCTION_END in recorded(rec["line_faults"], fact)
-        assert plan.meta["anchors"]["px"] >= 76             # the fact's floor holds: no size under it for a line end
+        assert not any(ln.split()[-1] == "WHEN" for ln in fact[:-1]), fact
+        assert plan.meta["anchors"]["px"] >= 72
 
 
 @pytest.fixture(scope="module")

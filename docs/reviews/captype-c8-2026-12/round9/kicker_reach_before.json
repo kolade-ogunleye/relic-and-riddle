@@ -1,0 +1,65 @@
+{
+ "calls": [
+  {
+   "text": "DESERT ANOMALY",
+   "width": 904,
+   "size": null
+  },
+  {
+   "text": "DESERT ANOMALY",
+   "width": 904,
+   "size": null
+  },
+  {
+   "text": "NOBODY BUILT IT",
+   "width": 904,
+   "size": null
+  },
+  {
+   "text": "NOBODY BUILT IT",
+   "width": 904,
+   "size": null
+  }
+ ],
+ "renders": [
+  {
+   "copy": {
+    "line1": "SAHARA EYE",
+    "line2": "THE EYE OF THE GREAT SAHARA DESERT",
+    "eyebrow": "DESERT ANOMALY"
+   },
+   "result": "drawn",
+   "fill_from": null,
+   "fill_dropped": {
+    "from": "eyebrow",
+    "text": "DESERT ANOMALY",
+    "reason": "the kicker does not fit the column at the feed floor"
+   },
+   "lines_dropped": [
+    "line2"
+   ]
+  },
+  {
+   "copy": {
+    "line1": "THE EYE OF THE GREAT SAHARA DESERT",
+    "line2": "SAHARA EYE",
+    "tagline": "NOBODY BUILT IT"
+   },
+   "result": "drawn",
+   "fill_from": null,
+   "fill_dropped": {
+    "from": "tagline",
+    "text": "NOBODY BUILT IT",
+    "reason": "the kicker does not fit the column at the feed floor"
+   },
+   "lines_dropped": [
+    "line1"
+   ]
+  }
+ ],
+ "wide_kicker_token": 40,
+ "cap_at_token": 28,
+ "cap_at_168": 2.45,
+ "LINE_FLOOR": 7,
+ "QUAL_PX": 96
+}

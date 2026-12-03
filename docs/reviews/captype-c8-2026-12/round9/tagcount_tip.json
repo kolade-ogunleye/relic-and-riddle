@@ -1,0 +1,542 @@
+{
+ "run_amber_room_heist_1792781224": {
+  "tagline_in_copy": "DID IT SURVIVE 1944?",
+  "calls": [
+   {
+    "text": "DID IT SURVIVE 1944?",
+    "drawn": [
+     "DID IT SURVIVE 1944?"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_amber_room_heist_1792801257": {
+  "tagline_in_copy": "STOLEN IN 36 HOURS",
+  "calls": [
+   {
+    "text": "STOLEN IN 36 HOURS",
+    "drawn": [
+     "STOLEN IN 36 HOURS"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_damascus_steel_nanotubes_1792732472_short": {
+  "tagline_in_copy": "FORGED IN DAMASCUS",
+  "calls": [
+   {
+    "text": "FORGED IN DAMASCUS",
+    "drawn": [
+     "FORGED IN DAMASCUS"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_greek_fire_siphon_1792735284_short": {
+  "tagline_in_copy": "BYZANTINE GREEK FIRE",
+  "calls": [
+   {
+    "text": "BYZANTINE GREEK FIRE",
+    "drawn": [
+     "BYZANTINE GREEK FIRE"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_kailasa_temple_monolith_1792524470": {
+  "tagline_in_copy": "ELLORA CAVE 16",
+  "calls": [
+   {
+    "text": "ELLORA CAVE 16",
+    "drawn": [
+     "ELLORA CAVE 16"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_nazca_lines_runway_paradox_1793247464": {
+  "tagline_in_copy": "GROUND LEVEL GENIUS",
+  "calls": [
+   {
+    "text": "GROUND LEVEL GENIUS",
+    "drawn": [
+     "GROUND LEVEL GENIUS"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_nazca_lines_runway_paradox_1793262388": {
+  "tagline_in_copy": "GROUND LEVEL GENIUS",
+  "calls": [
+   {
+    "text": "GROUND LEVEL GENIUS",
+    "drawn": [
+     "GROUND LEVEL GENIUS"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_odessa_catacombs_1792970549": {
+  "tagline_in_copy": "WARTIME RESISTANCE",
+  "calls": [
+   {
+    "text": "WARTIME RESISTANCE",
+    "drawn": [
+     "WARTIME RESISTANCE"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_odessa_catacombs_1793100750": {
+  "tagline_in_copy": "WARTIME RESISTANCE",
+  "calls": [
+   {
+    "text": "WARTIME RESISTANCE",
+    "drawn": [
+     "WARTIME RESISTANCE"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_richat_structure_sahara_eye_1792737039_short": {
+  "tagline_in_copy": "NOT AN IMPACT CRATER",
+  "calls": [
+   {
+    "text": "NOT AN IMPACT CRATER",
+    "drawn": [
+     "NOT AN IMPACT CRATER"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_richat_structure_sahara_eye_1793272675": {
+  "tagline_in_copy": "CARVED BY NATURE",
+  "calls": [
+   {
+    "text": "CARVED BY NATURE",
+    "drawn": [
+     "CARVED BY NATURE"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_richat_structure_sahara_eye_1793474473": {
+  "tagline_in_copy": "VOLCANO OR IMPACT?",
+  "calls": [
+   {
+    "text": "VOLCANO OR IMPACT?",
+    "drawn": [
+     "VOLCANO OR IMPACT?"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_richat_structure_sahara_eye_1796046522": {
+  "tagline_in_copy": "HOW DID IT FORM?",
+  "calls": [
+   {
+    "text": "HOW DID IT FORM?",
+    "drawn": [
+     "HOW DID IT FORM?"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_roman_self_healing_concrete_1793163918": {
+  "tagline_in_copy": "The Secret of Rome",
+  "calls": [
+   {
+    "text": "THE SECRET OF ROME",
+    "drawn": [
+     "THE SECRET OF ROME"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_singing_colossi_of_memnon_1792952878": {
+  "tagline_in_copy": "VOICE OF THE DESERT",
+  "calls": [
+   {
+    "text": "VOICE OF THE DESERT",
+    "drawn": [
+     "VOICE OF THE DESERT"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_tunguska_event_1908_1792930600": {
+  "tagline_in_copy": "WHAT EXPLODED ABOVE?",
+  "calls": [
+   {
+    "text": "WHAT EXPLODED ABOVE?",
+    "drawn": [
+     "WHAT EXPLODED ABOVE?"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_unfinished_obelisk_aswan_1792993374": {
+  "tagline_in_copy": "TRAPPED IN BEDROCK",
+  "calls": [
+   {
+    "text": "TRAPPED IN BEDROCK",
+    "drawn": [
+     "TRAPPED IN BEDROCK"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_voynich_manuscript_1792965308": {
+  "tagline_in_copy": "UNREAD FOR CENTURIES",
+  "calls": [
+   {
+    "text": "UNREAD FOR CENTURIES",
+    "drawn": [
+     "UNREAD FOR CENTURIES"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_amber_room_heist_1792790550": {
+  "tagline_in_copy": "VANISHED IN 1944",
+  "calls": [
+   {
+    "text": "VANISHED IN 1944",
+    "drawn": [
+     "VANISHED IN 1944"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_amber_room_heist_1792805842": {
+  "tagline_in_copy": "DISMANTLED IN 36 HOURS",
+  "calls": [
+   {
+    "text": "DISMANTLED IN 36 HOURS",
+    "drawn": [
+     "DISMANTLED IN 36 HOURS"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_gol_gumbaz_whispering_gallery_1793278143": {
+  "tagline_in_copy": "BUILT WITHOUT RINGS",
+  "calls": [
+   {
+    "text": "BUILT WITHOUT RINGS",
+    "drawn": [
+     "BUILT WITHOUT RINGS"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_hal_saflieni_hypogeum_1792949304": {
+  "tagline_in_copy": "7,000 RESTING SOULS",
+  "calls": [
+   {
+    "text": "ABOUT 7,000 RESTING SOULS",
+    "drawn": [
+     "ABOUT 7,000 RESTING SOULS"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_nazca_lines_runway_paradox_1792961797": {
+  "tagline_in_copy": "PERU'S VAST DESERT",
+  "calls": [
+   {
+    "text": "PERU’S VAST DESERT",
+    "drawn": [
+     "PERU’S VAST DESERT"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_nazca_lines_runway_paradox_1793251266": {
+  "tagline_in_copy": "GROUND LEVEL GENIUS",
+  "calls": [
+   {
+    "text": "GROUND LEVEL GENIUS",
+    "drawn": [
+     "GROUND LEVEL GENIUS"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_nazca_lines_runway_paradox_1793267092": {
+  "tagline_in_copy": "GROUND LEVEL GENIUS",
+  "calls": [
+   {
+    "text": "GROUND LEVEL GENIUS",
+    "drawn": [
+     "GROUND LEVEL GENIUS"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_odessa_catacombs_1793098390": {
+  "tagline_in_copy": "WARTIME RESISTANCE",
+  "calls": [
+   {
+    "text": "WARTIME RESISTANCE",
+    "drawn": [
+     "WARTIME RESISTANCE"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_odessa_catacombs_1793159709": {
+  "tagline_in_copy": "WARTIME RESISTANCE",
+  "calls": [
+   {
+    "text": "WARTIME RESISTANCE",
+    "drawn": [
+     "WARTIME RESISTANCE"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_richat_structure_sahara_eye_1792778206": {
+  "tagline_in_copy": "MAURITANIA'S RINGS",
+  "calls": [
+   {
+    "text": "MAURITANIA’S RINGS",
+    "drawn": [
+     "MAURITANIA’S RINGS"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_richat_structure_sahara_eye_1793468053": {
+  "tagline_in_copy": "VOLCANO OR IMPACT?",
+  "calls": [
+   {
+    "text": "VOLCANO OR IMPACT?",
+    "drawn": [
+     "VOLCANO OR IMPACT?"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_richat_structure_sahara_eye_1793474843": {
+  "tagline_in_copy": "VOLCANO OR IMPACT?",
+  "calls": [
+   {
+    "text": "VOLCANO OR IMPACT?",
+    "drawn": [
+     "VOLCANO OR IMPACT?"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_roman_self_healing_concrete_1793161347": {
+  "tagline_in_copy": "The Secret of Rome",
+  "calls": [
+   {
+    "text": "THE SECRET OF ROME",
+    "drawn": [
+     "THE SECRET OF ROME"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_roman_self_healing_concrete_1795857682": {
+  "tagline_in_copy": "HOW HAS IT ENDURED?",
+  "calls": [
+   {
+    "text": "HOW HAS IT ENDURED?",
+    "drawn": [
+     "HOW HAS IT ENDURED?"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_trepanation_miracle_1792995462": {
+  "tagline_in_copy": "SURVIVING CRANIOTOMY",
+  "calls": [
+   {
+    "text": "SURVIVING CRANIOTOMY",
+    "drawn": [
+     "SURVIVING CRANIOTOMY"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_unfinished_obelisk_aswan_1792985912": {
+  "tagline_in_copy": "NEVER ERECTED",
+  "calls": [
+   {
+    "text": "NEVER ERECTED",
+    "drawn": [
+     "NEVER ERECTED"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_unfinished_obelisk_aswan_1793056896": {
+  "tagline_in_copy": "WHY EGYPT WALKED AWAY",
+  "calls": [
+   {
+    "text": "WHY EGYPT WALKED AWAY",
+    "drawn": [
+     "WHY EGYPT WALKED AWAY"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ },
+ "run_wieliczka_salt_mine_1792974672": {
+  "tagline_in_copy": "327 METERS DOWN",
+  "calls": [
+   {
+    "text": "MASSIVE LABYRINTH",
+    "drawn": [
+     "MASSIVE LABYRINTH"
+    ],
+    "size": 40,
+    "short": false,
+    "width": 912
+   }
+  ],
+  "error": null
+ }
+}

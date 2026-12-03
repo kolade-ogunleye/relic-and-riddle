@@ -1,0 +1,22 @@
+## base 61508402 default -> tip 4d89924e default
+changed gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_01: edge 747.0->900.0 run 40->40 w 542->542 ln 1->1 | run 174->174 w 1196->1196 ln 2->2 | run 47->47 w 739->739 ln 3->3
+changed gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_03: edge 747.0->900.0 run 33->33 w 776->776 ln 1->1 | run 160->160 w 648->648 ln 2->2 | run 47->47 w 752->752 ln 3->3
+changed gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_04: edge 747.0->900.0 run 33->33 w 776->776 ln 1->1 | run 160->160 w 1073->1073 ln 2->2 | run 47->47 w 814->814 ln 3->3
+changed gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_05: edge 747.0->900.0 run 33->33 w 776->776 ln 1->1 | run 160->160 w 859->859 ln 2->2 | run 47->47 w 783->783 ln 3->3
+changed gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_06: edge 747.0->900.0 run 33->33 w 776->776 ln 1->1 | run 160->160 w 776->776 ln 2->2 | run 47->47 w 895->895 ln 3->3
+changed nazca_lines_runway_paradox_1793247464__fb_carousel_slide_01: edge 747.0->900.0 run 40->40 w 542->542 ln 1->1 | run 174->174 w 876->876 ln 2->2 | run 47->47 w 728->728 ln 3->3
+changed nazca_lines_runway_paradox_1793247464__fb_carousel_slide_02: edge 927.0->900.0 run 33->33 w 623->623 ln 1->1 | run 130->130 w 691->691 ln 2->2 | run 47->47 w 805->805 ln 3->3
+changed nazca_lines_runway_paradox_1793247464__fb_carousel_slide_03: edge 747.0->900.0 run 33->33 w 623->623 ln 1->1 | run 144->144 w 774->774 ln 2->2 | run 47->47 w 793->793 ln 3->3
+changed nazca_lines_runway_paradox_1793247464__fb_carousel_slide_04: edge 927.0->1080.0 run 33->33 w 623->623 ln 1->1 | run 144->144 w 1134->1134 ln 1->1 | run 47->47 w 758->758 ln 3->3
+changed nazca_lines_runway_paradox_1793247464__fb_carousel_slide_05: edge 747.0->1080.0 run 33->33 w 623->623 ln 1->1 | run 144->144 w 1127->1127 ln 1->1 | run 47->47 w 721->721 ln 3->3
+changed nazca_lines_runway_paradox_1793251266__fb_carousel_slide_01: edge 747.0->900.0 run 40->40 w 542->542 ln 1->1 | run 174->174 w 876->876 ln 2->2 | run 47->47 w 728->728 ln 3->3
+changed nazca_lines_runway_paradox_1793251266__fb_carousel_slide_02: edge 927.0->900.0 run 33->33 w 623->623 ln 1->1 | run 130->130 w 691->691 ln 2->2 | run 47->47 w 805->805 ln 3->3
+changed nazca_lines_runway_paradox_1793251266__fb_carousel_slide_03: edge 747.0->900.0 run 33->33 w 623->623 ln 1->1 | run 144->144 w 774->774 ln 2->2 | run 47->47 w 793->793 ln 3->3
+changed nazca_lines_runway_paradox_1793251266__fb_carousel_slide_04: edge 927.0->1080.0 run 33->33 w 623->623 ln 1->1 | run 144->144 w 1134->1134 ln 1->1 | run 47->47 w 758->758 ln 3->3
+changed nazca_lines_runway_paradox_1793251266__fb_carousel_slide_05: edge 747.0->1080.0 run 33->33 w 623->623 ln 1->1 | run 144->144 w 1127->1127 ln 1->1 | run 47->47 w 721->721 ln 3->3
+changed richat_structure_sahara_eye_1793272675__fb_carousel_slide_01: edge 747.0->900.0 run 40->40 w 542->542 ln 1->1 | run 174->174 w 1108->1108 ln 2->2 | run 47->47 w 786->786 ln 3->3
+changed richat_structure_sahara_eye_1793272675__fb_carousel_slide_03: edge 747.0->900.0 run 33->33 w 796->796 ln 1->1 | run 160->160 w 1050->1050 ln 2->2 | run 47->47 w 691->691 ln 3->3
+changed richat_structure_sahara_eye_1793272675__fb_carousel_slide_04: edge 747.0->900.0 run 33->33 w 796->796 ln 1->1 | run 160->160 w 734->734 ln 2->2 | run 47->47 w 810->810 ln 3->3
+changed richat_structure_sahara_eye_1793272675__fb_carousel_slide_06: edge 927.0->1080.0 run 33->33 w 796->796 ln 1->1 | run 160->160 w 1159->1159 ln 1->1 | run 47->47 w 821->821 ln 3->3
+fb: slides 25, smaller 0, box-count mismatch 0
+ig: slides 25, smaller 0, box-count mismatch 0

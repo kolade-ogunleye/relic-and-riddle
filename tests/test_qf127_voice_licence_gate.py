@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from src import config
+from src import config, voice_licence
 from src.audio_engine import AudioEngine, NoLicensedVoice
 
 WORDS = [{"word": "Hi", "start": 0.0, "dur": 0.3}]
@@ -718,13 +718,13 @@ def test_the_subscription_call_gives_the_plan_and_status_as_the_table_reads_them
         raise_for_status=lambda: None, json=lambda: dict(answer)))
     quota = eng.voice_quota()
     assert (quota["tier"], quota.get("status"), quota["used"], quota["limit"]) == ("creator", "active", 10, 100)
-    assert eng.eleven_licensed()
+    assert voice_licence.elevenlabs_licence(eng.voice_quota())[0]
     for status in ("trialing", "past_due", "free", None):          # None: an answer with no status is not a paid state
         answer["status"] = status
-        assert not eng.eleven_licensed()
+        assert not voice_licence.elevenlabs_licence(eng.voice_quota())[0]
     assert eng.voice_quota()["status"] == "not reported"
     answer.update(tier="free", status="free")
-    assert not eng.eleven_licensed()
+    assert not voice_licence.elevenlabs_licence(eng.voice_quota())[0]
 
 
 # ---------------------------------------------------------------- VOICE_REQUIRE_LICENSED=false is never silent
@@ -881,7 +881,9 @@ def test_a_dry_run_started_with_require_live_accepts_an_azure_free_tier_key(monk
     """Review 1, blocking 4: the bot starts every worker with --require-live, dry runs included."""
     live_settings(monkeypatch)                                  # an Azure key on F0, no ElevenLabs
     monkeypatch.setattr("src.ops.requests.post", lambda url, **kw: SimpleNamespace(status_code=200, ok=True, json=dict))
-    monkeypatch.setattr("src.ops.requests.get", lambda url, **kw: SimpleNamespace(status_code=200, ok=True, json=dict))
+    # every GET answers 200; Upload-Post's with a profile (QF-77 probes it)
+    monkeypatch.setattr("src.ops.requests.get", lambda url, **kw: SimpleNamespace(status_code=200, ok=True,
+                                                                                json=lambda: {"profile": {}}))
     checker = health_checker(monkeypatch)
     try:
         dry = checker.run_all(require_live=True, dry_run=True)

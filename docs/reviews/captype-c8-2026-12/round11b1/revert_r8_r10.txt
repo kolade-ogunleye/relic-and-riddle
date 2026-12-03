@@ -1,0 +1,4 @@
+R8 (configure check removed): 1 failed, 7 passed in 53.72s
+    FAILED tests/test_captype_c8_r11b.py::test_r8_the_accent_bar_is_a_configure_check_for_every_brand
+R10 (pointer lead back to 96 px): 1 failed, 7 passed in 17.06s
+    FAILED tests/test_captype_c8_r11b.py::test_r10_the_pointer_room_is_built_from_its_drawn_token

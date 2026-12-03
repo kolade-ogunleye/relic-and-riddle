@@ -94,15 +94,6 @@ REAP_GRACE_SECONDS = 30     # a run that has just ended is left to its own proce
 INTERRUPTED_ERROR = "Interrupted: the process making it ended (crash or stop) before it finished."
 # Replies that replace the card they came from (text only).
 EDIT_IN_PLACE = {"uadd", "tadd", "simpub", "rsn", "impok", "impno", "imprev"}
-TOASTS = {"imgok": "✅ Storyboard Approved!", "imgcancel": "✖ Cancelled", "mcancel": "✖ Cancelled",
-          "mnext": "⏭ Next Track", "uadd": "✅ Added to Queue",
-          "tadd": "✅ Added to Queue", "uskip": "✖ Skipped", "tskip": "✖ Skipped", "mdel": "🗑 Track Removed",
-          "mkeep": "✅ Track Kept", "qbump": "🚀 Bumped to #1", "qdrop": "🗑 Topic Dropped", "qrefresh": "🔄 Refreshed",
-          "qrender": "⚡ Run started", "qdoc": "🎬 Reel + documentary started", "cov": "📌 Cover Selected", "cstat": "📊 Status", "cprog": "⚡ Progress",
-          "caudit": "🛡️ Activity log", "ccov": "🎨 Covers", "cprop": "💡 Ideas", "cdisc": "🏛️ Discoveries",
-          "cmusic": "🎵 Music", "cpause": "⏸️ Paused", "cresume": "▶️ Resumed", "cdash": "🏛️ Dashboard",
-          "simpub": "🧪 Simulated", "rsn": "📝 Noted", "impok": "✅ Done", "impno": "✖ Declined",
-          "imprev": "↩ Reverted", "creviews": "🎬 Reviews", "cimprove": "🧭 Improvement", "cideas": "💡 Ideas", "canalytics": "📈 Audience"}
 
 # Plain names for jobs in /jobs and progress panels (never the internal button name).
 JOB_TITLES = {"ccar": "Carousel preview", "fetchimages": "Fetching images", "filmfind": "Finding archive film", "mfetch": "Finding documentary music", "caccounts": "Checking accounts",
@@ -171,7 +162,6 @@ class V2CardUnavailable(ValueError):
     stand-in value (UI-02)."""
 
 
-V2_VOICE_NAMES = {"azure": "Azure Speech", "elevenlabs": "ElevenLabs"}
 # The run's notes the live card lists (_card_text), shown on the V2 card under its findings
 V2_NOTE_KEYS = ("scene_plan_note", "topic_origin_note", "fact_sheet_note", "hook_signal_note", "payoff_note",
                 "picture_lines_note", "voice_note", "music_note", "motion_note", "graphics_note",
@@ -774,7 +764,7 @@ def _with_publish_lines(card: str, posted: dict[str, Any], limit: int, reserve: 
       one message under telegram_pages.PAGE_ABOVE; the decided card, rebuilt with its badge, has neither (its
       receipt says what was booked). A card the findings already push past that keeps them in the reply.
     - the AI-label line (QF-65a) under the title, on every card with the record: brief (the label and its first
-      reason) in the room the fit gives up for it (card_fit_limit, ai_line_room), then whole once everything
+      reason) in the room the fit gives up for it (_ai_layout, ai_line_room), then whole once everything
       else is laid out when the room left takes it; the reply under the card has it whole otherwise."""
     from .telegram_pages import PAGE_ABOVE
     also = _also_posted(posted, posted.get("copy") or {})
@@ -1253,6 +1243,10 @@ def illustration_review_items(payload: dict[str, Any], run_dir: Path) -> list[li
                 f"Reference for beat {e(str(g.get('beat')))}: {e(str(r.get('title') or '')[:300])} "
                 f"({e(str(r.get('licence') or '?'))}" + (f", {e(str(r['url'])[:300])}" if r.get("url") else "") + ")")})
     return [items[i:i + 10] for i in range(0, len(items), 10)]
+
+# QF-70: the production worker's wait on a review handed to the daemon before the daily run (wait_for_decision)
+HANDED_OFF = "handed_off"
+
 
 class TelegramApprovalBot:
     def __init__(
@@ -2178,14 +2172,6 @@ class TelegramApprovalBot:
         return on_page(laid), fit_limit
 
     @staticmethod
-    def card_fit_limit(script_payload: dict[str, Any], run_id: str, release: dict[str, Any] | None = None,
-                       reserve: int = 0) -> int:
-        """The room the card's narration, captions and findings are fitted in (_ai_layout): the page limit, or,
-        when the brief AI-label line (QF-65a) would change what else the card shows, what the card would fill
-        less the line's room (or, when that would cost what QF-42 keeps, the room left under the page cap)."""
-        return TelegramApprovalBot._ai_layout(script_payload, run_id, release, reserve)[1]
-
-    @staticmethod
     def _fitted_card(script_payload: dict[str, Any], run_id: str, release: dict[str, Any] | None, limit: int) -> str:
         """The card in `limit`, fitted as QF-42 fits it. What else Approve posts and the slot it books are laid out
         afterwards, in the room this leaves (_with_publish_lines), so they cost the narration, the captions and the
@@ -2337,6 +2323,10 @@ class TelegramApprovalBot:
             text += "\n" + html.escape(voice_flag)
         elif script_payload.get("voice_note"):
             text += "\n" + _format_note(script_payload["voice_note"])
+        from .provider_watch import voice_change_line
+        voice_change = voice_change_line(script_payload.get("voice_provider_review"))
+        if voice_change:   # QF-77: its own line, shown whatever the voice line above says
+            text += "\n" + _format_note(voice_change)
         if script_payload.get("music_note"):
             text += "\n" + _format_note(script_payload["music_note"])
         if script_payload.get("motion_note"):
@@ -2922,6 +2912,10 @@ class TelegramApprovalBot:
                   and not (voice_flag and k == "voice_note")]   # the saved note still says "Commercially Licensed"
         if voice_flag:   # said among the findings, not only in the details row
             found.append(voice_flag)
+        from .provider_watch import voice_change_line, voice_name
+        voice_change = voice_change_line(payload.get("voice_provider_review"))
+        if voice_change:   # QF-77: the narrator changed since the last post, whatever the voice note says
+            found.append(voice_change)
         if found:
             blocks.append({"type": "details", "summary": f"🔎 Findings and notes · {len(found)}",
                            "blocks": [{"type": "list", "items": [{"blocks": [{"type": "paragraph", "text": f}]}
@@ -2951,7 +2945,7 @@ class TelegramApprovalBot:
             details.append(row("Written by", origin_label(str(payload["origin"]))))
         voice = _run_json(run_dir, "voice.json")
         if voice.get("provider"):
-            details.append(row("Voice", f"{V2_VOICE_NAMES.get(voice['provider'], voice['provider'])} · "
+            details.append(row("Voice", f"{voice_name(voice['provider'])} · "
                                         + ("licensed" if record_licensed(voice) else
                                            NOT_LICENSED if voice.get("licensed") else "not licensed")))
         music = str(_run_json(run_dir, "music_selection.json").get("credit") or "")
@@ -3073,13 +3067,15 @@ class TelegramApprovalBot:
             rev_tid = config.TELEGRAM_TOPICS.get("reviews") if (config.TELEGRAM_CARDS_V2 and hasattr(config, "TELEGRAM_TOPICS")) else None
             if len(media) == 1:
                 kind = media[0]["type"]
-                send_data = {"chat_id": self.chat_id, "caption": media[0].get("caption", ""), "parse_mode": "HTML"}
+                # Silent (QF-71): the review card itself is what rings, once, not each album before it
+                send_data = {"chat_id": self.chat_id, "caption": media[0].get("caption", ""), "parse_mode": "HTML",
+                             "disable_notification": "true"}
                 if rev_tid:
                     send_data["message_thread_id"] = rev_tid
                 sent = self._api("send" + kind.capitalize(), timeout=300, files={kind: files["f0"]},
                                  data=send_data)
             else:
-                send_data = {"chat_id": self.chat_id, "media": json.dumps(media)}
+                send_data = {"chat_id": self.chat_id, "media": json.dumps(media), "disable_notification": "true"}
                 if rev_tid:
                     send_data["message_thread_id"] = rev_tid
                 sent = self._api("sendMediaGroup", timeout=300, files=files,
@@ -3213,7 +3209,7 @@ class TelegramApprovalBot:
                 ai = "" if (ai in card_text or CARD_LIST_MORE in card_text) else ai
                 slot = "\n".join(x for x in (slot, ai) if x)
                 for n, text in enumerate(detail_messages(full) or ([""] if slot else []), 1):
-                    detail_data = {"chat_id": self.chat_id, "parse_mode": "HTML",
+                    detail_data = {"chat_id": self.chat_id, "parse_mode": "HTML", "disable_notification": "true",
                                    "text": ("📋 <b>In full</b>\n\n" + slot + ("\n" if slot and text else "")
                                             if n == 1 else "") + text,
                                    "reply_to_message_id": message_id,
@@ -3609,12 +3605,13 @@ class TelegramApprovalBot:
         that had none of its own (design §10.2); the earlier chat ignores them, as it did before.
         In Telegram V2 (TELEGRAM_CARDS_V2), routes by topic (group):
           studio (4906), needs (4907), reviews (4908), runs (4909), info (4910).
-        Only group='needs' notifies audibly; all other groups are strictly silent."""
-        if config.TELEGRAM_CARDS_V2:
-            if not group and config.RELIC_STRICT_TOPICS:
-                raise ValueError("TELEGRAM_CARDS_V2 requires explicit 'group' parameter on all notify() calls.")
-            if group != "needs":
-                silent = True  # strictly: "only Needs you rings"
+        Only a Needs-you notice rings (group or section "needs"); every other one is sent with
+        disable_notification, in either layout (QF-71: in the earlier layout every notice rang). A call that names
+        neither group nor section is silent too (operator, 2026-11-16: one rule)."""
+        if config.TELEGRAM_CARDS_V2 and not group and config.RELIC_STRICT_TOPICS:
+            raise ValueError("TELEGRAM_CARDS_V2 requires explicit 'group' parameter on all notify() calls.")
+        if "needs" not in (group, section):
+            silent = True  # strictly: "only Needs you rings"
         if transient is None:
             transient = not buttons
         if ttl_minutes is None:
@@ -3730,21 +3727,6 @@ class TelegramApprovalBot:
             from .telegram_layout import Layout
             self._layout = Layout(self)
         return self._layout
-
-    def close_layout(self) -> None:
-        """At shutdown: the panel is drawn once more (the offline notice just posted), then the renderer lease is
-        given up, so the next start renders at once instead of waiting up to 90 s for the old lease to expire."""
-        layout = getattr(self, "_layout", None)
-        if layout is None or not config.TELEGRAM_CLEAN_CHAT:
-            return
-        try:
-            layout.halt()
-            if layout.is_renderer():
-                layout.tick(force=True)
-        except Exception as e:  # noqa: BLE001 - a shutdown never fails on the panel
-            log.warning("Could not draw the notifications panel at shutdown: %s", e)
-        finally:
-            layout.release()
 
     # ------------------------------------------------------------ the ordered re-post (UI-01f)
     def _note_update(self, update: dict[str, Any]) -> None:
@@ -3954,8 +3936,8 @@ class TelegramApprovalBot:
 
     def service_stopped(self) -> None:
         """The bot or daemon stops cleanly: said on the dashboard and in the service-state item, then the renderer
-        lease is released (the next process takes it at once), as close_layout does. The renderer thread stops
-        first, so nothing draws after the stop line; only the renderer says it (the lease)."""
+        lease is released (the next process takes it at once). The renderer thread stops first, so nothing draws
+        after the stop line; only the renderer says it (the lease)."""
         layout = self.layout
         try:
             layout.halt()
@@ -4239,8 +4221,9 @@ class TelegramApprovalBot:
                 if self.edit_message_text(int(reuse), text, buttons=buttons):
                     mid = int(reuse)
             if mid is None:
-                prog_data = {
+                prog_data = {   # a run's progress is routine: silent (QF-71)
                     "chat_id": self.chat_id,
+                    "disable_notification": "true",
                     "text": text,
                     "parse_mode": "HTML",
                     "reply_markup": json.dumps(markup),
@@ -4383,8 +4366,9 @@ class TelegramApprovalBot:
         if not success and (redraw or message_id in self._missing_messages):
             # Self-healing: if the card was purged/cleared from Telegram, recreate it!
             try:
-                heal_data = {
+                heal_data = {   # the progress card drawn again: silent, as it was (QF-71)
                     "chat_id": self.chat_id,
+                    "disable_notification": "true",
                     "text": text,
                     "parse_mode": "HTML",
                     "reply_markup": json.dumps({"inline_keyboard": format_responsive_keyboard(buttons)}),
@@ -5089,8 +5073,17 @@ class TelegramApprovalBot:
             from .telegram_state import put
             put(self.db, "timeout-notice", run_id, notice)
 
+    def _went_stale(self, run_id: str) -> bool:
+        """The review's window passed undecided: marked stale, still pending (QF-70: db.mark_review_stale); a database
+        without stale reviews records "timeout" as before. True when this call marked it."""
+        mark = getattr(self.db, "mark_review_stale", None)
+        if callable(mark):
+            return bool(mark(run_id))
+        return self.db.update_approval_decision(run_id, "timeout", decided_by="system")
+
     def cleanup_stale_approvals(self, max_age_hours: int = 26) -> int:  # past the longest review window (24 h)
-        """Sweeps any pending approvals older than max_age_hours, marks them timed out, and strips buttons."""
+        """Sweeps any pending approvals older than max_age_hours: each is marked stale (still pending, QF-70), its
+        buttons are stripped and the timeout notice offers Resend."""
         if not hasattr(self.db, "list_pending_approvals"):
             return 0
         cleaned = 0
@@ -5107,7 +5100,7 @@ class TelegramApprovalBot:
                 age_hours = (now - created).total_seconds() / 3600.0
                 if age_hours >= max_age_hours:
                     r_id = item["run_id"]
-                    if self.db.update_approval_decision(r_id, "timeout", decided_by="stale_sweeper"):
+                    if self._went_stale(r_id):
                         self.dismiss_approval_buttons(r_id)
                         cleaned += 1
                         try:  # one notice failing must not stop the sweep of the others
@@ -6318,10 +6311,23 @@ class TelegramApprovalBot:
             work, resource=f"{action}:{target}", navigation=(message_id, is_media, revision), late=late)
 
     def wait_for_decision(self, run_id: str, timeout_seconds: Optional[int] = None, poll_interval: int = 5,
-                          reminder_after: int = 1800, window: Optional[Callable[[], int]] = None) -> str:
+                          reminder_after: int = 1800, window: Optional[Callable[[], int]] = None,
+                          hand_off_at: float | None = None) -> str:
         """Returns 'approved', 'rejected', 'regenerate', or 'timeout'. Never auto-approves. One reminder
-        after `reminder_after` seconds when the window is long enough; on timeout, a Resend button."""
+        after `reminder_after` seconds when the window is long enough; on timeout, a Resend button.
+        'timeout' is this wait's outcome, never a decision (QF-70): the review stays pending and goes stale
+        (db.mark_review_stale), its render kept and its topic queued; a wait on a review already stale returns
+        'timeout' at once (a resumed wait never opens a new window on a card nobody re-sent).
+        The wait keeps the card's own window (QF-70 review 1): a wait resumed after a restart ends when the card it
+        follows closes (approvals.expires_at, which taps are checked against), and its reminder comes at the card's
+        own reminder time; it never opens a fresh window from the restart. `hand_off_at` (epoch seconds): the
+        production worker gives the wait to the daemon then if the review is still undecided (HANDED_OFF), so the
+        daily run that needs the worker's run lock is never skipped by an open review (operator, 2026-11-16)."""
         timeout_seconds = timeout_seconds or APPROVAL_TIMEOUT_SECONDS
+        stale = getattr(self.db, "review_stale", None)
+        if callable(stale) and stale(run_id):
+            decided = (self.db.get_approval(run_id) or {}).get("decision")
+            return decided if decided and decided != "pending" else "timeout"
         with self.db._conn() as conn:
             # A review an Undo reopened keeps the time the Undo gave it (UI-02); any other is narrowed to this wait
             conn.execute("UPDATE approvals SET expires_at=CASE WHEN decided_by='undone' THEN MAX(COALESCE(expires_at,0),?) "
@@ -6331,6 +6337,22 @@ class TelegramApprovalBot:
         started = time.monotonic()
         deadline = started + timeout_seconds
         reminded = timeout_seconds < reminder_after + 600  # no reminder for a short window
+        card = self.db.get_approval(run_id) or {}
+        if card.get("decided_by") != "undone":   # an Undo's own time is followed below, as before
+            try:   # the card closes when its expires_at says (a resumed wait: the card delivered before the restart)
+                deadline = min(deadline, started + float(card["expires_at"]) - time.time())
+            except (KeyError, TypeError, ValueError):
+                pass
+        try:   # its reminder is due at the card's delivery + reminder_after, not the restart's
+            delivered_at = datetime.fromisoformat(str(card.get("created_at")))
+            if delivered_at.tzinfo is None:
+                delivered_at = delivered_at.replace(tzinfo=UTC)
+            open_for = max(0.0, (datetime.now(UTC) - delivered_at).total_seconds())
+            started -= min(open_for, max(0.0, timeout_seconds))
+            if open_for >= reminder_after and open_for > 60:   # a resumed wait (a fresh one starts at delivery)
+                reminded = True   # its time passed before this wait began: said then, never twice
+        except (TypeError, ValueError):
+            pass
         offset: Optional[int] = None  # unconfirmed taps (e.g. made just before this wait) still count
         reminder: List[Any] = []  # the reminder's message, removed once the review is decided
         delivered: Optional[str] = None  # when the card was last sent: a resend restarts the window
@@ -6355,6 +6377,10 @@ class TelegramApprovalBot:
                         deadline = max(deadline, time.monotonic() + again)
                         reminded = again < reminder_after + 600
                         started = time.monotonic()
+                        with self.db._conn() as conn:   # the new card closes when this wait does (taps check it)
+                            conn.execute("UPDATE approvals SET expires_at = ? WHERE run_id = ? AND decision = 'pending' "
+                                         "AND COALESCE(decided_by, '') != 'undone'",
+                                         (time.time() + deadline - time.monotonic(), run_id))
                         for old in [m for m in reminder if type(m) is int]:  # the earlier reminder's button is stale
                             self._delete_soon(old)
                         reminder.clear()
@@ -6370,6 +6396,9 @@ class TelegramApprovalBot:
                 if approval and approval["decision"] != "pending":
                     log.info("Decision for %s: %s (by %s)", run_id, approval["decision"], approval.get("decided_by"))
                     return approval["decision"]
+                if hand_off_at is not None and time.time() >= hand_off_at:
+                    log.info("The wait on %s's review goes to the daemon before the daily run.", run_id)
+                    return HANDED_OFF
 
                 if not self.is_configured() or self.background_polling:
                     time.sleep(poll_interval)
@@ -6392,28 +6421,13 @@ class TelegramApprovalBot:
                     log.warning("Telegram polling error (will retry): %s", e)
                     time.sleep(poll_interval)
 
-            if self.db.update_approval_decision(run_id, "timeout", decided_by="system"):
-                log.warning("No decision for %s within %ss.", run_id, timeout_seconds)
+            if self._went_stale(run_id):
+                log.warning("No decision for %s within %ss; the review stays pending, marked stale.", run_id, timeout_seconds)
                 self.dismiss_approval_buttons(run_id)
                 self.timeout_notice(run_id)
                 return "timeout"
-            return (self.db.get_approval(run_id) or {}).get("decision", "timeout")
+            decided = (self.db.get_approval(run_id) or {}).get("decision", "timeout")
+            return "timeout" if decided == "pending" else decided
         finally:
             for old in [m for m in reminder if type(m) is int]:
                 self._delete_soon(old)  # each stayed after the approval, offering a dead button
-
-    def record_local_decision(self, run_id: str, decision: str) -> bool:
-        """CLI decision path. Returns False if the run already has a decision."""
-        if decision not in DECISIONS:   # never a card's pseudo-decision ("keep", "undo_approved": UI-02)
-            raise ValueError(f"Invalid decision '{decision}'")
-        if decision == "approved":  # the card's rule (send_review_card): a blocked version is not approved
-            from .release import release_problems
-            run = self.db.get_run(run_id) or {}
-            report = self._release_report(run)
-            problems = release_problems(report, dry_run=bool((report or {}).get("dry_run"))) if report else []
-            if problems:
-                raise ValueError("Release blocked, so it is not approved: " + "; ".join(problems))
-        applied = self.db.update_approval_decision(run_id, decision, decided_by="cli")
-        if applied:
-            self.dismiss_approval_buttons(run_id)
-        return applied

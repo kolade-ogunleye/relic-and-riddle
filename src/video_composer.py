@@ -64,6 +64,7 @@ from .config import (
     CAPTION_REEL_PAD_Y_EM,
     CAPTION_REEL_CLEARANCE,
     CAPTION_REEL_TEXT_WIDTH,
+    CAPTION_REEL_MEASURE,
     CAPTION_WORD_EASE_MS,
     CAPTION_PLATE_FADE_IN_MS,
     CAPTION_PLATE_FADE_OUT_MS,
@@ -576,7 +577,7 @@ def reel_render_px(fit: float) -> float:
 def reel_cap_height(fit: float) -> float:
     """The drawn cap height in px of a 9:16 caption at nominal size `fit`."""
     from .typography import get_font
-    return float(-get_font(_caption_family(), max(8, round(reel_render_px(fit)))).getbbox("H", anchor="ls")[1])
+    return float(-get_font(_caption_family(), max(8, round(reel_render_px(fit))), role='caption').getbbox("H", anchor="ls")[1])
 
 
 # The 9:16 plate's height follows the type (round 3: CAPTION_REEL_PAD_Y_EM of the cap height above and below the
@@ -591,7 +592,14 @@ REEL_PLATE_H = round(REEL_CAP_H + 2 * REEL_PAD_Y)   # one plate height per Reel
 # the width every Reel platform leaves free (safe_zones.REEL, 735 px). The pill is centred in that box, not on the
 # frame (reel_caption_centre_x): centred on the frame the organic box leaves 616 px (its right rail, 232 px, is wider
 # than its left, 113 px), which would cut every line to 560 px and form new bursts (QF-24).
-MAX_CAPTION_WIDTH = min(CAPTION_REEL_TEXT_WIDTH, _REEL_UI.box()[2] - _REEL_UI.box()[0] - 2 * REEL_PAD_X)
+_REEL_TEXT_ROOM = _REEL_UI.box()[2] - _REEL_UI.box()[0] - 2 * REEL_PAD_X   # 679 px: the Reel box less a plate pad a side
+# Freeze cycle 8 round 2 (ruling C2): config.CAPTION_REEL_MEASURE "safe_box" sets the captions on the whole box's text
+# room (the lander's B); the default keeps the reviewed 640 px (A).
+MAX_CAPTION_WIDTH = (_REEL_TEXT_ROOM if CAPTION_REEL_MEASURE == "safe_box"
+                     else min(CAPTION_REEL_TEXT_WIDTH, _REEL_TEXT_ROOM))
+if CAPTION_REEL_MEASURE not in ("reviewed", "safe_box"):
+    logging.getLogger(__name__).warning("RR_CAPTION_REEL_MEASURE=%r is neither 'reviewed' nor 'safe_box': the reviewed "
+                                        "%d px measure is used", CAPTION_REEL_MEASURE, MAX_CAPTION_WIDTH)
 
 
 def act_dissolve_transition() -> str:
@@ -1044,15 +1052,15 @@ class planning_as_writer:
         return False
 
 
-def caption_closed(word: str) -> bool:
+def caption_closed(word: str, hedges: bool = True) -> bool:
     """Whether `word` is one of the captions' closed words past NEVER_END (CAPTION_PRONOUNS, the auxiliaries of
     FUNCTION_WORDS, an auxiliary's or a pronoun's contraction). Off while planning as the writer (planning_as_writer)."""
     if getattr(_LAYOUT_ONLY, "off", False):
         return False
     core = str(word or "").strip("\"'“”‘’()[],;:.!?")
     b = _bare(core)
-    return (b in FUNCTION_WORDS or b in CAPTION_PRONOUNS or bool(_AUX_CONTRACTION.fullmatch(core))
-            or bool(_PRONOUN_CONTRACTION.fullmatch(core)))
+    return (b in FUNCTION_WORDS or b in CAPTION_PRONOUNS or (hedges and b in CAPTION_HEDGE_WORDS)
+            or bool(_AUX_CONTRACTION.fullmatch(core)) or bool(_PRONOUN_CONTRACTION.fullmatch(core)))
 
 
 def never_end_bursts(phrases) -> list[str]:
@@ -1641,7 +1649,7 @@ def _record_caption_faces(words: list[Any], font_name: str, upper: bool) -> None
     caption face itself, never refusing it. Recorded here, once per build, because those measures are cached."""
     from .font_engine import choose_face, missing_glyphs, record_glyph_event, surface
     from .typography import get_font
-    font = get_font(font_name, _LIBASS_REF_PX)
+    font = get_font(font_name, _LIBASS_REF_PX, role='caption')
     with surface("captions"):
         for w in words:
             word = w.get("word", "") if isinstance(w, dict) else str(w)
@@ -1690,7 +1698,7 @@ def _caption_line_run(words: tuple[str, ...]):
     caption face (or the bundled face that maps it whole, QF-94; else the caption face itself), LIBASS_FEATURES."""
     from .font_engine import LIBASS_FEATURES, choose_face, shape, shape_in_face
     from .typography import get_font
-    font = get_font(_caption_family(), _LIBASS_REF_PX)
+    font = get_font(_caption_family(), _LIBASS_REF_PX, role='caption')
     text = " ".join(_caption_display_text(word) for word in words)
     text = text if CAPTION_SMALL_CAPS else text.upper()
     face = choose_face(text, font)
@@ -1762,8 +1770,8 @@ def _caption_text_width(words: list[str], size: int, sc_scale: int = CAPTION_SC_
     if drawn:
         return _caption_ink_width(list(words), size, sc_scale)
     from .typography import get_font
-    f_base = get_font("Anton", max(8, round(size)))
-    f_sc = get_font("Anton", max(16, round(size * (sc_scale / 100.0))))
+    f_base = get_font("Anton", max(8, round(size)), role='caption')
+    f_sc = get_font("Anton", max(16, round(size * (sc_scale / 100.0))), role='caption')
     total = 0.0
     for wi, word in enumerate(words):
         if wi > 0:
@@ -1947,7 +1955,7 @@ def _hedge_break(shown: list[str], k: int) -> bool:
     for hedge in HEDGE_PHRASES:
         lead = k - len(hedge)
         if (0 <= lead <= LEAD_IN_MAX and tuple(toks[lead:]) == hedge and all(t in LEAD_IN_WORDS for t in toks[:lead])
-                and (len(hedge) > 1 or not never_end_end(shown[k - 1]))):
+                and (len(hedge) > 1 or not never_end_end(shown[k - 1]) or hedge_above_quantity(shown, k))):
             return True
     return False
 
@@ -1959,8 +1967,8 @@ def _line_break_defect(shown: list[str], k: int) -> bool:
     SQUARE MILES) is none."""
     if not 0 < k < len(shown):
         return False
-    if _hedge_break(shown, k):
-        return False
+    if _hedge_break(shown, k) or hedge_above_quantity(list(shown), k):
+        return False   # captype c8 round 11a: a pure one-word hedge above its quantity (AFTER NEARLY / TWO THOUSAND)
     return never_end_end(shown[k - 1]) or unit_link(shown[k - 1], shown[k])
 
 
@@ -2010,7 +2018,17 @@ def reel_line_defect(phrase: Any) -> bool:
     if layout is None:
         return False
     words = phrase.split() if isinstance(phrase, str) else phrase
-    return _line_break_defect(_phrase_words(list(words)), layout[0])
+    shown = _phrase_words(list(words))
+    # freeze cycle 8 (captype): the ruled hedge row (round 2 rule 2, lead-in follow-up 2026-11-27: WITH OVER / 13,000
+    # POUNDS, AN ESTIMATED / 720 TONS) is a legal form, so the record no longer names it a line defect
+    if _hedge_line_legal(list(shown), layout[0]):
+        return False
+    k = layout[0]
+    if hedge_above_quantity(list(shown), k):
+        return False   # captype c8 round 10: a one-word hedge above its quantity (BEEN NEARLY / ONE-THIRD LARGER)
+    if CAPTION_PHRASE_FIRST and lead_in_row_legal(list(shown), k):
+        return False   # captype c8 round 11a: a preposition above its noun phrase, both on screen (lead_in_row_legal)
+    return _line_break_defect(shown, k)
 
 
 def _two_line_structure(shown: list[str], k: int, named: set[int]) -> tuple[int, int, int]:
@@ -2225,6 +2243,10 @@ CAPTION_MISFIT_OWN_SIZE = False
 # (_capacity_pass), and the clip's size is chosen on the bursts as built for each rung (_clip_size_capacity)
 CAPTION_CAPACITY_AWARE = True
 CAPTION_EARLY_RECORD_S = 0.25   # s: a word on screen this long before it is heard is recorded (hook_whole_early)
+# Freeze cycle 8 (captype; operator decision 2026-12-01, redesign by construction): the 9:16 bursts and their rows are
+# built phrases first (src/caption_construct.py): no row fault is formed, so none is repaired. False: the cycle 1-7
+# builder and its repair passes (kept as the measured alternative and for the revert test).
+CAPTION_PHRASE_FIRST = True
 CAPTION_SIZE_AFTER_RUNS = False   # measured alternative: the size judged on the bursts after the run re-cut
 CLIP_RULE = ("one caption size per clip (lander ruling 2026-11-26): the largest ladder size at which at least "
              "nine in ten of its bursts set on their legal lines; a burst that fits one line at that size is one "
@@ -2235,7 +2257,8 @@ CLIP_FORCED_FAULTS = ("article_line_end", "keep_together_split", "figure_group_s
 
 
 def _hedge_line_legal(shown: list[str], k: int) -> bool:
-    """Lander ruling, freeze cycle 6 round 2 (rule 2; the lead-in word: follow-up 2026-11-27): a MULTI-WORD hedge, with
+    """Lander ruling, freeze cycle 6 round 2 (rule 2; the lead-in word: follow-up 2026-11-27; round 10: or its counted
+    noun): a MULTI-WORD hedge, with
     the article or preposition leading into it, alone on line 1 directly above its figure with
     its unit on line 2 is a legal form (MORE THAN / 590 SQUARE FEET, BETWEEN ROUGHLY / 41.75 METRES): the figure keeps
     its unit and the hedge stands next to it. One word alone on a line stays illegal (WITH / OVER 13,000 POUNDS)."""
@@ -2248,7 +2271,13 @@ def _hedge_line_legal(shown: list[str], k: int) -> bool:
     if any(_norm(w) not in words or _ends_clause(w) for w in shown[lead:k]) or _ends_clause(shown[0]):
         return False
     units = MEASURE_UNITS | _line_policy.UNITS
-    return any(_norm(w) in units for w in shown[k + 1:])
+    if any(_norm(w) in units for w in shown[k + 1:]):
+        return True
+    # captype c8 round 10 (re-review R2: a hedge bonds to its figure, so OF APPROXIMATELY | 7,000 can't happen): the
+    # noun the figure counts stands in for a unit (OF APPROXIMATELY / 7,000 INDIVIDUALS): line 2 opens on the figure
+    # and its counted noun, a content word
+    return (k + 1 < len(shown) and not _ends_clause(shown[k]) and not caption_closed_word(shown[k + 1])
+            and shown[k + 1].strip("\"'“”‘’()[],;:.")[:1].isalpha())
 
 
 def hedge_line_form(raw: tuple[str, ...], size: int) -> int | None:
@@ -2274,8 +2303,8 @@ def _break_faults(shown: list[str], k: int) -> list[str]:
     out = []
     if _hedge_break(shown, k):
         out.append("qualifier_line")
-    elif never_end_end(shown[k - 1]):
-        out.append("function_word_line_end")
+    elif never_end_end(shown[k - 1]) and not hedge_above_quantity(list(shown), k):
+        out.append("function_word_line_end")   # round 11a: a pure hedge above its quantity is the qualifier form
     if unit_link(shown[k - 1], shown[k]):
         out.append("unit_line")
     if _lone_function_line(shown, k) and "function_word_line_end" not in out:
@@ -2584,7 +2613,7 @@ def _hedge_seam(tokens: list[str], words: list[str], k: int) -> bool:
         lead = k - len(hedge)
         if (0 <= lead <= LEAD_IN_MAX and tuple(tokens[lead:k]) == hedge
                 and all(t in LEAD_IN_WORDS for t in tokens[:lead])
-                and (len(hedge) > 1 or not never_end_end(words[k - 1]))):
+                and (len(hedge) > 1 or not never_end_end(words[k - 1]) or hedge_above_quantity(words, k))):
             return True
     return False
 
@@ -3825,6 +3854,12 @@ def caption_phrases(words: list[dict[str, Any]], emphasis: list[str] | None = No
     `line_split`. A 16:9 burst is one line, so its line ends are its burst ends (_never_end_repair)."""
     if widescreen:
         wide_max = max_width if max_width is not None else min(int(1920 * 0.75), CAPTION_WIDE_MAX_PLATE)
+        if CAPTION_PHRASE_FIRST:   # freeze cycle 8: the same construction, one line a burst
+            from .caption_construct import construct
+            out = construct(words, emphasis, wide_max=wide_max)[0]
+            if [w for p in out for w in p] != list(words):
+                raise RuntimeError("caption construction lost or reordered a word")
+            return out
         base = round4_burst_cuts(words, emphasis, True, wide_max)
         units = unit_links(words)   # lane C cycle 1 (N2): a figure and its unit hold on every path
         # lane C cycle 3: a figure group one burst holds is a bond the base never loosens
@@ -3853,6 +3888,8 @@ def caption_phrases(words: list[dict[str, Any]], emphasis: list[str] | None = No
         return phrases
     _joined_raws().clear()   # freeze cycle 5: the last clip's forms never reach this clip's phrase builder
     _joined.clip = None
+    if CAPTION_PHRASE_FIRST:
+        return _construct_reel(words, emphasis)
     base = round4_burst_cuts(words, emphasis)
     units = unit_links(words)   # lane C cycle 1 (N2): MORE THAN 590 SQUARE FEET is one value, never cut
     # lane C cycle 3 (lander ruling): a figure group is a bond: one the Reel can set (one line, or two lines each
@@ -3936,6 +3973,24 @@ def caption_phrases(words: list[dict[str, Any]], emphasis: list[str] | None = No
         bond_extra.extend({"text": " ".join(w["word"] for w in p), "removed": "lone_group_tail",
                            "was": " ".join(w["word"] for w in p[:-1]) + " | " + p[-1]["word"]}
                           for p in out if figure_group_tail_extra(p))
+    return out
+
+
+def _construct_reel(words: list[dict[str, Any]], emphasis: list[str] | None) -> list[list[dict[str, Any]]]:
+    """Freeze cycle 8 (CAPTION_PHRASE_FIRST): the clip's 9:16 bursts, its one size and every burst's form, built
+    phrases first (caption_construct.construct); the forms and the size record are the clip's own (clip_forms,
+    _clip_state), as _clip_fit set them for the cycle 1-7 builder."""
+    from .caption_construct import construct
+    out, forms, rec = construct(words, emphasis)
+    box = _joined_raws()
+    box.clear()
+    box.update(forms)
+    _joined.clip = {"px": rec["px"], "shares": {}, "majority": CAPTION_CLIP_MAJORITY, "under": rec["under"],
+                    "no_legal_form": [], "rule": CLIP_RULE, "forced_rung": rec["steps"], "row_rung": [],
+                    "row_rule": ROW_RULE, "rows": _row_record(out, box), "two_line": rec["two_line"],
+                    "construct": rec}
+    if [w for p in out for w in p] != list(words):
+        raise RuntimeError("caption construction lost or reordered a word")
     return out
 
 
@@ -4237,7 +4292,8 @@ def row_fault_detail(raw: Any, k: int) -> tuple[int, int, int, int, int, int]:
             or (not seam and (k in _policy_bonds(tuple(words)) or (k - 1) in _figure_bonds(list(shown))
                               or _is_atomic_boundary(shown[k - 1], shown[k]))))
     return (int(lone_closed_line(words, k)), int(article), int(bond),
-            int((never_end_end(shown[k - 1]) or existential_there(list(shown), k - 1)) and not article and not seam),
+            int((never_end_end(shown[k - 1]) or existential_there(list(shown), k - 1)) and not article and not seam
+                and not hedge_above_quantity(list(shown), k)),
             int(_hedge_break(list(shown), k) and not seam),
             int(_lone_short_line(words, k)))
 
@@ -5939,6 +5995,9 @@ HEDGE_PHRASES: tuple[tuple[str, ...], ...] = (
     ("at", "least"), ("circa",), ("c",), ("ca",), ("between",),
 )
 HEDGE_PHRASES = tuple(sorted(HEDGE_PHRASES, key=len, reverse=True))
+# Captype c8 round 10 (re-review R3): the one-word hedges are closed words of the captions (caption_closed): a burst or
+# row never ends on APPROXIMATELY or NEARLY mid-sentence (an estimate is no participle: ESTIMATED stays open).
+CAPTION_HEDGE_WORDS = frozenset(h[0] for h in HEDGE_PHRASES if len(h) == 1) - {"estimated", "c", "ca"}
 # Attribution hedges (round 4): any key term's gold takes one with it, after at most one article (POSSIBLY THE
 # PHRYGIANS), so the emphasis never states as fact what the narration hedges.
 ATTRIBUTION_HEDGES: tuple[tuple[str, ...], ...] = tuple(sorted((
@@ -6012,6 +6071,13 @@ def accent_plan(words: list[dict[str, Any]], terms: list[str] | None) -> tuple[s
         for i in [i for i, w in enumerate(words) if any(c.isdigit() for c in w["word"])][:2]:
             lo, hi = figure_span(i, i)
             spans.append((lo, hi, None))
+    # freeze cycle 8 (panel 9 TY-R7-ACCENT, ruling R8-8 "every mention"): a key term's proper name is gold at every
+    # mention, the name alone included (KÖNIGSBERG CASTLE gold, then KÖNIGSBERG. bone switched the accent within one
+    # clip): each capitalised content word of a term's mentions is gold wherever the narration capitalises it
+    named = {tokens[j] for lo, hi, fig in spans if fig is False for j in range(lo, hi + 1)
+             if _capitalised(raw[j]) and tokens[j] not in FUNCTION_WORDS and not any(c.isdigit() for c in raw[j])}
+    held = {j for lo, hi, _ in spans for j in range(lo, hi + 1)}
+    spans += [(i, i, False) for i in range(n) if i not in held and tokens[i] in named and _capitalised(raw[i])]
     # freeze cycle 7 (panel 8 item 3, operator ruling R8 #8): every stated quantity is gold, by the ONE ruling-8 scope
     # every other surface draws (figures.quantity_spans: the number with its span, scale word and unit; never its
     # hedge, dimension word or any other word), read sentence by sentence; a figure key term is gold by that same
@@ -6278,6 +6344,102 @@ def caption_bonds(words: list[Any], names: bool = True) -> set[int]:
         return bonds
     named = name_bonds(raw)
     return bonds | named | lead_in_bonds(raw, bonds | named)
+
+
+# Captype c8 round 10 (re-review R2): a hedge of the composer's hedge list (HEDGE_PHRASES) and the figure it qualifies
+# are ONE bond, like a figure and its unit: OF APPROXIMATELY | 7,000 showed the hedge with nothing to hedge for 0.8 s.
+def hedge_figure_links(words: list[Any]) -> set[int]:
+    """The positions k where a hedge (HEDGE_PHRASES) ends on word k and the figure it qualifies starts at k + 1 (no
+    clause punctuation between): no burst ever parts them (caption_construct ranks it with a unit parted)."""
+    raw = [str(w.get("word", "")) if isinstance(w, dict) else str(w) for w in words]
+    tokens = [_norm(r) for r in raw]
+    out: set[int] = set()
+    for i in range(len(tokens)):
+        for hedge in HEDGE_PHRASES:
+            k = i + len(hedge) - 1
+            if tuple(tokens[i:k + 1]) == hedge and _is_figure_at(tokens, k + 1) and not _ends_clause(raw[k]):
+                out.add(k)
+                break
+    return out
+
+
+# Captype c8 round 10 (re-review R4): the word a measure's figure and unit take to say what they measure (40 KILOMETRES
+# ACROSS, 30 METRES TALL) is part of the measure, never a closed word ending it: the measure and its dimension word are
+# one bond (DIMENSION_WORDS, the 16:9 rule's list). ACROSS or AROUND is a dimension word only where no noun phrase
+# follows it (25 MILES ACROSS THE DESERT is a preposition).
+_DIMENSION_PREPOSITIONS = frozenset(("across", "around"))
+
+
+_FRACTION = re.compile(r"(?:[a-z]+-)?(?:half|halves|thirds?|quarters?|fifths?|tenths?)")
+
+
+def hedge_quantity(word: str) -> bool:
+    """Captype c8 round 10: what a one-word hedge row may stand above: a figure, or a spelled fraction (ONE-THIRD)."""
+    return _is_figure_at([_norm(word)], 0) or bool(_FRACTION.fullmatch(str(word).strip("\"'“”‘’()[],;:.!?").lower()))
+
+
+def lead_in_row_legal(shown: list[str], k: int) -> bool:
+    """Captype c8 round 11a (lander ruling on round 10: articles and prepositions bond forward to their noun phrase):
+    a two-row burst whose line 1 (two words or more) ends on a preposition directly above its object, a noun phrase
+    that fills line 2 to the burst's end (SOUND THROUGHOUT / THE CHAMBERS., HOUSED INSIDE / THE CATHERINE PALACE,).
+    The preposition and its noun phrase are on screen at once, where a burst cut there parts them in time. The
+    construction builds it only where the phrase sets on no single row (caption_construct, tier "lead_rows")."""
+    if not 2 <= k <= len(shown) - 2:
+        return False
+    prep, head = str(shown[k - 1]), str(shown[k])
+    if _ends_clause(prep) or any(_ends_clause(w) for w in shown[:k - 1]) or not _is_preposition(prep):
+        return False
+    if _is_preposition(head) or _bare(head) in _line_policy.brand_system.LINE_END_CONJUNCTIONS:
+        return False
+    if any(_ends_clause(w) or TERMINAL_PUNCT.search(w) for w in shown[k:-1]):
+        return False
+    return not never_end_end(shown[-1])
+
+
+def hedge_above_quantity(shown: list[str], k: int) -> bool:
+    """Captype c8 round 11a (CI 46889273747): a ROW break before word k that leaves a pure one-word hedge (a hedge of
+    CAPTION_HEDGE_WORDS that is no preposition or function word: NEARLY, ROUGHLY, APPROXIMATELY, not ABOUT or OVER)
+    directly above the quantity it hedges (FROM NEARLY / 1,090 TONNES, BEEN NEARLY / ONE-THIRD LARGER). The hedges
+    joined the closed list for BURST ends (round 10: nothing shows a hedge without its figure); on two rows of one
+    burst both are on screen at once, so the row keeps the qualifier rank it had before the hedges joined the list."""
+    if not 0 < k < len(shown):
+        return False
+    w = str(shown[k - 1])
+    if CLAUSE_PUNCT.search(w) or TERMINAL_PUNCT.search(w) or _bare(w) not in CAPTION_HEDGE_WORDS:
+        return False
+    return _bare(w) not in NEVER_END and not caption_closed(w, hedges=False) and hedge_quantity(shown[k])
+
+
+def dimension_after_measure(raw: list[str], k: int) -> bool:
+    """Whether raw[k] is the dimension word of the measure before it (a figure, its unit, then the word)."""
+    if not 2 <= k < len(raw) or _ends_clause(raw[k - 1]):
+        return False
+    tokens = [_norm(r) for r in raw[k - 2:k + 2]]
+    word = tokens[2]
+    if word not in DIMENSION_WORDS or tokens[1] not in (MEASURE_UNITS | _line_policy.UNITS) or not _is_figure_at(tokens, 0):
+        return False
+    if word in _DIMENSION_PREPOSITIONS and not _ends_clause(raw[k]) and k + 1 < len(raw):
+        nxt = _bare(raw[k + 1])
+        return not (nxt in _ARTICLES or nxt in LEAD_IN_WORDS or raw[k + 1][:1].isupper() and not raw[k + 1].isupper())
+    return True
+
+
+def dimension_links(words: list[Any]) -> set[int]:
+    """The positions k where a measure's unit (word k) meets its dimension word (word k + 1): one bond."""
+    raw = [str(w.get("word", "")) if isinstance(w, dict) else str(w) for w in words]
+    return {k - 1 for k in range(2, len(raw)) if dimension_after_measure(raw, k)}
+
+
+def caption_closed_end(raw: list[str], k: int) -> bool:
+    """The ONE closed-word test the caption composer builds with and every caption counter reads (captype c8 round 10,
+    re-review R3): word k ends a burst or row on a closed word (never_end_end: NEVER_END and caption_closed, the hedges
+    included), unless it is a measure's dimension word (40 KILOMETRES ACROSS)."""
+    return never_end_end(raw[k]) and not dimension_after_measure(raw, k)
+
+
+def caption_closed_word(word: str) -> bool:
+    """Whether `word` is a closed word whatever punctuation follows it (a one-word burst ACROSS, is still one)."""
+    return never_end_end(str(word or "").rstrip(",;:—-–"))
 
 
 # The words that lead into a bonded name or figure group and go with it (freeze pass C3, 2026-11-04: UNDER THE |
@@ -6699,12 +6861,13 @@ def ass_font_size(name: str, px: float, weight: int | None = None) -> int:
     return round(px * (asc + desc) / upm)
 
 
-def _ink_band(name: str, px: int, ass_size: int, weight: int | None = None) -> tuple[float, float]:
+def _ink_band(name: str, px: int, ass_size: int, weight: int | None = None, role: str | None = None
+              ) -> tuple[float, float]:
     """(cap top, descender bottom) of a line of this font, in px from the top of its libass line box."""
     from .typography import get_font
     _, asc, desc = _font_vmetrics(name, weight)
     baseline = asc * ass_size / (asc + desc)
-    _, top, _, bottom = get_font(name, px, weight=weight).getbbox("Hgjpy", anchor="ls")
+    _, top, _, bottom = get_font(name, px, weight=weight, role=role).getbbox("Hgjpy", anchor="ls")
     return baseline + top, baseline + bottom
 
 
@@ -6843,6 +7006,10 @@ def graphic_caption_intrusion(clip: Path, rect: tuple[int, int, int, int], width
 RECON_BADGE_CLEAR = 12   # px at 1080 wide: the badge plate keeps this clear of a graphic's drawn elements
 
 
+BADGE_FORM_RULE = ("one AI badge form per format (freeze cycle 8, captype item 3): the label on ONE line in a corner, "
+                   "on its plate, in either corner; a corner whose one-line plate is not free yields by the placement "
+                   "rule (RECON_BADGE_RULE), never a second form")
+BADGE_ONE_FORM = True   # False: the cycle-6 two-line top-right form (the measured alternative, the cycle-6 pins)
 RECON_BADGE_CORNERS = ("top_left", "top_right")   # freeze cycle 6 (panel 7 C4): the badge's corner, then its alternative
 BADGE_PAD = (14, 10)   # px at 1080 (wide: scaled by the frame's height): the badge plate's padding on every surface
 BADGE_RADIUS = 8       # px at 1080: the badge plate's corner radius on every surface
@@ -6880,8 +7047,8 @@ def recon_badge_geometry(width: int, height: int, corner: str = "top_left") -> d
     and the thumbnail draw it). `corner` "top_left" (the badge's place): title-safe's corner on 16:9 (lane F cycle
     3, panel 4 PL r1); on 9:16 inside the Reel box below the Reel's top bar, 19 px in from its left edge and 12 px
     under its top (caption review 2026-11-02). "top_right" (freeze cycle 6, panel 7 C4: the documented alternative
-    where a graphic's drawn ink stands in the first corner): the same inset from the right edge; on 9:16 on two
-    lines (badge_lines: the separator replaced by the break), so the corner it takes is narrow. build_subtitles draws
+    where a graphic's drawn ink stands in the first corner): the same inset from the right edge, the same one line
+    (freeze cycle 8, BADGE_FORM_RULE: it was two lines on 9:16, a second form beside the graphic). build_subtitles draws
     here and clear_badge_intervals / badge_corner_for measure this box."""
     from .typography import get_font
     wide = width > height
@@ -6889,9 +7056,11 @@ def recon_badge_geometry(width: int, height: int, corner: str = "top_left") -> d
     badge_fs = ass_font_size(_brand.BADGE_FONT, badge_px, BADGE_WEIGHT)
     scale = height / 1080 if wide else 1
     pad_x, pad_y = round(BADGE_PAD[0] * scale), round(BADGE_PAD[1] * scale)
-    b_top, b_bottom = _ink_band(_brand.BADGE_FONT, badge_px, badge_fs, BADGE_WEIGHT)
-    font = get_font(_brand.BADGE_FONT, badge_px, weight=BADGE_WEIGHT)
-    lines = badge_lines() if (corner == "top_right" and not wide) else [RECON_BADGE_LABEL]
+    b_top, b_bottom = _ink_band(_brand.BADGE_FONT, badge_px, badge_fs, BADGE_WEIGHT, role='badge')
+    font = get_font(_brand.BADGE_FONT, badge_px, weight=BADGE_WEIGHT, role='badge')
+    # freeze cycle 8 (captype item 3, panel 9 AD-A/C-11-badge-enc, TY-F2, BC-B2): ONE badge form per format, a one-line
+    # corner label, in either corner (BADGE_FORM_RULE); the two-line top-right form (cycle 6 C4) stood beside a stat
+    lines = [RECON_BADGE_LABEL] if BADGE_ONE_FORM or wide or corner != "top_right" else badge_lines()
     widths = [unkerned_length(font, ln) + 1.5 * len(ln) for ln in lines]
     hb = font.getbbox("H")
     step = round(BADGE_LEAD * (hb[3] - hb[1]))   # baseline to baseline, as the covers set their two-line label
@@ -7124,7 +7293,7 @@ def _fits_wide(phrase: Any, max_width: int, max_chars: int | None = CAPTION_WIDE
     text = " ".join(_phrase_words(phrase))
     if max_chars is not None and len(text) > max_chars:
         return False
-    font = get_font(_brand.CAPTION_WIDE_FONT, CAPTION_WIDE_SIZE, weight=700)
+    font = get_font(_brand.CAPTION_WIDE_FONT, CAPTION_WIDE_SIZE, weight=700, role='caption_wide')
     return unkerned_length(font, text) + 2 * CAPTION_PAD_X <= max_width
 
 
@@ -7904,6 +8073,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     # and the drawn rows that still leave a function word or a short word alone
                     "row_rung": list(clip.get("row_rung") or []), "rows": dict(clip.get("rows") or {}),
                     "row_rule": clip.get("row_rule", ROW_RULE)}
+                if clip.get("construct"):   # freeze cycle 8: the construction's own record (trials, parted, short)
+                    rates["clip_size"]["construct"] = clip["construct"]
             else:
                 clip_px = caption_clip_size(fits)
                 held = [min(f, clip_px) for f in fits]
@@ -7924,11 +8095,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             has_key = any(base + j in key for j in range(len(phrase)))
             shown = _phrase_words(phrase)
             if is_widescreen:
-                font = get_font(_brand.CAPTION_WIDE_FONT, wide_px, weight=700)
+                font = get_font(_brand.CAPTION_WIDE_FONT, wide_px, weight=700, role='caption_wide')
                 text_w = unkerned_length(font, " ".join(_ass_escape(w) for w in shown))   # as libass draws it
                 shrink = min(1.0, (max_caption_width - 2 * CAPTION_PAD_X) / max(1.0, text_w))
                 size_tag = f"{{\\fs{int(wide_fs * shrink)}}}" if shrink < 1.0 else ""
-                cap_top, desc_bottom = (v * shrink for v in _ink_band(_brand.CAPTION_WIDE_FONT, wide_px, wide_fs, 700))
+                cap_top, desc_bottom = (v * shrink for v in _ink_band(_brand.CAPTION_WIDE_FONT, wide_px, wide_fs, 700, role='caption_wide'))
                 box_w = round(text_w * shrink + CAPTION_PAD_X * 2)
                 box_h = round(desc_bottom - cap_top + CAPTION_PAD_Y * 2)
                 box_y = height - eff_margin_v - box_h

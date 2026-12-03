@@ -31,6 +31,7 @@ from .brand_system import (
 from .config import VIDEO_HEIGHT, VIDEO_WIDTH
 from .font_engine import GlyphRefused, choose_face, surface
 from .heading import (
+    FIGURE as FIGURE_ROLE,
     GOLD_ROLES,
     Form,
     field_runs,
@@ -40,7 +41,9 @@ from .heading import (
     set_heading,
 )
 from .typography import (
+    font_tag,
     LayoutError,
+    role_font,
     TextFitError,
     cap_height,
     cover_crop,
@@ -109,6 +112,12 @@ STORY_POINTER = "FULL STORY ON OUR PROFILE"   # the hook frame's pointer to the 
 # cycle 4, OVERNIGHT-DELEGATION 2026-11-12, 02:40: "Story pointer FULL STORY ON OUR PROFILE"). The line is drawn in
 # the block where the design laid it and recorded on the frame (lay.meta["pointer"]: shown).
 
+
+# Round 11b (ruling R10): the pointer's room is built from its drawn token, not the 36 px it was drawn at. Its baseline
+# sits STORY_POINTER_LEAD em of its own size below the body's last baseline, and the frame plans STORY_POINTER_ROOM em
+# for it: the approved 96 and 110 px at 36 px (lane D cycle 4), so 80 and 92 px at the 30 px label token.
+STORY_POINTER_LEAD = 96 / 36
+STORY_POINTER_ROOM = 110 / 36
 
 STORY_BODY_WEIGHT = 600  # Montserrat SemiBold (2026-11-02 round 2: stated, so a default elsewhere cannot thin it)
 STORY_TITLE_W = 860      # the title's measure: three lines at its design size before it shrinks (2026-11-02)
@@ -494,7 +503,7 @@ def story_title_px(slides: list[dict[str, Any]], tight: bool = False, poll: dict
         if not fields:
             continue
         one = next((sz for sz in steps
-                    if all(d.textlength(t, font=get_font(brand.DISPLAY_FONT, sz)) <= STORY_TITLE_W for t in fields)),
+                    if all(d.textlength(t, font=get_font(brand.DISPLAY_FONT, sz, role='display_xl')) <= STORY_TITLE_W for t in fields)),
                    None)
         sizes.append(one or design)
     return max(floor, min(sizes)) if sizes else design
@@ -727,6 +736,45 @@ def _ring(im: Image.Image, box, pad: int = GROUND_RING) -> Image.Image:
     return im.crop((max(0, x0 - pad), max(0, y0 - pad), min(W, x1 + pad), min(H, y1 + pad)))
 
 
+MASTHEAD_SPREAD_MAX = 48.0   # luma p95 - p5 under the masthead's box: above it the strip holds an edge or an object
+
+
+def masthead_calm(im: Image.Image, box) -> dict[str, Any]:
+    """Whether the ground under the masthead's box is calm (layout c8 L3): its texture (ground_energy) at most
+    GROUND_ENERGY_MAX and its luma spread (p95 - p5) at most MASTHEAD_SPREAD_MAX: an even sky, wall or ink. A wing,
+    a horizon or a building edge under the mark is not."""
+    import numpy as np
+    x0, y0, x1, y1 = (int(round(v)) for v in box)
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(im.width, x1), min(im.height, y1)
+    if x1 <= x0 or y1 <= y0:
+        return {"calm": True, "energy": 0.0, "spread": 0.0}
+    a = np.asarray(im.convert("L").crop((x0, y0, x1, y1)), np.float32)
+    spread = float(np.percentile(a, 95) - np.percentile(a, 5))
+    energy = ground_energy(im, (x0, y0, x1, y1))
+    return {"calm": bool(energy <= GROUND_ENERGY_MAX and spread <= MASTHEAD_SPREAD_MAX), "energy": round(energy, 2),
+            "spread": round(spread, 1)}
+
+
+def header_band(im: Image.Image, bottom: float, fade: int) -> Image.Image:
+    """The reserved ink header band (layout c8 L3): INK2 from the frame's top to `bottom`, then a smoothstep fade over
+    `fade` px into the picture (the same ink the split slides' text panel stands on)."""
+    import numpy as np
+    rgb = im.convert("RGB")
+    a = np.asarray(rgb, np.float32).copy()
+    h = a.shape[0]
+    b = int(round(min(h, max(0, bottom))))
+    ink = np.array(brand.INK2[:3], np.float32)
+    a[:b] = ink
+    f = int(min(fade, h - b))
+    if f > 0:
+        t = np.arange(f, dtype=np.float32) / f
+        t = (t * t * (3 - 2 * t))[:, None, None]
+        a[b:b + f] = ink * (1 - t) + a[b:b + f] * t
+    out = Image.fromarray(a.round().astype(np.uint8))
+    return out.convert(im.mode) if im.mode != "RGB" else out
+
+
 def ground_energy(im: Image.Image, box) -> float:
     """The texture behind a line: the RMS of the luma less its 6 px blur, over the line's box and GROUND_RING px
     round it (0-255 luma units; a flat ground is 0)."""
@@ -755,6 +803,175 @@ def gold_clash(im: Image.Image, box, gold=None) -> float:
     dh = np.minimum(dh, 1 - dh) * 360
     near = (dh <= GOLD_HUE_SEP) & (hsv[..., 1] >= gs * 0.5) & (hsv[..., 2] >= 0.3)
     return round(float(near.mean()), 3)
+
+
+# Layout c8 round 5 (lander rulings on round 4, revised F4; F3 by an enumerated construction set): the Story's
+# photograph is FULL-BLEED at the frame's own window (story_window: the base crop and scale, so the drawn subject is
+# never smaller than before), and the copy (text block and credit) stands on an INK ZONE across the frame. Two
+# constructions, each with two quantised band edges, scored on the subject region's area left visible in the
+# frame's clear window (the rows clear of the platform's top bar, STORY_BAR_TOP, and reply bar, STORY_BAR_FOOT):
+#   "copy_top":    ink from the frame's top to the band edge (the first of STORY_BAND_TOPS at least
+#                  STORY_ZONE_GAP under the ink's foot), the photograph fading in below it;
+#   "copy_bottom": the copy moved to end at the safe box's foot, ink from the band edge (the first of
+#                  STORY_BAND_BOTTOMS with the copy fitting under it) to the frame's foot, the photograph above.
+# The gates come first (copy inside the Story safe box; copy off the subject: the ink zone spans the frame's width
+# from its edge, so no subject pixel shows beyond the copy); then the larger visible subject area; a tie keeps
+# "copy_top" (the sequence's one text anchor). The platform bar at the photograph's other end takes an ink fade
+# (STORY_BAR_FADE) when the region would leave more than STORY_BAR_SHARE of its visible rows there (revised F4: at
+# least 90 % of the subject's visible pixels clear of the bars). A copy that fits neither construction's edges takes
+# the ONE ruled fallback: "copy_top" with the edge STORY_ZONE_GAP under the ink's foot ("band_below_block").
+# copy_top's two band edges (round 6, the copy budget): measured on the 18 dev Story frames at the type tokens with
+# the body withheld (r6 budget_base.json; 787 as drawn), the ink's foot is 594-787 on a reveal and 870-943 on a hook
+# (the pointer), so 812 holds every reveal and 970 every hook, each at STORY_ZONE_GAP under its foot (950/1060 before)
+STORY_BAND_TOPS = (812, 970)
+STORY_BAND_BOTTOMS = (600, 470)     # copy_bottom: the band edge over the copy (it ends at the safe box's foot)
+STORY_ZONE_GAP = 24
+STORY_ZONE_FADE = 64       # px of the photograph at the band edge that fade into the ink
+STORY_BAR_TOP = 269        # the organic Story's top bar (= the safe box's top inset)
+STORY_BAR_FOOT = 340       # the organic Story's reply bar (lander assumption, round 4 rulings; to check on a capture)
+STORY_BAR_FADE = (40, 60)  # the bar's ink fade: from this far inside the clear window to this far into the bar
+STORY_BAR_SHARE = 0.10
+
+
+def _story_clear(subj, box) -> bool:
+    """A box clears a trusted subject: at most CLEAR_MAX of the box on it AND at most CLEAR_MAX of the subject's own
+    area under it (panel instrument V3: overlap <= 0.02 of the subject box)."""
+    from . import subject_region as _sr
+    sb = subj.box
+    if sb is None:
+        return True
+    ix = max(0.0, min(box[2], sb[2]) - max(box[0], sb[0]))
+    iy = max(0.0, min(box[3], sb[3]) - max(box[1], sb[1]))
+    s_area = max(1e-9, (sb[2] - sb[0]) * (sb[3] - sb[1]))
+    return _sr.share_of(subj, box) <= _sr.CLEAR_MAX and ix * iy / s_area <= _sr.CLEAR_MAX
+
+
+def _story_construction(kind: str, edge: int, sb) -> dict[str, Any]:
+    """One Story construction scored on the subject region `sb` (frame px, or None): whether the far bar takes its
+    fade, and the region's area left visible (in the clear window when the bar is faded)."""
+    H, W = VIDEO_HEIGHT, VIDEO_WIDTH
+    vis = (edge, H) if kind == "copy_top" else (0, edge)
+    rec: dict[str, Any] = {"construction": kind, "edge": int(edge), "bar_fade": False, "subject_px": 0}
+    if sb is None:
+        return rec
+    sw = max(0.0, min(W, sb[2]) - max(0, sb[0]))
+    rows = max(0.0, min(vis[1], sb[3]) - max(vis[0], sb[1]))
+    bar = (H - STORY_BAR_FOOT, H) if kind == "copy_top" else (0, STORY_BAR_TOP)
+    in_bar = max(0.0, min(vis[1], bar[1], sb[3]) - max(vis[0], bar[0], sb[1]))
+    rec["bar_fade"] = bool(rows and in_bar / rows > STORY_BAR_SHARE)
+    lo, hi = vis
+    if rec["bar_fade"]:
+        lo, hi = (lo, H - STORY_BAR_FOOT) if kind == "copy_top" else (STORY_BAR_TOP, hi)
+    rec["subject_px"] = int(sw * max(0.0, min(hi, sb[3]) - max(lo, sb[1])))
+    return rec
+
+
+STORY_INK_FOOT = STORY_BAND_TOPS[0] - STORY_ZONE_GAP   # the copy budget: the zoned frame's ink foot (round 6)
+STORY_INK_FOOT_RULED = 540     # the lander's mark (round-5 rulings); measured unreachable at the type tokens (r6)
+
+
+def story_copy_budget(foot: int, foot_without_body: int | None, zoned: bool = True) -> dict[str, Any]:
+    """The Story copy budget (layout c8 round 6): {"budget", "ink_foot", "ink_foot_with_body", "body", "over_by"}.
+    The body ("drawn" | "withheld" | "none") is drawn whole when the frame's ink foot with it stays within
+    STORY_INK_FOOT (the lower quantised band edge less STORY_ZONE_GAP), else withheld whole. `foot_without_body` is
+    None for a frame with no body; a frame that is not zoned (zones off, the poll frame) keeps its body."""
+    rec: dict[str, Any] = {"budget": STORY_INK_FOOT, "ruled": STORY_INK_FOOT_RULED, "ink_foot_with_body": int(foot)}
+    if foot_without_body is None:
+        body, final = "none", foot
+    elif not zoned or foot <= STORY_INK_FOOT:
+        body, final = "drawn", foot
+    else:
+        body, final = "withheld", foot_without_body
+    # over the budget only past the upper band edge (the ruled fallback): a hook's pointer and credit hold its foot
+    # under the upper edge by construction
+    rec.update(body=body, ink_foot=int(final), over_by=max(0, int(final) - (STORY_BAND_TOPS[-1] - STORY_ZONE_GAP)))
+    return rec
+
+
+def story_zone_plan(photo: Path, window: dict | None, text_box, credit_x, credit_h: int, foot_top: int | None,
+                    under_top: int) -> dict[str, Any]:
+    """The Story frame's zones: {"mode": "full_bleed" | "zoned", "construction", "band_top", "fallback",
+    "credit_top", "text_shift", "bar_fade", "constructions" (each one's score), "subject", "region", "reason"}.
+    Full-bleed with no ink zone for a TRUSTED region (subject_region.trusted) that the text block and the credit both
+    clear; else the better of the two constructions above, the photograph full-bleed under both."""
+    from . import subject_region as _sr
+    size = (VIDEO_WIDTH, VIDEO_HEIGHT)
+    fit_ = (window or {}).get("fit") or {}
+    full = _sr.frame_subject(photo, size, (window or {}).get("centering", (0.5, 0.5)),
+                             box=fit_.get("box") if fit_.get("moved") else None)
+    region = {k: full.rec.get(k) for k in ("source", "confidence", "box")}
+    out: dict[str, Any] = {"region": region, "fallback": None, "subject": full}
+    if _sr.trusted(full.rec):
+        tops = ([foot_top] if foot_top is not None else []) + [min(foot_top if foot_top is not None else under_top,
+                                                                   under_top)]
+        credits = [t for t in tops if credit_h and _story_clear(full, (credit_x[0], t - 8, credit_x[1],
+                                                                        t + credit_h + 6))]
+        if _story_clear(full, text_box) and (not credit_h or credits):
+            out.update(mode="full_bleed", band_top=None, credit_top=(credits[0] if credits else None),
+                       reason="trusted subject clear of the text and the credit")
+            return out
+    from .safe_zones import safe_box
+    sx0, sy0, sx1, sy1 = safe_box("story", VIDEO_WIDTH, VIDEO_HEIGHT)
+    text_top = text_box[1] + 8
+    ink_foot = (under_top + credit_h + 6) if credit_h else text_box[3]
+    ink_h = ink_foot - text_top
+    sb = full.box
+    cands = []
+    top_edge = next((b for b in STORY_BAND_TOPS if b >= ink_foot + STORY_ZONE_GAP), None)
+    if top_edge is not None:
+        cands.append(dict(_story_construction("copy_top", top_edge, sb), text_shift=0))
+    room = sy1 - 10
+    bot_edge = next((b for b in STORY_BAND_BOTTOMS if b + STORY_ZONE_GAP + ink_h <= room), None)
+    if bot_edge is not None:
+        cands.append(dict(_story_construction("copy_bottom", bot_edge, sb),
+                          text_shift=int(bot_edge + STORY_ZONE_GAP - text_top)))
+    if not cands:
+        cands.append(dict(_story_construction("copy_top", int(ink_foot + STORY_ZONE_GAP), sb), text_shift=0))
+        out["fallback"] = "band_below_block"
+    pick = max(cands, key=lambda c: (c["subject_px"], c["construction"] == "copy_top"))
+    shift = pick["text_shift"]
+    # the subject as the frame SHOWS it: the region's rows under the ink zone (and a faded bar) are not drawn, so the
+    # copy on the ink lies on none of it (the same picture mapping, its out box cut to the photograph's open rows)
+    H = VIDEO_HEIGHT
+    if pick["construction"] == "copy_top":
+        v0, v1 = pick["edge"], (H - STORY_BAR_FOOT if pick["bar_fade"] else H)
+    else:
+        v0, v1 = (STORY_BAR_TOP if pick["bar_fade"] else 0), pick["edge"]
+    ox0, oy0, ox1, oy1 = full.out_box
+    c0, c1, c2, c3 = full.crop
+    fy = lambda y: c1 + (y - oy0) / max(1e-9, oy1 - oy0) * (c3 - c1)  # noqa: E731
+    out["subject"] = _sr.Subject(full.rec, (ox0, v0, ox1, v1), (c0, fy(v0), c2, fy(v1)), full.rbox)
+    out.update(mode="zoned", construction=pick["construction"], band_top=pick["edge"], text_shift=shift,
+               bar_fade=pick["bar_fade"], credit_top=(under_top + shift if credit_h else None),
+               constructions=[{k: c[k] for k in ("construction", "edge", "bar_fade", "subject_px")} for c in cands],
+               reason=("subject region not trusted (" + str(region["source"]) + ")") if not _sr.trusted(full.rec)
+               else "trusted subject under the text or the credit")
+    return out
+
+
+def story_zone_ground(base: Image.Image, zone: dict[str, Any]) -> Image.Image:
+    """The ink zone laid on the full-bleed photograph (before any text): the palette's ink token from the frame's
+    edge to the band edge, the photograph fading in over STORY_ZONE_FADE px; the far platform bar's ink fade when
+    the plan asks for it."""
+    import numpy as np
+    H = VIDEO_HEIGHT
+    y = np.arange(H, dtype=np.float32)
+
+    def ramp(a: float, b: float) -> np.ndarray:      # 0 at a, 1 at b (smoothstep), either direction
+        t = np.clip((y - a) / (b - a), 0.0, 1.0)
+        return t * t * (3 - 2 * t)
+    e = float(zone["band_top"])
+    top = zone.get("construction", "copy_top") == "copy_top"
+    alpha = ramp(e + STORY_ZONE_FADE, e) if top else ramp(e - STORY_ZONE_FADE, e)
+    if zone.get("bar_fade"):
+        a, b = STORY_BAR_FADE
+        bar = (ramp(H - STORY_BAR_FOOT - a, H - STORY_BAR_FOOT + b) if top
+               else ramp(STORY_BAR_TOP + a, STORY_BAR_TOP - b))
+        alpha = np.maximum(alpha, bar)
+    arr = np.asarray(base.convert("RGB"), np.float32)
+    ink = np.array(brand.INK2[:3], np.float32)
+    al = alpha[:, None, None]
+    return Image.fromarray((arr * (1 - al) + ink * al).round().astype(np.uint8))
 
 
 def story_ground(base: Image.Image, d, rows, x: float, top: float, block: float, plain=(), band_on=None):
@@ -1096,7 +1313,7 @@ def story_body_lines(body: str, asks_poll: bool = False) -> int:
     if not body.strip():
         return 0
     d = ImageDraw.Draw(Image.new("RGB", (8, 8)))
-    return len(wrap_text(d, " ".join(body.split()), get_font(brand.TEXT_FONT, STORY_BODY_PX), story_body_width()))
+    return len(wrap_text(d, " ".join(body.split()), get_font(brand.TEXT_FONT, STORY_BODY_PX, role='body'), story_body_width()))
 
 
 _AUXILIARY = re.compile(r"^(?:would|will|do|does|did|is|are|was|were|can|could|should|shall|have|has|had|may|might|"
@@ -1534,6 +1751,7 @@ class MultiFormatGenerator:
                 hedges = slide_hedged(story_hedged, "Story", i + 1, "frame")
                 if hedges:   # lane B c3c: the figures drawn with their signed hedge, on the frame's own record
                     lay.meta["figure_hedged"] = recipe["figure_hedged"] = hedges
+                record_story_body_withheld(script_payload, i + 1, lay)   # LF1: the run's ledger (review card)
             layout.append({**lay.meta, "frame": name})
             base.save(path, quality=95)
             _delivered_contrast(lay, path)
@@ -1544,13 +1762,15 @@ class MultiFormatGenerator:
         # Multi-platform publishing manifest with dedicated platform packages
         hashtags_list = script_payload.get("hashtags") or ["#Archaeology", "#AncientHistory", "#HistoryBuff", "#AncientTechnology"]
         hashtags_str = " ".join(hashtags_list)
-        first_comment = script_payload.get("first_comment", "")
-        title = script_payload.get("title", "")
+        from .publishable import run_units
+        units = run_units(script_payload)   # the run's one form per unit (typography.UNIT_FORM_RULE, ruling R11)
+        first_comment = units(script_payload.get("first_comment", ""))
+        title = units(script_payload.get("title", ""))
         clean_title = re.sub(r"[^\w\s\-\:\,\']", "", title).strip()
         if len(clean_title) > 60:
             clean_title = clean_title[:57].rstrip() + "..."
 
-        ig_caption = script_payload.get("caption", "")
+        ig_caption = units(script_payload.get("caption", ""))
         fb_caption = f"{clean_title}\n\n{first_comment}\n\nWeigh in with your thoughts in the comments."  # no "below" (operator, 2026-10-28)
         yt_desc = f"{title}\n\n{script_payload.get('narration_script', '')}\n\n{first_comment}\n\n{hashtags_str}"
         yt_tags = [h.lstrip("#").lower() for h in hashtags_list] + ["archaeology", "ancient history", "documentary", "history mysteries"]
@@ -1634,6 +1854,12 @@ class MultiFormatGenerator:
             c_bottom = sy1 - 10
             c_top = c_bottom - len(c_drawn) * c_lead
             c_w = max(text_size(d, ln, font_c)[0] for ln in c_drawn)
+            text_floor = c_top - STORY_CREDIT_GAP
+        def credit_band(c_top: int) -> None:
+            """The credit's band and record with its first line's top at `c_top` (layout c8: called once the
+            frame's text block is placed, at the anchor subject_region.place chose)."""
+            nonlocal base, d, band_on, credit_items
+            c_bottom = c_top + len(c_drawn) * c_lead
             backing = (x - 16, c_top - 8, x + c_w + 16, c_bottom + 6)
             before = _contrast(base, backing, c_fill)
             # A soft band of ink across the frame, not a box (a feathered rectangle read as a caption bar, 2026-10-29);
@@ -1660,7 +1886,7 @@ class MultiFormatGenerator:
             credit.update(drawn=c_drawn, px=c_px, backing=list(backing), contrast_unshaded=before,
                           contrast=_contrast(c_band, backing, c_fill),
                           complete=all(drawable(line, font_c) == line for line in credit["lines"]))  # no glyph missing
-            text_floor = c_top - STORY_CREDIT_GAP
+
         kicker = typeset(slide["kicker"]).upper()
         l1, l2 = story_fields(slide, poll if asks_poll else None)
         body = typeset(slide["body"])
@@ -1672,17 +1898,20 @@ class MultiFormatGenerator:
         # size in balanced lines. The reveal frame with a measured figure is set as the covers' monument instead:
         # the figure huge in gold, its unit (and what the line says of it) under it, the other line as the title.
         k_px = 34 if tight else round(type_px("kicker", "tall"))
-        font_k = get_font(brand.TEXT_FONT, k_px, weight=tok("kicker.weight"))
+        font_k = get_font(brand.TEXT_FONT, k_px, weight=tok("kicker.weight"), role='kicker')
         while kicker and kicker_width(kicker, font_k) > max_w and font_k.size > 24:
-            font_k = get_font(brand.TEXT_FONT, font_k.size - 2, weight=tok("kicker.weight"))
+            font_k = get_font(brand.TEXT_FONT, font_k.size - 2, weight=tok("kicker.weight"), role='kicker')
         kicker, k_short = _fit_kicker(kicker, font_k, max_w)
         cap_k = cap_height(font_k)
         k_gap = kicker_gap(font_k.size)                           # F20: the one kicker gap
         hero = story_figure(l1, l2) if i == 1 and not asks_poll else None
         b_step = round(STORY_BODY_PX * brand_system.SPEC["lead.body"])
         b_gap = round(STORY_BODY_PX * tok("band.body_gap_tall"))  # title's last baseline to the body's first (F3)
-        font_p = get_font(brand.TEXT_FONT, 32 if tight else 36, weight=800)
+        # captype c8 round 8 (lander ruling on round 7): the pointer is a label at the tall label token (30), tight or
+        # not; it was 36 (32 tight), off the token
+        font_p = get_font(brand.TEXT_FONT, int(brand_system.role_px("label", "tall")), weight=800, role='label')
         pointer = i == 0   # the hook frame carries the pointer (operator reversal, 2026-11-28)
+        p_room = round(STORY_POINTER_ROOM * font_p.size) if pointer else 0
         sticker = STORY_STICKER_H if asks_poll else 0
         room = text_floor - (sy0 + 30)                           # the height the whole block may take
 
@@ -1692,16 +1921,16 @@ class MultiFormatGenerator:
             """(rows, height) of the title at `size`: rows of (name, baseline offset from the title's top, text,
             font, fill, x offset). `fig_from`: the reveal figure's first step tried (STORY_FIGURE_STEPS[fig_from:])."""
             out, y = [], 0
-            f = get_font(brand.DISPLAY_FONT, size)
+            f = get_font(brand.DISPLAY_FONT, size, role='display_xl')
 
             def field_rows(name: str, text: str, gold: bool) -> None:
                 """One title field set by the engine at the Story's one size: one line, else a valid break (before a
                 stop word, no lone-word row); `gold`: the payoff field, gold but for the function words that open it."""
                 nonlocal y
-                form = set_field(text, lambda t, sz: d.textlength(t, font=get_font(brand.DISPLAY_FONT, sz)),
+                form = set_field(text, lambda t, sz: d.textlength(t, font=get_font(brand.DISPLAY_FONT, sz, role='display_xl')),
                                  title_w[0] if wrap else 10 ** 6, size, max_lines=2 if wrap else 1)
                 if form is None and wrap:   # the break gives way before the size (a lone row, recorded), never under
-                    form = set_heading(text, lambda t, sz: d.textlength(t, font=get_font(brand.DISPLAY_FONT, sz)),
+                    form = set_heading(text, lambda t, sz: d.textlength(t, font=get_font(brand.DISPLAY_FONT, sz, role='display_xl')),
                                        title_w[0], (size,), max_lines=1, locked_lines=2, balance_min=0.0)
                 if form is None:   # no break at this size: the field on one line (fits() then refuses it)
                     form = Form(tuple(text.split()), (), size, 0)
@@ -1722,10 +1951,14 @@ class MultiFormatGenerator:
                 # (STORY_FIGURE_STEPS, the largest whose numeral fits the measure; the least when none does, which
                 # fits() refuses), the pair at story_figure_pair_px, the title the Story's one size and a bone field
                 # (the figure is the frame's gold read; a quantity in it keeps the one gold scope, field_runs).
-                f_fig = next((get_font(brand.DISPLAY_FONT, s) for s in STORY_FIGURE_STEPS[fig_from:]
-                              if d.textlength(hero["number"], font=get_font(brand.DISPLAY_FONT, s)) <= title_w[0]),
-                             get_font(brand.DISPLAY_FONT, STORY_FIGURE_STEPS[-1]))
-                f_unit = get_font(brand.DISPLAY_FONT, story_figure_pair_px())
+                # round 3 (F5): the figure and its pair are the figure role's fonts, checked at every draw
+                def fig_font(s):
+                    return role_font(brand.DISPLAY_FONT, "figure", "tall", px=s, surface="story figure")
+                f_fig = next((fig_font(s) for s in STORY_FIGURE_STEPS[fig_from:]
+                              if d.textlength(hero["number"], font=fig_font(s)) <= title_w[0]),
+                             fig_font(STORY_FIGURE_STEPS[-1]))
+                f_unit = role_font(brand.DISPLAY_FONT, "figure", "tall", px=story_figure_pair_px(),
+                                   surface="story figure pair", declared="figure.pair")
                 q_font = f_unit
                 if hero["title"]:
                     field_rows("title_1", hero["title"], False)
@@ -1787,11 +2020,11 @@ class MultiFormatGenerator:
         # title is never set under heading.story_floor (the old last resort drew 12 of 144 real frames wrapped at
         # 106 / 112). A frame no legal form holds is refused (QF-23), never drawn under a floor.
         trials += [(round(sz), False) for sz in brand_system.display_steps("tall", t_min) if round(sz) < t_size]
-        f_body = get_font(brand.TEXT_FONT, STORY_BODY_PX, weight=STORY_BODY_WEIGHT)
+        f_body = get_font(brand.TEXT_FONT, STORY_BODY_PX, weight=STORY_BODY_WEIGHT, role='body')
         n_body = len(wrap_text(d, " ".join(body.split()), f_body, max_w)) if body.strip() else 0
 
         def choose(sticker_h: int, lines: int):
-            fixed_ = (cap_k + k_gap if kicker else 0) + (110 if pointer else 0) + (
+            fixed_ = (cap_k + k_gap if kicker else 0) + p_room + (
                 sticker_h + 2 * STORY_STICKER_GAP if sticker_h else 0)
             need = (lines - 1) * b_step + b_gap + 12 if lines else 0
             for size_, wrap_ in trials:
@@ -1825,15 +2058,15 @@ class MultiFormatGenerator:
         got = got or (t_min, False, None, 0)   # one line a field at the floor: drawn whole or refused below
         size, wrap, fixed, fig_from = got
         if fixed is None:
-            fixed = (cap_k + k_gap if kicker else 0) + (110 if pointer else 0) + (
+            fixed = (cap_k + k_gap if kicker else 0) + p_room + (
                 sticker + 2 * STORY_STICKER_GAP if sticker else 0)
         if asks_poll and not sticker:
             lay.meta_room = [0, POLL_STICKER_ROOM[0], VIDEO_WIDTH, POLL_STICKER_ROOM[1]]
         t_rows, t_height = title_plan(size, wrap, fig_from)
         s1 = s2 = False
         if not fits((t_rows, t_height)):   # even the floor does not fit: one line each, whole or refused (QF-23)
-            l1, font_t, s1 = fit_line(d, l1, brand.DISPLAY_FONT, t_min, title_w[0], t_min)
-            l2, _, s2 = fit_line(d, l2, brand.DISPLAY_FONT, t_min, title_w[0], t_min)
+            l1, font_t, s1 = fit_line(d, l1, brand.DISPLAY_FONT, t_min, title_w[0], t_min, role='display_xl')
+            l2, _, s2 = fit_line(d, l2, brand.DISPLAY_FONT, t_min, title_w[0], t_min, role='display_xl')
             hero = None
             ct = cap_height(font_t)
             b1 = ct + accent_rise(d, l1, font_t)                       # lane D cycle 3: accents keep the gaps
@@ -1842,61 +2075,138 @@ class MultiFormatGenerator:
                                    brand.GOLD, 0)) if r[2]]
             t_height = t_rows[-1][1] if t_rows else 0
         n_room = max(1, (room - fixed - t_height - b_gap - 16) // b_step + 1)   # 16: the last line's descenders
-        body_lines, font_b, b_short = [], get_font(brand.TEXT_FONT, STORY_BODY_PX, weight=STORY_BODY_WEIGHT), False
+        body_lines, font_b, b_short = [], get_font(brand.TEXT_FONT, STORY_BODY_PX, weight=STORY_BODY_WEIGHT, role='body'), False
         # Never smaller than its design size (operator, 2026-10-25). The script stage keeps each body within three
         # lines at this size (story_body_lines); a longer one takes more lines while the box has room, and the frame
         # is refused when it has none (QF-23: TextFitError, never cut at a sentence or a word).
         if body.strip():
             body_lines, font_b, b_short = probe_text(d, body, brand.TEXT_FONT, STORY_BODY_PX, max_w, STORY_BODY_LINES,
-                                                   STORY_BODY_PX, quiet=True, weight=STORY_BODY_WEIGHT)
+                                                   STORY_BODY_PX, quiet=True, weight=STORY_BODY_WEIGHT, role='body')
             if b_short:
                 body_lines, font_b, b_short = fit_text(d, body, brand.TEXT_FONT, STORY_BODY_PX, max_w,
                                                        max(STORY_BODY_LINES, n_room), STORY_BODY_PX,
-                                                       weight=STORY_BODY_WEIGHT)
+                                                       weight=STORY_BODY_WEIGHT, role='body')
         lay.shortened = [n for n, short in (("kicker", k_short), ("title_1", s1), ("title_2", s2), ("body", b_short)) if short]
 
-        # Baselines, relative to the block's top.
-        rows: list[tuple[str, float, str, Any, Any, float, int]] = []   # (name, baseline, text, font, fill, track, dx)
-        y0 = cap_k + k_gap if kicker else 0
-        for name, yy, txt, f, fill, dx in t_rows:
-            rows.append((name, y0 + yy, txt, f, fill, 0, dx))
-        y = y0 + t_height
-        sticker_at = None
-        if sticker:   # the poll sticker's room, directly under the question (2026-11-02 round 2)
-            sticker_at = y + STORY_STICKER_GAP
-            y = sticker_at + sticker + STORY_STICKER_GAP - b_gap + cap_height(font_b)
-        title_base = y
-        for j, line in enumerate(body_lines):
-            y = title_base + b_gap + j * b_step
-            rows.append(("body", y, line, font_b, brand.BONE, 0, 0))
-        pointer_rec = None
-        if pointer:  # No arrow on the pointer (operator, 2026-10-28): the words say where to go.
-            pointer_rec = {"shown": True, "text": STORY_POINTER}
-            y += 96
-            # In bone (2026-11-01): gold is the frame's one first read (the title's second line); the kicker's
-            # gold rule and capitals are the brand's kicker, and a third gold line competed with both.
-            # Lane D cycle 4 (PL r1 + r2, converging): the pointer names the tap target every Story has, the account
-            # header that opens the profile where the Reel posted first (main posts a Story only once its Reel is
-            # published); "IN OUR NEW REEL" promised a link no sticker carried (the Story API posts none)
-            rows.append(("reel_pointer", y, STORY_POINTER, font_p, brand.BONE, font_p.size * 0.11, 0))
-        bottom = max([d.textbbox((x, yy), txt, font=f, anchor="ls")[3] for _, yy, txt, f, _, _, _ in rows]
-                     + ([sticker_at + sticker] if sticker else []))
-        block = bottom
-        top_cand = sy0 + 40 + block // 2
-        # One text anchor across the sequence (round 3, 2026-11-02): every frame's kicker sets at the same top y, so a
-        # tap to the next frame keeps the eye in place (calm_center_y's per-frame choice set the hook 160-340 px lower
-        # for no narrative reason). The scrim and each line's measured halo hold the contrast on any photo.
-        cy = top_cand
-        top = max(sy0 + 30, min(cy - block // 2, text_floor - block))   # above the photo credit, when there is one
+        def lay_rows(body_lines: list[str]):
+            """(rows, sticker_at, pointer_rec, block, top): the frame's rows with these body lines, baselines relative
+            to the block's top, and the block's top at the sequence's one text anchor."""
+            rows: list[tuple[str, float, str, Any, Any, float, int]] = []   # (name, baseline, text, font, fill, track, dx)
+            y0 = cap_k + k_gap if kicker else 0
+            for name, yy, txt, f, fill, dx in t_rows:
+                rows.append((name, y0 + yy, txt, f, fill, 0, dx))
+            y = y0 + t_height
+            sticker_at = None
+            if sticker:   # the poll sticker's room, directly under the question (2026-11-02 round 2)
+                sticker_at = y + STORY_STICKER_GAP
+                y = sticker_at + sticker + STORY_STICKER_GAP - b_gap + cap_height(font_b)
+            title_base = y
+            for j, line in enumerate(body_lines):
+                y = title_base + b_gap + j * b_step
+                rows.append(("body", y, line, font_b, brand.BONE, 0, 0))
+            pointer_rec = None
+            if pointer:  # No arrow on the pointer (operator, 2026-10-28): the words say where to go.
+                pointer_rec = {"shown": True, "text": STORY_POINTER}
+                y += round(STORY_POINTER_LEAD * font_p.size)   # R10: built from its drawn token
+                # In bone (2026-11-01): gold is the frame's one first read (the title's second line); the kicker's
+                # gold rule and capitals are the brand's kicker, and a third gold line competed with both.
+                # Lane D cycle 4 (PL r1 + r2, converging): the pointer names the tap target every Story has, the
+                # account header that opens the profile where the Reel posted first (main posts a Story only once its
+                # Reel is published); "IN OUR NEW REEL" promised a link no sticker carried (the Story API posts none)
+                rows.append(("reel_pointer", y, STORY_POINTER, font_p, brand.BONE, font_p.size * 0.11, 0))
+            bottom = max([d.textbbox((x, yy), txt, font=f, anchor="ls")[3] for _, yy, txt, f, _, _, _ in rows]
+                         + ([sticker_at + sticker] if sticker else []))
+            block = bottom
+            # One text anchor across the sequence (round 3, 2026-11-02): every frame's kicker sets at the same top y,
+            # so a tap to the next frame keeps the eye in place (calm_center_y's per-frame choice set the hook 160-340
+            # px lower for no narrative reason). The scrim and each line's measured halo hold the contrast on any photo.
+            cy = sy0 + 40 + block // 2
+            top = max(sy0 + 30, min(cy - block // 2, text_floor - block))   # above the photo credit, when there is one
+            return rows, sticker_at, pointer_rec, block, top
+
+        def ink_foot(block: int, top: int) -> int:
+            """The copy's ink foot on the zoned frame: the text block, then the credit under it at its gap."""
+            return int(top + block + (STORY_CREDIT_GAP + len(c_drawn) * c_lead + 6 if credit["required"] else 8))
+        rows, sticker_at, pointer_rec, block, top = lay_rows(body_lines)
+        # Layout c8 round 6 (lander ruling on round 5, the Story copy budget): the zoned frame's copy has a budget,
+        # its ink foot at most STORY_INK_FOOT, so the photograph keeps the rows under it (story_copy_budget). The
+        # body is the copy that gives way, WHOLE (never cut at a word or a sentence, never set under its token):
+        # over the budget it is withheld from the frame and recorded (copy_budget); its text stays the slide's,
+        # fact-checked with it as before. The title, the kicker, the pointer and the credit are never cut.
+        budget = story_copy_budget(ink_foot(block, top), ink_foot(*lay_rows([])[3:]) if body_lines else None,
+                                   zoned=not asks_poll)
+        if budget["body"] == "withheld":
+            body_lines = []
+            rows, sticker_at, pointer_rec, block, top = lay_rows(body_lines)
         shade_rows, shade_block = rows, block
+        # Layout c8 round 3 (lander ruling L2, the zoned Story): the frame is drawn in SEPARATED ZONES by construction,
+        # an INK zone from the frame's top holding the text block and the credit (inside the Story safe box, at the
+        # sequence's one text anchor) and a PHOTO zone from the band edge to the frame's foot. Full-bleed stays only
+        # where the photograph's subject region is TRUSTED (ruling L1) and the text block and the credit both clear
+        # it (story_zone_plan). Recorded in lay.meta["zones"].
+        zone = story_zone_plan(photo, window, (x - 16, top - 8, x + max_w + 16, top + block + 8),
+                               (x - 16, x + (c_w if credit["required"] else 0) + 16),
+                               (len(c_drawn) * c_lead) if credit["required"] else 0,
+                               (sy1 - 10 - len(c_drawn) * c_lead) if credit["required"] else None,
+                               top + block + STORY_CREDIT_GAP)
+        if zone["mode"] == "zoned":
+            # round 5 (revised F4): the photograph stays full-bleed; the ink zone is laid on it before any text
+            base = story_zone_ground(base, zone)
+            d = ImageDraw.Draw(base)
+            top += zone["text_shift"]        # 0 for "copy_top"; "copy_bottom" ends the copy at the safe box's foot
+        if credit["required"] and zone["mode"] == "zoned":
+            # the credit sits in the ink zone directly under the text block (its "under_block" anchor), by construction
+            # off the photograph: recorded with the zone's subject (the photo zone's), on which it lies 0
+            from . import subject_region as _sr
+            c_top = zone["credit_top"]
+            c_h = len(c_drawn) * c_lead
+            placed = _sr.place("credit", [("under_block", (x - 16, c_top - 8, x + c_w + 16, c_top + c_h + 6))],
+                               zone["subject"], (sx0, sy0, sx1, sy1))
+            credit["placement"] = {k: placed[k] for k in ("anchor", "on_subject", "clear", "fallback", "region")}
+            credit["placement"].update(subject=placed["subject"], zone="ink")
+            credit_band(c_top)
+        elif credit["required"]:
+            # Layout c8 (subject-aware placement by construction): the credit's anchors in order, the foot of the
+            # Story box (its place since 2026-10-29) and directly under the text block; the first clear of the
+            # photograph's subject region is taken, else the kind's ruled fallback (join the text block: under it
+            # at the block gap, one composition, never a second box over the subject). The block itself is laid
+            # as before (text_floor keeps the foot's room), so its text and size never change.
+            from . import subject_region as _sr
+            c_h = len(c_drawn) * c_lead
+            foot_top = sy1 - 10 - c_h
+            under_top = min(foot_top, top + block + STORY_CREDIT_GAP)
+            fit_ = (window or {}).get("fit") or {}
+            subj = _sr.frame_subject(photo, (VIDEO_WIDTH, VIDEO_HEIGHT), (window or {}).get("centering", (0.5, 0.5)),
+                                     box=fit_.get("box") if fit_.get("moved") else None)
+            anchors = [(name, (x - 16, t - 8, x + c_w + 16, t + c_h + 6))
+                       for name, t in (("foot", foot_top), ("under_block", under_top))]
+            placed = _sr.place("credit", anchors, subj, (sx0, sy0, sx1, sy1))
+            chosen = "under_block" if placed["fallback"] == "join_text_block" else placed["anchor"]
+            c_top = dict((("foot", foot_top), ("under_block", under_top)))[chosen]
+            credit["placement"] = {k: placed[k] for k in ("anchor", "on_subject", "clear", "fallback", "region")}
+            credit["placement"].update(anchor=chosen, on_subject=next(r["on_subject"] for r in placed["tried"]
+                                                                       if r["anchor"] == chosen),
+                                       subject=placed["subject"])
+            credit_band(c_top)
         # Operator decision 2026-11-28 (the Story points to the Reel again): the pointer row is drawn, so the band
         # is laid for the drawn rows; the withheld-pointer 'ghost' room of 2026-11-26 is gone (opfb stream).
         extra = [tuple(credit["backing"])] if credit.get("backing") else []
         if formed:   # the block family: the kicker (drawn apart, above the rows) in the frame's main block, the credit
             extra = ([(kicker_ink_box(x, top + cap_k, kicker, font_k), tuple(colour_of("kicker.colour")[:3]), "main")]
                      if kicker else []) + credit_items
-        base, shaded_rows, ground = story_ground(base, d, shade_rows, x, top, shade_block, plain=extra,
-                                                 band_on=band_on)
+        if zone["mode"] == "zoned":
+            # Layout c8 review F7: the ink zone IS the text's known ground, the palette's ink token in one shade: no
+            # scrim and no block plate on it (a plate of another near-black floated inside the ink in the second
+            # palettes). Recorded in the ground's shape, at step 0.
+            from . import band_edge
+            need = band_edge.text_strength(base, [(d.textbbox((x + r[6], top + r[1]), r[2], font=r[3], anchor="ls"),
+                                                   r[4]) for r in shade_rows if r[2]], brand.INK)
+            ground = {"scrim_target": 0.0, "energy": 0.0, "gold_clash": 0.0, "gold_to_bone": False,
+                      "text_band": text_band_record(need, 0.0), "zone_ground": "ink"}
+            shaded_rows = shade_rows
+        else:
+            base, shaded_rows, ground = story_ground(base, d, shade_rows, x, top, shade_block, plain=extra,
+                                                     band_on=band_on)
         rows = shaded_rows
         lay.ground = ground
         im = base.convert("RGBA")
@@ -1943,10 +2253,33 @@ class MultiFormatGenerator:
         _story_faults = _lp.drawn_record(body_lines, role="body")
         if l1 and l2:   # the title's two authored fields: a seam that ends on a function word is on the record too
             _story_faults = _lp.drawn_record([l1, l2], role="title") + _story_faults
+        # freeze cycle 8 round 2 (captype C4, panel ruling V1): the frame's drawn lines, once per block: the title's
+        # rows as set (runs on one baseline joined), a figure lockup row by row as drawn (round 3, F8), the body with
+        # its kept faults flagged
+        _t = [(n, yy, txt, dx) for n, yy, txt, _f, _fill, dx in t_rows if str(txt).strip()]
+        _story_blocks = []
+        for _role, _keep in (("title", lambda n: not n.startswith("figure")), ("stat", lambda n: n.startswith("figure"))):
+            _rows = [r for r in _t if _keep(r[0])]
+            _ys = sorted({round(r[1]) for r in _rows})
+            _lines = [" ".join(str(r[2]) for r in sorted((r for r in _rows if round(r[1]) == y), key=lambda r: r[3]))
+                      for y in _ys]
+            if _lines:
+                _story_blocks.append(_lp.line_block(_role, _lines))
+        if body_lines:
+            _kept = _lp.fault_lines(_lp.drawn_record(body_lines))
+            _story_blocks.append(_lp.line_block("body", body_lines, [k in _kept for k in range(len(body_lines))]))
+        # round 3 (F8): the kicker and the pointer line are drawn text blocks too (ANCIENT MARVEL, FULL STORY ON OUR
+        # PROFILE), each one line as drawn
+        if kicker:
+            _story_blocks.insert(0, _lp.line_block("kicker", [kicker]))
+        if pointer_rec:
+            _story_blocks.append(_lp.line_block("share", [STORY_POINTER]))
         lay.meta = {"frame": None, "size": [VIDEO_WIDTH, VIDEO_HEIGHT], "photo_credit": credit,
+                    "line_records": _story_blocks,
                     **({"kickers": kickers} if kickers else {}),
                     "body_source": " ".join(body.split()), "body_drawn": " ".join(body_lines),
                     "body_px": font_b.size, "body_lines": len(body_lines),
+                    "copy_budget": budget,
                     # freeze cycle 5 (review D2): the line-break violations left in the body lines this frame drew
                     **({"line_faults": _story_faults} if _story_faults else {}),
                     "title_px": size, "story_title_px": story_px, "window": window, "title_measure": title_w[0], "story_size_off": size != t_size,
@@ -1956,6 +2289,20 @@ class MultiFormatGenerator:
                     "ground": ground,
                     **({"pointer": pointer_rec} if pointer_rec else {}),
                     **({"hero_figure": hero["number"]} if hero else {})}
+        lay.meta["zones"] = {k: v for k, v in zone.items() if k != "subject"}
+        try:   # the panel's layout record (ruling V1): the subject region through the frame's photo window
+            from . import subject_region as _sr
+            if zone["mode"] == "zoned":
+                subj_w = zone["subject"]
+            else:
+                fit_w = (window or {}).get("fit") or {}
+                subj_w = _sr.frame_subject(photo, (VIDEO_WIDTH, VIDEO_HEIGHT),
+                                           (window or {}).get("centering", (0.5, 0.5)),
+                                           box=fit_w.get("box") if fit_w.get("moved") else None)
+            lay.meta["layout_record"] = _sr.layout_record(subj_w, (VIDEO_WIDTH, VIDEO_HEIGHT), lay.elements, photo)
+        except Exception as e:  # noqa: BLE001  a record, never a reason to lose the frame
+            lay.meta["layout_record"] = {"error": f"{type(e).__name__}: {e}"[:200]}
+        record_story_body_withheld(None, i + 1, lay)   # LF1: on the open omissions ledger (the board's record)
         return base, lay
 
     # 4:5 is the tallest ratio Meta's content-publishing API accepts for feed images (4:5 to 1.91:1);
@@ -1985,6 +2332,11 @@ class MultiFormatGenerator:
         px.s, px.exact = s, exact
         return px
 
+    @classmethod
+    def _canvas_w(cls, px) -> float:
+        """The canvas width a px function (_px) draws at: the design width x its scale."""
+        return cls.CAROUSEL_DESIGN_W * getattr(px, "s", 1.0)
+
     @staticmethod
     def _fit_text(d, text: str, family: str, size: int, width: int, max_lines: int, min_size: int, px=round,
                   trial=False, **kw):
@@ -1995,7 +2347,7 @@ class MultiFormatGenerator:
         fit = probe_text if trial else fit_text
         lines, font, short = fit(d, text, family, size, round(width / getattr(px, "s", 1.0)), max_lines,
                                       min_size, **kw)
-        return lines, get_font(family, getattr(px, "exact", px)(font.size)), short
+        return lines, get_font(family, getattr(px, "exact", px)(font.size), role=font_tag(font)), short
 
     # The share of a full-bleed slide's height its photograph shows clear above the text stack, per archetype (the
     # stack stands on fixed baselines; measured on the dev runs' recorded layouts, the highest text top of each:
@@ -2031,18 +2383,20 @@ class MultiFormatGenerator:
         px = cls._px(cw)
         box = cls._masthead_box(cw, facebook, archetype, inset=facebook and archetype == "cover")
         mbox = (box[0], 0, box[2], box[3])   # up to the frame's edge (_fill)
+        # LF1: a Facebook interior slide draws no masthead, so its window protects no masthead box (_render_state)
+        prot = () if facebook and archetype != "cover" else (mbox,)
         if archetype in cls.PHOTO_VIEW:
-            return pf.Window((cw, chh), view=(0, 0, cw, round(chh * cls.PHOTO_VIEW[archetype])), protected=(mbox,),
+            return pf.Window((cw, chh), view=(0, 0, cw, round(chh * cls.PHOTO_VIEW[archetype])), protected=prot,
                              name=f"carousel {archetype}")
-        ph = px(cls.SPLIT_PHOTO_H_FB if facebook else cls.SPLIT_PHOTO_H)
+        ph = px(cls.band_first(archetype, facebook))
         if archetype == "comparison":
             gutter = px(tok("plate.gutter"))
             half = (ph + px(40) - gutter) // 2
             if second:
                 low = ph + px(150) - half - gutter
                 return pf.Window((cw, low), view=(0, 0, cw, max(1, ph - half - gutter)), name="carousel comparison 2")
-            return pf.Window((cw, half), protected=(mbox,), name="carousel comparison 1")
-        return pf.Window((cw, ph + px(150)), view=(0, 0, cw, ph), protected=(mbox,), name=f"carousel {archetype}")
+            return pf.Window((cw, half), protected=prot, name="carousel comparison 1")
+        return pf.Window((cw, ph + px(150)), view=(0, 0, cw, ph), protected=prot, name=f"carousel {archetype}")
 
     @staticmethod
     def _fill(photo: Path, size: tuple[int, int], top: bool = True, view=None) -> Image.Image:
@@ -2256,6 +2610,9 @@ class MultiFormatGenerator:
     # drops out whole rather than half cut. IG_COUNTER is checked on every slide (still_layout `protected`), so
     # nothing we draw ever lands under the counter.
     HEADER_Y = 70
+    MASTHEAD_BAND = True        # layout c8 L3: an ink header band behind the masthead on a ground not measured calm
+    MASTHEAD_BAND_FADE = 48     # design px under the masthead's box over which the band fades into the photograph
+    MASTHEAD_DELIVERED_MIN = 4.5  # the mark's ratio after the platform re-encode a calm strip must give (else the band)
     # Lane D cycle 3 (lander rulings, peer evidence evidence/peers/fb_feed/peer_01.png): Facebook shows the posted
     # photos as a collage of centre squares (FACEBOOK_COLLAGE), and peers brand the collage once. The Facebook cover's
     # masthead sits inside its centre square, FB_HEADER_INSET under its top (FB_SQUARE_TOP: (1350 - 1080) / 2 design
@@ -2318,7 +2675,23 @@ class MultiFormatGenerator:
     # The Facebook cover's side inset, design px: the 2:3 hero tile's centre crop starts 90 design px (120 at 1440) in
     # from each side, plus a 45 design px (60) gutter: the text column is x 180-1260 on the 1440 slide (round 4).
     FB_COVER_MARGIN = 135
+    # LF1 (lander ruling on LF1): ONE split height for both copies' content slides. The Facebook copy's own 560
+    # (round 2) predates the one content frame both copies share (lane D cycle 2): its type stands on Instagram's
+    # kicker lines, so its 747 / 927 band positions left 162 canvas px of empty ink between photograph and kicker
+    # where Instagram leaves 9.
     SPLIT_PHOTO_H = 675
+
+    # LF1 review S1-1 (lander ruling, option (a), legibility over one system): the ZONE_LADDER archetypes stand on no
+    # shared kicker line; their stack scales down until it clears the first band position, so at 675 the Facebook
+    # copy's closing question and figure lockup were set up to 32 % smaller than base. On Facebook they keep base's
+    # first position, 560 (747 / 927 canvas at 1440): the ruled exception to two band tops per ratio.
+    SPLIT_PHOTO_H_FB_LADDER = 560
+
+    @classmethod
+    def band_first(cls, archetype: str, facebook: bool) -> int:
+        """The first band position (design px) of a photo-and-ink slide: SPLIT_PHOTO_H, or on Facebook
+        SPLIT_PHOTO_H_FB_LADDER for a ZONE_LADDER archetype (LF1 review S1-1)."""
+        return cls.SPLIT_PHOTO_H_FB_LADDER if facebook and archetype in cls.ZONE_LADDER else cls.SPLIT_PHOTO_H
 
     def _stack(self, im: Image.Image, lay, rows: list[dict[str, Any]], x: int, bottom: int, plates: dict[str, list]):
         """Draws `rows` (each {"name", "text", "font", "fill", "y": its baseline relative to the stack's top,
@@ -2330,6 +2703,11 @@ class MultiFormatGenerator:
             return im, bottom
         low = max(d.textbbox((x + r.get("x", 0), r["y"]), r["text"], font=r["font"], anchor="ls")[3] for r in drawn)
         off = bottom - low
+        if getattr(_render_state, "probe", None) is not None:
+            # layout c8 (_photo_ground): the stack's highest ink, measured, nothing drawn and nothing recorded
+            _render_state.probe = min(d.textbbox((x + r.get("x", 0), off + r["y"]), r["text"], font=r["font"],
+                                                 anchor="ls")[1] for r in drawn)
+            return im, _render_state.probe
         by_name: dict[str, list] = {}
         for r in drawn:
             if r.get("kicker"):
@@ -2383,7 +2761,6 @@ class MultiFormatGenerator:
     # Lane D cycle 2 (lander ruling 1, SYS-D-4): the Facebook copy is the same slides, so ONE form per heading across
     # both copies: Facebook sets on Instagram's ladder (its own 150 / 140 tier retired; it wrapped 51 of 218 real
     # content headings Instagram sets on one line: VANISHED / IN 1944, 35 / BRONZE GEARS).
-    SPLIT_PHOTO_H_FB = 560
     BODY_SPEC = (36, 34)                 # Montserrat, design px: its size and its floor
     BODY_LEADING = 1.38
     BODY_MEASURE = 34                    # characters a body line may hold
@@ -2409,14 +2786,14 @@ class MultiFormatGenerator:
         lines = self.BODY_LINES_TWO_LINE_FRAME if two else self.BODY_LINES_ONE_LINE_FRAME
         first_body = last - (lines - 1) * step
         top = self._deck_size()   # the deck's one content size (SYS-D-5): its cap and pitch set the frame
-        h = get_font(brand.DISPLAY_FONT, fx(top))
+        h = get_font(brand.DISPLAY_FONT, fx(top), role='display_l')
         h_last = first_body - round(b_size * tok("band.body_gap"))
         hb = h_last
         if two:
             # The second heading line at the design size (round 3: at its floor the two-line "IMPACT THEORY /
             # DISPROVED" missed the frame by a few px and dropped to bottom-aligned); both copies since lane D cycle 2.
             second = top
-            hb = h_last - round(cap_height(get_font(brand.DISPLAY_FONT, fx(second))) * brand_system.SPEC["lead.display"])
+            hb = h_last - round(cap_height(get_font(brand.DISPLAY_FONT, fx(second), role='display_l')) * brand_system.SPEC["lead.display"])
         k_size = fx(type_px("kicker", "carousel") * 3 / 4)
         return {"kicker": hb - cap_height(h) - kicker_gap(k_size), "heading": hb, "heading_last": h_last,
                 "first_body": first_body, "heading_lines": 2 if two else 1}
@@ -2459,7 +2836,7 @@ class MultiFormatGenerator:
                     if archetype in self.NON_CONTENT_ARCHETYPES:
                         continue
                     heading = typeset(clean(card.get("heading") or "")).upper()
-                    heading = " ".join(drawable(heading, get_font(brand.DISPLAY_FONT, 100)).split())
+                    heading = " ".join(drawable(heading, get_font(brand.DISPLAY_FONT, 100, role='display_l')).split())
                     if not heading.strip():
                         continue
                     try:
@@ -2554,7 +2931,7 @@ class MultiFormatGenerator:
         w = width
         while w >= px(420):
             got = self._fit_text(d, body, brand.TEXT_FONT, int(size), w, max_lines, int(min(floor, size)), px=px,
-                                 quiet=True, trial=True)
+                                 quiet=True, trial=True, role='body')
             lines, _, short = got
             first = first or got
             measure_ok = all(len(ln) <= self.BODY_MEASURE for ln in lines)
@@ -2566,13 +2943,13 @@ class MultiFormatGenerator:
             w -= px(16)
         chosen = chosen or fallback or first
         if chosen[2] and not trial:   # shortened even so: fitted once more at the full measure, logged
-            return self._fit_text(d, body, brand.TEXT_FONT, int(size), width, max_lines, int(min(floor, size)), px=px)
+            return self._fit_text(d, body, brand.TEXT_FONT, int(size), width, max_lines, int(min(floor, size)), px=px, role='body')
         lines, font, short = chosen
         if short or len(lines) < 2:
             return chosen
         from . import line_policy
         s = getattr(px, "s", 1.0)
-        design = get_font(brand.TEXT_FONT, int(size))                 # planned on the design canvas, like _fit_text
+        design = get_font(brand.TEXT_FONT, int(size), role='body')                 # planned on the design canvas, like _fit_text
         better = line_policy.set_lines(" ".join(body.split()), lambda t: d.textlength(t, font=design),
                                        round(width / s), max_lines, self.BODY_MEASURE)
         if (better and " ".join(better).split() == " ".join(lines).split()
@@ -2580,7 +2957,8 @@ class MultiFormatGenerator:
             return better, font, short
         return chosen
 
-    def _set_heading(self, d, px, heading: str, width: int, two_tone, scale: float, h_spec, content: bool):
+    def _set_heading(self, d, px, heading: str, width: int, two_tone, scale: float, h_spec, content: bool,
+                     tier: int | None = None):
         """The slide's heading as the engine sets it (src/heading.py), planned in design px on the type ladder and drawn
         at the canvas's scale: (form, the canvas font). The cover (two_tone True at the display_xl spec) is LOCKED at
         display_xl (F2: never shrunk; up to three lines before that); a content slide takes display_l, then its one
@@ -2593,7 +2971,7 @@ class MultiFormatGenerator:
 
         def measure(line: str, size: float) -> float:
             if size not in fonts:
-                fonts[size] = get_font(brand.DISPLAY_FONT, size)
+                fonts[size] = get_font(brand.DISPLAY_FONT, size, role='display_l')
             return d.textlength(line, font=fonts[size])
 
         design = {k: round(v * 3 / 4, 2) for k, v in brand_system.TYPE["carousel"].items() if v}
@@ -2625,22 +3003,39 @@ class MultiFormatGenerator:
                 form.tier = None if form.tier is None else form.tier + tier
                 form.record["deck_tier"] = tier
         elif two_tone is True:
-            form = set_heading(heading, measure, design_w, (design["display_m"] * scale, fallback["display_m"] * scale),
-                               lockup=True, extra_lines=3, last_resort_floor=round(fallback["display_m"] * scale * 0.9),
-                               final_floor=h_spec[1] * scale)
+            # freeze cycle 8 (captype item 2, panel 9 TY-R5-CTA: Aswan 07 at 0.92 x display_m, 137 px): the debate /
+            # CTA heading on display_m's two tiers, never the stack's scale (a stack that needs more room takes the
+            # fallback tier first: tier 1 from its second scale)
+            # M2-b: the stack ladder's heading tier (`tier`) when given
+            tiers = (design["display_m"], fallback["display_m"])[(0 if scale >= 1.0 else 1) if tier is None
+                                                                 else min(1, tier):]
+            form = set_heading(heading, measure, design_w, tiers, lockup=True, extra_lines=3,
+                               last_resort_floor=round(fallback["display_m"] * 0.9), final_floor=fallback["display_m"] * 0.6)
         else:
-            size = h_spec[0] * scale
-            while form is None and size >= h_spec[1] * scale:
-                form = set_heading(heading, measure, design_w, (size,))
-                size -= 2
+            # freeze cycle 8 (captype item 2, panel 9 TY-B1: the colossal-stat heading on its own 84 .. 52 px steps,
+            # x the stack's scale): the stat slide's heading is display_m at its fallback tier (96 design px, 128 on
+            # 1440: under the figure it names, on the ladder), the one engine's valid forms, its recorded last resort
+            form = set_heading(heading, measure, design_w, (fallback["display_m"],), extra_lines=3,
+                               last_resort_floor=round(fallback["display_m"] * 0.9), final_floor=fallback["display_m"] * 0.6)
         if form is None:
-            raise TextFitError(heading, [heading], get_font(brand.DISPLAY_FONT, h_spec[0]), int(design_w), 2)
-        return form, get_font(brand.DISPLAY_FONT, getattr(px, "exact", px)(form.size))
+            raise TextFitError(heading, [heading], get_font(brand.DISPLAY_FONT, h_spec[0], role='display_l'), int(design_w), 2)
+        role = ("display_xl" if two_tone is True and h_spec[0] >= design["display_xl"]
+                else "display_l" if content else "display_m")
+        canvas_px = getattr(px, "exact", px)(form.size)
+        declared = f"{role}.last_resort" if form.record.get("off_ladder") else None
+        if content and getattr(_render_state, "tile_px", None) and form.record.get("collage_tile_px"):
+            # the Facebook collage's second tile: its own display step (lane D cycle 3), whichever display role's
+            role = next((r for r in ("display_l", "display_m", "display_xl")
+                         if any(abs(canvas_px - z) <= 0.51 for z in brand_system.role_sizes(r, "carousel",
+                                                                                           self._canvas_w(px)))), role)
+        return form, role_font(brand.DISPLAY_FONT, role, "carousel", px=canvas_px, width=self._canvas_w(px),
+                               surface=f"carousel heading ({role})", declared=declared)
 
     def _rows(self, d, px, heading: str, body: str, width: int, kicker: str = "", stat: str = "", h_spec=(112, 60),
               b_lines: int = 3, two_tone: bool | str = False, scale: float = 1.0, body_spec=None,
-              facebook_heading: bool = False):
-        """A slide's text stack, measured (sizes in design px x `scale`): an optional kicker, an optional figure
+              facebook_heading: bool = False, referent: str = "", tiers: dict | None = None):
+        """A slide's text stack, measured (sizes in design px x `scale`; `tiers`: each role's ladder tier, M2-b,
+        else the tiers `scale` stepped all roles to): an optional kicker, an optional figure
         (its unit beside it, smaller, in bone), the heading on one or two balanced lines, the body in balanced
         lines (BODY_SPEC, BODY_LEADING, at most BODY_MEASURE characters a line). `facebook_heading`: the heading
         on one line at the content size (CONTENT_HEADING, both copies since lane D cycle 2), else two balanced
@@ -2650,7 +3045,16 @@ class MultiFormatGenerator:
         rows, y, short = [], 0, []
         if kicker:
             # F20: the one kicker (its size per canvas from the ladder, its gap the kicker.gap token)
-            fk = get_font(brand.TEXT_FONT, fx(type_px("kicker", "carousel") * 3 / 4 * scale), weight=tok("kicker.weight"))
+            # freeze cycle 8 (captype item 2): the kicker's one token (the carousel has no kicker fallback tier); the
+            # stack's fit scale no longer reaches it (panel 9: a kicker at 0.92 x its token on a CTA slide)
+            fk = role_font(brand.TEXT_FONT, "kicker", "carousel", 0, self._canvas_w(px), weight=tok("kicker.weight"),
+                           surface="carousel kicker")
+            if scale < 1.0 and kicker_width(kicker, fk) > width:
+                # integration fix (2026-12-01): a kicker its token cannot hold whole keeps QF-23's rule, the stack's
+                # scale step (whole, one scale down: THE CALENDAR THAT OUTLIVED ITS EMPIRE) rather than a refused slide
+                fk = role_font(brand.TEXT_FONT, "kicker", "carousel",
+                               px=fx(type_px("kicker", "carousel") * 3 / 4 * scale), width=self._canvas_w(px),
+                               weight=tok("kicker.weight"), surface="carousel kicker", declared="kicker.whole_step")
             text, ks = _fit_kicker(kicker, fk, width)
             y += cap_height(fk)
             rows.append({"name": "kicker", "text": text, "font": fk, "fill": colour_of("kicker.colour"), "y": y,
@@ -2663,36 +3067,92 @@ class MultiFormatGenerator:
             # (the figure face's colour), the unit beside the number, smaller; the dimension word after it in bone.
             from .figures import split_drawn
             hedge, num, unit_g, tail = split_drawn(stat)
-            unit = " ".join(x for x in (unit_g, tail) if x)
-            size, stacked = 225 * scale, []
-            while True:
-                fs, fu = get_font(brand.DISPLAY_FONT, fx(size)), get_font(brand.DISPLAY_FONT, fx(max(40, size * 0.42)))
-                w = d.textlength(num, font=fs) + (px(18) + d.textlength(unit, font=fu) if unit else 0)
-                if w <= width or size <= 96:
+            # freeze cycle 8 (captype item 3, figures.REFERENT_RULE): a figure names what it measures: with no dimension
+            # word of its own, the body's (`referent`, "EXTERNAL DIAMETER") takes the dimension word's place after the
+            # unit, in bone (a long one sets as the two-line lockup beside the figure, below)
+            unit = " ".join(x for x in (unit_g, tail or referent) if x)
+            # Freeze cycle 8 (captype item 2, panel 9 TY-R5-STAT: the figure drew at 225 design px, cap 262 on 1440,
+            # against the carousel figure token 400): the number takes the figure role's steps (brand_system
+            # role_sizes: TYPE carousel figure, then FIGURE_STEPS x 4/3), the largest whose figure and unit fit the
+            # measure, inline, else with a multi-word unit stacked beside it; the stack's fit scale starts it one step
+            # down (a stack that does not clear the key area at its first scale). None fits: refused (TextFitError),
+            # never a size between steps. The unit beside the number is derived from it (0.42, stacked 0.3: declared).
+            cw_ = self._canvas_w(px)
+            # the stack's fit scale steps the figure down its ladder, one step per scale (1.0, 0.92, 0.84, ...)
+            steps = brand_system.role_sizes("figure", "carousel", cw_)
+            step0 = tiers["figure"] if tiers is not None else round((1.0 - scale) / 0.08)
+            steps = steps[min(len(steps) - 1, max(0, step0)):]
+            halves = [h for h in split_balanced(unit) if h] if unit and len(unit.split()) > 1 else []
+            # captype round 5 (F4): a referent of two words or more is its own bone lockup AFTER the unit, and the
+            # unit (the accent run) keeps the unit's size beside the number (0.42, the hedge's size). Round 4 set the
+            # unit inside the referent's lockup at 0.3: the accent run fell from 126 to 88 px on the Gol Gumbaz
+            # Facebook slide, and an accent run that small does not keep 4.5:1 through the platform re-encode where
+            # the palette's accent is short of the encode bar on the ink (second-colours: 7.56 delivered, 4.37 after).
+            ref_halves = ([h for h in split_balanced(referent) if h]
+                          if unit_g and referent and not tail and len(referent.split()) > 1 else [])
+            ref_font = None
+
+            def unit_font(step_: float, ratio: float):
+                """round 3 (F5): the unit's font is the figure role's declared unit size, checked at every draw"""
+                return role_font(brand.DISPLAY_FONT, "figure", "carousel", px=max(fx(40), step_ * ratio), width=cw_,
+                                 surface="stat unit", declared="figure.unit")
+            stacked, fs, fu = [], None, None
+            for step in steps:
+                f_num = role_font(brand.DISPLAY_FONT, "figure", "carousel", px=step, width=cw_, surface="stat figure")
+                f_unit = unit_font(step, 0.42)
+                if d.textlength(num, font=f_num) + (px(18) + d.textlength(unit, font=f_unit) if unit else 0) <= width:
+                    fs, fu = f_num, f_unit
                     break
-                if unit and len(unit.split()) > 1 and size <= 170 * scale:
+                if ref_halves:
+                    f_ref = unit_font(step, 0.3)
+                    if d.textlength(num, font=f_num) + px(18) + d.textlength(unit_g, font=f_unit) + px(22) + max(
+                            d.textlength(h, font=f_ref) for h in ref_halves) <= width:
+                        fs, fu, stacked, ref_font = f_num, f_unit, ref_halves, f_ref
+                        break
+                if halves:
                     # A long unit ("MILLION YEARS AGO") is set as a two-line lockup beside the figure, its foot on the
                     # figure's baseline, rather than shrinking the figure or adding a row under it (round 3).
-                    size = 225 * scale
-                    while size > 96:
-                        fs = get_font(brand.DISPLAY_FONT, fx(size))
-                        fu = get_font(brand.DISPLAY_FONT, fx(max(40, size * 0.3)))
-                        halves = [h for h in split_balanced(unit) if h]
-                        lw = max(d.textlength(h, font=fu) for h in halves)
-                        if d.textlength(num, font=fs) + px(22) + lw <= width:
-                            stacked = halves
-                            break
-                        size -= 6
+                    f_unit = unit_font(step, 0.3)
+                    if d.textlength(num, font=f_num) + px(22) + max(d.textlength(h, font=f_unit) for h in halves) <= width:
+                        fs, fu, stacked = f_num, f_unit, halves
+                        break
+            under, declared = False, None
+            if fs is None and unit:
+                # freeze cycle 8: a figure too long for its unit beside it at every step ("145,000–29,000 YEARS AGO",
+                # "7,000–10,000 YEARS": base fitted them under the figure steps, at 129-147 design px) sets its unit on
+                # its own row under the number, the number at the largest step it fits alone: a designed form, never
+                # a size between steps
+                for step in steps:
+                    f_num = role_font(brand.DISPLAY_FONT, "figure", "carousel", px=step, width=cw_, surface="stat figure")
+                    f_unit = unit_font(step, 0.3)
+                    if d.textlength(num, font=f_num) <= width and d.textlength(unit, font=f_unit) <= width:
+                        fs, fu, under = f_num, f_unit, True
+                        break
+            for step in ((140 * 4 / 3 * cw_ / 1440, 120 * 4 / 3 * cw_ / 1440) if fs is None else ()):
+                # the declared long-span steps (brand_system DECLARED_SIZES "figure.long_span"): inline, else stacked
+                f_num = role_font(brand.DISPLAY_FONT, "figure", "carousel", px=step, width=cw_,
+                                  surface="stat figure", declared="figure.long_span")
+                f_unit = unit_font(step, 0.42)
+                if d.textlength(num, font=f_num) + (px(18) + d.textlength(unit, font=f_unit) if unit else 0) <= width:
+                    fs, fu, declared = f_num, f_unit, "figure.long_span"
                     break
-                size -= 6
+                f_unit = unit_font(step, 0.3)
+                if halves and d.textlength(num, font=f_num) + px(22) + max(
+                        d.textlength(h, font=f_unit) for h in halves) <= width:
+                    fs, fu, stacked, declared = f_num, f_unit, halves, "figure.long_span"
+                    break
+            if fs is None:
+                raise TextFitError(stat, [stat], get_font(brand.DISPLAY_FONT, fx(225), role='figure'), int(width), 1)
+            size = fs.size / getattr(px, "s", 1.0)   # design px (the hedge's size and the gaps below read it)
             gold = figure_colour()
             if hedge:
-                fq = fu if not stacked else get_font(brand.DISPLAY_FONT, fx(max(40, size * 0.42)))
+                fq = fu if not stacked else unit_font(fs.size, 0.42)
                 y += cap_height(fq)
                 rows.append({"name": "stat", "text": hedge, "font": fq, "fill": brand.BONE, "y": y, "part": "hedge"})
                 y += round(cap_height(fq) * 0.6)
             y += cap_height(fs)
-            rows.append({"name": "stat", "text": num, "font": fs, "fill": gold, "y": y, "part": "number"})
+            rows.append({"name": "stat", "text": num, "font": fs, "fill": gold, "y": y, "part": "number",
+                         **({"declared": declared} if declared else {})})
 
             def unit_rows(line: str, x: int, yy: int, offset: int) -> None:
                 """One unit line in its runs: the unit gold, the dimension word bone (ruling 8)."""
@@ -2700,23 +3160,42 @@ class MultiFormatGenerator:
                     rows.append({"name": "stat", "text": text_, "font": fu, "y": yy, "x": x,
                                  "fill": gold if is_gold else brand.BONE, "part": "unit" if is_gold else "tail"})
                     x += int(d.textlength(text_ + " ", font=fu))
-            if unit and stacked:
+            if unit and stacked and ref_font is not None:
+                ux = int(d.textlength(num, font=fs)) + px(18)
+                unit_rows(unit_g, ux, y, 0)
+                ux += int(d.textlength(unit_g, font=fu)) + px(22)
+                step = round(cap_height(ref_font) * 1.25)
+                for j, half in enumerate(stacked):
+                    rows.append({"name": "stat", "text": half, "font": ref_font, "x": ux, "fill": brand.BONE,
+                                 "y": y - (len(stacked) - 1 - j) * step, "part": "tail"})
+            elif unit and stacked:
                 ux = int(d.textlength(num, font=fs)) + px(22)
                 step = round(cap_height(fu) * 1.25)
                 done = 0
                 for j, half in enumerate(stacked):
                     unit_rows(half, ux, y - (len(stacked) - 1 - j) * step, done)
                     done += len(half.split())
+            elif unit and under:
+                y += round(cap_height(fu) * 1.6)
+                unit_rows(unit, 0, y, 0)
             elif unit:
                 unit_rows(unit, int(d.textlength(num, font=fs)) + px(18), y, 0)
+            # freeze cycle 8 round 2 (captype C1): the gap under the figure runs from its lowest INK, not its baseline.
+            # A figure's comma or a unit's descender hangs below the baseline by about a fifth of its size: at the
+            # figure token (400 on 1440) the "," of 20,000 reached into the heading's capitals ("IT WEIGHED" read
+            # 1.57:1 under the gold), where the 30 px gap from the baseline had held at 300. By construction, for every
+            # figure and size: the row's descent is measured on the drawn runs on this baseline.
+            on_line = [r for r in rows if r.get("name") == "stat" and r["y"] == y]
+            y += max([0] + [d.textbbox((0, 0), r["text"], font=r["font"], anchor="ls")[3] for r in on_line])
             y += px(30 * scale)
         # Round 7 (F1, F2, F4, F5): the heading is set by the one engine (src/heading.py) on the type ladder, never fitted
         # to its measure: a cover (two_tone True) at display_xl, locked (the break and the band give way); a content
         # slide at display_l, else its one fallback tier; a two-line break goes before a stop word. A cover lockup's
         # payoff run is gold on one line or two; an interior heading is bone but for a stated quantity.
         # what no bundled face draws (an emoji) is stripped before the engine sets the line (as _text did: 2026-10-29)
-        heading = " ".join(drawable(heading, get_font(brand.DISPLAY_FONT, 100)).split())
-        form, font_h = (self._set_heading(d, px, heading, width, two_tone, scale, h_spec, facebook_heading)
+        heading = " ".join(drawable(heading, get_font(brand.DISPLAY_FONT, 100, role='display_m')).split())
+        form, font_h = (self._set_heading(d, px, heading, width, two_tone, scale, h_spec, facebook_heading,
+                                          tier=None if tiers is None else tiers["heading"])
                         if heading.strip() else (None, None))
         _render_state.heading_form = form
         for j, line_runs in enumerate(form.runs() if form else ()):
@@ -2732,6 +3211,8 @@ class MultiFormatGenerator:
             y += ch if j == 0 else round(ch * brand_system.SPEC["lead.display"])
             x = 0
             for text, role in line_runs:
+                # lander ruling V10 (2026-12-01): the debate slide's heading is a gold LOCKUP on purpose (its payoff run
+                # gold, brand_system.ACCENT_RULE lists it); captype item 2's bone debate heading was withdrawn
                 rows.append({"name": "heading", "text": text, "font": font_h,
                              "fill": brand.GOLD if role in GOLD_ROLES else brand.BONE, "y": y, "x": x})
                 x += round(d.textlength(text + " ", font=font_h))
@@ -2744,7 +3225,8 @@ class MultiFormatGenerator:
             # Round 7 (real-runs sweep S1): one body size per deck, a ladder step only: on a cover, stat or CTA slide
             # whose stack takes a smaller scale the body takes its one fallback tier (TYPE_FALLBACK carousel body),
             # never the stack's continuous scale (41.3 px against 48 on two real decks)
-            b_size = body_spec[0] if (facebook_heading or scale >= 1.0) else body_spec[1]
+            b_size = body_spec[0] if (facebook_heading or (scale >= 1.0 if tiers is None else not tiers["body"])
+                                      ) else body_spec[1]
             if facebook_heading:
                 b_lines_, font_b, b_short = self._body(d, px, body, width, b_lines, b_size, b_size, trial=True)
                 if b_short:
@@ -2763,10 +3245,39 @@ class MultiFormatGenerator:
             short += ["body"] if b_short else []
         return rows, short
 
+    # Captype c8 M2-b (lander ruling on review m1, S2-1..3: captype's discrete ladder met layout's zone key floor): the
+    # stack's ladder is per ROLE, never one scale that steps every role at once. Each role with tiers on the slide (the
+    # debate heading: display_m's two tiers; the figure: its FIGURE_STEPS; the body and the share line off a content
+    # slide: TYPE, TYPE_FALLBACK) takes the largest tier whose stack fits under the key floor (the zone's first band
+    # position, else KEY_TOP), the roles taken in STACK_ROLE_ORDER, the cheapest step last to be kept: the display
+    # roles first (a heading step costs 14 %, a figure step 13-16 %), the body last (its one step, 48 -> 45.33 on 1440,
+    # costs 5.6 % and both its tiers are ruled body tokens). A role steps down only when no tier set of the roles after
+    # it fits, so every role is the largest token that fits with the others as drawn. None fits: the smallest set (then
+    # the old scales past it, which close gaps only: no size changes) and the zone's ONE ruled fallback
+    # (photo_zone_shrunk). Gaps follow the deepest tier's old scale, so a stack that fits at its first tiers draws as
+    # before. No free fit, no per-slide keep.
+    STACK_ROLE_ORDER = ("heading", "figure", "body")
+
+    @classmethod
+    def _stack_ladder(cls, scales, figure: bool, heading: bool, body: bool, canvas_w: int):
+        """[(gap scale, {"heading": i, "figure": j, "body": k})], in the order the stack tries them: lexicographic
+        on STACK_ROLE_ORDER (a role's tier rises only once every tier set of the roles after it is tried). A role
+        without tiers on this slide stays at 0."""
+        import itertools
+        n = {"body": 2 if body else 1, "heading": 2 if heading else 1,
+             "figure": len(brand_system.role_sizes("figure", "carousel", canvas_w)) if figure else 1}
+        out = []
+        for combo in itertools.product(*(range(n[r]) for r in cls.STACK_ROLE_ORDER)):
+            tiers = dict(zip(cls.STACK_ROLE_ORDER, combo))
+            out.append((scales[min(max(combo), len(scales) - 1)], tiers))
+        # the deepest tier set at the scales past it, as before: a kicker its token cannot hold whole takes the
+        # stack's scale step (QF-23, kicker.whole_step) and gaps close, no role size changes
+        return out + [(sc, dict(out[-1][1])) for sc in scales if sc < out[-1][0]]
+
     def _slide_text(self, im: Image.Image, lay, cw: int, chh: int, heading: str, body: str, kicker: str = "",
                     stat: str = "", full: bool = True, two_tone: bool | str = False, tight: bool = False, b_lines: int = 3,
                     h_spec=(112, 60), extra=None, content: bool = False, deep: bool = False,
-                    margin: int | None = None):
+                    margin: int | None = None, referent: str = ""):
         """Plans a slide's stack at the largest scale whose top clears KEY_TOP, its foot on the shared line; on a
         content slide (`content`) the kicker and the heading sit on the deck's fixed baselines
         (_content_baselines) while the stack fits them. Shades behind it (a full-bleed photo) and draws it.
@@ -2811,8 +3322,15 @@ class MultiFormatGenerator:
             frame = self._content_frame(px, facebook, max(lines, n_heads))
             shift = frame["heading_last"] - max(r["y"] for r in heads)
             over = max(ink(r, shift, 3) for r in bodies) - bottom
+            lift = 0
             if over > 0:
-                shift -= over
+                # LF1 (lander ruling on the early read, band tops): a body longer than the frame reserves lifts the
+                # band by whole display-line pitches (the two kicker lines' distance), so its top lands on the deck's
+                # other kicker line, never between them (Aswan s04's diagram: kicker at 1025 between 909 and 1088)
+                pitch = round(cap_height(get_font(brand.DISPLAY_FONT, px.exact(self._deck_size()), role='display_l'))
+                              * brand_system.SPEC["lead.display"])
+                lift = -(-over // pitch)
+                shift -= lift * pitch
             out = [dict(r, y=r["y"] + shift) for r in rows]
             first = min(r["y"] for r in heads) + shift
             kb = None
@@ -2822,7 +3340,7 @@ class MultiFormatGenerator:
                 spec = (getattr(_render_state, "tile_px", None) or self._deck_size(),)
                 # the gap is to the heading's highest ink: an accented capital ("ÇATALHÖYÜK") rises above the cap line
                 ink_top = min(ink(r, shift, 1) for r in heads if r["y"] + shift == first)
-                cap_top = first - cap_height(get_font(brand.DISPLAY_FONT, px.exact(spec[0])))
+                cap_top = first - cap_height(get_font(brand.DISPLAY_FONT, px.exact(spec[0]), role='display_l'))
                 # only a real rise moves it (an accent, 2 px or more): a capital's 1 px antialiasing overshoot keeps
                 # the deck's shared kicker line (_content_frame), so a deck keeps its two kicker positions
                 kb = (min(cap_top, ink_top) if ink_top < cap_top - 1 else cap_top) - kicker_gap(kick["font"].size)
@@ -2834,20 +3352,28 @@ class MultiFormatGenerator:
                                                       "to it (proximity over the deck's kicker line)")
                 out = [dict(r, y=kb) if r["name"] == "kicker" else r for r in out]
             fixed.update(kicker=kb, heading=first, heading_last=max(r["y"] for r in heads) + shift,
-                         heading_frame=frame["heading_lines"], heading_lines=n_heads)
+                         heading_frame=frame["heading_lines"], heading_lines=n_heads, **({"lift": lift} if lift else {}))
             return out
 
         scales = (0.88, 0.8, 0.72) if tight else (1.0, 0.92, 0.84, 0.76, 0.7)
+        ladder = ([(scale, None) for scale in scales] if tight
+                  else self._stack_ladder(scales, bool(stat), two_tone is True and not content
+                                          and h_spec[0] < brand_system.TYPE["carousel"]["display_xl"] * 3 / 4,
+                                          not content, self._canvas_w(px)))
+
+        chosen: dict[str, Any] = {}
 
         def stack_at(kick: str):
-            for scale in scales:
+            for scale, tiers in ladder:
+                chosen.update(scale=scale, tiers=tiers)
                 try:
                     rows, short = self._rows(d, px, heading, body, width, kick, stat, h_spec, b_lines, two_tone,
-                                             scale, facebook_heading=content)
+                                             scale, facebook_heading=content, referent=referent if stat else "",
+                                             tiers=tiers)
                     if extra:
-                        rows = extra(rows, scale)
+                        rows = extra(rows, scale, None if tiers is None else tiers["body"])
                 except TextFitError:   # QF-23: the next smaller scale before the copy is refused
-                    if scale == scales[-1]:
+                    if (scale, tiers) == ladder[-1]:
                         raise
                     continue
                 rows = place(rows)
@@ -2856,7 +3382,7 @@ class MultiFormatGenerator:
                     return rows, short
                 low = max(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[3] for r in drawn)
                 high = min(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[1] for r in drawn)
-                if bottom - (low - high) >= px(self.KEY_TOP):
+                if bottom - (low - high) >= max(px(self.KEY_TOP), getattr(_render_state, "key_floor", None) or 0):
                     return rows, short
             log.warning("Carousel slide text taller than the key area at its smallest scale: %.60s", heading)
             return rows, short
@@ -2876,6 +3402,8 @@ class MultiFormatGenerator:
             short = [*short, "kicker_category"]
         if lay is not None:
             lay.shortened += short
+            if chosen.get("tiers") is not None:   # M2-b: the tier set the stack ladder drew (each role's tier)
+                lay.meta["stack_tiers"] = dict(chosen["tiers"], gap_scale=chosen["scale"])
             # Freeze cycle 5 (TEXT stream; panel 6: the IG cover body at 45.3 px instead of 48 was recorded nowhere):
             # every size fallback of the stack is recorded per slide: the body's tier (TYPE / TYPE_FALLBACK carousel
             # body, design px x 4/3) and why; and every line-break violation left in the body lines THIS stack draws
@@ -2899,6 +3427,41 @@ class MultiFormatGenerator:
                 lay.meta["line_faults"] = [f for f in lay.meta.get("line_faults", []) if f.get("role") != "body"] + faults
         drawn = [r for r in rows if r.get("text")]
         form = getattr(_render_state, "heading_form", None)
+        if lay is not None and drawn:
+            # freeze cycle 8 round 2 (captype C4, panel ruling V1): the stack's drawn lines, once per block, on the
+            # slide's own layout: the heading as the engine set it (its last resorts from its form record), the body
+            # with the breaks its fitter kept as faults flagged last resort, the kicker and share lines as drawn, and
+            # the figure as the ONE lockup it is (its hedge, number and unit read in order: _stack's stat record)
+            from . import line_policy as _lp
+            blocks = _lp.rows_blocks([r for r in drawn if r["name"] in ("kicker", "share")])
+            if any(r["name"] == "heading" for r in drawn):
+                blocks.append(_lp.form_block("heading", form) if form is not None
+                              else _lp.rows_blocks([r for r in drawn if r["name"] == "heading"])[0])
+            body_lines = [r["text"] for r in drawn if r["name"] == "body"]
+            if body_lines:
+                kept = _lp.fault_lines(_lp.drawn_record(body_lines, self.BODY_MEASURE))
+                blocks.append(_lp.line_block("body", body_lines, [i in kept for i in range(len(body_lines))]))
+            stat_rows = [r for r in drawn if r["name"] == "stat"]
+            if stat_rows:
+                # round 3 (F8): the lockup's lines as drawn: the hedge row, the number with the unit row set beside
+                # it (the upper half of a stacked unit), then each further unit row (ESTIMATED / 144 FT EXTERNAL /
+                # DIAMETER), never one joined line
+                ys = sorted({r["y"] for r in stat_rows if r.get("part") != "number"})
+                num = [r for r in stat_rows if r.get("part") == "number"]
+                beside = [y for y in ys if num and num[0]["y"] - num[0]["font"].size < y <= num[0]["y"]]
+                lines = []
+                for y in ys:
+                    text = " ".join(" ".join(str(r["text"]).split()) for r in sorted(
+                        (r for r in stat_rows if r["y"] == y and r.get("part") != "number"), key=lambda r: r.get("x", 0)))
+                    if beside and y == beside[0]:
+                        text = " ".join(str(num[0]["text"]).split()) + " " + text
+                    lines.append(text)
+                if num and not beside:
+                    at = sum(1 for y in ys if y < num[0]["y"])
+                    lines.insert(at, " ".join(str(num[0]["text"]).split()))
+                blocks.append(_lp.line_block("stat", lines))
+            for blk in blocks:
+                _lp.record_block(lay, blk)
         stack_bottom = bottom
         if fixed and drawn:   # round 7 (F3): the band is placed on absolute baselines; _stack keeps them
             stack_bottom = max(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[3] for r in drawn)
@@ -2938,7 +3501,124 @@ class MultiFormatGenerator:
             lay.meta["heading"] = form.as_record()   # the engine's form, as drawn (tests hold drawn == engine)
         return im.convert("RGB")
 
-    def _split_ground(self, photo: Path, cw: int, chh: int, photo2: Path = None) -> Image.Image:
+    # Design freeze cycle 8, stream LAYOUT (lander ruling R2): a full-bleed archetype's photograph carries the type only
+    # when its subject region is TRUSTED (subject_region.trusted: a reviewed or accepted box) and lies clear of the
+    # stack; otherwise the slide is drawn in SEPARATED ZONES, by construction: the photograph above the band edge (the
+    # split slides' own photo height, so every photo-and-ink slide of a deck has one band edge) and the stack on the
+    # ink below it, never over the picture. When the stack (after its own scale ladder) reaches above that edge, the
+    # ONE ruled fallback: the photo zone ends ZONE_GAP above the stack's top ink (recorded "photo_zone_shrunk").
+    # The band edge is quantised: the split height, or ZONE_STEP lower when the stack's top leaves that room.
+    # LF1 (lander ruling on the early read, band tops): ONE gap for every photo-and-ink slide, split or zoned: none.
+    # The zone's fade lies above its foot, so a stack under the foot stands on INK; the deck's kicker lines sit 9 canvas
+    # px under each band position (909 under 900, 1088 under 1080 at 1440), so a 24 px gap kept a one-line slide's
+    # photograph at 900 over an empty ink band down to its kicker at 1088 (Richat s06, Nazca s04/s05): a third band top.
+    ZONE_GAP = 0             # design px between the band edge and the stack's highest ink (the fallback's air)
+    ZONE_MIN = 420           # design px: the shortest photo zone the fallback may leave
+    ZONE_STEP = 135          # design px: the band's second position, this far under the first (two band tops, CD3)
+    HELD_FADE = 90           # design px over the photo zone's foot the held subject keeps clear of (the band's fade)
+    VISIBLE_TIE = 0.02       # captype c8 M2-c: photo-zone constructions within 2 points of the best visible fraction tie
+    # Layout c8 round 8 (lander ruling on round 7, Gol Gumbaz 1793278143 s02): the archetypes whose stack lies outside
+    # the content slides' shared kicker and heading lines, so it takes its own scale ladder down to clear the band
+    # edge before the zone is shrunk (the closing question, and the figure slide's bottom-aligned figure lockup).
+    ZONE_LADDER = ("debate", "colossal_stat")
+
+    def _stack_probe(self, text, cw: int, chh: int):
+        """probe(floor=None): the stack's highest ink as `text(im, lay, full)` would draw it with the key floor
+        `floor` (_stack measures it; nothing is drawn and nothing recorded)."""
+        def probe(floor=None) -> int:
+            _render_state.probe = chh          # the stack is measured, not drawn (_stack)
+            _render_state.key_floor = floor
+            try:
+                text(Image.new("RGB", (cw, chh), brand.INK2), None, False)
+                return int(_render_state.probe)
+            finally:
+                _render_state.probe = None
+                _render_state.key_floor = None
+        return probe
+
+    def _zone_edge(self, archetype: str, ph: int, top: int, probe, zone: dict[str, Any],
+                   px) -> tuple[int, int | None, str | None]:
+        """(band edge, key floor, fallback) of a photo zone over a stack whose top ink is `top`: the first band
+        position `ph`; ZONE_STEP lower when the stack leaves that room; when the stack reaches above it, a
+        ZONE_LADDER archetype's own scale ladder down to clear it (the key floor, re-probed), and else the ONE ruled
+        fallback, the zone ending ZONE_GAP above the stack's top ink ("photo_zone_shrunk")."""
+        fallback, floor = None, None
+        g = px(self.ZONE_GAP)
+        if top - g >= ph + px(self.ZONE_STEP):
+            ph += px(self.ZONE_STEP)       # the band's second (lower) position: a short stack gives the photo more
+        elif top - g < ph:
+            # review F5 (two band tops by construction): a stack outside the content slides' shared kicker line
+            # (ZONE_LADDER) takes its own scale ladder down until it clears the first position; a content slide keeps
+            # the deck's kicker and heading lines (round 7, F3) and, like a laddered stack that cannot clear at its
+            # smallest scale, shrinks the zone (recorded "photo_zone_shrunk", counted)
+            if archetype in self.ZONE_LADDER:
+                floor = ph + g
+                top = probe(floor)
+                zone["stack_top"], zone["stack_ladder"] = top, True
+            if top - g < ph:
+                ph = max(px(self.ZONE_MIN), top - g)
+                fallback = "photo_zone_shrunk"
+        return ph, floor, fallback
+
+    def _split_zoned(self, photo: Path, archetype: str, cw: int, chh: int, text, lay=None,
+                     photo2: Path | None = None) -> Image.Image:
+        """Layout c8 round 8 (lander ruling on round 7: Gol Gumbaz 1793278143 s02's figure reached 155 px into the
+        photo zone): a split archetype's ground and stack (`text(im, lay, full)`) under the zone rule the full-bleed
+        archetypes' separated zones use (_zone_edge), so the stack's top ink lies at or under the
+        photograph's foot by construction, and the photograph's subject, which ends at that foot, is never under
+        type. LF1: the split takes the deck's second band position too, as a zoned slide does, when its stack starts
+        under it (a one-line heading's kicker line), so no split shows an empty ink band above its type. Recorded in lay.meta["zones"] (mode "split")."""
+        px = self._px(cw)
+        ph = px(self.band_first(archetype, bool(getattr(_render_state, "facebook", False))))
+        probe = self._stack_probe(text, cw, chh)
+        top = probe()
+        zone = {"archetype": archetype, "stack_top": top}
+        ph, floor, fallback = self._zone_edge(archetype, ph, top, probe, zone, px)
+        zone.update(mode="split", band_top=ph, fallback=fallback,
+                    reason="the stack clears the first band position" if floor is None and fallback is None
+                    else "the stack's own scale ladder clears the first band position" if fallback is None
+                    else "the stack reaches above the first band position")
+        if lay is not None:
+            lay.meta["zones"] = zone
+        _render_state.key_floor = floor
+        try:
+            return text(self._split_ground(photo, cw, chh, photo2, ph=ph), lay, False)
+        finally:
+            _render_state.key_floor = None
+
+    def _photo_ground(self, photo: Path, archetype: str, cw: int, chh: int, text, lay=None) -> Image.Image:
+        """The ground and the stack of a full-bleed archetype (cover, immersive, debate): `text(im, lay, full)` draws
+        the stack on `im`. Full-bleed (as before) when the photograph's subject region is trusted and clear of the
+        stack; else separated zones (_split_ground at the zone's height). Recorded in
+        lay.meta["zones"]."""
+        from . import subject_region as sr
+        px = self._px(cw)
+        view = (0, 0, cw, round(chh * self.PHOTO_VIEW[archetype]))
+        probe = self._stack_probe(text, cw, chh)
+        top = probe()
+        subj = sr.frame_subject(photo, (cw, chh))
+        rec = {k: subj.rec.get(k) for k in ("source", "confidence", "box")}
+        on = sr.share_of(subj, (0, top, cw, chh)) if top < chh else 0.0
+        ph = px(self.band_first(archetype, bool(getattr(_render_state, "facebook", False))))
+        zone = {"archetype": archetype, "region": rec, "stack_top": top, "stack_on_subject": on}
+        if sr.trusted(subj.rec) and on <= sr.CLEAR_MAX:
+            zone.update(mode="full_bleed", reason="trusted subject region clear of the stack")
+            if lay is not None:
+                lay.meta["zones"] = zone
+            return text(self._fill(photo, (cw, chh), view=view), lay, True)
+        ph, floor, fallback = self._zone_edge(archetype, ph, top, probe, zone, px)
+        zone.update(mode="zoned", band_top=ph, fallback=fallback,
+                    reason=("subject region not trusted (" + str(rec["source"]) + ")") if not sr.trusted(subj.rec)
+                    else "trusted subject region under the stack")
+        if lay is not None:
+            lay.meta["zones"] = zone
+        _render_state.key_floor = floor
+        try:
+            return text(self._split_ground(photo, cw, chh, ph=ph), lay, False)
+        finally:
+            _render_state.key_floor = None
+
+    def _split_ground(self, photo: Path, cw: int, chh: int, photo2: Path = None, ph: int | None = None) -> Image.Image:
         """Photo over ink: the photo (or two, stacked) across the top, fading into the ink panel the text sits on.
         Cycle 0 round 7 (panel F8, F9): the fade is the band-edge token's (scrim -> band_edge.feather: its length
         grows with the luma step, so a bright ground is no lid), the same for one photo or two, ending where the
@@ -2946,19 +3626,95 @@ class MultiFormatGenerator:
         8 px gutter between two pictures of one subject read as a seam inside one composite picture)."""
         from .brand_system import tok
         px = self._px(cw)
-        ph = px(self.SPLIT_PHOTO_H_FB if getattr(_render_state, "facebook", False) else self.SPLIT_PHOTO_H)
+        if ph is None:
+            ph = px(self.SPLIT_PHOTO_H)
         im = Image.new("RGB", (cw, chh), brand.INK2)
         if photo2 is None:
-            im.paste(self._fill(photo, (cw, ph + px(150)), view=(0, 0, cw, ph)), (0, 0))
+            # layout c8 (R2, by construction): the photograph is drawn down to its view's foot only and fades out
+            # above it; the stack below stands on INK, never on the picture. Review F3 (round 4): the photo zone is
+            # SUBJECT-CENTRED (subject_region.held_window at the zone's own picture size, as drawn before): the
+            # photograph's subject region is centred between the masthead's band and the fade and held there as far
+            # as the picture's edges allow (the top-aligned crop had cut the Richat Eye out of the zone).
+            from . import subject_region as _sr
+            # the picture starts under the masthead's box (the mark always stands on the ink: a known ground by
+            # construction, never over the photograph's subject or a foreign object at its top)
+            mbox = getattr(_render_state, "masthead_box", None)
+            p_top = min(int(mbox[3]), ph // 3) if mbox else 0
+            k_top = p_top + (px(24) if mbox else 0)
+            # layout c8 round 5 (F3 by an enumerated construction set): two picture sizes, scored on the subject
+            # region left in the zone's clear rows (keep): "zone" (the zone's own covering size, r4) and "full" (the
+            # full-bleed slide's covering size, as the base drew it: a large subject keeps its size and runs on under
+            # the band's fade). Captype c8 M2-a (lander ruling on review m1 S2-1, subject visibility above one
+            # system): ranked by the region's VISIBLE FRACTION first (held_visible: its share left in keep), then by
+            # its clipped area; a crop that loses visible subject never wins on area (Gol Gumbaz IG s02 at foot 811:
+            # "full" filled keep with 24.8 % of the region against "zone"'s 93.7 %). Captype c8 M2-c (lander ruling
+            # on the M2 hand-back): the visible fraction ranks in a TIE BAND, not as a strict key. Every construction
+            # within VISIBLE_TIE of the best one's visible fraction is tied on visibility, and among the tied the int6
+            # rule decides (the larger clipped area; equal area keeps "zone"). A strict key had flipped 38 of 50
+            # windows on differences of a point or less. Recorded.
+            keep = (0, k_top, cw, max(k_top + 1, ph - px(self.HELD_FADE)))
+            tried, cands, held = [], [], None
+            for name, cover in (("zone", (cw, ph + px(150) - p_top)), ("full", (cw, chh))):
+                h_ = _sr.held_subject(photo, (0, p_top, cw, ph), keep, cover_to=cover)
+                if h_ is None:
+                    continue
+                sb = h_[0].box
+                area = 0.0 if sb is None else (max(0.0, min(sb[2], keep[2]) - max(sb[0], keep[0]))
+                                               * max(0.0, min(sb[3], keep[3]) - max(sb[1], keep[1])))
+                seen = _sr.held_visible(h_, keep)
+                tried.append({"construction": name, "subject_px": int(area), "visible": round(seen, 4)})
+                cands.append((h_, seen, int(area)))
+            if cands:
+                top = max(c[1] for c in cands)
+                pick = None
+                for k, (h_, seen, area) in enumerate(cands):
+                    if top - seen <= self.VISIBLE_TIE + 1e-9 and (pick is None or area > cands[pick][2]):
+                        pick = k
+                held = cands[pick][0]
+                tried[pick]["picked"] = True
+            if held is None:
+                im.paste(self._fill(photo, (cw, ph + px(150)), view=(0, 0, cw, ph)).crop((0, 0, cw, ph)), (0, 0))
+            else:
+                subj, st, clean = held
+                _sr.held_paste(im, clean, (0, p_top, cw, ph), st)
+                _render_state.held_subject = subj
+                rec_w = getattr(_render_state, "window_rec", None)
+                if rec_w is not None:     # the slide's window record (freeze cycle 5), the held window's own form
+                    rec_w.append({"photo": Path(photo).name, "size": [cw, ph], "held": [round(v, 4) for v in st],
+                                  "constructions": tried,
+                                  "crop": [round(v, 4) for v in subj.crop],
+                                  "fit": {"fit": True, "problems": [], "matte": 0, "rule": "subject_held"}})
         else:
             # Two whole photographs with an ink gutter (2026-11-02 design review); the lower one runs on under the
             # band's fade as the single photo does, so the fade has room without eating its picture.
+            # Layout c8 round 5 (F3, the enumerated set's two-photo split): each photograph is SUBJECT-HELD in its own
+            # window (subject_region.held_window at the window's covering size), the lower one's subject clear of
+            # the band's fade (it had run on under the fade, and its subject was lost: Nazca FB s06).
+            from . import subject_region as _sr
             gutter = px(tok("plate.gutter"))
             half = (ph + px(40) - gutter) // 2
-            im.paste(self._fill(photo, (cw, half)), (0, 0))
-            im.paste(self._fill(photo2, (cw, ph + px(150) - half - gutter), top=False,
-                                view=(0, 0, cw, max(1, ph - half - gutter))), (0, half + gutter))
-        return scrim(im, ph + px(60), chh, feather=px(40 if photo2 is not None else 180), target=0.0, cap=1.0,
+            low = max(1, ph - half - gutter)
+            fade = px(40)
+            wins = [(photo, (0, 0, cw, half), (0, 0, cw, half)),
+                    (photo2, (0, half + gutter, cw, ph), (0, half + gutter, cw, max(half + gutter + 1, ph - fade)))]
+            rec_w = getattr(_render_state, "window_rec", None)
+            for k, (p_, box, keep) in enumerate(wins):
+                held = _sr.held_subject(p_, box, keep, cover_to=(box[2] - box[0], box[3] - box[1]))
+                if held is None:
+                    if k == 0:
+                        im.paste(self._fill(p_, (cw, half)), (0, 0))
+                    else:
+                        im.paste(self._fill(p_, (cw, ph + px(150) - half - gutter), top=False,
+                                            view=(0, 0, cw, low)).crop((0, 0, cw, low)), (0, half + gutter))
+                    continue
+                _sr.held_paste(im, held[2], box, held[1])
+                if rec_w is not None:
+                    rec_w.append({"photo": Path(p_).name, "size": [box[2] - box[0], box[3] - box[1]],
+                                  "out_box": list(box), "held": [round(v, 4) for v in held[1]],
+                                  "crop": [round(v, 4) for v in held[0].crop], "construction": "split_held",
+                                  "fit": {"fit": True, "problems": [], "matte": 0, "rule": "subject_held"}})
+        _render_state.drawn_view = ph       # the photograph's foot on this slide (the layout record clips to it)
+        return scrim(im, ph, chh, feather=px(40 if photo2 is not None else 180), target=0.0, cap=1.0,
                      floor=1.0, colour=brand.INK2)
 
     def _render_cover(self, photo: Path, card: dict[str, Any], cw: int, chh: int,
@@ -2967,35 +3723,42 @@ class MultiFormatGenerator:
         Facebook copy the cover is the collage's tall 2:3 hero tile, which shows the slide's centre 2:3 (x 120-1320 at
         1440): its text column is FB_COVER_MARGIN in from each side, so no letter is cut (round 4, 2026-11-02:
         "THE EYE OF" lost its T, the body its first letters)."""
-        im = self._fill(photo, (cw, chh), view=(0, 0, cw, round(chh * self.PHOTO_VIEW["cover"])))
-        facebook = bool(getattr(_render_state, "facebook", False))
-        return self._slide_text(im, lay, cw, chh, card["heading"].upper(), card["body"], two_tone=True, tight=tight,
-                                b_lines=3, h_spec=(150, 72), margin=self.FB_COVER_MARGIN if self._fb_cover_inset() else None)
+        def text(im, lay_, full):
+            return self._slide_text(im, lay_, cw, chh, card["heading"].upper(), card["body"], two_tone=True,
+                                    tight=tight, b_lines=3, h_spec=(150, 72), full=full,
+                                    margin=self.FB_COVER_MARGIN if self._fb_cover_inset() else None)
+        return self._photo_ground(photo, "cover", cw, chh, text, lay)
 
     def _render_immersive(self, photo: Path, card: dict[str, Any], index: int, cw: int, chh: int,
                           lay=None, tight: bool = False) -> Image.Image:
         """Full-bleed photograph, the stack over an ink gradient at its foot."""
-        im = self._fill(photo, (cw, chh), view=(0, 0, cw, round(chh * self.PHOTO_VIEW["immersive"])))
         tag = self._tag(self._get_card_category(card, "immersive"), index)
-        return self._slide_text(im, lay, cw, chh, card["heading"].upper(), card["body"], kicker=tag, tight=tight,
-                                two_tone="wrap", h_spec=(112, 60), content=True)
+
+        def text(im, lay_, full):
+            return self._slide_text(im, lay_, cw, chh, card["heading"].upper(), card["body"], kicker=tag, tight=tight,
+                                    two_tone="wrap", h_spec=(112, 60), content=True, full=full)
+        return self._photo_ground(photo, "immersive", cw, chh, text, lay)
 
     def _render_comparison(self, photo1: Path, photo2: Path, card: dict[str, Any], index: int, cw: int, chh: int,
                            lay=None, tight: bool = False) -> Image.Image:
         """Two photographs stacked over the ink panel. No "REF A // SURFACE CONTEXT" labels over them: every
         comparison slide said so, whatever it showed (platform audit, 2026-10-28)."""
-        im = self._split_ground(photo1, cw, chh, photo2)
         tag = self._tag(self._get_card_category(card, "comparison"), index)
-        return self._slide_text(im, lay, cw, chh, card["heading"].upper(), card["body"], kicker=tag, full=False,
-                                tight=tight, two_tone="wrap", b_lines=4, h_spec=(96, 56), content=True)
+
+        def text(im, lay_, full):
+            return self._slide_text(im, lay_, cw, chh, card["heading"].upper(), card["body"], kicker=tag, full=False,
+                                    tight=tight, two_tone="wrap", b_lines=4, h_spec=(96, 56), content=True)
+        return self._split_zoned(photo1, "comparison", cw, chh, text, lay, photo2)
 
     def _render_blueprint(self, photo: Path, card: dict[str, Any], index: int, cw: int, chh: int,
                           lay=None, tight: bool = False) -> Image.Image:
         """A structure slide: the split layout (the drafting grid it drew was decoration that said nothing)."""
-        im = self._split_ground(photo, cw, chh)
         tag = self._tag(self._get_card_category(card, "blueprint"), index)
-        return self._slide_text(im, lay, cw, chh, card["heading"].upper(), card["body"], kicker=tag, full=False,
-                                tight=tight, two_tone="wrap", b_lines=4, h_spec=(96, 56), content=True)
+
+        def text(im, lay_, full):
+            return self._slide_text(im, lay_, cw, chh, card["heading"].upper(), card["body"], kicker=tag, full=False,
+                                    tight=tight, two_tone="wrap", b_lines=4, h_spec=(96, 56), content=True)
+        return self._split_zoned(photo, "blueprint", cw, chh, text, lay)
 
     def _render_colossal_stat(self, photo: Path, card: dict[str, Any], index: int, cw: int, chh: int,
                               lay=None, tight: bool = False) -> Image.Image:
@@ -3008,7 +3771,6 @@ class MultiFormatGenerator:
         BY ARCHEOLOGICAL RECORD" pill (platform audit, 2026-10-28)."""
         from . import figures
         heading, body = card["heading"].upper(), card["body"]
-        im = self._split_ground(photo, cw, chh)
         fig = figures.stat_figure(body)
         # Lane D cycle 1 (carry-in 4): the figure is drawn whole WITH its era ("9500–9000 BCE", "ABOUT 2560 BC"),
         # the era in the unit's place and bone (src/figures.py: an era is never gold): round 8 drew it without
@@ -3036,9 +3798,25 @@ class MultiFormatGenerator:
                                        else {"drawn": "", "source": "", "reason": "the body states no figure"})
             if stat:
                 lay.meta["stat"] = stat
+        # freeze cycle 8 (captype item 3, figures.REFERENT_RULE): a drawn length names what it measures, in the body's
+        # own words; none signed: recorded (the figure stays: the body under it is its signed statement)
+        referent = figures.stat_referent(fig, body, getattr(_render_state, "narration", "")) if stat else ""
+        if lay is not None and stat and fig is not None:
+            need = figures.is_length(fig.unit) and not fig.tail
+            lay.meta["stat_figure"]["referent"] = referent or fig.tail or (
+                None if need else "its unit names the measure")
+            if need and not referent:
+                lay.meta["stat_figure"]["referent_missing"] = ("the body names no dimension for this length: "
+                                                              + figures.REFERENT_RULE)
         tag = self._tag(self._get_card_category(card, "colossal_stat"), index)
-        return self._slide_text(im, lay, cw, chh, heading, body, kicker=tag, stat=stat, full=False, tight=tight,
-                                b_lines=3, h_spec=(84, 52))   # its figure leads: bottom-aligned
+        # int6 merge (r3 merge resolution 3): layout's zone keeps the whole stack under the first band position
+        # (band_first: 560 on Facebook, LF1), which is captype F4's mark (the hedge never on the photograph), so F4's own
+        # keep is gone; the figure names what it measures (referent, F6)
+
+        def text(im, lay_, full):
+            return self._slide_text(im, lay_, cw, chh, heading, body, kicker=tag, stat=stat, full=False, tight=tight,
+                                    b_lines=3, h_spec=(84, 52), referent=referent)   # its figure leads
+        return self._split_zoned(photo, "colossal_stat", cw, chh, text, lay)
 
     def _render_debate(self, photo: Path, card: dict[str, Any], index: int, total: int, cw: int, chh: int, poll: dict[str, Any], f_small,
                        share: str = "", lay=None, tight: bool = False) -> Image.Image:
@@ -3046,20 +3824,23 @@ class MultiFormatGenerator:
         share-and-follow line (operator decision 2026-10-25) as a sentence under a short gold rule. No "TELL US IN
         THE COMMENTS" footer (operator decision 2026-10-29: a second ask beside the share line)."""
         px = self._px(cw)
-        im = self._fill(photo, (cw, chh), view=(0, 0, cw, round(chh * self.PHOTO_VIEW["debate"])))
         tag = self._tag(self._get_card_category(card, "debate"), index)
         width = cw - 2 * px(self.MARGIN)
-        d = ImageDraw.Draw(im)
+        d = ImageDraw.Draw(Image.new("RGB", (cw, chh), brand.INK2))   # measures the share line only
         rule = {}
 
-        def with_share(rows, scale):
+        def with_share(rows, scale, body_tier=None):
             if not share:
                 return rows
-            lines, f_share, sh_short = self._fit_text(d, share, brand.TEXT_FONT, int(36 * scale), width, 2, 28, px=px,
-                                                      weight=SHARE_WEIGHT)
+            # freeze cycle 8 (captype item 2): the share line is body copy at the stack's body tier (BODY_SPEC: TYPE
+            # carousel body, its one fallback), never 36 x the stack's scale fitted down to 28 (M2-b: the body's tier
+            # from the stack ladder when given)
+            share_px = self.BODY_SPEC[0] if (scale >= 1.0 if body_tier is None else not body_tier) else self.BODY_SPEC[1]
+            lines, f_share, sh_short = self._fit_text(d, share, brand.TEXT_FONT, share_px, width, 2, share_px, px=px,
+                                                      weight=SHARE_WEIGHT, role='body')
             # Round 4 (2026-11-02): the ask one weight above the question (SHARE_WEIGHT), a second voice, and
             # a full body line of air above its gold rule (at one weight and 46 px the two read as one block).
-            f_share = get_font(brand.TEXT_FONT, f_share.size, weight=SHARE_WEIGHT)
+            f_share = get_font(brand.TEXT_FONT, f_share.size, weight=SHARE_WEIGHT, role='body')
             # Its break as the body's (round 4 review): never a line ending on "a" or "and" where another fits.
             lines = even_rag(d, lines, f_share, width, max([self.BODY_MEASURE] + [len(ln) for ln in lines]))
             if sh_short and lay is not None and "share" not in lay.shortened:
@@ -3074,9 +3855,12 @@ class MultiFormatGenerator:
 
         # Round 3 (2026-11-02): over a warm or gold photo the gold line has no hue contrast ("HIDDEN MARVELS" in gold
         # over the gold cave measured 4.88), so the stack sits on an ink lower band.
-        warm = warm_ground(im, (0, chh // 2, cw, chh))
-        im = self._slide_text(im, lay, cw, chh, card["heading"].upper(), card["body"], kicker=tag, two_tone=True,
-                              tight=tight, b_lines=3, h_spec=(112, 60), extra=with_share, deep=warm)
+        def text(im_, lay_, full):
+            warm = full and warm_ground(im_, (0, chh // 2, cw, chh))
+            return self._slide_text(im_, lay_, cw, chh, card["heading"].upper(), card["body"], kicker=tag,
+                                    two_tone=True, tight=tight, b_lines=3, h_spec=(112, 60), extra=with_share,
+                                    deep=warm, full=full)
+        im = self._photo_ground(photo, "debate", cw, chh, text, lay)
         share_box = next((e["box"] for e in (lay.elements if lay is not None else []) if e["name"] == "share"), None)
         if share_box and "y" in rule:
             # The gold rule: 6 design px tall, 96 wide, its own height above the share line's first cap.
@@ -3276,10 +4060,12 @@ class MultiFormatGenerator:
     def _render_editorial_split(self, photo: Path, card: dict[str, Any], index: int, cw: int, chh: int,
                                 lay=None, tight: bool = False) -> Image.Image:
         """Photo over ink, the stack on the ink panel."""
-        im = self._split_ground(photo, cw, chh)
         tag = self._tag(self._get_card_category(card, "editorial_split"), index)
-        return self._slide_text(im, lay, cw, chh, card["heading"].upper(), card["body"], kicker=tag, full=False,
-                                tight=tight, two_tone="wrap", b_lines=4, h_spec=(96, 56), content=True)
+
+        def text(im, lay_, full):
+            return self._slide_text(im, lay_, cw, chh, card["heading"].upper(), card["body"], kicker=tag, full=False,
+                                    tight=tight, two_tone="wrap", b_lines=4, h_spec=(96, 56), content=True)
+        return self._split_zoned(photo, "editorial_split", cw, chh, text, lay)
 
     @_holds_text_contrast
     def _render_carousel_slide(self, archetype: str, photo: Path, photo_next: Path, card: dict[str, Any], i: int,
@@ -3321,14 +4107,20 @@ class MultiFormatGenerator:
         _render_state.window_k = max(0, int(window or 0))
         # (the one-line form's box in either form, as the deck's photo pickers ask it: photo_window; the stacked form
         # lies inside its width and one stack pitch lower, freeze cycle 6)
-        _render_state.masthead_box = self._masthead_box(cw, bool(facebook), archetype,
-                                                        inset=self._fb_cover_inset() and archetype == "cover")
+        # LF1 (lander ruling on the early read): a Facebook interior slide draws no masthead (lane D cycle 3), so it
+        # has no masthead box: its photo window starts at the canvas top as a full-bleed window does, never under an
+        # empty ink band on a hard full-width edge (Richat FB 03-07, y 151)
+        _render_state.masthead_box = (None if facebook and archetype != "cover" else
+                                      self._masthead_box(cw, bool(facebook), archetype,
+                                                         inset=self._fb_cover_inset() and archetype == "cover"))
         _render_state.window_rec = []
+        _render_state.drawn_view = None
+        _render_state.held_subject = None
         lay = Layout("carousel", (cw, chh), self._zone(cw, chh), tight=tight,
                      protected=[("instagram_counter", self._ig_counter(cw))])
         lay.plates = {}
         px = self._px(cw)
-        f_small = get_font(brand.TEXT_FONT, px.exact(28))
+        f_small = get_font(brand.TEXT_FONT, px.exact(28), role='label')
         if archetype == "cover":
             im = self._render_cover(photo, card, cw, chh, lay=lay, tight=tight)
         elif archetype == "immersive":
@@ -3368,8 +4160,29 @@ class MultiFormatGenerator:
         if archetype == "cover":
             hook_row = masthead.ink_row((getattr(lay, "plates", None) or {}).get("heading") or [])
             if form is None:
-                form = masthead.hook_form(size, hook_row, x0)
+                form = masthead.hook_form(size, hook_row, x0, "Facebook carousel cover" if facebook else "carousel cover")
         form = form or "line"
+        if not (facebook and archetype != "cover"):
+            # layout c8 round 3 (lander ruling L3): the masthead always stands on a KNOWN ground. When the photograph's
+            # strip under the mark is not measured calm (masthead_calm), a reserved INK header band is drawn across the
+            # slide's top behind it (the Nazca wing, the comparison slides' upper photograph); recorded.
+            mb = self._masthead_box(cw, bool(facebook), archetype,
+                                    inset=self._fb_cover_inset() and archetype == "cover", form=form)
+            calm = masthead_calm(im, mb)
+            if calm["calm"] and self.MASTHEAD_BAND:
+                # a calm strip is a known ground only where the mark reads there after the platform re-encode
+                # (Richat s03: calm and bright, 4.04 delivered): a trial mark, measured as delivered
+                trial = masthead.draw(im.convert("RGB"), x0, base, size, reach=base + px(300),
+                                      max_width=cw - px(280) - x0, form=form)
+                delivered = masthead.platform_contrast(trial)
+                calm["delivered"] = delivered
+                if delivered is not None and delivered < self.MASTHEAD_DELIVERED_MIN:
+                    calm["calm"], calm["why"] = False, "the mark reads under MASTHEAD_DELIVERED_MIN after re-encode"
+            if not calm["calm"] and self.MASTHEAD_BAND:
+                im = header_band(im, mb[3], px(self.MASTHEAD_BAND_FADE))
+            if isinstance(getattr(lay, "meta", None), dict):
+                lay.meta["masthead_ground"] = {**calm, "band": (not calm["calm"]) and self.MASTHEAD_BAND,
+                                               "band_bottom": mb[3]}
         # its room: up to Instagram's counter region (cw - 280 design px), never past it and never clipped
         pre, line_base, line_reach = im, base, base + px(300)   # the ground before the mark; the one-line form's
         if facebook and archetype != "cover":
@@ -3427,6 +4240,26 @@ class MultiFormatGenerator:
             lay.meta["masthead"] = {k: v for k, v in mrec.items() if k != "box"}
         if strip and not facebook:
             im = swipe_strip(im, lay, strip)
+        if archetype != "diagram" and isinstance(getattr(lay, "meta", None), dict):
+            # the panel's layout record (ruling V1): the subject region through the window the photo was drawn in
+            try:
+                from . import subject_region as _sr
+                w0 = (lay.meta.get("windows") or [None])[0]
+                held = getattr(_render_state, "held_subject", None)
+                if held is not None or w0:
+                    if held is not None:      # the subject-held photo zone (review F3): its own window
+                        subj = held
+                    else:
+                        fit = w0.get("fit") or {}
+                        subj = _sr.frame_subject(photo, tuple(w0["size"]), tuple(w0.get("centering") or (0.5, 0.5)),
+                                                 box=fit.get("box") if fit.get("moved") else None)
+                    foot = getattr(_render_state, "drawn_view", None) or chh
+                    g = lay.meta.get("masthead_ground") or {}
+                    head = float(g["band_bottom"]) if g.get("band") else 0.0   # L3: no photograph under the band
+                    lay.meta["layout_record"] = _sr.layout_record(subj, (cw, chh), lay.elements, photo,
+                                                                  clip=(0, head, cw, foot))
+            except Exception as e:  # noqa: BLE001  a record, never a reason to lose the slide
+                lay.meta["layout_record"] = {"error": f"{type(e).__name__}: {e}"[:200]}
         return im, lay
 
     def generate_carousel_sequence(self, scene_images: list[Path], script_payload: dict[str, Any], output_dir: Path,
@@ -3464,6 +4297,9 @@ class MultiFormatGenerator:
         from .script_engine import share_prompt
         share = share_prompt(script_payload)  # the closing slide asks for a share and a follow (2026-10-25)
         narration = script_payload.get("narration_script") or ""
+        # round 3 (F6): a stat figure's referent may come from the run's signed copy (the narration and the post's
+        # caption, both verified with the run: Wieliczka's "a maximum depth of 327 meters" is the caption's)
+        _render_state.narration = "\n".join(str(script_payload.get(k) or "") for k in ("narration_script", "caption"))
         from .figures import names_from
         names_from(narration)  # lander ruling 5 (round 3): numbers inside names read from the mixed-case narration
         subject = standalone_subject(script_payload)   # both copies (2026-11-02): one rule for IG and FB
@@ -4046,18 +4882,46 @@ def record_masthead_withheld(script_payload: dict[str, Any] | None, surface: str
     m = (getattr(lay, "meta", None) or {}).get("masthead") or {}
     if not m or m.get("shown") or m.get("fb_interior") or m.get("by_rule"):
         return None
-    name, omitted = f"{surface} slide {slide}", "the masthead"
-    why = str(m.get("reason") or "its record gives no reason")
-    row = {"surface": name, "omitted": omitted, "rule": MASTHEAD_RULE, "drawn": True, "slide": slide,
-           "reason": f"drawn without {omitted!r}: {why} (rule: {MASTHEAD_RULE})"}
+    return record_drawn_without(script_payload, f"{surface} slide {slide}", "the masthead", MASTHEAD_RULE,
+                                str(m.get("reason") or "its record gives no reason"), slide=slide)
+
+
+def record_drawn_without(script_payload: dict[str, Any] | None, name: str, omitted: str, rule: str, why: str,
+                         **extra: Any) -> dict[str, Any]:
+    """A surface delivered without a part (`omitted`) under `rule`, once: on the run's ledger as a drawn-without row
+    (payload["layout_holds"]: the review card and the release gate name it) when a payload is given, and on the open
+    omissions ledger when one is open (the evidence board's surfaces.json), never twice on either (a frame drawn
+    again in the same round records nothing new). Returns the row."""
+    from . import refusal
+    row = {"surface": name, "omitted": omitted, "rule": rule, "drawn": True, **extra,
+           "reason": f"drawn without {omitted!r}: {why} (rule: {rule})"}
     if script_payload is not None:
         holds = script_payload.setdefault("layout_holds", [])
         if not any(h.get("surface") == name and h.get("omitted") == omitted for h in holds if isinstance(h, dict)):
             holds.append(row)
             log.warning("%s: %s", name, row["reason"])
-    with contextlib.suppress(refusal.Declined):   # no ledger open: the run's own ledger above holds the record
-        refusal.omit(name, omitted, MASTHEAD_RULE, why)
+    if not any(r.get("surface") == name and r.get("omitted") == omitted for r in refusal.omissions()):
+        with contextlib.suppress(refusal.Declined):   # no ledger open: the run's own ledger above holds the record
+            refusal.omit(name, omitted, rule, why)
     return row
+
+
+# LF1 (2026-12-02, lander ruling on the early read): a Story body the copy budget withholds is a drawn-without row,
+# like every other part a rule leaves off (truth: no unrecorded withholding; the frame's copy_budget says why)
+STORY_BUDGET_RULE = "a Story body over the zoned frame's copy budget is withheld whole (multi_format.story_copy_budget)"
+
+
+def record_story_body_withheld(script_payload: dict[str, Any] | None, frame: int, lay) -> dict[str, Any] | None:
+    """A Story frame (`frame`, 1-based) drawn without its signed body because story_copy_budget withheld it, on the
+    ledgers (record_drawn_without). Returns the row, None when the body was drawn or the frame has none."""
+    meta = getattr(lay, "meta", None) or {}
+    b = meta.get("copy_budget") or {}
+    if b.get("body") != "withheld":
+        return None
+    why = (f"its ink foot with the body ({b.get('ink_foot_with_body')} px) passes the copy budget "
+           f"({b.get('budget')} px), so the photograph keeps the rows under it")
+    return record_drawn_without(script_payload, f"Story frame {frame}", str(meta.get("body_source") or "the body"),
+                                STORY_BUDGET_RULE, why, slide=frame)
 
 
 REDRAWN_DIR = "graphics_redrawn"   # <run>/graphics_redrawn/<brand+code key>/graphic_<kind>.jpg (cycle 0 round 8)
@@ -4263,7 +5127,7 @@ def current_poster(output_dir: Path, poster: Path, payload: dict[str, Any] | Non
     if kind == "scale":   # freeze cycle 7 (M4): a derived figure is drawn only where the run's evidence signs it
         from .visual_engine import evidence_figures
         evidence = evidence_figures(payload or {})
-    what = hashlib.sha256(json.dumps([spec, list(size), narration if kind == MAP_KIND else ""]
+    what = hashlib.sha256(json.dumps([spec, list(size), narration if kind in (MAP_KIND, "scale") else ""]
                                      + ([floor] if floor is not None else [])
                                      + ([sorted((n_, list(v)) for n_, v in boosts.items())] if boosts else [])
                                      + ([[repr(f) for f in evidence]] if evidence is not None else []), sort_keys=True,
@@ -4295,9 +5159,10 @@ def current_poster(output_dir: Path, poster: Path, payload: dict[str, Any] | Non
                     graphics._LABEL_BOOST.reset(tok_b)
             elif floor is not None:
                 made = graphics.render_scale(spec, out, width=size[0], height=size[1], drawing_floor=floor,
-                                             evidence=evidence)
+                                             evidence=evidence, narration=narration)   # captype F1: the run's form
             elif evidence is not None:
-                made = graphics.render_scale(spec, out, width=size[0], height=size[1], evidence=evidence)
+                made = graphics.render_scale(spec, out, width=size[0], height=size[1], evidence=evidence,
+                                             narration=narration)
             else:
                 made = getattr(graphics, renderer)(spec, out, width=size[0], height=size[1])
     except Exception as e:  # noqa: BLE001  a drawing that cannot be redrawn is not shown (the photo slide stays)
@@ -4554,7 +5419,8 @@ def photo_credit(photo: Path) -> dict[str, Any]:
     photo = Path(photo)
     for _ in range(4):
         try:
-            data = json.loads((photo.parent / "credits.json").read_text(encoding="utf-8"))
+            from .credits import pool_record
+            data = pool_record(photo.parent / "credits.json")
             images = data if isinstance(data, list) else data.get("images", [])
             entry = next((e for e in images if e.get("file") == photo.name), None)
         except (OSError, ValueError, AttributeError):
@@ -4743,7 +5609,7 @@ def story_credit_fit(d, lines: list[str], width: int | None = None, probe: bool 
     sizes = [(c_px, False) for c_px in range(STORY_CREDIT_PX, STORY_CREDIT_MIN_PX - 1, -2)] + [(STORY_CREDIT_MIN_PX, True)]
     for c_px, broken in sizes:
         # the credit's lines in one face (QF-94): a fallback face for all of them when one needs it
-        base = get_font(brand.DATA_FONT, c_px, weight=_credit_weight())   # freeze cycle 4: the credit token
+        base = get_font(brand.DATA_FONT, c_px, weight=_credit_weight(), role='credit')   # freeze cycle 4: the credit token
         font_c = choose_face("\n".join(lines), base) if probe else field_font("\n".join(lines), base)
         if font_c is None:
             raise GlyphRefused("\n".join(lines), Path(str(base.path)).name, "")

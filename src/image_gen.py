@@ -36,9 +36,6 @@ depict that thing... that's the whole point"), a hard requirement of this tier:
 - Every reference is recorded in the illustration's lineage and credits ("based on: <title>, <licence>"), and every
   illustrated beat goes on the review card with its references; a run with an illustration is never auto-approved
   (auto_approve_refusal).
-
-The legacy entry point synthesize_gap_asset (era prompts, light-paper compositing) is kept for its callers and
-tests; it no longer returns an uncomposited file and its cache is keyed by the line, not the beat number.
 """
 
 from __future__ import annotations
@@ -119,37 +116,6 @@ def illustration_reason(line: str, unfit: Sequence[str] = (), n_refs: int = 0,
 REFERENCE_INSTRUCTION = ("The attached reference image(s) show this very object. Draw this object as a scratchboard "
                          "engraving; keep its structure exactly (the number, shape and proportions of its parts); "
                          "add nothing not in the reference or the facts above.")
-
-
-# ------------------------------------------------------------------ legacy era prompts (synthesize_gap_asset)
-ERA_PROMPTS: dict[str, str] = {
-    "classical_antiquity": (
-        "Detailed monochrome 18th-century Giovanni Battista Piranesi architectural copperplate engraving, "
-        "high-contrast black ink linework with fine burin cross-hatching on pure white background, "
-        "archaeological folio specimen draft style. Historical accuracy."
-    ),
-    "medieval_renaissance": (
-        "Detailed monochrome 16th-century Albrecht Dürer woodcut print, "
-        "hand-pulled printing press black ink linework on pure white background, "
-        "authentic historical codex engraving style."
-    ),
-    "industrial_victorian": (
-        "Detailed monochrome 19th-century Victorian illustrated gazette steelplate engraving, "
-        "technical patent cross-section and mechanical hatched linework on pure white background."
-    ),
-    "modern_cold_war": (
-        "Detailed monochrome technical engineering schematic and declassified orthographic cross-section "
-        "on pure white background, high-contrast blueprint line art."
-    ),
-}
-
-UNIVERSAL_NEGATIVE_PROMPT = (
-    "photorealistic, modern, 3D render, CGI, digital painting, color, saturated, "
-    "text, typography, labels, words, letters, watermarks, signature, border, frame, "
-    "anime, cartoon, blur, out of focus, low quality"
-)
-
-MAX_GAP_IMAGES_PER_RUN = 2
 
 
 # ------------------------------------------------------------------ the house style
@@ -397,13 +363,6 @@ def generate_image(prompt: str, aspect_ratio: str = "9:16", timeout: float | Non
     if not raw:
         log.warning("Image generation returned no image (model %s).", model)
     return raw
-
-
-def generate_raw_linework(prompt: str, negative_prompt: str = UNIVERSAL_NEGATIVE_PROMPT, aspect_ratio: str = "9:16",
-                          timeout: float = 30.0) -> bytes | None:
-    """The legacy call: the negative prompt is said as an exclusion sentence (the APIs take none)."""
-    full = prompt + (f" Avoid: {negative_prompt}." if negative_prompt else "")
-    return generate_image(full, aspect_ratio=aspect_ratio, timeout=timeout)
 
 
 # ------------------------------------------------------------------ the per-run cap
@@ -1022,11 +981,8 @@ def checkers_ready() -> tuple[bool, str]:
     return True, ""
 
 
-PROVENANCE_FIELDS = ("prompt", "raw_sha256", "candidate_index", "judge_verdicts")   # QF-65c: every illustration's
-
-
 def _provenance_complete(inputs: dict[str, Any], prompt: str, best_raw: Path) -> bool:
-    """Whether a saved illustration's record carries the whole provenance (PROVENANCE_FIELDS) for this request: the
+    """Whether a saved illustration's record carries the whole provenance (QF-65c) for this request: the
     same prompt, the raw file's SHA-256 matching the kept best raw, a candidate index and the judges' verdicts."""
     index = inputs.get("candidate_index")
     verdicts = inputs.get("judge_verdicts")
@@ -1171,82 +1127,3 @@ def illustrate_beat(line: str, spec: dict[str, Any], work_dir: Path, aspect: str
         return None, info
     log.info("Illustration for %r: %s (best of %d request(s)).", line[:60], out.name, info["calls"])
     return out, info
-
-
-# ------------------------------------------------------------------ the legacy path
-def synthesize_gap_asset(
-    beat_index: int,
-    line_text: str,
-    era: str,
-    topic: dict[str, Any],
-    work_dir: Path,
-    modality: str = "historical_scene",
-    aspect: str = "9:16",
-    visual: str | None = None,
-    references: Sequence[dict[str, Any]] = (),
-) -> Path | None:
-    """The legacy era-matched linework for one line, composited over paper, or None.
-
-    Never a named subject without a reference (follow-up review, 2026-11-02): this path sends no reference to the
-    model, so a line marked NAMED_SUBJECT (`visual`) or one naming a proper subject of its own (_line_names) with no
-    `references` gets None, with the reason logged; the planner uses illustrate_beat, never this. The topic's title
-    is no longer put in the prompt (it drew the titled thing from the model's memory).
-
-    Fixed 2026-11-02: a compositing failure returns None (never the raw file, which would air unbadged and
-    miscredited); the file is keyed by the line, era, prompt version and model (cache_key), not the beat number,
-    and its lineage records the key; an older beat-numbered file is reused only when its lineage names this line
-    (or it has none). The caller re-verifies every file it gets (src/image_quarantine.verify_gap_asset)."""
-    if not is_available() or work_dir is None:
-        return None
-    if not references and (visual == NAMED_SUBJECT or _line_names(line_text, topic)):
-        log.info("Legacy gap art refused for %r: a named subject is drawn only from a reference image of it "
-                 "(illustrate_beat), and none was given.", line_text[:60])
-        return None
-    work_p = Path(work_dir)
-    work_p.mkdir(parents=True, exist_ok=True)
-
-    era_key = era if era in ERA_PROMPTS else "classical_antiquity"
-    style_prompt = ERA_PROMPTS[era_key]
-    # Legacy only (the house-style path never draws lab imagery: never_generate_reason).
-    is_modern = (modality == "modern_scientific" or bool(re.search(
-        r"\b(microscop|nanoparticle|laboratory|electron|spectrom|x-ray|ct scan|modern analysis|modern test|chemical bond)\b",
-        line_text, re.IGNORECASE)))
-    if is_modern:
-        style_prompt = ERA_PROMPTS["modern_cold_war"]
-        era_key = "modern_cold_war"
-
-    key = cache_key(line_text, era_key, aspect, prompt_version="legacy-" + PROMPT_VERSION)
-    out_path = work_p / f"gap_gen_{key}.png"
-    legacy = work_p / f"gap_gen_beat_{beat_index}.jpg"
-    for cached in (out_path, legacy):
-        if not (cached.is_file() and cached.stat().st_size > 0):
-            continue
-        recorded = _lineage_inputs(cached)
-        if cached == out_path and recorded.get("key") != key:
-            continue
-        if cached == legacy and recorded and _norm(recorded.get("line")) != _norm(line_text):
-            continue   # another line's picture under this beat number
-        log.info("Reusing synthesized gap asset for %r -> %s", line_text[:60], cached.name)
-        return cached
-
-    full_prompt = f"{style_prompt} Depicting: {line_text}. Clear focal subject, intricate linework."
-    log.info("Generating era-matched gap art for Beat %d (%s): '%s'...", beat_index, era_key, line_text[:60])
-    raw_bytes = generate_raw_linework(full_prompt)
-    if not raw_bytes:
-        return None
-    raw_path = work_p / CANDIDATE_DIR / f"raw_{key}.jpg"   # never a scene file name (gap_gen_ / raw_gen_beat_)
-    try:
-        raw_path.parent.mkdir(parents=True, exist_ok=True)
-        raw_path.write_bytes(raw_bytes)
-        substrate_compositor.composite_linework_onto_substrate(raw_path, era=era_key, output_path=out_path,
-                                                               target_size=target_size(aspect))
-    except Exception as e:  # noqa: BLE001 - any compositing failure: nothing is shown
-        log.warning("Substrate compositing failed for %s (%s); no gap asset.", raw_path.name, e)
-        return None
-    if not out_path.is_file():
-        log.warning("Substrate compositing wrote no file for %r; no gap asset.", line_text[:60])
-        return None
-    _record(out_path, {"key": key, "era": era_key, "beat": beat_index, "line": line_text, "modality": modality,
-                       "model": model_id(), "prompt_version": "legacy-" + PROMPT_VERSION, "aspect": aspect})
-    log.info("Composited era-matched gap asset -> %s", out_path.name)
-    return out_path

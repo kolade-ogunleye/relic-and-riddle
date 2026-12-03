@@ -765,14 +765,14 @@ def test_an_action_is_addressed_by_what_it_runs_not_its_place(db, monkeypatch):
 
 
 def test_shutdown_draws_the_panel_once_more_and_gives_up_the_lease(db, monkeypatch):
+    """A clean stop (the live service_stopped) says so and releases the renderer lease, so the next bot or daemon
+    start draws at once instead of waiting out a stale lease."""
     from src import telegram_layout
     bot, fake = make_bot(db, monkeypatch)
     bot.layout.tick(force=True)
     assert telegram_layout.holder(db) == bot.layout.owner
-    bot.notify("🔴 <b>Production Daemon Offline</b> • Scheduled runs stopped.", record_alert=False, group="info",
-               key="service-state")
-    bot.close_layout()
-    assert "Production Daemon Offline" in fake.messages[telegram_layout.slot_message(db, "notifications")]["text"]
+    bot.service_stopped()
+    assert "Bot stopped" in fake.messages[telegram_layout.slot_message(db, "notifications")]["text"]
     assert telegram_layout.holder(db) is None
 
 
@@ -1203,7 +1203,8 @@ def test_a_carousel_that_can_never_post_is_one_needs_you_item_with_details(carou
 
 
 def test_with_the_switch_off_a_carousel_hold_is_sent_as_on_the_base(carousel_desk, monkeypatch):
-    """TELEGRAM_CLEAN_CHAT=false: the hold reaches notify exactly as 84c3eeb4 sent it (text, its buttons, studio)."""
+    """TELEGRAM_CLEAN_CHAT=false: the hold reaches notify as 84c3eeb4 sent it (text, its buttons), in the needs group
+    since QF-71 (a Needs-you notice: it went out as "studio", silent in V2)."""
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False)
     c, bot, _fake = carousel_desk
     calls = []
@@ -1215,7 +1216,7 @@ def test_with_the_switch_off_a_carousel_hold_is_sent_as_on_the_base(carousel_des
     hold = [(t, kw) for t, kw in calls if "Carousel held" in t]
     assert len(hold) == 1 and hold[0][1] == {
         "buttons": [[{"text": "🔁 Redraw and post next slot", "callback_data": f"carredraw:{held['id']}"}]],
-        "group": "studio"}
+        "group": "needs"}
     assert notes().open_items(c.db) == []
 
 

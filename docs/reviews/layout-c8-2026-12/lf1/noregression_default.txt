@@ -1,0 +1,4 @@
+photos measured 152; subject visible px base 39058825 tip 44727036 (+14.51%)
+frames with subject visible down >0.5%: 1 [('1793272675__carousel__carousel_slide_02', 'c', 125438, 124796)]
+overlay-on-subject (glyph share) sum base 1.3344 tip 1.3407; frames worse by >0.001: 1 [('1793272675__carousel__carousel_slide_02', 'c', 0.6662, 0.6725)]
+cover full-bleed count {'base': 0, 'tip': 0}

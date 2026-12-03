@@ -1,0 +1,2276 @@
+[
+ {
+  "run": "1793278143",
+  "frame": "story_01_hook.jpg",
+  "body_words": 9,
+  "whole": {
+   "ink_foot": 1010,
+   "band_top": 1060,
+   "body_lines": 2,
+   "title_px": 112,
+   "credit_lines": 6,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     462
+    ],
+    [
+     472,
+     570
+    ],
+    [
+     608,
+     717
+    ],
+    [
+     777,
+     804
+    ],
+    [
+     839,
+     1004
+    ]
+   ]
+  },
+  "none": {
+   "ink_foot": 872,
+   "band_top": 950,
+   "body_lines": 0,
+   "title_px": 112,
+   "credit_lines": 6,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     462
+    ],
+    [
+     472,
+     570
+    ],
+    [
+     639,
+     666
+    ],
+    [
+     701,
+     866
+    ]
+   ]
+  },
+  "w4": {
+   "ink_foot": 947,
+   "band_top": 1060,
+   "body_lines": 1,
+   "title_px": 112,
+   "credit_lines": 6,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     462
+    ],
+    [
+     472,
+     570
+    ],
+    [
+     608,
+     645
+    ],
+    [
+     714,
+     741
+    ],
+    [
+     776,
+     941
+    ]
+   ]
+  },
+  "w8": {
+   "ink_foot": 1010,
+   "band_top": 1060,
+   "body_lines": 2,
+   "title_px": 112,
+   "credit_lines": 6,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     462
+    ],
+    [
+     472,
+     570
+    ],
+    [
+     608,
+     717
+    ],
+    [
+     777,
+     804
+    ],
+    [
+     839,
+     1004
+    ]
+   ]
+  }
+ },
+ {
+  "run": "1793278143",
+  "frame": "story_02_reveal.jpg",
+  "body_words": 11,
+  "whole": {
+   "ink_foot": 922,
+   "band_top": 950,
+   "body_lines": 2,
+   "title_px": 112,
+   "credit_lines": 6,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     462
+    ],
+    [
+     472,
+     570
+    ],
+    [
+     608,
+     716
+    ],
+    [
+     751,
+     916
+    ]
+   ]
+  },
+  "none": {
+   "ink_foot": 776,
+   "band_top": 950,
+   "body_lines": 0,
+   "title_px": 112,
+   "credit_lines": 6,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     462
+    ],
+    [
+     472,
+     570
+    ],
+    [
+     605,
+     770
+    ]
+   ]
+  },
+  "w4": {
+   "ink_foot": 860,
+   "band_top": 950,
+   "body_lines": 1,
+   "title_px": 112,
+   "credit_lines": 6,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     462
+    ],
+    [
+     472,
+     570
+    ],
+    [
+     608,
+     654
+    ],
+    [
+     689,
+     854
+    ]
+   ]
+  },
+  "w8": {
+   "ink_foot": 922,
+   "band_top": 950,
+   "body_lines": 2,
+   "title_px": 112,
+   "credit_lines": 6,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     462
+    ],
+    [
+     472,
+     570
+    ],
+    [
+     608,
+     716
+    ],
+    [
+     751,
+     916
+    ]
+   ]
+  }
+ },
+ {
+  "run": "1793247464",
+  "frame": "story_01_hook.jpg",
+  "body_words": 9,
+  "whole": {
+   "ink_foot": 1008,
+   "band_top": 1060,
+   "body_lines": 2,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 24,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     755
+    ],
+    [
+     824,
+     851
+    ],
+    [
+     886,
+     1002
+    ]
+   ]
+  },
+  "none": {
+   "ink_foot": 870,
+   "band_top": 950,
+   "body_lines": 0,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 24,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     686,
+     713
+    ],
+    [
+     748,
+     864
+    ]
+   ]
+  },
+  "w4": {
+   "ink_foot": 945,
+   "band_top": 1060,
+   "body_lines": 1,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 24,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     701
+    ],
+    [
+     761,
+     788
+    ],
+    [
+     823,
+     939
+    ]
+   ]
+  },
+  "w8": {
+   "ink_foot": 1008,
+   "band_top": 1060,
+   "body_lines": 2,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 24,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     764
+    ],
+    [
+     824,
+     851
+    ],
+    [
+     886,
+     1002
+    ]
+   ]
+  }
+ },
+ {
+  "run": "1793247464",
+  "frame": "story_02_reveal.jpg",
+  "body_words": 11,
+  "whole": {
+   "ink_foot": 911,
+   "band_top": 950,
+   "body_lines": 2,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     763
+    ],
+    [
+     793,
+     905
+    ]
+   ]
+  },
+  "none": {
+   "ink_foot": 765,
+   "band_top": 950,
+   "body_lines": 0,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     647,
+     759
+    ]
+   ]
+  },
+  "w4": {
+   "ink_foot": 849,
+   "band_top": 950,
+   "body_lines": 1,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     701
+    ],
+    [
+     731,
+     843
+    ]
+   ]
+  },
+  "w8": {
+   "ink_foot": 911,
+   "band_top": 950,
+   "body_lines": 2,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     763
+    ],
+    [
+     793,
+     905
+    ]
+   ]
+  }
+ },
+ {
+  "run": "1793251266",
+  "frame": "story_01_hook.jpg",
+  "body_words": 9,
+  "whole": {
+   "ink_foot": 1008,
+   "band_top": 1060,
+   "body_lines": 2,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 24,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     755
+    ],
+    [
+     824,
+     851
+    ],
+    [
+     886,
+     1002
+    ]
+   ]
+  },
+  "none": {
+   "ink_foot": 870,
+   "band_top": 950,
+   "body_lines": 0,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 24,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     686,
+     713
+    ],
+    [
+     748,
+     864
+    ]
+   ]
+  },
+  "w4": {
+   "ink_foot": 945,
+   "band_top": 1060,
+   "body_lines": 1,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 24,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     701
+    ],
+    [
+     761,
+     788
+    ],
+    [
+     823,
+     939
+    ]
+   ]
+  },
+  "w8": {
+   "ink_foot": 1008,
+   "band_top": 1060,
+   "body_lines": 2,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 24,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     764
+    ],
+    [
+     824,
+     851
+    ],
+    [
+     886,
+     1002
+    ]
+   ]
+  }
+ },
+ {
+  "run": "1793251266",
+  "frame": "story_02_reveal.jpg",
+  "body_words": 11,
+  "whole": {
+   "ink_foot": 911,
+   "band_top": 950,
+   "body_lines": 2,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     763
+    ],
+    [
+     793,
+     905
+    ]
+   ]
+  },
+  "none": {
+   "ink_foot": 765,
+   "band_top": 950,
+   "body_lines": 0,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     647,
+     759
+    ]
+   ]
+  },
+  "w4": {
+   "ink_foot": 849,
+   "band_top": 950,
+   "body_lines": 1,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     701
+    ],
+    [
+     731,
+     843
+    ]
+   ]
+  },
+  "w8": {
+   "ink_foot": 911,
+   "band_top": 950,
+   "body_lines": 2,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     763
+    ],
+    [
+     793,
+     905
+    ]
+   ]
+  }
+ },
+ {
+  "run": "1793262388",
+  "frame": "story_01_hook.jpg",
+  "body_words": 9,
+  "whole": {
+   "ink_foot": 1008,
+   "band_top": 1060,
+   "body_lines": 2,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 24,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     755
+    ],
+    [
+     824,
+     851
+    ],
+    [
+     886,
+     1002
+    ]
+   ]
+  },
+  "none": {
+   "ink_foot": 870,
+   "band_top": 950,
+   "body_lines": 0,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 24,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     686,
+     713
+    ],
+    [
+     748,
+     864
+    ]
+   ]
+  },
+  "w4": {
+   "ink_foot": 945,
+   "band_top": 1060,
+   "body_lines": 1,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 24,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     701
+    ],
+    [
+     761,
+     788
+    ],
+    [
+     823,
+     939
+    ]
+   ]
+  },
+  "w8": {
+   "ink_foot": 1008,
+   "band_top": 1060,
+   "body_lines": 2,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 24,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     764
+    ],
+    [
+     824,
+     851
+    ],
+    [
+     886,
+     1002
+    ]
+   ]
+  }
+ },
+ {
+  "run": "1793262388",
+  "frame": "story_02_reveal.jpg",
+  "body_words": 11,
+  "whole": {
+   "ink_foot": 911,
+   "band_top": 950,
+   "body_lines": 2,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     763
+    ],
+    [
+     793,
+     905
+    ]
+   ]
+  },
+  "none": {
+   "ink_foot": 765,
+   "band_top": 950,
+   "body_lines": 0,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     647,
+     759
+    ]
+   ]
+  },
+  "w4": {
+   "ink_foot": 849,
+   "band_top": 950,
+   "body_lines": 1,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     701
+    ],
+    [
+     731,
+     843
+    ]
+   ]
+  },
+  "w8": {
+   "ink_foot": 911,
+   "band_top": 950,
+   "body_lines": 2,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     763
+    ],
+    [
+     793,
+     905
+    ]
+   ]
+  }
+ },
+ {
+  "run": "1793267092",
+  "frame": "story_01_hook.jpg",
+  "body_words": 9,
+  "whole": {
+   "ink_foot": 1008,
+   "band_top": 1060,
+   "body_lines": 2,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 24,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     755
+    ],
+    [
+     824,
+     851
+    ],
+    [
+     886,
+     1002
+    ]
+   ]
+  },
+  "none": {
+   "ink_foot": 870,
+   "band_top": 950,
+   "body_lines": 0,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 24,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     686,
+     713
+    ],
+    [
+     748,
+     864
+    ]
+   ]
+  },
+  "w4": {
+   "ink_foot": 945,
+   "band_top": 1060,
+   "body_lines": 1,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 24,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     701
+    ],
+    [
+     761,
+     788
+    ],
+    [
+     823,
+     939
+    ]
+   ]
+  },
+  "w8": {
+   "ink_foot": 1008,
+   "band_top": 1060,
+   "body_lines": 2,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 24,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     764
+    ],
+    [
+     824,
+     851
+    ],
+    [
+     886,
+     1002
+    ]
+   ]
+  }
+ },
+ {
+  "run": "1793267092",
+  "frame": "story_02_reveal.jpg",
+  "body_words": 11,
+  "whole": {
+   "ink_foot": 911,
+   "band_top": 950,
+   "body_lines": 2,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     763
+    ],
+    [
+     793,
+     905
+    ]
+   ]
+  },
+  "none": {
+   "ink_foot": 765,
+   "band_top": 950,
+   "body_lines": 0,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     647,
+     759
+    ]
+   ]
+  },
+  "w4": {
+   "ink_foot": 849,
+   "band_top": 950,
+   "body_lines": 1,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     701
+    ],
+    [
+     731,
+     843
+    ]
+   ]
+  },
+  "w8": {
+   "ink_foot": 911,
+   "band_top": 950,
+   "body_lines": 2,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     763
+    ],
+    [
+     793,
+     905
+    ]
+   ]
+  }
+ },
+ {
+  "run": "1793272675",
+  "frame": "story_01_hook.jpg",
+  "body_words": 9,
+  "whole": {
+   "ink_foot": 1034,
+   "band_top": 1060,
+   "body_lines": 2,
+   "title_px": 124,
+   "credit_lines": 6,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     473
+    ],
+    [
+     485,
+     594
+    ],
+    [
+     632,
+     732
+    ],
+    [
+     801,
+     828
+    ],
+    [
+     862,
+     1028
+    ]
+   ]
+  },
+  "none": {
+   "ink_foot": 896,
+   "band_top": 950,
+   "body_lines": 0,
+   "title_px": 124,
+   "credit_lines": 6,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     473
+    ],
+    [
+     485,
+     594
+    ],
+    [
+     663,
+     690
+    ],
+    [
+     724,
+     890
+    ]
+   ]
+  },
+  "w4": {
+   "ink_foot": 971,
+   "band_top": 1060,
+   "body_lines": 1,
+   "title_px": 124,
+   "credit_lines": 6,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     473
+    ],
+    [
+     485,
+     594
+    ],
+    [
+     632,
+     669
+    ],
+    [
+     738,
+     765
+    ],
+    [
+     799,
+     965
+    ]
+   ]
+  },
+  "w8": {
+   "ink_foot": 1034,
+   "band_top": 1060,
+   "body_lines": 2,
+   "title_px": 124,
+   "credit_lines": 6,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     473
+    ],
+    [
+     485,
+     594
+    ],
+    [
+     632,
+     732
+    ],
+    [
+     801,
+     828
+    ],
+    [
+     862,
+     1028
+    ]
+   ]
+  }
+ },
+ {
+  "run": "1793272675",
+  "frame": "story_02_reveal.jpg",
+  "body_words": 10,
+  "whole": {
+   "ink_foot": 804,
+   "band_top": 950,
+   "body_lines": 3,
+   "title_px": 124,
+   "credit_lines": 0,
+   "credit_px": null,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     473
+    ],
+    [
+     485,
+     594
+    ],
+    [
+     632,
+     804
+    ]
+   ]
+  },
+  "none": {
+   "ink_foot": 594,
+   "band_top": 950,
+   "body_lines": 0,
+   "title_px": 124,
+   "credit_lines": 0,
+   "credit_px": null,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     473
+    ],
+    [
+     485,
+     594
+    ]
+   ]
+  },
+  "w4": {
+   "ink_foot": 678,
+   "band_top": 950,
+   "body_lines": 1,
+   "title_px": 124,
+   "credit_lines": 0,
+   "credit_px": null,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     473
+    ],
+    [
+     485,
+     594
+    ],
+    [
+     632,
+     678
+    ]
+   ]
+  },
+  "w8": {
+   "ink_foot": 741,
+   "band_top": 950,
+   "body_lines": 2,
+   "title_px": 124,
+   "credit_lines": 0,
+   "credit_px": null,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     473
+    ],
+    [
+     485,
+     594
+    ],
+    [
+     632,
+     741
+    ]
+   ]
+  }
+ },
+ {
+  "run": "1793474843",
+  "frame": "story_01_hook.jpg",
+  "body_words": 10,
+  "whole": {
+   "ink_foot": 1023,
+   "band_top": 1060,
+   "body_lines": 2,
+   "title_px": 150,
+   "credit_lines": 4,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     495
+    ],
+    [
+     511,
+     640
+    ],
+    [
+     679,
+     788
+    ],
+    [
+     848,
+     875
+    ],
+    [
+     910,
+     1017
+    ]
+   ]
+  },
+  "none": {
+   "ink_foot": 885,
+   "band_top": 950,
+   "body_lines": 0,
+   "title_px": 150,
+   "credit_lines": 4,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     495
+    ],
+    [
+     511,
+     640
+    ],
+    [
+     710,
+     737
+    ],
+    [
+     772,
+     879
+    ]
+   ]
+  },
+  "w4": {
+   "ink_foot": 960,
+   "band_top": 1060,
+   "body_lines": 1,
+   "title_px": 150,
+   "credit_lines": 4,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     495
+    ],
+    [
+     511,
+     640
+    ],
+    [
+     680,
+     724
+    ],
+    [
+     785,
+     812
+    ],
+    [
+     847,
+     954
+    ]
+   ]
+  },
+  "w8": {
+   "ink_foot": 1023,
+   "band_top": 1060,
+   "body_lines": 2,
+   "title_px": 150,
+   "credit_lines": 4,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     495
+    ],
+    [
+     511,
+     640
+    ],
+    [
+     680,
+     788
+    ],
+    [
+     848,
+     875
+    ],
+    [
+     910,
+     1017
+    ]
+   ]
+  }
+ },
+ {
+  "run": "1793474843",
+  "frame": "story_02_reveal.jpg",
+  "body_words": 10,
+  "whole": {
+   "ink_foot": 788,
+   "band_top": 950,
+   "body_lines": 2,
+   "title_px": 150,
+   "credit_lines": 0,
+   "credit_px": null,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     495
+    ],
+    [
+     511,
+     641
+    ],
+    [
+     679,
+     788
+    ]
+   ]
+  },
+  "none": {
+   "ink_foot": 641,
+   "band_top": 950,
+   "body_lines": 0,
+   "title_px": 150,
+   "credit_lines": 0,
+   "credit_px": null,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     495
+    ],
+    [
+     511,
+     641
+    ]
+   ]
+  },
+  "w4": {
+   "ink_foot": 725,
+   "band_top": 950,
+   "body_lines": 1,
+   "title_px": 150,
+   "credit_lines": 0,
+   "credit_px": null,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     495
+    ],
+    [
+     511,
+     641
+    ],
+    [
+     679,
+     725
+    ]
+   ]
+  },
+  "w8": {
+   "ink_foot": 787,
+   "band_top": 950,
+   "body_lines": 2,
+   "title_px": 150,
+   "credit_lines": 0,
+   "credit_px": null,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     495
+    ],
+    [
+     511,
+     641
+    ],
+    [
+     679,
+     787
+    ]
+   ]
+  }
+ },
+ {
+  "run": "1796046522",
+  "frame": "story_01_hook.jpg",
+  "body_words": 9,
+  "whole": {
+   "ink_foot": 1144,
+   "band_top": 1170,
+   "body_lines": 3,
+   "title_px": 150,
+   "credit_lines": 6,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     495
+    ],
+    [
+     511,
+     640
+    ],
+    [
+     680,
+     842
+    ],
+    [
+     911,
+     938
+    ],
+    [
+     972,
+     1138
+    ]
+   ]
+  },
+  "none": {
+   "ink_foot": 943,
+   "band_top": 1060,
+   "body_lines": 0,
+   "title_px": 150,
+   "credit_lines": 6,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     495
+    ],
+    [
+     511,
+     640
+    ],
+    [
+     710,
+     737
+    ],
+    [
+     771,
+     937
+    ]
+   ]
+  },
+  "w4": {
+   "ink_foot": 1018,
+   "band_top": 1060,
+   "body_lines": 1,
+   "title_px": 150,
+   "credit_lines": 6,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     495
+    ],
+    [
+     511,
+     640
+    ],
+    [
+     680,
+     724
+    ],
+    [
+     785,
+     812
+    ],
+    [
+     846,
+     1012
+    ]
+   ]
+  },
+  "w8": {
+   "ink_foot": 1081,
+   "band_top": 1107,
+   "body_lines": 2,
+   "title_px": 150,
+   "credit_lines": 6,
+   "credit_px": 22,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     495
+    ],
+    [
+     511,
+     640
+    ],
+    [
+     680,
+     779
+    ],
+    [
+     848,
+     875
+    ],
+    [
+     909,
+     1075
+    ]
+   ]
+  }
+ },
+ {
+  "run": "1796046522",
+  "frame": "story_02_reveal.jpg",
+  "body_words": 10,
+  "whole": {
+   "ink_foot": 787,
+   "band_top": 950,
+   "body_lines": 2,
+   "title_px": 150,
+   "credit_lines": 0,
+   "credit_px": null,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     495
+    ],
+    [
+     510,
+     641
+    ],
+    [
+     679,
+     787
+    ]
+   ]
+  },
+  "none": {
+   "ink_foot": 641,
+   "band_top": 950,
+   "body_lines": 0,
+   "title_px": 150,
+   "credit_lines": 0,
+   "credit_px": null,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     495
+    ],
+    [
+     510,
+     641
+    ]
+   ]
+  },
+  "w4": {
+   "ink_foot": 724,
+   "band_top": 950,
+   "body_lines": 1,
+   "title_px": 150,
+   "credit_lines": 0,
+   "credit_px": null,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     495
+    ],
+    [
+     510,
+     641
+    ],
+    [
+     679,
+     724
+    ]
+   ]
+  },
+  "w8": {
+   "ink_foot": 724,
+   "band_top": 950,
+   "body_lines": 1,
+   "title_px": 150,
+   "credit_lines": 0,
+   "credit_px": null,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     495
+    ],
+    [
+     510,
+     641
+    ],
+    [
+     679,
+     724
+    ]
+   ]
+  }
+ },
+ {
+  "run": "1795857682",
+  "frame": "story_01_hook.jpg",
+  "body_words": 8,
+  "whole": {
+   "ink_foot": 1019,
+   "band_top": 1060,
+   "body_lines": 2,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 26,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     764
+    ],
+    [
+     824,
+     851
+    ],
+    [
+     887,
+     1013
+    ]
+   ]
+  },
+  "none": {
+   "ink_foot": 881,
+   "band_top": 950,
+   "body_lines": 0,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 26,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     686,
+     713
+    ],
+    [
+     749,
+     875
+    ]
+   ]
+  },
+  "w4": {
+   "ink_foot": 956,
+   "band_top": 1060,
+   "body_lines": 1,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 26,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     692
+    ],
+    [
+     761,
+     788
+    ],
+    [
+     824,
+     950
+    ]
+   ]
+  },
+  "w8": {
+   "ink_foot": 1019,
+   "band_top": 1060,
+   "body_lines": 2,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 26,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     484
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     764
+    ],
+    [
+     824,
+     851
+    ],
+    [
+     887,
+     1013
+    ]
+   ]
+  }
+ },
+ {
+  "run": "1795857682",
+  "frame": "story_02_reveal.jpg",
+  "body_words": 10,
+  "whole": {
+   "ink_foot": 931,
+   "band_top": 1060,
+   "body_lines": 2,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 26,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     496
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     763
+    ],
+    [
+     799,
+     925
+    ]
+   ]
+  },
+  "none": {
+   "ink_foot": 785,
+   "band_top": 950,
+   "body_lines": 0,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 26,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     496
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     653,
+     779
+    ]
+   ]
+  },
+  "w4": {
+   "ink_foot": 869,
+   "band_top": 950,
+   "body_lines": 1,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 26,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     496
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     701
+    ],
+    [
+     737,
+     863
+    ]
+   ]
+  },
+  "w8": {
+   "ink_foot": 931,
+   "band_top": 1060,
+   "body_lines": 2,
+   "title_px": 138,
+   "credit_lines": 4,
+   "credit_px": 26,
+   "rows": [
+    [
+     308,
+     338
+    ],
+    [
+     364,
+     496
+    ],
+    [
+     497,
+     617
+    ],
+    [
+     655,
+     763
+    ],
+    [
+     799,
+     925
+    ]
+   ]
+  }
+ }
+]

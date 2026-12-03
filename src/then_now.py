@@ -23,40 +23,31 @@ from PIL import Image, ImageDraw
 from pydantic import BaseModel
 
 from . import brand, commons, config, safe_zones, url_guard
-from .brand import PLACE_TARGET, rgba
+from .brand import rgba
 from .camera_motion import kenburns
 from .config import VIDEO_FPS, VIDEO_HEIGHT, VIDEO_WIDTH
 from .credits import normalize
 from .encoding import X264_THREADS
-from .graphics import (
-    CLIP_SECONDS,
-    TEXT_TOP,
-    _ease_io,
-    get_text_box,
-    record_contrast,
-)
+from .graphics import CLIP_SECONDS, TEXT_TOP, get_text_box, record_contrast
 from .llm import LLMError, image_block
 from .llm import task as llm_task
-from .typography import TextPlate, _draw_tracked, cap_height, full_halo_pad, get_font, plan_text
+from .typography import TextPlate, _draw_tracked, cap_height, get_font
 from .upscale import ensure_resolution
 
 log = logging.getLogger(__name__)
 
 # Colours are the active brand's (src/brand.py), read when drawn (QF-35a); the names this module bound at import
 # before are served to their readers by __getattr__ (WHITE is BONE).
-_BRAND_NAMES = {"BONE": "BONE", "INK": "INK", "GOLD": "GOLD", "WHITE": "BONE", "DATA_FONT": "DATA_FONT",
-                "GLOW_INK": "GLOW_INK"}
+_BRAND_NAMES = {"BONE": "BONE", "INK": "INK", "GOLD": "GOLD", "WHITE": "BONE", "DATA_FONT": "DATA_FONT"}
 
 
 def __getattr__(name: str):
     """A colour or face this module bound at import before QF-35a: the active brand's, read now; and the measures
-    taken in a brand face (KICKER_PX, BAND_FALL), measured in the active brand's face when read (QF-35a round 2)."""
+    taken in a brand face (KICKER_PX), measured in the active brand's face when read (QF-35a round 2)."""
     if name in _BRAND_NAMES:
         return getattr(brand, _BRAND_NAMES[name])
     if name == "KICKER_PX":
         return kicker_px()
-    if name == "BAND_FALL":
-        return band_fall(1080, 1920)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 W, H = VIDEO_WIDTH, VIDEO_HEIGHT
 OLD_BEFORE, NEW_FROM = 1960, 2000
@@ -442,7 +433,7 @@ def kicker_px() -> dict[str, int]:
 def kicker_font(key: str) -> Any:
     """The THEN / NOW kicker's font: the system kicker (text face, kicker.weight) at kicker_px()[key]."""
     from .brand_system import FACE, tok
-    return get_font(brand.active().font(FACE["kicker"]), kicker_px()[key], weight=tok("kicker.weight"))
+    return get_font(brand.active().font(FACE["kicker"]), kicker_px()[key], weight=tok("kicker.weight"), role="kicker")
 
 
 def kicker_track(key: str) -> float:
@@ -918,6 +909,25 @@ def _subject_top(src: Image.Image, big: tuple[int, int], u: float = 0.5) -> floa
     return float(rows[0] / len(prof)) if rows.size else None
 
 
+def _now_pane(im: Image.Image, big: tuple[int, int], width: int, height: int):
+    """(the NOW layer at `big`, its mask transform, [top, bottom] big rows it fills): `im` cover-fitted to the big
+    rows the 9:16 NOW pane can show at any push zoom (from the divider's rest at zoom 1, less a 2 % seam margin, to the
+    foot), graded as the master grades a photo, INK above."""
+    from PIL import ImageOps
+
+    from . import brand
+    from .photo_grade import grade
+    top = max(0, round(_split_at(width, height) * big[1] / height - 0.02 * big[1]))
+    size = (big[0], big[1] - top)
+
+    def place(src: Image.Image, mode, ground) -> Image.Image:
+        out = Image.new(src.mode if mode is None else mode, big, ground)
+        out.paste(ImageOps.fit(src, size, Image.LANCZOS if mode is None else Image.NEAREST), (0, top))
+        return out
+    layer = grade(place(im.convert("RGB"), None, tuple(brand.INK)))
+    return layer, (lambda m: place(m, m.mode, 0)), [top, big[1]]
+
+
 def frame_pair(old: Path, new: Path, width: int, height: int, subjects: list | None = None
                ) -> tuple[Image.Image, Image.Image, dict[str, Any]]:
     """Both photos cover-cropped at (1 + PUSH) x the frame, scan borders trimmed and (9:16) re-anchored on one
@@ -932,8 +942,20 @@ def frame_pair(old: Path, new: Path, width: int, height: int, subjects: list | N
     masks = [m for _, m in loaded]
 
     def _out(a: Image.Image, b: Image.Image, geo) -> tuple[Image.Image, Image.Image, dict[str, Any]]:
+        now_geo = geo
+        if info.get("registered") is False and width < height:
+            # Design freeze cycle 8, stream LAYOUT (lander ruling R4, panel 9 CD-F5 Memnon NOW): an UNREGISTERED
+            # 9:16 pair cannot compare one window's two halves (recorded "unregistered"), so the NOW pane is cut
+            # for its own pane by construction: the recent photograph cover-fitted to the rows the NOW pane can
+            # ever show (below the divider's rest at every push zoom), its middle in the pane's middle; the rows
+            # above, never shown (the divider only travels up to its rest), are INK. Never the bottom of a
+            # full-frame window (the Memnon NOW pane kept only the throne base).
+            b, now_geo, rows = _now_pane(ims[1], big, width, height)
+            info["now_window"] = {"rule": "pane: the unregistered NOW photograph fitted to its own pane",
+                                  "pane_rows_big": rows}
         if subjects is not None:
-            subjects[:] = [None if m is None else geo(m) for m in masks]
+            subjects[:] = [None if masks[0] is None else geo(masks[0]),
+                           None if masks[1] is None else now_geo(masks[1])]
         return a, b, info
 
     trims = [scan_trims(im) for im in ims]
@@ -1303,117 +1325,6 @@ def marker_rule(kxy: tuple[int, int], word: str, key: str, anchor: str) -> tuple
     return (round(x_end - rule), round(mid - thick / 2), round(x_end) - 1, round(mid - thick / 2) + thick - 1)
 
 
-def _marker_plate(split_frame: Image.Image, alone: Image.Image, xy: tuple[int, int], text: str, font: Any,
-                  colour: tuple[int, int, int], anchor: str, track: float, halo_px: int | None, min_halo: float,
-                  target: float = PLACE_TARGET, max_halo: float = 1.0) -> Any:
-    """A marker line planned on the split and solved on the whole photo it also sits on, then on the split again
-    from that halo, so it holds `target` on both (the thin mono kicker loses about 0.6 to the grade). The plate is
-    cropped wide enough for its whole halo (full_halo_pad); `halo_px` 0 is a line with no halo (ink type);
-    `max_halo` caps the halo (GLOW_HALO_CAP while a glow is used)."""
-    hp = halo_px if halo_px is not None else _year_halo_px(font)
-    plate = plan_text(split_frame, xy, text, font, colour, anchor=anchor, track=track, halo_px=hp,
-                      target=target, min_halo=min_halo, max_halo=max_halo, halo_pad=full_halo_pad(hp) if hp else None)
-    plate.solve(alone, target, min_halo=plate.halo, max_halo=max_halo)
-    return plate.solve(split_frame, target, min_halo=plate.halo, max_halo=max_halo)
-
-
-def _year_halo_px(font: Any) -> int:
-    return int(min(31, max(21, font.size // 3)))   # plan_text's own default
-
-
-# The marker's glow (round 4 onwards): ink behind the marker only, full depth over its lines and BAND_PAD px
-# round them, falling on a smoothstep (no edge) to nothing band_fall px beyond, kept to its own photo at each
-# frame's divider. Deepened in BAND_STEPS from light, stopping at the first depth at which the marker holds.
-# Freeze panel 2026-11-04 (T2): the fall is GLOW_REACH x the year's measured Anton cap less BAND_PAD (about 38 px on
-# 9:16 and 32 on 16:9, down from 84): no smudge round the lock-up. BAND_FALL is the longer (9:16) fall, the
-# furthest any glow reaches. The glow's alpha is float end to end (T3) and dithered where it falls.
-SHADE_ALPHA, SHADE_FALL = 0.5, 180
-SHADE_STEPS = (0.5, 0.62, 0.75, 0.88)
-BAND_PAD = 12
-GLOW_REACH = 0.45
-BAND_STEPS = (0.2, 0.28, 0.36, 0.45, 0.55, 0.65, 0.75, 0.88)
-# T2: one halo per pair (the largest any bone/gold line needed, at least PAIR_HALO_FLOOR), and when a glow is used
-# the shortfall is made up as: halo up to GLOW_HALO_CAP, glow up to GLOW_BRIGHT_CAP (on a ground whose local mean
-# luma is at least GLOW_BRIGHT_Y; any depth on a darker one), halo up to 1.0, then the deeper BAND_STEPS.
-PAIR_HALO_FLOOR = 0.6
-GLOW_HALO_CAP, GLOW_BRIGHT_CAP, GLOW_BRIGHT_Y = 0.80, 0.45, 200.0
-# Review round 3 (handover: no grey cloud on bright grounds): on a ground of local mean luma CLOUD_Y or more the
-# halo goes to 1.0 before any glow, so a glow is used only where the full halo cannot hold, and then as shallow as
-# holds. A builder's change to T2(2)'s order (halo 0.80, glow, halo 1.0), recorded for the panel.
-CLOUD_Y = 180.0
-
-
-@lru_cache(maxsize=4)
-def year_cap(key: str) -> int:
-    """The measured cap height of the year as drawn (year_font: the figure face at YEAR_PX[key]; cycle 0 round 8
-    integration: it measured the Anton year, a second font of its own the drawn year no longer uses)."""
-    return cap_height(year_font(key))
-
-
-brand.on_change(year_cap.cache_clear)   # a measure in the display face: dropped when the brand changes
-
-
-def band_fall(width: int, height: int) -> int:
-    """The glow's fall on this format: round(GLOW_REACH x the year's cap) - BAND_PAD."""
-    return round(GLOW_REACH * year_cap("landscape" if width > height else "portrait")) - BAND_PAD
-
-
-# Review round 3 (T3b against T2's short fall, the handover's "smooth"): a smoothstep fall of F px from depth d over
-# a ground of luma Y steps at most 1.5 x d x (Y - GLOW_INK's luma) / F per px. The fall is band_fall, lengthened
-# where that would step more than GLOW_MAX_STEP Y a px (a deep glow on a bright ground), so the fall is smooth on
-# every ground; a shallow glow or a darker ground keeps band_fall. Builder's resolution of the conflict the review
-# named, pending the panel: smoothness wins over the reach limit, and only where the two disagree.
-GLOW_MAX_STEP = 2.0
-
-
-def glow_fall(width: int, height: int, depth: float = 0.0, ground_y: float | None = None) -> int:
-    """The glow's fall for `depth` over a ground of mean luma `ground_y` (None: band_fall)."""
-    import math
-    base = band_fall(width, height)
-    if ground_y is None or depth <= 0:
-        return base
-    ink_y = 0.299 * brand.GLOW_INK[0] + 0.587 * brand.GLOW_INK[1] + 0.114 * brand.GLOW_INK[2]
-    return max(base, math.ceil(1.5 * depth * max(0.0, ground_y - ink_y) / GLOW_MAX_STEP))
-
-
-# BAND_FALL (module __getattr__): band_fall(1080, 1920), the longer fall (9:16), the furthest any glow reaches;
-# measured in the active brand's display face when read (QF-35a round 2).
-# The glow's distance is a soft minimum over the marker's lines (each line's own distance field, combined as
-# -K ln sum exp(-d / K)), so where the short kicker meets the wider year the glow's outline is rounded, not a
-# crease. The glow is a warm ink (GLOW_INK), composited in float with a static TPDF dither (T3: GLOW_DITHER_LSB
-# video codes, one value per 2 x 2 cell, the same on all three channels and every frame, only where the glow is
-# partial) so a shallow ramp on a smooth sky does not terrace after the delivery encode.
-GLOW_SMOOTH_K = 16.0
-# brand.GLOW_INK: #1E1610
-GLOW_DITHER_SEED = 1925
-GLOW_DITHER_LSB = 1.75              # TPDF peak, in limited-range video codes (x 255 / 219 in RGB codes)
-# Freeze panel 2026-11-04 (T1): ink type on paper, per marker. The box round a marker's kicker and year (their
-# ink boxes' union grown by PAPER_PAD px, kept to its photo) is paper when, on its split and on its alone frame
-# (unshaded), its mean luma is at least PAPER_MEAN, its 10th percentile at least PAPER_P10 and its Canny edge
-# density at most PAPER_EDGE. Such a marker is set in brand INK, no glow and no halo; if an ink line then measures
-# under PLACE_TARGET it takes the bone/gold path. With one ink marker the other's kicker is bone (two neutrals).
-# Review round 2 (T1b): ink type has no halo to fall back on, so it must plan at least INK_TARGET on its split
-# frame; a paper ground that holds ink under it (Gol Gumbaz THEN: 6.30 and 6.35) takes the bone/gold path.
-INK_ON_PAPER = True
-PAPER_MEAN, PAPER_P10, PAPER_EDGE, PAPER_PAD = 195.0, 140.0, 0.20, 24
-# Review round 3 (T1, line art): paper is plain. A ground with drawn or dark structure in the box (a diagram's black
-# rules and labels, a map's printed names, a building's dark edge) collides with ink type, which the contrast ratio
-# cannot see (Aswan's diagram measured 13-14:1 with NOW 2005 over its own black labels). So the box must also hold
-# at most PAPER_DARK of its pixels darker than PAPER_DARK_FRAC x its mean luma. Measured: Odessa 9:16 NOW 0.000,
-# Colossi THEN 0.000-0.002; Aswan 0.017-0.061, Gol Gumbaz map THEN 0.031-0.040, Gol Gumbaz 16:9 NOW 0.068-0.069.
-# Fix round 2 (operator 2026-11-04: no grey cloud on a bright ground worse than HEAD): the dark share is read under
-# the lines themselves (their ink boxes' union, PAPER_DARK_PAD px, kept to its photo), not over the PAPER_PAD box: a
-# rock ridge or a statue's head beside the type does not collide with ink, structure under it does. The mean, p10
-# and edge tests keep the PAPER_PAD box. Measured on the real runs (split / alone): Aswan 9:16 THEN on white sky
-# 0.016 / 0.003 (was 0.048 / 0.017 padded: bone, halo 1.0 and a 0.20 glow), so ink as at HEAD; 9:16 Colossi THEN on
-# albumen sky 0.000 / 0.000 (was 0.002 / 0.027), so ink as on 16:9; still refused: Aswan's diagram NOW 0.090 / 0.090,
-# Gol Gumbaz map THEN 0.038 / 0.037 (9:16) and 0.021 / 0.024 (16:9), Gol Gumbaz 16:9 NOW 0.039 / 0.047.
-PAPER_DARK_FRAC, PAPER_DARK, PAPER_DARK_PAD = 0.6, 0.02, 0
-INK_TARGET = 7.0
-# freeze step 1: the last render's gate stats and type mode per marker ("ink" or "bone/gold"; a record only)
-LAST_PAPER: dict[str, dict[str, Any]] = {}
-
-
 def panel_box(which: str, width: int, height: int) -> tuple[int, int, int, int]:
     """The THEN (old) or NOW (recent) panel at rest on the split."""
     split = _split_at(width, height)
@@ -1422,407 +1333,258 @@ def panel_box(which: str, width: int, height: int) -> tuple[int, int, int, int]:
     return (0, 0, width, split) if which == "then" else (0, split, width, height)
 
 
-def shade_corner(which: str, boxes: list, width: int, height: int) -> tuple[int, int]:
-    """Where the marker's shade is anchored: 9:16, the panel's left edge level with the markers; 16:9, the top
-    edge at the divider (the panel's top corner on the markers' side)."""
-    px0, py0, px1, _ = panel_box(which, width, height)
-    cx = (min(bx[0] for bx in boxes) + max(bx[2] for bx in boxes)) / 2
-    x = px0 if abs(cx - px0) <= abs(cx - px1) else px1
-    if width > height:
-        return x, py0
-    return x, round((min(bx[1] for bx in boxes) + max(bx[3] for bx in boxes)) / 2)
-
-
-def _shade_mask(size: tuple[int, int], boxes: list, corner: tuple[int, int] | None = None,
-                alpha: float = SHADE_ALPHA, pad: float = 0, fall: float = SHADE_FALL,
-                lines: bool = False, as_float: bool = False) -> Any:
-    """An ink gradient (L mode, 0..255 at `alpha`) anchored at `corner` (default the top-left) on the frame's edge:
-    full over the hull of the anchor and the box round the markers' `boxes`, then a smoothstep to 0 over `fall` px
-    of screen distance past that hull. `pad` holds full depth that many px past the hull; `lines` measures from
-    each of `boxes` itself, not a hull. `as_float`: the alpha itself (H x W float32, 0..`alpha`), not an L image."""
-    import cv2
-    import numpy as np
-    w, h = size
-    ax, ay = corner if corner is not None else (0, 0)
-    x0, y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
-    x1, y1 = max(b[2] for b in boxes), max(b[3] for b in boxes)     # the marker's lines as one block
-    outside = np.full((h, w), 255, np.uint8)
-    if lines:
-        d = _lines_distance(w, h, tuple(tuple(round(v) for v in b[:4]) for b in boxes), int(pad + fall))
-    else:
-        pts = np.array([(ax, ay), (x0, y0), (x1, y0), (x1, y1), (x0, y1)], np.float32)
-        cv2.fillConvexPoly(outside, cv2.convexHull(pts).round().astype(np.int32), 0)
-        d = cv2.distanceTransform(outside, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)   # px to the hull; 0 inside it
-    f = np.clip((np.asarray(d, np.float32) - np.float32(pad)) / np.float32(fall), 0.0, 1.0)
-    f = 1.0 - f * f * (3 - 2 * f)            # smoothstep fall-off
-    if as_float:
-        return (f * np.float32(alpha)).astype(np.float32)
-    return Image.fromarray(np.round(255 * alpha * f).astype(np.uint8), "L")
-
-
-@lru_cache(maxsize=8)
-def _lines_distance(w: int, h: int, boxes: tuple, reach: int = 0) -> Any:
-    """Screen px to the marker's lines `boxes` (each the pixels b[0]..b[2]-1 by b[1]..b[3]-1), as a soft minimum of
-    the lines' own distances (GLOW_SMOOTH_K): 0 inside a line, each line's own distance far from the others, and
-    rounded where two lines' fields meet at an angle. The soft minimum's cut is weighted by how far the fields'
-    directions differ (1 - cos, at most 1), so the glow's outer extent does not grow. Worked out in a window round
-    the lines; beyond the glow's reach it is left far."""
-    import numpy as np
-    k = GLOW_SMOOTH_K
-    grow = max(BAND_PAD + band_fall(1080, 1920), reach) + 8 * k
-    x0, y0 = max(0, int(min(b[0] for b in boxes) - grow)), max(0, int(min(b[1] for b in boxes) - grow))
-    x1, y1 = min(w, int(max(b[2] for b in boxes) + grow)), min(h, int(max(b[3] for b in boxes) + grow))
-    out = np.full((h, w), float(w + h))
-    if x1 > x0 and y1 > y0:
-        ys = np.arange(y0, y1, dtype=np.float64)[:, None]
-        xs = np.arange(x0, x1, dtype=np.float64)[None, :]
-        vx, vy = [], []
-        for b in boxes:          # the vector from each line's nearest pixel
-            vx.append(np.broadcast_to(np.where(xs < b[0], xs - b[0], np.maximum(xs - (b[2] - 1), 0.0)), (y1 - y0, x1 - x0)))
-            vy.append(np.broadcast_to(np.where(ys < b[1], ys - b[1], np.maximum(ys - (b[3] - 1), 0.0)), (y1 - y0, x1 - x0)))
-        dist = np.stack([np.hypot(a, b) for a, b in zip(vx, vy)])
-        near = dist.argmin(axis=0)
-        low = np.take_along_axis(dist, near[None], 0)[0]
-        nx = np.take_along_axis(np.stack(vx), near[None], 0)[0]
-        ny = np.take_along_axis(np.stack(vy), near[None], 0)[0]
-        share = np.exp(-(dist - low) / k)                       # each line's part in the cut (the nearest: 1)
-        weight = np.zeros_like(low)
-        for i in range(len(boxes)):
-            with np.errstate(invalid="ignore", divide="ignore"):
-                cos = (nx * vx[i] + ny * vy[i]) / (low * dist[i])
-            apart = np.where((low > 0) & (dist[i] > 0), np.minimum(1.0, 1.0 - cos), 1.0)
-            weight += np.where(near == i, 0.0, share[i] * apart)
-        others = share.sum(axis=0) - 1.0
-        with np.errstate(invalid="ignore", divide="ignore"):
-            weight = np.where(others > 0, weight / others, 0.0)
-        out[y0:y1, x0:x1] = np.maximum(low - weight * k * np.log(share.sum(axis=0)), 0.0)
-    out.setflags(write=False)
-    return out
-
-
-def glow_alpha(boxes: list, width: int, height: int, alpha: float = SHADE_ALPHA,
-               ground_y: float | None = None) -> Any:
-    """The glow as float alpha (H x W, float32): `alpha` over each of the marker's lines grown by BAND_PAD, then a
-    smoothstep to 0 over glow_fall px (band_fall, longer for a deep glow on a bright `ground_y`) past the nearest
-    line."""
-    return _shade_mask((width, height), boxes, None, alpha, pad=BAND_PAD,
-                       fall=glow_fall(width, height, alpha, ground_y), lines=True, as_float=True)
-
-
-def glow_mask(boxes: list, width: int, height: int, alpha: float = SHADE_ALPHA) -> Image.Image:
-    """glow_alpha as an L image (0..255), for display and the tests; render() uses the float alpha."""
-    import numpy as np
-    return Image.fromarray(np.round(255 * glow_alpha(boxes, width, height, alpha)).astype(np.uint8), "L")
-
-
-def photo_extent(which: str, pos: float, width: int, height: int) -> tuple[int, int, int, int]:
-    """Where the old (THEN) or recent (NOW) photo shows with the divider at `pos` (compose): THEN before it, NOW
-    after it."""
-    p = round(max(0, min(max(width, height), pos)))
-    if width > height:
-        return (0, 0, p, height) if which == "then" else (p, 0, width, height)
-    return (0, 0, width, p) if which == "then" else (0, p, width, height)
-
-
-def clip_to_photo(mask: Any, which: str, pos: float) -> Any:
-    """`mask` (an L image or a float array) kept to the part of the screen `which`'s photo shows at divider `pos`
-    (nothing elsewhere)."""
-    import numpy as np
-    if isinstance(mask, Image.Image):
-        x0, y0, x1, y1 = photo_extent(which, pos, mask.width, mask.height)
-        out = Image.new("L", mask.size, 0)
-        if x1 > x0 and y1 > y0:
-            out.paste(mask.crop((x0, y0, x1, y1)), (x0, y0))
-        return out
-    h, w = mask.shape
-    x0, y0, x1, y1 = photo_extent(which, pos, w, h)
-    out = np.zeros_like(mask)
-    if x1 > x0 and y1 > y0:
-        out[y0:y1, x0:x1] = mask[y0:y1, x0:x1]
-    return out
-
-
-def band_mask(which: str, boxes: list, width: int, height: int, alpha: float = SHADE_ALPHA,
-              pos: float | None = None, as_float: bool = False, ground_y: float | None = None) -> Any:
-    """The marker's shade: its glow, kept to the part of the screen its own photo shows with the divider at `pos`
-    (default the split, where the clip rests). An L image, or (`as_float`) the float alpha render() uses."""
-    pos = _split_at(width, height) if pos is None else pos
-    if as_float:
-        return clip_to_photo(glow_alpha(boxes, width, height, alpha, ground_y), which, pos)
-    return clip_to_photo(glow_mask(boxes, width, height, alpha), which, pos)
-
-
-def _union(masks: list) -> Any:
-    """The deepest of several (mask, alpha) shades at each pixel (L images, or float arrays: the deeper wins)."""
-    import numpy as np
-    from PIL import ImageChops
-    out = None
-    for m, a in masks:
-        if isinstance(m, Image.Image):
-            m = m if a >= 1 else m.point(lambda v, a=a: round(v * max(0.0, a)))
-            out = m if out is None else ImageChops.lighter(out, m)
-        else:
-            m = m if a >= 1 else m * np.float32(max(0.0, a))
-            out = m if out is None else np.maximum(out, m)
-    return out
-
-
-@lru_cache(maxsize=4)
-def _glow_dither(width: int, height: int) -> Any:
-    """A static TPDF dither (H x W x 1, float32): one value per 2 x 2 cell, the sum of two uniform draws scaled to
-    a peak of GLOW_DITHER_LSB video codes (x 255 / 219 in RGB), upsampled nearest, from a fixed seed: the same at
-    every frame and every render of a size, so the glow's ramp does not terrace and does not shimmer."""
-    import numpy as np
-    rng = np.random.default_rng(GLOW_DITHER_SEED)
-    ch, cw = (height + 1) // 2, (width + 1) // 2
-    cells = (rng.random((ch, cw), dtype=np.float32) + rng.random((ch, cw), dtype=np.float32) - 1.0)
-    cells *= np.float32(GLOW_DITHER_LSB * 255.0 / 219.0)
-    out = np.repeat(np.repeat(cells, 2, axis=0), 2, axis=1)[:height, :width, None]
-    out = np.ascontiguousarray(out)
-    out.setflags(write=False)
-    return out
-
-
-def _nonzero_box(a: Any) -> tuple[int, int, int, int] | None:
-    import numpy as np
-    rows, cols = np.flatnonzero(a.any(axis=1)), np.flatnonzero(a.any(axis=0))
-    if rows.size == 0:
-        return None
-    return int(cols[0]), int(rows[0]), int(cols[-1]) + 1, int(rows[-1]) + 1
-
-
-def _shade(im: Image.Image, mask: Any, alpha: float = 1.0, bbox: tuple[int, int, int, int] | None = None) -> Image.Image:
-    """`im` under the glow `mask` (an L image, 0..255, or a float alpha array 0..1) at `alpha`: GLOW_INK
-    composited in float, out = base (1 - a) + GLOW_INK a, dithered (_glow_dither) where 0 < a < 1, then rounded."""
-    import numpy as np
-    if alpha <= 0 or mask is None:
-        return im
-    rgb = im.convert("RGB")
-    if isinstance(mask, Image.Image):
-        bb = mask.getbbox()
-    else:
-        bb = bbox if bbox is not None else _nonzero_box(mask)
-    if bb is None:
-        return rgb
-    x0, y0, x1, y1 = bb
-    if isinstance(mask, Image.Image):
-        a = np.asarray(mask.crop(bb), np.float32)[..., None] * np.float32(min(1.0, alpha) / 255.0)
-    else:
-        a = np.asarray(mask[y0:y1, x0:x1], np.float32)[..., None] * np.float32(min(1.0, alpha))
-    base = np.asarray(rgb.crop(bb), np.float32)
-    out = base * (1 - a) + np.asarray(brand.GLOW_INK, np.float32) * a
-    out += _glow_dither(*im.size)[y0:y1, x0:x1] * ((a > 0) & (a < 1))
-    rgb.paste(Image.fromarray(np.clip(np.round(out), 0, 255).astype(np.uint8), "RGB"), (x0, y0))
-    return rgb
-
-
-def paper_stats(im: Image.Image, box: tuple[int, int, int, int]) -> dict[str, float] | None:
-    """{"mean", "p10", "edge", "dark"} of the luma of `im` inside `box` (Canny(50, 150) density; the share of pixels
-    darker than PAPER_DARK_FRAC x the mean), or None when empty."""
-    import numpy as np
-    x0, y0, x1, y1 = (int(round(v)) for v in box)
-    if x1 <= x0 or y1 <= y0:
-        return None
-    rgb = np.asarray(im.convert("RGB").crop((x0, y0, x1, y1)))
-    y = _luma(rgb)
-    mean = float(y.mean())
-    return {"mean": round(mean, 2), "p10": round(float(np.percentile(y, 10)), 2),
-            "edge": round(_edge_density(rgb), 4),
-            "dark": round(float((y < PAPER_DARK_FRAC * mean).mean()), 4)}
-
-
-def paper_gate(boxes: list, frames: list) -> tuple[bool, list]:
-    """Is the ground round a marker's lines `boxes` paper on every (frame, clip box) of `frames`? The lines' union
-    grown by PAPER_PAD px, kept to each clip box; its dark share under the lines (grown by PAPER_DARK_PAD px). (ok,
-    the measured stats per frame; "dark" is the share the gate reads, "dark_padded" the PAPER_PAD box's, a record.)"""
-    def grown(pad: int, clip: tuple) -> tuple:
-        return (max(min(b[0] for b in boxes) - pad, clip[0]), max(min(b[1] for b in boxes) - pad, clip[1]),
-                min(max(b[2] for b in boxes) + pad, clip[2]), min(max(b[3] for b in boxes) + pad, clip[3]))
-    ok, out = True, []
-    for im, clip in frames:
-        st = paper_stats(im, grown(PAPER_PAD, clip))
-        if st is not None:
-            under = paper_stats(im, grown(PAPER_DARK_PAD, clip))
-            st["dark_padded"] = st["dark"]
-            st["dark"] = under["dark"] if under is not None else 1.0
-        out.append(st)
-        if (st is None or st["mean"] < PAPER_MEAN or st["p10"] < PAPER_P10 or st["edge"] > PAPER_EDGE
-                or st["dark"] > PAPER_DARK):
-            ok = False
-    return ok, out
-
-
-def on_paper(boxes: list, frames: list) -> bool:
-    return paper_gate(boxes, frames)[0]
-
-
-# Freeze panel 2026-11-04 (T5): each marker's kicker and year are one group. The group is drawn only while it is
-# clear: its lines (each padded by its own halo spread) wholly inside its photo and at least DIVIDER_W / 2 + 2 px
-# from the divider. It fades out over GROUP_RAMP frames before it would be cut and back in over GROUP_RAMP frames
-# after, so the divider never slices a label and nothing blinks.
-GROUP_RAMP = 6
-# Freeze cycle 5 (panel 6 MOTION-01: a part-transparent plate beside the arriving divider): the fade keeps its six
-# frames (T5: nothing blinks) and is over GROUP_LEAD of the wipe axis before the divider reaches the group, so no
-# part-transparent marker stands next to the divider (group_clear). Under the split's own air at rest (50 px of 1920).
-GROUP_LEAD = 0.02
-
-
-def group_clear(box: tuple[int, int, int, int], which: str, pos: float, width: int, height: int) -> bool:
-    """Is the marker group `box` wholly inside its photo at divider `pos`, and clear of the divider?"""
-    x0, y0, x1, y1 = photo_extent(which, pos, width, height)
-    bx0, by0 = max(0, box[0]), max(0, box[1])
-    bx1, by1 = min(width, box[2]), min(height, box[3])
-    if not (x1 > x0 and y1 > y0 and bx0 >= x0 and by0 >= y0 and bx1 <= x1 and by1 <= y1):
-        return False
-    axis = 0 if width > height else 1
-    edge = (width, height)[axis]
-    p = round(max(0, min(edge, pos)))
-    if not 0 < p < edge:
-        return True
-    lo, hi = (bx0, bx1) if axis == 0 else (by0, by1)
-    gap = (p - hi) if which == "then" else (lo - p)
-    return gap >= max(DIVIDER_W / 2 + 2, GROUP_LEAD * edge)
-
-
-def group_alpha(clear: list) -> list:
-    """Per frame: 0 where not clear, a smoothstep over the GROUP_RAMP frames either side of a not-clear run, else 1."""
-    n = len(clear)
-    far = float("inf")
-    dist = [far] * n
-    last = None
-    for i in range(n):
-        if not clear[i]:
-            last = i
-        if last is not None:
-            dist[i] = i - last
-    last = None
-    for i in range(n - 1, -1, -1):
-        if not clear[i]:
-            last = i
-        if last is not None:
-            dist[i] = min(dist[i], last - i)
-    return [1.0 if d > GROUP_RAMP else _ease_io(d / (GROUP_RAMP + 1)) for d in dist]
-
-
-# Freeze panel 2026-11-04 (T10): on 9:16 both markers take one side, left or right, whichever puts less of the
-# photos' structure under them (the summed Canny edge density under THEN's and NOW's padded groups, split frame,
-# unshaded); the right only when it is at least SIDE_MARGIN lower.
-SIDE_MARGIN = 0.15
-# Design-freeze lane A cycle 1 (r8 AD backlog, Memnon 9:16: the left-set NOW plate sat over the colossus): centred
-# columns across the box are candidates too (MARKER_CENTRES of them, evenly spaced, each keeping the widest marker
-# inside the box), so a pair framed by two subjects (two colossi, two towers) sets its markers in the air between
-# them. Left stays the default; another side only when its sum is SIDE_MARGIN lower, the quietest such side.
-MARKER_CENTRES = 9
-KICKER_PLATE_ROOM = 24     # px: a held plate's pad round the widest line, kept inside the box with it
-
-
-def marker_sides(width: int, height: int, half_w: float) -> tuple[str, ...]:
-    """The 9:16 markers' candidate sides: "left", the centred columns "centre:<x>" (x on the box, `half_w` the
-    widest marker's half ink width plus 18 px from either box edge) and "right"."""
-    x0, _y0, x1, _ = safe_zones.text_box("reel", width, height)    # cycle 3: the text column (marker_xy)
-    lo, hi = x0 + 18 + half_w, x1 - 18 - half_w
-    if hi <= lo:
-        return ("left", "right")
-    xs = sorted({round(lo + (hi - lo) * k / (MARKER_CENTRES - 1)) for k in range(MARKER_CENTRES)})
-    return ("left", *(f"centre:{x}" for x in xs), "right")
-
-
-SUBJECT_TIE = 0.01         # of a plate's area: subject shares this close are one share (the edge sum decides)
-
-
-def subject_share(mask: Image.Image | None, box: tuple) -> float:
-    """The share of `box` (frame px) over the subject mask (255 inside the subject), 0 when no mask."""
-    if mask is None:
-        return 0.0
-    import numpy as np
-    x0, y0, x1, y1 = (int(round(v)) for v in box)
-    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(mask.width, x1), min(mask.height, y1)
-    if x1 <= x0 or y1 <= y0:
-        return 0.0
-    return float((np.asarray(mask.crop((x0, y0, x1, y1))) > 127).mean())
-
-
-def subject_side(shares: dict[str, float], sums: dict[str, float]) -> str:
-    """SYS-A-3 (lane A ruling 2): the 9:16 markers' side when a subject is known: the sides whose markers' plates
-    lie least over the subject (within SUBJECT_TIE), then among those the edge-sum rule (quieter_side, left the
-    default when left is among them; else the lowest edge sum)."""
-    best = min(shares.values())
-    tied = [s for s in shares if shares[s] <= best + SUBJECT_TIE]
-    if "left" in tied:
-        return quieter_side({s: sums[s] for s in tied})
-    return min(tied, key=lambda s: (sums.get(s, 0.0), tied.index(s)))
-
-
-def quieter_side(sums: dict[str, float], default: str = "left") -> str:
-    """The side from a measure per side (lower is calmer): `default` unless another side's is at least SIDE_MARGIN
-    below the default's, then the lowest of those (the order given on a tie)."""
-    base = sums.get(default, 0.0)
-    if base <= 0:
-        return default
-    order = list(sums)
-    better = [s for s in order if s != default and sums[s] <= (1 - SIDE_MARGIN) * base]
-    return min(better, key=lambda s: (sums[s], order.index(s))) if better else default
-
-
-# Freeze cycle 6 (THENNOW T2a; panel 7 AD-T1, lander ruling 2026-11-27: on 9:16 Memnon both year plates sat on the
-# colossus while open sky was free, because T10 put BOTH markers on ONE side by their summed edges, and the NOW
-# panel's palms outvoted the THEN panel's sky). Each year plate now takes ITS OWN panel's calmest region among its
-# documented positions (9:16: left, the centred columns, right, marker_sides; 16:9: "inner" against the divider, the
-# default, or "outer" at its panel's outer edge): the least ground detail under its padded plate box (ground_detail),
-# on the split at rest (and, for THEN, on the frame it opens on, averaged), the default kept unless another place is
-# SIDE_MARGIN calmer (quieter_side). The same rule on both formats; a known subject (SYS-A-3) still comes first.
-def ground_detail(frame: Image.Image, box: tuple) -> float:
-    """The ground's detail under `box` (frame px): the mean absolute luma change from one pixel to the next, across
-    and down, in luma per px at 1080 wide (0 on a flat field; the band-edge rule's ground_texture reads the same
-    change, by rows only)."""
-    import numpy as np
-    x0, y0, x1, y1 = (int(round(v)) for v in box)
-    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(frame.width, x1), min(frame.height, y1)
-    if x1 - x0 < 2 or y1 - y0 < 2:
-        return 0.0
-    y = _luma(np.asarray(frame.convert("RGB").crop((x0, y0, x1, y1)))).astype(np.float32)
-    d = (float(np.abs(np.diff(y, axis=0)).mean()) + float(np.abs(np.diff(y, axis=1)).mean())) / 2
-    return d * min(frame.width, frame.height) / 1080.0
-
-
-def marker_candidates(width: int, height: int, half_w: float) -> tuple[str, ...]:
-    """A marker's documented positions on this format, the default first."""
-    if width > height:
-        return ("inner", "outer")
-    return marker_sides(width, height, half_w)
-
-HIGH_MARGIN = PLACE_TARGET - 4.5     # the held tier's allowance for the platform re-encode (4.8 for a 4.5 gate)
-
-
-def plate_tier(plates: list, rec: dict[str, Any], grounds: list, high: float, high_held: float) -> dict[str, Any]:
-    """A planned marker's plate tier (B2): its held plate when every row plans `high_held` or more on its grounds,
-    else its plate made opaque INK (each row then reads its fill against INK, every ground hidden); the record:
-    {"tier": "held" | "opaque" | variant, "contrast": the least row's ratio (None when it is not drawn)}."""
-    if not rec.get("shown"):
-        return {"tier": "none", "contrast": None}
-    least = min((p.contrast or 0.0) for p in plates)
-    if rec.get("variant") != "plate" or getattr(plates[0], "backing", None) is None:
-        return {"tier": str(rec.get("variant")), "contrast": round(least, 3)}
-    if least + 1e-9 >= high_held:
-        return {"tier": "held", "contrast": round(least, 3)}
-    from .typography import plan_text
-    for p in plates:
-        p.backing.parent.alpha = 1.0
-    worst = None
-    for g in grounds:
-        backed = g
-        for p in plates:
-            backed = p.backing.draw(backed)
-        for p in plates:
-            c = plan_text(backed, p.xy, p.text, p.font, p.fill, p.anchor, p.track, target=high, halo_px=0).contrast
-            worst = c if worst is None else min(worst, c)
-    for p in plates:
-        p.contrast = worst
-    return {"tier": "opaque", "contrast": round(float(worst or 0.0), 3), "held_contrast": round(least, 3)}
-
-
-# What the last render() did (type modes, halo, glow steps, side, framing); also written into the contrast sidecar.
+# What the last render() did (type modes, band, side, timing, framing); also written into the contrast sidecar.
 last_meta: dict[str, Any] = {}
+
+
+def pane_records(groups: dict[str, tuple], subj: Image.Image | None, width: int, height: int,
+                 panes: dict[str, tuple] | None = None, ground: str = "then_now_pane") -> dict[str, Any]:
+    """Layout c8 round 6 (F9): the clip's layout record in the two-photo form, at rest on the split. Each pane's
+    record (subject_region.layout_record, panel ruling V1) holds its subject (the photo system's subject mask where
+    one is known, else the pane's central region, the production rule) and its marker's group box (the kicker, the
+    year and their plate or halo); the clip's own fields are the pane whose marker covers the larger share of its
+    subject (the board measures the worse pane), and "panes" holds both. `panes`: the photographs' panes in frame
+    px (the divider band's, band_panes; default panel_box at rest on the split)."""
+    import numpy as np
+
+    from . import subject_region as sr
+    out: dict[str, Any] = {}
+    for w in ("then", "now"):
+        pb = (panes or {}).get(w) or panel_box(w, width, height)
+        subject = None
+        if subj is not None:
+            a = np.asarray(subj.crop(pb)) > 127
+            if a.any():
+                ys, xs = np.nonzero(a)
+                box = (pb[0] + xs.min(), pb[1] + ys.min(), pb[0] + xs.max() + 1, pb[1] + ys.max() + 1)
+                subject = sr.Subject({"source": "photo_system", "confidence": 1.0, "box": [0.0, 0.0, 1.0, 1.0]}, box)
+        subject = subject or sr.frame_region((width, height), pb)
+        g = groups.get(w) or (0, 0, 0, 0)
+        els = [{"name": "title", "box": list(g)}] if g[2] > g[0] and g[3] > g[1] else []
+        rec = sr.layout_record(subject, (width, height), els, None, clip=pb, ground=ground)
+        sb = rec.get("subject_box")
+        if sb and els:
+            ix = max(0.0, min(g[2], sb[2]) - max(g[0], sb[0]))
+            iy = max(0.0, min(g[3], sb[3]) - max(g[1], sb[1]))
+            rec["covered_share"] = round(ix * iy / max(1e-9, (sb[2] - sb[0]) * (sb[3] - sb[1])), 4)
+        out[w] = rec
+    worst = max(out, key=lambda w: out[w].get("covered_share") or 0.0)
+    return {**out[worst], "pane": worst, "panes": out}
+
+
+# Layout c8 round 7 (F9, lander ruling on round 6, 2026-12-01): the markers on an INK band at the divider, off both
+# photos. Round 6 measured that every documented marker place lies inside each pane's central region by geometry
+# (0.037-0.104 of the subject under a plate), so no place choice could reach 0.02. The construction: the divider is
+# widened into a band of known INK that holds both markers, and the photographs are framed on the canvas the band
+# leaves (frame_pair at the canvas size, then the band inserted at the canvas's resting split), so the band hides no
+# photo pixel and no marker lies on a photograph, at rest or in motion. 9:16: a horizontal band at the split, THEN
+# set at the text column's left and NOW at its right, on one row (reading order: the old photo above, THEN first).
+# 16:9: a vertical band at the split, THEN above NOW, each centred on the band from the top of title-safe. The band
+# is static from the first frame: the THEN marker is read on it while the old photo holds alone, and the divider then
+# wipes on the band's far side to the band's edge (the canvas divider lands on the split, which is the band's edge).
+# The band's size is the markers' measured ink plus DIVIDER_BAND_PAD on each side, so it changes with the years'
+# widths and the brand's faces and never with the photograph. Type on the band: kicker.colour / figure.colour where
+# they hold contrast.high on INK, else BONE (recorded per line); the ground is INK by construction, so no plate,
+# halo, paper gate or place search is needed. Layout c8 round 8 (lander ruling on round 7): the documented-place
+# search it replaced is deleted (git history holds it, before this round).
+DIVIDER_BAND_PAD = 32         # px at 1080 short side: the band's margin round the markers' ink (and between stacked)
+
+
+def _marker_group(which: str, word: str, year: int, width: int, height: int, side: str) -> tuple:
+    """(kicker xy, year xy, anchor, group box) of a marker set at `side` (marker_lines), the group box the union of
+    its two lines' ink and its kicker's rule (exclusive right and bottom)."""
+    key = "landscape" if width > height else "portrait"
+    kxy, fxy, anchor = marker_lines(which, year, width, height, word, side)
+    boxes = [TextPlate(t, f, brand.BONE, xy, anchor, tr, 0, brand.INK, 0, False, (width, height)).box
+             for t, f, xy, tr in ((word, kicker_font(key), kxy, kicker_track(key)), (str(year), year_font(key), fxy, 0))]
+    r = marker_rule(kxy, word, key, anchor)
+    boxes.append((r[0], r[1], r[2] + 1, r[3] + 1))
+    g = (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
+    return kxy, fxy, anchor, g
+
+
+def band_geometry(words: dict[str, str], years: dict[str, int], width: int, height: int) -> dict[str, Any]:
+    """The divider band and the markers on it, in frame px: {"axis", "at" (the band's first row or column), "size",
+    "canvas" (the photographs' size), "pad", "lines" {which: (kicker xy, year xy, anchor)}, "groups" {which: box}}."""
+    portrait = height > width
+    side = {"then": "left", "now": "left"} if portrait else {"then": "outer", "now": "inner"}
+    raw = {w: _marker_group(w, words[w], years[w], width, height, side[w]) for w in ("then", "now")}
+    pad = round(DIVIDER_BAND_PAD * min(width, height) / 1080)
+    lines: dict[str, tuple] = {}
+    groups: dict[str, tuple] = {}
+
+    def put(w: str, x: int, y: int) -> None:      # the group's top-left to (x, y)
+        kxy, fxy, anchor, g = raw[w]
+        dx, dy = x - g[0], y - g[1]
+        lines[w] = ((kxy[0] + dx, kxy[1] + dy), (fxy[0] + dx, fxy[1] + dy), anchor)
+        groups[w] = (g[0] + dx, g[1] + dy, g[2] + dx, g[3] + dy)
+    gw = {w: raw[w][3][2] - raw[w][3][0] for w in raw}
+    gh = {w: raw[w][3][3] - raw[w][3][1] for w in raw}
+    if portrait:
+        size = max(gh.values()) + 2 * pad
+        canvas = (width, height - size)
+        at = _split_at(*canvas)
+        x0, _, x1, _ = safe_zones.text_box("reel", width, height)
+        put("then", x0 + 18, at + pad)
+        put("now", x1 - 18 - gw["now"], at + pad)
+    else:
+        size = max(gw.values()) + 2 * pad
+        canvas = (width - size, height)
+        at = _split_at(*canvas)
+        _, y0, _, _ = get_text_box(width, height)
+        mid = at + size / 2
+        put("then", round(mid - gw["then"] / 2), y0 + 40)
+        put("now", round(mid - gw["now"] / 2), groups["then"][3] + 2 * pad)
+    return {"axis": "rows" if portrait else "columns", "at": at, "size": size, "canvas": canvas, "pad": pad,
+            "lines": lines, "groups": groups}
+
+
+def insert_band(canvas: Image.Image, geo: dict[str, Any]) -> Image.Image:
+    """The canvas frame with the band inserted at geo["at"]: the canvas before it, the band (INK; 0 on an "L"
+    mask), the canvas after it moved on by the band's size."""
+    at, s = geo["at"], geo["size"]
+    w, h = canvas.size
+    fill = 0 if canvas.mode == "L" else tuple(brand.INK)
+    if geo["axis"] == "rows":
+        out = Image.new(canvas.mode, (w, h + s), fill)
+        out.paste(canvas.crop((0, 0, w, at)), (0, 0))
+        out.paste(canvas.crop((0, at, w, h)), (0, at + s))
+    else:
+        out = Image.new(canvas.mode, (w + s, h), fill)
+        out.paste(canvas.crop((0, 0, at, h)), (0, 0))
+        out.paste(canvas.crop((at, 0, w, h)), (at + s, 0))
+    return out
+
+
+def band_panes(geo: dict[str, Any], width: int, height: int) -> dict[str, tuple]:
+    """The two photographs' panes at rest in frame px, the band excluded."""
+    at, s = geo["at"], geo["size"]
+    if geo["axis"] == "rows":
+        return {"then": (0, 0, width, at), "now": (0, at + s, width, height)}
+    return {"then": (0, 0, at, height), "now": (at + s, 0, width, height)}
+
+
+def render(old: Path, old_year: int, new: Path, new_year: int, out: Path, width: int = VIDEO_WIDTH,
+           height: int = VIDEO_HEIGHT) -> Path:
+    """The old photo, the recent one wiped across it, then both side by side to the end, each with its year; both
+    photos under one slow push (push_at). The markers are set on the divider band (band_geometry)."""
+    import json
+
+    from .brand_system import colour_of, ease_out, tok
+    from .typography import contrast_ratio
+    years = {"then": old_year, "now": new_year}
+    words = {w: kicker_word(w, years[w]) for w in years}
+    geo = band_geometry(words, years, width, height)
+    cw, ch = geo["canvas"]
+    csize = (cw, ch)
+    subjects: list = []
+    a_src, b_src, framing = frame_pair(old, new, cw, ch, subjects=subjects)
+    if framing.get("unfit"):
+        last_meta.clear()
+        last_meta.update({"framing": framing, "refused": framing["unfit"]})
+        log.info("Then-and-now: %s.", framing["unfit"])
+        raise Unfit(framing["unfit"])
+    n = int(CLIP_SECONDS * VIDEO_FPS)
+    key = "landscape" if width > height else "portrait"
+    k_font, y_font, track = kicker_font(key), year_font(key), kicker_track(key)
+    size = (width, height)
+    high = float(tok("contrast.high"))
+    ink = tuple(brand.INK)
+    fills, fill_rec = {}, {}
+    for part, token in (("kicker", "kicker.colour"), ("year", "figure.colour")):
+        c = tuple(colour_of(token))[:3]
+        ok = contrast_ratio(c, ink) + 1e-9 >= high
+        fills[part] = c if ok else tuple(brand.BONE)
+        fill_rec[part] = {"token": token, "drawn": "token" if ok else "bone",
+                          "contrast_on_ink": round(contrast_ratio(fills[part], ink), 2)}
+    plates: dict[str, list] = {}
+    rules: dict[str, tuple] = {}
+    for w, (kxy, fxy, anchor) in geo["lines"].items():
+        plates[w] = [TextPlate(words[w], k_font, fills["kicker"], kxy, anchor, track, 0, brand.INK, 0, False, size),
+                     TextPlate(str(years[w]), y_font, fills["year"], fxy, anchor, 0, 0, brand.INK, 0, False, size)]
+        for p in plates[w]:
+            p.contrast = round(contrast_ratio(p.fill, ink), 2)
+        rules[w] = marker_rule(kxy, words[w], key, anchor)
+    text0 = then_text(old_year)
+    t0, t1 = wipe_window(cw, ch, text0)
+    edge = cw if geo["axis"] == "columns" else ch
+    positions = [divider_at(i / VIDEO_FPS, cw, ch, text0) for i in range(n)]
+    reveal = float(tok("thennow.marker_in"))
+    sched = {"then": [ease_out(i / VIDEO_FPS / reveal) for i in range(n)],
+             "now": [ease_out((i / VIDEO_FPS - t1) / reveal) if i / VIDEO_FPS >= t1 - 1e-9 else 0.0
+                     for i in range(n)]}
+    hold = hold_seconds(cw, ch, text0)
+    both = f"{text0} {words['now']} {years['now']}"
+    timing = {"then_dwell": round(t0, 4), "wipe": [round(t0, 4), round(t1, 4)], "split_hold": round(hold, 4),
+              "read_then": round(read_seconds(text0), 4), "read_both": round(read_seconds(both), 4),
+              "hold_reads": bool(hold + 1e-9 >= read_seconds(both))}
+    if not timing["hold_reads"]:
+        log.warning("Then-and-now: the split holds %.2f s, under the %.2f s both markers need to be read.", hold,
+                    read_seconds(both))
+    subj = None
+    if any(m is not None for m in subjects):
+        blank = Image.new("L", b_src.size, 0)
+        masks = [m if m is not None else blank for m in subjects]
+        subj = insert_band(compose(pushed(masks[0], CLIP_SECONDS, csize), pushed(masks[1], CLIP_SECONDS, csize),
+                                   geo["at"], divider=False), geo)
+    groups = {w: tuple(geo["groups"][w]) for w in years}
+    band = {"axis": geo["axis"], "at": geo["at"], "size": geo["size"], "pad": geo["pad"],
+            "canvas": list(geo["canvas"]), "fills": fill_rec}
+    meta = {"type_mode": {w: "band" for w in years}, "kicker": dict(words), "halo": 0.0,
+            "rules": {w: list(rules[w]) for w in years}, "band": band,
+            "side": {"rule": "the divider band (layout c8 r7, F9)", "then": {"side": "band", "drawn_at": "band"},
+                     "now": {"side": "band", "drawn_at": "band"}},
+            "timing": timing, "framing": framing, "groups": {w: list(groups[w]) for w in years},
+            "planned_contrast": {f"{w}_{part}": p.contrast for w in years
+                                 for part, p in zip(("kicker", "year"), plates[w])}}
+    meta["layout_record"] = pane_records(groups, subj, width, height, panes=band_panes(geo, width, height),
+                                         ground="then_now_band")
+    last_meta.clear()
+    last_meta.update(meta)
+    last_meta["schedule"] = {w: [round(v, 4) for v in sched[w]] for w in years}
+    final: dict[str, Image.Image] = {}
+
+    def frames():
+        for i in range(n):
+            t = i / VIDEO_FPS
+            pos = positions[i]
+            dpos = pos - positions[i - 1] if i else 0.0
+            p = round(max(0, min(edge, pos)))
+            a, b = pushed(a_src, t, csize), pushed(b_src, t, csize)
+            if MOTION_BLUR and abs(dpos) > BLUR_MIN_STEP:
+                im = join_blurred(a, b, pos, dpos)
+            else:
+                im = b
+                if p > 0:
+                    im.paste(a.crop((0, 0, p, ch) if geo["axis"] == "columns" else (0, 0, cw, p)), (0, 0))
+                im = draw_divider(im, pos)
+            im = insert_band(im, geo)
+            for w in years:
+                g = sched[w][i]
+                if g <= 0:
+                    continue
+                lay = Image.new("RGBA", im.size, (0, 0, 0, 0))
+                ImageDraw.Draw(lay).rectangle(list(rules[w]), fill=tuple(fills["kicker"]) + (round(255 * g),))
+                im = Image.alpha_composite(im.convert("RGBA"), lay).convert("RGB")
+                for pl in plates[w]:
+                    im = pl.draw(im, g)
+            final["frame"] = im
+            yield im
+
+    clip = _encode(frames(), out, n, width=width, height=height)
+    if "frame" in final:
+        record_contrast(clip, final["frame"], [(f"{w}_{part}", p) for w in ("then", "now")
+                                               for part, p in zip(("kicker", "year"), plates[w])])
+        side_car = Path(str(clip) + ".contrast.json")
+        try:
+            if side_car.exists():
+                rec = json.loads(side_car.read_text(encoding="utf-8"))
+                rec["meta"] = meta
+                side_car.write_text(json.dumps(rec, indent=1, ensure_ascii=False, default=str), encoding="utf-8",
+                                    newline="\n")
+        except (OSError, ValueError) as e:      # the record is evidence, never a reason to lose the clip
+            log.info("Then-and-now: contrast sidecar meta not written (%s).", e)
+    return clip
 
 
 def _encode(frames: Any, out: Path, n: int, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT) -> Path:
@@ -1855,289 +1617,6 @@ def _encode(frames: Any, out: Path, n: int, width: int = VIDEO_WIDTH, height: in
     if last is not None:
         last.convert("RGB").save(out.with_suffix(".jpg"), quality=90)
     return out
-
-
-def render(old: Path, old_year: int, new: Path, new_year: int, out: Path, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT) -> Path:
-    """The old photo, the recent one wiped across it, then both side by side to the end, each with its year; both
-    photos under one slow push (push_at)."""
-    import json
-    size = (width, height)
-    subjects: list = []
-    a_src, b_src, framing = frame_pair(old, new, width, height, subjects=subjects)
-    if framing.get("unfit"):
-        last_meta.clear()
-        last_meta.update({"framing": framing, "refused": framing["unfit"]})
-        log.info("Then-and-now: %s.", framing["unfit"])
-        raise Unfit(framing["unfit"])
-    n = int(CLIP_SECONDS * VIDEO_FPS)
-    key = "landscape" if width > height else "portrait"
-    k_font, y_font, track = kicker_font(key), year_font(key), kicker_track(key)
-    split = _split_at(width, height)
-    edge = max(width, height)
-    srcs = {"then": a_src, "now": b_src}
-    years = {"then": old_year, "now": new_year}
-    words = {w: kicker_word(w, years[w]) for w in years}
-    # The one wipe (freeze cycle 6, T1): its timing from the THEN marker's text and the motion tokens.
-    text0 = then_text(old_year)
-    t0, t1 = wipe_window(width, height, text0)
-    # Each marker is planned where it rests (the split, at the end of the push) and solved again on the other frame
-    # it is read on: THEN alone at the start, NOW as the divider lands (its entry).
-    split0 = compose(pushed(a_src, CLIP_SECONDS, size), pushed(b_src, CLIP_SECONDS, size), split)
-    alone0 = {"then": compose(pushed(a_src, 0.0, size), pushed(b_src, 0.0, size), edge),
-              "now": compose(pushed(a_src, t1, size), pushed(b_src, t1, size), split)}
-    # Review round 1 (B3, ruling 2026-11-27): a place is chosen on the PHOTOGRAPHS as placed, before any palette-
-    # coloured element (no divider, no INK, no plate in a candidate box), so the choice is the same in every palette.
-    photos0 = {"rest": compose(pushed(a_src, CLIP_SECONDS, size), pushed(b_src, CLIP_SECONDS, size), split,
-                               divider=False),
-               "open": compose(pushed(a_src, 0.0, size), pushed(b_src, 0.0, size), edge, divider=False)}
-
-    def ink_boxes(which: str, ln: tuple) -> list:
-        kxy, fxy, anchor = ln
-        return [TextPlate(text, font, brand.BONE, xy, anchor, tr, 0, brand.INK, 0, False, size).box
-                for text, font, xy, tr in ((words[which], k_font, kxy, track), (str(years[which]), y_font, fxy, 0))]
-
-    def padded(boxes: list, pad: int, clip: tuple) -> tuple:
-        return (max(clip[0], min(b[0] for b in boxes) - pad), max(clip[1], min(b[1] for b in boxes) - pad),
-                min(clip[2], max(b[2] for b in boxes) + pad), min(clip[3], max(b[3] for b in boxes) + pad))
-
-    # T2a (freeze cycle 6): each marker in its own panel's calmest documented place (ground_detail, quieter_side).
-    # Review round 1 (B3, ruling 2026-11-27): the choice is the same in every palette and brand. The places are
-    # measured on the photographs as placed (photos0) under the SYSTEM's reference geometry (the default brand's
-    # faces: a brand's wider face would otherwise move the candidate columns and boxes), and the place chosen is
-    # then set in the active brand's own column of the same rank (its faces kept inside the text column).
-    def places() -> tuple[tuple[str, ...], dict[str, dict[str, tuple]]]:
-        kf, yf, tr = kicker_font(key), year_font(key), kicker_track(key)
-
-        def boxes_of(which: str, ln: tuple) -> list:
-            kxy, fxy, anchor = ln
-            return [TextPlate(text, font, brand.BONE, xy, anchor, t_, 0, brand.INK, 0, False, size).box
-                    for text, font, xy, t_ in ((words[which], kf, kxy, tr), (str(years[which]), yf, fxy, 0))]
-        half = max((b[2] - b[0]) / 2 for w in years
-                   for b in boxes_of(w, marker_lines(w, years[w], width, height, words[w])))
-        cs = marker_candidates(width, height, half + KICKER_PLATE_ROOM)
-        return cs, {w: {c: padded(boxes_of(w, marker_lines(w, years[w], width, height, words[w], c)), PAPER_PAD,
-                                  panel_box(w, width, height)) for c in cs} for w in years}
-    cands = places()[0]
-    with brand.use(brand.DEFAULT_BRAND, validate=False):
-        ref_cands, ref_boxes = places()
-    if len(ref_cands) == len(cands):
-        to_active = dict(zip(ref_cands, cands))
-    else:   # a column list of another length (a face too wide for every centre): the nearest rank
-        to_active = {c: cands[round(i * (len(cands) - 1) / max(1, len(ref_cands) - 1))] for i, c in enumerate(ref_cands)}
-    subj = None
-    if any(m is not None for m in subjects):
-        # SYS-A-3: the markers placed against the photo system's subject (its mask through the same trims, window
-        # and push as the photo), the plate's share over it first, the ground's detail second
-        blank = Image.new("L", b_src.size, 0)
-        masks = [m if m is not None else blank for m in subjects]
-        subj = compose(pushed(masks[0], CLIP_SECONDS, size), pushed(masks[1], CLIP_SECONDS, size), split,
-                       divider=False)
-    sides: dict[str, str] = {}
-    ranked: dict[str, list] = {}
-    side_meta = {"rule": "calmest documented place per panel (ground_detail on the photographs; SIDE_MARGIN; the "
-                         "system's reference geometry)", "candidates": list(ref_cands), "drawn_at": dict(to_active)}
-    for w in ("then", "now"):
-        details, shares = {}, {}
-        for s in ref_cands:
-            box = ref_boxes[w][s]
-            grounds = [photos0["rest"]] + ([photos0["open"]] if w == "then" else [])
-            details[s] = round(sum(ground_detail(g, box) for g in grounds) / len(grounds), 4)
-            if subj is not None:
-                shares[s] = round(subject_share(subj, box), 4)
-        pool = details
-        if shares:
-            best = min(shares.values())
-            pool = {s: details[s] for s in ref_cands if shares[s] <= best + SUBJECT_TIE}
-        first = ref_cands[0] if ref_cands[0] in pool else min(pool, key=lambda s: (pool[s], ref_cands.index(s)))
-        chosen = quieter_side(pool, first)
-        # the places in the order the rule takes them: its choice, then the next calmest (B2's fallback), each set
-        # in the active brand's column of the same rank
-        ranked[w] = [to_active[c] for c in [chosen] + sorted((s for s in pool if s != chosen),
-                                                             key=lambda s: (pool[s], ref_cands.index(s)))]
-        sides[w] = ranked[w][0]
-        side_meta[w] = {"side": chosen, "drawn_at": sides[w], "detail": details,
-                        **({"subject_share": shares} if shares else {})}
-
-    # Cycle 0 round 8 (operator ruling 2; panel consensus 7): each marker (its kicker and its year) is ONE overlay
-    # label, planned by typography.plan_label on the lightest and the darkest of the pictures it sits on (its split
-    # and its alone frame): the kicker in kicker.colour and the year in figure.colour on the label halo (<= 0.16),
-    # else bone, else INK type (only where the ground under it is paper: paper_gate keeps ink off line art), else a
-    # held INK plate holding the kicker's rule. The pair takes ONE step (below: plan_label_set), so one marker in
-    # gold and the other in bone, or bare INK type beside a plate, no longer happens on one frame (round 8 R1).
-    # The halo up to 1.0 and the glows are retired.
-    import numpy as np
-
-    from .brand_system import colour_of, tok
-    from .typography import plan_label_set
-    lightest = {w: Image.fromarray(np.maximum(np.asarray(split0), np.asarray(alone0[w]))) for w in years}
-    darkest = {w: Image.fromarray(np.minimum(np.asarray(split0), np.asarray(alone0[w]))) for w in years}
-    fills = [colour_of("kicker.colour"), colour_of("figure.colour")]
-
-    # Review round 1 (B2, lander ruling 2026-11-27): a year plate's text holds contrast.high (7.0) in every palette,
-    # through the plate's own tiers: the held plate (plate.held), then the opaque tier (an opaque INK year plate).
-    # The held tier must plan HIGH_MARGIN over it (PLACE_TARGET's own allowance for the platform re-encode, 4.8 for
-    # 4.5); the opaque tier's ratio is its fill against INK itself. Where the chosen place cannot reach it at the
-    # opaque tier, the next calmest documented place that does is taken; a drop against the base place is then the
-    # cost of moving off the subject, recorded per marker ("tier", "contrast").
-    high = float(tok("contrast.high"))
-    high_held = high + HIGH_MARGIN
-
-    def plan(sides_now: dict[str, str]) -> tuple:
-        lines_ = {w: marker_lines(w, years[w], width, height, words[w], sides_now[w]) for w in years}
-        gate_ = {}
-        for w in years:
-            ok, st = paper_gate(ink_boxes(w, lines_[w]), [(split0, panel_box(w, width, height)),
-                                                          (alone0[w], (0, 0, width, height))])
-            gate_[w] = {"ok": ok, "split": st[0], "alone": st[1]}
-        rules_ = {w: marker_rule(lines_[w][0], words[w], key, lines_[w][2]) for w in years}
-
-        def member(which: str) -> dict:
-            kxy, fxy, anchor = lines_[which]
-            return {"ground": lightest[which], "rows": [(kxy, words[which], k_font, anchor, track),
-                                                        (fxy, str(years[which]), y_font, anchor, 0)],
-                    "colours": ([tuple(c) for c in fills], [tuple(brand.BONE)] * 2), "target": PLACE_TARGET,
-                    "dark_ground": darkest[which], "ink": INK_ON_PAPER and gate_[which]["ok"],
-                    "extra": [rules_[which]],
-                    "colour_held": True}   # freeze cycle 4 (SYS item 3): the one kicker colour rule
-        # Cycle 0 round 8 (R1, one treatment per set): THEN and NOW are one twin pair on one frame, so they are
-        # planned as ONE set (typography.plan_label_set): the least intrusive step that holds on both markers'
-        # grounds, the same on both; each keeps its own only when no one step holds both (the gate is never traded).
-        order_ = [w for w in ("then", "now") if w in years]
-        results, rec_ = plan_label_set([member(w) for w in order_])
-        return lines_, gate_, rules_, dict(zip(order_, results)), rec_
-
-    tiers: dict[str, dict] = {}
-    while True:
-        lines, gate, rules, planned, set_rec = plan(sides)
-        short = []
-        for w in years:
-            ps, rec = planned[w]
-            tiers[w] = plate_tier(ps, rec, [lightest[w], darkest[w]], high, high_held)
-            # the plate's tiers decide a plate's place; a label the set draws without a plate (halo, ink type)
-            # keeps its own gate (PLACE_TARGET) and its place
-            if tiers[w]["tier"] in ("held", "opaque") and tiers[w]["contrast"] + 1e-9 < high:
-                short.append(w)
-        moved = False
-        for w in short:            # the next calmest documented place, while one is left
-            k = ranked[w].index(sides[w])
-            if k + 1 < len(ranked[w]):
-                sides[w] = ranked[w][k + 1]
-                moved = True
-        if not moved:
-            break
-    for w in years:
-        ref = {v: k for k, v in to_active.items()}
-        side_meta[w].update({"side": ref.get(sides[w], sides[w]), "drawn_at": sides[w], "tier": tiers[w]})
-        if tiers[w]["contrast"] is not None and tiers[w]["contrast"] + 1e-9 < high:
-            log.warning("Then-and-now: the %s marker holds %.2f:1 at its last place, under contrast.high %.1f.",
-                        w, tiers[w]["contrast"], high)
-    plates: dict[str, list] = {}
-    mode: dict[str, str] = {}
-    for w in years:
-        ps, rec = planned[w]
-        if not rec["shown"]:
-            log.warning("Then-and-now: the %s marker is not drawn: %s.", w, rec["reason"])
-        plates[w], mode[w] = ps, (rec["variant"] if rec["shown"] else "none")
-        if rec["shown"] and getattr(ps[0], "backing", None) is not None:
-            ps[0].backing.parent.devices.append((rules[w], tuple(ps[0].fill)))   # the rule rides on its plate
-    halo_h = max((p.halo for w in years for p in plates[w]), default=0.0)
-    log.info("Then-and-now type: THEN %s, NOW %s (%s); halo %.2f.", mode["then"], mode["now"],
-             "/".join(words[w] for w in ("then", "now")), halo_h)
-    LAST_PAPER.clear()
-    LAST_PAPER.update({w: {**gate[w], "mode": "ink" if mode[w] == "ink" else "bone/gold"} for w in years})
-
-    # The group schedule (T5): G is each marker's ink boxes and rule, padded by its halo's tail, or its plate.
-    from .brand_system import label_halo
-
-    def group(which: str) -> tuple:
-        ps = [p for p in plates[which] if not p.empty]
-        if not ps:
-            return (0, 0, 0, 0)
-        if getattr(ps[0], "backing", None) is not None:   # its rows' plates, together
-            bx = [p.backing.parent.box for p in ps if getattr(p, "backing", None) is not None]
-            return (min(b[0] for b in bx), min(b[1] for b in bx), max(b[2] for b in bx), max(b[3] for b in bx))
-        pad = max((full_halo_pad(label_halo(p.font.size)[0]) if p.halo > 0 else 0) for p in ps)
-        boxes = [p.box for p in ps] + [rules[which]]
-        return (min(b[0] for b in boxes) - pad, min(b[1] for b in boxes) - pad,
-                max(b[2] for b in boxes) + pad, max(b[3] for b in boxes) + pad)
-    groups = {w: group(w) for w in years}
-    positions = [divider_at(i / VIDEO_FPS, width, height, text0) for i in range(n)]
-    sched = {w: group_alpha([group_clear(groups[w], w, positions[i], width, height) for i in range(n)]) for w in years}
-    from .brand_system import ease_out
-    reveal = float(tok("thennow.marker_in"))
-    for i in range(n):
-        t = i / VIDEO_FPS
-        sched["then"][i] *= ease_out(t / reveal)                 # the THEN marker arrives (thennow.marker_in)
-        # review round 1 (D5): the NOW marker arrives the same way, once the divider has landed, on every placement
-        sched["now"][i] = (ease_out((t - t1) / reveal) if t >= t1 - 1e-9 else 0.0) * (
-            1.0 if group_clear(groups["now"], "now", positions[i], width, height) else 0.0)
-    hold = hold_seconds(width, height, text0)
-    both = f"{text0} {words['now']} {years['now']}"
-    timing = {"then_dwell": round(t0, 4), "wipe": [round(t0, 4), round(t1, 4)], "split_hold": round(hold, 4),
-              "read_then": round(read_seconds(text0), 4), "read_both": round(read_seconds(both), 4),
-              "hold_reads": bool(hold + 1e-9 >= read_seconds(both))}
-    if not timing["hold_reads"]:
-        log.warning("Then-and-now: the split holds %.2f s, under the %.2f s both markers need to be read.", hold,
-                    read_seconds(both))
-
-    meta = {"type_mode": dict(mode), "kicker": dict(words), "halo": round(halo_h, 2),
-            "label": {w: {k: v for k, v in planned[w][1].items() if k != "tried"} for w in years},
-            "label_set": set_rec,
-            "rules": {w: list(rules[w]) for w in years},
-            "paper_gate": gate, "side": side_meta, "timing": timing,
-            "framing": framing, "groups": {w: list(groups[w]) for w in years},
-            "planned_contrast": {f"{w}_{part}": round(p.contrast or 0, 2) for w in ("then", "now")
-                                 for part, p in zip(("kicker", "year"), plates[w])}}
-    last_meta.clear()
-    last_meta.update(meta)
-    last_meta["schedule"] = {w: [round(v, 4) for v in sched[w]] for w in years}
-    final: dict[str, Image.Image] = {}
-
-    def layer(which: str, t: float, g: float) -> Image.Image:
-        """One photo at this frame's push with its own labels at the group alpha `g`."""
-        im = pushed(srcs[which], t, size)
-        if g <= 0 or not plates[which]:
-            return im
-        if getattr(plates[which][0], "backing", None) is None:   # the kicker's rule (on a plate, the plate draws it)
-            x0, y0, x1, y1 = rules[which]
-            lay = Image.new("RGBA", im.size, (0, 0, 0, 0))
-            ImageDraw.Draw(lay).rectangle([x0, y0, x1, y1], fill=tuple(plates[which][0].fill) + (round(255 * g),))
-            im = Image.alpha_composite(im.convert("RGBA"), lay).convert("RGB")
-        for p in plates[which]:
-            im = p.draw(im, g)
-        return im
-
-    def frames():
-        for i in range(n):
-            t = i / VIDEO_FPS
-            pos = positions[i]
-            dpos = pos - positions[i - 1] if i else 0.0
-            p = round(max(0, min(edge, pos)))
-            if MOTION_BLUR and abs(dpos) > BLUR_MIN_STEP:
-                im = join_blurred(layer("then", t, sched["then"][i]), layer("now", t, sched["now"][i]), pos, dpos)
-            else:
-                im = layer("now", t, sched["now"][i]) if p < edge else pushed(b_src, t, size)
-                if p > 0:
-                    box = (0, 0, p, height) if width > height else (0, 0, width, p)
-                    im.paste(layer("then", t, sched["then"][i]).crop(box), (0, 0))
-                im = draw_divider(im, pos)
-            final["frame"] = im
-            yield im
-
-    clip = _encode(frames(), out, n, width=width, height=height)
-    if "frame" in final:
-        record_contrast(clip, final["frame"], [(f"{w}_{part}", p) for w in ("then", "now")
-                                               for part, p in zip(("kicker", "year"), plates[w]) if plates[w]])
-        side_car = Path(str(clip) + ".contrast.json")
-        try:
-            if side_car.exists():
-                rec = json.loads(side_car.read_text(encoding="utf-8"))
-                rec["meta"] = meta
-                side_car.write_text(json.dumps(rec, indent=1, ensure_ascii=False, default=str), encoding="utf-8",
-                                    newline="\n")
-        except (OSError, ValueError) as e:      # the record is evidence, never a reason to lose the clip
-            log.info("Then-and-now: contrast sidecar meta not written (%s).", e)
-    return clip
 
 
 def make(topic: dict[str, Any], work_dir: Path, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT,

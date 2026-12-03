@@ -112,7 +112,10 @@ def test_b_every_number_card_row_is_coloured_by_the_one_gold_scope(tmp_path, mon
             (gold_words if tuple(p.fill[:3]) == tuple(graphics.figure_fill()) else bone_words).update(words)
             assert tuple(p.fill[:3]) in (tuple(graphics.figure_fill()), tuple(brand.BONE)), (name, p.text, p.fill)
     want_gold = set()
-    for run, gold in figures.gold_runs(graphics.figure_text(value)):
+    # freeze cycle 8 (captype item 3, one unit form per run, 2026-12-01): the card draws the house abbreviation (LBS ->
+    # LB, typography.house_units), so the gold scope is read on the text as drawn
+    from src.typography import house_units
+    for run, gold in figures.gold_runs(house_units(graphics.figure_text(value))):
         if gold:
             want_gold |= {w.strip("()") for w in run.replace("–", " ").split()}
     drawn_gold = {g for w in gold_words for g in w.replace("–", " ").split()}

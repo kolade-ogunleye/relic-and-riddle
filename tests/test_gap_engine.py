@@ -8,9 +8,8 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 import json
 import pytest
-from PIL import Image, ImageDraw
 
-from src import config, geo, graphic_match, graphics, image_gen, image_quarantine, prevoice_lines, substrate_compositor
+from src import config, geo, graphic_match, graphics, prevoice_lines
 from src.video_composer import VideoComposer
 
 
@@ -38,95 +37,6 @@ def test_prevoice_generable_verdict():
     assert len(generable_lines) == 2
     assert generable_lines[0]["modality"] == "historical_scene"
     assert generable_lines[1]["modality"] == "modern_scientific"
-
-
-# ---------------------------------------------------------------------------
-# 2. Substrate Compositor
-# ---------------------------------------------------------------------------
-
-def test_substrate_compositor_all_eras(tmp_path):
-    """Verifies that all 4 historical eras composite linework cleanly onto procedural paper."""
-    # Create test linework image with a black circle
-    linework = Image.new("RGB", (270, 480), (255, 255, 255))
-    draw = ImageDraw.Draw(linework)
-    draw.ellipse([60, 100, 210, 250], outline=(0, 0, 0), width=4)
-    
-    for era in ["classical_antiquity", "medieval_renaissance", "industrial_victorian", "modern_cold_war"]:
-        out_file = tmp_path / f"comp_{era}.jpg"
-        composited = substrate_compositor.composite_linework_onto_substrate(
-            linework,
-            era=era,
-            output_path=out_file,
-            target_size=(270, 480)
-        )
-        assert out_file.exists()
-        assert composited.size == (270, 480)
-        assert composited.mode == "RGB"
-
-
-# ---------------------------------------------------------------------------
-# 3. Image Generator & Modern Scientific Override
-# ---------------------------------------------------------------------------
-
-def test_image_gen_modern_scientific_override(tmp_path):
-    """Verifies that modern scientific lines route to technical blueprint prompts rather than antiquity etchings."""
-    # Isolation (2026-11-01): without a GEMINI_API_KEY in the environment is_available() is False and
-    # synthesize_gap_asset returns before prompting, so this only passed where a real key was configured.
-    with patch("src.image_gen.is_available", return_value=True), \
-         patch("src.image_gen.generate_raw_linework") as mock_gen, \
-         patch("src.substrate_compositor.composite_linework_onto_substrate") as mock_comp:
-        
-        mock_gen.return_value = b"fake_jpeg_bytes"
-        mock_comp.return_value = Image.new("RGB", (100, 100))
-        
-        topic = {"title": "The Lycurgus Cup", "era": "classical_antiquity"}
-        work_dir = tmp_path / "tmp_test_dir"  # was the repository root's tmp_test_dir
-
-        # Test 1: Historical scene in classical antiquity
-        image_gen.synthesize_gap_asset(
-            beat_index=8,
-            line_text="before the vessel sank between approximately 70 and 60 BC.",
-            era="classical_antiquity",
-            topic=topic,
-            work_dir=work_dir,
-            modality="historical_scene"
-        )
-        call_args = mock_gen.call_args[0][0]
-        assert "Piranesi architectural copperplate engraving" in call_args
-        
-        # Test 2: Modern scientific reproduction line
-        image_gen.synthesize_gap_asset(
-            beat_index=9,
-            line_text="Researchers reproduced this green and red optical effect by embedding matching nanoparticles into printable nanocomposites.",
-            era="classical_antiquity",
-            topic=topic,
-            work_dir=work_dir,
-            modality="modern_scientific"
-        )
-        call_args_modern = mock_gen.call_args[0][0]
-        # Must override to modern technical blueprint prompt
-        assert "technical engineering schematic" in call_args_modern
-        assert "Piranesi" not in call_args_modern
-
-
-# ---------------------------------------------------------------------------
-# 4. Vision Quarantine Gate
-# ---------------------------------------------------------------------------
-
-def test_image_quarantine_dimensions(tmp_path):
-    """Verifies rejection of low-resolution or wrong aspect ratio images."""
-    # Bad aspect ratio (horizontal landscape)
-    bad_aspect = tmp_path / "bad_aspect.jpg"
-    Image.new("RGB", (1920, 1080), (255, 255, 255)).save(bad_aspect)
-    ok, reason = image_quarantine.check_dimensions_and_quality(bad_aspect)
-    assert not ok
-    assert "Aspect ratio too wide" in reason
-    
-    # Good vertical 9:16 frame
-    good_vertical = tmp_path / "good_vertical.jpg"
-    Image.new("RGB", (1080, 1920), (255, 255, 255)).save(good_vertical)
-    ok, reason = image_quarantine.check_dimensions_and_quality(good_vertical)
-    assert ok
 
 
 # ---------------------------------------------------------------------------
@@ -405,52 +315,3 @@ def test_recon_badge_upper_third_and_lineage_derivation(tmp_path):
     # 19 px inside the ads box), the text 14 px in from the plate (x 146; was 98)
     assert r"\an7\pos(146," in content and "}AI ILLUSTRATION · NOT A PHOTO" in content
     assert r"{\pos(132,300)\p1}" in content
-
-
-# ---------------------------------------------------------------------------
-# 13. Gap Asset Cache Reuse & Keyword-Driven Modality Fallback
-# ---------------------------------------------------------------------------
-
-def test_gap_asset_cache_reuse_and_keyword_override(tmp_path):
-    """Verifies that synthesize_gap_asset reuses existing files without calling the API,
-    and automatically detects modern scientific keywords even if modality is omitted."""
-    from src import image_gen
-    
-    # 1. Existing file reuse
-    existing = tmp_path / "gap_gen_beat_5.jpg"
-    existing.write_bytes(b"\xff\xd8\xff\xe0existing_jpeg_data")
-    
-    with patch("src.image_gen.is_available", return_value=True), \
-         patch("src.image_gen.generate_raw_linework") as mock_gen:
-        
-        result = image_gen.synthesize_gap_asset(
-            beat_index=5,
-            line_text="ancient bronze gears were cast",
-            era="classical_antiquity",
-            topic={"title": "Antikythera"},
-            work_dir=tmp_path
-        )
-        assert result == existing
-        assert mock_gen.call_count == 0  # Zero API spend on reuse!
-
-    # 2. Keyword-driven modern scientific detection
-    work_dir2 = tmp_path / "work2"
-    with patch("src.image_gen.is_available", return_value=True), \
-         patch("src.image_gen.generate_raw_linework", return_value=b"\xff\xd8\xff\xe0raw") as mock_gen, \
-         patch("src.substrate_compositor.composite_linework_onto_substrate"):
-        
-        image_gen.synthesize_gap_asset(
-            beat_index=2,
-            line_text="modern x-ray tomography scans reveal hidden gear teeth",
-            era="classical_antiquity",
-            topic={"title": "Antikythera"},
-            work_dir=work_dir2,
-            modality="historical_scene"  # Intentionally omitted / default
-        )
-        assert mock_gen.call_count == 1
-        prompt_used = mock_gen.call_args[0][0]
-        # Must have auto-switched to technical blueprint despite era="classical_antiquity"
-        assert "technical engineering schematic" in prompt_used
-
-
-

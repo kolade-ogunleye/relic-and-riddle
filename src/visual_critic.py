@@ -1700,20 +1700,6 @@ def render_ass_frame(ass_path: Path, t: float, size: tuple[int, int], fonts_dir:
     return np.frombuffer(res.stdout, np.uint8)[: w * h * 3].reshape(h, w, 3)
 
 
-def _dedupe_bursts(shown: list[tuple[str, list[str]]]) -> list[str]:
-    """Caption events repeat a burst's lines while its words light up one by one (a two-line burst's lines take turns):
-    each line, keyed by its position and words, once, unless it has not been seen among the last few lines."""
-    seq: list[str] = []
-    recent: list[tuple[str, tuple[str, ...]]] = []
-    for pos, words in shown:
-        key = (pos, tuple(words))
-        if key in recent:
-            continue
-        recent = (recent + [key])[-6:]
-        seq += words
-    return seq
-
-
 # ------------------------------------------------------------------------------------------------ the master
 def decode_frame(video: Path, t: float, size: tuple[int, int]) -> np.ndarray:
     w, h = size

@@ -419,28 +419,34 @@ def _story_frame(tmp_path, i=0):
     return multi_format.MultiFormatGenerator()._render_story_frame(photo, slide, i, 2, {})
 
 
-def test_the_hook_frame_draws_its_pointer_where_the_design_laid_it(tmp_path):
+def test_the_hook_frame_draws_its_pointer_where_the_design_laid_it(tmp_path, monkeypatch):
     """Operator reversal, 2026-11-28 (dev run c6): the lander ruling of 2026-11-26 withheld the pointer line unless the
     publisher could attach a tap target, and laid its room as a ghost row for the band. The ruling is withdrawn: the
     hook frame draws the line (it names the profile, which the Story's account header opens), records it as shown,
     and no frame keeps a withheld-by-rule pointer or a ghost row."""
     assert not hasattr(multi_format, "STORY_TAP_TARGET") and not hasattr(multi_format, "story_tap_target")
+    # restated 2026-12-02 (layout c8 r9, the test-only switch removed): the shipped Story copy budget applies;
+    # the hook's body is withheld whole, so the pointer stands under the title
     im, lay = _story_frame(tmp_path)
     names = [e["name"] for e in lay.elements]
-    assert "reel_pointer" in names and names.index("reel_pointer") > names.index("body")
+    assert "body" not in names and lay.meta["copy_budget"]["body"] == "withheld"
+    assert "reel_pointer" in names and names.index("reel_pointer") > names.index("title_2")
     assert lay.meta["pointer"] == {"shown": True, "text": multi_format.STORY_POINTER}
     assert not lay.problems()
     ptr = next(e for e in lay.elements if e["name"] == "reel_pointer")
     assert ptr["text"] == multi_format.STORY_POINTER and ptr["contrast"] >= 4.5
-    body = max(e["box"][3] for e in lay.elements if e["name"] == "body")
-    assert ptr["box"][1] > body and ptr["box"][3] <= lay.meta["text_box"][3]   # under the body, inside the block
+    above = max(e["box"][3] for e in lay.elements if e["name"] == "title_2")
+    assert ptr["box"][1] > above and ptr["box"][3] <= lay.meta["text_box"][3]  # under the title, inside the block
     # the reveal frame carries no pointer and no record of one
     _, later = _story_frame(tmp_path, i=1)
     assert "reel_pointer" not in [e["name"] for e in later.elements] and "pointer" not in later.meta
 
 
-def test_the_pointer_is_inside_the_one_block_with_the_block_form(tmp_path, monkeypatch):
+def test_the_pointer_is_inside_the_one_block_with_the_block_form(tmp_path, monkeypatch, trusted_subject):
     """RR_PLATE_FORM=block: the pointer row is a drawn line, so the frame's one block is laid over it too."""
+    # layout c8 round 3 (lander ruling L2, 2026-12-01): the full-bleed Story's block pin; the zoned Story is the default
+    # round 9: the switch is gone; the shipped path draws full-bleed for a trusted subject region clear of the copy
+    trusted_subject("story")
     monkeypatch.setenv("RR_PLATE_FORM", "block")
     _, lay = _story_frame(tmp_path)
     ptr = next(e for e in lay.elements if e["name"] == "reel_pointer")
@@ -485,12 +491,16 @@ def _worst_ground(tmp_path, name="worst.jpg") -> Path:
     return p
 
 
-def test_text_on_a_photo_band_reads_at_seven_to_one_on_the_worst_ground(tmp_path):
+def test_text_on_a_photo_band_reads_at_seven_to_one_on_the_worst_ground(tmp_path, monkeypatch, trusted_subject):
     """PLATES-15 (and the PHOTO hand-back's Richat closing-slide body, 7.04 -> 6.76 once its window moved): a band
     behind light type over a photograph is as deep as its LINES need on their own ground (band_edge.text_strength),
     so every line reads at contrast.high (7:1) wherever the band's cap allows, on any ground; the record says so.
     The worst-case ground here is near-white with white specks: the old band (solved for the band's own 95th
     percentile pixel) left the lines at the 4.8 placement target."""
+    # layout c8 (2026-12-01, lander ruling R2): this tests the full-bleed band path, which ships for a TRUSTED subject
+    # region clear of the stack; an untrusted photo is drawn in separated zones (tests/test_layout_c8_r2.py)
+    # round 9: the switch is gone; the shipped path draws full-bleed for a trusted subject region clear of the copy
+    trusted_subject("slide")
     gen = multi_format.MultiFormatGenerator()
     photo = _worst_ground(tmp_path)
     card = {"heading": "Rings of quartzite", "body": "Erosion exposed the dome's rings over millions of years."}
@@ -550,11 +560,15 @@ def test_the_swipe_strip_clears_slide_ones_text_by_the_ledgers_margin():
     assert multi_format.SWIPE_CLEAR * 1440 / 1080 >= 48
 
 
-def test_the_seven_to_one_target_never_deepens_a_band_or_moves_a_label(tmp_path, monkeypatch):
+def test_the_seven_to_one_target_never_deepens_a_band_or_moves_a_label(tmp_path, monkeypatch, trusted_subject):
     """Lander ruling N1 / N2 (2026-11-26, review 2): 7:1 is a target recorded against the band's own strength; what
     the lines would need never changes a pixel (no deeper band, no darker photograph, the same kicker step and the same
     contrast on every element). The slide and the Story frame are drawn once with the lines' need forced to nothing
     and once to an opaque band: identical."""
+    # layout c8 (2026-12-01, lander ruling R2): this tests the full-bleed band path, which ships for a TRUSTED subject
+    # region clear of the stack; an untrusted photo is drawn in separated zones (tests/test_layout_c8_r2.py)
+    # round 9: the switch is gone; the shipped path draws full-bleed for a trusted subject region clear of the copy
+    trusted_subject("slide")
     gen = multi_format.MultiFormatGenerator()
     photo = _worst_ground(tmp_path)
     card = {"heading": "Rings of quartzite", "body": "Erosion exposed the dome's rings over millions of years."}

@@ -19,6 +19,11 @@ from PIL import Image
 from src import video_composer
 
 
+# freeze cycle 8 (captype, operator decision 2026-12-01): the 9:16 / 16:9 bursts are built phrases first
+# (src/caption_construct.py); tests marked cycle7_captions pin the cycle 1-7 builder, kept as the measured
+# alternative (CAPTION_PHRASE_FIRST False), and run against it unchanged (tests/conftest.py cycle7_captions).
+
+
 def _ffmpeg() -> str:
     exe = shutil.which("ffmpeg")
     if not exe:
@@ -160,6 +165,7 @@ def _caption_cases():
 
 
 @pytest.mark.parametrize("case", ["roman", "amber"])
+@pytest.mark.cycle7_captions
 def test_every_remedy_record_names_its_bursts_as_drawn(tmp_path, case):
     """Audit item 17 (dev run c6): the re-cut record at 13.79 s named a cut a later pass changed. Every remedy record
     (re-cut, height run, strand remedy, forced split, kept short, one rung under, two-line, forced break) must be a

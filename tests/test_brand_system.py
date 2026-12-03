@@ -404,8 +404,11 @@ def _body_gap_story():
     photo = Path(tempfile.gettempdir()) / "rr_probe_story_ground.png"
     if not photo.exists():
         Image.new("RGB", (1080, 1920), (40, 40, 44)).save(photo)
+    # restated 2026-12-02 (layout c8 r9, the test-only switch removed): the shipped Story copy budget applies;
+    # the token moves the body where the body is drawn: the probe is a reveal frame, whose short body fits the budget
+    # (the hook's pointer leaves no room for a body)
     _, lay = MultiFormatGenerator()._render_story_frame(
-        photo, {"kicker": "K", "line1": "Old rooms", "line2": "under salt", "body": "A short body."}, 0, 2, {})
+        photo, {"kicker": "K", "line1": "Old rooms", "line2": "under salt", "body": "A short body."}, 1, 2, {})
     return min(p.xy[1] for p in lay.plates["body"]) - max(p.xy[1] for p in lay.plates["title_2"])
 
 
@@ -448,6 +451,16 @@ def _end_card_frame(k: int):
     return None
 
 
+def _bridge_dim():
+    """Freeze cycle 8 (BC-MT1): the bridge's dim under its share line (motion.loop_dim), from its own record."""
+    from src import end_card
+    ground = Image.new("RGB", (1080, 1920), (90, 96, 104))
+    st: dict = {}
+    for _ in end_card.loop_bridge(ground, ground, "Send this to a friend.", st, line=True):
+        pass
+    return st["loop_dim"]
+
+
 def _bridge_crossfade(line: bool):
     from src import end_card
     ground = Image.new("RGB", (1080, 1920), (90, 96, 104))
@@ -455,6 +468,27 @@ def _bridge_crossfade(line: bool):
     for _ in end_card.loop_bridge(ground, ground, "Send this to a friend.", st, line=line):
         pass
     return st["crossfade"]
+
+
+_HOOK_PHOTO: dict = {}
+
+
+def _hook_plan_probe(what: str):
+    """Freeze cycle 8 (captype item 3, BC-MT1): a hook card planned on a test photo; its length or its caption
+    clearance (the tokens motion.hook_seconds, motion.caption_clear)."""
+    import tempfile
+
+    import tests.test_freeze_cards_2026_11_04 as F
+    if "p" not in _HOOK_PHOTO:
+        _HOOK_PHOTO["p"] = F.T._photo(Path(tempfile.mkdtemp()) / "sky.jpg", "sky")
+    plan = F.hook_plan(_HOOK_PHOTO["p"])
+    return plan.seconds if what == "seconds" else plan.meta["caption_clear_until_s"]
+
+
+def _chapter_reveal():
+    """Freeze cycle 8 (BC-MT1): the chapter card's numeral entry (design_cards REVEAL is motion.reveal now)."""
+    from src import design_cards as dc
+    return dc._reveal()
 
 
 def _map_base_sum():
@@ -585,6 +619,12 @@ TOKEN_PROBES = {   # token -> (an override value, a probe of the renderer that r
     "motion.push_cap": (1.1, lambda: __import__("src.still_camera", fromlist=["x"]).endpoint_for("push", 300)),
     "motion.hook_hold": (0.9, lambda: __import__("src.design_cards", fromlist=["x"])._hook_ground_alpha(1.0)),
     "motion.hook_fade": (0.25, lambda: __import__("src.design_cards", fromlist=["x"])._hook_alpha(1.15)),
+    # freeze cycle 8 (captype item 3, panel 9 BC-MT1): the last motion module constants, tokens now
+    "motion.bell_at": (2.1, lambda: _end_card_frame(57)),               # the follow line lands with the bell
+    "motion.landscape_push": (0.01, lambda: __import__("src.end_card", fromlist=["x"]).landscape_zoom_at(5.0)),
+    "motion.loop_dim": (0.3, lambda: _bridge_dim()),
+    "motion.hook_seconds": (1.8, lambda: _hook_plan_probe("seconds")),
+    "motion.caption_clear": (1.3, lambda: _hook_plan_probe("clear")),
     # freeze cycle 6 (THENNOW T1): the then-and-now divider's one wipe takes its length from its peak step
     "thennow.central_keep": (0.9, lambda: __import__("src.then_now", fromlist=["x"]).keeps_centre(
         __import__("src.then_now", fromlist=["x"])._cover_window((851, 1000), (1997, 1123)), (851, 1000))),

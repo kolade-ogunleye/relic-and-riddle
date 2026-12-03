@@ -90,19 +90,10 @@ def delivery_intermediate_encoder() -> list[str]:
     return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "10", *X264_THREADS]
 
 
-def preview_video_encoder() -> list[str]:
-    """The encoder for a scratch preview that is never delivered or judged: the delivery encoder, unless
-    VIDEO_PREVIEW_ENCODER is "fastest", where the machine's fastest (NVENC when its GPU answers the probe)."""
-    from . import config
-    if config.VIDEO_PREVIEW_ENCODER == "fastest":
-        return list(get_video_encoder())
-    return delivery_video_encoder()
-
-
 def get_video_encoder() -> List[str]:
     """The machine's fastest H.264 encoder by hardware probe: h264_nvenc when an NVIDIA GPU answers, else libx264.
-    Hardware-dependent, so only preview_video_encoder and benchmarks use it; never for delivered or judged video
-    (QF-134: delivery_video_encoder)."""
+    Hardware-dependent, so only the encoder benchmark (scripts/benchmark_encoders.py) uses it; never for delivered
+    or judged video (QF-134: delivery_video_encoder)."""
     global _DETECTED_ENCODER
     if _DETECTED_ENCODER is not None:
         return _DETECTED_ENCODER
@@ -125,12 +116,3 @@ def get_video_encoder() -> List[str]:
         log.info("Hardware acceleration fallback: libx264 (CPU)")
         _DETECTED_ENCODER = ["-c:v", "libx264", "-preset", VIDEO_PRESET, "-crf", str(VIDEO_CRF)]
         return _DETECTED_ENCODER
-
-
-def get_intermediate_video_encoder() -> list[str]:
-    """The probe's intermediate pick (h264_nvenc p1 cq 12 with an NVIDIA GPU, else libx264 veryfast crf 10): previews
-    only, like get_video_encoder; a delivered file's intermediate takes delivery_intermediate_encoder (QF-134)."""
-    enc = get_video_encoder()
-    if enc and len(enc) > 1 and enc[1] == "h264_nvenc":
-        return ["-c:v", "h264_nvenc", "-preset", "p1", "-cq", "12"]
-    return delivery_intermediate_encoder()

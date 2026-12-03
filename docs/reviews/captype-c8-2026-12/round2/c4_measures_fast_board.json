@@ -1,0 +1,1986 @@
+{
+ "schema": "panel-measures/1",
+ "boards_dir": ".",
+ "stopwords": {
+  "file": "<handoff folder>/tools/panel_stopwords.json",
+  "sha256": "3efe8237b7c2bbd5ea6f17e7fd200a5a00ba125e69734fd31a251af3f4b56a6e",
+  "source": {
+   "src/brand_system.py": "18ac130b4f9975891e3c5df1fccebd3d3b01350edcd1413374e9d0a9cd6646c4",
+   "src/line_policy.py": "2c84d711025403553081c7bdec24a331b035613a1f440fe5432438e5dccabfb3",
+   "data/never_end_words.json": "c61d6307568502e6572b71feb949d2b4fa49fefc108d4fb3103fcc18bf7c1e86"
+  }
+ },
+ "thresholds": {
+  "TY2_steps": {
+   "stopword_end_last_resort": 9.0,
+   "stopword_end": 8.5,
+   "one_word_row": 8.0,
+   "value_unit_split": 8.0
+  },
+  "TY4_bands_cap": [
+   [
+    0.5,
+    10.0
+   ],
+   [
+    0.75,
+    9.0
+   ],
+   [
+    1.0,
+    8.5
+   ],
+   [
+    null,
+    8.0
+   ]
+  ],
+  "subject_clear_share": 0.02,
+  "subject_gone_share": 0.98
+ },
+ "fields_needed": [
+  {
+   "criterion": "AD3",
+   "field": "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+   "kinds": [
+    "bridge",
+    "bridge_follow",
+    "card",
+    "cover",
+    "endcard",
+    "endscreen",
+    "social"
+   ],
+   "n_cases": 28,
+   "why": "no layout record (subject box with the text and plate boxes) on the board"
+  },
+  {
+   "criterion": "CD1",
+   "field": "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+   "kinds": [
+    "bridge",
+    "bridge_follow",
+    "card",
+    "cover",
+    "endcard",
+    "endscreen",
+    "social"
+   ],
+   "n_cases": 28,
+   "why": "no layout record (subject box with the text and plate boxes) on the board"
+  },
+  {
+   "criterion": "CD1",
+   "field": "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std",
+   "kinds": [
+    "bridge",
+    "bridge_follow",
+    "card",
+    "cover",
+    "endcard",
+    "endscreen",
+    "social"
+   ],
+   "n_cases": 28,
+   "why": "no layout record (subject box with the text and plate boxes) on the board"
+  },
+  {
+   "criterion": "TY2",
+   "field": "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)",
+   "kinds": [
+    "map",
+    "scale"
+   ],
+   "n_cases": 2,
+   "why": "no line record for this case on the board"
+  },
+  {
+   "criterion": "TY4",
+   "field": "surfaces.json type_records[<case>].data_labels = [{\"text\", \"word_space_px\", \"cap_px\", \"word_space_cap\"}] (ink gap between the words of each data label over its cap height)",
+   "kinds": [
+    "scale"
+   ],
+   "n_cases": 1,
+   "why": "a data-label case with no type record on the board"
+  }
+ ],
+ "cases": {
+  "merged/bridge__1_wieliczka_salt_mine": {
+   "board": "merged",
+   "case": "bridge__1_wieliczka_salt_mine",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: no stop-word end, one-word row or value/unit split",
+     "findings": [],
+     "record": "merged/surfaces.json#line_records/bridge__1_wieliczka_salt_mine"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/bridge_follow__1_wieliczka_salt_mine": {
+   "board": "merged",
+   "case": "bridge_follow__1_wieliczka_salt_mine",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: no stop-word end, one-word row or value/unit split",
+     "findings": [],
+     "record": "merged/surfaces.json#line_records/bridge_follow__1_wieliczka_salt_mine"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/card__chapter_act1__amber__169": {
+   "board": "merged",
+   "case": "card__chapter_act1__amber__169",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row title (INTRODUCTION: / A DESERT LANDMARK / FROM SPACE) 'INTRODUCTION:'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "title (INTRODUCTION: / A DESERT LANDMARK / FROM SPACE)",
+       "line": 0,
+       "word": "INTRODUCTION:",
+       "step": 8.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/card__chapter_act1__amber__169"
+    }
+   }
+  },
+  "merged/card__chapter_act1__amber__916": {
+   "board": "merged",
+   "case": "card__chapter_act1__amber__916",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row title (INTRODUCTION: / A DESERT LANDMARK / FROM SPACE) 'INTRODUCTION:'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "title (INTRODUCTION: / A DESERT LANDMARK / FROM SPACE)",
+       "line": 0,
+       "word": "INTRODUCTION:",
+       "step": 8.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/card__chapter_act1__amber__916"
+    }
+   }
+  },
+  "merged/card__chapter_act1__obelisk__169": {
+   "board": "merged",
+   "case": "card__chapter_act1__obelisk__169",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row title (INTRODUCTION: / A DESERT LANDMARK / FROM SPACE) 'INTRODUCTION:'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "title (INTRODUCTION: / A DESERT LANDMARK / FROM SPACE)",
+       "line": 0,
+       "word": "INTRODUCTION:",
+       "step": 8.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/card__chapter_act1__obelisk__169"
+    }
+   }
+  },
+  "merged/card__chapter_act1__obelisk__916": {
+   "board": "merged",
+   "case": "card__chapter_act1__obelisk__916",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row title (INTRODUCTION: / A DESERT LANDMARK / FROM SPACE) 'INTRODUCTION:'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "title (INTRODUCTION: / A DESERT LANDMARK / FROM SPACE)",
+       "line": 0,
+       "word": "INTRODUCTION:",
+       "step": 8.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/card__chapter_act1__obelisk__916"
+    }
+   }
+  },
+  "merged/card__chapter_act1__richat__169": {
+   "board": "merged",
+   "case": "card__chapter_act1__richat__169",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row title (INTRODUCTION: / A DESERT LANDMARK / FROM SPACE) 'INTRODUCTION:'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "title (INTRODUCTION: / A DESERT LANDMARK / FROM SPACE)",
+       "line": 0,
+       "word": "INTRODUCTION:",
+       "step": 8.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/card__chapter_act1__richat__169"
+    }
+   }
+  },
+  "merged/card__chapter_act1__richat__916": {
+   "board": "merged",
+   "case": "card__chapter_act1__richat__916",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row title (INTRODUCTION: / A DESERT LANDMARK / FROM SPACE) 'INTRODUCTION:'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "title (INTRODUCTION: / A DESERT LANDMARK / FROM SPACE)",
+       "line": 0,
+       "word": "INTRODUCTION:",
+       "step": 8.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/card__chapter_act1__richat__916"
+    }
+   }
+  },
+  "merged/card__chapter_act4__amber__169": {
+   "board": "merged",
+   "case": "card__chapter_act4__amber__169",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: no stop-word end, one-word row or value/unit split",
+     "findings": [],
+     "record": "merged/surfaces.json#line_records/card__chapter_act4__amber__169"
+    }
+   }
+  },
+  "merged/card__chapter_act4__amber__916": {
+   "board": "merged",
+   "case": "card__chapter_act4__amber__916",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row title (ARCHAEOLOGICAL / EVIDENCE AND / REFUTED CLAIMS) 'ARCHAEOLOGICAL'; stopword_end title (ARCHAEOLOGICAL / EVIDENCE AND / REFUTED CLAIMS) 'and'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "title (ARCHAEOLOGICAL / EVIDENCE AND / REFUTED CLAIMS)",
+       "line": 0,
+       "word": "ARCHAEOLOGICAL",
+       "step": 8.0
+      },
+      {
+       "item": "TY2.stopword_end",
+       "where": "title (ARCHAEOLOGICAL / EVIDENCE AND / REFUTED CLAIMS)",
+       "line": 1,
+       "word": "and",
+       "class": "last_resort",
+       "last_resort_recorded": true,
+       "step": 9.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/card__chapter_act4__amber__916"
+    }
+   }
+  },
+  "merged/card__chapter_act4__obelisk__169": {
+   "board": "merged",
+   "case": "card__chapter_act4__obelisk__169",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: no stop-word end, one-word row or value/unit split",
+     "findings": [],
+     "record": "merged/surfaces.json#line_records/card__chapter_act4__obelisk__169"
+    }
+   }
+  },
+  "merged/card__chapter_act4__obelisk__916": {
+   "board": "merged",
+   "case": "card__chapter_act4__obelisk__916",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row title (ARCHAEOLOGICAL / EVIDENCE AND / REFUTED CLAIMS) 'ARCHAEOLOGICAL'; stopword_end title (ARCHAEOLOGICAL / EVIDENCE AND / REFUTED CLAIMS) 'and'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "title (ARCHAEOLOGICAL / EVIDENCE AND / REFUTED CLAIMS)",
+       "line": 0,
+       "word": "ARCHAEOLOGICAL",
+       "step": 8.0
+      },
+      {
+       "item": "TY2.stopword_end",
+       "where": "title (ARCHAEOLOGICAL / EVIDENCE AND / REFUTED CLAIMS)",
+       "line": 1,
+       "word": "and",
+       "class": "last_resort",
+       "last_resort_recorded": true,
+       "step": 9.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/card__chapter_act4__obelisk__916"
+    }
+   }
+  },
+  "merged/card__chapter_act4__richat__169": {
+   "board": "merged",
+   "case": "card__chapter_act4__richat__169",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: no stop-word end, one-word row or value/unit split",
+     "findings": [],
+     "record": "merged/surfaces.json#line_records/card__chapter_act4__richat__169"
+    }
+   }
+  },
+  "merged/card__chapter_act4__richat__916": {
+   "board": "merged",
+   "case": "card__chapter_act4__richat__916",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row title (ARCHAEOLOGICAL / EVIDENCE AND / REFUTED CLAIMS) 'ARCHAEOLOGICAL'; stopword_end title (ARCHAEOLOGICAL / EVIDENCE AND / REFUTED CLAIMS) 'and'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "title (ARCHAEOLOGICAL / EVIDENCE AND / REFUTED CLAIMS)",
+       "line": 0,
+       "word": "ARCHAEOLOGICAL",
+       "step": 8.0
+      },
+      {
+       "item": "TY2.stopword_end",
+       "where": "title (ARCHAEOLOGICAL / EVIDENCE AND / REFUTED CLAIMS)",
+       "line": 1,
+       "word": "and",
+       "class": "last_resort",
+       "last_resort_recorded": true,
+       "step": 9.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/card__chapter_act4__richat__916"
+    }
+   }
+  },
+  "merged/card__hook__amber__916": {
+   "board": "merged",
+   "case": "card__hook__amber__916",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row title (ABOUT 40 KM / ACROSS) 'ACROSS'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "title (ABOUT 40 KM / ACROSS)",
+       "line": 1,
+       "word": "ACROSS",
+       "step": 8.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/card__hook__amber__916"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/card__hook__obelisk__916": {
+   "board": "merged",
+   "case": "card__hook__obelisk__916",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row title (ABOUT 40 KM / ACROSS) 'ACROSS'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "title (ABOUT 40 KM / ACROSS)",
+       "line": 1,
+       "word": "ACROSS",
+       "step": 8.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/card__hook__obelisk__916"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/card__myth_richat__amber__169": {
+   "board": "merged",
+   "case": "card__myth_richat__amber__169",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: no stop-word end, one-word row or value/unit split",
+     "findings": [],
+     "record": "merged/surfaces.json#line_records/card__myth_richat__amber__169"
+    }
+   }
+  },
+  "merged/card__myth_richat__amber__916": {
+   "board": "merged",
+   "case": "card__myth_richat__amber__916",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: no stop-word end, one-word row or value/unit split",
+     "findings": [],
+     "record": "merged/surfaces.json#line_records/card__myth_richat__amber__916"
+    }
+   }
+  },
+  "merged/card__myth_richat__obelisk__169": {
+   "board": "merged",
+   "case": "card__myth_richat__obelisk__169",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: no stop-word end, one-word row or value/unit split",
+     "findings": [],
+     "record": "merged/surfaces.json#line_records/card__myth_richat__obelisk__169"
+    }
+   }
+  },
+  "merged/card__myth_richat__obelisk__916": {
+   "board": "merged",
+   "case": "card__myth_richat__obelisk__916",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: no stop-word end, one-word row or value/unit split",
+     "findings": [],
+     "record": "merged/surfaces.json#line_records/card__myth_richat__obelisk__916"
+    }
+   }
+  },
+  "merged/card__myth_richat__richat__169": {
+   "board": "merged",
+   "case": "card__myth_richat__richat__169",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: no stop-word end, one-word row or value/unit split",
+     "findings": [],
+     "record": "merged/surfaces.json#line_records/card__myth_richat__richat__169"
+    }
+   }
+  },
+  "merged/card__myth_richat__richat__916": {
+   "board": "merged",
+   "case": "card__myth_richat__richat__916",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: no stop-word end, one-word row or value/unit split",
+     "findings": [],
+     "record": "merged/surfaces.json#line_records/card__myth_richat__richat__916"
+    }
+   }
+  },
+  "merged/cover__amber_room_heist__grid": {
+   "board": "merged",
+   "case": "cover__amber_room_heist__grid",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: no stop-word end, one-word row or value/unit split",
+     "findings": [],
+     "record": "merged/surfaces.json#line_records/cover__amber_room_heist__grid"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/cover__amber_room_heist__reel": {
+   "board": "merged",
+   "case": "cover__amber_room_heist__reel",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: no stop-word end, one-word row or value/unit split",
+     "findings": [],
+     "record": "merged/surfaces.json#line_records/cover__amber_room_heist__reel"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/cover__amber_room_heist__youtube": {
+   "board": "merged",
+   "case": "cover__amber_room_heist__youtube",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row title (VANISHED / IN 1944) 'VANISHED'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "title (VANISHED / IN 1944)",
+       "line": 0,
+       "word": "VANISHED",
+       "step": 8.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/cover__amber_room_heist__youtube"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/cover__wieliczka_salt_mine__grid": {
+   "board": "merged",
+   "case": "cover__wieliczka_salt_mine__grid",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row title (CARVED / FROM SOLID SALT) 'CARVED'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "title (CARVED / FROM SOLID SALT)",
+       "line": 0,
+       "word": "CARVED",
+       "step": 8.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/cover__wieliczka_salt_mine__grid"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/cover__wieliczka_salt_mine__reel": {
+   "board": "merged",
+   "case": "cover__wieliczka_salt_mine__reel",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row title (CARVED / FROM SOLID SALT) 'CARVED'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "title (CARVED / FROM SOLID SALT)",
+       "line": 0,
+       "word": "CARVED",
+       "step": 8.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/cover__wieliczka_salt_mine__reel"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/cover__wieliczka_salt_mine__youtube": {
+   "board": "merged",
+   "case": "cover__wieliczka_salt_mine__youtube",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row title (THE SALT / CATHEDRAL) 'CATHEDRAL'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "title (THE SALT / CATHEDRAL)",
+       "line": 1,
+       "word": "CATHEDRAL",
+       "step": 8.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/cover__wieliczka_salt_mine__youtube"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/endcard__1_wieliczka_salt_mine": {
+   "board": "merged",
+   "case": "endcard__1_wieliczka_salt_mine",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: no stop-word end, one-word row or value/unit split",
+     "findings": [],
+     "record": "merged/surfaces.json#line_records/endcard__1_wieliczka_salt_mine"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/endscreen__0_richat_structure_sahara_eye": {
+   "board": "merged",
+   "case": "endscreen__0_richat_structure_sahara_eye",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: no stop-word end, one-word row or value/unit split",
+     "findings": [],
+     "record": "merged/surfaces.json#line_records/endscreen__0_richat_structure_sahara_eye"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/map__amber_room_heist_1792790550__916": {
+   "board": "merged",
+   "case": "map__amber_room_heist_1792790550__916",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "TY4": {
+     "status": "measured",
+     "score": 10.0,
+     "complete": false,
+     "items": [
+      "TY4.data_label_word_space"
+     ],
+     "judged_items": [
+      "TY4.role_gaps",
+      "TY4.alignment",
+      "TY4.dash",
+      "TY4.collision"
+     ],
+     "measurement": "renderer type record: data-label word space max 0.35 cap ('80 MI'); K3 cap 10.0",
+     "findings": [],
+     "record": "merged/surfaces.json#type_records/map__amber_room_heist_1792790550__916"
+    }
+   }
+  },
+  "merged/scale__unfinished_obelisk_aswan_1792993374__916": {
+   "board": "merged",
+   "case": "scale__unfinished_obelisk_aswan_1792993374__916",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json line_records[<case>] = [{\"role\": \"heading|body|label|kicker\", \"lines\": [\"...\"], \"last_resort\": [bool per line], \"faults\": line_policy.faults(...)}] (the drawn lines of every text block with the renderer's last-resort flag per line)"
+     ],
+     "why": "no line record for this case on the board"
+    },
+    "TY4": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json type_records[<case>].data_labels = [{\"text\", \"word_space_px\", \"cap_px\", \"word_space_cap\"}] (ink gap between the words of each data label over its cap height)"
+     ],
+     "why": "a data-label case with no type record on the board"
+    }
+   }
+  },
+  "merged/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_01": {
+   "board": "merged",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_01",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row heading (THE WHISPERING / VAULT) 'VAULT'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "heading (THE WHISPERING / VAULT)",
+       "line": 1,
+       "word": "VAULT",
+       "step": 8.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_01"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_02": {
+   "board": "merged",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_02",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: no stop-word end, one-word row or value/unit split",
+     "findings": [],
+     "record": "merged/surfaces.json#line_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_02"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_03": {
+   "board": "merged",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_03",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row heading (ACOUSTIC / GUIDANCE) 'ACOUSTIC'; one_word_row heading (ACOUSTIC / GUIDANCE) 'GUIDANCE'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "heading (ACOUSTIC / GUIDANCE)",
+       "line": 0,
+       "word": "ACOUSTIC",
+       "step": 8.0
+      },
+      {
+       "item": "TY2.one_word_row",
+       "where": "heading (ACOUSTIC / GUIDANCE)",
+       "line": 1,
+       "word": "GUIDANCE",
+       "step": 8.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_03"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_04": {
+   "board": "merged",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_04",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row heading (ENGINEERING / WITHOUT METAL) 'ENGINEERING'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "heading (ENGINEERING / WITHOUT METAL)",
+       "line": 0,
+       "word": "ENGINEERING",
+       "step": 8.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_04"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_05": {
+   "board": "merged",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_05",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row heading (CENTRAL / ASIAN ROOTS) 'CENTRAL'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "heading (CENTRAL / ASIAN ROOTS)",
+       "line": 0,
+       "word": "CENTRAL",
+       "step": 8.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_05"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_06": {
+   "board": "merged",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_06",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row heading (UNFINISHED / MONUMENT) 'UNFINISHED'; one_word_row heading (UNFINISHED / MONUMENT) 'MONUMENT'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "heading (UNFINISHED / MONUMENT)",
+       "line": 0,
+       "word": "UNFINISHED",
+       "step": 8.0
+      },
+      {
+       "item": "TY2.one_word_row",
+       "where": "heading (UNFINISHED / MONUMENT)",
+       "line": 1,
+       "word": "MONUMENT",
+       "step": 8.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_06"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_07": {
+   "board": "merged",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_07",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: no stop-word end, one-word row or value/unit split",
+     "findings": [],
+     "record": "merged/surfaces.json#line_records/social__gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_07"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_01": {
+   "board": "merged",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_01",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row heading (THE WHISPERING / VAULT) 'VAULT'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "heading (THE WHISPERING / VAULT)",
+       "line": 1,
+       "word": "VAULT",
+       "step": 8.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_01"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_02": {
+   "board": "merged",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_02",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: no stop-word end, one-word row or value/unit split",
+     "findings": [],
+     "record": "merged/surfaces.json#line_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_02"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_03": {
+   "board": "merged",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_03",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row heading (ACOUSTIC / GUIDANCE) 'ACOUSTIC'; one_word_row heading (ACOUSTIC / GUIDANCE) 'GUIDANCE'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "heading (ACOUSTIC / GUIDANCE)",
+       "line": 0,
+       "word": "ACOUSTIC",
+       "step": 8.0
+      },
+      {
+       "item": "TY2.one_word_row",
+       "where": "heading (ACOUSTIC / GUIDANCE)",
+       "line": 1,
+       "word": "GUIDANCE",
+       "step": 8.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_03"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_04": {
+   "board": "merged",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_04",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row heading (ENGINEERING / WITHOUT METAL) 'ENGINEERING'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "heading (ENGINEERING / WITHOUT METAL)",
+       "line": 0,
+       "word": "ENGINEERING",
+       "step": 8.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_04"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_05": {
+   "board": "merged",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_05",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row heading (CENTRAL / ASIAN ROOTS) 'CENTRAL'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "heading (CENTRAL / ASIAN ROOTS)",
+       "line": 0,
+       "word": "CENTRAL",
+       "step": 8.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_05"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_06": {
+   "board": "merged",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_06",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 8.0,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: one_word_row heading (UNFINISHED / MONUMENT) 'UNFINISHED'; one_word_row heading (UNFINISHED / MONUMENT) 'MONUMENT'",
+     "findings": [
+      {
+       "item": "TY2.one_word_row",
+       "where": "heading (UNFINISHED / MONUMENT)",
+       "line": 0,
+       "word": "UNFINISHED",
+       "step": 8.0
+      },
+      {
+       "item": "TY2.one_word_row",
+       "where": "heading (UNFINISHED / MONUMENT)",
+       "line": 1,
+       "word": "MONUMENT",
+       "step": 8.0
+      }
+     ],
+     "record": "merged/surfaces.json#line_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_06"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_07": {
+   "board": "merged",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_07",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: no stop-word end, one-word row or value/unit split",
+     "findings": [],
+     "record": "merged/surfaces.json#line_records/social__gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_07"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/social__gol_gumbaz_whispering_gallery_1793278143__story_story_01_hook": {
+   "board": "merged",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__story_story_01_hook",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: no stop-word end, one-word row or value/unit split",
+     "findings": [],
+     "record": "merged/surfaces.json#line_records/social__gol_gumbaz_whispering_gallery_1793278143__story_story_01_hook"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  },
+  "merged/social__gol_gumbaz_whispering_gallery_1793278143__story_story_02_reveal": {
+   "board": "merged",
+   "case": "social__gol_gumbaz_whispering_gallery_1793278143__story_story_02_reveal",
+   "real_run": true,
+   "criteria": {
+    "TY2": {
+     "status": "measured",
+     "score": 9.5,
+     "complete": false,
+     "items": [
+      "TY2.stopword_end",
+      "TY2.one_word_row",
+      "TY2.value_unit_split"
+     ],
+     "judged_items": [
+      "TY2.balance",
+      "TY2.widow",
+      "TY2.form"
+     ],
+     "measurement": "renderer line record: no stop-word end, one-word row or value/unit split",
+     "findings": [],
+     "record": "merged/surfaces.json#line_records/social__gol_gumbaz_whispering_gallery_1793278143__story_story_02_reveal"
+    },
+    "AD3": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    },
+    "CD1": {
+     "status": "unmeasured",
+     "needed": [
+      "surfaces.json layout_records[<case>] = {\"canvas\": [w, h], \"subject_box\": [x0, y0, x1, y1], \"subject_source\": \"reviewed|derived|central\", \"text_boxes\": [[...]], \"plate_boxes\": [[...]], \"face_boxes\": [[...]]} (canvas px; the layout stream's subject_region.place record)",
+      "surfaces.json layout_records[<case>].photo (false when the photo surface is drawn with no photograph: a flat ground where the recipe expects a photo, K5), with the ground's luma std"
+     ],
+     "why": "no layout record (subject box with the text and plate boxes) on the board"
+    }
+   }
+  }
+ }
+}

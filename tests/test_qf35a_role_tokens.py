@@ -310,10 +310,13 @@ def test_measures_cached_in_a_brand_face_follow_the_brand():
     from src import brand, then_now
     from src import design_cards as dc
     assert hasattr(brand, "use"), "no brand configuration object"
-    cap, year = dc._cap(120), then_now.year_cap("portrait")
+    # restated 2026-12-01 (layout c8 r8, lander ruling on round 7): then_now.year_cap went with the place search's
+    # glow (the band's markers are measured on INK by construction); the card's cap keeps the guard
+    assert not hasattr(then_now, "year_cap")
+    cap = dc._cap(120)
     with brand.use(_second_brand(), validate=False):
-        assert dc._cap(120) != cap and then_now.year_cap("portrait") != year
-    assert dc._cap(120) == cap and then_now.year_cap("portrait") == year
+        assert dc._cap(120) != cap
+    assert dc._cap(120) == cap
 
 
 def test_a_brand_configured_after_import_reaches_the_caption_file(tmp_path):
@@ -557,8 +560,9 @@ def test_no_module_value_is_measured_from_the_brand_at_import():
     # the brand-measured name follows the brand, configured before or after the import alike. Cycle 0 round 8 (rules
     # lane, ruling 3 port): KICKER_PX is the system kicker's ladder size (then_now.kicker_px: type_px "kicker"), no
     # longer measured in the data face, so it is the same under every brand (held by `moved == {}` above)
-    for k in ("BAND_FALL",):
-        assert after["src.then_now"][k] == foreign["src.then_now"][k] != parent["src.then_now"][k]
+    # restated 2026-12-01 (layout c8 r8, lander ruling on round 7): BAND_FALL, the place search's glow fall, is
+    # deleted with it, so no then_now value is measured in a brand face any more
+    assert "BAND_FALL" not in parent["src.then_now"]
 
 
 def test_the_badge_face_libass_draws_weighs_what_the_plate_is_measured_at():

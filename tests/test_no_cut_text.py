@@ -25,7 +25,11 @@ def test_checked_copy_fits_whole_or_refuses_the_box():
         fit_lines(D, LONG.split(". ")[0] * 3, font, 300, 2)  # refuse overflow too
 
 
-def test_story_frames_draw_their_text_whole(tmp_path):
+def test_story_frames_draw_their_text_whole(tmp_path, monkeypatch):
+    # restated 2026-12-02 (layout c8 r9, the test-only switch removed): the shipped Story copy budget applies.
+    # Restated again 2026-12-02 (layout c8 r10, lander ruling on the blind A/B/C: the r9 restatement failed in CI,
+    # since no poll frame is drawn (QF-80) and every frame withheld LONG whole): the body is a short sentence the
+    # budget draws, ending on LONG's "across the sky.", so the drawing of the body itself is what this guards
     from src.multi_format import MultiFormatGenerator
     drawn = []
     real = ImageDraw.ImageDraw.text
@@ -38,7 +42,7 @@ def test_story_frames_draw_their_text_whole(tmp_path):
         hero = tmp_path / "hero.jpg"
         Image.new("RGB", (1080, 1920), (50, 50, 50)).save(hero)
         payload = {"title": "T", "narration_script": "x", "first_comment": "?", "hashtags": ["#x"],
-                   "story_slides": [{"kicker": "K", "line1": "A", "line2": "B", "body": LONG}] * 3,
+                   "story_slides": [{"kicker": "K", "line1": "A", "line2": "B", "body": "It tracked the Moon across the sky."}] * 3,
                    "poll": {"question": "Which?", "options": ["One", "Two"]}}
         MultiFormatGenerator().generate_story_sequence(hero, payload, tmp_path)
     finally:

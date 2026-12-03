@@ -1,0 +1,14 @@
+placements 35
+carousel {'n': 35, 'glyph_base': 20, 'glyph_tip': 0, 'vis_base': 16374653, 'vis_tip': 16354032, 'below_075': 9, 'lost': 1}
+below 0.75 x base: 9 (25.7 %)
+   ('1793272675__carousel__carousel_slide_02', 'm', 12690, 0, 0.0)
+   ('1793474843__carousel__carousel_slide_02', 'm', 2146490, 1195200, 0.557)
+   ('1793272675__carousel__carousel_slide_01', 'm', 1340884, 806105, 0.601)
+   ('1793272675__carousel__carousel_slide_04', 'm', 481819, 305934, 0.635)
+   ('1793251266__carousel__carousel_slide_06', 'm', 266739, 169594, 0.636)
+   ('1793247464__carousel__carousel_slide_02', 'm', 400989, 268631, 0.67)
+   ('1793251266__carousel__carousel_slide_02', 'm', 400989, 268631, 0.67)
+   ('1793262388__carousel__carousel_slide_02', 'm', 400989, 268631, 0.67)
+   ('1793267092__carousel__carousel_slide_02', 'm', 400989, 268631, 0.67)
+lost: [('1793272675__carousel__carousel_slide_02', 'm')]
+story rows (vis base, vis tip, ratio, safe share tip, glyph tip):

@@ -114,6 +114,47 @@ def _turn(rgb, degrees: float):
     return tuple(round(c * 255) for c in colorsys.hsv_to_rgb((h + degrees / 360.0) % 1.0, s, v))
 
 
+# Freeze c8 captype round 6 (lander design ruling on round 5, F4): a palette's accent meets the block family's drawn bar
+# (8.40) on INK and INK2. The test brand's red/blue-swapped gold (48, 182, 242) reached 8.32 on INK and 7.60 on INK2; it is
+# retuned by lightness to (75, 191, 244): 9.20 / 8.41. Round 11b (ruling R8): the rule and its retune live in src
+# (brand.accent_to_bar, brand.accent_bar_problems, a configure check), so every brand is held to it, not only these.
+
+
+# Captype c8 round 8 (lander ruling on round 6: "a gate switched off for a palette is a hidden failure"; board renders
+# run with validation ON in every palette): the evidence palettes are configured VALIDATED. Only these checks are
+# waived, each under its ruling, and each still runs: its problems are printed and recorded (brand.last_waived, the
+# board's refusal table). Every other check (caption_dim among them) refuses the palette as production would.
+# Round 9 (lander ruling on round 8: a waived gate is a hidden failure): the masthead_palette waiver of both second
+# palettes is removed; their light-variant ink is constructed (masthead.light_ink: (18, 14, 11) -> (14, 11, 8)) and the
+# check passes at 5.61 against its 5.6 bar (contrast.masthead_palette).
+EVIDENCE_WAIVERS = {
+    "second": {
+        "display": "operator ruling 6 (cycle 0 round 8): the second palette's Montserrat display is the fit corpus's "
+                   "refused evidence brand by design; every surface still refuses on its own floors",
+    },
+    "third": {
+        "display": "the third test brand's Cinzel display: like the second palette's Montserrat (operator ruling 6), "
+                   "the fit corpus's refused evidence face; every surface still refuses on its own floors",
+        "map_fill": "the third test brand moves every channel of every colour, greys and water included, by design "
+                    "(the re-theme mechanism's stress test): its sea leaves the water family",
+    },
+}
+
+
+def configure_validated(brand, cfg, palette: str) -> dict:
+    """`cfg` configured with validation ON (EVIDENCE_WAIVERS[palette] named); the waived checks' record, printed."""
+    try:
+        brand.configure(cfg, waive=EVIDENCE_WAIVERS.get(palette, {}))
+    except TypeError:   # a tree before round 8 (no waivers): validated as it was then
+        brand.configure(cfg)
+    waived = dict(getattr(brand, "last_waived", {}) or {})
+    for check, got in waived.items():
+        for why in got["problems"]:
+            print(f"brand {palette}: waived check {check} ({got['reason'][:80]}...): {str(why)[:300]}",
+                  file=sys.stderr, flush=True)
+    return waived
+
+
 def second_brand(brand, display: str | None = "Montserrat"):
     base = brand.DEFAULT_BRAND
 
@@ -128,6 +169,7 @@ def second_brand(brand, display: str | None = "Montserrat"):
     palette = {k: move(k, v) for k, v in base.palette.items()}
     gl = base.colour("GOLD_LIGHT")
     palette["GLOBE_HOME"] = (gl[1], gl[0], gl[2])
+    palette["GOLD"] = brand.accent_to_bar(palette["GOLD"], [palette[k] for k in brand.ACCENT_GROUNDS])
     return base.derive("Second test brand", palette=palette, fonts={"display": display or base.fonts["display"]},
                        text={"masthead": "SECOND TEST BRAND", "follow": "FOLLOW FOR THE NEXT ONE",
                              "handoff": "The next one is waiting."})
@@ -168,8 +210,63 @@ class AttributedSurfaces(dict):
         the first slide's; the job names each slide's rows (board_decks.slide_rows) and the rest stay with the job."""
         self.given[name] = [dict(r) for r in rows]
 
+    drawn: list | None = None   # cycle 8 (ruling V1): the job's font_engine.draw_records rows
+    drawn_seen = 0
+
+    def take_drawn(self, name: str) -> None:
+        """Cycle 8 (lander ruling V1, PANEL-INSTRUMENT-2026-12-01): the data labels drawn since the job's previous
+        surface (font_engine.draw_records: a data-face figure with its unit drawn as one string, its ink gap measured
+        over the face's cap height) become this surface's type_records[...].data_labels (panel TY4, K3). Line records
+        (TY2) are NOT built from the draw log: tracked and figure text rasterise a glyph at a time, so the log cannot
+        say which glyphs make a line; they need each renderer's own drawn-line record (queue note). A record only."""
+        if self.drawn is None:
+            return
+        rows, self.drawn_seen = self.drawn[self.drawn_seen:], len(self.drawn)
+        labels, seen = [], set()
+        for r in rows:
+            lab = r.get("data_label")
+            if lab and (lab["text"], lab["word_space_px"]) not in seen:
+                seen.add((lab["text"], lab["word_space_px"]))
+                labels.append(lab)
+        if labels:
+            self.result.setdefault("type_records", {})[name] = {"data_labels": labels}
+
+    lines: list | None = None   # cycle 8 round 2 (ruling C4): the job's line_policy.line_records entries
+    lines_seen = 0
+    lines_claimed: set = set()
+    lines_last: list | None = None
+
+    def take_lines(self, name: str) -> None:
+        """Cycle 8 round 2 (captype ruling C4; panel ruling V1): the drawn-line blocks of the stills SAVED for this
+        surface (line_policy.line_records: each saved still publishes its layout's blocks, never a trial's) become
+        result["line_records"][name] (panel TY2). A still whose file stem is in the surface's name is that surface's
+        (a deck saves every slide before the board writes the first); else the stills saved since the job's previous
+        surface; a grid tile (the cover's crop) keeps its cover's blocks. A record only."""
+        if self.lines is None:
+            return
+        new = list(range(self.lines_seen, len(self.lines)))
+        self.lines_seen = len(self.lines)
+        free = [i for i in range(len(self.lines)) if i not in self.lines_claimed]
+        hit = [i for i in free if Path(self.lines[i]["still"]).stem and Path(self.lines[i]["still"]).stem in name]
+        # a deck's Instagram and Facebook copies save the same file names in their own folders (carousel/,
+        # carousel_fb/, stories/): the surface's kind (social__<run>__<kind>_<stem>) names the folder
+        kind = name.split("__")[2].split("_")[0] if name.startswith("social__") and name.count("__") >= 2 else ""
+        folder = {"carousel": "carousel", "fb": "carousel_fb", "story": "stories"}.get(kind)
+        if folder and len(hit) > 1:
+            hit = [i for i in hit if Path(self.lines[i]["still"]).parent.name == folder] or hit
+        pick = hit or [i for i in new if i not in self.lines_claimed]
+        self.lines_claimed.update(pick)
+        blocks = [dict(b) for i in pick for b in self.lines[i]["blocks"]]
+        if not blocks and name.endswith("__grid") and self.lines_last:
+            blocks = [dict(b, note="the grid tile is the cover's crop: its cover's lines") for b in self.lines_last]
+        if blocks:
+            self.lines_last = blocks
+            self.result.setdefault("line_records", {})[name] = blocks
+
     def __setitem__(self, name, rec) -> None:
         super().__setitem__(name, rec)
+        self.take_drawn(name)
+        self.take_lines(name)
         try:
             from src.refusal import omissions
         except ImportError:
@@ -246,11 +343,7 @@ def main() -> None:
         """Cycle 0 round 8 (ruling 6): a brand is validated when configured (BrandRefused). The board renders the test
         brands as evidence even where the fit corpus refuses them (every surface still refuses on its own floors),
         and records the corpus's verdict; a tree without validation takes the brand as before."""
-        try:
-            brand.configure(cfg, validate=False)
-        except TypeError:
-            brand.configure(cfg)
-            return None
+        configure_validated(brand, cfg, a.brand)   # round 8: validated, the ruled waivers named and recorded
         from src.brand_system import validate_display
         return validate_display(cfg)
     brand_validation = None
@@ -338,13 +431,28 @@ def main() -> None:
         ctx = collecting() if collecting is not None else contextlib.nullcontext([])
         if board_deps is not None:
             board_deps.job_begin(name)
+        try:   # cycle 8 (ruling V1): the job's drawn lines, attributed to each surface it writes (take_drawn)
+            from src.font_engine import draw_records
+        except ImportError:
+            draw_records = None
+        drawing = draw_records() if draw_records is not None else contextlib.nullcontext(None)
+        try:   # cycle 8 round 2 (ruling C4): the job's saved stills' drawn-line blocks (take_lines)
+            from src.line_policy import line_records
+        except ImportError:
+            line_records = None
+        lining = line_records() if line_records is not None else contextlib.nullcontext(None)
         try:
-            with ctx as omitted:
+            with ctx as omitted, drawing as drawn, lining as lined:
+                result["surfaces"].drawn, result["surfaces"].drawn_seen = drawn, 0
+                surf = result["surfaces"]
+                surf.lines, surf.lines_seen, surf.lines_claimed, surf.lines_last = lined, 0, set(), None
                 fn()
             if omitted:
                 result.setdefault("omissions", {})[name] = [dict(r) for r in omitted]
         except Exception:  # noqa: BLE001  one failed case is recorded (both trees must fail alike), the rest render
             result["errors"][name] = traceback.format_exc()[-1200:]
+        result["surfaces"].drawn = None
+        result["surfaces"].lines = None
         if board_deps is not None:
             board_deps.job_end(name)
         result["seconds"][name] = round(time.perf_counter() - t0, 2)
@@ -482,6 +590,9 @@ def main() -> None:
                 then_now.render(fx.path(case["old"]), int(case["old_year"]), fx.path(case["new"]),
                                 int(case["new_year"]), out, w, h)
                 clip(f"thennow__{case['topic']}__{tag}", out)
+                rec = (getattr(then_now, "last_meta", None) or {}).get("layout_record")
+                if rec:   # layout c8 round 6 (F9): the two-photo record (the worse pane's fields, both in "panes")
+                    result.setdefault("layout_records", {})[f"thennow__{case['topic']}__{tag}"] = rec
             job("thennow", f"thennow {case['topic']} {tag}", thennow)
 
     # ------------------------------------------------------------------ loop bridge and end screen
@@ -490,6 +601,25 @@ def main() -> None:
         import board_motion
     except ImportError:   # run on its own (QF-35a A/B on two trees): the bridges as drawn before, recorded so
         board_motion = None
+
+    def frame_record(name: str, size, stats: dict, ground: str) -> None:
+        """layout c8 L4 (panel ruling V1): a surface drawn on a video frame (end screen, end card, bridge): its text
+        boxes from the renderer's stats on the frame's central region (subject_region.frame_region)."""
+        try:
+            from src import subject_region as sr
+        except ImportError:
+            return
+        if not hasattr(sr, "frame_region"):
+            return
+        boxes = [b for b in (stats.get("box"), stats.get("follow_box")) if b]
+        if not boxes:
+            return
+        w, h = (int(v) for v in (stats.get("size") or size))
+        kw = {"ground": ground} if "ground" in sr.layout_record.__code__.co_varnames else {}
+        result.setdefault("layout_records", {})[name] = sr.layout_record(
+            # layout c8 round 6: a zoned end screen's subject is its photo zone's own region (stats["zones"])
+            sr.frame_region((w, h), (stats.get("zones") or {}).get("photo_zone")), (w, h),
+            [{"name": "title", "box": b} for b in boxes], None, **kw)
 
     def bridge(name: str, last, first, share: str, follow: bool, case: dict) -> None:
         """A loop bridge surface: through the composer's ladder with the run's own seam motion where its record
@@ -511,6 +641,7 @@ def main() -> None:
             frames = None
         if frames is not None:
             frames_of(name, frames)
+            frame_record(name, last.size, stats, "last_frame")
         result.setdefault("bridge_ladder", {})[name] = {
             "variant": stats.get("variant"), "ladder": stats.get("ladder"), "motion_source": source,
             "seam": board_motion.seam_reading(stats)}
@@ -538,17 +669,16 @@ def main() -> None:
                 # what the composer passes the card (script_engine.end_card_share: the share half, the card says
                 # FOLLOW itself), never the raw share-and-follow line (freeze lane E cycle 1: the board drew 88
                 # characters and no follow line where a real run draws 56 and FOLLOW FOR THE NEXT RELIC)
+                st: dict = {}
                 frames_of(f"endcard__{i}_{case['topic']}", end_card.frames(
-                    last, card_line if card_line is not None else card_share(fx, case), {}))
+                    last, card_line if card_line is not None else card_share(fx, case), st))
+                frame_record(f"endcard__{i}_{case['topic']}", last.size, st, "last_frame")
             else:
                 name = f"endscreen__{i}_{case['topic']}"
-                if board_motion is not None:   # cycle 3 (lane E): the run's 16:9 master's last frame where it has
-                    last, cls, why = board_motion.wide_last(fx, case)   # one, else what stands in, said
-                    result.setdefault("wide_grounds", {})[name] = {"index": i, "class": cls, "why": why}
-                elif last.width < last.height:
-                    from PIL import ImageOps
-                    last = ImageOps.fit(last, (1920, 1080), Image.LANCZOS)
-                frames_of(name, end_card.frames(last, share, {}))
+                # LF1 (lander ruling, 2026-12-02): the 16:9 end screen is retired from the board
+                result.setdefault("retired", {})[name] = (
+                    "the 16:9 end screen: production never makes it (video_composer.compose_video ends only a 9:16 "
+                    "master on a card; end_card.frames has no caller in src); not drawn")
         job("endcard", f"endcard {i} {case['topic']}", endcard)
 
     # ------------------------------------------------------------------ covers
@@ -557,6 +687,24 @@ def main() -> None:
     for case in covers_cases:
         def cover(case=case):
             hero = fx.path(case["hero"]["photo"])
+            # layout c8 review F10: the board's cover takes production's pick (VisualEngine.hero_image over the run's
+            # scene stills in order, from its provenance), the fixed catalogue hero only when the run is not here
+            try:
+                prov = json.loads(fx.run_file(case["run"], "provenance.json").read_text(encoding="utf-8"))
+                stills: list = []
+                for a in prov.get("assets") or []:
+                    if Path(str(a.get("path") or "")).name.startswith("graphic_"):
+                        continue
+                    for s_ in a.get("source_paths") or []:
+                        q = Path(s_)
+                        if q.suffix.lower() in (".jpg", ".jpeg", ".png") and q.is_file():
+                            if q not in stills:
+                                stills.append(q)
+                            break
+                if stills:
+                    hero = VisualEngine.hero_image(stills)
+            except (OSError, ValueError, KeyError, StopIteration):
+                pass
             payload = fx.payload(case)
             if copy_set:   # cycle 3: the copy set's cover words on the run's own hero
                 payload = copy_swap(payload, copy_set[covers_cases.index(case) % len(copy_set)])
@@ -571,6 +719,15 @@ def main() -> None:
                                                                 style=case["hero"].get("style") or "badge")
                 for tag, p in (("reel", reel), ("grid", grid)):
                     frames_of(f"cover__{case['topic']}__{tag}", [Image.open(p)])
+                try:   # layout c8 L4 (panel ruling V1): the cover's own records, as its renderer saved them
+                    recs = json.loads((Path(reel).parent / "still_layout.json").read_text(encoding="utf-8"))
+                    r0 = recs.get(Path(reel).name) or next(iter(recs.values()))
+                    r0 = r0.get("recipe") or r0
+                    for tag, k in (("reel", "layout_record"), ("grid", "layout_record_grid")):
+                        if isinstance(r0.get(k), dict) and "error" not in r0[k]:
+                            result.setdefault("layout_records", {})[f"cover__{case['topic']}__{tag}"] = r0[k]
+                except (OSError, ValueError, StopIteration):
+                    pass
             except LayoutError as e:
                 for tag in ("reel", "grid"):
                     result["surfaces"][f"cover__{case['topic']}__{tag}"] = refused(e)
@@ -579,6 +736,12 @@ def main() -> None:
             try:
                 frames_of(f"cover__{case['topic']}__youtube",
                           [Image.open(VisualEngine().generate_youtube_thumbnail(hero, payload, d / "yt.jpg"))])
+                try:   # layout c8 L4: the thumbnail's own record (its .qa.json)
+                    q = json.loads((d / "yt.qa.json").read_text(encoding="utf-8")).get("layout_record")
+                    if isinstance(q, dict) and "error" not in q:
+                        result.setdefault("layout_records", {})[f"cover__{case['topic']}__youtube"] = q
+                except (OSError, ValueError):
+                    pass
             except LayoutError as e:
                 result["surfaces"][f"cover__{case['topic']}__youtube"] = refused(e)
             except Exception:  # noqa: BLE001
@@ -673,6 +836,8 @@ def main() -> None:
                 result.setdefault("photo_choice", {})[key] = board_decks.choice_record(deck, s)
                 if s["masthead"] is not None:
                     result.setdefault("masthead_records", {})[key] = dict(s["masthead"])
+                if s.get("layout_record"):   # layout c8 (panel ruling V1): the subject box and the text boxes
+                    result.setdefault("layout_records", {})[key] = dict(s["layout_record"])
                 result["surfaces"].give(key, s["omissions"])
                 frames_of(key, [s["image"]])
         return None
@@ -764,6 +929,8 @@ def main() -> None:
                         result["errors"][key] = traceback.format_exc()[-1200:]
                         continue
                     meta = getattr(lay, "meta", None) or {}
+                    if meta.get("layout_record"):   # layout c8 (panel ruling V1)
+                        result.setdefault("layout_records", {})[key] = dict(meta["layout_record"])
                     if "masthead" in meta:   # cycle 4 (BC): the frame's own masthead record (drawn or why not)
                         result.setdefault("masthead_records", {})[key] = dict(meta["masthead"])
                     if "pointer" in meta:   # cycle 5 (SYS-plates-c5-1): the Story pointer's decision
@@ -772,6 +939,9 @@ def main() -> None:
                         result.setdefault("story_title_px", {})[key] = {
                             "drawn": meta.get("title_px"), "story": meta.get("story_title_px"),
                             "passed": int(r.get("title_px") or title_px or 0) or None}
+                    if meta.get("line_records"):   # cycle 8 round 2 (ruling C4): the replayed frame's drawn lines
+                        from src.line_policy import publish_lines
+                        publish_lines(key, blocks=meta["line_records"])
                     frames_of(key, [im])
         job("social", f"social {run.name}", social)
 
@@ -816,6 +986,9 @@ def main() -> None:
                         continue
                     if plan is None:
                         continue
+                    if hasattr(dc, "card_line_records"):   # cycle 8 round 2 (ruling C4): the drawn plan's lines
+                        from src.line_policy import publish_lines
+                        publish_lines(key, blocks=dc.card_line_records(plan))
                     frames_of(key, (dc.frame_at(plan, k) for k in range(plan.frames)))
     job("cards", "cards", cards)
 

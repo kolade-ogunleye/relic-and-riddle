@@ -178,18 +178,6 @@ def test_subject_extent_states_only_the_signed_dimension():
 
 # ------------------------------------------------------------------------------------------------ then-and-now side
 
-def test_the_916_markers_may_take_a_centred_column_and_left_stays_the_default():
-    sides = then_now.marker_sides(*TALL, 130)
-    centres = [s for s in sides if s.startswith("centre:")]
-    assert sides[0] == "left" and sides[-1] == "right" and len(centres) >= 3
-    x0, _y0, x1, _ = then_now.safe_zones.graphics_box(*TALL)
-    for s in centres:
-        x = int(s.split(":")[1])
-        assert x0 + 18 + 130 <= x <= x1 - 18 - 130
-    assert then_now.quieter_side({"left": 0.10, "centre:400": 0.095, "right": 0.12}) == "left"   # under the margin
-    assert then_now.quieter_side({"left": 0.13, "centre:400": 0.10, "centre:600": 0.09, "right": 0.12}) == "centre:600"
-    assert then_now.quieter_side({"left": 0.0, "right": 0.0}) == "left"
-
 
 @pytest.mark.parametrize("which,year", [("then", 1876), ("now", 2011)])
 def test_a_centred_marker_centres_each_line_on_its_column(which, year):

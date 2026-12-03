@@ -318,28 +318,6 @@ def test_fb_post_is_publishers_pick(mods):
     assert be.fb_post_slides(DEV / "output" / "no_such_run") == []
 
 
-@pytest.mark.skipif(not (DEV / "output" / "run_wieliczka_salt_mine_1792974672").is_dir(),
-                    reason="needs the dev checkout's runs")
-def test_wide_end_screen_ground_says_what_it_is(mods, monkeypatch):
-    """Lane E: a 16:9 end screen of a run with no 16:9 master is fed its 9:16 last frame centre-cropped, labelled
-    STAND-IN with that reason; a real 16:9 run's own landscape last frame is REAL."""
-    bm, be = mods["board_motion"], mods["board_evidence"]
-    monkeypatch.setenv("RR_FIXTURE_REPO", str(DEV))
-    monkeypatch.syspath_prepend(str(ROOT / "docs" / "reviews" / "freeze-panel-2026-11-04" / "fixtures"))
-    fx = importlib.import_module("fixtures")
-    monkeypatch.setattr(fx, "REPO", DEV)   # fixtures reads RR_FIXTURE_REPO at import: another test may have imported it
-    cases = fx.load("endcard")
-    i = next(k for k, c in enumerate(cases) if c["topic"] == "wieliczka_salt_mine" and c.get("format") == "16:9")
-    im, cls, why = bm.wide_last(fx, cases[i])
-    assert im.size == (1920, 1080) and cls == be.STAND_IN and "no 16:9 master" in why
-    assert "landscape scene photo" in why and "beat10_2.jpg" in why   # the catalogue's named landscape source
-    be.WIDE_GROUNDS[i] = (cls, why)
-    assert be.pairing(f"endscreen__{i}_wieliczka_salt_mine") == (cls, why)
-    j = next(k for k, c in enumerate(cases) if c.get("format") == "16:9" and "stands in" not in str(c.get("label")))
-    _im, cls_j, why_j = bm.wide_last(fx, cases[j])
-    assert cls_j == be.REAL and "16:9 master" in why_j   # Richat's 16:9 run delivered one
-
-
 def test_seam_reading_is_the_renderers(mods, monkeypatch):
     from src import end_card
     bm = mods["board_motion"]

@@ -1,4 +1,5 @@
-# Production install source; kept in agreement with the hashed uv.lock (pyproject.toml; CI: scripts/check_lock.py)
+# Direct pins, kept in agreement with the hashed uv.lock (pyproject.toml; CI: scripts/check_lock.py). Production installs
+# requirements.lock, uv's hashed export of uv.lock, with --require-hashes --no-deps (QF-76).
 anthropic==1.13.0
 pydantic==2.14.3
 APScheduler==3.11.3

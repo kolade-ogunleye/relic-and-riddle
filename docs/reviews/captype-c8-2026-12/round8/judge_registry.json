@@ -1,0 +1,1188 @@
+{
+ "draws": 64980,
+ "unjudged_layer": 43764,
+ "per_role": {
+  "label": 35438,
+  "masthead": 9042,
+  "kicker": 4226,
+  "display_l": 659,
+  "body": 2172,
+  "figure": 2714,
+  "display_m": 2352,
+  "display_xl": 1089,
+  "credit": 1194,
+  "data_label": 5716
+ },
+ "off_token_open": 7996,
+ "off_token_ruled": 207,
+ "colour_off": 0,
+ "untagged_draws": 378,
+ "word_space_over": 0,
+ "refused_surfaces": 0,
+ "exempt_measure_only": {
+  "masthead:group_width": {
+   "n": 5368,
+   "why": "measures the group's ink width on its own scratch, never composited"
+  }
+ },
+ "open": [
+  {
+   "site": "graphics:country_name",
+   "role": "label",
+   "n": 2730,
+   "lines": 17,
+   "surfaces": 1,
+   "on": {
+    "frame": 2730
+   },
+   "px": [
+    28.0,
+    32.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "label at 28.00 px is off its token tiers on the tall canvas (30 px)",
+   "ruling": null,
+   "example": "registry|render_all 'T'"
+  },
+  {
+   "site": "graphics:_scale_bar_plates",
+   "role": "data_label",
+   "n": 672,
+   "lines": 19,
+   "surfaces": 1,
+   "on": {
+    "frame": 672
+   },
+   "px": [
+    27.0,
+    30.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "data_label at 27.00 px is off its token tiers on the tall canvas (30 px)",
+   "ruling": null,
+   "example": "registry|render_all '5'"
+  },
+  {
+   "site": "design_cards:_plan",
+   "role": "label",
+   "n": 623,
+   "lines": 6,
+   "surfaces": 1,
+   "on": {
+    "frame": 623
+   },
+   "px": [
+    28.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "label at 28.00 px is off its token tiers on the tall canvas (30 px)",
+   "ruling": null,
+   "example": "registry|render_all 'O'"
+  },
+  {
+   "site": "graphics:ink_box",
+   "role": "figure",
+   "n": 536,
+   "lines": 283,
+   "surfaces": 1,
+   "on": {
+    "frame": 536
+   },
+   "px": [
+    82.0,
+    83.0,
+    84.0,
+    85.0,
+    86.0,
+    87.0,
+    88.0,
+    89.0
+   ],
+   "classes": [
+    "carousel"
+   ],
+   "why": "figure at 128.00 px is off its token tiers on the carousel canvas (207.222, 179.593, 151.963, 131.241, 110.519 px)",
+   "ruling": null,
+   "example": "registry|render_all '1300'"
+  },
+  {
+   "site": "graphics:place_plate_set",
+   "role": "label",
+   "n": 490,
+   "lines": 20,
+   "surfaces": 1,
+   "on": {
+    "frame": 490
+   },
+   "px": [
+    34.0,
+    48.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "label at 48.00 px is off its token tiers on the tall canvas (30 px)",
+   "ruling": null,
+   "example": "registry|render_all 'DERINKUYU'"
+  },
+  {
+   "site": "graphics:<listcomp>",
+   "role": "label",
+   "n": 366,
+   "lines": 91,
+   "surfaces": 1,
+   "on": {
+    "frame": 366
+   },
+   "px": [
+    27.0,
+    30.0,
+    32.0,
+    36.0,
+    38.0,
+    42.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "label at 27.00 px is off its token tiers on the tall canvas (30 px)",
+   "ruling": null,
+   "example": "registry|render_all 'F'"
+  },
+  {
+   "site": "graphics:_home_plate",
+   "role": "label",
+   "n": 336,
+   "lines": 6,
+   "surfaces": 1,
+   "on": {
+    "frame": 336
+   },
+   "px": [
+    32.0
+   ],
+   "classes": [
+    "wide"
+   ],
+   "why": "label at 32.00 px is off its token tiers on the wide canvas (34 px)",
+   "ruling": null,
+   "example": "registry|render_all 'T'"
+  },
+  {
+   "site": "graphics:_stat_clip",
+   "role": "label",
+   "n": 280,
+   "lines": 37,
+   "surfaces": 1,
+   "on": {
+    "frame": 280
+   },
+   "px": [
+    41.0,
+    46.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "label at 41.00 px is off its token tiers on the tall canvas (30 px)",
+   "ruling": null,
+   "example": "registry|render_all 'D'"
+  },
+  {
+   "site": "graphics:quantity_plate",
+   "role": "figure",
+   "n": 266,
+   "lines": 46,
+   "surfaces": 1,
+   "on": {
+    "frame": 266
+   },
+   "px": [
+    28.0,
+    30.0,
+    38.0,
+    46.0,
+    48.0,
+    76.0,
+    92.0,
+    96.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "figure at 76.00 px is off its token tiers on the tall canvas (300, 260, 220, 190, 160 px)",
+   "ruling": null,
+   "example": "registry|render_all 'ABOUT'"
+  },
+  {
+   "site": "graphics:_twin",
+   "role": "label",
+   "n": 258,
+   "lines": 71,
+   "surfaces": 1,
+   "on": {
+    "frame": 258
+   },
+   "px": [
+    36.0,
+    38.0,
+    41.0,
+    42.0,
+    46.0,
+    56.0,
+    75.0,
+    95.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "label at 41.00 px is off its token tiers on the tall canvas (30 px)",
+   "ruling": null,
+   "example": "registry|render_all 'D'"
+  },
+  {
+   "site": "graphics:country_plate",
+   "role": "label",
+   "n": 198,
+   "lines": 22,
+   "surfaces": 1,
+   "on": {
+    "frame": 198
+   },
+   "px": [
+    27.0,
+    28.0,
+    32.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "label at 28.00 px is off its token tiers on the tall canvas (30 px)",
+   "ruling": null,
+   "example": "registry|render_all 'T'"
+  },
+  {
+   "site": "graphics:_plan_thin",
+   "role": "data_label",
+   "n": 190,
+   "lines": 19,
+   "surfaces": 1,
+   "on": {
+    "frame": 190
+   },
+   "px": [
+    27.0
+   ],
+   "classes": [
+    "tall"
+   ],
+   "why": "data_label at 27.00 px is off its token tiers on the tall canvas (30 px)",
+   "ruling": null,
+   "example": "registry|render_all 'A'"
+  },
+  {
+   "site": "graphics:_render_timeline_wide",
+   "role": "data_label",
+   "n": 190,
+   "lines": 19,
+   "surfaces": 1,
+   "on": {
+    "frame": 190
+   },
+   "px": [
+    32.0
+   ],
+   "classes": [
+    "wide"
+   ],
+   "why": "data_label at 32.00 px is off its token tiers on the wide canvas (34 px)",
+   "ruling": null,
+   "example": "registry|render_all 'A'"
+  },
+  {
+   "site": "then_now:<listcomp>",
+   "role": "figure",
+   "n": 114,
+   "lines": 4,
+   "surfaces": 1,
+   "on": {
+    "frame": 114
+   },
+   "px": [
+    112.0,
+    128.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "figure at 128.00 px is off its token tiers on the tall canvas (300, 260, 220, 190, 160 px)",
+   "ruling": null,
+   "example": "registry|render_all '1925'"
+  },
+  {
+   "site": "cover_design:_provenance",
+   "role": "credit",
+   "n": 100,
+   "lines": 11,
+   "surfaces": 1,
+   "on": {
+    "frame": 100
+   },
+   "px": [
+    30.0
+   ],
+   "classes": [
+    "tall"
+   ],
+   "why": "credit at 30.00 px is off its token tiers on the tall canvas (24, 22 px)",
+   "ruling": null,
+   "example": "registry|render_all 'A'"
+  },
+  {
+   "site": "graphics:<listcomp>",
+   "role": "data_label",
+   "n": 75,
+   "lines": 19,
+   "surfaces": 1,
+   "on": {
+    "frame": 75
+   },
+   "px": [
+    27.0,
+    28.0,
+    30.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "data_label at 27.00 px is off its token tiers on the tall canvas (30 px)",
+   "ruling": null,
+   "example": "registry|render_all '0'"
+  },
+  {
+   "site": "graphics:_plan",
+   "role": "label",
+   "n": 68,
+   "lines": 31,
+   "surfaces": 1,
+   "on": {
+    "frame": 68
+   },
+   "px": [
+    28.0,
+    32.0,
+    36.0,
+    41.0,
+    46.0,
+    56.0,
+    75.0,
+    95.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "label at 28.00 px is off its token tiers on the tall canvas (30 px)",
+   "ruling": null,
+   "example": "registry|render_all 'I'"
+  },
+  {
+   "site": "graphics:_stat_clip",
+   "role": "figure",
+   "n": 56,
+   "lines": 33,
+   "surfaces": 1,
+   "on": {
+    "frame": 56
+   },
+   "px": [
+    46.0,
+    48.0,
+    77.0,
+    78.0,
+    111.0,
+    130.0,
+    137.0,
+    141.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "figure at 207.00 px is off its token tiers on the tall canvas (300, 260, 220, 190, 160 px)",
+   "ruling": null,
+   "example": "registry|render_all '2'"
+  },
+  {
+   "site": "design_cards:_plan",
+   "role": "kicker",
+   "n": 51,
+   "lines": 8,
+   "surfaces": 1,
+   "on": {
+    "frame": 51
+   },
+   "px": [
+    34.0
+   ],
+   "classes": [
+    "wide"
+   ],
+   "why": "kicker at 34.00 px is off its token tiers on the wide canvas (40 px)",
+   "ruling": null,
+   "example": "registry|render_all 'H'"
+  },
+  {
+   "site": "cover_design:put",
+   "role": "label",
+   "n": 50,
+   "lines": 17,
+   "surfaces": 1,
+   "on": {
+    "frame": 50
+   },
+   "px": [
+    38.0,
+    112.0
+   ],
+   "classes": [
+    "tall"
+   ],
+   "why": "label at 112.00 px is off its token tiers on the tall canvas (30 px)",
+   "ruling": null,
+   "example": "registry|render_all 'E'"
+  },
+  {
+   "site": "design_cards:_plan",
+   "role": "display_m",
+   "n": 48,
+   "lines": 22,
+   "surfaces": 1,
+   "on": {
+    "frame": 48
+   },
+   "px": [
+    66.0,
+    76.0,
+    84.0,
+    90.0,
+    96.0,
+    104.0,
+    128.0,
+    240.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "display_m at 90.00 px is off its token tiers on the tall canvas (112, 96 px)",
+   "ruling": null,
+   "example": "registry|render_all 'ALIENS BUILT'"
+  },
+  {
+   "site": "graphics:_twin",
+   "role": "figure",
+   "n": 44,
+   "lines": 29,
+   "surfaces": 1,
+   "on": {
+    "frame": 44
+   },
+   "px": [
+    72.0,
+    82.0,
+    92.0,
+    113.0,
+    150.0,
+    207.0,
+    210.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "figure at 207.00 px is off its token tiers on the tall canvas (300, 260, 220, 190, 160 px)",
+   "ruling": null,
+   "example": "registry|render_all '2'"
+  },
+  {
+   "site": "youtube_thumbnail:_provenance",
+   "role": "credit",
+   "n": 44,
+   "lines": 12,
+   "surfaces": 1,
+   "on": {
+    "frame": 44
+   },
+   "px": [
+    30.0
+   ],
+   "classes": [
+    "wide"
+   ],
+   "why": "credit at 30.00 px is off its token tiers on the wide canvas (24, 22 px)",
+   "ruling": null,
+   "example": "registry|render_all 'A'"
+  },
+  {
+   "site": "graphics:_plan_thin",
+   "role": "label",
+   "n": 38,
+   "lines": 9,
+   "surfaces": 1,
+   "on": {
+    "frame": 38
+   },
+   "px": [
+    26.0,
+    27.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "label at 26.00 px is off its token tiers on the wide canvas (34 px)",
+   "ruling": null,
+   "example": "registry|render_all 'I R A N'"
+  },
+  {
+   "site": "graphics:_year_plates",
+   "role": "figure",
+   "n": 32,
+   "lines": 19,
+   "surfaces": 1,
+   "on": {
+    "frame": 32
+   },
+   "px": [
+    72.0,
+    82.0,
+    92.0,
+    113.0,
+    150.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "figure at 82.00 px is off its token tiers on the tall canvas (300, 260, 220, 190, 160 px)",
+   "ruling": null,
+   "example": "registry|render_all '1300'"
+  },
+  {
+   "site": "then_now:plan",
+   "role": "figure",
+   "n": 21,
+   "lines": 4,
+   "surfaces": 1,
+   "on": {
+    "frame": 21
+   },
+   "px": [
+    112.0,
+    128.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "figure at 128.00 px is off its token tiers on the tall canvas (300, 260, 220, 190, 160 px)",
+   "ruling": null,
+   "example": "registry|render_all '1925'"
+  },
+  {
+   "site": "graphics:_twin",
+   "role": "display_m",
+   "n": 16,
+   "lines": 7,
+   "surfaces": 1,
+   "on": {
+    "frame": 16
+   },
+   "px": [
+    66.0,
+    84.0,
+    90.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "display_m at 90.00 px is off its token tiers on the tall canvas (112, 96 px)",
+   "ruling": null,
+   "example": "registry|render_all 'ALIENS BUILT'"
+  },
+  {
+   "site": "graphics:_plan",
+   "role": "figure",
+   "n": 16,
+   "lines": 13,
+   "surfaces": 1,
+   "on": {
+    "frame": 16
+   },
+   "px": [
+    27.0,
+    28.0,
+    32.0,
+    44.0,
+    54.0,
+    68.0,
+    80.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "figure at 44.00 px is off its token tiers on the tall canvas (300, 260, 220, 190, 160 px)",
+   "ruling": null,
+   "example": "registry|render_all '15 FT'"
+  },
+  {
+   "site": "graphics:_text",
+   "role": "figure",
+   "n": 16,
+   "lines": 12,
+   "surfaces": 1,
+   "on": {
+    "frame": 16
+   },
+   "px": [
+    270.0,
+    271.0,
+    300.0,
+    301.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "figure at 271.00 px is off its token tiers on the tall canvas (300, 260, 220, 190, 160 px)",
+   "ruling": null,
+   "example": "registry|render_all '1'"
+  },
+  {
+   "site": "design_cards:_plan",
+   "role": "credit",
+   "n": 14,
+   "lines": 4,
+   "surfaces": 1,
+   "on": {
+    "frame": 14
+   },
+   "px": [
+    28.0,
+    30.0,
+    38.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "credit at 38.00 px is off its token tiers on the tall canvas (24, 22 px)",
+   "ruling": null,
+   "example": "registry|render_all 'BRITANNICA.COM'"
+  },
+  {
+   "site": "masthead:at",
+   "role": "masthead",
+   "n": 11,
+   "lines": 7,
+   "surfaces": 1,
+   "on": {
+    "frame": 11
+   },
+   "px": [
+    67.0
+   ],
+   "classes": [
+    "tall"
+   ],
+   "why": "masthead at 67.00 px is off its token tiers on the tall canvas (64 px)",
+   "ruling": null,
+   "example": "registry|render_all 'R'"
+  },
+  {
+   "site": "design_cards:_plan",
+   "role": "body",
+   "n": 10,
+   "lines": 5,
+   "surfaces": 1,
+   "on": {
+    "frame": 10
+   },
+   "px": [
+    104.0,
+    144.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "body at 104.00 px is off its token tiers on the tall canvas (46, 40 px)",
+   "ruling": null,
+   "example": "registry|render_all 'It is not'"
+  },
+  {
+   "site": "design_cards:_ink",
+   "role": "figure",
+   "n": 8,
+   "lines": 6,
+   "surfaces": 1,
+   "on": {
+    "frame": 8
+   },
+   "px": [
+    300.0,
+    360.0
+   ],
+   "classes": [
+    "carousel"
+   ],
+   "why": "figure at 300.00 px is off its token tiers on the carousel canvas (207.778, 180.074, 152.37, 131.593, 110.815 px)",
+   "ruling": null,
+   "example": "registry|render_all '2'"
+  },
+  {
+   "site": "design_cards:_plan",
+   "role": "figure",
+   "n": 6,
+   "lines": 2,
+   "surfaces": 1,
+   "on": {
+    "frame": 6
+   },
+   "px": [
+    72.0,
+    86.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "figure at 72.00 px is off its token tiers on the tall canvas (300, 260, 220, 190, 160 px)",
+   "ruling": null,
+   "example": "registry|render_all '/ 5'"
+  },
+  {
+   "site": "graphics:_dash_rule",
+   "role": "figure",
+   "n": 6,
+   "lines": 3,
+   "surfaces": 1,
+   "on": {
+    "frame": 6
+   },
+   "px": [
+    130.0,
+    270.0,
+    300.0
+   ],
+   "classes": [
+    "carousel"
+   ],
+   "why": "figure at 270.00 px is off its token tiers on the carousel canvas (300, 260, 220, 190, 160 px)",
+   "ruling": null,
+   "example": "registry|render_all '-'"
+  },
+  {
+   "site": "graphics:neighbour_plates",
+   "role": "label",
+   "n": 5,
+   "lines": 4,
+   "surfaces": 1,
+   "on": {
+    "frame": 5
+   },
+   "px": [
+    26.0
+   ],
+   "classes": [
+    "wide"
+   ],
+   "why": "label at 26.00 px is off its token tiers on the wide canvas (34 px)",
+   "ruling": null,
+   "example": "registry|render_all 'I R A N'"
+  },
+  {
+   "site": "cover_design:put",
+   "role": "figure",
+   "n": 4,
+   "lines": 4,
+   "surfaces": 1,
+   "on": {
+    "frame": 4
+   },
+   "px": [
+    121.0,
+    138.0,
+    369.0,
+    420.0
+   ],
+   "classes": [
+    "tall"
+   ],
+   "why": "figure at 420.00 px is off its token tiers on the tall canvas (300, 260, 220, 190, 160 px)",
+   "ruling": null,
+   "example": "registry|render_all '144'"
+  },
+  {
+   "site": "then_now:_drawn_box",
+   "role": "figure",
+   "n": 4,
+   "lines": 2,
+   "surfaces": 1,
+   "on": {
+    "frame": 4
+   },
+   "px": [
+    128.0
+   ],
+   "classes": [
+    "wide"
+   ],
+   "why": "figure at 128.00 px is off its token tiers on the wide canvas (384, 332.8, 281.6, 243.2, 204.8 px)",
+   "ruling": null,
+   "example": "registry|render_all '1925'"
+  },
+  {
+   "site": "design_cards:_ink",
+   "role": "display_m",
+   "n": 2,
+   "lines": 2,
+   "surfaces": 1,
+   "on": {
+    "frame": 2
+   },
+   "px": [
+    240.0,
+    288.0
+   ],
+   "classes": [
+    "carousel"
+   ],
+   "why": "display_m at 240.00 px is off its token tiers on the carousel canvas (61.081, 52.356 px)",
+   "ruling": null,
+   "example": "registry|render_all '“'"
+  },
+  {
+   "site": "graphics:_plan",
+   "role": "display_m",
+   "n": 2,
+   "lines": 2,
+   "surfaces": 1,
+   "on": {
+    "frame": 2
+   },
+   "px": [
+    60.0,
+    68.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "display_m at 60.00 px is off its token tiers on the tall canvas (112, 96 px)",
+   "ruling": null,
+   "example": "registry|render_all 'DERINKUYU UNDERGROUND CITY'"
+  }
+ ],
+ "ruled": [
+  {
+   "site": "cover_design:_paint",
+   "role": "display_xl",
+   "n": 55,
+   "lines": 17,
+   "surfaces": 1,
+   "on": {
+    "frame": 55
+   },
+   "px": [
+    92.0,
+    96.0,
+    100.0,
+    108.0,
+    110.0,
+    120.0
+   ],
+   "classes": [
+    "tall"
+   ],
+   "why": "display_xl at 108.00 px is off its token tiers on the tall canvas (150, 124 px)",
+   "ruling": "DEVIATIONS['Reel cover titles']: cover_design: the style's line-1 size (100-120) x lockup.line_ratio, one fallback tier x 0.8, each line at least the grid floor's size (round 8, ruling 7: px_for_cap o",
+   "example": "registry|render_all 'WHISPERING'"
+  },
+  {
+   "site": "design_cards:_ink",
+   "role": "display_l",
+   "n": 39,
+   "lines": 39,
+   "surfaces": 1,
+   "on": {
+    "frame": 39
+   },
+   "px": [
+    160.0,
+    168.0,
+    176.0
+   ],
+   "classes": [
+    "wide"
+   ],
+   "why": "display_l at 176.00 px is off its token tiers on the wide canvas (55.679, 45.996 px)",
+   "ruling": "DEVIATIONS['chapter title 16:9, one line']: design_cards.CHAPTER_WIDE_ONE",
+   "example": "registry|render_all 'THE'"
+  },
+  {
+   "site": "end_card:<listcomp>",
+   "role": "body",
+   "n": 20,
+   "lines": 10,
+   "surfaces": 1,
+   "on": {
+    "frame": 20
+   },
+   "px": [
+    58.0,
+    64.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "body at 58.00 px is off its token tiers on the tall canvas (46, 40 px)",
+   "ruling": "DEVIATIONS['end card share 9:16']: end_card.SHARE_SIZES",
+   "example": "registry|render_all 'Share'"
+  },
+  {
+   "site": "end_card:frames",
+   "role": "body",
+   "n": 20,
+   "lines": 12,
+   "surfaces": 1,
+   "on": {
+    "frame": 20
+   },
+   "px": [
+    35.0
+   ],
+   "classes": [
+    "tall"
+   ],
+   "why": "body at 35.00 px is off its token tiers on the tall canvas (46, 40 px)",
+   "ruling": "DEVIATIONS['end card share 9:16']: end_card.SHARE_SIZES",
+   "example": "registry|render_all 'F'"
+  },
+  {
+   "site": "design_cards:_ink",
+   "role": "display_xl",
+   "n": 18,
+   "lines": 18,
+   "surfaces": 1,
+   "on": {
+    "frame": 18
+   },
+   "px": [
+    160.0,
+    168.0,
+    176.0
+   ],
+   "classes": [
+    "wide"
+   ],
+   "why": "display_xl at 176.00 px is off its token tiers on the wide canvas (75.208, 63.333 px)",
+   "ruling": "DEVIATIONS['hook claim']: design_cards.HOOK_SIZES",
+   "example": "registry|render_all 'ABOUT'"
+  },
+  {
+   "site": "design_cards:_plan",
+   "role": "display_xl",
+   "n": 18,
+   "lines": 3,
+   "surfaces": 1,
+   "on": {
+    "frame": 18
+   },
+   "px": [
+    136.0
+   ],
+   "classes": [
+    "tall"
+   ],
+   "why": "display_xl at 136.00 px is off its token tiers on the tall canvas (150, 124 px)",
+   "ruling": "DEVIATIONS['hook claim']: design_cards.HOOK_SIZES",
+   "example": "registry|render_all 'ABOUT '"
+  },
+  {
+   "site": "design_cards:_plan",
+   "role": "display_l",
+   "n": 14,
+   "lines": 9,
+   "surfaces": 1,
+   "on": {
+    "frame": 14
+   },
+   "px": [
+    96.0,
+    136.0,
+    144.0,
+    168.0
+   ],
+   "classes": [
+    "tall",
+    "wide"
+   ],
+   "why": "display_l at 136.00 px is off its token tiers on the tall canvas (138, 120 px)",
+   "ruling": "DEVIATIONS['chapter title 16:9, one line']: design_cards.CHAPTER_WIDE_ONE",
+   "example": "registry|render_all 'THE EYE'"
+  },
+  {
+   "site": "youtube_thumbnail:_render",
+   "role": "figure",
+   "n": 8,
+   "lines": 4,
+   "surfaces": 1,
+   "on": {
+    "frame": 8
+   },
+   "px": [
+    150.0,
+    300.0
+   ],
+   "classes": [
+    "wide"
+   ],
+   "why": "figure at 300.00 px is off its token tiers on the wide canvas (360, 312, 264, 228, 192 px)",
+   "ruling": "DEVIATIONS['YouTube figure']: youtube_thumbnail.FIGURE_STEPS: brand_system.FIGURE_STEPS (round 8: was a fit 300 -> 160), held at the hero's feed floor; the unit at UNIT_RATIO, at least its line floor",
+   "example": "registry|render_all '25'"
+  },
+  {
+   "site": "end_card:_follow_plate",
+   "role": "body",
+   "n": 5,
+   "lines": 4,
+   "surfaces": 1,
+   "on": {
+    "frame": 5
+   },
+   "px": [
+    64.0
+   ],
+   "classes": [
+    "tall"
+   ],
+   "why": "body at 64.00 px is off its token tiers on the tall canvas (46, 40 px)",
+   "ruling": "DEVIATIONS['end card share 9:16']: end_card.SHARE_SIZES",
+   "example": "registry|render_all 'F'"
+  },
+  {
+   "site": "youtube_thumbnail:_render",
+   "role": "display_xl",
+   "n": 4,
+   "lines": 2,
+   "surfaces": 1,
+   "on": {
+    "frame": 4
+   },
+   "px": [
+    112.0,
+    152.0
+   ],
+   "classes": [
+    "wide"
+   ],
+   "why": "display_xl at 152.00 px is off its token tiers on the wide canvas (190, 160 px)",
+   "ruling": "DEVIATIONS['YouTube headline']: youtube_thumbnail: the ladder 190 / 160 held at the hero's feed floor, one line a field, else the two-line tier (round 8, ruling 7); else refused (LayoutError: nothing ",
+   "example": "registry|render_all 'SAHARA EYE'"
+  },
+  {
+   "site": "cover_design:put",
+   "role": "display_xl",
+   "n": 2,
+   "lines": 2,
+   "surfaces": 1,
+   "on": {
+    "frame": 2
+   },
+   "px": [
+    92.0,
+    104.0
+   ],
+   "classes": [
+    "tall"
+   ],
+   "why": "display_xl at 104.00 px is off its token tiers on the tall canvas (150, 124 px)",
+   "ruling": "DEVIATIONS['Reel cover titles']: cover_design: the style's line-1 size (100-120) x lockup.line_ratio, one fallback tier x 0.8, each line at least the grid floor's size (round 8, ruling 7: px_for_cap o",
+   "example": "registry|render_all 'WHISPERING DOME'"
+  },
+  {
+   "site": "end_card:loop_bridge",
+   "role": "body",
+   "n": 2,
+   "lines": 2,
+   "surfaces": 1,
+   "on": {
+    "frame": 2
+   },
+   "px": [
+    58.0
+   ],
+   "classes": [
+    "tall"
+   ],
+   "why": "body at 58.00 px is off its token tiers on the tall canvas (46, 40 px)",
+   "ruling": "DEVIATIONS['end card share 9:16']: end_card.SHARE_SIZES",
+   "example": "registry|render_all 'Share this'"
+  },
+  {
+   "site": "multi_format:_render_story_frame",
+   "role": "display_xl",
+   "n": 2,
+   "lines": 1,
+   "surfaces": 1,
+   "on": {
+    "frame": 2
+   },
+   "px": [
+    138.0
+   ],
+   "classes": [
+    "tall"
+   ],
+   "why": "display_xl at 138.00 px is off its token tiers on the tall canvas (150, 124 px)",
+   "ruling": "DEVIATIONS['Story title']: multi_format: one size per Story (story_title_px) on the tall display ladder's steps (150, 138, 124, 120, 112; round 8), one line a field down to heading.story_one_line_floo",
+   "example": "registry|render_all 'BELOW THE HILL'"
+  }
+ ],
+ "colour": [],
+ "untagged": [
+  {
+   "site": "?",
+   "n": 378,
+   "example": [
+    "registry|render_all",
+    "500 KM",
+    24.0,
+    null
+   ]
+  }
+ ],
+ "word_space": []
+}

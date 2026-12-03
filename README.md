@@ -17,7 +17,7 @@ Script (written from the fact sheet, every claim trace-checked, spoken length me
 Voice (ElevenLabs on a paid plan for real runs; Azure Speech F0 and edge-tts for dry runs only)
     │
     ▼
-Pictures (sourced photos, optional Kling motion hook, 2.5D parallax, original graphics)
+Pictures (sourced photos, optional Kling motion hook, a slow pan-and-zoom on stills, original graphics)
     │
     ▼
 Render (NVENC or x264 H.264, word-timed captions, -14 LUFS / -1.5 dBTP mastering)
@@ -32,7 +32,7 @@ Human approval (Telegram review card or CLI)
 Publishing (Upload-Post, then Instagram Graph API, then Facebook Page Reels)
     │
     ▼
-Posting slots (Reels at 12:00 and 19:00, Stories 45 min later, carousels Tue–Thu)
+Posting slots (one Reel a day, alternating between 12:00 and 19:00, `REEL_POST_TIMES`; Stories 45 min later; carousels Tue–Thu)
 ```
 
 ---
@@ -59,14 +59,14 @@ Posting slots (Reels at 12:00 and 19:00, Stories 45 min later, carousels Tue–T
 | **LLM access** | [`src/llm.py`](src/llm.py), [`src/free_llm.py`](src/free_llm.py), [`src/gemini.py`](src/gemini.py) | Claude via the Anthropic SDK (web-search research, structured output, per-task effort, model fallback chain, monthly budget) or Gemini (free engine). Vision checks fail rather than silently answering without the image. |
 | **Voiceover** | [`src/audio_engine.py`](src/audio_engine.py), [`data/voice/`](data/voice/) | The channel's own designed ElevenLabs voice ("Relic & Riddle Narrator", `eleven_v4`) with word timings. Real runs use only a provider and tier recorded as commercially licensed ([`src/voice_licence.py`](src/voice_licence.py)): ElevenLabs on one of its paid plans with an active subscription, or Azure Speech on a paid tier declared with `AZURE_SPEECH_TIER` (sources in [`docs/sources.md`](docs/sources.md), "Voice licences"); with none the run is held. `VOICE_PREFER` sets the order. Dry runs use the free Azure voice unless `--paid-voice` is given. Each real voiceover calibrates the script stage's length check to the voice's pace. |
 | **Music & sound** | [`src/music.py`](src/music.py), [`src/sound_plan.py`](src/sound_plan.py), [`src/audio_engine.py`](src/audio_engine.py) | Approved CC0/CC BY library tracks (credited in captions) or ElevenLabs Music, else a synthesized drone. A sound plan marks the narration's reveals, tension, calm and described actions; code validates it, and the bed places licensed effects (`data/sfx/`, each with rights evidence) and shapes the music's swells and dips from it. Without a model, effects fire on the words that name them. |
-| **Motion** | [`src/motion.py`](src/motion.py), [`src/parallax.py`](src/parallax.py) | Optional Kling "living photograph" hook (locked camera, subject unchanged), checked for warping (homography) and for rewritten content (per-region change); rejected clips are kept with their measurements. Otherwise local 2.5D parallax with Depth Anything V2. Off while `MEDIA_MONTHLY_BUDGET_USD=0`. |
-| **Footage** | [`src/footage.py`](src/footage.py) | Only clips the operator supplies: send the video to the bot with the caption `/footage <topic>`. Links are not downloaded. |
+| **Motion** | [`src/motion.py`](src/motion.py), [`src/parallax.py`](src/parallax.py) | Optional Kling "living photograph" hook (locked camera, subject unchanged), checked for warping (homography) and for rewritten content (per-region change); rejected clips are kept with their measurements. Otherwise a local pan-and-zoom on the still (`src/parallax.py`: a subpixel Ken Burns move; the Depth Anything V2 depth map is still computed but no longer warps the photo). Off while `MEDIA_MONTHLY_BUDGET_USD=0`. |
+| **Footage** | [`src/footage.py`](src/footage.py), [`src/archive_film.py`](src/archive_film.py) | Clips the operator supplies (send the video to the bot with the caption `/footage <topic>`; links are not downloaded), and archive film from the Internet Archive and Europeana whose own record states an open licence, held for the operator's approval. |
 | **Original graphics** | [`src/graphics.py`](src/graphics.py), [`src/graphic_match.py`](src/graphic_match.py), [`src/then_now.py`](src/then_now.py) | Stat cards, locator maps, timelines, scale comparisons, cross-sections and routes, drawn from fact-checked specs. Each one is placed on the beat that says what it shows (whole-word match on its own figures and names). |
 | **Photo pools** | [`scripts/fetch_commons_images.py`](scripts/fetch_commons_images.py), [`src/museum_sources.py`](src/museum_sources.py), [`src/image_review.py`](src/image_review.py), [`src/asset_pipeline.py`](src/asset_pipeline.py) | Up to 20 licensed photos per topic from Wikimedia Commons, The Met, NASA and Smithsonian, ranked by their public metadata (topic words, curator categories, GPS, quality grade), with per-topic namesake exclusions. A vision review keeps photos that show the topic, are usable and safe, and aren't near-duplicates, and approves a pool on merit; the operator's decision always stands. Before each run (and nightly for the next topics) an unready pool is filled and reviewed; a topic without one is skipped, not failed. |
 | **Scene planning** | [`src/scene_planner.py`](src/scene_planner.py), [`src/storyboard.py`](src/storyboard.py) | A multimodal plan picks a picture per beat. An approved storyboard is honoured line by line, matched on the narration's words. |
 | **Packaging** | [`src/visual_engine.py`](src/visual_engine.py), [`src/multi_format.py`](src/multi_format.py) | Three cover variants, Story frames with a poll card, and a 7-slide carousel. |
-| **Render & encoding** | [`src/video_composer.py`](src/video_composer.py), [`src/encoding.py`](src/encoding.py), [`src/upscale.py`](src/upscale.py) | H.264 with `libx264` (preset slow, CRF 18) on every machine for everything delivered or judged (QF-134); NVENC only for scratch previews when `VIDEO_PREVIEW_ENCODER=fastest`. Word-timed Anton captions above Meta's bottom UI zone, SRT/VTT exports, encoded-audio loudness correction, Real-ESRGAN upscaling of low-resolution stills. |
-| **Quality audit & release** | [`src/video_qa.py`](src/video_qa.py), [`src/release.py`](src/release.py) | `QualityAuditor` measures loudness, graphic/narration sync, graphic freezes, caption contrast and clearance, plus the carousel, stories, thumbnails and policy. Self-healing: scene defects a different picture fixes (graphic out of sync, looping, blank, over the captions) and the vision check's picture mismatches go back to the scene planner for one corrected render. The release gate binds the audit to the master's hash. |
+| **Render & encoding** | [`src/video_composer.py`](src/video_composer.py), [`src/encoding.py`](src/encoding.py), [`src/upscale.py`](src/upscale.py) | H.264 with `libx264` (preset slow, CRF 18) on every machine for everything delivered or judged (QF-134). Word-timed Anton captions above Meta's bottom UI zone, SRT/VTT exports, encoded-audio loudness correction, Real-ESRGAN upscaling of low-resolution stills. |
+| **Quality audit & release** | [`src/video_qa.py`](src/video_qa.py), [`src/release.py`](src/release.py) | `QualityAuditor` measures loudness, graphic/narration sync, graphic freezes, caption contrast and clearance, plus the carousel, stories, thumbnails and policy. Self-healing: scene defects a different picture fixes (graphic out of sync, looping, blank, over the captions) and the vision check's picture mismatches go back to the scene planner for up to two corrected renders (three passes). The release gate binds the audit to the master's hash. |
 | **Human approval** | [`src/telegram_bot.py`](src/telegram_bot.py), [`src/control.py`](src/control.py) | Review card with a 720p preview, covers, transcript and fact notes, with **Approve**, **Reject** and **Regenerate** buttons. Only configured approver IDs in the configured chat can act; every action is audit-logged. |
 | **Publishing & slots** | [`src/publisher.py`](src/publisher.py), [`src/post_schedule.py`](src/post_schedule.py) | Upload-Post first, then the direct Instagram Graph and Facebook Page Reels APIs. With `POST_SCHEDULING=true`, approved Reels are booked into the next free slot and posted when due, by the daemon or the bot (one process posts at a time). |
 | **Operations** | [`src/ops.py`](src/ops.py), [`src/privacy.py`](src/privacy.py), [`src/policy_watch.py`](src/policy_watch.py), [`src/maintenance.py`](src/maintenance.py) | Secret-masked console and rotating `logs/pipeline.log`, live credential probes (`health --live`), face privacy on archival imagery, heartbeat and dead-man's-switch ping, weekly Meta policy check, test-gated dependency updates. |
@@ -107,7 +107,11 @@ pip install -r requirements.txt
 
 ### 3. Optional tools
 * **Real-ESRGAN (Windows):** the portable [realesrgan-ncnn-vulkan](https://github.com/xinntao/Real-ESRGAN/releases) build in `tools/realesrgan/realesrgan-ncnn-vulkan.exe`.
-* **Depth Anything V2:** `depth_anything_v2_small.onnx` in `tools/models/`.
+* **Depth Anything V2:** `depth_anything_v2_small.onnx` in `tools/models/` (the Small checkpoint, Apache-2.0). The pan-and-zoom computes its depth map but does not use it.
+* **YuNet face detector (face blur):** opencv_zoo's `face_detection_yunet_2023mar.onnx` saved as `tools/yunet.onnx`.
+  Without it the blur falls back to the Haar cascade, logs a warning once and caches no result.
+* Every file under `tools/` is listed with its source, licence, converter and sha256 in
+  [`tools/MANIFEST.json`](tools/MANIFEST.json); licences are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 * **Map data (Natural Earth, public domain):** `tools/` is gitignored, so a fresh clone or a deploy from
   GitHub has none of these files until they are fetched. A run logs a `Map data missing` WARNING naming each
   missing required file (the country outlines, the shaded relief, the 1:10m map subunits).
@@ -203,7 +207,8 @@ When the daemon or the bot is running, approvers can work from Telegram:
 
 ## Tests
 
-1,203 tests (1,197 in the deployer's git-less, ffmpeg-only environment), all network-blocked (a test that opens a real connection fails):
+<!-- test-count -->13,432<!-- /test-count --> tests (`pytest --collect-only -q` on CI's Linux runner, where Windows-only tests are not collected; CI enforces it on the integration and baseline refs, and the lander updates it at each integration merge with
+`python scripts/test_count.py --write <shard-1 collected.txt>`), all network-blocked (a test that opens a real connection fails):
 
 ```bash
 pytest -q

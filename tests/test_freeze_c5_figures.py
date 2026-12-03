@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from src import figure_gate, figures, graphics, then_now
+from src import figure_gate, figures, graphics
 
 CORPUS = Path(__file__).resolve().parents[1] / "docs" / "reviews" / "freeze-system-2026-11-15" / "corpus"
 sys.path.insert(0, str(CORPUS))
@@ -213,24 +213,6 @@ def test_label_stack_holds_its_gap_or_says_it_cannot():
     assert graphics.label_stack([0.0, 0.0, 0.0], [50.0] * 3, 0.0, 160.0, 20.0, hold=True) is None
     tops = graphics.label_stack([0.0, 0.0, 0.0], [50.0] * 3, 0.0, 200.0, 20.0, hold=True)
     assert tops is not None and all(b - a >= 70.0 - 1e-6 for a, b in zip(tops, tops[1:]))
-
-
-def test_then_now_divider_is_hard_and_the_fade_is_short_and_clear():
-    from PIL import Image
-    w, h = 320, 180
-    a, b = Image.new("RGB", (w, h), (150, 40, 40)), Image.new("RGB", (w, h), (40, 40, 150))
-    out = then_now.join_blurred(a, b, 160.0, -40.0)
-    rule = out.getpixel((160, 90))
-    from src import brand
-    assert max(abs(rule[k] - brand.BONE[k]) for k in range(3)) <= 2      # a hard bone rule at the divider's place
-    px = [out.getpixel((x, 90)) for x in range(166, 180)]                # the join behind it blends the two photos
-    assert all(p[1] <= 45 for p in px)                                   # never bone or ink mixed over them
-    box = (20, 20, 120, 60)
-    lead = then_now.GROUP_LEAD * w
-    assert not then_now.group_clear(box, "then", 120 + lead - 2, w, h)   # hidden before the divider is that near
-    assert then_now.group_clear(box, "then", 120 + lead + 2, w, h)
-    sched = then_now.group_alpha([True] * 10 + [False] * 4 + [True] * 10)
-    assert all(v == 0 for v in sched[10:14])                             # gone while the divider is within the lead
 
 
 def test_every_axis_figure_is_drawn_or_recorded_as_yielded(records):

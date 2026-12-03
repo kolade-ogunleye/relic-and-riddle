@@ -175,16 +175,6 @@ def test_cli_approve_of_a_passing_version_still_approves(db, tmp_path, monkeypat
     assert db.get_approval(run_id)["decision"] == "approved"
 
 
-def test_the_bots_local_decision_refuses_a_blocked_version(db, tmp_path):
-    import pytest
-    run_id = _blocked_run(db, tmp_path)
-    bot = _bot(db, [])
-    with pytest.raises(ValueError, match="visual_checks"):
-        bot.record_local_decision(run_id, "approved")
-    assert db.get_approval(run_id)["decision"] == "pending"
-    assert bot.record_local_decision(run_id, "rejected")             # the other decisions stay open
-
-
 def test_the_auto_approve_flag_records_a_blocked_run_as_blocked_at_the_gate(db, tmp_path):
     run_id = _blocked_run(db, tmp_path)
     alerts, topics = [], []

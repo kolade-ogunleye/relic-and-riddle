@@ -11,9 +11,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
-import sys
 from itertools import islice
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -151,17 +149,3 @@ def test_a_still_end_screen_encodes_with_one_i_frame(tmp_path):
                             "-of", "csv=p=0", str(out)], capture_output=True, text=True, timeout=60).stdout.split()
     assert len(types) == n
     assert [i for i, t in enumerate(types) if t.startswith("I")] == [0]
-
-
-def test_the_board_encodes_the_end_screen_with_its_own_encoder(monkeypatch, tmp_path):
-    root = Path(__file__).resolve().parent.parent / "docs" / "reviews" / "freeze-system-2026-11-15"
-    if str(root) not in sys.path:
-        sys.path.insert(0, str(root))
-    import board_evidence as be
-    import board_motion as bm
-    seen = {}
-    monkeypatch.setattr(be, "guarded", lambda surface, fn, *a, **k: seen.setdefault(a[1].name, k.get("codec")))
-    bm._encode_end("es", lambda st: iter(()), {}, tmp_path / "endscreen_169__0_x.mp4", (W, H))
-    bm._encode_end("ec", lambda st: iter(()), {}, tmp_path / "endcard_916__0_x.mp4", (1080, 1920))
-    assert seen["endscreen_169__0_x.mp4"] == end_card.end_screen_encoder()
-    assert seen["endcard_916__0_x.mp4"] is None   # every other sequence: the delivery encoder, unchanged

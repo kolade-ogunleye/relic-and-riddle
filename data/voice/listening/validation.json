@@ -1,0 +1,27 @@
+{
+  "status": "valid",
+  "source_sha256": "2264cc49c2f39c4c4fc52ee4a7bec3c58726c80c5f0bad793a22172cab404fea",
+  "nine_audio_hashes_valid": true,
+  "approved_sample_hash_valid": true,
+  "plan_and_profile_hashes_valid": true,
+  "scores": {
+    "A": {
+      "warmth": 3.6666666666666665,
+      "pace": 4.333333333333333,
+      "pronunciation": 4.333333333333333
+    },
+    "B": {
+      "warmth": 4.666666666666667,
+      "pace": 4.666666666666667,
+      "pronunciation": 4.666666666666667
+    },
+    "C": {
+      "warmth": 4.333333333333333,
+      "pace": 4.333333333333333,
+      "pronunciation": 4.333333333333333
+    }
+  },
+  "selected_candidate": "B",
+  "selected_voice_id": "Lw3t0NVPjUgkx9YLkoH0",
+  "existing_narrator_retained": true
+}

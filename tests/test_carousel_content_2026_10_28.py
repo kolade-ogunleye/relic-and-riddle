@@ -294,9 +294,9 @@ def test_every_photo_that_needs_credit_is_credited_in_the_caption(topic, rotate)
     payload = dict(ROMAN, caption="Reel text\n\n📷 Images via Wikimedia Commons: Artist 1 (CC BY 4.0)")
     caption, comment = PipelineCoordinator._carousel_post(payload, slides)
     assert caption == ROMAN["carousel_caption"] + "\n\n" + "\n".join(lines) and comment == ""
-    assert PipelineCoordinator._carousel_caption(payload, slides) == caption
+    assert PipelineCoordinator._carousel_post(payload, slides)[0] == caption
     # Slides drawn before records were kept: the Reel caption's summary line, as before.
-    assert PipelineCoordinator._carousel_caption(payload) == ROMAN["carousel_caption"] + \
+    assert PipelineCoordinator._carousel_post(payload)[0] == ROMAN["carousel_caption"] + \
         "\n\n📷 Images via Wikimedia Commons: Artist 1 (CC BY 4.0)\n📷 Photos adapted: cropped, with text added."
 
 

@@ -1,0 +1,9 @@
+FAILED tests/test_captype_c8_f1.py::test_f1_the_scale_graphic_draws_the_runs_feet[9x16]
+FAILED tests/test_captype_c8_f1.py::test_f1_a_depth_rulers_and_bracket_take_the_form
+FAILED tests/test_captype_c8_f1.py::test_f1_the_scale_graphic_draws_the_runs_feet[16x9]
+FAILED tests/test_captype_c8_f1.py::test_f1_the_carousel_drawing_takes_the_form
+4 failed, 5 passed in 45.57s
+FAILED tests/test_captype_c8_f1.py::test_f1_every_render_scale_call_passes_the_narration
+1 failed, 8 passed in 43.56s
+FAILED tests/test_captype_c8_f1.py::test_f1_the_gate_parses_spelled_lengths_as_their_abbreviation
+1 failed, 1 passed in 21.07s

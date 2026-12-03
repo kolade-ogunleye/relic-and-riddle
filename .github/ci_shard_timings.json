@@ -1,6 +1,6 @@
 {
  "suite": {
-  "skipped": 410,
+  "skipped": 394,
   "runs": [
    "45334404878",
    "45357943761"
@@ -351,10 +351,6 @@
    "seconds": 0.01,
    "skipped": 0
   },
-  "tests/test_eval_harness.py": {
-   "seconds": 0.03,
-   "skipped": 0
-  },
   "tests/test_eval_prompts.py": {
    "seconds": 0.0,
    "skipped": 0
@@ -509,7 +505,7 @@
   },
   "tests/test_freeze_thennow_2026_11_04.py": {
    "seconds": 752.79,
-   "skipped": 27
+   "skipped": 12
   },
   "tests/test_gap_engine.py": {
    "seconds": 0.28,
@@ -1361,7 +1357,7 @@
   },
   "tests/test_r4_callouts_2026_11_02.py": {
    "seconds": 267.8,
-   "skipped": 1
+   "skipped": 0
   },
   "tests/test_r4_captions_2026_11_02.py": {
    "seconds": 11.07,
@@ -1631,10 +1627,6 @@
    "seconds": 0.03,
    "skipped": 0
   },
-  "tests/test_substrate_compositor.py": {
-   "seconds": 0.1,
-   "skipped": 0
-  },
   "tests/test_sys_d2_spoken_spans.py": {
    "seconds": 0.2,
    "skipped": 0
@@ -1674,10 +1666,6 @@
   "tests/test_text_crop_2026_10_28.py": {
    "seconds": 6.95,
    "skipped": 1
-  },
-  "tests/test_thennow_paper_2026_11_04.py": {
-   "seconds": 125.71,
-   "skipped": 0
   },
   "tests/test_timeline_hierarchy_2026_11_03.py": {
    "seconds": 1427.54,
@@ -2354,36 +2342,14 @@
   "tests/test_freeze_r8_rules2.py::test_a_deck_draws_every_kicker_in_one_treatment": 18.64,
   "tests/test_freeze_r8_rules2.py::test_the_committed_never_end_set_is_the_derivation": 5.31,
   "tests/test_freeze_sys_3.py::test_the_composer_records_the_loop_seams_inputs_and_the_bridge_rebuilds_from_them": 10.3,
-  "tests/test_freeze_thennow_2026_11_04.py::test_a_busy_light_map_stays_on_the_bone_path": 50.98,
-  "tests/test_freeze_thennow_2026_11_04.py::test_a_label_the_divider_crosses_is_not_drawn[16x9]": 21.09,
-  "tests/test_freeze_thennow_2026_11_04.py::test_a_label_the_divider_crosses_is_not_drawn[9x16]": 22.8,
-  "tests/test_freeze_thennow_2026_11_04.py::test_a_line_art_ground_takes_the_bone_path": 34.49,
   "tests/test_freeze_thennow_2026_11_04.py::test_a_registered_pair_keeps_one_window": 10.71,
-  "tests/test_freeze_thennow_2026_11_04.py::test_at_rest_the_now_label_stays_below_the_divider": 38.74,
-  "tests/test_freeze_thennow_2026_11_04.py::test_ink_markers_on_paper_have_no_glow_and_read_at_7[16x9]": 42.69,
-  "tests/test_freeze_thennow_2026_11_04.py::test_ink_markers_on_paper_have_no_glow_and_read_at_7[9x16]": 39.75,
-  "tests/test_freeze_thennow_2026_11_04.py::test_ink_type_is_a_design_constant_that_can_be_turned_off": 43.56,
-  "tests/test_freeze_thennow_2026_11_04.py::test_no_stepped_rectangle_round_a_label_on_a_near_white_photo[paper-16x9]": 23.98,
-  "tests/test_freeze_thennow_2026_11_04.py::test_no_stepped_rectangle_round_a_label_on_a_near_white_photo[paper-9x16]": 22.81,
-  "tests/test_freeze_thennow_2026_11_04.py::test_no_stepped_rectangle_round_a_label_on_a_near_white_photo[ramp-16x9]": 26.72,
-  "tests/test_freeze_thennow_2026_11_04.py::test_no_stepped_rectangle_round_a_label_on_a_near_white_photo[ramp-9x16]": 19.9,
-  "tests/test_freeze_thennow_2026_11_04.py::test_no_stepped_rectangle_round_a_label_on_a_near_white_photo[white-16x9]": 21.82,
-  "tests/test_freeze_thennow_2026_11_04.py::test_no_stepped_rectangle_round_a_label_on_a_near_white_photo[white-9x16]": 26.55,
   "tests/test_freeze_thennow_2026_11_04.py::test_one_pale_photo_and_one_dark_one_take_ink_and_bone": 56.28,
-  "tests/test_freeze_thennow_2026_11_04.py::test_paper_grounds_take_ink_type_with_no_glow_and_no_halo[16x9]": 23.9,
-  "tests/test_freeze_thennow_2026_11_04.py::test_paper_grounds_take_ink_type_with_no_glow_and_no_halo[9x16]": 36.81,
   "tests/test_freeze_thennow_2026_11_04.py::test_render_draws_now_or_later[years0-NOW]": 2.74,
   "tests/test_freeze_thennow_2026_11_04.py::test_render_draws_now_or_later[years1-LATER]": 4.85,
   "tests/test_freeze_thennow_2026_11_04.py::test_render_draws_now_or_later[years2-LATER]": 3.14,
   "tests/test_freeze_thennow_2026_11_04.py::test_slow_frames_are_byte_identical_with_the_blur_off": 55.24,
-  "tests/test_freeze_thennow_2026_11_04.py::test_the_916_markers_take_the_quieter_side[False-left]": 2.66,
-  "tests/test_freeze_thennow_2026_11_04.py::test_the_916_markers_take_the_quieter_side[True-right]": 2.77,
-  "tests/test_freeze_thennow_2026_11_04.py::test_the_group_schedule_on_a_render[9x16]": 2.86,
   "tests/test_freeze_thennow_2026_11_04.py::test_the_kicker_sits_tight_on_the_year[16x9]": 38.21,
   "tests/test_freeze_thennow_2026_11_04.py::test_the_kicker_sits_tight_on_the_year[9x16]": 24.34,
-  "tests/test_freeze_thennow_2026_11_04.py::test_the_panel_measured_points_no_longer_step": 18.1,
-  "tests/test_freeze_thennow_2026_11_04.py::test_the_row_under_the_divider_is_not_shaded": 24.14,
-  "tests/test_freeze_thennow_2026_11_04.py::test_then_fades_in_between_0_1_and_0_4_s": 5.24,
   "tests/test_graphics.py::test_cross_section_landscape_and_vertical": 42.86,
   "tests/test_graphics.py::test_cross_section_shows_a_level_at_the_full_depth": 11.25,
   "tests/test_graphics.py::test_stat_cards_and_scale_landscape": 91.41,
@@ -2401,7 +2367,6 @@
   "tests/test_heading_r7.py::test_the_end_screen_kicker_takes_the_one_gate[bright]": 4.42,
   "tests/test_heading_r7.py::test_the_end_screen_kicker_takes_the_one_gate[ink]": 2.34,
   "tests/test_illustration_tier_2026_11_02.py::test_the_best_passing_candidate_is_kept_and_a_line_change_invalidates_the_cache": 2.54,
-  "tests/test_illustration_tier_2026_11_02.py::test_the_cache_is_keyed_by_the_line_not_the_beat": 3.85,
   "tests/test_illustration_tier_2026_11_02.py::test_the_engraving_is_bone_on_ink_never_coloured_and_never_stretched": 3.99,
   "tests/test_integrity_gates.py::test_a_reel_counts_its_music_track_once": 2.24,
   "tests/test_landmarks_2026_11_02.py::test_an_old_payload_with_retired_keys_still_renders_its_other_graphics": 3.83,
@@ -2690,7 +2655,6 @@
   "tests/test_quality_ceiling.py::test_multi_template_carousel_generation": 14.75,
   "tests/test_r3_callouts_2026_11_02.py::test_916_leader_is_one_45_degree_run_then_a_stub_square_out_of_the_edge_centre[points1]": 2.18,
   "tests/test_r3_callouts_2026_11_02.py::test_916_leader_is_one_45_degree_run_then_a_stub_square_out_of_the_edge_centre[points2]": 4.24,
-  "tests/test_r3_callouts_2026_11_02.py::test_no_shade_when_the_halo_already_holds": 5.98,
   "tests/test_r3_callouts_2026_11_02.py::test_one_loupe_on_the_smallest_feature": 4.17,
   "tests/test_r3_callouts_2026_11_02.py::test_registration_is_measured_and_written_beside_the_clip": 2.1,
   "tests/test_r3_callouts_2026_11_02.py::test_render_records_measured_nontext_contrast": 91.02,
@@ -2766,7 +2730,6 @@
   "tests/test_r3_social_2026_11_02.py::test_the_platform_contrast_flags_are_kept_per_element_in_still_layout": 19.23,
   "tests/test_r3_social_2026_11_02.py::test_the_two_line_deck_frame_is_round_twos_frame_and_shared_by_one_and_two_line_headings[False]": 5.5,
   "tests/test_r3_social_2026_11_02.py::test_the_two_line_deck_frame_is_round_twos_frame_and_shared_by_one_and_two_line_headings[True]": 2.14,
-  "tests/test_r4_callouts_2026_11_02.py::test_a_white_pair_takes_the_held_plate_not_the_glow_band": 34.44,
   "tests/test_r4_callouts_2026_11_02.py::test_both_kickers_share_one_colour": 32.9,
   "tests/test_r4_callouts_2026_11_02.py::test_divider_and_markers_hold_still_while_the_photos_push": 33.64,
   "tests/test_r4_callouts_2026_11_02.py::test_each_label_is_recorded_on_its_worst_delivered_frame": 50.46,
@@ -3201,9 +3164,6 @@
   "tests/test_story_credits_2026_10_29.py::test_a_credit_longer_than_its_lines_is_drawn_whole_and_known_and_a_missing_glyph_is_reported": 2.57,
   "tests/test_story_credits_2026_10_29.py::test_the_sequence_records_what_it_credited_and_the_report_asserts_it": 6.82,
   "tests/test_text_crop_2026_10_28.py::test_a_found_picture_whose_crop_still_shows_text_is_set_aside": 2.18,
-  "tests/test_thennow_paper_2026_11_04.py::test_a_non_paper_render_plans_as_before": 62.43,
-  "tests/test_thennow_paper_2026_11_04.py::test_one_paper_marker_makes_the_other_kicker_bone": 32.35,
-  "tests/test_thennow_paper_2026_11_04.py::test_paper_markers_are_ink_with_no_halo_and_no_glow": 30.89,
   "tests/test_timeline_hierarchy_2026_11_03.py::test_every_set_keeps_the_hierarchy_rules[bb/babylon5]": 42.34,
   "tests/test_timeline_hierarchy_2026_11_03.py::test_every_set_keeps_the_hierarchy_rules[cr/cr10]": 15.99,
   "tests/test_timeline_hierarchy_2026_11_03.py::test_every_set_keeps_the_hierarchy_rules[cr/cr12]": 53.08,
@@ -3347,29 +3307,14 @@
   "tests/test_freeze_thennow_2026_11_04.py::test_a_real_mount_edge_into_a_sky_still_comes_off",
   "tests/test_freeze_thennow_2026_11_04.py::test_framings_without_border_or_empty_pane_are_unchanged[odessa]",
   "tests/test_freeze_thennow_2026_11_04.py::test_framings_without_border_or_empty_pane_are_unchanged[pantheon]",
-  "tests/test_freeze_thennow_2026_11_04.py::test_one_halo_for_the_pair_and_a_capped_glow[16x9]",
-  "tests/test_freeze_thennow_2026_11_04.py::test_one_halo_for_the_pair_and_a_capped_glow[9x16]",
-  "tests/test_freeze_thennow_2026_11_04.py::test_the_916_aswan_then_year_is_back_on_clean_sky",
-  "tests/test_freeze_thennow_2026_11_04.py::test_the_gate_on_the_real_runs[aswan-16x9]",
-  "tests/test_freeze_thennow_2026_11_04.py::test_the_gate_on_the_real_runs[aswan-9x16]",
-  "tests/test_freeze_thennow_2026_11_04.py::test_the_gate_on_the_real_runs[colossi-16x9]",
-  "tests/test_freeze_thennow_2026_11_04.py::test_the_gate_on_the_real_runs[colossi-9x16]",
-  "tests/test_freeze_thennow_2026_11_04.py::test_the_gate_on_the_real_runs[golgumbaz-16x9]",
-  "tests/test_freeze_thennow_2026_11_04.py::test_the_gate_on_the_real_runs[golgumbaz-9x16]",
-  "tests/test_freeze_thennow_2026_11_04.py::test_the_gate_on_the_real_runs[odessa-16x9]",
-  "tests/test_freeze_thennow_2026_11_04.py::test_the_gate_on_the_real_runs[odessa-9x16]",
-  "tests/test_freeze_thennow_2026_11_04.py::test_the_gate_on_the_real_runs[pantheon-16x9]",
-  "tests/test_freeze_thennow_2026_11_04.py::test_the_gate_on_the_real_runs[pantheon-9x16]",
   "tests/test_freeze_thennow_2026_11_04.py::test_the_gol_gumbaz_map_loses_only_its_paper_margin",
   "tests/test_freeze_thennow_2026_11_04.py::test_the_nested_pass_leaves_single_borders_alone[aswan]",
   "tests/test_freeze_thennow_2026_11_04.py::test_the_nested_pass_leaves_single_borders_alone[colossi]",
   "tests/test_freeze_thennow_2026_11_04.py::test_the_nested_pass_leaves_single_borders_alone[golgumbaz]",
   "tests/test_freeze_thennow_2026_11_04.py::test_the_nested_pass_leaves_single_borders_alone[odessa]",
   "tests/test_freeze_thennow_2026_11_04.py::test_the_nested_pass_leaves_single_borders_alone[pantheon]",
-  "tests/test_freeze_thennow_2026_11_04.py::test_the_real_aswan_diagram_is_not_paper",
   "tests/test_freeze_thennow_2026_11_04.py::test_the_real_aswan_rebate_comes_off",
   "tests/test_freeze_thennow_2026_11_04.py::test_the_real_aswan_sky_is_not_a_mount",
-  "tests/test_freeze_thennow_2026_11_04.py::test_the_real_aswan_then_on_white_sky_is_ink_again",
   "tests/test_freeze_thennow_2026_11_04.py::test_the_real_colossi_framing",
   "tests/test_geo_polylabel_2026_11_03.py::test_frame_clipped_india_pole_is_inside_the_clip",
   "tests/test_globe_relief_2026_11_03.py::test_bijapur_globe_never_on_the_home_fill",
@@ -3418,7 +3363,6 @@
   "tests/test_qf24_route_neighbours.py::test_the_morocco_route_names_algeria_on_algerian_ground",
   "tests/test_qf24_route_neighbours.py::test_the_morocco_route_names_no_neighbour_without_the_1_10m_layer[size0]",
   "tests/test_qf24_route_neighbours.py::test_the_morocco_route_names_no_neighbour_without_the_1_10m_layer[size1]",
-  "tests/test_r4_callouts_2026_11_02.py::test_16x9_then_shade_leaves_the_recent_photo_alone_on_the_split",
   "tests/test_review_once_map_labels_2026_10_29.py::test_every_map_label_is_wholly_inside_the_safe_box_on_every_frame",
   "tests/test_round10_review_2026_11_04.py::test_a_large_country_by_its_small_island_is_not_framed_as_one",
   "tests/test_round10_review_2026_11_04.py::test_a_small_island_by_other_land_is_framed_where_it_reads[barbados-16x9]",

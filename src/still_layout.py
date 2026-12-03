@@ -110,7 +110,7 @@ def problems(record: Dict[str, Any]) -> List[str]:
     return out
 
 
-TEXT_RECORDS = ("line_faults", "type_fallbacks", "heading", "lockup")
+TEXT_RECORDS = ("line_faults", "type_fallbacks", "heading", "lockup", "line_records")   # line_records: cycle 8 C4
 
 
 def text_records(layout: Layout) -> Dict[str, Any]:
@@ -139,7 +139,8 @@ def save(still: Path, layout: Layout, recipe: Dict[str, Any], attempts: int = 1)
     # freeze cycle 5 (stream PLATES): the frame's masthead decision (drawn and how, withheld and why, left off by
     # rule) is kept with the still; an undrawn masthead has no element, so its record lived only in memory
     # (and a Story frame's pointer decision, ruling 2026-11-26: withheld without a tap target, by rule)
-    for key in ("masthead", "pointer"):
+    # (layout c8, panel instrument ruling V1: the frame's layout record, the subject box and the text boxes on it)
+    for key in ("masthead", "pointer", "layout_record"):
         kept = (getattr(layout, "meta", None) or {}).get(key)
         if isinstance(kept, dict):
             entry[key] = dict(kept)
@@ -151,6 +152,10 @@ def save(still: Path, layout: Layout, recipe: Dict[str, Any], attempts: int = 1)
             data = {}
         data[still.name] = entry
         path.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+    # freeze cycle 8 round 2 (captype C4, panel ruling V1): the saved still's drawn-line blocks to the panel board's
+    # collector (line_policy.line_records), never a trial's: only a saved still publishes
+    from . import line_policy
+    line_policy.publish_lines(f"{still.parent.name}/{still.name}", layout)   # the folder tells a deck's two copies apart
     return entry
 
 

@@ -80,7 +80,8 @@ def test_every_palette_derives_a_dim_at_the_target_that_reads_apart_from_bone(na
     cfg = PALETTES[name]()
     r = brand.caption_dim_record(cfg)
     assert r["ok"] and r["dim_on_plate"] >= r["target"] and not brand.caption_dim_problems(cfg)
-    assert r["bone_over_dim"] >= brand.CAPTION_DIM_STEP_MIN and r["de_gold_dim"] >= r["de_bone_dim"]
+    assert r["bone_over_dim"] >= brand.CAPTION_DIM_STEP_MIN
+    assert r["de_gold_dim"] - r["de_bone_dim"] >= brand.CAPTION_DIM_ACCENT_MARGIN == 1.0   # round 9: a real margin
     with brand.use(cfg, validate=False):
         assert vc._col_future() == brand.ass_colour(r["rgb"])
 
@@ -99,14 +100,74 @@ def test_a_palette_whose_bone_cannot_stand_above_the_dim_is_refused():
     assert probs and "BONE" in probs[0]
 
 
-def test_an_accent_that_changes_less_than_a_plain_word_is_refused():
-    """Review fix 5 (lander ruling): dE00 GOLD-dim must be at least dE00 BONE-dim. The swapped-stone second palette
-    (a blue accent near the cool dim's lightness) is refused; its warm-stone fix and the default pass."""
-    r = brand.caption_dim_record(_second_swapped())
+def test_an_accent_that_changes_less_than_a_plain_word_is_separated_by_construction():
+    """Review fix 5 (lander ruling): dE00 GOLD-dim must be at least dE00 BONE-dim. Captype c8 round 8 (lander ruling on
+    round 6: by construction, not a refusal): the swapped-stone second palette (a blue accent near the cool dim's
+    lightness: dE00 18.5 under a plain word's 20.1 on the lightness step alone) derives its dim toward its own
+    luminance's grey by the least step that separates them, its contrast kept; the default and the warm-stone fix need
+    no step and are untouched. Round 9 (lander ruling on round 8: 0.016 dE00 was a pass by rounding): separated means
+    by CAPTION_DIM_ACCENT_MARGIN (1.0 dE00), so the least step is 0.73: (154, 157, 158), 21.50 against 20.33."""
+    cfg = _second_swapped()
+    r = brand.caption_dim_record(cfg)
+    assert r["neutral_step"] == 0.73 and r["rgb"] == (154, 157, 158)
+    assert r["de_gold_dim"] - r["de_bone_dim"] >= 1.0 and r["dim_on_plate"] >= r["target"]
+    assert r["bone_over_dim"] >= brand.CAPTION_DIM_STEP_MIN and not brand.caption_dim_problems(cfg)
+    # the least step: one step less leaves the accent nearer the dim than bone
+    base = tuple(round(b * 0.86 + p * 0.14) for b, p in zip(cfg.colour("STONE_LT"), r["plate"]))
+    grey = brand._grey_of(base)
+    prev = tuple(round(v * 0.28 + g * 0.72) for v, g in zip(base, grey))
+    assert brand.delta_e2000(cfg.colour("GOLD"), prev) < brand.delta_e2000(cfg.colour("BONE"), prev) + 1.0
+    for kept in (brand.DEFAULT_BRAND, _second()):
+        assert brand.caption_dim_record(kept)["neutral_step"] == 0.0 and not brand.caption_dim_problems(kept)
+
+
+def test_the_evidence_palettes_hold_the_accent_margin_by_construction():
+    """Captype c8 round 9 (lander ruling on round 8): in every evidence palette (render_surfaces: default, second,
+    second-colours, third) the accent changes as it is spoken by at least CAPTION_DIM_ACCENT_MARGIN (1.0 dE00) more
+    than a plain word. Fails if any palette's margin falls under 1.0, or if the construction stops reaching it."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docs/reviews/quality-fixes-2026-11/QF-35a"))
+    import render_surfaces as rs
+    cfgs = {"default": brand.DEFAULT_BRAND, "second": rs.second_brand(brand, "Montserrat"),
+            "second-colours": rs.second_brand(brand, None), "third": rs.third_brand(brand)}
+    margins = {}
+    for name, cfg in cfgs.items():
+        r = brand.caption_dim_record(cfg)
+        margins[name] = round(r["de_gold_dim"] - r["de_bone_dim"], 2)
+        assert r["dim_on_plate"] >= r["target"] and not brand.caption_dim_problems(cfg), name
+    assert min(margins.values()) >= brand.CAPTION_DIM_ACCENT_MARGIN, margins
+    assert margins == {"default": 4.82, "second": 1.1, "second-colours": 1.1, "third": 7.57}
+    # the default's dim (its caption pixels) is untouched by the margin
+    assert brand.caption_dim_record(brand.DEFAULT_BRAND)["rgb"] == (160, 154, 143)
+
+
+def test_a_margin_under_one_de00_is_refused():
+    """The margin is a gate, not a tie: a dim whose accent change beats a plain word's by under 1.0 dE00 is a
+    problem (the round-8 dim of the second palettes, 0.016, is one)."""
+    cfg = _second_swapped()
+    r = dict(brand.caption_dim_record(cfg))
+    r["rgb"] = (151, 157, 160)   # round 8's dim: 20.28 against 20.27
+    r["de_gold_dim"] = brand.delta_e2000(cfg.colour("GOLD"), r["rgb"])
+    r["de_bone_dim"] = brand.delta_e2000(cfg.colour("BONE"), r["rgb"])
+    assert 0 <= r["de_gold_dim"] - r["de_bone_dim"] < 1.0
+    import unittest.mock as um
+    with um.patch.object(brand, "caption_dim_record", return_value=r):
+        probs = brand.caption_dim_problems(cfg)
+    assert probs and "accent" in probs[0] and "1.0 more" in probs[0]
+
+
+def test_an_accent_no_grey_dim_separates_is_refused():
+    """The construction's limit: a palette whose accent no dim up to the neutral grey separates from a plain word (a
+    near-grey accent at the dim's lightness) is refused when configured, as before."""
+    grey_accent = brand.DEFAULT_BRAND.derive("Grey accent", palette={"GOLD": (176, 170, 160)})
+    r = brand.caption_dim_record(grey_accent)
     assert r["de_gold_dim"] < r["de_bone_dim"]
-    probs = brand.caption_dim_problems(_second_swapped())
+    probs = brand.caption_dim_problems(grey_accent)
     assert probs and "accent" in probs[0] and "dE00" in probs[0]
-    assert not brand.caption_dim_problems(_second()) and not brand.caption_dim_problems(brand.DEFAULT_BRAND)
+    with pytest.raises(brand.BrandRefused, match="caption dim"):
+        brand.configure(grey_accent)
+    assert brand._active is brand.DEFAULT_BRAND
     assert round(brand.delta_e2000((243, 237, 226), (160, 154, 143)), 1) == 21.1
 
 

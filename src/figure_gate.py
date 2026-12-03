@@ -734,8 +734,26 @@ def _row_role(text: str, operands: Sequence[Mapping[str, Any]]) -> str | None:
 
 
 HEDGE_RE = r"(?:about|nearly|approximately|roughly|around|almost|over|under|up to)"
-QUANTITY = re.compile(rf"(?:\b({HEDGE_RE})\s+)?(?<![\w.])(\d[\d,]*(?:\.\d+)?)(?:\s*(m|ft|in)\b(?:\s+(\d+)\s*in\b)?)?",
-                      re.IGNORECASE)
+# Freeze cycle 8, captype F1 (the scale graphic draws the run's unit form, "ABOUT 138 FEET LONG"): a length unit is
+# read in every form the run may draw it, abbreviated or spelled (_length_word maps each to m / ft / in), so a spelled
+# unit is judged exactly as its abbreviation is; no rule changes, only what the reader recognises as that unit.
+_LENGTH_UNIT = r"meters?|metres?|feet|foot|inch(?:es)?|ft|in|m"
+_INCH_UNIT = r"in|inch(?:es)?"
+QUANTITY = re.compile(rf"(?:\b({HEDGE_RE})\s+)?(?<![\w.])(\d[\d,]*(?:\.\d+)?)(?:\s*({_LENGTH_UNIT})\b"
+                      rf"(?:\s+(\d+)\s*(?:{_INCH_UNIT})\b)?)?", re.IGNORECASE)
+
+
+def _length_word(unit: str) -> str:
+    """A drawn length unit in any form as its abbreviation: "FEET" / "foot" -> "ft", "METRES" -> "m", "INCHES" -> "in"
+    ("" for none)."""
+    u = (unit or "").lower()
+    if not u:
+        return ""
+    if u in ("ft", "feet", "foot"):
+        return "ft"
+    if u.startswith("in"):
+        return "in"
+    return "m"
 
 
 def drawn_quantities(text: str) -> list[tuple[float, bool, str, str]]:
@@ -744,7 +762,7 @@ def drawn_quantities(text: str) -> list[tuple[float, bool, str, str]]:
     out = []
     for m in QUANTITY.finditer(text):
         v = float(m.group(2).replace(",", ""))
-        unit_ = (m.group(3) or "").lower()
+        unit_ = _length_word(m.group(3) or "")
         if unit_ == "ft" and m.group(4):
             v += int(m.group(4)) / 12
         elif unit_ == "in":
@@ -791,7 +809,7 @@ def landmark_faults(text: str, ref: Mapping[str, Any] | None) -> list[str]:
 
 def _last_place(raw: str) -> float:
     """The last place of a drawn figure: a feet-and-inches one is an inch (1/12 ft); else its decimals."""
-    if re.search(r"\d\s*in\b", raw, re.IGNORECASE):
+    if re.search(rf"\d\s*(?:{_INCH_UNIT})\b", raw, re.IGNORECASE):
         return 1 / 12
     m = re.search(r"\d[\d,]*(?:\.(\d+))?", raw)
     return 10 ** -len((m.group(1) or "") if m else "")
@@ -802,10 +820,10 @@ def drawn_numbers(text: str) -> list[float]:
     parenthesis are numbers too (nothing is exempt)."""
     out: list[float] = []
     rest = text
-    for m in list(re.finditer(r"(\d[\d,]*)\s*ft\s+(\d+)\s*in\b", text, re.IGNORECASE))[::-1]:
+    for m in list(re.finditer(rf"(\d[\d,]*)\s*(?:ft|feet|foot)\s+(\d+)\s*(?:{_INCH_UNIT})\b", text, re.IGNORECASE))[::-1]:
         out.append(int(m.group(1).replace(",", "")) + int(m.group(2)) / 12)
         rest = rest[:m.start()] + " " + rest[m.end():]
-    for m in list(re.finditer(r"(?<![\w.])(\d+)\s*in\b", rest, re.IGNORECASE))[::-1]:   # inches alone, in feet
+    for m in list(re.finditer(rf"(?<![\w.])(\d+)\s*(?:{_INCH_UNIT})\b", rest, re.IGNORECASE))[::-1]:   # inches alone
         out.append(int(m.group(1)) / 12)
         rest = rest[:m.start()] + " " + rest[m.end():]
     out += [float(m.group(0).replace(",", "")) for m in re.finditer(r"(?<![\w.])\d[\d,]*(?:\.\d+)?", rest)]

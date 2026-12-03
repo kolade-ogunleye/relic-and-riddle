@@ -4,11 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-
 
 
 # ------------------------------------------------------------------ SYS-A-3: the subject box
@@ -52,23 +50,6 @@ def test_hero_window_holds_no_topic_list():
     fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "subject_box")
     words = {c.value.lower() for c in ast.walk(fn) if isinstance(c, ast.Constant) and isinstance(c.value, str)}
     assert not words & {"memnon", "colossi", "richat", "nazca", "aswan", "roman"}
-
-
-@pytest.mark.parametrize("where", ["left", "middle", "right"])
-def test_then_now_markers_keep_off_a_known_subject(where):
-    from src import then_now
-    sides = ("left", "centre:300", "centre:540", "centre:780", "right")
-    pos = {"left": 0, "middle": 2, "right": 4}[where]
-    shares = {s: (0.9 if i == pos else 0.0) for i, s in enumerate(sides)}
-    sums = {s: 1.0 for s in sides}
-    side = then_now.subject_side(shares, sums)
-    assert shares[side] == 0.0
-    if where != "left":
-        assert side == "left"                 # left stays the default on a tie
-    # the edge sum second: among the subject-free sides the quietest (by the margin) wins
-    sums2 = dict(sums, right=0.1)
-    if where != "right":
-        assert then_now.subject_side(shares, sums2) == "right"
 
 
 def test_the_subject_mask_follows_the_photo_through_frame_pair(tmp_path):

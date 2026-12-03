@@ -20,6 +20,7 @@ from PIL import Image
 
 from src import brand, brand_system, config, then_now
 
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "docs/reviews/freeze-system-2026-11-15/corpus"))
 FPS = config.VIDEO_FPS
@@ -115,44 +116,6 @@ def _encoded(tmp_path, old, new, size, years=(1876, 2011)):
     raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(clip), "-f", "rawvideo", "-pix_fmt", "gray", "-"],
                          capture_output=True, check=True).stdout
     return np.frombuffer(raw, np.uint8).reshape(-1, h, w), meta
-
-
-@pytest.mark.parametrize("size", [TALL, WIDE])
-def test_the_encoded_reveal_is_monotonic_and_the_markers_stay(tmp_path, size):
-    """At the encoded-clip level (then_now._encode, the production encoder): the divider found on every decoded frame
-    never moves back nor passes the split; each marker, once fully in, stays (its plate's pixels against the last
-    frame); no frame steps the mean luma by more than the system's per-frame limit. The corpus script
-    (thennow_t1_motion.py) applies the same measure to every dev pair; it FAILS at the cycle-5 base (the divider 384
-    px past the split on 9:16, the THEN marker gone 1.4-2 s)."""
-    import thennow_t1_motion as t1
-    old, new = _pair_for(tmp_path, size)                # the pair production draws (source() -> register())
-    fr, meta = _encoded(tmp_path, old, new, size)
-    w, h = size
-    axis = 0 if w > h else 1
-    edge, split = max(w, h), then_now._split_at(w, h)
-    last = fr[-1]
-    bone = float(np.median(last[split - 2:split + 3, :] if axis == 1 else last[:, split - 2:split + 3]))
-    pos = []
-    for f in fr:
-        p = t1.find_divider(f, axis, bone)
-        pos.append(float(edge) if p is None and not pos else (pos[-1] if p is None else float(p)))
-    assert max(b - a for a, b in zip(pos, pos[1:])) <= t1.TOL_BACK
-    assert min(pos) >= split - t1.TOL_PAST and abs(pos[-1] - split) <= 2
-    plan = [then_now.divider_at(i / FPS, w, h, then_now.then_text(1876)) for i in range(len(fr))]
-    for which in ("then", "now"):
-        sched = meta["schedule"][which]
-        ok, why = t1.monotone_in(sched, 1e-9, 0.999, 0.999)
-        assert ok, (which, why)
-        zero = [i for i, a in enumerate(sched) if a <= 0]
-        box = meta["groups"][which]
-        lo = box[0] if axis == 0 else box[1]
-        bare = zero[0] if which == "then" else [i for i in zero if plan[i] <= lo][-1]
-        pres = t1.presence(fr, box, bare, len(fr) - 1)
-        ok, why = t1.monotone_in(pres[bare:], t1.IN_STEP, t1.IN_FULL, t1.IN_KEEP)
-        assert ok, (which, why)
-    mad = [float(np.abs(fr[i].astype(np.int16) - fr[i - 1].astype(np.int16)).mean()) for i in range(1, len(fr))]
-    from src import end_card
-    assert max(mad) <= end_card.DIM_STEP_MAX
 
 
 # ---------------------------------------------------------------------- T2: what production draws (review round 1)
@@ -255,42 +218,6 @@ def _plan_only(monkeypatch, tmp_path, old, new, size, years=(1876, 2011)):
     return dict(then_now.last_meta)
 
 
-@pytest.mark.parametrize("size", [TALL, WIDE])
-def test_each_year_plate_takes_its_own_panels_calmest_place(monkeypatch, tmp_path, size):
-    """Lander ruling 2026-11-27 (T2a): a year plate sits in its panel's calmest documented place, the same rule on
-    both formats. Here the THEN photograph is busy where the NOW one is calm and the reverse: T10's one side for
-    both markers (cycle-5 base) put one of them on the busy ground."""
-    w, h = size
-    if w > h:     # THEN busy by the divider (its right), NOW busy at its outer edge (its right)
-        old = _photo(tmp_path / "t.png", 1920, 1080, [(0.25, 0.1, 0.5, 0.6)], seed=11)
-        new = _photo(tmp_path / "n.png", 1700, 1080, [(0.72, 0.1, 0.97, 0.6)], seed=12)
-    else:         # THEN busy at its left, NOW busy at its right
-        old = _photo(tmp_path / "t.png", 1500, 1100, [(0.04, 0.1, 0.5, 0.9)], seed=11)
-        new = _photo(tmp_path / "n.png", 1300, 1100, [(0.5, 0.1, 0.96, 0.9)], seed=12)
-    meta = _plan_only(monkeypatch, tmp_path, old, new, size)
-    side = meta["side"]
-    for which in ("then", "now"):
-        d = side[which]["detail"]
-        got = d[side[which]["side"]]
-        assert got <= min(d.values()) / (1 - then_now.SIDE_MARGIN) + 1e-6, (which, side[which])
-        default = side["candidates"][0]
-        assert side[which]["side"] == default or got <= (1 - then_now.SIDE_MARGIN) * d[default] + 1e-6
-    if w > h:
-        assert side["then"]["side"] == "outer" and side["now"]["side"] == "inner"
-    else:
-        assert side["then"]["side"] != "left" and side["now"]["side"] == "left"
-
-
-def test_ground_detail_reads_structure_not_tone():
-    flat_dark = Image.new("RGB", (300, 200), (30, 30, 30))
-    flat_light = Image.new("RGB", (300, 200), (230, 230, 230))
-    rng = np.random.default_rng(0)
-    busy = Image.fromarray(rng.integers(0, 255, (200, 300, 3), dtype=np.uint8))
-    box = (20, 20, 280, 180)
-    assert then_now.ground_detail(flat_dark, box) == 0 == then_now.ground_detail(flat_light, box)
-    assert then_now.ground_detail(busy, box) > 5
-
-
 # The real dev pairs (Memnon, Roman, every then_k x now_k_j, both formats) are measured by the corpus scripts
 # docs/reviews/freeze-system-2026-11-15/corpus/thennow_t1_motion.py and thennow_t2_layout.py (CI has no dev runs).
 
@@ -309,60 +236,6 @@ def _palette(name: str):
 def default_brand_after():
     yield
     brand.configure(None)
-
-
-@pytest.mark.parametrize("size", [TALL, WIDE])
-def test_the_place_is_the_same_in_every_palette_and_every_plate_holds_contrast_high(
-        monkeypatch, tmp_path, size, default_brand_after):
-    """B3: the place is chosen on the photographs' own pixels (no divider, INK or plate in a candidate box), so it is
-    the same in the three palettes. B2: each plate's text holds contrast.high (7.0) through its tiers (held, then
-    opaque INK); the second palettes' held plates read 5.99-6.25 at the cycle-6 first tip."""
-    old, new = _pair_for(tmp_path, size)
-    sides, worst = {}, {}
-    for pal in PALETTES:
-        _palette(pal)
-        meta = _plan_only(monkeypatch, tmp_path, old, new, size)
-        sides[pal] = (meta["side"]["then"]["side"], meta["side"]["now"]["side"])
-        for w in ("then", "now"):
-            t = meta["side"][w]["tier"]
-            assert t["contrast"] is not None and t["contrast"] >= brand_system.tok("contrast.high") - 1e-9, (pal, w, t)
-            worst[pal, w] = t
-    assert len(set(sides.values())) == 1, sides
-
-
-def test_a_held_plate_under_the_margin_goes_opaque(monkeypatch, tmp_path, default_brand_after):
-    """B2's tier: on a bright ground the held plate (plate.held 0.875) lets light through; under contrast.high plus
-    the re-encode margin it is drawn opaque INK, and its text then reads its fill against INK."""
-    _palette("second-colours")     # its gold on the held plate read 6.19-6.25 over these grounds at the first tip
-    old, new = _pair_for(tmp_path, WIDE)
-    meta = _plan_only(monkeypatch, tmp_path, old, new, WIDE)
-    tiers = {w: meta["side"][w]["tier"] for w in ("then", "now")}
-    assert any(t["tier"] == "opaque" for t in tiers.values()), tiers
-    for t in tiers.values():
-        assert t["contrast"] >= brand_system.tok("contrast.high") - 1e-9
-        if t["tier"] == "opaque":
-            assert t["held_contrast"] < brand_system.tok("contrast.high") + then_now.HIGH_MARGIN
-
-
-@pytest.mark.parametrize("size", [TALL, WIDE])
-def test_the_now_marker_enters_on_the_tokens_after_the_landing(monkeypatch, tmp_path, size):
-    """D5: the NOW marker enters over thennow.marker_in on ease_out, never before the divider has landed, on every
-    placement (16:9 "outer" showed at 2.3 s while the divider landed at 3.07 s)."""
-    if size == WIDE:   # NOW busy against the divider, calm at its outer edge: it takes "outer"
-        old = _photo(tmp_path / "t.png", 1920, 1080, [(0.05, 0.1, 0.3, 0.6)], seed=41)
-        new = _photo(tmp_path / "n.png", 1920, 1080, [(0.5, 0.1, 0.72, 0.6)], seed=42)
-        old, new = _registered(tmp_path, old, new)
-    else:
-        old, new = _pair_for(tmp_path, size)
-    meta = _plan_only(monkeypatch, tmp_path, old, new, size)
-    if size == WIDE:
-        assert meta["side"]["now"]["side"] == "outer"
-    t1 = then_now.wipe_window(*size, then_now.then_text(1876))[1]
-    reveal = brand_system.tok("thennow.marker_in")
-    from src.brand_system import ease_out
-    for i, a in enumerate(meta["schedule"]["now"]):
-        t = i / FPS
-        assert a == pytest.approx(0.0 if t < t1 - 1e-9 else ease_out((t - t1) / reveal), abs=1e-4), (i, a)
 
 
 def test_the_split_reads_both_markers_at_both_ends_of_the_wipe_range():
@@ -413,23 +286,6 @@ def test_a_searched_subject_with_no_passing_window_is_unfit_not_drawn(tmp_path):
     assert info["window"] == "none (unfit)" and "none of the searched windows" in info["unfit"]
     with pytest.raises(then_now.Unfit):
         then_now.render(reg[0], 1876, reg[1], 2011, tmp_path / "x.mp4", *TALL)
-
-
-def test_the_drawn_marker_entry_follows_marker_in_not_motion_reveal(monkeypatch, tmp_path, default_brand_after):
-    """G1(b): under a brand whose thennow.marker_in differs from motion.reveal, the drawn schedule's THEN entry and
-    NOW entry (from the landing) run over marker_in."""
-    from src.brand_system import ease_out
-    old, new = _pair_for(tmp_path, TALL)
-    brand.configure(brand.DEFAULT_BRAND.derive("entry", system={"thennow.marker_in": 0.25, "motion.reveal": 0.7}))
-    meta = _plan_only(monkeypatch, tmp_path, old, new, TALL)
-    m = 0.25
-    then_s, now_s = meta["schedule"]["then"], meta["schedule"]["now"]
-    for i in range(0, 12):
-        assert then_s[i] == pytest.approx(ease_out(i / FPS / m), abs=1e-4), i
-    t1 = then_now.wipe_window(*TALL, then_now.then_text(1876))[1]
-    k = next(i for i in range(len(now_s)) if i / FPS >= t1 - 1e-9)
-    for i in range(k, k + 12):
-        assert now_s[i] == pytest.approx(ease_out((i / FPS - t1) / m), abs=1e-4), i
 
 
 def test_the_central_half_keep_is_one_token_for_both_formats(tmp_path, default_brand_after):

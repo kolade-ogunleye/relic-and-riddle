@@ -164,8 +164,9 @@ def test_a_kicker_on_a_bright_ground_takes_ink_type_or_the_plate_with_its_rule(b
 
 
 # The guard: every overlay-label renderer plans through typography.plan_label and none keeps a halo exception.
-OVERLAY_LABEL_RENDERERS = [end_card._follow_plate, end_card.frames, multi_format.plan_kicker, graphics.place_plate_set,
-                           then_now.render]
+# restated 2026-12-01 (layout c8 r8, lander ruling on round 7): then_now.render sets its markers on the divider
+# band's INK by construction (no overlay label to plan); its guards are tests/test_layout_c8_r7.py and _r8.py
+OVERLAY_LABEL_RENDERERS = [end_card._follow_plate, end_card.frames, multi_format.plan_kicker, graphics.place_plate_set]
 RETIRED = ("LOOP_FOLLOW_HALO", "HALO_EXCEPTION_CAP", "KICKER_HALO", "GLOW_HALO_CAP", "band_mask(", "_marker_plate(")
 
 
@@ -221,7 +222,8 @@ def test_then_and_now_uses_the_system_kicker_and_a_gold_figure_year():
             assert rule[2] < words[0] and abs((words[0] - rule[2] - 1) - gap) <= 2      # the dash leads its words
             assert words[1] <= (rule[1] + rule[3]) / 2 <= words[3]                       # at mid-cap
     src = inspect.getsource(then_now.render)
-    assert 'colour_of("figure.colour")' in src and 'colour_of("kicker.colour")' in src
+    # restated 2026-12-01 (layout c8 r8): the band renderer reads both tokens in one loop
+    assert '"figure.colour"' in src and '"kicker.colour"' in src and "colour_of(token)" in src
 
 
 def test_the_number_cards_prefix_is_the_system_kicker_led_by_its_dash():

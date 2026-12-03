@@ -122,9 +122,16 @@ def test_home_relief_is_quiet_and_its_coast_has_no_teal(tmp_path, monkeypatch, c
     inner = cv2.erode(hm.astype(np.uint8), np.ones((15, 15), np.uint8)).astype(bool)
     arr = np.asarray(st["frames"][-1]).astype(np.float32)
     words = np.zeros(inner.shape, bool)
+    # ci1 merge (2026-12-03), restated per RULINGS-maps16-c8 (round 5v: a held plate is an opaque known ground, drawn
+    # on purpose, and the measures exclude plates; round 7c F2: a plate is counted as DRAWN, plate + ring). Since
+    # maps16 c8 (plate_ring_extra) a held plate reaches held_plate_reach (33 px at 1920) past its ink, past the old
+    # 30 px: Bijapur's place plate (luma 32) left its 2-3 px edge inside this measure (1,412 of the 1,516 measured px
+    # under luma 120), std 9.95; with the words excluded as drawn, std 6.51 on 404,974 px. The relief gate
+    # (std <= 9) and the teal gate are unchanged.
     for _n, p in st["plates"]:
         x0, y0, x1, y1 = p.box
-        words[max(0, y0 - 30):y1 + 30, max(0, x0 - 30):x1 + 30] = True
+        r = max(30, math.ceil(graphics.held_plate_reach(y1 - y0, 1920)))
+        words[max(0, y0 - r):y1 + r, max(0, x0 - r):x1 + r] = True
     pin = lay["anchor"]
     words[int(pin[1]) - 120:int(pin[1]) + 40, int(pin[0]) - 60:int(pin[0]) + 60] = True
     sel = inner & ~words

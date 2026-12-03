@@ -333,7 +333,10 @@ def test_the_committed_timings_cover_the_suite_and_its_skip_baseline():
     # test_round15_review_2026_11_05.py's home sweep ([NOTSET-16x9], [NOTSET-9x16]: without the data the sweep has
     # no cases; with it, they are real ids that run) = 31, which is also ci1 run 46871294970's 48 skips less the 17
     # of tests deleted on int6 (layout r8: then-and-now place search 16; LF1: test_freeze_board_c3 1). What is left
-    # needs dev runs, photos, UNESCO downloads or the depth model. Re-measured on the merge's own CI run.
+    # needs dev runs, photos, UNESCO downloads or the depth model. Re-measured on the merge's own CI run 47213321393
+    # (2026-12-03, 14,012 ids, map data present): 31 skips (real run inputs 12, UNESCO 8, dev photo 3, dev social
+    # or runs 3, run photo 2, depth model 1, capsule 1, verified script 1), none over baseline in verify; the
+    # timings below are that run's ci-shard-timings artifact.
     assert cs.load_suite_baseline(TIMINGS) == 31
     files = data["files"]
     assert len(files) >= 380 and all(f.startswith("tests/") and f.endswith(".py") for f in files)

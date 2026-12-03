@@ -185,3 +185,42 @@ def test_a_neighbour_that_is_gone_says_so_and_shows_the_list(db, monkeypatch):
     answers = [d["text"] for m, d in fake.calls if m == "answerCallbackQuery"]
     assert answers[-1] == "That item has gone."
     assert n.view(db)["item"] is None and n._heading(a) in fake.messages[101]["text"]
+
+
+# ------------------------------------------------------------------ review S3-1: the list changed while the page was open
+def test_dismiss_returns_to_the_page_that_holds_the_item_when_it_closes(db, monkeypatch):
+    """Opened on page 1 as item 5; a new Needs you item arrives (it is now item 6, on page 2); Dismiss lands on page 2,
+    not on the page stored when it was opened."""
+    bot, fake = make_bot(db, monkeypatch)
+    n = notes()
+    items = post(db, needs=3, info=4)
+    bot.layout.ensure()
+    fifth = items[4]
+    tap(bot, f"n:{fifth['id']}")
+    assert n.view(db)["from"] == 1
+    n.post(db, n.NEEDS, "new", "A new one", "Something else to act on.", emoji="❌", now=T0 + 500)
+    bot.layout.redraw()   # the renderer draws the open page with the new item counted (as its tick does), so the
+    #                       new-Needs-you jump to page 1 is not what decides the page here
+    assert n.page_of(n.open_items(db), fifth["id"], NOW) == 2
+    tap(bot, f"n:{fifth['id']}:x")
+    assert n.get(db, fifth["id"])["state"] == n.DISMISSED
+    assert n.view(db)["page"] == 2 and n.view(db)["item"] is None
+    assert "Page 2 of 2" in fake.messages[101]["text"]
+
+
+def test_a_done_action_returns_to_the_page_that_holds_the_item_when_it_closes(db, monkeypatch):
+    bot, fake = make_bot(db, monkeypatch)
+    n = notes()
+    items = post(db, needs=3, info=4)
+    bot.layout.ensure()
+    third = items[2]                                # the oldest Needs you: page 1, item 3
+    tap(bot, f"n:{third['id']}")
+    for k in range(3):                              # three newer Needs you push it to item 6, page 2
+        n.post(db, n.NEEDS, f"new{k}", f"New {k}", "Something else.", emoji="❌", now=T0 + 500 + k)
+    bot.layout.redraw()   # the renderer draws the open page with the new item counted (as its tick does), so the
+    #                       new-Needs-you jump to page 1 is not what decides the page here
+    monkeypatch.setattr(bot, "_dispatch_in_dashboard", lambda *a, **k: None)
+    monkeypatch.setattr(bot, "_item_action_done", lambda kind, target: True)
+    tap(bot, f"n:{third['id']}:{n.action_ref(third['actions'][0])}", lambda *a: "")
+    assert n.get(db, third["id"])["state"] == n.HANDLED
+    assert n.view(db)["page"] == 2 and n.view(db)["item"] is None

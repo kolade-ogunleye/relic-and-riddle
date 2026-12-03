@@ -11,7 +11,7 @@ Operator-approved changes to the pinned panel's opened-item page (`src/notificat
 
 ## How these were made
 
-`render_ev.py` (this folder) posts 1, 2, 3 and 7 open items into a fresh database and draws each item page with
+`render_ev.py` (this folder) posts 1, 2, 3 and 7 open items into a fresh database in a temporary folder and draws each item page with
 `notifications.render`, run from the repository root before (integration tip `1cd045e1`) and after the change.
 The item titles are the panel's own kinds (release gate, timed-out review, failed run, posted, backup); no run
 data is involved. A `<tg-time>` entity's fallback text is shown as `HH:MM` (the clock depends on the zone).
@@ -22,7 +22,7 @@ reached from item 5 on page 1.
 
 ## Revert table
 
-Each change reverted alone, then `tests/test_qf153_item_nav_2026_12_03.py` run (15 tests, all pass unreverted):
+Each change reverted alone, then `tests/test_qf153_item_nav_2026_12_03.py` run (17 tests, all pass unreverted):
 
 | Reverted | Result | Failing tests |
 |---|---|---|
@@ -32,6 +32,12 @@ Each change reverted alone, then `tests/test_qf153_item_nav_2026_12_03.py` run (
 | B3: arrows within the section only | 6 failed | first_middle_and_last_of_three, two_items…, arrows_follow_the_list_order…, back_opens_the_page…, stepping_from_the_fifth…, a_neighbour_that_closed… |
 | B4: ⏭ added on items | 5 failed | no_arrow_in_an_action_row_and_no_skip_arrows, first_middle_and_last_of_three, two_items…, arrows_follow_the_list_order…, back_opens_the_page… |
 | B5: a step keeps the old page in the view (handler) | 1 failed | stepping_from_the_fifth_to_the_sixth_by_tap_and_back_goes_to_page_two |
+| S3-1a (fix round): Dismiss returns to the page stored at opening | 1 failed | dismiss_returns_to_the_page_that_holds_the_item_when_it_closes |
+| S3-1b (fix round): a done action returns to the page stored at opening | 1 failed | a_done_action_returns_to_the_page_that_holds_the_item_when_it_closes |
+
+Fix round (review S3-1): Dismiss and a done action take the page that holds the item just before it closes
+(`_item_home`), so an item pushed to page 2 by a new Needs you item while its page was open returns to page 2.
+`render_ev.py` removes its temporary folders (S3-3).
 
 ## Before
 

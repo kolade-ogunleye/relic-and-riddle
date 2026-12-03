@@ -19,7 +19,12 @@ ITEMS = [  # (section, key, title, body, emoji, actions)
 T0, NOW = 1_000_000.0, 1_000_000.0 + 600
 
 def show(count, which):
-    tmp = Path(tempfile.mkdtemp())
+    """One scenario in its own temporary folder, removed when it is drawn."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        return _show(count, which, Path(folder))
+
+
+def _show(count, which, tmp):
     bank = tmp / "bank.json"; bank.write_text(json.dumps({"topics": []}), encoding="utf-8")
     db = PipelineDatabase(db_path=tmp / "t.db", topic_bank_file=bank)
     for k, (sec, key, title, body, emoji, acts) in enumerate(ITEMS[:count]):

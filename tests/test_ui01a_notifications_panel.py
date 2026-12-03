@@ -190,7 +190,9 @@ def test_an_item_page_has_its_actions_dismiss_and_back_to_the_list(db):
     item = n.open_items(db)[0]
     n.set_view(db, 1, item["id"], 1, tapped=1_000_000.0)
     text, rows = n.render(db, now=1_000_010.0)
-    assert "<i>Needs you · 1 of 1</i>" in text and "⏰ <b>Review timed out</b>" in text
+    # 2026-12-03 (QF-153): the "Needs you · 1 of 1" line under the header is gone (operator-approved); the page
+    # is the header, a blank line, then the item
+    assert text.startswith("🔔 <b>1 needs you</b>\n\n⏰ <b>Review timed out</b>") and " of 1" not in text
     assert [b["text"] for b in rows[0]] == ["Resend for review", "Dismiss"]
     ref = n.action_ref({"callback_data": "resend:4"})
     assert rows[0][0]["callback_data"] == f"n:{item['id']}:{ref}" and rows[0][1]["callback_data"] == f"n:{item['id']}:x"
@@ -421,7 +423,8 @@ def test_taps_open_an_item_dismiss_it_turn_pages_and_undo_dismiss_all(db, monkey
     n = notes()
     first = n.open_items(db)[0]
     tap(bot, f"n:{first['id']}")
-    assert "Needs you · 1 of 1" in fake.messages[101]["text"]
+    # 2026-12-03 (QF-153): the item page no longer has the "Needs you · 1 of 1" line; it shows the item
+    assert f"<b>{first['title']}</b>" in fake.messages[101]["text"] and " of 1" not in fake.messages[101]["text"]
     tap(bot, f"n:{first['id']}:x")
     assert n.get(db, first["id"])["state"] == "dismissed"
     answers = [d["text"] for m, d in fake.calls if m == "answerCallbackQuery"]

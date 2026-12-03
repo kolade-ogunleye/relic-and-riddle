@@ -3974,8 +3974,10 @@ class TelegramApprovalBot:
             if not item:
                 answer = "That item has gone."
                 notes.set_view(self.db, 1)
-            elif not verb:
-                notes.set_view(self.db, came_from, item["id"], came_from)
+            elif not verb:   # from the list, or a ◀/▶ step (QF-153): the page that holds the item is where it returns
+                home = notes.page_of(notes.open_items(self.db), item["id"], time.time(),
+                                     getattr(self.layout, "_run_key", None)) or came_from
+                notes.set_view(self.db, home, item["id"], home)
             elif item["state"] != notes.OPEN:
                 # UI-01g: the toast says what the item's page says (an info item that left by its time moved to
                 # Notices; it was not "dealt with")

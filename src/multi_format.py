@@ -3516,6 +3516,7 @@ class MultiFormatGenerator:
     ZONE_MIN = 420           # design px: the shortest photo zone the fallback may leave
     ZONE_STEP = 135          # design px: the band's second position, this far under the first (two band tops, CD3)
     HELD_FADE = 90           # design px over the photo zone's foot the held subject keeps clear of (the band's fade)
+    VISIBLE_TIE = 0.02       # captype c8 M2-c: photo-zone constructions within 2 points of the best visible fraction tie
     # Layout c8 round 8 (lander ruling on round 7, Gol Gumbaz 1793278143 s02): the archetypes whose stack lies outside
     # the content slides' shared kicker and heading lines, so it takes its own scale ladder down to clear the band
     # edge before the zone is shrunk (the closing question, and the figure slide's bottom-aligned figure lockup).
@@ -3646,9 +3647,13 @@ class MultiFormatGenerator:
             # the band's fade). Captype c8 M2-a (lander ruling on review m1 S2-1, subject visibility above one
             # system): ranked by the region's VISIBLE FRACTION first (held_visible: its share left in keep), then by
             # its clipped area; a crop that loses visible subject never wins on area (Gol Gumbaz IG s02 at foot 811:
-            # "full" filled keep with 24.8 % of the region against "zone"'s 93.7 %). A tie keeps "zone". Recorded.
+            # "full" filled keep with 24.8 % of the region against "zone"'s 93.7 %). Captype c8 M2-c (lander ruling
+            # on the M2 hand-back): the visible fraction ranks in a TIE BAND, not as a strict key. Every construction
+            # within VISIBLE_TIE of the best one's visible fraction is tied on visibility, and among the tied the int6
+            # rule decides (the larger clipped area; equal area keeps "zone"). A strict key had flipped 38 of 50
+            # windows on differences of a point or less. Recorded.
             keep = (0, k_top, cw, max(k_top + 1, ph - px(self.HELD_FADE)))
-            tried, held, best = [], None, None
+            tried, cands, held = [], [], None
             for name, cover in (("zone", (cw, ph + px(150) - p_top)), ("full", (cw, chh))):
                 h_ = _sr.held_subject(photo, (0, p_top, cw, ph), keep, cover_to=cover)
                 if h_ is None:
@@ -3658,12 +3663,15 @@ class MultiFormatGenerator:
                                                * max(0.0, min(sb[3], keep[3]) - max(sb[1], keep[1])))
                 seen = _sr.held_visible(h_, keep)
                 tried.append({"construction": name, "subject_px": int(area), "visible": round(seen, 4)})
-                score = (round(seen, 3), int(area))
-                if held is None or score > best:
-                    held, best = h_, score
-                    for t in tried:
-                        t.pop("picked", None)
-                    tried[-1]["picked"] = True
+                cands.append((h_, seen, int(area)))
+            if cands:
+                top = max(c[1] for c in cands)
+                pick = None
+                for k, (h_, seen, area) in enumerate(cands):
+                    if top - seen <= self.VISIBLE_TIE + 1e-9 and (pick is None or area > cands[pick][2]):
+                        pick = k
+                held = cands[pick][0]
+                tried[pick]["picked"] = True
             if held is None:
                 im.paste(self._fill(photo, (cw, ph + px(150)), view=(0, 0, cw, ph)).crop((0, 0, cw, ph)), (0, 0))
             else:

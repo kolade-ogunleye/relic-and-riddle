@@ -3,6 +3,7 @@ met layout's zone key floor once F4's exemption was gone). Each test fails with 
 
 M2-a: a photo zone's two constructions are ranked by the subject region's VISIBLE fraction first, then by its area in
 the zone's clear rows (Gol Gumbaz IG s02 at foot 811: "full" filled the clear rows with a quarter of the region).
+M2-c: the visible fraction ranks in a 2-point tie band; among the tied, the clipped area (int6's rule) decides.
 M2-b: the stack ladder is per role (heading, figure, body in that order), each role the largest tier whose stack fits
 under the key floor, never one scale stepping every role at once."""
 import numpy as np
@@ -61,7 +62,15 @@ def test_a_crop_that_cuts_the_subject_never_wins_the_photo_zone_on_area(tmp_path
     assert rec["held"] == [0.6, 420, 0]                                        # the drawn window is "zone"'s
 
 
-def test_the_photo_zone_picks_the_most_visible_region_then_the_larger_area(tmp_path):
+def tie_band_pick(tried):
+    """M2-c's rule on a window record's constructions: those within 2 points of the best visible fraction are tied;
+    among them the larger clipped area wins, equal area keeps the first ("zone")."""
+    top = max(t["visible"] for t in tried)
+    tied = [t for t in tried if top - t["visible"] <= 0.02 + 1e-4]
+    return max(tied, key=lambda t: (t["subject_px"], -tried.index(t)))["construction"]
+
+
+def test_the_photo_zone_picks_in_the_visible_tie_band_then_the_larger_area(tmp_path):
     sr.clear_cache()
     p = tmp_path / "p.jpg"
     Image.fromarray((np.random.default_rng(4).random((1600, 2400, 3)) * 140 + 50).astype("uint8")).save(p)
@@ -71,8 +80,49 @@ def test_the_photo_zone_picks_the_most_visible_region_then_the_larger_area(tmp_p
     tried = w["constructions"]
     picked = [t for t in tried if t.get("picked")]
     assert len(picked) == 1
-    best = max((round(t["visible"], 3), t["subject_px"]) for t in tried)
-    assert (round(picked[0]["visible"], 3), picked[0]["subject_px"]) == best
+    assert picked[0]["construction"] == tie_band_pick(tried)
+
+
+# M2-c (lander ruling on the M2 hand-back): the visible fraction ranks in a 2-point tie band. Each case fails one
+# reverted rule: "strict" = visible first as a strict key (M2's rule), "area" = the clipped area alone (int6's rule).
+@pytest.mark.parametrize("zone_s, full_s, vis, expect, fails", [
+    # "full" fills more area and is 1 point less visible: tied, the area decides
+    (0.6, 3.0, {"zone": 1.0, "full": 0.99}, "full", "strict"),
+    # exactly 2 points: still tied
+    (0.6, 3.0, {"zone": 1.0, "full": 0.98}, "full", "strict"),
+    # "zone" fills more area and is 1.5 points less visible: tied, "zone" (the strict key picks "full")
+    (3.0, 0.6, {"zone": 0.985, "full": 1.0}, "zone", "strict"),
+    # 2.1 points: outside the band, visibility decides against the larger area
+    (0.6, 3.0, {"zone": 1.0, "full": 0.979}, "zone", "area"),
+    (3.0, 0.6, {"zone": 0.9, "full": 0.95}, "full", "area"),
+])
+def test_the_photo_zone_ties_visible_fractions_within_two_points_and_the_area_decides(
+        tmp_path, monkeypatch, zone_s, full_s, vis, expect, fails):
+    p = _photo(tmp_path)
+    clean = Image.new("RGB", (1000, 1000), (90, 90, 90))
+    cw, chh, ph = 1440, 1800, 811
+    form = {0.6: (0.6, 420, 0), 3.0: (3.0, -780, -1100)}
+
+    def held(photo, out_box, keep, cover_to=None):
+        return _hold(clean, out_box, *form[full_s if tuple(cover_to) == (cw, chh) else zone_s])
+    monkeypatch.setattr(sr, "held_subject", held)
+    monkeypatch.setattr(sr, "held_visible", lambda h, keep: vis["full" if h[1][0] == full_s else "zone"])
+    rs = multi_format._render_state
+    saved = {k: getattr(rs, k, None) for k in ("masthead_box", "window_rec", "held_subject", "drawn_view")}
+    rs.masthead_box, rs.window_rec = None, []
+    try:
+        GEN()._split_ground(p, cw, chh, ph=ph)
+        rec = rs.window_rec[-1]
+    finally:
+        for k, v in saved.items():
+            setattr(rs, k, v)
+    tried = {t["construction"]: t for t in rec["constructions"]}
+    big = "full" if full_s > zone_s else "zone"
+    assert tried[big]["subject_px"] > tried["zone" if big == "full" else "full"]["subject_px"]
+    strict = max(("zone", "full"), key=lambda n: (vis[n], tried[n]["subject_px"]))
+    assert {"strict": strict, "area": big}[fails] != expect          # the reverted rule would pick the other
+    assert [n for n, t in tried.items() if t.get("picked")] == [expect]
+    assert rec["held"] == [float(v) for v in form[full_s if expect == "full" else zone_s]]
 
 
 # ---------------------------------------------------------------- M2-b

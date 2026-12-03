@@ -194,10 +194,12 @@ def test_the_carousel_photo_zone_takes_the_picture_size_that_shows_more_of_its_s
     assert {t["construction"] for t in tried} == {"zone", "full"}
     picked = [t for t in tried if t.get("picked")]
     # restated 2026-12-03 (captype c8 M2-a, lander ruling on review m1 S2-1): the subject region's visible fraction
-    # ranks first, then its area in the clear rows (it was the area alone)
+    # ranks first, then its area in the clear rows (it was the area alone). Restated 2026-12-03 (captype c8 M2-c): the
+    # visible fraction ranks in a 2-point tie band, the area decides among the tied
     assert len(picked) == 1
-    assert (round(picked[0]["visible"], 3), picked[0]["subject_px"]) == max(
-        (round(t["visible"], 3), t["subject_px"]) for t in tried)
+    top = max(t["visible"] for t in tried)
+    tied = [t for t in tried if top - t["visible"] <= 0.02 + 1e-4]
+    assert picked[0]["construction"] == max(tied, key=lambda t: (t["subject_px"], -tried.index(t)))["construction"]
 
 
 def test_each_photograph_of_a_two_photo_split_is_held_in_its_own_window_clear_of_the_fade(tmp_path):

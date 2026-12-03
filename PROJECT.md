@@ -68,6 +68,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/brand_system.py` | The design SYSTEM on QF-35a's role tokens (design-freeze cycle 0, 2026-11-15): the type scale, heading and accent rules, masthead, plates / scrims / halos,... |
 | `src/callouts.py` | Labelled photos: a real photo of the site with animated callouts naming the features the narration talks about ("ventilation shaft", "rolling stone door"). |
 | `src/camera_motion.py` | The shared camera (QF-22): one fractional sampler and the time curves every push, pull and drift uses. |
+| `src/caption_construct.py` | Freeze cycle 8, stream captype (panel 9 class 3; brief STREAMS_CYCLE8 "Stream captype" item 1): the 9:16 caption breaker builds PHRASES FIRST, so a row fault is never formed (operator decision 2026-12-01: redesign by construction). |
 | `src/card_composition.py` | Bind reviewed design cards to their source fields and actual scene intervals. |
 | `src/card_fields.py` | Card fields on a fact sheet (operator decision, 2026-11-03): the design cards (src/design_cards.py) draw only these, never free text, a headline or words... |
 | `src/card_ledger.py` | Every operator-facing card a run sends is kept with the run (cards.jsonl in its folder), and when the run ends each card is checked against the run's own... |

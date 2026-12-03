@@ -64,17 +64,50 @@ def test_r8_the_evidence_tool_keeps_no_copy_of_the_rule():
 
 # ------------------------------------------------------------------------------------------------ R10
 
-def test_r10_the_pointer_room_is_built_from_its_drawn_token(tmp_path):
-    """Nazca 1793247464 Story 01 (re-review R10): the pointer snapped 36 -> 30 px but kept the 96 px lead sized for 36,
-    so it sat on the block's lower edge. Its lead and room are em of its own drawn size: 80 and 92 px at 30."""
+def _story(tmp_path, body):
     from PIL import Image
     photo = tmp_path / "p.jpg"
     Image.new("RGB", (1620, 2880), (120, 112, 100)).save(photo, quality=90)
-    slide = {"kicker": "ORBITAL MYSTERY", "line1": "THE DESERT EYE", "line2": "SEEN FROM SPACE",
-             "body": "A colossal concentric formation marks the vast Mauritanian desert."}
-    _im, lay = multi_format.MultiFormatGenerator()._render_story_frame(photo, slide, 0, 2, {})
+    slide = {"kicker": "ORBITAL MYSTERY", "line1": "THE DESERT EYE", "line2": "SEEN FROM SPACE", "body": body}
+    return multi_format.MultiFormatGenerator()._render_story_frame(photo, slide, 0, 2, {})[1]
+
+
+def test_r10_the_pointer_room_is_built_from_its_drawn_token(tmp_path):
+    """Nazca 1793247464 Story 01 (re-review R10): the pointer snapped 36 -> 30 px but kept the 96 px lead sized for 36,
+    so it sat on the block's lower edge. Its lead and room are em of its own drawn size: 80 and 92 px at 30.
+    int6 merge (2026-12-02, r3 merge resolution 4): layout's Story copy budget withholds a body over it, so the frame
+    measured carries a body inside the budget (ink foot 757 of 788 px)."""
+    lay = _story(tmp_path, "A ring seen from space.")
     ptr = lay.plates["reel_pointer"][0]
     body = lay.plates["body"][-1]
+    assert lay.meta["copy_budget"]["body"] == "drawn"
     assert ptr.font.size == 30
     assert ptr.xy[1] - body.xy[1] == round(multi_format.STORY_POINTER_LEAD * 30) == 80
     assert round(multi_format.STORY_POINTER_ROOM * 30) == 92
+
+
+def test_r10_a_withheld_body_keeps_the_pointer_on_its_token(tmp_path):
+    """int6 merge (2026-12-02, r3 merge resolution 4): the body over the copy budget (ink foot 820 of 788 px) is
+    withheld whole and recorded; the pointer is still drawn at its 30 px token, with no body plate."""
+    lay = _story(tmp_path, "A colossal concentric formation marks the vast Mauritanian desert.")
+    assert lay.meta["copy_budget"]["body"] == "withheld"
+    assert "body" not in lay.plates
+    assert lay.plates["reel_pointer"][0].font.size == 30
+
+
+# ------------------------------------------------------------------------------------------------ int6 merge
+@pytest.mark.parametrize("facebook", [False, True], ids=["ig", "fb"])
+def test_merge_the_zoned_colossal_stat_names_what_its_figure_measures(tmp_path, facebook):
+    """int6 merge (2026-12-02, r3 merge resolution 3): layout's zoned colossal stat (_split_zoned) is passed the
+    referent, so Gol Gumbaz's figure is drawn with what it measures (captype F6), never as a bare "144 FEET"; on
+    Facebook its keep reads LF1's band_first (resolution 6)."""
+    from PIL import Image
+    photo = tmp_path / "p.jpg"
+    Image.new("RGB", (1600, 1200), (120, 112, 100)).save(photo, quality=90)
+    card = {"heading": "MASSIVE SCALE",
+            "body": "The dome spans an estimated external diameter of 144 feet (44 m) over the hall below."}
+    _im, lay = multi_format.MultiFormatGenerator()._render_carousel_slide(
+        "colossal_stat", photo, photo, card, 6, 7, {}, "", facebook, subject="SUBJECT")
+    assert lay.meta["stat_figure"]["referent"] == "EXTERNAL DIAMETER"
+    drawn = " ".join(str(e.get("text") or "") for e in lay.elements)
+    assert "EXTERNAL" in drawn and "DIAMETER" in drawn, drawn

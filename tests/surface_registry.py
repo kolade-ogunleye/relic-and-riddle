@@ -269,6 +269,29 @@ def _youtube(ctx, size):
     youtube_thumbnail.render(Image.open(ctx.flat), {"line1": "THE 25-MILE", "line2": "SAHARA EYE"}, meta={})
 
 
+def _youtube_stacked_form(ctx, size):
+    """Freeze cycle 8 round 2 (captype): the masthead's stacked form stays in the system (masthead.WORDMARK_FORMS may
+    rule a surface type stacked; every type draws one line today), so its pitch site (masthead:stack_pitch) is reached
+    by a thumbnail whose type is ruled stacked and whose first row the one-line mark outgrows."""
+    from src import masthead, youtube_thumbnail
+    saved = dict(masthead.WORDMARK_FORMS)
+    masthead.WORDMARK_FORMS["YouTube thumbnail"] = "stacked"
+    try:
+        youtube_thumbnail.render(Image.open(ctx.flat), {"line1": "A CITY", "line2": "UNDER A FIELD"}, meta={})
+    finally:
+        masthead.WORDMARK_FORMS.clear()
+        masthead.WORDMARK_FORMS.update(saved)
+
+
+def _youtube_second_palette(ctx, size):
+    """Captype c8 round 11a (CI 46889273747): the masthead's light-ink construction (masthead.light_ink) derives a
+    palette's light name colour by measuring it on the validation frame (masthead:_light_full_lift); the default palette
+    is held by the corpus proof and skips it, so a palette with its own INK reaches the site."""
+    from src import brand, youtube_thumbnail
+    with brand.use(brand.DEFAULT_BRAND.derive("r11a second ink", palette={"INK": (8, 10, 16)})):
+        youtube_thumbnail.render(Image.open(ctx.flat), {"line1": "A CITY", "line2": "UNDER A FIELD"}, meta={})
+
+
 def _end_card(ctx, size):
     from src import end_card
     old = (end_card.SECONDS, end_card.END_SCREEN_SECONDS, end_card.reading_need)
@@ -604,6 +627,8 @@ def branches() -> dict[str, dict[str, Callable]]:
                                               "line2": "SAHARA EYE"}),
             "refused": _youtube_refused({"line1": "THE 1,200-TON", "line2": "BEDROCK MONSTER"}),
             "headline_bound": _youtube_headline_bound,
+            "stacked_form": _youtube_stacked_form,
+            "second_palette": _youtube_second_palette,
         },
     }
     for s in RENDERABLE_STYLES:

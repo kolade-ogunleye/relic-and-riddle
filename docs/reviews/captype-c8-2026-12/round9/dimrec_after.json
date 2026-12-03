@@ -1,0 +1,102 @@
+{
+ "default": {
+  "rgb": [
+   160,
+   154,
+   143
+  ],
+  "from": "STONE_LT",
+  "step": 0.17,
+  "neutral_step": 0.0,
+  "plate": [
+   42,
+   44,
+   48
+  ],
+  "target": 5.0,
+  "dim_on_plate": 5.004,
+  "bone_on_plate": 12.004,
+  "gold_on_plate": 7.666,
+  "bone_over_dim": 2.399,
+  "gold_over_dim": 1.532,
+  "ok": true,
+  "de_bone_dim": 21.099,
+  "de_gold_dim": 25.919,
+  "problems": []
+ },
+ "second": {
+  "rgb": [
+   154,
+   157,
+   158
+  ],
+  "from": "STONE_LT",
+  "step": 0.14,
+  "neutral_step": 0.73,
+  "plate": [
+   48,
+   44,
+   42
+  ],
+  "target": 5.0,
+  "dim_on_plate": 5.062,
+  "bone_on_plate": 11.611,
+  "gold_on_plate": 6.62,
+  "bone_over_dim": 2.294,
+  "gold_over_dim": 1.308,
+  "ok": true,
+  "de_bone_dim": 20.333,
+  "de_gold_dim": 21.436,
+  "problems": []
+ },
+ "second-colours": {
+  "rgb": [
+   154,
+   157,
+   158
+  ],
+  "from": "STONE_LT",
+  "step": 0.14,
+  "neutral_step": 0.73,
+  "plate": [
+   48,
+   44,
+   42
+  ],
+  "target": 5.0,
+  "dim_on_plate": 5.062,
+  "bone_on_plate": 11.611,
+  "gold_on_plate": 6.62,
+  "bone_over_dim": 2.294,
+  "gold_over_dim": 1.308,
+  "ok": true,
+  "de_bone_dim": 20.333,
+  "de_gold_dim": 21.436,
+  "problems": []
+ },
+ "third": {
+  "rgb": [
+   162,
+   156,
+   128
+  ],
+  "from": "STONE_LT",
+  "step": 0.2,
+  "neutral_step": 0.0,
+  "plate": [
+   55,
+   42,
+   37
+  ],
+  "target": 5.0,
+  "dim_on_plate": 5.001,
+  "bone_on_plate": 12.378,
+  "gold_on_plate": 10.537,
+  "bone_over_dim": 2.475,
+  "gold_over_dim": 2.107,
+  "ok": true,
+  "de_bone_dim": 21.79,
+  "de_gold_dim": 29.357,
+  "problems": []
+ }
+}

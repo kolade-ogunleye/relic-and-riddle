@@ -1996,8 +1996,8 @@ def relief_base(lat0: float, lon0: float, bw: int, bh: int, kx: float, coslat: f
     # outside it, so the last frame never shows half a name.
     # round 4: `name_px` sized for the close-up (66 fixed before); round 7 (R4): neighbours at MAP_NAME_WEIGHT, the
     # home (a route's) at the country name's weight and size, so no neighbour outranks it
-    font_n = get_font(brand.TEXT_FONT, name_px, weight=MAP_NAME_WEIGHT)
-    font_h = get_font(brand.TEXT_FONT, round(name_px * COUNTRY_PX / MAP_NAME_PX), weight=MAP_HOME_NAME_WEIGHT)
+    font_n = get_font(brand.TEXT_FONT, name_px, weight=MAP_NAME_WEIGHT, role='label')
+    font_h = get_font(brand.TEXT_FONT, round(name_px * COUNTRY_PX / MAP_NAME_PX), weight=MAP_HOME_NAME_WEIGHT, role='label')
     home_np = np.asarray(home_m) if home is not None else None
     placed: list[tuple[float, float, float, float]] = list(reserved)  # e.g. the pin and place label
     for c in sorted(visible, key=lambda c: (c["label_rank"], -c["size"])):
@@ -2614,10 +2614,10 @@ def site_steps(width: int, height: int) -> list[int]:
     return list(dict.fromkeys(floored(px, width, height) for px in range(top, low - 1, -2))) or [top]
 
 
-def place_font(px: float) -> FreeTypeFont:
+def place_font(px: float, role: str = "label") -> FreeTypeFont:
     """The place-label face at `px` (the label role's face, place.weight)."""
     from .brand_system import FACE, tok
-    return get_font(brand.active().font(FACE["label"]), max(1, round(px)), weight=tok("place.weight"))
+    return get_font(brand.active().font(FACE["label"]), max(1, round(px)), weight=tok("place.weight"), role=role)
 
 
 def place_plates(rest: Image.Image, rows: Sequence[tuple[tuple[float, float], str, Any, str]],
@@ -4127,7 +4127,7 @@ def country_name_place(name: str, rings: list[list[tuple[float, float]]], anchor
     tall = height > width
     k = 1.0 if tall else min(width / 1920, height / 1080)
     size = round((COUNTRY_PX if tall else COUNTRY_PX_WIDE) * k) if px is None else px
-    font = get_font(brand.TEXT_FONT, size, weight=600)
+    font = get_font(brand.TEXT_FONT, size, weight=600, role='label')
     track = font.size * COUNTRY_TRACK
     rel = ink_box((0.0, 0.0), name, font, "mm", track)
     if rel is None or not rings:
@@ -4273,7 +4273,7 @@ def country_outside_place(name: str, home: BoolArray | None, anchor: tuple[float
     import numpy as np
     tall = height > width
     k = 1.0 if tall else min(width / 1920, height / 1080)
-    font = get_font(brand.TEXT_FONT, floored(COUNTRY_OUT_PX * k, width, height) if px is None else px, weight=600)
+    font = get_font(brand.TEXT_FONT, floored(COUNTRY_OUT_PX * k, width, height) if px is None else px, weight=600, role='label')
     track = font.size * COUNTRY_TRACK
     if rows:      # two rows (lander ruling): the block's ink box, the rows a site label's step apart
         boxes = [ink_box((0.0, dy), r, font, "mm", track) for r, dy in zip(rows, country_row_offsets(rows, font))]
@@ -4418,7 +4418,7 @@ def country_spot(name: str, rings: list[list[tuple[float, float]]], home: BoolAr
         # down the COUNTRY_SMALL_PX sizes the fill already takes, to their floor, before it is dropped; a name the
         # box holds keeps its size
         tb = map_text_box(width, height)
-        f_ = get_font(brand.TEXT_FONT, out_px, weight=600)
+        f_ = get_font(brand.TEXT_FONT, out_px, weight=600, role='label')
         wide = ink_box((0.0, 0.0), name, f_, "mm", f_.size * COUNTRY_TRACK)
         steps = [px for px in small if px < out_px]
         for px in (steps if tall and wide is not None and wide[2] - wide[0] > tb[2] - tb[0] else []):
@@ -4434,7 +4434,7 @@ def country_spot(name: str, rings: list[list[tuple[float, float]]], home: BoolAr
         # lander ruling (cycle 3, Port-aux-Francais: FRENCH SOUTHERN AND ANTARCTIC LANDS is wider than the Reel box at
         # the floor): two balanced rows at the floor, the same tracking and the site labels' break rules; else none
         px2 = floored(COUNTRY_SMALL_PX[-1] * k, width, height)
-        f2 = get_font(brand.TEXT_FONT, px2, weight=600)
+        f2 = get_font(brand.TEXT_FONT, px2, weight=600, role='label')
         tb2 = map_text_box(width, height)
         two = route_name_lines(name, f2, tb2[2] - tb2[0] - 2 * COUNTRY_OUT_AIR * k, 2, track=f2.size * COUNTRY_TRACK)
         if two is not None and len(two) == 2:
@@ -4463,7 +4463,7 @@ def country_name(rest: Image.Image, name: str, spot: CountrySpot, rings: list[li
     import numpy as np
     text = name.upper()
     if spot.inside:
-        font = get_font(brand.TEXT_FONT, spot.px, weight=600)
+        font = get_font(brand.TEXT_FONT, spot.px, weight=600, role='label')
         arr = np.asarray(rest.convert("RGB"))
         x0, y0, x1, y1 = (int(v) for v in spot.box)
         ground = np.median(arr[max(0, y0):max(1, y1), max(0, x0):max(1, x1)].reshape(-1, 3), axis=0)
@@ -4482,7 +4482,7 @@ def country_name(rest: Image.Image, name: str, spot: CountrySpot, rings: list[li
                 spots.append(alt)
                 taken_in.append(alt.box)
         for sp in spots:
-            font = get_font(brand.TEXT_FONT, sp.px, weight=600)
+            font = get_font(brand.TEXT_FONT, sp.px, weight=600, role='label')
             x0, y0, x1, y1 = (int(v) for v in sp.box)
             ground = np.median(arr[max(0, y0):max(1, y1), max(0, x0):max(1, x1)].reshape(-1, 3), axis=0)
             for ink in (COUNTRY_INK, 0.65, 0.75, 0.85, 0.95, 1.0):
@@ -4500,7 +4500,7 @@ def country_name(rest: Image.Image, name: str, spot: CountrySpot, rings: list[li
             # plate, bone on it, in its fill (its own ground's step that no relief or scrim under it can undo), before it
             # leaves its fill
             for sp in spots:
-                font = get_font(brand.TEXT_FONT, sp.px, weight=600)
+                font = get_font(brand.TEXT_FONT, sp.px, weight=600, role='label')
                 pl = _home_plate(rest, sp.xy, text, font, need)
                 if pl is not None:
                     log.info("Map: the country's name on a held plate in its fill (%.2f:1 there).", pl.contrast)
@@ -4517,7 +4517,7 @@ def country_plates(rest: Image.Image, cn: CountryName) -> list[tuple[str, TextPl
     """The home name's plates: one, or (lander ruling, cycle 3) one a row for a name set on two rows."""
     if not cn.rows:
         return [("country", country_plate(rest, cn))]
-    font = get_font(brand.TEXT_FONT, cn.px, weight=600)
+    font = get_font(brand.TEXT_FONT, cn.px, weight=600, role='label')
     return [("country" if j == 0 else f"country{j}",   # freeze cycle 7 (M2): the least halo, from none
              plan_text(rest, xy, r, font, cn.fill, "mm", track=font.size * COUNTRY_TRACK,
                        target=boosted_target("country", brand.PLACE_TARGET), halo_px=21))
@@ -4536,7 +4536,7 @@ def _home_plate(rest: Image.Image, xy, text: str, font, target: float) -> TextPl
 
 
 def country_plate(rest: Image.Image, cn: CountryName) -> TextPlate:
-    font = get_font(brand.TEXT_FONT, cn.px, weight=600)
+    font = get_font(brand.TEXT_FONT, cn.px, weight=600, role='label')
     if cn.plate:   # freeze cycle 7 (R2): the held plate in its fill
         got = _home_plate(rest, cn.xy, cn.text, font, boosted_target("country", brand.TEXT_CONTRAST))
         if got is not None:
@@ -4670,7 +4670,7 @@ def water_labels(width: int, height: int, from_frame: Callable[[float, float], t
     import numpy as np
     tall = height > width
     k = 1.0 if tall else min(width / 1920, height / 1080)
-    font = get_font(brand.TEXT_FONT, floored(WATER_PX * k, width, height), weight=500)
+    font = get_font(brand.TEXT_FONT, floored(WATER_PX * k, width, height), weight=500, role='label')
     track = font.size * WATER_TRACK
     land_a = np.asarray(land, bool)
     # freeze lane A cycle 3: a sea's name is set by geography in the Reel box (map_text_box), not the 687 px column
@@ -4730,7 +4730,7 @@ def water_labels(width: int, height: int, from_frame: Callable[[float, float], t
         # round 14 (review: Canakkale 9:16 named no water, the Aegean's open water broken by its islands): the
         # name tried at WATER_SMALL_SHARE of its size before the body is left unnamed (logged)
         sizes = [(font, track)]
-        f_small = get_font(brand.TEXT_FONT, max(1, floored(WATER_PX * WATER_SMALL_SHARE * k, width, height)), weight=500)
+        f_small = get_font(brand.TEXT_FONT, max(1, floored(WATER_PX * WATER_SMALL_SHARE * k, width, height)), weight=500, role='label')
         if f_small.size < font.size:
             sizes.append((f_small, f_small.size * WATER_TRACK))
         for text, (font_, track_) in [(t_, s_) for s_ in sizes for t_ in texts]:
@@ -5275,7 +5275,7 @@ def close_neighbours(width: int, height: int, home: geo.Country | None,
             (dpx, compact_options) for dpx in NEIGHBOUR_PX_STEPS
         ]
         for dpx, row_options in attempts:
-            font = get_font(brand.TEXT_FONT, max(1, floored(px0 - dpx * k, width, height)), weight=MAP_NAME_WEIGHT)
+            font = get_font(brand.TEXT_FONT, max(1, floored(px0 - dpx * k, width, height)), weight=MAP_NAME_WEIGHT, role='label')
             ys_, xs_ = grids[bool(dpx)]
             for relaxed in (False,):      # round 15 (directive 2): never partly over the sea
                 for rows in row_options:
@@ -5380,7 +5380,7 @@ def neighbour_plates(rest: Image.Image, names: Sequence[NeighbourName]) -> list[
     by its delivered-frame boost (M1)."""
     out: list[tuple[str, TextPlate]] = []
     for nb in names:
-        font = get_font(brand.TEXT_FONT, nb.px, weight=MAP_NAME_WEIGHT)
+        font = get_font(brand.TEXT_FONT, nb.px, weight=MAP_NAME_WEIGHT, role='label')
         pitch = round(font.size * 1.25)
         top = nb.xy[1] - pitch * (len(nb.rows) - 1) / 2
         key = f"neighbour_{nb.name.upper()}"
@@ -6248,7 +6248,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     land_f, home_f = view_masks(width, height, lon0, lat0, span_close, home, polar=pv_frame)
     sx0, sy0, sx1, sy1 = get_text_box(width, height)
     # the site's name by its marker (A); a region's point: its name over the area, "APPROX. LOCATION" under it
-    f_ap = get_font(brand.TEXT_FONT, round(30 * k), weight=700)
+    f_ap = get_font(brand.TEXT_FONT, round(30 * k), weight=700, role='label')
     if area:
         lines, f_area = marker_label_lines(label, width, height)
         step = round(cap_height(f_area) * 1.22)
@@ -7330,11 +7330,11 @@ def tracked_wrap(text: str, font, width: float, track: float, lines: int | None 
 
 
 def fit_tracked(probe: ImageDraw.ImageDraw, text: str, name: str, px: int, width: float, rows: int, lo: int,
-                track: float, **kwargs: Any) -> tuple[list[str], Any, bool]:
+                track: float, role: str | None = None, **kwargs: Any) -> tuple[list[str], Any, bool]:
     """typography.fit_text for lines drawn with `track` px of letter spacing: (lines, font, False), every size from
     `px` down to `lo` tried (_probe_tracked), else TextFitError (QF-23: never a dropped word or sentence, never an
     ellipsis)."""
-    lines, font, short = _probe_tracked(probe, text, name, px, width, rows, lo, track, **kwargs)
+    lines, font, short = _probe_tracked(probe, text, name, px, width, rows, lo, track, **kwargs, role=role)
     if short:
         raise TextFitError(text, tracked_wrap(text, font, width, track) or [text], font, width, rows)
     return lines, font, False
@@ -7342,7 +7342,7 @@ def fit_tracked(probe: ImageDraw.ImageDraw, text: str, name: str, px: int, width
 
 def _probe_tracked(probe: ImageDraw.ImageDraw, text: str, name: str, px: int, width: float, rows: int, lo: int,
                 track: float, sentences: bool = True, weight: int | None = None, quiet: bool = False,
-                **_kw: Any) -> tuple[list[str], Any, bool]:
+                role: str | None = None, **_kw: Any) -> tuple[list[str], Any, bool]:
     """The trial behind fit_tracked, for the timelines' layout search only: (lines, font, shortened). A shortened
     candidate is scored, never drawn: a timeline whose chosen layout still has one is refused (QF-23), so the
     layouts that hold every label whole are chosen exactly as before. Every
@@ -7355,20 +7355,20 @@ def _probe_tracked(probe: ImageDraw.ImageDraw, text: str, name: str, px: int, wi
     broken. `probe` is kept for fit_text's signature."""
     text = drawable(" ".join((text or "").split()), name)
     if not text:
-        return [], get_font(name, px, weight=weight), False
+        return [], get_font(name, px, weight=weight, role=role), False
     sizes = list(range(px, lo - 1, -2)) + ([lo] if (px - lo) % 2 else [])
-    font = field_font(text, get_font(name, px, weight=weight))
+    font = field_font(text, get_font(name, px, weight=weight, role=role))
     # freeze cycle 3 (A-S2-2): first every size with the heading engine's hard rule (no row ending on a never-end
     # word, no quantity cut: tracked_wrap strict), then, only where none holds, every size as before (logged)
     for s in sizes or [px]:
-        f_s = field_font(text, get_font(name, s, weight=weight))
+        f_s = field_font(text, get_font(name, s, weight=weight, role=role))
         lines = tracked_wrap(text, f_s, width, track, strict=True, max_lines=rows)
         if lines is not None and len(lines) <= rows:
             if s != px and not quiet:
                 log.info("Text set at %dpx instead of %dpx to fit %d line(s) of %d px: %.60s", s, px, rows, width, text)
             return lines, f_s, False
     for s in sizes or [px]:
-        font = field_font(text, get_font(name, s, weight=weight))     # the label's lines in one face (QF-94)
+        font = field_font(text, get_font(name, s, weight=weight, role=role))     # the label's lines in one face (QF-94)
         lines = tracked_wrap(text, font, width, track)
         if lines is not None and len(lines) <= rows:
             if s != px and not quiet:
@@ -7406,7 +7406,7 @@ def _probe_tracked(probe: ImageDraw.ImageDraw, text: str, name: str, px: int, wi
         s = font.size
         while s > 8 and _tracked_w(first, font, track) > width:
             s -= 2
-            font = field_font(text, get_font(name, s, weight=weight))
+            font = field_font(text, get_font(name, s, weight=weight, role=role))
         best = [first]
         if not quiet:
                 log.warning("Text set at %d px, under its %d px floor, so its first word is not broken: %.60s", s, lo,
@@ -7898,10 +7898,14 @@ def free_span_xy(box: tuple[float, float, float, float], xy: tuple[float, float]
 
 
 def span_font_px(label_px: int) -> int:
-    """The 9:16 on-segment span label's size: below the event labels' (TIMELINE_SPAN_RATIO), so the secondary
-    elapsed time never reads larger or heavier than the events it sits between; at least 8 px under them
-    (2026-11-03 hierarchy spec: 34 -> 26, 38 -> 29, 42 -> 32) and SPAN_MIN_PX (27, the 9:16 label floor) at least."""
-    return max(SPAN_MIN_PX, min(label_px - 8, round(label_px * TIMELINE_SPAN_RATIO)))
+    """The 9:16 on-segment span (gap) label's size: ONE token, the label role's floor tier on the tall canvas
+    (TYPE_FLOOR["tall"]["label"], 27 px = SPAN_MIN_PX), under the event labels (30 px token) so the secondary elapsed
+    time never reads larger than the events it sits between. Freeze cycle 8 round 2 (captype C5, panel 9
+    TY-R10-GAPSIZE: a 19 px cap matched neither the 30 px label nor the 24 px credit token, and larger labels drew it
+    at 29 or 32 px, sizes between tokens): never a size derived from the labels' (TIMELINE_SPAN_RATIO, the 2026-11-03
+    34 -> 26, 38 -> 29, 42 -> 32 spec, retired). `label_px` is kept for the callers; a label under the floor still
+    caps it (the callers' min with label - SPAN_UNDER_LABEL)."""
+    return SPAN_MIN_PX
 
 
 @dataclass(frozen=True)
@@ -8191,7 +8195,7 @@ def circa_font(f_year, min_px: int | None = None) -> Any:
     exact date; the hedge is a fact, so it keeps a legibility floor whatever the year does. 2026-11-03 hierarchy
     spec: 0.36 read as a speck beside the numeral; lowercase still (capitals read as an initial), both frames."""
     floor = CIRCA_MIN_PX if min_px is None else min_px
-    return get_font(brand.TEXT_FONT, max(floor, round(f_year.size * CIRCA_RATIO)), weight=600)
+    return get_font(brand.TEXT_FONT, max(floor, round(f_year.size * CIRCA_RATIO)), weight=600, role='label')
 
 
 def year_width(year: int, approximate: bool, f_year) -> float:
@@ -8351,7 +8355,7 @@ def tall_label_rows_needed(text: str, width: float) -> int | None:
     for r in range(1, TALL_LABEL_ROWS_MAX + 1):
         _lines, _font, short = _probe_tracked(probe, text, brand.TEXT_FONT, TALL_LABEL_MIN_PX, width, r, TALL_LABEL_MIN_PX,
                                          tall_track(TALL_LABEL_MIN_PX), sentences=r > 1, weight=TALL_LABEL_WEIGHT,
-                                         quiet=True)
+                                         quiet=True, role='label')
         if not short:
             return r
     return None
@@ -8432,7 +8436,7 @@ def _render_timeline_tall(events: list[dict[str, Any]], out: Path, width: int, h
         if key not in fit_memo:   # the labels' fits do not depend on the years: measured once per render
             # round 6: TALL_INK_RESERVE px kept for a row's ink past its advance (a final S or quote at 0.05 em)
             lines, font, short = _probe_tracked(probe, text, brand.TEXT_FONT, px, label_w - TALL_INK_RESERVE, rows, lo, tall_track(px),
-                                             sentences=rows > 1, weight=TALL_LABEL_WEIGHT, quiet=True)
+                                             sentences=rows > 1, weight=TALL_LABEL_WEIGHT, quiet=True, role='label')
             obeyed = True
             if len(lines) > 1:   # hierarchy spec B5: the same rows (and words), balanced, no short word last
                 lines, obeyed = balanced_label_rows(lines, font, label_w - TALL_INK_RESERVE, tall_track(font.size),
@@ -8459,7 +8463,7 @@ def _render_timeline_tall(events: list[dict[str, Any]], out: Path, width: int, h
         for e, text in zip(events, texts):
             lines, f_lab, short, obeyed = wrapped(text, lab_px, floor, 1 if many else 2)
             cut = cut or short
-            f_lab = get_font(brand.TEXT_FONT, f_lab.size, weight=TALL_LABEL_WEIGHT)
+            f_lab = get_font(brand.TEXT_FONT, f_lab.size, weight=TALL_LABEL_WEIGHT, role='label')
             cap_l = cap_height(f_lab)
             step = round(f_lab.size * leading)
             # 2026-11-03: the first label's cap top TALL_YEAR_LABEL_AIR under its year's baseline (1.25 x the
@@ -8484,7 +8488,7 @@ def _render_timeline_tall(events: list[dict[str, Any]], out: Path, width: int, h
         y_last = bottom - entries[-1]["bottom"]                    # the furthest its last row may end
         lab_min = min(en["font"].size for en in entries)
         f_gap = get_font(brand.TEXT_FONT, min(span_px or span_font_px(lab_min), lab_min - SPAN_UNDER_LABEL),
-                         weight=TALL_SPAN_WEIGHT)
+                         weight=TALL_SPAN_WEIGHT, role='data_label')
         clear = span_air_rule(lab_min, f_gap, span_basis(entries), separate)
         band = cap_height(f_gap) + sum(clear) if on_segment else 0
         # review 7: each span's band from the label above it (span_basis_at), not the column's loosest
@@ -8528,11 +8532,11 @@ def _render_timeline_tall(events: list[dict[str, Any]], out: Path, width: int, h
 
     def year_floor_ok(year_px: int, lab_px: int, ratio: float) -> bool:
         return (cap_height(figure_font(year_px))
-                >= ratio * cap_height(get_font(brand.TEXT_FONT, lab_px, weight=TALL_LABEL_WEIGHT)))
+                >= ratio * cap_height(get_font(brand.TEXT_FONT, lab_px, weight=TALL_LABEL_WEIGHT, role='label')))
 
     def year_sizes(ratio: float) -> list[int]:
         # TALL_YEAR_STEPS down to `ratio` x the smallest labels' cap, then that floor itself (between two steps)
-        cap_l = cap_height(get_font(brand.TEXT_FONT, label_scales[-1], weight=TALL_LABEL_WEIGHT))
+        cap_l = cap_height(get_font(brand.TEXT_FONT, label_scales[-1], weight=TALL_LABEL_WEIGHT, role='label'))
         px_floor = next((px for px in range(year_px0, 1, -1)
                          if cap_height(figure_font(px - 1)) < ratio * cap_l), 2)
         return sorted({*(round(year_px0 * s_) for s_ in TALL_YEAR_STEPS if round(year_px0 * s_) >= px_floor),
@@ -8682,7 +8686,7 @@ def _render_timeline_tall(events: list[dict[str, Any]], out: Path, width: int, h
     lab_min = min(en["font"].size for en in entries)
 
     def span_font(px: int) -> FreeTypeFont:
-        return get_font(brand.TEXT_FONT, px, weight=TALL_SPAN_WEIGHT)
+        return get_font(brand.TEXT_FONT, px, weight=TALL_SPAN_WEIGHT, role='data_label')
 
     def gap_xy(k: int, font, descent: float = 0.0) -> tuple[float, float]:
         # the span leans toward the later entry (span_airs); of any slack the time scale leaves in the band, a
@@ -8907,7 +8911,7 @@ def _render_timeline_wide(events: list[dict[str, Any]], out: Path, width: int, h
     # one row where it fits, broken before "LATER" where not, always under the spine (spec G)
     gap_texts = [gap_text(events[k - 1], events[k]) for k in range(1, len(events))]
     safe_px = (X(WIDE_TITLE_SAFE[0]), Y(WIDE_TITLE_SAFE[1]), X(WIDE_TITLE_SAFE[2]), Y(WIDE_TITLE_SAFE[3]))
-    span_fonts = [get_font(brand.TEXT_FONT, g.f(px), weight=700) for px in WIDE_SPAN_PX]
+    span_fonts = [get_font(brand.TEXT_FONT, g.f(px), weight=700, role='data_label') for px in WIDE_SPAN_PX]
     span_rel: dict[tuple[int, str], tuple[int, int, int, int] | None] = {}
     layout_memo: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
     geo_memo: dict[tuple[Any, ...], tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {}
@@ -8941,7 +8945,7 @@ def _render_timeline_wide(events: list[dict[str, Any]], out: Path, width: int, h
     widened: set[str] = set()   # round 6: labels set past the WIDE_LABEL_COL column to stay whole
     deep_set: set[str] = set()  # round 7: labels set on more than WIDE_LABEL_ROWS rows of the column to stay whole
     slack_set: set[str] = set()  # round 8: labels set up to WIDE_LABEL_SLACK past the column to lose a weak row
-    floor_font = get_font(brand.TEXT_FONT, g.f(34), weight=800)
+    floor_font = get_font(brand.TEXT_FONT, g.f(34), weight=800, role='label')
 
     def widest_word(text: str) -> float:
         # design px: the label's widest word at the floor size, the narrowest measure that never splits it
@@ -8959,15 +8963,15 @@ def _render_timeline_wide(events: list[dict[str, Any]], out: Path, width: int, h
             m = S(max(measure, widest_word(text)))
             # round 4 review 5: each line pays for its own tracking (fit_tracked), not the whole label's
             got = _probe_tracked(probe, text, brand.TEXT_FONT, g.f(34 if floor else 38), m, 3, g.f(34), track,
-                                 weight=800, quiet=True)   # round 4: 34 / 32 before
+                                 weight=800, quiet=True, role='label')   # round 4: 34 / 32 before
             if rows_max < 3:
                 got = _probe_tracked(probe, text, brand.TEXT_FONT, g.f(34 if floor else 38), m, rows_max, g.f(34),
-                                     track, weight=800, quiet=True)
+                                     track, weight=800, quiet=True, role='label')
             for rows in range(4, rows_max + 1):
                 if not got[2]:
                     break
                 got = _probe_tracked(probe, text, brand.TEXT_FONT, g.f(34), m, rows, g.f(34), track,
-                                  weight=800, quiet=True)
+                                  weight=800, quiet=True, role='label')
             if not got[2] and (weak_rows(got[0], got[1])
                                or label_hard_fault(got[0], wide_source.get(text))):
                 block_prev = got
@@ -9008,10 +9012,10 @@ def _render_timeline_wide(events: list[dict[str, Any]], out: Path, width: int, h
                         alts.insert(0, whole_got)
                 if got[1].size > g.f(34):
                     alts.append(_probe_tracked(probe, text, brand.TEXT_FONT, g.f(34), m, len(got[0]), g.f(34), track,
-                                            weight=800, quiet=True))
+                                            weight=800, quiet=True, role='label'))
                 for rows in range(2, len(got[0])):      # round 7: fewer rows at the floor size first
                     alt = _probe_tracked(probe, text, brand.TEXT_FONT, g.f(34), m, rows, g.f(34), track, weight=800,
-                                      quiet=True)
+                                      quiet=True, role='label')
                     if not alt[2] and len(alt[0]) == rows:
                         alts.append(alt)
                 for f_try in dict.fromkeys((got[1], floor_font)):
@@ -9253,7 +9257,7 @@ def _render_timeline_wide(events: list[dict[str, Any]], out: Path, width: int, h
                             lines, f_lab, short = got
                             widened.add(text)
                             break
-            f_lab = get_font(brand.TEXT_FONT, f_lab.size, weight=800)
+            f_lab = get_font(brand.TEXT_FONT, f_lab.size, weight=800, role='label')
             blocks.append({"lines": lines, "font": f_lab, "w": ink_reach(k, lines, f_lab), "short": short,
                            "lone": lone_first(lines, f_lab),
                            "weak": 0 if lone_first(lines, f_lab) else weak_level(lines, f_lab),
@@ -9996,14 +10000,14 @@ def figure_family() -> str:
     return brand.active().font(tok("figure.face"))
 
 
-def figure_font(px: float) -> FreeTypeFont:
+def figure_font(px: float, role: str = "figure") -> FreeTypeFont:
     """A stated quantity's font at `px`."""
-    return get_font(figure_family(), max(1, round(px)))
+    return get_font(figure_family(), max(1, round(px)), role=role)
 
 
-def data_font(px: float, weight: int = 600) -> FreeTypeFont:
+def data_font(px: float, weight: int = 600, role: str = "data_label") -> FreeTypeFont:
     """A ruler's, axis's or drawing's figure (the data face)."""
-    return get_font(brand.DATA_FONT, max(1, round(px)), weight=weight)
+    return get_font(brand.DATA_FONT, max(1, round(px)), weight=weight, role=role)
 
 
 def quantity_plate(ground: Image.Image, xy: tuple[float, float], text: str, font, anchor: str = "ls",
@@ -10240,7 +10244,8 @@ def pick_reference(feet: float) -> tuple[str, float, str] | None:
 
 
 def render_scale(fact: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT,
-                 drawing_floor: float | None = None, evidence: list | None = None) -> Path | None:
+                 drawing_floor: float | None = None, evidence: list | None = None,
+                 narration: str | None = None) -> Path | None:
     """The subject's size against a familiar landmark, to true proportion. 9:16 (2026-11-01 review, 5/10
     before): a depth is a shaft drilled down from a ground line with the landmark standing on its floor, a height
     a block risen beside the landmark on a shared baseline; the landmark is drawn as its silhouette, and one
@@ -10252,7 +10257,11 @@ def render_scale(fact: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     canvas of `width` x `height` (the slide's art box), every label at `drawing_floor` px or more (the carousel's
     TYPE_FLOOR, diagram_label_floor): never a video poster shrunk into a slide (labels fell to ~19 px).
     `evidence` (freeze cycle 7, M4): the run's signed figures (visual_engine.evidence_figures of its payload); a derived
-    figure is drawn only where they sign it (derived_figure_faults); None signs none (withheld, recorded)."""
+    figure is drawn only where they sign it (derived_figure_faults); None signs none (withheld, recorded).
+    `narration` (freeze cycle 8 captype F1, lander ruling on re-review r3): the run's narration. Every unit token the
+    graphic draws (the heading's figure and its conversion, the drawing's labels and rulers, the line of meaning) is
+    in the run's one form per unit (typography.run_unit_forms, read through scale_run_form): "ABOUT 138 FEET LONG"
+    where the narration says feet. None or empty: no run form (the drawing's own FT / M)."""
     feet = fact["value"] * (3.28084 if fact["unit"] == "m" else 1.0)
     ref = pick_reference(feet) if feet > 0 else None
     if ref is None:
@@ -10267,11 +10276,14 @@ def render_scale(fact: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     depth = fact.get("dimension") == "depth"
     feed = _FEED_PX.set(FEED_MIN_DELIVERED * width / FEED_PHONE_PT)   # landmark prototype: the least feed detail
     signed = _SCALE_EVIDENCE.set(list(evidence) if evidence is not None else None)
+    from .typography import run_unit_forms
+    forms = _SCALE_FORMS.set(run_unit_forms(narration or "") or None)
     try:
         if width < height or drawing_floor is not None:
             return _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, height, drawing_floor)
         return _render_scale_wide(fact, feet, ref_label, ref_feet, depth, out, width, height)
     finally:
+        _SCALE_FORMS.reset(forms)
         _SCALE_EVIDENCE.reset(signed)
         _FEED_PX.reset(feed)
 
@@ -10692,6 +10704,27 @@ def heading_clear(heads: list[tuple[float, float, float, float]], xa: float, xb:
     return max((b[3] for b in heads if b[0] < xb + gap and b[2] > xa - gap), default=top - gap) + gap
 
 
+# Freeze cycle 8, captype F1 (lander ruling on re-review r3: the scale graphic drew "ABOUT 138 FT LONG" where the run's
+# narration, captions, number card and cover say FEET): the scale graphic's ONE reader of the run's unit decision.
+# render_scale sets the run's forms (typography.run_unit_forms of its narration); every drawn unit token of the graphic
+# passes scale_run_form where its text is made (scale_figure, landmark_text, scale_statement, the rulers, the drawing's
+# subject figure and bracket note). Exempt (lander ruling on F1, as the map scale bar): the rulers' tick marks
+# (height_ruler, _depth_ruler: the zero, the steps, a depth's floor mark) are a ruler's axis labels and keep the short
+# form ("0 FT", "ABOUT 280 FT" at the floor). The arithmetic and the operands' records keep the drawing's own FT / M
+# (scale_operands, measure_text): only the drawn unit words change, never a number.
+_SCALE_FORMS: _ctxvars.ContextVar = _ctxvars.ContextVar("scale_forms", default=None)
+
+
+def scale_run_form(text: str) -> str:
+    """`text` with every unit token in the run's one form (typography.house_units with the forms render_scale set);
+    unchanged where no run form is set (a caller without the narration)."""
+    forms = _SCALE_FORMS.get()
+    if not forms or not text:
+        return text
+    from .typography import house_units
+    return house_units(text, forms)
+
+
 def scale_figure(fact: dict[str, Any], feet: float, depth: bool) -> tuple[str, str]:
     """The scale graphic's figure in its two parts (round 3, 2026-11-02): the hedged lead figure and the dimension
     ("ABOUT 280 FT DEEP") and its conversion on its own line ("85 M"); the same figures as measurement_text, never
@@ -10700,7 +10733,7 @@ def scale_figure(fact: dict[str, Any], feet: float, depth: bool) -> tuple[str, s
     hedge = "ABOUT " if fact.get("approximate", True) else ""
     unit = lead_unit(fact)
     main, conversion = measure_text(feet, unit, signed_lead(fact, feet, unit))
-    return hedge + main + " " + dimension_word(fact, depth), conversion
+    return scale_run_form(hedge + main + " " + dimension_word(fact, depth)), scale_run_form(conversion)
 
 
 def dimension_word(fact: dict[str, Any], depth: bool | None = None) -> str:
@@ -10732,6 +10765,30 @@ def scale_meaning(fact: dict[str, Any], feet: float, ref_label: str, ref_feet: f
 
 
 SCALE_MEANING_PX = (36, 34)   # the 9:16 line of meaning's size and floor (round 3: it was the smallest text, 30-22)
+# Freeze cycle 8, captype F1: a landmark line ("The Statue of Liberty: about 305 feet tall.") is set on ONE row, so the
+# row that draws the landmark's figure names it (the drawn-figure gate's landmark-row rule, built in, never checked
+# after). Where the run's spelled unit no longer fits that row in the band, the 9:16 ladder takes ONE step under it, to
+# the label role's token tier (meaning_named_px: 30 px at 1080 wide, over the 27 px label floor); 16:9 steps to
+# SCALE_MEANING_NAMED_MIN_WIDE. The band's sizes win wherever they hold the line whole.
+
+
+def meaning_named_px(width: int, height: int, floor: float) -> int | None:
+    """The one 9:16 size under the line of meaning's band (lander ruling on F1: "on the token ladder"): the label
+    role's own token tier on the tall canvas (brand_system.role_px, 30 px at 1080 wide), never under the label floor;
+    None when that tier is not under the band."""
+    from .brand_system import role_px
+    try:
+        px = round(role_px("label", "tall", width=width))
+    except Exception:  # noqa: BLE001  no tier: the band alone
+        return None
+    return px if floor <= px < SCALE_MEANING_PX[1] else None
+SCALE_MEANING_NAMED_MIN_WIDE = 30   # the same, on 16:9 (its band is 36-32 design px)
+
+
+def landmark_split(rows_of: Sequence[Sequence[str]], roles: Sequence[str]) -> int:
+    """How many landmark lines of a line of meaning are set on more than one row (their figure's row may lose the
+    landmark's name): 0 when every landmark line is one row."""
+    return sum(1 for k, rows in enumerate(rows_of) if k < len(roles) and roles[k] == "landmark" and len(rows) > 1)
 SCALE_RULER_PX = 28           # the rulers' data-face figures on 9:16 (round 4: 26 before, an 18 px cap; freeze
 #                               cycle 5, review D5: at the label floor, never above the drawing's stated quantities)
 # Freeze cycle 5 (FIGURES, FIG-09: panel 6, the answer at the reference's size on every scale drawing): the drawing's
@@ -10835,7 +10892,12 @@ CONVERT_TOL_REF = 0.02    # a stated figure of the landmark within 2 % of the fi
 
 
 def landmark_text(ref_label: str, ref_feet: float, unit: str) -> str:
-    """The landmark's figure as a drawn label ("146.5 M", "ABOUT 481 FT"): reference_figure with its hedge."""
+    """The landmark's figure as a drawn label ("146.5 M", "ABOUT 481 FT"): reference_figure with its hedge, in the
+    run's unit form (scale_run_form)."""
+    return scale_run_form(_landmark_plain(ref_label, ref_feet, unit))
+
+
+def _landmark_plain(ref_label: str, ref_feet: float, unit: str) -> str:
     r = reference_figure(ref_label, ref_feet, unit)
     return ("ABOUT " if r["hedged"] else "") + r["text"]
 
@@ -10884,6 +10946,16 @@ def gap_words(text: str) -> str:
 
 def scale_statement(fact: dict[str, Any], feet: float, ref_label: str, ref_feet: float, depth: bool,
                     derive: bool = True) -> dict[str, Any]:
+    """_scale_statement with its drawn lines and note in the run's unit form (scale_run_form; captype F1)."""
+    out = _scale_statement(fact, feet, ref_label, ref_feet, depth, derive)
+    out["lines"] = [scale_run_form(ln) for ln in out["lines"]]
+    if out.get("note"):
+        out["note"] = scale_run_form(out["note"])
+    return out
+
+
+def _scale_statement(fact: dict[str, Any], feet: float, ref_label: str, ref_feet: float, depth: bool,
+                     derive: bool = True) -> dict[str, Any]:
     """The scale drawing's comparison (freeze cycle 5, FIGURES; lander ruling 2026-11-26, figures.DERIVED_RULE):
     {"lines": the line of meaning's sentences, "derived_line": the index of the line that states the derived figure
     (None when none is stated), "derivation": its record (figures.derivation: a depth's difference between the two
@@ -10902,7 +10974,7 @@ def scale_statement(fact: dict[str, Any], feet: float, ref_label: str, ref_feet:
 
     def say(v: float, own: bool = False) -> str:   # `own`: the subject's signed size, at its signed precision
         if not own and abs(v - ref_feet) < 1e-9:   # review 2 (N1): the landmark at its signed precision, hedged as signed
-            return lower(landmark_text(ref_label, ref_feet, u)).replace("ABOUT ", "about ")
+            return lower(_landmark_plain(ref_label, ref_feet, u)).replace("ABOUT ", "about ")
         return _ft(v, u, fact if own else None)
     # review 3c: "roles", one per line, the renderer's own record of what each line is ("subject": the subject and its
     # figure; "landmark": the landmark and its figure; "comparison": the relation and the derived figure), which the
@@ -11355,7 +11427,7 @@ def referent_block(ground: Image.Image, fig_text: str, f_fig, fig_track: float, 
     n = scale
     forms = [("under its figure", "r", tick_r, REFERENT_TICK), ("free side block", "l", tick_l, REFERENT_TICK),
              ("tick form", "r", tick_r, REFERENT_TICK_SHORT)]
-    font_n = get_font(brand.TEXT_FONT, note_px, weight=600) if note else None
+    font_n = get_font(brand.TEXT_FONT, note_px, weight=600, role='label') if note else None
     first_fig = None
     widowed = None
     tried = []
@@ -11585,24 +11657,29 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
              else label_floor(width, height))
     rule_px = max(SCALE_RULER_PX, floor)
     unit = lead_unit(fact)                                 # F12: the signed fact's own unit leads
-    f_sub = fit_font(probe, subject, brand.TEXT_FONT, max(30, floor), wide, max(22, floor))
-    f_sub = get_font(brand.TEXT_FONT, f_sub.size, weight=800)
-    f_fig = fit_font(probe, figure, figure_family(), 76, int(wide), 48)
+    f_sub = fit_font(probe, subject, brand.TEXT_FONT, max(30, floor), wide, max(22, floor), role='label')
+    f_sub = get_font(brand.TEXT_FONT, f_sub.size, weight=800, role='label')
+    f_fig = fit_font(probe, figure, figure_family(), 76, int(wide), 48, role='figure')
     # F13 (ruling 3): the conversion is a stated quantity too: the figure face, gold, half the lead at most
     f_met = figure_font(conversion_px(f_fig.size, floor=floor))
     mean_lines, f_mean, mean_src = [], None, []
-    tried_mean: list[tuple[int, Any, list[str], list[int]]] = []
-    for px in range(SCALE_MEANING_PX[0], SCALE_MEANING_PX[1] - 1, -1):   # round 4: SemiBold, sentence case
-        f_mean = get_font(brand.TEXT_FONT, px, weight=600)
+    tried_mean: list[tuple[Any, ...]] = []   # (px, font, rows, row sources, (landmark lines split, under the band))
+    roles = list(statement.get("roles") or [])
+    # the band's sizes, then (captype F1, lander ruling on F1: on the token ladder) the label role's own token tier
+    named_px = meaning_named_px(width, height, floor)
+    for px in [*range(SCALE_MEANING_PX[0], SCALE_MEANING_PX[1] - 1, -1), *([named_px] if named_px else [])]:
+        f_mean = get_font(brand.TEXT_FONT, px, weight=600, role='label')   # round 4: SemiBold, sentence case
         rows_of = [ruled_rows(fit_text(probe, text, brand.TEXT_FONT, px, int(wide), 3, px, sentences=False, weight=600,
-                                       quiet=True)[0], f_mean, int(wide), source=text)
+                                       quiet=True, role='label')[0], f_mean, int(wide), source=text)
                    for text in meaning]           # freeze cycle 3 (A-S2-2): the word rule
+        # captype F1: a split landmark line first, then a size under the band, are what the ladder avoids
         tried_mean.append((px, f_mean, [ln for rows in rows_of for ln in rows],
-                           [k for k, rows in enumerate(rows_of) for _ in rows]))
+                           [k for k, rows in enumerate(rows_of) for _ in rows],
+                           (landmark_split(rows_of, roles), int(px < SCALE_MEANING_PX[1]))))
     # freeze cycle 5 (FIGURES, the drawing's share of the box): the size of the ladder that sets the meaning on the
     # fewest rows (the largest of those); a row saved is a row of height the drawing takes. It stopped at the first
     # size within one extra row before, so a sentence a point smaller set whole kept its third row.
-    _px, f_mean, mean_lines, mean_src = min(tried_mean, key=lambda t: (len(t[2]), -t[0]))
+    _px, f_mean, mean_lines, mean_src, _named = min(tried_mean, key=lambda t: (t[4], len(t[2]), -t[0]))
     mean_step = int(cap_height(f_mean) * 1.75)
     y_sub = top + 10 + cap_height(f_sub)
     y_fig = y_sub + 24 + cap_height(f_fig)
@@ -11659,7 +11736,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         # 10 px under the figure's baseline; round 5 review: clearing the whole heading cost the well 20 %).
         above = max(0.0, ref_feet - feet)
         cx = (x0 + x1) / 2 + 30                            # a little right of centre: the ruler takes the left
-        note = statement["note"] or f"{hedge}{_short(gap, unit)}"   # the derived difference, as recorded
+        note = statement["note"] or scale_run_form(f"{hedge}{_short(gap, unit)}")   # the derived difference
         note_w = tracked_width(note, f_note, 2)
         floor_y = draw_bottom
         c_line = heading_clear(heads, x0, x1, top) + (2 if ref_feet > feet else 26)   # the 3 px line's top
@@ -11814,7 +11891,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
             # figure), never at its apex beside the depth ruler
             fig_pl, rows_n, tick_d = None, [], None
             leg = None
-            f_leg_name = get_font(brand.TEXT_FONT, max(28, floor), weight=700)   # the legend's name and figure
+            f_leg_name = get_font(brand.TEXT_FONT, max(28, floor), weight=700, role='label')   # the legend's name and figure
             f_leg_fig = figure_font(max(28, floor))
             for lx0, lx1 in ((shaft[1] + 24, label_x1), (shaft[0] + 18, shaft[1] - 18)):   # right of it, else in it
                 leg = slide_legend(ground, _landmark_name(ref_label), landmark_text(ref_label, ref_feet, unit),
@@ -11860,7 +11937,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         lying = subject_lying(fact)
         s0 = rule_x + 30
         f_blk = figure_font(max(28, floor))                 # stated quantities on the drawing: the figure face (r8)
-        blk_text = hedge + _short(feet, unit, fact)         # hedged like the figure, at its signed precision
+        blk_text = scale_run_form(hedge + _short(feet, unit, fact))   # hedged like the figure, signed precision
         f_subj = subject_figure_font(f_blk, blk_text, label_x1 - x0, 2)   # FIG-09: the subject's step
         ref_txt_w = tracked_width(landmark_text(ref_label, ref_feet, unit), f_blk, 2)
         c_rule = heading_clear(heads, x0, rule_x, top) + cap_height(f_rule_h) / 2 + 2
@@ -11940,10 +12017,21 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         fig_pl, rows_n, tick, rec_n = referent_block(ground, landmark_text(ref_label, ref_feet, unit), f_blk, 2, note,
                                                      max(SCALE_REFERENT_NOTE_PX, floor), tick_r, tick_l, ref_top, 1.0,
                                                      clear_n)
+        f_ref = f_blk
+        # captype F1 (lander ruling on F1, Colossi "60 FEET"): a figure with no clear place in any form steps down its
+        # own size ladder, one px at a time to the 9:16 label floor, before it is given up
+        for px in range(f_blk.size - 1, max(1, floor) - 1, -1):
+            if fig_pl is not None:
+                break
+            f_ref = figure_font(px)
+            fig_pl, rows_n, tick, rec_n = referent_block(ground, landmark_text(ref_label, ref_feet, unit), f_ref, 2,
+                                                         note, max(SCALE_REFERENT_NOTE_PX, floor), tick_r, tick_l,
+                                                         ref_top, 1.0, clear_n)
+        ref_given_up = fig_pl is None
         name_only = landmark_note(ref_label, "")
         if fig_pl is not None and not rows_n and note != name_only:
             # freeze cycle 7 (M4): the named note has no place; the name alone, the referent note refused (recorded)
-            got = referent_block(ground, landmark_text(ref_label, ref_feet, unit), f_blk, 2, name_only,
+            got = referent_block(ground, landmark_text(ref_label, ref_feet, unit), f_ref, 2, name_only,
                                  max(SCALE_REFERENT_NOTE_PX, floor), tick_r, tick_l, ref_top, 1.0, clear_n)
             if got[1]:
                 log.warning("Scale: the referent note %r is refused: %s.", note, rec_n.get("reason"))
@@ -11966,6 +12054,14 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
             bracket = tick                                     # (x_from, y, x_to): the hairline tick
             plates += [(f"ref_note{k}", plan_text(ground, xy, ln, f, brand.STONE_LT, "ls", track=1))
                        for k, (ln, xy, f) in enumerate(rows_n)]
+        if ref_given_up:
+            # captype F1: no clear place down to the label floor; recorded, and (as a figure whose name has no place,
+            # c7 M4) the line of meaning states the landmark with its figure on a video drawing
+            record_drop(surface_of("scale", out), f"the landmark's figure {landmark_text(ref_label, ref_feet, unit)}",
+                        SCALE_DROP_RULE, f"no clear place in any form from {f_blk.size} px down to the label floor "
+                        f"{floor} px (" + str(rec_n.get("reason") or "no form holds it") + ")")
+            if not drawing:
+                labelled.add("reference")
         if note and not rows_n:
             log.warning("Scale: the referent note %r is refused: %s.", note, rec_n.get("reason"))
             record_drop(surface_of("scale", out), f"the referent note {note.upper()}", SCALE_DROP_RULE,
@@ -12168,15 +12264,28 @@ def _render_scale_wide(fact: dict[str, Any], feet: float, ref_label: str, ref_fe
     probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
     col = S(cx1 - cx0) - 8
     sub_lines, f_sub, _ = fit_text(probe, subject, brand.TEXT_FONT, g.f(32), int(col - 3 * len(subject)), 2, g.f(28),
-                                   sentences=False, weight=800, quiet=True)
-    f_sub = get_font(brand.TEXT_FONT, f_sub.size, weight=800)
+                                   sentences=False, weight=800, quiet=True, role='label')
+    f_sub = get_font(brand.TEXT_FONT, f_sub.size, weight=800, role='label')
     fig_lines, f_fig = scale_figure_lines(probe, figure, g.f(96), g.f(72), g.f(64), col)
     fits = [probe_text(probe, text, brand.TEXT_FONT, g.f(36), int(col), 2, g.f(32), sentences=False,
-                     weight=600, quiet=True) for text in meaning]
-    f_mean = get_font(brand.TEXT_FONT, min(f.size for _, f, _ in fits), weight=600)
-    mean_rows = [ruled_rows(fit_text(
-        probe, text, brand.TEXT_FONT, f_mean.size, int(col), 3, f_mean.size, sentences=False, weight=600,
-        quiet=True)[0], f_mean, int(col), source=text) for text in meaning]   # freeze cycle 3 (A-S2-2): the word rule
+                     weight=600, quiet=True, role='label') for text in meaning]
+    f_mean = get_font(brand.TEXT_FONT, min(f.size for _, f, _ in fits), weight=600, role='label')
+
+    def mean_rows_at(px: int) -> list[list[str]]:
+        f_ = get_font(brand.TEXT_FONT, px, weight=600, role='label')
+        return [ruled_rows(fit_text(
+            probe, text, brand.TEXT_FONT, px, int(col), 3, px, sentences=False, weight=600,
+            quiet=True, role='label')[0], f_, int(col), source=text) for text in meaning]   # freeze cycle 3 (A-S2-2): the word rule
+    mean_rows = mean_rows_at(f_mean.size)
+    roles = list(statement.get("roles") or [])
+    if landmark_split(mean_rows, roles):
+        # captype F1 (as on 9:16, meaning_named_px): a landmark line on one row, so its figure's row names it;
+        # the first size under the band that holds it whole, else the band's size as before
+        for px in range(f_mean.size - 1, g.f(SCALE_MEANING_NAMED_MIN_WIDE) - 1, -1):
+            got = mean_rows_at(px)
+            if not landmark_split(got, roles):
+                f_mean, mean_rows = get_font(brand.TEXT_FONT, px, weight=600, role='label'), got
+                break
     mean_lines = [ln for rows_ in mean_rows for ln in rows_]
     mean_src = [k for k, rows_ in enumerate(mean_rows) for _ in rows_]
     sub_lines = ruled_rows(sub_lines, f_sub, int(col), S(3))
@@ -12268,7 +12377,7 @@ def _render_scale_wide(fact: dict[str, Any], feet: float, ref_label: str, ref_fe
         bracket = (bx, min(top_y, line_y), max(top_y, line_y))
         # lane A cycle 1 (r8 AD R4): on its referent's ground beside the bracket (gap_note_x), as on 9:16; set right
         # of the shaft it sat on the rock, cut from its bracket by the wall, about 35 px from the heading column
-        gap_text = statement["note"] or f"{hedge}{_short(abs(ref_feet - feet), unit)}"   # the derived difference
+        gap_text = statement["note"] or scale_run_form(f"{hedge}{_short(abs(ref_feet - feet), unit)}")   # derived
         note_x = None
         for px in range(round(g.f(30)), round(g.f(24)) - 1, -2):
             f_note = figure_font(px)
@@ -12310,7 +12419,7 @@ def _render_scale_wide(fact: dict[str, Any], feet: float, ref_label: str, ref_fe
                         line_y - 0.5 if ft == 0 else line_y + ft * px_ft, "ruler"))
     else:
         f_blk = figure_font(g.f(30))
-        blk_text = hedge + _short(feet, unit, fact)
+        blk_text = scale_run_form(hedge + _short(feet, unit, fact))
         f_subj = subject_figure_font(f_blk, blk_text, (WIDE_TITLE_SAFE[2] - WIDE_TITLE_SAFE[0]) * g.k, S(1),
                                      g.f(SCALE_SUBJECT_FIGURE_PX))           # FIG-09: the subject's step
         lab_cx = max((shaft[0] + shaft[1]) / 2, rule_x + 16 + tracked_width(blk_text, f_subj, S(1)) / g.k / 2)
@@ -12813,7 +12922,7 @@ def _stat_layout(d: ImageDraw.ImageDraw, card: dict[str, Any], num_px: int, widt
     floor = num_min
     while True:
         f_num = figure_font(size)
-        f_unit = get_font(brand.DISPLAY_FONT, max(48, round(size * 0.37)))
+        f_unit = get_font(brand.DISPLAY_FONT, max(48, round(size * 0.37)), role='figure')
         num_w = sum(w for _, w in _figure_cells(d, num, f_num)) if num else 0
         unit_w = d.textlength(unit, font=f_unit) if unit else 0
         if num_w + (24 if num and unit else 0) + unit_w <= width:
@@ -12825,7 +12934,7 @@ def _stat_layout(d: ImageDraw.ImageDraw, card: dict[str, Any], num_px: int, widt
     if below:                            # the unit on its own line: the figure as large as it fits alone
         size = num_px
         while size > num_min:
-            f_num, f_unit = figure_font(size), get_font(brand.DISPLAY_FONT, max(48, round(size * 0.37)))
+            f_num, f_unit = figure_font(size), get_font(brand.DISPLAY_FONT, max(48, round(size * 0.37)), role='figure')
             num_w = sum(w for _, w in _figure_cells(d, num, f_num))
             unit_w = d.textlength(unit, font=f_unit)
             if num_w <= width and unit_w <= width:
@@ -12838,7 +12947,7 @@ def _stat_layout(d: ImageDraw.ImageDraw, card: dict[str, Any], num_px: int, widt
         # lead device on every surface: the text face at kicker.weight, tracked kicker.track em, led by its flat rule
         # one cap long at mid-cap, kicker.rule_gap caps before the words (the rule above it is retired)
         from .brand_system import tok
-        f_k = get_font(brand.TEXT_FONT, max(word_floor, round(40 * scale)), weight=tok("kicker.weight"))
+        f_k = get_font(brand.TEXT_FONT, max(word_floor, round(40 * scale)), weight=tok("kicker.weight"), role='kicker')
         ch = cap_height(f_k)
         bar_w, bar_gap = max(8, round(ch * tok("kicker.rule"))), round(ch * tok("kicker.rule_gap"))
         bar_h = max(3, round(ch * tok("kicker.rule_thick")))
@@ -12865,14 +12974,14 @@ def _stat_layout(d: ImageDraw.ImageDraw, card: dict[str, Any], num_px: int, widt
     f_lab_px = round(46 * scale)
     lines, f_lab, _ = fit_text(d, card["label"].upper(), brand.TEXT_FONT, max(word_floor, f_lab_px), width - 120, 2,
                                max(word_floor, label_min if label_min is not None else max(26, round(f_lab_px * 0.75))),
-                               weight=800, quiet=True)                                   # 3 px tracking
-    f_lab = get_font(brand.TEXT_FONT, f_lab.size, weight=800)
+                               weight=800, quiet=True, role='label')                                   # 3 px tracking
+    f_lab = get_font(brand.TEXT_FONT, f_lab.size, weight=800, role='label')
     lines = ruled_rows(lines, f_lab, width - 120, 3)     # freeze cycle 3 (A-S2-2): the heading engine's word rule
     if stat_label_hard(lines):   # freeze cycle 5 (TEXT): the policy's next step, a smaller size above the floor
         lab_floor = max(word_floor, label_min if label_min is not None else max(26, round(f_lab_px * 0.75)))
         steps = []
         for px_try in range(int(f_lab.size) - STAT_LABEL_STEP, lab_floor - 1, -STAT_LABEL_STEP):
-            steps.append(get_font(brand.TEXT_FONT, px_try, weight=800))
+            steps.append(get_font(brand.TEXT_FONT, px_try, weight=800, role='label'))
         lines, f_lab = stat_label_policy(card["label"].upper(), lines, f_lab, width - 120, 3, lab_floor, steps)
     y += round(f_lab.size * 1.75)
     for j, line in enumerate(lines):
@@ -12908,13 +13017,13 @@ def render_stat_cards(cards: list[dict[str, Any]], out: Path, photo: Path | None
     # as on every other surface; only signed pairs convert (typography.spoken_units)
     from .figures import names_from
     names_from(" ".join([narration] + [str(c.get("value") or "") for c in cards]))  # lander ruling 5 (round 3): numbers inside names read from the mixed-case narration
+    if width > height:   # round 11b-2 (R11): the 16:9 card converts its own figures, once, with the run's narration
+        return _render_stat_cards_landscape(cards, out, photo, width, height, narration=narration, lead=lead)
     cards = [dict(c, value=spoken_scale(figure_text(spoken_units(str(c.get("value") or ""), narration, lead)),
                                         narration),
                   label=spoken_units(str(c.get("label") or ""), narration, lead)) for c in cards[:2]]
     if not cards:
         return None
-    if width > height:
-        return _render_stat_cards_landscape(cards, out, photo, width, height, lead=lead)
     n = int(CLIP_SECONDS * VIDEO_FPS)
     top, bottom = get_text_bounds(width, height)
     x_text = inset_x0(width, height)                     # the shared inset edge (was M, 84)
@@ -13839,10 +13948,10 @@ def _render_cross_section(cs: dict[str, Any], levels: list[dict[str, Any]], tota
     probe_t = ImageDraw.Draw(Image.new("RGB", (8, 8)))
     title = cs["subject"].upper()
     title_lines, f_title, short = probe_text(probe_t, title, brand.DISPLAY_FONT, g.f(L.title_px[0]), int(S(L.title_w)), 1,
-                                           g.f(L.title_px[1]), sentences=False, quiet=True)
+                                           g.f(L.title_px[1]), sentences=False, quiet=True, role='display_m')
     if short or probe_t.textlength(title_lines[0] if title_lines else "", font=f_title) > S(L.title_w):
         title_lines, f_title, _ = fit_text(probe_t, title, brand.DISPLAY_FONT, g.f(L.title_px[0]), int(S(L.title_w)), 2,
-                                           g.f(L.title_px[1]), sentences=False, quiet=True)
+                                           g.f(L.title_px[1]), sentences=False, quiet=True, role='display_m')
     title_base = [L.title_base + L.title_step * j for j in range(len(title_lines))]
     approx = cs.get("approximate", True)
     cap_base = title_base[-1] + 46
@@ -13859,8 +13968,8 @@ def _render_cross_section(cs: dict[str, Any], levels: list[dict[str, Any]], tota
     rooms_x1, label_x = L.rooms_x1, L.label_x
     f_fig = figure_font(g.f(L.fig_px))                  # a level's depth: a stated quantity (ruling 3)
     f_deep = figure_font(g.f(L.deep_px))
-    f_lab = get_font(brand.TEXT_FONT, g.f(L.lab_px), weight=600)
-    f_small = get_font(brand.TEXT_FONT, floored(g.f(L.small_px), width, height), weight=600)
+    f_lab = get_font(brand.TEXT_FONT, g.f(L.lab_px), weight=600, role='label')
+    f_small = get_font(brand.TEXT_FONT, floored(g.f(L.small_px), width, height), weight=600, role='label')
     # QF-24: a level's feet and metres share one line; the label column starts where the widest such line still
     # ends on the column's right edge (the organic box's is 60 design px further in than the ads box's), and the
     # rooms keep their gap to it. A narrower column moves, never clips a unit or shrinks the type.
@@ -13939,11 +14048,11 @@ def _render_cross_section(cs: dict[str, Any], levels: list[dict[str, Any]], tota
             deepest = k == len(levels) - 1
             ff = f_deep if deepest else f_fig
             lines, _f, overflow = probe_text(probe, lv["label"], brand.TEXT_FONT, g.f(lab_px), int(lab_w), 2, g.f(lab_px),
-                                             weight=600, quiet=True)
+                                             weight=600, quiet=True, role='label')
             if overflow:   # QF-23: three lines before the graphic is refused (it was cut on two with an ellipsis)
                 try:
                     lines, _f, _ = fit_text(probe, lv["label"], brand.TEXT_FONT, g.f(lab_px), int(lab_w), 3,
-                                            g.f(lab_px), weight=600, quiet=True)
+                                            g.f(lab_px), weight=600, quiet=True, role='label')
                 except TextFitError:   # no three rows hold it whole under the line-end rule: the section's refusal
                     raise TextFitError(" | ".join(str(v["label"]) for v in levels),
                                        where="the cross-section's label column") from None
@@ -13956,7 +14065,7 @@ def _render_cross_section(cs: dict[str, Any], levels: list[dict[str, Any]], tota
 
     # a label in at most two rows of a column (the row form's fit, at this function's own size site)
     two_rows = lambda text, px, measure: probe_text(probe, text, brand.TEXT_FONT, px, measure, 2, px,   # noqa: E731
-                                                    weight=600, quiet=True)
+                                                    weight=600, quiet=True, role='label')
 
     def build_rows(f, lab_px: int, line_step: float, labcol: float) -> tuple[list[dict[str, Any]], float] | None:
         """The ROW form (freeze cycle 5): a level's figure and its label side by side, the label's rows centred on
@@ -14005,7 +14114,7 @@ def _render_cross_section(cs: dict[str, Any], levels: list[dict[str, Any]], tota
         label_gap, line_step = L.label_gap * lgap, L.line_step - dpx * 1.2
         blocks = build(L.lab_px - dpx, label_gap, line_step)
         group_gap = section_group_gap(label_gap, line_step,
-                                      cap_height(get_font(brand.TEXT_FONT, g.f(L.lab_px - dpx), weight=600)) / g.k)
+                                      cap_height(get_font(brand.TEXT_FONT, g.f(L.lab_px - dpx), weight=600, role='label')) / g.k)
         got = stacked(blocks, group_gap)
         # the first rung that holds the gap; a tighter one only where it puts a level with room above it nearer its
         # own floor (round 3's rule, kept: a figure reads against its own depth before the stack reads loose)
@@ -14021,7 +14130,7 @@ def _render_cross_section(cs: dict[str, Any], levels: list[dict[str, Any]], tota
             if best is not None:
                 break
             line_step = L.line_step - dpx * 1.2
-            f_row = get_font(brand.TEXT_FONT, g.f(L.lab_px - dpx), weight=600)
+            f_row = get_font(brand.TEXT_FONT, g.f(L.lab_px - dpx), weight=600, role='label')
             cap_lab = cap_height(f_row) / g.k
             rows = build_rows(f_row, L.lab_px - dpx, line_step, labcol)
             if rows is None or not rows[0]:
@@ -14040,7 +14149,7 @@ def _render_cross_section(cs: dict[str, Any], levels: list[dict[str, Any]], tota
                            where="the cross-section's label column (its blocks do not stand apart as groups in the "
                                  "stacked or the row form: section_group_gap)")
     blocks, tops, label_gap, line_step, dpx, group_gap = best
-    f_lab = get_font(brand.TEXT_FONT, g.f(L.lab_px - dpx), weight=600)
+    f_lab = get_font(brand.TEXT_FONT, g.f(L.lab_px - dpx), weight=600, role='label')
 
     carve_box = (X(ruler_x + 8), Y(ground_d - 6), X(rooms_x1 + 8), Y(bottom_d + 14))
 
@@ -15611,7 +15720,8 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
         from .visual_engine import evidence_figures   # freeze cycle 7 (M4): a derived figure only where signed
         signed_ev = evidence_figures(payload)
         jobs.append(("scale", lambda: render_scale(payload["scale_fact"], work_dir / "graphic_scale.mp4", width=width,
-                                                   height=height, evidence=signed_ev)))
+                                                   height=height, evidence=signed_ev,
+                                                   narration=payload.get("narration_script") or "")))
     def _run_job(name, job):
         from .checkpoints import Checkpoints, file_inputs
         from .lineage import sidecar
@@ -15635,7 +15745,8 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
                   "brand": brand.fingerprint(),
                   "spec": {key: payload.get(key) for key in ("stat_cards", "cross_section", "route",
                            "timeline", "scale_fact")}}
-        if name in ("numbers", "map"):  # figures (a map's scale bar) in the narration's units (2026-10-29)
+        # figures (a map's scale bar) in the narration's units (2026-10-29); the scale graphic's unit form (captype F1)
+        if name in ("numbers", "map", "scale"):
             inputs["narration"] = payload.get("narration_script") or ""
         if name in PHOTO_BUILDERS:   # the photo's grade is part of the picture (QF-86)
             inputs["photo_grade_bias"] = bias

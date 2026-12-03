@@ -40,7 +40,7 @@ from . import brand
 from . import photo_fitness as _photo_fitness
 from .brand import PLACE_TARGET, RGB, TEXT_CONTRAST
 from . import brand_system
-from .brand_system import LINE_END_NEVER
+from .brand_system import LINE_END_CONJUNCTIONS, LINE_END_NEVER
 from .brand_system import tok as _mtok
 from .config import CAPTION_READ_BASE, CAPTION_READ_PER_CHAR, VIDEO_FPS
 from .cover_design import (
@@ -82,6 +82,7 @@ from .refusal import LayoutError
 from .safe_zones import graphics_box, text_box
 from .still_layout import Layout
 from .typography import (
+    font_tag,
     _FIGURE,
     _lin,
     _unit,
@@ -98,7 +99,9 @@ from .video_composer import TRANS_DUR
 log = logging.getLogger(__name__)
 
 VERSION = "design-cards-1"
-HOOK_SECONDS = 1.5
+# HOOK_SECONDS (the hook card's length), CAPTION_CLEAR (the composer's first caption may start here) and REVEAL (a
+# line's reveal) are the system tokens motion.hook_seconds, motion.caption_clear and motion.reveal since freeze cycle 8
+# (captype item 3, panel 9 BC-MT1; values unchanged: 1.5, 1.40, 0.40), read when drawn and served by __getattr__.
 # s: every hook element at full alpha before this (frames 0-32: frame 32 is 1.067 s). Freeze panel round 4 (review:
 # with H6's HOOK_FADE 0.16 a 1.10 hold left the type at 0.156 alpha at 1.22 s, against <= 0.10): 1.09, so the type
 # is at 0.092 at 1.22 s and gone at 1.25 (the plate and wash now leave with it: HOOK_GROUND_HOLD below).
@@ -116,9 +119,7 @@ HOOK_SECONDS = 1.5
 # as the plate trailing its type): derived from the tokens when read (hook_timing), so the plate can neither outlast
 # nor undercut its type; both leave on the same frame.
 HOOK_EMPTY_MAX = 0.10       # the ground's alpha on any frame whose type is gone (the type's own 0.10 rule, mirrored)
-CAPTION_CLEAR = 1.40        # s: the composer's first caption burst may start here
 HOOK_TARGET = 5.1           # the hook's planned contrast (the brand's own plate keeps PLACE_TARGET)
-REVEAL = 0.40               # s: a line's reveal
 RISE = 14                   # design px a revealing line rises from
 STEP_BACK = 0.40            # s: the myth's BONE -> STONE crossfade
 STRIKE_PEN = 0.45           # s: the pen across the widest myth line (a one-line myth's whole strike)
@@ -194,7 +195,7 @@ def hook_masthead_record() -> dict[str, Any]:
     """Operator ruling 2 (2026-11-16): the hook frame carries NO masthead (the brand lives on the profile, carousel,
     YouTube and end card); cycle 0 round 7 removed its drawing path. The record says so (QF-87's grid measure kept:
     the 64 px masthead would be 5.2 px at the 124 px tile). Its geometry (the band it would sit in) is unchanged."""
-    cap = -get_font(brand.MASTHEAD_FONT, HOOK_BRAND_PX, weight=700).getbbox("H", anchor="ls")[1]
+    cap = -get_font(brand.MASTHEAD_FONT, HOOK_BRAND_PX, weight=700, role='masthead').getbbox("H", anchor="ls")[1]
     return {"shown": False, "cap_124": round(cap * GRID_SCALE[0], 1),
             "reason": "operator ruling 2: no masthead on the hook frame "
                       f"(under {MASTHEAD_GRID_CAP} px cap height at profile-grid size)"}
@@ -353,6 +354,14 @@ def _read(s: str) -> float:
 def _smoothstep(x: float) -> float:
     x = min(1.0, max(0.0, x))
     return x * x * (3 - 2 * x)
+
+
+_CYCLE8_MOTION = {"HOOK_SECONDS": "motion.hook_seconds", "CAPTION_CLEAR": "motion.caption_clear", "REVEAL": "motion.reveal"}
+
+
+def _reveal() -> float:
+    """A line's reveal (s): the token motion.reveal now (freeze cycle 8, BC-MT1; was the module constant REVEAL 0.40)."""
+    return float(_mtok("motion.reveal"))
 
 
 def hook_timing() -> dict[str, float]:
@@ -567,15 +576,16 @@ def _qualifier_split(lines: Sequence[str]) -> bool:
 
 
 def _design_wrap(text: str, face: str, weight: int | None, px: float, measure: float, max_lines: int,
-                 geo: _Geo, even: bool = False, cohesive: bool = False, min_lines: int = 1) -> list[str] | None:
+                 geo: _Geo, even: bool = False, cohesive: bool = False, min_lines: int = 1,
+                 role: str | None = None) -> list[str] | None:
     """The line breaks decided once at design size (1080 or 1920 wide), so every render size shows the same
     composition (round 2 review 9: 3 lines at 1080x1920, 4 at 720x1280). Only if a design line would not fit
     the scaled measure (font px rounding) is it re-broken at the frame's own size."""
-    lines = _wrap(text, get_font(face, round(px), weight=weight), round(measure), max_lines, min_lines, even=even,
+    lines = _wrap(text, get_font(face, round(px), weight=weight, role=role), round(measure), max_lines, min_lines, even=even,
                   cohesive=cohesive)
     if lines is None or geo.k == 1:
         return lines
-    f = get_font(face, geo.px(px), weight=weight)
+    f = get_font(face, geo.px(px), weight=weight, role=role)
     # 9:16 lines may run DESIGN_WRAP_SLACK design px past the measure (font px rounding; the text column ends 28
     # px inside the graphics box); 16:9 columns end on title-safe itself, so they get none
     slack = 0 if geo.wide else DESIGN_WRAP_SLACK
@@ -1370,8 +1380,8 @@ class _Card:
         self.contrast: list[tuple[str, Any]] = []
         self.marks: list[tuple[str, Image.Image]] = []
 
-    def font(self, face: str, weight: int | None, px: float):
-        return get_font(face, self.geo.px(px), weight=weight)
+    def font(self, face: str, weight: int | None, px: float, role: str | None = None):
+        return get_font(face, self.geo.px(px), weight=weight, role=role)
 
     def _el(self, name, kind, text, face, weight, px, fill, xy, anchor, track, box, motion, t_full=None):
         timed = motion[0] not in ("static", "hook")
@@ -1386,8 +1396,9 @@ class _Card:
              motion: tuple, role: str, track: float = 0.0, rise: bool = True, settle: tuple | None = None,
              runs: bool = False, record: bool = True, target: float | None = None, pivot_top: bool = False,
              kind: str = "text", halo_px: int | None = None, gold_tail: bool = False,
-             gold_from: int | None = None) -> dict[str, Any]:
-        f = self.font(face, weight, px)
+             gold_from: int | None = None, type_role: str | None = None) -> dict[str, Any]:
+        # round 7 (lander ruling F5): `role` is the card's element role; `type_role` the TYPE role it is drawn in
+        f = self.font(face, weight, px, role=type_role)
         X, Y = self.geo.x(x), self.geo.y(y)
         tr = track * self.geo.k
         X0 = X - _ink(text[:1], f)[0]
@@ -1487,7 +1498,7 @@ def _kicker(card: _Card, name: str, label: str, x: float, rule_top: float, rule_
     from .brand_system import type_px
     px = round(type_px("kicker", "wide" if card.geo.wide else "tall"))
     drop = MYTH_KICK[card.geo.wide]
-    cap = cap_height(get_font(brand.TEXT_FONT, px, weight=_tok("kicker.weight")))
+    cap = cap_height(get_font(brand.TEXT_FONT, px, weight=_tok("kicker.weight"), role='kicker'))
     bar_w, gap = max(8, round(cap * _tok("kicker.rule"))), round(cap * _tok("kicker.rule_gap"))
     thick = max(3, round(cap * _tok("kicker.rule_thick")))
     base = rule_top + drop
@@ -1495,7 +1506,7 @@ def _kicker(card: _Card, name: str, label: str, x: float, rule_top: float, rule_
     wipe = (max(wipe[0], reveal[0]), *wipe[1:])   # the lead rule arrives with its words (one device), never before
     card.rect(f"{name}_rule", (x, top, x + bar_w, top + thick), rule_fill, ("ease", *wipe), "x")
     card.text(f"{name}_label", label, brand.TEXT_FONT, _tok("kicker.weight"), px, text_fill, x + bar_w + gap, base,
-              ("ease", *reveal), "kicker", track=_tok("kicker.track") * px)
+              ("ease", *reveal), "kicker", track=_tok("kicker.track") * px, type_role='kicker')
 
 
 def _marks_ok(plan: CardPlan) -> CardPlan:
@@ -1571,7 +1582,12 @@ TITLE_ALPHA = 0.28                        # s: freeze panel C4: a title line's a
 # conjunction (WHEN, THAT ...) pushed the real long myth fact under its 76 px floor (72 px, CI): a size under a floor
 # is no cure for a line end. The other conjunctions are weighed (WEAK_LINE_END, the one vocabulary) and step the
 # ladder inside its floor (MYTH_WEAK_STEP); where none clears them the end stays, as before.
-W1_STOPS = LINE_END_NEVER | frozenset(("and", "or"))
+# Freeze cycle 8 (captype item 2, panel 9 TY-F1: "IMPACT THEORY / DISPROVED WHEN / ..." on the 9:16 myth card): the
+# heading engine's conjunctions (brand_system.LINE_END_CONJUNCTIONS: AND, WHEN, THAT, BECAUSE ...) join the hard set, so
+# a card title or a myth fact never ends a line on one where any size of its ladder sets it without (W2's search); a
+# myth that sets only so is refused (W2), and the chapter title's recorded last resort (conj_last_resort) is the one
+# place a conjunction end is still drawn, where no conjunction-free form sets at any allowed size or column.
+W1_STOPS = LINE_END_NEVER | frozenset(("and", "or")) | LINE_END_CONJUNCTIONS
 
 
 def _accented(text: str) -> bool:
@@ -1581,8 +1597,8 @@ def _accented(text: str) -> bool:
     return any(len(unicodedata.normalize("NFD", ch)) > 1 for ch in text if ch.isalpha())
 
 
-def _lead(lines: Sequence[str], P: int, step: int, cap: int, face: str | None = None, weight: int | None = None
-          ) -> list[int]:
+def _lead(lines: Sequence[str], P: int, step: int, cap: int, face: str | None = None, weight: int | None = None,
+          role: str = "display_l") -> list[int]:
     """Freeze panel A1: each line's baseline offset from the first (0, ...): the step above a line whose ink top
     rises above the cap height (an accent) grows to max(step, cap + rise + ACCENT_AIR), so its marks never touch the
     line above; every other step stays `step`, so unaccented text plans exactly as before. `face`: the brand's
@@ -1593,7 +1609,7 @@ def _lead(lines: Sequence[str], P: int, step: int, cap: int, face: str | None = 
     for ln in lines[1:]:
         st = step
         if _accented(ln):
-            f = f or get_font(face, P, weight=weight)
+            f = f or get_font(face, P, weight=weight, role=role)
             rise = -_ink(ln, f)[1] - cap
             if rise > 0:
                 st = max(step, cap + rise + ACCENT_AIR)
@@ -1658,6 +1674,8 @@ def __getattr__(name: str):
         return _BRAND_NAMES[name]()
     if name in ("HOOK_HOLD", "HOOK_FADE", "HOOK_GROUND_HOLD", "HOOK_GROUND_FADE", "LOOP_PUSH"):   # SYS-F-1, read now
         return hook_timing()[name]
+    if name in _CYCLE8_MOTION:   # freeze cycle 8 (BC-MT1): the motion tokens, read now
+        return float(_mtok(_CYCLE8_MOTION[name]))
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -1675,15 +1693,15 @@ def _numeral_column(total: int, total_t: str = "") -> int:
     """16:9 (freeze panel C2): design px of the widest numeral this video shows (1..total, Anton at the numeral's
     px) with its "/ N" (lane F cycle 2), so the group's right edge, the divider and the title stand at one x on every
     chapter of the video."""
-    f = get_font(brand.DISPLAY_FONT, CHAPTER_NUMERAL_PX[True])
-    f_tot = get_font(brand.DISPLAY_FONT, CHAPTER_TOTAL_PX[True])
+    f = get_font(brand.DISPLAY_FONT, CHAPTER_NUMERAL_PX[True], role='figure')
+    f_tot = get_font(brand.DISPLAY_FONT, CHAPTER_TOTAL_PX[True], role='figure')
     return max(_width(str(k), f) for k in range(1, max(1, total) + 1)) + _total_width(total_t, True, f_tot)
 
 
 def _numeral_tall(total: int) -> int:
     """16:9 (C5): design px of the tallest numeral ink of 1..total at the numeral's px (311 for a 5-act video), one
     per video, so every chapter of the video sets its title by the same rule."""
-    f = get_font(brand.DISPLAY_FONT, CHAPTER_NUMERAL_PX[True])
+    f = get_font(brand.DISPLAY_FONT, CHAPTER_NUMERAL_PX[True], role='figure')
     return max(-_ink(str(k), f)[1] for k in range(1, max(1, total) + 1))
 
 
@@ -1742,7 +1760,7 @@ def _chapter_wide_three(t: str, fit: tuple[int, list[str]], col_tall: int, measu
             continue
         if cap_px is not None and P > cap_px:
             return fit        # lane F cycle 4: the spanning size is over the chapter set's size (no smaller three)
-        ls = _design_wrap(t, brand.DISPLAY_FONT, None, P, measure, 3, geo, even=True, cohesive=True, min_lines=3)
+        ls = _design_wrap(t, brand.DISPLAY_FONT, None, P, measure, 3, geo, even=True, cohesive=True, min_lines=3, role='display_l')
         if (ls and len(ls) == 3 and not _stop_end(ls) and heading_valid(ls)
                 and _phrase_splits(ls) < _phrase_splits(two)
                 and _lead(ls, P, round(0.98 * P), round(0.86 * P))[-1] + round(0.86 * P)
@@ -1770,7 +1788,7 @@ def _chapter_ink_foot(P: int, lines: Sequence[str]) -> int:
     """Design px the last title line's ink runs below its baseline: a round letter's overshoot (CHAPTER_INK_FOOT), or
     more where the line draws a descender (lane F cycle 3, stress OUT_OF_SAFE: the tail of a Q in "QUARRY CANAL" ran 9
     px under the 9:16 graphics foot). Two px more for the scaled frames' font rounding."""
-    depth = _ink(lines[-1], get_font(brand.DISPLAY_FONT, P))[3] if lines else 0
+    depth = _ink(lines[-1], get_font(brand.DISPLAY_FONT, P, role='display_l'))[3] if lines else 0
     return CHAPTER_INK_FOOT if depth <= CHAPTER_INK_FOOT else depth + 2
 
 
@@ -1799,7 +1817,7 @@ def _chapter_fit(t: str, geo: _Geo, col_tall: int, title_x: int, cap_px: int | N
         # CHAPTER_WIDE_TWO size whose two lines stand at most CHAPTER_TALL_SLACK taller than the numeral's own ink
         # (C2, C5), under W2
         for P in capped(CHAPTER_WIDE_ONE):
-            lines = _design_wrap(t, brand.DISPLAY_FONT, None, P, measure, 1, geo)
+            lines = _design_wrap(t, brand.DISPLAY_FONT, None, P, measure, 1, geo, role='display_l')
             if lines:
                 fit = (P, lines)
                 break
@@ -1810,7 +1828,7 @@ def _chapter_fit(t: str, geo: _Geo, col_tall: int, title_x: int, cap_px: int | N
             # on down the ladder to its 96 px floor, its first cap top still on the numeral's ink top
             # (_chapter_wide_rise); only a title that does not fit two lines at the floor is refused
             two = [P for P in capped(CHAPTER_WIDE_TWO) if _chapter_wide_two_ok(P, col_tall)]
-            fit = _w1_ladder(two, lambda P: _design_wrap(t, brand.DISPLAY_FONT, None, P, measure, 2, geo, even=True))
+            fit = _w1_ladder(two, lambda P: _design_wrap(t, brand.DISPLAY_FONT, None, P, measure, 2, geo, even=True, role='display_l'))
             if fit is None:
                 raise CardRefused(f"the 16:9 title does not fit two lines at {two[-1] if two else '-'} px, the "
                                   f"type floor", code="no_fit")
@@ -1818,7 +1836,7 @@ def _chapter_fit(t: str, geo: _Geo, col_tall: int, title_x: int, cap_px: int | N
     if fit is None:
         refused = None
         try:
-            fit = _w1_ladder(sizes, lambda P: _design_wrap(t, brand.DISPLAY_FONT, None, P, measure, 2, geo, even=True))
+            fit = _w1_ladder(sizes, lambda P: _design_wrap(t, brand.DISPLAY_FONT, None, P, measure, 2, geo, even=True, role='display_l'))
         except CardRefused as e:
             if geo.wide:
                 raise
@@ -1829,7 +1847,7 @@ def _chapter_fit(t: str, geo: _Geo, col_tall: int, title_x: int, cap_px: int | N
             room = CHAPTER_TALL_BOX[1] - CHAPTER_TALL_BOX[0]
 
             def three(P: int) -> list[str] | None:
-                ls = _design_wrap(t, brand.DISPLAY_FONT, None, P, measure, 3, geo, even=True)
+                ls = _design_wrap(t, brand.DISPLAY_FONT, None, P, measure, 3, geo, even=True, role='display_l')
                 if not ls or len(ls) != 3:
                     return None
                 return ls if _chapter_tall_block(P, ls)[0] <= room - _chapter_ink_foot(P, ls) else None
@@ -1851,7 +1869,7 @@ def _chapter_fit(t: str, geo: _Geo, col_tall: int, title_x: int, cap_px: int | N
         # on every card type, recorded (anchors "margin": "box")
         box_x, box_w = MYTH_BOX_COLUMN
         try:
-            fit = _w1_ladder(sizes, lambda P: _design_wrap(t, brand.DISPLAY_FONT, None, P, box_w, 2, geo, even=True))
+            fit = _w1_ladder(sizes, lambda P: _design_wrap(t, brand.DISPLAY_FONT, None, P, box_w, 2, geo, even=True, role='display_l'))
         except CardRefused:
             fit = None
         if fit is not None:
@@ -1930,7 +1948,7 @@ def plan_chapter_card(spec: ChapterCard, sheet: dict, width: int = 1080, height:
     t = t.upper()
     num = str(spec.number)
     total_t = f"/ {spec.total}" if spec.total >= 2 else ""      # C1: the chapter count is structural (ChapterCard.total)
-    f_num = get_font(brand.DISPLAY_FONT, CHAPTER_NUMERAL_PX[geo.wide])
+    f_num = get_font(brand.DISPLAY_FONT, CHAPTER_NUMERAL_PX[geo.wide], role='figure')
     num_ink = _ink(num, f_num)
     # 16:9 (C2): the numeral and its "/ N" right-aligned on a column fixed per video; the divider a fixed CHAPTER_GAP
     # after that column, and the title the same gap after the divider (lane F cycle 2: the total stands with its
@@ -2005,8 +2023,8 @@ def _chapter_total(card: _Card, anchors: dict, total_t: str, num_right: float, B
     CHAPTER_TOTAL_PX, CHAPTER_TOTAL_GAP after the numeral's advance, on its baseline, revealed CHAPTER_TOTAL_AFTER
     after the numeral starts."""
     card.text("total", total_t, brand.DISPLAY_FONT, None, CHAPTER_TOTAL_PX[wide], brand.GOLD,
-              num_right + CHAPTER_TOTAL_GAP[wide], Bn, ("ease", n_start + CHAPTER_TOTAL_AFTER, REVEAL), "display",
-              rise=False, target=CHAPTER_TOTAL_TARGET)
+              num_right + CHAPTER_TOTAL_GAP[wide], Bn, ("ease", n_start + CHAPTER_TOTAL_AFTER, _reveal()), "display",
+              rise=False, target=CHAPTER_TOTAL_TARGET, type_role='figure')
     anchors["total_fill"] = brand.hex_colour(brand.GOLD)
     anchors["total_placement"] = "after_numeral"
 
@@ -2021,20 +2039,20 @@ def _chapter_compose(spec: ChapterCard, geo: _Geo, rest: Image.Image, drift: Any
     anchors: dict[str, Any] = {"title_px": P, "title_lines": list(lines)}
     provenance = {"title": prov}
     npx = CHAPTER_NUMERAL_PX[geo.wide]
-    f_num = get_font(brand.DISPLAY_FONT, npx)
+    f_num = get_font(brand.DISPLAY_FONT, npx, role='figure')
     t0, dt = CHAPTER_TITLE_T0[geo.wide], CHAPTER_TITLE_STAGGER[geo.wide]
     if not geo.wide:
         H, _, R = _chapter_tall_block(P, lines)
         Bn = R + 340
         first = Bn + 56 + cap
-        _kicker(card, "kicker", "CHAPTER", tall_left, R, brand.GOLD, brand.GOLD, (0.10, 0.30), (0.15, REVEAL))
+        _kicker(card, "kicker", "CHAPTER", tall_left, R, brand.GOLD, brand.GOLD, (0.10, 0.30), (0.15, _reveal()))
         n_start, num_x = 0.25, tall_left
-        card.text("numeral", num, brand.DISPLAY_FONT, None, npx, brand.GOLD, num_x, Bn, ("ease", n_start, REVEAL), "display",
-                  rise=False, settle=(n_start, FIGURE_SETTLE))
+        card.text("numeral", num, brand.DISPLAY_FONT, None, npx, brand.GOLD, num_x, Bn, ("ease", n_start, _reveal()), "display",
+                  rise=False, settle=(n_start, FIGURE_SETTLE), type_role='figure')
         baselines = [first + o for o in off]
         for k, (ln, b) in enumerate(zip(lines, baselines)):
-            card.text(f"title_{k}", ln, brand.DISPLAY_FONT, None, P, brand.BONE, tall_left, b, ("ease", t0 + dt * k, REVEAL, TITLE_ALPHA),
-                      "display")
+            card.text(f"title_{k}", ln, brand.DISPLAY_FONT, None, P, brand.BONE, tall_left, b, ("ease", t0 + dt * k, _reveal(), TITLE_ALPHA),
+                      "display", type_role='display_l')
         anchors.update(R=R, Bn=Bn, title_baselines=baselines, block_centre=round(R + H / 2, 1), block_h=H)
         if tall_left != TALL_LEFT:
             anchors["margin"] = "box"   # ruling 3: the box column, only where the margin column refuses at the floor
@@ -2051,9 +2069,9 @@ def _chapter_compose(spec: ChapterCard, geo: _Geo, rest: Image.Image, drift: Any
         n_start = 0.30
         # C2: right-aligned on the video's numeral column, the numeral with its "/ N" (lane F cycle 2)
         num_x = edge - _width(num, f_num) - _total_width(total_t, True,
-                                                         get_font(brand.DISPLAY_FONT, CHAPTER_TOTAL_PX[True]))
-        card.text("numeral", num, brand.DISPLAY_FONT, None, npx, brand.GOLD, num_x, Bn, ("ease", n_start, REVEAL), "display",
-                  rise=False, settle=(n_start, FIGURE_SETTLE))
+                                                         get_font(brand.DISPLAY_FONT, CHAPTER_TOTAL_PX[True], role='figure'))
+        card.text("numeral", num, brand.DISPLAY_FONT, None, npx, brand.GOLD, num_x, Bn, ("ease", n_start, _reveal()), "display",
+                  rise=False, settle=(n_start, FIGURE_SETTLE), type_role='figure')
         div = (div_x, Bn - 310, div_x + 2, Bn)
         fill = _divider_fill(card, div)
         card.rect("divider", div, fill, ("ease", 0.55, 0.45), "y", role="divider")
@@ -2062,7 +2080,7 @@ def _chapter_compose(spec: ChapterCard, geo: _Geo, rest: Image.Image, drift: Any
             _chapter_total(card, anchors, total_t, num_x + _width(num, f_num), Bn, n_start, True)
         for k, (ln, b) in enumerate(zip(lines, baselines)):
             card.text(f"title_{k}", ln, brand.DISPLAY_FONT, None, P, brand.BONE, title_x, b, ("ease", t0 + dt * k, 0.50, TITLE_ALPHA),
-                      "display")
+                      "display", type_role='display_l')
         anchors.update(Bn=Bn, K=K, title_baselines=baselines, divider_x=div_x, title_x=title_x,
                        divider_fill=brand.hex_colour(fill), numeral_right=edge)
     meta = {"anchors": anchors, "_r": {"drift": drift, "items": card.items, "last_t": last_t, "rest": rest},
@@ -2222,7 +2240,7 @@ def plan_myth_fact(spec: MythFact, sheet: dict, width: int = 1080, height: int =
     P, m_lines, f_lines, host, omitted, Pm, compact = fit
     nm, nf = len(m_lines), len(f_lines)
     # the pen (freeze panel M6): one stroke per myth line, each timed to its width
-    pen = _pen_schedule([_width(ln, get_font(brand.DISPLAY_FONT, geo.px(Pm))) for ln in m_lines])
+    pen = _pen_schedule([_width(ln, get_font(brand.DISPLAY_FONT, geo.px(Pm), role='display_m')) for ln in m_lines])
     pen_total = pen[2]
     # timing (freeze panel M7): the myth lands, holds for its read (at most MYTH_READ_MAX), steps back under the
     # strike, then the fact lands and holds for its own read from its first line
@@ -2253,17 +2271,17 @@ def plan_myth_fact(spec: MythFact, sheet: dict, width: int = 1080, height: int =
                 mid = (lo + hi) / 2
                 lo, hi = (mid, hi) if _ease_io(mid) < q else (lo, mid)
             return t_f + STEP_BACK * hi
-        f_lab = get_font(brand.TEXT_FONT, KICKER_WIDE_PX if geo.wide else 40, weight=800)
-        f_fact = get_font(brand.DISPLAY_FONT, P)
+        f_lab = get_font(brand.TEXT_FONT, KICKER_WIDE_PX if geo.wide else 40, weight=800, role='kicker')
+        f_fact = get_font(brand.DISPLAY_FONT, P, role='display_m')
         fk_rule = need(R_b + F_rel + 4)
         fk_label = need(R_b + F_rel + MYTH_KICK[False] + _ink("FACT", f_lab)[3])
         fact_starts = [max(t0, need(R_b + b + _ink(ln, f_fact)[3]))
                        for t0, b, ln in zip(fact_starts, f_rel, f_lines)]
         if host:
-            f_src = get_font(brand.DATA_FONT, SOURCE_PX[False], weight=SOURCE_WEIGHT)
+            f_src = get_font(brand.DATA_FONT, SOURCE_PX[False], weight=SOURCE_WEIGHT, role='credit')
             t_src = max(fact_starts[-1] + 0.20, need(R_b + src_rel + max(_ink(host, f_src)[3], 12)))
-    rest_f = max(t_f + STEP_BACK, t_f + REVEAL, fact_starts[-1] + REVEAL, (t_src + REVEAL) if host else 0.0,
-                 fk_label + REVEAL)
+    rest_f = max(t_f + STEP_BACK, t_f + _reveal(), fact_starts[-1] + _reveal(), (t_src + _reveal()) if host else 0.0,
+                 fk_label + _reveal())
     seconds = max(MIN_SECONDS, max(rest_f + FACT_REST_HOLD, fact_starts[0] + max(2.0, _read(fact_t))) + TRANS_DUR)
     frames, seconds = _frames(seconds)
     if seconds > MAX_SECONDS:
@@ -2369,8 +2387,8 @@ def _pen_schedule(widths: Sequence[float]) -> tuple[list[float], list[float], fl
 
 
 @lru_cache(maxsize=64)
-def _cap(px: int) -> int:
-    return -get_font(brand.DISPLAY_FONT, px).getbbox("H", anchor="ls")[1]
+def _cap(px: int, role: str = "display_l") -> int:
+    return -get_font(brand.DISPLAY_FONT, px, role=role).getbbox("H", anchor="ls")[1]
 
 
 brand.on_change(_cap.cache_clear)   # a measure in the display face: dropped when the brand changes
@@ -2397,11 +2415,11 @@ def _myth_rows(P: int, nm: int, nf: int, host: bool, wide: bool, Pm: int | None 
     kick, cap, Pm = MYTH_KICK[wide], _cap(P), (myth_px(P, wide) if Pm is None else Pm)
     first = kick + MYTH_LABEL_AIR[wide] + _cap(Pm)
     m_step, f_step = round(MYTH_STEP * Pm), round(FACT_STEP * P)
-    m_off = _lead(m_lines, Pm, m_step, _cap(Pm)) if m_lines else [m_step * k for k in range(nm)]
+    m_off = _lead(m_lines, Pm, m_step, _cap(Pm), role='display_m') if m_lines else [m_step * k for k in range(nm)]
     m_base = [first + o for o in m_off]
     F = 0 if wide else m_base[-1] + (MYTH_GAP_COMPACT if compact else MYTH_GAP)
     f_first = F + kick + MYTH_LABEL_AIR[wide] + cap
-    f_off = _lead(f_lines, P, f_step, cap) if f_lines else [f_step * k for k in range(nf)]
+    f_off = _lead(f_lines, P, f_step, cap, role='display_m') if f_lines else [f_step * k for k in range(nf)]
     f_base = [f_first + o for o in f_off]
     drop = _source_drop(P, wide, compact)
     src = f_base[-1] + drop if host else f_base[-1]
@@ -2450,7 +2468,7 @@ def _overhang(Pm: int) -> int:
 
 
 def _source_label_font(geo: _Geo):
-    return get_font(brand.TEXT_FONT, geo.px(SOURCE_LABEL_PX[geo.wide]), weight=800)
+    return get_font(brand.TEXT_FONT, geo.px(SOURCE_LABEL_PX[geo.wide]), weight=800, role='label')
 
 
 def _source_width(host: str, geo: _Geo) -> int:
@@ -2458,15 +2476,15 @@ def _source_width(host: str, geo: _Geo) -> int:
     lf = _source_label_font(geo)
     label = _tracked_width(SOURCE_LABEL, lf, SOURCE_LABEL_TRACK * lf.size)
     return round(label) + geo.px(SOURCE_LABEL_GAP) + _width(host, get_font(brand.DATA_FONT, geo.px(SOURCE_PX[geo.wide]),
-                                                                          weight=SOURCE_WEIGHT))
+                                                                          weight=SOURCE_WEIGHT, role='credit'))
 
 
 def _myth_wrap(m_draw: str, pm: int, m_meas: int, m_lim: int, geo: _Geo) -> list[str] | None:
     """The myth's lines at `pm`, broken inside the measure less the strike's overhang on both sides (T1), unless that
     costs a line the full measure does not (the clamp to the zone then trims the overhang instead)."""
-    full = _design_wrap(m_draw, brand.DISPLAY_FONT, None, pm, m_meas, m_lim, geo, even=True)
+    full = _design_wrap(m_draw, brand.DISPLAY_FONT, None, pm, m_meas, m_lim, geo, even=True, role='display_m')
     held = _design_wrap(m_draw, brand.DISPLAY_FONT, None, pm, m_meas - 2 * math.ceil(STRIKE_OVERHANG * pm), m_lim, geo,
-                        even=True)
+                        even=True, role='display_m')
     if held and full and len(held) == len(full) and _stop_end(held) != _stop_end(full):
         # freeze panel W2: of two wraps with one line count, the one with no stop-word end (the strike's clamp then
         # trims the overhang)
@@ -2554,14 +2572,14 @@ def _myth_fit(m_draw: str, f_draw: str, host: str | None, geo: _Geo, column: tup
         return ok(_myth_wrap(m_draw, pm, m_meas, lim, geo))
 
     def fwrap(P: int, lim: int) -> list[str] | None:
-        return ok(_design_wrap(f_draw, brand.DISPLAY_FONT, None, P, f_meas, lim, geo, even=True, cohesive=True))
+        return ok(_design_wrap(f_draw, brand.DISPLAY_FONT, None, P, f_meas, lim, geo, even=True, cohesive=True, role='display_m'))
 
     def lone(lines: list[str], text: str, pm: int | None = None) -> bool:
         def alone(ln: str) -> bool:
             w = ln.split()
             if len(w) == 1 and pm is not None and geo.wide and (
                     len(w[0].strip(".,;:")) >= LONE_WORD_CHARS
-                    or _width(ln, get_font(brand.DISPLAY_FONT, pm)) >= LONE_WORD_SHARE * m_meas):
+                    or _width(ln, get_font(brand.DISPLAY_FONT, pm, role='display_m')) >= LONE_WORD_SHARE * m_meas):
                 return False      # M2: a long word fills its line, it is not left alone
             return len(w) == 1 or all(x.lower().strip(".,;:") in _STOP for x in w)
         return len(lines) > 1 and len(text.split()) >= 4 and any(alone(ln) for ln in lines)
@@ -2575,7 +2593,7 @@ def _myth_fit(m_draw: str, f_draw: str, host: str | None, geo: _Geo, column: tup
             return False
         w = lines[-1].strip(".,;:")
         if pm is not None and geo.wide and (len(w) >= LONE_WORD_CHARS
-                                            or _width(lines[-1], get_font(brand.DISPLAY_FONT, pm))
+                                            or _width(lines[-1], get_font(brand.DISPLAY_FONT, pm, role='display_m'))
                                             >= LONE_WORD_SHARE * m_meas):
             return False
         return not phrase_row(lines)
@@ -2663,7 +2681,7 @@ def _myth_fit(m_draw: str, f_draw: str, host: str | None, geo: _Geo, column: tup
             if not ml or (lone(ml, m_draw, pm) and (not allow_lone or (allow_lone == 1 and lone_last(ml, m_draw, pm)))):
                 continue
             m_step = round(MYTH_STEP * pm)
-            m_low = kick + MYTH_LABEL_AIR[True] + _cap(pm) + _lead(ml, pm, m_step, _cap(pm))[-1]
+            m_low = kick + MYTH_LABEL_AIR[True] + _cap(pm) + _lead(ml, pm, m_step, _cap(pm), role='display_m')[-1]
             # M3: the myth column may stand at most one myth line taller than the fact column
             if m_low > f_low + m_step or max(m_low, f_low) + 12 > room:
                 continue
@@ -2855,14 +2873,14 @@ def _myth_ink_boxes(geo: _Geo, P: int, Pm: int, m_lines, f_lines, host, R: float
         mx = fx = column
     out = []
 
-    def line(text, face, weight, px, x, base, fill, track=0.0):
-        f = get_font(face, geo.px(px), weight=weight) if weight else get_font(face, geo.px(px))
+    def line(text, face, weight, px, x, base, fill, track=0.0, role=None):
+        f = get_font(face, geo.px(px), weight=weight, role=role) if weight else get_font(face, geo.px(px), role=role)
         b = f.getbbox(text, anchor="ls")
         extra = track * geo.px(px) * max(0, len(text) - 1)
         out.append(((geo.x(x) + b[0], geo.y(base) + b[1], geo.x(x) + b[2] + extra, geo.y(base) + b[3]), fill, "main"))
         return geo.x(x) + b[2] + extra
     kpx = round(type_px("kicker", "tall"))
-    kf = get_font(brand.TEXT_FONT, geo.px(kpx), weight=_tok("kicker.weight"))
+    kf = get_font(brand.TEXT_FONT, geo.px(kpx), weight=_tok("kicker.weight"), role='kicker')
     cap = cap_height(kf)
     lead = round(cap * _tok("kicker.rule")) + round(cap * _tok("kicker.rule_gap"))
     for label, x, top, fill in (("MYTH", mx, R, brand.STONE_LT), ("FACT", fx, R + F_rel, brand.GOLD)):
@@ -2871,14 +2889,14 @@ def _myth_ink_boxes(geo: _Geo, P: int, Pm: int, m_lines, f_lines, host, R: float
         w = b[2] + _tok("kicker.track") * geo.px(kpx) * (len(label) - 1)
         out.append(((geo.x(x), base + b[1], geo.x(x) + lead + w, base + b[3]), fill, "main"))
     for ln, r in zip(m_lines, m_rel):
-        line(ln, brand.DISPLAY_FONT, None, Pm, mx, R + r, brand.BONE)
+        line(ln, brand.DISPLAY_FONT, None, Pm, mx, R + r, brand.BONE, role='display_m')
     for ln, r in zip(f_lines, f_rel):
-        line(ln, brand.DISPLAY_FONT, None, P, fx, R + r, brand.BONE)
+        line(ln, brand.DISPLAY_FONT, None, P, fx, R + r, brand.BONE, role='display_m')
     if host:
         end = line(SOURCE_LABEL, brand.TEXT_FONT, 800, SOURCE_LABEL_PX[False], fx, R + src_rel, _source_fill(),
-                   SOURCE_LABEL_TRACK)
+                   SOURCE_LABEL_TRACK, role='label')
         sx = (end + geo.px(SOURCE_LABEL_GAP) - geo._ox) / geo.k
-        line(host, brand.DATA_FONT, SOURCE_WEIGHT, SOURCE_PX[False], sx, R + src_rel, _source_fill())
+        line(host, brand.DATA_FONT, SOURCE_WEIGHT, SOURCE_PX[False], sx, R + src_rel, _source_fill(), role='credit')
     return out
 
 
@@ -3148,11 +3166,11 @@ def _myth_compose(spec: MythFact, geo: _Geo, P: int, m_lines: list[str], f_lines
     s_base = R + src_rel
     # a "misleading" myth is labelled so and struck with a broken pen (MYTH_DASH), never drawn as a false one
     _kicker(card, "myth", MISLEADING_LABEL if misleading else "MYTH", mx, M, brand.STONE_LT, brand.STONE_LT,
-            (MYTH_KICKER_IN, 0.30), (MYTH_KICKER_IN, REVEAL))
+            (MYTH_KICKER_IN, 0.30), (MYTH_KICKER_IN, _reveal()))
     myth_items = []
     for k, (ln, b) in enumerate(zip(m_lines, m_base)):
-        it = card.text(f"myth_{k}", ln, brand.DISPLAY_FONT, None, Pm, brand.BONE, mx, b, ("ease", 0.25 + 0.08 * k, REVEAL),
-                       "display", record=True)
+        it = card.text(f"myth_{k}", ln, brand.DISPLAY_FONT, None, Pm, brand.BONE, mx, b, ("ease", 0.25 + 0.08 * k, _reveal()),
+                       "display", record=True, type_role='display_m')
         it["back"] = (t_f, STEP_BACK)
         myth_items.append(it)
     # the strike (freeze panel M5): one GOLD bar per line, round(0.10 x Pm) thick (6..12), its centre 0.58 of the
@@ -3161,7 +3179,7 @@ def _myth_compose(spec: MythFact, geo: _Geo, P: int, m_lines: list[str], f_lines
     th = geo.px(min(STRIKE_THICK[2], max(STRIKE_THICK[1], round(STRIKE_THICK[0] * Pm))))   # M11
     keyline = geo.px(STRIKE_KEYLINE)
     casing = 0
-    cap = -get_font(brand.DISPLAY_FONT, geo.px(Pm)).getbbox("H", anchor="ls")[1]
+    cap = -get_font(brand.DISPLAY_FONT, geo.px(Pm), role='display_m').getbbox("H", anchor="ls")[1]
     if geo.wide:
         z_left, z_right = geo.x(MYTH_X[True][0]), geo.x(fx - MYTH_DIVIDER_AIR) - geo.px(16)
     else:
@@ -3211,11 +3229,11 @@ def _myth_compose(spec: MythFact, geo: _Geo, P: int, m_lines: list[str], f_lines
     card.items.append(strike)
     card.contrast = [(n, p) for n, p in card.contrast if not n.startswith("myth_") or n == "myth_label"]
     card.contrast += contrast_twins
-    _kicker(card, "fact", "FACT", fx, F, brand.GOLD, brand.GOLD, (tm.get("fk_rule", t_f), REVEAL),
-            (tm.get("fk_label", t_f), REVEAL))
+    _kicker(card, "fact", "FACT", fx, F, brand.GOLD, brand.GOLD, (tm.get("fk_rule", t_f), _reveal()),
+            (tm.get("fk_label", t_f), _reveal()))
     for k, (ln, b) in enumerate(zip(f_lines, f_base)):
-        card.text(f"fact_{k}", ln, brand.DISPLAY_FONT, None, P, brand.BONE, fx, b, ("ease", fact_starts[k], REVEAL), "display",
-                  runs=True)
+        card.text(f"fact_{k}", ln, brand.DISPLAY_FONT, None, P, brand.BONE, fx, b, ("ease", fact_starts[k], _reveal()), "display",
+                  runs=True, type_role='display_m')
     if host:
         # freeze panel M9: the SOURCE label (design chrome, like MYTH and FACT) then the signed field's host
         lpx = SOURCE_LABEL_PX[geo.wide]
@@ -3232,8 +3250,8 @@ def _myth_compose(spec: MythFact, geo: _Geo, P: int, m_lines: list[str], f_lines
                 try:
                     probe.text("source_label", SOURCE_LABEL, brand.TEXT_FONT, 800, lpx,
                                _mix(_source_label_fill(), _source_fill(), 0.1 * i), fx, s_base,
-                               ("ease", t_src, REVEAL), "chrome", track=SOURCE_LABEL_TRACK * lpx,
-                               target=SOURCE_LABEL_TARGET)
+                               ("ease", t_src, _reveal()), "chrome", track=SOURCE_LABEL_TRACK * lpx,
+                               target=SOURCE_LABEL_TARGET, type_role='label')
                     start = i
                     break
                 except CardRefused:
@@ -3242,8 +3260,8 @@ def _myth_compose(spec: MythFact, geo: _Geo, P: int, m_lines: list[str], f_lines
         for i in range(start, 11):
             try:
                 card.text("source_label", SOURCE_LABEL, brand.TEXT_FONT, 800, lpx,
-                          _mix(_source_label_fill(), _source_fill(), 0.1 * i), fx, s_base, ("ease", t_src, REVEAL), "chrome",
-                          track=SOURCE_LABEL_TRACK * lpx, target=SOURCE_LABEL_TARGET)
+                          _mix(_source_label_fill(), _source_fill(), 0.1 * i), fx, s_base, ("ease", t_src, _reveal()), "chrome",
+                          track=SOURCE_LABEL_TRACK * lpx, target=SOURCE_LABEL_TARGET, type_role='label')
                 break
             except CardRefused:
                 if i == 10:
@@ -3251,7 +3269,7 @@ def _myth_compose(spec: MythFact, geo: _Geo, P: int, m_lines: list[str], f_lines
         lab = card.elements[-1].box
         sx = (lab[2] + geo.px(SOURCE_LABEL_GAP) - geo._ox) / geo.k
         card.text("source", host, brand.DATA_FONT, SOURCE_WEIGHT, SOURCE_PX[geo.wide], _source_fill(), sx, s_base,
-                  ("ease", t_src, REVEAL), "data", target=SOURCE_TARGET)
+                  ("ease", t_src, _reveal()), "data", target=SOURCE_TARGET, type_role='credit')
     div_fill = None
     if geo.wide:
         low = max(m_base[-1], s_base if host else f_base[-1])
@@ -3893,14 +3911,14 @@ def plan_quote_card(spec: QuoteCard, sheet: dict, width: int = 1080, height: int
         measure = TALL_RIGHT - TALL_LEFT
         sp_px, sp_track = 40, 6
         ci_px = 30
-    f_ci = get_font(brand.DATA_FONT, geo.px(ci_px), weight=_mtok("credit.weight"))   # cycle 4: the credit token
-    f_sp = get_font(brand.TEXT_FONT, geo.px(sp_px), weight=800)
+    f_ci = get_font(brand.DATA_FONT, geo.px(ci_px), weight=_mtok("credit.weight"), role='credit')   # cycle 4: the credit token
+    f_sp = get_font(brand.TEXT_FONT, geo.px(sp_px), weight=800, role='kicker')
     sp_lines, sp_track = _speaker_lines(speaker, f_sp, sp_track, geo.k, geo.px(measure))
     if sp_lines is None:
         raise CardRefused("the speaker does not fit two lines at the kicker floor")
     sp_step = SPEAKER_STEP[geo.wide]
     sp_extra = sp_step * (len(sp_lines) - 1)
-    cite = _citation_lines(parts, host, get_font(brand.DATA_FONT, ci_px, weight=_mtok("credit.weight")), measure)
+    cite = _citation_lines(parts, host, get_font(brand.DATA_FONT, ci_px, weight=_mtok("credit.weight"), role='credit'), measure)
     if cite is not None and geo.k != 1 and any(_width(c, f_ci) > geo.px(measure) for c in cite):
         cite = _citation_lines(parts, host, f_ci, geo.px(measure))
     if cite is None:
@@ -3915,7 +3933,7 @@ def plan_quote_card(spec: QuoteCard, sheet: dict, width: int = 1080, height: int
             cap_lines = max_lines if geo.wide else QUOTE_LINES_LARGE
             if P > QUOTE_SHORT_PX[geo.wide]:
                 cap_lines = QUOTE_SHORT_LINES
-            lines = _design_wrap(body, brand.TEXT_FONT, 600, P, measure_, cap_lines, geo)
+            lines = _design_wrap(body, brand.TEXT_FONT, 600, P, measure_, cap_lines, geo, role='body')
             if not lines:
                 continue
             if geo.wide:
@@ -3964,29 +3982,29 @@ def plan_quote_card(spec: QuoteCard, sheet: dict, width: int = 1080, height: int
     card = _Card("quote", geo, rest)
     if geo.wide:      # the hanging mark scales with a large short quote (200 px sat under 144 px type)
         mark_px = max(mark_px, 2 * P)
-    f_mark = get_font(brand.TEXT_FONT, geo.px(mark_px), weight=600)
+    f_mark = get_font(brand.TEXT_FONT, geo.px(mark_px), weight=600, role='display_m')
     ink = _ink("“", f_mark)
     mark_base = geo.y(M) - ink[1]
     mark_x = geo.x(x_mark)
     card.text("quote_mark", "“", brand.TEXT_FONT, 600, mark_px, brand.GOLD, (mark_x - geo._ox) / geo.k,
-              (mark_base - geo._oy) / geo.k, ("ease", 0.20, REVEAL), "mark", rise=False, settle=(0.20, FIGURE_SETTLE),
-              record=False, target=NONTEXT_MIN, pivot_top=True, kind="mark")
+              (mark_base - geo._oy) / geo.k, ("ease", 0.20, _reveal()), "mark", rise=False, settle=(0.20, FIGURE_SETTLE),
+              record=False, target=NONTEXT_MIN, pivot_top=True, kind="mark", type_role='display_m')
     qp = card.items[-1]["parts"][0]
     card.marks.append(("quote_mark", _plate_mask(qp, rest.size)))
     baselines = [first + k * step for k in range(n)]
     for k, (ln, b) in enumerate(zip(lines, baselines)):
-        card.text(f"quote_{k}", ln, brand.TEXT_FONT, 600, P, brand.BONE, x_text, b, ("ease", 0.40, REVEAL), "running",
-                  gold_tail=k == n - 1)
+        card.text(f"quote_{k}", ln, brand.TEXT_FONT, 600, P, brand.BONE, x_text, b, ("ease", 0.40, _reveal()), "running",
+                  gold_tail=k == n - 1, type_role='body')
     rule_top = baselines[-1] + r_drop
     card.rect("rule", (x_text, rule_top, x_text + 44, rule_top + 4), brand.GOLD, ("ease", 0.30, 0.30), "x")
     sp_base = rule_top + sp_drop
     for j, sl in enumerate(sp_lines):
         card.text("speaker" if j == 0 else f"speaker_{j}", sl, brand.TEXT_FONT, 800, sp_px, brand.GOLD, x_text,
-                  sp_base + j * sp_step, ("ease", 0.30, REVEAL), "kicker", track=sp_track)
+                  sp_base + j * sp_step, ("ease", 0.30, _reveal()), "kicker", track=sp_track, type_role='kicker')
     for j, c in enumerate(cite):
         card.text("citation" if j == 0 else f"citation_{j}", c, brand.DATA_FONT, _mtok("credit.weight"), ci_px,
                   brand.STONE_LT, x_text,
-                  sp_base + sp_extra + ci_drop + j * ci_step, ("ease", 0.30, REVEAL), "data")
+                  sp_base + sp_extra + ci_drop + j * ci_step, ("ease", 0.30, _reveal()), "data", type_role='credit')
     if not geo.wide:
         bottom = max(e.box[3] for e in card.elements)
         if bottom > geo.y(TALL_FOOT):
@@ -4042,7 +4060,7 @@ def _hook_geometry(n: int, P: int, eyebrow: bool, L: int = 1010, lines: Sequence
                    ) -> dict[str, Any]:
     cap, step = round(0.86 * P), round(0.98 * P)
     # freeze panel A1: an accented line's step grows (its marks clear the line above); the block keeps L
-    off = _lead(lines, P, step, cap) if lines is not None else [k * step for k in range(n)]
+    off = _lead(lines, P, step, cap, role='display_xl') if lines is not None else [k * step for k in range(n)]
     baselines = [L - (off[-1] - o) for o in off]
     T = baselines[0] - cap
     E = T - 44
@@ -4156,7 +4174,7 @@ def _row_plates(ground: Image.Image, rows: Sequence[tuple]) -> list[Any]:
     out = []
     for j, (text, face, weight, px, fill, x, y, track) in enumerate(rows):
         out += probe.text(f"probe_{j}", text, face, weight, px, fill, x, y, ("hook",), "display", track=track,
-                          rise=False, record=False, halo_px=0)["parts"]
+                          rise=False, record=False, halo_px=0, type_role="kicker" if face == brand.TEXT_FONT else "display_xl")["parts"]
     return out
 
 
@@ -4421,7 +4439,7 @@ def _above_kept(base: Image.Image, under: Image.Image, top: float) -> float:
 def _hook_mast_foot() -> int:
     """Freeze panel H6: the hook masthead's ink foot (y), measured from the drawn masthead's font."""
     from .cover_design import BRAND_TOP
-    return BRAND_TOP + get_font(brand.MASTHEAD_FONT, HOOK_BRAND_PX, weight=700).getbbox(brand.MASTHEAD, anchor="lt")[3]
+    return BRAND_TOP + get_font(brand.MASTHEAD_FONT, HOOK_BRAND_PX, weight=700, role='masthead').getbbox(brand.MASTHEAD, anchor="lt")[3]
 
 
 def _hook_claim(spec: HookFrame, sheet: dict, payload: Mapping[str, Any] | None
@@ -4579,7 +4597,7 @@ def plan_hook_frame(spec: HookFrame, sheet: dict, width: int = 1080, height: int
         for n_l in sorted(HOOK_SIZES):
             try:
                 got = _w1_ladder(HOOK_SIZES[n_l], lambda P: (lambda ls: ls if ls and len(ls) == n_l else None)(
-                    _wrap(upper, get_font(brand.DISPLAY_FONT, P), measure, n_l, min_lines=n_l, even=n_l > 1)))
+                    _wrap(upper, get_font(brand.DISPLAY_FONT, P, role='display_xl'), measure, n_l, min_lines=n_l, even=n_l > 1)))
             except CardRefused as e:
                 refused = refused or e
                 continue
@@ -4592,7 +4610,7 @@ def plan_hook_frame(spec: HookFrame, sheet: dict, width: int = 1080, height: int
             sizes = [P for P in HOOK_SIZES[3] if P < HOOK_SIZES[n_l][-1]]
             try:
                 got = _w1_ladder(sizes, lambda P: (lambda ls: ls if ls and len(ls) == n_l else None)(
-                    _wrap(upper, get_font(brand.DISPLAY_FONT, P), measure, n_l, min_lines=n_l, even=n_l > 1)))
+                    _wrap(upper, get_font(brand.DISPLAY_FONT, P, role='display_xl'), measure, n_l, min_lines=n_l, even=n_l > 1)))
             except CardRefused:
                 continue
             if got:
@@ -4612,7 +4630,7 @@ def plan_hook_frame(spec: HookFrame, sheet: dict, width: int = 1080, height: int
             for px in HOOK_SIZES[n_l]:
                 if n_l == len(first[1]) and px >= first[0]:
                     continue
-                ls = _wrap(upper, get_font(brand.DISPLAY_FONT, px), measure, n_l, min_lines=n_l, even=n_l > 1)
+                ls = _wrap(upper, get_font(brand.DISPLAY_FONT, px, role='display_xl'), measure, n_l, min_lines=n_l, even=n_l > 1)
                 if ls and len(ls) == n_l and not _stop_end(ls):     # W2: never a stop-word end
                     out.append((px, ls))
         return out
@@ -4630,15 +4648,15 @@ def plan_hook_frame(spec: HookFrame, sheet: dict, width: int = 1080, height: int
     if not cands:
         run = _hedged_run(upper)
         floor = HOOK_SIZES[3][-1]
-        if run and _width(run, get_font(brand.DISPLAY_FONT, floor)) > MYTH_BOX_COLUMN[1]:
+        if run and _width(run, get_font(brand.DISPLAY_FONT, floor, role='display_xl')) > MYTH_BOX_COLUMN[1]:
             # lane F cycle 3: the hedge stays on its figure's line (_qualifier_split), so a hedged figure wider than
             # the column at the floor refuses the hook, recorded, rather than drawing the figure without its hedge
             raise CardRefused(f"the hook's hedged figure {run!r} must set on one line and is wider than the 9:16 "
                               f"column at {floor} px, the type floor", code="no_fit")
         raise CardRefused(f"the claim does not fit three lines at {floor} px", code="no_fit")
     P, lines = cands[0]
-    f_claim = get_font(brand.DISPLAY_FONT, P)
-    f_eb = get_font(brand.TEXT_FONT, EYEBROW_PX, weight=800)
+    f_claim = get_font(brand.DISPLAY_FONT, P, role='display_xl')
+    f_eb = get_font(brand.TEXT_FONT, EYEBROW_PX, weight=800, role='kicker')
     geo = _hook_geometry(len(lines), P, bool(eyebrow), lines=lines)
     focus = tuple(spec.focus) if spec.focus else _focus_frame(photo, size)
 
@@ -4666,7 +4684,7 @@ def plan_hook_frame(spec: HookFrame, sheet: dict, width: int = 1080, height: int
     mast_foot = _hook_mast_foot()
     top_block = mast_foot + HOOK_TOP_AIR       # H6: re-measured from the drawn masthead (565 under the 64 px one)
     for P, lines in cands:
-        f_claim = get_font(brand.DISPLAY_FONT, P)
+        f_claim = get_font(brand.DISPLAY_FONT, P, role='display_xl')
         geo = _hook_geometry(len(lines), P, bool(eyebrow), lines=lines)
         if not (focus and _overlap(focus, block_box(geo)) > FOCUS_OVERLAP):
             position = "normal"
@@ -4784,7 +4802,7 @@ def plan_hook_frame(spec: HookFrame, sheet: dict, width: int = 1080, height: int
         card._el("eyebrow_rule", "mark", "", "", None, 0, brand.GOLD, rule[:2], "", 0.0, rule, hook)
         card.roles["eyebrow_rule"] = "rule"
         it = card.text("eyebrow", eyebrow, brand.TEXT_FONT, 800, EYEBROW_PX, brand.BONE, eb_x, E, hook, "kicker",
-                       track=EYEBROW_TRACK, rise=False, halo_px=0)
+                       track=EYEBROW_TRACK, rise=False, halo_px=0, type_role='kicker')
         for p in it["parts"]:
             p.alpha_scale = HOOK_EYEBROW_ALPHA      # H2: BONE at 80 %, the claim holds the only gold type
         plates += it["parts"]
@@ -4797,7 +4815,7 @@ def plan_hook_frame(spec: HookFrame, sheet: dict, width: int = 1080, height: int
         figure_line = k in gold_ks and any(ch.isdigit() for ch in ln)
         gold = k in gold_ks and not gold_from and not figure_line
         it = card.text(f"title_{k}", ln, brand.DISPLAY_FONT, None, P, brand.GOLD if gold else brand.BONE, x, b, hook, "display", rise=False,
-                       halo_px=0, gold_from=gold_from if k == gold_k else None, runs=figure_line)
+                       halo_px=0, gold_from=gold_from if k == gold_k else None, runs=figure_line, type_role='display_xl')
         plates += it["parts"]
         for p in it["parts"]:
             lay_plates["title_2" if p.fill == brand.GOLD else "title_1"].append(p)
@@ -4835,7 +4853,7 @@ def plan_hook_frame(spec: HookFrame, sheet: dict, width: int = 1080, height: int
         if v is None or v < NONTEXT_MIN:
             raise CardRefused(f"the eyebrow rule reaches only {v}")
         nontext.append(("eyebrow_rule", mask))
-    frames, seconds = _frames(HOOK_SECONDS)
+    frames, seconds = _frames(float(_mtok("motion.hook_seconds")))
     contrast = [(nm, p) for nm, p in card.contrast]
     if spec.photo_kind == "generated":
         contrast += [("provenance", p) for p in lay.meta["plates"]["provenance"]]
@@ -4850,7 +4868,7 @@ def plan_hook_frame(spec: HookFrame, sheet: dict, width: int = 1080, height: int
     drawn_min = min(drawn.values()) if drawn else None
     meta = {"anchors": {"P": P, "lines": n, "baselines": geo["baselines"], "T": geo["T"], "E": geo["E"] if eyebrow
                         else None, "block_top": block_top, "L": L, "position": position, "margin": margin},
-            "caption_clear_until_s": CAPTION_CLEAR, "grid_proof": proof, "withheld": withheld, "focus": focus,
+            "caption_clear_until_s": float(_mtok("motion.caption_clear")), "grid_proof": proof, "withheld": withheld, "focus": focus,
             "scrim": scrim_rec, "mast_band": None, "diamond_contrast": diamond_c, "eyebrow_dropped": eyebrow_dropped,
             "masthead": lay.meta.get("masthead", {"shown": True}),
             "drawn_contrast": drawn, "drawn_contrast_min": drawn_min,
@@ -4961,7 +4979,7 @@ def frame_at(plan: CardPlan, i: int, *, freeze_drift: bool = False) -> Image.Ima
                 if sc > 1.0005:
                     pl = it["parts"][0]
                     im = pl.draw_halo(im, a)
-                    f = get_font(it["face"], max(8, _rhu(pl.font.size * sc)), weight=it["weight"])
+                    f = get_font(it["face"], max(8, _rhu(pl.font.size * sc)), weight=it["weight"], role=font_tag(pl.font))
                     px, py = it["pivot"]
                     if py != pl.xy[1]:      # pivot on the ink top: scale the baseline about it
                         xy = (px + (pl.xy[0] - px) * sc, py + (pl.xy[1] - py) * sc)
@@ -5025,6 +5043,35 @@ def line_faults(plan: CardPlan) -> list[dict[str, Any]]:
     return out
 
 
+def card_line_records(plan: CardPlan) -> list[dict[str, Any]]:
+    """Freeze cycle 8 round 2 (captype C4, panel ruling V1): every drawn field of the card as one block, its rows top to
+    bottom (drawn_text "<field>_<row>"): a row end the card's break search kept as a fault (line_faults: no break of its
+    search clears it above the field's floor) is flagged last resort, and so is the chapter title's recorded
+    conjunction end (plan.meta anchors conjunction_end_last_resort). The plan actually drawn only (_emit_graphic,
+    render_hook_frame), never a trial plan."""
+    from . import line_policy
+    fields: dict[str, list[tuple[int, str]]] = {}
+    for key, text in plan.drawn_text.items():
+        m = _FIELD_ROW.fullmatch(str(key))
+        if m and str(text).strip():
+            fields.setdefault(m.group(1), []).append((int(m.group(2)), str(text)))
+        elif str(text).strip():
+            fields.setdefault(str(key), []).append((0, str(text)))
+    conj = bool(((plan.meta or {}).get("anchors") or {}).get("conjunction_end_last_resort"))
+    out = []
+    for field, rows in fields.items():
+        lines = [t for _k, t in sorted(rows)]
+        kept = line_policy.fault_lines(line_policy.violations(lines) if len(lines) > 1 else [])
+        flags = [i in kept or (conj and field == "title" and i < len(lines) - 1) for i in range(len(lines))]
+        out.append(line_policy.line_block(field, lines, flags))
+    return out
+
+
+def _publish_card_lines(plan: CardPlan, out: Path) -> None:
+    from . import line_policy
+    line_policy.publish_lines(Path(out).name, blocks=card_line_records(plan))
+
+
 def _design_record(plan: CardPlan, poster: str) -> dict[str, Any]:
     rec: dict[str, Any] = {
         "kind": plan.kind, "version": VERSION, "width": plan.width, "height": plan.height, "seconds": plan.seconds,
@@ -5045,6 +5092,7 @@ def _design_record(plan: CardPlan, poster: str) -> dict[str, Any]:
     faults = line_faults(plan)
     if faults:   # freeze cycle 5 (TEXT): a line end the search could not clear is on the card's own record
         rec["line_faults"] = faults
+    rec["line_records"] = card_line_records(plan)   # freeze cycle 8 round 2 (captype C4): the drawn lines per field
     if plan.kind == "mythfact":
         rec.update(never_first=True, min_seconds=m["min_seconds"], source_omitted=m["source_omitted"],
                    quality_notes=list(m.get("quality_notes") or []), source_host_raw=m.get("source_host_raw"))
@@ -5064,6 +5112,7 @@ def _emit_graphic(plan: CardPlan, out: Path) -> Path:
     _encode((frame_at(plan, i) for i in range(plan.frames)), out, plan.frames, plan.width, plan.height)
     s["design"].write_text(json.dumps(_design_record(plan, "last"), indent=1, ensure_ascii=False), encoding="utf-8",
                            newline="\n")
+    _publish_card_lines(plan, out)
     return out
 
 
@@ -5143,6 +5192,7 @@ def render_hook_frame(spec: HookFrame, sheet: dict, out_dir: Path, *,
         frame0.convert("RGB").save(s["jpg"], quality=90)
         s["design"].write_text(json.dumps(_design_record(plan, "first"), indent=1, ensure_ascii=False),
                                encoding="utf-8", newline="\n")
+        _publish_card_lines(plan, out)
         return out
     except CardRefused as e:
         _refuse("hook", out, e)

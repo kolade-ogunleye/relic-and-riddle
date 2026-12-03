@@ -1,0 +1,43 @@
+{
+ "second": {
+  "configured": true,
+  "waived": {
+   "display": {
+    "reason": "operator ruling 6 (cycle 0 round 8): the second palette's Montserrat display is the fit corpus's refused evidence brand by design; every surface still refuses on its own floors",
+    "n": 7,
+    "problems": [
+     "youtube: 'THE SECRET WEAPON' does not set in 2 line(s) of 904 px at 300 (display Montserrat, cap 0.532)",
+     "youtube: 'THE 6-TON ROOM' does not set in 2 line(s) of 904 px at 300 (display Montserrat, cap 0.532)",
+     "reel: 'THE WHISPERING VAULT' does not set in 2 line(s) of 912 px at 171 (display Montserrat, cap 0.532)",
+     "reel: 'IMPACT THEORY DISPROVED' does not set in 2 line(s) of 912 px at 171 (display Montserrat, cap 0.532)",
+     "reel: '830 SQUARE MILES' does not set in 2 line(s) of 912 px at 171 (display Montserrat, cap 0.532)",
+     "reel: 'THE EYE OF THE SAHARA' does not set in 2 line(s) of 912 px at 171 (display Montserrat, cap 0.532)",
+     "youtube: 'CARVED FROM' does not set in 2 line(s) of 904 px at 300 (display Montserrat, cap 0.532)"
+    ]
+   },
+   "masthead_palette": {
+    "reason": "pre-existing (the same 5.49 with the round-5 accent): the test palettes' red/blue swap lifts INK, and the light variant reaches 5.49 on the bright stress ground, under 5.5; the masthead's own construction, not captype's (open for the lander)",
+    "n": 1,
+    "problems": [
+     "masthead on a bright stress (near white under the name's first glyphs, dark beyond) ground: the name reaches at best 5.49:1 (light variant lift 0.6 halo 0.0; Second test brand: masthead.colour_dark best 5.16, masthead.colour_light best 5.49), under the 5.5:1 gate"
+    ]
+   }
+  }
+ },
+ "second-colours": {
+  "configured": true,
+  "waived": {
+   "masthead_palette": {
+    "reason": "pre-existing (the same 5.49 with the round-5 accent): the test palettes' red/blue swap lifts INK, and the light variant reaches 5.49 on the bright stress ground, under 5.5; the masthead's own construction, not captype's (open for the lander)",
+    "n": 1,
+    "problems": [
+     "masthead on a bright stress (near white under the name's first glyphs, dark beyond) ground: the name reaches at best 5.49:1 (light variant lift 0.6 halo 0.0; Second test brand: masthead.colour_dark best 5.16, masthead.colour_light best 5.49), under the 5.5:1 gate"
+    ]
+   }
+  }
+ },
+ "third": {
+  "configured": false,
+  "refused": "brand 'Third test brand': its display type does not set the fit corpus: map water SEA (26, 11, 6) is not in the water family (hue 15 deg, chroma 6.7: water hues 170-250, or neutral under chroma 6); map water SEA_TOP (34, 14, 22) is not in the water family (hue 336 deg, chroma 11.5: water hues 170-250, or neutral under chroma 6); map water WATER_FILL (167, 110, 154) is not in the water family (hue 314 deg, chroma 33.0: water hues 170-250, or neutral under chroma 6); map land LAND (55, 40, 36) reads as the water colour SEA (26, 11, 6): 3 deg of CIELAB hue from it (more than 60 wanted), CIEDE2000 1.4 at equal lightness (at least 8); map land LAND (55, 40, 36) reads as the water colour SEA_TOP (34, 14, 22): 45 deg of CIELAB hue from it (more than 60 wanted), CIEDE2000 7.4 at equal lightness (at least 8); map land LAND_TINT (65, 56, 36) reads as the water colour SEA (26, 11, 6): 51 deg of CIELAB hue from it (more than 60 wanted), CIEDE2000 10.6 at equal lightness (at least 8); map land NEUTRAL_LAND (73, 57, 52) reads as the water colour SEA (26, 11, 6): 6 deg of CIELAB hue from it (more than 60 wanted), CIEDE2000 1.6 at equal lightness (at least 8); map land NEUTRAL_LAND (73, 57, 52) reads as the water colour SEA_TOP (34, 14, 22): 48 deg of CIELAB hue from it (more than 60 wanted), CIEDE2000 7.8 at equal lightness (at least 8); map land GLOBE_LAND (126, 117, 96) reads as the water colour SEA (26, 11, 6): 54 deg of CIELAB hue from it (more than 60 wanted), CIEDE2000 10.6 at equal l"
+ }
+}

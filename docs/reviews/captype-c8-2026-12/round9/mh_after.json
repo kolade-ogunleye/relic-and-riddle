@@ -1,0 +1,277 @@
+{
+ "default": {
+  "ink": {
+   "from": [
+    11,
+    14,
+    18
+   ],
+   "rgb": [
+    11,
+    14,
+    18
+   ],
+   "factor": 1.0,
+   "bar": 5.6,
+   "ok": true
+  },
+  "drawn_line": {
+   "near white": {
+    "shown": true,
+    "contrast": 16.97,
+    "best_tried": 16.97,
+    "variant": "light",
+    "best_light": 16.97,
+    "best_dark": 3.86
+   },
+   "bright stone": {
+    "shown": true,
+    "contrast": 11.68,
+    "best_tried": 11.68,
+    "variant": "light",
+    "best_light": 11.68,
+    "best_dark": 4.66
+   },
+   "mid tone": {
+    "shown": true,
+    "contrast": 6.51,
+    "best_tried": 7.61,
+    "variant": "dark",
+    "best_light": 0.0,
+    "best_dark": 7.61
+   },
+   "dark": {
+    "shown": true,
+    "contrast": 13.49,
+    "best_tried": 13.49,
+    "variant": "dark",
+    "best_light": 0.0,
+    "best_dark": 13.49
+   },
+   "stress": {
+    "shown": true,
+    "contrast": 5.55,
+    "best_tried": 5.62,
+    "variant": "light",
+    "best_light": 5.62,
+    "best_dark": 5.08
+   }
+  },
+  "problems": [],
+  "notes": []
+ },
+ "second": {
+  "ink": {
+   "from": [
+    18,
+    14,
+    11
+   ],
+   "rgb": [
+    14,
+    11,
+    8
+   ],
+   "factor": 0.7672,
+   "bar": 5.6,
+   "ok": true,
+   "readings": {
+    "near white": 16.442,
+    "bright stone": 13.905,
+    "bright stress (near white under the name's first glyphs, dark beyond)": 5.489
+   },
+   "after": {
+    "near white": 16.8,
+    "bright stone": 14.208,
+    "bright stress (near white under the name's first glyphs, dark beyond)": 5.608
+   }
+  },
+  "drawn_line": {
+   "near white": {
+    "shown": true,
+    "contrast": 17.22,
+    "best_tried": 17.22,
+    "variant": "light",
+    "best_light": 17.22,
+    "best_dark": 3.78
+   },
+   "bright stone": {
+    "shown": true,
+    "contrast": 11.97,
+    "best_tried": 11.97,
+    "variant": "light",
+    "best_light": 11.97,
+    "best_dark": 4.52
+   },
+   "mid tone": {
+    "shown": true,
+    "contrast": 6.53,
+    "best_tried": 7.3,
+    "variant": "dark",
+    "best_light": 0.0,
+    "best_dark": 7.3
+   },
+   "dark": {
+    "shown": true,
+    "contrast": 13.2,
+    "best_tried": 13.2,
+    "variant": "dark",
+    "best_light": 0.0,
+    "best_dark": 13.2
+   },
+   "stress": {
+    "shown": true,
+    "contrast": 5.53,
+    "best_tried": 5.61,
+    "variant": "light",
+    "best_light": 5.61,
+    "best_dark": 4.94
+   }
+  },
+  "problems": [],
+  "notes": [
+   "masthead on a bright stress (near white under the name's first glyphs, dark beyond) (stacked form) ground: the name reaches at best 5.05:1 (light variant lift 0.6 halo 0.0; Second test brand: masthead.colour_dark best 4.66, masthead.colour_light (14, 11, 8) best 5.05), under the palette bar 5.6:1 (contrast.masthead_palette: the 5.5:1 gate + 0.1)"
+  ]
+ },
+ "second-colours": {
+  "ink": {
+   "from": [
+    18,
+    14,
+    11
+   ],
+   "rgb": [
+    14,
+    11,
+    8
+   ],
+   "factor": 0.7672,
+   "bar": 5.6,
+   "ok": true,
+   "readings": {
+    "near white": 16.442,
+    "bright stone": 13.905,
+    "bright stress (near white under the name's first glyphs, dark beyond)": 5.489
+   },
+   "after": {
+    "near white": 16.8,
+    "bright stone": 14.208,
+    "bright stress (near white under the name's first glyphs, dark beyond)": 5.608
+   }
+  },
+  "drawn_line": {
+   "near white": {
+    "shown": true,
+    "contrast": 17.22,
+    "best_tried": 17.22,
+    "variant": "light",
+    "best_light": 17.22,
+    "best_dark": 3.78
+   },
+   "bright stone": {
+    "shown": true,
+    "contrast": 11.97,
+    "best_tried": 11.97,
+    "variant": "light",
+    "best_light": 11.97,
+    "best_dark": 4.52
+   },
+   "mid tone": {
+    "shown": true,
+    "contrast": 6.53,
+    "best_tried": 7.3,
+    "variant": "dark",
+    "best_light": 0.0,
+    "best_dark": 7.3
+   },
+   "dark": {
+    "shown": true,
+    "contrast": 13.2,
+    "best_tried": 13.2,
+    "variant": "dark",
+    "best_light": 0.0,
+    "best_dark": 13.2
+   },
+   "stress": {
+    "shown": true,
+    "contrast": 5.53,
+    "best_tried": 5.61,
+    "variant": "light",
+    "best_light": 5.61,
+    "best_dark": 4.94
+   }
+  },
+  "problems": [],
+  "notes": [
+   "masthead on a bright stress (near white under the name's first glyphs, dark beyond) (stacked form) ground: the name reaches at best 5.05:1 (light variant lift 0.6 halo 0.0; Second test brand: masthead.colour_dark best 4.66, masthead.colour_light (14, 11, 8) best 5.05), under the palette bar 5.6:1 (contrast.masthead_palette: the 5.5:1 gate + 0.1)"
+  ]
+ },
+ "third": {
+  "ink": {
+   "from": [
+    26,
+    11,
+    6
+   ],
+   "rgb": [
+    26,
+    11,
+    6
+   ],
+   "factor": 1.0,
+   "bar": 5.6,
+   "ok": true,
+   "readings": {
+    "near white": 17.07,
+    "bright stone": 14.354,
+    "bright stress (near white under the name's first glyphs, dark beyond)": 5.754
+   }
+  },
+  "drawn_line": {
+   "near white": {
+    "shown": true,
+    "contrast": 16.84,
+    "best_tried": 16.84,
+    "variant": "light",
+    "best_light": 16.84,
+    "best_dark": 4.04
+   },
+   "bright stone": {
+    "shown": true,
+    "contrast": 11.71,
+    "best_tried": 11.71,
+    "variant": "light",
+    "best_light": 11.71,
+    "best_dark": 4.81
+   },
+   "mid tone": {
+    "shown": true,
+    "contrast": 6.54,
+    "best_tried": 7.9,
+    "variant": "dark",
+    "best_light": 0.0,
+    "best_dark": 7.9
+   },
+   "dark": {
+    "shown": true,
+    "contrast": 14.19,
+    "best_tried": 14.19,
+    "variant": "dark",
+    "best_light": 0.0,
+    "best_dark": 14.19
+   },
+   "stress": {
+    "shown": true,
+    "contrast": 5.54,
+    "best_tried": 5.75,
+    "variant": "light",
+    "best_light": 5.75,
+    "best_dark": 5.26
+   }
+  },
+  "problems": [],
+  "notes": [
+   "masthead on a bright stress (near white under the name's first glyphs, dark beyond) (stacked form) ground: the name reaches at best 5.18:1 (light variant lift 0.6 halo 0.0; Third test brand: masthead.colour_dark best 4.95, masthead.colour_light (26, 11, 6) best 5.18), under the palette bar 5.6:1 (contrast.masthead_palette: the 5.5:1 gate + 0.1)"
+  ]
+ }
+}

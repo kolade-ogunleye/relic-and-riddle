@@ -879,6 +879,11 @@ CAPTION_REEL_CLEARANCE = 20
 # The caption ink measure (QF-24/QF-87 layout decision, 2026-11-09): the reviewed 640 px, centred in the Reel box
 # (x 480 at 1080 wide: its right rail is wider than its left), not narrowed to the width centred on the frame.
 CAPTION_REEL_TEXT_WIDTH = 640                  # px at the 1080 x 1920 reference frame
+# Freeze cycle 8 round 2 (captype ruling C2, 2026-12-01): the 9:16 caption measure, as a setting for the lander's A/B.
+# "reviewed" (the default, unchanged): CAPTION_REEL_TEXT_WIDTH above. "safe_box": the whole shared Reel box
+# (safe_zones.REEL, x 113-848 at 1080) less the plate's ink pad a side, 679 px, centred on the box. Not switched
+# here: the lander decides on the pixels. Any other value reads as "reviewed" and the composer says so once.
+CAPTION_REEL_MEASURE = (os.getenv("RR_CAPTION_REEL_MEASURE") or "reviewed").strip().lower()
 # Words ease in over CAPTION_WORD_EASE_MS instead of cutting on; the plate fades in (CAPTION_PLATE_FADE_IN_MS) only where
 # it really appears after a pause and out (CAPTION_PLATE_FADE_OUT_MS) only where it leaves before one. Between bursts
 # heard back to back its width keeps to at most CAPTION_PLATE_STEPS sizes per run, so it no longer strobes every burst.

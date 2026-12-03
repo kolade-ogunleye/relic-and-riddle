@@ -44,7 +44,7 @@ VARIANT = "plain_v4"     # capsule_v3 until 2026-10-29
 SECONDS = 2.9            # the 9:16 card's shortest length after the narration; it holds longer until its lines read
 FPS = 30                 # at the reading pace (card_seconds, freeze lane E cycle 1)
 WIDTH, HEIGHT = 1080, 1920
-WHOOSH_AT, BELL_AT = 0.0, 1.95   # seconds into the card
+WHOOSH_AT = 0.0          # seconds into the card; the bell (BELL_AT) is the token motion.bell_at (cycle 8, BC-MT1)
 # The card's reveal, seconds into it (one timeline for frames() and its gates, _gate_lines). Since SYS batch 2
 # (SYS-E-1) the reveal's durations and rises are the system's motion.* tokens, read when drawn (never at import):
 # MAST_IN (motion.reveal), WORD_STAGGER (motion.word_stagger), WORD_IN (motion.word_in), SHARE_RISE
@@ -66,7 +66,9 @@ SHARE_AT = 0.45          # the share line's first word starts to rise
 _MOTION_NAMES = {"MAST_IN": "motion.reveal", "WORD_STAGGER": "motion.word_stagger", "WORD_IN": "motion.word_in",
                  "SHARE_RISE": "motion.rise_l", "FOLLOW_IN": "motion.line_in", "FOLLOW_RISE": "motion.rise_m",
                  "LOOP_FOLLOW_RISE": "motion.rise_m", "LOOP_PUSH": "motion.push_per_frame",
-                 "LOOP_PUSH_CAP": "motion.push_cap"}
+                 "LOOP_PUSH_CAP": "motion.push_cap",
+                 # freeze cycle 8 (captype item 3, panel 9 BC-MT1): module constants until now, values unchanged
+                 "BELL_AT": "motion.bell_at", "LANDSCAPE_PUSH": "motion.landscape_push", "LOOP_DIM": "motion.loop_dim"}
 
 
 def motion(name: str):
@@ -120,8 +122,8 @@ END_SCREEN_GAP = 60
 # The 16:9 hand-off (panel round 4): YouTube's own line, pointing the eye at the watch-next slot. A fixed brand line
 # with no topic claim (the Reel's share ask stays on the 9:16 bridge and in the captions): brand.HANDOFF_LINE.
 LANDSCAPE_SHARE_SIZES = (64, 60, 56)
-LANDSCAPE_PUSH = 0.02    # the 16:9 push over END_SCREEN_SECONDS, easing to rest (panel round 3: YouTube's tiles sit
-                         # over it, so it barely moves)
+# LANDSCAPE_PUSH (motion.landscape_push, 0.02 since freeze cycle 8): the 16:9 push over END_SCREEN_SECONDS, easing to
+# rest (panel round 3: YouTube's tiles sit over it, so it barely moves); served by __getattr__
 LANDSCAPE_SCRIM_X = (1000, 1500)   # the 16:9 dim is full left of the first x and eases to LANDSCAPE_RIGHT_DIM by the
 LANDSCAPE_RIGHT_DIM = 0.55         # second: a scrim behind the text column, the right side lighter and sharper.
 # The ramp's far end (freeze lane E cycle 3, panel 4 PL-MG-04 / CD MG-endscreen-column-dim): at 1260 (stretched to
@@ -163,14 +165,12 @@ LOOP_VARIANT = "loop_bridge_v1"
 LOOP_LINE = False
 LOOP_SECONDS = 1.0
 LOOP_TIMES = {"in": 0.25, "out": 0.5}   # the line is up by "in"; with the line, the crossfade starts at "out"
-LOOP_DIM = 0.4                          # of the end card's measured dim (panel round 3: 0.8 read as a black dip that
-                                        # flashed on every loop), under the share line only (line=True): it seats a
-                                        # line planned on the dimmed frame. A bridge with FOLLOW (its own held plate,
-                                        # planned on the undimmed pictures) or with no element is not dimmed (freeze
-                                        # lane E cycle 3, panel 4 MO-E1: on a bright ending the dim read as a dip to
-                                        # dark before the crossfade, 171 -> 113 luma in 6 frames, its first step 2.5x a
-                                        # dissolve step). Where it is drawn it comes in on ease_io (a field moving
-                                        # between two rests), never at full speed.
+# LOOP_DIM (motion.loop_dim since freeze cycle 8, 0.4; served by __getattr__): of the end card's measured dim (panel
+# round 3: 0.8 read as a black dip that flashed on every loop), under the share line only (line=True): it seats a line
+# planned on the dimmed frame. A bridge with FOLLOW (its own held plate, planned on the undimmed pictures) or with no
+# element is not dimmed (freeze lane E cycle 3, panel 4 MO-E1: on a bright ending the dim read as a dip to dark before
+# the crossfade, 171 -> 113 luma in 6 frames, its first step 2.5x a dissolve step). Where it is drawn it comes in on
+# ease_io (a field moving between two rests), never at full speed.
 # LOOP_CROSSFADE (the crossfade's length: with the share line, without: the purely visual bridge), LOOP_PUSH (zoom
 # per frame: the composer's forward drift on the closing and opening shots, still_camera "push" / "hook", the speed
 # they keep at the loop seam, QF-22) and LOOP_PUSH_CAP (the furthest that push goes, still_camera.endpoint_for) are
@@ -399,7 +399,7 @@ def _masthead(max_w: int, room: float | None = None, canvas: str = "tall") -> di
 
     def at(size):
         spec = masthead_spec(size)
-        font = get_font(brand.MASTHEAD_FONT, size, weight=spec["weight"])
+        font = get_font(brand.MASTHEAD_FONT, size, weight=spec["weight"], role="masthead")
         r, gap = round(spec["mark_r"]), round(spec["gap"])
         from .masthead import group_width
         group = group_width(size)   # round 7: the one fit width (masthead.group_width, its drawn bounds)
@@ -417,7 +417,7 @@ def _masthead(max_w: int, room: float | None = None, canvas: str = "tall") -> di
     best = None
     for size in range(start, 140):
         spec = masthead_spec(size)
-        font = get_font(brand.MASTHEAD_FONT, size, weight=spec["weight"])
+        font = get_font(brand.MASTHEAD_FONT, size, weight=spec["weight"], role="masthead")
         track = spec["track"]
         r, gap = round(spec["mark_r"]), round(spec["gap"])
         from .masthead import group_width
@@ -466,7 +466,7 @@ def layout(share: str, width: int = WIDTH, height: int = HEIGHT) -> dict[str, An
                 (5, (44, 40, 36)))   # the last step only when the floor (above the subscribe slot) bites
         m = landscape_masthead(max_w)
         # the column's kicker: the system's kicker face at the wide canvas's size (end_screen_extras draws it)
-        kfont = get_font(brand.TEXT_FONT, type_px("kicker", "wide"), weight=tok("kicker.weight"))
+        kfont = get_font(brand.TEXT_FONT, type_px("kicker", "wide"), weight=tok("kicker.weight"), role="kicker")
         top0 = y0 + m["font"].getbbox("R", anchor="lt")[3] + 40 + 70 + _column_kicker_step(kfont)
         floor = END_SCREEN_SLOTS["subscribe"][1] - END_SCREEN_GAP
     else:
@@ -483,7 +483,7 @@ def layout(share: str, width: int = WIDTH, height: int = HEIGHT) -> dict[str, An
         held = None
         for size in sizes:
             # the share line's words are planned one by one: all in the line's face (QF-94)
-            font = field_font(" ".join(words), get_font(brand.TEXT_FONT, size, weight=SHARE_WEIGHT))
+            font = field_font(" ".join(words), get_font(brand.TEXT_FONT, size, weight=SHARE_WEIGHT, role="body"))
             got = _balanced(words, font, max_w, max_lines)
             if got and floor is not None and top0 + len(got) * round(size * 1.24) > floor:
                 got = None   # it would run into the subscribe slot: fewer lines or a smaller size
@@ -515,7 +515,7 @@ def layout(share: str, width: int = WIDTH, height: int = HEIGHT) -> dict[str, An
     follow = not landscape and not says_follow(share)
     follow_font = spacing = follow_w = None
     for size in FOLLOW_SIZES:  # the largest follow line that fits the safe width
-        follow_font, spacing = get_font(brand.TEXT_FONT, size, weight=800), size * FOLLOW_TRACK
+        follow_font, spacing = get_font(brand.TEXT_FONT, size, weight=800, role="body"), size * FOLLOW_TRACK
         follow_w = _tracked_width(follow_font, brand.FOLLOW_LINE, spacing)
         if follow_w <= max_w - 20:
             break
@@ -647,7 +647,7 @@ def card_lines(lay: dict[str, Any], *, kicker: bool = False, credits: bool = Fal
     n = sum(len(ln) for ln in lay["lines"])
     out = [(SHARE_AT, " ".join(" ".join(ln) for ln in lay["lines"]))]
     if lay.get("follow"):
-        out.append((BELL_AT - motion("FOLLOW_IN"), brand.FOLLOW_LINE))
+        out.append((motion("BELL_AT") - motion("FOLLOW_IN"), brand.FOLLOW_LINE))
     if kicker:
         out.append((share_done(n), KICKER))
     if credits:
@@ -728,7 +728,7 @@ def landscape_zoom_at(t: float) -> float:
     """The 16:9 push: at most LANDSCAPE_PUSH closer over END_SCREEN_SECONDS, easing to rest (YouTube's element
     tiles sit over the plate, so it barely moves under them)."""
     u = max(0.0, min(1.0, t / END_SCREEN_SECONDS))
-    return 1.0 + LANDSCAPE_PUSH * (1 - (1 - u) ** 2)
+    return 1.0 + motion("LANDSCAPE_PUSH") * (1 - (1 - u) ** 2)
 
 
 def _cover(im: Image.Image, size: tuple[int, int]) -> Image.Image:
@@ -863,7 +863,7 @@ def end_screen_extras(width: int = LANDSCAPE_WIDTH, lay: dict[str, Any] | None =
     rule_w, rule_gap = max(8, round(ch * tok("kicker.rule"))), round(ch * tok("kicker.rule_gap"))
     thick = max(3, round(ch * tok("kicker.rule_thick")))
     mid = kick_baseline - ch / 2
-    cfont = get_font(brand.DATA_FONT, CREDITS_SIZE, weight=tok("credit.weight"))   # freeze cycle 4: the token
+    cfont = get_font(brand.DATA_FONT, CREDITS_SIZE, weight=tok("credit.weight"), role="credit")   # freeze cycle 4: the token
     return {"kicker": {"text": KICKER, "font": kfont, "xy": (kx, kick_baseline), "track": tok("kicker.track") * size,
                        "text_xy": (kx + rule_w + rule_gap, kick_baseline),
                        "rule": (kx, round(mid - thick / 2), kx + rule_w - 1, round(mid - thick / 2) + thick - 1),
@@ -933,6 +933,23 @@ def held_layout(text: str, width: int, height: int, *, credits: bool = False,
         log.warning("End card: its lines need %.2f s to read at %s cps; the card lasts %.2f s (%s cps)", need,
                     rec["target_cps"], seconds, rec["shown_cps"])
     return text, lay, seconds, rec
+
+
+def _publish_end_lines(name: str, lay: dict[str, Any] | None, text: str, refused: Any = (),
+                       follow: str | None = None) -> None:
+    """Freeze cycle 8 round 2 (captype C4, panel ruling V1): the card's drawn share lines as one block (a line its
+    tier kept as a fault, lay["line_faults"], flagged last resort) to the panel board's collector
+    (line_policy.line_records; nothing when it is closed). The lines the frames draw, never a trial layout."""
+    from . import line_policy
+    blocks = []
+    if lay and lay.get("lines") and "share" not in (refused or ()):
+        lines = [" ".join(ln) for ln in lay["lines"] if ln]
+        kept = line_policy.fault_lines(lay.get("line_faults"))
+        blocks.append(line_policy.line_block("share", lines, [i in kept for i in range(len(lines))]))
+    if follow:   # the follow label as drawn (its plate's own text, one line)
+        blocks.append(line_policy.line_block("label", [follow]))
+    if blocks:
+        line_policy.publish_lines(name, blocks=blocks)
 
 
 def frames(last: Image.Image, share: str, stats: dict[str, Any] | None = None, *, slot_frames: bool = False,
@@ -1089,6 +1106,8 @@ def frames(last: Image.Image, share: str, stats: dict[str, Any] | None = None, *
     if "credits" in refused_lines:
         credits_plate = None
     done = share_done(len(word_plates))   # the last word has risen
+    _publish_end_lines("endscreen" if landscape else "endcard", lay, text, refused_lines,
+                       follow=getattr(follow_plate, "text", None) if follow_plate is not None else None)
     if stats is not None:
         stats.update(dim_in=round(dim_in, 3))
         stats.update(dim=dim, box=[round(v, 1) for v in lay["box"]], share_lines=[" ".join(ln) for ln in lay["lines"]],
@@ -1100,7 +1119,7 @@ def frames(last: Image.Image, share: str, stats: dict[str, Any] | None = None, *
             stats["line_faults"] = lay["line_faults"]
         if landscape:
             stats.update(kicker=KICKER, slot_frames=bool(slot_frames), credits_line=bool(credits),
-                         push=LANDSCAPE_PUSH, handoff=text == brand.HANDOFF_LINE,
+                         push=motion("LANDSCAPE_PUSH"), handoff=text == brand.HANDOFF_LINE,
                          layout_problems=end_screen_problems(lay, width, credits=credits))
     # the reveal's motion tokens, read once per card when it is drawn (SYS-E-1)
     mast_in, stagger, word_in = motion("MAST_IN"), motion("WORD_STAGGER"), motion("WORD_IN")
@@ -1126,7 +1145,7 @@ def frames(last: Image.Image, share: str, stats: dict[str, Any] | None = None, *
             if wa > 0:
                 frame = plate.draw(frame, wa, round(share_rise * (1 - wa)))
         if follow_plate is not None:
-            fa = ease((t - (BELL_AT - follow_in)) / follow_in)   # the follow line lands with the bell
+            fa = ease((t - (motion("BELL_AT") - follow_in)) / follow_in)   # the follow line lands with the bell
             if fa > 0:
                 frame = follow_plate.draw(frame, fa, round(follow_rise * (1 - fa)))
         if kicker_plate is not None:   # it leads the line: in with the gold rule, before the line's first word
@@ -1215,7 +1234,7 @@ def _gate_lines(ground, total: int, width: int, height: int, landscape: bool, wo
     done = share_done(len(word_plates))
     word_in, follow_in = motion("WORD_IN"), motion("FOLLOW_IN")
     lines = {"share": (word_plates, word_at, word_in),
-             "follow": ([follow_plate] if follow_plate is not None else [], lambda k: BELL_AT - follow_in, follow_in),
+             "follow": ([follow_plate] if follow_plate is not None else [], lambda k: motion("BELL_AT") - follow_in, follow_in),
              "credits": ([credits_plate] if credits_plate is not None else [], lambda k: done + 0.3, 0.5)}
     refused: dict[str, str] = {}
     judged: list[tuple[str, int, Any]] = []   # (line, first fully opaque frame, plate)
@@ -1344,7 +1363,7 @@ def loop_bridge(last: Image.Image, first: Image.Image, share: str,
     b_img = first.convert("RGB")
     shape, _, dim = fit_dim(a_img)
     dimmed = bool(line) and not follow   # the dim seats the share line only (LOOP_DIM)
-    shape = (shape * (LOOP_DIM if dimmed else 0.0))[..., None]
+    shape = (shape * (motion("LOOP_DIM") if dimmed else 0.0))[..., None]
     ink = np.array(brand.INK, np.float32)
     total = round(LOOP_SECONDS * FPS)
     t_in = LOOP_TIMES["in"]
@@ -1404,13 +1423,15 @@ def loop_bridge(last: Image.Image, first: Image.Image, share: str,
                 vals = [v for v in (p.measure(frame) for p in plates) if v is not None]
                 stats["contrast"] = min(vals) if vals else None
         yield frame
+    _publish_end_lines("bridge", lay, text,
+                       follow=getattr(follow_plate, "text", None) if follow_plate is not None else None)
     if stats is not None:
         steps.append(abs(mean_lstar(first) - prev_l))   # the bridge's last frame -> the Reel's frame 0
         stats["mad_last"] = round(float(np.abs(np.asarray(frame, np.float32) - np.asarray(b_img, np.float32)).mean()), 2)
         stats["mad_measure"] = LOOP_SEAM_MEASURE   # what LOOP_MAX_MAD gates (see there)
         stats.update(text=text, lines=[" ".join(ln) for ln in lay["lines"]] if lay else [],
                      share_size=lay["share_font"].size if lay else None, dim=dim, seconds=LOOP_SECONDS,
-                     follow=follow_plate is not None, line=bool(line), crossfade=round(cf, 3), loop_dim=LOOP_DIM if dimmed else 0.0, push=close_push,
+                     follow=follow_plate is not None, line=bool(line), crossfade=round(cf, 3), loop_dim=motion("LOOP_DIM") if dimmed else 0.0, push=close_push,
                      close_zoom=close_zoom, open_push=open_push, mix_last=round(mix, 4),
                      max_step_L=round(max(steps), 2))
         # layout c8 L4 (panel ruling V1): the drawn text boxes, for the bridge's layout record (only those drawn: a
@@ -1467,7 +1488,7 @@ def _follow_plate(a_img: Image.Image, b_img: Image.Image, a_rate: float, open_pu
     under 4.5:1 mid-crossfade (QF-83 real_data)."""
     from .typography import cap_height, drawable, plan_label
     width, height = a_img.size
-    font = get_font(brand.TEXT_FONT, LOOP_FOLLOW_SIZE, weight=800)
+    font = get_font(brand.TEXT_FONT, LOOP_FOLLOW_SIZE, weight=800, role="body")
     spacing = LOOP_FOLLOW_SIZE * FOLLOW_TRACK
     # Layout c8 (subject-aware placement by construction): FOLLOW's legal anchors in order, its caps centred on
     # LOOP_CENTRE (its place since QF-83), then on LOOP_UPPER; the first clear of the subject region is taken, else

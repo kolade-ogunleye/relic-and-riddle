@@ -25,6 +25,11 @@ RUNS = ROOT / "docs" / "reviews" / "freeze-panel-2026-11-04" / "fixtures" / "run
 CORPUS = ROOT / "docs" / "reviews" / "freeze-system-2026-11-15" / "corpus" / "captions_c6.py"
 
 
+# freeze cycle 8 (captype, operator decision 2026-12-01): the 9:16 / 16:9 bursts are built phrases first
+# (src/caption_construct.py); tests marked cycle7_captions pin the cycle 1-7 builder, kept as the measured
+# alternative (CAPTION_PHRASE_FIRST False), and run against it unchanged (tests/conftest.py cycle7_captions).
+
+
 def _corpus():
     spec = importlib.util.spec_from_file_location("captions_c6", CORPUS)
     mod = importlib.util.module_from_spec(spec)
@@ -69,6 +74,7 @@ def _cut_faults(cap: dict) -> list[str]:
 
 # ------------------------------------------------------------------------------------------------ C2 (16:9)
 
+@pytest.mark.cycle7_captions
 def test_wide_bursts_end_on_phrase_bounds_where_a_legal_cut_exists(tmp_path, monkeypatch):
     """Panel 7 MO-C2 (Richat 16:9): 'when a subsurface igneous' | 'intrusion deformed the overlying' | 'sedimentary
     rock'; 'this circular geological' | 'formation'. The 16:9 path re-cuts each sentence by phrase
@@ -141,7 +147,9 @@ def test_a_multi_word_hedge_line_above_its_figure_with_its_unit_is_legal():
     assert vc.hedge_line_form(tuple("from nearly 1,090 tonnes".split()), vc.FONT_SIZE) == 2
     assert not vc._hedge_line_legal("with 13,000 pounds".split(), 1)          # one word alone on a line stays illegal
     assert not vc._hedge_line_legal("nearly 1,090 tonnes".split(), 1)
-    assert not vc._hedge_line_legal("of approximately 7,000 individuals".split(), 2)   # no unit: not a figure+unit
+    # captype c8 round 10 (re-review R2): the noun the figure counts stands in for its unit
+    assert vc._hedge_line_legal("of approximately 7,000 individuals".split(), 2)
+    assert not vc._hedge_line_legal("of approximately 7,000".split(), 2)          # the figure alone: no
     assert not vc._hedge_line_legal("and nearly 1,090 tonnes".split(), 2)     # a conjunction does not lead in
 
 
@@ -158,6 +166,7 @@ def test_a_burst_one_rung_under_is_recorded_and_at_most_two_a_clip(tmp_path):
             assert any(e["text"] == r["text"] for e in clip["under"])
 
 
+@pytest.mark.cycle7_captions
 def test_every_forced_break_left_has_no_remedy(tmp_path):
     """The record 'no legal form' is true: the corpus enumeration (captions_c6._forced_proof) finds no remedy 1 or 2
     for any burst the composer still draws on a forced break, and no C1 line is drawn unrecorded."""
@@ -234,6 +243,7 @@ def _poster(tmp_path: Path, corners: list[str]) -> Path:
     return clip
 
 
+@pytest.mark.cycle6_badge
 def test_the_badge_takes_its_alternative_corner_over_a_graphic(tmp_path):
     """Panel 7 C4 (captions__amber_room_heist__badge__encoded: the plate overprinted the top of the '36'). Over a
     graphic whose ink stands in the badge's corner, the badge stands in its documented alternative (top right, two
@@ -251,6 +261,7 @@ def test_the_badge_takes_its_alternative_corner_over_a_graphic(tmp_path):
                               "why": rate["badge"][0]["why"]}] and rate["badge"][0]["why"]
 
 
+@pytest.mark.cycle6_badge
 def test_the_badge_yields_where_neither_corner_is_free_and_stays_on_a_photo(tmp_path):
     words, emph = _amber()
     clip = _poster(tmp_path, ["top_left", "top_right"])
@@ -301,6 +312,7 @@ def test_a_corner_is_judged_on_every_frame_the_badge_covers(tmp_path):
     assert [r["corner"] for r in plan] == ["top_left"]
 
 
+@pytest.mark.cycle6_badge
 def test_the_badge_never_jumps_corner_for_a_short_stretch(tmp_path):
     """Review B2: a 0.2 s crossfade over a graphic whose ink takes the badge's place does not move the badge to its
     alternative corner for 6 frames: it yields there, recorded; the illustration's own beat keeps its place."""
@@ -361,6 +373,7 @@ def test_the_thumbnail_badge_is_the_caption_badge_treatment():
 
 # ------------------------------------------------------------------------------------------------ corpus judge
 
+@pytest.mark.cycle7_captions
 def test_the_corpus_judge_finds_no_unrecorded_violation_on_the_committed_runs(tmp_path):
     """captions_c6.py's collector and judge over the panel catalogue's committed runs (both formats)."""
     out = tmp_path / "c.json"

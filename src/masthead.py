@@ -63,8 +63,10 @@ SCRIM_STEPS = 8     # bisection steps for the least scrim peak
 LEVELS_STEP = 5     # the levels ceiling is searched in steps of this (255 down to scrim.levels_floor)
 
 
-def font_for(size: float):
-    return get_font(brand.MASTHEAD_FONT, size, weight=tok("masthead.weight"))
+def font_for(size: float, role: str = "masthead"):
+    """The masthead's face at `size`. `role`: its type role, "masthead", or a declared exception the caller names
+    (brand_system.DECLARED_SIZES: the YouTube thumbnail's "masthead.youtube" step, captype c8 round 8)."""
+    return get_font(brand.MASTHEAD_FONT, size, weight=tok("masthead.weight"), role=role)
 
 
 FIT_STEP = 2.0   # px: the masthead's fit ladder steps down by this from its canvas size to its floor
@@ -135,6 +137,31 @@ def group_width(size: float, x0: float = 0.0, text: str | None = None) -> float:
 # both copies (multi_format: the deck's masthead_form); a YouTube thumbnail decides for itself.
 HOOK_SURFACES = ("carousel cover", "Facebook carousel cover", "YouTube thumbnail")
 FORMS = ("line", "stacked")
+# Freeze cycle 8 (captype item 3; panel 9 TY-B1/D2, TY-R2-MASTFORM, BC-01, BC-B1: the wordmark drew stacked on the
+# dark Wieliczka thumbnail and carousel covers and on one line on every other copy of the same surface, so a channel
+# grid showed the mark in two shapes). ONE wordmark form per surface type, by rule, never by ground: the table below.
+# Every type takes the one-line form, the brand's mark on every other surface (end card, end screen, decks' interiors):
+# by the trade-off order one system across surfaces comes before hierarchy, and the stacked form for every hook surface
+# would have changed every cover and every slide of every deck (one form per post) to fix the minority that stacked. A
+# hook surface whose one-line group is over masthead.hook_ratio_max of its first title row is recorded at its ceiling
+# (hook_record, WORDMARK_FORM_RULE). The stacked form stays in the system (a brand may rule a type stacked here).
+WORDMARK_FORM_BY_TYPE = True   # False: the cycle-6 per-post chooser (title row and ground), kept as the alternative
+WORDMARK_FORMS = {"carousel cover": "line", "Facebook carousel cover": "line", "YouTube thumbnail": "line"}
+WORDMARK_FORM_RULE = ("one wordmark form per surface type (freeze cycle 8, captype item 3): masthead.WORDMARK_FORMS, "
+                      "never chosen by the ground; on a carousel cover the stacked form where the one-line form breaks "
+                      "its size token (masthead.hook_ratio_max of the first title row; lander ruling F7, round 3)")
+# Lander ruling F7 (round 3, 2026-12-01): a token breached by rule is not a ceiling. The carousel covers (whose form the
+# whole post takes, multi_format._deck_masthead_form) draw the stacked form where the one-line group is over
+# masthead.hook_ratio_max of the first title row (the 3 Nazca covers: 1.39 against 0.78); recorded on hook_record. The
+# YouTube thumbnail keeps its one-line mark (ruling C3: judged as a mark beside YouTube's own channel name).
+STACK_WHERE_LINE_BREAKS = ("carousel cover", "Facebook carousel cover")
+
+
+def surface_form(surface: str) -> str:
+    """The wordmark form a surface type draws (WORDMARK_FORMS; "line" for a type it does not name, and for a brand
+    name with no stacked form)."""
+    form = WORDMARK_FORMS.get(surface, "line")
+    return form if form == "line" or stack_lines() is not None else "line"
 
 
 def ink_row(plates) -> float | None:
@@ -209,12 +236,17 @@ def hook_holds(group: float | None, row: float | None) -> bool:
     return r is None or r <= tok("masthead.hook_ratio_max") + 1e-9
 
 
-def hook_form(size: float, row: float | None, x0: float = 0.0) -> str:
-    """The form a hook surface whose first title row is `row` px of ink takes: "line" where the one-line group holds the
-    ratio (or there is no row, or the name has no stacked form), else "stacked"."""
-    if row is None or stack_lines(size=size) is None or hook_holds(form_width(size, "line", x0), row):
-        return "line"
-    return "stacked"
+def hook_form(size: float, row: float | None, x0: float = 0.0, surface: str = "carousel cover") -> str:
+    """The form a hook surface takes: its surface type's one form (surface_form, freeze cycle 8: WORDMARK_FORMS).
+    Until cycle 8 it was chosen per post from the title row (stacked where the one-line group was over the ratio),
+    which drew one surface type in two forms. WORDMARK_FORM_BY_TYPE False: that cycle-6 chooser (the measured
+    alternative, and the cycle-6 pins' builder). Round 3 (ruling F7): a carousel cover whose one-line form breaks its
+    size token takes the stacked form (STACK_WHERE_LINE_BREAKS), recorded by hook_record."""
+    if not WORDMARK_FORM_BY_TYPE or (surface in STACK_WHERE_LINE_BREAKS and surface_form(surface) == "line"):
+        if row is None or stack_lines(size=size) is None or hook_holds(form_width(size, "line", x0), row):
+            return "line"
+        return "stacked"
+    return surface_form(surface)
 
 
 def hook_record(surface: str, form: str, group: float | None, row: float | None, size_px: float | None,
@@ -237,6 +269,8 @@ def hook_record(surface: str, form: str, group: float | None, row: float | None,
             why = "the stacked form, the masthead's narrowest form, is drawn"
         elif stack_lines() is None:
             why = "the brand name is one word: it has no stacked form"
+        elif WORDMARK_FORM_BY_TYPE and surface_form(surface) == "line":
+            why = note or ("this surface type draws the one-line form: " + WORDMARK_FORM_RULE)
         else:
             why = note or "the stacked form was not drawn"
         rec["at_ceiling"] = True
@@ -598,6 +632,97 @@ def stress_ground(bright: float, dark: float, split: float, spread: float, blur:
 
 _palette_checked: dict[tuple, tuple[str, ...]] = {}
 
+# Captype c8 round 9 (lander ruling on round 8: "a waived gate is a hidden failure"; fix the masthead-palette check by
+# construction with a margin, 5.6 or more). ROOT CAUSE of the second palettes' 5.49: on BRIGHT_STRESS the name crosses
+# from near white onto the dark part (level 40), so bone cannot reach the gate (5.16 with every ruled step) and the
+# light variant carries it: the name in INK on the bone LIFT, which is capped at scrim.masthead_peak (0.60). Its worst
+# glyph stands over the dark part, where the lifted ground is 0.6 x BONE over level 40. The red/blue swap gives that
+# pair a lighter INK (18, 14, 11), Y 0.0047 against the default's 0.0043, and a dimmer BONE (226, 237, 243), Y 0.831
+# against 0.850 (the lifted ground darker): INK on the lifted ground reads 5.49, the default's pair 5.62. Measured
+# swaps on the stress ground: second with the default's INK 5.53, with its BONE 5.58, with both 5.62.
+# CONSTRUCTION: the light variant's name colour is the palette's masthead.colour_light (INK) moved toward black in
+# linear light (its hue kept) by the least amount that makes it reach contrast.masthead_palette on every stored LIGHT
+# ground (mean >= LIGHT_GROUND_MIN: near white, bright stone, and the stress ground) under the full lift. The lifted
+# ground does not depend on the ink (the lift is bone; the light variant takes no halo), so the judged ratio scales as
+# 1 / (Y_ink + 0.05): the ink's luminance is computed from the reading, then checked (1 % further at a time, if the
+# 8-bit rounding leaves it short). A palette that holds the bar already keeps INK untouched (the default: 16.97 /
+# 11.68 / 5.62); one that no ink down to black lifts to the bar keeps INK and is refused by palette_problems. Nothing
+# else moves: the lift, the peak, the halo caps, bone and every other use of INK are unchanged.
+LIGHT_GROUND_MIN = 200
+_light_inks: dict[tuple, tuple[tuple, dict[str, Any]]] = {}
+
+
+def _light_grounds() -> list[tuple[str, Image.Image]]:
+    out = [(name, validation_ground(mean, spread, blur)) for name, mean, spread, blur in VALIDATION_GROUNDS
+           if mean >= LIGHT_GROUND_MIN]
+    return out + [(BRIGHT_STRESS[0], stress_ground(*BRIGHT_STRESS[1:]))]
+
+
+def _light_full_lift(ground: Image.Image, ink) -> float:
+    """The light variant's judged ratio on `ground` (the validation frame, one line) under the FULL lift, in `ink`."""
+    from .typography import plan_text
+    w, h, x0, base, size, reach, room = VALIDATION_FRAME
+    size = next((s for s in fit_ladder(size) if form_width(s, "line") <= room + 1e-9), size)
+    font, spec = font_for(size), masthead_spec(size)
+    xy = (x0 + 2 * spec["mark_r"] + spec["gap"], base)
+    peak, bone = tok("scrim.masthead_peak"), colour_of("masthead.colour_dark")
+    g = top_scrim(ground.convert("RGB"), peak, _slope_reach(ground, float(reach), peak, bone, ink, True), bone)
+    q = plan_text(g, xy, brand.MASTHEAD, font, tuple(ink), "ls", spec["track"],
+                  target=tok("contrast.masthead_target"), min_halo=0.0, max_halo=0.0)
+    return judge(g, q)
+
+
+def light_ink_record() -> dict[str, Any]:
+    """The active palette's light-variant name colour and its measures: {"rgb", "from", "factor", "bar", "readings"
+    (ground -> ratio with the palette's own colour under the full lift), "after" (the same with rgb), "ok"}."""
+    light_ink()
+    return dict(_light_inks[_palette_key(brand.active())][1])
+
+
+def light_ink():
+    """The light variant's name colour for the active palette (LIGHT_GROUND_MIN's note), derived once per palette."""
+    key = _palette_key(brand.active())
+    if key not in _light_inks:
+        _light_inks[key] = _derive_light_ink()
+    return _light_inks[key][0]
+
+
+def _derive_light_ink():
+    ink = tuple(colour_of("masthead.colour_light"))
+    bar = tok("contrast.masthead_palette")
+    rec: dict[str, Any] = {"from": ink, "rgb": ink, "factor": 1.0, "bar": bar, "ok": True}
+    if _palette_key(brand.active()) == _palette_key(brand.DEFAULT_BRAND):   # held by the corpus proof (5.62 worst)
+        return ink, rec
+    grounds = _light_grounds()
+    readings = {name: _light_full_lift(g, ink) for name, g in grounds}
+    rec["readings"] = {k: round(v, 3) for k, v in readings.items()}
+    if min(readings.values()) >= bar:
+        return ink, rec
+
+    def lin(v):
+        v /= 255
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+
+    def enc(y):
+        s = 12.92 * y if y <= 0.0031308 else 1.055 * y ** (1 / 2.4) - 0.055
+        return max(0, min(255, int(s * 255)))   # rounded DOWN: never lighter than asked
+
+    y_ink = 0.2126 * lin(ink[0]) + 0.7152 * lin(ink[1]) + 0.0722 * lin(ink[2])
+    y_need = min((y_ink + 0.05) * r / bar - 0.05 for r in readings.values())
+    f = max(0.0, y_need / y_ink) if y_ink > 0 else 0.0
+    while True:
+        c = tuple(enc(lin(v) * f) for v in ink)
+        after = {name: _light_full_lift(g, c) for name, g in grounds}
+        if min(after.values()) >= bar or f <= 0.0:
+            break
+        f = max(0.0, f - 0.01)
+    rec.update(factor=round(f, 4), after={k: round(v, 3) for k, v in after.items()})
+    if min(after.values()) < bar:
+        rec["ok"] = False   # no ink down to black reaches the bar: INK kept, and palette_problems refuses
+        return ink, rec
+    rec["rgb"] = c
+    return c, rec
+
 
 def _palette_key(cfg) -> tuple:
     """The roles the palette check reads (its cache key)."""
@@ -618,6 +743,7 @@ def palette_problems(config) -> list[str]:
     if key in _palette_checked:
         return list(_palette_checked[key])
     w, h, x0, base, size, reach, room = VALIDATION_FRAME
+    bar = tok("contrast.masthead_palette")
     fails, notes = [], []
     with brand.use(config, validate=False):
         grounds = [(name, validation_ground(mean, spread, blur)) for name, mean, spread, blur in VALIDATION_GROUNDS]
@@ -625,11 +751,13 @@ def palette_problems(config) -> list[str]:
         forms = ("line", "stacked") if stack_lines() else ("line",)   # freeze cycle 6: both lockup forms
         for (name, ground), form in ((g, f) for g in grounds for f in forms):
             _, _, rec = plan(ground, x0, base, size, reach=reach, max_width=room, form=form)
-            if not rec.get("shown") and rec.get("fit_floor_px") is None:
+            short = not rec.get("shown") or float(rec.get("best_tried") or 0.0) < bar   # round 9: with a margin
+            if short and rec.get("fit_floor_px") is None:
                 line = (f"masthead on a {name}{'' if form == 'line' else ' (stacked form)'} ground: the name reaches "
                         f"at best {rec.get('best_tried')}:1 ({rec.get('best_step')}; {config.name}: "
-                        f"masthead.colour_dark best {rec.get('best_dark')}, masthead.colour_light best "
-                        f"{rec.get('best_light')}), under the {tok('contrast.masthead_gate')}:1 gate")
+                        f"masthead.colour_dark best {rec.get('best_dark')}, masthead.colour_light "
+                        f"{tuple(light_ink())} best {rec.get('best_light')}), under the palette bar {bar}:1 "
+                        f"(contrast.masthead_palette: the {tok('contrast.masthead_gate')}:1 gate + 0.1)")
                 # the one-line form is the brand's mark: refused; the stacked form is a hook remedy that falls back to
                 # one line wherever it fails (multi_format: the post's fallback), so its failure is a NOTE
                 (fails if form == "line" else notes).append(line)
@@ -662,7 +790,7 @@ MARGIN_REACH_FREE = 1.5           # past this a reach is taken only to draw a wi
 
 def plan(im: Image.Image, x0: float, baseline: float, size: float, reach: float | None = None,
          target: float | None = None, max_width: float | None = None, form: str = "line",
-         shift: float | None = None) -> tuple[Image.Image, Any, dict[str, Any]]:
+         shift: float | None = None, role: str = "masthead") -> tuple[Image.Image, Any, dict[str, Any]]:
     """`plan_at` with MARGIN above the gate (freeze cycle 5, stream PLATES; panel 6, eight of twelve lens-runs: real
     mastheads sat on the 5.5 floor: 5.51 with the halo exception, 5.55, 5.62). Where the ruled order at the surface's
     own reach ends short of the target, is withheld, or needs the halo exception, the same ruled order is solved
@@ -683,7 +811,7 @@ def plan(im: Image.Image, x0: float, baseline: float, size: float, reach: float 
     def short(rec):
         return (not rec.get("shown")) or rec.get("halo_exception") or float(rec.get("contrast") or 0.0) < goal
 
-    best = plan_at(im, x0, baseline, size, asked, target, max_width, floor=MARGIN, form=form, shift=shift)
+    best = plan_at(im, x0, baseline, size, asked, target, max_width, floor=MARGIN, form=form, shift=shift, role=role)
     best[2]["reach"] = round(asked)
     if short(best[2]) and best[2].get("fit_floor_px") is None:      # a group that does not fit its room stays refused
         first = best[2]
@@ -691,7 +819,7 @@ def plan(im: Image.Image, x0: float, baseline: float, size: float, reach: float 
             if k > MARGIN_REACH_FREE and best[2].get("shown") and not best[2].get("halo_exception"):
                 break   # drawn within the ruled caps: the photograph is not darkened further for margin alone
             trial = plan_at(im, x0, baseline, size, asked * k, target, max_width, floor=MARGIN, form=form,
-                            shift=shift)
+                            shift=shift, role=role)
             trial[2].update(reach=round(asked * k), margin_step=f"reach x{k:g}",
                             margin_from={"contrast": first.get("contrast"), "shown": first.get("shown"),
                                          "halo_exception": bool(first.get("halo_exception")),
@@ -711,7 +839,7 @@ def plan(im: Image.Image, x0: float, baseline: float, size: float, reach: float 
 
 def plan_at(im: Image.Image, x0: float, baseline: float, size: float, reach: float | None = None,
             target: float | None = None, max_width: float | None = None, floor: float | None = None,
-            form: str = "line", shift: float | None = None) -> tuple[Image.Image, Any, dict[str, Any]]:
+            form: str = "line", shift: float | None = None, role: str = "masthead") -> tuple[Image.Image, Any, dict[str, Any]]:
     """(the image with the masthead's ground solved, the name's TextPlate, the record). `x0`: the diamond's left
     point; `baseline`: the name's baseline; `reach`: where the top scrim has eased out (default: baseline + 6 caps);
     `max_width`: the room the group may take (default: the canvas less x0 each side). The record's `contrast` is the
@@ -729,7 +857,7 @@ def plan_at(im: Image.Image, x0: float, baseline: float, size: float, reach: flo
     asked = size
     fitted = next((s for s in fit_ladder(size) if form_width(s, form) <= room + 1e-9), None)   # the fit ladder
     size = fitted if fitted is not None else size
-    font = font_for(size)
+    font = font_for(size, role)
     spec = masthead_spec(size)
     xy = (x0 + 2 * spec["mark_r"] + spec["gap"], baseline)
     reach = baseline + 6 * cap_height(font) if reach is None else reach
@@ -741,13 +869,13 @@ def plan_at(im: Image.Image, x0: float, baseline: float, size: float, reach: flo
         pitch, top = stack_pitch(size), stack_offset(size, shift)
         return StackPlate([plan_text(ground, (xy[0], xy[1] + top + k * pitch), t, font, fill, "ls", spec["track"],
                                      **kw) for k, t in enumerate(lines)], brand.MASTHEAD)
-    bone, ink = colour_of("masthead.colour_dark"), colour_of("masthead.colour_light")
+    bone, ink = colour_of("masthead.colour_dark"), light_ink()
     # round 7 (sweep: an accepted scrim stepped 0.58-0.70 luma/px): the top-edge shapes (dark scrim, light lift,
     # levels) never step faster than scrim.slope_max. Smoothstep's steepest slope is 1.5 x its rise over its reach;
     # the rise is what the shape can move this ground's brightest band (95th percentile luma over the reach) by: the
     # scrim's full alpha toward INK (or the lift's toward bone) plus the levels' drop. A dark ground keeps its reach.
     reach, lift_reach = (_slope_reach(im, float(reach), peak_max, bone, ink, lift) for lift in (False, True))
-    bone, ink = colour_of("masthead.colour_dark"), colour_of("masthead.colour_light")
+    bone, ink = colour_of("masthead.colour_dark"), light_ink()
     base = im.convert("RGB")
     width = form_width(size, form)
     rec: dict[str, Any] = {"form": form, **({"lines": list(lines), "stack_shift": STACK_SHIFT if shift is None
@@ -854,6 +982,15 @@ def plan_at(im: Image.Image, x0: float, baseline: float, size: float, reach: flo
                 break
         if met is not None and met[3] > got:
             rec["levels_ceiling"], ground, p, got = met
+    # captype c8 round 10 (lander ruling on round 9: the light variant was drawn 5.53 on its least lift reaching the
+    # 5.5 gate while its palette is built to hold 5.6): where the name is still under contrast.masthead_palette, the
+    # light-ground variant is taken on its least lift reaching THAT bar as drawn (light_ink makes the full lift reach
+    # it on every stored light ground); a ground where the full lift does not reach it falls back to the gate, as before
+    drawn_bar = max(gate, tok("contrast.masthead_palette"))
+    if got < drawn_bar:
+        found = light(drawn_bar)
+        if found is not None and found[1] > got:
+            take_light(found)
     if got < gate:                         # bone cannot reach the gate: the light-ground variant, on its least lift
         found = light(gate)
         if found is not None:
@@ -955,7 +1092,7 @@ def plan_on(ground: Image.Image, xy, anchor: str, font, track: float, text: str 
     from .typography import plan_text
     text = brand.MASTHEAD if text is None else text
     target, gate = tok("contrast.masthead_target"), tok("contrast.masthead_gate")
-    bone, ink = colour_of("masthead.colour_dark"), colour_of("masthead.colour_light")
+    bone, ink = colour_of("masthead.colour_dark"), light_ink()
     cap, step, inc = tok("halo.masthead_max"), tok("halo.step"), tok("halo.exception_step")
     seen: dict[str, Any] = {"best": 0.0, "step": None, "dark": 0.0, "light": 0.0}
 
@@ -1063,13 +1200,13 @@ def verify(ground: Image.Image, plate, diamond, edge: int, rec: dict[str, Any], 
 
 def draw(im: Image.Image, x0: float, baseline: float, size: float, reach: float | None = None,
          target: float | None = None, max_width: float | None = None, form: str = "line",
-         shift: float | None = None) -> tuple[Image.Image, Any, dict[str, Any], tuple[int, int, int, int] | None]:
+         shift: float | None = None, role: str = "masthead") -> tuple[Image.Image, Any, dict[str, Any], tuple[int, int, int, int] | None]:
     """The masthead drawn: (image, the name's plate, the record, the group's box including the diamond). When the
     record says `shown: False` (no ruled step reaches the gate, or the group does not fit its room) the image comes
     back untouched, the plate is None and the box is None. `form`: "line" or "stacked" (freeze cycle 6, M1: the
     diamond centred on the stack's cap block, placed by stack_offset)."""
     mode = im.mode
-    ground, p, rec = plan(im, x0, baseline, size, reach, target, max_width, form=form, shift=shift)
+    ground, p, rec = plan(im, x0, baseline, size, reach, target, max_width, form=form, shift=shift, role=role)
     if not rec["shown"]:
         return im, None, rec, None
     size = rec["size_px"]                                     # the size the fit ladder chose

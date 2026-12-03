@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -387,6 +388,16 @@ def caption_rates(words: list[dict[str, Any]], ass_text: str, record: dict[str, 
         cursor[0] += 1
         return raw[k] if k < len(raw) and re.sub(r"[^\w]", "", raw[k]).lower() == re.sub(r"[^\w]", "", shown).lower() \
             else shown
+    # cycle 8 (lander ruling V1): each drawn line's last_resort flag, from the composer's own record: a burst the
+    # caption construction set with a one-word row for the dwell (both its lines), a burst it ended on a closed word or
+    # inside a phrase because no construction held it (its last line), a ruled hedge row (line 1), and the cycle 1-7
+    # builder's recorded forced breaks (no_legal_form: line 1)
+    cons = ((record or {}).get("clip_size") or {}).get("construct") or {}
+    def _key(t: str) -> str:
+        return re.sub(r"[^\w]", "", unicodedata.normalize("NFC", str(t))).lower()
+    lone_rec = {_key(e["text"]) for e in cons.get("lone_row", [])}
+    parted_rec = {_key(e["text"]) for e in cons.get("parted", [])}
+    forced_rec = {_key(e.get("text", "")) for e in ((record or {}).get("clip_size") or {}).get("no_legal_form", [])}
     rows = []
     for b in ass_bursts(ass_text):
         secs = b["hide"] - b["show"]
@@ -408,8 +419,12 @@ def caption_rates(words: list[dict[str, Any]], ass_text: str, record: dict[str, 
             # MILES), never a second list; at the burst's end, the derived set (brand_system.NEVER_END_WORDS).
             # dangling: the breakers' own burst-end predicate (video_composer.never_end_end), read at a line
             never_end = line_never_end(end) if last else _line_break_defect(shown, cuts[k])
+            whole = _key(" ".join(x["text"] for x in b["lines"]))
+            from src.video_composer import _hedge_line_legal
+            last_resort = bool(whole in lone_rec or (last and whole in parted_rec)
+                               or (not last and (whole in forced_rec or _hedge_line_legal(shown, cuts[k]))))
             lines.append({**ln, "chars": len(ln["text"]), "ends_on": bare(end), "never_end": never_end,
-                          "dangling": never_end_end(end), "burst_end": last})
+                          "dangling": never_end_end(end), "burst_end": last, "last_resort": last_resort})
         rows.append({**b, "lines": lines, "on_screen_s": round(secs, 3), "chars": len(b["text"]),
                      "shown_cps": round(len(b["text"]) / secs, 1) if secs > 0 else None,
                      "spoken_window_s": round(spoken, 3), "ends_on": bare(last_word),

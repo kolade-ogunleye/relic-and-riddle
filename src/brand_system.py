@@ -156,6 +156,8 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Any
 
+from .refusal import LayoutError
+
 CANVASES: Mapping[str, tuple[int, int]] = MappingProxyType({
     "tall": (1080, 1920), "carousel": (1440, 1800), "wide": (1920, 1080)})
 
@@ -169,6 +171,7 @@ GATES: Mapping[str, Any] = MappingProxyType({
     "contrast.kicker": 5.5,           # small gold capitals (a 960 px q70 re-encode measured 5.5 -> 4.83-5.01)
     "contrast.masthead_gate": 5.5,    # operator ruling round 3 (2): the gate
     "contrast.masthead_target": 6.5,  # and the target
+    "contrast.masthead_palette": 5.6,  # a palette's masthead roles on the stored grounds: the gate + 0.1 (captype c8 r9)
     "contrast.high": 7.0,             # an ink figure / source line where ruled (chapter total, then-and-now)
     "contrast.mark": 3.0,             # WCAG 1.4.11: an essential mark against its ground
     "contrast.grid": 3.0,             # a hook element on the 124 px profile-grid tile (cover_design.grid_proof)
@@ -331,6 +334,14 @@ SYSTEM_TOKENS: Mapping[str, Any] = MappingProxyType({
     "motion.push_cap": 1.24,          # the furthest that push goes
     "motion.hook_hold": 1.07,         # s: the hook's type hold (frames 0-32 whole)
     "motion.hook_fade": 0.16,         # s: the hook type's fade (the ground leaves with it: one frame longer)
+    # freeze cycle 8 (captype item 3, panel 9 BC-MT1): the last motion values that were module constants with no token
+    # (values unchanged): read at draw time by end_card (the bell, the 16:9 push, the bridge's dim) and design_cards
+    # (the hook card's length, the composer's caption clearance)
+    "motion.bell_at": 1.95,           # s into the 9:16 end card: the bell lands with the follow line
+    "motion.landscape_push": 0.02,    # the 16:9 end screen's push over its length (YouTube's tiles sit over it)
+    "motion.loop_dim": 0.4,           # of the end card's measured dim, under the bridge's share line only
+    "motion.hook_seconds": 1.5,       # s: the hook card's length
+    "motion.caption_clear": 1.40,     # s: the composer's first caption burst may start here (after the hook leaves)
     # freeze cycle 6 (THENNOW T1, panel 7 MO-T1): the then-and-now divider's one wipe, from the far edge straight to
     # the split on ease_in_out, at most this many px a frame at its steepest (1080 short side); its length is derived
     # from it (then_now.wipe_seconds). It was then_now.SETTLE_MAX_STEP, a module constant restating a motion value.
@@ -417,6 +428,11 @@ TOKEN_RANGES: Mapping[str, tuple[float, float]] = MappingProxyType({
     "motion.push_cap": (1.05, 1.5),
     "motion.hook_hold": (0.8, 1.2),       # s: frames 0-24 at least whole; gone before CAPTION_CLEAR 1.40 (SYS-F-1)
     "motion.hook_fade": (0.1, 0.3),       # s
+    "motion.bell_at": (1.6, 2.4),         # s: inside the 2.9 s card, after the share words (word_in, stagger)
+    "motion.landscape_push": (0.0, 0.02), # YouTube's elements sit over it: it barely moves (panel round 3)
+    "motion.loop_dim": (0.3, 0.5),        # panel round 3: 0.8 read as a black dip on every loop
+    "motion.hook_seconds": (1.3, 2.0),    # s
+    "motion.caption_clear": (1.25, 1.6),  # s: after the hook's type and ground have left (hook_hold + hook_fade)
     "motion.wipe_step": (33.0, 48.0),     # px a frame (1080 short side): 1.2-1.77 s for the 9:16 wipe
     "thennow.central_keep": (0.80, 1.0),  # of the central half: never under 0.8 (the half itself, less a margin)
     "thennow.marker_in": (0.2, 0.68),     # s: the reading rule's ceiling at the fastest wipe (48); with a slower wipe
@@ -432,6 +448,7 @@ TOKEN_DERIVED: Mapping[str, str] = MappingProxyType({"type.display_cap": "measur
 TOKEN_JOINT: tuple[tuple[str, float, str], ...] = (
     ("masthead.mark_edge", 0.35, "masthead.mark_r"),   # the INK edge leaves at least 65 % of the radius as gold fill
     ("motion.loop_crossfade", 1.0, "motion.loop_crossfade_visual"),   # the line's bridge never fades longer
+    ("motion.caption_clear", 1.0, "motion.hook_seconds"),   # cycle 8: the first caption never starts past the hook's end
 )
 
 # Freeze cycle 6 (THENNOW round 3, R5): the then-and-now clip's timing joint. The old photo's dwell (its marker's entry,
@@ -646,6 +663,10 @@ SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "graphics:_render_map": "A",
     "graphics:_render_scale_vertical": "A",
     "graphics:_render_scale_wide": "A",
+    # captype F1 (lander ruling "F1 CI", 2026-12-02): the 16:9 line of meaning's one step under its band, to
+    # SCALE_MEANING_NAMED_MIN_WIDE (30 design px, off the wide label tier 34). Backlog row maptokens: port it onto
+    # the ladder. Declared here, not ported, so the off-tier size stays visible.
+    "graphics:_render_scale_wide.mean_rows_at": "A",
     "graphics:_render_timeline_tall.measure": "A",
     "graphics:_render_timeline_tall.span_font": "A",
     "graphics:_render_timeline_tall.year_floor_ok": "A",
@@ -681,7 +702,12 @@ SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "graphics:with_region_line": "A",     # lane A c2: the map label's region line under the name
     "masthead:font_for": "system",
     "masthead:group_width": "system",
-    "masthead:stack_pitch": "system",    # freeze c6 M1: the stacked form's pitch, from the masthead's cap
+    # captype c8 round 10 (re-review R1): the light-ink construction's measure (masthead.light_ink): it sets the name
+    # on the validation frame at the fit ladder's size to judge a palette's INK under the full lift; it never draws
+    "masthead:_light_full_lift": "system",
+    # freeze c6 M1: the stacked form's pitch, from the masthead's cap. Kept declared in freeze cycle 8 (round 2): the
+    # stacked form stays in the system (masthead.WORDMARK_FORMS may rule a type stacked) and its site is in the code
+    "masthead:stack_pitch": "system",
     "masthead:mark_geometry": "system",
     "masthead:plan": "system",
     "masthead:plan_at": "system",        # freeze cycle 5: the ruled order (plan adds the margin's longer reach)
@@ -714,12 +740,12 @@ SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "video_composer:recon_badge_geometry": "C",   # freeze cycle 5: the badge's one geometry (was build_subtitles)
     "video_composer:_record_caption_faces": "C",
     "video_composer:reel_cap_height": "C",
-    "youtube_thumbnail:_kicker_font": "B",
     "youtube_thumbnail:_lockup": "B",              # lane B cycle 3: the refusal names its rule at the floor
     "youtube_thumbnail:_lockup.attempt": "B",
     "youtube_thumbnail:_lockup.width_at": "B",
     "youtube_thumbnail:mast_size_rule": "B",       # freeze c6 M4: the mark's one size, its feed capitals recorded
     "youtube_thumbnail:_qual_font": "B",
+    "youtube_thumbnail:_qual_px": "B",             # captype c8 r8: the qualifier's display_m step (role_sizes)
     "youtube_thumbnail:_render": "B",
     "youtube_thumbnail:_figure_fonts": "B",        # cycle 0 round 8: the figure and unit held at their feed floors
     "youtube_thumbnail:_title_form": "B",          # cycle 0 round 8 (ruling 7): the figure title's ladder + two-line tier
@@ -762,6 +788,9 @@ RUNTIME_SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "masthead:plan_at.mk": "system",      # SYS-B-2: lane B c2's masthead fit ladder on YouTube (sized at run time)
     "masthead:plan_on.at": "system",
     "multi_format:MultiFormatGenerator._stack": "D",
+    # round 4 (CI): the stat figure's unit, a role font (figure.unit, DECLARED_SIZES) made in _rows' unit_font helper;
+    # the figure's steps (FIGURE_STEPS: 293.3 and 346.7 px on 1440) now reach _rows and _stack as role fonts
+    "multi_format:MultiFormatGenerator._rows.unit_font": "D",
 })
 
 # Heading break vocabulary: one list for every surface (there were five).
@@ -809,8 +838,11 @@ LINE_END_WEAK = frozenset(("is", "was", "are", "were", "be", "been", "being", "a
                            "not"))
 # The accent rule as the system board states it (ledger TEXT-12: accent by archetype is a DOCUMENTED variant, one
 # rule per deck, not an accident of fit): row 13 of the board prints this line.
-ACCENT_RULE = ("accent by archetype: gold marks the payoff run on a LOCKUP (carousel cover, Reel cover, YouTube "
-               "headline, Story title) and a stated quantity anywhere (stat, CTA figure); an INTERIOR heading is bone")
+# lander ruling V10 (2026-12-01): the printed rule names every lockup the code gilds, the debate slide's heading
+# included (ACCENT_LOCKUPS; tests pin it against the lockup roles multi_format uses)
+ACCENT_LOCKUPS = ("carousel cover", "debate slide", "Reel cover", "YouTube headline", "Story title")
+ACCENT_RULE = ("accent by archetype: gold marks the payoff run on a LOCKUP (" + ", ".join(ACCENT_LOCKUPS) + ") and a "
+               "stated quantity anywhere (stat, CTA figure); an INTERIOR heading is bone")
 
 # The accent rule's own words (brand_system "Accent": the function words that open an accent line stay bone): the
 # round-7 set, unchanged by cycle 5 (a wider set would turn NO / ALL / MORE bone on a cover: a colour change no
@@ -1120,3 +1152,155 @@ def _validate(family: str, px_scale: float, cap: float) -> tuple[str, ...]:
             fails.append(f"{line['surface']}: {line['text']!r} does not set in {n} line(s) of {w} px at "
                          f"{size_of(floor)} (display {family}, cap {cap:.3f})")
     return tuple(fails)
+
+
+# ------------------------------------------------------------------------------------------------ type tokens at render
+# Freeze cycle 8 (stream captype, item 2; panel 9 class 4, TY-R5-STAT / TY-R5-CTA / TY-D1): a size, colour or role that
+# is not in the token table is REFUSED, with a recorded reason, instead of drawn. A renderer asks for its type by ROLE
+# (typography.role_font: the role, the canvas class and the tier), so its size can only be a tier of TYPE /
+# TYPE_FALLBACK (the figure role: FIGURE_STEPS), scaled by the frame's width over its canvas class's; the font it gets
+# carries its role, and every draw of it (font_engine.FeaturedFont.getmask2, the one rasteriser every still surface
+# draws through) checks it again. A colour is checked against the role's palette roles (ROLE_COLOURS) and the accent
+# rule (an interior heading is bone but for a stated quantity's run). Where a size is a DECLARED exception it is named
+# here with its rule (DECLARED_SIZES), never silently allowed.
+TOKEN_RULE = ("type tokens at render (freeze cycle 8, captype item 2, 2026-12-01): a role's size is one of its token "
+              "tiers on its canvas (TYPE, TYPE_FALLBACK; the figure: FIGURE_STEPS), its colour one of its palette roles; "
+              "anything else is refused, with this rule and the role, size and colour asked for, and not drawn")
+ROLE_COLOURS: Mapping[str, tuple[str, ...]] = MappingProxyType({
+    # palette roles a role may be drawn in (a ladder step a plate or halo may take: INK on a light ground)
+    "display_xl": ("BONE", "GOLD", "INK"),   # a lockup: its payoff run gold (ACCENT_RULE)
+    # an interior heading: bone, its gold run only a stated quantity's (ACCENT_RULE) or a ruled lockup's (ACCENT_LOCKUPS:
+    # the debate slide); which run is gold is the accent rule's check, the palette role is this table's (round 3, F5:
+    # the colour is now checked at every draw that passes one, font_engine.check_colour)
+    "display_l": ("BONE", "GOLD", "INK"),
+    "display_m": ("BONE", "GOLD", "INK"),    # the debate / CTA / card title (row 13, cycle 8; V10: the debate lockup)
+    "figure": ("GOLD", "BONE", "INK"),       # figure.colour; bone only on the gold-on-gold fallback
+    "kicker": ("GOLD", "BONE", "INK"),       # kicker.colour, then the ladder's colour steps
+    # STONE_LT (captype c8 round 8): the Reel cover's tagline, the deck under the lockup, drawn in stone since the
+    # covers' round 2 (2026-11-02). It was off its size token (38), so its colour was never judged; at the body token
+    # (40) the judge read it, and the stone step is the cover's secondary voice (9.1:1 on INK), not a stray colour
+    "body": ("BONE", "INK", "STONE_LT"),
+    "label": ("BONE", "INK", "GOLD"),
+    "data_label": ("BONE", "INK", "SCALE_LINE", "STONE_LT"),
+    "credit": ("BONE", "INK", "STONE_LT"),
+})
+# Declared exceptions (a size off the tiers that is ruled and recorded where drawn): name -> (rule, canvas, lowest,
+# highest), px of the canvas class (the carousel's in its 1440 px, as TYPE). Only the caller naming it may use it.
+DECLARED_SIZES: Mapping[str, tuple[str, str, float, float]] = MappingProxyType({
+    # a display heading's recorded last resort (src/heading.py set_heading: under its tiers, valid forms only, the form
+    # recorded off_ladder on the slide): the carousel cover under display_xl (7 of 52 real covers, SPEC
+    # heading.cover_over_interior's note) and a content heading under display_l's fallback; never refused for it
+    "display_xl.last_resort": ("heading engine last resort (off_ladder, recorded)", "carousel", 72 * 4 / 3, 150 * 4 / 3),
+    "display_l.last_resort": ("heading engine last resort (off_ladder, recorded)", "carousel", 124 * 0.6 * 4 / 3,
+                              138 * 4 / 3),
+    "display_m.last_resort": ("heading engine last resort (off_ladder, recorded)", "carousel", 96 * 0.6 * 4 / 3,
+                              112 * 4 / 3),
+    # freeze cycle 8: a carousel stat figure no FIGURE_STEPS step holds, with its unit beside it, stacked beside it or
+    # under it ("145,000–29,000 YEARS AGO", "7,000–10,000 YEARS" on 1216 px): two declared steps under the ladder's
+    # foot (140, 120 design px), recorded on the stat row; under them the slide is refused
+    "figure.long_span": ("the stat figure's declared long-span steps (140, 120 design px, recorded)", "carousel",
+                         120 * 4 / 3, 140 * 4 / 3),
+    # round 3 (lander ruling F5: every carousel stack draw is a role's font): the unit beside a stat figure, derived
+    # from the figure's step (0.42 inline, 0.3 stacked or under it), never under 40 design px; the kicker its token
+    # cannot hold whole, QF-23's whole-kicker step (3/4 x its token x the stack's scale, 0.7-0.92, recorded "kicker"
+    # in the slide's shortened list); the Story figure's qualifier and unit pair (story_figure_pair_px: the tall display
+    # ladder's least step), drawn gold or bone with its figure
+    "figure.unit": ("the stat figure's unit: 0.42 of its step inline, 0.3 stacked or under, 40 design px at least",
+                    "carousel", 40 * 4 / 3, 400 * 0.42),
+    "kicker.whole_step": ("QF-23's whole-kicker step (3/4 x the kicker token x the stack's scale), recorded",
+                          "carousel", TYPE["carousel"]["kicker"] * 3 / 4 * 0.7 * 4 / 3,
+                          TYPE["carousel"]["kicker"] * 3 / 4 * 0.92 * 4 / 3),
+    "figure.pair": ("the Story figure's qualifier and unit pair at the tall display ladder's least step", "tall",
+                    TYPE_FALLBACK["tall"]["display_m"] - 0.5, TYPE_FALLBACK["tall"]["display_m"] + 0.5),
+    # captype c8 round 8 (lander ruling on round 7: "snap, or declare a thumbnail masthead step with its reason"):
+    # declared. The YouTube thumbnail's one masthead size is SYS-B-5's token masthead.youtube_px (48), the step of
+    # masthead.fit_ladder(64) at which masthead.hook_ratio_max holds on the worst real hook row (youtube_thumbnail.
+    # WORST_HOOK_ROW, measured_mast_px). The wide token (64) breaks that rule there: the mark would compete with the
+    # hook (panel 2 PL3). Legibility is not the reason: the drawn capitals at 320 px wide are recorded in round 8's
+    # README. Only youtube_thumbnail names it (masthead.draw role=).
+    # captype c8 round 8 (lander ruling on round 7: "snap to 34 if it stays legible at 320 px; otherwise declare a
+    # thumbnail label step"): declared. The YouTube figure's dimension word (youtube_thumbnail.DIM_PX, the figure's
+    # referent: REFERENT_RULE) at 34 px sets capitals 4.0 px tall at 320 px wide (x-height 3.2), under the 4.4 px at
+    # which this system's own record calls the masthead's capitals "a texture" (youtube_thumbnail.mast_size_rule,
+    # cap_px_at_feed at 246); at 44 they are 5.2 px (x-height 4.0), the least a capital keeps distinct strokes in
+    # (5 raster rows). Measured and shown in docs/reviews/captype-c8-2026-12/round8 (README, stills at 320 px).
+    "label.youtube_dim": ("the YouTube figure's dimension word: a thumbnail label step legible at 320 px wide", "wide",
+                          44, 44),
+    "masthead.youtube": ("SYS-B-5: the YouTube thumbnail's one masthead step (masthead.youtube_px), hook ratio held",
+                         "wide", SYSTEM_TOKENS["masthead.youtube_px"], SYSTEM_TOKENS["masthead.youtube_px"]),
+})
+
+
+class TokenRefused(LayoutError):
+    """A type role asked for off its token tiers, or in a colour its role does not take (TOKEN_RULE): the one refusal
+    type, recorded by the surface's caller, never drawn."""
+
+
+def role_sizes(role: str, canvas: str, width: float | None = None) -> tuple[float, ...]:
+    """The sizes `role` may be drawn at on `canvas`, in px of a frame `width` wide (default the canvas class's own
+    width): its TYPE size, its TYPE_FALLBACK tier, and for the figure role every FIGURE_STEPS step (reference design px,
+    the carousel's x 4/3 as TYPE's). Largest first. KeyError for a role the canvas does not use."""
+    w0 = CANVASES[canvas][0]
+    k = (float(width) if width else w0) / w0
+    head = TYPE[canvas][role]
+    if head is None:
+        raise KeyError(f"{role} is not used on {canvas}")
+    sizes = {float(head)}
+    if role in TYPE_FALLBACK[canvas]:
+        sizes.add(float(TYPE_FALLBACK[canvas][role]))
+    if role == "figure":
+        unit = float(head) / FIGURE_STEPS[0]
+        sizes |= {s * unit for s in FIGURE_STEPS}
+    return tuple(sorted((round(s * k, 3) for s in sizes), reverse=True))
+
+
+def role_px(role: str, canvas: str, tier: int = 0, width: float | None = None) -> float:
+    """The size of `role` at `tier` (0 its TYPE size, 1 its fallback, ...; past the last tier, the last) on `canvas`."""
+    sizes = role_sizes(role, canvas, width)
+    return sizes[min(max(0, int(tier)), len(sizes) - 1)]
+
+
+def token_problem(role: str, canvas: str, px: float, width: float | None = None, colour: Any = None,
+                  declared: str | None = None) -> str:
+    """"" when `role` at `px` (and `colour`, an RGB or a palette role name) is on the token table; else why not."""
+    base = role.split(".", 1)[0]
+    try:
+        sizes = role_sizes(base, canvas, width)
+    except KeyError as e:
+        return f"role {role!r} has no token on the {canvas} canvas ({e})"
+    if not any(abs(float(px) - s) <= 0.51 for s in sizes):
+        rule = DECLARED_SIZES.get(declared or "")
+        k = (float(width) if width else CANVASES[canvas][0]) / CANVASES[canvas][0]
+        if not (rule and rule[1] == canvas and rule[2] * k - 0.51 <= float(px) <= rule[3] * k + 0.51):
+            return (f"{role} at {float(px):.2f} px is off its token tiers on the {canvas} canvas "
+                    f"({', '.join(f'{s:g}' for s in sizes)} px)")
+    if colour is not None:
+        allowed = ROLE_COLOURS.get(base)
+        if allowed is not None:
+            from . import brand
+            # round 4 (lander ruling, CI first): a role whose colour is a system token (kicker.colour, figure.colour)
+            # may be drawn in the palette role that token names on the active brand, so a brand that retunes it
+            # (a TEAL kicker) draws it; the table's roles stay the ladder's steps
+            try:
+                own = tok(f"{base}.colour")
+            except KeyError:
+                own = None
+            if isinstance(own, str) and own not in allowed:
+                allowed = (*allowed, own)
+            names = {n: tuple(int(v) for v in getattr(brand, n)[:3]) for n in allowed if hasattr(brand, n)}
+            rgb = tuple(int(v) for v in colour[:3]) if isinstance(colour, (tuple, list)) else None
+            if isinstance(colour, str) and colour not in allowed:
+                return f"{role} in {colour} is not one of its colours ({', '.join(allowed)})"
+            if rgb is not None and rgb not in names.values():
+                return (f"{role} in #{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x} is not one of its colours "
+                        f"({', '.join(allowed)})")
+    return ""
+
+
+def check_type(role: str, canvas: str, px: float, width: float | None = None, colour: Any = None,
+               surface: str = "", declared: str | None = None) -> None:
+    """Raises TokenRefused (a LayoutError: the surface records it, nothing is drawn) when token_problem has a reason."""
+    why = token_problem(role, canvas, px, width, colour, declared)
+    if why:
+        from .refusal import refuse
+        raise refuse(surface or "type", "type.token", f"{why} ({TOKEN_RULE})", TokenRefused)

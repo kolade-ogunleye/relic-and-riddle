@@ -47,6 +47,11 @@ from tests.cgate_words import is_final, word_states
 from src.video_qa import caption_pills
 
 
+# freeze cycle 8 (captype, operator decision 2026-12-01): the 9:16 / 16:9 bursts are built phrases first
+# (src/caption_construct.py); tests marked cycle7_captions pin the cycle 1-7 builder, kept as the measured
+# alternative (CAPTION_PHRASE_FIRST False), and run against it unchanged (tests/conftest.py cycle7_captions).
+
+
 NARRATION = (
     "Can a massive temple rise without assembling a single stone? In the 8th century, under King Krishna I of the "
     "Rashtrakuta dynasty, workers began cutting downward into a basalt cliff at Ellora. They removed an estimated "
@@ -107,6 +112,7 @@ def test_the_phrase_builder_tests_the_full_caption_size_not_the_smallest():
     assert _fits_caption_width("a single stone")
 
 
+@pytest.mark.cycle7_captions
 def test_bursts_keep_one_size_across_a_realistic_narration(tmp_path):
     words = _timed(NARRATION, sentence_pause=0.5)
     ass = VideoComposer().build_subtitles(words, tmp_path / "c.ass", emphasis=["Kailasa"]).read_text(encoding="utf-8")
@@ -272,6 +278,7 @@ def test_across_a_long_pause_the_burst_leaves_after_its_last_word():
     assert hide_near == pytest.approx(show_near)                         # a short gap is held
 
 
+@pytest.mark.cycle7_captions
 def test_a_burst_shorter_than_0_6_s_joins_a_neighbour(tmp_path):
     words = [{"word": "Visible", "start": 0.0, "dur": 0.3}, {"word": "from", "start": 0.35, "dur": 0.2},
              {"word": "space.", "start": 0.6, "dur": 0.4}, {"word": "Ok.", "start": 1.05, "dur": 0.25}]

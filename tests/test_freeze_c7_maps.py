@@ -158,9 +158,12 @@ def test_m3_the_test_palettes_map_tokens_pass_and_still_move_every_role(display)
     base = brand.DEFAULT_BRAND
     for role in rs.SECOND_LAND + rs.SECOND_WATER + ("GLOBE_HOME",):
         assert tuple(cfg.colour(role)) != tuple(base.colour(role)), role
-    # the rest of the test palette is the red/blue swap as before
+    # the rest of the test palette is the red/blue swap as before; the accent is the swap retuned by lightness to the
+    # drawn bar on its grounds (captype c8 round 6, lander design ruling on round 5)
     gold = base.colour("GOLD")
-    assert tuple(cfg.colour("GOLD")) == (gold[2], gold[1], gold[0])
+    swapped = (gold[2], gold[1], gold[0])
+    assert tuple(cfg.colour("GOLD")) == brand.accent_to_bar(swapped, [cfg.colour(k) for k in brand.ACCENT_GROUNDS])
+    assert tuple(cfg.colour("INK2")) == tuple(reversed(base.colour("INK2")))
 
 
 # ---------------------------------------------------------------------------------------------------------------- M4

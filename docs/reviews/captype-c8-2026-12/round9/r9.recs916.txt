@@ -1,0 +1,66 @@
+--- short (0)
+--- closed_end (8)
+   amber_room_heist_1792801257 6.52 Housed inside | the Catherine Palace, :: every other construction of the sentence is worse at a higher rank: name 0 -> 2
+   greek_fire_siphon_1792735284_sho 23.94 on oil could not | be extinguished with :: no construction of the sentence has fewer glue faults at the line budget
+   hal_saflieni_hypogeum_1792949304 39.29 echo that carries / sound throughout | the chambers. Construction :: no construction of the sentence has fewer glue faults at the line budget
+   richat_structure_sahara_eye_1792 32.58 cooled between 94 and | 104 million years :: every other construction of the sentence is worse at a higher rank: short 0 -> 1
+   singing_colossi_of_memnon_179295 12.49 famous throughout | the ancient world :: no construction of the sentence has fewer glue faults at the line budget
+   tunguska_event_1908_1792930600 4.22 time, near | the Podkamennaya Tunguska :: every other construction of the sentence is worse at a higher rank: short 0 -> 1
+   unfinished_obelisk_aswan_1792985 2.28 a granite monolith / that would have | been nearly one-third :: no construction of the sentence has fewer glue faults at the line budget
+   voynich_manuscript_1792965308 26.4 to Zipf's law / where the most | common word appears :: no construction of the sentence has fewer glue faults at the line budget
+--- one_word_burst (44)
+   amber_room_heist_1792781224 10.1 wallpaper. |  :: every other construction of the sentence is worse at a higher rank: lone 0 -> 1
+   amber_room_heist_1792790550 7.26 supervision. |  :: every other construction of the sentence is worse at a higher rank: name_rows 0 -> 1
+   amber_room_heist_1792790550 11.14 expansions, |  :: every other construction of the sentence is worse at a higher rank: lone 2 -> 3
+   amber_room_heist_1792790550 30.74 Königsberg. |  :: every other construction of the sentence is worse at a higher rank: lone 2 -> 3
+   amber_room_heist_1792790550 31.88 Investigations |  :: every other construction of the sentence is worse at a higher rank: lone 1 -> 2
+   amber_room_heist_1792801257 10.93 expansions, |  :: every other construction of the sentence is worse at a higher rank: lone 2 -> 3
+   amber_room_heist_1792805842 9.23 expansions, |  :: every other construction of the sentence is worse at a higher rank: lone 2 -> 3
+   amber_room_heist_1792805842 21.51 wallpaper. |  :: every other construction of the sentence is worse at a higher rank: lone 0 -> 1
+   damascus_steel_nanotubes_1792732 26.4 strength. |  :: every other construction of the sentence is worse at a higher rank: lone 1 -> 2
+   gol_gumbaz_whispering_gallery_17 5.09 dome? |  :: every other construction of the sentence is worse at a higher rank: lone 0 -> 1
+   gol_gumbaz_whispering_gallery_17 12.19 continuously |  :: every other construction of the sentence is worse at a higher rank: lone 1 -> 2
+   gol_gumbaz_whispering_gallery_17 26.53 traditions. |  :: every other construction of the sentence is worse at a higher rank: name_rows 0 -> 1
+   greek_fire_siphon_1792735284_sho 21.56 compound. |  :: every other construction of the sentence is worse at a higher rank: lone 0 -> 1
+   hal_saflieni_hypogeum_1792949304 5.99 monument |  :: every other construction of the sentence is worse at a higher rank: lone 1 -> 2
+   hal_saflieni_hypogeum_1792949304 7.79 superimposed |  :: every other construction of the sentence is worse at a higher rank: lone 1 -> 2
+   nazca_lines_runway_paradox_17932 26.48 Archaeological |  :: every other construction of the sentence is worse at a higher rank: lone 0 -> 1
+   nazca_lines_runway_paradox_17932 26.48 Archaeological |  :: every other construction of the sentence is worse at a higher rank: lone 0 -> 1
+   nazca_lines_runway_paradox_17932 26.48 Archaeological |  :: every other construction of the sentence is worse at a higher rank: lone 0 -> 1
+   nazca_lines_runway_paradox_17932 26.48 Archaeological |  :: every other construction of the sentence is worse at a higher rank: lone 0 -> 1
+   odessa_catacombs_1792970549 10.04 tunnels. |  :: every other construction of the sentence is worse at a higher rank: lone 1 -> 2
+   odessa_catacombs_1793098390 10.04 tunnels. |  :: every other construction of the sentence is worse at a higher rank: lone 1 -> 2
+   odessa_catacombs_1793100750 10.04 tunnels. |  :: every other construction of the sentence is worse at a higher rank: lone 1 -> 2
+   odessa_catacombs_1793159709 10.04 tunnels. |  :: every other construction of the sentence is worse at a higher rank: lone 1 -> 2
+   richat_structure_sahara_eye_1792 24.4 metamorphism, |  :: every other construction of the sentence is worse at a higher rank: lone 0 -> 1
+   richat_structure_sahara_eye_1792 29.53 barite. |  :: every other construction of the sentence is worse at a higher rank: lone 0 -> 2
+   richat_structure_sahara_eye_1792 22.14 across, |  :: every other construction of the sentence is worse at a higher rank: glue 0 -> 1
+   richat_structure_sahara_eye_1792 46.88 features. |  :: every other construction of the sentence is worse at a higher rank: lone 2 -> 3
+   richat_structure_sahara_eye_1792 91.56 shock-metamorphism |  :: every other construction of the sentence is worse at a higher rank: lone 0 -> 1
+   richat_structure_sahara_eye_1792 113.92 establishes |  :: every other construction of the sentence is worse at a higher rank: lone 0 -> 1
+   richat_structure_sahara_eye_1792 148.32 speculation. |  :: every other construction of the sentence is worse at a higher rank: lone 0 -> 1
+   richat_structure_sahara_eye_1792 164.16 analyses, |  :: every other construction of the sentence is worse at a higher rank: lone 0 -> 1
+   richat_structure_sahara_eye_1796 20.85 shock-metamorphism |  :: every other construction of the sentence is worse at a higher rank: lone 0 -> 1
+   richat_structure_sahara_eye_1796 38.57 formation. |  :: every other construction of the sentence is worse at a higher rank: lone 0 -> 1
+   roman_self_healing_concrete_1793 20.23 pozzolans. |  :: every other construction of the sentence is worse at a higher rank: lone 0 -> 1
+   roman_self_healing_concrete_1793 28.41 properties, |  :: every other construction of the sentence is worse at a higher rank: lone 4 -> 5
+   roman_self_healing_concrete_1793 20.23 pozzolans. |  :: every other construction of the sentence is worse at a higher rank: lone 0 -> 1
+   roman_self_healing_concrete_1793 28.41 properties, |  :: every other construction of the sentence is worse at a higher rank: lone 4 -> 5
+   roman_self_healing_concrete_1795 22.78 strength, |  :: every other construction of the sentence is worse at a higher rank: lone 0 -> 1
+   roman_self_healing_concrete_1795 34.9 assumptions. |  :: every other construction of the sentence is worse at a higher rank: lone 2 -> 3
+   singing_colossi_of_memnon_179295 20.18 pedestals, |  :: every other construction of the sentence is worse at a higher rank: lone 0 -> 1
+   trepanation_miracle_1792995462 47.73 survived. |  :: every other construction of the sentence is worse at a higher rank: lone 0 -> 1
+   tunguska_event_1908_1792930600 31.79 worldwide. |  :: every other construction of the sentence is worse at a higher rank: lone 1 -> 2
+   unfinished_obelisk_aswan_1792993 17.28 trenches. |  :: every other construction of the sentence is worse at a higher rank: lone 0 -> 1
+   voynich_manuscript_1792965308 39.85 cryptographers |  :: every other construction of the sentence is worse at a higher rank: lone 1 -> 2
+--- name_rows (9)
+   amber_room_heist_1792781224 17.86 Shipped to Königsberg / Castle and crated |  :: every other construction of the sentence is worse at a higher rank: lone 1 -> 2
+   amber_room_heist_1792781224 38.35 inside the Catherine / Palace in 2003. |  :: every other construction of the sentence is worse at a higher rank: glue 0 -> 1
+   amber_room_heist_1792790550 35.24 when Königsberg / Castle was bombed |  :: every other construction of the sentence is worse at a higher rank: glue 0 -> 1
+   gol_gumbaz_whispering_gallery_17 32.07 upon Mohammad Adil / Shah's death, leaving |  :: no construction of the sentence has fewer name_rows faults at the line budget
+   richat_structure_sahara_eye_1792 2.09 across the Sahara / desert looks |  :: every other construction of the sentence is worse at a higher rank: glue 0 -> 1
+   richat_structure_sahara_eye_1792 79.16 of the Richat / Structure were once |  :: no construction of the sentence has fewer name_rows faults at the line budget
+   richat_structure_sahara_eye_1792 122.51 alongside Middle / Stone Age Aterian |  :: every other construction of the sentence is worse at a higher rank: glue 0 -> 1
+   tunguska_event_1908_1792930600 5.4 the Podkamennaya / Tunguska River |  :: every other construction of the sentence is worse at a higher rank: figure 0 -> 2
+   voynich_manuscript_1792965308 40.65 from both World / War One |  :: every other construction of the sentence is worse at a higher rank: glue 0 -> 1
+--- lone_row (81)

@@ -657,7 +657,11 @@ def test_the_palette_shortfall_is_on_the_runs_record_once(monkeypatch):
     import render_surfaces
     from src import brand
     record: dict = {}
-    with brand.use(render_surfaces.second_brand(brand, "Montserrat"), validate=False):
+    # a palette whose accent is short on INK: the test brand's accent before its round-6 retune (captype c8, lander
+    # design ruling on round 5: the second palettes' accent now meets the bar, so it no longer makes a finding)
+    short_accent = render_surfaces.second_brand(brand, "Montserrat")
+    short_accent = short_accent.derive(short_accent.name + " (accent short)", palette={"GOLD": (48, 182, 242)})
+    with brand.use(short_accent, validate=False):
         row = plate_form.record_palette_finding(record)
         assert record["plate_form_palette"] is row and row["bar"] == pytest.approx(8.4)
         short = {tuple(s["colour"]): s["reach_on_ink"] for s in row["short"]}

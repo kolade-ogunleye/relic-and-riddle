@@ -827,11 +827,13 @@ def evidence_brand(tree: Path, brand_name: str):
 
 def configure_palette(tree: Path, brand_name: str) -> None:
     """The board process (or a compose worker) draws rows 1, 2, 12 and 13 in `brand_name`'s palette, as
-    render_surfaces.py --brand draws the surfaces (configured unvalidated: evidence, the corpus's verdict recorded)."""
+    render_surfaces.py --brand draws the surfaces: configured VALIDATED (captype c8 round 8), only the checks
+    render_surfaces.EVIDENCE_WAIVERS names waived, each still run and recorded."""
     cfg = evidence_brand(tree, brand_name)
     if cfg is not None:
+        import render_surfaces
         from src import brand
-        brand.configure(cfg, validate=False)
+        render_surfaces.configure_validated(brand, cfg, brand_name)
 
 
 def palette_record(brand_name: str, tree: Path) -> dict:
@@ -1725,8 +1727,10 @@ SHARD_ONLY_KEYS = ("surfaces", "errors", "seconds", "story_title_px",   # merged
                    "omissions", "surface_omissions", "masthead_records",
                    # cycle 5: each slide's photo choice (SYS-photo-c5-1), each Story frame's pointer (SYS-plates-c5-1)
                    "photo_choice", "pointer_records",
-                   # cycle 8 (layout c8, panel instrument ruling V1): each photo frame's layout record
-                   "layout_records")
+                    # cycle 8 (lander ruling V1): each surface's measured data labels (panel TY4); line_records (TY2)
+                    # is listed for the renderers' own drawn-line records still to come; (layout c8, V1) each photo
+                    # frame's layout record
+                    "line_records", "type_records", "layout_records")
 SHARD_SAME_KEYS = ("src_sha256", "brand", "graphic_runs", "brand_validation")   # equal in every shard
 SHARD_UNION_KEYS = ("input_files",)   # cycle 3: {path: sha256} read by a shard (board_inputs.py), merged by union
 SHARD_SKIP_KEYS = ("count",)   # recomputed after the merge
@@ -2139,7 +2143,7 @@ def main() -> None:
         queue.start()
     from src import brand
     manifest["palette"] = palette_record(a.brand, tree)   # cycle 4: what this palette moves (BC4)
-    configure_palette(tree, a.brand)   # rows 1, 2, 12, 13 in the palette too (round 8: evidence, unvalidated)
+    configure_palette(tree, a.brand)   # rows 1, 2, 12, 13 in the palette too (captype c8 round 8: validated)
     import board_evidence as be
     if a.brand != "default":   # the configure-time validation's own list, in this palette's refusal table
         try:

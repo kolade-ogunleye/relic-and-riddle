@@ -571,6 +571,11 @@ def caption_dim_target() -> float:
 # a palette whose bone sits near the bar (a bone at 6:1 on the plate would leave dim and bone 1.09 apart).
 CAPTION_DIM_STEP_MIN = 2.0
 
+# The least perceptible margin (dE00) by which the accent must change more than a plain word as it is spoken: dE00
+# GOLD-dim >= BONE-dim + CAPTION_DIM_ACCENT_MARGIN (captype c8 round 9, lander ruling on round 8: "a margin of 0.016
+# dE00 is a pass by rounding, not by construction"; 1.0 dE00 is about one just-noticeable difference).
+CAPTION_DIM_ACCENT_MARGIN = 1.0
+
 
 def caption_plate_ground(cfg: "BrandConfig | None" = None) -> RGB:
     """The caption plate as the viewer sees it at its worst: the palette's INK at config.COL_BACK's alpha composited
@@ -603,11 +608,42 @@ def caption_dim_record(cfg: "BrandConfig | None" = None) -> dict[str, Any]:
     rgb = best or base
     bone, gold = cfg.colour("BONE"), cfg.colour("GOLD")
     lum = lambda c: _ratio(c, (0, 0, 0)) * 0.05 - 0.05   # noqa: E731
-    return {"rgb": tuple(rgb), "from": CAPTION_DIM_FROM, "step": round(best_s or 0.0, 4), "plate": plate,
+    # Captype c8 round 8 (lander ruling on round 6: the accent rule by construction, not a refusal). The dim keeps
+    # CAPTION_DIM_FROM's hue lean, and a palette's stone leans toward its own accent (the default's warm stone toward
+    # gold, the swapped palettes' cool stone toward their blue), so the step above, which moves lightness only, can
+    # leave the accent nearer the dim than bone is. Where it does, the dim is moved toward the grey of its own
+    # luminance (its contrast on the plate kept) by the least CAPTION_DIM_STEP that makes the accent change at least as
+    # much as a plain word (dE00 GOLD-dim >= BONE-dim); a palette that holds the rule already is untouched (the
+    # default: 25.9 >= 21.1). Only a palette that no grey up to the neutral one separates is refused (problems below).
+    # Round 9 (lander ruling on round 8): "at least as much" is by CAPTION_DIM_ACCENT_MARGIN, a perceptible margin, not
+    # a tie: the second palettes' dim moves 0.44 -> 0.73 of the way to grey (margin 0.016 -> 1.10 dE00); the default
+    # (margin 4.8) and the third test brand (7.6) are untouched.
+    def separated(c: RGB) -> bool:
+        return delta_e2000(gold, c) >= delta_e2000(bone, c) + CAPTION_DIM_ACCENT_MARGIN
+
+    neutral = 0.0
+    if best is not None and not separated(rgb):
+        grey = _grey_of(rgb)
+        for k in range(1, n + 1):
+            t = k * CAPTION_DIM_STEP
+            c = tuple(round(v * (1 - t) + g * t) for v, g in zip(rgb, grey))
+            if _ratio(c, plate) + 1e-12 >= target and separated(c):
+                rgb, neutral = c, t
+                break
+    return {"rgb": tuple(rgb), "from": CAPTION_DIM_FROM, "step": round(best_s or 0.0, 4),
+            "neutral_step": round(neutral, 4), "plate": plate,
             "target": target, "dim_on_plate": _ratio(rgb, plate), "bone_on_plate": _ratio(bone, plate),
             "gold_on_plate": _ratio(gold, plate), "bone_over_dim": (lum(bone) + 0.05) / (lum(rgb) + 0.05),
             "gold_over_dim": (lum(gold) + 0.05) / (lum(rgb) + 0.05), "ok": best is not None,
             "de_bone_dim": delta_e2000(bone, rgb), "de_gold_dim": delta_e2000(gold, rgb)}
+
+
+def _grey_of(c: RGB) -> RGB:
+    """The neutral grey of `c`'s relative luminance (WCAG), 8-bit."""
+    y = _ratio(c, (0, 0, 0)) * 0.05 - 0.05
+    s = 12.92 * y if y <= 0.0031308 else 1.055 * y ** (1 / 2.4) - 0.055
+    v = max(0, min(255, round(s * 255)))
+    return (v, v, v)
 
 
 def caption_dim(cfg: "BrandConfig | None" = None) -> RGB:
@@ -626,10 +662,11 @@ def caption_dim_problems(cfg: "BrandConfig") -> list[str]:
     elif r["bone_over_dim"] < CAPTION_DIM_STEP_MIN:
         out.append(f"caption dim {r['rgb']}: spoken BONE stands {r['bone_over_dim']:.2f}:1 above it, under "
                    f"{CAPTION_DIM_STEP_MIN}:1 (spoken and unspoken words would not read apart)")
-    elif r["de_gold_dim"] < r["de_bone_dim"]:
-        out.append(f"caption dim {r['rgb']}: the accent (GOLD {cfg.colour('GOLD')}) changes by dE00 {r['de_gold_dim']:.1f} "
-                   f"as it is spoken, less than a plain word (BONE, dE00 {r['de_bone_dim']:.1f}): an accent word would "
-                   "read apart from the words still to come less than any other word (lander ruling 2026-11-28)")
+    elif r["de_gold_dim"] < r["de_bone_dim"] + CAPTION_DIM_ACCENT_MARGIN:
+        out.append(f"caption dim {r['rgb']}: the accent (GOLD {cfg.colour('GOLD')}) changes by dE00 {r['de_gold_dim']:.2f} "
+                   f"as it is spoken, not {CAPTION_DIM_ACCENT_MARGIN} more than a plain word (BONE, dE00 "
+                   f"{r['de_bone_dim']:.2f}): an accent word would not read apart from the words still to come more "
+                   "than any other word (lander ruling 2026-11-28; margin: ruling on captype c8 round 8)")
     return out
 
 
@@ -748,21 +785,95 @@ class BrandRefused(ValueError):
         super().__init__(f"brand {name!r}: its display type does not set the fit corpus: " + "; ".join(fails))
 
 
-def configure(config: BrandConfig | None, validate: bool = True) -> BrandConfig:
+# The accent bar (captype c8 round 6, lander design ruling on round 5; moved here from the evidence tool by ruling R8,
+# round 11b): a brand's accent (GOLD) meets the block family's drawn bar (plate_form: target x block.encode_margin, 8.40)
+# on every ground it is drawn on, the opaque block INK and the split panel INK2. A brand whose accent is short is refused
+# at configure, naming the accent_to_bar retune (lightness only, hue and saturation kept) or saying none exists.
+ACCENT_GROUNDS = ("INK", "INK2")
+
+
+def _accent_bar() -> float:
+    from . import plate_form as pf
+    return float(pf.tk("target") * pf.tk("block.encode_margin"))
+
+
+def _accent_ratios(rgb, grounds) -> list[float]:
+    import numpy as np
+
+    from . import plate_form as pf
+    lum = float(pf.rel_lum(np.asarray(rgb, np.float32)))
+    return [pf.ratio(lum, float(pf.rel_lum(np.asarray(g, np.float32)))) for g in grounds]
+
+
+def accent_to_bar(rgb, grounds) -> RGB:
+    """`rgb` raised in HLS lightness (hue and saturation kept) to the least step that meets the drawn bar on every one of
+    `grounds`; returned unchanged when it already does. ValueError when no lightness reaches it."""
+    import colorsys
+    bar = _accent_bar()
+    h, l, s = colorsys.rgb_to_hls(*(c / 255 for c in rgb))
+    for i in range(1001):
+        c = tuple(round(v * 255) for v in colorsys.hls_to_rgb(h, min(1.0, l + i / 2000), s))
+        if min(_accent_ratios(c, grounds)) >= bar:
+            return tuple(rgb) if i == 0 else c
+    raise ValueError(f"accent {tuple(rgb)} cannot meet {bar:.2f} on {list(grounds)} by lightness")
+
+
+def accent_bar_problems(cfg: "BrandConfig") -> list[str]:
+    """Why `cfg`'s accent misses the drawn bar on its grounds ([]: it meets it), with the retune that would meet it."""
+    gold, grounds = tuple(cfg.colour("GOLD")), [tuple(cfg.colour(k)) for k in ACCENT_GROUNDS]
+    got, bar = _accent_ratios(gold, grounds), _accent_bar()
+    if min(got) >= bar:
+        return []
+    at = ", ".join(f"{r:.2f}:1 on {k} {g}" for k, g, r in zip(ACCENT_GROUNDS, grounds, got))
+    try:
+        fix = f"accent_to_bar retunes it to {accent_to_bar(gold, grounds)}"
+    except ValueError:
+        fix = "no lightness of its hue reaches the bar: choose another accent"
+    return [f"accent GOLD {gold} is {at}, under the drawn bar {bar:.2f}:1 (plate_form target x block.encode_margin): "
+            f"{fix}"]
+
+
+VALIDATION_CHECKS = ("display", "map_fill", "handoff", "caption_dim", "accent_bar", "masthead_palette")
+# The last VALIDATED configure's waived checks (an evidence harness's record): {check: {"reason", "problems"}}.
+last_waived: dict[str, dict[str, Any]] = {}
+
+
+def configure(config: BrandConfig | None, validate: bool = True,
+              waive: Mapping[str, str] | None = None) -> BrandConfig:
     """Make `config` (None: the default) the active brand for the whole process; returns the one it replaced. A brand
     is validated first (ruling 6): BrandRefused when its display face cannot set the fit corpus on its surfaces at
-    their floors. `validate=False` is for an evidence harness or a test of the re-theme mechanism only (the board's
-    second palette, which the corpus refuses): every surface still refuses on its own floors (refusal.LayoutError),
-    so nothing is drawn under a floor either way; the harness records validate_display's list."""
+    their floors, or any other VALIDATION_CHECKS check fails. `validate=False` is for a test of the re-theme mechanism
+    only. An evidence harness validates (captype c8 round 8, lander ruling on round 6: a gate switched off for a
+    palette is a hidden failure) and may name checks in `waive` (check -> the ruling it is waived under): a waived
+    check is still run, and its problems are kept in `last_waived` for the harness to print and record; every other
+    check refuses as in production. Every surface still refuses on its own floors (refusal.LayoutError)."""
     global _active
     if validate and config is not None and config is not DEFAULT_BRAND:
+        waived: dict[str, dict[str, Any]] = {}
         from .brand_system import validate_display
-        fails = (validate_display(config) + map_fill_problems(config)   # SYS batch 2: and the map fills
-                 + handoff_problems(config)                          # SYS-E-3: and the hand-off line
-                 + caption_dim_problems(config))                     # c6 cgate: and the captions' unspoken words
+        waive = dict(waive or {})
+        unknown = set(waive) - set(VALIDATION_CHECKS)
+        if unknown:
+            raise ValueError(f"unknown validation checks {sorted(unknown)} (VALIDATION_CHECKS: {VALIDATION_CHECKS})")
+        fails: list[str] = []
+        for check, run in (("display", validate_display), ("map_fill", map_fill_problems),   # SYS batch 2: map fills
+                           ("handoff", handoff_problems),                                    # SYS-E-3: the hand-off line
+                           ("caption_dim", caption_dim_problems),                            # c6 cgate: unspoken words
+                           ("accent_bar", accent_bar_problems)):                             # R8: accent on its grounds
+            got = run(config)
+            if check in waive:
+                waived[check] = {"reason": waive[check], "problems": list(got)}
+            else:
+                fails += got
         if not fails:   # freeze cycle 5 (PLATES-06): and the palette's masthead roles on bright and dark grounds
             from .masthead import palette_problems
-            fails = palette_problems(config)
+            got = palette_problems(config)
+            if "masthead_palette" in waive:
+                waived["masthead_palette"] = {"reason": waive["masthead_palette"], "problems": list(got)}
+            else:
+                fails = got
+        last_waived.clear()   # after palette_problems: it configures the palette itself (unvalidated) to measure it
+        last_waived.update(waived)
         if fails:
             raise BrandRefused(config.name, fails)
     previous, _active = _active, config or DEFAULT_BRAND

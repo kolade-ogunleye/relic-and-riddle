@@ -24,15 +24,19 @@
  ],
  "cover_design:_monument": [
   38.0,
+  121.0,
+  369.0,
   420.0
  ],
  "cover_design:_monument.put": [
   38.0,
+  92.0,
   104.0,
+  121.0,
+  369.0,
   420.0
  ],
  "cover_design:_paint": [
-  38.0,
   92.0,
   100.0,
   108.0,
@@ -59,9 +63,6 @@
   106.0,
   108.0,
   110.0
- ],
- "cover_design:_tagline_lines": [
-  38.0
  ],
  "cover_design:one_heading": [
   92.0,
@@ -806,8 +807,12 @@
   21.0,
   26.0
  ],
+ "masthead:_light_full_lift": [
+  53.33
+ ],
  "masthead:font_for": [
   50.0,
+  53.33,
   54.0,
   56.0,
   58.0,
@@ -820,6 +825,7 @@
  ],
  "masthead:group_width": [
   50.0,
+  53.33,
   54.0,
   56.0,
   58.0,
@@ -830,8 +836,20 @@
   67.0,
   68.0
  ],
+ "masthead:plan": [
+  53.33
+ ],
+ "masthead:plan_at": [
+  53.33
+ ],
+ "masthead:plan_at.mk": [
+  53.33
+ ],
  "masthead:plan_on.at": [
   67.0
+ ],
+ "masthead:stack_pitch": [
+  53.33
  ],
  "multi_format:MultiFormatGenerator._deck_heading_tier": [
   100.0
@@ -841,7 +859,18 @@
  ],
  "multi_format:MultiFormatGenerator._rows": [
   100.0,
-  126.0
+  253.333,
+  293.333,
+  346.667
+ ],
+ "multi_format:MultiFormatGenerator._rows.unit_font": [
+  106.4,
+  123.2,
+  145.6,
+  168.0
+ ],
+ "multi_format:MultiFormatGenerator._stack": [
+  253.333
  ],
  "multi_format:story_credit_fit": [
   26.0
@@ -890,10 +919,7 @@
  ],
  "video_composer:_caption_text_width": [
   54.0,
-  61.0,
-  66.0,
-  74.0,
-  80.0
+  66.0
  ],
  "video_composer:_ink_band": [
   26.0
@@ -904,30 +930,15 @@
  "video_composer:_record_caption_faces": [
   1000.0
  ],
+ "video_composer:recon_badge_geometry": [
+  26.0
+ ],
  "video_composer:reel_cap_height": [
   68.0,
   76.0,
   82.0
  ],
- "youtube_thumbnail:_kicker_font": [
-  98.0,
-  100.0,
-  104.0,
-  106.0,
-  108.0,
-  110.0
- ],
- "youtube_thumbnail:_qual_font": [
-  100.0,
-  104.0,
-  108.0,
-  116.0
- ],
  "youtube_thumbnail:_render": [
-  44.0,
-  116.0
- ],
- "video_composer:recon_badge_geometry": [
-  26.0
+  44.0
  ]
 }

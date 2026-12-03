@@ -74,7 +74,8 @@ def fallback_files(name: str) -> list[str]:
 
 
 @lru_cache(maxsize=96, typed=True)
-def get_font(name: str, size: int, fonts_dir: Path = FONTS_DIR, weight: Optional[int] = None) -> ImageFont.FreeTypeFont:
+def get_font(name: str, size: int, fonts_dir: Path = FONTS_DIR, weight: Optional[int] = None,
+             role: Optional[str] = None) -> ImageFont.FreeTypeFont:
     """A bundled font at `size`; `weight` picks an instance of a variable font (the type hierarchy uses
     Montserrat 500/600/700 and Cinzel 700) or a static family's file (IBM Plex Mono 500/600), else the pinned
     default. `name` may be the display role's brand.DisplayFace (cycle 0 round 8, ruling 6): `size` is then in the
@@ -109,7 +110,58 @@ def get_font(name: str, size: int, fonts_dir: Path = FONTS_DIR, weight: Optional
             values.append(value)
         font.set_variation_by_axes(values)
         font._rr_variations = tuple((axis[0], value) for axis, value in zip(axes, values))
+    if role is not None:
+        # freeze cycle 8 round 4 (lander ruling F5): a panel surface's font site names its type role (a TYPE role, or
+        # a DECLARED_SIZES exception "role.rule"); the font is its own cache entry (role is in the key) and every draw
+        # of it is recorded with that role (font_engine.draw_records), so off-token draws are counted per role. The
+        # site's canvas is its caller's: refusal at the draw stays role_font's (a role, canvas and tier)
+        font._rr_tag = str(role)
     return font
+
+
+def role_font(name, role: str, canvas: str, tier: int = 0, width: float | None = None, weight: Optional[int] = None,
+              px: float | None = None, surface: str = "", declared: str | None = None) -> ImageFont.FreeTypeFont:
+    """Freeze cycle 8 (captype item 2): a font asked for by its type ROLE on its canvas class (brand_system.role_px:
+    the role's `tier` of its token sizes, scaled to a frame `width` wide), or at an explicit `px` that must be one of
+    them (or a DECLARED_SIZES exception named by `declared`). Off the table it is refused (brand_system.TokenRefused,
+    a LayoutError), never made; the font it returns carries its role, and every draw of it is checked again
+    (font_engine.FeaturedFont.getmask2). `name` is the role's family (a brand font role's face)."""
+    from . import brand_system
+    size = brand_system.role_px(role, canvas, tier, width) if px is None else float(px)
+    brand_system.check_type(role, canvas, size, width, surface=surface, declared=declared)
+    font = _role_font(name, size, weight, (role, canvas, width, declared, surface))
+    return font
+
+
+@lru_cache(maxsize=96)
+def _role_font(name, size: float, weight: Optional[int], role: tuple) -> ImageFont.FreeTypeFont:
+    """A font of its own for a role (never the shared get_font instance, which other callers draw untagged; a copy
+    would reload the face without its variation instance), made as get_font makes it."""
+    # the uncached maker (a size observer that replaced get_font with a plain function is called as it is)
+    make = getattr(get_font, "__wrapped__", get_font)
+    font = make(name, int(size) if float(size).is_integer() else size, weight=weight)
+    try:
+        font._rr_role = role
+    except AttributeError:   # an observer's stand-in object that takes no attributes
+        pass
+    return font
+
+
+def font_role(font) -> str | None:
+    """The type role a font was made for (role_font), else None."""
+    got = getattr(font, "_rr_role", None)
+    return got[0] if got else None
+
+
+def font_tag(font) -> str | None:
+    """Round 7 (lander ruling F5): the type role a font carries, made by role_font or tagged at its get_font site
+    (a fallback face: the font its field asked for), else None. A font refitted from another (another size of the
+    same field) is tagged with this, so it keeps its caller's role."""
+    for f in (font, getattr(font, "_rr_brand_font", None)):
+        got = font_role(f) or getattr(f, "_rr_tag", None)
+        if got:
+            return got
+    return None
 
 
 # No emoji in rendered art (the binding gates): Montserrat has none for emoji or their variation selector, so a
@@ -155,14 +207,15 @@ def text_size(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont
     return bb[2] - bb[0], bb[3] - bb[1]
 
 
-def fit_font(draw: ImageDraw.ImageDraw, text: str, name: str, size: int, max_width: int, min_size: int) -> ImageFont.FreeTypeFont:
+def fit_font(draw: ImageDraw.ImageDraw, text: str, name: str, size: int, max_width: int, min_size: int,
+             role: Optional[str] = None) -> ImageFont.FreeTypeFont:
     """Largest font <= size (down to min_size, the floor itself always tried) at which `text`'s DRAWN ink fits
     `max_width` on one line; TextFitError when not even the floor does (measure sweep r7 #8: the floor font came
     back regardless, and a live label drew 896 px of ink in a 546 px room, outside the Reel safe zone). A fit never
     hands back a font that overflows its room: the caller's surface is refused (LayoutError) instead."""
     font = None
     for s in list(range(size, min_size - 1, -2)) + ([min_size] if (size - min_size) % 2 else []) or [min_size]:
-        font = get_font(name, s)
+        font = get_font(name, s, role=role)
         if text_size(draw, text, font)[0] <= max_width:
             return font
     raise TextFitError(text, [text], font, max_width, 1)
@@ -330,13 +383,13 @@ def fit_lines(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont
     ratio = FIT_MIN_RATIO if min_ratio is None else min_ratio  # 1.0: never smaller (Story body, 2026-10-25)
     sizes = [font.size] + ([s for s in range(font.size - 2, int(font.size * ratio) - 1, -2)] if name else [])
     for size in sizes:
-        f = field_face(text, font if size == font.size else get_font(name, size))   # one face for the field
+        f = field_face(text, font if size == font.size else get_font(name, size, role=font_tag(font)))   # one face
         lines = wrap_text(draw, text, f, max_width)
         if len(lines) <= max_lines and all(line_width(draw, line, f) <= max_width for line in lines):
             if size != font.size:
                 _log.info("Text set at %dpx instead of %dpx to fit %d lines: %.60s", size, font.size, max_lines, text)
             return (balanced_wrap(draw, text, f, max_width) if len(lines) > 1 else lines), f
-    f = field_face(text, font if len(sizes) == 1 else get_font(name, sizes[-1]))
+    f = field_face(text, font if len(sizes) == 1 else get_font(name, sizes[-1], role=font_tag(font)))
     raise TextFitError(text, wrap_text(draw, text, f, max_width), f, max_width, max_lines)
 
 
@@ -371,7 +424,8 @@ def _wrap_fits(draw, text, font, max_width, stroke):
 
 def fit_text(draw: ImageDraw.ImageDraw, text: str, name: str, size: int, max_width: int, max_lines: int,
              min_size: int, stroke: int = 0, sentences: bool = True, weight: Optional[int] = None,
-             quiet: bool = False, balance: bool = True) -> Tuple[List[str], ImageFont.FreeTypeFont, bool]:
+             quiet: bool = False, balance: bool = True, role: Optional[str] = None
+             ) -> Tuple[List[str], ImageFont.FreeTypeFont, bool]:
     """Text fitted to a box with the font's real metrics (the shaped run: kerning and the default OpenType
     features, font_engine), so it can never run past the box (still-layout audit, 2026-10-28: a Story body cut at
     "35 meshing", a cover tagline missing). In order: wrap at the design size; step the size down by 2 px to
@@ -382,10 +436,10 @@ def fit_text(draw: ImageDraw.ImageDraw, text: str, name: str, size: int, max_wid
     2026-10-29) and a figure never breaks from its unit (glue)."""
     text = drawable(" ".join((text or "").split()), name)
     if not text:
-        return [], get_font(name, size, weight=weight), False
+        return [], get_font(name, size, weight=weight, role=role), False
     font = lines = None
     for s in list(range(size, min_size - 1, -2)) + ([min_size] if (size - min_size) % 2 else []) or [min_size]:
-        font = field_face(text, get_font(name, s, weight=weight))      # one face for the whole field (QF-94)
+        font = field_face(text, get_font(name, s, weight=weight, role=role))   # one face for the whole field (QF-94)
         lines, ok = _wrap_fits(draw, text, font, max_width, stroke)
         if ok and len(lines) <= max_lines:
             if s != size and not quiet:
@@ -407,10 +461,11 @@ def probe_text(*args, **kwargs) -> Tuple[List[str], ImageFont.FreeTypeFont, bool
 
 
 def fit_line(draw: ImageDraw.ImageDraw, text: str, name: str, size: int, max_width: int, min_size: int,
-             stroke: int = 0, quiet: bool = False) -> Tuple[str, ImageFont.FreeTypeFont, bool]:
+             stroke: int = 0, quiet: bool = False, role: Optional[str] = None) -> Tuple[str, ImageFont.FreeTypeFont, bool]:
     """One line that fits `max_width` (fit_font returned its floor size even when the text still overflowed):
     (text, font, False), else TextFitError (fit_text)."""
-    lines, font, short = fit_text(draw, text, name, size, max_width, 1, min_size, stroke=stroke, sentences=False, quiet=quiet)
+    lines, font, short = fit_text(draw, text, name, size, max_width, 1, min_size, stroke=stroke, sentences=False, quiet=quiet,
+                                  role=role)
     return (lines[0] if lines else ""), font, short
 
 
@@ -550,7 +605,130 @@ def _number(raw: str) -> float:
     return float(raw.replace(",", ""))
 
 
+# Freeze cycle 8 (captype item 3, panel 9 AD-*-10-units: "LBS" on the number card, "lb" on the carousel for one
+# signed 13,000 lb): ONE drawn form per unit. A unit drawn as a variant of its own abbreviation (a token of _UNITS whose
+# singular IS the abbreviation but which differs from it: "lbs") is drawn as that abbreviation ("lb"), in the drawn
+# case. The table decides, never a topic list; a spelled unit (POUNDS, FEET) and the abbreviation itself are unchanged.
+# Applied to every still surface's figure text through spoken_units (the one path every still's copy takes). The
+# captions draw the narration's own words (truth: drawn == spoken) and are out of this rule's scope.
+UNIT_FORM_RULE = ("one drawn form per unit per run (freeze cycle 8, captype item 3 and lander ruling R11): the run's form "
+                  "for a unit is the one its narration writes (captions draw the narration and the YouTube description "
+                  "quotes it, word for word); every still surface, the YouTube title and the post copy draw that form "
+                  "(830 SQ MI -> 830 SQUARE MILES where the voice says square miles); a unit the narration does not "
+                  "write is spelled, in the narration's metric spelling (44 M -> 44 METERS, LBS -> POUNDS)")
+
+# Freeze cycle 8, round 11b-2 (lander ruling R11, Tunguska "OVER 830 SQUARE MILES" on the cover against "830 SQ MI" on
+# the number card): the root cause was that each surface drew the unit token its own source field carried, the signed
+# stat card's short form ("Est. >830 sq mi") on the number card and the badge, the prose's spelled form everywhere
+# else. ONE place now decides the run's form per unit (run_unit_forms, from the narration, which the captions and the
+# YouTube description draw verbatim and so cannot change), and every drawn path reads it (spoken_units, title_units).
+# Trade-off order: truth (a caption is the voice's own word) > legibility (a spelled unit reads at a glance; miles has
+# no abbreviation that does) > fit: every surface sets the spelled form on its own ladder (round 11b-2 renders).
+_ABBREVIATED = frozenset(info[3] for info in _UNITS.values() if info[3] not in ("miles", "tonnes")) | {"mi", "lbs"}
+
+
+def unit_key(token: str):
+    """The unit a token writes, whatever its form: (dimension, system, abbreviation); None for no unit."""
+    info = _unit(token)
+    return (info[0], info[1], info[3]) if info else None
+
+
+def _spelled(key, metre: bool):
+    """A unit's spelled form as (singular, plural): the table's spelling of the run's convention (metre or meter, read
+    from the narration), never the "-gramme" variant."""
+    singulars = [i[2] for t, i in _UNITS.items() if (i[0], i[1], i[3]) == key and t not in _ABBREVIATED]
+    if not singulars:
+        return None
+    pick = [w for w in singulars if w.endswith("re") == metre and not w.endswith("gramme")] or singulars
+    singular = pick[0]
+    plural = next((t for t, i in _UNITS.items() if i[2] == singular and t != singular and t not in _ABBREVIATED),
+                  singular)
+    return (singular, plural)
+
+
+def run_unit_forms(narration: str) -> dict:
+    """{unit_key: (singular, plural) or the abbreviation} for EVERY unit of the table: the run's ONE form per unit
+    (UNIT_FORM_RULE). A unit the narration writes takes the narration's first form, in its own spelling; any other
+    unit is spelled (legibility: a spelled unit reads at a glance), in the narration's metric spelling (metre where it
+    writes "-metre", else meter).
+    Exempt (lander ruling on round 11b-2): the map scale bar (graphics.scale_bar). It is a cartographic ruler, and its
+    KM / MI labels are the ruler's axis labels in both systems, not the run's prose form of a unit."""
+    if not (narration or "").strip():
+        return {}         # no narration (a caller without the run): no run form, the variant rule alone
+    metre = bool(_re_mod.search(r"metres?\b", narration or "", _re_mod.IGNORECASE))
+    forms: dict = {}
+    for m in _FIGURE.finditer(narration or ""):
+        info = _unit(m.group("unit"))
+        if not info or not _figure_ok(m):
+            continue
+        key, token = (info[0], info[1], info[3]), " ".join(m.group("unit").lower().split())
+        if key not in forms:
+            forms[key] = info[3] if token in _ABBREVIATED else _spelled(key, info[2].endswith("re")) or info[3]
+            if not isinstance(forms[key], str) and info[2] not in forms[key]:
+                forms[key] = (info[2], next((t for t, i in _UNITS.items() if i[2] == info[2] and t != info[2]
+                                             and t not in _ABBREVIATED), info[2]))
+    for info in _UNITS.values():
+        key = (info[0], info[1], info[3])
+        if key not in forms:
+            forms[key] = _spelled(key, metre) or key[2]
+    return forms
+
+
+def _cased(word: str, like: str) -> str:
+    """`word` in the drawn token's case: capitals, a title-cased spelled unit ("Square Miles"), else as written (an
+    abbreviation is never title-cased: "Km")."""
+    if like.isupper():
+        return word.upper()
+    spelled = word not in _ABBREVIATED
+    return word.title() if like[:1].isupper() and spelled else word
+
+
+def unit_variants() -> dict[str, str]:
+    """{variant token: its unit's one abbreviation} from _UNITS: the tokens whose singular is the abbreviation they
+    differ from ("lbs" -> "lb")."""
+    return {tok: info[3] for tok, info in _UNITS.items() if info[2] == info[3] and tok != info[3]}
+
+
+def house_units(text: str, forms: dict | None = None) -> str:
+    """`text` with each figure's (or span's) unit drawn in its one form (UNIT_FORM_RULE), keeping the drawn case:
+    with `forms` (run_unit_forms), the run's form: the narration's ("830 SQ MI" -> "830 SQUARE MILES", singular for one
+    and before a noun: "144-FT" -> "144-FOOT"), else the unit's spelled form ("44 M" -> "44 METERS");
+    without, an abbreviation variant becomes the abbreviation ("13,000 LBS" -> "13,000 LB", "6 lbs" -> "6 lb")."""
+    if not text:
+        return text or ""
+    variants = unit_variants()
+
+    def one(m) -> str:
+        unit = m.group("unit")
+        key = unit_key(unit) if _unit_ok(m.group("sep"), unit) else None
+        run_form = forms.get(key) if key and forms else None
+        if isinstance(run_form, tuple) and " ".join(unit.lower().split()) not in _ABBREVIATED:
+            return m.group(0)     # spelled already: the run's form (its spelling, metre or meter, is the writer's)
+        if isinstance(run_form, tuple):
+            num = m.groupdict().get("num") or m.groupdict().get("hi") or ""
+            one_of = m.group("sep") == "-" or (num and _number(num) == 1 and not m.groupdict().get("plus"))
+            form = run_form[0] if one_of else run_form[1]
+        elif isinstance(run_form, str):
+            form = run_form
+        else:
+            form = variants.get(unit.lower())
+        if form is None or form == unit.lower():
+            return m.group(0)
+        return m.group(0)[:m.start("unit") - m.start()] + _cased(form, unit) + m.group(0)[m.end("unit") - m.start():]
+    return _SPAN.sub(one, _FIGURE.sub(one, text))
+
+
 def spoken_units(text: str, narration: str, lead: str | None = None) -> str:
+    """_spoken_units (the narration's unit for each figure), then house_units (the run's one form per unit)."""
+    return house_units(_spoken_units(text, narration, lead), run_unit_forms(narration))
+
+
+def title_units(text: str, narration: str) -> str:
+    """A text surface that converts no unit (the YouTube title, the post copy) in the run's one form per unit."""
+    return house_units(text, run_unit_forms(narration))
+
+
+def _spoken_units(text: str, narration: str, lead: str | None = None) -> str:
     """`text` (a cover line, a slide, a number card) with each figure in the unit the narration speaks for it.
     `lead` ("imperial" / "metric"; cycle 0 round 8, one lead unit per run): the run's signed scale fact's system,
     which decides a length's lead over the narration's (src/figures.py deck_lead). A figure that ends a span ("41.75
@@ -1261,7 +1439,10 @@ def plan_text(im: Image.Image, xy, text: str, font, fill, anchor: str = "la", tr
     """A TextPlate for `text` at `xy` on `im`, its halo solved for `target` (brand.PLACE_TARGET by default).
     `halo_px`: the halo's spread (default: a third of the font size, 21-31 px: under 21 the halo does not reach the
     outer edge of the 10 px ring it is measured on, and a thin face on a bright photo stayed under 3:1).
-    `halo_pad`: opt-in crop pad for the whole halo (full_halo_pad; TextPlate)."""
+    `halo_pad`: opt-in crop pad for the whole halo (full_halo_pad; TextPlate). A role's font is checked in its colour
+    (font_engine.check_colour, round 3 F5)."""
+    from .font_engine import check_colour
+    check_colour(font, fill)
     from .brand import INK, PLACE_TARGET
     text = drawable(text, font)
     font = field_face(text, font)      # the plate records the face it is drawn in (QF-94)

@@ -6,7 +6,7 @@ src, out = Path(sys.argv[1]), Path(sys.argv[2])
 out.mkdir(parents=True, exist_ok=True)
 for run in ("run_unfinished_obelisk_aswan_1792993374", "run_wieliczka_salt_mine_1792974672"):
     for var in ("916", "169", "slide"):
-        a, b = (src / t / run / var / "graphics" / "graphic_scale.jpg" for t in ("sc_base", "sc_tip"))
+        a, b = (src / t / run / var / "graphics" / "graphic_scale.jpg" for t in ("sc_base", "sc_tip2"))
         if not (a.is_file() and b.is_file()):
             print("missing", run, var)
             continue

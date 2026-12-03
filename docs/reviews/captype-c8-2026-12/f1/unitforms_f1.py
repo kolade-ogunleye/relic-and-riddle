@@ -44,7 +44,8 @@ for vj in sorted(Path(dev).glob("output/run_*/verified_script.json")):
     except Exception as e:
         surf["cover_yt_err"].append(str(e)[:80])
     for var, rec in (SCALE.get(vj.parent.name) or {}).items():
-        surf[f'scale_{var}'] += [t for _n, t in rec.get('texts') or []]
+        # ruler tick marks and the depth ruler's floor mark are axis labels (lander ruling on F1: exempt, as the map scale bar)
+        surf[f'scale_{var}'] += [t for n, t in rec.get('texts') or [] if not str(n).startswith(('ruler', 'floor_figure'))]
     units = defaultdict(lambda: defaultdict(set))
     for name, texts in surf.items():
         for t in texts:

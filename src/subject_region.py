@@ -419,6 +419,26 @@ def held_subject(photo: Path | str, out_box: Sequence[float], keep: Sequence[flo
             st, clean)
 
 
+def held_visible(held, keep: Sequence[float]) -> float:
+    """The share (0-1) of the subject region that a held window (held_subject's result) leaves visible inside `keep`
+    (surface px): the region's whole box on the surface at the window's scale and origin, unclipped by the crop,
+    against its part inside `keep` and inside the drawn picture. 0.0 for no window or an empty region. Captype c8 M2-a:
+    what a photo zone's constructions are ranked on first (a crop that cuts the region loses, whatever area it fills)."""
+    if held is None:
+        return 0.0
+    subj, (s, tx, ty), clean = held
+    W, H = clean.size
+    r = subj.rbox
+    x0, y0, x1, y1 = tx + s * r[0] * W, ty + s * r[1] * H, tx + s * r[2] * W, ty + s * r[3] * H
+    whole = max(0.0, x1 - x0) * max(0.0, y1 - y0)
+    if whole <= 0:
+        return 0.0
+    ox0, oy0, ox1, oy1 = subj.out_box
+    cx0, cy0 = max(x0, keep[0], ox0, tx), max(y0, keep[1], oy0, ty)
+    cx1, cy1 = min(x1, keep[2], ox1, tx + s * W), min(y1, keep[3], oy1, ty + s * H)
+    return max(0.0, cx1 - cx0) * max(0.0, cy1 - cy0) / whole
+
+
 def held_paste(canvas, clean, out_box: Sequence[float], st: tuple[float, float, float]):
     """Draw the held window of `clean` into `out_box` of `canvas` (RGB, its ground already laid): one Lanczos
     resample of the part of the picture the zone shows."""

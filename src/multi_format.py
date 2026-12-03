@@ -2957,7 +2957,8 @@ class MultiFormatGenerator:
             return better, font, short
         return chosen
 
-    def _set_heading(self, d, px, heading: str, width: int, two_tone, scale: float, h_spec, content: bool):
+    def _set_heading(self, d, px, heading: str, width: int, two_tone, scale: float, h_spec, content: bool,
+                     tier: int | None = None):
         """The slide's heading as the engine sets it (src/heading.py), planned in design px on the type ladder and drawn
         at the canvas's scale: (form, the canvas font). The cover (two_tone True at the display_xl spec) is LOCKED at
         display_xl (F2: never shrunk; up to three lines before that); a content slide takes display_l, then its one
@@ -3005,7 +3006,9 @@ class MultiFormatGenerator:
             # freeze cycle 8 (captype item 2, panel 9 TY-R5-CTA: Aswan 07 at 0.92 x display_m, 137 px): the debate /
             # CTA heading on display_m's two tiers, never the stack's scale (a stack that needs more room takes the
             # fallback tier first: tier 1 from its second scale)
-            tiers = (design["display_m"], fallback["display_m"])[0 if scale >= 1.0 else 1:]
+            # M2-b: the stack ladder's heading tier (`tier`) when given
+            tiers = (design["display_m"], fallback["display_m"])[(0 if scale >= 1.0 else 1) if tier is None
+                                                                 else min(1, tier):]
             form = set_heading(heading, measure, design_w, tiers, lockup=True, extra_lines=3,
                                last_resort_floor=round(fallback["display_m"] * 0.9), final_floor=fallback["display_m"] * 0.6)
         else:
@@ -3030,8 +3033,9 @@ class MultiFormatGenerator:
 
     def _rows(self, d, px, heading: str, body: str, width: int, kicker: str = "", stat: str = "", h_spec=(112, 60),
               b_lines: int = 3, two_tone: bool | str = False, scale: float = 1.0, body_spec=None,
-              facebook_heading: bool = False, referent: str = ""):
-        """A slide's text stack, measured (sizes in design px x `scale`): an optional kicker, an optional figure
+              facebook_heading: bool = False, referent: str = "", tiers: dict | None = None):
+        """A slide's text stack, measured (sizes in design px x `scale`; `tiers`: each role's ladder tier, M2-b,
+        else the tiers `scale` stepped all roles to): an optional kicker, an optional figure
         (its unit beside it, smaller, in bone), the heading on one or two balanced lines, the body in balanced
         lines (BODY_SPEC, BODY_LEADING, at most BODY_MEASURE characters a line). `facebook_heading`: the heading
         on one line at the content size (CONTENT_HEADING, both copies since lane D cycle 2), else two balanced
@@ -3076,7 +3080,8 @@ class MultiFormatGenerator:
             cw_ = self._canvas_w(px)
             # the stack's fit scale steps the figure down its ladder, one step per scale (1.0, 0.92, 0.84, ...)
             steps = brand_system.role_sizes("figure", "carousel", cw_)
-            steps = steps[min(len(steps) - 1, max(0, round((1.0 - scale) / 0.08))):]
+            step0 = tiers["figure"] if tiers is not None else round((1.0 - scale) / 0.08)
+            steps = steps[min(len(steps) - 1, max(0, step0)):]
             halves = [h for h in split_balanced(unit) if h] if unit and len(unit.split()) > 1 else []
             # captype round 5 (F4): a referent of two words or more is its own bone lockup AFTER the unit, and the
             # unit (the accent run) keeps the unit's size beside the number (0.42, the hedge's size). Round 4 set the
@@ -3189,7 +3194,8 @@ class MultiFormatGenerator:
         # payoff run is gold on one line or two; an interior heading is bone but for a stated quantity.
         # what no bundled face draws (an emoji) is stripped before the engine sets the line (as _text did: 2026-10-29)
         heading = " ".join(drawable(heading, get_font(brand.DISPLAY_FONT, 100, role='display_m')).split())
-        form, font_h = (self._set_heading(d, px, heading, width, two_tone, scale, h_spec, facebook_heading)
+        form, font_h = (self._set_heading(d, px, heading, width, two_tone, scale, h_spec, facebook_heading,
+                                          tier=None if tiers is None else tiers["heading"])
                         if heading.strip() else (None, None))
         _render_state.heading_form = form
         for j, line_runs in enumerate(form.runs() if form else ()):
@@ -3219,7 +3225,8 @@ class MultiFormatGenerator:
             # Round 7 (real-runs sweep S1): one body size per deck, a ladder step only: on a cover, stat or CTA slide
             # whose stack takes a smaller scale the body takes its one fallback tier (TYPE_FALLBACK carousel body),
             # never the stack's continuous scale (41.3 px against 48 on two real decks)
-            b_size = body_spec[0] if (facebook_heading or scale >= 1.0) else body_spec[1]
+            b_size = body_spec[0] if (facebook_heading or (scale >= 1.0 if tiers is None else not tiers["body"])
+                                      ) else body_spec[1]
             if facebook_heading:
                 b_lines_, font_b, b_short = self._body(d, px, body, width, b_lines, b_size, b_size, trial=True)
                 if b_short:
@@ -3237,6 +3244,35 @@ class MultiFormatGenerator:
                 rows.append({"name": "body", "text": line, "font": font_b, "fill": brand.BONE, "y": y + j * step})
             short += ["body"] if b_short else []
         return rows, short
+
+    # Captype c8 M2-b (lander ruling on review m1, S2-1..3: captype's discrete ladder met layout's zone key floor): the
+    # stack's ladder is per ROLE, never one scale that steps every role at once. Each role with tiers on the slide (the
+    # debate heading: display_m's two tiers; the figure: its FIGURE_STEPS; the body and the share line off a content
+    # slide: TYPE, TYPE_FALLBACK) takes the largest tier whose stack fits under the key floor (the zone's first band
+    # position, else KEY_TOP), the roles taken in STACK_ROLE_ORDER, the cheapest step last to be kept: the display
+    # roles first (a heading step costs 14 %, a figure step 13-16 %), the body last (its one step, 48 -> 45.33 on 1440,
+    # costs 5.6 % and both its tiers are ruled body tokens). A role steps down only when no tier set of the roles after
+    # it fits, so every role is the largest token that fits with the others as drawn. None fits: the smallest set (then
+    # the old scales past it, which close gaps only: no size changes) and the zone's ONE ruled fallback
+    # (photo_zone_shrunk). Gaps follow the deepest tier's old scale, so a stack that fits at its first tiers draws as
+    # before. No free fit, no per-slide keep.
+    STACK_ROLE_ORDER = ("heading", "figure", "body")
+
+    @classmethod
+    def _stack_ladder(cls, scales, figure: bool, heading: bool, body: bool, canvas_w: int):
+        """[(gap scale, {"heading": i, "figure": j, "body": k})], in the order the stack tries them: lexicographic
+        on STACK_ROLE_ORDER (a role's tier rises only once every tier set of the roles after it is tried). A role
+        without tiers on this slide stays at 0."""
+        import itertools
+        n = {"body": 2 if body else 1, "heading": 2 if heading else 1,
+             "figure": len(brand_system.role_sizes("figure", "carousel", canvas_w)) if figure else 1}
+        out = []
+        for combo in itertools.product(*(range(n[r]) for r in cls.STACK_ROLE_ORDER)):
+            tiers = dict(zip(cls.STACK_ROLE_ORDER, combo))
+            out.append((scales[min(max(combo), len(scales) - 1)], tiers))
+        # the deepest tier set at the scales past it, as before: a kicker its token cannot hold whole takes the
+        # stack's scale step (QF-23, kicker.whole_step) and gaps close, no role size changes
+        return out + [(sc, dict(out[-1][1])) for sc in scales if sc < out[-1][0]]
 
     def _slide_text(self, im: Image.Image, lay, cw: int, chh: int, heading: str, body: str, kicker: str = "",
                     stat: str = "", full: bool = True, two_tone: bool | str = False, tight: bool = False, b_lines: int = 3,
@@ -3320,16 +3356,24 @@ class MultiFormatGenerator:
             return out
 
         scales = (0.88, 0.8, 0.72) if tight else (1.0, 0.92, 0.84, 0.76, 0.7)
+        ladder = ([(scale, None) for scale in scales] if tight
+                  else self._stack_ladder(scales, bool(stat), two_tone is True and not content
+                                          and h_spec[0] < brand_system.TYPE["carousel"]["display_xl"] * 3 / 4,
+                                          not content, self._canvas_w(px)))
+
+        chosen: dict[str, Any] = {}
 
         def stack_at(kick: str):
-            for scale in scales:
+            for scale, tiers in ladder:
+                chosen.update(scale=scale, tiers=tiers)
                 try:
                     rows, short = self._rows(d, px, heading, body, width, kick, stat, h_spec, b_lines, two_tone,
-                                             scale, facebook_heading=content, referent=referent if stat else "")
+                                             scale, facebook_heading=content, referent=referent if stat else "",
+                                             tiers=tiers)
                     if extra:
-                        rows = extra(rows, scale)
+                        rows = extra(rows, scale, None if tiers is None else tiers["body"])
                 except TextFitError:   # QF-23: the next smaller scale before the copy is refused
-                    if scale == scales[-1]:
+                    if (scale, tiers) == ladder[-1]:
                         raise
                     continue
                 rows = place(rows)
@@ -3358,6 +3402,8 @@ class MultiFormatGenerator:
             short = [*short, "kicker_category"]
         if lay is not None:
             lay.shortened += short
+            if chosen.get("tiers") is not None:   # M2-b: the tier set the stack ladder drew (each role's tier)
+                lay.meta["stack_tiers"] = dict(chosen["tiers"], gap_scale=chosen["scale"])
             # Freeze cycle 5 (TEXT stream; panel 6: the IG cover body at 45.3 px instead of 48 was recorded nowhere):
             # every size fallback of the stack is recorded per slide: the body's tier (TYPE / TYPE_FALLBACK carousel
             # body, design px x 4/3) and why; and every line-break violation left in the body lines THIS stack draws
@@ -3595,11 +3641,14 @@ class MultiFormatGenerator:
             p_top = min(int(mbox[3]), ph // 3) if mbox else 0
             k_top = p_top + (px(24) if mbox else 0)
             # layout c8 round 5 (F3 by an enumerated construction set): two picture sizes, scored on the subject
-            # region's area left in the zone's clear rows (keep): "zone" (the zone's own covering size, r4) and
-            # "full" (the full-bleed slide's covering size, as the base drew it: a large subject keeps its size and
-            # runs on under the band's fade). The larger wins; a tie keeps "zone". Recorded in the window record.
+            # region left in the zone's clear rows (keep): "zone" (the zone's own covering size, r4) and "full" (the
+            # full-bleed slide's covering size, as the base drew it: a large subject keeps its size and runs on under
+            # the band's fade). Captype c8 M2-a (lander ruling on review m1 S2-1, subject visibility above one
+            # system): ranked by the region's VISIBLE FRACTION first (held_visible: its share left in keep), then by
+            # its clipped area; a crop that loses visible subject never wins on area (Gol Gumbaz IG s02 at foot 811:
+            # "full" filled keep with 24.8 % of the region against "zone"'s 93.7 %). A tie keeps "zone". Recorded.
             keep = (0, k_top, cw, max(k_top + 1, ph - px(self.HELD_FADE)))
-            tried, held = [], None
+            tried, held, best = [], None, None
             for name, cover in (("zone", (cw, ph + px(150) - p_top)), ("full", (cw, chh))):
                 h_ = _sr.held_subject(photo, (0, p_top, cw, ph), keep, cover_to=cover)
                 if h_ is None:
@@ -3607,12 +3656,14 @@ class MultiFormatGenerator:
                 sb = h_[0].box
                 area = 0.0 if sb is None else (max(0.0, min(sb[2], keep[2]) - max(sb[0], keep[0]))
                                                * max(0.0, min(sb[3], keep[3]) - max(sb[1], keep[1])))
-                tried.append({"construction": name, "subject_px": int(area)})
-                if held is None or area > tried[0]["subject_px"]:
-                    held = h_
+                seen = _sr.held_visible(h_, keep)
+                tried.append({"construction": name, "subject_px": int(area), "visible": round(seen, 4)})
+                score = (round(seen, 3), int(area))
+                if held is None or score > best:
+                    held, best = h_, score
+                    for t in tried:
+                        t.pop("picked", None)
                     tried[-1]["picked"] = True
-                    if len(tried) > 1:
-                        tried[0].pop("picked", None)
             if held is None:
                 im.paste(self._fill(photo, (cw, ph + px(150)), view=(0, 0, cw, ph)).crop((0, 0, cw, ph)), (0, 0))
             else:
@@ -3770,12 +3821,13 @@ class MultiFormatGenerator:
         d = ImageDraw.Draw(Image.new("RGB", (cw, chh), brand.INK2))   # measures the share line only
         rule = {}
 
-        def with_share(rows, scale):
+        def with_share(rows, scale, body_tier=None):
             if not share:
                 return rows
             # freeze cycle 8 (captype item 2): the share line is body copy at the stack's body tier (BODY_SPEC: TYPE
-            # carousel body, its one fallback), never 36 x the stack's scale fitted down to 28
-            share_px = self.BODY_SPEC[0] if scale >= 1.0 else self.BODY_SPEC[1]
+            # carousel body, its one fallback), never 36 x the stack's scale fitted down to 28 (M2-b: the body's tier
+            # from the stack ladder when given)
+            share_px = self.BODY_SPEC[0] if (scale >= 1.0 if body_tier is None else not body_tier) else self.BODY_SPEC[1]
             lines, f_share, sh_short = self._fit_text(d, share, brand.TEXT_FONT, share_px, width, 2, share_px, px=px,
                                                       weight=SHARE_WEIGHT, role='body')
             # Round 4 (2026-11-02): the ask one weight above the question (SHARE_WEIGHT), a second voice, and

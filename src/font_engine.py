@@ -236,8 +236,17 @@ def _record_run_label(text: str, font, placed, raster_features) -> None:
     gap = max(max(0, b0 - a1) for (_, a1), (b0, _) in zip(xs, xs[1:]))
     box = font.getbbox("H")
     cap = float(box[3] - box[1]) or 1.0
-    rows.append({"text": text, "role": None, "face": str(getattr(font, "_rr_family", "") or ""),
-                 "px": round(float(getattr(font, "size", 0) or 0), 2),
+    # maptokens c8 (the judge's frame record): the run's record carries its font's role, its canvas and its site as
+    # _record_draw's do (it was role None and no site or canvas: the registry's 378 "untagged" lines, the maps' scale
+    # bar figures drawn through draw_run's glyph path)
+    asked = brand_font(font)
+    role = getattr(font, "_rr_role", None) or getattr(asked, "_rr_role", None)
+    canvas, fill, site = _draw_context()
+    rows.append({"text": text, "role": role[0] if role else (getattr(font, "_rr_tag", None) or
+                                                             getattr(asked, "_rr_tag", None)),
+                 "face": str(getattr(font, "_rr_family", "") or ""),
+                 "px": round(float(getattr(font, "size", 0) or 0), 2), "canvas": canvas, "fill": fill, "site": site,
+                 "token_role": tuple(role[:4]) if role else None,
                  "data_label": {"text": text, "word_space_px": round(float(gap), 2), "cap_px": round(cap, 2),
                                 "word_space_cap": round(gap / cap, 3)}})
 

@@ -1,0 +1,85 @@
+gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_01 {'edge': 900, 'photo_top': 152, 'top': 946, 'hard': [], 'ink_rows': 93}
+gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_02 {'edge': 883, 'photo_top': 152, 'top': 883, 'hard': [], 'ink_rows': 93}
+gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_03 {'edge': 900, 'photo_top': 152, 'top': 909, 'hard': [], 'ink_rows': 93}
+gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_04 {'edge': 900, 'photo_top': 152, 'top': 909, 'hard': [], 'ink_rows': 93}
+gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_05 {'edge': 900, 'photo_top': 152, 'top': 909, 'hard': [], 'ink_rows': 93}
+gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_06 {'edge': 900, 'photo_top': 152, 'top': 909, 'hard': [], 'ink_rows': 93}
+gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_07 {'edge': 900, 'photo_top': 152, 'top': 942, 'hard': [], 'ink_rows': 93}
+gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_01 {'edge': 900, 'photo_top': 292, 'top': 946, 'hard': [], 'ink_rows': 233}
+gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_02 {'edge': 883, 'photo_top': 0, 'top': 883, 'hard': [], 'ink_rows': 0}
+gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_03 {'edge': 900, 'photo_top': 0, 'top': 909, 'hard': [], 'ink_rows': 0}
+gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_04 {'edge': 900, 'photo_top': 0, 'top': 909, 'hard': [], 'ink_rows': 0}
+gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_05 {'edge': 900, 'photo_top': 0, 'top': 909, 'hard': [], 'ink_rows': 0}
+gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_06 {'edge': 900, 'photo_top': 0, 'top': 909, 'hard': [], 'ink_rows': 0}
+gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_07 {'edge': 900, 'photo_top': 0, 'top': 942, 'hard': [], 'ink_rows': 0}
+nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_01 {'edge': 900, 'photo_top': 152, 'top': 946, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_02 {'edge': 900, 'photo_top': 152, 'top': 944, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_03 {'edge': 900, 'photo_top': 152, 'top': 944, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_04 {'edge': 1080, 'photo_top': 152, 'top': 1104, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_05 {'edge': 1080, 'photo_top': 152, 'top': 1104, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_07 {'edge': 900, 'photo_top': 152, 'top': 936, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793247464__fb_carousel_slide_01 {'edge': 900, 'photo_top': 292, 'top': 946, 'hard': [], 'ink_rows': 233}
+nazca_lines_runway_paradox_1793247464__fb_carousel_slide_02 {'edge': 900, 'photo_top': 0, 'top': 973, 'hard': [], 'ink_rows': 0}
+nazca_lines_runway_paradox_1793247464__fb_carousel_slide_03 {'edge': 900, 'photo_top': 0, 'top': 944, 'hard': [], 'ink_rows': 0}
+nazca_lines_runway_paradox_1793247464__fb_carousel_slide_04 {'edge': 1080, 'photo_top': 0, 'top': 1104, 'hard': [], 'ink_rows': 0}
+nazca_lines_runway_paradox_1793247464__fb_carousel_slide_05 {'edge': 1080, 'photo_top': 0, 'top': 1104, 'hard': [], 'ink_rows': 0}
+nazca_lines_runway_paradox_1793247464__fb_carousel_slide_07 {'edge': 900, 'photo_top': 0, 'top': 936, 'hard': [], 'ink_rows': 0}
+nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_01 {'edge': 900, 'photo_top': 152, 'top': 946, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_02 {'edge': 900, 'photo_top': 152, 'top': 944, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_03 {'edge': 900, 'photo_top': 152, 'top': 944, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_04 {'edge': 1080, 'photo_top': 152, 'top': 1104, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_05 {'edge': 1080, 'photo_top': 152, 'top': 1104, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_07 {'edge': 900, 'photo_top': 152, 'top': 936, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793251266__fb_carousel_slide_01 {'edge': 900, 'photo_top': 292, 'top': 946, 'hard': [], 'ink_rows': 233}
+nazca_lines_runway_paradox_1793251266__fb_carousel_slide_02 {'edge': 900, 'photo_top': 0, 'top': 973, 'hard': [], 'ink_rows': 0}
+nazca_lines_runway_paradox_1793251266__fb_carousel_slide_03 {'edge': 900, 'photo_top': 0, 'top': 944, 'hard': [], 'ink_rows': 0}
+nazca_lines_runway_paradox_1793251266__fb_carousel_slide_04 {'edge': 1080, 'photo_top': 0, 'top': 1104, 'hard': [], 'ink_rows': 0}
+nazca_lines_runway_paradox_1793251266__fb_carousel_slide_05 {'edge': 1080, 'photo_top': 0, 'top': 1104, 'hard': [], 'ink_rows': 0}
+nazca_lines_runway_paradox_1793251266__fb_carousel_slide_07 {'edge': 900, 'photo_top': 0, 'top': 936, 'hard': [], 'ink_rows': 0}
+richat_structure_sahara_eye_1793272675__carousel_carousel_slide_01 {'edge': 900, 'photo_top': 152, 'top': 956, 'hard': [], 'ink_rows': 93}
+richat_structure_sahara_eye_1793272675__carousel_carousel_slide_03 {'edge': 900, 'photo_top': 152, 'top': 909, 'hard': [], 'ink_rows': 93}
+richat_structure_sahara_eye_1793272675__carousel_carousel_slide_04 {'edge': 900, 'photo_top': 152, 'top': 909, 'hard': [], 'ink_rows': 93}
+richat_structure_sahara_eye_1793272675__carousel_carousel_slide_05 {'edge': 900, 'photo_top': 152, 'top': 972, 'hard': [], 'ink_rows': 93}
+richat_structure_sahara_eye_1793272675__carousel_carousel_slide_06 {'edge': 1080, 'photo_top': 152, 'top': 1088, 'hard': [], 'ink_rows': 93}
+richat_structure_sahara_eye_1793272675__carousel_carousel_slide_07 {'edge': 900, 'photo_top': 152, 'top': 916, 'hard': [], 'ink_rows': 93}
+richat_structure_sahara_eye_1793272675__fb_carousel_slide_01 {'edge': 900, 'photo_top': 292, 'top': 956, 'hard': [], 'ink_rows': 233}
+richat_structure_sahara_eye_1793272675__fb_carousel_slide_03 {'edge': 900, 'photo_top': 0, 'top': 909, 'hard': [], 'ink_rows': 0}
+richat_structure_sahara_eye_1793272675__fb_carousel_slide_04 {'edge': 900, 'photo_top': 0, 'top': 909, 'hard': [], 'ink_rows': 0}
+richat_structure_sahara_eye_1793272675__fb_carousel_slide_05 {'edge': 900, 'photo_top': 0, 'top': 972, 'hard': [], 'ink_rows': 0}
+richat_structure_sahara_eye_1793272675__fb_carousel_slide_06 {'edge': 1080, 'photo_top': 0, 'top': 1088, 'hard': [], 'ink_rows': 0}
+richat_structure_sahara_eye_1793272675__fb_carousel_slide_07 {'edge': 900, 'photo_top': 0, 'top': 916, 'hard': [], 'ink_rows': 0}
+IG vs FB offset (type top - band edge):
+  ('01', '1793278143', 46, 46) diff 0
+  ('02', '1793278143', 0, 0) diff 0
+  ('03', '1793278143', 9, 9) diff 0
+  ('04', '1793278143', 9, 9) diff 0
+  ('05', '1793278143', 9, 9) diff 0
+  ('06', '1793278143', 9, 9) diff 0
+  ('07', '1793278143', 42, 42) diff 0
+  ('01', '1793247464', 46, 46) diff 0
+  ('02', '1793247464', 44, 73) diff 29
+  ('03', '1793247464', 44, 44) diff 0
+  ('04', '1793247464', 24, 24) diff 0
+  ('05', '1793247464', 24, 24) diff 0
+  ('07', '1793247464', 36, 36) diff 0
+  ('01', '1793251266', 46, 46) diff 0
+  ('02', '1793251266', 44, 73) diff 29
+  ('03', '1793251266', 44, 44) diff 0
+  ('04', '1793251266', 24, 24) diff 0
+  ('05', '1793251266', 24, 24) diff 0
+  ('07', '1793251266', 36, 36) diff 0
+  ('01', '1793272675', 56, 56) diff 0
+  ('03', '1793272675', 9, 9) diff 0
+  ('04', '1793272675', 9, 9) diff 0
+  ('05', '1793272675', 72, 72) diff 0
+  ('06', '1793272675', 8, 8) diff 0
+  ('07', '1793272675', 16, 16) diff 0
+hard edges at window top (y<300): 0
+STORY OMISSIONS social__gol_gumbaz_whispering_gallery_1793278143__story_story_01_hook ["a Story body over the zoned frame's copy budget is withheld  | Sound circles this vast chamber along its curved b"]
+STORY OMISSIONS social__gol_gumbaz_whispering_gallery_1793278143__story_story_02_reveal ["a Story body over the zoned frame's copy budget is withheld  | By one estimate, the central dome spans 144 feet ("]
+STORY OMISSIONS social__nazca_lines_runway_paradox_1793247464__story_story_01_hook ["a Story body over the zoned frame's copy budget is withheld  | Builders etched massive geoglyphs into the Nazca D"]
+STORY OMISSIONS social__nazca_lines_runway_paradox_1793247464__story_story_02_reveal ["a Story body over the zoned frame's copy budget is withheld  | Surveys discovered wooden stakes positioned at the"]
+STORY OMISSIONS social__nazca_lines_runway_paradox_1793251266__story_story_01_hook ["a Story body over the zoned frame's copy budget is withheld  | Builders etched massive geoglyphs into the Nazca D"]
+STORY OMISSIONS social__nazca_lines_runway_paradox_1793251266__story_story_02_reveal ["a Story body over the zoned frame's copy budget is withheld  | Surveys discovered wooden stakes positioned at the"]
+STORY OMISSIONS social__richat_structure_sahara_eye_1793272675__story_story_01_hook ["a Story body over the zoned frame's copy budget is withheld  | A colossal concentric formation marks the vast Mau"]
+STORY OMISSIONS social__richat_structure_sahara_eye_1793272675__story_story_02_reveal ["a Story body over the zoned frame's copy budget is withheld  | Subsurface igneous intrusion pushed sedimentary ro"]

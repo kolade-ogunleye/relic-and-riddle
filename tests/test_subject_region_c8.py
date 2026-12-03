@@ -131,32 +131,6 @@ def short_card(monkeypatch):
     monkeypatch.setattr(end_card, "dim_seconds", lambda *a, **k: 0.4)
 
 
-def test_a_flat_last_frame_grounds_the_end_screen_on_the_last_scenes_photo(short_card):
-    black = Image.new("RGB", (1920, 1080), (12, 12, 14))
-    rng = np.random.default_rng(5)
-    photo = Image.fromarray((rng.random((1080, 1920, 3)) * 200 + 30).astype("uint8"))
-    assert end_card.flat_frame(black) and not end_card.flat_frame(photo)
-    stats: dict = {}
-    out = list(end_card.frames(black, "", stats, ground_photo=photo))
-    assert stats["ground"] == {"flat_last": True, "ground": "last scene photo"}
-    first, rest = (np.asarray(f, np.float32) for f in (out[0], out[-1]))
-    assert float(np.abs(first - np.asarray(black, np.float32)).mean()) < 2.0    # it opens on the narration's last frame
-    video = rest[100:900, 1300:1800]                                            # the video slot's side at rest
-    assert float(video.std()) > 8.0                                             # a picture, not a flat field
-    plain = list(end_card.frames(black, "", {}))[-1]
-    assert float(np.asarray(plain, np.float32)[100:900, 1300:1800].std()) < 3.0
-
-
-def test_a_last_frame_with_a_picture_keeps_it_whatever_photo_is_offered(short_card):
-    rng = np.random.default_rng(6)
-    last = Image.fromarray((rng.random((1080, 1920, 3)) * 200 + 30).astype("uint8"))
-    stats: dict = {}
-    a = list(end_card.frames(last, "", stats, ground_photo=Image.new("RGB", (1920, 1080), (250, 0, 0))))[-1]
-    b = list(end_card.frames(last, "", {}))[-1]
-    assert stats["ground"]["ground"] == "last frame"
-    assert np.array_equal(np.asarray(a), np.asarray(b))
-
-
 # ---------------------------------------------------------------- the Reel cover's record
 def test_an_unreviewed_portrait_cover_is_judged_by_its_subject_region_and_says_so(tmp_path):
     from src import cover_design as cd

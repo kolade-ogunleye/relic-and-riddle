@@ -1742,6 +1742,7 @@ class MultiFormatGenerator:
                 hedges = slide_hedged(story_hedged, "Story", i + 1, "frame")
                 if hedges:   # lane B c3c: the figures drawn with their signed hedge, on the frame's own record
                     lay.meta["figure_hedged"] = recipe["figure_hedged"] = hedges
+                record_story_body_withheld(script_payload, i + 1, lay)   # LF1: the run's ledger (review card)
             layout.append({**lay.meta, "frame": name})
             base.save(path, quality=95)
             _delivered_contrast(lay, path)
@@ -2261,6 +2262,7 @@ class MultiFormatGenerator:
             lay.meta["layout_record"] = _sr.layout_record(subj_w, (VIDEO_WIDTH, VIDEO_HEIGHT), lay.elements, photo)
         except Exception as e:  # noqa: BLE001  a record, never a reason to lose the frame
             lay.meta["layout_record"] = {"error": f"{type(e).__name__}: {e}"[:200]}
+        record_story_body_withheld(None, i + 1, lay)   # LF1: on the open omissions ledger (the board's record)
         return base, lay
 
     # 4:5 is the tallest ratio Meta's content-publishing API accepts for feed images (4:5 to 1.91:1);
@@ -2336,18 +2338,20 @@ class MultiFormatGenerator:
         px = cls._px(cw)
         box = cls._masthead_box(cw, facebook, archetype, inset=facebook and archetype == "cover")
         mbox = (box[0], 0, box[2], box[3])   # up to the frame's edge (_fill)
+        # LF1: a Facebook interior slide draws no masthead, so its window protects no masthead box (_render_state)
+        prot = () if facebook and archetype != "cover" else (mbox,)
         if archetype in cls.PHOTO_VIEW:
-            return pf.Window((cw, chh), view=(0, 0, cw, round(chh * cls.PHOTO_VIEW[archetype])), protected=(mbox,),
+            return pf.Window((cw, chh), view=(0, 0, cw, round(chh * cls.PHOTO_VIEW[archetype])), protected=prot,
                              name=f"carousel {archetype}")
-        ph = px(cls.SPLIT_PHOTO_H_FB if facebook else cls.SPLIT_PHOTO_H)
+        ph = px(cls.band_first(archetype, facebook))
         if archetype == "comparison":
             gutter = px(tok("plate.gutter"))
             half = (ph + px(40) - gutter) // 2
             if second:
                 low = ph + px(150) - half - gutter
                 return pf.Window((cw, low), view=(0, 0, cw, max(1, ph - half - gutter)), name="carousel comparison 2")
-            return pf.Window((cw, half), protected=(mbox,), name="carousel comparison 1")
-        return pf.Window((cw, ph + px(150)), view=(0, 0, cw, ph), protected=(mbox,), name=f"carousel {archetype}")
+            return pf.Window((cw, half), protected=prot, name="carousel comparison 1")
+        return pf.Window((cw, ph + px(150)), view=(0, 0, cw, ph), protected=prot, name=f"carousel {archetype}")
 
     @staticmethod
     def _fill(photo: Path, size: tuple[int, int], top: bool = True, view=None) -> Image.Image:
@@ -2626,7 +2630,22 @@ class MultiFormatGenerator:
     # The Facebook cover's side inset, design px: the 2:3 hero tile's centre crop starts 90 design px (120 at 1440) in
     # from each side, plus a 45 design px (60) gutter: the text column is x 180-1260 on the 1440 slide (round 4).
     FB_COVER_MARGIN = 135
+    # LF1 (lander ruling on LF1): ONE split height for both copies' content slides. The Facebook copy's own 560
+    # (round 2) predates the one content frame both copies share (lane D cycle 2): its type stands on Instagram's
+    # kicker lines, so its 747 / 927 band positions left 162 canvas px of empty ink between photograph and kicker
+    # where Instagram leaves 9.
     SPLIT_PHOTO_H = 675
+    # LF1 review S1-1 (lander ruling, option (a), legibility over one system): the ZONE_LADDER archetypes stand on no
+    # shared kicker line; their stack scales down until it clears the first band position, so at 675 the Facebook
+    # copy's closing question and figure lockup were set up to 32 % smaller than base. On Facebook they keep base's
+    # first position, 560 (747 / 927 canvas at 1440): the ruled exception to two band tops per ratio.
+    SPLIT_PHOTO_H_FB_LADDER = 560
+
+    @classmethod
+    def band_first(cls, archetype: str, facebook: bool) -> int:
+        """The first band position (design px) of a photo-and-ink slide: SPLIT_PHOTO_H, or on Facebook
+        SPLIT_PHOTO_H_FB_LADDER for a ZONE_LADDER archetype (LF1 review S1-1)."""
+        return cls.SPLIT_PHOTO_H_FB_LADDER if facebook and archetype in cls.ZONE_LADDER else cls.SPLIT_PHOTO_H
 
     def _stack(self, im: Image.Image, lay, rows: list[dict[str, Any]], x: int, bottom: int, plates: dict[str, list]):
         """Draws `rows` (each {"name", "text", "font", "fill", "y": its baseline relative to the stack's top,
@@ -2696,7 +2715,6 @@ class MultiFormatGenerator:
     # Lane D cycle 2 (lander ruling 1, SYS-D-4): the Facebook copy is the same slides, so ONE form per heading across
     # both copies: Facebook sets on Instagram's ladder (its own 150 / 140 tier retired; it wrapped 51 of 218 real
     # content headings Instagram sets on one line: VANISHED / IN 1944, 35 / BRONZE GEARS).
-    SPLIT_PHOTO_H_FB = 560
     BODY_SPEC = (36, 34)                 # Montserrat, design px: its size and its floor
     BODY_LEADING = 1.38
     BODY_MEASURE = 34                    # characters a body line may hold
@@ -3124,8 +3142,15 @@ class MultiFormatGenerator:
             frame = self._content_frame(px, facebook, max(lines, n_heads))
             shift = frame["heading_last"] - max(r["y"] for r in heads)
             over = max(ink(r, shift, 3) for r in bodies) - bottom
+            lift = 0
             if over > 0:
-                shift -= over
+                # LF1 (lander ruling on the early read, band tops): a body longer than the frame reserves lifts the
+                # band by whole display-line pitches (the two kicker lines' distance), so its top lands on the deck's
+                # other kicker line, never between them (Aswan s04's diagram: kicker at 1025 between 909 and 1088)
+                pitch = round(cap_height(get_font(brand.DISPLAY_FONT, px.exact(self._deck_size())))
+                              * brand_system.SPEC["lead.display"])
+                lift = -(-over // pitch)
+                shift -= lift * pitch
             out = [dict(r, y=r["y"] + shift) for r in rows]
             first = min(r["y"] for r in heads) + shift
             kb = None
@@ -3147,7 +3172,7 @@ class MultiFormatGenerator:
                                                       "to it (proximity over the deck's kicker line)")
                 out = [dict(r, y=kb) if r["name"] == "kicker" else r for r in out]
             fixed.update(kicker=kb, heading=first, heading_last=max(r["y"] for r in heads) + shift,
-                         heading_frame=frame["heading_lines"], heading_lines=n_heads)
+                         heading_frame=frame["heading_lines"], heading_lines=n_heads, **({"lift": lift} if lift else {}))
             return out
 
         scales = (0.88, 0.8, 0.72) if tight else (1.0, 0.92, 0.84, 0.76, 0.7)
@@ -3258,7 +3283,11 @@ class MultiFormatGenerator:
     # ink below it, never over the picture. When the stack (after its own scale ladder) reaches above that edge, the
     # ONE ruled fallback: the photo zone ends ZONE_GAP above the stack's top ink (recorded "photo_zone_shrunk").
     # The band edge is quantised: the split height, or ZONE_STEP lower when the stack's top leaves that room.
-    ZONE_GAP = 24            # design px between the band edge and the stack's highest ink (the fallback's air)
+    # LF1 (lander ruling on the early read, band tops): ONE gap for every photo-and-ink slide, split or zoned: none.
+    # The zone's fade lies above its foot, so a stack under the foot stands on INK; the deck's kicker lines sit 9 canvas
+    # px under each band position (909 under 900, 1088 under 1080 at 1440), so a 24 px gap kept a one-line slide's
+    # photograph at 900 over an empty ink band down to its kicker at 1088 (Richat s06, Nazca s04/s05): a third band top.
+    ZONE_GAP = 0             # design px between the band edge and the stack's highest ink (the fallback's air)
     ZONE_MIN = 420           # design px: the shortest photo zone the fallback may leave
     ZONE_STEP = 135          # design px: the band's second position, this far under the first (two band tops, CD3)
     HELD_FADE = 90           # design px over the photo zone's foot the held subject keeps clear of (the band's fade)
@@ -3266,11 +3295,6 @@ class MultiFormatGenerator:
     # the content slides' shared kicker and heading lines, so it takes its own scale ladder down to clear the band
     # edge before the zone is shrunk (the closing question, and the figure slide's bottom-aligned figure lockup).
     ZONE_LADDER = ("debate", "colossal_stat")
-    # design px between a SPLIT slide's photograph foot and its stack's top ink: none. The split's fade lies above its
-    # foot, so a stack under the foot stands on INK; the deck's content lines sit 9-25 canvas px under the 675 split
-    # on the real two-line frames (Richat 1793272675 s05: 25), so ZONE_GAP there would move every such slide's band
-    # edge off the deck's two band tops (CD3) for no subject gain (the recorded subject ends at the foot).
-    SPLIT_GAP = 0
 
     def _stack_probe(self, text, cw: int, chh: int):
         """probe(floor=None): the stack's highest ink as `text(im, lay, full)` would draw it with the key floor
@@ -3286,16 +3310,15 @@ class MultiFormatGenerator:
                 _render_state.key_floor = None
         return probe
 
-    def _zone_edge(self, archetype: str, ph: int, top: int, probe, zone: dict[str, Any], px,
-                   step: bool = True, gap: int | None = None) -> tuple[int, int | None, str | None]:
+    def _zone_edge(self, archetype: str, ph: int, top: int, probe, zone: dict[str, Any],
+                   px) -> tuple[int, int | None, str | None]:
         """(band edge, key floor, fallback) of a photo zone over a stack whose top ink is `top`: the first band
-        position `ph`; ZONE_STEP lower when `step` and the stack leaves that room; when the stack reaches above it, a
+        position `ph`; ZONE_STEP lower when the stack leaves that room; when the stack reaches above it, a
         ZONE_LADDER archetype's own scale ladder down to clear it (the key floor, re-probed), and else the ONE ruled
-        fallback, the zone ending ZONE_GAP above the stack's top ink ("photo_zone_shrunk"). `gap`: that air in
-        design px (default ZONE_GAP)."""
+        fallback, the zone ending ZONE_GAP above the stack's top ink ("photo_zone_shrunk")."""
         fallback, floor = None, None
-        g = px(self.ZONE_GAP if gap is None else gap)
-        if step and top - g >= ph + px(self.ZONE_STEP):
+        g = px(self.ZONE_GAP)
+        if top - g >= ph + px(self.ZONE_STEP):
             ph += px(self.ZONE_STEP)       # the band's second (lower) position: a short stack gives the photo more
         elif top - g < ph:
             # review F5 (two band tops by construction): a stack outside the content slides' shared kicker line
@@ -3315,17 +3338,16 @@ class MultiFormatGenerator:
                      photo2: Path | None = None) -> Image.Image:
         """Layout c8 round 8 (lander ruling on round 7: Gol Gumbaz 1793278143 s02's figure reached 155 px into the
         photo zone): a split archetype's ground and stack (`text(im, lay, full)`) under the zone rule the full-bleed
-        archetypes' separated zones use (_zone_edge, with SPLIT_GAP), so the stack's top ink lies at or under the
+        archetypes' separated zones use (_zone_edge), so the stack's top ink lies at or under the
         photograph's foot by construction, and the photograph's subject, which ends at that foot, is never under
-        type. The split keeps its first band position (step=False: the split height every split slide has drawn
-        since before cycle 8). Recorded in lay.meta["zones"] (mode "split")."""
+        type. LF1: the split takes the deck's second band position too, as a zoned slide does, when its stack starts
+        under it (a one-line heading's kicker line), so no split shows an empty ink band above its type. Recorded in lay.meta["zones"] (mode "split")."""
         px = self._px(cw)
-        facebook = bool(getattr(_render_state, "facebook", False))
-        ph = px(self.SPLIT_PHOTO_H_FB if facebook else self.SPLIT_PHOTO_H)
+        ph = px(self.band_first(archetype, bool(getattr(_render_state, "facebook", False))))
         probe = self._stack_probe(text, cw, chh)
         top = probe()
         zone = {"archetype": archetype, "stack_top": top}
-        ph, floor, fallback = self._zone_edge(archetype, ph, top, probe, zone, px, step=False, gap=self.SPLIT_GAP)
+        ph, floor, fallback = self._zone_edge(archetype, ph, top, probe, zone, px)
         zone.update(mode="split", band_top=ph, fallback=fallback,
                     reason="the stack clears the first band position" if floor is None and fallback is None
                     else "the stack's own scale ladder clears the first band position" if fallback is None
@@ -3351,8 +3373,7 @@ class MultiFormatGenerator:
         subj = sr.frame_subject(photo, (cw, chh))
         rec = {k: subj.rec.get(k) for k in ("source", "confidence", "box")}
         on = sr.share_of(subj, (0, top, cw, chh)) if top < chh else 0.0
-        facebook = bool(getattr(_render_state, "facebook", False))
-        ph = px(self.SPLIT_PHOTO_H_FB if facebook else self.SPLIT_PHOTO_H)
+        ph = px(self.band_first(archetype, bool(getattr(_render_state, "facebook", False))))
         zone = {"archetype": archetype, "region": rec, "stack_top": top, "stack_on_subject": on}
         if sr.trusted(subj.rec) and on <= sr.CLEAR_MAX:
             zone.update(mode="full_bleed", reason="trusted subject region clear of the stack")
@@ -3380,7 +3401,7 @@ class MultiFormatGenerator:
         from .brand_system import tok
         px = self._px(cw)
         if ph is None:
-            ph = px(self.SPLIT_PHOTO_H_FB if getattr(_render_state, "facebook", False) else self.SPLIT_PHOTO_H)
+            ph = px(self.SPLIT_PHOTO_H)
         im = Image.new("RGB", (cw, chh), brand.INK2)
         if photo2 is None:
             # layout c8 (R2, by construction): the photograph is drawn down to its view's foot only and fades out
@@ -3831,8 +3852,12 @@ class MultiFormatGenerator:
         _render_state.window_k = max(0, int(window or 0))
         # (the one-line form's box in either form, as the deck's photo pickers ask it: photo_window; the stacked form
         # lies inside its width and one stack pitch lower, freeze cycle 6)
-        _render_state.masthead_box = self._masthead_box(cw, bool(facebook), archetype,
-                                                        inset=self._fb_cover_inset() and archetype == "cover")
+        # LF1 (lander ruling on the early read): a Facebook interior slide draws no masthead (lane D cycle 3), so it
+        # has no masthead box: its photo window starts at the canvas top as a full-bleed window does, never under an
+        # empty ink band on a hard full-width edge (Richat FB 03-07, y 151)
+        _render_state.masthead_box = (None if facebook and archetype != "cover" else
+                                      self._masthead_box(cw, bool(facebook), archetype,
+                                                         inset=self._fb_cover_inset() and archetype == "cover"))
         _render_state.window_rec = []
         _render_state.drawn_view = None
         _render_state.held_subject = None
@@ -4599,18 +4624,46 @@ def record_masthead_withheld(script_payload: dict[str, Any] | None, surface: str
     m = (getattr(lay, "meta", None) or {}).get("masthead") or {}
     if not m or m.get("shown") or m.get("fb_interior") or m.get("by_rule"):
         return None
-    name, omitted = f"{surface} slide {slide}", "the masthead"
-    why = str(m.get("reason") or "its record gives no reason")
-    row = {"surface": name, "omitted": omitted, "rule": MASTHEAD_RULE, "drawn": True, "slide": slide,
-           "reason": f"drawn without {omitted!r}: {why} (rule: {MASTHEAD_RULE})"}
+    return record_drawn_without(script_payload, f"{surface} slide {slide}", "the masthead", MASTHEAD_RULE,
+                                str(m.get("reason") or "its record gives no reason"), slide=slide)
+
+
+def record_drawn_without(script_payload: dict[str, Any] | None, name: str, omitted: str, rule: str, why: str,
+                         **extra: Any) -> dict[str, Any]:
+    """A surface delivered without a part (`omitted`) under `rule`, once: on the run's ledger as a drawn-without row
+    (payload["layout_holds"]: the review card and the release gate name it) when a payload is given, and on the open
+    omissions ledger when one is open (the evidence board's surfaces.json), never twice on either (a frame drawn
+    again in the same round records nothing new). Returns the row."""
+    from . import refusal
+    row = {"surface": name, "omitted": omitted, "rule": rule, "drawn": True, **extra,
+           "reason": f"drawn without {omitted!r}: {why} (rule: {rule})"}
     if script_payload is not None:
         holds = script_payload.setdefault("layout_holds", [])
         if not any(h.get("surface") == name and h.get("omitted") == omitted for h in holds if isinstance(h, dict)):
             holds.append(row)
             log.warning("%s: %s", name, row["reason"])
-    with contextlib.suppress(refusal.Declined):   # no ledger open: the run's own ledger above holds the record
-        refusal.omit(name, omitted, MASTHEAD_RULE, why)
+    if not any(r.get("surface") == name and r.get("omitted") == omitted for r in refusal.omissions()):
+        with contextlib.suppress(refusal.Declined):   # no ledger open: the run's own ledger above holds the record
+            refusal.omit(name, omitted, rule, why)
     return row
+
+
+# LF1 (2026-12-02, lander ruling on the early read): a Story body the copy budget withholds is a drawn-without row,
+# like every other part a rule leaves off (truth: no unrecorded withholding; the frame's copy_budget says why)
+STORY_BUDGET_RULE = "a Story body over the zoned frame's copy budget is withheld whole (multi_format.story_copy_budget)"
+
+
+def record_story_body_withheld(script_payload: dict[str, Any] | None, frame: int, lay) -> dict[str, Any] | None:
+    """A Story frame (`frame`, 1-based) drawn without its signed body because story_copy_budget withheld it, on the
+    ledgers (record_drawn_without). Returns the row, None when the body was drawn or the frame has none."""
+    meta = getattr(lay, "meta", None) or {}
+    b = meta.get("copy_budget") or {}
+    if b.get("body") != "withheld":
+        return None
+    why = (f"its ink foot with the body ({b.get('ink_foot_with_body')} px) passes the copy budget "
+           f"({b.get('budget')} px), so the photograph keeps the rows under it")
+    return record_drawn_without(script_payload, f"Story frame {frame}", str(meta.get("body_source") or "the body"),
+                                STORY_BUDGET_RULE, why, slide=frame)
 
 
 REDRAWN_DIR = "graphics_redrawn"   # <run>/graphics_redrawn/<brand+code key>/graphic_<kind>.jpg (cycle 0 round 8)

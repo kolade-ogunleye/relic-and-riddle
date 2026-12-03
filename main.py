@@ -4025,7 +4025,7 @@ class PipelineCoordinator:
             card_share, card_fallback = end_card_share(payload)
             # This 9:16 master's cache keys on the share line only while the bridge draws it (review, 2026-11-03):
             # with LOOP_LINE off a reworded share line changes nothing in the master, only whether a bridge is there.
-            # The 16:9 end screen still draws the line and keys on it in its own render.
+            # (No 16:9 master ends on a card: compose_video adds the tail to a 9:16 master only.)
             card_key = card_share if LOOP_LINE else bool((card_share or "").strip())
             from src import card_composition
             hook = card_composition.opening_card(run_dir / "graphics" / "design_cards")

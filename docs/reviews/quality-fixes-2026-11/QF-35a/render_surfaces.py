@@ -567,16 +567,10 @@ def main() -> None:
                 frame_record(f"endcard__{i}_{case['topic']}", last.size, st, "last_frame")
             else:
                 name = f"endscreen__{i}_{case['topic']}"
-                if board_motion is not None:   # cycle 3 (lane E): the run's 16:9 master's last frame where it has
-                    last, cls, why = board_motion.wide_last(fx, case)   # one, else what stands in, said
-                    result.setdefault("wide_grounds", {})[name] = {"index": i, "class": cls, "why": why}
-                elif last.width < last.height:
-                    from PIL import ImageOps
-                    last = ImageOps.fit(last, (1920, 1080), Image.LANCZOS)
-                kw_w = board_motion.wide_ground_kw(fx, case) if hasattr(board_motion, "wide_ground_kw") else {}
-                st = {}
-                frames_of(name, end_card.frames(last, share, st, **kw_w))
-                frame_record(name, last.size, st, "last_scene_photo" if kw_w else "last_frame")
+                # LF1 (lander ruling, 2026-12-02): the 16:9 end screen is retired from the board
+                result.setdefault("retired", {})[name] = (
+                    "the 16:9 end screen: production never makes it (video_composer.compose_video ends only a 9:16 "
+                    "master on a card; end_card.frames has no caller in src); not drawn")
         job("endcard", f"endcard {i} {case['topic']}", endcard)
 
     # ------------------------------------------------------------------ covers

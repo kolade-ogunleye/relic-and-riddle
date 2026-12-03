@@ -92,7 +92,7 @@ for run in sorted((dev / "output").glob("run_*")):
                 size = ImageOps.exif_transpose(im).size
             lab = LABELS.get(sha(photo))
             reg = sr.region(photo)
-            ph = px(G.SPLIT_PHOTO_H_FB if fb else G.SPLIT_PHOTO_H)
+            ph = px(G.band_first(r.get("archetype"), fb))   # LF1 review S1-1: FB ZONE_LADDER keeps 560
             top = stack[1]
             if top - px(G.ZONE_GAP) >= ph + px(G.ZONE_STEP):
                 ph += px(G.ZONE_STEP)

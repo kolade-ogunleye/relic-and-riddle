@@ -935,21 +935,8 @@ def held_layout(text: str, width: int, height: int, *, credits: bool = False,
     return text, lay, seconds, rec
 
 
-FLAT_GROUND_STD = 3.0    # luma std over the whole frame: at or under it a last frame is flat (black or one colour)
-
-
-def flat_frame(im: Image.Image) -> bool:
-    """Whether a narration's last frame is FLAT (layout c8; panel 9 CD-F4: the Richat 16:9 master ends on a black
-    frame and its end screen showed no picture at all): its luma's spread over the frame at or under
-    FLAT_GROUND_STD."""
-    small = im.convert("RGB").resize((160, 90), Image.Resampling.BOX)
-    lum = np.asarray(small, np.float32) @ np.array([0.2126, 0.7152, 0.0722], np.float32)
-    return float(lum.std()) <= FLAT_GROUND_STD
-
-
 def frames(last: Image.Image, share: str, stats: dict[str, Any] | None = None, *, slot_frames: bool = False,
-           credits: bool = False, handoff: bool = True, room: float | None = None,
-           ground_photo: Image.Image | None = None) -> Iterator[Image.Image]:
+           credits: bool = False, handoff: bool = True, room: float | None = None) -> Iterator[Image.Image]:
     """The card's frames (RGB, FPS) over the narration's last frame: WIDTHxHEIGHT when `last` is upright, the 16:9
     YouTube end screen (1920x1080) when it is wide (`last` is cropped to the size, never stretched), for
     card_seconds: SECONDS (9:16) or END_SCREEN_SECONDS (16:9), held on until every line reads at the reading pace
@@ -966,17 +953,6 @@ def frames(last: Image.Image, share: str, stats: dict[str, Any] | None = None, *
     landscape = last.width > last.height
     width, height = (LANDSCAPE_WIDTH, LANDSCAPE_HEIGHT) if landscape else (WIDTH, HEIGHT)
     base = _cover(last, (width, height))
-    # Layout c8 (end screen by construction): a FLAT last frame (flat_frame: the master faded to black or to one
-    # colour) is no ground. With `ground_photo` (the last scene's photograph, the still the master's last scene was
-    # made from) the end screen is grounded on it, as its stand-in grounds are: the card opens on the flat frame (its
-    # first frame is still the narration's last) and the photograph comes up under the dim as the field eases in.
-    flat_from = None
-    if ground_photo is not None and flat_frame(last):
-        flat_from = np.asarray(base, np.float32)
-        base = _cover(ground_photo, (width, height))
-    if stats is not None:
-        stats["ground"] = {"flat_last": bool(flat_frame(last)),
-                           "ground": "last scene photo" if flat_from is not None else "last frame"}
     shape, soften_w, dim = fit_dim(base)
     if landscape:   # (rows,) -> (rows, columns): the dim and softening concentrate in the text column
         cols = _scrim(width)[None, :]
@@ -1007,9 +983,6 @@ def frames(last: Image.Image, share: str, stats: dict[str, Any] | None = None, *
         sw = (field(t / SOFTEN_IN) * soften_w)[..., None]
         im = im * (1 - sw) + _pushed(soft_base, z, width, height) * sw
         dark = (field(t / dim_in) * shape)[..., None]
-        if flat_from is not None:   # the photograph comes up from the flat last frame on the field's ease
-            up = field(t / dim_in)
-            im = flat_from * (1 - up) + im * up
         return Image.fromarray((im * (1 - dark) + ink * dark).clip(0, 255).astype(np.uint8))
 
     # A last frame that holds its picture inside a frame of its own (freeze cycle 5, PHOTO-02: the Richat 16:9 end

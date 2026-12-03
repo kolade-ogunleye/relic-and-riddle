@@ -1,0 +1,77 @@
+gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_01 {'edge': 900, 'photo_top': 152, 'top': 946, 'hard': [], 'ink_rows': 93}
+gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_02 {'edge': 883, 'photo_top': 152, 'top': 883, 'hard': [], 'ink_rows': 93}
+gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_03 {'edge': 900, 'photo_top': 152, 'top': 909, 'hard': [], 'ink_rows': 93}
+gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_04 {'edge': 877, 'photo_top': 152, 'top': 909, 'hard': [], 'ink_rows': 93}
+gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_05 {'edge': 900, 'photo_top': 152, 'top': 909, 'hard': [], 'ink_rows': 93}
+gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_06 {'edge': 877, 'photo_top': 152, 'top': 909, 'hard': [], 'ink_rows': 93}
+gol_gumbaz_whispering_gallery_1793278143__carousel_carousel_slide_07 {'edge': 900, 'photo_top': 152, 'top': 942, 'hard': [], 'ink_rows': 93}
+gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_01 {'edge': 747, 'photo_top': 249, 'top': 946, 'hard': [], 'ink_rows': 233}
+gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_02 {'edge': 747, 'photo_top': 152, 'top': 790, 'hard': [151], 'ink_rows': 152}
+gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_03 {'edge': 747, 'photo_top': 152, 'top': 909, 'hard': [151], 'ink_rows': 152}
+gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_04 {'edge': 747, 'photo_top': 152, 'top': 909, 'hard': [151], 'ink_rows': 152}
+gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_05 {'edge': 747, 'photo_top': 152, 'top': 909, 'hard': [151], 'ink_rows': 152}
+gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_06 {'edge': 747, 'photo_top': 152, 'top': 909, 'hard': [], 'ink_rows': 152}
+gol_gumbaz_whispering_gallery_1793278143__fb_carousel_slide_07 {'edge': 747, 'photo_top': 152, 'top': 898, 'hard': [], 'ink_rows': 152}
+nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_01 {'edge': 900, 'photo_top': 152, 'top': 946, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_02 {'edge': 900, 'photo_top': 152, 'top': 944, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_03 {'edge': 900, 'photo_top': 152, 'top': 944, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_04 {'edge': 900, 'photo_top': 152, 'top': 1104, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_05 {'edge': 900, 'photo_top': 152, 'top': 1104, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793247464__carousel_carousel_slide_07 {'edge': 900, 'photo_top': 152, 'top': 936, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793247464__fb_carousel_slide_01 {'edge': 747, 'photo_top': 249, 'top': 946, 'hard': [], 'ink_rows': 233}
+nazca_lines_runway_paradox_1793247464__fb_carousel_slide_02 {'edge': 927, 'photo_top': 152, 'top': 973, 'hard': [151], 'ink_rows': 152}
+nazca_lines_runway_paradox_1793247464__fb_carousel_slide_03 {'edge': 747, 'photo_top': 152, 'top': 944, 'hard': [151], 'ink_rows': 152}
+nazca_lines_runway_paradox_1793247464__fb_carousel_slide_04 {'edge': 927, 'photo_top': 152, 'top': 1104, 'hard': [151], 'ink_rows': 152}
+nazca_lines_runway_paradox_1793247464__fb_carousel_slide_05 {'edge': 747, 'photo_top': 152, 'top': 1104, 'hard': [151], 'ink_rows': 152}
+nazca_lines_runway_paradox_1793247464__fb_carousel_slide_07 {'edge': 747, 'photo_top': 152, 'top': 891, 'hard': [151], 'ink_rows': 152}
+nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_01 {'edge': 900, 'photo_top': 152, 'top': 946, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_02 {'edge': 900, 'photo_top': 152, 'top': 944, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_03 {'edge': 900, 'photo_top': 152, 'top': 944, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_04 {'edge': 900, 'photo_top': 152, 'top': 1104, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_05 {'edge': 900, 'photo_top': 152, 'top': 1104, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793251266__carousel_carousel_slide_07 {'edge': 900, 'photo_top': 152, 'top': 936, 'hard': [], 'ink_rows': 93}
+nazca_lines_runway_paradox_1793251266__fb_carousel_slide_01 {'edge': 747, 'photo_top': 249, 'top': 946, 'hard': [], 'ink_rows': 233}
+nazca_lines_runway_paradox_1793251266__fb_carousel_slide_02 {'edge': 927, 'photo_top': 152, 'top': 973, 'hard': [151], 'ink_rows': 152}
+nazca_lines_runway_paradox_1793251266__fb_carousel_slide_03 {'edge': 747, 'photo_top': 152, 'top': 944, 'hard': [151], 'ink_rows': 152}
+nazca_lines_runway_paradox_1793251266__fb_carousel_slide_04 {'edge': 927, 'photo_top': 152, 'top': 1104, 'hard': [151], 'ink_rows': 152}
+nazca_lines_runway_paradox_1793251266__fb_carousel_slide_05 {'edge': 747, 'photo_top': 152, 'top': 1104, 'hard': [151], 'ink_rows': 152}
+nazca_lines_runway_paradox_1793251266__fb_carousel_slide_07 {'edge': 747, 'photo_top': 152, 'top': 891, 'hard': [151], 'ink_rows': 152}
+richat_structure_sahara_eye_1793272675__carousel_carousel_slide_01 {'edge': 900, 'photo_top': 152, 'top': 956, 'hard': [], 'ink_rows': 93}
+richat_structure_sahara_eye_1793272675__carousel_carousel_slide_03 {'edge': 900, 'photo_top': 152, 'top': 909, 'hard': [], 'ink_rows': 93}
+richat_structure_sahara_eye_1793272675__carousel_carousel_slide_04 {'edge': 877, 'photo_top': 152, 'top': 909, 'hard': [], 'ink_rows': 93}
+richat_structure_sahara_eye_1793272675__carousel_carousel_slide_05 {'edge': 900, 'photo_top': 152, 'top': 972, 'hard': [], 'ink_rows': 93}
+richat_structure_sahara_eye_1793272675__carousel_carousel_slide_06 {'edge': 900, 'photo_top': 152, 'top': 1088, 'hard': [], 'ink_rows': 93}
+richat_structure_sahara_eye_1793272675__carousel_carousel_slide_07 {'edge': 900, 'photo_top': 152, 'top': 959, 'hard': [], 'ink_rows': 93}
+richat_structure_sahara_eye_1793272675__fb_carousel_slide_01 {'edge': 747, 'photo_top': 249, 'top': 956, 'hard': [], 'ink_rows': 233}
+richat_structure_sahara_eye_1793272675__fb_carousel_slide_03 {'edge': 747, 'photo_top': 152, 'top': 909, 'hard': [151], 'ink_rows': 152}
+richat_structure_sahara_eye_1793272675__fb_carousel_slide_04 {'edge': 747, 'photo_top': 152, 'top': 909, 'hard': [151], 'ink_rows': 152}
+richat_structure_sahara_eye_1793272675__fb_carousel_slide_05 {'edge': 747, 'photo_top': 152, 'top': 862, 'hard': [], 'ink_rows': 152}
+richat_structure_sahara_eye_1793272675__fb_carousel_slide_06 {'edge': 927, 'photo_top': 152, 'top': 1088, 'hard': [151], 'ink_rows': 152}
+richat_structure_sahara_eye_1793272675__fb_carousel_slide_07 {'edge': 747, 'photo_top': 152, 'top': 916, 'hard': [151], 'ink_rows': 152}
+IG vs FB offset (type top - band edge):
+  ('01', '1793278143', 46, 199) diff 153
+  ('02', '1793278143', 0, 43) diff 43
+  ('03', '1793278143', 9, 162) diff 153
+  ('04', '1793278143', 32, 162) diff 130
+  ('05', '1793278143', 9, 162) diff 153
+  ('06', '1793278143', 32, 162) diff 130
+  ('07', '1793278143', 42, 151) diff 109
+  ('01', '1793247464', 46, 199) diff 153
+  ('02', '1793247464', 44, 46) diff 2
+  ('03', '1793247464', 44, 197) diff 153
+  ('04', '1793247464', 204, 177) diff -27
+  ('05', '1793247464', 204, 357) diff 153
+  ('07', '1793247464', 36, 144) diff 108
+  ('01', '1793251266', 46, 199) diff 153
+  ('02', '1793251266', 44, 46) diff 2
+  ('03', '1793251266', 44, 197) diff 153
+  ('04', '1793251266', 204, 177) diff -27
+  ('05', '1793251266', 204, 357) diff 153
+  ('07', '1793251266', 36, 144) diff 108
+  ('01', '1793272675', 56, 209) diff 153
+  ('03', '1793272675', 9, 162) diff 153
+  ('04', '1793272675', 32, 162) diff 130
+  ('05', '1793272675', 72, 115) diff 43
+  ('06', '1793272675', 188, 161) diff -27
+  ('07', '1793272675', 59, 169) diff 110
+hard edges at window top (y<300): 18

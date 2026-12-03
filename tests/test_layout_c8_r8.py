@@ -22,11 +22,13 @@ def _text_top(lay):
 
 
 def _clears(lay):
-    """The stack's top ink lies SPLIT_GAP or more under the photo zone's foot, and the recorded subject ends there."""
+    """The stack's top ink lies ZONE_GAP or more under the photo zone's foot, and the recorded subject ends there.
+    Restated 2026-12-02 (LF1, lander ruling on the early read): SPLIT_GAP is gone; split and zoned slides share the
+    one ZONE_GAP (0)."""
     px = GEN._px(1440)
     z, rec = lay.meta["zones"], lay.meta["layout_record"]
     top = _text_top(lay)
-    assert z["mode"] == "split" and top >= z["band_top"] + px(GEN.SPLIT_GAP)
+    assert z["mode"] == "split" and top >= z["band_top"] + px(GEN.ZONE_GAP)
     assert rec["photo"]["out_box"][3] <= z["band_top"] and rec["subject_box"][3] <= top
     return z
 

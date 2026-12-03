@@ -309,8 +309,14 @@ def test_the_committed_timings_cover_the_suite_and_its_skip_baseline():
     # M5 (Rome) in tests/test_freeze_c7_maps.py, needs_geo like the project's other Natural Earth tests (CI has no
     # tools/geo); their rules run in CI on the synthetic world in the same file. Round 3 (2026-11-30): +1, the Odessa
     # proof of ruling B3 (BLACK SEA drawn or recorded), needs_geo the same way.
+    # Freeze c8 maps16 (2026-12-02, lander ruling on round 6b-2): +1, N5 restated as a seeded test on the real Odessa
+    # 9:16 map (tests/test_maps16_round6b2_2026_12_02.py), needs Natural Earth like the tests above.
     # Layout c8 r8 (2026-12-01, lander ruling on round 7): -16, the skipped real-run ids of the retired then-and-now
     # place search (tests/test_freeze_thennow_2026_11_04.py 15, test_r4_callouts_2026_11_02.py 1), deleted with it.
+    # maps16 merge with int6 (2026-12-03): 409 + 1 - 16 = 394; the per-file rows and skipped ids of both sides add up
+    # to it. Recomputed from CI at the merge (RULINGS-maps16-c8.md R8). Then -1 (2026-12-03, merge review S3-1): the
+    # skipped id of tests/test_freeze_board_c3.py::test_wide_end_screen_ground_says_what_it_is, deleted in layout LF1,
+    # so 393 = what CI 47162090152 skipped.
     assert cs.load_suite_baseline(TIMINGS) == 393
     files = data["files"]
     assert len(files) >= 380 and all(f.startswith("tests/") and f.endswith(".py") for f in files)

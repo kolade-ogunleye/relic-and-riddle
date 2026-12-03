@@ -55,7 +55,10 @@ BRAND_PALETTE: Mapping[str, RGB | str] = MappingProxyType({
     # the whole relief range (MAP_RELIEF_ENVELOPE); land vs sea is carried by the coast's own mark (COAST_LINE) and the
     # home by its casing (map.home_* tokens); map_fill_problems checks every pair. Neighbour on the warm stone axis
     # (BC r1: the slate was off the warm palette).
-    "LAND_TINT": (56, 53, 48),    # the relief map's other land (round 6: (88, 92, 100))
+    # freeze c8 maps16 round 7c (lander ruling F1, option (a)): (56, 53, 48) darkened, hue kept, to the nearest tone whose
+    # flat fill stands 6:1 to the neighbour ink on every palette (default 6.34, second 6.00; was 5.64 / 5.34), so a
+    # neighbour name's known ground is the flat fill itself (no darker field); every map gate holds
+    "LAND_TINT": (48, 45, 41),    # the relief map's other land (round 6: (88, 92, 100))
     "HOME_TINT": (196, 162, 98),  # the relief map's home country (round 6: (168, 137, 81))
     "SEA_TOP": (14, 22, 34),      # the relief map's sea gradient, top
     "SEA_DEEP": (7, 11, 19),      # and bottom
@@ -396,6 +399,12 @@ MAP_LAND_WATER_DE00 = 8.0    # CIEDE2000 at equal lightness a chromatic land kee
 # lightness and low chroma every colour is near every other (the old 16 refused muted browns as "SEA"); a muted brown,
 # ochre or green is not toward the sea. Proof: tests/test_freeze_c7_maps.py's palette sweep (hue x chroma x lightness).
 MAP_WATER_HUE_REACH = 60.0   # CIELAB hue degrees either side of a chromatic water colour (default HOME: 139 away)
+# Freeze cycle 8 (maps16; c7 re-review J2: with a blue or navy sea a teal or cyan land, hue 170-220 at C* 25-40, passed
+# every check, being "far" from the palette's own water hue): an ABSOLUTE floor besides the palette-relative rule. A
+# land role in the hues a reader takes for water whatever this brand's sea is (CIELAB hue MAP_WATER_LAB_HUES, at chroma
+# MAP_WATER_LAB_CHROMA or more) is refused.
+MAP_WATER_LAB_HUES = (165.0, 320.0)
+MAP_WATER_LAB_CHROMA = 10.0
 
 
 def _lab(rgb: RGB) -> tuple[float, float, float]:
@@ -491,6 +500,10 @@ def map_land_sea_problems(cfg: "BrandConfig") -> list[str]:
         lc = cfg.colour(land)
         if _chroma(lc) < MAP_NEUTRAL_CHROMA:
             continue
+        if _chroma(lc) >= MAP_WATER_LAB_CHROMA and MAP_WATER_LAB_HUES[0] <= _lab_hue(lc) <= MAP_WATER_LAB_HUES[1]:
+            out.append(f"map land {land} {lc} is in a water colour whatever the sea is: CIELAB hue "
+                       f"{_lab_hue(lc):.0f} deg at chroma {_chroma(lc):.1f} ({MAP_WATER_LAB_HUES[0]:.0f}-"
+                       f"{MAP_WATER_LAB_HUES[1]:.0f} deg at {MAP_WATER_LAB_CHROMA:.0f} or more is refused)")
         for water in MAP_WATER_ROLES:
             wc = cfg.colour(water)
             if _chroma(wc) < MAP_NEUTRAL_CHROMA:

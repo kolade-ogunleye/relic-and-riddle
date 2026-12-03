@@ -826,6 +826,11 @@ ROUTES = {
     "ns": [_stop("Trabzon", "Trebizond"), _stop("Antalya", "Attaleia on the southern coast of Anatolia")],
 }
 # The stops commit HEAD named on these routes (the reviewer's fake-geo renders, before the globe and the lifted bar)
+# freeze cycle 8 (maps16, 2026-12-01, judgement J1 pending the lander's ruling): 16:9 "five" 5 -> 4. The platform
+# model is judged at its own size, where the 16:9 ring reaches 20 frame px: the first stop's three-row name, set 22 px
+# off its dot (the 34 px beside-offset made for a 10 px ring), reads the dot in its ring (2.4:1 on the held plate as
+# well) and is withheld, said and recorded. Moving the names off by the ring named fewer (3); recorded as an open item.
+# Round 2 (lander ruling M4): a label's own dot and leader are not its ground: 16:9 "five" names 5 of 5 again.
 HEAD_NAMED = {(1080, 1920): {"derinkuyu": 3, "sw_corner": 3, "five": 4, "ns": 2},
               (1920, 1080): {"derinkuyu": 3, "sw_corner": 3, "five": 5, "ns": 1}}
 
@@ -2122,6 +2127,8 @@ REVIEW9_ROUTES = {   # the reviewer's rr4 and rr8 (route_new.py, RSEED 2718) and
     "zigzag": [_stop("Izmir", "Smyrna"), _stop("Trabzon", "Trebizond"), _stop("Antalya", "Attaleia"),
                _stop("Kars", "Kars"), _stop("Bodrum", "Halicarnassus")],
 }
+# freeze cycle 8: see the test. Round 2 (M1, the 16:9 map floor at 36 px): rr8 16:9 names its home and is drawn
+REVIEW9_HOME_DECLINES = {("rr4", (1920, 1080))}
 FAR_STOP_PX = 150     # a stop this far from every other is always named (rr4 9:16 stop 3 sat 172 px off, unnamed)
 
 
@@ -2137,6 +2144,17 @@ def test_route_names_hold_their_lines_and_far_stops_and_the_destination_are_name
         approximate=False, matched="name", country=topic["location"]["country"]))
     stops = graphics.route_stops(REVIEW9_ROUTES[case])
     seen = _stop_points(monkeypatch)
+    if (case, size) in REVIEW9_HOME_DECLINES:
+        # freeze cycle 8 (maps16, 2026-12-01; lander ruling R3 for routes, c7 B5, and fix-list item 7, the 16:9
+        # label floor): at the floor (36 px, round 2's J9) no place holds the home's name on these cross-border 16:9
+        # routes while a country none of their stops stands in is named, so the route is declined (recorded), never
+        # drawn naming the home's neighbour and not the home
+        from src import refusal
+        with pytest.raises(refusal.LayoutError) as e:
+            _render_fast(monkeypatch, lambda: graphics.render_route(stops, tmp_path / "r.mp4", width=size[0],
+                                                                    height=size[1]))
+        assert getattr(e.value, "code", "") == "map_home_label_refused", e.value
+        return
     with caplog.at_level("INFO", logger=graphics.log.name):
         st = _render_fast(monkeypatch, lambda: graphics.render_route(stops, tmp_path / "r.mp4", width=size[0],
                                                                      height=size[1]))

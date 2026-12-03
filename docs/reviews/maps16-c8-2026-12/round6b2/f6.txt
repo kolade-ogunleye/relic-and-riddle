@@ -1,0 +1,41 @@
+== tunguska_event_1908_1792930600__916: match outside labels 42.1%  span_close base 22.9903 tip 35.9223
+   base: neighbour px []; neighbours []
+      Map framing: no span puts the home fill inside (0.2, 0.6) of the box; 39.6 degrees.
+      Map framing: the close-up drawn 1.25x closer, at 28.74 degrees, for the home's fill to hold its name.
+      Map framing: the close-up drawn 1.56x closer, at 22.99 degrees, for the home's fill to hold its name.
+      Map: the site's name reads in no label variant at 28.74 degrees; framed closer.
+      Map: the site's name reads in no label variant at 35.92 degrees; framed closer.
+   tip: neighbour px [27]; neighbours ['MONGOLIA', 'CHINA']
+      Map framing: no span puts the home fill inside (0.2, 0.6) of the box; 39.6 degrees.
+== gol_gumbaz_whispering_gallery_1793278143__169: match outside labels 52.2%  span_close base 37.6099 tip 37.6099
+   base: neighbour px [20, 22]; neighbours []
+      Map framing: no span puts the home fill inside (0.2, 0.6) of the box; 37.6 degrees.
+      Map framing: provisional neighbour names BANGLADESH, PAKISTAN at 1.000x span with site offset (-269, +49); home 37.6%, neighbouring land 12.7%.
+   tip: neighbour px [36]; neighbours []
+      Map framing: no span puts the home fill inside (0.2, 0.6) of the box; 37.6 degrees.
+== odessa_catacombs_1792970549__169: match outside labels 55.1%  span_close base 15.0668 tip 9.6428
+   base: neighbour px [20, 22]; neighbours []
+   tip: neighbour px [36]; neighbours ['MOLDOVA', 'ROMANIA']
+      Map framing: provisional neighbour names MOLDOVA at 0.640x span with site offset (+0, +0); home 44.4%, neighbouring land 39.2%.
+== roman_self_healing_concrete_1793161347__169: match outside labels 56.3%  span_close base 10.4976 tip 10.4976
+   base: neighbour px [22, 24]; neighbours []
+   tip: neighbour px []; neighbours ['FRANCE']
+      Map framing: provisional neighbour names FRANCE at 1.000x span with site offset (+268, +49); home 27.8%, neighbouring land 10.3%.
+== roman_self_healing_concrete_1795857682__169: match outside labels 56.9%  span_close base 10.4976 tip 10.4976
+   base: neighbour px [22, 24]; neighbours []
+   tip: neighbour px []; neighbours ['FRANCE']
+      Map framing: provisional neighbour names FRANCE at 1.000x span with site offset (+268, +49); home 27.8%, neighbouring land 10.3%.
+== singing_colossi_of_memnon_1792952878__169: match outside labels 70.3%  span_close base 25.1572 tip 25.1572
+   base: neighbour px [24]; neighbours []
+      Map framing: provisional neighbour names SUDAN at 1.000x span with site offset (+0, -180); home 30.4%, neighbouring land 59.5%.
+   tip: neighbour px [36]; neighbours ['LIBYA']
+      Map framing: final furniture/name checks reject provisional view; restore original framing.
+      Map framing: provisional neighbour names SUDAN at 1.000x span with site offset (+192, -108); home 34.5%, neighbouring land 56.7%.
+== trepanation_miracle_1792995462__169: match outside labels 73.6%  span_close base 20.2306 tip 20.2306
+   base: neighbour px [24]; neighbours []
+   tip: neighbour px [36]; neighbours ['BOLIVIA', 'BRAZIL']
+      Map framing: provisional neighbour names BOLIVIA at 1.000x span with site offset (-192, -108); home 34.1%, neighbouring land 21.3%.
+== damascus_steel_nanotubes_1792732472_short__169: match outside labels 72.1%  span_close base 8.0 tip 6.4
+   base: neighbour px [22, 24]; neighbours []
+   tip: neighbour px [36]; neighbours ['LEBANON', 'JORDAN', 'ISRAEL']
+      Map framing: provisional neighbour names LEBANON at 0.800x span with site offset (+192, +0); home 37.2%, neighbouring land 14.8%.

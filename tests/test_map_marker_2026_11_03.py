@@ -59,7 +59,11 @@ def test_pin_label_sits_over_the_head_and_flips_near_the_top() -> None:
     lay = graphics.pin_layout((540.0, 960.0), "Derinkuyu Underground City", 1080, 1920)
     head_top = 960 - graphics.PIN_HEIGHT
     last_base = max(xy[1] for _t, xy, _a in lay.rows)
-    assert last_base == pytest.approx(head_top - graphics.MARKER_LABEL_GAP) and lay.position == "above"
+    # freeze c8 maps16 round 5: MARKER_LABEL_GAP over the head, or as little higher as clears the name's plate
+    font = graphics.marker_label_lines("Derinkuyu Underground City", 1080, 1920)[1]
+    assert head_top - graphics.MARKER_LABEL_GAP - graphics.marker_plate_reach(font) - 1 <= last_base
+    assert last_base <= head_top - graphics.MARKER_LABEL_GAP + 1e-6 and lay.position == "above"
+    assert not graphics.plate_meets_marker(lay.label_box, lay.marker_box, font)
     # cycle 0 round 7 (F14): the place-label role's size (Anton MARKER_LABEL_PX before); round 8 (operator ruling 1):
     # the story's own site one step up (graphics.site_steps: place.px x place.site_step)
     assert len(lay.rows) <= graphics.MARKER_LABEL_ROWS and lay.font_px == graphics.site_steps(1080, 1920)[0]
@@ -132,7 +136,10 @@ def test_leader_length_and_ends() -> None:
     ring = graphics.DOT_D / 2                                               # round 6 review: 24 across
     assert math.dist((bx, by), (540, 960)) == pytest.approx(ring + graphics.MARKER_LEAD_RING_GAP, abs=0.5)
     gap = graphics.box_distance((ax, ay), lay.label_box)
-    assert gap == pytest.approx(graphics.MARKER_LEAD_LABEL_GAP, abs=0.5)  # to the site label, not the country
+    # to the site label, not the country; freeze c8 maps16 round 5: past the name's plate (leader_plate_gap)
+    assert gap >= graphics.MARKER_LEAD_LABEL_GAP - 0.5
+    font = graphics.marker_label_lines("Derinkuyu", 1080, 1920)[1]
+    assert gap <= graphics.marker_plate_reach(font) * 1.5 + 2 + 0.5
     assert lay.style == "leader"
 
 

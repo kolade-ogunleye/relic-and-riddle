@@ -314,21 +314,6 @@ def test_m1_the_delivered_views_catch_a_label_the_drawn_frame_passes():
     assert ("water_X" in short) == (worst < 4.5)
 
 
-def test_m1_next_boosts_raise_to_the_shortfall_then_withhold():
-    from src import graphics
-    b = graphics.next_boosts({}, {"country": (4.31, "slide_platform", 4.82)})
-    assert b["country"][0] == pytest.approx(4.82 / 4.31 * graphics.LABEL_BOOST_STEP)
-    tok = graphics._LABEL_BOOST.set(b)
-    try:
-        assert graphics.boosted_target("country", 4.5) == pytest.approx(4.5 * b["country"][0])
-        assert graphics.boosted_target("water_SEA", 4.5) == 4.5      # an unboosted label keeps its own target
-    finally:
-        graphics._LABEL_BOOST.reset(tok)
-    for _ in range(graphics.LABEL_REPLAN_MAX):
-        b = graphics.next_boosts(b, {"country": (4.4, "video_platform", 4.6)})
-    assert b["country"][0] == float("inf")
-
-
 def test_m2_a_base_name_that_clears_the_target_unaided_draws_no_halo():
     from PIL import Image, ImageDraw
 
@@ -496,33 +481,6 @@ def test_m1_synthetic_every_label_holds_the_gate_on_its_delivered_views(tmp_path
     assert graphics.delivered_shortfalls(frame, plates) == {}
 
 
-def test_m1_replanned_raises_a_short_label_then_withholds_it():
-    """The planning loop (graphics.replanned) on a stand-in renderer: a label short on its delivered frame is planned
-    again with its target raised by its shortfall until it holds; one that never holds is withheld (math.inf) after
-    LABEL_REPLAN_MAX raises, and the drawing is still made."""
-    from src import graphics
-    seen = []
-
-    def render(needs):
-        def go():
-            b = {k: graphics.label_boost(k) for k in ("country", "water_X")}
-            seen.append(b)
-            short = {}
-            if b["country"] < needs:
-                short["country"] = (4.5 / needs * b["country"], "video_platform", 4.8)
-            if b["water_X"] != float("inf"):
-                short["water_X"] = (3.0, "video_platform", 4.6)
-            if short:
-                raise graphics._Replan(short)
-            return "drawn"
-        return go
-    assert graphics.replanned(render(1.2), "Test") == "drawn"
-    assert seen[0] == {"country": 1.0, "water_X": 1.0}
-    assert seen[-1]["country"] >= 1.2 and seen[-1]["water_X"] == float("inf")
-    # a sea's name climbs its own ladder (round 3, B3): one plan per rung (WATER_RUNG_NEXT) before it is withheld
-    assert len(seen) <= max(graphics.LABEL_REPLAN_MAX, len(graphics.WATER_RUNG_NEXT)) + 2
-
-
 def test_m1_the_map_slide_judges_a_label_in_its_foots_fade_and_skips_one_under_full_ink(tmp_path):
     """multi_format.map_slide_short reads each map label from the poster's own glyph masks on the composed slide: a
     label in the ink foot's fade is judged (Richat slide 2's SENEGAL / MALI lost their reading there); one wholly
@@ -610,47 +568,6 @@ def test_m1_the_measure_reports_a_known_short_label_after_the_platform_model():
     assert short["neighbour_X"][0] <= independent and independent - short["neighbour_X"][0] < 1.0
 
 
-def test_r1_one_platform_model_for_every_ratio(monkeypatch):
-    """Lander ruling R1: every delivered view uses the project's own platform model (multi_format.platform_encode,
-    960 px q70 4:2:0), 16:9 included; no per-frame-size model."""
-    from PIL import Image
-
-    from src import graphics, multi_format
-    seen = []
-    real = multi_format.platform_encode
-    monkeypatch.setattr(multi_format, "platform_encode", lambda im: seen.append(im.size) or real(im))
-    monkeypatch.setattr(graphics, "_delivery_roundtrip", lambda f: f.copy())
-    views = dict(graphics.delivered_views(Image.new("RGB", (1920, 1080), (40, 40, 40))))
-    assert "video_platform" in views and (1920, 1080) in seen
-
-
-def test_r2_the_last_raise_before_withholding_asks_for_the_deepest_halo():
-    """Lander ruling R2: a name's halo comes back before it is withheld: its raise before the last asks every halo
-    planner for its deepest halo (HALO_DEEPEST_BOOST); only then is it withheld."""
-    from src import graphics
-    b = {}
-    for _ in range(graphics.LABEL_REPLAN_MAX - 1):
-        b = graphics.next_boosts(b, {"neighbour_FINLAND": (4.3, "video_platform", 5.5)})
-    assert b["neighbour_FINLAND"][0] < graphics.HALO_DEEPEST_BOOST
-    b = graphics.next_boosts(b, {"neighbour_FINLAND": (4.3, "video_platform", 5.5)})
-    assert b["neighbour_FINLAND"][0] >= graphics.HALO_DEEPEST_BOOST
-    b = graphics.next_boosts(b, {"neighbour_FINLAND": (4.3, "video_platform", 5.5)})
-    assert b["neighbour_FINLAND"][0] == float("inf")
-
-
-def test_r2_a_sea_name_takes_a_halo_before_it_is_let_go():
-    from PIL import Image, ImageDraw
-
-    from src import brand, graphics
-    from src.typography import get_font
-    mask = Image.new("L", (520, 60), 0)
-    ImageDraw.Draw(mask).text((8, 8), "G U L F  O F  X", font=get_font("Montserrat", 26, weight=500), fill=255)
-    rest = Image.new("RGB", (1080, 1920), (40, 50, 60))       # a lit sea: 4.28:1 at full opacity, 4.52 on its halo
-    wl = graphics.WaterLabel("Gulf of X", mask, (200, 600), (200, 600, 720, 660))
-    got = graphics.water_plate(rest, wl)
-    assert got is not None and 0 < got[1].halo <= graphics.MAP_NAME_HALO and got[1].contrast >= brand.TEXT_CONTRAST
-
-
 def test_r2_the_home_name_is_essential_on_a_map_of_more_than_one_country(tmp_path, monkeypatch):
     """Lander ruling R2: a home name still short after re-placing it in its fill and its halo outside it declines the
     map (never drawn without it) when the map shows other countries."""
@@ -700,48 +617,6 @@ def _gulf(ground=(40, 50, 60)):
                                                                        (200, 600, 720, 660))
 
 
-def test_b3_a_sea_names_ladder_is_full_opacity_then_its_deepest_halo_then_the_held_plate():
-    """Ruling B3: each floor draws its own rung (the delivered frame moves the floor); inf alone withholds it."""
-    from src import brand, graphics
-    rest, wl = _gulf((11, 14, 18))          # the darkest sea: WATER_ALPHA already clears the gate as drawn
-    key = "water_Gulf of X"
-
-    def at(floor, boost=1.5):
-        tok = graphics._LABEL_BOOST.set({key: (boost, 4.0, "video_platform", 1, floor)})
-        try:
-            return graphics.water_plate(rest, wl)
-        finally:
-            graphics._LABEL_BOOST.reset(tok)
-    assert graphics.water_plate(rest, wl)[1].rung == 0
-    one = at(1)[1]
-    assert one.rung == 1 and one.alpha == 1.0 and one.halo == 0.0
-    three = at(3)[1]
-    assert three.rung == 3 and three.halo == graphics.MAP_NAME_HALO
-    four = at(4)[1]
-    assert four.rung == 4 and getattr(four, "backing", None) is not None and four.contrast >= 4.5
-    five = at(5)[1]       # the plate in the rule's next colour, BONE (Odessa's BLACK SEA: 4.44 in its own colour)
-    assert five.rung == 5 and five.backing is not None and tuple(five.fill) == tuple(brand.BONE)
-    assert five.contrast > four.contrast
-    # a raised target (here 50 x the gate) never decides drawing: the rung's own measure at the gate does
-    assert at(1, boost=50.0) is not None and at(1, boost=50.0)[1].rung == 1
-    assert at(4, boost=float("inf")) is None
-
-
-def test_b3_next_boosts_walk_a_sea_name_up_its_rungs_then_withhold_it():
-    from src import graphics
-    b, seen = {}, []
-    for rung in (0, 1, 3, 4, 5):
-        b = graphics.next_boosts(b, {"water_X": (4.3, "video_platform", 5.0, rung)})
-        seen.append((b["water_X"][0], b["water_X"][4]))
-    assert [s[1] for s in seen[:4]] == [1, 3, 4, 5] and all(s[0] < float("inf") for s in seen[:4])
-    assert seen[4][0] == float("inf")
-    # the slide's re-measure carries no rung: the last floor stands for it
-    b2 = graphics.next_boosts({"water_X": (1.1, 4.3, "slide_platform", 1, 3)}, {"water_X": (4.2, "slide", None)})
-    assert b2["water_X"][4] == 4
-    b3 = graphics.next_boosts({"water_X": (1.1, 4.3, "slide_platform", 2, 5)}, {"water_X": (4.2, "slide", None)})
-    assert b3["water_X"][0] == float("inf")
-
-
 def test_b3_every_withheld_sea_name_writes_a_ledger_row(tmp_path, monkeypatch):
     """Ruling B3: a sea's name withheld for its delivered reading is on the omission ledger (it was dropped with no
     row once its raised target was out of reach); a sea in view is drawn or recorded, never silently absent."""
@@ -763,41 +638,6 @@ def test_b3_every_withheld_sea_name_writes_a_ledger_row(tmp_path, monkeypatch):
     for n in drawn:
         row = rows2.get(f"the sea's name {n.upper()}")
         assert row is not None and "delivered frame" in row["reason"], (n, list(rows2))
-
-
-def test_b3_a_raised_target_never_decides_whether_a_place_label_is_drawn():
-    """A place label (the site's, a route stop's) no step carries at its raised target takes the held plate at the
-    gate (it was returned empty: not drawn)."""
-    from PIL import Image
-
-    from src import graphics
-    from src.typography import get_font
-    rest = Image.new("RGB", (1080, 1920), (120, 116, 108))
-    font = get_font("Montserrat", 40, weight=700)
-    tok = graphics._LABEL_BOOST.set({"stop0": (40.0, 3.0, "video_platform", 1)})
-    try:
-        plates = graphics.place_plate_set(rest, [[((300, 800), "SITE NAME", font, "la")]])
-    finally:
-        graphics._LABEL_BOOST.reset(tok)
-    assert plates[0] and not plates[0][0].empty and plates[0][0].contrast >= 4.5
-
-
-def test_r2_a_route_stops_boost_raises_the_place_label_sets_target():
-    """848b5690: a route's stop names take their delivered-frame boost (the set's step is chosen to the raised target)."""
-    from PIL import Image
-
-    from src import graphics
-    from src.typography import get_font
-    rest = Image.new("RGB", (1080, 1920), (80, 78, 72))
-    font = get_font("Montserrat", 40, weight=700)
-    plain = graphics.place_plate_set(rest, [[((300, 800), "SITE NAME", font, "la")]])[0][0]
-    tok = graphics._LABEL_BOOST.set({"stop0": (2.5, 3.0, "video_platform", 1)})
-    try:
-        raised = graphics.place_plate_set(rest, [[((300, 800), "SITE NAME", font, "la")]])[0][0]
-    finally:
-        graphics._LABEL_BOOST.reset(tok)
-    assert plain.step == ("halo", 0) and raised.step == ("plate", 0), (plain.step, raised.step)
-    assert raised.contrast >= 4.5 * 2.5 > plain.contrast, (plain.contrast, raised.contrast)
 
 
 def test_b2_the_renderer_ranks_neighbours_by_the_polygons_not_the_raster(monkeypatch):
@@ -947,53 +787,15 @@ def test_b3_odessa_black_sea_is_drawn_or_on_the_ledger(tmp_path, monkeypatch):
     assert graphics.delivered_shortfalls(frame, plates) == {}
 
 
-def test_r2_the_home_name_is_re_placed_inside_its_fill_before_its_plate(monkeypatch):
-    """N8 (R2 re-placement): raised, a home name whose first place in its fill no ink reads on is set at another place
-    in its fill, at its own size, as INK type, before the held plate (no test reached the re-placed spot)."""
-    from PIL import Image, ImageDraw
-
-    from src import graphics
-    w, h = 1080, 1920
-    rings = [[(100.0, 300.0), (980.0, 300.0), (980.0, 1600.0), (100.0, 1600.0)]]
-    got = graphics.country_name_place("HOMELAND", rings, (540.0, 1500.0), (500, 1450, 580, 1480), [], w, h, 28)
-    assert got is not None
-    spot = graphics.CountrySpot(got[0], got[1], 28, True)
-    rest = Image.new("RGB", (w, h), (205, 200, 190))                 # a light fill: INK type reads anywhere ...
-    b = spot.box
-    ImageDraw.Draw(rest).rectangle([b[0] - 12, b[1] - 12, b[2] + 12, b[3] + 12], fill=(50, 50, 52))   # ... but here
-    tok = graphics._LABEL_BOOST.set({"country": (1.2, 4.3, "video_platform", 1)})
-    try:
-        cn = graphics.country_name(rest, "HOMELAND", spot, rings, None, None, (540.0, 1500.0), (500, 1450, 580, 1480),
-                                   [], [], w, h)
-    finally:
-        graphics._LABEL_BOOST.reset(tok)
-    assert cn is not None and cn.inside and not cn.plate, cn
-    assert cn.px == 28 and tuple(cn.xy) != tuple(spot.xy), (cn.xy, spot.xy)
-
-
-def test_b3_a_close_up_name_and_the_home_name_outside_take_the_held_plate_after_their_deepest_halo():
-    """Ruling B3 (non-essential) and R3 (the home's name outside its ground): short on the deepest halo, the held INK
-    plate is the next rung (judged on the delivered frame), and only short on it is the name withheld (or the map
-    declined)."""
-    from PIL import Image
-
-    from src import brand, graphics
-    for key in ("neighbour_SOUTHLAND", "country"):
-        b = {key: (graphics.HALO_DEEPEST_BOOST, 4.2, "video_platform", graphics.LABEL_REPLAN_MAX)}
-        b = graphics.next_boosts(b, {key: (4.3, "video_platform", 5.0, graphics.NEIGHBOUR_PLATE_RUNG - 1)})
-        assert b[key][0] < float("inf") and b[key][4] == graphics.NEIGHBOUR_PLATE_RUNG, b
-        b = graphics.next_boosts(b, {key: (4.3, "video_platform", 5.0, graphics.NEIGHBOUR_PLATE_RUNG)})
-        assert b[key][0] == float("inf"), b
-    rest = Image.new("RGB", (1080, 1920), (90, 85, 80))     # relief no halo carries the names on
-    tok = graphics._LABEL_BOOST.set({"neighbour_SOUTHLAND": (2.0, 4.2, "v", 4, graphics.NEIGHBOUR_PLATE_RUNG),
-                                     "country": (2.0, 4.2, "v", 4, graphics.HOME_OUT_PLATE_RUNG)})
-    try:
-        nb = graphics.NeighbourName("Southland", ("S O U T H L A N D",), 27, (540.0, 900.0), (400, 880, 680, 920))
-        pls = graphics.neighbour_plates(rest, [nb])
-        cn = graphics.CountryName("HOMELAND", (540.0, 1200.0), 24, brand.COUNTRY_OUT_FILL, (440, 1188, 640, 1212),
-                                  False, 0.0, 0.9)
-        home = graphics.country_plate(rest, cn)
-    finally:
-        graphics._LABEL_BOOST.reset(tok)
-    assert pls and all(getattr(p, "backing", None) is not None and p.contrast >= 4.5 for _n, p in pls)
-    assert getattr(home, "backing", None) is not None and home.contrast >= 4.5
+# Freeze cycle 8 (maps16, 2026-12-01; decisions maps-contrast-by-construction 2026-11-30 and REDESIGN-BY-CONSTRUCTION
+# 2026-12-01: "no round 4 of the per-label ladder"): the tests that pinned the cycle-7 rescue ladder (raised targets,
+# a sea name's opacity / halo / plate rungs, the deepest-halo raise, the close-up and home plate rungs, the home name's
+# raised re-placement) are retired with it: test_m1_next_boosts_raise_to_the_shortfall_then_withhold,
+# test_m1_replanned_raises_a_short_label_then_withholds_it, test_r2_the_last_raise_before_withholding_asks_for_the_
+# deepest_halo, test_b3_a_sea_names_ladder_is_full_opacity_then_its_deepest_halo_then_the_held_plate,
+# test_b3_next_boosts_walk_a_sea_name_up_its_rungs_then_withhold_it, test_r2_a_sea_name_takes_a_halo_before_it_is_let_go,
+# test_b3_a_raised_target_never_decides_whether_a_place_label_is_drawn, test_r2_the_home_name_is_re_placed_inside_its_
+# fill_before_its_plate, test_b3_a_close_up_name_and_the_home_name_outside_take_the_held_plate_after_their_deepest_halo.
+# test_r2_a_route_stops_boost_raises_the_place_label_sets_target (its successor: test_freeze_c8_maps16's per-stop plate-once test).
+# test_r1_one_platform_model_for_every_ratio is re-pinned (ruling J1 of cycle 8: the model judged at its own size).
+# Their successors: tests/test_freeze_c8_maps16.py (known ground, the check withholds at once, the model's own size).

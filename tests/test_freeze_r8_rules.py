@@ -193,7 +193,10 @@ def test_the_place_label_never_takes_the_retired_halo_exception():
 def test_the_story_site_is_one_place_label_step_up_in_the_same_face():
     for size in ((1080, 1920), (1920, 1080)):
         site, place = graphics.site_steps(*size), graphics.place_steps(*size)
-        assert site[0] == round(place[0] * tok("place.site_step"))
+        # freeze cycle 8 (maps16 round 2): the site's step is from place.px (the 16:9 map floor, 36 px, raises the
+        # place labels' 34 but not the site's 48: still one step up, 1.33x)
+        k = graphics.place_scale(*size)
+        assert site[0] == graphics.map_floored(round(tok("place.px") * tok("place.site_step") * k), *size)
         assert site[0] >= 1.15 * place[0] and site[-1] == place[-1]
         _lines, font = graphics.marker_label_lines("Catherine Palace", *size)
         assert font.size == site[0]

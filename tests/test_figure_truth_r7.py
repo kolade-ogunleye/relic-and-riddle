@@ -262,7 +262,7 @@ def test_one_place_label_role_for_the_map_and_the_route():
     assert _family(font) == brand.TEXT_FONT
     assert font.size == round(brand_system.tok("place.px") * brand_system.tok("place.site_step"))
     assert graphics.place_steps(*TALL) == [34, 32, 30, 28] == list(graphics.ROUTE_NAME_STEPS)
-    assert graphics.place_steps(*WIDE)[0] == 34
+    assert graphics.place_steps(*WIDE)[0] == 36   # freeze cycle 8 (maps16 r2, M1): the 16:9 map floor, 18 px at 960
     with brand.use(brand.DEFAULT_BRAND.derive("bigger places", system={"place.px": 40})):
         assert graphics.marker_label_lines("Catherine Palace", *TALL)[1].size == round(40 * 1.4)
         assert graphics.place_steps(*TALL)[0] == 40

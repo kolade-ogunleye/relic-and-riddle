@@ -947,13 +947,16 @@ def _ink_lum(lum, mask, fill=None) -> float | None:
     return None
 
 
-def ring_contrast(rgb, mask, origin=(0, 0), fill=None, light: bool = True, ink_fallback=None) -> float | None:
+def ring_contrast(rgb, mask, origin=(0, 0), fill=None, light: bool = True, ink_fallback=None,
+                  exclude=None) -> float | None:
     """WCAG ratio of one text element on `rgb` (H x W x 3 uint8 array), UNROUNDED: the glyphs' colour (`fill`, or,
     None, the ink as drawn on these pixels, _ink_lum, with `ink_fallback` where none of it is readable) against the
     worst (100 - RING_PCT) % of the ring 2-10 px outside the glyphs, judged by the ratio (_tail) whatever the fill's
     luminance; `light` is kept for the callers and decides nothing. `mask`: the element's glyph mask (uint8, 0/255)
     with its top-left at `origin`. None when the ring has too few pixels (the element is off the canvas) or no ink
-    colour is known (measure sweep r7 #9: never rel_luminance(None))."""
+    colour is known (measure sweep r7 #9: never rel_luminance(None)). `exclude` (bool, `mask`'s shape; None: nothing):
+    pixels that are not the element's ground (a map label's own marker and leader, freeze cycle 8 maps16 M4), left
+    out of the ring."""
     import cv2
     import numpy as np
     ox, oy = int(origin[0]), int(origin[1])
@@ -962,6 +965,8 @@ def ring_contrast(rgb, mask, origin=(0, 0), fill=None, light: bool = True, ink_f
     m = mask[max(0, -oy):max(0, -oy) + reg.shape[0], max(0, -ox):max(0, -ox) + reg.shape[1]]
     g = (m > 127).astype(np.uint8)
     ring = cv2.dilate(g, np.ones((_RING_OUTER, _RING_OUTER), np.uint8)) - cv2.dilate(g, np.ones((_RING_INNER, _RING_INNER), np.uint8))
+    if exclude is not None:
+        ring[np.asarray(exclude, bool)[max(0, -oy):max(0, -oy) + reg.shape[0], max(0, -ox):max(0, -ox) + reg.shape[1]]] = 0
     bg = reg[ring > 0]
     if len(bg) < 50:
         return None
@@ -1075,7 +1080,8 @@ def _components(ink, cluster=None):
 
 
 def glyph_contrast(rgb, mask, origin=(0, 0), fill=None, *, drawn: bool = True, parts=None,
-                   surround_from: int = 1, edge_pct: float | None = None) -> tuple[float | None, dict[str, Any]]:
+                   surround_from: int = 1, edge_pct: float | None = None,
+                   exclude=None) -> tuple[float | None, dict[str, Any]]:
     """THE per-glyph contrast of a text element, for all text (measure sweep r7 #4: the ring 2-10 px out passed a
     striped ground at 16.60 while the worst glyph read 4.38): (the worst glyph's ratio, UNROUNDED, or None when no
     glyph is measurable; detail). `rgb` (H x W x 3 uint8) and `mask` (the element's glyph mask, its top-left at
@@ -1093,7 +1099,8 @@ def glyph_contrast(rgb, mask, origin=(0, 0), fill=None, *, drawn: bool = True, p
     `surround_from` (glyph_parts) and `edge_pct` (drawn only; the caption gate's guard, lander ruling 2026-11-28): with
     the surround starting past the glyph's first px, that first px band (1 px outside the glyph, never a touched
     pixel) is still judged, at its `edge_pct` percentile by the ratio: a halo or outline as wide as the band itself
-    lifts the whole band and fails, while the few pixels an encode lights there do not."""
+    lifts the whole band and fails, while the few pixels an encode lights there do not. `exclude` (ring_contrast): left
+    out of every glyph's surround and band."""
     import numpy as np
     ox, oy = int(origin[0]), int(origin[1])
     h, w = mask.shape
@@ -1105,6 +1112,10 @@ def glyph_contrast(rgb, mask, origin=(0, 0), fill=None, *, drawn: bool = True, p
         return None, detail
     bands = [q[5] for q in parts] if guard and len(parts[0]) > 5 else []
     parts = [q[:5] for q in parts]
+    if exclude is not None:      # freeze cycle 8 (maps16 M4): a map label's own marker is not its ground
+        ex = np.asarray(exclude, bool).reshape(-1)
+        parts = [(c_, u_, np.asarray(r_)[~ex[np.asarray(r_, np.int64)]], co_, b_) for c_, u_, r_, co_, b_ in parts]
+        bands = [np.asarray(b_)[~ex[np.asarray(b_, np.int64)]] for b_ in bands]
     lum = np.full((h, w), np.nan, np.float32)
     ry0, rx0 = max(0, oy), max(0, ox)
     reg = rgb[ry0:max(0, oy + h), rx0:max(0, ox + w)]
@@ -1169,14 +1180,14 @@ def text_contrast_detail(rgb, mask, origin=(0, 0), fill=None, parts=None, surrou
 
 
 def text_contrast(rgb, mask, origin=(0, 0), fill=None, parts=None, surround_from: int = 1,
-                  edge_pct: float | None = None) -> float | None:
+                  edge_pct: float | None = None, exclude=None) -> float | None:
     """A drawn text element's ratio on the delivered pixels `rgb`, UNROUNDED: the lower of its ring (ring_contrast,
     the ink as drawn) and its worst glyph (glyph_contrast, delivered). For an element measured without a TextPlate
     (a mask libass drew, a name drawn into a map's base, plates joined into one figure); TextPlate.measure is this
     with its shaped glyphs. `fill`: the drawn colour, used only where the ink has no readable core."""
-    vals = [ring_contrast(rgb, mask, origin, None, ink_fallback=fill),
+    vals = [ring_contrast(rgb, mask, origin, None, ink_fallback=fill, exclude=exclude),
             glyph_contrast(rgb, mask, origin, fill, drawn=True, parts=parts, surround_from=surround_from,
-                           edge_pct=edge_pct)[0]]
+                           edge_pct=edge_pct, exclude=exclude)[0]]
     vals = [v for v in vals if v is not None]
     return min(vals) if vals else None
 
@@ -1487,7 +1498,8 @@ class LabelBacking:
     (4x). A label of several rows lays one plate per row, each hugging its row's ink, the rows' plates meeting half
     way between the rows with square inner corners (plan_label): one stepped plate, no seam, no doubled alpha, and no
     plate reaching past its own row's words over a neighbour's (a route's country name read 1.04:1 under a two-row
-    stop name's single plate)."""
+    stop name's single plate). A map name (plan_label one_plate, maps16 round 6b-2) gives every row the rows' whole
+    width instead: one rounded shape inside the label's own placed box, which other words already keep clear of."""
 
     SS = 4
 
@@ -1568,14 +1580,51 @@ def label_ladder(colours, ink: bool = True, colour_held: bool = False) -> list[t
     return ([("halo", k) for k in range(n)] + ([("ink", -1)] if ink else []) + [("plate", k) for k in range(n)])
 
 
+# Freeze cycle 8 (maps16 round 5, lander ruling on round 4: a name and its own pin never overlap, standard
+# cartographic practice): px a held plate keeps from a box it never covers (its own marker). The site name's
+# placement (graphics.plate_meets_marker) excludes every position closer than this, so the cut always clears.
+PLATE_KEEP_OFF_AIR = 4.0
+
+
+def held_plate_hold(pad: float) -> float:
+    """The least a held plate row reaches past its ink on a side cut back to a keep-off box (held_plate_row)."""
+    return min(pad, max(2.0, pad / 2))
+
+
+def held_plate_row(rect, ink, keep_off, pad: float):
+    """Freeze cycle 8 (maps16 round 4, review F4: the site's held plate covered its own pin head): a held plate row's
+    rectangle kept off each `keep_off` box (grown PLATE_KEEP_OFF_AIR) by construction: the side facing the box is cut
+    back to it (of the cuts that clear it, the one that keeps the most plate), never closer to the row's `ink` than
+    half its pad. A box no such cut clears leaves the row as it was (the plate the label needs comes first)."""
+    x0, y0, x1, y1 = (float(v) for v in rect)
+    hold = held_plate_hold(pad)
+    for kb in keep_off:
+        k0, k1, k2, k3 = (float(kb[0]) - PLATE_KEEP_OFF_AIR, float(kb[1]) - PLATE_KEEP_OFF_AIR,
+                          float(kb[2]) + PLATE_KEEP_OFF_AIR, float(kb[3]) + PLATE_KEEP_OFF_AIR)
+        if k2 <= x0 or k0 >= x1 or k3 <= y0 or k1 >= y1:
+            continue
+        cuts = [(x0, y0, min(x1, k0), y1), (max(x0, k2), y0, x1, y1), (x0, y0, x1, min(y1, k1)), (x0, max(y0, k3), x1, y1)]
+        # only the side cut is held to the ink (round 5: a lower row's top is the cut between rows, nearer its ink
+        # than the hold, and refused every cut, so Aswan 9:16's QUARRIES plate stayed on the pin)
+        legal = [c for side, c in enumerate(cuts) if (c[2] >= ink[2] + hold, c[0] <= ink[0] - hold,
+                                                      c[3] >= ink[3] + hold, c[1] <= ink[1] - hold)[side]]
+        if legal:
+            x0, y0, x1, y1 = max(legal, key=lambda c: (c[2] - c[0]) * (c[3] - c[1]))
+    return (x0, y0, x1, y1)
+
+
 def plan_label(ground: Image.Image, rows, colours, *, target: float, halo_px: int | None = None,
                halo_max: float | None = None, dark_ground: Image.Image | None = None, extra=(),
                ink: bool = True, start: str = "colour", only: tuple | None = None, colour_held: bool = False,
+               keep_off=(), one_plate: bool = False,
                ) -> tuple[list[TextPlate], dict[str, Any]]:
     """An overlay label's rows ((xy, text, font, anchor, track) each) planned by the ONE rule above, every row in one
     variant: (plates, record). `colours` are the label's own fills in order (a kicker: gold, then bone); `ground` is
     the brightest picture it sits on (where bone is weakest), `dark_ground` the darkest (where INK type is weakest;
-    default `ground`); `extra` boxes the plate must also hold (a kicker's rule). `halo_px` is the halo's one spread
+    default `ground`); `extra` boxes the plate must also hold (a kicker's rule); `keep_off` boxes the plate never
+    covers (a map label's own marker: held_plate_row). `one_plate`: a several-row label's held plate is one rounded
+    shape over every row (each row's band as wide as the widest), not a stepped one (maps16 round 6b-2, review F5;
+    a `keep_off` cut still trims its own row). `halo_px` is the halo's one spread
     (default the label halo's, tok("halo.label_spread") em) and `halo_max` its cap, never above tok("halo.label_max").
     A variant holds when every row reaches `target` as planned AND drawn together, on every ground. `ink` False skips
     the light-ground INK variant (a label whose colour carries meaning there, or a ground with line art under it).
@@ -1651,10 +1700,16 @@ def plan_label(ground: Image.Image, rows, colours, *, target: float, halo_px: in
                                                     for j in range(len(order) - 1)] + [max(b[3] for b in boxes) + pad])
         out_bands = {}
         out = ground
+        spans = []
         for j, i in enumerate(order):   # one plate per row, hugging its ink (and the devices in its rows)
             own = [bare[i].box] + [tuple(b) for b in extra if cuts[j] <= (b[1] + b[3]) / 2 <= cuts[j + 1]]
+            spans.append((min(b[0] for b in own) - pad, max(b[2] for b in own) + pad))
+        if one_plate:   # every row's band the rows' whole width: one rounded shape, its outline unstepped
+            spans = [(min(s[0] for s in spans), max(s[1] for s in spans))] * len(spans)
+        for j, i in enumerate(order):
             top_row, bottom_row = j == 0, j == len(order) - 1
-            row = LabelBacking((min(b[0] for b in own) - pad, cuts[j], max(b[2] for b in own) + pad, cuts[j + 1]),
+            rect = held_plate_row((spans[j][0], cuts[j], spans[j][1], cuts[j + 1]), bare[i].box, keep_off, pad)
+            row = LabelBacking(rect,
                                ground.size, float(tok("plate.held")), scaled(tok("plate.radius"), ground.size[0]),
                                corners=(top_row, top_row, bottom_row, bottom_row))
             out_bands[i] = row.band(row.box[1], row.box[3])

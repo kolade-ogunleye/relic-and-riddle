@@ -1,0 +1,9 @@
+map__kailasa_temple_monolith_1792524470__916__second-colours
+   f5pre: row spans [(293, 789), (276, 806)]; place graded [12.95, 12.96]; map min 5.52
+   tip: row spans [(276, 806), (276, 806)]; place graded [12.95, 12.96]; map min 5.52
+map__kailasa_temple_monolith_1792524470__169__default
+   f5pre: row spans [(701, 1221), (684, 1238)]; place graded [13.9, 13.3]; map min 5.88
+   tip: row spans [(684, 1238), (684, 1238)]; place graded [13.9, 13.3]; map min 5.88
+map__tunguska_event_1908_1792930600__916__default
+   f5pre: row spans [(299, 786), (282, 803)]; place graded [13.19, 13.35]; map min 5.88
+   tip: row spans [(282, 803), (282, 803)]; place graded [13.19, 13.35]; map min 5.88

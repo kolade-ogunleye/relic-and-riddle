@@ -683,6 +683,7 @@ SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "graphics:country_outside_place": "A",
     "graphics:country_plate": "A",
     "graphics:country_plates": "A",       # lane A c3 final: the home country's name plates (its own site)
+    "graphics:home_plate_plates": "A",    # freeze c8 maps16 r2 (M2): the home's name on its held plate, its own px
     "graphics:country_spot": "A",
     "graphics:data_font": "A",          # cycle 0 round 7: the data, figure and place roles' fonts
     "graphics:figure_font": "A",

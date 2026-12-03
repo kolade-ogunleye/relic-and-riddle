@@ -258,9 +258,16 @@ def test_a_polar_render_is_drawn_polar_and_never_fades_past_a_pole(site, size, t
         st = _render(monkeypatch, lambda: graphics.render_map(place, tmp_path / "m.mp4", width=w, height=h), fps=1)
     assert "polar (azimuthal equidistant)" in caplog.text
     assert "runs past the" not in caplog.text                                  # pole_fade never runs
-    last = np.asarray(st["frames"][-1]).astype(int)
-    # no void: no band of rows all sea-dark across the middle of the frame where ground should be
-    assert (np.abs(np.diff(last[h // 4: 3 * h // 4].mean(axis=(1, 2)))) < 40).all()
+    last = np.asarray(st["frames"][-1]).astype(float)
+    # no void: no band of rows all sea-dark across the middle of the frame where ground should be. Maps16 round 6a
+    # (2026-12-02, root cause measured): the scale bar is furniture, not ground; on 9:16 Svalbard its 3 px bone rule
+    # (222 px long) sits on open sea below the islands, and on that sea-dark row it alone moved the row mean by 42.
+    # The bar's recorded box is left out of the row means; a void in the ground still moves them
+    bar = json.loads((tmp_path / "m.mp4.scale.json").read_text(encoding="utf-8")).get("box")
+    if bar:
+        x0, y0, x1, y1 = (round(v) for v in bar)
+        last[max(0, y0):y1 + 1, max(0, x0):x1 + 1] = np.nan
+    assert (np.abs(np.diff(np.nanmean(last[h // 4: 3 * h // 4], axis=(1, 2)))) < 40).all()
 
 
 def test_polar_polygons_hold_antarctica_whole_at_the_pole() -> None:

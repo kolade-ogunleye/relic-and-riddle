@@ -1,0 +1,220 @@
+[
+ {
+  "run": "run_richat_structure_sahara_eye_1792740961_long",
+  "skipped": "no verified_script.json"
+ },
+ {
+  "run": "run_richat_structure_sahara_eye_1793272675",
+  "hero": "06_commons.jpg",
+  "mode": "photo_over_ink",
+  "subject_source": "central",
+  "grid_rule": "photo_zone_fitted",
+  "subject_box_cover": [
+   0.0,
+   146.8,
+   1080.0,
+   1076.2
+  ],
+  "subject_box_tile": [
+   185.0,
+   96.4,
+   894.1,
+   706.6
+  ],
+  "subject_whole_in_tile": 1.0,
+  "grid_fit": {
+   "scale": 0.6566,
+   "photo_box": [
+    185,
+    0,
+    894,
+    803
+   ],
+   "band_top": 803,
+   "centre_square_subject_whole_share": 0.706
+  },
+  "subject_whole_share": null
+ },
+ {
+  "run": "run_richat_structure_sahara_eye_1796046522",
+  "hero": "19_commons_2fd64592b3c271ed.png",
+  "mode": "photo_over_ink",
+  "subject_source": "central",
+  "grid_rule": "photo_zone_fitted",
+  "subject_box_cover": [
+   0.0,
+   134.3,
+   1080.0,
+   984.7
+  ],
+  "subject_box_tile": [
+   202.0,
+   83.9,
+   876.6,
+   615.1
+  ],
+  "subject_whole_in_tile": 1.0,
+  "grid_fit": {
+   "scale": 0.6247,
+   "photo_box": [
+    202,
+    0,
+    877,
+    699
+   ],
+   "band_top": 699,
+   "centre_square_subject_whole_share": 0.664
+  },
+  "subject_whole_share": null
+ },
+ {
+  "run": "run_tunguska_event_1908_1792930600",
+  "hero": "04_commons_14e94e6ab0e4358e.jpg",
+  "mode": "contain",
+  "subject_source": "central",
+  "grid_rule": "centre_square",
+  "subject_box_cover": [
+   205.9,
+   597.6,
+   873.0,
+   1038.4
+  ],
+  "subject_box_tile": [
+   205.9,
+   177.6,
+   873.0,
+   618.4
+  ],
+  "subject_whole_in_tile": 1.0,
+  "grid_fit": null,
+  "subject_whole_share": null
+ },
+ {
+  "run": "run_unfinished_obelisk_aswan_1792985912",
+  "hero": "02_commons_28e77827c5a564f4.jpg",
+  "mode": "photo_over_ink",
+  "subject_source": "central",
+  "grid_rule": "photo_zone_fitted",
+  "subject_box_cover": [
+   0.0,
+   146.8,
+   1080.0,
+   1076.2
+  ],
+  "subject_box_tile": [
+   185.0,
+   96.4,
+   894.1,
+   706.6
+  ],
+  "subject_whole_in_tile": 1.0,
+  "grid_fit": {
+   "scale": 0.6566,
+   "photo_box": [
+    185,
+    0,
+    894,
+    803
+   ],
+   "band_top": 803,
+   "centre_square_subject_whole_share": 0.706
+  },
+  "subject_whole_share": null
+ },
+ {
+  "run": "run_unfinished_obelisk_aswan_1792993374",
+  "hero": "02_commons_28e77827c5a564f4.jpg",
+  "mode": "photo_over_ink",
+  "subject_source": "central",
+  "grid_rule": "photo_zone_fitted",
+  "subject_box_cover": [
+   21.1,
+   133.4,
+   1058.9,
+   978.6
+  ],
+  "subject_box_tile": [
+   217.1,
+   83.0,
+   863.0,
+   609.0
+  ],
+  "subject_whole_in_tile": 1.0,
+  "grid_fit": {
+   "scale": 0.6223,
+   "photo_box": [
+    204,
+    0,
+    876,
+    692
+   ],
+   "band_top": 692,
+   "centre_square_subject_whole_share": 0.661
+  },
+  "subject_whole_share": null
+ },
+ {
+  "run": "run_unfinished_obelisk_aswan_1793056896",
+  "hero": "02_commons_28e77827c5a564f4.jpg",
+  "mode": "photo_over_ink",
+  "subject_source": "central",
+  "grid_rule": "photo_zone_fitted",
+  "subject_box_cover": [
+   19.2,
+   133.9,
+   1060.8,
+   982.1
+  ],
+  "subject_box_tile": [
+   215.0,
+   83.5,
+   864.6,
+   612.5
+  ],
+  "subject_whole_in_tile": 1.0,
+  "grid_fit": {
+   "scale": 0.6237,
+   "photo_box": [
+    203,
+    0,
+    877,
+    696
+   ],
+   "band_top": 696,
+   "centre_square_subject_whole_share": 0.663
+  },
+  "subject_whole_share": null
+ },
+ {
+  "run": "run_wieliczka_salt_mine_1792974672",
+  "hero": "03_commons_e5397b7d72d582b8.jpg",
+  "mode": "photo_over_ink",
+  "subject_source": "central",
+  "grid_rule": "photo_zone_fitted",
+  "subject_box_cover": [
+   0.0,
+   134.2,
+   1080.0,
+   983.8
+  ],
+  "subject_box_tile": [
+   203.0,
+   83.8,
+   877.3,
+   614.2
+  ],
+  "subject_whole_in_tile": 1.0,
+  "grid_fit": {
+   "scale": 0.6243,
+   "photo_box": [
+    203,
+    0,
+    877,
+    698
+   ],
+   "band_top": 698,
+   "centre_square_subject_whole_share": 0.664
+  },
+  "subject_whole_share": null
+ }
+]

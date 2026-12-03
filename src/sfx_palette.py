@@ -134,7 +134,3 @@ def cues() -> Dict[str, Tuple[Tuple[str, ...], float, str]]:
 def layers() -> Dict[str, Tuple[str, ...]]:
     """{name: layer_words} for the continuous settings, in precedence order (underground first)."""
     return {name: e.layer_words for name, e in PALETTE.items() if e.layer_words}
-
-
-def credit_estimate(names=None) -> int:
-    return sum(int(PALETTE[n].seconds * CREDITS_PER_SECOND) for n in (names or PALETTE))

@@ -23,9 +23,6 @@ from pathlib import Path
 from typing import Any
 
 REAL, STAND_IN, FORCED = "REAL", "STAND-IN", "FORCED"
-# cycle 3 (lane E): a 16:9 end-screen case's ground as board_motion.wide_last found it: index -> (class, why); filled
-# where the ground is drawn (board_motion._end_jobs) and from render_surfaces.py's "wide_grounds" record
-WIDE_GROUNDS: dict[int, tuple[str, str]] = {}
 
 
 # ---------------------------------------------------------------------------------------------- refusals as records
@@ -213,8 +210,6 @@ def pairing(name: str) -> tuple[str, str]:
             return STAND_IN, (f"stress case ({ground} ground): the {topic} photo with the bright ground's run copy; no "
                               f"run of {topic} exists in the dev checkout")
     m = re.match(r"(endscreen|endcard|bridge|bridge_follow)__(\d+)_", n)
-    if m and m.group(1) == "endscreen" and int(m.group(2)) in WIDE_GROUNDS:   # cycle 3: what the ground really is
-        return WIDE_GROUNDS[int(m.group(2))]
     if m:
         lab = _endcard_labels().get(int(m.group(2)), "")
         if "stands in" in lab:

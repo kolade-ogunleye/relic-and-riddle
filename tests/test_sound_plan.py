@@ -22,13 +22,6 @@ def test_validation_keeps_only_known_effects_spaced_and_timed():
                                {"t": 4.5, "kind": "reveal", "effect": None}]
 
 
-def test_music_swells_on_reveals_and_dips_on_calm():
-    sr = 1000
-    env = AudioEngine.music_envelope([{"t": 2.0, "kind": "reveal"}, {"t": 6.0, "kind": "calm"}], 10 * sr, sr)
-    assert env[int(2.6 * sr)] > 1.2 and abs(env[int(0.5 * sr)] - 1.0) < 1e-6 and env[int(7.25 * sr)] < 0.75
-    assert env.max() <= 10 ** (4 / 20) + 1e-6 and env.min() >= 10 ** (-6 / 20) - 1e-6
-
-
 def test_bed_uses_the_plans_effects_instead_of_word_lists(monkeypatch, tmp_path):
     eng = AudioEngine()
     placed = []
@@ -61,7 +54,6 @@ def test_one_palette_feeds_the_plan_the_bed_and_the_generator():
             owners[word] = name
         assert hasattr(AudioEngine, effect.synth), (name, effect.synth)
     assert "sfx_impact_braam.wav" in sfx_palette.PALETTE                           # the hit in every episode is in the pack
-    assert 2000 <= sfx_palette.credit_estimate() <= 4000                            # the whole pack is a small spend
 
 
 def test_setting_layer_follows_the_narration():

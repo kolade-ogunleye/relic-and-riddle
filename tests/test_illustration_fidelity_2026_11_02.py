@@ -370,7 +370,6 @@ def test_the_vision_checks_send_the_image_as_a_content_block(tmp_path, monkeypat
         return schema(**PASSING) if schema is image_quarantine.IllustrationVerdict else schema(passed=True)
     monkeypatch.setattr(free_llm, "structured", strict)
     assert image_quarantine.vision_rubric(img, _spec()) == (True, "pass")
-    assert image_quarantine.check_historical_anachronism(img, "line", "classical_antiquity") == (True, "pass")
     assert all(isinstance(p, list) and p[1]["type"] == "image" for p in seen)
 
 

@@ -1,0 +1,15 @@
+gol_gumbaz_whispering_gallery_1793278143 unfit, no label
+hal_saflieni_hypogeum_1792949304 unfit, no label
+nazca_lines_runway_paradox_1793247464 label [0.44, 0.31, 0.6, 0.88] fills with it: True photo_over_ink
+nazca_lines_runway_paradox_1793251266 label [0.44, 0.31, 0.6, 0.88] fills with it: True photo_over_ink
+nazca_lines_runway_paradox_1793262388 label [0.44, 0.31, 0.6, 0.88] fills with it: True photo_over_ink
+richat_structure_sahara_eye_1792740961_l unfit, no label
+richat_structure_sahara_eye_1793272675 label [0.29, 0.16, 0.8, 0.82] fills with it: False contain
+richat_structure_sahara_eye_1796046522 unfit, no label
+tunguska_event_1908_1792930600 unfit, no label
+unfinished_obelisk_aswan_1792985912 unfit, no label
+unfinished_obelisk_aswan_1792993374 unfit, no label
+unfinished_obelisk_aswan_1793056896 label [0.0, 0.35, 0.79, 0.98] fills with it: False contain
+voynich_manuscript_1792965308 label [0.04, 0.01, 0.93, 0.99] fills with it: False contain
+wieliczka_salt_mine_1792974672 label [0.4, 0.36, 0.56, 0.89] fills with it: True photo_over_ink
+fill now 15 of 29 | with labelled boxes as reviewed: 19

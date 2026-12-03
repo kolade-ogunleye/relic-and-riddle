@@ -63,7 +63,7 @@ def test_a_zero_media_budget_means_a_run_makes_no_image_request(tier, monkeypatc
         art, _info = image_gen.illustrate_beat(line, {"era": "medieval", "required": []}, tier["tmp"] / "run",
                                                budget=budget, candidates=4)
         assert art is None
-    assert image_gen.generate_raw_linework("an engraving of a harbour") is None
+    assert image_gen.generate_image("an engraving of a harbour") is None
     assert tier["sent"] == [] and _rows(tier["db"]) == []
 
 

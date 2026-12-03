@@ -1,0 +1,15 @@
+== none
+6 passed in 379.63s (0:06:19)
+== then_marker_leaves
+E             comparison failed
+E             comparison failed
+4 failed, 2 passed in 279.72s (0:04:39)
+== now_before_landing
+E             comparison failed
+E             comparison failed
+2 failed, 4 passed in 282.34s (0:04:42)
+== then_lead_and_short_fade
+E             comparison failed
+E             comparison failed
+2 failed, 4 passed in 233.15s (0:03:53)
+== done

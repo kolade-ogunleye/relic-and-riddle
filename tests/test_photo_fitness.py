@@ -587,7 +587,10 @@ def test_the_reel_cover_is_filled_with_the_photograph_or_stands_on_ink():
     tall = Image.fromarray(np.clip(with_subject(ground(1400, 2400), 0.5, 0.4, 0.2), 0, 255).astype(np.uint8))
     im, lay = _cover(tall)
     assert lay.meta["composition"]["mode"] == "contain" and lay.meta["composition"]["source_box"] == [0, 0, 1400, 2400]
-    assert lay.meta["photo_fit"]["fit"] is False and "portrait" in lay.meta["photo_fit"]["reason"]
+    # changed pin (layout c8, 2026-12-01, lander rulings on layout c8 R3): an unreviewed portrait is judged by the
+    # cover ladder with its subject region (the conservative central region) instead of a blanket refusal; where no
+    # crop holds that region it stays contained, and the record names the region it was judged by
+    assert lay.meta["photo_fit"]["fit"] is False and lay.meta["photo_fit"]["subject_region"]["source"] == "central"
     # an unreviewed wide one is not cut to a quarter of itself: it stands whole, once, on INK (the cycle-5 crop of a
     # 2:1 miniature showed its parchment and no ship)
     ends = Image.fromarray(np.clip(with_subject(with_subject(ground(3000, 1500), 0.15, 0.5, 0.3), 0.85, 0.5, 0.3, 2),

@@ -1,0 +1,181 @@
+{
+ "tree": "C:\\tmp\\qf-scratch-c8\\layout\\base",
+ "fills": 23,
+ "n": 29,
+ "rows": {
+  "run_amber_room_heist_1792790550": {
+   "hero": "07_commons.jpg",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  },
+  "run_amber_room_heist_1792801257": {
+   "hero": "05_commons_f667d00f3d0fea26.jpg",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  },
+  "run_amber_room_heist_1792805842": {
+   "hero": "01_commons_c2d2bc550b6ec379.jpg",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  },
+  "run_gol_gumbaz_whispering_gallery_1793278143": {
+   "hero": "04_commons_fad489b1b2468caa.jpg",
+   "fills": false,
+   "region": "central",
+   "trusted": false
+  },
+  "run_hal_saflieni_hypogeum_1792949304": {
+   "hero": "07_commons.jpg",
+   "fills": false,
+   "region": "central",
+   "trusted": false
+  },
+  "run_kailasa_temple_monolith_1792524470": {
+   "hero": "13_commons_d273f97fafde1bbf_35c8179029686486.jpg",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  },
+  "run_nazca_lines_runway_paradox_1792961797": {
+   "hero": "08_commons.jpg",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  },
+  "run_nazca_lines_runway_paradox_1793247464": {
+   "hero": "10_commons.jpg",
+   "fills": false,
+   "region": "central",
+   "trusted": false
+  },
+  "run_nazca_lines_runway_paradox_1793251266": {
+   "hero": "10_commons.jpg",
+   "fills": false,
+   "region": "central",
+   "trusted": false
+  },
+  "run_nazca_lines_runway_paradox_1793262388": {
+   "hero": "10_commons.jpg",
+   "fills": false,
+   "region": "central",
+   "trusted": false
+  },
+  "run_nazca_lines_runway_paradox_1793267092": {
+   "hero": "08_commons.jpg",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  },
+  "run_odessa_catacombs_1792970549": {
+   "hero": "19_commons_a5b28b956b444c68.jpg",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  },
+  "run_odessa_catacombs_1793098390": {
+   "hero": "19_commons_a5b28b956b444c68.jpg",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  },
+  "run_odessa_catacombs_1793100750": {
+   "hero": "12_commons_91c5e6aef58383cf.jpg",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  },
+  "run_richat_structure_sahara_eye_1792740961_long": {
+   "hero": "07_commons.jpg",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  },
+  "run_richat_structure_sahara_eye_1792778206": {
+   "hero": "06_commons.jpg",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  },
+  "run_richat_structure_sahara_eye_1793272675": {
+   "hero": "06_commons.jpg",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  },
+  "run_richat_structure_sahara_eye_1793474843": {
+   "hero": "01_commons.jpg",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  },
+  "run_richat_structure_sahara_eye_1796046522": {
+   "hero": "19_commons_2fd64592b3c271ed.png",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  },
+  "run_roman_self_healing_concrete_1793163918": {
+   "hero": "03_commons.jpg",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  },
+  "run_roman_self_healing_concrete_1795857682": {
+   "hero": "04_commons_cab6a81c0f68ff1d.png",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  },
+  "run_singing_colossi_of_memnon_1792952878": {
+   "hero": "04_commons.jpg",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  },
+  "run_trepanation_miracle_1792995462": {
+   "hero": "05_commons.jpg",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  },
+  "run_tunguska_event_1908_1792930600": {
+   "hero": "04_commons_14e94e6ab0e4358e.jpg",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  },
+  "run_unfinished_obelisk_aswan_1792985912": {
+   "hero": "02_commons_28e77827c5a564f4.jpg",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  },
+  "run_unfinished_obelisk_aswan_1792993374": {
+   "hero": "02_commons_28e77827c5a564f4.jpg",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  },
+  "run_unfinished_obelisk_aswan_1793056896": {
+   "hero": "02_commons_28e77827c5a564f4.jpg",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  },
+  "run_voynich_manuscript_1792965308": {
+   "hero": "01_commons.jpg",
+   "fills": false,
+   "region": "central",
+   "trusted": false
+  },
+  "run_wieliczka_salt_mine_1792974672": {
+   "hero": "03_commons_e5397b7d72d582b8.jpg",
+   "fills": true,
+   "region": "central",
+   "trusted": false
+  }
+ }
+}

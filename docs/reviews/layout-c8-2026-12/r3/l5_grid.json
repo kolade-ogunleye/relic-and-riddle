@@ -1,0 +1,70 @@
+[
+ {
+  "run": "run_richat_structure_sahara_eye_1792740961_long",
+  "skipped": "no verified_script.json (the payload the cover is drawn from)"
+ },
+ {
+  "run": "run_richat_structure_sahara_eye_1793272675",
+  "hero": "06_commons.jpg",
+  "mode": "photo_over_ink",
+  "labelled": true,
+  "region": "central",
+  "trusted": false,
+  "label_canvas": [
+   412,
+   966,
+   595,
+   1101
+  ],
+  "label_tile_1x1_whole_v": 1.0,
+  "label_centre_3x4_whole_v": 1.0
+ },
+ {
+  "run": "run_richat_structure_sahara_eye_1796046522",
+  "hero": "19_commons_2fd64592b3c271ed.png",
+  "mode": "photo_over_ink",
+  "labelled": false,
+  "region": "central",
+  "trusted": false
+ },
+ {
+  "run": "run_tunguska_event_1908_1792930600",
+  "hero": "04_commons_14e94e6ab0e4358e.jpg",
+  "mode": "contain",
+  "labelled": false,
+  "region": "central",
+  "trusted": false
+ },
+ {
+  "run": "run_unfinished_obelisk_aswan_1792985912",
+  "hero": "02_commons_28e77827c5a564f4.jpg",
+  "mode": "photo_over_ink",
+  "labelled": false,
+  "region": "central",
+  "trusted": false
+ },
+ {
+  "run": "run_unfinished_obelisk_aswan_1792993374",
+  "hero": "02_commons_28e77827c5a564f4.jpg",
+  "mode": "photo_over_ink",
+  "labelled": false,
+  "region": "central",
+  "trusted": false
+ },
+ {
+  "run": "run_unfinished_obelisk_aswan_1793056896",
+  "hero": "02_commons_28e77827c5a564f4.jpg",
+  "mode": "photo_over_ink",
+  "labelled": false,
+  "region": "central",
+  "trusted": false
+ },
+ {
+  "run": "run_wieliczka_salt_mine_1792974672",
+  "hero": "03_commons_e5397b7d72d582b8.jpg",
+  "mode": "photo_over_ink",
+  "labelled": false,
+  "region": "central",
+  "trusted": false
+ }
+]

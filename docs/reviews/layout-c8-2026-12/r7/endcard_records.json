@@ -1,0 +1,439 @@
+{
+ "surfaces": {
+  "endscreen__0_richat_structure_sahara_eye": {
+   "stats_box": [
+    154,
+    341,
+    1000.5,
+    420
+   ]
+  },
+  "endcard__1_wieliczka_salt_mine": {
+   "stats_box": [
+    147.8,
+    1099,
+    812.2,
+    1125
+   ]
+  },
+  "endcard__2_unfinished_obelisk_aswan": {
+   "stats_box": [
+    147.8,
+    1099,
+    812.2,
+    1125
+   ]
+  },
+  "endcard__3_nazca_lines_runway_paradox": {
+   "stats_box": [
+    147.8,
+    1065,
+    812.2,
+    1091
+   ]
+  },
+  "endcard__4_odessa_catacombs": {
+   "stats_box": [
+    147.8,
+    1103,
+    812.2,
+    1129
+   ]
+  },
+  "endcard__5_nazca_lines_runway_paradox": {
+   "stats_box": [
+    147.8,
+    1065,
+    812.2,
+    1091
+   ]
+  },
+  "endscreen__6_wieliczka_salt_mine": {
+   "stats_box": [
+    154,
+    341,
+    1000.5,
+    420
+   ]
+  },
+  "endscreen__7_unfinished_obelisk_aswan": {
+   "stats_box": [
+    154,
+    341,
+    1000.5,
+    420
+   ]
+  },
+  "endscreen__8_roman_self_healing_concrete": {
+   "stats_box": [
+    154,
+    341,
+    1000.5,
+    420
+   ]
+  }
+ },
+ "layout_records": {
+  "endscreen__0_richat_structure_sahara_eye": {
+   "canvas": [
+    1920,
+    1080
+   ],
+   "subject_box": [
+    1172.0,
+    129.6,
+    1788.0,
+    950.4
+   ],
+   "subject_source": "central",
+   "subject_confidence": 0.0,
+   "text_boxes": [
+    [
+     154.0,
+     341.0,
+     1000.5,
+     420.0
+    ]
+   ],
+   "plate_boxes": [],
+   "face_boxes": [],
+   "photo": {
+    "file": "last_scene_photo",
+    "out_box": [
+     1040.0,
+     0.0,
+     1920.0,
+     1080.0
+    ],
+    "crop": [
+     0,
+     0,
+     1,
+     1
+    ],
+    "ground": "last_scene_photo"
+   }
+  },
+  "endcard__1_wieliczka_salt_mine": {
+   "canvas": [
+    1080,
+    1920
+   ],
+   "subject_box": [
+    162.0,
+    230.4,
+    918.0,
+    1689.6
+   ],
+   "subject_source": "central",
+   "subject_confidence": 0.0,
+   "text_boxes": [
+    [
+     147.8,
+     1099.0,
+     812.2,
+     1125.0
+    ]
+   ],
+   "plate_boxes": [],
+   "face_boxes": [],
+   "photo": {
+    "file": "last_frame",
+    "out_box": [
+     0.0,
+     0.0,
+     1080.0,
+     1920.0
+    ],
+    "crop": [
+     0,
+     0,
+     1,
+     1
+    ],
+    "ground": "last_frame"
+   }
+  },
+  "endcard__2_unfinished_obelisk_aswan": {
+   "canvas": [
+    1080,
+    1920
+   ],
+   "subject_box": [
+    162.0,
+    230.4,
+    918.0,
+    1689.6
+   ],
+   "subject_source": "central",
+   "subject_confidence": 0.0,
+   "text_boxes": [
+    [
+     147.8,
+     1099.0,
+     812.2,
+     1125.0
+    ]
+   ],
+   "plate_boxes": [],
+   "face_boxes": [],
+   "photo": {
+    "file": "last_frame",
+    "out_box": [
+     0.0,
+     0.0,
+     1080.0,
+     1920.0
+    ],
+    "crop": [
+     0,
+     0,
+     1,
+     1
+    ],
+    "ground": "last_frame"
+   }
+  },
+  "endcard__3_nazca_lines_runway_paradox": {
+   "canvas": [
+    1080,
+    1920
+   ],
+   "subject_box": [
+    162.0,
+    230.4,
+    918.0,
+    1689.6
+   ],
+   "subject_source": "central",
+   "subject_confidence": 0.0,
+   "text_boxes": [
+    [
+     147.8,
+     1065.0,
+     812.2,
+     1091.0
+    ]
+   ],
+   "plate_boxes": [],
+   "face_boxes": [],
+   "photo": {
+    "file": "last_frame",
+    "out_box": [
+     0.0,
+     0.0,
+     1080.0,
+     1920.0
+    ],
+    "crop": [
+     0,
+     0,
+     1,
+     1
+    ],
+    "ground": "last_frame"
+   }
+  },
+  "endcard__4_odessa_catacombs": {
+   "canvas": [
+    1080,
+    1920
+   ],
+   "subject_box": [
+    162.0,
+    230.4,
+    918.0,
+    1689.6
+   ],
+   "subject_source": "central",
+   "subject_confidence": 0.0,
+   "text_boxes": [
+    [
+     147.8,
+     1103.0,
+     812.2,
+     1129.0
+    ]
+   ],
+   "plate_boxes": [],
+   "face_boxes": [],
+   "photo": {
+    "file": "last_frame",
+    "out_box": [
+     0.0,
+     0.0,
+     1080.0,
+     1920.0
+    ],
+    "crop": [
+     0,
+     0,
+     1,
+     1
+    ],
+    "ground": "last_frame"
+   }
+  },
+  "endcard__5_nazca_lines_runway_paradox": {
+   "canvas": [
+    1080,
+    1920
+   ],
+   "subject_box": [
+    162.0,
+    230.4,
+    918.0,
+    1689.6
+   ],
+   "subject_source": "central",
+   "subject_confidence": 0.0,
+   "text_boxes": [
+    [
+     147.8,
+     1065.0,
+     812.2,
+     1091.0
+    ]
+   ],
+   "plate_boxes": [],
+   "face_boxes": [],
+   "photo": {
+    "file": "last_frame",
+    "out_box": [
+     0.0,
+     0.0,
+     1080.0,
+     1920.0
+    ],
+    "crop": [
+     0,
+     0,
+     1,
+     1
+    ],
+    "ground": "last_frame"
+   }
+  },
+  "endscreen__6_wieliczka_salt_mine": {
+   "canvas": [
+    1920,
+    1080
+   ],
+   "subject_box": [
+    1172.0,
+    129.6,
+    1788.0,
+    950.4
+   ],
+   "subject_source": "central",
+   "subject_confidence": 0.0,
+   "text_boxes": [
+    [
+     154.0,
+     341.0,
+     1000.5,
+     420.0
+    ]
+   ],
+   "plate_boxes": [],
+   "face_boxes": [],
+   "photo": {
+    "file": "last_scene_photo",
+    "out_box": [
+     1040.0,
+     0.0,
+     1920.0,
+     1080.0
+    ],
+    "crop": [
+     0,
+     0,
+     1,
+     1
+    ],
+    "ground": "last_scene_photo"
+   }
+  },
+  "endscreen__7_unfinished_obelisk_aswan": {
+   "canvas": [
+    1920,
+    1080
+   ],
+   "subject_box": [
+    1172.0,
+    129.6,
+    1788.0,
+    950.4
+   ],
+   "subject_source": "central",
+   "subject_confidence": 0.0,
+   "text_boxes": [
+    [
+     154.0,
+     341.0,
+     1000.5,
+     420.0
+    ]
+   ],
+   "plate_boxes": [],
+   "face_boxes": [],
+   "photo": {
+    "file": "last_scene_photo",
+    "out_box": [
+     1040.0,
+     0.0,
+     1920.0,
+     1080.0
+    ],
+    "crop": [
+     0,
+     0,
+     1,
+     1
+    ],
+    "ground": "last_scene_photo"
+   }
+  },
+  "endscreen__8_roman_self_healing_concrete": {
+   "canvas": [
+    1920,
+    1080
+   ],
+   "subject_box": [
+    1172.0,
+    129.6,
+    1788.0,
+    950.4
+   ],
+   "subject_source": "central",
+   "subject_confidence": 0.0,
+   "text_boxes": [
+    [
+     154.0,
+     341.0,
+     1000.5,
+     420.0
+    ]
+   ],
+   "plate_boxes": [],
+   "face_boxes": [],
+   "photo": {
+    "file": "last_scene_photo",
+    "out_box": [
+     1040.0,
+     0.0,
+     1920.0,
+     1080.0
+    ],
+    "crop": [
+     0,
+     0,
+     1,
+     1
+    ],
+    "ground": "last_scene_photo"
+   }
+  }
+ },
+ "errors": {}
+}

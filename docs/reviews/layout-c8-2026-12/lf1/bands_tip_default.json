@@ -1,0 +1,1972 @@
+{
+ "1793247464__carousel__carousel_slide_01": {
+  "kind": "carousel",
+  "archetype": "cover",
+  "run": "1793247464",
+  "mode": "zoned",
+  "band_edge": 900,
+  "stack_top": 946,
+  "band_top": 900,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793247464__carousel__carousel_slide_02": {
+  "kind": "carousel",
+  "archetype": "comparison",
+  "run": "1793247464",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [
+   459,
+   491
+  ],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793247464__carousel__carousel_slide_03": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "run": "1793247464",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793247464__carousel__carousel_slide_04": {
+  "kind": "carousel",
+  "archetype": "immersive",
+  "run": "1793247464",
+  "mode": "zoned",
+  "band_edge": 1080,
+  "stack_top": 1168,
+  "band_top": 1168,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1311,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 1
+  },
+  "band_record": null
+ },
+ "1793247464__carousel__carousel_slide_05": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "run": "1793247464",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793247464__carousel__carousel_slide_06": {
+  "kind": "carousel",
+  "archetype": "comparison",
+  "run": "1793247464",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [
+   459,
+   491
+  ],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793247464__carousel__carousel_slide_07": {
+  "kind": "carousel",
+  "archetype": "debate",
+  "run": "1793247464",
+  "mode": "zoned",
+  "band_edge": 900,
+  "stack_top": 936,
+  "band_top": 900,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793247464__fb__carousel_slide_01": {
+  "kind": "fb",
+  "archetype": "cover",
+  "run": "1793247464",
+  "mode": "zoned",
+  "band_edge": 927,
+  "stack_top": 946,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793247464__fb__carousel_slide_02": {
+  "kind": "fb",
+  "archetype": "comparison",
+  "run": "1793247464",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [
+   473,
+   505
+  ],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793247464__fb__carousel_slide_03": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "run": "1793247464",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793247464__fb__carousel_slide_04": {
+  "kind": "fb",
+  "archetype": "immersive",
+  "run": "1793247464",
+  "mode": "zoned",
+  "band_edge": 927,
+  "stack_top": 1168,
+  "band_top": 1168,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1311,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 1
+  },
+  "band_record": null
+ },
+ "1793247464__fb__carousel_slide_05": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "run": "1793247464",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793247464__fb__carousel_slide_06": {
+  "kind": "fb",
+  "archetype": "comparison",
+  "run": "1793247464",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [
+   473,
+   505
+  ],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793247464__fb__carousel_slide_07": {
+  "kind": "fb",
+  "archetype": "debate",
+  "run": "1793247464",
+  "mode": "zoned",
+  "band_edge": 747,
+  "stack_top": 891,
+  "band_top": 891,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793247464__story__story_01_hook": {
+  "kind": "story",
+  "archetype": null,
+  "run": "1793247464",
+  "mode": "zoned",
+  "band_edge": 970,
+  "copy_budget": "withheld"
+ },
+ "1793247464__story__story_02_reveal": {
+  "kind": "story",
+  "archetype": null,
+  "run": "1793247464",
+  "mode": "zoned",
+  "band_edge": 812,
+  "copy_budget": "withheld"
+ },
+ "1793251266__carousel__carousel_slide_01": {
+  "kind": "carousel",
+  "archetype": "cover",
+  "run": "1793251266",
+  "mode": "zoned",
+  "band_edge": 900,
+  "stack_top": 946,
+  "band_top": 900,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793251266__carousel__carousel_slide_02": {
+  "kind": "carousel",
+  "archetype": "comparison",
+  "run": "1793251266",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [
+   459,
+   491
+  ],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793251266__carousel__carousel_slide_03": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "run": "1793251266",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793251266__carousel__carousel_slide_04": {
+  "kind": "carousel",
+  "archetype": "immersive",
+  "run": "1793251266",
+  "mode": "zoned",
+  "band_edge": 1080,
+  "stack_top": 1168,
+  "band_top": 1168,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1311,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 1
+  },
+  "band_record": null
+ },
+ "1793251266__carousel__carousel_slide_05": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "run": "1793251266",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793251266__carousel__carousel_slide_06": {
+  "kind": "carousel",
+  "archetype": "comparison",
+  "run": "1793251266",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [
+   459,
+   491
+  ],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793251266__carousel__carousel_slide_07": {
+  "kind": "carousel",
+  "archetype": "debate",
+  "run": "1793251266",
+  "mode": "zoned",
+  "band_edge": 900,
+  "stack_top": 936,
+  "band_top": 900,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793251266__fb__carousel_slide_01": {
+  "kind": "fb",
+  "archetype": "cover",
+  "run": "1793251266",
+  "mode": "zoned",
+  "band_edge": 927,
+  "stack_top": 946,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793251266__fb__carousel_slide_02": {
+  "kind": "fb",
+  "archetype": "comparison",
+  "run": "1793251266",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [
+   473,
+   505
+  ],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793251266__fb__carousel_slide_03": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "run": "1793251266",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793251266__fb__carousel_slide_04": {
+  "kind": "fb",
+  "archetype": "immersive",
+  "run": "1793251266",
+  "mode": "zoned",
+  "band_edge": 927,
+  "stack_top": 1168,
+  "band_top": 1168,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1311,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 1
+  },
+  "band_record": null
+ },
+ "1793251266__fb__carousel_slide_05": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "run": "1793251266",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793251266__fb__carousel_slide_06": {
+  "kind": "fb",
+  "archetype": "comparison",
+  "run": "1793251266",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [
+   473,
+   505
+  ],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793251266__fb__carousel_slide_07": {
+  "kind": "fb",
+  "archetype": "debate",
+  "run": "1793251266",
+  "mode": "zoned",
+  "band_edge": 747,
+  "stack_top": 891,
+  "band_top": 891,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793251266__story__story_01_hook": {
+  "kind": "story",
+  "archetype": null,
+  "run": "1793251266",
+  "mode": "zoned",
+  "band_edge": 970,
+  "copy_budget": "withheld"
+ },
+ "1793251266__story__story_02_reveal": {
+  "kind": "story",
+  "archetype": null,
+  "run": "1793251266",
+  "mode": "zoned",
+  "band_edge": 812,
+  "copy_budget": "withheld"
+ },
+ "1793262388__carousel__carousel_slide_01": {
+  "kind": "carousel",
+  "archetype": "cover",
+  "run": "1793262388",
+  "mode": "zoned",
+  "band_edge": 900,
+  "stack_top": 946,
+  "band_top": 900,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793262388__carousel__carousel_slide_02": {
+  "kind": "carousel",
+  "archetype": "comparison",
+  "run": "1793262388",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [
+   459,
+   491
+  ],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793262388__carousel__carousel_slide_03": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "run": "1793262388",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793262388__carousel__carousel_slide_04": {
+  "kind": "carousel",
+  "archetype": "immersive",
+  "run": "1793262388",
+  "mode": "zoned",
+  "band_edge": 1080,
+  "stack_top": 1168,
+  "band_top": 1168,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1311,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 1
+  },
+  "band_record": null
+ },
+ "1793262388__carousel__carousel_slide_05": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "run": "1793262388",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793262388__carousel__carousel_slide_06": {
+  "kind": "carousel",
+  "archetype": "comparison",
+  "run": "1793262388",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [
+   459,
+   491
+  ],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793262388__carousel__carousel_slide_07": {
+  "kind": "carousel",
+  "archetype": "debate",
+  "run": "1793262388",
+  "mode": "zoned",
+  "band_edge": 900,
+  "stack_top": 936,
+  "band_top": 900,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793262388__fb__carousel_slide_01": {
+  "kind": "fb",
+  "archetype": "cover",
+  "run": "1793262388",
+  "mode": "zoned",
+  "band_edge": 927,
+  "stack_top": 946,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793262388__fb__carousel_slide_02": {
+  "kind": "fb",
+  "archetype": "comparison",
+  "run": "1793262388",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [
+   473,
+   505
+  ],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793262388__fb__carousel_slide_03": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "run": "1793262388",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793262388__fb__carousel_slide_04": {
+  "kind": "fb",
+  "archetype": "immersive",
+  "run": "1793262388",
+  "mode": "zoned",
+  "band_edge": 927,
+  "stack_top": 1168,
+  "band_top": 1168,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1311,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 1
+  },
+  "band_record": null
+ },
+ "1793262388__fb__carousel_slide_05": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "run": "1793262388",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793262388__fb__carousel_slide_06": {
+  "kind": "fb",
+  "archetype": "comparison",
+  "run": "1793262388",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [
+   473,
+   505
+  ],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793262388__fb__carousel_slide_07": {
+  "kind": "fb",
+  "archetype": "debate",
+  "run": "1793262388",
+  "mode": "zoned",
+  "band_edge": 747,
+  "stack_top": 891,
+  "band_top": 891,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793262388__story__story_01_hook": {
+  "kind": "story",
+  "archetype": null,
+  "run": "1793262388",
+  "mode": "zoned",
+  "band_edge": 970,
+  "copy_budget": "withheld"
+ },
+ "1793262388__story__story_02_reveal": {
+  "kind": "story",
+  "archetype": null,
+  "run": "1793262388",
+  "mode": "zoned",
+  "band_edge": 812,
+  "copy_budget": "withheld"
+ },
+ "1793267092__carousel__carousel_slide_01": {
+  "kind": "carousel",
+  "archetype": "cover",
+  "run": "1793267092",
+  "mode": "zoned",
+  "band_edge": 900,
+  "stack_top": 946,
+  "band_top": 900,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793267092__carousel__carousel_slide_02": {
+  "kind": "carousel",
+  "archetype": "comparison",
+  "run": "1793267092",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [
+   459,
+   491
+  ],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793267092__carousel__carousel_slide_03": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "run": "1793267092",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793267092__carousel__carousel_slide_04": {
+  "kind": "carousel",
+  "archetype": "immersive",
+  "run": "1793267092",
+  "mode": "zoned",
+  "band_edge": 1080,
+  "stack_top": 1168,
+  "band_top": 1168,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1311,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 1
+  },
+  "band_record": null
+ },
+ "1793267092__carousel__carousel_slide_05": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "run": "1793267092",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793267092__carousel__carousel_slide_06": {
+  "kind": "carousel",
+  "archetype": "comparison",
+  "run": "1793267092",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [
+   459,
+   491
+  ],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793267092__carousel__carousel_slide_07": {
+  "kind": "carousel",
+  "archetype": "debate",
+  "run": "1793267092",
+  "mode": "zoned",
+  "band_edge": 900,
+  "stack_top": 936,
+  "band_top": 900,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793267092__fb__carousel_slide_01": {
+  "kind": "fb",
+  "archetype": "cover",
+  "run": "1793267092",
+  "mode": "zoned",
+  "band_edge": 927,
+  "stack_top": 946,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793267092__fb__carousel_slide_02": {
+  "kind": "fb",
+  "archetype": "comparison",
+  "run": "1793267092",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [
+   473,
+   505
+  ],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793267092__fb__carousel_slide_03": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "run": "1793267092",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793267092__fb__carousel_slide_04": {
+  "kind": "fb",
+  "archetype": "immersive",
+  "run": "1793267092",
+  "mode": "zoned",
+  "band_edge": 927,
+  "stack_top": 1168,
+  "band_top": 1168,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1311,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 1
+  },
+  "band_record": null
+ },
+ "1793267092__fb__carousel_slide_05": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "run": "1793267092",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793267092__fb__carousel_slide_06": {
+  "kind": "fb",
+  "archetype": "comparison",
+  "run": "1793267092",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [
+   473,
+   505
+  ],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793267092__fb__carousel_slide_07": {
+  "kind": "fb",
+  "archetype": "debate",
+  "run": "1793267092",
+  "mode": "zoned",
+  "band_edge": 747,
+  "stack_top": 891,
+  "band_top": 891,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793267092__story__story_01_hook": {
+  "kind": "story",
+  "archetype": null,
+  "run": "1793267092",
+  "mode": "zoned",
+  "band_edge": 970,
+  "copy_budget": "withheld"
+ },
+ "1793267092__story__story_02_reveal": {
+  "kind": "story",
+  "archetype": null,
+  "run": "1793267092",
+  "mode": "zoned",
+  "band_edge": 812,
+  "copy_budget": "withheld"
+ },
+ "1793272675__carousel__carousel_slide_01": {
+  "kind": "carousel",
+  "archetype": "cover",
+  "run": "1793272675",
+  "mode": "zoned",
+  "band_edge": 900,
+  "stack_top": 967,
+  "band_top": 967,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793272675__carousel__carousel_slide_02": {
+  "kind": "carousel",
+  "archetype": "immersive",
+  "run": "1793272675",
+  "mode": "zoned",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793272675__carousel__carousel_slide_03": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "run": "1793272675",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793272675__carousel__carousel_slide_04": {
+  "kind": "carousel",
+  "archetype": "comparison",
+  "run": "1793272675",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [
+   459
+  ],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793272675__carousel__carousel_slide_05": {
+  "kind": "carousel",
+  "archetype": "comparison",
+  "run": "1793272675",
+  "mode": "split",
+  "band_edge": 1080,
+  "stack_top": 1152,
+  "band_top": 1152,
+  "hard_edge": [
+   549,
+   581
+  ],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1311,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 1
+  },
+  "band_record": null
+ },
+ "1793272675__carousel__carousel_slide_06": {
+  "kind": "carousel",
+  "archetype": "immersive",
+  "run": "1793272675",
+  "mode": "zoned",
+  "band_edge": 1080,
+  "stack_top": 1152,
+  "band_top": 1152,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1311,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 1
+  },
+  "band_record": null
+ },
+ "1793272675__carousel__carousel_slide_07": {
+  "kind": "carousel",
+  "archetype": "debate",
+  "run": "1793272675",
+  "mode": "zoned",
+  "band_edge": 900,
+  "stack_top": 916,
+  "band_top": 900,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793272675__fb__carousel_slide_01": {
+  "kind": "fb",
+  "archetype": "cover",
+  "run": "1793272675",
+  "mode": "zoned",
+  "band_edge": 927,
+  "stack_top": 956,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793272675__fb__carousel_slide_02": {
+  "kind": "fb",
+  "archetype": "immersive",
+  "run": "1793272675",
+  "mode": "zoned",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793272675__fb__carousel_slide_03": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "run": "1793272675",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793272675__fb__carousel_slide_04": {
+  "kind": "fb",
+  "archetype": "comparison",
+  "run": "1793272675",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [
+   473
+  ],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793272675__fb__carousel_slide_05": {
+  "kind": "fb",
+  "archetype": "comparison",
+  "run": "1793272675",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 1152,
+  "band_top": 1152,
+  "hard_edge": [
+   473,
+   505
+  ],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1311,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 1
+  },
+  "band_record": null
+ },
+ "1793272675__fb__carousel_slide_06": {
+  "kind": "fb",
+  "archetype": "immersive",
+  "run": "1793272675",
+  "mode": "zoned",
+  "band_edge": 927,
+  "stack_top": 1152,
+  "band_top": 1152,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1311,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 1
+  },
+  "band_record": null
+ },
+ "1793272675__fb__carousel_slide_07": {
+  "kind": "fb",
+  "archetype": "debate",
+  "run": "1793272675",
+  "mode": "zoned",
+  "band_edge": 747,
+  "stack_top": 916,
+  "band_top": 916,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793272675__story__story_01_hook": {
+  "kind": "story",
+  "archetype": null,
+  "run": "1793272675",
+  "mode": "zoned",
+  "band_edge": 970,
+  "copy_budget": "withheld"
+ },
+ "1793272675__story__story_02_reveal": {
+  "kind": "story",
+  "archetype": null,
+  "run": "1793272675",
+  "mode": "zoned",
+  "band_edge": 812,
+  "copy_budget": "withheld"
+ },
+ "1793278143__carousel__carousel_slide_01": {
+  "kind": "carousel",
+  "archetype": "cover",
+  "run": "1793278143",
+  "mode": "zoned",
+  "band_edge": 900,
+  "stack_top": 946,
+  "band_top": 900,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793278143__carousel__carousel_slide_02": {
+  "kind": "carousel",
+  "archetype": "colossal_stat",
+  "run": "1793278143",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 928,
+  "band_top": 900,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793278143__carousel__carousel_slide_03": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "run": "1793278143",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793278143__carousel__carousel_slide_04": {
+  "kind": "carousel",
+  "archetype": "immersive",
+  "run": "1793278143",
+  "mode": "zoned",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793278143__carousel__carousel_slide_05": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "run": "1793278143",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793278143__carousel__carousel_slide_06": {
+  "kind": "carousel",
+  "archetype": "immersive",
+  "run": "1793278143",
+  "mode": "zoned",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793278143__carousel__carousel_slide_07": {
+  "kind": "carousel",
+  "archetype": "debate",
+  "run": "1793278143",
+  "mode": "zoned",
+  "band_edge": 900,
+  "stack_top": 942,
+  "band_top": 900,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793278143__fb__carousel_slide_01": {
+  "kind": "fb",
+  "archetype": "cover",
+  "run": "1793278143",
+  "mode": "zoned",
+  "band_edge": 927,
+  "stack_top": 946,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793278143__fb__carousel_slide_02": {
+  "kind": "fb",
+  "archetype": "colossal_stat",
+  "run": "1793278143",
+  "mode": "split",
+  "band_edge": 747,
+  "stack_top": 801,
+  "band_top": 747,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793278143__fb__carousel_slide_03": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "run": "1793278143",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793278143__fb__carousel_slide_04": {
+  "kind": "fb",
+  "archetype": "immersive",
+  "run": "1793278143",
+  "mode": "zoned",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793278143__fb__carousel_slide_05": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "run": "1793278143",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793278143__fb__carousel_slide_06": {
+  "kind": "fb",
+  "archetype": "immersive",
+  "run": "1793278143",
+  "mode": "zoned",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793278143__fb__carousel_slide_07": {
+  "kind": "fb",
+  "archetype": "debate",
+  "run": "1793278143",
+  "mode": "zoned",
+  "band_edge": 747,
+  "stack_top": 898,
+  "band_top": 898,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793278143__story__story_01_hook": {
+  "kind": "story",
+  "archetype": null,
+  "run": "1793278143",
+  "mode": "zoned",
+  "band_edge": 970,
+  "copy_budget": "withheld"
+ },
+ "1793278143__story__story_02_reveal": {
+  "kind": "story",
+  "archetype": null,
+  "run": "1793278143",
+  "mode": "zoned",
+  "band_edge": 812,
+  "copy_budget": "withheld"
+ },
+ "1793474843__carousel__carousel_slide_01": {
+  "kind": "carousel",
+  "archetype": "cover",
+  "run": "1793474843",
+  "mode": "zoned",
+  "band_edge": 900,
+  "stack_top": 1013,
+  "band_top": 1013,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793474843__carousel__carousel_slide_02": {
+  "kind": "carousel",
+  "archetype": "immersive",
+  "run": "1793474843",
+  "mode": "zoned",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793474843__carousel__carousel_slide_03": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "run": "1793474843",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793474843__carousel__carousel_slide_04": {
+  "kind": "carousel",
+  "archetype": "immersive",
+  "run": "1793474843",
+  "mode": "zoned",
+  "band_edge": 900,
+  "stack_top": 973,
+  "band_top": 973,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793474843__carousel__carousel_slide_05": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "run": "1793474843",
+  "mode": "split",
+  "band_edge": 1080,
+  "stack_top": 1152,
+  "band_top": 1152,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1311,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 1
+  },
+  "band_record": null
+ },
+ "1793474843__carousel__carousel_slide_06": {
+  "kind": "carousel",
+  "archetype": "colossal_stat",
+  "run": "1793474843",
+  "mode": "split",
+  "band_edge": 900,
+  "stack_top": 930,
+  "band_top": 900,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793474843__carousel__carousel_slide_07": {
+  "kind": "carousel",
+  "archetype": "debate",
+  "run": "1793474843",
+  "mode": "zoned",
+  "band_edge": 900,
+  "stack_top": 942,
+  "band_top": 900,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793474843__fb__carousel_slide_01": {
+  "kind": "fb",
+  "archetype": "cover",
+  "run": "1793474843",
+  "mode": "zoned",
+  "band_edge": 927,
+  "stack_top": 1013,
+  "band_top": 1013,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793474843__fb__carousel_slide_02": {
+  "kind": "fb",
+  "archetype": "immersive",
+  "run": "1793474843",
+  "mode": "zoned",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793474843__fb__carousel_slide_03": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "run": "1793474843",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793474843__fb__carousel_slide_04": {
+  "kind": "fb",
+  "archetype": "immersive",
+  "run": "1793474843",
+  "mode": "zoned",
+  "band_edge": 927,
+  "stack_top": 973,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1132,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 2
+  },
+  "band_record": null
+ },
+ "1793474843__fb__carousel_slide_05": {
+  "kind": "fb",
+  "archetype": "editorial_split",
+  "run": "1793474843",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 1152,
+  "band_top": 1152,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": {
+   "kicker": null,
+   "heading": 1311,
+   "heading_last": 1311,
+   "heading_frame": 2,
+   "heading_lines": 1
+  },
+  "band_record": null
+ },
+ "1793474843__fb__carousel_slide_06": {
+  "kind": "fb",
+  "archetype": "colossal_stat",
+  "run": "1793474843",
+  "mode": "split",
+  "band_edge": 927,
+  "stack_top": 930,
+  "band_top": 927,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793474843__fb__carousel_slide_07": {
+  "kind": "fb",
+  "archetype": "debate",
+  "run": "1793474843",
+  "mode": "zoned",
+  "band_edge": 747,
+  "stack_top": 898,
+  "band_top": 898,
+  "hard_edge": [],
+  "ink_band": 0,
+  "fallback": null,
+  "baselines": null,
+  "band_record": null
+ },
+ "1793474843__story__story_01_hook": {
+  "kind": "story",
+  "archetype": null,
+  "run": "1793474843",
+  "mode": "zoned",
+  "band_edge": 970,
+  "copy_budget": "withheld"
+ },
+ "1793474843__story__story_02_reveal": {
+  "kind": "story",
+  "archetype": null,
+  "run": "1793474843",
+  "mode": "zoned",
+  "band_edge": 812,
+  "copy_budget": "withheld"
+ },
+ "1795857682__story__story_01_hook": {
+  "kind": "story",
+  "archetype": null,
+  "run": "1795857682",
+  "mode": "zoned",
+  "band_edge": 970,
+  "copy_budget": "withheld"
+ },
+ "1795857682__story__story_02_reveal": {
+  "kind": "story",
+  "archetype": null,
+  "run": "1795857682",
+  "mode": "zoned",
+  "band_edge": 812,
+  "copy_budget": "withheld"
+ },
+ "1796046522__story__story_01_hook": {
+  "kind": "story",
+  "archetype": null,
+  "run": "1796046522",
+  "mode": "zoned",
+  "band_edge": 970,
+  "copy_budget": "withheld"
+ },
+ "1796046522__story__story_02_reveal": {
+  "kind": "story",
+  "archetype": null,
+  "run": "1796046522",
+  "mode": "zoned",
+  "band_edge": 812,
+  "copy_budget": "withheld"
+ }
+}

@@ -372,6 +372,10 @@ def test_thumbnail_qualifier_is_kerned_and_the_title_clears_the_dimension_word()
 
 
 def test_thumbnail_raises_a_lines_target_until_it_passes_the_feed_gate(monkeypatch) -> None:
+    # layout c8 (2026-12-01, lander ruling R2): this tests the full-bleed band path, which ships for a TRUSTED subject
+    # region clear of the stack; an untrusted photo is drawn in separated zones (tests/test_layout_c8_r2.py)
+    # round 9: the switch is gone; the shipped path draws full-bleed for a trusted subject box clear of the type
+    focus = {"focus_box": [0.72, 0.30, 0.95, 0.70], "sha256": "", "reviewed": "test", "source": "reviewed"}
     # A busy bright photo: the full-size plan alone measures under 4.5 at 246 px; the loop re-plans that line.
     # Freeze integration (lane B cycle 2's masthead fit ladder re-lays the lockup): noise 100-230 no longer fails the
     # first plan (figure 4.84, unit 4.63, title 5.45 at 246 px), so the generated noise is brighter, 140-255: the
@@ -380,7 +384,8 @@ def test_thumbnail_raises_a_lines_target_until_it_passes_the_feed_gate(monkeypat
     noise = Image.fromarray(rng.integers(140, 255, (1080, 1920, 3), dtype=np.uint8))
     monkeypatch.setattr(youtube_thumbnail, "SHADE_ALPHA", 0.0)
     meta = {}
-    youtube_thumbnail.render(noise, {"line1": "THE 25-MILE", "line2": "SAHARA EYE"}, meta=meta)
+    youtube_thumbnail.render(noise, {"line1": "THE 25-MILE", "line2": "SAHARA EYE"}, focus, meta=meta)
+    assert meta.get("zones", {}).get("mode") != "zoned"
     assert meta["downscale_ok"], meta["downscale_fails"]
     assert meta.get("feed_targets"), "the first plan already passed: the test photo is not hard enough"
     assert all(t <= youtube_thumbnail.FEED_TARGET_MAX for t in meta["feed_targets"].values())

@@ -5,7 +5,7 @@ Topic rotation and status tracking, backed by the SQLite database (src/db.py).
 """
 
 import logging
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any
 
 from .db import PipelineDatabase
 
@@ -15,12 +15,6 @@ log = logging.getLogger(__name__)
 class TopicEngine:
     def __init__(self, db: Optional[PipelineDatabase] = None):
         self.db = db or PipelineDatabase()
-
-    def load_bank(self) -> List[Dict[str, Any]]:
-        return self.db.list_all_topics()
-
-    def get_published_ids(self) -> set:
-        return {t["id"] for t in self.db.list_all_topics() if t["times_published"] > 0}
 
     def get_next_topic(self) -> Dict[str, Any]:
         return self.db.get_next_topic()
@@ -46,14 +40,14 @@ def authoritative_images(topic_id: str, assets_dir=None) -> int | None:
     """Distinct approved authoritative photos in a topic's pool: records of a reviewed credits.json whose file is
     there, judged Topic or Kept (src/image_review.tier: usable, safe, not a duplicate, or kept by the operator), with a
     licence and a source to credit; distinct by file and by archive title. None when the pool is not reviewed yet."""
-    import json
     from pathlib import Path
 
     from .config import ASSETS_DIR
     from .image_review import tier
     folder = Path(assets_dir or ASSETS_DIR) / topic_id
     try:
-        credits = json.loads((folder / "credits.json").read_text(encoding="utf-8"))
+        from .credits import pool_record
+        credits = pool_record(folder / "credits.json")
     except (OSError, ValueError):
         return None
     if not isinstance(credits, dict) or not credits.get("reviewed"):

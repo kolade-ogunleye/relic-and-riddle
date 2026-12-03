@@ -48,7 +48,6 @@ ELEVENLABS_UNREAD = ("ElevenLabs' plan could not be read (the subscription call 
 # GET /v1/user/subscription `status` (trialing, active, incomplete, past_due, free, free_disabled): only a
 # subscription that is active is a paid one. A trial, an unfinished or failed payment and the free states are not.
 ELEVENLABS_PAID_STATUSES = frozenset({"active"})
-PROVIDER_NAMES = {"elevenlabs": "ElevenLabs", "azure": "Azure Speech", "edge-tts": "edge-tts"}
 NOT_LICENSED = "voice not commercially licensed"
 GATE_OFF = "VOICE_REQUIRE_LICENSED=false: the voice licence gate is off"
 GATE_OFF_KEY = "voice-gate-off"                   # the Needs-you item a real process files at its start
@@ -203,9 +202,6 @@ def vendor_sentence(provider: Any) -> str:
         return f"The voice vendor's licence does not allow a commercial post: {vendor_reason(provider)}."
     return "The voice vendor's licence is unconfirmed: no commercial licence is recorded for this voice."
 
-
-def provider_name(provider: Any) -> str:
-    return PROVIDER_NAMES.get(_tier(provider), str(provider or "unknown"))
 
 
 def overclaim_flag(record: Mapping[str, Any] | None, short: bool = False) -> str:

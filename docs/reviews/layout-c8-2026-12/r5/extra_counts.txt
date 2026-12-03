@@ -1,0 +1,5 @@
+band tops {('carousel', '-'): [900, 1080], ('fb', '-'): [747, 927], ('story', 'copy_top'): [950, 1060]}
+fallbacks {}
+story copy inside safe box 12 of 12
+1793251266__fb__carousel_slide_06 {'base': {'m': 226944, 'c': 51211}, 'tip': {'m': 226944, 'c': 81062}}
+1793272675__carousel__carousel_slide_02 {'base': {'m': 12690, 'c': 121626}, 'tip': {'m': 0, 'c': 125438}}

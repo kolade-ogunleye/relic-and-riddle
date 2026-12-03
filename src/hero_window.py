@@ -405,11 +405,6 @@ def _fit_box(src: tuple[int, int], out: tuple[int, int], centering: tuple[float,
     return (x0, y0, x0 + cw, y0 + ch)
 
 
-def window_problems(window: Image.Image, detectors: Iterable[Detector] | None = None) -> list[Band]:
-    """The forbidden bands a delivered window (a crop as drawn) still contains: [] when it is clean."""
-    return forbidden(window, detectors)
-
-
 # ---- the subject box (freeze SYS batch 2, SYS-A-3; lane A ruling 2): the one subject source for overlay placement
 # (then-and-now markers, and any card, cover or callout that sets type over a photograph). The photo system knows a
 # subject only where it was REVIEWED (cover_design.reviewed_focus: a box bound to the photo's bytes) or where a

@@ -1,0 +1,91 @@
+{
+  "plan_sha256": "dc35c322cb360b2f2a61635ca8bc59f57fa246953f2c00b6fd9990b5a061728e",
+  "started_utc": "2026-11-07T13:08:35.543098+00:00",
+  "generation_calls": 0,
+  "status": "metadata-complete-generation-still-unverified",
+  "calls": [
+    {
+      "path": "user/subscription",
+      "status": "received",
+      "http_status": 200
+    },
+    {
+      "path": "voices/Lw3t0NVPjUgkx9YLkoH0",
+      "status": "received",
+      "http_status": 200
+    },
+    {
+      "path": "voices/1w3OV52WT559RUb0wB1h",
+      "status": "received",
+      "http_status": 200
+    },
+    {
+      "path": "voices/gU1DXju5uFxGMhSU2LRT",
+      "status": "received",
+      "http_status": 200
+    }
+  ],
+  "subscription": {
+    "tier": "creator",
+    "status": "active",
+    "character_count": 14679,
+    "character_limit": 121237,
+    "max_credit_limit_extension": 0,
+    "can_extend_character_limit": false,
+    "allowed_to_extend_character_limit": false,
+    "currency": "usd",
+    "billing_period": "monthly_period",
+    "character_refresh_period": "monthly_period",
+    "has_open_invoices": false,
+    "next_character_count_reset_unix": 1795167397,
+    "next_invoice": {
+      "amount_due_cents": 0,
+      "subtotal_cents": 2200,
+      "tax_cents": null
+    }
+  },
+  "voices": [
+    {
+      "voice_id": "Lw3t0NVPjUgkx9YLkoH0",
+      "category": "generated",
+      "available_for_tiers": [],
+      "high_quality_base_model_ids": [],
+      "settings": {
+        "stability": 0.5,
+        "similarity_boost": 0.75,
+        "style": 0.0,
+        "speed": 1.0,
+        "use_speaker_boost": true
+      },
+      "sharing_rate": null
+    },
+    {
+      "voice_id": "1w3OV52WT559RUb0wB1h",
+      "category": "generated",
+      "available_for_tiers": [],
+      "high_quality_base_model_ids": [],
+      "settings": {
+        "stability": 0.5,
+        "similarity_boost": 0.75,
+        "style": 0.0,
+        "speed": 1.0,
+        "use_speaker_boost": true
+      },
+      "sharing_rate": null
+    },
+    {
+      "voice_id": "gU1DXju5uFxGMhSU2LRT",
+      "category": "generated",
+      "available_for_tiers": [],
+      "high_quality_base_model_ids": [],
+      "settings": {
+        "stability": 0.5,
+        "similarity_boost": 0.75,
+        "style": 0.0,
+        "speed": 1.0,
+        "use_speaker_boost": true
+      },
+      "sharing_rate": null
+    }
+  ]
+}

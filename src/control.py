@@ -163,6 +163,7 @@ SendPhoto = Callable[[Path, str, Optional[list]], bool]
 from .telegram_ui import HOME
 from .telegram_ui import hourglass  # 🏠 Dashboard, the one home button of every screen (2026-10-25 overhaul)
 from .local_time import show as show_time
+from . import host_state
 
 
 def running_job(db, resource: str):
@@ -221,7 +222,7 @@ STATUS_WORDS = {
 def _fetched_sets(assets_dir: Path) -> List[Path]:
     root = assets_dir.resolve()
     return sorted(d for d in assets_dir.iterdir() if d.is_dir() and d.resolve().parent == root
-                  and (d / CREDITS_FILE).exists()) if assets_dir.is_dir() else []
+                  and host_state.exists(d / CREDITS_FILE)) if assets_dir.is_dir() else []   # QF-111
 
 
 def _resolve_topic_dir(ref: str, assets_dir: Path, db: Optional[PipelineDatabase] = None) -> Path:
@@ -236,7 +237,7 @@ def _resolve_topic_dir(ref: str, assets_dir: Path, db: Optional[PipelineDatabase
             raise ValueError("Unknown topic number")
         ref = topics[int(ref)-1]["id"]
         candidate = assets_dir / ref
-        if candidate.resolve().parent != assets_dir.resolve() or not (candidate / CREDITS_FILE).is_file():
+        if candidate.resolve().parent != assets_dir.resolve() or not host_state.exists(candidate / CREDITS_FILE):
             raise ValueError("This topic has no fetched images; open /photos to fetch or upload")
         return candidate
     matches = [d for d in _fetched_sets(assets_dir) if d.name.lower() == ref.lower()
@@ -323,7 +324,8 @@ def _add_topic_to_bank(db: PipelineDatabase, title: str, u_site=None,
         context_facts=new_topic["key_facts"],
         unesco_context=unesco_desc,
     )
-    queries = json.loads(topic_proposer.QUERIES.read_text(encoding="utf-8"))
+    from .topic_store import read_queries
+    queries = read_queries(topic_proposer.QUERIES)   # with this host's own topics' searches (QF-111)
     queries[topic_id] = {
         "queries": decomp["queries"],
         "keywords": decomp["keywords"],
@@ -638,22 +640,6 @@ def clip_words(text: str, limit: int) -> str:
     return (cut or text[:limit - 1]) + "…"
 
 
-def button_run_name(db, run_id: str, limit: int = 26) -> str:
-    """A run named so that it fits on a button whole: its place (or a short title) and its time, which tells
-    two runs of one topic apart. The full label was cut to '"The Antikythera…' (operator, 2026-10-25)."""
-    run = db.get_run(run_id) or {}
-    topic = db.get_topic_by_id(run.get("topic_id", "")) or {}
-    name = (topic.get("location") or {}).get("name") or (run.get("script_payload") or {}).get("title") \
-        or topic.get("title") or run_id
-    when = ""
-    try:
-        from .local_time import local
-        when = local(run["created_at"]).strftime("%H:%M")
-    except (KeyError, TypeError, ValueError):
-        pass
-    return clip_words(name.strip('"'), limit - (len(when) + 1 if when else 0)) + (f" {when}" if when else "")
-
-
 def _sentence(text: str) -> str:
     """Capitalised as a sentence start ("… unconfigured. real runs stop" read as a typo)."""
     return text[:1].upper() + text[1:] if text else text
@@ -773,7 +759,7 @@ _count_shown = False   # a caller was told "counting": the listeners are called 
 
 
 def _ready_key(t: dict[str, Any]) -> tuple[str, float]:
-    credits = ASSETS_DIR / t["id"] / "credits.json"
+    credits = host_state.current(ASSETS_DIR / t["id"] / "credits.json")   # this host's copy (QF-111)
     return str(credits), (credits.stat().st_mtime if credits.is_file() else -1.0)
 
 
@@ -908,7 +894,7 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
         lines.append(f"   ◦ {e(db.run_label(p['run_id']))}")
     if len(pending) > 3:  # every capped list says so (review, 2026-10-25: 6 waiting, 3 listed)
         lines.append(f"   <i>…and {len(pending) - 3} more in Reviews</i>")
-    upcoming = db.list_scheduled_posts(("pending", "waiting"))
+    upcoming = db.list_scheduled_posts(("pending", "waiting", "posting"))   # QF-69b: an upload in flight still counts
     if upcoming:
         from .post_schedule import fmt
         from .posting_view import carousel_outlook, spacing_wait, spacing_words
@@ -919,7 +905,7 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
         for p in upcoming[:6]:
             slot = plan.get(p["id"]) if not p["due_at"] else None   # a carousel's real slot, as Posting shows it
             wait = spacing_wait(db, p, outlook=outlook) if not p["due_at"] else None   # QF-73: a wait says so
-            when = fmt(datetime.fromisoformat(p["due_at"])) if p["due_at"] else (
+            when = "posting now" if p["status"] == "posting" else fmt(datetime.fromisoformat(p["due_at"])) if p["due_at"] else (
                 spacing_words(wait, slot) if wait else fmt(slot) if slot else "after its Reel")
             lines.append(f"   ◦ {names.get(p['kind'], p['kind'])} {e(when)} — {e(db.run_label(p['run_id']))}")
         if len(upcoming) > 6:
@@ -1602,7 +1588,7 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
 
 
 POST_ICON = {"pending": "🗓", "waiting": "⏳", "published": "✅", "failed": "❌", "unknown": "❓", "cancelled": "⏹",
-             "blocked": "⛔"}
+             "blocked": "⛔", "posting": "📤"}
 POST_NAME = {"reel": "Reel", "story": "Stories", "carousel": "Carousel"}
 
 
@@ -1654,7 +1640,7 @@ def _episode_bookings(db: PipelineDatabase) -> List[Tuple[str, List[Dict[str, An
     """Every run with bookings, those with something still to post first (soonest first), then the rest
     (newest first); each run's bookings in posting order: Reel, Stories, carousel."""
     every = db.list_scheduled_posts(("pending", "waiting", "published", "failed", "unknown", "cancelled", "expired",
-                                     "blocked"))
+                                     "blocked", "posting"))
     runs: Dict[str, List[Dict[str, Any]]] = {}
     for p in every:
         runs.setdefault(p["run_id"], []).append(p)
@@ -1839,7 +1825,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     lines.append(queue_line(len(queued), ready))
     if next_t:
         lines.append(f"➡️ Next up: <b>{e(next_t['title'])}</b>")
-    booked = db.list_scheduled_posts(("pending", "waiting"))
+    booked = db.list_scheduled_posts(("pending", "waiting", "posting"))   # QF-69b: an upload in flight still waits
     lines.append("🗓 Posting: " + e(next_slot_line(db, booked)))
     lines += ["", "<b>This month</b>", spend_summary(db).replace("💳 This month · ", "💳 ")]
     lines += ["", "<b>Last 7 days</b>", health_line(db).replace("Last 7 days · ", "").replace(" · median", "\n⏱ median")]
@@ -3083,7 +3069,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             args = topic["id"]
             summary = ""
             t_dir = _resolve_topic_dir(args, assets_dir, db=db)
-            if (t_dir / "credits.json").is_file():  # where the set stands (operator, 2026-10-25)
+            if host_state.exists(t_dir / "credits.json"):  # where the set stands (operator, 2026-10-25)
                 summary = "\n\n" + "\n".join(review_caption(t_dir, title=(db.get_topic_by_id(t_dir.name) or {}).get("title")).split("\n")[2:]).strip()
             return (f"🖼 <b>{html.escape(topic['title'])}</b>{summary}\n\nFetch licensed photos, upload your own with guided prompts, or review this set. New images need human review.",
                     [[job_button(db, f"fetchimages:{args}", "🔎 Fetch more"), {"text": "📎 Upload my image", "callback_data": f"upload:{args}"}],
@@ -3284,7 +3270,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if not run_id:
                 text, buttons = posting_panel(db)
                 return f"🗓 There is no episode {html.escape(number or '?')} on Posting.\n\n" + text, buttons + [[HOME]]
-            posts = db.list_scheduled_posts(("pending", "waiting", "failed", "unknown"), run_id=run_id)
+            posts = db.list_scheduled_posts(("pending", "waiting", "failed", "unknown", "posting"), run_id=run_id)
             reel = next((p for p in posts if p["kind"] == "reel" and p["status"] == "pending"), None)
             if verb == "now":
                 return handle("postnowask", db.run_key(run_id))
@@ -3296,7 +3282,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 failed_reel = next((p for p in posts if p["kind"] == "reel" and p["status"] in ("failed", "unknown")), None)
                 if failed_reel:
                     return handle("retryreel", db.run_key(run_id))
-                other = next((p for p in posts if p["kind"] != "reel" and p["status"] in ("failed", "unknown")), None)
+                # A failed or unknown booking first; one being posted only when nothing else is (RETRY_BUSY then).
+                other = next((p for p in posts if p["kind"] != "reel" and p["status"] in ("failed", "unknown")), None)\
+                    or next((p for p in posts if p["kind"] != "reel" and p["status"] == "posting"), None)
                 if other:
                     return handle("retrypost", str(other["id"]))
             text, buttons = posting_episode(db, run_id)
@@ -3311,7 +3299,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             try:
                 post_id = int(args.strip())
                 run_of = next((p["run_id"] for p in db.list_scheduled_posts(
-                    ("pending", "waiting", "published", "failed", "unknown", "cancelled", "expired", "blocked"))
+                    ("pending", "waiting", "published", "failed", "unknown", "cancelled", "expired", "blocked", "posting"))
                 if p["id"] == post_id), None)
                 result = action(post_id)
             except ValueError:
@@ -3432,7 +3420,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             ask = None
             note = ""
             if command == "filmfind":
-                specs = json.loads((config.TOPICS_DIR / "image_queries.json").read_text(encoding="utf-8"))
+                from .topic_store import read_queries
+                specs = read_queries(config.TOPICS_DIR / "image_queries.json")   # with this host's own (QF-111)
                 spec = specs.get(topic["id"]) or {"queries": [topic["title"]], "keywords": [topic["title"]]}
                 found = archive_film.find(topic, spec, assets_dir)
                 ask = found["ask"]

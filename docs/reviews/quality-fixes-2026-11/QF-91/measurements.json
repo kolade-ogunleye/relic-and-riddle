@@ -1,0 +1,11 @@
+{
+  "collected": 12980,
+  "readme_count": 12980,
+  "readme_count_equals_collected": true,
+  "ci_checks_readme_count": true,
+  "project_md_exists": true,
+  "src_modules": 183,
+  "modules_indexed": 183,
+  "stale_lines": [],
+  "acceptance": true
+}

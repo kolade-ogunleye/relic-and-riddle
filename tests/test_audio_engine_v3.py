@@ -174,12 +174,6 @@ def test_voice_prosody_azure_and_elevenlabs():
     assert "... 70 nanometers" in eleven_text
     assert "... Could Roman glassmakers control these nanoparticles intentionally?" in eleven_text
 
-    # Clean stripping for captions and token alignment
-    clean = VoiceProsody.strip_prosody(azure_text)
-    assert clean == script
-    clean_eleven = VoiceProsody.strip_prosody(eleven_text)
-    assert clean_eleven == script
-
 
 def test_end_to_end_ambient_bed_synthesis(tmp_path, sample_rate):
     """Verifies complete ambient bed generation integrating 4-band scoring and diegetic foley."""

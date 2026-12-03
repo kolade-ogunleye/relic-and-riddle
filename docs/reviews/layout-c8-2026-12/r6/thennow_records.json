@@ -1,0 +1,782 @@
+{
+ "thennow__roman_self_healing_concrete__916": {
+  "side": {
+   "rule": "calmest documented place per panel (ground_detail on the photographs; SIDE_MARGIN; the system's reference geometry)",
+   "candidates": [
+    "left",
+    "centre:294",
+    "centre:341",
+    "centre:388",
+    "centre:434",
+    "centre:480",
+    "centre:527",
+    "centre:574",
+    "centre:620",
+    "centre:666",
+    "right"
+   ],
+   "drawn_at": {
+    "left": "left",
+    "centre:294": "centre:294",
+    "centre:341": "centre:341",
+    "centre:388": "centre:388",
+    "centre:434": "centre:434",
+    "centre:480": "centre:480",
+    "centre:527": "centre:527",
+    "centre:574": "centre:574",
+    "centre:620": "centre:620",
+    "centre:666": "centre:666",
+    "right": "right"
+   },
+   "then": {
+    "side": "left",
+    "drawn_at": "left",
+    "detail": {
+     "left": 7.8075,
+     "centre:294": 8.0319,
+     "centre:341": 8.4935,
+     "centre:388": 9.1362,
+     "centre:434": 9.5231,
+     "centre:480": 9.6962,
+     "centre:527": 9.5895,
+     "centre:574": 9.437,
+     "centre:620": 9.0351,
+     "centre:666": 8.4076,
+     "right": 8.0383
+    },
+    "tier": {
+     "tier": "held",
+     "contrast": 7.865
+    }
+   },
+   "now": {
+    "side": "left",
+    "drawn_at": "left",
+    "detail": {
+     "left": 7.2852,
+     "centre:294": 8.0628,
+     "centre:341": 9.0927,
+     "centre:388": 10.205,
+     "centre:434": 11.2831,
+     "centre:480": 12.2418,
+     "centre:527": 12.897,
+     "centre:574": 12.9123,
+     "centre:620": 12.4291,
+     "centre:666": 11.5447,
+     "right": 10.8343
+    },
+    "tier": {
+     "tier": "held",
+     "contrast": 7.78
+    }
+   }
+  },
+  "groups": {
+   "then": [
+    141,
+    316,
+    400,
+    508
+   ],
+   "now": [
+    141,
+    850,
+    396,
+    1042
+   ]
+  },
+  "layout_record": {
+   "canvas": [
+    1080,
+    1920
+   ],
+   "subject_box": [
+    162.0,
+    92.2,
+    918.0,
+    675.8
+   ],
+   "subject_source": "central",
+   "subject_confidence": 0.0,
+   "text_boxes": [
+    [
+     141.0,
+     316.0,
+     400.0,
+     508.0
+    ]
+   ],
+   "plate_boxes": [],
+   "face_boxes": [],
+   "photo": {
+    "file": "then_now_pane",
+    "out_box": [
+     0.0,
+     0.0,
+     1080.0,
+     768.0
+    ],
+    "crop": [
+     0,
+     0,
+     1,
+     1
+    ],
+    "ground": "then_now_pane"
+   },
+   "covered_share": 0.1036,
+   "pane": "then",
+   "panes": {
+    "then": {
+     "canvas": [
+      1080,
+      1920
+     ],
+     "subject_box": [
+      162.0,
+      92.2,
+      918.0,
+      675.8
+     ],
+     "subject_source": "central",
+     "subject_confidence": 0.0,
+     "text_boxes": [
+      [
+       141.0,
+       316.0,
+       400.0,
+       508.0
+      ]
+     ],
+     "plate_boxes": [],
+     "face_boxes": [],
+     "photo": {
+      "file": "then_now_pane",
+      "out_box": [
+       0.0,
+       0.0,
+       1080.0,
+       768.0
+      ],
+      "crop": [
+       0,
+       0,
+       1,
+       1
+      ],
+      "ground": "then_now_pane"
+     },
+     "covered_share": 0.1036
+    },
+    "now": {
+     "canvas": [
+      1080,
+      1920
+     ],
+     "subject_box": [
+      162.0,
+      906.2,
+      918.0,
+      1781.8
+     ],
+     "subject_source": "central",
+     "subject_confidence": 0.0,
+     "text_boxes": [
+      [
+       141.0,
+       850.0,
+       396.0,
+       1042.0
+      ]
+     ],
+     "plate_boxes": [],
+     "face_boxes": [],
+     "photo": {
+      "file": "then_now_pane",
+      "out_box": [
+       0.0,
+       768.0,
+       1080.0,
+       1920.0
+      ],
+      "crop": [
+       0,
+       0,
+       1,
+       1
+      ],
+      "ground": "then_now_pane"
+     },
+     "covered_share": 0.048
+    }
+   }
+  }
+ },
+ "thennow__roman_self_healing_concrete__169": {
+  "side": {
+   "rule": "calmest documented place per panel (ground_detail on the photographs; SIDE_MARGIN; the system's reference geometry)",
+   "candidates": [
+    "inner",
+    "outer"
+   ],
+   "drawn_at": {
+    "inner": "inner",
+    "outer": "outer"
+   },
+   "then": {
+    "side": "outer",
+    "drawn_at": "outer",
+    "detail": {
+     "inner": 9.8456,
+     "outer": 8.1204
+    },
+    "tier": {
+     "tier": "held",
+     "contrast": 7.78
+    }
+   },
+   "now": {
+    "side": "outer",
+    "drawn_at": "outer",
+    "detail": {
+     "inner": 18.6175,
+     "outer": 2.0705
+    },
+    "tier": {
+     "tier": "held",
+     "contrast": 8.002
+    }
+   }
+  },
+  "groups": {
+   "then": [
+    139,
+    155,
+    369,
+    333
+   ],
+   "now": [
+    1554,
+    155,
+    1780,
+    335
+   ]
+  },
+  "layout_record": {
+   "canvas": [
+    1920,
+    1080
+   ],
+   "subject_box": [
+    144.0,
+    129.6,
+    816.0,
+    950.4
+   ],
+   "subject_source": "central",
+   "subject_confidence": 0.0,
+   "text_boxes": [
+    [
+     139.0,
+     155.0,
+     369.0,
+     333.0
+    ]
+   ],
+   "plate_boxes": [],
+   "face_boxes": [],
+   "photo": {
+    "file": "then_now_pane",
+    "out_box": [
+     0.0,
+     0.0,
+     960.0,
+     1080.0
+    ],
+    "crop": [
+     0,
+     0,
+     1,
+     1
+    ],
+    "ground": "then_now_pane"
+   },
+   "covered_share": 0.0726,
+   "pane": "then",
+   "panes": {
+    "then": {
+     "canvas": [
+      1920,
+      1080
+     ],
+     "subject_box": [
+      144.0,
+      129.6,
+      816.0,
+      950.4
+     ],
+     "subject_source": "central",
+     "subject_confidence": 0.0,
+     "text_boxes": [
+      [
+       139.0,
+       155.0,
+       369.0,
+       333.0
+      ]
+     ],
+     "plate_boxes": [],
+     "face_boxes": [],
+     "photo": {
+      "file": "then_now_pane",
+      "out_box": [
+       0.0,
+       0.0,
+       960.0,
+       1080.0
+      ],
+      "crop": [
+       0,
+       0,
+       1,
+       1
+      ],
+      "ground": "then_now_pane"
+     },
+     "covered_share": 0.0726
+    },
+    "now": {
+     "canvas": [
+      1920,
+      1080
+     ],
+     "subject_box": [
+      1104.0,
+      129.6,
+      1776.0,
+      950.4
+     ],
+     "subject_source": "central",
+     "subject_confidence": 0.0,
+     "text_boxes": [
+      [
+       1554.0,
+       155.0,
+       1780.0,
+       335.0
+      ]
+     ],
+     "plate_boxes": [],
+     "face_boxes": [],
+     "photo": {
+      "file": "then_now_pane",
+      "out_box": [
+       960.0,
+       0.0,
+       1920.0,
+       1080.0
+      ],
+      "crop": [
+       0,
+       0,
+       1,
+       1
+      ],
+      "ground": "then_now_pane"
+     },
+     "covered_share": 0.0724
+    }
+   }
+  }
+ },
+ "thennow__singing_colossi_of_memnon__916": {
+  "side": {
+   "rule": "calmest documented place per panel (ground_detail on the photographs; SIDE_MARGIN; the system's reference geometry)",
+   "candidates": [
+    "left",
+    "centre:294",
+    "centre:341",
+    "centre:387",
+    "centre:434",
+    "centre:480",
+    "centre:527",
+    "centre:574",
+    "centre:620",
+    "centre:667",
+    "right"
+   ],
+   "drawn_at": {
+    "left": "left",
+    "centre:294": "centre:294",
+    "centre:341": "centre:341",
+    "centre:387": "centre:387",
+    "centre:434": "centre:434",
+    "centre:480": "centre:480",
+    "centre:527": "centre:527",
+    "centre:574": "centre:574",
+    "centre:620": "centre:620",
+    "centre:667": "centre:667",
+    "right": "right"
+   },
+   "then": {
+    "side": "left",
+    "drawn_at": "left",
+    "detail": {
+     "left": 2.2926,
+     "centre:294": 2.89,
+     "centre:341": 4.0095,
+     "centre:387": 4.5591,
+     "centre:434": 5.0138,
+     "centre:480": 5.4117,
+     "centre:527": 4.7272,
+     "centre:574": 3.9784,
+     "centre:620": 2.9309,
+     "centre:667": 2.3526,
+     "right": 2.0712
+    },
+    "tier": {
+     "tier": "held",
+     "contrast": 8.002
+    }
+   },
+   "now": {
+    "side": "centre:527",
+    "drawn_at": "centre:527",
+    "detail": {
+     "left": 8.4435,
+     "centre:294": 7.6297,
+     "centre:341": 6.318,
+     "centre:387": 4.8186,
+     "centre:434": 2.5248,
+     "centre:480": 1.1891,
+     "centre:527": 1.0542,
+     "centre:574": 1.0585,
+     "centre:620": 1.066,
+     "centre:667": 1.0676,
+     "right": 1.0745
+    },
+    "tier": {
+     "tier": "held",
+     "contrast": 9.017
+    }
+   }
+  },
+  "groups": {
+   "then": [
+    141,
+    316,
+    399,
+    508
+   ],
+   "now": [
+    411,
+    850,
+    644,
+    1042
+   ]
+  },
+  "layout_record": {
+   "canvas": [
+    1080,
+    1920
+   ],
+   "subject_box": [
+    162.0,
+    92.2,
+    918.0,
+    675.8
+   ],
+   "subject_source": "central",
+   "subject_confidence": 0.0,
+   "text_boxes": [
+    [
+     141.0,
+     316.0,
+     399.0,
+     508.0
+    ]
+   ],
+   "plate_boxes": [],
+   "face_boxes": [],
+   "photo": {
+    "file": "then_now_pane",
+    "out_box": [
+     0.0,
+     0.0,
+     1080.0,
+     768.0
+    ],
+    "crop": [
+     0,
+     0,
+     1,
+     1
+    ],
+    "ground": "then_now_pane"
+   },
+   "covered_share": 0.1031,
+   "pane": "then",
+   "panes": {
+    "then": {
+     "canvas": [
+      1080,
+      1920
+     ],
+     "subject_box": [
+      162.0,
+      92.2,
+      918.0,
+      675.8
+     ],
+     "subject_source": "central",
+     "subject_confidence": 0.0,
+     "text_boxes": [
+      [
+       141.0,
+       316.0,
+       399.0,
+       508.0
+      ]
+     ],
+     "plate_boxes": [],
+     "face_boxes": [],
+     "photo": {
+      "file": "then_now_pane",
+      "out_box": [
+       0.0,
+       0.0,
+       1080.0,
+       768.0
+      ],
+      "crop": [
+       0,
+       0,
+       1,
+       1
+      ],
+      "ground": "then_now_pane"
+     },
+     "covered_share": 0.1031
+    },
+    "now": {
+     "canvas": [
+      1080,
+      1920
+     ],
+     "subject_box": [
+      162.0,
+      906.2,
+      918.0,
+      1781.8
+     ],
+     "subject_source": "central",
+     "subject_confidence": 0.0,
+     "text_boxes": [
+      [
+       411.0,
+       850.0,
+       644.0,
+       1042.0
+      ]
+     ],
+     "plate_boxes": [],
+     "face_boxes": [],
+     "photo": {
+      "file": "then_now_pane",
+      "out_box": [
+       0.0,
+       768.0,
+       1080.0,
+       1920.0
+      ],
+      "crop": [
+       0,
+       0,
+       1,
+       1
+      ],
+      "ground": "then_now_pane"
+     },
+     "covered_share": 0.0478
+    }
+   }
+  }
+ },
+ "thennow__singing_colossi_of_memnon__169": {
+  "side": {
+   "rule": "calmest documented place per panel (ground_detail on the photographs; SIDE_MARGIN; the system's reference geometry)",
+   "candidates": [
+    "inner",
+    "outer"
+   ],
+   "drawn_at": {
+    "inner": "inner",
+    "outer": "outer"
+   },
+   "then": {
+    "side": "inner",
+    "drawn_at": "inner",
+    "detail": {
+     "inner": 0.36,
+     "outer": 0.415
+    },
+    "tier": {
+     "tier": "held",
+     "contrast": 7.994
+    }
+   },
+   "now": {
+    "side": "inner",
+    "drawn_at": "inner",
+    "detail": {
+     "inner": 1.0344,
+     "outer": 1.0152
+    },
+    "tier": {
+     "tier": "held",
+     "contrast": 8.868
+    }
+   }
+  },
+  "groups": {
+   "then": [
+    680,
+    155,
+    910,
+    333
+   ],
+   "now": [
+    1010,
+    155,
+    1217,
+    335
+   ]
+  },
+  "layout_record": {
+   "canvas": [
+    1920,
+    1080
+   ],
+   "subject_box": [
+    144.0,
+    129.6,
+    816.0,
+    950.4
+   ],
+   "subject_source": "central",
+   "subject_confidence": 0.0,
+   "text_boxes": [
+    [
+     680.0,
+     155.0,
+     910.0,
+     333.0
+    ]
+   ],
+   "plate_boxes": [],
+   "face_boxes": [],
+   "photo": {
+    "file": "then_now_pane",
+    "out_box": [
+     0.0,
+     0.0,
+     960.0,
+     1080.0
+    ],
+    "crop": [
+     0,
+     0,
+     1,
+     1
+    ],
+    "ground": "then_now_pane"
+   },
+   "covered_share": 0.0439,
+   "pane": "then",
+   "panes": {
+    "then": {
+     "canvas": [
+      1920,
+      1080
+     ],
+     "subject_box": [
+      144.0,
+      129.6,
+      816.0,
+      950.4
+     ],
+     "subject_source": "central",
+     "subject_confidence": 0.0,
+     "text_boxes": [
+      [
+       680.0,
+       155.0,
+       910.0,
+       333.0
+      ]
+     ],
+     "plate_boxes": [],
+     "face_boxes": [],
+     "photo": {
+      "file": "then_now_pane",
+      "out_box": [
+       0.0,
+       0.0,
+       960.0,
+       1080.0
+      ],
+      "crop": [
+       0,
+       0,
+       1,
+       1
+      ],
+      "ground": "then_now_pane"
+     },
+     "covered_share": 0.0439
+    },
+    "now": {
+     "canvas": [
+      1920,
+      1080
+     ],
+     "subject_box": [
+      1104.0,
+      129.6,
+      1776.0,
+      950.4
+     ],
+     "subject_source": "central",
+     "subject_confidence": 0.0,
+     "text_boxes": [
+      [
+       1010.0,
+       155.0,
+       1217.0,
+       335.0
+      ]
+     ],
+     "plate_boxes": [],
+     "face_boxes": [],
+     "photo": {
+      "file": "then_now_pane",
+      "out_box": [
+       960.0,
+       0.0,
+       1920.0,
+       1080.0
+      ],
+      "crop": [
+       0,
+       0,
+       1,
+       1
+      ],
+      "ground": "then_now_pane"
+     },
+     "covered_share": 0.0369
+    }
+   }
+  }
+ }
+}

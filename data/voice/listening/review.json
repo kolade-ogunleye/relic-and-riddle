@@ -1,0 +1,201 @@
+{
+  "schema": "qf78-listening-v1",
+  "completed_utc": "2026-11-07T13:31:21.432Z",
+  "plan_sha256": "dc35c322cb360b2f2a61635ca8bc59f57fa246953f2c00b6fd9990b5a061728e",
+  "profile_sha256": "6af1b45af1ffb4cf8e010042cceeb3dc29d8671ab7669bff70d96697d503db3c",
+  "clips": [
+    {
+      "id": "S1-A",
+      "script": "S1",
+      "candidate": "A",
+      "audio_sha256": "29b4c1c0eaf748586f5ddc8dcb529b08dc1bff11368a70d10e1147da13927791",
+      "file": "audio/S1-A.mp3",
+      "text_sha256": "cf7f15d065f70a889216365770d9ed432e7516a0ac3289586505a8812fa5cf6a",
+      "validation": {
+        "codec": "mp3",
+        "sample_rate": 44100,
+        "channels": 1,
+        "duration_seconds": 31.44,
+        "bit_rate": 192000
+      },
+      "scores": {
+        "warmth": 3,
+        "pace": 4,
+        "pronunciation": 4
+      },
+      "observations": "Not very natural"
+    },
+    {
+      "id": "S1-C",
+      "script": "S1",
+      "candidate": "C",
+      "audio_sha256": "973728897bcae839e5e267841138d1958790fa885961f8bc258c7d7791e086fa",
+      "file": "audio/S1-C.mp3",
+      "text_sha256": "cf7f15d065f70a889216365770d9ed432e7516a0ac3289586505a8812fa5cf6a",
+      "validation": {
+        "codec": "mp3",
+        "sample_rate": 44100,
+        "channels": 1,
+        "duration_seconds": 30.16,
+        "bit_rate": 192000
+      },
+      "scores": {
+        "warmth": 4,
+        "pace": 4,
+        "pronunciation": 4
+      },
+      "observations": "Natural"
+    },
+    {
+      "id": "S1-B",
+      "script": "S1",
+      "candidate": "B",
+      "audio_sha256": "c50a632748ec6e933edbab153aa7a673e0d4cbf2c7ec3e838152bdab419ab404",
+      "file": "audio/S1-B.mp3",
+      "text_sha256": "cf7f15d065f70a889216365770d9ed432e7516a0ac3289586505a8812fa5cf6a",
+      "validation": {
+        "codec": "mp3",
+        "sample_rate": 44100,
+        "channels": 1,
+        "duration_seconds": 30.16,
+        "bit_rate": 192000
+      },
+      "scores": {
+        "warmth": 4,
+        "pace": 4,
+        "pronunciation": 4
+      },
+      "observations": "Natural"
+    },
+    {
+      "id": "S2-C",
+      "script": "S2",
+      "candidate": "C",
+      "audio_sha256": "baa2a3f759e94e7169a73c2c9b63848eb350bc2dfcb6dc07a7347ddb18ef1d0d",
+      "file": "audio/S2-C.mp3",
+      "text_sha256": "ccd86a1b9ecf8154dabb5c11b2cc34f143c8f33e4bec04ba3c88796f695cf3e6",
+      "validation": {
+        "codec": "mp3",
+        "sample_rate": 44100,
+        "channels": 1,
+        "duration_seconds": 38.24,
+        "bit_rate": 192000
+      },
+      "scores": {
+        "warmth": 4,
+        "pace": 4,
+        "pronunciation": 4
+      },
+      "observations": "Natural"
+    },
+    {
+      "id": "S2-B",
+      "script": "S2",
+      "candidate": "B",
+      "audio_sha256": "7ee6a5bbcaf6c7800738e08b72995697bd42d942f3b126dbe320e3569ccfe36c",
+      "file": "audio/S2-B.mp3",
+      "text_sha256": "ccd86a1b9ecf8154dabb5c11b2cc34f143c8f33e4bec04ba3c88796f695cf3e6",
+      "validation": {
+        "codec": "mp3",
+        "sample_rate": 44100,
+        "channels": 1,
+        "duration_seconds": 37.68,
+        "bit_rate": 192000
+      },
+      "scores": {
+        "warmth": 5,
+        "pace": 5,
+        "pronunciation": 5
+      },
+      "observations": "Natural"
+    },
+    {
+      "id": "S2-A",
+      "script": "S2",
+      "candidate": "A",
+      "audio_sha256": "d0fc3ed1fe7e47c45331558077328ad1e35b85dbf0b360edc20655c0e2e586df",
+      "file": "audio/S2-A.mp3",
+      "text_sha256": "ccd86a1b9ecf8154dabb5c11b2cc34f143c8f33e4bec04ba3c88796f695cf3e6",
+      "validation": {
+        "codec": "mp3",
+        "sample_rate": 44100,
+        "channels": 1,
+        "duration_seconds": 38.32,
+        "bit_rate": 192000
+      },
+      "scores": {
+        "warmth": 4,
+        "pace": 4,
+        "pronunciation": 4
+      },
+      "observations": "Not so natural"
+    },
+    {
+      "id": "S3-A",
+      "script": "S3",
+      "candidate": "A",
+      "audio_sha256": "ff840e338f1131efd76acd00fe46164ea9ed62624dd21156c6ce2f9ad0ba2cff",
+      "file": "audio/S3-A.mp3",
+      "text_sha256": "f79ab006730d8d91d6f7380e29db3710f19bd6eaa469065e1e69eab87eb392c8",
+      "validation": {
+        "codec": "mp3",
+        "sample_rate": 44100,
+        "channels": 1,
+        "duration_seconds": 39.76,
+        "bit_rate": 192000
+      },
+      "scores": {
+        "warmth": 4,
+        "pace": 5,
+        "pronunciation": 5
+      },
+      "observations": "Not so natural"
+    },
+    {
+      "id": "S3-C",
+      "script": "S3",
+      "candidate": "C",
+      "audio_sha256": "629e8b32ca4653b2e59bc536594f0078777fbdd34292202f9ec3f38ffac93728",
+      "file": "audio/S3-C.mp3",
+      "text_sha256": "f79ab006730d8d91d6f7380e29db3710f19bd6eaa469065e1e69eab87eb392c8",
+      "validation": {
+        "codec": "mp3",
+        "sample_rate": 44100,
+        "channels": 1,
+        "duration_seconds": 38.8,
+        "bit_rate": 192000
+      },
+      "scores": {
+        "warmth": 5,
+        "pace": 5,
+        "pronunciation": 5
+      },
+      "observations": "Natural"
+    },
+    {
+      "id": "S3-B",
+      "script": "S3",
+      "candidate": "B",
+      "audio_sha256": "797efa888bc1dea28fabd5ce2a781626acd77ffb58e8d9e82f151c38ce5d20e5",
+      "file": "audio/S3-B.mp3",
+      "text_sha256": "f79ab006730d8d91d6f7380e29db3710f19bd6eaa469065e1e69eab87eb392c8",
+      "validation": {
+        "codec": "mp3",
+        "sample_rate": 44100,
+        "channels": 1,
+        "duration_seconds": 39.76,
+        "bit_rate": 192000
+      },
+      "scores": {
+        "warmth": 5,
+        "pace": 5,
+        "pronunciation": 5
+      },
+      "observations": "Natural"
+    }
+  ],
+  "preferred_candidate": "B",
+  "narrator_approved": true,
+  "approved_sample_sha256": "e2495a5f20cc8b2099b3add19203848fb76be851848a64f69ba7b2ece810698f",
+  "selection_reasons": "Beyond its warmth, pace, and pronunciation strength, it also strikes a good balance between a documentary voice and accent that probably appeals to native English speakers."
+}

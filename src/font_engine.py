@@ -47,9 +47,7 @@ log = logging.getLogger(__name__)
 # ["kern","case"] by default; the caps condition is the registry's own scope for the feature).
 KERN = ("kern",)
 CAPS_FEATURES = ("kern", "case")
-DEFAULT_FEATURES = CAPS_FEATURES          # the default of a run without lower case (see default_features)
 FIGURE_FEATURES = (*CAPS_FEATURES, "tnum", "lnum")   # figures that must hold their cell (a column, a changing value)
-SMALL_CAPS = ("kern", "case", "smcp")     # true small capitals: the face's own smcp glyphs, accents kept
 # libass as the captions use it: the ASS header sets no "Kerning: yes", so it shapes without `kern`; it never asks
 # for `case`; and it draws no optional ligatures at any Spacing: measured on libass's own pixels, an fi run and an
 # fl run in the 16:9 CapText style (Montserrat Bold, Spacing 0) draw the same width, while the face's fi ligature is
@@ -511,9 +509,6 @@ def surface(where: str):
     finally:
         _FIELD.where, _FIELD.text = before
 
-
-def current_surface() -> str | None:
-    return getattr(_FIELD, "where", None)
 
 
 def on_surface(where: str, fn, *args, **kwargs):

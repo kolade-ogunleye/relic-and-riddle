@@ -1,0 +1,237 @@
+# Relic & Riddle: project map
+
+The quick orientation for a new contributor or agent: the stack, how to build and test, and where each part of the
+pipeline lives. `README.md` is the operator's guide; `AGENTS.md` holds the environment boundaries every change must
+respect; `docs/` has the deployment, runtime and design records.
+
+## Stack
+
+- Python 3.11 (`pyproject.toml` `requires-python`), Windows on the workstation and the production VM; CI on Linux.
+- Dependencies: exact pins in `requirements.txt`, locked with hashes in `uv.lock` (uv 0.13.8); production installs
+  `requirements.lock`, the hashed export, with `--require-hashes --no-deps` (QF-76). Licences:
+  `THIRD_PARTY_NOTICES.md`; local models and binaries: `tools/MANIFEST.json` (QF-90).
+- Media: FFmpeg 8.1 with libass, HarfBuzz and FriBidi (`scripts/check_ffmpeg.py`), Pillow with raqm, OpenCV,
+  ONNX Runtime (DirectML on Windows).
+- Services: Telegram (operator review and approval), Gemini or Claude (writing and fact checks), ElevenLabs or Azure
+  Speech (voice), Upload-Post or the Graph API (publishing). Every paid call is capped; dry runs are not free.
+
+## Build and run
+
+```bash
+python -m venv .venv && .venv\Scripts\activate
+pip install --require-hashes --no-deps -r requirements.lock     # what production installs
+python main.py health                                            # local checks; --live also probes the services
+python main.py test <topic_id>                                   # one dry run, no posting
+```
+
+Production is installed by the signed-release deployer (`docs/deployment.md`); development runs through
+`scripts/windows_runtime.ps1`.
+
+## Test targets
+
+- `pytest -q -n 4`: the whole suite, network-blocked (a test that opens a real connection fails). The README's count
+  equals `pytest --collect-only -q` on CI's Linux runner (CI: `scripts/test_count.py`).
+- CI (`.github/workflows/tests.yml`): 8 shards; shard 1 also runs the repository checks
+  (`scripts/check_lock.py`, the `requirements.lock` export diff, `scripts/third_party_notices.py --check`, the README
+  test count, the topic-bank lint, the launcher adapter tests).
+- Windows-only: the Pester suites in `deployment/windows/tests` (`Invoke-Pester`), not yet in CI (QF-75).
+- Each quality-fix row's metric: `python docs/reviews/quality-fixes-2026-11/<ID>/measure.py <repo root>`; the ledger is
+  `docs/reviews/quality-fixes-2026-11/STATUS.md`.
+
+## Architecture index
+
+`main.py` is the pipeline coordinator and CLI (`PipelineCoordinator`, `health`, `test`, `daemon`). Every module in
+`src/`, with the first sentence of its own docstring (`tests/test_qf91_docs.py` fails when one is missing here):
+
+| Module | What it does |
+| --- | --- |
+| `src/accounts.py` | Are the publishing accounts actually usable? A key being present is not enough: the Upload-Post profile can have no Instagram connected, and a Meta token... |
+| `src/ai_label.py` | Whether a post carries the platforms' AI label, derived from the media it actually publishes (QF-65a). |
+| `src/archive_film.py` | Real archive film for a topic, found where its rights are stated, held for the operator's approval (operator, 2026-10-28: Archive.org and Europeana as...) |
+| `src/art_direction.py` | Art direction for the graphics (quality step 2, operator 2026-10-24): one look per topic, derived rather than hand-picked, and one grammar for every graphic... |
+| `src/asset_pipeline.py` | Gets a topic's photo pool ready without waiting for a person: fill it from the licensed sources if it is short, then have the vision review approve it on... |
+| `src/atomic_files.py` | Atomic replacement of small application metadata files. |
+| `src/audience.py` | How the published videos actually did, measured where the platforms measure it. |
+| `src/audience_chart.py` | The audience chart sent to Telegram: views 7 days after posting for the last six Reels, one row per Reel (newest on top), one marker per platform... |
+| `src/audio_engine.py` | Narration and ambient bed. |
+| `src/audio_provenance.py` | Record audio generation and source evidence without inferring licenses from filenames. |
+| `src/audio_qa.py` | Objective sound checks on a delivered master, for the release gate (QF-11). |
+| `src/backup.py` | Stage deliverables locally or queue an encrypted API recovery snapshot. |
+| `src/backup_checkpoints.py` | Hourly SQLite recovery points, local spool retention and the worker's redacted status receipt. |
+| `src/backup_crypto.py` | Streaming authenticated backup encryption |
+| `src/backup_health.py` | Recovery freshness as the pipeline sees it: the backup worker's redacted status receipt, never its spool or keys. |
+| `src/backup_runtime.py` | Durable backup jobs: staging is local, cloud completion requires read-back proof. |
+| `src/backup_snapshot.py` | Portable, encrypted application snapshots and isolated, authenticated restores. |
+| `src/band_edge.py` | The one band / plate edge (design-freeze cycle 0 round 7, panel F8 and F17). |
+| `src/beat_images.py` | Per-beat image sourcing, so the picture matches what the narrator is saying. |
+| `src/brand.py` | The channel's colour tokens, in one place (visual overhaul, 2026-10-29). |
+| `src/brand_system.py` | The design SYSTEM on QF-35a's role tokens (design-freeze cycle 0, 2026-11-15): the type scale, heading and accent rules, masthead, plates / scrims / halos,... |
+| `src/callouts.py` | Labelled photos: a real photo of the site with animated callouts naming the features the narration talks about ("ventilation shaft", "rolling stone door"). |
+| `src/camera_motion.py` | The shared camera (QF-22): one fractional sampler and the time curves every push, pull and drift uses. |
+| `src/card_composition.py` | Bind reviewed design cards to their source fields and actual scene intervals. |
+| `src/card_fields.py` | Card fields on a fact sheet (operator decision, 2026-11-03): the design cards (src/design_cards.py) draw only these, never free text, a headline or words... |
+| `src/card_ledger.py` | Every operator-facing card a run sends is kept with the run (cards.jsonl in its folder), and when the run ends each card is checked against the run's own... |
+| `src/carousel_lazy.py` | Carousels drawn only when they are previewed or take a carousel slot (QF-81). |
+| `src/checkpoints.py` | Atomic stage records: reuse requires matching inputs and intact outputs. |
+| `src/colour_balance.py` | A gentle, automatic colour and brightness balance when a photo is prepared for the video (operator, 2026-10-29). |
+| `src/colour_vision.py` | Colour-vision-deficiency (CVD) legibility of the published graphics (QF-88). |
+| `src/commons.py` | Wikimedia Commons search and download with licence, relevance and resolution filters. |
+| `src/config.py` | Centralized configuration for the Autonomous Meta Content Creation Pipeline. |
+| `src/control.py` | Operations over Telegram: slash commands, the daily heartbeat, and the dead-man's-switch ping. |
+| `src/cover_design.py` | Photograph-first art direction for the existing Reel cover variants. |
+| `src/cover_fit.py` | The cover copy's fit, checked before render with the renderers' own rule (design-freeze cycle 0 round 8, lander ruling on the floors): a YouTube or Reel... |
+| `src/cover_selector.py` | Which cover style a Reel goes out in: the fixed style while cover selection is frozen (QF-82, 2026-11-11). |
+| `src/credits.py` | Licence and review tracking for fetched scene images. |
+| `src/db.py` | SQLite persistence layer (WAL mode) and the single source of truth for topics, runs, approvals and publications. |
+| `src/delivery_profiles.py` | Formal delivery profiles replacing scattered ad-hoc assumptions across platforms. |
+| `src/design_cards.py` | Four new design types (build spec 2026-11-03, "design-cards-1"): the hook frame (frame 0 of a Reel, which doubles as its cover), the chapter card, the... |
+| `src/encoded_audio.py` | Measure the delivered AAC, including codec overshoot, before certifying a master. |
+| `src/encoding.py` | Shared encoder detection with a tested CPU fallback. |
+| `src/end_card.py` | The 9:16 Reel ends on the loop bridge (loop_bridge, below) |
+| `src/engagement_learning.py` | Which share-and-follow ask and which audience question a Reel is written with, learned from what its viewers did (2026-11-01). |
+| `src/env_sync.py` | Keeps an environment's .env up to date with .env.example, without showing a secret (operator, 2026-10-27). |
+| `src/fact_checker.py` | Search-grounded claim verification. |
+| `src/fact_descriptions.py` | QF-61b: a number-free description per counted fact, so an illustration is not lost to the number-sentence rule. |
+| `src/fact_evidence.py` | Bind a successful factual review to the exact public copy and research file. |
+| `src/fact_quantities.py` | Structured counts and measures on a checked fact (QF-61, operator decision 2026-11-12, answer A: structured counts only). |
+| `src/fact_sheet.py` | Verify first, then write. |
+| `src/figure_gate.py` | The drawn-figure release gate (design-freeze cycle 0 round 8, lane TRUTH) |
+| `src/figures.py` | The one figure rule (design-freeze cycle 0 round 8, lane TRUTH) |
+| `src/foley_engine.py` | Pillar I: Beat-Accurate Diegetic Foley Engine. |
+| `src/font_assets.py` | Caption faces derived locally from the bundled, licensed sources (QF-87). |
+| `src/font_engine.py` | OpenType inspection and one shaped glyph run for measured, tracked and featured text (QF-21). |
+| `src/font_evidence.py` | Read licensing metadata from bundled TrueType files and verify local notices. |
+| `src/footage.py` | Real footage as supporting cuts, from clips an operator supplies (Telegram: send the video file with the caption "/footage <topic>"). |
+| `src/free_evidence.py` | Evidence for fact sheets at no cost: the topic's Wikipedia article (free MediaWiki API, plain-text extract) plus a few of the external pages that article... |
+| `src/free_llm.py` | Zero-cost text model for script research, writing and fact checks: Gemini on the free tier. |
+| `src/gemini.py` | Minimal client for Google's Gemini Interactions API (v1beta/interactions), used as the free, independent fallback for the second fact check. |
+| `src/geo.py` | Where a topic is, for the locator-map graphic. |
+| `src/graph_watch.py` | The Graph token's expiry and the Graph API version's sunset, watched (QF-34) |
+| `src/provider_watch.py` | Upload-Post pre-flight probe, weekly Gemini model-id check, narrator provider change (QF-77) |
+| `src/graphic_match.py` | Which narration a graphic belongs to. |
+| `src/graphics.py` | Original animated graphics made by the channel itself: a locator map, a timeline and a scale comparison. |
+| `src/groq.py` | Second free model for LIGHT, TEXT-ONLY tasks (sound plan, /ask, issue sorting, rule drafting, callouts, image search terms) when the free Gemini quota is... |
+| `src/heading.py` | The one heading-break engine (design-freeze cycle 0 round 7, preview panel F1, F5, F10, F18, F21). |
+| `src/hero_photo.py` | Which photograph a run's cover, Stories and graphics are built on (2026-11-01). |
+| `src/hero_window.py` | The hero-window rule (design-freeze cycle 0 round 7, panel F9): no delivered crop of a photograph contains a panel seam or a printed banner row. |
+| `src/hold_advice.py` | What a hold reason tells the operator to do, phrased from the actions the surface it is read on offers (UI-01h). |
+| `src/host_state.py` | This host's own copies of tracked files the runtime changes, under `data/host/`: read first, written instead of the shipped file (QF-111). |
+| `src/hook_learning.py` | Which kind of opening a Reel's narration is written with, learned from how its first three seconds did (2026-11-01). |
+| `src/illustration_elements.py` | What a checked fact's prose may and may not give an illustration (QF-61, operator decision 2026-11-12: structured counts only). |
+| `src/image_gen.py` | The illustration tier: a labelled, topic-specific illustration for a narrated line no authoritative photo shows (2026-11-02, panel of archival producer,...) |
+| `src/image_presentation.py` | Explicit essential-photo exceptions, bound to bytes and inherited by derivatives. |
+| `src/image_quarantine.py` | Pre-render quarantine for generated illustrations (the illustration tier, src/image_gen.py). |
+| `src/image_review.py` | Merit-based review of a topic's photo pool, so an unavailable operator never blocks production. |
+| `src/image_rights.py` | Recorded image-rights bases |
+| `src/image_upload.py` | Durable, per-operator image upload prompts. |
+| `src/improve.py` | Continuous audit and improvement. |
+| `src/layout_repost.py` | The clean chat's layout over time (UI-01f, design docs/design/telegram-clean-chat-2026-11-11.md §5.2, §5.3, §5.5, §6.3 path B, §7.2, §7.3, §7.5, §13) |
+| `src/learning.py` | One explore-then-learn rule for every choice the audience's numbers decide (cover styles, hook forms). |
+| `src/line_policy.py` | The ONE line-breaking policy of every drawn text surface (design freeze cycle 5, TEXT stream). |
+| `src/lineage.py` | Source identity for transformed assets |
+| `src/llm.py` | Thin wrapper around the Anthropic SDK. |
+| `src/local_time.py` | Times shown to the operator, in DEFAULT_TIMEZONE. |
+| `src/maintenance.py` | Dependency maintenance: finds outdated and vulnerable pinned packages, and applies approved updates safely. |
+| `src/map_geometry.py` | GEOS geometry and PROJ projections for map ground, clipping and placement. |
+| `src/map_layers.py` | Hash-bound Natural Earth water and neutral ground for the map renderer. |
+| `src/masthead.py` | The masthead, one treatment for every surface that carries it (design-freeze cycle 0, src/brand_system.py): the gold diamond with its INK edge, then the... |
+| `src/media_budget.py` | Spend guard for pay-per-use media APIs (AI motion clips, AI illustrations) |
+| `src/models.py` | Typed contracts shared by the script engine, fact checker, and renderers. |
+| `src/motion.py` | AI motion for a still that opens the video (plan item 7): a few seconds of subtle, realistic movement generated from a REAL verified photo. |
+| `src/multi_format.py` | Companion assets derived from the Reel's script package: a 2-frame Story sequence (hook and revelation) and a 7-slide 4:5 carousel, posted on their own schedule. |
+| `src/museum_sources.py` | Authoritative open-access image sources beyond Wikimedia Commons, each returning candidates in the same shape as commons.candidates() so ranking, the vision... |
+| `src/music.py` | Background music for each Reel, best source first: ElevenLabs Music on a paid plan, then an approved CC0 / CC BY library track, else the synthesized drone; rotation counts published uses only. |
+| `src/narrative_hedges.py` | The hedge rule's lexical parts (QF-16): one quantity matcher, the uncertainty markers, the automatic hedge's scope. |
+| `src/narrative_payoff.py` | Offline noun continuity between the opening and the stated payoff (QF-15). |
+| `src/narrator_manifest.py` | The narrator's identity, read from the versioned voice manifest (QF-78). |
+| `src/notice_conditions.py` | The notifications panel's condition items (UI-01, design §6.1.2): derived from the state on every sync, not written by a sender. |
+| `src/notifications.py` | The pinned notifications panel's items (UI-01, design docs/design/telegram-clean-chat-2026-11-11.md §6.1, §8, §9). |
+| `src/onedrive_backup.py` | Personal OneDrive transport: delegated MSAL auth, resumable uploads, read-back verification. |
+| `src/onnx_session.py` | DirectML adapter selection shared by the image and depth models. |
+| `src/operator_jobs.py` | Cooperative operator jobs. |
+| `src/ops.py` | Operations & maintenance suite for the Autonomous Meta Content Pipeline. |
+| `src/parallax.py` | Camera moves for still images: a subpixel pan-and-zoom (Ken Burns), rigid, so stone and architecture never bend. |
+| `src/photo_fitness.py` | Is a photograph fit for the window it is put in? One measure, used by every picker and cropper (design-freeze cycle 5, PHOTO stream). |
+| `src/photo_grade.py` | The photo grade for photo layers drawn inside graphics (QF-86). |
+| `src/photo_hygiene.py` | Deterministic photo hygiene: caption strips printed along a photograph's edge. |
+| `src/photo_orientation.py` | Photos stored turned over are put upright before a run uses them. |
+| `src/photo_pool.py` | Deterministic photo diversity checks, independent of the model's verdicts. |
+| `src/photo_quality.py` | Byte-bound technical measurements |
+| `src/photo_queries.py` | Structured shot searches anchored to an explicitly selected Wikidata item. |
+| `src/photo_subject.py` | Where is a photograph's subject? A derived subject box, kept as data beside the photograph (design-freeze cycle 6, SUBJECT stream). |
+| `src/picture_coverage.py` | Every narrated line has a planned, honest visual (2026-11-02). |
+| `src/picture_qa.py` | Objective picture checks on a delivered master, for the release gate (QF-10). |
+| `src/plate_form.py` | The ground text stands on over a photograph: the shipped bands ("base") or the block family ("block"). |
+| `src/policy_watch.py` | Weekly watch for Meta policy changes that affect this channel. |
+| `src/post_schedule.py` | When each kind of post goes out (POST_TIMEZONE, US Eastern by default). |
+| `src/posting_view.py` | The Posting screens (the review of 2026-10-25): every booked or posted episode as a numbered list, each post on its own line |
+| `src/prevoice_lines.py` | Each narration sentence against the photos the video can show, before the paid voice (audit 2026-10-28). |
+| `src/privacy.py` | Automated human face de-identification & privacy compliance for documentary media. |
+| `src/probe.py` | /ask: answers "why did the system do X?" from the records of the run you mean. |
+| `src/process_state.py` | Read-only worker identity checks |
+| `src/prompt_fence.py` | Quoted material (web evidence, research notes, archive captions) reaches a model as data, never as instructions. |
+| `src/provider_status.py` | Which paid providers are shut right now (an account usage limit, a monthly cap), from the error that said so, kept in data/provider_status.json so the... |
+| `src/publication_lock.py` | OS-owned publication locks: process exit releases ownership, never a timer. |
+| `src/publishable.py` | What one Approve publishes, as the exact strings each platform receives (QF-43). |
+| `src/publisher.py` | Reel publishing with safe failover. |
+| `src/raster.py` | One antialiased path for drawn geometry (QF-26): land and borders, scale silhouettes, strata, bars and rules. |
+| `src/reconstruction.py` | A reconstruction exception requires a structured pre-voice verdict for the sentence the beat is spoken in, placed on the beat by word position. |
+| `src/record_signing.py` | Signed fact-check records (operator decision A, 2026-11-03). |
+| `src/reference_facts.py` | Source-backed scale references shared by rendering and factual review. |
+| `src/refusal.py` | The one refusal type (design-freeze cycle 0 round 8, operator ruling 6): every renderer that cannot draw a surface as designed, without cutting checked... |
+| `src/release.py` | Measured, evidence-backed release checks shared by production and publishing. |
+| `src/release_info.py` | Which release this checkout is running, for the dashboard ("PRODUCTION (v1.0.0-rc11)"). |
+| `src/resume_points.py` | When a failed run is worth making again in place, and what that keeps (operator, 2026-10-25: "establish when it is worth it to be able to re-render and not ...) |
+| `src/retention.py` | What may be freed from disk, and the supported clean-up command (QF-110, with QF-100's prepared-image caches). |
+| `src/review_panel.py` | The clean chat's review panel (UI-01e, design docs/design/telegram-clean-chat-2026-11-11.md §6.5, §6.5.1, §6.6) |
+| `src/safe_zones.py` | Where each platform draws its own interface over our pictures, and the box our text and figures must stay inside for every deliverable (operator,...) |
+| `src/scene_planner.py` | Matches pictures to what is being said. |
+| `src/script_engine.py` | Produces the complete script package for one Reel: the 5-beat narration, all on-screen copy and Meta metadata, and the Stage 2.5 guardrail, from the configured writer or a curated script (no template fallback). |
+| `src/script_library.py` | Research and scripts already paid for, reused instead of being bought again. |
+| `src/service_runtime.py` | Application-owned v1 interface for an external OS task/service supervisor. |
+| `src/sfx_palette.py` | The licensed sound-effect palette: one table read by the sound plan (what the model may choose), the ambient bed (word cues, gains, the synthesized stand-in...) |
+| `src/shot_archetypes.py` | Documentary Shot Decomposition Engine. |
+| `src/slowdown.py` | Why a run is slower than usual right now, in plain words, for its progress card: the free model retrying, the billed key standing in, Telegram's flood control. |
+| `src/sound_plan.py` | Sound that follows the story. |
+| `src/source_policy.py` | Sources no asset may come from, whatever licence a record states (QF-126) |
+| `src/stage_timer.py` | Per-stage wall-clock timings for a run, logged and kept in <run_dir>/timings.json. |
+| `src/stem_composer.py` | Pillar II: Adaptive 4-Stem Dynamic Scoring. |
+| `src/still_camera.py` | The composer's camera on a still photograph or an AI hook clip (QF-22), through the shared camera_motion sampler. |
+| `src/still_layout.py` | The measured layout of each still (Story frame, Reel cover, carousel slide), checked after it is drawn (still-layout audit, 2026-10-28: production...) |
+| `src/still_vision.py` | A look at each rendered Story frame and carousel slide before it reaches the review card (quality step 5, 2026-10-25). |
+| `src/storyboard.py` | Script-First Storyboard Generator & Beat Synchronizer. |
+| `src/subject_region.py` | One subject region per photograph and the one placement rule every overlay on it follows (design-freeze cycle 8, LAYOUT stream). |
+| `src/substrate_compositor.py` | Physical Substrate Compositor for Era-Conditioned Historical Illustrations. |
+| `src/telegram_bot.py` | Human-in-the-loop approval. |
+| `src/telegram_commands.py` | Public operator commands (the "/" menu and Help), grouped by what the operator is doing. |
+| `src/telegram_images.py` | Topic-specific image ingestion |
+| `src/telegram_layout.py` | The clean chat's layout (UI-01, design docs/design/telegram-clean-chat-2026-11-11.md §4, §5, §7, §9): the pinned notifications panel at the top, the... |
+| `src/telegram_pages.py` | Persistent pages for long text panels |
+| `src/telegram_presentation.py` | One presentation style for HTML panels, media captions and notifications. |
+| `src/telegram_state.py` | Durable Telegram transport references and at-most-once update admission. |
+| `src/telegram_ui.py` | One look for every operator screen (the 2026-10-25 overhaul). |
+| `src/then_now.py` | "Then and now": an old photograph of the site (1960 or earlier) and a recent one (2000 or later), revealed with a wipe, each labelled with the year its own... |
+| `src/timeline_dense.py` | Five-event timelines retain dates and words inside the existing safe box. |
+| `src/topic_engine.py` | Topic rotation and status tracking, backed by the SQLite database (src/db.py). |
+| `src/topic_policy.py` | The topic bank's editorial policy (QF-73): sourced intake, hook and fact readiness, region balance, holds, and spacing between editorially sensitive topics. |
+| `src/topic_proposer.py` | Keeps the topic queue full. |
+| `src/topic_store.py` | Serialize topic-bank mutations and recover interrupted metadata commits. |
+| `src/trace_check.py` | The first fact check when a topic has a verified fact sheet (src/fact_sheet.py): every claim in everything that gets published must trace to a fact on the... |
+| `src/trusted_image.py` | Decoding our own large rasters (the Natural Earth relief, a 4x upscale) past Pillow's decompression-bomb limit without touching ``Image.MAX_IMAGE_PIXELS``. |
+| `src/typography.py` | Shared font loading and text fitting for every still-image renderer. |
+| `src/unesco.py` | Automated ingestion and querying of the official UNESCO World Heritage Open Dataset. |
+| `src/upscale.py` | Source-image quality gate and local AI super-resolution engine. |
+| `src/url_guard.py` | Server-side request forgery guard for URLs that come from untrusted data (QF-44): the pages a Wikipedia article cites (src/free_evidence.page_text) and the... |
+| `src/video_composer.py` | FFmpeg assembly embodying the locked production standards: running-speech captions on an INK plate, Ken Burns motion through lossless intermediates, voice cleanup, ducking and two-pass -14 LUFS mastering. |
+| `src/video_qa.py` | Automated look at the finished video before it reaches the human reviewer. |
+| `src/visual_critic.py` | QF-136: the visual critic, an ADVISORY check on design render sets before a freeze panel looks at them. |
+| `src/visual_engine.py` | Scene sequencing and the delivered cover engine. |
+| `src/voice_licence.py` | The recorded commercial-licence status of each voice provider and tier (QF-127). |
+| `src/voice_prosody.py` | Pillar III: Neural TTS Prosody & Directed Narrative Pacing Engine. |
+| `src/worker_deadline.py` | The run deadline (QF-74). |
+| `src/youtube_analytics.py` | YouTube's own audience-retention curve for a posted Short (2026-11-01). |
+| `src/youtube_thumbnail.py` | The 16:9 YouTube thumbnail (2026-11-01 design review: 4.5/10 before). |
+
+Other trees: `scripts/` (tools and checks, each classed in `scripts/README.md`), `deployment/windows/` (the release
+deployer, launcher and promotion procedure), `data/` (topic bank, fact sheets, music and voice records, the offline
+NLP model), `fonts/` (bundled fonts and their licences), `tests/` (the suite), `docs/` (records and reviews).

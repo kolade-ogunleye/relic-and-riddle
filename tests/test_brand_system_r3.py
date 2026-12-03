@@ -266,8 +266,18 @@ REFUSED_PROBES = {("masthead.colour_dark", "GOLD_LIGHT")}
 
 
 @pytest.mark.parametrize("surface,token,value", MASTHEAD_TOKEN_CASES)
-def test_masthead_tokens_change_the_complete_surfaces(tmp_path, surface, token, value):
+def test_masthead_tokens_change_the_complete_surfaces(tmp_path, monkeypatch, surface, token, value, trusted_subject):
     from src import youtube_thumbnail
+    if token == "plate.shade" and surface in ("carousel", "facebook"):
+        # layout c8 round 3 (lander ruling L3, 2026-12-01): a ground where the mark reads under 4.5 after the re-encode
+        # (this flat mid ground on the Facebook cover: 3.7) gets the ink header band, where the shade has nothing to
+        # colour; the token's plumbing is pinned on the un-banded masthead
+        from src.multi_format import MultiFormatGenerator
+        monkeypatch.setattr(MultiFormatGenerator, "MASTHEAD_BAND", False)
+        # layout c8 round 4 (bca57806): a zoned slide's photo starts under the masthead's box, so the mark stands on
+        # the ink by construction and is never scrimmed; the plumbing is pinned on the full-bleed (unzoned) slide
+        # round 9: the switch is gone; the shipped path draws full-bleed for a trusted subject region clear of the copy
+        trusted_subject("slide")
 
     def render():
         if surface == "youtube":

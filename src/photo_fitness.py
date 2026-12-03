@@ -60,8 +60,10 @@ it over every dev run's photographs and windows), not from the board's topics; t
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Sequence
@@ -89,7 +91,6 @@ GRID = 9                  # candidate positions along each free axis
 MATTE_LUMA = 4            # digital black: a frame pixel (a photographed dark is lighter and uneven)
 MATTE_STD = 2.5
 MATTE_MEAN = 2.0
-MATTE_MIN_AREA = 0.003    # of the picture: a smaller dark corner is not a frame
 MATTE_MAX = 0.002         # of a crop: more than this of frame in it shows as an edge
 # Which dark is the FRAME (second review of cycle 5, B5 / B6: a shape-only rule took a night sky over a straight
 # horizon and a shelf against a black ground for frames, and missed a plate's foot border broken by its caption, a
@@ -143,7 +144,7 @@ FOCUS_KEEP = 0.995        # of a reviewed subject's box in view: all of it (type
 # (`focus_need` / `held_need` in the record), and a moved crop never shows less of it than the asked crop.
 # Window.hold_min: the least of the subject a window's `hold` must keep when it cannot keep all of it; under it the
 # window is unfit (the Reel cover then stands contained: the subject whole, smaller). 0 for the slide and Story
-# windows (the deck shows the photograph as it can); SUBJECT_CUT_MAX for the cover.
+# windows (the deck shows the photograph as it can); SUBJECT_WHOLE for the Reel cover (cover_design).
 SUBJECT_CUT_MAX = 0.85    # of a subject: a crop keeping less cuts it (the subject stream's failure measure)
 SUBJECT_WHOLE = 0.98      # of a subject in a cover's hold: nothing a viewer reads as cut (lander ruling, round 3)
 BUSY_EDGE = 24.0          # luma gradient: a strong edge (recorded as "busy"; half the boxes are over 0.19: no gate)
@@ -471,12 +472,52 @@ def _key(path: Path) -> tuple | None:
     return (str(Path(path).resolve()), st.st_size, st.st_mtime_ns)
 
 
+# Stream perf P5 (queue/RCA-evidence-2026-12-01 addendum): one social job decoded and cleaned the same photograph
+# again for each slide (measured on Gol Gumbaz: 39 loads of 7 files, ~75 s of its 504 s). The clean picture is kept
+# per file (path, size, mtime), as the analysis above is; each caller gets its own copy. Bounded by
+# config.photo_load_memo_bytes() (PHOTO_LOAD_MEMO_MB, perf2 F5: off unless set; the board sets 800, which the 7
+# photographs of one social job fit, 98 MB each at 8538x3840), the least recently used dropped first. A production
+# run's deck renders clear it when they end (loads_cleared).
+_loaded: OrderedDict[tuple, tuple[Image.Image, tuple[int, int, int, int]]] = OrderedDict()
+
+
+def clear_loaded() -> None:
+    """Drop every kept picture (the memory goes back at once)."""
+    with _cache_lock:
+        _loaded.clear()
+
+
+@contextlib.contextmanager
+def loads_cleared():
+    """Around a deck render (the Story frames, a carousel's two copies): the pictures it kept are dropped when it
+    ends, however it ends, so the rest of the process never holds them (perf2 F5)."""
+    try:
+        yield
+    finally:
+        clear_loaded()
+
+
 def load(path: Path) -> tuple[Image.Image, tuple[int, int, int, int]]:
     """(the photograph's clean picture, RGB; the clean region's box in the whole EXIF-turned file)."""
     from .photo_hygiene import without_caption_strip
+    key = _key(Path(path))
+    with _cache_lock:
+        hit = _loaded.get(key) if key else None
+        if hit is not None:
+            _loaded.move_to_end(key)
+    if hit is not None:
+        return hit[0].copy(), hit[1]
     with Image.open(path) as im:
         whole = ImageOps.exif_transpose(im).convert("RGB")
     clean, box = without_caption_strip(whole)
+    size = clean.width * clean.height * 3
+    from .config import photo_load_memo_bytes
+    limit = photo_load_memo_bytes()
+    if key and 0 < size <= limit:
+        with _cache_lock:
+            _loaded[key] = (clean.copy(), box)
+            while sum(v[0].width * v[0].height * 3 for v in _loaded.values()) > limit:
+                _loaded.popitem(last=False)
     return clean, box
 
 

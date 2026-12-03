@@ -1,0 +1,341 @@
+{
+ "1793272675__carousel__carousel_slide_01": {
+  "kind": "carousel",
+  "archetype": "cover",
+  "base": {
+   "m": {
+    "label": "061",
+    "vis": 856800,
+    "bbox": [
+     2,
+     229,
+     1438,
+     822
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.638,
+    "edge": false
+   },
+   "c": {
+    "label": "062",
+    "vis": 0
+   }
+  },
+  "base_zones": {
+   "mode": "zoned",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "061",
+    "vis": 856800,
+    "bbox": [
+     2,
+     229,
+     1438,
+     822
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.638,
+    "edge": false
+   },
+   "c": {
+    "label": "062",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 6.97
+ },
+ "1793272675__carousel__carousel_slide_02": {
+  "kind": "carousel",
+  "archetype": "immersive",
+  "base": {
+   "m": {
+    "label": "062",
+    "vis": 0
+   },
+   "c": {
+    "label": "067",
+    "vis": 125438,
+    "bbox": [
+     9,
+     167,
+     1438,
+     610
+    ],
+    "glyph_share": 0.6662,
+    "other_share": 0.8032,
+    "aspect_ratio": 2.171,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": "zoned",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "062",
+    "vis": 0
+   },
+   "c": {
+    "label": "067",
+    "vis": 125438,
+    "bbox": [
+     9,
+     167,
+     1438,
+     610
+    ],
+    "glyph_share": 0.6662,
+    "other_share": 0.8032,
+    "aspect_ratio": 2.171,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.2
+ },
+ "1793272675__carousel__carousel_slide_03": {
+  "kind": "carousel",
+  "archetype": "editorial_split",
+  "base": {
+   "m": {
+    "label": "067",
+    "vis": 112270,
+    "bbox": [
+     257,
+     590,
+     737,
+     823
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.387,
+    "edge": false
+   },
+   "c": {
+    "label": "069",
+    "vis": 0
+   }
+  },
+  "base_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "067",
+    "vis": 112270,
+    "bbox": [
+     257,
+     590,
+     737,
+     823
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 1.387,
+    "edge": false
+   },
+   "c": {
+    "label": "069",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.2
+ },
+ "1793272675__carousel__carousel_slide_04": {
+  "kind": "carousel",
+  "archetype": "comparison",
+  "base": {
+   "m": {
+    "label": "069",
+    "vis": 305935,
+    "bbox": [
+     117,
+     173,
+     1179,
+     460
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 3.288,
+    "edge": false
+   }
+  },
+  "base_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "069",
+    "vis": 305935,
+    "bbox": [
+     117,
+     173,
+     1179,
+     460
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 3.288,
+    "edge": false
+   }
+  },
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.2
+ },
+ "1793272675__carousel__carousel_slide_05": {
+  "kind": "carousel",
+  "archetype": "comparison",
+  "base": {},
+  "base_zones": {
+   "mode": "split",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {},
+  "tip_zones": {
+   "mode": "split",
+   "band_top": 1080,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.2
+ },
+ "1793272675__carousel__carousel_slide_06": {
+  "kind": "carousel",
+  "archetype": "immersive",
+  "base": {
+   "c": {
+    "label": "065",
+    "vis": 0
+   }
+  },
+  "base_zones": {
+   "mode": "zoned",
+   "band_top": 1080,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "c": {
+    "label": "065",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 1080,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.2
+ },
+ "1793272675__carousel__carousel_slide_07": {
+  "kind": "carousel",
+  "archetype": "debate",
+  "base": {
+   "m": {
+    "label": "065",
+    "vis": 30987,
+    "bbox": [
+     557,
+     445,
+     801,
+     572
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.996,
+    "edge": false
+   },
+   "c": {
+    "label": "061",
+    "vis": 0
+   }
+  },
+  "base_zones": {
+   "mode": "zoned",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip": {
+   "m": {
+    "label": "065",
+    "vis": 30987,
+    "bbox": [
+     557,
+     445,
+     801,
+     572
+    ],
+    "glyph_share": 0.0,
+    "other_share": 0.0,
+    "aspect_ratio": 0.996,
+    "edge": false
+   },
+   "c": {
+    "label": "061",
+    "vis": 0
+   }
+  },
+  "tip_zones": {
+   "mode": "zoned",
+   "band_top": 900,
+   "band_edge": null,
+   "fallback": null,
+   "construction": null
+  },
+  "tip_mast": 7.2
+ }
+}

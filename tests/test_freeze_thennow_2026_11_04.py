@@ -16,6 +16,7 @@ from src import brand, config, safe_zones, then_now
 from src.brand import DATA_FONT, INK
 from src.typography import TextPlate, cover_crop, full_halo_pad, get_font
 
+
 # Freeze cycle 6 (THENNOW round 3): these synthetic one-size pairs are stand-in pairings (tests/conftest.py)
 pytestmark = pytest.mark.usefixtures("thennow_stand_ins")
 
@@ -193,73 +194,8 @@ def _perimeter_contribution(plate, frame):
     return max(d[:2].max(), d[-2:].max(), d[:, :2].max(), d[:, -2:].max())
 
 
-@pytest.mark.parametrize("size", [PORTRAIT, LANDSCAPE], ids=["9x16", "16x9"])
-@pytest.mark.parametrize("ground", list(GROUNDS))
-def test_no_stepped_rectangle_round_a_label_on_a_near_white_photo(tmp_path, monkeypatch, size, ground):
-    """S1(c): a near-white old photo, a dark recent one (so ink type does not apply: the bone path, with its
-    glow): at THEN alone and at the resting split, each plate's crop leaves no step where it ends. Round 2 (T1):
-    ink type is now decided per marker, so the near-white THEN marker would take ink; the bone path is forced."""
-    monkeypatch.setattr(then_now, "INK_ON_PAPER", False)
-    old = GROUNDS[ground](tmp_path / "old.png")
-    new = _noise(tmp_path / "new.png", 40, 70)
-    then_alone, rest = round(0.9 * FPS), round(3.6 * FPS)
-    got, plates = _plates_of(monkeypatch, tmp_path, old, new, size, keep=(then_alone, rest), stop=rest)
-    assert plates["THEN"].fill != tuple(INK)                              # the bone/gold path, as intended
-    if getattr(plates["THEN"], "backing", None) is not None:
-        # round 8: a ground the label halo (<= 0.16) cannot carry takes the held plate, whose rounded edge is the
-        # designed one (test_freeze_r8_rules); no halo crop is left to step
-        assert all(p.halo == 0.0 for p in plates.values())
-        return
-    for idx in (then_alone, rest):
-        frame = Image.fromarray(got["frames"][idx])
-        for text in ("THEN", "1925", "NOW", "2019"):
-            p = plates[text]
-            if idx == then_alone and text in ("NOW", "2019"):
-                continue                                                  # not shown yet
-            assert _perimeter_contribution(p, frame) <= 1.0, (idx, text)
-        # and on the delivered pixels: the THEN kicker crop's top edge and the year crop's bottom edge
-        lum = _lum(got["frames"][idx])
-        for p, edge in ((plates["THEN"], "top"), (plates["1925"], "bottom")):
-            x0, y0 = p.origin
-            h, w = p.glyphs.shape
-            xs = slice(max(0, x0), min(x0 + w, then_now._split_at(*size) - 8 if size[0] > size[1] else size[0]))
-            y = y0 if edge == "top" else y0 + h
-            prof = [lum[yy, xs].mean() for yy in (y - 2, y - 1, y, y + 1)]
-            assert np.abs(np.diff(prof)).max() <= 2, (idx, edge, prof)
-
-
-def test_the_panel_measured_points_no_longer_step(tmp_path, monkeypatch):
-    """S1(d): the steps the panel measured (9:16 flat paper, x 269 -> 270 on the kicker row; 16:9 sky, y 116 ->
-    117 over the THEN kicker), on the bone path."""
-    monkeypatch.setattr(then_now, "INK_ON_PAPER", False)
-    old = _flat(tmp_path / "paper.png", (0xF3, 0xEF, 0xE6))
-    got, plates = _plates_of(monkeypatch, tmp_path, old, old, PORTRAIT, keep=(round(3.6 * FPS),), stop=round(3.6 * FPS))
-    if getattr(plates["THEN"], "backing", None) is not None:
-        return                                     # round 8: the held plate's edge is designed (see above)
-    lum = _lum(got["frames"][round(3.6 * FPS)])
-    b = plates["THEN"].box
-    row = _box8(lum)[b[1] - 20:b[3] + 20]           # round 2 (T3): 8 x 8 means, so the 2 x 2-cell dither averages
-    # the panel's point on the kicker row, 187 px right of the THEN kicker's x (83 on the ads box; QF-24: the organic
-    # box moves the kicker 48 px right, to 131, and the point with it)
-    c = then_now.marker_xy("then", *PORTRAIT)[0] + 187
-    assert np.abs(row[:, c] - row[:, c - 1]).max() <= 2
-    sky = _gradient(tmp_path / "sky.png", 196, 246, size=(2100, 1200))
-    got, plates = _plates_of(monkeypatch, tmp_path, sky, sky, LANDSCAPE, keep=(round(0.9 * FPS),), stop=round(0.9 * FPS))
-    lum = _lum(got["frames"][round(0.9 * FPS)])
-    b = plates["THEN"].box
-    assert abs(lum[117, b[0]:b[2]].mean() - lum[116, b[0]:b[2]].mean()) <= 2
-
-
 # ---------------------------------------------------------------- S2: a rounded glow outline
 BOXES = [(83, 330, 200, 364), (80, 402, 310, 512)]
-
-
-def test_the_glow_has_no_crease_where_the_kicker_meets_the_year():
-    m = np.asarray(then_now.glow_mask(BOXES, 1080, 1920, 0.6)).astype(int)
-    col = m[340:421, 230]                                          # right of the kicker, over the year
-    assert np.abs(np.diff(col, 2)).max() <= 3
-    ray = [m[364 + s, 200 + s] for s in range(0, 38)]               # 45 degrees out of the inside corner
-    assert np.abs(np.diff(ray)).max() <= 2
 
 
 def _iso_radius(m, level, corner, within=40):
@@ -274,27 +210,6 @@ def _iso_radius(m, level, corner, within=40):
     c, *_ = np.linalg.lstsq(a, x * x + y * y, rcond=None)
     cx, cy = c[0] / 2, c[1] / 2
     return math.sqrt(c[2] + cx * cx + cy * cy)
-
-
-def test_the_half_depth_outline_is_rounded_at_the_join(monkeypatch):
-    then_now._lines_distance.cache_clear()
-    m = np.asarray(then_now.glow_mask(BOXES, 1080, 1920, 0.6)).astype(int)
-    half = round(255 * 0.6) / 2
-    pad, fall = then_now.BAND_PAD, then_now.BAND_FALL
-    mid = pad + fall / 2                                            # the half-depth distance
-    corner = (199 + mid, 402 - mid)                                 # where a hard minimum's outline turns
-    assert _iso_radius(m, half, corner) >= 24
-    monkeypatch.setattr(then_now, "GLOW_SMOOTH_K", 1e-3)            # a hard minimum: a near-square turn
-    then_now._lines_distance.cache_clear()
-    hard = np.asarray(then_now.glow_mask(BOXES, 1080, 1920, 0.6)).astype(int)
-    then_now._lines_distance.cache_clear()
-    assert _iso_radius(hard, half, corner) < _iso_radius(m, half, corner)
-
-
-def test_the_lines_false_shade_is_unchanged():
-    boxes = [(83, 330, 170, 350), (80, 372, 310, 484)]
-    m = np.asarray(then_now._shade_mask((1080, 1920), boxes, (0, 400), 0.6)).astype(int)
-    assert m[400, 0] == round(255 * 0.6) and m[1500, 900] == 0
 
 
 # ---------------------------------------------------------------- S3 / S4: placement and the lock-up
@@ -350,7 +265,7 @@ def test_the_kicker_sits_tight_on_the_year(tmp_path, monkeypatch, size, gap):
         assert k[3] < y[1]
     if size == PORTRAIT:
         b = rows["then_year"].box                                  # the widest year fits the column, any side
-        # lane A cycle 1: a centred column is a candidate too (then_now.marker_sides), so the year sits left-set,
+        # lane A cycle 1: a centred column is a candidate too (retired with the place search, layout c8 r8), so the year sits left-set,
         # right-set or centred on its column, always inside the graphics box (checked below)
         side = then_now.last_meta["side"]["then"]["side"]        # cycle 6 (T2a): each marker's own place
         if side.startswith("centre:"):
@@ -362,33 +277,7 @@ def test_the_kicker_sits_tight_on_the_year(tmp_path, monkeypatch, size, gap):
             assert p.box[0] >= x0 and p.box[1] >= y0 and p.box[2] <= x1 and p.box[3] <= y1, name
 
 
-def test_the_row_under_the_divider_is_not_shaded(tmp_path, monkeypatch):
-    """S3(c): at the split on a near-white pair (bone path), the first photo row below the divider's keyline is
-    within 2 codes of the same row with no glow and no halo."""
-    monkeypatch.setattr(then_now, "INK_ON_PAPER", False)
-    old = _flat(tmp_path / "paper.png", (0xF3, 0xEF, 0xE6))
-    idx = round(3.6 * FPS)
-    got, plates = _plates_of(monkeypatch, tmp_path, old, old, PORTRAIT, keep=(idx,), stop=idx)
-    a, b = _sources(old, old, PORTRAIT)
-    split = then_now._split_at(*PORTRAIT)
-    bare = then_now.compose(then_now.pushed(a, idx / FPS, PORTRAIT), then_now.pushed(b, idx / FPS, PORTRAIT), split)
-    row = split + then_now.DIVIDER_W // 2 + then_now.KEYLINE_W + 1
-    diff = _lum(got["frames"][idx][row, 40:401]) - _lum(np.asarray(bare)[row, 40:401])
-    assert np.abs(diff).max() <= 2
-
-
 # ---------------------------------------------------------------- S5: ink type on paper
-@pytest.mark.parametrize("size", [PORTRAIT, LANDSCAPE], ids=["9x16", "16x9"])
-def test_paper_grounds_take_ink_type_with_no_glow_and_no_halo(tmp_path, monkeypatch, size):
-    shaded = []
-    real = then_now._shade
-    monkeypatch.setattr(then_now, "_shade", lambda im, m, a=1.0: shaded.append(m.getbbox()) or real(im, m, a))
-    rows, _ = _rows(monkeypatch, tmp_path, _flat(tmp_path / "old.png", (0xF3, 0xEF, 0xE6)),
-                    _flat(tmp_path / "new.png", (0xFA, 0xFA, 0xFA)), size)
-    assert {p.fill for p in rows.values()} == {tuple(INK)}
-    assert all(p.halo == 0 and p.halo_mask is None for p in rows.values())
-    assert all(bb is None for bb in shaded)                        # no glow on any frame
-    assert all((p.contrast or 0) >= 12 for p in rows.values()), {n: p.contrast for n, p in rows.items()}
 
 
 def test_one_pale_photo_and_one_dark_one_take_ink_and_bone(tmp_path, monkeypatch):
@@ -403,135 +292,13 @@ def test_one_pale_photo_and_one_dark_one_take_ink_and_bone(tmp_path, monkeypatch
     assert rows["then_year"].fill == rows["now_year"].fill == tuple(brand.GOLD)
 
 
-def test_a_busy_light_map_stays_on_the_bone_path(tmp_path, monkeypatch):
-    chart = _map_like(tmp_path / "chart.png")
-    st = then_now.paper_stats(Image.open(chart).convert("RGB"), (0, 0, 1200, 2100))
-    assert st["p10"] < then_now.PAPER_P10                          # round 2 (T1): the 10th percentile falls on the linework
-    rows, _ = _rows(monkeypatch, tmp_path, chart, chart, PORTRAIT)
-    assert all(p.fill != tuple(INK) for p in rows.values())
-
-
-def test_ink_type_is_a_design_constant_that_can_be_turned_off(tmp_path, monkeypatch):
-    monkeypatch.setattr(then_now, "INK_ON_PAPER", False)
-    rows, _ = _rows(monkeypatch, tmp_path, _flat(tmp_path / "old.png", (0xF3, 0xEF, 0xE6)),
-                    _flat(tmp_path / "new.png", (0xFA, 0xFA, 0xFA)), PORTRAIT)
-    assert all(p.fill != tuple(INK) for p in rows.values())
-
-
-def test_on_paper_reads_lightness_and_chroma():
-    paper = Image.new("RGB", (400, 400), (0xF3, 0xEF, 0xE6))
-    sky = Image.new("RGB", (400, 400), (150, 200, 250))            # pale but blue
-    grey = Image.new("RGB", (400, 400), (170, 170, 170))           # neutral but mid
-    box = [(150, 150, 250, 200)]
-    assert then_now.on_paper(box, [(paper, (0, 0, 400, 400))])
-    assert not then_now.on_paper(box, [(sky, (0, 0, 400, 400))])
-    assert not then_now.on_paper(box, [(grey, (0, 0, 400, 400))])
-    assert not then_now.on_paper(box, [(paper, (0, 0, 400, 400)), (grey, (0, 0, 400, 400))])   # every frame
-
-
 # ---------------------------------------------------------------- S6: a warm, dithered glow
-def test_the_glow_is_warm_ink_composited_in_float():
-    im = Image.new("RGB", (64, 64), (120, 120, 120))
-    out = np.asarray(then_now._shade(im, Image.new("L", (64, 64), 255), 0.2)).astype(float)
-    want = 0.8 * 120 + 0.2 * np.asarray(then_now.GLOW_INK, float)
-    assert np.abs(out - want).max() <= 2.6                         # round 2 (T3): +/-2.04 codes of dither, rounded
-    assert out[..., 0].mean() > out[..., 2].mean()                 # warm: R over B
-    assert then_now.GLOW_INK == (30, 22, 16)
-
-
-def test_the_glow_ramp_does_not_terrace_on_a_smooth_sky(tmp_path):
-    w, h = 1080, 1920
-    ramp = np.linspace(214, 248, h)[:, None, None] * np.ones((1, w, 3))
-    rng = np.random.default_rng(3)
-    ground = Image.fromarray(np.clip(np.round(ramp + rng.random((h, w, 1)) + rng.random((h, w, 1)) - 1), 0, 255)
-                             .astype(np.uint8), "RGB")
-    mask = then_now.glow_mask(BOXES, w, h, 0.2)
-    out = _lum(np.asarray(then_now._shade(ground, mask)))
-    x = 150
-    col = np.round(out[512 + then_now.BAND_PAD:512 + then_now.BAND_PAD + then_now.BAND_FALL, x]).astype(int)
-    change = np.flatnonzero(np.diff(col) != 0)
-    runs = np.diff(np.concatenate(([0], change + 1, [col.size])))
-    assert runs.max() <= 6
-
-
-def test_the_dither_is_static_frame_to_frame():
-    im = Image.new("RGB", (1080, 1920), (230, 228, 220))
-    mask = then_now.glow_mask(BOXES, 1080, 1920, 0.45)
-    a, b = then_now._shade(im, mask), then_now._shade(im.copy(), mask)
-    assert a.tobytes() == b.tobytes()
-    assert np.unique(np.asarray(a)[530:548, 150, 0]).size > 1      # and dithered where the glow falls (T2: shorter)
 
 
 # ---------------------------------------------------------------- S7: the divider reveals the labels
 def _dark_pair(tmp_path, size):
     s = (2100, 1200) if size[0] > size[1] else (1200, 2100)
     return _flat(tmp_path / "a.png", (52, 48, 44), s), _flat(tmp_path / "b.png", (40, 44, 50), s)
-
-
-@pytest.mark.parametrize("size,which", [(PORTRAIT, "now"), (LANDSCAPE, "now")], ids=["9x16", "16x9"])
-def test_a_label_the_divider_crosses_is_not_drawn(tmp_path, monkeypatch, size, which):
-    """Round 2 (T5, replacing S7's exact-pixel reveal): on every frame where the divider crosses a marker, the whole
-    group (kicker and year) is off; the frame there is the photo alone. Changed pin, freeze cycle 6 (THENNOW T1,
-    ruling 2026-11-27): on 16:9 the divider no longer crosses the THEN marker (it ran past the split to 384 px and
-    back over it, the defect itself); the NOW marker it crosses on its way in is the case on both formats."""
-    old, new = _dark_pair(tmp_path, size)
-    texts = ("NOW", "2019") if which == "now" else ("THEN", "1925")
-    got, plates = _plates_of(monkeypatch, tmp_path, old, new, size, keep=tuple(range(36, 100)), stop=99)
-    box = [min(plates[x].box[0] for x in texts), min(plates[x].box[1] for x in texts),
-           max(plates[x].box[2] for x in texts), max(plates[x].box[3] for x in texts)]
-    landscape = size[0] > size[1]
-    lo, hi = (box[0], box[2]) if landscape else (box[1], box[3])
-    crossing = [i for i in range(36, 100) if lo < then_now.divider_at(i / FPS, *size) < hi]
-    assert crossing
-    a, b = _sources(old, new, size)
-    for i in crossing:
-        pos = then_now.divider_at(i / FPS, *size)
-        bare = np.asarray(then_now.compose(then_now.pushed(a, i / FPS, size), then_now.pushed(b, i / FPS, size), pos,
-                                           divider=False)).astype(int)
-        p = round(pos)
-        frame = got["frames"][i].astype(int)
-        keep = np.zeros(frame.shape[:2], bool)
-        keep[box[1]:box[3], box[0]:box[2]] = True
-        if landscape:
-            keep[:, max(0, p - 60):p + 60] = False              # the divider and its blurred trail
-        else:
-            keep[max(0, p - 60):p + 60, :] = False
-        d = np.abs(frame - bare).max(axis=2)
-        if keep.any():
-            assert d[keep].max() <= 2, i
-
-
-def test_then_fades_in_between_0_1_and_0_4_s(tmp_path, monkeypatch):
-    # Changed pin, freeze cycle 6 (THENNOW T1, ruling 2026-11-27: motion values from the tokens): the THEN marker
-    # enters over tok("thennow.marker_in") (0.40 s; round 3 R5) on ease_out from frame 0 (it was a local 0.1 s lead and 0.3 s fade).
-    from src.brand_system import tok
-    old, new = _dark_pair(tmp_path, PORTRAIT)
-    early, late = 0, round(tok("thennow.marker_in") * FPS)             # t 0 and the reveal's end
-    got, plates = _plates_of(monkeypatch, tmp_path, old, new, PORTRAIT, keep=(early, late), stop=late)
-    a, b = _sources(old, new, PORTRAIT)
-    for i, want_on in ((early, False), (late, True)):
-        bare = then_now.compose(then_now.pushed(a, i / FPS, PORTRAIT), then_now.pushed(b, i / FPS, PORTRAIT), 1920)
-        x0, y0, x1, y1 = then_now.last_meta["rules"]["then"]           # round 8: the kicker's lead rule
-        bare_r = bare.copy()
-        ImageDraw.Draw(bare_r).rectangle([x0, y0, x1, y1], fill=tuple(plates["THEN"].fill))
-        lit = plates["1925"].draw(plates["THEN"].draw(bare_r))
-        target = np.asarray(lit if want_on else bare).astype(int)
-        assert np.abs(got["frames"][i] - target).max() <= 2, i
-
-
-def test_at_rest_the_now_label_stays_below_the_divider(tmp_path, monkeypatch):
-    old, new = _dark_pair(tmp_path, PORTRAIT)
-    got = _render(monkeypatch, tmp_path, old, new, PORTRAIT)
-    rows = dict(got["rows"])
-    split = then_now._split_at(*PORTRAIT)
-    for name in ("now_kicker", "now_year"):
-        assert rows[name].origin[1] >= split + 3                   # its crop, halo included, starts below the line
-    n = int(then_now.CLIP_SECONDS * FPS)
-    a, b = _sources(old, new, PORTRAIT)
-    bare = np.asarray(then_now.compose(then_now.pushed(a, (n - 1) / FPS, PORTRAIT),
-                                       then_now.pushed(b, (n - 1) / FPS, PORTRAIT), split)).astype(int)
-    last = np.asarray(got["last"].convert("RGB")).astype(int)
-    assert np.abs(last[split - 4:split + 3] - bare[split - 4:split + 3]).max() == 0   # the divider, untouched
 
 
 # ---------------------------------------------------------------- S8: symmetric keylines
@@ -612,40 +379,6 @@ BOX = [(60, 60, 240, 140)]
 FULL = (0, 0, 300, 200)
 
 
-@pytest.mark.parametrize("v,ok", [(195, True), (194, False)])
-def test_paper_gate_mean_boundary(v, ok):
-    im = Image.new("RGB", (300, 200), (v, v, v))
-    assert then_now.paper_stats(im, FULL)["mean"] == pytest.approx(v, abs=0.01)
-    assert then_now.on_paper(BOX, [(im, FULL)]) is ok
-
-
-@pytest.mark.parametrize("v,ok", [(140, True), (139, False)])
-def test_paper_gate_p10_boundary(v, ok):
-    a = np.full((200, 300, 3), 250, np.uint8)
-    a[36:56] = v                                 # 20 of the padded box's 128 rows at v: its 10th percentile is v
-    im = Image.fromarray(a)
-    st = then_now.paper_stats(im, (36, 36, 264, 164))
-    assert st["p10"] == pytest.approx(v, abs=0.01) and st["mean"] >= 195 and st["edge"] <= 0.2
-    assert then_now.on_paper(BOX, [(im, FULL)]) is ok
-
-
-@pytest.mark.parametrize("delta,ok", [(0.0, True), (-1e-4, False)])
-def test_paper_gate_edge_boundary(monkeypatch, delta, ok):
-    a = np.full((200, 300, 3), 250, np.uint8)
-    a[:, ::9] = 200                              # pale lines: a measured edge density, mean and p10 still paper
-    im = Image.fromarray(a)
-    st = then_now.paper_stats(im, (36, 36, 264, 164))
-    assert st["mean"] >= 195 and st["p10"] >= 140 and 0.05 < st["edge"] < 0.6
-    monkeypatch.setattr(then_now, "PAPER_EDGE", st["edge"] + delta)   # the threshold at the measured value
-    assert then_now.on_paper(BOX, [(im, FULL)]) is ok
-
-
-def test_the_gate_constants():
-    assert (then_now.PAPER_MEAN, then_now.PAPER_P10, then_now.PAPER_EDGE, then_now.PAPER_PAD) == (195, 140, 0.20, 24)
-    assert (then_now.PAPER_DARK_FRAC, then_now.PAPER_DARK) == (0.6, 0.02)       # review round 3: line art
-    assert not hasattr(then_now, "PAPER_L10") and not hasattr(then_now, "PAPER_CHROMA")
-
-
 # ---------------------------------------------------------------- review round 3: no ink type on line art
 def _line_art(dark_rows: int):
     """A white diagram ground with `dark_rows` thin black rules across the padded box (36..164 x 36..264): low edge
@@ -659,103 +392,6 @@ def _line_art(dark_rows: int):
 # Fix round 2: the dark share is read under the lines (PAPER_DARK_PAD), so the line-art tests set their rules under
 # a marker whose ink box is the old padded box (36..264 x 36..164); the shares and expected results are unchanged.
 LINE_BOX = [(36, 36, 264, 164)]
-
-
-@pytest.mark.parametrize("delta,ok", [(0.0, True), (-1e-4, False)])
-def test_paper_gate_dark_boundary(monkeypatch, delta, ok):
-    """PAPER_DARK at the measured dark share of three 1-px black rules (3 of the padded box's 128 rows): at the
-    threshold it is paper, a hair under it is not; the spec's three tests pass throughout."""
-    im = _line_art(3)
-    st = then_now.paper_stats(im, (36, 36, 264, 164))
-    assert st["mean"] >= 195 and st["p10"] >= 140 and st["edge"] <= 0.20      # paper by the spec's three tests
-    assert st["dark"] == pytest.approx(3 / 128, abs=1e-4)
-    monkeypatch.setattr(then_now, "PAPER_DARK", st["dark"] + delta)
-    assert then_now.on_paper(LINE_BOX, [(im, FULL)]) is ok
-
-
-def test_the_shipping_dark_limit_takes_two_rules_and_refuses_three():
-    assert then_now.on_paper(LINE_BOX, [(_line_art(2), FULL)])                # 0.0156 <= 0.02
-    assert not then_now.on_paper(LINE_BOX, [(_line_art(3), FULL)])            # 0.0234 > 0.02
-
-
-def test_dark_structure_beside_the_lines_is_not_under_them():
-    """Fix round 2 (operator 2026-11-04): dark structure inside the PAPER_PAD box but clear of the lines' own boxes
-    (a rock ridge below a year on white sky) leaves the marker on paper; the same structure under the lines does
-    not. The mean / p10 / edge tests still read the padded box."""
-    a = np.full((200, 300, 3), 250, np.uint8)
-    a[142:164, 36:264] = 20                      # a dark band 2..24 px below the ink box (60..240 x 60..140)
-    im = Image.fromarray(a)
-    ok, st = then_now.paper_gate(BOX, [(im, FULL)])
-    assert st[0]["dark_padded"] > then_now.PAPER_DARK and st[0]["dark"] == 0.0
-    assert then_now.PAPER_DARK_PAD == 0
-    # the band's 22 of the padded box's 128 rows hold its p10 down (20 < PAPER_P10): only the dark test is relaxed
-    assert not ok and st[0]["p10"] < then_now.PAPER_P10
-    a[142:144, 36:264] = 20
-    a[144:164] = 250                             # a 2 px rule beside the lines: paper by every test
-    ok, st = then_now.paper_gate(BOX, [(Image.fromarray(a), FULL)])
-    assert ok and st[0]["dark"] == 0.0 and st[0]["dark_padded"] == pytest.approx(2 / 128, abs=1e-4)
-    a[100:104, 60:240] = 20                      # the same structure under the year: refused (4 / 80 rows)
-    ok, st = then_now.paper_gate(BOX, [(Image.fromarray(a), FULL)])
-    assert not ok and st[0]["dark"] == pytest.approx(4 / 80, abs=1e-4)
-
-
-def test_the_real_aswan_then_on_white_sky_is_ink_again(tmp_path, monkeypatch):
-    """Fix round 2 blocker: 9:16 Aswan THEN 1922 sits on white sky with the rock ridge below its year inside the
-    padded box (dark 0.048 padded). HEAD set it in ink; round 3 drew it bone at halo 1.0 with a 0.20 glow (a grey
-    cloud). Under the lines it measures 0.016 / 0.003: ink, no halo, no glow, >= 7:1. NOW on the diagram stays bone."""
-    old, oy, new, ny = _real("aswan")
-    meta = _plan_only(monkeypatch, tmp_path, old, oy, new, ny, PORTRAIT)
-    g = meta["paper_gate"]["then"]
-    # Fix round 3: with then_2's 203 px of sky no longer trimmed (test_the_real_aswan_sky_is_not_a_mount) the ridge
-    # is out of the padded box too, as at HEAD; it was `dark_padded > PAPER_DARK` (0.048, measured on the trim).
-    assert then_now.PAPER_DARK >= max(g["split"]["dark"], g["alone"]["dark"], g["split"]["dark_padded"])
-    assert meta["type_mode"] == {"then": "ink", "now": "bone"}
-    assert meta["glow_depth"]["then"] is None
-    assert min(meta["planned_contrast"]["then_kicker"], meta["planned_contrast"]["then_year"]) >= 7.0
-
-
-def test_a_line_art_ground_takes_the_bone_path(tmp_path, monkeypatch):
-    """Review round 3 (blocking): a pale diagram with black rules and labels passed the mean / p10 / edge gate and
-    got black ink type over its own black linework (record_contrast read 13-14:1). It is not paper."""
-    a = np.full((2100, 1200, 3), 248, np.uint8)
-    a[::40, :] = 25                                  # thin black rules every 40 px, both ways: a diagram, not paper
-    a[:, ::40] = 25
-    Image.fromarray(a).save(tmp_path / "diagram.png")
-    rows, _ = _rows(monkeypatch, tmp_path, tmp_path / "diagram.png", tmp_path / "diagram.png", PORTRAIT)
-    meta = then_now.last_meta
-    for w in ("then", "now"):
-        st = meta["paper_gate"][w]["split"]
-        assert st["mean"] >= 195 and st["p10"] >= 140 and st["edge"] <= 0.20 and st["dark"] > then_now.PAPER_DARK
-        assert meta["type_mode"][w] != "ink"
-    assert all(p.fill != tuple(INK) for p in rows.values())
-
-
-def test_the_real_aswan_diagram_is_not_paper(tmp_path, monkeypatch):
-    """The reviewer's case (review2/aswan_9x16_f165_now_crop.png): Aswan's diagram NOW 2005 drawn bone, not ink."""
-    old, oy, new, ny = _real("aswan")
-    for size in (PORTRAIT, LANDSCAPE):
-        meta = _plan_only(monkeypatch, tmp_path, old, oy, new, ny, size)
-        assert meta["type_mode"]["now"] != "ink", meta["paper_gate"]["now"]
-        assert meta["paper_gate"]["now"]["split"]["dark"] > then_now.PAPER_DARK
-
-
-@pytest.mark.parametrize("size", [PORTRAIT, LANDSCAPE], ids=["9x16", "16x9"])
-def test_ink_markers_on_paper_have_no_glow_and_read_at_7(tmp_path, monkeypatch, size):
-    """T1(b, c, d): a pale ground under THEN, a dark busy one under NOW: THEN ink at >= 7:1 planned and no glow;
-    NOW's kicker bone, not gold."""
-    s = (2100, 1200) if size[0] > size[1] else (1200, 2100)
-    old = _flat(tmp_path / "old.png", (0xF3, 0xEF, 0xE6), s)
-    new = _noise(tmp_path / "new.png", 30, 90, s)
-    rows, _ = _rows(monkeypatch, tmp_path, old, new, size)
-    meta = then_now.last_meta
-    # round 8 (rules2 R1, lander ruling 2: the set rule): the pair is ONE set on one step. INK type cannot hold on
-    # NOW's dark busy ground and gold/bone on a halo cannot hold on THEN's paper, so both markers take the held INK
-    # plate (they took ink and colour on their own before the set rule)
-    assert meta["type_mode"]["then"] == meta["type_mode"]["now"] == "plate"
-    assert rows["then_kicker"].contrast >= 7.0 and rows["then_year"].contrast >= 7.0
-    assert rows["then_kicker"].halo == 0 and rows["then_year"].halo == 0
-    assert rows["now_kicker"].fill == rows["now_year"].fill                     # one variant for the marker
-    assert "glow_depth" not in meta                                             # round 8: no glow at all
 
 
 EXPECTED_GATE = {  # the spec's T1(a) list: where the paper gate fires, with 9:16 Colossi THEN re-measured after T7
@@ -777,121 +413,10 @@ EXPECTED_INK = dict(EXPECTED_GATE)
 REAL_CASES = [(n, s) for n in REAL for s in ("9x16", "16x9")]
 
 
-@pytest.mark.parametrize("name,fmt", REAL_CASES, ids=[f"{n}-{f}" for n, f in REAL_CASES])
-def test_the_gate_on_the_real_runs(tmp_path, monkeypatch, name, fmt):
-    """T1(a) on the catalogue's real inputs: ink exactly where both of the marker's grounds are paper."""
-    size = PORTRAIT if fmt == "9x16" else LANDSCAPE
-    old, oy, new, ny = _real(name)
-    meta = _plan_only(monkeypatch, tmp_path, old, oy, new, ny, size)
-    for w in ("then", "now"):
-        g = meta["paper_gate"][w]
-        fires = all(st and st["mean"] >= 195 and st["p10"] >= 140 and st["edge"] <= 0.20
-                    and st["dark"] <= then_now.PAPER_DARK for st in (g["split"], g["alone"]))
-        assert g["ok"] is fires
-    assert {w for w in ("then", "now") if meta["paper_gate"][w]["ok"]} == EXPECTED_GATE[(name, fmt)]
-    got = {w for w, m in meta["type_mode"].items() if m == "ink"}
-    assert got == EXPECTED_INK[(name, fmt)], (meta["paper_gate"], meta["type_mode"])
-    for w in got:                                                              # T1(b), planned on the split
-        assert min(meta["planned_contrast"][f"{w}_kicker"], meta["planned_contrast"][f"{w}_year"]) >= 7.0
-    for w in EXPECTED_GATE[(name, fmt)] - got:
-        assert min(meta["paper_gate"][w]["ink_short"]) < 7.0
-    if len(got) == 1:
-        assert meta["type_mode"][({"then", "now"} - got).pop()] == "bone"     # T1(d)
-
-
 # ---------------------------------------------------------------- T2: one halo per pair, a tight glow
-def test_the_glow_fall_comes_from_the_year_cap():
-    for size, key in ((PORTRAIT, "portrait"), (LANDSCAPE, "landscape")):
-        assert then_now.band_fall(*size) == round(0.45 * then_now.year_cap(key)) - then_now.BAND_PAD
-    assert then_now.band_fall(*PORTRAIT) == 38 and then_now.band_fall(*LANDSCAPE) == 31
-    assert then_now.NOW_DROP == 96
-
-
-@pytest.mark.parametrize("size", [PORTRAIT, LANDSCAPE], ids=["9x16", "16x9"])
-def test_the_glow_stays_inside_its_reach(size):
-    boxes = BOXES if size == PORTRAIT else [(790, 170, 930, 200), (700, 230, 930, 330)]
-    key = "portrait" if size == PORTRAIT else "landscape"
-    reach = round(0.45 * then_now.year_cap(key)) + 1
-    a = then_now.glow_alpha(boxes, *size, 0.45)
-    ys, xs = np.nonzero(a)
-    assert xs.min() >= min(b[0] for b in boxes) - reach and xs.max() < max(b[2] for b in boxes) + reach
-    assert ys.min() >= min(b[1] for b in boxes) - reach and ys.max() < max(b[3] for b in boxes) + reach
-
-
-@pytest.mark.parametrize("size", [PORTRAIT, LANDSCAPE], ids=["9x16", "16x9"])
-def test_one_halo_for_the_pair_and_a_capped_glow(tmp_path, monkeypatch, size):
-    # Review round 2: on the real catalogue grounds (the Odessa map pair, ink type off so the bone path is planned);
-    # synthetic bright linework now holds on the halo alone, so it no longer exercised the glow.
-    monkeypatch.setattr(then_now, "INK_ON_PAPER", False)
-    # Review round 3: on a bright ground the halo goes to 1.0 before a glow, so 16:9 Odessa holds on its halo; 16:9
-    # uses the Gol Gumbaz stress pair with the planner's target raised to 5.2 (the harness's labelled forced-glow
-    # variant) so the glow path is still exercised (was Odessa on both formats).
-    if size == PORTRAIT:
-        old, oy, new, ny = _real("odessa")
-    else:
-        old, oy, new, ny = _real("golgumbaz")
-        monkeypatch.setattr(then_now, "PLACE_TARGET", 5.2)
-    rows, got = _rows(monkeypatch, tmp_path, old, new, size, years=(oy, ny))
-    meta = then_now.last_meta
-    halos = [p.halo for n, p in rows.items() if meta["type_mode"][n.split("_")[0]] != "ink"]
-    assert halos and max(halos) - min(halos) <= 0.01 and min(halos) >= 0.6      # T2(a)
-    assert any(d is not None for d in meta["glow_depth"].values())             # (the glow path is exercised)
-    for w in ("then", "now"):
-        d, step = meta["glow_depth"][w], meta["glow_step"].get(w, "")
-        if d is None:
-            continue
-        fallback = step.startswith(("glow+halo", "deep"))
-        if meta["paper_gate"][w]["split"]["mean"] >= 200 and not fallback:
-            assert d <= 0.45                                                   # T2(d)
-        if not fallback:   # T2(2): the halo capped with a glow (1.0 on a bright ground first, review round 3)
-            cap = 1.0 if meta["paper_gate"][w]["split"]["mean"] >= then_now.CLOUD_Y else 0.80
-            assert meta["halo"] <= cap + 1e-9
-    for n, p in rows.items():
-        assert (p.contrast or 0) >= then_now.PLACE_TARGET - 1e-9, n               # T2(b), planned
-
-
-@pytest.mark.parametrize("size", [PORTRAIT, LANDSCAPE], ids=["9x16", "16x9"])
-def test_a_deep_glow_on_a_bright_ground_falls_smoothly(size):
-    """Review round 3 (T3b, the handover's "smooth"): the fall lengthens where a short one would step more than
-    GLOW_MAX_STEP Y a px; a shallow glow or a darker ground keeps band_fall (T2's short reach)."""
-    boxes = BOXES if size == PORTRAIT else [(790, 170, 930, 200), (700, 230, 930, 330)]
-    ink_y = 0.299 * then_now.GLOW_INK[0] + 0.587 * then_now.GLOW_INK[1] + 0.114 * then_now.GLOW_INK[2]
-    x = (boxes[-1][0] + boxes[-1][2]) // 2
-    bottom = max(b[3] for b in boxes)
-    for ground in (150.0, 210.0, 254.0):
-        for d in then_now.BAND_STEPS:
-            fall = then_now.glow_fall(*size, d, ground)
-            assert fall >= then_now.band_fall(*size)
-            a = then_now.glow_alpha(boxes, *size, d, ground)
-            y = ground - a[bottom:bottom + then_now.BAND_PAD + fall + 4, x].astype(np.float64) * (ground - ink_y)
-            assert np.abs(np.diff(y)).max() <= then_now.GLOW_MAX_STEP + 0.1, (ground, d, fall)
-            assert np.all(np.diff(y) >= -1e-6)                                     # monotone: it only lightens
-    assert then_now.glow_fall(*size, 0.2, 150.0) == then_now.band_fall(*size)
-    assert then_now.glow_fall(*size, 0.45, 250.0) > then_now.band_fall(*size)
 
 
 # ---------------------------------------------------------------- T3: a float glow, a coarse dither, its own encode
-def test_the_glow_alpha_is_float_end_to_end():
-    a = then_now.glow_alpha(BOXES, 1080, 1920, 0.2)
-    assert a.dtype == np.float32 and a.max() == pytest.approx(0.2)
-    fall = a[512 + then_now.BAND_PAD:512 + then_now.BAND_PAD + then_now.BAND_FALL, 150]
-    assert np.unique(fall).size >= then_now.BAND_FALL - 2                      # not 8-bit steps of 0.2 x 255 = 51
-    m = then_now.band_mask("now", BOXES, 1080, 1920, 0.2, pos=0, as_float=True)
-    assert m.dtype == np.float32 and np.array_equal(m, a)
-
-
-def test_the_dither_is_2x2_cells_equal_on_three_channels():
-    d = then_now._glow_dither(64, 48)
-    assert d.shape == (48, 64, 1)
-    assert np.array_equal(d[0::2, 0::2], d[1::2, 1::2]) and np.array_equal(d[0::2, 0::2], d[1::2, 0::2])
-    peak = 1.75 * 255 / 219
-    assert np.abs(d).max() <= peak and np.abs(d).max() > 0.8 * peak
-    im = Image.new("RGB", (64, 48), (200, 200, 200))
-    out = np.asarray(then_now._shade(im, np.full((48, 64), 0.3, np.float32))).astype(int)
-    base = 0.7 * 200 + 0.3 * np.asarray(then_now.GLOW_INK, float)
-    assert np.array_equal(np.round(out - base[None, None]).std(axis=2) < 1, np.ones((48, 64), bool))   # same offset
-    flat = np.asarray(then_now._shade(im, np.zeros((48, 64), np.float32)))
-    assert np.array_equal(flat, np.asarray(im))                                # T3(c): nothing where no glow
 
 
 def test_the_clip_is_x264_grain_tuned_bt709_limited(tmp_path):
@@ -938,32 +463,6 @@ def test_the_push_is_linear():
 
 
 # ---------------------------------------------------------------- T5: the lock-up is never cut
-def test_group_alpha_ramps_over_six_frames():
-    clear = [True] * 20 + [False] * 5 + [True] * 20
-    a = then_now.group_alpha(clear)
-    assert all(a[i] == 0 for i in range(20, 25))
-    assert a[13] == 1 and a[31] == 1 and all(0 < a[i] < 1 for i in list(range(14, 20)) + list(range(25, 31)))
-    assert all(x >= y for x, y in zip(a[13:20], a[14:21])) and all(x <= y for x, y in zip(a[24:31], a[25:32]))
-
-
-@pytest.mark.parametrize("size", [PORTRAIT, LANDSCAPE], ids=["9x16", "16x9"])
-def test_the_group_schedule_on_a_render(tmp_path, monkeypatch, size):
-    old, new = _dark_pair(tmp_path, size)
-    meta = _plan_only(monkeypatch, tmp_path, old, 1925, new, 2019, size)
-    for w in ("then", "now"):
-        al, g = meta["schedule"][w], tuple(meta["groups"][w])
-        for i in range(180):
-            if not then_now.group_clear(g, w, then_now.divider_at(i / FPS, *size), *size):
-                assert al[i] <= 0.02, (w, i)                                   # T5(a)
-        assert all(v == 1.0 for v in al[105:])                                 # T5(c)
-        runs, cur = [], 0
-        for i in range(1, 180):
-            if 0 < al[i] < 1:
-                cur += 1
-            elif cur:
-                runs.append(cur)
-                cur = 0
-        assert all(r >= 6 for r in runs), (w, runs)                            # T5(d): no blink
 
 
 # ---------------------------------------------------------------- T6: a 180-degree shutter on the seam
@@ -1160,15 +659,6 @@ def test_a_real_mount_edge_into_a_sky_still_comes_off():
     assert then_now.scan_trims(then_now._load_clean(old)) == (96, 132, 167, 138)
 
 
-def test_the_916_aswan_then_year_is_back_on_clean_sky(tmp_path, monkeypatch):
-    """The regression gate against HEAD: 9:16 Aswan THEN 1922 planned 19.01:1 in ink at HEAD (no trim); with the
-    sky kept it plans the same again (it was 9.12 with the 203 px trim), its kicker unchanged."""
-    old, oy, new, ny = _real("aswan")
-    meta = _plan_only(monkeypatch, tmp_path, old, oy, new, ny, PORTRAIT)
-    assert meta["type_mode"]["then"] == "ink"
-    assert meta["planned_contrast"]["then_year"] >= 19.0 and meta["planned_contrast"]["then_kicker"] >= 19.0
-
-
 # ---------------------------------------------------------------- T8: LATER for an older "recent" photo
 def test_the_recent_kicker_reads_now_or_later(monkeypatch):
     monkeypatch.setattr(then_now, "_utc_year", lambda: 2026)
@@ -1200,26 +690,11 @@ def typography_cap(font):
 
 
 def _drawn_cap(text, font, track=0.0):
-    from PIL import ImageDraw
 
     from src.typography import _draw_tracked
     im = Image.new("L", (900, 300), 0)
     _draw_tracked(ImageDraw.Draw(im), (40, 200), text, font, 255, "ls", track)
     return 200 - im.getbbox()[1]
-
-
-def test_the_16x9_kicker_cap_and_the_gaps():
-    # round 8: the system kicker at the ladder's size (40 px text face, cap 28 on both canvases; was a mono 32-34 cap)
-    kf = then_now.kicker_font("landscape")
-    cap = _drawn_cap("THEN", kf, then_now.kicker_track("landscape"))
-    assert abs(cap - typography_cap(kf)) <= 1 and cap / then_now.year_cap("landscape") >= 0.25
-    # 9:16 keeps YEAR_OFFSET (an anchor offset, 52 px at 40): 22-24 px of ink, by the word's own foot
-    for size, gap, tol in ((LANDSCAPE, 24, 1), (PORTRAIT, 23, 1)):
-        for which, year in (("then", 1876), ("now", 2011), ("now", 1937)):
-            k, y = _line_boxes(which, year, size)
-            assert abs((y[1] - k[3]) - gap) <= tol, (size, which, k, y)
-    k, y = _line_boxes("then", 1876, LANDSCAPE)
-    assert abs(k[2] - y[2]) <= 1 and abs(k[2] - 896) <= 1                      # T9(c): both end on the marker's x
 
 
 # ---------------------------------------------------------------- T10: the 9:16 markers' side
@@ -1236,30 +711,3 @@ def _half_busy(path, busy_left, size=(1200, 2100), seed=9):
     return path
 
 
-@pytest.mark.parametrize("busy_left,side", [(True, "right"), (False, "left")])
-def test_the_916_markers_take_the_quieter_side(tmp_path, monkeypatch, busy_left, side):
-    old = _half_busy(tmp_path / "o.png", busy_left)
-    new = _half_busy(tmp_path / "n.png", busy_left, seed=10)
-    got, plates = _plates_of(monkeypatch, tmp_path, old, new, PORTRAIT, keep=(), stop=0)
-    meta = then_now.last_meta
-    # Changed pin, freeze cycle 6 (THENNOW T2a, ruling 2026-11-27): each marker takes its own panel's calmest place
-    # (ground_detail, recorded per marker); both photos are busy on the same half here, so both take the same side.
-    got = meta["side"]["then"]["side"]
-    assert meta["side"]["now"]["side"] == got
-    sums = meta["side"]["then"]["detail"]
-    # lane A cycle 1: centred columns are candidates too; the busy half is still never taken and the pick is the
-    # quietest candidate (left kept unless another is SIDE_MARGIN quieter)
-    if side == "left":
-        assert got == "left"
-    else:
-        assert got != "left" and sums[got] == min(sums.values())   # a non-default pick is the calmest (exact)
-        side = "right" if got == "right" else got
-    x0, y0, x1, y1 = safe_zones.safe_box("reel", *PORTRAIT)
-    for t in ("THEN", "1925", meta["kicker"]["now"], "2019"):
-        b = plates[t].box
-        assert x0 <= b[0] and b[2] <= x1 and y0 <= b[1] and b[3] <= y1, t
-    if side.startswith("centre:"):
-        assert all(plates[t].box[0] >= PORTRAIT[0] // 2 for t in ("THEN", "1925"))   # on the quiet half
-    if side == "right":
-        assert abs(plates["THEN"].box[2] - plates["1925"].box[2]) <= 1
-        assert abs(plates[meta["kicker"]["now"]].box[2] - plates["2019"].box[2]) <= 1

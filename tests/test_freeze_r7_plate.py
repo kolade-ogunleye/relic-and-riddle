@@ -195,7 +195,7 @@ def test_a_two_panel_picture_keeps_one_panel():
     out, box, bands = hero_window.clean(im)
     assert any(k == "row" for k, _, _ in bands)
     assert box[3] <= 600 or box[1] >= 640                                       # one panel, never the gutter
-    assert hero_window.window_problems(out, [hero_window.panel_seams]) == []
+    assert hero_window.forbidden(out, [hero_window.panel_seams]) == []
 
 
 def test_a_straight_edge_or_a_printed_line_in_one_picture_is_not_a_seam():
@@ -262,6 +262,8 @@ CROP_SITES = {
     "end_card:_cover": "a rendered video frame (the narration's graded last frame), not a source photograph",
     "visual_engine:redraw_cover": "engine._hero_source, cleaned by photo_hygiene.clean_hero",
     "visual_engine:VisualEngine.generate_thumbnails": "self._hero_source, cleaned by photo_hygiene.clean_hero",
+    # layout c8 (2026-12-01, lander ruling R4): an unregistered 9:16 pair's NOW pane, from frame_pair's cleaned source
+    "then_now:_now_pane.place": "frame_pair's recent photo (then_now._load_clean_subject, cleaned), fitted to its pane",
 }
 
 

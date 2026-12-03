@@ -9,6 +9,10 @@ sys.path.insert(0, str(ROOT))
 
 from src import audio_engine  # noqa: E402
 from src.db import PipelineDatabase  # noqa: E402
+from tests import tracked_writes
+
+# QF-111: no code a test runs may write a path the release owns (tests/tracked_writes.py); installed before any test.
+_TRACKED_GUARD = tracked_writes.install()
 
 CURATED = ROOT / "data" / "scripts" / "derinkuyu_underground_city.json"
 
@@ -311,6 +315,35 @@ def no_repo_writes(monkeypatch, tmp_path_factory):
     if music.LIBRARY.exists():
         library.write_bytes(music.LIBRARY.read_bytes())
     monkeypatch.setattr(music, "LIBRARY", library)
+    # QF-111: this host's own copies of tracked files (src/host_state.py): never the developer's data/host/.
+    monkeypatch.setattr("src.config.HOST_STATE_DIR", sandbox / "host")
+
+
+@pytest.fixture(autouse=True)
+def tracked_tree_untouched():
+    """QF-111: a test fails when the code it ran wrote, replaced or deleted a path the release owns: a tracked file,
+    or any path in the checkout git does not ignore (the write itself is refused, so the tree stays as it was).
+    Runtime state belongs in gitignored places (src/host_state.py, the DB)."""
+    _TRACKED_GUARD.take()
+    yield
+    found = _TRACKED_GUARD.take()
+    assert not found, "release-owned paths written by the code under test (QF-111):\n" + "\n".join(found)
+
+
+def pytest_sessionstart(session):
+    if not hasattr(session.config, "workerinput"):   # the controller (or a run without xdist), once
+        session.config._tracked_tree_before = tracked_writes.tree_state()
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """QF-111: a child process a test started (a script) is outside the audit hook: the checkout's tracked and
+    not-ignored files must be as the session found them, or the run fails with the files named."""
+    if hasattr(session.config, "workerinput") or not hasattr(session.config, "_tracked_tree_before"):
+        return
+    changed = tracked_writes.changed_since(session.config._tracked_tree_before, tracked_writes.tree_state())
+    if changed:
+        sys.stderr.write("\nQF-111: the test run changed release-owned files: " + ", ".join(changed) + "\n")
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 @pytest.fixture(autouse=True)
@@ -473,3 +506,23 @@ def cycle6_badge(request, monkeypatch):
         from src import video_composer
         monkeypatch.setattr(video_composer, "BADGE_ONE_FORM", False)
     yield
+
+
+@pytest.fixture
+def trusted_subject(monkeypatch):
+    """Layout c8 round 9 (lander ruling on the re-review: the test-only zone switches removed): `use(surface)` gives
+    every photograph a REVIEWED subject region clear of that surface's copy, so the shipped path draws the full-bleed
+    layout (subject_region.trusted, the region clear of the stack, the text block and the credit). "slide": a band
+    across the picture's top, over the carousel's foot stack; "story": a band under the Story's top text block and over
+    its foot credit; "youtube": the frame's right third, clear of the type column. `box` overrides it (0-1)."""
+    from src import subject_region as sr
+    boxes = {"slide": (0.40, 0.03, 0.60, 0.12), "story": (0.40, 0.66, 0.60, 0.74), "youtube": (0.72, 0.30, 0.95, 0.70)}
+
+    def use(surface: str = "slide", box=None):
+        rec = {"box": list(box or boxes[surface]), "source": "reviewed", "confidence": 1.0, "version": sr.VERSION,
+               "method": sr.METHOD}
+        monkeypatch.setattr(sr, "region", lambda path: dict(rec))
+        sr.clear_cache()
+        return {"focus_box": list(rec["box"]), "sha256": "", "reviewed": "test", "source": "reviewed"}
+    yield use
+    sr.clear_cache()

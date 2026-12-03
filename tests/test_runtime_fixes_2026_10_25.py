@@ -14,7 +14,6 @@ def _coordinator(db, bot, **extra):
     me = SimpleNamespace(db=db, telegram_bot=bot, _approval_window=lambda: 60,
                          REVIEW_ACTED_PREFIX=main.PipelineCoordinator.REVIEW_ACTED_PREFIX, **extra)
     me._decide_review = lambda run_id, act: main.PipelineCoordinator._decide_review(me, run_id, act)
-    me._wait_for_review = lambda run_id: main.PipelineCoordinator._wait_for_review(me, run_id)
     me._schedule_run = lambda run_id, now=None: main.PipelineCoordinator._schedule_run(me, run_id, now)
     me._refused_for_good = main.PipelineCoordinator._refused_for_good
     return me
@@ -29,9 +28,9 @@ def test_a_second_wait_on_a_review_is_not_started(db):
     calls = []
     me = _waiter(db, calls)
     with publication_lock(db.db_path, "review-wait:run_x"):        # the first wait (another process or thread)
-        assert main.PipelineCoordinator._wait_for_review(me, "run_x") is None
+        assert main.PipelineCoordinator._decide_review(me, "run_x", lambda d: None)[0] is None
     assert calls == []
-    assert main.PipelineCoordinator._wait_for_review(me, "run_x") == "approved" and calls == ["run_x"]
+    assert main.PipelineCoordinator._decide_review(me, "run_x", lambda d: None)[0] == "approved" and calls == ["run_x"]
 
 
 def test_a_resend_during_a_wait_only_brings_the_card_down(db, tmp_path):
@@ -63,6 +62,7 @@ def test_a_resent_review_is_not_swept_by_its_first_delivery_time(db):
     initialize(db)
     topic = db.list_all_topics()[0]["id"]
     db.create_run("run_s", topic)
+    db.update_run("run_s", "pending_approval")   # a rendered run awaiting review (QF-70 marks only such a review stale)
     db.record_approval("run_s", topic, 1)
     old = (datetime.now(timezone.utc) - timedelta(hours=30)).isoformat()
     with db._conn() as conn:

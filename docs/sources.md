@@ -24,7 +24,10 @@ https://www.facebook.com/business/help/262834734651607 (read in a browser; the p
 - **Footage and images are evidence for the narrative,** never a compilation on their own. Captions, music and borders add nothing towards originality.
 - **Elements we create ourselves strengthen the case most.** Examples: maps, timelines and scale diagrams, which count as "created by the publisher".
 
-## Pexels
+## Pexels: retired, not used
+> Footage scrapers and link downloads were removed on 2026-10-19 (eb23e470): footage is the operator's own clips
+> and archive film (`src/archive_film.py`). Kept for the record only.
+
 - Licence: https://www.pexels.com/license/
   - Videos are free to use and modify, including on social media; attribution is not required.
   - Not allowed: identifiable people shown in a bad light or offensively; implied endorsement; use in trademarks; redistribution on stock or wallpaper sites.
@@ -34,7 +37,9 @@ https://www.facebook.com/business/help/262834734651607 (read in a browser; the p
   - Video search: `GET https://api.pexels.com/v1/videos/search` (`query`, `orientation`, `size`, `per_page` up to 80). `video_files[]` has `width/height/quality/link/fps`; `user.name/url` is the videographer.
 - **For us:** credit "Footage: Pexels / <videographer>" in the caption whenever a Pexels clip is used.
 
-## Pixabay
+## Pixabay: retired, not used
+> Removed with the Pexels scraper on 2026-10-19 (eb23e470). Kept for the record only.
+
 - Licence: https://pixabay.com/service/license-summary/
   - Free use, no attribution required, modification allowed.
   - Not allowed: standalone redistribution; immoral or illegal use; "misleading or deceptive" use; trademarks.

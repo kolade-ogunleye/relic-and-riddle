@@ -11,8 +11,6 @@ import pytest
 from PIL import Image
 
 from src import callouts, config, safe_zones, then_now
-from src.brand import DATA_FONT
-from src.typography import get_font
 from tests import callout_fakes
 
 # Freeze cycle 6 (THENNOW round 3): these synthetic one-size pairs are stand-in pairings (tests/conftest.py)
@@ -308,109 +306,6 @@ def test_markers_stay_inside_the_safe_box_at_the_larger_size(tmp_path, monkeypat
 
 
 # ---------------------------------------------------------------- then and now: the marker's glow (review r9)
-def _reach():
-    return then_now.BAND_PAD + then_now.BAND_FALL
-
-
-@pytest.mark.parametrize("size,which,boxes", [
-    ((1920, 1080), "then", [(830, 170, 930, 200), (790, 230, 930, 330)]),
-    ((1080, 1920), "then", [(83, 330, 200, 364), (80, 402, 310, 512)]),
-    ((1080, 1920), "now", [(83, 816, 200, 850), (80, 888, 310, 998)]),
-])
-def test_shade_is_a_local_glow_behind_the_marker_not_a_bar(size, which, boxes):
-    """Review r9: the full-width band read as a grey header bar. The shade is full only behind the marker's lines
-    and gone a short way past them in every direction: bounded in extent, lighter with distance, no edge."""
-    w, h = size
-    m = np.asarray(then_now.band_mask(which, boxes, w, h, 0.6, pos=max(w, h))
-                   if which == "then" else then_now.glow_mask(boxes, w, h, 0.6)).astype(int)
-    full = round(255 * 0.6)
-    x0, y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
-    x1, y1 = max(b[2] for b in boxes), max(b[3] for b in boxes)
-    reach = _reach()
-    assert m[(y0 + y1) // 2, (x0 + x1) // 2] == full and m[boxes[0][1], boxes[0][0] + 5] == full
-    ys, xs = np.nonzero(m)
-    assert ys.min() >= y0 - reach - 1 and ys.max() <= y1 + reach + 1        # bounded above and below the marker
-    assert xs.min() >= x0 - reach - 1 and xs.max() <= x1 + reach + 1        # and to either side: never full width
-    assert xs.max() - xs.min() < 0.45 * w and ys.max() - ys.min() < 0.33 * h          # vs the old full-width bar
-    assert int((m > 0).sum()) < 0.08 * w * h                                 # a small share of the frame
-    assert m[min(h - 1, y1 + reach + 2), (x0 + x1) // 2] == 0                # gone a short way below the year
-    col = m[y1:, (x0 + x1) // 2]
-    assert all(x >= y for x, y in pairwise(col))                             # only lighter away from the marker
-    up = m[:y0 + 1, (x0 + x1) // 2][::-1]
-    assert all(x >= y for x, y in pairwise(up))                              # and above it: fades from its top
-    assert col[then_now.BAND_PAD + then_now.BAND_FALL // 2] < 0.6 * full     # half-way out: well under full
-    # no step reads as an edge: within the smoothstep's steepest slope over the (round 2, T2: shorter) fall, + 1
-    fall = then_now.band_fall(w, h)
-    assert max(np.abs(np.diff(m, axis=0)).max(), np.abs(np.diff(m, axis=1)).max()) <= math.ceil(1.5 * full / fall) + 1
-
-
-def test_16x9_then_glow_is_kept_to_the_old_photo():
-    boxes = [(830, 170, 930, 200), (790, 230, 930, 330)]
-    split = then_now._split_at(1920, 1080)
-    alone = np.asarray(then_now.band_mask("then", boxes, 1920, 1080, 0.6, pos=1920)).astype(int)
-    rest = np.asarray(then_now.band_mask("then", boxes, 1920, 1080, 0.6)).astype(int)
-    assert alone[:, split:].max() > 0 and alone[:, 1200:].max() == 0      # THEN alone: still only round the marker
-    assert rest[:, split:].max() == 0 and rest[250, 880] == round(255 * 0.6)   # at the split: the THEN panel only
-    assert then_now.band_mask("then", boxes, 1920, 1080, 0.6, pos=0).getbbox() is None
-
-
-def test_916_now_glow_hangs_from_the_divider_and_never_reaches_the_old_photo():
-    boxes = [(83, 816, 200, 850), (80, 888, 310, 998)]
-    split = then_now._split_at(1080, 1920)
-    far = 384    # the cycle-5 far point (SWEEP_TO 0.8, retired in cycle 6, ruling 2026-11-27): kept as a stress position
-    reach = _reach()
-    assert 816 - reach < split                                               # at rest its upper fall meets the divider
-    for pos in (far, 500, 700, split):
-        m = np.asarray(then_now.band_mask("now", boxes, 1080, 1920, 0.6, pos=pos)).astype(int)
-        assert m[:pos].max() == 0                                            # nothing on the old photo above it
-        assert m[:816 - reach - 1].max() == 0                                # no slab hung off a swept-up divider
-        assert m[:, 310 + reach + 2:].max() == 0                             # nor across the frame
-    rest = np.asarray(then_now.band_mask("now", boxes, 1080, 1920, 0.6, pos=split)).astype(int)
-    assert 0 < rest[split + 1, 150] < round(255 * 0.6)                       # under the divider: the glow's light fall
-
-
-def test_16x9_then_shade_leaves_the_recent_photo_alone_on_the_split(tmp_path, monkeypatch):
-    monkeypatch.setattr(then_now, "INK_ON_PAPER", False)   # freeze panel round 2 (T1): a bright flat THEN takes ink type
-    masks = []
-    real = then_now._shade
-    monkeypatch.setattr(then_now, "_shade", lambda im, m, a=1.0: masks.append(m) or real(im, m, a))
-    _encode_capture(monkeypatch)
-    # Review round 2: since the planned ratio counts and the pair shares one halo, a bright flat ground holds on the
-    # halo alone; the pair is a real one whose THEN needs a glow and whose NOW holds on its halo (the Odessa catacombs
-    # map stress pair of the freeze-panel catalogue, years from its fact sheet).
-    from pathlib import Path
-    # Review round 3: on a bright ground the halo now goes to 1.0 before any glow, so the Odessa pair holds on its
-    # halo; the Gol Gumbaz stress pair (map THEN, years from its fact sheet) with the planner's target raised to 5.2
-    # (the harness's labelled forced-glow variant) still takes a THEN glow. Was Odessa 1941/1942 at PLACE_TARGET.
-    g = Path(__file__).resolve().parents[1] / "output/run_gol_gumbaz_whispering_gallery_1793278143/graphics"
-    w, d = g / "then_2.jpg", g / "now_2_0.jpg"
-    if not (w.exists() and d.exists()):
-        pytest.skip("real run inputs not on this machine")
-    monkeypatch.setattr(then_now, "PLACE_TARGET", 5.2)
-    then_now.render(w, 1656, d, 1937, tmp_path / "z.mp4", width=1920, height=1080)
-    assert then_now.last_meta["glow_depth"]["then"]
-    assert masks
-    last = np.asarray(masks[-1], np.float64)       # the last frame, the clip at rest (T3: a float alpha, not 8-bit)
-    split = then_now._split_at(1920, 1080)
-    assert last[:, :split - 3].max() > 0 and last[:, split + 3:].max() == 0
-
-
-def test_a_white_pair_takes_the_held_plate_not_the_glow_band(tmp_path, monkeypatch):
-    """Cycle 0 round 8 (operator ruling 2): the glow band is retired (its 0.2-0.88 shade read as a cloud); a white
-    ground the label halo (<= 0.16) and INK type (here forced off) cannot carry takes the held INK plate, and
-    every marker holds its floor. Replaces round 4's three band tests (render draws the band, the band deepens
-    in order, a white 9:16 pair draws both bands)."""
-    monkeypatch.setattr(then_now, "INK_ON_PAPER", False)
-    calls = []
-    real = then_now.band_mask
-    monkeypatch.setattr(then_now, "band_mask", lambda *a, **k: calls.append(a[0]) or real(*a, **k))
-    got = _encode_capture(monkeypatch)
-    w = _photo(tmp_path / "w.jpg", lo=244, hi=256)
-    then_now.render(w, 1925, w, 2019, tmp_path / "y.mp4")
-    assert not calls
-    assert then_now.last_meta["type_mode"] == {"then": "plate", "now": "plate"}
-    for _, p in got["rows"]:
-        assert p.halo == 0.0 and (p.measure(got["last"]) or 0) >= then_now.PLACE_TARGET
 
 
 def test_push_is_shared_eased_and_four_percent():

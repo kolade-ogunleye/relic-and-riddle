@@ -80,8 +80,20 @@ class FaceVerification(BaseModel):
     explanation: Optional[str] = None
 
 
+_yunet_missing_said = False   # the missing model is logged once per process, not once per photo
+
+
 def _get_yunet(w: int, h: int) -> Optional[cv2.FaceDetectorYN]:
+    """The YuNet detector at this size, or None when it cannot run. A missing model (QF-90) was silent: the Haar
+    cascade stood in and its weaker answer was cached as complete. It is now logged once, and detect_human_faces
+    marks the answer incomplete, so a blurred copy is not cached (_partial) and the photo is checked again."""
+    global _yunet_missing_said
     if not MODEL_PATH.exists():
+        if not _yunet_missing_said:
+            _yunet_missing_said = True
+            log.warning("Face privacy: the YuNet face model %s is missing; faces are found by the Haar cascade only "
+                        "and no result is cached. Fetch it as tools/MANIFEST.json lists (README, Optional tools).",
+                        MODEL_PATH.name)
         return None
     try:
         detector = getattr(_DETECTORS, "yunet", None)
@@ -464,6 +476,8 @@ def detect_human_faces(
     with _DETECTOR_LOCK:
         yunet = _get_yunet(W, H)
         yunet_ran = False
+        if yunet is None:   # the model is missing or would not load: the cascade's answer is not a complete one
+            status["complete"] = False
 
         if yunet is not None:
             try:
@@ -660,7 +674,8 @@ def _source_record(image_path: Path) -> dict | None:
         image_path = Path(sources[0]["path"])
     for credits in (image_path.parent / "credits.json", image_path.parent.parent / "credits.json"):
         try:
-            records = json.loads(credits.read_text(encoding="utf-8")).get("images", [])
+            from .credits import pool_record
+            records = pool_record(credits).get("images", [])
         except (OSError, ValueError, AttributeError):
             continue
         for record in records:

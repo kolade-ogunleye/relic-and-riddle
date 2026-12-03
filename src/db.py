@@ -33,6 +33,9 @@ TIMEOUT_HOLD_DAYS = 7  # a timed-out review's topic waits this long for Resend o
 REVIEW_CLAIM_PREFIX = "review-claim:"
 UNDOABLE = ("approved", "rejected")
 UNDONE_BY = "undone"   # decided_by of a review an Undo reopened: the worker's wait goes on (it never acts on it)
+# QF-70: a review whose window passed undecided. It stays pending (never "timeout", never a failed topic) until a
+# decision or a new delivery of its card; the setting holds when it went stale.
+REVIEW_STALE_PREFIX = "review-stale:"
 
 log = logging.getLogger(__name__)
 
@@ -272,10 +275,11 @@ class PipelineDatabase:
         topics' content (title, hook, facts, hashtags...) are applied. Production state
         (status, publish count, last run) is never touched.
         """
-        if not self.topic_bank_file.exists():
+        from . import host_state
+        from .topic_store import read_bank
+        if not host_state.exists(self.topic_bank_file):
             return
-        with open(self.topic_bank_file, "r", encoding="utf-8") as f:
-            topics = json.load(f).get("topics", [])
+        topics = read_bank(self.topic_bank_file).get("topics", [])   # with this host's own topics (QF-111)
         now = _now()
         from .topic_policy import editorial
         with self._conn() as conn:
@@ -374,6 +378,13 @@ class PipelineDatabase:
             held = {r[0] for r in conn.execute(
                 "SELECT topic_id FROM runs WHERE status = 'timeout' AND updated_at >= ?",
                 ((datetime.now(timezone.utc) - timedelta(days=TIMEOUT_HOLD_DAYS)).isoformat(),))}
+            # QF-70: a render whose review is still undecided, open or stale, holds its topic for as long as it
+            # waits (a stale review is never failed, and its topic is queued again): a 12-hour review left its topic
+            # "in_production" past STALE_PRODUCTION_HOURS, when it could be picked and made a second time.
+            waiting = {r[0] for r in conn.execute(
+                "SELECT r.topic_id FROM runs r JOIN approvals a ON a.run_id = r.run_id "
+                "WHERE r.status = 'pending_approval' AND a.decision = 'pending'")} & {r["id"] for r in rows}
+            held |= waiting
             # QF-73: a topic on an editorial hold, or a sensitive one whose audience day is not clear, waits.
             from .topic_policy import topic_problem
             editorial_held = {r["id"] for r in rows if r["id"] not in held and topic_problem(conn, r["id"])}
@@ -383,7 +394,7 @@ class PipelineDatabase:
             if editorial_held:
                 raise QueueEmpty("Every topic left is on an editorial hold or waits for a clear day between sensitive "
                                  "topics (reconcile any unconfirmed publication).")
-            if held:  # not empty: what is left waits for a decision on a timed-out review
+            if held:  # not empty: what is left waits for a decision on a timed-out (stale) review
                 raise QueueEmpty("Every topic left waits for a timed-out review: Resend or Reject it (Reviews).")
             raise QueueEmpty("No unpublished topics left. Add new ones with /ideas research (or `python main.py topic propose`).")
 
@@ -519,12 +530,20 @@ class PipelineDatabase:
             if cur.rowcount == 0:
                 raise KeyError(f"Unknown run '{run_id}'")
 
-    def claim_publication(self, run_id: str) -> bool:
+    def claim_publication(self, run_id: str, booking: int | None = None) -> bool:
         """Only one caller may initiate an upload for a finished run. A run a human rejected (or
-        sent back for regeneration) can never be claimed, whatever code path asks."""
+        sent back for regeneration) can never be claimed, whatever code path asks.
+        `booking`: the scheduled post this upload makes; the claim holds only while it is still open, in the same
+        transaction (QF-69): a cancel and a claim are serialized, so either the cancel wins (nothing is uploaded) or
+        the claim does (the run is publishing and the cancel is refused)."""
         with self._conn() as conn:
             # QF-73: the spacing check and the claim are one transaction, so two sensitive runs cannot both pass it.
             conn.execute("BEGIN IMMEDIATE")
+            if booking is not None:
+                marks = ",".join("?" * len(self.OPEN_BOOKING_STATUSES))
+                if conn.execute(f"SELECT 1 FROM scheduled_posts WHERE id = ? AND status IN ({marks})",
+                                (int(booking), *self.OPEN_BOOKING_STATUSES)).fetchone() is None:
+                    return False
             from .topic_policy import topic_problem
             run = conn.execute("SELECT topic_id FROM runs WHERE run_id = ?", (run_id,)).fetchone()
             if run and topic_problem(conn, run["topic_id"], run_id=run_id, spacing_only=True):
@@ -626,6 +645,36 @@ class PipelineDatabase:
                 -- a new card ends what an Undo gave back: its wait narrows the 24 h placeholder again (UI-02 review 3)
             """, (run_id, topic_id, message_id, _now(), UNDONE_BY))
             conn.execute("UPDATE approvals SET expires_at=? WHERE run_id=?", (time.time() + 86400, run_id))
+            conn.execute("DELETE FROM settings WHERE key = ?", (REVIEW_STALE_PREFIX + run_id,))   # delivered again
+
+    def mark_review_stale(self, run_id: str) -> bool:
+        """QF-70: the review's window passed with no decision. It stays pending and its render is kept; its topic goes
+        back to the queue ("queued", held there by get_next_topic while the review waits), never "failed": a missed
+        window had failed the topic for TIMEOUT_HOLD_DAYS and then let it be made again. One transaction with the check
+        that the review is still undecided (a decision tapped at the last moment wins). True when it was marked now."""
+        with self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            # 'timeout': one the sweep recorded before QF-70 on a run still awaiting review, which is pending again
+            row = conn.execute("SELECT r.topic_id FROM runs r JOIN approvals a ON a.run_id = r.run_id WHERE r.run_id = ? "
+                               "AND r.status = 'pending_approval' AND a.decision IN ('pending', 'timeout')",
+                               (run_id,)).fetchone()
+            if row is None or conn.execute("SELECT 1 FROM settings WHERE key = ?",
+                                           (REVIEW_STALE_PREFIX + run_id,)).fetchone():
+                return False
+            conn.execute("UPDATE approvals SET decision = 'pending', decision_timestamp = NULL, decided_by = NULL "
+                         "WHERE run_id = ? AND decision = 'timeout'", (run_id,))
+            conn.execute("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                         (REVIEW_STALE_PREFIX + run_id, _now(), _now()))
+            # Only while the topic is still this run's and still in production: a topic archived, rejected or moved
+            # on to another run meanwhile is left as it is
+            conn.execute("UPDATE topics SET status = 'queued', updated_at = ? WHERE id = ? AND status = 'in_production' "
+                         "AND (last_run_id = ? OR last_run_id IS NULL)", (_now(), row["topic_id"], run_id))
+            return True
+
+    def review_stale(self, run_id: str) -> bool:
+        """True while the run's undecided review has gone stale (mark_review_stale) and was not delivered again."""
+        with self._conn() as conn:
+            return conn.execute("SELECT 1 FROM settings WHERE key = ?", (REVIEW_STALE_PREFIX + run_id,)).fetchone() is not None
 
     def update_approval_decision(self, run_id: str, decision: str, decided_by: Optional[str] = None) -> bool:
         """Records a decision only while the approval is still pending. Returns True if applied."""
@@ -677,7 +726,7 @@ class PipelineDatabase:
                 AND EXISTS (SELECT 1 FROM runs WHERE runs.run_id=approvals.run_id AND status='pending_approval')
                 AND NOT EXISTS (SELECT 1 FROM settings WHERE key=? AND value=approvals.decision_timestamp)
                 AND NOT EXISTS (SELECT 1 FROM scheduled_posts WHERE scheduled_posts.run_id=approvals.run_id
-                                AND status IN ('pending', 'waiting', 'blocked', 'published', 'unknown'))
+                                AND status IN ('pending', 'waiting', 'blocked', 'posting', 'published', 'unknown'))
                 AND NOT EXISTS (SELECT 1 FROM publications WHERE publications.run_id=approvals.run_id
                                 AND status IN ('published', 'unknown'))""",
                 (UNDONE_BY, expires, run_id, decision, message_id, cutoff, REVIEW_CLAIM_PREFIX + run_id))
@@ -880,11 +929,15 @@ class PipelineDatabase:
         return [dict(r) for r in rows]
 
     def timed_out_reviews(self) -> List[Dict[str, Any]]:
-        """Renders whose review timed out within TIMEOUT_HOLD_DAYS: they wait for Resend or Reject."""
+        """Renders whose review timed out: they wait for Resend or Reject. A stale review (QF-70: still pending, its
+        window passed) for as long as it waits; one recorded "timeout" before QF-70 within TIMEOUT_HOLD_DAYS."""
         cutoff = (datetime.now(timezone.utc) - timedelta(days=TIMEOUT_HOLD_DAYS)).isoformat()
         with self._conn() as conn:
-            rows = conn.execute("SELECT run_id, topic_id, updated_at FROM runs WHERE status = 'timeout' AND updated_at >= ? "
-                                "ORDER BY updated_at DESC", (cutoff,)).fetchall()
+            rows = conn.execute(
+                "SELECT r.run_id, r.topic_id, s.value AS updated_at FROM runs r JOIN approvals a ON a.run_id = r.run_id "
+                "JOIN settings s ON s.key = ? || r.run_id WHERE r.status = 'pending_approval' AND a.decision = 'pending' "
+                "UNION ALL SELECT run_id, topic_id, updated_at FROM runs WHERE status = 'timeout' AND updated_at >= ? "
+                "ORDER BY updated_at DESC", (REVIEW_STALE_PREFIX, cutoff)).fetchall()
         return [dict(r) for r in rows]
 
     def list_recent_runs(self, limit: int = 5) -> List[Dict[str, Any]]:
@@ -923,8 +976,9 @@ class PipelineDatabase:
             SELECT a.run_id, a.topic_id, a.created_at, a.telegram_message_id, r.script_payload_json
             FROM approvals a LEFT JOIN runs r ON a.run_id = r.run_id
             WHERE a.decision = 'pending'
+              AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key = ? || a.run_id)   -- a stale one: timed_out_reviews
             ORDER BY a.rowid DESC
-            """).fetchall()
+            """, (REVIEW_STALE_PREFIX,)).fetchall()
         return [
             {
                 "run_id": r["run_id"],
@@ -1025,19 +1079,89 @@ class PipelineDatabase:
             return cur.lastrowid
 
     def update_scheduled_post(self, post_id: int, status: str, due_at: Optional[str] = None,
-                              detail: Optional[Dict[str, Any]] = None, files: list[str] | None = None):
-        """`files`: the post's image files, when they are drawn after booking (a carousel at its slot, QF-81)."""
+                              detail: Optional[Dict[str, Any]] = None, files: list[str] | None = None,
+                              expect: str | None = None) -> bool | None:
+        """`files`: the post's image files, when they are drawn after booking (a carousel at its slot, QF-81).
+        `expect`: the status the caller read; the write applies only while the booking still has it, in the same
+        statement (QF-69: a pass that read a booking, then wrote "pending" over it after the operator cancelled it,
+        brought the cancelled Reel back to be posted). With `expect`, returns whether it applied (None without it, as
+        before)."""
         with self._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute("SELECT run_id, kind, due_at FROM scheduled_posts WHERE id = ?", (post_id,)).fetchone()
-            if row and due_at and due_at != row["due_at"]:   # a move; a status change on its own day is never refused
+            row = conn.execute("SELECT run_id, kind, due_at, status FROM scheduled_posts WHERE id = ?", (post_id,)).fetchone()
+            if row is None or (expect is not None and row["status"] != expect):
+                return False if expect is not None else None
+            if due_at and due_at != row["due_at"]:   # a move; a status change on its own day is never refused
                 self._check_topic_booking(conn, row["run_id"], row["kind"], due_at, status)
-            conn.execute("""
+            cur = conn.execute("""
             UPDATE scheduled_posts SET status = ?, due_at = COALESCE(?, due_at),
                    detail_json = COALESCE(?, detail_json), files_json = COALESCE(?, files_json),
-                   updated_at = ? WHERE id = ?""",
+                   updated_at = ? WHERE id = ? AND status = ?""",
                          (status, due_at, json.dumps(detail, default=str) if detail is not None else None,
-                          json.dumps(files) if files is not None else None, _now(), post_id))
+                          json.dumps(files) if files is not None else None, _now(), post_id, row["status"]))
+            return cur.rowcount == 1 if expect is not None else None
+
+    OPEN_BOOKING_STATUSES = ("pending", "waiting", "blocked")   # a booking nothing has posted yet
+    POSTING_RUN_STATUSES = ("publishing", "published", "publish_unknown")   # an upload has begun, or has ended
+
+    def cancel_reel_bookings(self, run_id: str, reason: str = "cancelled by the operator") -> int | None:
+        """Cancels a Reel's open bookings (its Stories and carousel with it) in one transaction, only while nothing
+        of it has begun to post: the run is not publishing, published or of unknown outcome, and no publication of it
+        is recorded as published or unknown (QF-69). A run waiting in its slot ("scheduled") is a post candidate
+        again ("simulated"). Returns how many bookings it cancelled, or None when it refused because posting began.
+        A cancel that read the booking and then wrote "cancelled" over it marked a Reel that was being posted as
+        cancelled and "a post candidate again"."""
+        open_marks = ",".join("?" * len(self.OPEN_BOOKING_STATUSES))
+        posting_marks = ",".join("?" * len(self.POSTING_RUN_STATUSES))
+        with self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            run = conn.execute("SELECT status FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            if run is not None and run["status"] in self.POSTING_RUN_STATUSES:
+                return None
+            if conn.execute("SELECT 1 FROM publications WHERE run_id = ? AND status IN ('published', 'unknown')",
+                            (run_id,)).fetchone():
+                return None
+            if conn.execute("SELECT 1 FROM scheduled_posts WHERE run_id = ? AND kind = 'reel' AND status IN "
+                            "('published', 'unknown')", (run_id,)).fetchone():
+                return None
+            cur = conn.execute(f"""UPDATE scheduled_posts SET status = 'cancelled', detail_json = ?, updated_at = ?
+                WHERE run_id = ? AND status IN ({open_marks})""",
+                               (json.dumps({"reason": reason}), _now(), run_id, *self.OPEN_BOOKING_STATUSES))
+            if run is not None and run["status"] == "scheduled":
+                conn.execute(f"UPDATE runs SET status = 'simulated', updated_at = ? WHERE run_id = ? "
+                             f"AND status NOT IN ({posting_marks})", (_now(), run_id, *self.POSTING_RUN_STATUSES))
+            return cur.rowcount
+
+    POSTING_BOOKING = "posting"   # a Stories or carousel booking whose upload has begun (QF-69b): never cancelled
+
+    def cancel_photo_booking(self, post_id: int, reason: str = "cancelled by the operator") -> bool | None:
+        """Cancels one Stories or carousel booking in one statement, only while it is still open (QF-69b). True when
+        it cancelled; None when it refused because its upload has begun ("posting") or ended (published or of
+        unknown outcome); False when it was already settled otherwise (cancelled, failed, expired, gone). The poster
+        claims the booking ("posting") by compare-and-set just before it uploads, so the two are serialized by the
+        database: a cancel before the claim wins and nothing is uploaded; a cancel after it is refused. QF-69b: the
+        cancel wrote "cancelled" unconditionally, so a booking cancelled during the pass or while its frames were
+        being uploaded still posted, was recorded "published", and the operator had been told "cancelled"."""
+        open_marks = ",".join("?" * len(self.OPEN_BOOKING_STATUSES))
+        with self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT status FROM scheduled_posts WHERE id = ?", (int(post_id),)).fetchone()
+            if row is None:
+                return False
+            if row["status"] in (self.POSTING_BOOKING, "published", "unknown"):
+                return None
+            cur = conn.execute(f"""UPDATE scheduled_posts SET status = 'cancelled', detail_json = ?, updated_at = ?
+                WHERE id = ? AND status IN ({open_marks})""",
+                               (json.dumps({"reason": reason}), _now(), int(post_id), *self.OPEN_BOOKING_STATUSES))
+            return cur.rowcount == 1
+
+    def booking_open(self, post_id: int) -> bool:
+        """True while the booking has not been cancelled, posted or settled (QF-69: the poster checks it under the
+        run's upload lock, so a booking cancelled after the pass read it is never posted)."""
+        marks = ",".join("?" * len(self.OPEN_BOOKING_STATUSES))
+        with self._conn() as conn:
+            return conn.execute(f"SELECT 1 FROM scheduled_posts WHERE id = ? AND status IN ({marks})",
+                                (int(post_id), *self.OPEN_BOOKING_STATUSES)).fetchone() is not None
 
     def list_scheduled_posts(self, statuses: tuple = ("pending", "waiting"), run_id: Optional[str] = None) -> List[Dict[str, Any]]:
         q = f"SELECT * FROM scheduled_posts WHERE status IN ({','.join('?' * len(statuses))})"
@@ -1238,26 +1362,6 @@ class PipelineDatabase:
                     pass
                 results.append(d)
             return results
-
-    def cas_update_telegram_card(self, card_id: str, old_revision: int, new_payload: Dict[str, Any],
-                                 message_id: Optional[int] = None, expires_at: Optional[str] = None) -> bool:
-        """Atomically updates a card's payload and increments revision iff revision == old_revision."""
-        now = _now()
-        payload_json = json.dumps(new_payload, ensure_ascii=False)
-        with self._conn() as conn:
-            if message_id is not None:
-                cur = conn.execute("""
-                    UPDATE telegram_cards
-                    SET revision = revision + 1, payload = ?, message_id = ?, expires_at = ?, updated_at = ?
-                    WHERE card_id = ? AND revision = ?
-                """, (payload_json, int(message_id), expires_at, now, card_id, int(old_revision)))
-            else:
-                cur = conn.execute("""
-                    UPDATE telegram_cards
-                    SET revision = revision + 1, payload = ?, expires_at = COALESCE(?, expires_at), updated_at = ?
-                    WHERE card_id = ? AND revision = ?
-                """, (payload_json, expires_at, now, card_id, int(old_revision)))
-            return cur.rowcount > 0
 
     def delete_telegram_card(self, card_id: str) -> bool:
         """Deletes a card record from the store."""

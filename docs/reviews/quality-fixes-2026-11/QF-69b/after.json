@@ -1,0 +1,65 @@
+{
+  "root": "QF-69b commit",
+  "safe": 7,
+  "of": 7,
+  "posted_after_a_cancel": 0,
+  "told_cancelled_yet_posted": 0,
+  "rows": [
+    {
+      "kind": "story",
+      "case": "before_start",
+      "reply": "⏹ Story booking cancelled for &quot;T&quot; (Derinkuyu Underground City) · 01 Dec 12:23.",
+      "uploads": 0,
+      "final": "cancelled",
+      "safe": true
+    },
+    {
+      "kind": "carousel",
+      "case": "before_start",
+      "reply": "⏹ Carousel booking cancelled for &quot;T&quot; (Derinkuyu Underground City) · 01 Dec 12:23.",
+      "uploads": 0,
+      "final": "cancelled",
+      "safe": true
+    },
+    {
+      "kind": "story",
+      "case": "during_pass",
+      "reply": "⏹ Story booking cancelled for &quot;T&quot; (Derinkuyu Underground City) · 01 Dec 12:23.",
+      "uploads": 0,
+      "final": "cancelled",
+      "safe": true
+    },
+    {
+      "kind": "carousel",
+      "case": "during_pass",
+      "reply": "⏹ Carousel booking cancelled for &quot;T&quot; (Derinkuyu Underground City) · 01 Dec 12:23.",
+      "uploads": 0,
+      "final": "cancelled",
+      "safe": true
+    },
+    {
+      "kind": "story",
+      "case": "after_begin",
+      "reply": "⏹ Not cancelled: its Stories upload has begun or has ended. Posting shows what happened.",
+      "uploads": 1,
+      "final": "published",
+      "safe": true
+    },
+    {
+      "kind": "carousel",
+      "case": "after_begin",
+      "reply": "⏹ Not cancelled: its carousel upload has begun or has ended. Posting shows what happened.",
+      "uploads": 1,
+      "final": "published",
+      "safe": true
+    },
+    {
+      "kind": "story",
+      "case": "retry_tap",
+      "reply": "🔁 Not retried: that booking is being posted now. Posting shows what happened.",
+      "uploads": 1,
+      "final": "published",
+      "safe": true
+    }
+  ]
+}

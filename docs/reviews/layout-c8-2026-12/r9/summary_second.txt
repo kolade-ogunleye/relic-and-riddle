@@ -1,0 +1,17 @@
+r9 second
+ exceptions (<0.75x base) / cut among them: {'carousel/fb': (43, 8), 'story': (12, 0)}
+   CUT ('1793247464__carousel__carousel_slide_02', 'm', 1.139, False, [447, 287])
+   CUT ('1793251266__carousel__carousel_slide_02', 'm', 1.139, False, [447, 287])
+   CUT ('1793251266__carousel__carousel_slide_06', 'm', 1.553, False, [283, 232])
+   CUT ('1793262388__carousel__carousel_slide_02', 'm', 1.139, False, [447, 287])
+   CUT ('1793267092__carousel__carousel_slide_02', 'm', 1.139, False, [447, 287])
+   CUT ('1793272675__carousel__carousel_slide_02', 'c', 2.178, False, [1152, 356])
+   CUT ('1793272675__carousel__carousel_slide_04', 'm', 1.604, False, [511, 283])
+   CUT ('1793272675__carousel__carousel_slide_07', 'c', 0.898, False, [1140, 859])
+ type/credit on the labelled subject (glyph_share > 0.003): 25 [('1793247464__carousel__carousel_slide_01', 'c', 0.3958), ('1793247464__carousel__carousel_slide_07', 'c', 0.2304), ('1793247464__fb__carousel_slide_01', 'c', 0.3958), ('1793247464__fb__carousel_slide_07', 'c', 0.2304), ('1793251266__carousel__carousel_slide_01', 'c', 0.3958), ('1793251266__carousel__carousel_slide_07', 'c', 0.2304)]
+ lost subjects: []
+ band tops: {'IG': [900, 1080], 'FB': [747, 927], 'Story': [812, 970]}  fallbacks: []
+ masthead after re-encode: min 6.63  under 4.5: 0 of 44
+ Story subject clear of the bars: min (1.0, '1793247464__story__story_01_hook')  under 0.90: 0
+ drawn size vs base, carousel: n 55, min 0.169, median 0.320
+ drawn size vs base, story: n 12, min 0.263, median 0.324

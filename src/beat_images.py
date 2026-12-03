@@ -220,15 +220,6 @@ def unchecked(work_dir: Path) -> List[Dict[str, Any]]:
         return []
 
 
-def picture_shows(path: Path, query: str) -> Tuple[bool, str]:
-    """A look at the pixels before a found picture is kept (quality step 1, 2026-10-24): the title and
-    metadata checks let a photograph of the wrong temple through. A picture with text printed into it (a
-    caption strip, a scale bar) is set aside too: cropped on screen, the text shows cut off (a carousel
-    slide, 2026-10-25). (shows, why) of screened_picture, which may keep a cropped copy instead."""
-    shows, why, _ = screened_picture(path, query)
-    return shows, why
-
-
 def _text_verdict(look: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """A picture_look as the screen's verdict ({"text", "reason", "edge", "box", "object", "object_edge",
     "object_box", "shows", "subject"}, and "invalid" when the answer could not stand), None when nobody looked.
@@ -446,8 +437,8 @@ def _other_names(topic: Dict[str, Any]) -> List[str]:
     """The topic's other names: the Commons searches its photo pool was fetched with (image_queries.json), so a
     category named after the object rather than the title is found (commons.topic_anchor). [] without them."""
     try:
-        import json as _json
-        specs = _json.loads((Path(config.TOPICS_DIR) / "image_queries.json").read_text(encoding="utf-8"))
+        from .topic_store import read_queries
+        specs = read_queries(Path(config.TOPICS_DIR) / "image_queries.json")   # with this host's own (QF-111)
         spec = specs.get(str(topic.get("id") or "")) or {}
         return [str(q) for q in spec.get("queries") or [] if isinstance(q, str)]
     except (OSError, ValueError, AttributeError):

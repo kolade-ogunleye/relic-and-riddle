@@ -24,6 +24,8 @@ if sys.stdout and hasattr(sys.stdout, "reconfigure"):
 # where .env is read from.
 BASE_DIR = Path(os.getenv("RELIC_APP_ROOT") or Path(__file__).resolve().parent.parent).resolve()
 DATA_DIR = BASE_DIR / "data"
+# QF-111: this host's own copies of tracked files the runtime changes (src/host_state.py); gitignored
+HOST_STATE_DIR = DATA_DIR / "host"
 TOPICS_DIR = DATA_DIR / "topics"
 CURATED_SCRIPTS_DIR = DATA_DIR / "scripts"
 # QF-15: the offline English tagger for the payoff rule, shipped with the code (not the app root's data), hash-verified
@@ -111,6 +113,18 @@ def plate_form_setting() -> str:
     call time ("block" unless set: lander ruling 2026-11-28, third review MERGE + FLIP; "base" for measurement and
     rollback)."""
     return (os.getenv("RR_PLATE_FORM") or "block").strip().lower()
+
+
+def photo_load_memo_bytes() -> int:
+    """PHOTO_LOAD_MEMO_MB (perf2 F5, queue/REVIEW-perf-c8): how much photo_fitness.load keeps of the photographs it
+    has decoded and cleaned, in MB (10^6 bytes; a fraction allowed), read at call time. Unset or 0: off, a production
+    run's default (one main.py run process would otherwise hold up to 0.8 GB for the rest of the run). The board
+    and builders' evidence processes set 800 (docs/reviews/freeze-system-2026-11-15/board_speed.py). A value that is
+    not a number is off: the memo only saves decoding time, it never changes a picture."""
+    try:
+        return max(0, int(float(os.getenv("PHOTO_LOAD_MEMO_MB") or 0) * 1_000_000))
+    except ValueError:
+        return 0
 # On the free engine, Claude stands in when both free and billed Gemini fail (off by default; needs
 # ANTHROPIC_API_KEY and CLAUDE_MONTHLY_BUDGET_USD above zero, which caps it).
 CLAUDE_FALLBACK = os.getenv("CLAUDE_FALLBACK", "false").strip().lower() in ("true", "1", "yes")
@@ -260,16 +274,15 @@ try:
     RENDER_ENCODING_SLOTS = max(1, min(8, int(os.getenv("RENDER_ENCODING_SLOTS") or 2)))
 except ValueError:
     RENDER_ENCODING_SLOTS = 2
-# Scratch previews only (QF-134): "production" (default) encodes them like delivered video (libx264); "fastest" lets
-# them use the machine's fastest encoder (NVENC where an NVIDIA GPU answers). Delivered and judged video always
-# takes the production encoder, whatever this says.
-VIDEO_PREVIEW_ENCODER = "fastest" if (os.getenv("VIDEO_PREVIEW_ENCODER") or "").strip().lower() == "fastest" \
-    else "production"
 GEMINI_MODEL = (os.getenv("GEMINI_MODEL") or "gemini-3.8-flash").strip()
 
 # Voice
 ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY", "")
-ELEVENLABS_VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID", "pNInz6obpgDQGcFmaJgB")
+# QF-78: empty takes the narrator from data/voice/voices.json (the operator's blind listening chose it,
+# data/voice/listening.md), never a stock voice; a configured id that is not that narrator fails the pre-flight.
+from .narrator_manifest import default_voice_id as _manifest_narrator  # noqa: E402  (reads data only)
+
+ELEVENLABS_VOICE_ID = (os.getenv("ELEVENLABS_VOICE_ID") or "").strip() or _manifest_narrator()
 # eleven_v4: ElevenLabs' recommended narration model (same credit rate as multilingual_v2). If it
 # rejects the timestamped request, the call falls back to ELEVENLABS_FALLBACK_MODEL.
 ELEVENLABS_MODEL = (os.getenv("ELEVENLABS_MODEL") or "eleven_v4").strip()
@@ -357,7 +370,11 @@ def _approver_ids(raw: str) -> set:
 
 # The bot's own ID (token prefix) can never be an approver.
 TELEGRAM_APPROVER_IDS = _approver_ids(os.getenv("TELEGRAM_APPROVER_IDS", TELEGRAM_CHAT_ID)) - {TELEGRAM_BOT_TOKEN.split(":")[0]}
-APPROVAL_TIMEOUT_SECONDS = int(os.getenv("APPROVAL_TIMEOUT_SECONDS", "3600"))
+# How long a review card stays open at least (QF-70: 12 hours, a floor no setting lowers; a 1-hour window could close
+# while the operator slept). With scheduled posting the window runs to 20 minutes before the next free slot, between
+# this and 24 hours (main._approval_window). A window that passes undecided leaves the review pending and stale.
+REVIEW_WINDOW_FLOOR_SECONDS = 12 * 3600
+APPROVAL_TIMEOUT_SECONDS = max(REVIEW_WINDOW_FLOOR_SECONDS, int(os.getenv("APPROVAL_TIMEOUT_SECONDS") or REVIEW_WINDOW_FLOOR_SECONDS))
 
 
 def _positive_minutes(name: str, default: str, environment: dict[str, str] | None = None) -> float:

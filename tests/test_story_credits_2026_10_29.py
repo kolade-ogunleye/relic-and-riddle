@@ -136,7 +136,11 @@ def test_what_each_licence_asks_the_frame_to_say(tmp_path):
 
 
 @pytest.mark.parametrize("index", [0, 1, 2])
-def test_a_by_sa_frame_draws_its_credit_in_the_story_box_clear_of_everything(tmp_path, index):
+def test_a_by_sa_frame_draws_its_credit_in_the_story_box_clear_of_everything(monkeypatch, tmp_path, index, trusted_subject):
+    # layout c8 round 3 (lander ruling L2, 2026-12-01): this pins the FULL-BLEED Story's band/credit mechanics; the
+    # zoned Story (the default) sets the text on ink, so the full-bleed frame is asked for here
+    # round 9: the switch is gone; the shipped path draws full-bleed for a trusted subject region clear of the copy
+    trusted_subject("story")
     photo = _topic(tmp_path, BY_SA, colour=(250, 250, 250))                # a white photo: the hardest background
     im, lay = MultiFormatGenerator()._render_story_frame(photo, SLIDE, index, 3, POLL)
     credit = lay.meta["photo_credit"]

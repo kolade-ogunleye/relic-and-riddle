@@ -1,0 +1,164 @@
+{
+ "note": "rules measured on the 93-object set; the holdout ruling adopted claude_dino_union_pad0 (holdout: 100 % contained, 0 wrong, 69 % coverage; queue/EVAL-claude-subject)",
+ "adopted": "claude_dino_union_pad0",
+ "rules": {
+  "all3_union_pad0": {
+   "rule": {
+    "sources": [
+     "claude",
+     "vision",
+     "dino"
+    ],
+    "min_agree": 3,
+    "iou": 0.5,
+    "pad": 0.0,
+    "combine": "union"
+   },
+   "objects": 93,
+   "trusted": 32,
+   "coverage_%": 34.4,
+   "contained": 32,
+   "contained_%": 100.0,
+   "wrong": 0,
+   "objects_zoned_by_frame_cover": 21,
+   "scenes_trusted_under_frame_cover": 0,
+   "misses": []
+  },
+  "claude_dino_union_pad0": {
+   "rule": {
+    "sources": [
+     "claude",
+     "dino"
+    ],
+    "min_agree": 2,
+    "iou": 0.5,
+    "pad": 0.0,
+    "combine": "union"
+   },
+   "objects": 93,
+   "trusted": 37,
+   "coverage_%": 39.8,
+   "contained": 36,
+   "contained_%": 97.3,
+   "wrong": 0,
+   "objects_zoned_by_frame_cover": 20,
+   "scenes_trusted_under_frame_cover": 1,
+   "misses": [
+    {
+     "id": "123",
+     "name": "tunguska_event_1908/09_commons.jpg",
+     "cover": 0.685,
+     "area": 0.341
+    }
+   ]
+  },
+  "gemini_dino_union_pad008": {
+   "rule": {
+    "sources": [
+     "vision",
+     "dino"
+    ],
+    "min_agree": 2,
+    "iou": 0.5,
+    "pad": 0.08,
+    "combine": "union"
+   },
+   "objects": 93,
+   "trusted": 23,
+   "coverage_%": 24.7,
+   "contained": 22,
+   "contained_%": 95.7,
+   "wrong": 0,
+   "objects_zoned_by_frame_cover": 36,
+   "scenes_trusted_under_frame_cover": 0,
+   "misses": [
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "cover": 0.758,
+     "area": 0.322
+    }
+   ]
+  },
+  "claude_gemini_union_pad008": {
+   "rule": {
+    "sources": [
+     "claude",
+     "vision"
+    ],
+    "min_agree": 2,
+    "iou": 0.5,
+    "pad": 0.08,
+    "combine": "union"
+   },
+   "objects": 93,
+   "trusted": 43,
+   "coverage_%": 46.2,
+   "contained": 39,
+   "contained_%": 90.7,
+   "wrong": 0,
+   "objects_zoned_by_frame_cover": 38,
+   "scenes_trusted_under_frame_cover": 0,
+   "misses": [
+    {
+     "id": "087",
+     "name": "trepanation_miracle/05_commons.jpg",
+     "cover": 0.557,
+     "area": 0.199
+    },
+    {
+     "id": "096",
+     "name": "unfinished_obelisk_aswan/13_commons.jpg",
+     "cover": 0.707,
+     "area": 0.408
+    },
+    {
+     "id": "098",
+     "name": "unfinished_obelisk_aswan/18_commons.jpg",
+     "cover": 0.801,
+     "area": 0.598
+    },
+    {
+     "id": "106",
+     "name": "wieliczka_salt_mine/01_commons.jpg",
+     "cover": 0.674,
+     "area": 0.097
+    }
+   ]
+  },
+  "l1_gemini_dinotop_union_pad004": {
+   "rule": {
+    "sources": [
+     "vision",
+     "dino_top"
+    ],
+    "min_agree": 2,
+    "iou": 0.5,
+    "pad": 0.04,
+    "combine": "union"
+   },
+   "objects": 93,
+   "trusted": 34,
+   "coverage_%": 36.6,
+   "contained": 32,
+   "contained_%": 94.1,
+   "wrong": 0,
+   "objects_zoned_by_frame_cover": 25,
+   "scenes_trusted_under_frame_cover": 0,
+   "misses": [
+    {
+     "id": "012",
+     "name": "damascus_steel_nanotubes/17_commons.jpg",
+     "cover": 0.767,
+     "area": 0.395
+    },
+    {
+     "id": "037",
+     "name": "kailasa_temple_monolith/17_commons.jpg",
+     "cover": 0.599,
+     "area": 0.238
+    }
+   ]
+  }
+ }
+}

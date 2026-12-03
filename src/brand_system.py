@@ -663,6 +663,10 @@ SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "graphics:_render_map": "A",
     "graphics:_render_scale_vertical": "A",
     "graphics:_render_scale_wide": "A",
+    # captype F1 (lander ruling "F1 CI", 2026-12-02): the 16:9 line of meaning's one step under its band, to
+    # SCALE_MEANING_NAMED_MIN_WIDE (30 design px, off the wide label tier 34). Backlog row maptokens: port it onto
+    # the ladder. Declared here, not ported, so the off-tier size stays visible.
+    "graphics:_render_scale_wide.mean_rows_at": "A",
     "graphics:_render_timeline_tall.measure": "A",
     "graphics:_render_timeline_tall.span_font": "A",
     "graphics:_render_timeline_tall.year_floor_ok": "A",

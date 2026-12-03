@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from src import figure_gate, graphics, multi_format, refusal
+from omission_ledger import omission_ledger  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
 OBELISK = {"value": 138.0, "unit": "ft", "dimension": "length", "subject": "Unfinished obelisk", "approximate": True}

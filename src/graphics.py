@@ -1214,6 +1214,8 @@ def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, label
         x0, y0 = max(0, int(pl[0])), max(0, int(pl[1]))
         x1, y1 = min(width, math.ceil(pl[2])), min(height, math.ceil(pl[3]))
         return 0 if ii is None or x1 <= x0 or y1 <= y0 else int(_box_sum(ii, (x0, y0, x1, y1)))
+    bare_least: tuple[int, int, FurnitureBar] | None = None
+    bare_order = 0
     for bar in bars:
         foot = parts(bar)
         for corner, (x, y), b in places(bar):
@@ -1221,11 +1223,17 @@ def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, label
                 continue
             if any(count((p[0] + x, p[1] + y, p[2] + x, p[3] + y)) for p in foot):
                 continue
+            covered_bare = under(ii_lines, bare_footprint(b, halo))
+            if covered_bare:
+                bare_order += 1
+                if bare_least is None or covered_bare < bare_least[0]:
+                    bare_least = (covered_bare, bare_order, FurnitureBar(bar, _scale_layout(bar, x, y, 1, b),
+                                                                         "fallback-bare-" + corner, covered_bare))
             # maptokens c8 (maps16 merge-review S3-2, R8's drawn-plate keep-out extended to the bare bar): a bare
             # bar's drawn footprint is its box grown by its figures' halo (SCALE_LABEL_HALO_PX), the box the bare
             # bar reads as on the map; like a drawn plate it covers no drawn border and no coast, so no bare bar sits
             # on a coastline or border (Aswan 16:9: 41-88 border/coast px under its box + 21 px, by the Red Sea)
-            if under(ii_lines, bare_footprint(b, halo)):
+            if covered_bare:
                 continue
             return FurnitureBar(bar, _scale_layout(bar, x, y, 1, b), corner, 0)
     # freeze cycle 8 (maps16 round 3, lander ruling on F2: a map never loses its bar against base; shorter round bars
@@ -1264,6 +1272,13 @@ def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, label
                 if least is None or covered < least[0]:
                     least = (covered, order, FurnitureBar(pb, _scale_layout(pb, x, y, 1, b), "fallback-" + kind,
                                                           covered))
+    # maptokens c8: where no bare place and no plate place is clear, the ruled fallback is the place, bare or on its
+    # plate, whose footprint covers the fewest border and coast px (a tie keeps the bare bar: a plate hides the line
+    # it covers, a bare bar's halo only lies over it), recorded (corner "fallback-...", its px in `soft`)
+    if bare_least is not None and (least is None or bare_least[0] <= least[0]):
+        log.info("Scale bar: no place is clear of the borders and coasts; the ruled fallback %s (bare) covers %d px "
+                 "of them under its halo.", bare_least[2].corner, bare_least[0])
+        return bare_least[2]
     if least is not None:
         log.info("Scale bar: every plate place covers a border or coast; the ruled fallback %s covers %d px of them.",
                  least[2].corner, least[0])

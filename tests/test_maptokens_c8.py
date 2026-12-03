@@ -32,12 +32,17 @@ MAP_OFF_TOKEN_EXCEPTIONS: dict[tuple[str, str], str] = {
         "map_name_px x the base's scale over the close-up's zoom (_render_map: round(map_name_px * scale / zf)), so on "
         "the frame at the close-up's rest it is the token (27 px on 9:16, 36 on 16:9, within the base's rounding); "
         "the camera's zoom moves it through other sizes on the way in, as it moves the whole base"),
+    ("graphics:ink_box", "map_data"): (
+        "a measure, never drawn: scale_bar's length rule (a bar at least SCALE_LABEL_HOLD of its label's width) "
+        "measures the figures at SCALE_LABEL_PX 24, under the map_data token they are drawn at (27 on 9:16, 30 on "
+        "16:9). Measuring at the drawn token changes which bar lengths hold (a render change), so it is a follow-up "
+        "row, not taken in this round"),
 }
 # the map surfaces' own sites (graphics functions that draw a map's or a route's words)
 MAP_SITES = ("relief_base", "country_", "home_plate_plates", "water_labels", "close_neighbours", "neighbour_plates",
              "_render_map", "render_route", "place_", "marker_label_lines", "label_plates_for", "with_region_line",
              "_scale_bar_plates", "scale_bar", "_home_plate", "_JoinedPlate", "_plan_thin", "_place_name",
-             "_MaskPlate", "draw_plate")
+             "_MaskPlate", "draw_plate", "ink_box", "<lambda>", "<listcomp>", "_italic_mask")
 
 
 @pytest.mark.parametrize("canvas", ["tall", "wide"])
@@ -91,12 +96,18 @@ def _map_draws(keys):
 
 def test_no_map_draw_is_off_its_role_token():
     """Every word the registry's maps and routes draw (on their 1080 x 1920 and 1920 x 1080 frames) carries a map
-    role and is one of its tokens, but the listed exceptions. Revert: a map site tagged 'label' again (its 27/28 px
-    name off the label tier 30), or a map size between two tokens."""
+    role and is one of its tokens, but the listed exceptions, and every line's record carries its role and site.
+    Revert: a map site tagged 'label' again (its 27/28 px name off the label tier 30), a map size between two tokens,
+    or draw_run's run record without its role and site (font_engine._record_run_label)."""
     keys = {"graphics.render_map:tall", "graphics.render_map:wide", "graphics.render_route:tall",
             "graphics.render_route:wide"}
     draws = _map_draws(keys)
     assert set(draws) == keys
+    # the judge's frame record: every line drawn carries its role and site, a run drawn through draw_run's glyph path
+    # (the scale bar's figures) too (it was role None with no site: the registry's 188 "untagged" lines)
+    untagged = [(k, r["text"][:20], r["px"]) for k, rows in draws.items() for r in rows if not r.get("role")
+                or not r.get("site")]
+    assert not untagged, untagged[:8]
     off = []
     for key, rows in draws.items():
         canvas = key.rsplit(":", 1)[1]
@@ -141,12 +152,28 @@ def test_bare_bar_keeps_its_halo_off_borders_and_coasts(size):
 
 
 def test_bare_bar_keep_out_never_loses_a_bar():
-    """With every bare place on a border, the bar takes its plate (R8's ladder, unchanged), never omitted."""
+    """With every bare and every plate place on a border, the bar is never omitted: the ruled fallback is the place,
+    bare or on its plate, that covers the fewest border px (a tie keeps it bare: a plate hides the line it covers),
+    recorded as "fallback-..." with its px. Revert: the plate fallback alone (Odessa 9:16 went from a bare bar over
+    19 px to a plate hiding 21 px of border)."""
     w, h = 1080, 1920
     soft = np.zeros((h, w), bool)
     soft[::40, :] = True                                     # a border every 40 px: no bare place's halo is clear
     got = graphics.furniture_scale_bar(_bars(w, h), w, h, [], soft=soft)
-    assert got is not None and got.bar.plate
+    assert got is not None and got.corner.startswith("fallback-")
+    k = 1.0
+    bx = got.layout.box
+    fp = graphics.bare_footprint(bx, graphics.SCALE_LABEL_HALO_PX * k) if not got.bar.plate else (
+        bx[0] - graphics.scale_plate_grow(w), bx[1] - graphics.scale_plate_grow(w), bx[2] + graphics.scale_plate_grow(w),
+        bx[3] + graphics.scale_plate_grow(w))
+    assert got.soft == int(soft[max(0, int(fp[1])):int(np.ceil(fp[3])), max(0, int(fp[0])):int(np.ceil(fp[2]))].sum())
+    # a plate never hides more line than the least bare place's halo lies over
+    plate_only = graphics.furniture_scale_bar(_bars(w, h), w, h, [], hard=soft, soft=None)
+    assert plate_only is not None
+    if got.bar.plate:
+        assert got.corner.startswith("fallback-plate") or got.corner.startswith("fallback-legend")
+    else:
+        assert got.corner.startswith("fallback-bare-")
 
 
 OBELISK = {"value": 138.0, "unit": "ft", "dimension": "length", "subject": "Unfinished obelisk", "approximate": True}

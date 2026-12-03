@@ -819,10 +819,48 @@ def test_r6_an_off_ground_plate_keeps_off_a_border_where_a_place_does():
     got = graphics.country_outside_place("MICROSTATE", home, (960.0, 540.0), [], w, h, (960.0, 300.0), land, None,
                                          (ids, 2), over_land=True)
     assert got is not None
-    b, r = got[1], graphics.ground_reach(w)
+    b, r = got[1], graphics.held_plate_reach(graphics.map_floored(graphics.COUNTRY_OUT_PX, w, h), w) +         graphics.ground_reach(w)                         # round 7c (F2): the plate as drawn, then its ring
     edge = np.zeros(ids.shape, bool)
     edge[:, 1:] |= ids[:, 1:] != ids[:, :-1]
     edge[1:, :] |= ids[1:, :] != ids[:-1, :]
     full = np.repeat(np.repeat(edge, 2, 0), 2, 1)
     q = [max(0, int(b[0] - r)), max(0, int(b[1] - r)), int(b[2] + r), int(b[3] + r)]
     assert not full[q[1]:q[3], q[0]:q[2]].any(), b
+
+
+def _field_on(colour, sea: bool, fill):
+    """A frame of one flat `colour` (all sea or all one land region), a name's field drawn on it; its whole-field px."""
+    import numpy as np
+    w, h = 1920, 1080
+    ground = Image.new("RGB", (w, h), colour)
+    regions = graphics.GroundRegions((w, h), lambda lo, la: (0.0, 0.0))
+    regions._ids = np.full((h, w), 0 if sea else 1, np.uint16)
+    tok = graphics._GROUND_REGIONS.set(regions)
+    try:
+        p = _name_plate(ground, fill=fill)
+        calm = graphics.GroundCalm(ground.size, graphics.plate_marks([p]), fill, graphics.ground_reach(w))
+        out = np.asarray(calm.draw(ground.copy()))
+    finally:
+        graphics._GROUND_REGIONS.reset(tok)
+    x0, y0, x1, y1 = calm.box
+    return out[y0:y1, x0:x1][calm.alpha_mask >= 0.999]
+
+
+def test_r3_a_sea_field_is_the_sea_as_drawn_not_its_gradients_mid():
+    """Round 7c (re-review F4): a sea name's field is the sea as drawn at its rows (the median of the frame's sea
+    there), which stands the ratio to the name, not the palette gradient's mid: no step at the field's edge.
+    Revert: GroundCalm.tones passes no `sea` (field_tone's gradient mid)."""
+    import numpy as np
+    drawn = (20, 30, 45)                                  # 7.7:1 to the neighbour ink, off the gradient's mid
+    px = _field_on(drawn, True, brand.MAP_NAME)
+    assert px.size and np.abs(px.astype(int) - np.array(drawn)).max() <= 1
+
+
+def test_r3_a_land_field_is_the_land_as_drawn_round_it():
+    """Round 7c (F1: PERU's field stood 3.04 L* off the home relief round it): a land name's field is its region as
+    drawn in the ring outside the field where that stands the ratio, not the palette's flat fill.
+    Revert: GroundCalm.tones passes no `land` (field_tone's palette flat fill)."""
+    import numpy as np
+    drawn = (40, 38, 34)                                  # darker than LAND_TINT's flat fill, 6:1 to the name
+    px = _field_on(drawn, False, brand.MAP_NAME)
+    assert px.size and np.abs(px.astype(int) - np.array(drawn)).max() <= 1

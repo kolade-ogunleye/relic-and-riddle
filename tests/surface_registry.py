@@ -20,6 +20,7 @@ declared size site to being reached by one of them.
 """
 from __future__ import annotations
 
+import functools
 import inspect
 import json
 from collections.abc import Callable
@@ -737,7 +738,15 @@ def _synthetic_geo():
                     label=topic["location"]["name"], approximate=False, matched="name",
                     country=topic["location"]["country"])),
                 (graphics, "_relief", lambda: None)]
+    # freeze c8 maps16 round 7c (re-review F3): geo's cached readers get their own fresh caches while the synthetic geo
+    # is in place, so what they cache on it (countries_10m's `()`, no detail index) is dropped when the patch is undone
+    # and never reaches a later test on the same worker (Baykonur, a 1:10m ring, went missing from lane A's base)
+    patches += [(geo, n, functools.lru_cache(maxsize=getattr(geo, n).cache_info().maxsize)(getattr(geo, n).__wrapped__))
+                for n in GEO_CACHED]
     return patches
+
+
+GEO_CACHED = ("countries_50m", "marine_polygons", "_detail_land_index", "countries_10m", "countries_detail")
 
 
 def render_all(tmp: Path) -> list[str]:

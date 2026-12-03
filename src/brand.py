@@ -55,7 +55,10 @@ BRAND_PALETTE: Mapping[str, RGB | str] = MappingProxyType({
     # the whole relief range (MAP_RELIEF_ENVELOPE); land vs sea is carried by the coast's own mark (COAST_LINE) and the
     # home by its casing (map.home_* tokens); map_fill_problems checks every pair. Neighbour on the warm stone axis
     # (BC r1: the slate was off the warm palette).
-    "LAND_TINT": (56, 53, 48),    # the relief map's other land (round 6: (88, 92, 100))
+    # freeze c8 maps16 round 7c (lander ruling F1, option (a)): (56, 53, 48) darkened, hue kept, to the nearest tone whose
+    # flat fill stands 6:1 to the neighbour ink on every palette (default 6.34, second 6.00; was 5.64 / 5.34), so a
+    # neighbour name's known ground is the flat fill itself (no darker field); every map gate holds
+    "LAND_TINT": (48, 45, 41),    # the relief map's other land (round 6: (88, 92, 100))
     "HOME_TINT": (196, 162, 98),  # the relief map's home country (round 6: (168, 137, 81))
     "SEA_TOP": (14, 22, 34),      # the relief map's sea gradient, top
     "SEA_DEEP": (7, 11, 19),      # and bottom

@@ -77,3 +77,92 @@ M2-a.
 - Second-colours for Nazca 1793251266 (the time box; its twin, Nazca 1793247464, was measured).
 - No 754fa13d or df9bbb40 board exists for second-colours. Mark (1) needs 754fa13d only where a box is under
   int6, and there is no such box.
+
+## Round M2-c (2026-12-03): the visible fraction in a 2-point tie band
+Lander ruling on the M2 hand-back: a strict visible-first key might flip windows on tiny differences. M2-c ranks
+the visible fraction in a tie band. Constructions within 2 points of the best one are tied, and among the tied the
+int6 rule decides: the larger clipped area, and equal area keeps "zone" (`_split_ground`, `VISIBLE_TIE = 0.02`).
+- **Tests** (`tests/test_captype_c8_m2.py`): five cases, including the band's edge at exactly 2 points. Each case
+  fails one reverted rule. The strict key fails 3 cases and the area-only rule fails 2 (plus the m1 crop test, the
+  real-photo pick test and the restated r3 test). Revert table: each reverted rule fails tests.
+- **Result on the board: M2-c draws exactly what M2 drew.** Every M2-c frame of rows 5-6 is byte-identical to M2's:
+  - default: 64 of 64 frames;
+  - second-colours: 48 of 48 frames that M2 rendered (Gol, Nazca 1793247464, Richat);
+  - second: see the marks table.
+  No window M2 moved was within 2 points. The smallest move is 38.9 points.
+
+### Mark (b): window churn against int6 781d063f
+The visible measure is review m1's: the central region intersected with the crop, over the region. Every subject
+region on these boards is the central fallback (`subject_source` central, confidence 0 on all 58 records), so
+"visible" measures a fixed central box, not a detected subject. The lander should weigh this. The window moves keep
+the middle 70 x 76 % of the photograph in view. No detected subject is involved.
+
+38 of 50 slides differ from int6 on default; second-colours has the same 38 with the same numbers. 37 are the
+window rule; each gains 38.9 to 69.5 points. The 38th is Gol IG s02. Its window rule is the same ("zone" in both),
+but its foot moved 883 -> 811 (the ruled stack fallback). It shows 93.7 against 94.9, which is ruled OK (>= 92.9).
+The ruling expected "a handful, not 38". The measure says the 38 are real: none is a tie-band case.
+
+| slide | copy | foot int6 / M2-c | visible % int6 | visible % M2 | visible % M2-c | gain | > 2 pts |
+|---|---|---|---|---|---|---|---|
+| 1793278143 s02 | IG | 883 / 811 | 94.9 | 93.7 | 93.7 | -1.2 | NO |
+| 1793278143 s01 | FB | 900 / 900 | 22.8 | 92.3 | 92.3 | +69.5 | yes |
+| 1793247464 s01 | IG | 900 / 900 | 41.6 | 95.3 | 95.3 | +53.6 | yes |
+| 1793247464 s02 | IG | 900 / 900 | 41.8 | 95.0 | 95.0 | +53.2 | yes |
+| 1793247464 s03 | IG | 900 / 900 | 41.8 | 95.0 | 95.0 | +53.2 | yes |
+| 1793247464 s04 | IG | 1080 / 1080 | 51.9 | 99.0 | 99.0 | +47.1 | yes |
+| 1793247464 s05 | IG | 1080 / 1080 | 51.9 | 99.0 | 99.0 | +47.1 | yes |
+| 1793247464 s07 | IG | 900 / 900 | 41.8 | 95.0 | 95.0 | +53.2 | yes |
+| 1793247464 s01 | FB | 900 / 900 | 33.8 | 83.4 | 83.4 | +49.5 | yes |
+| 1793247464 s02 | FB | 900 / 900 | 50.3 | 96.6 | 96.6 | +46.3 | yes |
+| 1793247464 s03 | FB | 900 / 900 | 50.3 | 96.6 | 96.6 | +46.3 | yes |
+| 1793247464 s04 | FB | 1080 / 1080 | 60.4 | 99.3 | 99.3 | +38.9 | yes |
+| 1793247464 s05 | FB | 1080 / 1080 | 60.4 | 99.3 | 99.3 | +38.9 | yes |
+| 1793247464 s07 | FB | 747 / 747 | 41.8 | 92.8 | 92.8 | +51.0 | yes |
+| 1793251266 s01 | IG | 900 / 900 | 37.5 | 95.8 | 95.8 | +58.3 | yes |
+| 1793251266 s02 | IG | 900 / 900 | 41.8 | 95.0 | 95.0 | +53.2 | yes |
+| 1793251266 s03 | IG | 900 / 900 | 41.8 | 95.0 | 95.0 | +53.2 | yes |
+| 1793251266 s04 | IG | 1080 / 1080 | 51.9 | 99.0 | 99.0 | +47.1 | yes |
+| 1793251266 s05 | IG | 1080 / 1080 | 51.9 | 99.0 | 99.0 | +47.1 | yes |
+| 1793251266 s07 | IG | 900 / 900 | 37.5 | 95.8 | 95.8 | +58.3 | yes |
+| 1793251266 s01 | FB | 900 / 900 | 30.5 | 89.6 | 89.6 | +59.2 | yes |
+| 1793251266 s02 | FB | 900 / 900 | 50.3 | 96.6 | 96.6 | +46.3 | yes |
+| 1793251266 s03 | FB | 900 / 900 | 50.3 | 96.6 | 96.6 | +46.3 | yes |
+| 1793251266 s04 | FB | 1080 / 1080 | 60.4 | 99.3 | 99.3 | +38.9 | yes |
+| 1793251266 s05 | FB | 1080 / 1080 | 60.4 | 99.3 | 99.3 | +38.9 | yes |
+| 1793251266 s07 | FB | 747 / 747 | 37.4 | 93.6 | 93.6 | +56.1 | yes |
+| 1793272675 s01 | IG | 900 / 900 | 31.8 | 97.5 | 97.5 | +65.6 | yes |
+| 1793272675 s03 | IG | 900 / 900 | 41.7 | 95.2 | 95.2 | +53.6 | yes |
+| 1793272675 s04 | IG | 900 / 900 | 41.5 | 95.4 | 95.4 | +53.9 | yes |
+| 1793272675 s05 | IG | 900 / 900 | 33.3 | 88.0 | 88.0 | +54.7 | yes |
+| 1793272675 s06 | IG | 1080 / 1080 | 51.7 | 99.0 | 99.0 | +47.3 | yes |
+| 1793272675 s07 | IG | 900 / 900 | 41.7 | 95.2 | 95.2 | +53.6 | yes |
+| 1793272675 s01 | FB | 900 / 900 | 25.9 | 94.0 | 94.0 | +68.1 | yes |
+| 1793272675 s03 | FB | 900 / 900 | 50.1 | 96.6 | 96.6 | +46.5 | yes |
+| 1793272675 s04 | FB | 900 / 900 | 49.9 | 96.6 | 96.6 | +46.7 | yes |
+| 1793272675 s05 | FB | 747 / 747 | 33.3 | 88.0 | 88.0 | +54.7 | yes |
+| 1793272675 s06 | FB | 1080 / 1080 | 60.2 | 99.3 | 99.3 | +39.2 | yes |
+| 1793272675 s07 | FB | 747 / 747 | 41.6 | 93.0 | 93.0 | +51.4 | yes |
+
+slides with a photo window 50; windows differing from int6: M2 38, M2-c 38; churned not > 2 points: 1
+
+Strips (quarter size, int6 on top, M2-c below, the churned slides only, default palette):
+`churn_default_<run>_<ig|fb>.jpg`, one per run and copy.
+
+### Mark (a): the M2 marks at M2-c
+Rendered at 8dccfb0a with the same jobs and tools as M2: rows 5-6, four runs per palette, one process per palette.
+Second-colours now includes Nazca 1793251266.
+
+| mark | M2 | M2-c |
+|---|---|---|
+| default, 50 slides: boxes under both parents / visible < int6 - 2 points | 1 (FB Richat s05, ruled) / 0 | **1 / 0** (same slide) |
+| second, 50 slides: under both parents / visible | 0 / 0 | **0 / 0** |
+| second-colours, 50 slides (incl. Nazca 1793251266): under both parents / visible | 1 / 0 (38 slides) | **1 / 0** (FB Richat s05 figure 263 -> 257, ruled) |
+| S2-1 Gol IG s02 default: foot, visible | 811, 93.7 % | **811, 93.7 %** (>= 92.9) |
+| S2-2 IG s07 debate heading ink: Gol, Nazca 1793247464, Nazca 1793251266 (default and colours) | 130 | **130** on all six |
+| S2-3 second Gol IG s02: body ink / figure lockup | 47 / 135 | **47 / 135** (body token 48) |
+| band edges default IG / FB | {811:1, 900:19, 1080:5} / {747:6, 900:14, 1080:5} | **same**; colours same; second {900:11, 1080:14} / {747:1, 900:5, 927:5, 1080:14} = int6 |
+| hard edges / empty ink bands, all three palettes | 0 / 0 | **0 / 0** |
+| Story drawn-without rows default / second / colours | 8/8, 7/8, 4/4 (2 runs) | **8/8, 7/8, 8/8** (4 runs) |
+| F4: copy at or under the foot, on ink | holds | **holds** (every stat slide gap >= 0, margin-vs-ink 0) |
+| captype line measures (one-word rows / closed ends / faults), default; second | 48/0/4; 22/0/2 (Gol, Richat) | **48/0/4; 44/0/2** (four runs) |
+| window churn vs int6 (default / second / colours) | 38 / 34 / 14 of 26 rendered | **38 / 34 / 38**; every window-rule move > 2 points (min +38.9); the one fall is Gol IG s02 -1.2 (foot, ruled) |

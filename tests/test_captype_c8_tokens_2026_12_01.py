@@ -126,8 +126,12 @@ def test_the_printed_accent_rule_names_every_lockup_the_carousel_gilds():
     from src import multi_format
     tree = ast.parse(inspect.getsource(multi_format))
     gilded = set()
-    for fn in ast.walk(tree):
-        if isinstance(fn, ast.FunctionDef):
+    # int6 merge (2026-12-02): layout's zoned renderers draw through a nested `text` closure; the renderer is the class
+    # method that holds it, so only the class's own methods are named
+    methods = [fn for cls in ast.walk(tree) if isinstance(cls, ast.ClassDef) for fn in cls.body
+               if isinstance(fn, ast.FunctionDef)]
+    for fn in methods:
+        if True:
             for call in ast.walk(fn):
                 if (isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "_slide_text"
                         and any(k.arg == "two_tone" and isinstance(k.value, ast.Constant) and k.value.value is True
@@ -189,25 +193,26 @@ def test_the_row_under_the_figure_clears_its_lowest_ink(stat, scale):
     assert high - low >= px(30 * scale) - 1, (stat, scale, low, high)
 
 
-def test_stat_stack_keeps_out_of_the_photo_window(tmp_path):
+@pytest.mark.parametrize("facebook", [False, True], ids=["ig", "fb"])
+def test_stat_stack_keeps_out_of_the_photo_window(tmp_path, facebook):
     """The larger figure never takes the stack's copy onto the photo. Restated 2026-12-01 (lander ruling F4: keep the
-    hedge on its ground, or give it a known ground by construction): the copy with no plate of its own (stat, heading,
-    body; the kicker has its plate) stands below the whole photo window, or the split's ink rises under it, recorded."""
+    hedge on its ground, or give it a known ground by construction). Restated 2026-12-02 (int6 merge, r3 merge
+    resolution 3): layout's zone sets the figure slide's whole stack under its first band position (675; 560 on
+    Facebook, LF1's band_first), which holds F4 by construction, so F4's own keep and ink ramp were deleted."""
     from src.multi_format import MultiFormatGenerator as G
     ground = tmp_path / "g.jpg"
     Image.new("RGB", (CW, 1800), (120, 110, 100)).save(ground)
     card = {"heading": "Massive scale", "body": "By one estimate, the central dome has an external diameter of 44 "
                                                  "meters (144 feet)."}
-    im, lay = G()._render_carousel_slide("colossal_stat", ground, ground, card, 1, 7, {}, "", False)
+    im, lay = G()._render_carousel_slide("colossal_stat", ground, ground, card, 1, 7, {}, "", facebook)
     top = min(e["box"][1] for e in lay.elements if e["name"] in ("stat", "heading", "body"))
-    # round 4 (lander ruling: S1 must fail when its rule is reverted): the WHOLE photo window, a constant of the slide,
-    # never the keep fraction the code under test sets (a reverted 2/3 keep then moved this bound with it)
-    keep = G._px(CW)(G.SPLIT_PHOTO_H)
-    ground = lay.meta.get("stat_ground")
-    assert top >= keep - 2 or (ground and ground["ink_from_y"] <= top), (top, keep, ground)
-    # round 4: the raised ink starts just above the copy (24 design px), never over the whole photo (round 3 read the
-    # stack's own y as the slide's: ink from y 0 on Gol Gumbaz slide 02)
-    assert ground is None or ground["ink_from_y"] >= top - G._px(CW)(24) - 2, (top, ground)
+    band = G._px(CW)(560 if facebook else 675)          # literal: the first band position per copy (LF1)
+    z = lay.meta["zones"]
+    # the photograph ends at the zone's band top: the first position, or a recorded shrink of the photo zone (layout's
+    # ruled fallback for a stack too tall for it), never the copy over the picture
+    assert z["band_top"] >= band - 2 or z["fallback"] == "photo_zone_shrunk", z
+    assert top >= z["band_top"] - 2, (top, z)
+    assert "stat_ground" not in lay.meta
 
 
 # ------------------------------------------------------------------ R4: card titles and myth facts, no conjunction end

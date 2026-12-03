@@ -2680,11 +2680,6 @@ class MultiFormatGenerator:
     # kicker lines, so its 747 / 927 band positions left 162 canvas px of empty ink between photograph and kicker
     # where Instagram leaves 9.
     SPLIT_PHOTO_H = 675
-    # freeze cycle 8: the share of the split photo window a stat slide's stack never rises into. Round 3 (lander ruling
-    # F4): the whole window. At 2/3 the 400-token figure's stack put its bone hedge (ESTIMATED) on the facade of the
-    # Facebook Gol Gumbaz slide, under 4.5:1 after the platform re-encode; the stack now stands on its ink ground by
-    # construction, and a stack too tall for it takes the next scale (the figure one token down)
-    STAT_PHOTO_KEEP = 1.0
 
     # LF1 review S1-1 (lander ruling, option (a), legibility over one system): the ZONE_LADDER archetypes stand on no
     # shared kicker line; their stack scales down until it clears the first band position, so at 675 the Facebook
@@ -3246,7 +3241,7 @@ class MultiFormatGenerator:
     def _slide_text(self, im: Image.Image, lay, cw: int, chh: int, heading: str, body: str, kicker: str = "",
                     stat: str = "", full: bool = True, two_tone: bool | str = False, tight: bool = False, b_lines: int = 3,
                     h_spec=(112, 60), extra=None, content: bool = False, deep: bool = False,
-                    margin: int | None = None, referent: str = "", top: int | None = None):
+                    margin: int | None = None, referent: str = ""):
         """Plans a slide's stack at the largest scale whose top clears KEY_TOP, its foot on the shared line; on a
         content slide (`content`) the kicker and the heading sit on the deck's fixed baselines
         (_content_baselines) while the stack fits them. Shades behind it (a full-bleed photo) and draws it.
@@ -3296,7 +3291,7 @@ class MultiFormatGenerator:
                 # LF1 (lander ruling on the early read, band tops): a body longer than the frame reserves lifts the
                 # band by whole display-line pitches (the two kicker lines' distance), so its top lands on the deck's
                 # other kicker line, never between them (Aswan s04's diagram: kicker at 1025 between 909 and 1088)
-                pitch = round(cap_height(get_font(brand.DISPLAY_FONT, px.exact(self._deck_size())))
+                pitch = round(cap_height(get_font(brand.DISPLAY_FONT, px.exact(self._deck_size()), role='display_l'))
                               * brand_system.SPEC["lead.display"])
                 lift = -(-over // pitch)
                 shift -= lift * pitch
@@ -3342,12 +3337,8 @@ class MultiFormatGenerator:
                 if not drawn:
                     return rows, short
                 low = max(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[3] for r in drawn)
-                # round 3 (F4): against a photo keep (`top`), the kicker stands on its own plate (a known ground):
-                # the keep holds the copy that has none, the hedge row first; layout c8: never above its key_floor
-                held = [r for r in drawn if top is None or r["name"] != "kicker"] or drawn
-                high = min(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[1] for r in held)
-                if bottom - (low - high) >= max(px(self.KEY_TOP if top is None else max(self.KEY_TOP, top)),
-                                                getattr(_render_state, "key_floor", None) or 0):
+                high = min(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[1] for r in drawn)
+                if bottom - (low - high) >= max(px(self.KEY_TOP), getattr(_render_state, "key_floor", None) or 0):
                     return rows, short
             log.warning("Carousel slide text taller than the key area at its smallest scale: %.60s", heading)
             return rows, short
@@ -3365,36 +3356,6 @@ class MultiFormatGenerator:
             log.warning("Carousel kicker fits no scale whole; the slide names its subject alone: %s", kicker)
             rows, short = stack_at(subject)
             short = [*short, "kicker_category"]
-        if top is not None:
-            # round 3 (lander ruling F4): a stack no scale keeps off the photo window (stack_at's last resort) is given
-            # its ground by construction: the split's ink rises under the copy that has no plate of its own (the hedge
-            # row first; the kicker keeps its plate), fading above it as the split's own fade does. Recorded.
-            held = [r for r in rows if r.get("text") and r["name"] != "kicker"]
-            if held:
-                # round 4: the rows' y are the stack's own (stack_at's measure: the lowest ink sits on `bottom`, where
-                # _stack sets it); round 3 read them as the slide's, so `high` was near 0 and the ink covered the
-                # whole photo on every stat slide no scale kept off the window (Gol Gumbaz slide 02, IG and FB)
-                low = max(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[3]
-                          for r in rows if r.get("text"))
-                high = bottom - (low - min(d.textbbox((0, r["y"]), r["text"], font=r["font"], anchor="ls")[1]
-                                           for r in held))
-                if high < px(top):
-                    # a plain ink ramp of its own (never scrim's luma-grown feather, which on a bright ground in the
-                    # second-colours palette inked the whole photo): ink from `rise` down, a linear fade of 120 design
-                    # px above it
-                    rise = max(0, high - px(24))
-                    fade = px(120)
-                    ramp = Image.new("L", (1, chh), 0)
-                    ramp.putdata([0 if y < rise - fade else 255 if y >= rise else round(255 * (y - rise + fade) / fade)
-                                  for y in range(chh)])
-                    im = Image.composite(Image.new("RGB", im.size, tuple(brand.INK2[:3])), im.convert("RGB"),
-                                         ramp.resize(im.size))
-                    d = ImageDraw.Draw(im)
-                    if lay is not None:
-                        lay.meta["stat_ground"] = {
-                            "ink_from_y": int(rise), "photo_keep_y": int(px(top)),
-                            "rule": "the stat stack stands on ink: where no scale keeps it off the photo window, the "
-                                    "split's ink rises under it (captype round 3, F4)"}
         if lay is not None:
             lay.shortened += short
             # Freeze cycle 5 (TEXT stream; panel 6: the IG cover body at 45.3 px instead of 48 was recorded nowhere):
@@ -3789,16 +3750,13 @@ class MultiFormatGenerator:
                 lay.meta["stat_figure"]["referent_missing"] = ("the body names no dimension for this length: "
                                                               + figures.REFERENT_RULE)
         tag = self._tag(self._get_card_category(card, "colossal_stat"), index)
-        # freeze cycle 8 (captype item 2): the figure takes its token steps (up to 400 px on 1440), so the stack keeps
-        # out of the split's photo window (STAT_PHOTO_KEEP; round 3: all of it, F4): a stack taller than that takes the
-        # next scale. int6 merge (rulings 3 and 6): inside layout's zone, the window is LF1's first band position
-        # (band_first), and the figure names what it measures (referent, F6)
-        facebook = bool(getattr(_render_state, "facebook", False))
-        keep = round(self.band_first("colossal_stat", facebook) * self.STAT_PHOTO_KEEP)
+        # int6 merge (r3 merge resolution 3): layout's zone keeps the whole stack under the first band position
+        # (band_first: 560 on Facebook, LF1), which is captype F4's mark (the hedge never on the photograph), so F4's own
+        # keep is gone; the figure names what it measures (referent, F6)
 
         def text(im, lay_, full):
             return self._slide_text(im, lay_, cw, chh, heading, body, kicker=tag, stat=stat, full=False, tight=tight,
-                                    b_lines=3, h_spec=(84, 52), referent=referent, top=keep)   # its figure leads
+                                    b_lines=3, h_spec=(84, 52), referent=referent)   # its figure leads
         return self._split_zoned(photo, "colossal_stat", cw, chh, text, lay)
 
     def _render_debate(self, photo: Path, card: dict[str, Any], index: int, total: int, cw: int, chh: int, poll: dict[str, Any], f_small,

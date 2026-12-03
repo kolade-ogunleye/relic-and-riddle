@@ -780,3 +780,49 @@ def test_r5_a_lower_row_plate_is_cut_off_its_marker():
     got = typography.held_plate_row((380, 637.5, 700, 720), ink, [pin], 16.8)
     assert got[3] <= pin[1] - typography.PLATE_KEEP_OFF_AIR and got[3] >= ink[3] + typography.held_plate_hold(16.8)
     assert got[1] == 637.5
+
+
+def test_r3_a_field_cut_by_its_regions_edge_keeps_one_piece():
+    """Round 7b (R3: one connected calm per label): where the region's clip cuts a corner piece off the field (a
+    lake, a bend of the coast), the largest piece is the name's field and the rest are dropped.
+    Revert: the largest-piece rule in GroundCalm removed."""
+    import cv2
+    import numpy as np
+    ground = _relief(lo=70, hi=150)
+    p = _name_plate(ground)
+    probe = graphics.GroundCalm(ground.size, graphics.plate_marks([p]), brand.MAP_NAME, graphics.ground_reach(1920))
+    cut = int(np.nonzero(probe.alpha_mask.max(axis=0) > 0)[0].max()) - 12   # a 4 px gap 12 px in from its end
+
+    def region(box, _ink):
+        m = np.ones((box[3] - box[1], box[2] - box[0]), bool)
+        m[:, cut:cut + 4] = False
+        return m
+    calm = graphics.GroundCalm(ground.size, graphics.plate_marks([p]), brand.MAP_NAME, graphics.ground_reach(1920),
+                               region=region, border=0)
+    n = cv2.connectedComponents((calm.alpha_mask > 0).astype(np.uint8), connectivity=8)[0] - 1
+    assert n == 1, n
+
+
+def test_r6_an_off_ground_plate_keeps_off_a_border_where_a_place_does():
+    """Round 7b (R6 + R7, "boundaries are truth"): an off-ground held plate (over_land) takes, after the water-first
+    preference, a place whose plate covers no border or coast where one exists.
+    Revert: the border/coast count left out of country_outside_place's sort."""
+    import numpy as np
+    w, h = 1920, 1080
+    yy, xx = np.mgrid[0:h, 0:w]
+    home = (xx - 960) ** 2 + (yy - 540) ** 2 <= 24 ** 2
+    land = np.ones((h, w), bool)
+    ids = np.ones((h // 2, w // 2), np.uint16)
+    ids[:, : 480] = 3                                    # a border running north-south through the home
+    hy, hx = np.nonzero(home[::2, ::2])
+    ids[hy, hx] = 2
+    got = graphics.country_outside_place("MICROSTATE", home, (960.0, 540.0), [], w, h, (960.0, 300.0), land, None,
+                                         (ids, 2), over_land=True)
+    assert got is not None
+    b, r = got[1], graphics.ground_reach(w)
+    edge = np.zeros(ids.shape, bool)
+    edge[:, 1:] |= ids[:, 1:] != ids[:, :-1]
+    edge[1:, :] |= ids[1:, :] != ids[:-1, :]
+    full = np.repeat(np.repeat(edge, 2, 0), 2, 1)
+    q = [max(0, int(b[0] - r)), max(0, int(b[1] - r)), int(b[2] + r), int(b[3] + r)]
+    assert not full[q[1]:q[3], q[0]:q[2]].any(), b

@@ -2,7 +2,7 @@
  "schema": "panel-measures/1",
  "boards_dir": ".",
  "stopwords": {
-  "file": "C:\\tmp\\qf-handoff\\tools\\panel_stopwords.json",
+  "file": "<handoff folder>/tools/panel_stopwords.json",
   "sha256": "3efe8237b7c2bbd5ea6f17e7fd200a5a00ba125e69734fd31a251af3f4b56a6e",
   "source": {
    "src/brand_system.py": "18ac130b4f9975891e3c5df1fccebd3d3b01350edcd1413374e9d0a9cd6646c4",

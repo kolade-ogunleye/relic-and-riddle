@@ -1,6 +1,6 @@
 # captype c8, round 2 (rulings RULINGS-captype-c8 C1-C7, 2026-12-01)
 
-Branch `claude/freeze-captype-c8`, round 1 tip a110bb7a. Scratch and tools: `C:\tmp\qf-scratch-c8\captype\round2\`.
+Branch `claude/freeze-captype-c8`, round 1 tip a110bb7a. Scratch and tools: the stream's scratch folder `captype/round2/`.
 Pairs are half-size JPEGs. Every measure below is on the dev corpus (the dev checkout,
 37 runs with words) unless it says otherwise.
 
@@ -81,7 +81,7 @@ Pairs (A left, B right; red ticks at x 113 and 848, the shared Reel box), each i
 Times are the bursts where A and B draw different text. All numbers: `c2_caption_measure/measures.json`.
 
 ## C5: the cycle 1-7 general properties the construction fails, case by case (dev corpus, A measure)
-Tool: `C:\tmp\qf-scratch-c8\captype\round2\c5\props.py` over the C2 A collection; every case:
+Tool: the stream's scratch folder `captype/round2/c5/props.py` over the C2 A collection; every case:
 `c5/general_properties_corpus.json`. The three pins stay marked `cycle7_captions` (they hold the old builder).
 
 1. **captions_c6 `test_wide_bursts_end_on_phrase_bounds...`** (16:9 cut where `wide_cut_fault` names it, aligned to
@@ -107,7 +107,7 @@ Tool: `C:\tmp\qf-scratch-c8\captype\round2\c5\props.py` over the C2 A collection
    construction measures directly. The property (as a word count) is wrong for a width-built row.
 
 ## C3: the YouTube thumbnail's wordmark at feed size
-Tool: `C:\tmp\qf-scratch-c8\captype\round2\c3\yt_mark.py` on the five freeze-panel cover fixtures (real heroes and
+Tool: the stream's scratch folder `captype/round2/c3/yt_mark.py` on the five freeze-panel cover fixtures (real heroes and
 payloads), per palette. The mark is drawn at ONE size in either form (`youtube_thumbnail.mast_px()` = 48 px on the
 1920 canvas, `masthead.draw(..., max_width=form_width(mast_px, form))`): the stacked form sets the same font at the
 same size on two lines, so its cap height is the one-line form's.
@@ -145,7 +145,7 @@ thumbnail keeps the one-line form (one form per surface type). Contrast at deliv
 (2.98 px; 3.3-4.4), so the stacked form would not fix it: only a larger mark (the `masthead.youtube_px` token, set by
 the hook-ratio rule against the narrowest real hook row) would, which is a token decision outside C3.
 
-## Revert table (each new guard reverted alone in C:/tmp/qf-w-captype-c8-rev2, at 809320af; tool C:/tmp/qf-scratch-c8/captype/round2/revert.py)
+## Revert table (each new guard reverted alone in a revert worktree, at 809320af; tool the stream's scratch folder `captype/round2/revert.py`)
 
 | row | reverted in | tests on the revert |
 |---|---|---|
@@ -180,7 +180,7 @@ the job's previous surface; a grid tile keeps its cover's).
 | design cards (`card_line_records`) | every drawn field | kept faults; the chapter title's conjunction_end_last_resort |
 | end card / end screen / loop bridge | share lines, follow label | the tier's kept faults |
 
-**Pass mark, fast render of the owned surfaces** (`C:\tmp\qf-scratch-c8\captype\round2\c4\`: render_surfaces with
+**Pass mark, fast render of the owned surfaces** (the stream's scratch folder `captype/round2/c4/`: render_surfaces with
 the board's decks path; panel_measures.py over it; record `c4_measures_fast_board.json`): **TY2 measured on all 46 owned still cases** (covers reel/grid/YouTube x2 topics, 16 carousel/Story slides of Gol Gumbaz through production's deck entry, 20 cards, end screen, end card, bridge, bridge with FOLLOW; the last re-rendered after 2eabc745, which put the follow label on the record). Map and scale cases have no line record: their labels are
 the maps16 / layout streams' code (cross-stream note in the hand-back), and the map's scale-bar labels DO reach
 `type_records` (C5 board check: `map__amber_room_heist_1792790550__916`, 18 data-label rows, 200 KM ... 2 KM at

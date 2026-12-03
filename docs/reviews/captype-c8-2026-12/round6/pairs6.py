@@ -1,8 +1,8 @@
-"""pairs6.py <out dir>: slide 02 (IG | FB), round 5 | round 6, per palette, half size JPEG (q88)."""
+"""pairs6.py <out dir> <the stream's scratch folder (it holds r5/ and r6/)>: slide 02 (IG | FB), round 5 | round 6, per palette, half size JPEG (q88)."""
 import sys
 from pathlib import Path
 from PIL import Image
-S = Path("C:/tmp/qf-scratch-c8/captype"); out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
+S = Path(sys.argv[2]); out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
 N = "social__gol_gumbaz_whispering_gallery_1793278143__{}_slide_02.png"
 for b in ("default", "second", "second-colours"):
     for cp, key in (("ig", "carousel_carousel"), ("fb", "fb_carousel")):

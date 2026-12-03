@@ -4,7 +4,7 @@ Round-2 tip f8da1ea2, base 1a29f7ac. Every caption count is over the 37 dev runs
 ratios, collected with `docs/reviews/freeze-system-2026-11-15/corpus/captype_captions.py --collect` and judged with
 the reviewer's own counter (`rv_judge.py`, no app vocabulary) plus a supplementary counter in the same vocabulary
 (`extra.py`: one-word bursts, figure/unit splits on rows and bursts, names across rows). Tools and data:
-`C:\tmp\qf-scratch-c8\captype\r3\` (`corpus.sh`, `extra.py`, `recs.py`, `alt.py`, `t4.json`).
+the stream's scratch folder `captype/r3/` (`corpus.sh`, `extra.py`, `recs.py`, `alt.py`, `t4.json`).
 
 ## Captions (9:16 unless named)
 

@@ -1,7 +1,10 @@
 """newfail.py: per palette, the 'under 4.5:1 after a platform re-encode' elements per Gol slide (IG then FB, in the
-render log's order) at base, round 4 and round 5; NEW = an element round 5 logs where base does not."""
+render log's order) at base, round 4 and round 5; NEW = an element round 5 logs where base does not.
+
+    python newfail.py <the stream's scratch folder>   (it holds r3/, r4/ and r5/)"""
 import re
-S = "C:/tmp/qf-scratch-c8/captype/"
+import sys
+S = sys.argv[1].rstrip("/\\") + "/"
 RX = re.compile(r"(carousel_slide_\d+)\.jpg: under 4\.5:1 after a platform re-encode: \[(.*)\]")
 def read(path):
     out, seen = {}, {}

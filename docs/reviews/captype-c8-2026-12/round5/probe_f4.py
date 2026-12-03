@@ -55,6 +55,8 @@ def probe(lay, path):
         plat.save(out / (p.parent.name + "_" + p.stem + "_platform.png"))
     (out / "probe.json").write_text(json.dumps(DUMP, indent=1), encoding="utf-8", newline="\n")
 mf._delivered_contrast = probe
+jobs = out / "jobs_social.txt"   # the one job: the Gol Gumbaz deck
+jobs.write_text("social run_gol_gumbaz_whispering_gallery_1793278143\n", encoding="utf-8", newline="\n")
 sys.argv = ["render_surfaces.py", str(tree), sys.argv[4], str(out / "surfaces.json"),
-            "--keep", str(out / "png"), "--jobs", r"C:\tmp\qf-scratch-c8\captype\r3\jobs_social.txt", "--brand", brand]
+            "--keep", str(out / "png"), "--jobs", str(jobs), "--brand", brand]
 runpy.run_path(str(tree / "docs/reviews/quality-fixes-2026-11/QF-35a/render_surfaces.py"), run_name="__main__")

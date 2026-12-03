@@ -3,7 +3,7 @@
 Round-3 tip 3f645913, base 1a29f7ac. Caption counts are over the 37 dev runs at the A measure (640 px), both ratios,
 collected with `docs/reviews/freeze-system-2026-11-15/corpus/captype_captions.py --collect`, judged with the reviewer's
 counter (`rv_judge.py`) plus `extra.py` and the construction's own records (`recs.py`). Tools and data:
-`C:\tmp\qf-scratch-c8\captype\r4\` (`corpus.sh`, `fast.py`, `lonefit.py`, `revert4.py`, `final_renders.sh`,
+the stream's scratch folder `captype/r4/` (`corpus.sh`, `fast.py`, `lonefit.py`, `revert4.py`, `final_renders.sh`,
 `stills_pairs4.py`, `r4.json`, `tip3.json`).
 
 ## Captions (9:16 unless named)

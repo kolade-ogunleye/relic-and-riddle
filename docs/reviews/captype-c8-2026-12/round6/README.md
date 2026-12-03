@@ -1,7 +1,7 @@
 # captype c8, round 6 (lander rulings on round 5): CI and no-skip, the accent token retune
 
 Tree: `claude/freeze-captype-c8`, round-5 tip 46e60370 -> round 6. Base 1a29f7ac. Tools in this folder (copies of
-`C:/tmp/qf-scratch-c8/captype/r6/`): `probe6.py <tree> <out> <brand> <dev checkout>` (production's deck entry, Gol
+the stream's scratch folder `captype/r6/`): `probe6.py <tree> <out> <brand> <dev checkout>` (production's deck entry, Gol
 Gumbaz jobs_social; every plate drawn in the palette's accent swept over 24 vertical offsets after the platform
 re-encode), `sweep_table.py`, `skipdiff.py`, `pixdiff.py`, `pairs6.py`.
 
@@ -47,7 +47,7 @@ Every plate drawn in the accent, on every IG and FB carousel slide (20 plates pe
 | second-colours | 20 | 0 | 4.60 | 5.30-5.61 / 4.96-5.41 | 4.60-4.81 / 4.70-4.88 | 5.42-5.66 / 5.63-5.85 |
 
 Round 5, second-colours (FB): kicker 4.43-4.89 (2 of 24 under), FT 4.34-4.59 (20 of 24 under). The per-plate rows
-are in `C:/tmp/qf-scratch-c8/captype/r6/probe_r6_<palette>/sweep_all.txt`.
+are in the stream's scratch folder `captype/r6/probe_r6_<palette>/sweep_all.txt`.
 
 **Production's deck entry, the re-encode log** (`under 4.5:1 after a platform re-encode`), per palette:
 - default: header_brand only, as in round 5. No kicker or stat failure.

@@ -1,7 +1,7 @@
 # captype c8, round 5 (lander rulings on round 4): CI, F4 root cause, Nazca pair, one word-alone order
 
 Tree: `claude/freeze-captype-c8`, round-4 tip fe37eec0 -> round 5. Base 1a29f7ac. Tools in this folder (copies of
-`C:/tmp/qf-scratch-c8/captype/r5/`): `probe_f4.py` (production's deck entry, Gol Gumbaz, with every plate's delivered
+the stream's scratch folder `captype/r5/`): `probe_f4.py` (production's deck entry, Gol Gumbaz, with every plate's delivered
 and platform ratio dumped, each re-encode step apart, and a vertical-phase sweep), `newfail.py`, `pairs5.py`.
 
 ## 1. CI

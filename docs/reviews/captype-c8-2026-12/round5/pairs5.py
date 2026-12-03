@@ -1,9 +1,11 @@
 """pairs5.py: half-size before/after JPEGs for round 5: the Nazca 1793247464 FB (and IG) cover, round 2 | round 4 | round 5
 (default palette; base drew no Nazca deck in these renders), and the Gol Gumbaz slide 02, IG and FB, base | round 4 | round 5 in each palette."""
 import os
+import sys
 from PIL import Image, ImageDraw
-S = "C:/tmp/qf-scratch-c8/captype/"
-OUT = "C:/tmp/qf-w-captype-c8/docs/reviews/captype-c8-2026-12/round5/stills/"; os.makedirs(OUT, exist_ok=True)
+# python pairs5.py <the stream's scratch folder> (it holds r3/, r4/ and r5/); the pairs go to stills/ beside this file
+S = sys.argv[1].rstrip("/\\") + "/"
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stills") + os.sep; os.makedirs(OUT, exist_ok=True)
 def pair(paths, labels, out):
     ims = [Image.open(p).convert("RGB") for p in paths]
     w, h = ims[0].size; hw, hh = w // 2, h // 2

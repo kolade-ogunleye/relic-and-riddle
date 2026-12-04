@@ -740,6 +740,20 @@ F    Checked ⟨r: just now⟩
 Acting on an item removes it, toasts what happened ("Nazca Lines approved"), and moves the next item up. The
 empty state says when the next thing can happen, so an empty card reassures instead of looking broken.
 
+**The opened item's page** (pinned notifications panel; QF-153, operator-approved 2026-12-03)
+- The text is the header, a blank line, then the item (heading, body, time). There is no "Needs you · N of M"
+  position line: under "🔔 2 need you" it read as a second count, and nothing on the page acted on it. The pin
+  strip reads "🔔 2 need you · ⛔ Blocked at the release gate…".
+- The item's actions and Dismiss stay in the rows above; the last row is the navigation row, and an arrow is
+  never put in an action row:
+  `[ ← Back to list ]` (one open item) · `[ ← Back to list ][ ▶ ]` (first) ·
+  `[ ◀ ][ ← Back to list ][ ▶ ]` (middle) · `[ ◀ ][ ← Back to list ]` (last).
+- The arrows follow the list's order across the sections (Needs you newest first, then Info newest first). Only
+  the arrows that lead somewhere are shown; an item has no ⏮/⏭. A step opens the neighbour's page with the
+  list's own item tap, so a neighbour that closed in the meantime shows the closed-item page.
+- "← Back to list" opens the list page that holds the item shown (a step from item 5 to item 6 goes back to
+  page 2), and Dismiss or a done action returns there too.
+
 ### 7.3 New-item line `[plain]` · 🔔 Needs you · notifies · deleted when handled
 
 ```

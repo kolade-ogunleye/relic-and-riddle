@@ -3974,16 +3974,18 @@ class TelegramApprovalBot:
             if not item:
                 answer = "That item has gone."
                 notes.set_view(self.db, 1)
-            elif not verb:
-                notes.set_view(self.db, came_from, item["id"], came_from)
+            elif not verb:   # from the list, or a ◀/▶ step (QF-153): the page that holds the item is where it returns
+                home = self._item_home(item["id"], came_from)
+                notes.set_view(self.db, home, item["id"], home)
             elif item["state"] != notes.OPEN:
                 # UI-01g: the toast says what the item's page says (an info item that left by its time moved to
                 # Notices; it was not "dealt with")
                 answer = notes.GONE_WORDS.get(item["state"], notes.GONE_WORDS[""])
                 notes.set_view(self.db, came_from, item["id"], came_from)
-            elif verb == notes.DISMISS:
+            elif verb == notes.DISMISS:   # QF-153: back to the page that holds the item now, not when it opened
+                home = self._item_home(item["id"], came_from)
                 notes.close(self.db, item["id"], notes.DISMISSED)
-                notes.set_view(self.db, came_from)
+                notes.set_view(self.db, home)
                 answer = "Dismissed"
             elif notes.find_action(item, verb):
                 dispatch = notes.find_action(item, verb)["callback_data"]
@@ -4005,6 +4007,13 @@ class TelegramApprovalBot:
         if dispatch is not None:
             self._dispatch_in_dashboard(cq, dispatch, command_handler)
 
+    def _item_home(self, item_id: int, fallback: int) -> int:
+        """The list page that holds an open item now (QF-153), as the panel packs it; the fallback when it is closed.
+        Taken just before the item closes, so a list that changed while its page was open returns to the right page."""
+        from . import notifications as notes
+        return notes.page_of(notes.open_items(self.db), int(item_id), time.time(),
+                             getattr(self.layout, "_run_key", None)) or fallback
+
     def _act_on_item(self, cq: dict[str, Any], item: dict[str, Any], callback: str, command_handler,
                      came_from: int) -> None:
         """An item's action (Re-render, Back to the queue, Retry, Resend for review ...), run as a tap on the dashboard.
@@ -4013,6 +4022,7 @@ class TelegramApprovalBot:
         The tap gets one toast saying what happened; nothing is sent as a message (design §6.1, §9)."""
         from . import notifications as notes
         kind, _, target = callback.partition(":")
+        entry_home = self._item_home(item["id"], came_from)   # QF-153: where it was when tapped, if the action closes it
         acting = {"cq": cq["id"], "done": None, "reason": "", "said": "", "toasts": []}
         token = _ITEM_ACTION.set(acting)
         error = None
@@ -4028,18 +4038,19 @@ class TelegramApprovalBot:
             done = error is None and self._item_action_done(kind, target)
         reason = acting["reason"] or acting["said"] or next((t for t in acting["toasts"] if t not in PLAIN_TOASTS), "") or (
             f"it failed ({type(error).__name__}). Try again, or open Details." if error is not None else "")
+        home = self._item_home(item["id"], entry_home)
         now = notes.get(self.db, item["id"]) or item
         if now.get("state") != notes.OPEN:   # the action took care of its item itself
-            notes.set_view(self.db, came_from)
+            notes.set_view(self.db, home)
             toast = acting["said"] or next((t for t in acting["toasts"] if t not in PLAIN_TOASTS), "") or "Done"
         elif done:
             if not str(item.get("dedupe_key", "")).startswith("cond:"):   # a condition resolves itself
                 notes.close(self.db, item["id"], notes.HANDLED)
-            notes.set_view(self.db, came_from)
+            notes.set_view(self.db, home)
             toast = acting["said"] or next((t for t in acting["toasts"] if t not in PLAIN_TOASTS), "") or "Done"
         else:
             notes.note(self.db, item["id"], reason or "the action did not run.")
-            notes.set_view(self.db, came_from, item["id"], came_from)
+            notes.set_view(self.db, home, item["id"], home)
             toast = notes.clip(notes.plain(reason), 190) or "Not done"
         self._answer_callback(cq["id"], notes.clip(notes.plain(toast), 190))
         try:

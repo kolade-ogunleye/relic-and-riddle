@@ -52,10 +52,20 @@ def test_the_suite_runs_as_a_matrix_of_shards_and_one_aggregate_test_check():
         str(i) for i in range(1, shards + 1))
     assert re.search(r"^      fail-fast: false$", shard, re.MULTILINE)   # one failure does not hide another's
     test = _job("test")                             # the check name the lander and the operator read
-    assert re.search(r"^    needs: shard$", test, re.MULTILINE) and re.search(r"^    if: always\(\)$", test, re.MULTILINE)
+    assert re.search(r"^    needs: \[shard, lint, windows\]$", test, re.MULTILINE) and re.search(r"^    if: always\(\)$", test, re.MULTILINE)
     assert 'test "${{ needs.shard.result }}" = "success"' in test
     verify = [s for s in _steps(test) if "python scripts/ci_shards.py verify" in s]
     assert verify and '--shards "$SHARDS"' in verify[0] and _if(verify[0]) == "always()"
+
+
+def test_a_re_push_cancels_only_its_own_refs_run():
+    """ci1 merge (RULINGS-wave1, step 4): one run fills the 20 free job slots, so a re-push to a ref cancels that
+    ref's run in progress; the group is per ref (and event), so no other ref's run is ever cancelled."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    m = re.search(r"^concurrency:\n  group: (.+)\n  cancel-in-progress: true$", text, re.MULTILINE)
+    assert m, "the workflow has no top-level concurrency group that cancels in progress"
+    assert "${{ github.ref }}" in m.group(1) and "${{ github.event_name }}" in m.group(1)
+    assert "github.sha" not in m.group(1) and "github.run_id" not in m.group(1)   # a constant group would queue
 
 
 
@@ -64,7 +74,7 @@ def test_every_shard_has_the_full_environment_and_runs_only_its_planned_units():
     text = "\n".join(steps)
     for needed in ("libfribidi0", "sha256sum --check --strict", "python scripts/check_ffmpeg.py", "pip install uv==",
                    "uv lock --check", "pip install --require-hashes -r", "python -m pytest --collect-only -q",
-                   "python scripts/ci_shards.py plan", "python -m pytest -q -n 4 --junitxml=",
+                   "python scripts/ci_shards.py plan", "python -m pytest -q -n 4 --dist worksteal --junitxml=",
                    '"@$RUNNER_TEMP/shard/files.txt"'):
         assert needed in text, needed
     # The environment, collection and test steps run on every shard; only the shard-independent repository checks
@@ -72,7 +82,7 @@ def test_every_shard_has_the_full_environment_and_runs_only_its_planned_units():
     for step in steps:
         if any(k in step for k in ("check_ffmpeg", "pip install", "uv lock --check", "pytest", "sha256sum")):
             assert _if(step) is None, step
-    once = ("python scripts/check_lock.py", "python -m pip_audit --strict", "python -m ruff --version",
+    once = ("python scripts/check_lock.py", "python -m pip_audit --strict",   # ruff: the lint job (QF-27)
             "python scripts/lint_topic_bank.py", "python -m unittest discover -s tests")
     for check in once:
         holding = [s for s in steps if check in s]
@@ -317,14 +327,48 @@ def test_the_committed_timings_cover_the_suite_and_its_skip_baseline():
     # to it. Recomputed from CI at the merge (RULINGS-maps16-c8.md R8). Then -1 (2026-12-03, merge review S3-1): the
     # skipped id of tests/test_freeze_board_c3.py::test_wide_end_screen_ground_says_what_it_is, deleted in layout LF1,
     # so 393 = what CI 47162090152 skipped.
-    assert cs.load_suite_baseline(TIMINGS) == 393
+    # ci1 merge (QF-75, 2026-12-03, RULINGS-wave1 step 5): CI fetches the Natural Earth data (map data job), so the
+    # map tests run instead of skipping. 393 - 360 int6 skips whose reason is missing map data (marine polygons,
+    # Natural Earth, country outlines, map subunits, relief, ice shelves) - 2 placeholder ids of
+    # test_round15_review_2026_11_05.py's home sweep ([NOTSET-16x9], [NOTSET-9x16]: without the data the sweep has
+    # no cases; with it, they are real ids that run) = 31, which is also ci1 run 46871294970's 48 skips less the 17
+    # of tests deleted on int6 (layout r8: then-and-now place search 16; LF1: test_freeze_board_c3 1). What is left
+    # needs dev runs, photos, UNESCO downloads or the depth model. Re-measured on the merge's own CI run 47213321393
+    # (2026-12-03, 14,012 ids, map data present): 31 skips (real run inputs 12, UNESCO 8, dev photo 3, dev social
+    # or runs 3, run photo 2, depth model 1, capsule 1, verified script 1), none over baseline in verify; the
+    # timings below are that run's ci-shard-timings artifact.
+    assert cs.load_suite_baseline(TIMINGS) == 31
     files = data["files"]
     assert len(files) >= 380 and all(f.startswith("tests/") and f.endswith(".py") for f in files)
     # Measured on CI (the mean of this row's runs): the per-file baselines and the skipped ids add up to the
     # suite's, so the per-file and per-shard skip checks are on.
-    assert len(data["suite"]["runs"]) >= 2
-    assert sum(row["skipped"] for row in files.values()) == 393 == len(data["skipped_tests"])
+    assert len(data["suite"]["runs"]) >= 1
+    assert sum(row["skipped"] for row in files.values()) == 31 == len(data["skipped_tests"])
     assert all(row["seconds"] >= 0 and row["skipped"] >= 0 for row in files.values())
     assert all(cs.file_of(t) in files for t in list(data["tests"]) + data["skipped_tests"])
     on_disk = {p.relative_to(ROOT).as_posix() for p in (ROOT / "tests").glob("test_*.py")}
     assert set(files) <= on_disk     # no row for a removed file
+
+
+def test_a_together_group_of_a_split_file_runs_in_one_shard():
+    """ci1 round 4: tests sharing one session-scoped render are one unit, so the render is paid once, in one shard;
+    the rest of their (split) file still spreads over every shard."""
+    cs = _cs()
+    ids = _ids({"tests/test_big.py": 40, "tests/test_s1.py": 2})
+    tests = {f"tests/test_big.py::test_{n}": 50.0 for n in range(10)}
+    timings = _timings({"tests/test_big.py": {"seconds": 800.0, "skipped": 0},
+                        "tests/test_s1.py": {"seconds": 4.0, "skipped": 0}}, tests)
+    group = frozenset(f"tests/test_big.py::test_{n}" for n in (0, 3, 7))
+    plan = cs.plan(ids, 4, timings, together=(group,))
+    own = cs.owners(ids, plan)
+    assert len({own[i] for i in group}) == 1                                    # one shard holds the whole group
+    assert {own[i] for i in ids if cs.file_of(i) == "tests/test_big.py"} == {1, 2, 3, 4}
+    flat = [u for us in plan for u in us]
+    assert len(flat) == len(set(flat)) and all(own[i] for i in ids)            # every test once, in some shard
+    assert not any(u.startswith("together") for u in flat)                     # pytest gets the ids, not the key
+    assert plan == cs.plan(list(reversed(ids)), 4, timings, together=(group,))
+    # The committed groups name real tests of their file.
+    for g in cs.TOGETHER:
+        for i in g:
+            path, name = i.split("::")
+            assert f"def {name}(" in (ROOT / path).read_text(encoding="utf-8"), i

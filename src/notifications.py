@@ -650,6 +650,15 @@ def pages(items: Sequence[dict[str, Any]], now: float, run_key=None) -> list[lis
     return out
 
 
+def page_of(items: Sequence[dict[str, Any]], item_id: int, now: float, run_key=None) -> int | None:
+    """The list page (from 1) that holds an open item, as pages() packs the list; None when it is not open. An
+    item page's "← Back to list" goes there (QF-153), wherever the item was opened or stepped to from."""
+    for no, page in enumerate(pages(items, now, run_key), 1):
+        if any(i["id"] == item_id for i in page):
+            return no
+    return None
+
+
 def pager_row(page: int, last: int, callback) -> list[dict[str, str]]:
     """Only the arrows that lead somewhere new (design §6.1): ⏮ past page 2, ◀ past page 1, ▶ before the last,
     ⏭ two or more before it. Each takes an equal share of the row; the counter is in the text."""
@@ -782,11 +791,10 @@ def _item_page(item, items, head, now, run_key, came_from):
     if not open_:   # an item that left by its time while its page was open is said as what happened
         mark = "🗒️" if item["state"] == EXPIRED else "✅"
         return head + "\n\n" + _heading(item) + f"\n{mark} {GONE_WORDS.get(item['state'], GONE_WORDS[''])}", [back]
-    same = [i for i in items if i["section"] == item["section"]]
-    where = next((n for n, i in enumerate(same, 1) if i["id"] == item["id"]), 1)
-    place = f"<i>{'Needs you' if item['section'] == NEEDS else 'Info'} · {where} of {len(same)}</i>"
+    # QF-153 (operator 2026-12-03): no "Needs you · N of M" line under the header. It read as a second count and
+    # nothing on the page acted on it; the pin strip now reads "🔔 2 need you · ⛔ Blocked at the release gate…".
     refused = f"⚠️ <i>Not done: {html.escape(item['note'])}</i>" if item.get("note") else ""
-    parts = [head + "\n" + place, "\n".join(x for x in (_heading(item), _item_body(item.get("body", "")), refused,
+    parts = [head, "\n".join(x for x in (_heading(item), _item_body(item.get("body", "")), refused,
                                                           _meta(item, now, run_key)) if x)]
     from .telegram_ui import label
     verbs = [{"text": label(action_label(a)), "callback_data": f"n:{item['id']}:{action_ref(a)}"}
@@ -794,4 +802,20 @@ def _item_page(item, items, head, now, run_key, came_from):
     if not str(item.get("dedupe_key", "")).startswith(CONDITION_PREFIX):   # a condition resolves itself: no Dismiss
         verbs.append({"text": "Dismiss", "callback_data": f"n:{item['id']}:{DISMISS}"})
     rows = [verbs[k:k + 3] for k in range(0, len(verbs), 3)]
-    return "\n\n".join(parts), rows + [back]
+    return "\n\n".join(parts), rows + [_item_nav(item, items, now, run_key, came_from)]
+
+
+def _item_nav(item, items, now, run_key, came_from) -> list[dict[str, str]]:
+    """An open item page's last row (QF-153): ◀ · ← Back to list · ▶. The arrows step through the list's order
+    (Needs you newest first, then Info newest first, across the sections) and appear only where they lead
+    somewhere (design §6.1); an item has no ⏮/⏭. A step is the list's own "n:<item>" tap, so a neighbour that
+    closed before the tap gets the closed-item page. Back opens the list page that holds the item shown."""
+    where = next((k for k, i in enumerate(items) if i["id"] == item["id"]), None)
+    row = [{"text": "← Back to list", "callback_data": f"np:{page_of(items, item['id'], now, run_key) or came_from}"}]
+    if where is None:
+        return row
+    if where > 0:
+        row.insert(0, {"text": "◀", "callback_data": f"n:{items[where - 1]['id']}"})
+    if where < len(items) - 1:
+        row.append({"text": "▶", "callback_data": f"n:{items[where + 1]['id']}"})
+    return row

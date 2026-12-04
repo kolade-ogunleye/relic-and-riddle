@@ -778,7 +778,7 @@ def render_all(tmp: Path, each=None) -> list[str]:
     """Every registered surface and branch rendered once (frames iterated, nothing encoded, 1 fps, a card's last frame);
     returns the keys rendered. `each(key, go)` (maptokens c8, the judge's frame record) is called per key with the
     render as `go()`, so a caller can record each surface apart on its own frame; by default it is called directly."""
-    from src import callouts, graphics, then_now
+    from src import callouts, geo, graphics, then_now
     tmp.mkdir(parents=True, exist_ok=True)
     ctx = _Ctx(tmp)
     table = inputs()
@@ -811,4 +811,5 @@ def render_all(tmp: Path, each=None) -> list[str]:
         (graphics._encode, then_now._encode, callouts._encode, graphics.VIDEO_FPS, graphics.graded_frame) = saved
         for mod, name, value in geo_saved:
             setattr(mod, name, value)
+        geo.marine_polygons.cache_clear()     # filled from the synthetic (missing) MARINE_FILE (ci1 round 4)
     return done

@@ -16,17 +16,49 @@ class BackupError(RuntimeError):
     """An operator-safe error; never include token-bearing URLs or response bodies."""
 
 
+def _private_dacl(path, sid):
+    """Replace the file's whole DACL with a protected one (inheritance off) granting full control to `sid` and
+    SYSTEM alone. Built from SDDL and set in one call, so no entry the file already carried (inherited, or explicit
+    like an elevated creator's Administrators ACE) survives; editing the ACL with icacls kept such entries."""
+    import ctypes
+    from ctypes import wintypes
+    advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+    advapi.GetSecurityDescriptorDacl.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(wintypes.BOOL), ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.BOOL)]
+    advapi.SetNamedSecurityInfoW.argtypes = [
+        wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_void_p]
+    advapi.SetNamedSecurityInfoW.restype = wintypes.DWORD
+    kernel.LocalFree.argtypes = [ctypes.c_void_p]
+    descriptor = ctypes.c_void_p()
+    if not advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            f"D:P(A;;FA;;;{sid})(A;;FA;;;SY)", 1, ctypes.byref(descriptor), None):
+        raise BackupError("Could not restrict access to the backup secret file")
+    try:
+        present, defaulted, dacl = wintypes.BOOL(), wintypes.BOOL(), ctypes.c_void_p()
+        if not advapi.GetSecurityDescriptorDacl(descriptor, ctypes.byref(present), ctypes.byref(dacl),
+                                                ctypes.byref(defaulted)) or not present:
+            raise BackupError("Could not restrict access to the backup secret file")
+        dacl_information, protected_dacl, se_file_object = 0x4, 0x80000000, 1
+        if advapi.SetNamedSecurityInfoW(str(path), se_file_object, dacl_information | protected_dacl,
+                                        None, None, dacl, None):
+            raise BackupError("Could not restrict access to the backup secret file")
+    finally:
+        kernel.LocalFree(descriptor)
+
+
 def protect_file(path):
     path = Path(path)
     if os.name == "nt":
         result = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"],
                                 capture_output=True, text=True, timeout=15, check=True)
         sid = next(csv.reader(result.stdout.strip().splitlines()))[-1]
-        result = subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r",
-                                 f"*{sid}:F", "*S-1-5-18:F"],
-                                capture_output=True, timeout=15)
-        if result.returncode:
+        if not sid.startswith("S-1-"):
             raise BackupError("Could not restrict access to the backup secret file")
+        _private_dacl(path, sid)
     else:
         path.chmod(0o600)
 

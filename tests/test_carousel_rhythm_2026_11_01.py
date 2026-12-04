@@ -25,7 +25,9 @@ def test_figure_slides_keep_their_archetype() -> None:
 
 
 def test_the_review_payloads_alternate() -> None:
-    inputs = json.loads(Path("docs/reviews/cover-refinement-2026-11-01/inputs.json").read_text(encoding="utf-8"))
+    # QF-75: the review's payloads (docs/reviews/cover-refinement-2026-11-01/inputs.json), kept as a test fixture
+    fixture = Path(__file__).resolve().parent / "fixtures" / "cover_refinement_inputs_2026_11_01.json"
+    inputs = json.loads(fixture.read_text(encoding="utf-8"))
     for name, item in inputs.items():
         seq = M.sequence_archetypes(item["payload"]["carousel_slides"])
         assert all(a != b or a in M.REPEATABLE for a, b in pairwise(seq)), (name, seq)

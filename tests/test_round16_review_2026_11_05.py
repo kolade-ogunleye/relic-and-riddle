@@ -59,6 +59,15 @@ def test_melillas_spain_is_by_melilla(tmp_path, monkeypatch) -> None:
     c = lay["country"]
     assert c is not None and c["text"] == "SPAIN"
     box = c["box"]
+    # ci1 merge (2026-12-03), restated per RULINGS-maps16-c8 (c7 R3 and round 5v (a): an off-ground home name sits on
+    # a held plate in the home's gold, with a leader, water first; round 7c F2: the keep-out counts the DRAWN plate,
+    # plate + ring, not the text box + 22 px). The name as drawn is its plate, so the gap is measured from the drawn
+    # plate (held_plate_reach past the ink; the ink height under-states the size, so the reach is never over-stated).
+    # Measured with the map data: ink gap 119 at r7a, 131 at r7b, 203 from r7c F2 on; the drawn plate's gap is 137
+    # (maps16 base 1a29f7ac, before the plate: ink gap 137).
+    if c.get("plate"):
+        r = graphics.held_plate_reach(box[3] - box[1], 1920)
+        box = [box[0] - r, box[1] - r, box[2] + r, box[3] + r]
     ax, ay = lay["anchor"]
     gap = max(box[0] - ax, ax - box[2], 0.0) + max(box[1] - ay, ay - box[3], 0.0)
     assert gap < 200, (box, lay["anchor"])                     # it was 430 px off, on a leader to the Chafarinas

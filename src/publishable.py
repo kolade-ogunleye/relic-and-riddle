@@ -272,6 +272,15 @@ def carousel_copy(payload: dict[str, Any], final: list[str], run_dir: Path | Non
     return out
 
 
+def _review_carousel(payload: dict[str, Any], final: list[str], run_dir: Path | None) -> tuple[dict[str, str], bool]:
+    """The carousel text this run will post and whether the slides are drawn at its slot."""
+    from .carousel_lazy import planned
+    slides = run_dir is not None and any((Path(run_dir) / "carousel").glob("carousel_slide_*.jpg"))
+    at_slot = run_dir is not None and not slides and planned(run_dir)
+    copy = carousel_copy(payload, final, run_dir) if slides or at_slot or payload.get("carousel_caption") else {}
+    return copy, at_slot
+
+
 POSTINGS = ("slot", "now", "dry_run")   # what Approve does: books a slot, posts at once, or simulates (posts nothing)
 
 
@@ -333,17 +342,15 @@ def card_record(payload: dict[str, Any], db: Any, run_dir: Path | None = None,
     documentary = is_documentary(payload)
     photos = [] if documentary else photo_posts(run_dir)
     copy = card_copy(meta, youtube=documentary)
-    slides = run_dir is not None and any((Path(run_dir) / "carousel").glob("carousel_slide_*.jpg"))
-    from .carousel_lazy import no_real_photo, planned
-    at_slot = run_dir is not None and not slides and planned(run_dir)   # drawn when it takes its slot (QF-81)
+    carousel, at_slot = ({}, False) if documentary else _review_carousel(payload, final, run_dir)
+    copy.update(carousel)
+    from .carousel_lazy import no_real_photo
     # QF-65c: a plan with no real photo to draw on (its every picture AI-made) is held when Approve books it
     # (PipelineCoordinator._book_followers): the card says so instead of promising slides
-    held = no_real_photo(run_dir) if at_slot and not documentary else None
-    if not documentary and (slides or at_slot or payload.get("carousel_caption")):  # a run with a carousel to post
-        copy.update(carousel_copy(payload, final, run_dir))
+    held = no_real_photo(run_dir) if at_slot else None
     return {"copy": copy, "hashtags": final, "dropped": dropped, "candidates": candidates,
             "documentary": documentary, "shorts": bool(config.YOUTUBE_SHORTS),
-            **({"carousel_at_slot": True} if at_slot and not documentary else {}),
+            **({"carousel_at_slot": True} if at_slot else {}),
             **({"carousel_held": held} if held else {}),
             "carousel_own": bool((payload.get("carousel_caption") or "").strip()),
             "ai_label": label, "ai_label_photos": ai_label.assess_photos(photos) if photos else None,
@@ -353,9 +360,12 @@ def card_record(payload: dict[str, Any], db: Any, run_dir: Path | None = None,
                        run_id=run_id or payload.get("run_id") or "")}
 
 
-def save_record(db: Any, run_id: str, record: dict[str, Any]) -> None:
+def save_record(db: Any, run_id: str, record: dict[str, Any], *, release=None, conn=None) -> None:
+    from .checkpoints import fingerprint
     from .telegram_state import put
-    put(db, REVIEW_COPY, run_id, record)
+    posted = {k: v for k, v in record.items() if k not in ("copy_digest", "release_digest")}
+    put(db, REVIEW_COPY, run_id, {**posted, "copy_digest": fingerprint(posted),
+                                  "release_digest": fingerprint(release) if release else None}, conn=conn)
 
 
 def load_record(db: Any, run_id: str) -> dict[str, Any] | None:
@@ -371,6 +381,34 @@ def load_record(db: Any, run_id: str) -> dict[str, Any] | None:
         raise
 
 
+def checked_review_copy(db, run: dict, record: dict | None) -> dict:
+    """Check the saved card against the current platform strings before offering or accepting approval."""
+    if not isinstance(record, dict):
+        return {"error": "The posting copy is unavailable."}
+    if record.get("error"):
+        return {"error": str(record["error"])}
+    if not isinstance(record.get("copy"), dict) or record.get("posting") not in POSTINGS:
+        return {"error": "The saved posting copy is incomplete."}
+    payload = run.get("script_payload") or {}
+    try:
+        mode = db.get_setting("run_mode:" + run["run_id"]) if run.get("run_id") else None
+        if mode in ("live", "dry_run") and (record["posting"] == "dry_run") != (mode == "dry_run"):
+            return {"error": "The posting mode changed. Resend this review to see what approval does."}
+        topic = topic_for(db, payload.get("topic_id") or run.get("topic_id"))
+        meta = envelope_metadata(payload, topic, ai_label=record.get("ai_label"))
+        youtube = is_documentary(payload)
+        check_envelope(meta, record, youtube)
+        if not youtube:
+            root = Path(run["master_video_path"]).parent if run.get("master_video_path") else None
+            carousel, _ = _review_carousel(payload, meta["hashtags"], root)
+            shown = {k: v for k, v in record["copy"].items() if k.startswith(("carousel.", "alt."))}
+            if shown != carousel:
+                return {"error": "The saved carousel text differs from the current post. Resend this review."}
+    except (AttributeError, KeyError, TypeError, ValueError, OSError) as exc:
+        return {"error": str(exc) or "The posting copy could not be verified."}
+    return record
+
+
 def carousel_post_base(payload: dict[str, Any], db: Any, run_id: str, topic_id: str = "") -> tuple[str, list[str]]:
     """(the carousel's caption base, the hashtags it may carry), as the run's review card showed them. Raises
     ValueError when a review card was sent and showed another carousel caption (or none): the carousel is posted
@@ -380,10 +418,7 @@ def carousel_post_base(payload: dict[str, Any], db: Any, run_id: str, topic_id: 
     base = carousel_base(payload, final)
     record = load_record(db, run_id)
     if record is not None:
-        shown = record.get("copy") or {}
-        for label, text in carousel_captions(base).items():
-            if shown.get(label) != text:
-                raise ValueError(f"Not posted: the {label} to be posted is not what the review card showed.")
+        _check_shown_copy(record, carousel_captions(base))
     return base, final
 
 
@@ -393,12 +428,18 @@ def check_envelope(metadata: dict[str, Any], record: dict[str, Any] | None, yout
     outside = sorted(set(metadata) - set(ENVELOPE_FIELDS) - set(RECORDED_ONLY))
     if outside:
         raise ValueError(f"Not posted: {', '.join(outside)} is not a publishable field (not on the review card).")
-    if record is None:
-        return
+    if record is not None:
+        expected = card_copy(metadata, youtube=youtube)
+        if youtube:   # the documentary's upload carries no hashtags (publisher.youtube_fields)
+            expected.pop("hashtags")
+        _check_shown_copy(record, expected)
+
+
+def _check_shown_copy(record: dict, expected: dict[str, str]) -> None:
+    if record.get("error"):
+        raise ValueError(f"Not posted: {record['error']}")
     shown = record.get("copy") or {}
-    for label, text in card_copy(metadata, youtube=youtube).items():
-        if youtube and label == "hashtags":   # the documentary's upload carries no hashtags (publisher.youtube_fields)
-            continue
+    for label, text in expected.items():
         if shown.get(label) != text:
             raise ValueError(f"Not posted: the {label} to be posted is not what the review card showed; "
                              "resend the card and review it again.")

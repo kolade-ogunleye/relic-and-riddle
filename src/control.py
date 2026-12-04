@@ -57,21 +57,24 @@ def edit_prompt(payload: Dict[str, Any], run_key: str):
     fields = [(label, own(payload.get(key)) if "caption" in key else (payload.get(key) or "").strip())
               for label, key in EDIT_LABELS]
     template = "\n\n".join(f"{label}: {value}" for label, value in fields if value)  # a blank line between fields
+    marker = f"[edit run {run_key}]\n" if "@" in run_key else ""
+    paste = ("Paste it within 30 minutes with its [edit run] line." if marker
+             else "You can also paste it within 30 minutes.")
     # A heading and short lines, not one nine-sentence paragraph (operator, 2026-10-23 UI review).
     intro = ("✏️ <b>Edit text</b>\n\n"
-             "Copy the block below, change what you want and send it back: as a reply to this message, "
-             "or pasted into the chat within 30 minutes.\n\n"
+             f"Copy the block below, make your changes and reply to this message. {paste}\n\n"
              "• Unchanged fields are ignored: send the whole block or only the lines you change.\n"
              "• Each field starts with its label; a caption can run over several lines.\n"
              "• A blank field (<code>title:</code> alone) is ignored, never emptied.\n"
              "• Hashtags and credit lines are kept (add a hashtag line to replace the hashtags).\n"
              "• The fact check runs again before the card updates.\n"
              "• Narration and on-screen text are part of the video: use Regenerate for those.")
-    trailer = f"\n[edit run {html.escape(run_key)}]"
+    trailer = "" if marker else f"\n[edit run {html.escape(run_key)}]"
+    template = marker + template
     block = f"\n\n<pre><code class=\"language-text\">{html.escape(template)}</code></pre>" if template else ""
     if len(intro) + len(template) + len(trailer) > 3900:  # Telegram's 4,096-character message limit
         short = "\n".join(f"{label}: {value}" for label, value in fields if value and "caption" not in label)
-        block = (f"\n\n<pre><code class=\"language-text\">{html.escape(short)}</code></pre>"
+        block = (f"\n\n<pre><code class=\"language-text\">{html.escape(marker + short)}</code></pre>"
                  f"\n<b>Caption</b> (too long to copy here as a block):\n{collapsible(dict(fields).get('caption', ''), 0)}")
     buttons = [[{"text": f"📎 Copy {label}", "copy_text": {"text": value}}]
                for label, value in fields if value and label in ("title", "first comment") and len(value) <= COPY_BUTTON_LIMIT]
@@ -2999,11 +3002,16 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return ""
             return text
         if command == "edit":
-            run_id = db.resolve_run(args.strip())
+            ref, _, user = args.strip().partition(" ")
+            run_id = db.resolve_run(ref)
             payload = (db.get_run(run_id) or {}).get("script_payload") or {}
-            # A pasted template (not sent as a reply) goes to this review for a while: see EDIT_OPEN_KEY.
-            db.set_setting(EDIT_OPEN_KEY, json.dumps({"run": args.strip(), "at": clock.time()}))
-            return edit_prompt(payload, args.strip())
+            approval = db.get_approval(run_id) or {}
+            key = db.run_key(run_id)
+            if approval.get("revision") is not None:
+                key += f"@{approval['revision']}"
+            setting = f"{EDIT_OPEN_KEY}:{user}" if user else EDIT_OPEN_KEY
+            db.set_setting(setting, json.dumps({"run": key, "at": clock.time()}))
+            return edit_prompt(payload, key)
         if command == "edittext":
             key, _, text = args.partition(" ")
             fields = {"title": "title", "first comment": "first_comment", "carousel caption": "carousel_caption",
@@ -3021,6 +3029,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             action = (run_actions or {}).get("edit")
             if action is None:
                 return "Editing works while the bot or daemon is running."
+            bound = re.fullmatch(r"([0-9]{1,19})@([0-9]{1,19})", key)
+            if bound:
+                return action(db.resolve_run(bound[1]), changes, expected_revision=int(bound[2]))
             return action(db.resolve_run(key), changes)
         if command == "cimprove":
             from . import improve
@@ -3043,14 +3054,13 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 more, more_buttons = reviews_pointers(db, candidates)   # the same trailing pointers (QF-154)
                 return "\n".join(lines + more), buttons + more_buttons + [[HISTORY_BUTTON], [HOME]]
             # One numbered list, five to a page, a number button each (operator, 2026-10-25: every review is
-            # listed; the list stopped at five and the buttons carried names cut to fit). Where the card is
-            # can't be promised (the chat may have been cleared), so a number sends it again at the bottom.
+            # listed; the list stopped at five and the buttons carried names cut to fit).
             items = [("waiting", p["run_id"]) for p in pending] + [("timed_out", r["run_id"]) for r in timed_out]
             pages = max(1, (len(items) + LIST_PAGE - 1) // LIST_PAGE)
             page = max(0, min(int(args) if args.strip().isdigit() else 0, pages - 1))
             shown = items[page * LIST_PAGE:(page + 1) * LIST_PAGE]
             lines = [f"🎬 <b>Reviews waiting</b> · {len(items)}" + (f" · page {page + 1} of {pages}" if pages > 1 else ""),
-                     "Tap a number to get that review card again at the bottom of the chat, with its video."]
+                     "Tap a number to open that video for review."]
             section = None
             for n, (kind, run_id) in enumerate(shown, page * LIST_PAGE + 1):
                 if kind != section:
@@ -3060,7 +3070,15 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     else:
                         lines.append("")
                 lines.append(f"{n}. {html.escape(db.run_label(run_id))}")
-            buttons = number_buttons([f"resend:{db.run_key(run_id)}" for _, run_id in shown], page * LIST_PAGE + 1)
+            from .review_panel import STATE, has_delivery_manifest
+            from .telegram_state import get
+            panel = config.TELEGRAM_CLEAN_CHAT and db.get_telegram_card("layout:review")
+            actions = []
+            for kind, run_id in shown:
+                record = get(db, STATE, run_id) if panel and kind == "waiting" else None
+                action = "rvshow" if has_delivery_manifest(record) else "resend"
+                actions.append(f"{action}:{db.run_key(run_id)}")
+            buttons = number_buttons(actions, page * LIST_PAGE + 1)
             more, more_buttons = reviews_pointers(db, [])   # this page lists no candidates: History keeps them
             return ("\n".join(lines + more), buttons + pager("creviews:", page, pages) + more_buttons
                     + [[HISTORY_BUTTON], [HOME]])
@@ -3821,8 +3839,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 crit_part, _, ev_part = raw_input.partition("--evidence")
                 critique, evidence_path = crit_part.strip(), ev_part.strip()
             from .probe import resolve_run
-            named = re.search(r"\brun[ _#]?(\d+)\b|\b(run_\w+)", critique, re.IGNORECASE)
-            run = resolve_run(db, critique) if named else None
+            subject = critique.partition("\n\n[Replied card]:")[0]
+            named = re.search(r"\brun[ _#]?(\d+)\b|\b(run_\w+)", subject, re.IGNORECASE)
+            run = resolve_run(db, subject) if named else None
             run_id = run["run_id"] if run else None
             issue_id = "iss_" + datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
             db.record_issue(issue_id, critique, run_id=run_id, evidence_path=evidence_path)

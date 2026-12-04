@@ -218,10 +218,9 @@ class Repost:
         if row["name"] == DASHBOARD:
             self.db.set_setting("layout-dashboard-next", json.dumps({"old": row["message_id"], "next": new}))
             return
-        card = self.db.get_telegram_card(SLOT_PREFIX + row["name"]) or {}
-        payload = {**(card.get("payload") or {}), "next": int(new)}
-        self.db.put_telegram_card(SLOT_PREFIX + row["name"], 0, int(card.get("message_id") or row["message_id"]),
-                                  "layout", payload)
+        with self.db._conn() as conn:
+            conn.execute("UPDATE telegram_cards SET payload=json_set(payload, '$.next', ?) "
+                         "WHERE card_id=? AND message_id=?", (int(new), SLOT_PREFIX + row["name"], row["message_id"]))
 
     # ---------------------------------------------------------- the rebuild
     def rebuild(self, from_slot: str = "notifications", urgent: bool = False) -> dict[str, int] | None:
@@ -256,6 +255,10 @@ class Repost:
                 sent[row["name"]] = int(new)
                 self._mark_next(row, new)
             old = self._swap(plan, sent)
+            if old is None:
+                self._undo_sent(plan, sent)
+                self.bot.review.refresh()
+                return None
             self._delete_old(old)
             if pager is not None and list(self.bot.review.pager()) != pager:
                 self.bot.review.refresh()   # a review delivered during the re-post: the new copy shows the pager now
@@ -267,26 +270,31 @@ class Repost:
         """A copy could not be sent: the new copies already sent go, the old ones stay (the order still holds)."""
         if sent:
             self.bot.delete_messages(list(sent.values()))
-        self._clear_next()
+        self._clear_next(sent)
 
-    def _clear_next(self) -> None:
-        from .telegram_layout import SLOT_PREFIX
-        for r in _rows(self.db):
-            if r["payload"].get("fresh"):
-                self.db.delete_telegram_card(SLOT_PREFIX + r["name"])   # a panel created by the interrupted run
-                continue
-            if "next" in r["payload"]:
-                payload = {k: v for k, v in r["payload"].items() if k != "next"}
-                self.db.put_telegram_card(SLOT_PREFIX + r["name"], 0, int(r["message_id"]), "layout", payload)
-        self.db.set_setting("layout-dashboard-next", "")
+    def _clear_next(self, sent: dict[str, int]) -> None:
+        from .telegram_layout import DASHBOARD, SLOT_PREFIX
+        with self.db._conn() as conn:
+            for name, mid in sent.items():
+                if name == DASHBOARD:
+                    conn.execute("UPDATE settings SET value='' WHERE key='layout-dashboard-next' "
+                                 "AND json_extract(nullif(value,''), '$.next')=?", (mid,))
+                else:
+                    marker = SLOT_PREFIX + name, mid
+                    conn.execute("DELETE FROM telegram_cards WHERE card_id=? AND json_extract(payload, '$.next')=? "
+                                 "AND json_extract(payload, '$.fresh')=1", marker)
+                    conn.execute("UPDATE telegram_cards SET payload=json_remove(payload, '$.next') "
+                                 "WHERE card_id=? AND json_extract(payload, '$.next')=?", marker)
 
-    def _swap(self, plan: list[dict[str, Any]], sent: dict[str, int]) -> list[int]:
+    def _swap(self, plan: list[dict[str, Any]], sent: dict[str, int]) -> list[int] | None:
         """Every row to its new copy in one transaction; the old ids are mapped to the new (taps on an old copy)."""
         from .telegram_layout import DASHBOARD, SLOT_PREFIX
         now = self.layout.clock()
         old_ids: list[int] = []
         mapping = aliases(self.db)
-        with self.db._conn() as conn:
+        review_lock = self.bot.review._lock if "review" in sent else contextlib.nullcontext()
+        with review_lock, self.db._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             for row in plan:
                 new = sent[row["name"]]
                 old = int(row["message_id"]) if row.get("message_id") else None
@@ -301,10 +309,17 @@ class Repost:
                     conn.execute("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, datetime('now'))",
                                  ("layout-dashboard-next", ""))
                     continue
-                card = conn.execute("SELECT payload FROM telegram_cards WHERE card_id = ?",
+                card = conn.execute("SELECT payload, message_id FROM telegram_cards WHERE card_id = ?",
                                     (SLOT_PREFIX + row["name"],)).fetchone()
-                payload = {k: v for k, v in json.loads((card[0] if card else None) or "{}").items()
-                           if k not in ("next", "fresh")}
+                staged = json.loads((card[0] if card else None) or "{}")
+                payload = {k: v for k, v in staged.items() if k not in ("next", "fresh")}
+                if row["name"] == "review":
+                    # A delivery can change the displayed cut or prompt while detached copies are in flight.
+                    if (not card or card["message_id"] != old or staged.get("next") != new or payload != row["payload"]
+                            or not (copied := self.bot.review.bind_copy(new, old, conn=conn))):
+                        conn.rollback()
+                        return None
+                    payload = copied
                 payload["sent_at"] = now
                 conn.execute("UPDATE telegram_cards SET message_id = ?, payload = ?, revision = revision + 1 "
                              "WHERE card_id = ?", (new, json.dumps(payload), SLOT_PREFIX + row["name"]))
@@ -418,15 +433,15 @@ class Repost:
     def recover(self) -> int:
         """A rebuild that was interrupted left new copies recorded in "next": they are deleted (the old copies
         are still the rows' messages), so no duplicate survives. Returns how many were removed."""
-        leftovers = [int(r["payload"]["next"]) for r in _rows(self.db) if r["payload"].get("next")]
+        leftovers = {r["name"]: int(r["payload"]["next"]) for r in _rows(self.db) if r["payload"].get("next")}
         # a rebuild that reached its swap but not its deletion: the old copies are known by the alias table
         dash = _json(self.db, "layout-dashboard-next", None)
         if isinstance(dash, dict) and dash.get("next"):
-            leftovers.append(int(dash["next"]))
+            leftovers["dashboard"] = int(dash["next"])
         if leftovers:
             log.warning("A re-post of the layout was interrupted; removing its %d half-sent copies.", len(leftovers))
-            self.bot.delete_messages(leftovers)
-            self._clear_next()
+            self.bot.delete_messages(list(leftovers.values()))
+            self._clear_next(leftovers)
         return len(leftovers)
 
     def _alive(self, row: dict[str, Any]) -> bool | None:

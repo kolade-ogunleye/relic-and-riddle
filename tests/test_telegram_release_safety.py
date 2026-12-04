@@ -11,6 +11,7 @@ from src import accounts, control
 from src.credits import load_credits, save_credits
 from src.telegram_bot import TelegramApprovalBot
 from src.telegram_state import decode, encode, get, put, review_fingerprint
+from tests.conftest import bind_passing_review_evidence
 
 
 def ready_review(db, root, run_id="review", mid=202):
@@ -22,9 +23,10 @@ def ready_review(db, root, run_id="review", mid=202):
     (directory / "master.mp4").write_bytes(b"offline review video")
     Image.new("RGB", (20, 20)).save(directory / "thumbnail_cover.jpg")
     db.create_run(run_id, topic)
-    db.update_run(run_id, "pending_approval", script_payload={"caption": "Original"},
+    db.update_run(run_id, "pending_approval", script_payload={"title": "Review copy", "caption": "Original"},
                   master_video_path=directory / "master.mp4")
     db.record_approval(run_id, topic, mid)
+    bind_passing_review_evidence(db, run_id)
     fingerprint = review_fingerprint(db, run_id)
     put(db, "review-card", f"{run_id}:{mid}", fingerprint)
     put(db, "review-media", run_id, fingerprint)
@@ -87,7 +89,14 @@ def test_copy_verification_racing_decision_does_not_commit(db, tmp_path):
 def test_preview_failure_never_offers_approval(db, tmp_path, monkeypatch):
     bot, calls = offline_bot(db, monkeypatch)
     root = ready_review(db, tmp_path)
-    monkeypatch.setattr(bot, "_send_review_media", lambda *args: (_ for _ in ()).throw(RuntimeError("upload failed")))
+    api = bot._api
+
+    def refuse_media(method, **kw):
+        if method in {"sendVideo", "sendMediaGroup", "sendPhoto"}:
+            raise RuntimeError("upload failed")
+        return api(method, **kw)
+
+    monkeypatch.setattr(bot, "_api", refuse_media)
     assert bot.send_approval_request(root / "master.mp4", root / "thumbnail_cover.jpg", {}, "review") is None
     assert db.get_approval("review")["telegram_message_id"] is None
     assert not any("approve:" in str(kw) for _, kw in calls)

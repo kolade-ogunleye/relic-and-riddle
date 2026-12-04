@@ -186,6 +186,8 @@ def test_a_full_card_sends_the_whole_list_in_the_reply(review, monkeypatch):
     db, _ = review
     payload = dict(PAYLOAD, narration_script="Word " * 900, caption="A sentence for the caption. " * 30,
                    qa_summary="QA findings\n" + "\n".join(f"· finding {n} " + "detail " * 12 for n in range(12)))
+    db.update_run("run_stone", "pending_approval", script_payload=payload)
+    put(db, "review-media", "run_stone", review_fingerprint(db, "run_stone"))
     bot = TelegramApprovalBot(db=db, bot_token="123:offline", chat_id="555", approver_ids={"555"})
     calls = []
     monkeypatch.setattr(bot, "_api", lambda method, **kw: calls.append((method, kw.get("data", {}))) or {"message_id": 300})
@@ -256,7 +258,10 @@ def test_a_short_card_lists_everything_and_needs_no_reply(review, monkeypatch):
     bot = TelegramApprovalBot(db=db, bot_token="123:offline", chat_id="555", approver_ids={"555"})
     calls = []
     monkeypatch.setattr(bot, "_api", lambda method, **kw: calls.append((method, kw.get("data", {}))) or {"message_id": 300})
-    bot.send_review_card("run_stone", dict(PAYLOAD, hashtags=["#StoneCity"]))
+    payload = dict(PAYLOAD, hashtags=["#StoneCity"])
+    db.update_run("run_stone", "pending_approval", script_payload=payload)
+    put(db, "review-media", "run_stone", review_fingerprint(db, "run_stone"))
+    bot.send_review_card("run_stone", payload)
     texts = [d["text"] for m, d in calls if m == "sendMessage"]
     assert len(texts) == 1                                        # the card alone: nothing is left for a reply
     assert "• Facebook Reel: the title and the caption above" in texts[0]

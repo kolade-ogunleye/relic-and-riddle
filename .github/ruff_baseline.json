@@ -746,7 +746,7 @@
    "E501": 3
   },
   "src/review_panel.py": {
-   "E501": 24
+   "E501": 21
   },
   "src/safe_zones.py": {
    "E501": 2,
@@ -835,7 +835,6 @@
    "UP037": 3
   },
   "src/telegram_bot.py": {
-   "B009": 1,
    "B033": 1,
    "B905": 4,
    "E401": 1,
@@ -843,10 +842,10 @@
    "E501": 172,
    "E731": 1,
    "F401": 1,
-   "UP006": 73,
+   "UP006": 72,
    "UP017": 7,
    "UP035": 4,
-   "UP045": 65
+   "UP045": 62
   },
   "src/telegram_commands.py": {
    "E501": 6
@@ -2133,7 +2132,7 @@
    "F401": 1
   },
   "tests/test_review_package.py": {
-   "E501": 11,
+   "E501": 10,
    "UP017": 2
   },
   "tests/test_review_rounds_2026_10_28.py": {
@@ -2237,7 +2236,7 @@
    "E501": 4
   },
   "tests/test_self_audit.py": {
-   "E501": 13
+   "E501": 12
   },
   "tests/test_service_runtime.py": {
    "E501": 2,
@@ -2296,7 +2295,7 @@
   "tests/test_telegram_cards_v2.py": {
    "E501": 3,
    "F401": 6,
-   "F841": 2,
+   "F841": 1,
    "UP017": 1
   },
   "tests/test_telegram_operator_fixes.py": {

@@ -191,6 +191,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/release_info.py` | Which release this checkout is running, for the dashboard ("PRODUCTION (v1.0.0-rc11)"). |
 | `src/resume_points.py` | When a failed run is worth making again in place, and what that keeps (operator, 2026-10-25: "establish when it is worth it to be able to re-render and not ...) |
 | `src/retention.py` | What may be freed from disk, and the supported clean-up command (QF-110, with QF-100's prepared-image caches). |
+| `src/review_evidence.py` | Validates the release gate and posting copy for Telegram review cards and decisions. |
 | `src/review_panel.py` | The clean chat's review panel (UI-01e, design docs/design/telegram-clean-chat-2026-11-11.md §6.5, §6.5.1, §6.6) |
 | `src/safe_zones.py` | Where each platform draws its own interface over our pictures, and the box our text and figures must stay inside for every deliverable (operator,...) |
 | `src/scene_planner.py` | Matches pictures to what is being said. |

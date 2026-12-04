@@ -425,6 +425,16 @@ def curated_payload():
     return payload
 
 
+def bind_passing_review_evidence(db, run_id):
+    from src import publishable
+    run = db.get_run(run_id)
+    gate = {"checks": [{"name": "duration", "status": "pass"}]}
+    root = Path(run["master_video_path"]).parent
+    (root / "release_report.json").write_text(json.dumps(gate), encoding="utf-8")
+    posted = publishable.card_record(run["script_payload"], db, root, topic_id=run["topic_id"])
+    publishable.save_record(db, run_id, posted, release=gate)
+
+
 @pytest.fixture
 def delivered_review(db, tmp_path):
     """Seed a real artifact binding; old tests must not approve an unbound card."""
@@ -437,8 +447,11 @@ def delivered_review(db, tmp_path):
         (directory / "thumbnail_cover.jpg").write_bytes(b"offline cover")
         if not db.get_run(run_id):
             db.create_run(run_id, "01_topic")
-        db.update_run(run_id, "pending_approval", master_video_path=directory / "master.mp4")
-        db.record_approval(run_id, "01_topic", message_id)
+        run = db.get_run(run_id)
+        payload = run.get("script_payload") or {"title": "Review copy", "caption": "Current caption"}
+        db.update_run(run_id, "pending_approval", script_payload=payload, master_video_path=directory / "master.mp4")
+        db.record_approval(run_id, run["topic_id"], message_id)
+        bind_passing_review_evidence(db, run_id)
         fingerprint = review_fingerprint(db, run_id)
         put(db, "review-media", run_id, fingerprint)
         put(db, "review-card", f"{run_id}:{message_id}", fingerprint)

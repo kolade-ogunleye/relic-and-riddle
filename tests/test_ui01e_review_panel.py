@@ -10,6 +10,7 @@ review. A fake Bot API keeps ids, media, file ids and deletions; nothing calls T
 import json
 import shutil
 from datetime import UTC
+from itertools import count
 from pathlib import Path
 
 import pytest
@@ -49,6 +50,13 @@ class FakeTelegram:
         self.calls.append((method, data))
         if files:
             self.uploads.append((method, sorted(files)))
+        if method == "sendMediaGroup":
+            sent = []
+            for media in json.loads(data["media"]):
+                self.next_id += 1
+                self.messages[self.next_id] = media
+                sent.append({"message_id": self.next_id})
+            return sent
         if method in ("sendMessage", "sendVideo", "sendPhoto"):
             self.next_id += 1
             self.messages[self.next_id] = {**data, "kind": method}
@@ -95,6 +103,7 @@ def a_review(db, tmp_path, monkeypatch, run_id, *, passing=True, stories=2, clos
     shutil.copytree(FIXTURE, root)
     report = json.loads((root / "release_report.json").read_text(encoding="utf-8"))
     if passing:
+        report["status"] = "pass"
         report["checks"] = [{**c, "status": "pass"} for c in report["checks"]]
     (root / "release_report.json").write_text(json.dumps(report), encoding="utf-8")
     (root / "master.mp4").write_bytes(b"offline review video " + run_id.encode())
@@ -124,8 +133,15 @@ def deliver(bot, db, root, payload, run_id, closes=None):
     return mid
 
 
-def tap(bot, data, mid, qid="q"):
-    return bot.review.tap({"id": qid, "data": data, "from": {"id": 7, "first_name": "Op"},
+_QUERIES = count()
+
+
+def tap(bot, data, mid, qid=None):
+    # Exercise the delivered keyboard, including the cut and prompt carried by decision controls.
+    if mid in getattr(bot._api, "messages", {}):
+        data = next((b["callback_data"] for row in rows(bot._api, mid) for b in row
+                     if b.get("callback_data", "").rpartition(":")[0] == data), data)
+    return bot.review.tap({"id": qid or f"q{next(_QUERIES)}", "data": data, "from": {"id": 7, "first_name": "Op"},
                            "message": {"message_id": mid, "chat": {"id": 100}}}, None)
 
 
@@ -136,6 +152,10 @@ def rows(fake, mid):
 
 def labels(fake, mid):
     return [[b["text"] for b in row] for row in rows(fake, mid)]
+
+
+def callback_for(fake, mid, label):
+    return next(b["callback_data"] for row in rows(fake, mid) for b in row if b["text"] == label)
 
 
 def caption(fake, mid):
@@ -166,7 +186,8 @@ def test_a_review_is_one_silent_video_message_with_its_summary_face_and_nothing_
     assert labels(fake, mid) == [["Approve & post"], ["Edit text", "Regenerate"], ["🎨 Covers", "Reject"],
                                  ["Script", "Posts"], ["Checks", "Pictures · 2"]]
     approve = rows(fake, mid)[0][0]
-    assert approve["style"] == "success" and approve["callback_data"] == f"rva:{db.run_key('rv1')}"
+    assert approve["style"] == "success"
+    assert approve["callback_data"] == f"rva:{db.run_key('rv1')}:{db.get_approval('rv1')['revision']:x}"
     assert rows(fake, mid)[2][1]["style"] == "danger"                     # Reject: danger, last, on the right
     assert (db.get_approval("rv1") or {})["telegram_message_id"] == mid
     record = bot.review.record("rv1")
@@ -405,7 +426,7 @@ def test_edit_text_is_asked_on_posts_and_the_answer_goes_to_edittext(db, tmp_pat
         seen.append((command, args, caption(fake, mid)))
         return "❌ Not changed: the new caption failed the fact check."
     typed(bot, "A new caption for the Reel.", 902, handler)
-    assert seen[0][:2] == ("edittext", f"{key} A new caption for the Reel.")
+    assert seen[0][:2] == ("edittext", f"{key}@{db.get_approval('ed')['revision']} A new caption for the Reel.")
     assert "✅ Got it: ‘A new caption for the Reel.’" in seen[0][2]          # the panel acknowledged first
     assert 902 in fake.deleted
     assert "Not changed: the new caption failed the fact check." in caption(fake, mid)   # the result, on Posts

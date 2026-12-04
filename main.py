@@ -1582,7 +1582,7 @@ class PipelineCoordinator:
 
     EDITABLE_FIELDS = ("caption", "title", "first_comment", "carousel_caption")
 
-    def edit_copy(self, run_id: str, field, text: str = "") -> str:
+    def edit_copy(self, run_id: str, field, text: str = "", *, expected_revision: int | None = None) -> str:
         """✏️ Edit text on a review card: the new wording is fact-checked like the rest of the public copy;
         if it passes, the payload, metadata and release report are updated and a fresh card replaces the old
         one. Credit lines the caption must carry (music, CC BY images) are kept by the release gate check.
@@ -1592,6 +1592,8 @@ class PipelineCoordinator:
         appr = self.db.get_approval(run_id) or {}
         if not run or appr.get("decision") != "pending":
             return "That run is no longer waiting for review."
+        if expected_revision is not None and appr.get("revision") != expected_revision:
+            return "This review changed. Open its current card."
         changes = {f: v.strip() for f, v in changes.items() if f in self.EDITABLE_FIELDS and (v or "").strip()}
         if not changes:
             return "Nothing to change."
@@ -1673,7 +1675,7 @@ class PipelineCoordinator:
             self.db.record_approval(run_id, run["topic_id"])
         self.db.update_run(run_id, "pending_approval")
         if resend:
-            run_dir = OUTPUT_DIR / run_id
+            run_dir = Path(run["master_video_path"]).parent
             proxy = run_dir / "review_proxy.mp4"
             video = proxy if proxy.exists() else Path(run["master_video_path"])
             # QF-126: the card shows, and Approve posts, the copy with its credits
@@ -1894,10 +1896,15 @@ class PipelineCoordinator:
                 mark(run_id)
             log.info("Not publishing %s: no decision within its window; the review stays pending.", run_id)
             return
-        run_status, topic_status = {
+        outcomes = {
             "rejected": ("rejected", "rejected"),
             "regenerate": ("regenerate", None),   # the regeneration run takes the topic on
-        }.get(decision, ("failed", "failed"))
+            "cancelled": ("failed", "failed"),
+        }
+        if decision not in outcomes or (self.db.get_approval(run_id) or {}).get("decision") != decision:
+            log.warning("Ignoring review outcome %r for %s without a matching terminal decision.", decision, run_id)
+            return
+        run_status, topic_status = outcomes[decision]
         self.db.update_run(run_id, run_status)
         if topic_status:
             self.topic_engine.record_status(topic_id, topic_status, run_id=run_id)
@@ -5364,8 +5371,10 @@ class PipelineCoordinator:
         command line, the auto-approve flag) is not bound, as before."""
         from src.telegram_state import get, review_fingerprint
         approval = self.db.get_approval(run_id) or {}
-        if approval.get("decision") != "approved" or approval.get("telegram_message_id") is None:
+        if approval.get("decision") != "approved":
             return None
+        if approval.get("telegram_message_id") is None:
+            return CARD_RECORD_GONE if str(approval.get("decided_by")).partition(":")[0] == "telegram" else None
         shown = get(self.db, "review-card", f"{run_id}:{approval['telegram_message_id']}")
         if not shown:   # QF-114: held before the carousel takes its slot, as every other post is
             return CARD_RECORD_GONE + ", so it is not posted as the carousel you approved"
@@ -5387,7 +5396,10 @@ class PipelineCoordinator:
         recorded = get(self.db, "review-files", f"{run_id}:{approval['telegram_message_id']}")
         if not isinstance(recorded, dict) or not recorded:
             return None
-        current = review_files(self.db, run_id)
+        try:
+            current = review_files(self.db, run_id)
+        except OSError:
+            return "unreadable review files"
         changed = [name for name, digest in recorded.items() if current.get(name) != digest]
         return " and ".join(changed) if changed else None
 
@@ -5401,13 +5413,15 @@ class PipelineCoordinator:
         recorded before QF-114 has no file record: only its fingerprint is checked."""
         from src.telegram_state import get, review_fingerprint
         approval = self.db.get_approval(run_id) or {}
-        if approval.get("decision") != "approved" or approval.get("telegram_message_id") is None:
+        if approval.get("decision") != "approved":
             return None
+        if approval.get("telegram_message_id") is None:
+            return CARD_RECORD_GONE if str(approval.get("decided_by")).partition(":")[0] == "telegram" else None
         key = f"{run_id}:{approval['telegram_message_id']}"
         try:
             shown = get(self.db, "review-card", key)
-        except sqlite3.OperationalError:   # no Telegram records in this database: no card was ever recorded
-            return None
+        except sqlite3.OperationalError:
+            return CARD_RECORD_GONE   # this approval names a Telegram message, so its binding is required
         if not shown:
             return CARD_RECORD_GONE
         try:

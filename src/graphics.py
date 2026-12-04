@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 from PIL import Image, ImageDraw, ImageFilter
 from PIL.ImageFont import FreeTypeFont
 
+from . import brand_system as _bs   # maptokens c8: the map roles' ladders (map_steps, map_floor_px)
 from . import geo, raster
 from .art_direction import MOTION, accent, count_start, push_in
 from .camera_motion import kenburns
@@ -72,7 +73,6 @@ W, H = VIDEO_WIDTH, VIDEO_HEIGHT
 from . import brand
 from .brand_system import GATES, TYPE_FLOOR, ease_in_out, ease_out, ease_out_back, tok
 from .brand_system import SPEC as _SPEC
-from . import brand_system as _bs   # maptokens c8: the map roles' ladders (map_steps, map_floor_px)
 
 # Brand tokens (src/brand.py, visual overhaul 2026-10-29): one gold, bone text, the ink ground. Read as brand.<ROLE>
 # when drawn (QF-35a role tokens): the names this module bound at import before, for its readers, are served from the

@@ -18,7 +18,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from omission_ledger import omission_ledger  # noqa: F401  (lane A: a module that renders a lane A surface opens it)
+# autouse (lane A: a module that renders a lane A surface opens it); the redundant alias marks the re-export
+from omission_ledger import omission_ledger as omission_ledger
 from src import brand_system as bs
 from src import graphics
 
@@ -163,9 +164,9 @@ def test_bare_bar_keep_out_never_loses_a_bar():
     assert got is not None and got.corner.startswith("fallback-")
     k = 1.0
     bx = got.layout.box
+    g = graphics.scale_plate_grow(w)
     fp = graphics.bare_footprint(bx, graphics.SCALE_LABEL_HALO_PX * k) if not got.bar.plate else (
-        bx[0] - graphics.scale_plate_grow(w), bx[1] - graphics.scale_plate_grow(w), bx[2] + graphics.scale_plate_grow(w),
-        bx[3] + graphics.scale_plate_grow(w))
+        bx[0] - g, bx[1] - g, bx[2] + g, bx[3] + g)
     assert got.soft == int(soft[max(0, int(fp[1])):int(np.ceil(fp[3])), max(0, int(fp[0])):int(np.ceil(fp[2]))].sum())
     # a plate never hides more line than the least bare place's halo lies over
     plate_only = graphics.furniture_scale_bar(_bars(w, h), w, h, [], hard=soft, soft=None)

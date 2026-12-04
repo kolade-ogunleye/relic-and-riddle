@@ -51,8 +51,9 @@ OUT_OF_SCOPE_FUNCS = {
     ("brand_system", "px_for_cap"): "the token system's cap search (8-1000 px), never drawn",
     ("brand_system", "_validate"): "the token system's display-face fit check, never drawn",
 }
-# the vocabulary of a literal tag: a TYPE role, a map role (MAP_ROLES), a declared exception (DECLARED_SIZES "role.rule"), or a libass font
-# role (brand.LIBASS_ROLES: the caption, wide caption and badge faces libass draws; their sites only measure)
+# the vocabulary of a literal tag: a TYPE role, a map role (MAP_ROLES), a declared exception (DECLARED_SIZES
+# "role.rule"), or a libass font role (brand.LIBASS_ROLES: the caption, wide caption and badge faces libass draws;
+# their sites only measure)
 LIBASS = ("caption", "caption_wide", "badge")
 
 

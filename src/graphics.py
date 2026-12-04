@@ -1245,7 +1245,7 @@ def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, label
             # bar sat in Egypt's gold fill at the frame's upper-left entry)
             if under(ii_whole, footprint) or under(ii_home, footprint):
                 if on_home is None:
-                    on_home = FurnitureBar(bar, _scale_layout(bar, x, y, 1, b), "home-" + corner, 0)
+                    on_home = FurnitureBar(bar, _scale_layout(bar, x, y, 1, b), "keepoff-" + corner, 0)
                 continue
             return FurnitureBar(bar, _scale_layout(bar, x, y, 1, b), corner, 0)
     # freeze cycle 8 (maps16 round 3, lander ruling on F2: a map never loses its bar against base; shorter round bars
@@ -1278,7 +1278,7 @@ def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, label
                 kind = ("legend-" if legend else "plate-") + corner
                 if under(ii_home, pl):
                     if not covered and on_home is None:
-                        on_home = FurnitureBar(pb, _scale_layout(pb, x, y, 1, b), "home-" + kind, 0)
+                        on_home = FurnitureBar(pb, _scale_layout(pb, x, y, 1, b), "keepoff-" + kind, 0)
                     continue
                 if not covered:
                     log.info("Scale bar: on its own plate%s (%s).", " at the legend corner" if legend else "", corner)
@@ -1314,11 +1314,13 @@ FEATURE_FLOOR_RING_SQUARES = 1.0
 
 def legend_keep_off(home: BoolArray | None, land: BoolArray) -> BoolArray:
     """Freeze cycle 8 (maps16 round 4, lander ruling on the plated bars: Richat's legend plate covered the Canary
-    Islands): what a legend corner's plate never covers, by construction: the home's fill, every island (a piece of
-    land wholly in view, touching no edge of the frame) and every lake (a water body wholly in view), of at least the
-    measure's ring square as delivered (ground_reach squared: a smaller islet does not read as a shape; Colossi 9:16's
-    33 px islet). A coast or border running on past the plate (a mainland's) may pass under it; a whole feature may
-    not."""
+    Islands): what a legend corner's plate keeps off: every island (a piece of land wholly in view, touching no edge
+    of the frame) and every lake (a water body wholly in view), of at least the measure's ring square as delivered
+    (ground_reach squared: a smaller islet does not read as a shape; Colossi 9:16's 33 px islet), and `home`'s fill
+    when given. The product caller passes home=None: since MT2 (lander ruling S2-2) a clear plate may sit on the home
+    as the last clear choice, so the home is a preference in furniture_scale_bar, not a keep-off here; the `home`
+    argument serves the maps16 tests. A coast or border running on past the plate (a mainland's) may pass under it; a
+    whole feature may not. A bar or plate placed on a keep-off is recorded "keepoff-<corner>"."""
     import cv2
     import numpy as np
     # Location maps supply home separately so that a clear plate can sit on mainland home as a last resort.

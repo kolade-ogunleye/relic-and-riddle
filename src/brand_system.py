@@ -152,7 +152,7 @@ mark's pop); captions <= 17 cps shown.
 from __future__ import annotations
 
 import functools
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import Any
 
@@ -1248,7 +1248,9 @@ ROLE_COLOURS: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "data_label": ("BONE", "INK", "SCALE_LINE", "STONE_LT"),
     "credit": ("BONE", "INK", "STONE_LT"),
     # MT2 restores the colour checks the words and scale figures had under label and data_label.
-    "map_label": ("BONE", "INK", "GOLD"),
+    # MT3 (review of MT2, S2-A): the map's own reviewed inks: the neighbour names (STONE_LT), the home pin's light
+    # gold, and the home name's INK at a COUNTRY_INK step over the home fill (home_name_ink, below).
+    "map_label": ("BONE", "INK", "GOLD", "STONE_LT", "GOLD_LIGHT"),
     "map_data": ("BONE", "INK", "SCALE_LINE", "STONE_LT"),
 })
 # Declared exceptions (a size off the tiers that is ruled and recorded where drawn): name -> (rule, canvas, lowest,
@@ -1367,10 +1369,31 @@ def token_problem(role: str, canvas: str, px: float, width: float | None = None,
             rgb = tuple(int(v) for v in colour[:3]) if isinstance(colour, (tuple, list)) else None
             if isinstance(colour, str) and colour not in allowed:
                 return f"{role} in {colour} is not one of its colours ({', '.join(allowed)})"
-            if rgb is not None and rgb not in names.values():
+            if rgb is not None and rgb not in names.values() and not (base == "map_label" and home_name_ink(rgb)):
                 return (f"{role} in #{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x} is not one of its colours "
                         f"({', '.join(allowed)})")
     return ""
+
+
+# graphics.country_spot's opacity steps for INK in the home fill (COUNTRY_INK and its raises), mirrored here so the
+# judge does not import graphics; tests/test_maptokens_c8.py pins them equal.
+HOME_NAME_INK_STEPS = (0.55, 0.65, 0.75, 0.85, 0.95)
+
+
+def home_name_ink(rgb: Sequence[int]) -> bool:
+    """Whether `rgb` is the home country's name as graphics.country_spot builds it: INK at one of its opacity steps
+    over the home fill (HOME_TINT shaded within its relief envelope), within the rounding of the drawn colour (MT3)."""
+    from . import brand
+    lo, hi = brand.MAP_RELIEF_ENVELOPE["HOME_TINT"]
+    ink, home = brand.INK[:3], brand.HOME_TINT[:3]
+    for a in HOME_NAME_INK_STEPS:
+        tol = 0.6 / (1 - a) + 1.0                       # one rounded level in the drawn colour, divided back out
+        ground = [(c - a * i) / (1 - a) for c, i in zip(rgb[:3], ink, strict=True)]
+        ks = [g / h for g, h in zip(ground, home, strict=True) if h]
+        k = min(max(sum(ks) / len(ks), lo), hi)
+        if all(abs(g - k * h) <= tol for g, h in zip(ground, home, strict=True)):
+            return True
+    return False
 
 
 def check_type(role: str, canvas: str, px: float, width: float | None = None, colour: Any = None,

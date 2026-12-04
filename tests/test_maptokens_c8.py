@@ -247,7 +247,7 @@ def test_least_cover_compares_bare_halo_and_plate(upper_pixels, corner, covered,
 
 
 @pytest.mark.parametrize("mark,corner", [
-    ("none", "ul"), ("near figure", "plate-ul"), ("on bar", "home-ll"),
+    ("none", "ul"), ("near figure", "plate-ul"), ("on bar", "keepoff-ll"),
 ])
 def test_bar_prefers_clear_off_home_then_clear_home_before_least_cover(mark, corner, monkeypatch):
     """The clear lower bar is on home. Both an upper bare bar and an upper plate outrank it
@@ -269,7 +269,7 @@ def test_bar_prefers_clear_off_home_then_clear_home_before_least_cover(mark, cor
 
 @pytest.mark.parametrize("upper_clear,island,corner,covered", [
     (True, False, "plate-ul", 0),
-    (False, False, "home-plate-ll", 0),
+    (False, False, "keepoff-plate-ll", 0),
     (False, True, "fallback-plate-ul", 1),
 ])
 def test_home_plate_precedes_border_cover_and_preserves_islands(upper_clear, island, corner, covered, monkeypatch):
@@ -325,7 +325,27 @@ def test_map_roles_have_checked_palette_rows():
     for role, px, ink in (("map_label", 36, brand.BONE), ("map_data", 30, brand.SCALE_LINE)):
         assert bs.token_problem(role, "wide", px, colour=ink) == ""
         assert "colour" in bs.token_problem(role, "wide", px, colour=(1, 2, 3))
-    assert "colour" in bs.token_problem("map_label", "wide", 36, colour=brand.MAP_NAME)
+    # MT3 (S2-A): the map's own reviewed inks are on the map_label row
+    for ink in (brand.MAP_NAME, brand.STONE_LT, brand.GOLD_LIGHT):
+        assert bs.token_problem("map_label", "wide", 36, colour=ink) == "", ink
+    assert "colour" in bs.token_problem("map_label", "wide", 36, colour=(1, 2, 3))
+
+
+def test_the_home_name_ink_is_accepted_only_as_country_spot_builds_it():
+    """MT3: INK at a COUNTRY_INK step over the home fill (in its relief envelope) is the home name's reviewed ink;
+    a colour that is no such mix stays off-colour. The judge's steps mirror graphics.country_spot's."""
+    import numpy as np
+    from src import brand, graphics
+    assert bs.HOME_NAME_INK_STEPS == (graphics.COUNTRY_INK, 0.65, 0.75, 0.85, 0.95)
+    lo, hi = brand.MAP_RELIEF_ENVELOPE["HOME_TINT"]
+    for k in (lo, 0.93, hi):
+        ground = np.array(brand.HOME_TINT[:3], float) * k
+        for a in bs.HOME_NAME_INK_STEPS:
+            fill = tuple(round(g * (1 - a) + i * a) for g, i in zip(ground, brand.INK[:3], strict=True))
+            assert bs.token_problem("map_label", "wide", 36, colour=fill) == "", (k, a, fill)
+    assert bs.home_name_ink((0x26, 0x24, 0x1e))
+    assert not bs.home_name_ink((200, 30, 30)) and not bs.home_name_ink((1, 2, 3))
+    assert "colour" in bs.token_problem("map_data", "wide", 30, colour=(0x26, 0x24, 0x1e))   # map_label only
 
 
 def test_the_wide_line_of_meaning_steps_only_to_label_tokens(tmp_path, monkeypatch):

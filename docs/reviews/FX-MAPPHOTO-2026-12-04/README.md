@@ -58,6 +58,12 @@ map slide's head room is that band's bottom plus its fade plus MAP_GAP for the p
 copies; when no lift clears it the map may sit lower (MAP_DROP_MAX); the fallback cut (no cut clears) still applies the
 foot's label rule, so no name is drawn half into the fade.
 
+Measured on Richat slide 2 (run 1793272675, production's deck entry): brightest pixel of the place plate's ink,
+Instagram 204/203/199 -> 255/255/255, Facebook 255/255/255 both (the copies now match). SENEGAL no longer sits on the
+fade's seam: with the map at its resting cut, it and MALI lie under the full ink foot (0.94), where they still show as
+faint ghosts; the edge islets on the left are untouched (graphics-level, open). Evidence:
+`F09_richat_slide02_ig_before_after.jpg`, `F09_richat_slide02_fb_before_after.jpg`.
+
 ## S10: the locator map on a slide whose copy is not about place
 
 Cause: `carousel_diagram` gave the map to any slide with one word of `_DIAGRAM_WORDS["map"]`; Nazca slide 06
@@ -65,3 +71,7 @@ Cause: `carousel_diagram` gave the map to any slide with one word of `_DIAGRAM_W
 
 Fix: words that name a place outright (`MAP_PLACE_WORDS`) count 2, the others 1; a slide needs `MAP_SAYS_MIN` (2).
 The kept record carries a rule version, so a choice kept under the old rule is decided again.
+
+Both Nazca decks (runs 1793247464, 1793251266): slide 06 now keeps its drone photographs of the geoglyphs; neither deck
+has a slide whose copy reaches MAP_SAYS_MIN, so neither draws the locator map. Richat slide 2 (4 place words) keeps it.
+Evidence: `S10_nazca_1793247464_slide06_before_after.jpg`, `S10_nazca_1793251266_slide06_before_after.jpg`.

@@ -1890,6 +1890,45 @@ def _chapter_fit(t: str, geo: _Geo, col_tall: int, title_x: int, cap_px: int | N
     return fit, tall_left, conj_last_resort
 
 
+CHAPTER_FIT_PROBLEM = "Chapter fit: "
+
+
+def chapter_fit_problems(titles: Sequence[str]) -> list[str]:
+    """FX-TYPE S7 (Fable pre-read 2026-12-04: ARCHAEOLOGICAL / EVIDENCE AND / REFUTED CLAIMS): each authored chapter
+    title set by the chapter card's own rule (_chapter_fit, on each format's canvas, with the video's numeral column) at
+    authoring time. A title whose only form is the recorded last resort (a row ending on a conjunction: every legal
+    form of the declared ladder, both columns, two and three rows, is exhausted first) or that no rule sets is named,
+    so the deep dive's draft retry asks for a retitle (main.py), as the cover's fit does (cover_fit); past the last
+    draft the card draws its recorded last resort as before. One problem per title, CHAPTER_FIT_PROBLEM first."""
+    clean = [" ".join(str(t or "").split()) for t in titles]
+    total = len(clean)
+    if not 1 <= total <= 12:
+        return []
+    total_t = f"/ {total}" if total >= 2 else ""
+    title_x = 153 + _numeral_column(total, total_t) + CHAPTER_GAP + 2 + CHAPTER_GAP
+    col_tall = _numeral_tall(total)
+    out = []
+    for number, title in enumerate(clean, 1):
+        if not title:
+            continue
+        why = []
+        for width, height in ((1080, 1920), (1920, 1080)):
+            try:
+                (_px, lines), _left, last_resort = _chapter_fit(title.upper(), _Geo(width, height), col_tall, title_x)
+            except CardRefused as e:
+                why.append(f"the {width}x{height} card cannot set it ({e.reason})")
+                continue
+            if last_resort:
+                ends = [ln.split()[-1] for ln in lines[:-1] if ln.split()[-1].lower().strip(".,;:") in W1_STOPS]
+                why.append(f"the {width}x{height} card sets it only as {' / '.join(lines)}, a row ending on "
+                           f"{', '.join(ends) or 'a conjunction'} (the recorded last resort)")
+        if why:
+            out.append(f"{CHAPTER_FIT_PROBLEM}chapter {number} title \"{title}\": {'; '.join(why)}. Retitle it in "
+                       "fewer or shorter words, so no row has to end on AND, OR or BUT, keeping what the fact sheet "
+                       "says.")
+    return out
+
+
 CHAPTER_SET_ROUNDS = 4     # lane F cycle 4: the set's size settles within this many rounds (each only steps down)
 
 

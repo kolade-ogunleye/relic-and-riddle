@@ -277,7 +277,7 @@ def _rows(im, copy, width, style, tight, figure=None, lay_record=None):
     specs = [
         ("eyebrow", "eyebrow", brand.TEXT_FONT, EYEBROW_PX, EYEBROW_MIN, brand.GOLD, 22),
         ("title_1", "line1", brand.DISPLAY_FONT, sizes[0], 64, brand.BONE, 10),
-        ("title_2", "line2", brand.DISPLAY_FONT, sizes[0], 64, brand.GOLD, 26),
+        ("title_2", "line2", brand.DISPLAY_FONT, sizes[0], 64, brand.GOLD, TITLE_BLOCK_GAP),
         ("tagline", "tagline", brand.TEXT_FONT, TAGLINE_PX, TAGLINE_MIN, brand.STONE_LT, 0),
     ]
     rows, shortened = [], []
@@ -324,6 +324,15 @@ def _rows(im, copy, width, style, tight, figure=None, lay_record=None):
                              "height": text_size(measure, line, font)[1], "gap": gap if i == len(line_runs_) - 1 else 10,
                              "dx": dx, "same_line": j > 0, "line_w": line_w, "keep_size": True})
                 dx += measure.textlength(run + " ", font=font)
+    # FX-TYPE S4 (Fable pre-read, 2026-12-04: a two-row lockup returned as ONE heading under line1 set the tagline
+    # 10 px under it, the within-lockup leading): the last drawn row of the lockup, whichever field holds it, keeps
+    # the title block's gap to what follows
+    title_at = [i for i, r in enumerate(rows) if r["name"] in ("title_1", "title_2")]
+    if title_at:
+        last = title_at[-1]
+        first = max(i for i in title_at if i <= last and not rows[i].get("same_line"))
+        for row in rows[first:last + 1]:
+            row["gap"] = TITLE_BLOCK_GAP
     shortened += lockup_rec.get("off_ladder", [])
     if lay_record is not None:
         lay_record["lockup"] = lockup_rec
@@ -334,6 +343,7 @@ def _rows(im, copy, width, style, tight, figure=None, lay_record=None):
     return rows, shortened
 
 
+TITLE_BLOCK_GAP = 26   # the lockup's last row to the tagline (the block gap, whichever field holds that row)
 HEDGE_GAP = 16   # the hedge line's foot to the headline line it qualifies
 LOCKUP_FALLBACK = 0.8   # the lockup's one recorded fallback tier (TYPE tall display_xl 150 -> 120)
 

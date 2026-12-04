@@ -471,6 +471,45 @@ def story_fields(slide: dict[str, Any], poll: dict[str, Any] | None = None) -> t
     return l1, l2
 
 
+def story_title_rebreak(rows: list, l1: str, l2: str, font, width: float, d) -> tuple[list, dict] | None:
+    """FX-TYPE S2 (Fable pre-read 2026-12-04: WOODEN STAKES / FOUND, a one-word last row at balance 0.38): a Story
+    title whose two fields, each set on its own, leave a lone last row (line_policy lone_last_row: a one-word last row
+    of a heading of three words or more under heading.balance_min) is re-broken as ONE heading by the policy's own
+    re-break (line_policy.lone_last_rebreak, lander ruling R3: no more rows, no higher line rule broken, the evenest),
+    each word keeping its field's colour (field_runs: the payoff gold, its opening function words bone). `rows`:
+    title_plan's (name, y, run, font, fill, dx) rows of the two fields. Returns (rows with y the drawn line's index,
+    record) or None where no lone last row stands or no legal re-break exists (the stacked form stays)."""
+    from . import line_policy
+    ys = sorted({r[1] for r in rows})
+    drawn = [" ".join(r[2] for r in sorted((r for r in rows if r[1] == y), key=lambda r: r[5])) for y in ys]
+    again = line_policy.lone_last_rebreak(drawn, lambda t: d.textlength(t, font=font), width)
+    if again is None:
+        return None
+    words = []   # (word, gold, field name) in reading order, each field coloured as field_rows draws it
+    for name, text, gold in (("title_1", l1, False), ("title_2", l2, True)):
+        for line_runs in field_runs(text, (), gold, lockup=(l1, l2)):
+            for run, role in line_runs:
+                words += [(w, role in GOLD_ROLES, name) for w in run.split()]
+    out, k = [], 0
+    for i, line in enumerate(again):
+        dx, cur = 0, None
+        for _w in line.split():
+            word, gold, name = words[k]
+            k += 1
+            if cur is not None and cur[1] == gold and cur[2] == name:
+                cur[0].append(word)
+                continue
+            if cur is not None:
+                text = " ".join(cur[0])
+                out.append((cur[2], i, text, font, brand.GOLD if cur[1] else brand.BONE, dx))
+                dx += round(d.textlength(text + " ", font=font))
+            cur = ([word], gold, name)
+        if cur is not None:
+            out.append((cur[2], i, " ".join(cur[0]), font, brand.GOLD if cur[1] else brand.BONE, dx))
+    return out, {"ruled": drawn, "rows": list(again),
+                 "rule": "lone_last_row re-broken as one heading (line_policy.lone_last_rebreak, ruling R3)"}
+
+
 ACCENT_RISE_MIN = 2   # px of ink above the cap line that count as an accent's rise (a capital's antialiasing overshoot is 1)
 
 
@@ -1939,10 +1978,13 @@ class MultiFormatGenerator:
             # A capital can overshoot by one pixel. A comma or a true descender needs its ink below the baseline.
             return round(cap * brand_system.SPEC["lead.display"]) + rise + (descent if descent > 1 else 0)
 
+        title_rebreak: dict = {}   # FX-TYPE S2: the last plan's lone-last-row re-break, for the frame's record
+
         def title_plan(size: int, wrap: bool = True, fig_from: int = 0):
             """(rows, height) of the title at `size`: rows of (name, baseline offset from the title's top, text,
             font, fill, x offset). `fig_from`: the reveal figure's first step tried (STORY_FIGURE_STEPS[fig_from:])."""
             out, y, previous = [], 0, ""
+            title_rebreak.clear()
             f = get_font(brand.DISPLAY_FONT, size, role='display_xl')
 
             def field_rows(name: str, text: str, gold: bool) -> None:
@@ -2014,6 +2056,18 @@ class MultiFormatGenerator:
             for name, text, gold in (("title_1", l1, False), ("title_2", l2, True)):
                 if text:
                     field_rows(name, text, gold)
+            if l1.strip() and l2.strip():
+                again = story_title_rebreak(out, l1, l2, f, title_w[0], d)
+                if again is not None:
+                    out, ruled = again
+                    title_rebreak.clear()
+                    title_rebreak.update(ruled)
+                    y, previous = 0, ""
+                    for k, (name, _y, run, f_, fill, dx) in enumerate(out):
+                        if dx == 0:
+                            y += title_step(f, previous, " ".join(r[2] for r in out[k:] if r[1] == _y))
+                            previous = " ".join(r[2] for r in out[k:] if r[1] == _y)
+                        out[k] = (name, y, run, f_, fill, dx)
             return out, y
 
         def fits(plan) -> bool:
@@ -2304,6 +2358,7 @@ class MultiFormatGenerator:
                     "copy_budget": budget,
                     # freeze cycle 5 (review D2): the line-break violations left in the body lines this frame drew
                     **({"line_faults": _story_faults} if _story_faults else {}),
+                    **({"title_rebreak": dict(title_rebreak)} if title_rebreak else {}),
                     "title_px": size, "story_title_px": story_px, "window": window, "title_measure": title_w[0], "story_size_off": size != t_size,
                     "text_box": [min(ux0, x), uy0, max(ux1, x + max_w), max(uy1, int(y_end))],
                     "safe_box": [sx0, sy0, sx1, sy1],

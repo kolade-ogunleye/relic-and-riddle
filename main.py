@@ -1085,12 +1085,26 @@ class PipelineCoordinator:
                                + cover_fit.youtube_chain_problems(fit_ctx, hero_img))
                         if yt_problems and fit:
                             fit += yt_problems
-                    if fit and draft < 3:
-                        log.warning("Deep-dive draft %d: the title does not set on its covers (%s)", draft, fit)
-                        feedback = ("The title is the cover's headline and does not set on the YouTube thumbnail or "
-                                    "the Reel cover at its size floor; write a shorter title (fewer, shorter words, "
-                                    "each half a whole phrase), stating only what the fact sheet says:\n"
-                                    + "\n".join(f"- {p}" for p in fit))
+                    # FX-TYPE S7: a chapter title whose card sets it only with its recorded last resort (a row
+                    # ending on a conjunction) goes back in the same retry for a retitle (design_cards' own rule);
+                    # past the last draft the card draws the recorded last resort as before
+                    from src.design_cards import chapter_fit_problems
+                    chapters = chapter_fit_problems([a.act_title for a in deep_dive_pkg.acts]) if passed else []
+                    if (fit or chapters) and draft < 3:
+                        feedback = ""
+                        if fit:
+                            log.warning("Deep-dive draft %d: the title does not set on its covers (%s)", draft, fit)
+                            feedback = ("The title is the cover's headline and does not set on the YouTube thumbnail "
+                                        "or the Reel cover at its size floor; write a shorter title (fewer, shorter "
+                                        "words, each half a whole phrase), stating only what the fact sheet says:\n"
+                                        + "\n".join(f"- {p}" for p in fit))
+                        if chapters:
+                            log.warning("Deep-dive draft %d: a chapter title sets only with a last resort (%s)",
+                                        draft, chapters)
+                            feedback += ("\n\n" if feedback else "") + (
+                                "A chapter title is drawn on its chapter card and sets there only with a row ending "
+                                "on a conjunction; retitle each act named below (fewer or shorter words), stating "
+                                "only what the fact sheet says:\n" + "\n".join(f"- {p}" for p in chapters))
                         continue
                     if passed:
                         break

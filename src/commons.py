@@ -14,7 +14,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Iterator, List, Optional
-from urllib.parse import unquote
+from urllib.parse import unquote, urlparse
 
 import requests
 from PIL import Image, ImageOps
@@ -30,6 +30,18 @@ API = "https://commons.wikimedia.org/w/api.php"
 _CONTACT = config.COMMONS_CONTACT
 HEADERS = {"User-Agent": "RelicAndRiddleBot/1.0 (" + (f"{_CONTACT}; " if _CONTACT else "")
            + f"licensed image sourcing for history documentaries) python-requests/{requests.__version__}"}
+# Every other service gets the client's name and purpose only: the contact goes only where a policy asks for it
+# (Wikimedia's), never to a service that does not need it (operator, 2026-12-04).
+PLAIN_HEADERS = {"User-Agent": "RelicAndRiddleBot/1.0 (licensed image sourcing for history documentaries) "
+                 f"python-requests/{requests.__version__}"}
+WIKIMEDIA_HOSTS = ("wikimedia.org", "wikipedia.org", "wikidata.org", "wikisource.org", "wikivoyage.org")
+
+
+def headers_for(url: str) -> dict:
+    """The User-Agent for a request to `url`: HEADERS (with the contact) for a Wikimedia host, else PLAIN_HEADERS."""
+    host = (urlparse(str(url or "")).hostname or "").lower()
+    wikimedia = any(host == h or host.endswith("." + h) for h in WIKIMEDIA_HOSTS)
+    return dict(HEADERS if wikimedia else PLAIN_HEADERS)
 # API etiquette for non-interactive tasks: pause while the database servers lag (seconds).
 MAXLAG = 5
 MIN_PIXELS = 1_500_000

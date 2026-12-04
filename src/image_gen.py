@@ -782,7 +782,7 @@ def _download_reference(cand: dict[str, Any], work_dir: Path) -> Path | None:
     REFERENCE_MIN_SIDE px), or None. Never raises. The URL and every redirect hop must be on the candidate's provider
     hosts (footage.ALLOWED_HOSTS; any still-image provider's fixed hosts when it records none) and public (QF-44)."""
     from . import url_guard
-    from .commons import HEADERS
+    from .commons import headers_for
     from .footage import url_allowed
     url = str(cand.get("download_url") or "")
     provider = str(cand.get("provider") or "") or None
@@ -797,7 +797,7 @@ def _download_reference(cand: dict[str, Any], work_dir: Path) -> Path | None:
         return out
     try:
         with url_guard.follow(url, requests.get, allowed=lambda u: url_allowed(u, provider),
-                              headers=HEADERS, timeout=30, stream=True) as r:
+                              headers=headers_for(url), timeout=30, stream=True) as r:
             if r.status_code != 200:
                 return None
             size, chunks = 0, []

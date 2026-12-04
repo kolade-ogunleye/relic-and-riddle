@@ -1668,7 +1668,7 @@ class MultiFormatGenerator:
         if not creditable:
             raise StoryCreditFitError(len(candidates))
         if len(creditable) < len(candidates):
-            log.info("Story frames: %d photo(s) left out because a complete credit could not be set: %s",
+            log.info("Story frames: %d photo(s) left out, their credit too long to set whole on a frame: %s",
                      len(candidates) - len(creditable), ", ".join(Path(p).name for p in candidates if p not in creditable))
         stills = [p for p in stills if p in creditable]
         hero_real = hero_real and hero_img_path in creditable
@@ -1830,9 +1830,9 @@ class MultiFormatGenerator:
         Meta's 14% top, 35% bottom, 6% sides), on the calmest band of the photo; an adaptive ink gradient sits
         behind that band only, and each line is drawn at a measured contrast (typography.place_text: >= 4.5:1 on
         the pixels touching its glyphs), the ratio recorded with its box for the post-draw check (still_layout).
-        `tight`: the second, tighter fit (smaller title and kicker). The on-frame credit (story_credit) is recorded
-        as the `photo_credit` element and in the frame's layout.json entry. `pages` supplies the run's known Commons
-        page ids for compact source addresses."""
+        `tight`: the second, tighter fit (smaller title and kicker). A photo whose licence asks for attribution is
+        credited at the foot of the box (story_credit), recorded as the `photo_credit` element and in the frame's
+        layout.json entry. `pages`: the run's known Commons page ids (the credit's source address, QF-126c)."""
         from .safe_zones import safe_box
         from .still_layout import Layout
         sx0, sy0, sx1, sy1 = safe_box("story", VIDEO_WIDTH, VIDEO_HEIGHT)
@@ -1845,8 +1845,9 @@ class MultiFormatGenerator:
         lay.plates = {}
         base, window = story_window(photo, (x, sy0, x + max_w, sy1))
         d = ImageDraw.Draw(base)
-        # Reserve the credit's measured height before placing the text. Both share the ink zone on a zoned frame.
-        # A full-bleed frame places the credit at a safe anchor clear of its reviewed subject.
+        # The photo's credit, when its licence asks for one (story_credit; 2026-10-29), its measured height reserved
+        # before the text is placed: on a zoned frame both share the ink zone; a full-bleed frame sets it at a safe
+        # anchor clear of its reviewed subject.
         credit = dict(story_credit(photo, pages))
         text_floor = sy1
         from . import plate_form as _pf
@@ -5715,8 +5716,9 @@ class StoryCreditFitError(LayoutError):
 
     def __init__(self, photos: int):
         self.photos = photos
-        super().__init__(f"none of its {photos} photo(s) has a complete, recorded credit that fits "
-                         f"{STORY_CREDIT_LINES} lines at {STORY_CREDIT_MIN_PX} px or more")
+        super().__init__(f"the photo credit of each of its {photos} photo(s) cannot be set whole: more than "
+                         f"{STORY_CREDIT_LINES} lines at {STORY_CREDIT_MIN_PX} px, or no address for its page or "
+                         f"its licence")
 
 
 def _contrast(im: Image.Image, box, text_rgb) -> float:

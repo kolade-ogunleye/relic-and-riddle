@@ -124,3 +124,16 @@ def test_centering_stays_inside_the_fitters_moved_crop():
     assert band.crop[0] == pytest.approx(0.1) and band.crop[2] == pytest.approx(0.9)
     unbounded = full.centered_in((0, 970, mf.VIDEO_WIDTH, 1580))
     assert unbounded.crop[1] < 0.2   # without the bound the window would leave the clean content
+
+
+def test_the_zone_plan_passes_a_moved_fits_crop_as_the_bands_bounds(tmp_path):
+    # Re-review of FZ-STORY (S3-1): the plan must hand the photo-fitness crop to every band construction; a test of
+    # centered_in alone passes even when story_zone_plan drops it.
+    photo = _photo(tmp_path)                                   # 2000 x 1200, central region (centre x 0.5)
+    box = (1100, 0, 1775, 1200)                                # a moved 9:16 fit crop that leaves the centre out
+    window = {"fit": {"moved": True, "box": list(box)}, "centering": [0.5, 0.5]}
+    plan = mf.story_zone_plan(photo, window, (64, 300, 1000, 700), (64, 400), 0, None, 720)
+    assert plan["mode"] == "zoned"
+    u0, v0, u1, v1 = plan["subject"].crop
+    assert box[0] / 2000 - 1e-6 <= u0 < u1 <= box[2] / 2000 + 1e-6
+    assert 0.0 <= v0 < v1 <= 1.0

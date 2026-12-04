@@ -15,8 +15,11 @@ MAX_BYTES = 20 * 1024 * 1024
 
 
 def topic_for(db, ref):
-    topics = db.list_all_topics()
-    topic = topics[int(ref) - 1] if ref.isdigit() and 1 <= int(ref) <= len(topics) else db.get_topic_by_id(ref)
+    if ref.isdigit():  # Typed numbers select a row. Buttons can name a numeric bank ID explicitly.
+        topics = db.list_all_topics()
+        if 1 <= int(ref) <= len(topics):
+            ref = topics[int(ref) - 1]["id"]
+    topic = db.get_topic_by_id(ref.removeprefix("t:"))
     if not topic or Path(topic["id"]).name != topic["id"] or topic["id"] in (".", ".."):
         raise ValueError("Unknown topic; use its number or ID from /queue")
     with db._conn() as conn:
@@ -51,7 +54,7 @@ def add_image(db, assets_dir, ref, rights, content, uploaded_by):
     with exclusive(db.db_path, "topic-images:" + topic["id"]) as acquired:
         if not acquired:
             raise ValueError("An image job is already running for this topic")
-        topic_for(db, topic["id"])
+        topic_for(db, "t:" + topic["id"])
         from .commons import kept_jpeg
         with Image.open(io.BytesIO(content)) as original:
             original.load()
@@ -80,7 +83,7 @@ def fetch_images(db, assets_dir, ref):
     with exclusive(db.db_path, "topic-images:" + topic["id"]) as acquired:
         if not acquired:
             raise ValueError("An image job is already running for this topic")
-        topic_for(db, topic["id"])
+        topic_for(db, "t:" + topic["id"])
         from . import config
         from scripts.fetch_commons_images import fetch_topic
         from .topic_store import read_queries

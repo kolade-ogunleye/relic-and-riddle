@@ -691,40 +691,63 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
     now = now or datetime.now(timezone.utc)
     week = max(0, min(int(week or 0), 3))
     start = now.astimezone(post_schedule.tz()).date() + timedelta(days=7 * week)
-    reels: Dict[Any, Dict[str, Any]] = {}
-    for p in db.list_scheduled_posts(("pending", "published", "unknown", "failed")):
-        if p["kind"] == "reel" and p.get("due_at"):
-            reels.setdefault(_dt(p["due_at"]).astimezone(post_schedule.tz()).date(), p)
+    bookings = {}
+    unreadable = []
+    undated_kinds = set()
+    for p in db.list_scheduled_posts(("pending", "posting", "published", "unknown", "failed")):
+        kind = p["kind"]
+        if kind not in POST_NAME or (kind == "carousel" and p.get("due_at") is None):
+            continue  # A carousel can take a forecast slot without having a stored time.
+        due = _dt(p.get("due_at"))
+        try:
+            day = due.astimezone(post_schedule.tz()).date() if due else None
+        except OverflowError:
+            day = None
+        if day is None:
+            label = html.escape(db.run_label(p["run_id"]))
+            unreadable.append(f"  {KIND_ICON[kind]} {POST_NAME[kind]} · {label} · Booking time unreadable")
+            if p["status"] in ("pending", "posting", "unknown"):
+                undated_kinds.add(kind)
+        elif start <= day < start + timedelta(days=7):
+            bookings.setdefault(day, []).append((due, p))
     plan = {slot.date(): pid for pid, slot in carousel_plan(db, now, days=7 * (week + 1) + 7).items()}
     waiting = {p["id"]: p for p in db.list_scheduled_posts(("waiting",))}
     lines = ["🗓 <b>Slots</b> · " + ("the next 7 days" if week == 0 else f"week of {start.strftime('%a %d %b')}"),
              "<i>Your time, the audience's (US Eastern) in brackets.</i>"]
     if is_paused(db):
         lines.append(PAUSED_LINE)
+    if unreadable:
+        lines += ["", *unreadable]
     free = 0
     for i in range(7):
         day = start + timedelta(days=i)
         reel_at = post_schedule.reel_time(day)
         lines += ["", f"<b>{day.strftime('%a %d %b')}</b>"]
-        booked = reels.get(day)
-        if reel_at < now and not booked:
-            lines.append(f"  🎬 Reel {_clock(reel_at)} · <i>passed</i>")
-        elif booked:
+        dated = bookings.get(day, [])
+        kinds = {p["kind"] for _, p in dated}
+        if "reel" not in kinds:
+            if reel_at < now:
+                lines.append(f"  🎬 Reel {_clock(reel_at)} · <i>passed</i>")
+            elif "reel" in undated_kinds:
+                lines.append(f"  🎬 Reel {_clock(reel_at)} · no readable booking")
+            else:
+                free += 1
+                lines.append(f"  🎬 Reel {_clock(reel_at)} · <b>free</b>")
+        for when, booked in dated:
+            kind = booked["kind"]
             state = "" if booked["status"] == "pending" else f" · {STATUS.get(booked['status'], booked['status'])}"
-            lines.append(f"  🎬 Reel {_clock(_dt(booked['due_at']))} · {html.escape(db.run_label(booked['run_id']))}{html.escape(state)}")
-            lines.append(f"  📱 Stories {_clock(post_schedule.story_time(_dt(booked['due_at'])))} · its Stories")
-        else:
-            free += 1
-            lines.append(f"  🎬 Reel {_clock(reel_at)} · <b>free</b>")
+            label = html.escape(db.run_label(booked["run_id"]))
+            lines.append(f"  {KIND_ICON[kind]} {POST_NAME[kind]} {_clock(when)} · {label}{html.escape(state)}")
         car = post_schedule.carousel_time(day)
         if car:
-            pid = plan.get(car.date())
-            taken = waiting.get(pid) if pid else None
-            if car < now:
-                lines.append(f"  🖼 Carousel {_clock(car)} · <i>passed</i>")
-            else:
-                lines.append(f"  🖼 Carousel {_clock(car)} · " + (html.escape(db.run_label(taken["run_id"])) if taken else "<b>free</b>"))
-    lines.insert(2, f"{free} free Reel slot(s) this week.")
+            taken = waiting.get(plan.get(day))
+            if taken:
+                lines.append(f"  🖼 Carousel {_clock(car)} · {html.escape(db.run_label(taken['run_id']))}")
+            elif "carousel" not in kinds:
+                availability = "no readable booking" if "carousel" in undated_kinds else "<b>free</b>"
+                lines.append(f"  🖼 Carousel {_clock(car)} · " + ("<i>passed</i>" if car < now else availability))
+    summary = "Free Reel count unavailable." if "reel" in undated_kinds else f"{free} free Reel slot(s) this week."
+    lines.insert(2, summary)
     nav = []
     if week > 0:
         nav.append({"text": "◀ Earlier", "callback_data": f"cslots:{week - 1}"})

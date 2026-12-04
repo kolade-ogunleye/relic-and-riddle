@@ -1289,7 +1289,16 @@ def load_credits(topic_dir: Path) -> Dict[str, Any]:
     data = pool_record(path)   # this host's copy of a pool's record (QF-111), else the shipped one
     if isinstance(data, list):  # legacy format
         data = {"reviewed": False, "images": data}
-    data["images"] = [c for c in data.get("images", []) if (topic_dir / c.get("file", "")).exists()]
+    if not isinstance(data, dict) or not isinstance(data.get("images"), list):
+        raise ValueError("Photo credits must contain a list of images")
+    if not isinstance(data.get("reviewed", False), bool):
+        raise ValueError("Photo credits have an unreadable review state")
+    if not all(isinstance(c, dict) and isinstance(c.get("file"), str) and c["file"] for c in data["images"]):
+        raise ValueError("Each photo credit needs a file name")
+    data.setdefault("reviewed", False)
+    data["images"] = [c for c in data["images"] if (topic_dir / c["file"]).is_file()]
+    if any(c.get("vision_review") is not None and not isinstance(c["vision_review"], dict) for c in data["images"]):
+        raise ValueError("Photo credits have an unreadable vision review")
     return data
 
 

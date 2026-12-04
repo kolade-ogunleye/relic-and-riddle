@@ -128,7 +128,7 @@ class ImageUpload:
             self.save(chat, user, state)
             return state
         content = (self.root / (state["id"] + ".image")).read_bytes()
-        topic_id = add_image(self.db, self.assets, state["topic"], state["rights"], content, user)
+        topic_id = add_image(self.db, self.assets, "t:" + state["topic"], state["rights"], content, user)
         self.cancel(chat, user)
         return {"stage": "complete", "topic": topic_id, "message_id": state["message_id"]}
 

@@ -12,8 +12,9 @@ where a recurring finding becomes a proposal.
 import html
 import json
 import logging
+import math
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -77,25 +78,35 @@ def _read_json(path: Path):
         return None
 
 
-def run_seconds(timings: Optional[list]) -> Optional[float]:
-    """A finished run's length from its stage timings (first start to last finish), None if it did not
-    reach its review package."""
-    if not timings or not any(r.get("stage") == "review_proxy" for r in timings):
-        return None
-    try:
-        stamps = [datetime.fromisoformat(r["at"].replace("Z", "+00:00")).timestamp() for r in timings]
-        # A re-rendered run's timings carry every session; the length is the last one's (the dashboard
-        # showed "median 89 min" for a 20-minute re-render whose stamps spanned the morning, 2026-10-24).
-        start = 0
-        for i in range(1, len(timings)):
-            if stamps[i] - float(timings[i]["seconds"]) - stamps[i - 1] > SESSION_GAP_SECONDS:
-                start = i
-        session = timings[start:]
-        if not any(r.get("stage") == "review_proxy" for r in session):
-            return None
-        return (max(stamps[start:]) - min(stamps[start:])) + float(session[0]["seconds"])
-    except (KeyError, ValueError, TypeError):
-        return None
+def run_timing(timings: object) -> tuple[float | None, bool]:
+    """Seconds measured in the latest review session and whether any timing data was unreadable."""
+    if not isinstance(timings, list):
+        return None, True
+    session = []
+    unreadable = False
+    for row in timings:
+        try:
+            if not isinstance(row, dict) or not isinstance(row.get("stage"), str) or not row["stage"].strip():
+                raise ValueError
+            when = datetime.fromisoformat(row["at"])
+            stamp = (when if when.tzinfo else when.replace(tzinfo=UTC)).timestamp()
+            seconds = float(row["seconds"])
+            if isinstance(row["seconds"], bool) or not math.isfinite(seconds) or seconds < 0:
+                raise ValueError
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            unreadable = True
+            continue
+        if session and stamp - seconds - session[-1][0] > SESSION_GAP_SECONDS:
+            session.clear()
+        session.append((stamp, seconds, row["stage"]))
+    if not any(stage == "review_proxy" for _, _, stage in session):
+        return None, unreadable
+    stamps = [stamp for stamp, _, _ in session]
+    return max(stamps) - min(stamps) + session[0][1], unreadable
+
+
+def run_seconds(timings: object) -> Optional[float]:
+    return run_timing(timings)[0]
 
 
 def estimate_minutes(text: str) -> Optional[float]:

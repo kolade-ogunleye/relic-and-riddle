@@ -354,8 +354,8 @@ def test_new_archives_keep_every_field_the_previous_reader_requires(setup, tmp_p
 
 # --- what the operator sees -------------------------------------------------------------------------------------------
 
-def receipt(**ages):
-    current = datetime.now(UTC)
+def receipt(at=None, **ages):
+    current = at or datetime.now(UTC)
     value = {"schema": 1, "environment": config.BACKUP_ENVIRONMENT, "updated_at": current.isoformat(),
              "local_snapshots": 1, "hourly_copies": 1, "errors": []}
     for key, hours in ages.items():
@@ -481,8 +481,10 @@ def test_development_without_a_worker_shows_nothing_and_never_notifies(setup, mo
 
 def test_needs_notice_once_a_day_per_alert_set_and_retried_after_a_failed_send(setup):
     from src.backup_health import notify_stale
-    db, current = Db(), datetime.now(UTC)
-    receipt(snapshot_at=27, drill_at=24, database_at=0.2)
+    # Pinned to 12:00 UTC (2026-12-03, lander): "same day" below is 5-15 minutes on; from 23:45 UTC that crossed
+    # midnight and the test failed on the clock alone (CI 47230573765). The receipts are dated from the same instant.
+    db, current = Db(), datetime.now(UTC).replace(hour=12, minute=0, second=0, microsecond=0)
+    receipt(at=current, snapshot_at=27, drill_at=24, database_at=0.2)
     failing = Bot(result=False)
     assert notify_stale(db, failing, now_at=current) is False and len(failing.sent) == 1
     bot = Bot()
@@ -490,9 +492,9 @@ def test_needs_notice_once_a_day_per_alert_set_and_retried_after_a_failed_send(s
     text, kwargs = bot.sent[0]
     assert kwargs == {"group": "needs"} and "backup stale" in text and "Last snapshot 27 h" in text
     assert notify_stale(db, bot, now_at=current + timedelta(minutes=5)) is False  # same day, same alerts
-    receipt(snapshot_at=27, drill_at=24 * 31, database_at=0.2)
+    receipt(at=current, snapshot_at=27, drill_at=24 * 31, database_at=0.2)
     assert notify_stale(db, bot, now_at=current + timedelta(minutes=10)) is True  # a new alert joins
-    receipt(snapshot_at=1, drill_at=1, database_at=0.2)
+    receipt(at=current, snapshot_at=1, drill_at=1, database_at=0.2)
     assert notify_stale(db, bot, now_at=current + timedelta(minutes=15)) is False and db.settings[
         "backup_health_notice"] == ""
     assert len(bot.sent) == 2

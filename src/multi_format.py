@@ -1820,12 +1820,6 @@ class MultiFormatGenerator:
         log.info("Generated %d Story frames -> %s", len(slides), out_dir)
         return slides
 
-    def render_story_recipe(self, recipe: dict[str, Any], *, tight: bool, pages: dict[str, int] | None = None):
-        """Render a saved frame for the board or a redraw, checking the photo that the recipe selects."""
-        photo, index = Path(recipe["photo"]), int(recipe["index"])
-        return self._render_story_frame(photo, recipe["slide"], index, int(recipe["count"]), recipe.get("poll") or {},
-                                        tight=tight, pages=pages, title_px=recipe.get("title_px"))
-
     @_holds_text_contrast
     def _render_story_frame(self, photo: Path, slide: dict[str, Any], i: int, count: int, poll: dict[str, Any],
                             tight: bool = False, pages: dict[str, int] | None = None, title_px: int | None = None):
@@ -6128,7 +6122,10 @@ def redraw_story_frame(path: Path, recipe: dict[str, Any]) -> dict[str, Any]:
     from .credits import source_page_ids
     gen = MultiFormatGenerator()
     with kicker_set(recipe.get("kicker_step")):   # the Story's one kicker step (round 8 R1)
-        im, lay = gen.render_story_recipe(recipe, tight=True, pages=source_page_ids(Path(path).parent.parent))
+        im, lay = gen._render_story_frame(Path(recipe["photo"]), recipe["slide"], int(recipe["index"]),
+                                          int(recipe["count"]), recipe.get("poll") or {}, tight=True,
+                                          pages=source_page_ids(Path(path).parent.parent),
+                                          title_px=recipe.get("title_px"))
     im.save(path, quality=95)
     _delivered_contrast(lay, path)
     layout_file = Path(path).parent / "layout.json"

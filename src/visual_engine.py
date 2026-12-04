@@ -110,6 +110,11 @@ def cover_layout_records(hero: Path, lay) -> Dict[str, Any]:
 # down (the hook type at its own pixels, size and place) and scales the whole photo zone to fit the rows above,
 # never cropping inside it, bottom-set on INK so its fade still meets the band. The one ruled fallback (a full-bleed
 # cover, or type set on the photo zone): the centre square, recorded with the subject's whole share in it.
+# FX-MAPPHOTO S9 (2026-12-04, Fable pre-read): the fitted tile is drawn only for a REVIEWED subject box. The central
+# region (subject_region.CENTRAL, confidence 0) is not a subject: it always leaves the centre square, and fitting the
+# whole photo zone for it put 200 px INK bars beside the photo on the Amber and Wieliczka tiles. Without a reviewed
+# box the tile is the centre square, a fill crop (recorded "centre_square_unreviewed"); derived boxes never stand
+# (photo_subject.ACCEPT).
 def grid_tile(cover: Image.Image, rec: Dict[str, Any] | None, comp: Dict[str, Any] | None
               ) -> Tuple[Image.Image, Dict[str, Any]]:
     """(the 1:1 profile-grid tile of a 9:16 cover, its layout record with "grid_rule"): see the comment above."""
@@ -122,6 +127,8 @@ def grid_tile(cover: Image.Image, rec: Dict[str, Any] | None, comp: Dict[str, An
     square = cover.crop((0, top, W, top + W))
     if not sb or not ib or (sb[1] >= top - 0.5 and sb[3] <= top + W + 0.5):
         return square, {**shifted, "grid_rule": "centre_square"}
+    if (rec or {}).get("subject_source") != "reviewed":
+        return square, {**shifted, "grid_rule": "centre_square_unreviewed"}
     whole = round(max(0.0, min(sb[3], top + W) - max(sb[1], top)) / max(1e-9, sb[3] - sb[1]), 3)
     foot = int(round(ib[3]))
     texts = (rec or {}).get("text_boxes") or []

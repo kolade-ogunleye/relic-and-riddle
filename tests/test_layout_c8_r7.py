@@ -61,7 +61,7 @@ def _cover():
     return im
 
 
-REC = {"canvas": [1080, 1920], "subject_box": [0.0, 146.8, 1080.0, 1076.2], "subject_source": "central",
+REC = {"canvas": [1080, 1920], "subject_box": [0.0, 146.8, 1080.0, 1076.2], "subject_source": "reviewed",
        "text_boxes": [[88.0, 1285.0, 839.0, 1380.0]], "plate_boxes": [],
        "photo": {"file": "x.jpg", "out_box": [0.0, 0.0, 1080.0, 1223.0], "crop": [0.17, 0.0, 0.83, 1.0]}}
 COMP = {"mode": "photo_over_ink", "image_box": [0, 0, 1080, 1223]}
@@ -89,3 +89,16 @@ def test_the_grid_tile_is_the_centre_square_when_the_subject_is_whole_in_it_and_
     tile, rec = ve.grid_tile(cover, REC, dict(COMP, mode="full_bleed"))
     assert rec["grid_rule"] == "centre_square_fallback" and rec["subject_whole_share"] < 1.0
     assert (np.asarray(tile) == np.asarray(cover)[420:1500]).all()
+
+
+def test_the_grid_tile_fits_the_photo_zone_only_for_a_reviewed_subject():
+    """FX-MAPPHOTO S9: the central region (no reviewed box) is no subject; its tile is the centre square, a fill crop
+    with no INK bars beside the photo (Amber, Wieliczka: 200 px bars from fitting the whole zone)."""
+    cover = _cover()
+    for source in ("central", "derived", None):
+        tile, rec = ve.grid_tile(cover, dict(REC, subject_source=source), COMP)
+        assert rec["grid_rule"] == "centre_square_unreviewed"
+        assert (np.asarray(tile) == np.asarray(cover)[420:1500]).all()
+        photo = np.asarray(tile)[:1223 - 420]
+        ink = (photo == np.asarray(ve._brand.INK, np.uint8)).all(axis=2)
+        assert not ink.all(axis=0).any()                       # no column of the photo rows is an INK bar

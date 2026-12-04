@@ -4016,6 +4016,9 @@ class MultiFormatGenerator:
             tops, record = list(range(base_top, lift_max + 1, max(1, px(8)))) or [base_top], poster
             if tops[-1] != lift_max:
                 tops.append(lift_max)
+            # F09: only when no lift clears, the map sits lower (its place under the masthead's band), least first
+            drop_min = max(0, base_top - px(MAP_DROP_MAX))
+            tops += [t for t in range(base_top - max(1, px(8)), drop_min - 1, -max(1, px(8)))]
         bands = map_label_bands(record, full, k, px)
         pin_y = full.height / 2
         primary, secondary = [], []
@@ -4024,16 +4027,28 @@ class MultiFormatGenerator:
         primary_bottom = max([pin_y + px(MAP_PIN)] + [b[3] for b in primary])
         primary_top = min([pin_y - px(MAP_PIN)] + [b[1] for b in primary])
         foot_low = stack_top - px(MAP_CLEAR)          # the foot's full ink starts here at the latest
-        head_room = px(self.HEADER_Y) + px(80)         # the place label stays under the masthead, as a drawing does
+        # FX-MAPPHOTO F09 (2026-12-04): a map slide's masthead stands on the INK header band (MASTHEAD_BAND, forced
+        # on a map slide in _render_carousel_slide), never on the top-edge scrim, whose 300 design px reach dimmed the
+        # map's subject on Instagram only (Richat slide 2: the place plate's ink (194, 191, 185) against Facebook's
+        # (253, 250, 242)). The place label and pin stand under that band and its fade (the post's one masthead form),
+        # on both copies, so the map is cut the same on each.
+        form = getattr(_render_state, "masthead_form", None) or "line"
+        head_room = (self._masthead_box(cw, False, "diagram", inset=False, form=form)[3]
+                     + px(self.MASTHEAD_BAND_FADE) + px(MAP_GAP))
+
+        def foot(top, fade):
+            """y1 for this cut: from the foot up, a label the fade would half cover is laid wholly under full ink."""
+            y1 = foot_low
+            for b in sorted(secondary, key=lambda b: -b[3]):
+                if b[1] - top < y1 and b[3] - top > y1 - fade:
+                    y1 = min(y1, b[1] - top)
+            return y1
 
         def cut(top, fade):
             """(top, fade, y1) when this cut shows the place whole and no label half under the foot, else None."""
             if primary_top - top < head_room:
                 return None
-            y1 = foot_low
-            for b in sorted(secondary, key=lambda b: -b[3]):   # from the foot up: a half-covered label is covered
-                if b[1] - top < y1 and b[3] - top > y1 - fade:
-                    y1 = min(y1, b[1] - top)
+            y1 = foot(top, fade)
             return (top, fade, y1) if y1 - fade >= primary_bottom - top + px(MAP_GAP) else None
         step = max(1, px(10))
         choice = None
@@ -4046,7 +4061,9 @@ class MultiFormatGenerator:
         clear = choice is not None
         if not clear:
             log.warning("Locator map slide: no cut keeps the map's labels clear of the text (%.40s).", heading)
-            choice = (tops[0], px(MAP_FADE_MIN), foot_low)
+            # still no name on the fade's seam (F09: SENEGAL was drawn half into the fade): the fallback cut keeps the
+            # foot's label rule, the place shown as far as the cut allows
+            choice = (tops[0], px(MAP_FADE_MIN), foot(tops[0], px(MAP_FADE_MIN)))
         top, fade, y1 = choice
         im = full.crop((0, top, cw, top + chh))
         # The ink foot: none above y1 - fade, a smooth rise to MAP_FOOT_INK at y1, held to the slide's foot.
@@ -4185,6 +4202,10 @@ class MultiFormatGenerator:
             mb = self._masthead_box(cw, bool(facebook), archetype,
                                     inset=self._fb_cover_inset() and archetype == "cover", form=form)
             calm = masthead_calm(im, mb)
+            if ((getattr(lay, "meta", None) or {}).get("diagram") or {}).get("kind") == MAP_KIND:
+                # F09: a map's top is its subject's ground (a plate, a pin, names): never dimmed by the scrim, the
+                # band ends above the place (_render_map_slide's head room)
+                calm = {**calm, "calm": False, "why": "a locator map slide: the masthead stands on its header band"}
             if calm["calm"] and self.MASTHEAD_BAND:
                 # a calm strip is a known ground only where the mark reads there after the platform re-encode
                 # (Richat s03: calm and bright, 4.04 delivered): a trial mark, measured as delivered
@@ -4716,6 +4737,15 @@ MAP_KIND = "map"
 MAP_FOCUS = (0.5, 0.36)   # this share of the poster's height (its centre: the map's pin) lands at this share of the slide's
 _DIAGRAM_WORDS[MAP_KIND] = ("where", "desert", "located", "location", "country", "region", "map", "landmark",
                             "space", "orbit", "visible", "border", "coast", "near", "across")
+# FX-MAPPHOTO S10 (2026-12-04, Fable pre-read: the Nazca deck's slide 06 "MODERN DRONE VIEWS / ... geoglyphs across
+# the plateau" took the locator map on the one word "across"). A word that names a place outright (MAP_PLACE_WORDS)
+# counts MAP_PLACE_WEIGHT; the others ("across", "near", "visible", ...) say place only beside more. A slide takes the
+# map only when its words reach MAP_SAYS_MIN: the drawing goes to the slide whose copy is about where the subject is,
+# else the deck has no drawn slide (the slide keeps its photograph).
+MAP_PLACE_WORDS = ("where", "located", "location", "country", "region", "map", "border", "coast")
+MAP_PLACE_WEIGHT = 2
+MAP_SAYS_MIN = 2
+DIAGRAM_RULE = 2   # the carousel_diagram record's rule version: a record kept under an older rule is decided again
 
 
 MAP_FOOT_INK = 0.94   # the ink foot under the map slide's stack: the map's lines and labels there all but gone
@@ -4726,6 +4756,7 @@ MAP_GAP = 12          # design px from the place label and pin to where the foot
 MAP_PIN = 30          # design px about the poster's centre the pin (22 px, its ink outline) takes
 MAP_LABEL_REACH = 380  # design px above the pin the place label can stand (graphics.render_map: 72 px plus it)
 MAP_LIFT_MAX = 160    # design px the map may rise above MAP_FOCUS to clear its labels
+MAP_DROP_MAX = 400    # design px the map may sit lower than MAP_FOCUS (F09: its place under the masthead band)
 MAP_LABEL_INK = 200   # a pixel at least this bright in every channel is label ink (bone type, the scale bar)
 
 
@@ -4809,7 +4840,8 @@ def carousel_diagram(output_dir: Path, cards: list[dict[str, Any]],
             kept = json.loads(record.read_text(encoding="utf-8")) if record.is_file() else {}
         except (OSError, ValueError):
             kept = {}
-        if kept.get("key") == key and (not kept.get("poster") or Path(kept["poster"]).is_file()):
+        if (kept.get("key") == key and kept.get("rule") == DIAGRAM_RULE
+                and (not kept.get("poster") or Path(kept["poster"]).is_file())):
             return (int(kept["index"]), Path(kept["poster"])) if kept.get("poster") else None
         found = diagram_poster(output_dir, graphics)
         slots = [i for i in DIAGRAM_SLIDES if 0 < i < len(cards) - 1]
@@ -4820,16 +4852,18 @@ def carousel_diagram(output_dir: Path, cards: list[dict[str, Any]],
 
             def says(i):
                 text = re.findall(r"[a-z]+", f"{cards[i].get('heading', '')} {cards[i].get('body', '')}".lower())
+                if kind == MAP_KIND:
+                    return sum(MAP_PLACE_WEIGHT if w in MAP_PLACE_WORDS else 1 for w in text if w in words)
                 return sum(w in words for w in text)
             if kind == MAP_KIND:
-                slots = [i for i in range(1, len(cards) - 1) if says(i) > 0]
+                slots = [i for i in range(1, len(cards) - 1) if says(i) >= MAP_SAYS_MIN]
                 index = max(slots, key=lambda i: (says(i), i in DIAGRAM_SLIDES, -i)) if slots else None
             else:
                 index = max(slots, key=lambda i: (says(i), -i))
             chosen = (index, poster) if index is not None else None
         try:
             output_dir.mkdir(parents=True, exist_ok=True)
-            record.write_text(json.dumps({"key": key, "index": chosen[0] if chosen else None,
+            record.write_text(json.dumps({"key": key, "rule": DIAGRAM_RULE, "index": chosen[0] if chosen else None,
                                           "poster": str(chosen[1]) if chosen else ""}, indent=1, ensure_ascii=False),
                               encoding="utf-8", newline="\n")
         except OSError as e:

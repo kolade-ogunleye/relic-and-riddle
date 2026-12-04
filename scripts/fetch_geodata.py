@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT))
 from src.geo import COUNTRIES_10M_FILE, COUNTRIES_FILE, read_shapefile_zip
 
 URL = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_50m_admin_0_countries.geojson"
-URL_10M = "https://naciscdn.org/naturalearth/10m/cultural/ne_10m_admin_0_map_subunits.zip"
+URL_10M = "https://naciscdn.org/naturalearth/5.1.2/10m/cultural/ne_10m_admin_0_map_subunits.zip"
 MAX_BYTES = 30_000_000
 KEEP_PROPS = ("NAME", "NAME_LONG", "ADMIN", "FORMAL_EN", "NAME_EN", "GEOUNIT", "SUBUNIT", "SOVEREIGNT", "ISO_A3")
 

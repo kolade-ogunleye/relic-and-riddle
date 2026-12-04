@@ -27,14 +27,12 @@ sys.path.insert(0, str(ROOT))
 
 from src.geo import RELIEF_50M_FILE, RELIEF_HR_FILE  # noqa: E402
 
-# Natural Earth's download pages link these; www.naturalearthdata.com/http//www.naturalearthdata.com/download/...
-# redirects to the same files on naciscdn.org.
+# Natural Earth's download pages link these files on naciscdn.org; the release folder (5.1.2) pins the bytes, where the
+# unversioned folder (and the download pages' redirect to it) follows each new release (ci1 review F6).
 VARIANTS = {
-    "high": {"urls": ("https://naciscdn.org/naturalearth/10m/raster/SR_HR.zip",
-                      "https://www.naturalearthdata.com/http//www.naturalearthdata.com/download/10m/raster/SR_HR.zip"),
+    "high": {"urls": ("https://naciscdn.org/naturalearth/5.1.2/10m/raster/SR_HR.zip",),
              "member": "SR_HR.tif", "size": (21600, 10800), "dest": RELIEF_HR_FILE},
-    "medium": {"urls": ("https://naciscdn.org/naturalearth/50m/raster/SR_50M.zip",
-                        "https://www.naturalearthdata.com/http//www.naturalearthdata.com/download/50m/raster/SR_50M.zip"),
+    "medium": {"urls": ("https://naciscdn.org/naturalearth/5.1.2/50m/raster/SR_50M.zip",),
                "member": "SR_50M.tif", "size": (10800, 5400), "dest": RELIEF_50M_FILE},
 }
 MAX_ZIP_BYTES = 250_000_000      # the archive as downloaded

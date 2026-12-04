@@ -41,6 +41,21 @@ def scale_evidence_unchecked(request):
 
 
 @pytest.fixture(autouse=True)
+def marine_cache_per_test(monkeypatch):
+    """geo.marine_polygons (an lru_cache) never outlives a test that pointed geo.MARINE_FILE elsewhere (ci1 round 4).
+    test_figure_truth_r7's map test patched MARINE_FILE to the synthetic world's missing file, so the cache held no
+    water; monkeypatch restored the path but not the cache, and a later test in the same worker found no Sea of
+    Marmara ("KeyError: 'Sea of Marmara'", "no water named {}"). This fixture depends on monkeypatch, so its
+    teardown runs first, while the test's patches still hold: a test that changed MARINE_FILE leaves the cache
+    cleared. Tests that keep the real file keep the cache (a reload is about 0.3 s per variant)."""
+    from src import geo
+    real = geo.MARINE_FILE
+    yield
+    if geo.MARINE_FILE != real:
+        geo.marine_polygons.cache_clear()
+
+
+@pytest.fixture(autouse=True)
 def default_licences(monkeypatch):
     """Tests see the default licence policy (no CC BY-SA), whatever the developer's .env says."""
     from src import config

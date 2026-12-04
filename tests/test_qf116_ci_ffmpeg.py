@@ -26,8 +26,8 @@ def test_ci_installs_the_pinned_release_instead_of_apt_ffmpeg():
     assert re.fullmatch(r"https://github\.com/BtbN/FFmpeg-Builds/releases/download/autobuild-[\d-]+/"
                         rf"ffmpeg-n{re.escape(release)}(?:-[\w]+)*-linux64-gpl-{re.escape(release)}\.tar\.xz", url), url
     assert re.search(r"^\s*FFMPEG_SHA256: [0-9a-f]{64}$", text, re.MULTILINE)
-    verify = text.index('sha256sum --check --strict')
-    assert text.index('curl -fsSL') < verify < text.index("tar -xJf")
+    curl = text.index('curl -fsSL')   # the archive's own check (the map data's hash checks come earlier, QF-75)
+    assert curl < text.index('sha256sum --check --strict', curl) < text.index("tar -xJf")
     assert text.index("python scripts/check_ffmpeg.py") < text.index("python -m pytest")
     assert text.index('"$GITHUB_PATH"') < text.index("python scripts/check_ffmpeg.py")
 

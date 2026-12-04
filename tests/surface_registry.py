@@ -777,7 +777,7 @@ GEO_CACHED = ("countries_50m", "marine_polygons", "_detail_land_index", "countri
 def render_all(tmp: Path) -> list[str]:
     """Every registered surface and branch rendered once (frames iterated, nothing encoded, 1 fps, a card's last frame);
     returns the keys rendered."""
-    from src import callouts, graphics, then_now
+    from src import callouts, geo, graphics, then_now
     tmp.mkdir(parents=True, exist_ok=True)
     ctx = _Ctx(tmp)
     table = inputs()
@@ -808,4 +808,5 @@ def render_all(tmp: Path) -> list[str]:
         (graphics._encode, then_now._encode, callouts._encode, graphics.VIDEO_FPS, graphics.graded_frame) = saved
         for mod, name, value in geo_saved:
             setattr(mod, name, value)
+        geo.marine_polygons.cache_clear()     # filled from the synthetic (missing) MARINE_FILE (ci1 round 4)
     return done

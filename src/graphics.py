@@ -1150,7 +1150,8 @@ def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, label
     path, the stops' dots, coasts, the home's outline) and `soft` (the land borders) alike; the bar's line and ticks
     keep SCALE_MARK_PAD from each, its figures that plus their halo (SCALE_LABEL_HALO_PX: the 9:16 Amber route's
     halo smeared Russia's outline), and the whole bar SCALE_LABEL_PAD from every name. `whole`: the features a legend
-    corner's plate never covers (the home's fill and every island wholly in view: legend_keep_off). O(bars x corners
+    corner's plate never covers (the home's fill and every island wholly in view: legend_keep_off); a bare bar takes a
+    place on them only when no clear place off them exists, bare or plated (maptokens MT2, S2-2). O(bars x corners
     x steps^2) box tests on summed-area tables."""
     import cv2
     import numpy as np
@@ -1214,8 +1215,10 @@ def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, label
         x0, y0 = max(0, int(pl[0])), max(0, int(pl[1]))
         x1, y1 = min(width, math.ceil(pl[2])), min(height, math.ceil(pl[3]))
         return 0 if ii is None or x1 <= x0 or y1 <= y0 else int(_box_sum(ii, (x0, y0, x1, y1)))
+    ii_whole = _integral(np.asarray(whole) > 0) if whole is not None else None
     bare_least: tuple[int, int, FurnitureBar] | None = None
     bare_order = 0
+    on_home: FurnitureBar | None = None    # the first bare place clear of every line but on the home's fill
     for bar in bars:
         foot = parts(bar)
         for corner, (x, y), b in places(bar):
@@ -1235,6 +1238,14 @@ def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, label
             # on a coastline or border (Aswan 16:9: 41-88 border/coast px under its box + 21 px, by the Red Sea)
             if covered_bare:
                 continue
+            # maptokens MT2 (lander ruling S2-2, one rule for plates and bare bars): a bar prefers a place clear of
+            # every border and coast AND off the home's fill (`whole`, the plate's keep-off: legend_keep_off); a clear
+            # place on the home's fill is taken only when no clear place off it exists, bare or plated (Aswan 16:9's
+            # bar sat in Egypt's gold fill at the frame's upper-left entry)
+            if under(ii_whole, bare_footprint(b, halo)):
+                if on_home is None:
+                    on_home = FurnitureBar(bar, _scale_layout(bar, x, y, 1, b), "home-" + corner, 0)
+                continue
             return FurnitureBar(bar, _scale_layout(bar, x, y, 1, b), corner, 0)
     # freeze cycle 8 (maps16 round 3, lander ruling on F2: a map never loses its bar against base; shorter round bars
     # were tried above): the bar and its figures on their own held plate, then the legend corner: the plate at a corner
@@ -1245,7 +1256,6 @@ def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, label
     # feature, the one whose plate covers the fewest border and coast px, recorded (corner "fallback-...", its px in
     # `soft`). M6's air between the bar and its figures is kept.
     g_ = scale_plate_grow(width)
-    ii_whole = _integral(np.asarray(whole) > 0) if whole is not None else None
     least: tuple[int, int, FurnitureBar] | None = None
     order = 0
     for legend in (False, True):
@@ -1272,6 +1282,10 @@ def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, label
                 if least is None or covered < least[0]:
                     least = (covered, order, FurnitureBar(pb, _scale_layout(pb, x, y, 1, b), "fallback-" + kind,
                                                           covered))
+    # maptokens MT2 (S2-2): no clear place off the home's fill, bare or plated: the first clear bare place on it
+    if on_home is not None:
+        log.info("Scale bar: no clear place off the home's fill; bare on it (%s).", on_home.corner)
+        return on_home
     # maptokens c8: where no bare place and no plate place is clear, the ruled fallback is the place, bare or on its
     # plate, whose footprint covers the fewest border and coast px (a tie keeps the bare bar: a plate hides the line
     # it covers, a bare bar's halo only lies over it), recorded (corner "fallback-...", its px in `soft`)

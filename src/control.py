@@ -11,7 +11,7 @@ import html
 import json
 import time as clock  # "time" is imported locally inside handle(), which shadows a plain name
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 import re
 import sqlite3
@@ -1517,11 +1517,14 @@ def remakeable(r: Dict[str, Any]) -> bool:
     return r.get("status") in STOPPED and _worth_resuming(r)
 
 
-def history_runs(db: PipelineDatabase, limit: int = 20) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+def history_runs(db: PipelineDatabase, limit: int = 20) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """The runs 📚 Review history lists, newest first: (blocked, approved). Reviews' pointers count from the same
     lists, so what they say is in History is there (QF-154)."""
     runs = db.list_recent_runs(limit=80)
-    blocked = [r for r in runs if r.get("status") in HISTORY_BLOCKED and (r.get("master_video_path") or r.get("status") == "rejected")][:limit]
+    blocked = [
+        r for r in runs
+        if r.get("status") in HISTORY_BLOCKED and (r.get("master_video_path") or r.get("status") == "rejected")
+    ][:limit]
     approved = [r for r in runs if r.get("status") in HISTORY_APPROVED][:limit]
     return blocked, approved
 
@@ -1699,30 +1702,30 @@ def posting_episode(db: PipelineDatabase, run_id: str) -> Tuple[str, List[List[D
 POST_CANDIDATE_HOURS = 48  # the window of post_candidates: a finished dry run older than this leaves Reviews
 
 
-def post_candidates(db: PipelineDatabase, hours: int = POST_CANDIDATE_HOURS, limit: int = 3) -> List[Dict[str, Any]]:
+def post_candidates(db: PipelineDatabase, hours: int = POST_CANDIDATE_HOURS, limit: int = 3) -> list[dict[str, Any]]:
     """Finished dry runs (simulated) of the last `hours`, newest first: what "Post for real" can publish.
     Newest by when they finished: a run re-rendered in place keeps its old created_at, and stopping at the first
     older row (the runs come in created_at order) hid it from Reviews and the dashboard (QF-154 review, S2-2)."""
-    since = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+    since = (datetime.now(UTC) - timedelta(hours=hours)).isoformat()
     recent = [r for r in db.list_recent_runs(limit=80) if _stamp(r) >= since and _postable(r)]
     return sorted(recent, key=_stamp, reverse=True)[:limit]
 
 
-def _stamp(r: Dict[str, Any]) -> str:
+def _stamp(r: dict[str, Any]) -> str:
     return r.get("updated_at") or r.get("created_at") or ""
 
 
-def stopped_after_render(db: PipelineDatabase, hours: int = RERENDER_HOURS) -> List[Dict[str, Any]]:
+def stopped_after_render(db: PipelineDatabase, hours: int = RERENDER_HOURS) -> list[dict[str, Any]]:
     """Runs of the last `hours` (the window failed runs already use: RERENDER_HOURS) that stopped after their
     video was made, failed or timed out, newest first. None of them can be approved: below the bar is below
     the bar; their Needs-you item and their Details say why (QF-154)."""
-    since = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+    since = (datetime.now(UTC) - timedelta(hours=hours)).isoformat()
     stopped = [r for r in db.list_recent_runs(limit=80)
                if r.get("status") in STOPPED and r.get("master_video_path") and _stamp(r) >= since]
     return sorted(stopped, key=_stamp, reverse=True)   # newest by when it stopped: "Newest" opens it (QF-155)
 
 
-def _gate_problems(r: Dict[str, Any]) -> List[str]:
+def _gate_problems(r: dict[str, Any]) -> list[str]:
     """The failed lines of the run's own release report, as History's details page reads them; [] when it has no
     report, an unreadable one, or one that passed."""
     from .hold_advice import FAILED
@@ -1731,24 +1734,24 @@ def _gate_problems(r: Dict[str, Any]) -> List[str]:
     return list(release_problems(report, dry_run=True, surface=FAILED)) if report else []
 
 
-def _held_by_release_gate(r: Dict[str, Any]) -> bool:
+def _held_by_release_gate(r: dict[str, Any]) -> bool:
     """Whether the run's own release report holds it (the release gate's lines, as History reads them)."""
     return bool(_gate_problems(r))
 
 
-def _gate_line(r: Dict[str, Any]) -> str:
+def _gate_line(r: dict[str, Any]) -> str:
     """The gate line History's details page shows for a held run (its first three problems)."""
     return "; ".join(_gate_problems(r)[:3])
 
 
-def _postable(r: Dict[str, Any]) -> bool:
+def _postable(r: dict[str, Any]) -> bool:
     """Whether Post for real is offered for this run: a finished dry run (simulated) with its video, whose own
     release-gate line did not fail. One check for Reviews, the dashboard, Needs you and History, so no surface
     offers what another withholds (QF-155). promote_run still runs the live gate itself."""
     return bool(r.get("status") == "simulated" and r.get("master_video_path") and not _held_by_release_gate(r))
 
 
-def earlier_dry_runs(db: PipelineDatabase, listed: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def earlier_dry_runs(db: PipelineDatabase, listed: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The finished dry runs 📚 Review history lists that Reviews does not list as post candidates (`listed`), newest
     first by when they finished: past the window, beyond the cap of three, on a Reviews page that lists reviews
     instead, or held by their own release gate. History keeps Post for real on the page of each one that is
@@ -1760,7 +1763,7 @@ def earlier_dry_runs(db: PipelineDatabase, listed: List[Dict[str, Any]]) -> List
     return sorted(earlier, key=_stamp, reverse=True)   # "Newest" opens the one that finished last (QF-155)
 
 
-def _in_needs_you(db: PipelineDatabase, runs: List[Dict[str, Any]]) -> bool:
+def _in_needs_you(db: PipelineDatabase, runs: list[dict[str, Any]]) -> bool:
     """Whether 🔔 Needs you holds an open item for one of these runs (its failure or gate item), so a pointer
     there finds something: a handled item closes (QF-154 review, S2-1)."""
     from . import notifications
@@ -1773,7 +1776,7 @@ def _in_needs_you(db: PipelineDatabase, runs: List[Dict[str, Any]]) -> bool:
 REMADE_GAP = timedelta(hours=2)   # finished this long after it was created: re-rendered or resumed in place
 
 
-def finish_label(db: PipelineDatabase, r: Dict[str, Any]) -> str:
+def finish_label(db: PipelineDatabase, r: dict[str, Any]) -> str:
     """A run's label for a list ordered by when runs finished (QF-156): its created time, as History, its details
     page and the Post confirmation show it; both, "28 Nov 19:58 → 30 Nov 09:58", when it finished REMADE_GAP or
     more after it was created (re-rendered or resumed in place), so a re-rendered run listed first says why.
@@ -1792,7 +1795,7 @@ def finish_label(db: PipelineDatabase, r: Dict[str, Any]) -> str:
     return label[:-len(made_txt)] + f"{made_txt} → {done_txt}" if remade else label
 
 
-def _capped(db: PipelineDatabase, runs: List[Dict[str, Any]], held=None) -> List[str]:
+def _capped(db: PipelineDatabase, runs: list[dict[str, Any]], held=None) -> list[str]:
     """Up to POINTER_SHOWN labels (by finish time), then "and N more" (the dashboard's capped-list rule). With
     `held`, a held run's label ends "· held" and "and N more" says how many of those are held (QF-156)."""
     mark = held or (lambda r: False)
@@ -1805,12 +1808,14 @@ def _capped(db: PipelineDatabase, runs: List[Dict[str, Any]], held=None) -> List
 POINTER_SHOWN = 3  # labels a Reviews pointer names before "and N more" (the dashboard's capped-list rule)
 
 
-def reviews_pointers(db: PipelineDatabase, listed: List[Dict[str, Any]]) -> Tuple[List[str], List[List[Dict[str, str]]]]:
+def reviews_pointers(
+    db: PipelineDatabase, listed: list[dict[str, Any]]
+) -> tuple[list[str], list[list[dict[str, str]]]]:
     """The lines Reviews ends with, so it is never a dead end (QF-154): renders that stopped after rendering (the
     release gate, mostly) and the finished dry runs Reviews does not list as post candidates (`listed`), which
     History keeps. Lines and buttons; none of the buttons approves anything."""
-    lines: List[str] = []
-    buttons: List[List[Dict[str, str]]] = []
+    lines: list[str] = []
+    buttons: list[list[dict[str, str]]] = []
     stopped = stopped_after_render(db)
     if stopped:
         n, gate = len(stopped), sum(1 for r in stopped if _held_by_release_gate(r))
@@ -3389,7 +3394,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if gate or not run.get("master_video_path"):
                 # A typed /post or an old chat button: not offered where no list or page offers it (QF-156), read as
                 # History's gate line reads it. promote_run's live gate stays the last guard.
-                why = f"The release gate held this run: {html.escape(gate)}" if gate else "This run has no video to post."
+                why = (
+                    f"The release gate held this run: {html.escape(gate)}" if gate else "This run has no video to post."
+                )
                 return (f"🚀 <b>Not offered for posting</b>\n\n{html.escape(db.run_label(run_id))}\n\n{why}",
                         [[{"text": "📄 Details", "callback_data": f"chist:{db.run_key(run_id)}"}], [HOME]])
             from . import config as app_config

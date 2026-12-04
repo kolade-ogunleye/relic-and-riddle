@@ -6,7 +6,7 @@ with a button each, and a dry run's History page keeps Post for real behind its 
 
 import html
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from src import config, control, notifications
 from src.control import HISTORY_BUTTON, HOME, make_command_handler
@@ -15,7 +15,7 @@ EMPTY = "No reviews are waiting."
 
 
 def _age(db, run_id, hours):
-    stamp = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+    stamp = (datetime.now(UTC) - timedelta(hours=hours)).isoformat()
     with db._conn() as conn:
         conn.execute("UPDATE runs SET created_at = ?, updated_at = ? WHERE run_id = ?", (stamp, stamp, run_id))
 
@@ -71,7 +71,8 @@ def test_a_run_blocked_at_the_release_gate_is_pointed_to_with_its_details_and_no
     # no open Needs-you item for either (handled, or never posted): the line does not send you to an empty panel
     assert "⛔ 2 blocked at the release gate · their Details say why" in lines
     labels = [ln for ln in lines if ln.startswith("  • ")]
-    assert labels == [f"  • {html.escape(db.run_label(r))}" for r in ("run_g2", "run_g1")] and "finished dry run" not in text
+    assert labels == [f"  • {html.escape(db.run_label(r))}" for r in ("run_g2", "run_g1")]
+    assert "finished dry run" not in text
     assert buttons == [[{"text": "⛔ Newest blocked run", "callback_data": f"chist:{db.run_key('run_g2')}"}],
                        [HISTORY_BUTTON], [HOME]]
     notifications.post(db, notifications.NEEDS, "fail:run_g1", "Test run failed", run="run_g1")
@@ -82,8 +83,9 @@ def test_a_run_blocked_at_the_release_gate_is_pointed_to_with_its_details_and_no
     # its Details say why and offer no way to approve or post it (below the bar stays below the bar)
     details, dbuttons = h("chist", db.run_key("run_g2"))
     assert "Why it was blocked" in details
-    assert not [cb for cb in _callbacks(dbuttons) if cb.split(":")[0] in ("approve", "postreal", "promote", "postnow", "simpub")]
-    assert not [cb for cb in _callbacks(buttons) if cb.split(":")[0] in ("approve", "postreal", "promote", "postnow", "simpub")]
+    posting_actions = ("approve", "postreal", "promote", "postnow", "simpub")
+    assert not [cb for cb in _callbacks(dbuttons) if cb.split(":")[0] in posting_actions]
+    assert not [cb for cb in _callbacks(buttons) if cb.split(":")[0] in posting_actions]
 
 
 def test_a_failure_after_rendering_that_the_gate_did_not_hold_is_named_as_such(db, tmp_path, monkeypatch):
@@ -122,8 +124,10 @@ def test_both_pointers_together(db, tmp_path, monkeypatch):
     _blocked(db, tmp_path, "run_g", hours=1, n=1)
     text, buttons = h("creviews", "")
     lines = text.split("\n")
-    assert lines.index("⛔ 1 blocked at the release gate · their Details say why") < lines.index("1 finished dry run · in 📚 History")
-    assert _callbacks(buttons) == [f"chist:{db.run_key('run_g')}", f"chist:{db.run_key('run_d1')}", "chistory:", HOME["callback_data"]]
+    blocked = lines.index("⛔ 1 blocked at the release gate · their Details say why")
+    assert blocked < lines.index("1 finished dry run · in 📚 History")
+    assert _callbacks(buttons) == [
+        f"chist:{db.run_key('run_g')}", f"chist:{db.run_key('run_d1')}", "chistory:", HOME["callback_data"]]
     assert all(len(b["text"]) <= 28 and len(b["callback_data"].encode()) <= 64 for row in buttons for b in row)
 
 
@@ -147,7 +151,8 @@ def test_history_offers_post_for_real_with_its_confirmation_for_an_old_dry_run(d
     history, hbuttons = h("chistory", "")                     # listed in History, a number to its page
     assert f"chist:{key}" in _callbacks(hbuttons)
     text, buttons = h("chist", key)
-    assert "Post for real" in text and buttons == [[{"text": "🚀 Post for real", "callback_data": f"postreal:{key}"}], [HOME]]
+    assert "Post for real" in text
+    assert buttons == [[{"text": "🚀 Post for real", "callback_data": f"postreal:{key}"}], [HOME]]
     # the button asks first: Yes, post it is a second tap; nothing is posted by the first one
     confirm, cbuttons = h("postreal", key)
     assert "Post this for real?" in confirm and cbuttons[0][0]["callback_data"] == f"promote:{key}"
@@ -163,7 +168,7 @@ def test_a_dry_run_rerendered_in_place_is_a_candidate_and_none_is_in_neither_lis
     h = _handler(db, tmp_path, monkeypatch)
     _run(db, tmp_path, "run_A", "simulated", 72)
     _old_dry(db, tmp_path, "run_B", hours=60, n=1)
-    fresh = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    fresh = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
     with db._conn() as conn:
         conn.execute("UPDATE runs SET updated_at = ? WHERE run_id = 'run_A'", (fresh,))
     assert [r["run_id"] for r in control.post_candidates(db)] == ["run_A"]
@@ -221,7 +226,8 @@ def test_the_pointers_trail_a_non_empty_reviews_list(db, tmp_path, monkeypatch):
     text, buttons = h("creviews", "")
     lines = text.split("\n")
     assert lines[0].startswith("🎬 <b>Reviews waiting</b> · 1")
-    assert "⛔ 1 blocked at the release gate · their Details say why" in lines and "1 finished dry run · in 📚 History" in lines
+    assert "⛔ 1 blocked at the release gate · their Details say why" in lines
+    assert "1 finished dry run · in 📚 History" in lines
     assert _callbacks(buttons) == [f"resend:{db.run_key('run_wait')}", f"chist:{db.run_key('run_g')}",
                                    f"chist:{db.run_key('run_new')}", "chistory:", HOME["callback_data"]]
     assert not [cb for cb in _callbacks(buttons) if cb.split(":")[0] in ("approve", "promote", "postnow", "simpub")]

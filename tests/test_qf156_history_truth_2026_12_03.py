@@ -2,24 +2,29 @@
 offer what no list offers (S3-3), the Reviews pointer marks held runs (S3-2), and lists ordered by finish time show
 the finish time (S3-1).
 
-Revert table (each fix reverted on its own; the tests that then fail):
+Each entry lists the fix, its individual reversion and the tests that fail.
 
-| Fix | Reverted to | Fails |
-|-----|-------------|-------|
-| F1 History's "Held by the release gate" group and "N held" count | held runs under ✅ Approved, counted approved | test_history_does_not_call_a_held_run_approved |
-| F2 postreal refuses a run that is not offered | the "Post this for real?" confirmation for any simulated/approved run | test_postreal_does_not_offer_a_held_run |
-| F3 "· held" marks and "and N more, K held" | `_capped(db, earlier)` (unmarked labels, "and N more") | test_the_pointer_marks_held_runs |
-| F4a finish_label in the pointer lists | db.run_label (created time) | test_lists_ordered_by_finish_show_the_finish_time; qf155 test_newest_stopped_run_is_the_one_that_stopped_last and test_newest_dry_run_is_the_one_that_finished_last |
-| F4b finish_label in the Reviews candidate list | db.run_label (created time) | test_lists_ordered_by_finish_show_the_finish_time |
+- F1. Remove History's "Held by the release gate" group and "N held" count. List and count held runs under ✅ Approved.
+  * test_history_does_not_call_a_held_run_approved
+- F2. Let postreal show the "Post this for real?" confirmation for any simulated or approved run.
+  * test_postreal_does_not_offer_a_held_run
+- F3. Call `_capped(db, earlier)` with unmarked labels and "and N more" in place of "· held" and "and N more, K held".
+  * test_the_pointer_marks_held_runs
+- F4a. Use db.run_label (created time) in place of finish_label in the pointer lists.
+  * test_lists_ordered_by_finish_show_the_finish_time
+  * QF-155 test_newest_stopped_run_is_the_one_that_stopped_last
+  * QF-155 test_newest_dry_run_is_the_one_that_finished_last
+- F4b. Use db.run_label (created time) in place of finish_label in the Reviews candidate list.
+  * test_lists_ordered_by_finish_show_the_finish_time
 
 F4 after the lander ruling (2026-12-03): the finish time shows only with the created time, for a run that finished
 2 h or more after it was created; any other run keeps its created label.
 """
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
-from src import config, control
+from src import config
 from src.control import HOME, make_command_handler
 from src.local_time import local
 
@@ -34,7 +39,7 @@ def _run(db, tmp_path, run_id, status, created_h, updated_h=None, n=0, held=Fals
     db.update_run(run_id, status, **({"master_video_path": str(tmp_path / run_id / "m.mp4")} if video else {}))
     if held:
         (tmp_path / run_id / "release_report.json").write_text(json.dumps(FAIL), encoding="utf-8")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     created = (now - timedelta(hours=created_h)).isoformat()
     updated = (now - timedelta(hours=created_h if updated_h is None else updated_h)).isoformat()
     with db._conn() as conn:
@@ -103,7 +108,8 @@ def test_postreal_does_not_offer_a_held_run(db, tmp_path, monkeypatch):
             assert "Post this for real?" not in text
             assert buttons == [[{"text": "📄 Details", "callback_data": f"chist:{db.run_key(run_id)}"}], [HOME]]
         text, buttons = h(command, db.run_key(novideo))
-        assert "This run has no video to post." in text and not [c for c in _callbacks(buttons) if c.startswith(("promote:", "postnow:"))]
+        assert "This run has no video to post." in text
+        assert not [c for c in _callbacks(buttons) if c.startswith(("promote:", "postnow:"))]
         text, buttons = h(command, db.run_key(ok))
         assert "Post this for real?" in text and f"promote:{db.run_key(ok)}" in _callbacks(buttons)
     for row in buttons:

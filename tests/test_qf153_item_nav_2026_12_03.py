@@ -187,7 +187,7 @@ def test_a_neighbour_that_is_gone_says_so_and_shows_the_list(db, monkeypatch):
     assert n.view(db)["item"] is None and n._heading(a) in fake.messages[101]["text"]
 
 
-# ------------------------------------------------------------------ review S3-1: the list changed while the page was open
+# -------------------------- review S3-1: the list changed while the page was open
 def test_dismiss_returns_to_the_page_that_holds_the_item_when_it_closes(db, monkeypatch):
     """Opened on page 1 as item 5; a new Needs you item arrives (it is now item 6, on page 2); Dismiss lands on page 2,
     not on the page stored when it was opened."""

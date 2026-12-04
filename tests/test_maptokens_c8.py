@@ -4,15 +4,16 @@ maps16 merge review S3-2):
 - the map roles (brand_system.MAP_ROLES) are rows of the token table: role_sizes answers them, from one ladder that
   graphics reads (place_steps, site_steps, map_floored are the token table's map_steps / map_floored_px);
 - every word a registry map or route draws carries a map role and is one of its tokens on its frame (none open but the
-  listed exceptions, MAP_OFF_TOKEN_EXCEPTIONS, each with its reason);
+  size-specific relief-base and length-measure exceptions);
 - R8's drawn-plate keep-out covers the bare scale bar too: a bare bar's box grown by its figures' halo covers no border
   or coast (Aswan 16:9, 41-88 border/coast px under it at int6).
 
 Reverts are in docs/reviews/maptokens-c8-2026-12/README.md (each fails a test below)."""
 from __future__ import annotations
 
+import json
+import runpy
 import sys
-import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -25,25 +26,27 @@ from src import graphics
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Map draws off their role's tokens on the frame, each with its reason (proposed to the lander; listed in the README):
-# (site, role) -> reason.
-MAP_OFF_TOKEN_EXCEPTIONS: dict[tuple[str, str], str] = {
-    ("graphics:_place_name", "map_label"): (
-        "a neighbour's name drawn on the relief base, not on the frame: its base px is the map_label token "
-        "map_name_px x the base's scale over the close-up's zoom (_render_map: round(map_name_px * scale / zf)), so on "
-        "the frame at the close-up's rest it is the token (27 px on 9:16, 36 on 16:9, within the base's rounding); "
-        "the camera's zoom moves it through other sizes on the way in, as it moves the whole base"),
-    ("graphics:ink_box", "map_data"): (
-        "a measure, never drawn: scale_bar's length rule (a bar at least SCALE_LABEL_HOLD of its label's width) "
-        "measures the figures at SCALE_LABEL_PX 24, under the map_data token they are drawn at (27 on 9:16, 30 on "
-        "16:9). Measuring at the drawn token changes which bar lengths hold (a render change), so it is a follow-up "
-        "row, not taken in this round"),
-}
+JUDGE = ROOT / "docs" / "reviews" / "maptokens-c8-2026-12" / "offtoken.py"
 # the map surfaces' own sites (graphics functions that draw a map's or a route's words)
 MAP_SITES = ("relief_base", "country_", "home_plate_plates", "water_labels", "close_neighbours", "neighbour_plates",
              "_render_map", "render_route", "place_", "marker_label_lines", "label_plates_for", "with_region_line",
              "_scale_bar_plates", "scale_bar", "_home_plate", "_JoinedPlate", "_plan_thin", "_place_name",
              "_MaskPlate", "draw_plate", "ink_box", "<lambda>", "<listcomp>", "_italic_mask")
+
+
+def test_review_counts_match_the_corpus_and_registry_records():
+    evidence = json.loads(JUDGE.with_name("measurement-counts.json").read_text(encoding="utf-8"))
+    report = JUDGE.with_name("README.md").read_text(encoding="utf-8")
+    pixels = evidence["changed_rgb_pixels"]
+    assert len(pixels) == 82
+    same = sum(previous == 0 for previous, _ in pixels.values())
+    assert f"{same} identical and {len(pixels) - same} changed" in report
+    untagged = evidence["untagged_int6"].values()
+    draws = sum(n for n, _ in untagged)
+    lines = sum(n for _, n in untagged)
+    assert f"| Untagged | {draws} / {lines} | 0 / 0 |" in report
+    recorder = (ROOT / "src" / "font_engine.py").read_text(encoding="utf-8")
+    assert f"{draws} untagged draws" in recorder
 
 
 @pytest.mark.parametrize("canvas", ["tall", "wide"])
@@ -79,8 +82,7 @@ def test_map_floor_constants_are_the_token_tables():
     assert bs.MAP_PLATFORM_WIDTH == multi_format.PLATFORM_WIDTH
 
 
-def _map_draws(keys):
-    sys.path.insert(0, str(ROOT / "tests"))
+def _map_draws(keys, tmp_path):
     import surface_registry
     from src import font_engine
     got: dict[str, list[dict]] = {}
@@ -91,18 +93,19 @@ def _map_draws(keys):
         with font_engine.draw_records() as rows:
             go()
             got[key] = list(rows)
-    surface_registry.render_all(Path(tempfile.mkdtemp(prefix="maptokens_")), each=each)
+    surface_registry.render_all(tmp_path, each=each)
     return got
 
 
-def test_no_map_draw_is_off_its_role_token():
+def test_no_map_draw_is_off_its_role_token(tmp_path):
     """Every word the registry's maps and routes draw (on their 1080 x 1920 and 1920 x 1080 frames) carries a map
     role and is one of its tokens, but the listed exceptions, and every line's record carries its role and site.
     Revert: a map site tagged 'label' again (its 27/28 px name off the label tier 30), a map size between two tokens,
     or draw_run's run record without its role and site (font_engine._record_run_label)."""
     keys = {"graphics.render_map:tall", "graphics.render_map:wide", "graphics.render_route:tall",
             "graphics.render_route:wide"}
-    draws = _map_draws(keys)
+    draws = _map_draws(keys, tmp_path)
+    judge = runpy.run_path(str(JUDGE))
     assert set(draws) == keys
     # the judge's frame record: every line drawn carries its role and site, a run drawn through draw_run's glyph path
     # (the scale bar's figures) too (it was role None with no site: the registry's 188 "untagged" lines)
@@ -117,12 +120,76 @@ def test_no_map_draw_is_off_its_role_token():
             if not (r.get("site") or "").startswith("graphics:") or not site.startswith(MAP_SITES):
                 continue
             role = r.get("role") or "?"
-            if (r["site"], role) in MAP_OFF_TOKEN_EXCEPTIONS:
+            if judge["measure_only"](r, bs.CANVASES[canvas]):
                 continue
-            why = bs.token_problem(role, canvas, r["px"]) if role in bs.MAP_ROLES else f"{role} is not a map role"
+            if r["site"] == "graphics:_place_name" and role == "map_label":
+                why = judge["relief_name_issue"](r, *bs.CANVASES[canvas])
+            else:
+                why = bs.token_problem(role, canvas, r["px"]) if role in bs.MAP_ROLES else f"{role} is not a map role"
             if why:
                 off.append((key, r["site"], role, r["px"], r["text"][:30], why))
     assert not off, off[:12]
+
+
+@pytest.mark.parametrize(("canvas", "expected"), [("wide", 36), ("tall", 30)])
+def test_registered_region_qualifier_is_drawn_at_its_token(tmp_path, monkeypatch, canvas, expected):
+    # The tracked line is recorded as individual glyphs. Capture the plate for its full text and check its glyphs.
+    plates = []
+    real = graphics.plan_text
+
+    def plan(im, xy, text, font, *args, **kwargs):
+        plate = real(im, xy, text, font, *args, **kwargs)
+        if text == "APPROX. LOCATION":
+            plates.append((font.size, plate.box))
+        return plate
+
+    monkeypatch.setattr(graphics, "plan_text", plan)
+    key = f"graphics.render_map[approx]:{canvas}"
+    rows = _map_draws({key}, tmp_path)
+    assert set(rows) == {key} and plates
+    w, h = bs.CANVASES[canvas]
+    for px, (left, top, right, bottom) in plates:
+        assert px == expected and 0 <= left < right <= w and 0 <= top < bottom <= h
+    glyphs = {r["text"] for r in rows[key] if r["site"] == "graphics:<lambda>"
+              and r["role"] == "map_label" and r["px"] == expected}
+    assert set("APPROX.LOCATION") <= set("".join(glyphs))
+
+
+def test_frame_judge_counts_draws_and_distinct_lines_after_measures(tmp_path):
+    # mk and <listcomp> also draw the visible masthead. Check the same sites both on and off the validation frame.
+    def row(site, text, **extra):
+        return dict(role="label", px=31, text=text, canvas=[160, 80], site=site, **extra)
+
+    prefix = "one long line whose endings disagree after position 48 "
+    rows = [row("masthead:mk", prefix + "A"), row("masthead:mk", prefix + "A"),
+            row("masthead:<listcomp>", prefix + "A"), row("masthead:<listcomp>", prefix + "B"),
+            row("masthead:mk", "validation", masthead_validation=True),
+            row("masthead:<listcomp>", "validation", masthead_validation=True),
+            row("masthead:_light_full_lift", "validation"), row("graphics:ink_box", "measure"),
+            row("design_cards:_ink", "measure")]
+    records = tmp_path / "records.json"
+    records.write_text(json.dumps({"surfaces": {"registry|example:wide": rows}}), encoding="utf-8")
+    result = runpy.run_path(str(JUDGE))["judge"](ROOT, [records])
+    assert (result["draws"], result["unique_lines"]) == (9, 4)
+    assert (result["off_token_open"], result["off_token_open_lines"]) == (4, 2)
+    assert (result["measure_only_draws"], result["measure_only_lines"]) == (5, 2)
+
+
+def test_frame_judge_limits_both_map_exceptions_to_the_ruled_size(tmp_path):
+    # 1.5 base pixels per frame pixel at rest, e.g. a 3x relief base with 2x camera zoom.
+    def row(site, role, px):
+        return dict(site="graphics:" + site, role=role, text="map", px=px, canvas=[100, 50], relief_view_width=2880)
+
+    records = tmp_path / "records.json"
+    rows = [row("_place_name", "map_label", px) for px in (54, 53)]
+    rows.extend(row("ink_box", "map_data", px) for px in (24, 25, 30))
+    rows.append(dict(row("_place_name", "map_label", 36), token_role=("map_label", "wide", 1920, None)))
+    records.write_text(json.dumps({"surfaces": {"registry|example:wide": rows}}), encoding="utf-8")
+    result = runpy.run_path(str(JUDGE))["judge"](ROOT, [records])
+    assert result["exempt_measure_only"]["graphics:ink_box"]["n"] == 2
+    assert result["off_token_ruled"] == 1
+    assert {(r["site"], tuple(r["px"])) for r in result["open"]} == {
+        ("graphics:_place_name", (36, 53)), ("graphics:ink_box", (25,))}
 
 
 def _bars(w, h):
@@ -152,65 +219,137 @@ def test_bare_bar_keeps_its_halo_off_borders_and_coasts(size):
     assert got.layout.box != free.layout.box
 
 
-def test_bare_bar_keep_out_never_loses_a_bar():
-    """With every bare and every plate place on a border, the bar is never omitted: the ruled fallback is the place,
-    bare or on its plate, that covers the fewest border px (a tie keeps it bare: a plate hides the line it covers),
-    recorded as "fallback-..." with its px. Revert: the plate fallback alone (Odessa 9:16 went from a bare bar over
-    19 px to a plate hiding 21 px of border)."""
+def _two_bar_places(w, h, monkeypatch):
+    """A one-bar-wide column and no inward steps leave just its top and bottom positions."""
+    monkeypatch.setattr(graphics, "SCALE_CORNER_STEPS", 0)
+    bar = graphics.ScaleBar(graphics.ScaleUnit(200, "KM", 300), graphics.ScaleUnit(100, "MI", 241.4), 300, 111)
+    rel = graphics.scale_bar_box(bar, 0, 0, graphics.scale_label_font(w, h))
+    box = (200, 100, 200 + rel[2] - rel[0], 800)
+    return bar, box, rel
+
+
+@pytest.mark.parametrize("upper_pixels,corner,covered", [
+    (1, "fallback-plate-ul", 1), (2, "fallback-bare-ll", 2), (3, "fallback-bare-ll", 2),
+])
+def test_least_cover_compares_bare_halo_and_plate(upper_pixels, corner, covered, monkeypatch):
+    """Both fallbacks exist. The lower bare halo covers two pixels, its plate three.
+    The upper mark crosses the bar itself, leaving only a plate there. A tie stays bare."""
+    w, h = 1920, 1080
+    bar, box, rel = _two_bar_places(w, h, monkeypatch)
+    marks = np.zeros((h, w), bool)
+    bottom_top = int(box[3] - graphics.SCALE_MARK_PAD - (rel[3] - rel[1]))
+    marks[bottom_top, box[0] - 17:box[0] - 15] = True   # inside the 21 px halo, clear of ticks and figures
+    marks[bottom_top, box[0] - 26] = True               # inside only the wider plate
+    marks[round(box[1] - rel[1]), 250:250 + upper_pixels] = True
+    got = graphics.furniture_scale_bar([bar], w, h, [], soft=marks, box=box)
+    assert got is not None
+    assert (got.corner, got.soft, got.bar.plate) == (corner, covered, corner == "fallback-plate-ul")
+
+
+@pytest.mark.parametrize("mark,corner", [
+    ("none", "ul"), ("near figure", "plate-ul"), ("on bar", "home-ll"),
+])
+def test_bar_prefers_clear_off_home_then_clear_home_before_least_cover(mark, corner, monkeypatch):
+    """The clear lower bar is on home. Both an upper bare bar and an upper plate outrank it
+    when clear of the border. If the upper plate covers even one pixel, the lower bare bar wins."""
     w, h = 1080, 1920
-    soft = np.zeros((h, w), bool)
-    soft[::40, :] = True                                     # a border every 40 px: no bare place's halo is clear
-    got = graphics.furniture_scale_bar(_bars(w, h), w, h, [], soft=soft)
-    assert got is not None and got.corner.startswith("fallback-")
-    k = 1.0
-    bx = got.layout.box
-    g = graphics.scale_plate_grow(w)
-    fp = graphics.bare_footprint(bx, graphics.SCALE_LABEL_HALO_PX * k) if not got.bar.plate else (
-        bx[0] - g, bx[1] - g, bx[2] + g, bx[3] + g)
-    assert got.soft == int(soft[max(0, int(fp[1])):int(np.ceil(fp[3])), max(0, int(fp[0])):int(np.ceil(fp[2]))].sum())
-    # a plate never hides more line than the least bare place's halo lies over
-    plate_only = graphics.furniture_scale_bar(_bars(w, h), w, h, [], hard=soft, soft=None)
-    assert plate_only is not None
-    if got.bar.plate:
-        assert got.corner.startswith("fallback-plate") or got.corner.startswith("fallback-legend")
+    bar, box, rel = _two_bar_places(w, h, monkeypatch)
+    home = np.zeros((h, w), bool)
+    home[600:, :] = True
+    marks = np.zeros_like(home)
+    if mark == "near figure":
+        # Just outside the plate but inside the upper figure's halo + mark pad.
+        marks[box[1] + 5, int(box[2]) + 23] = True
+    elif mark == "on bar":
+        marks[round(box[1] - rel[1]), 250] = True
+    got = graphics.furniture_scale_bar([bar], w, h, [], soft=marks, home=home, box=box)
+    assert got is not None
+    assert (got.corner, got.bar.plate) == (corner, corner == "plate-ul")
+
+
+@pytest.mark.parametrize("upper_clear,island,corner,covered", [
+    (True, False, "plate-ul", 0),
+    (False, False, "home-plate-ll", 0),
+    (False, True, "fallback-plate-ul", 1),
+])
+def test_home_plate_precedes_border_cover_and_preserves_islands(upper_clear, island, corner, covered, monkeypatch):
+    w, h = 1080, 1920
+    bar, box, rel = _two_bar_places(w, h, monkeypatch)
+    home = np.zeros((h, w), bool)
+    home[600:, :] = True
+    land = np.ones_like(home)
+    if island:
+        land[600:, :] = False
+        land[730:770, 250:300] = True    # above the whole-feature floor, even within the home mask
+    marks = np.zeros_like(home)
+    bottom_top = round(box[3] - graphics.SCALE_MARK_PAD - (rel[3] - rel[1]))
+    marks[bottom_top + 5, int(box[2]) + 23] = True  # bare fails its mark pad, held plate covers no border
+    if upper_clear:
+        marks[box[1] + 5, int(box[2]) + 23] = True
     else:
-        assert got.corner.startswith("fallback-bare-")
+        marks[round(box[1] - rel[1]), 250] = True   # the only off-home plate covers a border pixel
+    got = graphics.furniture_scale_bar([bar], w, h, [], soft=marks, box=box,
+                                       whole=graphics.legend_keep_off(None, land), home=home)
+    assert got is not None and got.bar.plate
+    assert got.corner == corner
+    plate = graphics.scale_bar_plate(got.bar, got.layout.box, (w, h))
+    x0, y0, x1, y1 = plate.box
+    assert int(marks[int(y0):int(np.ceil(y1)), int(x0):int(np.ceil(x1))].sum()) == covered
+
+
+def test_route_passes_the_destination_fill_to_its_bar(tmp_path, monkeypatch):
+    import surface_registry
+
+    class ReachedBar(Exception):
+        pass
+
+    def inspect(bars, width, height, labels, *, hard, home=None):
+        assert home is not None and home.shape == hard.shape == (height, width)
+        assert home.any() and not home.all()
+        raise ReachedBar
+
+    monkeypatch.setattr(graphics, "furniture_scale_bar", inspect)
+    with pytest.raises(ReachedBar):
+        surface_registry.render_all(tmp_path,
+                                    each=lambda key, go: go() if key == "graphics.render_route:tall" else None)
 
 
 OBELISK = {"value": 138.0, "unit": "ft", "dimension": "length", "subject": "Unfinished obelisk", "approximate": True}
 ASWAN = "The obelisk would have stood between roughly 137 and 138 feet (41.75 to 42 m) tall."
 
 
-def test_the_wide_line_of_meaning_steps_only_to_label_tokens(tmp_path, monkeypatch):
-    """The 16:9 line of meaning's step under its band (captype F1, ruled to maptokens): only the label role's token
-    tiers on the wide canvas (34, the fallback tier 30), largest first, never a 1 px walk. With every size splitting the
-    landmark line, the sizes tried under the band are exactly the tokens under it. Revert: the 1 px walk
-    `range(f_mean.size - 1, g.f(SCALE_MEANING_NAMED_MIN_WIDE) - 1, -1)` (it tries 33, 32, 31)."""
-    import sys as _sys
+def test_map_roles_have_checked_palette_rows():
+    from src import brand
+    assert set(bs.MAP_ROLES) == {"map_label", "map_data"}
+    assert not hasattr(bs.MAP_ROLES, "values") and not hasattr(bs, "MAP_RULE")
+    for role, px, ink in (("map_label", 36, brand.BONE), ("map_data", 30, brand.SCALE_LINE)):
+        assert bs.token_problem(role, "wide", px, colour=ink) == ""
+        assert "colour" in bs.token_problem(role, "wide", px, colour=(1, 2, 3))
+    assert "colour" in bs.token_problem("map_label", "wide", 36, colour=brand.MAP_NAME)
 
-    from src import refusal
-    assert bs.role_sizes("label", "wide") == (34.0, 30.0)
-    assert graphics.SCALE_MEANING_NAMED_MIN_WIDE == bs.TYPE_FALLBACK["wide"]["label"] == bs.TYPE_FLOOR["wide"]["label"]
-    tried: list[int] = []
+
+def test_the_wide_line_of_meaning_steps_only_to_label_tokens(tmp_path, monkeypatch):
+    """An Aswan composition forced to the last step draws that line with its declared font."""
+    from src import font_engine, refusal
+    declared = "label.line_of_meaning"
+    assert bs.role_sizes("label", "wide") == (34.0,)
+    assert bs.token_problem("label", "wide", 30)
+    assert bs.token_problem("label", "wide", 30, declared=declared) == ""
+    assert bs.token_problem("label", "wide", 31, declared=declared)
+    tried = []
     real = graphics.get_font
 
-    def spy(name, size, *a, **k):
-        if _sys._getframe(1).f_code.co_name == "mean_rows_at":
-            tried.append(int(size))
-        return real(name, size, *a, **k)
+    def spy(name, size, *args, **kwargs):
+        if sys._getframe(1).f_code.co_name == "mean_rows_at":
+            tried.append((int(size), kwargs["role"]))
+        return real(name, size, *args, **kwargs)
+
     monkeypatch.setattr(graphics, "get_font", spy)
-    monkeypatch.setattr(graphics, "landmark_split", lambda rows_of, roles: 1)
+    monkeypatch.setattr(graphics, "landmark_split", lambda rows, roles: tried[-1][0] > 30)
     monkeypatch.setattr(graphics, "CLIP_SECONDS", 0.1)
     monkeypatch.setattr(graphics, "graded_frame", lambda *a, **k: None)
-    fact = dict(OBELISK)
     out = tmp_path / "graphics" / "graphic_scale.mp4"
-    with refusal.collecting(), graphics.poster_only():
-        try:
-            graphics.render_scale(fact, out, width=1920, height=1080, narration=ASWAN)
-        except Exception:  # noqa: BLE001  a refusal after the step (the forced split) is not this test's concern
-            pass
-    assert tried, "the 16:9 line of meaning was not set"
-    band = tried[0]
-    under = tried[1:]
-    assert under and under == [t for t in (34, 30) if t < band], (band, under)
-    assert band > 31, band       # the band sits over a non-token size, so a 1 px walk would try one (the revert bites)
+    with refusal.collecting(), graphics.poster_only(), font_engine.draw_records() as records:
+        graphics.render_scale(dict(OBELISK), out, width=1920, height=1080, narration=ASWAN)
+    assert tried == [(36, "label"), (34, "label"), (30, declared)]
+    assert any(r["role"] == declared and r["px"] == 30 and "Statue of Liberty" in r["text"] for r in records)

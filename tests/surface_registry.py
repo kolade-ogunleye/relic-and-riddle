@@ -611,6 +611,11 @@ def branches() -> dict[str, dict[str, Callable]]:
                                 "region": _on_world("map", _same_geo, {"lat": 38.3735, "lon": 34.7347,
                                                                        "label": "Derinkuyu", "region": "Cappadocia",
                                                                        "country": "Turkey", "approximate": False}),
+                                # maptokens MT2 (review S1-1): a region-fallback place (geo.is_region_fallback,
+                                # locate matched the topic's region): its area and "APPROX. LOCATION" under its name
+                                "approx": _on_world("map", _coast_geo, {"lat": 41.0, "lon": 35.0, "label": "Pontus",
+                                                                        "country": "Turkey", "approximate": True,
+                                                                        "matched": "region"}),
                                 # lane A cycle 3 (final): a home name set on two rows, 9:16 only
                                 "long_home": _only("tall", _on_world("map", _long_home_geo, {
                                     "lat": -49.35, "lon": 70.22, "label": "Port-aux-Francais",

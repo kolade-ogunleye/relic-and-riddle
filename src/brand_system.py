@@ -532,12 +532,9 @@ TYPE_FALLBACK: Mapping[str, Mapping[str, float]] = MappingProxyType({
                                                             "body": 34}.items()}),
     # wide display_xl 160 (round 7, was 150): the YouTube headline's one fallback tier holds its feed floor
     # (youtube_thumbnail.HERO_FLOOR: 12 px of cap at 168 px wide; 150 gave 11.3)
-    # wide label 30 (maptokens c8, lander ruling on captype F1: "the 16:9 step at 30 px, off its 34 px label tier, is
-    # ported into the token table"): the label role's one fallback tier on 16:9 is its feed floor (TYPE_FLOOR), the step
-    # a 16:9 line of meaning takes under its band where a landmark line would otherwise split off its figure
-    # (graphics._render_scale_wide; the drawn-figure gate's landmark-row rule)
-    "wide": MappingProxyType({"display_xl": 160, "display_l": 152, "display_m": 112, "body": 46, "credit": 22,
-                              "label": 30}),
+    # the 16:9 line of meaning's 30 px step is not a label tier here (maptokens MT2, review S3-6): it is declared for
+    # that one line (DECLARED_SIZES "label.line_of_meaning"), so no other 16:9 label is on-token at 30
+    "wide": MappingProxyType({"display_xl": 160, "display_l": 152, "display_m": 112, "body": 46, "credit": 22}),
 })
 # The figure role's one step ladder (reference display units; freeze SYS-D-1): a stated quantity drawn as a hero
 # figure takes the largest step its surface's measure holds, never a size fitted between steps. Its head is the tall
@@ -569,10 +566,7 @@ MAP_STEP_PX = 2               # design px: one step of a map label's ladder
 PLACE_MIN_PX = 28             # design px: the place labels' last step (the route's ROUTE_NAME_MIN_PX)
 MAP_DELIVERED_PX = 18         # px at the platform model's width (960) a map label is at least (maps16 round 2, J9)
 MAP_PLATFORM_WIDTH = 960      # multi_format.PLATFORM_WIDTH (the platform re-encode's width), held equal by a test
-MAP_ROLES: Mapping[str, str] = MappingProxyType({"map_label": "text", "map_data": "data"})   # role -> brand face role
-MAP_RULE = ("map roles (maptokens, freeze cycle 8): a map's word is one of its role's ladder tokens on its frame "
-            "(map_label: place.px x place.site_step down by MAP_STEP_PX to the place labels' last step, at least the "
-            "map floor, and the map floor; map_data: the data-label floor)")
+MAP_ROLES: tuple[str, ...] = ("map_label", "map_data")
 
 
 def map_floor_px(width: int, height: int, role: str = "map_label") -> int:
@@ -734,9 +728,7 @@ SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "graphics:_render_map": "A",
     "graphics:_render_scale_vertical": "A",
     "graphics:_render_scale_wide": "A",
-    # captype F1 (lander ruling "F1 CI", 2026-12-02): the 16:9 line of meaning's one step under its band. maptokens c8:
-    # ported: it takes the label role's token tiers under the band (34, then the wide fallback tier 30), never a 1 px
-    # walk; still a size site (its px is the tier it tries)
+    # captype F1: the 16:9 line of meaning tries the wide label token and then its own declared floor.
     "graphics:_render_scale_wide.mean_rows_at": "A",
     "graphics:_render_timeline_tall.measure": "A",
     "graphics:_render_timeline_tall.span_font": "A",
@@ -1255,6 +1247,9 @@ ROLE_COLOURS: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "label": ("BONE", "INK", "GOLD"),
     "data_label": ("BONE", "INK", "SCALE_LINE", "STONE_LT"),
     "credit": ("BONE", "INK", "STONE_LT"),
+    # MT2 restores the colour checks the words and scale figures had under label and data_label.
+    "map_label": ("BONE", "INK", "GOLD"),
+    "map_data": ("BONE", "INK", "SCALE_LINE", "STONE_LT"),
 })
 # Declared exceptions (a size off the tiers that is ruled and recorded where drawn): name -> (rule, canvas, lowest,
 # highest), px of the canvas class (the carousel's in its 1440 px, as TYPE). Only the caller naming it may use it.
@@ -1298,6 +1293,11 @@ DECLARED_SIZES: Mapping[str, tuple[str, str, float, float]] = MappingProxyType({
     # (5 raster rows). Measured and shown in docs/reviews/captype-c8-2026-12/round8 (README, stills at 320 px).
     "label.youtube_dim": ("the YouTube figure's dimension word: a thumbnail label step legible at 320 px wide", "wide",
                           44, 44),
+    # maptokens MT2 (review S3-6, the lander's ruling on captype F1): the 16:9 line of meaning's one step under its
+    # band, where a landmark line would split off its figure (graphics._render_scale_wide.mean_rows_at only): the 16:9
+    # label floor (TYPE_FLOOR), not a label tier for any other 16:9 label
+    "label.line_of_meaning": ("the 16:9 line of meaning's step under its band: the 16:9 label floor", "wide",
+                              TYPE_FLOOR["wide"]["label"], TYPE_FLOOR["wide"]["label"]),
     "masthead.youtube": ("SYS-B-5: the YouTube thumbnail's one masthead step (masthead.youtube_px), hook ratio held",
                          "wide", SYSTEM_TOKENS["masthead.youtube_px"], SYSTEM_TOKENS["masthead.youtube_px"]),
 })

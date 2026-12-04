@@ -183,11 +183,10 @@ def _record_draw(font, text: str, got) -> None:
         return
     asked = brand_font(font)   # a fallback face (QF-94) draws for the font its field asked for, and keeps its role
     role = getattr(font, "_rr_role", None) or getattr(asked, "_rr_role", None)
-    canvas, fill, site = _draw_context()
     row = {"text": text, "role": role[0] if role else (getattr(font, "_rr_tag", None) or getattr(asked, "_rr_tag", None)),
            "face": str(getattr(font, "_rr_family", "") or ""),
            "px": round(float(getattr(font, "size", 0) or 0), 2), "data_label": None,
-           "canvas": canvas, "fill": fill, "site": site, "token_role": tuple(role[:4]) if role else None}
+           **_draw_context(), "token_role": tuple(role[:4]) if role else None}
     try:
         if data_face(font) and unit_spaces(text):
             row["data_label"] = _data_label_space(font, text, got)
@@ -203,6 +202,7 @@ def _draw_context():
     a draw lands on the draw's own image), (w, h); the fill is that call's, an RGB(A) tuple or None; the site is the
     innermost src module frame ("module:function"). A record only, read from the stack while records are open."""
     canvas = fill = site = None
+    context = {}
     f = sys._getframe(2)
     while f is not None:
         code = f.f_code
@@ -216,8 +216,18 @@ def _draw_context():
         elif site is None and Path(code.co_filename).parent.name == "src" and Path(code.co_filename).stem not in (
                 "font_engine", "typography"):
             site = f"{Path(code.co_filename).stem}:{code.co_name}"
+        # A masthead planner can draw on either the output or a disposable palette-validation frame.
+        module = f.f_globals.get("__name__")
+        if module == "src.masthead" and code.co_name in ("palette_problems", "_light_full_lift"):
+            context["masthead_validation"] = True
+        # The camera crops this rectangle from the relief base to fill the output at rest. Its width lets the
+        # register check the base name's actual px against the close-up token, independently of its font.
+        if module == "src.graphics" and site == "graphics:_place_name" and code.co_name == "relief_base":
+            view = f.f_locals["final_view"]
+            if view is not None:
+                context["relief_view_width"] = view[2] - view[0]
         f = f.f_back
-    return canvas, fill, site
+    return {"canvas": canvas, "fill": fill, "site": site, **context}
 
 
 def _record_run_label(text: str, font, placed, raster_features) -> None:
@@ -237,15 +247,14 @@ def _record_run_label(text: str, font, placed, raster_features) -> None:
     box = font.getbbox("H")
     cap = float(box[3] - box[1]) or 1.0
     # maptokens c8 (the judge's frame record): the run's record carries its font's role, its canvas and its site as
-    # _record_draw's do (it was role None and no site or canvas: the registry's 378 "untagged" lines, the maps' scale
+    # _record_draw's do (it was role None and no site or canvas: the registry's 188 untagged draws, the maps' scale
     # bar figures drawn through draw_run's glyph path)
     asked = brand_font(font)
     role = getattr(font, "_rr_role", None) or getattr(asked, "_rr_role", None)
-    canvas, fill, site = _draw_context()
     rows.append({"text": text, "role": role[0] if role else (getattr(font, "_rr_tag", None) or
                                                              getattr(asked, "_rr_tag", None)),
                  "face": str(getattr(font, "_rr_family", "") or ""),
-                 "px": round(float(getattr(font, "size", 0) or 0), 2), "canvas": canvas, "fill": fill, "site": site,
+                 "px": round(float(getattr(font, "size", 0) or 0), 2), **_draw_context(),
                  "token_role": tuple(role[:4]) if role else None,
                  "data_label": {"text": text, "word_space_px": round(float(gap), 2), "cap_px": round(cap, 2),
                                 "word_space_cap": round(gap / cap, 3)}})

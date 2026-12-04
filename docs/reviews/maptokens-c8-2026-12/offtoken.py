@@ -24,7 +24,9 @@ is recorded as such. Nothing is posted, nothing is written outside a temporary f
 judge: each recorded draw against brand_system.token_problem on the canvas it lands on (canvas_of(w, h), width w; a
 role_font's own canvas and width where it carries one), its colour where the draw passed an RGB, and a data label's
 figure-to-unit word space (at most 0.5 cap). An off-token draw is RULED when its role's DEVIATIONS entry names the
-drawing module (the declared exception, with its ruling), else open. An untagged draw (no role) is counted apart."""
+drawing module (the declared exception, with its ruling), else open. MT2 records ruled measures separately and checks
+the size of a relief-base name at the recorded camera scale. Unique lines use (surface, full recorded text, px) across
+all sites, including the individual glyph records of tracked names. Untagged draws are counted apart."""
 from __future__ import annotations
 
 import json
@@ -36,7 +38,35 @@ from pathlib import Path
 
 # Round 8 (lander ruling on round 7): a site that rasterises type only to measure it, never composited, is exempt
 # and recorded (not counted off-token).
-MEASURE_ONLY = {"masthead:group_width": "measures the group's ink width on its own scratch, never composited"}
+MEASURE_ONLY = {
+    "masthead:group_width": "measures the group's ink width on a scratch mask",
+    "graphics:ink_box": "measures glyph bounds on a scratch mask",
+    "design_cards:_ink": "measures card text on a scratch mask",
+    "masthead:_light_full_lift": "derives the palette's light ink on the validation frame",
+}
+MASTHEAD_VALIDATION = {"masthead:mk", "masthead:<listcomp>"}
+
+
+def measure_only(row: dict, frame) -> str | None:
+    site = row.get("site")
+    if site == "graphics:ink_box" and row.get("role") == "map_data" and row["px"] != 24:
+        from src import brand_system as bs
+        if not frame or bs.token_problem("map_data", bs.canvas_of(*frame), row["px"], frame[0]):
+            return None  # normal map_data tokens and the ruled 24 px measure only
+    if site in MASTHEAD_VALIDATION and row.get("masthead_validation"):
+        return "plans type for the palette validation frame"
+    return MEASURE_ONLY.get(site)
+
+
+def relief_name_issue(row: dict, width: int, height: int) -> str:
+    """Compare the base font's pixels with the close-up token at the recorded camera scale."""
+    from src.graphics import map_name_px
+
+    view = row.get("relief_view_width")
+    if view is None:
+        return "relief-base draw missing its close-up geometry"
+    expected = round(map_name_px(width, height) * view / width)
+    return "" if row["px"] == expected else f"relief-base name at {row['px']} px, expected {expected} at this zoom"
 # Round 8 (lander ruling on round 7, "fix the counter"): a run surface's frame is its format's canvas. A Story frame
 # refused before its full canvas was drawn (Nazca frame 03) left a 1080-wide landscape graphic layer as the largest
 # image, and its tall credit (22, the tall credit fallback) was judged on that layer as a wide canvas.
@@ -139,7 +169,7 @@ def judge(tree: Path, files: list[Path]) -> dict:
     off_ruled: dict = defaultdict(list)
     colour_off: dict = defaultdict(list)
     untagged: dict = defaultdict(list)
-    exempt: Counter = Counter()
+    exempt: dict = defaultdict(list)
     space_off: list = []
     per_role: Counter = Counter()
     refused = {}
@@ -172,12 +202,13 @@ def judge(tree: Path, files: list[Path]) -> dict:
                 counts["draws"] += 1
                 role, site = r.get("role"), r.get("site") or "?"
                 if not role:
-                    untagged[site].append((key, r["text"][:40], r["px"], r.get("canvas")))
+                    untagged[site].append((key, r["text"], r["px"], r.get("canvas")))
                     continue
                 base = role.split(".", 1)[0]
                 per_role[base] += 1
-                if site in MEASURE_ONLY:
-                    exempt[site] += 1
+                reason = measure_only(r, r.get("canvas"))
+                if reason:
+                    exempt[(site, reason)].append((key, r["text"], r["px"]))
                     continue
                 tr = r.get("token_role")
                 if tr:
@@ -195,10 +226,21 @@ def judge(tree: Path, files: list[Path]) -> dict:
                     continue
                 else:
                     why = bs.token_problem(base, canvas, r["px"], width, None, declared)
+                base_name = site == "graphics:_place_name" and role == "map_label" and r.get("canvas")
+                if base_name:
+                    from src.graphics import map_name_px
+                    width, height = r["canvas"]
+                    why = relief_name_issue(r, width, height)
                 on = "frame" if not r.get("layer") or tuple(r["layer"]) == tuple(r["canvas"] or ()) else "layer"
                 row = {"on": on, "surface": key, "group": group, "site": site, "role": role, "px": r["px"], "canvas": r.get("canvas"),
-                       "class": canvas, "text": r["text"][:48], "why": why}
-                if why and tr:
+                       "class": canvas, "text": r["text"], "why": why}
+                if base_name and not why and bs.token_problem(base, canvas, r["px"], width):
+                    row["ruling"] = "camera-scaled relief-base name at the close-up token"
+                    off_ruled[(site, role)].append(row)
+                elif why and base in bs.MAP_ROLES:
+                    # A role font can pass its own token check at the wrong size for the camera.
+                    off_open[(site, role)].append(row)
+                elif why and tr:
                     # a role_font's font: check_type passed it at this very draw (getmask2 refuses otherwise), so its
                     # size is a tier or the declared exception it was asked under (DECLARED_SIZES; records made
                     # before round 7 carry no declared name)
@@ -215,7 +257,8 @@ def judge(tree: Path, files: list[Path]) -> dict:
                         off_open[(site, role)].append(row)
                 fill = r.get("fill")
                 if (not why and canvas and isinstance(fill, list) and len(fill) >= 3 and base not in LIBASS):
-                    cwhy = bs.token_problem(base, canvas, r["px"], width, tuple(fill[:3]), declared)
+                    cpx = map_name_px(width, height) if base_name else r["px"]
+                    cwhy = bs.token_problem(base, canvas, cpx, width, tuple(fill[:3]), declared)
                     if cwhy:
                         colour_off[(site, role)].append(dict(row, why=cwhy, fill=fill))
                 lab = r.get("data_label")
@@ -225,12 +268,25 @@ def judge(tree: Path, files: list[Path]) -> dict:
         return [{"site": s, "role": ro, "n": len(v), "lines": len({(x["surface"], x["text"], x["px"]) for x in v}),
                  "surfaces": len({x["surface"] for x in v}), "on": dict(Counter(x["on"] for x in v)), "px": sorted({x["px"] for x in v})[:8],
                  "classes": sorted({str(x["class"]) for x in v}), "why": v[0]["why"], "ruling": v[0].get("ruling"),
-                 "example": v[0]["surface"] + " " + repr(v[0]["text"])} for (s, ro), v in sorted(d.items(), key=lambda kv: -len(kv[1]))]
-    return {"draws": counts["draws"], "unjudged_layer": counts["unjudged_layer"], "per_role": dict(per_role),
+                 "example": v[0]["surface"] + " " + repr(v[0]["text"][:48])} for (s, ro), v in sorted(d.items(), key=lambda kv: -len(kv[1]))]
+    def unique_lines(d):
+        return len({(r["surface"], r["text"], r["px"]) for rows in d.values() for r in rows})
+    map_colours = Counter((r["surface"], r["site"], r["role"], tuple(r["fill"][:3]))
+                          for (_, role), rows in colour_off.items() if role in ("map_label", "map_data") for r in rows)
+    return {"draws": counts["draws"],
+            "unique_lines": len({(key, r["text"], r["px"]) for key, rows in merged.items() for r in rows}),
+            "unjudged_layer": counts["unjudged_layer"], "per_role": dict(per_role),
             "off_token_open": sum(len(v) for v in off_open.values()), "off_token_ruled": sum(len(v) for v in off_ruled.values()),
+            "off_token_open_lines": unique_lines(off_open), "off_token_ruled_lines": unique_lines(off_ruled),
             "colour_off": sum(len(v) for v in colour_off.values()), "untagged_draws": sum(len(v) for v in untagged.values()),
+            "colour_off_lines": unique_lines(colour_off),
+            "map_colours": [{"surface": key, "site": site, "role": role, "rgb": rgb, "n": n}
+                            for (key, site, role, rgb), n in sorted(map_colours.items())],
+            "untagged_lines": len({r[:3] for rows in untagged.values() for r in rows}),
             "word_space_over": len(space_off), "refused_surfaces": len(refused),
-            "exempt_measure_only": {s: {"n": n, "why": MEASURE_ONLY[s]} for s, n in exempt.items()},
+            "measure_only_draws": sum(len(v) for v in exempt.values()),
+            "measure_only_lines": len({line for rows in exempt.values() for line in rows}),
+            "exempt_measure_only": {s: {"n": len(v), "lines": len(set(v)), "why": reason} for (s, reason), v in exempt.items()},
             "open": summary(off_open), "ruled": summary(off_ruled), "colour": summary(colour_off),
             "untagged": [{"site": s, "n": len(v), "example": v[0]} for s, v in sorted(untagged.items(), key=lambda kv: -len(kv[1]))],
             "word_space": space_off[:20]}

@@ -1591,8 +1591,9 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
             problems = release_problems(report, dry_run=True, surface=FAILED)   # this screen offers no remedy (UI-01h)
             lines.append("• release gate: passed" if not problems else "• release gate: " + e("; ".join(problems[:3])))
         lines.append(f"• audience: {e(audience)}" if audience else "• audience: no numbers yet (collected after publishing)")
-        if r.get("status") == "simulated" and r.get("master_video_path") and not (report and problems):
-            # Not where its own release gate line failed: the page would contradict itself (QF-154 review, S3-2).
+        if _postable(r):
+            # Not where its own release gate line failed: the page would contradict itself (QF-154 review, S3-2);
+            # the same check as Reviews, the dashboard and Needs you (QF-155).
             # A finished dry run past the post-candidate window leaves Reviews; it is posted from here (QF-154).
             # The button opens the same confirmation as everywhere else (postreal asks, promote does it).
             lines += ["", "<b>Post for real</b>: a finished dry run. It asks you to confirm before anything is posted."]
@@ -1695,8 +1696,7 @@ def post_candidates(db: PipelineDatabase, hours: int = POST_CANDIDATE_HOURS, lim
     Newest by when they finished: a run re-rendered in place keeps its old created_at, and stopping at the first
     older row (the runs come in created_at order) hid it from Reviews and the dashboard (QF-154 review, S2-2)."""
     since = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
-    recent = [r for r in db.list_recent_runs(limit=80)
-              if r.get("status") == "simulated" and r.get("master_video_path") and _stamp(r) >= since]
+    recent = [r for r in db.list_recent_runs(limit=80) if _stamp(r) >= since and _postable(r)]
     return sorted(recent, key=_stamp, reverse=True)[:limit]
 
 
@@ -1709,8 +1709,9 @@ def stopped_after_render(db: PipelineDatabase, hours: int = RERENDER_HOURS) -> L
     video was made, failed or timed out, newest first. None of them can be approved: below the bar is below
     the bar; their Needs-you item and their Details say why (QF-154)."""
     since = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
-    return [r for r in db.list_recent_runs(limit=80)
-            if r.get("status") in STOPPED and r.get("master_video_path") and _stamp(r) >= since]
+    stopped = [r for r in db.list_recent_runs(limit=80)
+               if r.get("status") in STOPPED and r.get("master_video_path") and _stamp(r) >= since]
+    return sorted(stopped, key=_stamp, reverse=True)   # newest by when it stopped: "Newest" opens it (QF-155)
 
 
 def _held_by_release_gate(r: Dict[str, Any]) -> bool:
@@ -1721,14 +1722,23 @@ def _held_by_release_gate(r: Dict[str, Any]) -> bool:
     return bool(report and release_problems(report, dry_run=True, surface=FAILED))
 
 
+def _postable(r: Dict[str, Any]) -> bool:
+    """Whether Post for real is offered for this run: a finished dry run (simulated) with its video, whose own
+    release-gate line did not fail. One check for Reviews, the dashboard, Needs you and History, so no surface
+    offers what another withholds (QF-155). promote_run still runs the live gate itself."""
+    return bool(r.get("status") == "simulated" and r.get("master_video_path") and not _held_by_release_gate(r))
+
+
 def earlier_dry_runs(db: PipelineDatabase, listed: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """The finished dry runs 📚 Review history lists that Reviews does not list as post candidates (`listed`), newest
-    first: past the window, beyond the cap of three, or on a Reviews page that lists reviews instead. Each one's
-    History page keeps Post for real. One rule, so no finished render is in neither list (QF-154)."""
+    first by when they finished: past the window, beyond the cap of three, on a Reviews page that lists reviews
+    instead, or held by their own release gate. History keeps Post for real on the page of each one that is
+    _postable. One rule, so no finished render is in neither list (QF-154)."""
     shown = {r["run_id"] for r in listed}
     _, approved = history_runs(db)
-    return [r for r in approved
-            if r.get("status") == "simulated" and r.get("master_video_path") and r["run_id"] not in shown]
+    earlier = [r for r in approved
+               if r.get("status") == "simulated" and r.get("master_video_path") and r["run_id"] not in shown]
+    return sorted(earlier, key=_stamp, reverse=True)   # "Newest" opens the one that finished last (QF-155)
 
 
 def _in_needs_you(db: PipelineDatabase, runs: List[Dict[str, Any]]) -> bool:
@@ -1767,10 +1777,17 @@ def reviews_pointers(db: PipelineDatabase, listed: List[Dict[str, Any]]) -> Tupl
                          "callback_data": f"chist:{db.run_key(stopped[0]['run_id'])}"}])
     earlier = earlier_dry_runs(db, listed)
     if earlier:
-        n = len(earlier)
-        lines += ["", f"{n} earlier dry run{'s' if n != 1 else ''} · in 📚 History",
-                  "<i>Not listed here as post candidates; Post for real is on each one's page.</i>"] + _capped(db, earlier)
-        buttons.append([{"text": "🚀 Newest dry run", "callback_data": f"chist:{db.run_key(earlier[0]['run_id'])}"}])
+        # "finished", not "earlier": a dry run of the last two days is listed here too when Reviews lists reviews
+        # instead, or when its release gate held it (QF-155)
+        n, held = len(earlier), sum(1 for r in earlier if not _postable(r))
+        where = ("Post for real is on each one's page" if not held else
+                 f"Post for real is on each one's page, except the {held} held by the release gate" if held < n else
+                 "the release gate held " + ("it: its page says why" if n == 1 else "them: their pages say why"))
+        lines += ["", f"{n} finished dry run{'s' if n != 1 else ''} · in 📚 History",
+                  f"<i>Not listed here as post candidates; {where}.</i>"] + _capped(db, earlier)
+        newest = earlier[0]
+        buttons.append([{"text": ("🚀" if _postable(newest) else "📄") + " Newest dry run",
+                         "callback_data": f"chist:{db.run_key(newest['run_id'])}"}])
     return lines, buttons
 
 

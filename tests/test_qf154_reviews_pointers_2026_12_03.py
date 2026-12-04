@@ -71,7 +71,7 @@ def test_a_run_blocked_at_the_release_gate_is_pointed_to_with_its_details_and_no
     # no open Needs-you item for either (handled, or never posted): the line does not send you to an empty panel
     assert "⛔ 2 blocked at the release gate · their Details say why" in lines
     labels = [ln for ln in lines if ln.startswith("  • ")]
-    assert labels == [f"  • {html.escape(db.run_label(r))}" for r in ("run_g2", "run_g1")] and "earlier dry run" not in text
+    assert labels == [f"  • {html.escape(db.run_label(r))}" for r in ("run_g2", "run_g1")] and "finished dry run" not in text
     assert buttons == [[{"text": "⛔ Newest blocked run", "callback_data": f"chist:{db.run_key('run_g2')}"}],
                        [HISTORY_BUTTON], [HOME]]
     notifications.post(db, notifications.NEEDS, "fail:run_g1", "Test run failed", run="run_g1")
@@ -103,7 +103,7 @@ def test_old_dry_runs_are_pointed_to_history(db, tmp_path, monkeypatch):
     _old_dry(db, tmp_path, "run_d2", hours=60, n=1)
     text, buttons = h("creviews", "")
     lines = text.split("\n")
-    assert lines[0] == EMPTY and "2 earlier dry runs · in 📚 History" in lines and "⛔" not in text
+    assert lines[0] == EMPTY and "2 finished dry runs · in 📚 History" in lines and "⛔" not in text
     labels = [ln for ln in lines if ln.startswith("  • ")]
     assert labels == [f"  • {html.escape(db.run_label(r))}" for r in ("run_d2", "run_d1")]   # newest first
     assert buttons == [[{"text": "🚀 Newest dry run", "callback_data": f"chist:{db.run_key('run_d2')}"}],
@@ -112,7 +112,7 @@ def test_old_dry_runs_are_pointed_to_history(db, tmp_path, monkeypatch):
     _old_dry(db, tmp_path, "run_new", hours=3, n=2)
     text, more = h("creviews", "")
     assert "Post candidates" in text and html.escape(db.run_label("run_new")) in text.split("\n")[2]
-    assert "2 earlier dry runs · in 📚 History" in text.split("\n")
+    assert "2 finished dry runs · in 📚 History" in text.split("\n")
     assert f"chist:{db.run_key('run_d2')}" in _callbacks(more)
 
 
@@ -122,7 +122,7 @@ def test_both_pointers_together(db, tmp_path, monkeypatch):
     _blocked(db, tmp_path, "run_g", hours=1, n=1)
     text, buttons = h("creviews", "")
     lines = text.split("\n")
-    assert lines.index("⛔ 1 blocked at the release gate · their Details say why") < lines.index("1 earlier dry run · in 📚 History")
+    assert lines.index("⛔ 1 blocked at the release gate · their Details say why") < lines.index("1 finished dry run · in 📚 History")
     assert _callbacks(buttons) == [f"chist:{db.run_key('run_g')}", f"chist:{db.run_key('run_d1')}", "chistory:", HOME["callback_data"]]
     assert all(len(b["text"]) <= 28 and len(b["callback_data"].encode()) <= 64 for row in buttons for b in row)
 
@@ -133,7 +133,7 @@ def test_the_dry_run_list_is_capped_at_three_then_and_n_more(db, tmp_path, monke
         _old_dry(db, tmp_path, f"run_d{i}", hours=50 + i, n=i)
     text, buttons = h("creviews", "")
     lines = text.split("\n")
-    assert "6 earlier dry runs · in 📚 History" in lines
+    assert "6 finished dry runs · in 📚 History" in lines
     labels = [ln for ln in lines if ln.startswith("  • ")]
     assert labels[:3] == [f"  • {html.escape(db.run_label(f'run_d{i}'))}" for i in range(3)]
     assert labels[3:] == ["  • and 3 more"]
@@ -169,7 +169,7 @@ def test_a_dry_run_rerendered_in_place_is_a_candidate_and_none_is_in_neither_lis
     assert [r["run_id"] for r in control.post_candidates(db)] == ["run_A"]
     text, buttons = h("creviews", "")
     assert "Post candidates" in text and html.escape(db.run_label("run_A")) in text.split("\n")[2]
-    assert "1 earlier dry run · in 📚 History" in text.split("\n")
+    assert "1 finished dry run · in 📚 History" in text.split("\n")
     assert _callbacks(buttons)[:2] == [f"postreal:{db.run_key('run_A')}", f"chist:{db.run_key('run_B')}"]
 
 
@@ -181,7 +181,7 @@ def test_a_fourth_candidate_trails_the_list_as_an_earlier_dry_run(db, tmp_path, 
     lines = text.split("\n")
     assert [ln for ln in lines if ln[:2] in ("1.", "2.", "3.", "4.")] == [
         f"{n}. {html.escape(db.run_label(f'run_c{n - 1}'))}" for n in (1, 2, 3)]          # the cap of three stays
-    assert "1 earlier dry run · in 📚 History" in lines and f"  • {html.escape(db.run_label('run_c3'))}" in lines
+    assert "1 finished dry run · in 📚 History" in lines and f"  • {html.escape(db.run_label('run_c3'))}" in lines
     assert f"chist:{db.run_key('run_c3')}" in _callbacks(buttons)
 
 
@@ -221,7 +221,7 @@ def test_the_pointers_trail_a_non_empty_reviews_list(db, tmp_path, monkeypatch):
     text, buttons = h("creviews", "")
     lines = text.split("\n")
     assert lines[0].startswith("🎬 <b>Reviews waiting</b> · 1")
-    assert "⛔ 1 blocked at the release gate · their Details say why" in lines and "1 earlier dry run · in 📚 History" in lines
+    assert "⛔ 1 blocked at the release gate · their Details say why" in lines and "1 finished dry run · in 📚 History" in lines
     assert _callbacks(buttons) == [f"resend:{db.run_key('run_wait')}", f"chist:{db.run_key('run_g')}",
                                    f"chist:{db.run_key('run_new')}", "chistory:", HOME["callback_data"]]
     assert not [cb for cb in _callbacks(buttons) if cb.split(":")[0] in ("approve", "promote", "postnow", "simpub")]

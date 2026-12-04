@@ -27,6 +27,7 @@ from typing import Any, Callable, Dict, List, Optional, Set
 import requests
 
 from .local_time import show as show_time
+from .telegram_images import topic_ref as photo_topic_ref
 from . import config
 from .config import (
     APPROVAL_TIMEOUT_SECONDS,
@@ -71,7 +72,7 @@ LEGACY_ACTIONS_NS = "alert-actions"   # an earlier-chat notice's buttons by "<ch
 # Item actions whose handler says whether it was done (notifications.Outcome); a reply that does not say is not done.
 SAY_THEIR_OUTCOME = {"upd", "rerender", "carredraw", "carspace", "carexpire"}
 PLAIN_TOASTS = {"", "Working", "Request checked", "Request received", "Updated", "Working; you can keep using the bot"}
-PANEL_ACTIONS = {"ccar", "reviewpick", "pickbump", "pickdrop", "cideas", "cpropose", "ccov", "cmusic", "cdisc", "cprop", "cstat", "cimages", "caccounts", "imagepick", "imagehelp", "review", "mkeep", "mnext", "mdel", "mcancel", "mreview", "musicmenu", "mfmenu", "mlibrary", "chelp"}
+PANEL_ACTIONS = {"ccar", "reviewpick", "pickbump", "pickdrop", "cideas", "cpropose", "ccov", "cmusic", "cdisc", "cprop", "cstat", "cimages", "caccounts", "imagepick", "imagehelp", "review", "filmlist", "mkeep", "mnext", "mdel", "mcancel", "mreview", "musicmenu", "mfmenu", "mlibrary", "chelp"}
 # Cards removed before acting (their own Cancel/Skip/Next buttons).
 DELETE_FIRST = {"tskip"}
 # Decision buttons: disabled before acting so a second tap can't repeat the decision.
@@ -5621,7 +5622,8 @@ class TelegramApprovalBot:
                         else:
                             state = wizard.answer(chat_id, user_id, target.partition(':')[2], expected_id=target.partition(':')[0], expected_stage='licence')
                         if state.get('stage') == 'complete':
-                            self.show_navigation_panel(msg_id, 'Image saved. Review the set before use.', [[{'text': '🖼 Review the set', 'callback_data': f"review:{state['topic']}"}], [{'text': '← Topic pictures', 'callback_data': f"imagehelp:{state['topic']}"}], [DONE_BUTTON]])
+                            ref = photo_topic_ref(state['topic'])
+                            self.show_navigation_panel(msg_id, 'Image saved. Review the set before use.', [[{'text': '🖼 Review the set', 'callback_data': f"review:{ref}"}], [{'text': '← Topic pictures', 'callback_data': f"imagehelp:{ref}"}], [DONE_BUTTON]])
                         else:
                             self.show_upload(state)
                     self._answer_callback(cq['id'], 'Updated')
@@ -5881,7 +5883,7 @@ class TelegramApprovalBot:
                     try:
                         state = wizard.answer(chat, user, text)
                         if state['stage'] == 'complete':
-                            self.show_navigation_panel(state['message_id'], 'Image saved. Review the set before use.', [[{'text': 'Review set', 'callback_data': f"review:{state['topic']}"}], [DONE_BUTTON]])
+                            self.show_navigation_panel(state['message_id'], 'Image saved. Review the set before use.', [[{'text': 'Review set', 'callback_data': f"review:{photo_topic_ref(state['topic'])}"}], [DONE_BUTTON]])
                         else:
                             self.show_upload(state)
                     except ValueError as exc:
@@ -5899,7 +5901,7 @@ class TelegramApprovalBot:
                 ref, rights = parse_caption(image_caption.partition(' ')[2])
                 content = self.download_image(image_item)
                 topic_id = add_image(self.db, config.ASSETS_DIR, ref, rights, content, msg.get('from', {}).get('id'))
-                self._upload_reply(msg, f'🖼 Image saved for <code>{html.escape(topic_id)}</code>. The set needs human review.', buttons=[[{'text': 'Review set', 'callback_data': f'review:{ref}'}], [DONE_BUTTON]], record_alert=False, group="studio")
+                self._upload_reply(msg, f'🖼 Image saved for <code>{html.escape(topic_id)}</code>. The set needs human review.', buttons=[[{'text': 'Review set', 'callback_data': f'review:{photo_topic_ref(topic_id)}'}], [DONE_BUTTON]], record_alert=False, group="studio")
             except Exception as exc:
                 message = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
                 self._upload_reply(msg, f'⚠️ Image upload failed: {html.escape(message)}', buttons=[[DONE_BUTTON]], record_alert=False, group="studio")
@@ -5967,7 +5969,7 @@ class TelegramApprovalBot:
                         from .control import _resolve_topic_dir
                         topic_dir = _resolve_topic_dir(topic_ref, config.ASSETS_DIR, db=self.db)
                         from .telegram_images import topic_for
-                        topic_for(self.db, topic_dir.name)
+                        topic_for(self.db, photo_topic_ref(topic_dir.name))
                         footage_dir = topic_dir / 'footage'
                         footage_dir.mkdir(parents=True, exist_ok=True)
                         dest = footage_dir / 'curated_footage.mp4'

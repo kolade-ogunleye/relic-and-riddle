@@ -22,11 +22,11 @@ GROUPS = {
         ("ideas", "Topic ideas · research · waiting · unesco"),
     ],
     "Pictures and media": [
-        ("photos", "Photo sets · 4 · 4 fetch · 4 review · 4 keep 2 7 · 4 unkeep 2 · 4 drop 1 5 · 4 upload"),
+        ("photos", "Photo sets · 4 · 4 fetch · 4 review · 4 upload · [Use the sheet to keep or drop photos.]"),
         ("covers", "Preview a video's cover and profile-grid tile · 4"),
         ("music", "Documentary music · find · review · library"),
-        ("footage", "Archive film and your clips · 4 · 4 find · 4 use 1 2 · 4 drop 3 · [4: the topic's archive film, waiting and in use; "
-                    "find: search the Internet Archive and Europeana for openly licensed film; to upload your own, send the clip "
+        ("footage", "Archive film and your clips · 4 · 4 find · [Open the topic’s film sheet to check the source and licence, "
+                    "then copy and send a Use or Drop choice. Find searches the Internet Archive and Europeana. To upload your own, send the clip "
                     "with the caption /footage 4 | source: URL | licence: CC BY 4.0 | licence_url: URL, up to 20 MB]"),
     ],
     "Diagnostics": [
@@ -46,6 +46,7 @@ GROUPS = {
 # Telegram's own first command (sent when the chat is opened) is the Dashboard. No other aliases: the older
 # names were removed on 2026-10-25 (operator: no retired command should still be mentioned or half-work).
 ALIASES = {"start": "dashboard"}
+PHOTO_VERBS = {"fetch": "fetchimages", "review": "review", "keep": "keep", "drop": "drop", "unkeep": "unkeep", "upload": "upload"}
 
 
 def menu():
@@ -114,13 +115,12 @@ def normalise_command(command, args):
     elif command == "posts" and first in ("now", "move", "cancel", "retry") and rest:
         return "postsdo", f"{first} {rest}"      # rest: the episode's number on Posting
     elif command == "photos":
-        verbs = {"fetch": "fetchimages", "review": "review", "keep": "keep", "drop": "drop", "unkeep": "unkeep", "upload": "upload"}
         if not words:
             return "images", ""
-        if first in verbs:  # /photos review 4
-            return verbs[first], rest
-        if len(words) > 1 and words[1].lower() in verbs:  # /photos 4 review · /photos 4 keep 2 7
-            return verbs[words[1].lower()], " ".join([words[0]] + words[2:]) if words[1].lower() in ("keep", "drop", "unkeep") else words[0]
+        if first in PHOTO_VERBS:  # /photos review 4
+            return PHOTO_VERBS[first], rest
+        if len(words) > 1 and words[1].lower() in PHOTO_VERBS:  # /photos 4 review · /photos 4 keep 2 7
+            return PHOTO_VERBS[words[1].lower()], " ".join([words[0]] + words[2:]) if words[1].lower() in ("keep", "drop", "unkeep") else words[0]
         return "image", words[0]
     elif command == "ideas":
         if first in ("research", "waiting", "unesco"):

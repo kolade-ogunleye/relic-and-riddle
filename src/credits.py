@@ -15,8 +15,12 @@ licences (CC BY) are credited in the post caption.
 import datetime
 import hashlib
 import json
+import logging
 import re
+import time
 import unicodedata
+import zipfile
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -414,7 +418,6 @@ def find_page_ids(run_dir: Path, records: list, lookup) -> int:
                  if url in wanted and isinstance(page, int) and not isinstance(page, bool) and page > 0}
     except (OSError, ValueError, RuntimeError, LookupError, TypeError, AttributeError) as exc:
         # a shorter link is a saving, never a new way for a run to fail (requests' errors are OSErrors)
-        import logging
         logging.getLogger(__name__).warning("Credits: the photos' page ids could not be looked up (%s); the credits "
                                             "keep their full links.", exc)
         return 0
@@ -1280,8 +1283,12 @@ def normalize(text: str) -> str:
     return "".join(ch for ch in text if not unicodedata.combining(ch)).replace("_", " ").lower()
 
 
-def load_credits(topic_dir: Path) -> Dict[str, Any]:
-    """Returns {"reviewed": bool, "images": [...]}, dropping entries whose file was deleted."""
+def _present_images(topic_dir, images):
+    return [row for row in images if row.get("file") and (topic_dir / row["file"]).is_file()]
+
+
+def load_credits(topic_dir: Path, *, include_missing: bool = False) -> Dict[str, Any]:
+    """The host's photo credits. Editors retain temporarily missing rows when writing the ledger back."""
     from . import host_state
     path = topic_dir / CREDITS_FILE
     if not host_state.exists(path):
@@ -1289,7 +1296,9 @@ def load_credits(topic_dir: Path) -> Dict[str, Any]:
     data = pool_record(path)   # this host's copy of a pool's record (QF-111), else the shipped one
     if isinstance(data, list):  # legacy format
         data = {"reviewed": False, "images": data}
-    data["images"] = [c for c in data.get("images", []) if (topic_dir / c.get("file", "")).exists()]
+    data["images"] = data.get("images", [])
+    if not include_missing:
+        data["images"] = _present_images(topic_dir, data["images"])
     return data
 
 
@@ -1501,55 +1510,178 @@ def approve_set(topic_dir: Path, min_images: int) -> str:
     return f"Approved {len(credits['images'])} images for {topic_dir.name}." + note
 
 
-def drop_images(topic_dir: Path, numbers: List[int]) -> str:
-    """Deletes images by their contact-sheet number (1-based) and marks the set unreviewed."""
-    credits = load_credits(topic_dir)
-    images = credits["images"]
-    shown = sheet_order(topic_dir, images)  # the numbering on the contact sheet
-    bad = [n for n in numbers if not 1 <= n <= len(shown)]
-    if bad or not numbers:
+PHOTO_UNDO_MINUTES = 10
+STALE_PHOTOS = "These photos changed. Open the current set."
+PHOTO_SIDECARS = (".source", ".quality.json", ".presentation.json", ".lineage.json")
+
+
+class StalePhotoSelection(ValueError):
+    pass
+
+
+def _photo_path(topic_dir: Path, name: str) -> Path:
+    path = topic_dir / name
+    if (path.name != name or path.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"}
+            or path.is_symlink() or path.resolve().parent != topic_dir.resolve()
+            or name.lower() in {CONTACT_SHEET, "contact_sheet.png"}):
+        raise ValueError("Invalid photo file in this set.")
+    return path
+
+
+def _photo_files(topic_dir, name):
+    """The pool image, its preserved source, and its quality, presentation and lineage records."""
+    photo = _photo_path(topic_dir, name)
+    yield photo
+    for suffix in PHOTO_SIDECARS:
+        path = photo.with_name(name + suffix)
+        if path.is_symlink():
+            raise ValueError("Invalid photo sidecar in this set.")
+        yield path
+
+
+def _photo_selection(topic_dir: Path, numbers: list[int], revision: str):
+    from .telegram_images import review_digest
+    credits = load_credits(topic_dir, include_missing=True)
+    shown = sheet_order(topic_dir, _present_images(topic_dir, credits["images"]))
+    if not revision or revision != review_digest(topic_dir, shown):
+        raise StalePhotoSelection(STALE_PHOTOS)
+    if not numbers or any(not 1 <= n <= len(shown) for n in numbers):
         raise ValueError(f"Numbers must be between 1 and {len(shown)}.")
-    doomed = {shown[n - 1]["file"] for n in set(numbers)}
-    for f in doomed:
-        (topic_dir / f).unlink(missing_ok=True)
-    # Remembered as rejected, so a later refill never fetches the same photo again.
-    credits["rejected_by_review"] = credits.get("rejected_by_review", []) + [
-        {**im, "vision_review": {"reason": "dropped by the operator", "kept": False}}
-        for im in images if im["file"] in doomed]
-    images[:] = [im for im in images if im["file"] not in doomed]
-    # Taking photos out of an approved set leaves it approved (nothing new needs a look); it unapproved the
-    # set, so a regeneration after a /drop stopped on "not reviewed" (production 2026-10-25). Too few left
-    # for a video still needs a fresh decision.
-    # "Too few" is counted as the video counts (image_review.readiness, 2026-10-28): photos not yet checked
-    # still count, as they are screened before a run; context shots beyond the couple a video uses do not.
-    from .image_review import readiness, readiness_text
-    r = readiness(images, bool(credits.get("reviewed")))
-    still_approved = r["ready"] or r["pending"]
-    credits["reviewed"] = still_approved
-    save_credits(topic_dir, credits)
-    if images:
+    files = [_photo_path(topic_dir, row["file"]) for row in shown]
+    if len(set(files)) != len(files):
+        raise ValueError("Two tiles refer to the same file. Check the photo set before editing.")
+    return credits, {files[n - 1].name for n in numbers}
+
+
+def _pool_fingerprint(topic_dir, credits):
+    """Restore approval on Undo only when the surviving photos and their review are still the same."""
+    records = [(row, [(p.name, sha256_file(p)) for p in _photo_files(topic_dir, row["file"]) if p.is_file()])
+               for row in _present_images(topic_dir, credits["images"])]
+    return hashlib.sha256(json.dumps([credits.get("reviewed"), records], sort_keys=True).encode()).hexdigest()
+
+
+def available_photo_drops(credits):
+    now = time.time()
+    return list(dict.fromkeys(row["operator_drop"] for row in credits.get("rejected_by_review", [])
+                              if row.get("operator_drop") and row.get("undo_until", 0) > now))
+
+
+def _refresh_photo_sheet(topic_dir, images):
+    """Keep the local review sheet current. A drawing failure still leaves a receipt and its Undo."""
+    try:
         write_contact_sheet(topic_dir, images)
-    return (f"Removed {len(set(numbers))}; {len(images)} images remain in {topic_dir.name}"
-            + ("; the set stays approved." if still_approved else
-               f" ({readiness_text(images)})." if images else "."))
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Could not refresh the contact sheet in %s: %s", topic_dir, exc)
+        return " Reopen the set to rebuild its contact sheet."
+    return ""
 
 
-def keep_images(topic_dir: Path, numbers: List[int], keep: bool = True) -> str:
-    """Marks photos, by their contact-sheet number, as kept by you: a context or unchecked photo you want in
-    the video anyway (src/image_review.py tiers). `keep=False` takes the mark off again."""
-    credits = load_credits(topic_dir)
+def drop_images(topic_dir: Path, numbers: list[int], revision: str) -> str:
+    """Retain the selected files and their original credit entries before committing the removal."""
+    from .image_review import readiness, readiness_text
+    credits, chosen = _photo_selection(topic_dir, numbers, revision)
+    removed = [(i, row) for i, row in enumerate(credits["images"]) if row.get("file") in chosen]
+    was_reviewed = bool(credits.get("reviewed"))
+    credits["images"] = [row for row in credits["images"] if row.get("file") not in chosen]
+    images = _present_images(topic_dir, credits["images"])
+    r = readiness(images, was_reviewed)
+    credits["reviewed"] = r["ready"] or r["pending"]
+    now = time.time()
+    until = now + PHOTO_UNDO_MINUTES * 60
+    credits.setdefault("rejected_by_review", []).extend(
+        {**row, "operator_drop": revision, "undo_until": until,
+         "vision_review": {"reason": "dropped by the operator", "kept": False}}
+        for _, row in removed)
+
+    for old in topic_dir.glob(".photo-drop-*.zip"):
+        if (re.fullmatch(r"\.photo-drop-[0-9a-f]{32}\.zip", old.name)
+                and old.stat().st_mtime <= now - PHOTO_UNDO_MINUTES * 60):
+            old.unlink()
+    archive = topic_dir / f".photo-drop-{revision}.zip"
+    staged = archive.with_suffix(".tmp")
+    files = [p for name in chosen for p in _photo_files(topic_dir, name) if p.name == name or p.is_file()]
+    try:
+        with zipfile.ZipFile(staged, "w", strict_timestamps=False) as saved:
+            for path in files:
+                saved.write(path, path.name)
+            saved.writestr("receipt.json", json.dumps({
+                "until": until, "removed": removed, "reviewed": was_reviewed,
+                "remaining": _pool_fingerprint(topic_dir, credits),
+            }))
+        staged.replace(archive)
+    finally:
+        staged.unlink(missing_ok=True)
+    save_credits(topic_dir, credits)
+    try:
+        for path in files:
+            path.unlink(missing_ok=True)
+    except OSError:
+        undo_photo_drop(topic_dir, revision)
+        raise
+    count = len(chosen)
+    result = f"Removed {count} photo{'s' if count != 1 else ''}. {len(images)} remain."
+    if credits["reviewed"]:
+        result += " The set stays approved."
+    elif images:
+        result += " " + readiness_text(images) + "."
+    return result + _refresh_photo_sheet(topic_dir, images)
+
+
+def undo_photo_drop(topic_dir: Path, revision: str) -> str:
+    credits = load_credits(topic_dir, include_missing=True)
+    rejected = credits.get("rejected_by_review", [])
+    if not re.fullmatch(r"[0-9a-f]{32}", revision) or not any(row.get("operator_drop") == revision for row in rejected):
+        return "This drop has already been undone or is unavailable."
+    archive = topic_dir / f".photo-drop-{revision}.zip"
+    if not archive.is_file():
+        return "The Undo window for this drop has ended."
+    with zipfile.ZipFile(archive) as saved, ExitStack() as rollback:
+        receipt = json.loads(saved.read("receipt.json"))
+        if time.time() >= receipt["until"]:
+            return "The Undo window for this drop has ended."
+        still_reviewed = receipt["reviewed"] and _pool_fingerprint(topic_dir, credits) == receipt["remaining"]
+        active = {topic_dir / row["file"] for row in credits["images"] if row.get("file")}
+        files = [p for _, row in receipt["removed"] for p in _photo_files(topic_dir, row["file"])]
+        archived = set(saved.namelist())
+        for path in files:
+            if path in active or (path.exists() and
+                                  (path.name not in archived or path.read_bytes() != saved.read(path.name))):
+                return "A new photo uses the same filename. The current set and the dropped photo are preserved."
+        for path in files:
+            if path.name in archived and not path.exists():
+                # If an interrupted Undo already put a file back, the check above verifies its bytes.
+                staged = archive.with_suffix(".restore.tmp")
+                try:
+                    staged.write_bytes(saved.read(path.name))
+                    staged.replace(path)
+                    rollback.callback(path.unlink, missing_ok=True)
+                finally:
+                    staged.unlink(missing_ok=True)
+        for index, row in receipt["removed"]:
+            credits["images"].insert(index, row)
+        credits["rejected_by_review"] = [row for row in rejected if row.get("operator_drop") != revision]
+        credits["reviewed"] = bool(still_reviewed)
+        credits["photo_edit"] = revision  # restoring the same bytes never re-arms the original copied Drop
+        save_credits(topic_dir, credits)
+        rollback.pop_all()
+    archive.unlink()
+    count = len(receipt["removed"])
+    return (f"Restored {count} photo{'s' if count != 1 else ''} to the set."
+            + _refresh_photo_sheet(topic_dir, _present_images(topic_dir, credits["images"])))
+
+
+def keep_images(topic_dir: Path, numbers: list[int], revision: str, keep: bool = True) -> str:
+    """Change the keep mark of the selected assets from one numbered sheet."""
+    credits, chosen = _photo_selection(topic_dir, numbers, revision)
     images = credits["images"]
-    shown = sheet_order(topic_dir, images)
-    bad = [n for n in numbers if not 1 <= n <= len(shown)]
-    if bad or not numbers:
-        raise ValueError(f"Numbers must be between 1 and {len(shown)}.")
-    chosen = {shown[n - 1]["file"] for n in set(numbers)}
     for im in images:
-        if im["file"] in chosen:
+        if im.get("file") in chosen:
             if keep:
                 im["operator_keep"] = True
             else:
                 im.pop("operator_keep", None)
+    credits["photo_edit"] = revision
     save_credits(topic_dir, credits)
-    write_contact_sheet(topic_dir, images)
-    return f"{'Kept' if keep else 'No longer kept'}: {len(chosen)} photo(s) in {topic_dir.name}."
+    count = len(chosen)
+    return (f"{'Kept' if keep else 'Cleared the keep mark on'} {count} photo{'s' if count != 1 else ''}."
+            + _refresh_photo_sheet(topic_dir, _present_images(topic_dir, images)))

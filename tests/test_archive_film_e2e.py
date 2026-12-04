@@ -39,7 +39,8 @@ def test_an_approved_film_is_cut_whole_passes_the_rights_check_and_is_credited(t
     monkeypatch.setattr(config, "ASSETS_DIR", tmp_path)
     _pending(tmp_path, "pompeii")
     assert footage.get_curated_footage("pompeii", tmp_path / "run")[0] == []          # pending is never used
-    archive_film.decide(tmp_path, "pompeii", [1], use=True)
+    stamp = archive_film.revision("pompeii", archive_film.pending_list(tmp_path, "pompeii"))
+    archive_film.decide(tmp_path, "pompeii", [(1, archive_film.choice_tag(stamp, 1, True))], use=True)
     clips, credits = footage.get_curated_footage("pompeii", tmp_path / "run")
     assert len(clips) == 1 and footage.probe(clips[0])["width"] == 1080 and footage.probe(clips[0])["height"] == 1920
     rec = credits[0]
@@ -54,7 +55,8 @@ def test_a_cc_by_film_needs_its_creator_named_to_pass(tmp_path, monkeypatch):
     rec = json.loads(clip.with_suffix(".json").read_text(encoding="utf-8"))
     rec.update(license="CC BY 4.0", license_url="https://creativecommons.org/licenses/by/4.0/", attribution_required=True)
     clip.with_suffix(".json").write_text(json.dumps(rec), encoding="utf-8")
-    archive_film.decide(tmp_path, "pompeii", [1], use=True)
+    stamp = archive_film.revision("pompeii", archive_film.pending_list(tmp_path, "pompeii"))
+    archive_film.decide(tmp_path, "pompeii", [(1, archive_film.choice_tag(stamp, 1, True))], use=True)
     _, credits = footage.get_curated_footage("pompeii", tmp_path / "run")
     assert rights_evidence_ok(credits[0]) and credits[0]["artist"] == "AV Geeks"
     assert "AV Geeks (CC BY 4.0) via the Internet Archive" in footage.credit_line(credits)
@@ -98,8 +100,11 @@ def test_typed_footage_commands_and_the_find_button_reach_the_handler(db, tmp_pa
     _typed(bot, f"/footage {n}", handler, 301)
     _typed(bot, f"/footage {n} find", handler, 302)
     _tap(bot, f"filmfind:{n}", handler, update_id=2)
-    _typed(bot, f"/footage {n} use 1", handler, 303)
-    assert [c for c in seen if c[0].startswith("film")] == [("filmlist", n), ("filmfind", n), ("filmfind", n), ("filmuse", f"{n} 1")]
+    choice = next(b["copy_text"]["text"] for _, data in calls if data.get("reply_markup")
+                  for row in json.loads(data["reply_markup"])["inline_keyboard"] for b in row if b["text"] == "Copy Use 1")
+    _typed(bot, choice, handler, 303)
+    assert [c for c in seen if c[0].startswith("film")] == [
+        ("filmlist", n), ("filmfind", n), ("filmfind", n), ("filmuse", f"{topic['id']} 1 {choice.split()[-1]}")]
     texts = " ".join(str(d.get("text") or d.get("caption") or "") for _, d in calls)
     assert "Archive film" in texts and "Waiting for you" in texts and "✅ In use: Pompeii And Vesuvius" in texts
     assert (tmp_path / topic["id"] / "footage" / "PompeiiAndVesuvius.mp4").exists()   # approved into the topic's footage

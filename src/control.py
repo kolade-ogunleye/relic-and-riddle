@@ -21,9 +21,12 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import requests
 
 from .config import ASSETS_DIR, CLAUDE_MONTHLY_BUDGET_USD, MEDIA_MONTHLY_BUDGET_USD, HEALTHCHECK_PING_URL, MIN_SCENE_IMAGES, is_configured
-from .credits import CONTACT_SHEET, CREDITS_FILE, approve_set, drop_images, load_credits, save_credits, write_contact_sheet
+from .credits import (CONTACT_SHEET, CREDITS_FILE, PHOTO_UNDO_MINUTES, STALE_PHOTOS, StalePhotoSelection,
+                      approve_set, available_photo_drops, drop_images, keep_images, load_credits, save_credits,
+                      undo_photo_drop, write_contact_sheet)
 from .db import PipelineDatabase
 from . import config
+from .telegram_images import numbered_topic, topic_ref
 from .topic_store import serialized
 
 
@@ -221,35 +224,27 @@ STATUS_WORDS = {
 
 def _fetched_sets(assets_dir: Path) -> List[Path]:
     root = assets_dir.resolve()
-    return sorted(d for d in assets_dir.iterdir() if d.is_dir() and d.resolve().parent == root
+    return sorted(d for d in assets_dir.iterdir() if d.is_dir() and d.resolve() == root / d.name
                   and host_state.exists(d / CREDITS_FILE)) if assets_dir.is_dir() else []   # QF-111
 
 
 def _resolve_topic_dir(ref: str, assets_dir: Path, db: Optional[PipelineDatabase] = None) -> Path:
     """Resolve only a single known folder inside the canonical asset root."""
-    from pathlib import PureWindowsPath
     ref = ref.strip()
-    if not ref or ref in (".", "..") or any(c in ref for c in "/\\:") or PureWindowsPath(ref).drive:
+    if ref.isdecimal():
+        _, topic = numbered_topic(db.list_all_topics() if db else [], ref)
+        ref = topic["id"]
+    elif ref.startswith("~"):
+        matches = [d for d in _fetched_sets(assets_dir) if topic_ref(d.name) == ref]
+        if len(matches) != 1:
+            raise ValueError("No unique fetched image set; open /photos")
+        return matches[0]
+    if not ref or ref in (".", "..") or any(c in ref for c in "/\\:"):
         raise ValueError("Use a topic number or ID from /photos")
-    if db is not None and ref.isdigit():
-        topics = db.list_all_topics()
-        if not 1 <= int(ref) <= len(topics):
-            raise ValueError("Unknown topic number")
-        ref = topics[int(ref)-1]["id"]
-        candidate = assets_dir / ref
-        if candidate.resolve().parent != assets_dir.resolve() or not host_state.exists(candidate / CREDITS_FILE):
-            raise ValueError("This topic has no fetched images; open /photos to fetch or upload")
-        return candidate
-    matches = [d for d in _fetched_sets(assets_dir) if d.name.lower() == ref.lower()
-               or (not ref.isdigit() and d.name.split("_",1)[-1] == ref)]
-    if db is None and ref.isdigit():
-        matches = [d for d in _fetched_sets(assets_dir) if d.name.split("_")[0] in (ref, f"{int(ref):02d}")]
-        if not matches:
-            sets = _fetched_sets(assets_dir)
-            matches = sets[int(ref)-1:int(ref)] if int(ref)>0 else []
-    if len(matches) != 1:
-        raise ValueError("No unique fetched image set; open /photos")
-    return matches[0]
+    candidate = (assets_dir / ref).resolve()
+    if candidate != assets_dir.resolve() / ref or not host_state.exists(candidate / CREDITS_FILE):
+        raise ValueError("This topic has no fetched images; open /photos to fetch or upload")
+    return candidate
 
 
 @serialized
@@ -354,32 +349,18 @@ def _added_topic_notes(db: PipelineDatabase, topic_id: str) -> str:
 
 def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = None) -> str:
     review, short, approved = [], [], 0
-    all_topics = db.list_all_topics() if db else []
-    topic_order = {t["id"]: i for i, t in enumerate(all_topics, 1)}
-    topic_titles = {t["id"]: t.get("title", "") for t in all_topics}
-
-    def _set_sort_key(d: Path) -> tuple:
-        parts = d.name.split("_", 1)
-        if len(parts) > 1 and parts[0].isdigit():
-            return (0, int(parts[0]), d.name)
-        if d.name in topic_order:
-            return (0, topic_order[d.name], d.name)
-        return (1, 999999, d.name)
-
-    sets = sorted(_fetched_sets(assets_dir), key=_set_sort_key)
+    topics = {t["id"]: (i, t["title"]) for i, t in enumerate(db.list_all_topics() if db else [], 1)}
+    sets = sorted(_fetched_sets(assets_dir), key=lambda d: topics.get(d.name, (len(topics) + 1,))[0])
 
     for d in sets:
         cr = load_credits(d)
         n = len(cr["images"])
-        parts = d.name.split("_", 1)
-        if len(parts) > 1 and parts[0].isdigit():
-            label = f"{parts[0]} — {html.escape(parts[1].replace('_', ' '))} ({n})"
-        elif d.name in topic_order:
-            rank = topic_order[d.name]
-            title = topic_titles.get(d.name) or d.name.replace("_", " ")
-            label = f"{rank}. {html.escape(title)} · {n} photo{'s' if n != 1 else ''}"   # its name, not its id
+        if d.name in topics:
+            serial, title = topics[d.name]
+            label = f"#{serial} · {html.escape(title)}"
         else:
-            label = f"{html.escape(d.name.replace('_', ' '))} ({n})"
+            label = f"Unlisted set · <code>{html.escape(d.name)}</code>"
+        label += f" · {n} photo{'s' if n != 1 else ''}"
         # Counted as the video counts (image_review.readiness): an approved set of 2 Topic + 4 Context showed
         # as approved here and failed at run start (production 2026-10-28).
         r = readiness(cr["images"], bool(cr["reviewed"]))
@@ -459,10 +440,9 @@ def review_caption(topic_dir: Path, ref_hint: Optional[str] = None, title: Optio
     status_tag = (" (approved)" if r["ready"] or r["pending"] else " (approved, short for a video)") if cr.get("reviewed") else ""
     name = title or topic_dir.name.replace("_", " ").capitalize()   # the topic's title, not its folder id
     lines = [f"🖼 <b>{html.escape(name)}</b> · {len(images)} photos{status_tag}"]
-    drop_ref = ref_hint if ref_hint else (topic_dir.name.split('_')[0] if topic_dir.name.split('_')[0].isdigit() else topic_dir.name)
-    # First, so the 1,024-character photo caption never cuts it off; the Copy buttons fill the topic in.
-    lines.append(f"<i>Edit with the numbers on the sheet: /photos {html.escape(drop_ref)} drop &lt;numbers&gt; · "
-                 f"/photos {html.escape(drop_ref)} keep &lt;numbers&gt;</i>")
+    drop_ref = ref_hint or topic_ref(topic_dir.name)
+    lines.append(f"<i>Copy an edit command and add the tile numbers. Change keep to unkeep to clear a mark. "
+                 f"Reopen the sheet with /photos {html.escape(drop_ref)} review.</i>")
     counts: Dict[str, int] = {}
     for c in images:
         counts[tier(c)] = counts.get(tier(c), 0) + 1
@@ -478,8 +458,7 @@ def review_caption(topic_dir: Path, ref_hint: Optional[str] = None, title: Optio
     lines.append(("Ready for a video: " if r["usable"] >= MIN_SCENE_IMAGES else f"Short for a video (need {MIN_SCENE_IMAGES}): ")
                  + html.escape(readiness_text(images)) + ".")
     lines.append("Stories and the carousel use Topic and Kept photos only.")
-    lines.append("Unchecked photos are looked at before a run; Weak ones are never used "
-                 "(<code>/photos N keep</code> puts one in anyway).")
+    lines.append("Unchecked photos are looked at before a run. Use Keep to include a Weak photo.")
 
     def _int(v):
         try:
@@ -2354,7 +2333,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if topic_id == busy:
                 return "🔄 In production"
             try:
-                td = _resolve_topic_dir(topic_id, assets_dir, db=db)
+                td = _resolve_topic_dir(topic_ref(topic_id), assets_dir, db=db)
                 if td.exists():
                     cr = load_credits(td)
                     imgs = cr.get("images", [])
@@ -2466,23 +2445,33 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         return "\n".join(lines), rows + pager("qpage:", page, pages) + [[{"text": "💡 Ideas", "callback_data": "cideas:"}], [HOME]]
 
     """run_actions: button actions on a run, e.g. {"pubok": fn(run_id) -> reply, "pubno": ..., "resend": ...}."""
+    def set_title(topic_dir: Path) -> str:
+        serial, topic = numbered_topic(db.list_all_topics(), topic_ref(topic_dir.name))
+        return f"#{serial} · {topic['title']}" if topic else topic_dir.name
+
+    def photo_undo_button(ref, revision):
+        return {"text": "Undo drop", "callback_data": f"photoundo:{ref}@{revision}"}
+
     def send_sheet(topic_dir: Path) -> bool:
         if send_photo is None:
             return False
-        key = topic_dir.name
-        serial = str({t["id"]: i for i, t in enumerate(db.list_all_topics(), 1)}.get(topic_dir.name, topic_dir.name))
-        caption = review_caption(topic_dir, ref_hint=serial, title=(db.get_topic_by_id(topic_dir.name) or {}).get("title"))
-        write_contact_sheet(topic_dir, load_credits(topic_dir)["images"])
         from .telegram_images import review_digest
-        key += "@" + review_digest(topic_dir)
-        # Edit right from the sheet (copy the command with this topic filled in, add the numbers), or go
-        # up one level: the topic's images (fetch, upload, review) or another topic.
-        return send_photo(topic_dir / CONTACT_SHEET, caption,
-                          [[{"text": "✅ Approve", "callback_data": f"imgok:{key}"},
-                            {"text": "← Topic pictures", "callback_data": f"imgcancel:{key}"}],
-                           [{"text": "📎 Copy drop command", "copy_text": {"text": f"/photos {serial} drop "}},
-                            {"text": "📎 Copy keep command", "copy_text": {"text": f"/photos {serial} keep "}}],
-                           [{"text": "🖼 Other topics", "callback_data": "reviewpick:0"}]])
+        ref = topic_ref(topic_dir.name)
+        revision = review_digest(topic_dir)
+        credits = load_credits(topic_dir)
+        caption = review_caption(topic_dir, ref_hint=ref, title=set_title(topic_dir))
+        write_contact_sheet(topic_dir, credits["images"])
+        if revision != review_digest(topic_dir):
+            raise StalePhotoSelection(STALE_PHOTOS)
+        key = f"{ref}@{revision}"
+        buttons = [[{"text": "✅ Approve", "callback_data": f"imgok:{key}"},
+                    {"text": "← Topic pictures", "callback_data": f"imgcancel:{key}"}],
+                   [{"text": "📎 Copy drop command", "copy_text": {"text": f"/photos {ref} drop @{revision} "}},
+                    {"text": "📎 Copy keep command", "copy_text": {"text": f"/photos {ref} keep @{revision} "}}]]
+        undos = available_photo_drops(credits)
+        if undos:
+            buttons.append([photo_undo_button(ref, undos[-1])])
+        return send_photo(topic_dir / CONTACT_SHEET, caption, [*buttons, [{"text": "🖼 Other topics", "callback_data": "reviewpick:0"}], [HOME]])
 
     def match_topic(topics, ref):
         """A topic by its /queue number or id (the single-topic commands' own rule)."""
@@ -2530,8 +2519,6 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         return "\n".join(lines)
 
     def handle(command: str, args: str) -> str:
-        from .telegram_commands import normalise_command
-        command, args = normalise_command(command, args)  # aliases and subcommands (2026-10-25 overhaul)
         if command == "runstop":
             run_id = db.resolve_run(args)
             return ("⏹ <b>Cancel this run after its current stage?</b>\n\n"
@@ -3171,8 +3158,14 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     "<i>Instrumental tracks for historical documentaries. Find them, listen, then approve; nothing new is approved on its own.</i>")
             if command == "mfmenu":
                 return f"🎵 <b>Find music</b>\n\nChoose a documentary mood. Fetches up to {config.MUSIC_FETCH_PER_MOOD} new CC0/CC BY tracks per mood; no paid generation. Each one waits for your review.", [[job_button(db, f"mfetch:{mood}", mood.title(), f"⏳ Fetching {mood}… · Jobs")] for mood in music.MOODS] + [[job_button(db, "mfetch:all", "All moods", "⏳ Fetching all moods… · Jobs")], [{"text": "← Music", "callback_data": "musicmenu:"}], [HOME]]
-            return text, [[{"text": "🔎 Find tracks", "callback_data": "mfmenu:"}, {"text": f"🎧 Review ({len(pending)})" if pending else "🎧 Review", "callback_data": "mreview:"}],
-                          [{"text": "📚 Approved tracks", "callback_data": "mlibrary:0"}], [HOME]]
+            buttons = [[{"text": "🔎 Find tracks", "callback_data": "mfmenu:"}, {"text": f"🎧 Review ({len(pending)})" if pending else "🎧 Review", "callback_data": "mreview:"}],
+                       [{"text": "📚 Approved tracks", "callback_data": "mlibrary:0"}]]
+            removed = music.latest_track_removal()
+            if removed:
+                token, title = removed
+                text += f"\n\nLast removed · {html.escape(title)}"
+                buttons.append([{"text": "Undo last removal", "callback_data": f"mreview:undo {token}"}])
+            return text, buttons + [[HOME]]
         if command == "mlibrary":
             from . import music
             tracks = [t for t in music.load_library() if t.get("reviewed")]
@@ -3215,8 +3208,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             shown = list(enumerate(topics, 1))[page * 8:page * 8 + 8]
             # Full titles wrap in the message; the buttons carry only the numbers.
             lines = ["🖼 <b>Photo sets</b>" + (f" · page {page + 1} of {pages}" if pages > 1 else ""), ""]
-            lines += [f"<b>{i}.</b> {html.escape(t['title'])}" for i, t in shown]
-            numbers = [{"text": str(i), "callback_data": f"imagehelp:{t['id']}"} for i, t in shown]
+            lines += [f"<b>#{i}</b> · {html.escape(t['title'])}" for i, t in shown]
+            numbers = [{"text": str(i), "callback_data": f"imagehelp:{topic_ref(t['id'])}"} for i, t in shown]
             nav = [[{**b, "callback_data": "imagepick:" + str(int(b["callback_data"].rpartition(":")[2]) * 8)} for b in row]
                    for row in pager("imagepick:", page, pages)]
             return "\n".join(lines), [row for row in (numbers[:4], numbers[4:]) if row] + nav + [[HOME]]
@@ -3225,12 +3218,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return handle("imagepick", "")
             from .telegram_images import topic_for
             topic = topic_for(db, args)
-            args = topic["id"]
+            args = topic_ref(topic["id"])
             summary = ""
             t_dir = _resolve_topic_dir(args, assets_dir, db=db)
             if host_state.exists(t_dir / "credits.json"):  # where the set stands (operator, 2026-10-25)
-                summary = "\n\n" + "\n".join(review_caption(t_dir, title=(db.get_topic_by_id(t_dir.name) or {}).get("title")).split("\n")[2:]).strip()
-            return (f"🖼 <b>{html.escape(topic['title'])}</b>{summary}\n\nFetch licensed photos, upload your own with guided prompts, or review this set. New images need human review.",
+                summary = "\n\n" + "\n".join(review_caption(t_dir, title=topic["title"]).split("\n")[2:]).strip()
+            return (f"🖼 <b>#{topic['serial']} · {html.escape(topic['title'])}</b>{summary}\n\nFetch licensed photos, upload your own with guided prompts, or review this set. New images need human review.",
                     [[job_button(db, f"fetchimages:{args}", "🔎 Fetch more"), {"text": "📎 Upload my image", "callback_data": f"upload:{args}"}],
                      [{"text": "🖼 Review the set", "callback_data": f"review:{args}"}], [HOME]])
         if command == "fetchimages":
@@ -3238,6 +3231,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return handle("imagepick", "")
             from .telegram_images import fetch_images
             topic_id, count = fetch_images(db, assets_dir, args)
+            args = topic_ref(topic_id)
             name = (db.get_topic_by_id(topic_id) or {}).get("title") or topic_id.replace("_", " ")   # its name, not its id
             return (f"🖼 <b>Photos fetched</b>\n{count} eligible photo{'s' if count != 1 else ''} for "
                     f"<b>{html.escape(name)}</b>; review {'it' if count == 1 else 'them'} before a video uses "
@@ -3265,11 +3259,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             # Every topic with fetched images, paged, each marked approved / needs review / too few images
             # (the picker used to stop at the first five queued topics, which hid the rest).
             topics = db.list_all_topics()
-            serial = {t["id"]: i for i, t in enumerate(topics, 1)}
             sets = []
-            for t in topics:
+            for serial, t in enumerate(topics, 1):
                 try:
-                    td = _resolve_topic_dir(t["id"], assets_dir, db=db)
+                    td = _resolve_topic_dir(topic_ref(t["id"]), assets_dir, db=db)
                     cr = load_credits(td)
                 except Exception:
                     continue
@@ -3278,7 +3271,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     r = readiness(cr["images"], bool(cr.get("reviewed")))  # the video's count (2026-10-28)
                     mark = ("✅" if r["ready"] or r["pending"] else "⛔" if cr.get("reviewed") or count < MIN_SCENE_IMAGES
                             else "⚠️")
-                    sets.append((serial[t["id"]], t["title"], count, mark))
+                    sets.append((serial, t, count, mark))
             back = [[{"text": "← Pictures", "callback_data": "cimages:"}], [HOME]]
             if not sets:
                 return "🖼 <b>Photo sets</b>\n\nNo topic has fetched photos yet. Open Pictures to fetch or upload some.", back
@@ -3288,8 +3281,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             counts = {m: sum(1 for s in sets if s[3] == m) for m in ("✅", "⚠️", "⛔")}
             text = ("🖼 <b>Photo sets</b>" + (f" · page {page + 1} of {pages}" if pages > 1 else "")
                     + f"\n✅ approved {counts['✅']} · ⚠️ needs your review {counts['⚠️']} · ⛔ too few a video can use (need {MIN_SCENE_IMAGES}) {counts['⛔']}\n\n"
-                    + "\n".join(f"<b>{n}.</b> {mark} {html.escape(title)} · {count} images" for n, title, count, mark in shown))
-            numbers = [{"text": str(n), "callback_data": f"review:{n}"} for n, _, _, _ in shown]
+                    + "\n".join(f"{mark} <b>#{n}</b> · {html.escape(t['title'])} · {count} images" for n, t, count, mark in shown))
+            numbers = [{"text": str(n), "callback_data": f"review:{topic_ref(t['id'])}"} for n, t, _, _ in shown]
             return text, [row for row in (numbers[:4], numbers[4:]) if row] + pager("reviewpick:", page, pages) + back
         if command == "review":
             ref = args.strip()
@@ -3302,47 +3295,46 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             topic_dir = _resolve_topic_dir(ref, assets_dir, db=db)
             if send_sheet(topic_dir):
                 return ""
-            return review_caption(topic_dir, ref_hint=args.strip(), title=(db.get_topic_by_id(topic_dir.name) or {}).get("title"))
-        if command == "drop":
+            return review_caption(topic_dir, title=set_title(topic_dir))
+        if command in ("drop", "keep", "unkeep"):
             parts = args.split()
-            if not parts or len(parts) < 2 or not all(n.isdigit() for n in parts[1:]):
-                example_num = "1"
-                try:
-                    nxt = db.get_next_topic()
-                    if nxt:
-                        all_t = db.list_all_topics()
-                        example_num = str({t["id"]: i for i, t in enumerate(all_t, 1)}.get(nxt["id"], 1))
-                except Exception:
-                    pass
-                return (f"🗑 <b>Remove photos from a set</b>\n\nSend the topic number, then the image numbers "
-                        f"shown on its sheet: <code>/photos {example_num} drop 2 5</code>\n\n"
-                        "<i>Easiest from the sheet itself: it has a Copy button for this.</i>",
+            revision = parts[1][1:] if len(parts) >= 2 and parts[1].startswith("@") else ""
+            nums = parts[2:] if revision else parts[1:]
+            if not nums or not all(n.isdecimal() for n in nums):
+                title = "Remove photos from a set" if command == "drop" else "Keep photos for the video"
+                return (f"<b>{title}</b>\n\nOpen the numbered sheet, copy the edit command, and add the tile numbers.",
                         [[{"text": "🖼 Photo sets", "callback_data": "imagepick:0"}], [HOME]])
-            ref, nums = parts[0], parts[1:]
-            topic_dir = _resolve_topic_dir(ref, assets_dir, db=db)
-            msg = drop_images(topic_dir, [int(n) for n in nums])
-            if load_credits(topic_dir)["images"]:
-                send_sheet(topic_dir)
-            return html.escape(msg)
-        if command in ("keep", "unkeep"):
-            parts = args.split()
-            if len(parts) < 2 or not all(n.isdigit() for n in parts[1:]):
-                return (f"📌 <b>Keep photos for the video</b>\n\nSend the topic number, then the photo numbers on its "
-                        f"sheet: <code>/photos 4 {command} 2 7</code>. A kept photo is used even if the check rated it "
-                        "Context or Unchecked; <code>/photos 4 unkeep 2</code> takes the mark off.",
-                        [[{"text": "🖼 Photo sets", "callback_data": "imagepick:0"}], [HOME]])
-            from .credits import keep_images
             topic_dir = _resolve_topic_dir(parts[0], assets_dir, db=db)
-            msg = keep_images(topic_dir, [int(n) for n in parts[1:]], keep=command == "keep")
-            send_sheet(topic_dir)
-            return html.escape(msg)
+            ref = topic_ref(topic_dir.name)
+            back = [[{"text": "Open current set", "callback_data": f"review:{ref}"}], [HOME]]
+            try:
+                numbers = [int(n) for n in nums]
+                if command == "drop":
+                    msg = drop_images(topic_dir, numbers, revision) + f" Undo is available for {PHOTO_UNDO_MINUTES} minutes."
+                else:
+                    msg = keep_images(topic_dir, numbers, revision, keep=command == "keep")
+            except StalePhotoSelection as stale:
+                msg = str(stale)
+            if revision in available_photo_drops(load_credits(topic_dir)):
+                back.insert(0, [photo_undo_button(ref, revision)])
+            return html.escape(msg) + f"\n<b>{html.escape(set_title(topic_dir))}</b>", back
+        if command == "photoundo":
+            ref, _, revision = args.partition("@")
+            topic_dir = _resolve_topic_dir(ref, assets_dir, db=db)
+            msg = undo_photo_drop(topic_dir, revision)
+            return msg + f"\n<b>{html.escape(set_title(topic_dir))}</b>", [
+                [{"text": "Open current set", "callback_data": f"review:{topic_ref(topic_dir.name)}"}], [HOME]]
         if command in ("music", "mreview", "mkeep", "mdel", "mcancel", "mnext"):
             from . import music
             reply = ""
-            if command == "mkeep":
-                reply = "✅ " + html.escape(music.approve_track(args))
-            elif command == "mdel":
-                reply = "🗑 " + html.escape(music.remove_track(args))
+            undo = []
+            if command in ("mkeep", "mdel"):
+                decision, token = music.review_track(args, keep=command == "mkeep")
+                reply = html.escape(decision)
+                if token:
+                    undo = [[{"text": f"Undo removal ({music.REMOVE_UNDO_MINUTES} min)", "callback_data": f"mreview:undo {token}"}]]
+            elif command == "mreview" and args.startswith("undo "):
+                reply = html.escape(music.undo_track_removal(args[5:]))
             elif command == "mcancel":  # Cancel on cards from earlier releases: up to the Music menu
                 return handle("musicmenu", "")
             to_music = {"text": "← Music", "callback_data": "musicmenu:"}
@@ -3350,7 +3342,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if not pending:
                 approved = sum(1 for t in music.load_library() if t.get("reviewed"))
                 return (reply + "\n" if reply else "") + (
-                    f"🎵 No tracks waiting for review ({approved} approved). Find new tracks from Music."), [[to_music], [HOME]]
+                    f"🎵 No tracks waiting for review ({approved} approved). Find new tracks from Music."), undo + [[to_music], [HOME]]
 
             cur_idx = 0
             if command == "mnext":
@@ -3375,10 +3367,11 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             ]
             # Leaving the review goes up one level (the track stays waiting), not all the way to the dashboard.
             buttons.append([{"text": "⏭ Next Track", "callback_data": f"mnext:{key}"}, to_music] if len(pending) > 1 else [to_music])
-            buttons.append([HOME])
+            buttons.extend(undo + [[HOME]])
 
             if send_audio is None or not send_audio(music.MUSIC_DIR / nxt["file"], (reply + "\n\n" if reply else "") + music.review_caption(nxt, len(pending)), buttons):
-                return (reply + "\n" if reply else "") + music.review_caption(nxt, len(pending))
+                caption = (reply + "\n" if reply else "") + music.review_caption(nxt, len(pending))
+                return (caption, undo + [[to_music], [HOME]]) if undo else caption
             return reply or ""
         if command in ("post", "postreal"):
             # Your per-video go-ahead for a finished dry run: asked once, then "promote" does it (the daemon
@@ -3547,11 +3540,11 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command in ("imgok", "imgcancel"):
             # Both end on the topic's image menu (where the review was opened), not on a dead card.
             ref, _, digest = args.rpartition("@") if "@" in args else (args, "", "")
-            back = ([[{"text": "← Topic pictures", "callback_data": f"imagehelp:{ref}"}]] if ref else []) + [[HOME]]
             if not ref:
-                return "This review is obsolete. Open its photo set again (<code>/photos N review</code>) before approving.", back
+                return "This review is obsolete. Open its photo set again (<code>/photos N review</code>) before approving.", [[HOME]]
             t_dir = _resolve_topic_dir(ref, assets_dir, db=db)
-            t_name = (db.get_topic_by_id(t_dir.name) or {}).get("title") or t_dir.name.replace("_", " ")
+            back = [[{"text": "← Topic pictures", "callback_data": f"imagehelp:{topic_ref(t_dir.name)}"}], [HOME]]
+            t_name = set_title(t_dir)
             if command == "imgcancel":
                 state = "approved" if load_credits(t_dir).get("reviewed") else "not approved"
                 return f"🖼 Photo set review closed for <b>{html.escape(t_name)}</b>; the set stays {state}.", back
@@ -3581,10 +3574,11 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command in ("filmlist", "filmfind", "filmuse", "filmdrop"):
             # Archive film (src/archive_film.py): found where its licence is stated, used only once approved
             from . import archive_film
+            from .telegram_bot import safe_html_truncate
             from .telegram_images import topic_for
             ref, *numbers = args.split()
             topic = topic_for(db, ref)
-            key = str({t["id"]: i for i, t in enumerate(db.list_all_topics(), 1)}.get(topic["id"], ref))
+            key = topic_ref(topic["id"])
             ask = None
             note = ""
             if command == "filmfind":
@@ -3596,19 +3590,26 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 note = (f"🔎 Found {len(found['saved'])} new film(s) with an open licence." if found["saved"]
                         else "🔎 No new openly licensed film was found for this topic.") + "\n\n"
             elif command in ("filmuse", "filmdrop"):
-                picked = [int(n) for n in numbers if n.isdigit()]
-                done = archive_film.decide(assets_dir, topic["id"], picked, use=command == "filmuse")
-                note = ((("✅ In use: " if command == "filmuse" else "🗑 Dropped (never fetched again): ")
-                         + "; ".join(html.escape(t[:60]) for t in done)) if done else "⚠️ No film by those numbers.") + "\n\n"
-            text = note + archive_film.card(assets_dir, topic, ask, key)
-            items = archive_film.pending_list(assets_dir, topic["id"])
-            buttons = [[{"text": "🔎 Find film", "callback_data": f"filmfind:{key}"}], [HOME]]
-            if items and send_photo:
-                still = archive_film.sheet(items, Path(assets_dir) / topic["id"] / "footage" / "pending" / "sheet.jpg")
-                if still:
-                    send_photo(still, text, buttons, cache_key=f"film:{topic['id']}:{len(items)}:{note[:20]}")
-                    return ""
-            return text, buttons
+                pairs = zip(numbers[::2], numbers[1::2], strict=False)
+                picked = [(int(n), tag) for n, tag in pairs if re.fullmatch("[0-9]{1,6}", n)]
+                done = archive_film.decide(assets_dir, topic["id"], picked if len(picked) * 2 == len(numbers) else [],
+                                           command == "filmuse")
+                if done is None:
+                    note = "Choose again from the current film sheet.\n\n"
+                elif done:
+                    titles = safe_html_truncate(", ".join(map(html.escape, done)), 85)
+                    note = ("✅ In use: " if command == "filmuse" else "🗑 Dropped: ") + titles + "\n\n"
+                else:
+                    note = "No film by those numbers.\n\n"
+            page = int(numbers[0]) if command == "filmlist" and numbers and re.fullmatch("[0-9]{1,6}", numbers[0]) else 0
+            with archive_film.review(assets_dir, topic, ask, key, bool(send_photo), page) as (body, choices, still, cache_key):
+                text = note + body
+                buttons = [*choices, [{"text": "🔎 Find film", "callback_data": f"filmfind:{key}"}], [HOME]]
+                if still and send_photo:
+                    budget = len(text.encode("utf-16-le")[:2048].decode("utf-16-le", errors="ignore"))
+                    if send_photo(still, safe_html_truncate(text, budget), buttons, cache_key=cache_key):
+                        return ""
+                return text, buttons
         if command == "footage":
             # Footage is supplied as a file the operator holds the rights to (send the video with the
             # caption "/footage <topic>"). Links are not downloaded: a downloaded clip carries no licence
@@ -3902,12 +3903,15 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         return f"Unknown command /{html.escape(command)}. Send /help."
     original_handle = handle
     def guarded_handle(command, args):
+        from .telegram_commands import normalise_command
+        command, args = normalise_command(command, args)
         if command == "covlock" and ":" in args:
             from .publication_lock import publication_lock
             with publication_lock(db.db_path, args.partition(":")[0]):
                 return original_handle(command, args)
-        valid_mutation_args = (command not in {"drop", "keep", "unkeep"} or (len(args.split()) >= 2 and all(v.isdigit() for v in args.split()[1:])))
-        if command in {"review", "imgok", "drop", "keep", "unkeep"} and args.strip() and valid_mutation_args:
+        parts = args.split()
+        valid_mutation_args = command not in {"drop", "keep", "unkeep"} or (len(parts) > 1 and parts[1].startswith("@"))
+        if command in {"review", "imgok", "photoundo", "drop", "keep", "unkeep"} and args.strip() and valid_mutation_args:
             ref = args.split()[0].split("@",1)[0]
             directory = _resolve_topic_dir(ref, assets_dir, db=db)
             from .publication_lock import publication_lock
@@ -3915,7 +3919,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 with db._conn() as conn:
                     if conn.execute("SELECT 1 FROM runs WHERE topic_id=? AND status='producing'", (directory.name,)).fetchone():
                         raise ValueError("This topic is producing; images cannot be changed or approved")
-                return original_handle(command, args)
+                return original_handle(command, topic_ref(directory.name) + args[len(ref):])
         return original_handle(command, args)
     # UI-01g: the review panel draws the carousel preview in itself; it asks for the pages here (never a command)
     guarded_handle.carousel_pages = lambda ref: carousel_preview_pages(db, ref, (run_actions or {}).get("carpreview"))

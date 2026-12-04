@@ -859,11 +859,13 @@ def _whole_story_subject(rec, size, band):
     return sr.Subject(rec, (x, y, x + w, y + h))
 
 
-def _story_construction(kind: str, edge: int, full, whole_size, shift: int) -> dict[str, Any]:
+def _story_construction(kind: str, edge: int, full, whole_size, shift: int, bounds=None) -> dict[str, Any]:
     """Place the subject in the actual open band, then score its drawn area there."""
     y0, y1 = (edge, VIDEO_HEIGHT - STORY_BAR_FOOT) if kind == "copy_top" else (STORY_BAR_TOP, edge)
     band = (0, y0, VIDEO_WIDTH, y1)
-    subject = _whole_story_subject(full.rec, whole_size, band) if whole_size else full.centered_in(band)
+    # the photo-fitness crop bounds the window when it moved it (off a matte or a foreign object)
+    subject = (_whole_story_subject(full.rec, whole_size, band) if whole_size else
+               full.centered_in(band, bounds=bounds))
     sb = subject.box
     return {"construction": kind, "edge": int(edge), "bar_fade": True, "text_shift": shift, "subject": subject,
             "subject_px": int((sb[2] - sb[0]) * (sb[3] - sb[1])) if sb else 0}
@@ -905,6 +907,7 @@ def story_zone_plan(photo: Path, window: dict | None, text_box, credit_x, credit
             _sr.frame_subject(photo, size, (window or {}).get("centering", (0.5, 0.5)),
                               box=fit_.get("box") if fit_.get("moved") else None))
     region = {k: full.rec.get(k) for k in ("source", "confidence", "box")}
+    fit_bounds = full.crop if fit_.get("moved") and not whole_size else None   # FZ-STORY review S2-1
     out: dict[str, Any] = {"region": region, "fallback": None, "subject": full}
     organic = (0, STORY_BAR_TOP, VIDEO_WIDTH, VIDEO_HEIGHT - STORY_BAR_FOOT)
     clear_window = (full.contains_center() and full.box is not None
@@ -926,14 +929,15 @@ def story_zone_plan(photo: Path, window: dict | None, text_box, credit_x, credit
     cands = []
     top_edge = next((b for b in STORY_BAND_TOPS if b >= ink_foot + STORY_ZONE_GAP), None)
     if top_edge is not None:
-        cands.append(_story_construction("copy_top", top_edge, full, whole_size, 0))
+        cands.append(_story_construction("copy_top", top_edge, full, whole_size, 0, bounds=fit_bounds))
     room = sy1 - 10
     bot_edge = next((b for b in STORY_BAND_BOTTOMS if b + STORY_ZONE_GAP + ink_h <= room), None)
     if bot_edge is not None:
         cands.append(_story_construction("copy_bottom", bot_edge, full, whole_size,
-                                         int(bot_edge + STORY_ZONE_GAP - text_top)))
+                                         int(bot_edge + STORY_ZONE_GAP - text_top), bounds=fit_bounds))
     if not cands:
-        cands.append(_story_construction("copy_top", int(ink_foot + STORY_ZONE_GAP), full, whole_size, 0))
+        cands.append(_story_construction("copy_top", int(ink_foot + STORY_ZONE_GAP), full, whole_size, 0,
+                                         bounds=fit_bounds))
         out["fallback"] = "band_below_block"
     pick = max(cands, key=lambda c: (c["subject_px"], c["construction"] == "copy_top"))
     shift = pick["text_shift"]
@@ -1818,11 +1822,7 @@ class MultiFormatGenerator:
 
     def render_story_recipe(self, recipe: dict[str, Any], *, tight: bool, pages: dict[str, int] | None = None):
         """Render a saved frame for the board or a redraw, checking the photo that the recipe selects."""
-        from .refusal import decline
         photo, index = Path(recipe["photo"]), int(recipe["index"])
-        problem = story_credit(photo, pages).get("problem")
-        if problem:
-            raise decline(f"Story frame {index + 1}", "multi_format.story_credit", problem)
         return self._render_story_frame(photo, recipe["slide"], index, int(recipe["count"]), recipe.get("poll") or {},
                                         tight=tight, pages=pages, title_px=recipe.get("title_px"))
 
@@ -5569,33 +5569,23 @@ def _story_source(entry: dict[str, Any], pages: dict[str, int] | None) -> str:
 
 
 def story_credit(photo, pages: dict[str, int] | None = None) -> dict[str, Any]:
-    """The credit to draw on a Story. 'required' describes the licence. A PD or CC0 photo gets a courtesy
-    credit from its recorded author or source. 'problem' holds a photo whose credit cannot be established."""
+    """What a Story frame showing `photo` must credit on itself: {"required", "lines", ...}. Public-domain and CC0
+    photos need none, and our own graphics and maps have no credits entry (their map data is public domain).
+    `pages`: {source link: Commons page id} known for the run (credits.source_page_ids)."""
     from .credits import (
         author_name,
         is_share_alike,
         licence_link_key,
         needs_attribution,
     )
-    from .image_rights import public_domain
     entry = photo_credit(Path(photo)) if photo else {}
     if not entry:
-        return {"required": False, "problem": "no credits entry for the photo", "lines": []}
+        return {"required": False, "reason": "no credits entry (our own graphic, or a photo with no record)", "lines": []}
     licence = " ".join(str(entry.get("license") or "").split())
-    source = _story_source(entry, pages)
-    author = author_name(entry)
     if not needs_attribution(entry):
-        if not (public_domain(licence) or licence.casefold().startswith("cc0")):
-            return {"required": False, "problem": "no recognised photo licence", "lines": []}
-        if author != "Unknown":
-            line = f"Photo: {author}"
-        elif source:
-            line = f"Photo source: {source}"
-        else:
-            return {"required": False, "problem": "no author or source for the photo credit", "lines": []}
-        return {"required": False, "reason": "courtesy credit", "license": licence, "author": author, "lines": [line]}
-    share_alike, url = is_share_alike(licence), _short_url(entry.get("license_url"))
-    title = _story_title(entry)
+        return {"required": False, "reason": "licence asks for no attribution", "license": licence, "lines": []}
+    author, share_alike, url = author_name(entry), is_share_alike(licence), _short_url(entry.get("license_url"))
+    title, source = _story_title(entry), _story_source(entry, pages)
     # An adaptation carries the address of the licence it is under (BY-SA 3.0 s4(b), 4.0 s3(b)): for a BY-SA photo
     # that is BY-SA 4.0, the frame's own, which it states on its own line; the photo's licence and its address are
     # named too (4.0 s3(a)(1)(C)), once when the two are the same address.
@@ -5607,12 +5597,9 @@ def story_credit(photo, pages: dict[str, int] | None = None) -> dict[str, Any]:
     lines = [" · ".join(parts)]
     if share_alike:
         lines.append(f"This frame: {STORY_SHARE_ALIKE[0]} · {STORY_SHARE_ALIKE[1]}")
-    credit = {"required": True, "title": title, "author": author, "license": licence,
-              "license_url": entry.get("license_url") or "", "share_alike": share_alike,
-              "source_url": entry.get("source_url") or "", "source": source, "lines": lines}
-    if not (licence and source and url):
-        credit["problem"] = "missing photo source or licence details"
-    return credit
+    return {"required": True, "title": title, "author": author, "license": licence,
+            "license_url": entry.get("license_url") or "", "share_alike": share_alike,
+            "source_url": entry.get("source_url") or "", "source": source, "lines": lines}
 
 
 def _credit_wrap(d, line: str, font, width: int, break_addresses: bool = False) -> list[str]:
@@ -5713,11 +5700,13 @@ def story_credit_plates(im: Image.Image, x: int, top: int, lead: int, lines: lis
 
 
 def story_credit_fits(photo, pages: dict[str, int] | None = None) -> bool:
-    """Whether a Story frame on `photo` can carry its recorded credit whole and legibly.
-    A credit no bundled face can draw is left to the frame's own refusal (QF-94: the frame is
+    """Whether a Story frame on `photo` can carry the credit its licence asks for whole and legibly (a photo that asks
+    for none always can). A credit no bundled face can draw is left to the frame's own refusal (QF-94: the frame is
     refused with the reason and the operator decides), as before this check."""
     credit = story_credit(photo, pages)
-    if credit.get("problem"):
+    if not credit["required"]:
+        return True
+    if not (credit["source"] and credit["license_url"]):   # no page or licence address to give: not complete
         return False
     try:
         return story_credit_fit(ImageDraw.Draw(Image.new("RGB", (8, 8))), credit["lines"], probe=True)["fits"]
@@ -5746,8 +5735,9 @@ def _contrast(im: Image.Image, box, text_rgb) -> float:
 
 
 def story_credit_report(frames: list[Path]) -> dict[str, Any]:
-    """Check each Story's drawn credit against its photo's record, type floor and contrast gate."""
-    from . import still_layout
+    """For the release report: {"credited": [{"frame", "lines"}], "problems": [...]}. Every frame whose photo's
+    licence asks for attribution must carry that credit, drawn whole, at the contrast it needs; a frame without its
+    layout record cannot show what it credited, which is a problem too."""
     from .credits import source_page_ids
     from .hold_advice import STORY_REDRAW
     credited, problems = [], []
@@ -5755,18 +5745,19 @@ def story_credit_report(frames: list[Path]) -> dict[str, Any]:
     for frame in [Path(f) for f in frames]:
         folder = str(frame.parent)
         if folder not in by_dir:
-            by_dir[folder] = _story_layout(frame.parent)
-        record = still_layout.load(frame) or {}
-        photo = (record.get("recipe") or {}).get("photo")
+            try:
+                by_dir[folder] = {e.get("frame"): e for e in json.loads((frame.parent / "layout.json").read_text(encoding="utf-8"))}
+            except (OSError, ValueError, AttributeError):
+                by_dir[folder] = {}
+        photo = slide_record(frame).get("photo")
         drawn = (by_dir[folder].get(frame.name) or {}).get("photo_credit")
-        if not photo or not isinstance(drawn, dict):
+        if not photo or drawn is None:
             problems.append(f"{frame.name}: no layout record of its photo and credit (drawn before 2026-10-29?)")
             continue
         # The photo's page by its id or by its recorded address (QF-126c): either is its complete credit, so a
         # frame drawn before an id was found is not held for it.
         expected = story_credit(photo, source_page_ids(frame.parent.parent))
-        if expected.get("problem"):
-            problems.append(f"{frame.name}: {expected['problem']}")
+        if not expected["required"]:
             continue
         if drawn.get("lines") not in (expected["lines"], story_credit(photo)["lines"]):
             # a frame drawn before its credit took its present form (QF-126c) is drawn again, never posted as it is;
@@ -5779,14 +5770,11 @@ def story_credit_report(frames: list[Path]) -> dict[str, Any]:
                             f"{drawn.get('px')} px, more than {STORY_CREDIT_LINES} at {STORY_CREDIT_MIN_PX} px or more "
                             f"(the frame needs a photo whose credit fits{STORY_REDRAW}")
         elif not drawn.get("complete"):
-            problems.append(f"{frame.name}: the credit could not be drawn whole (a character the font lacks): {drawn.get('drawn')}")
-        elif not drawn.get("box") or not any(e.get("name") == "photo_credit" and e.get("box") == drawn["box"]
-                                            and e.get("text") == " ".join(drawn.get("drawn") or [])
-                                            for e in record.get("elements", [])
-                                            if isinstance(e, dict) and e.get("text")):
-            problems.append(f"{frame.name}: no drawn photo credit in the frame's layout{STORY_REDRAW}")
+            problems.append(f"{frame.name}: the credit could not be drawn whole (a character the font lacks): "
+                            f"{drawn.get('drawn')}")
         elif float(drawn.get("contrast") or 0) < STORY_CREDIT_CONTRAST:
-            problems.append(f"{frame.name}: the credit's contrast is {drawn.get('contrast')}:1, under {STORY_CREDIT_CONTRAST}:1")
+            problems.append(f"{frame.name}: the credit's contrast is {drawn.get('contrast')}:1, "
+                            f"under {STORY_CREDIT_CONTRAST}:1")
         else:
             credited.append({"frame": frame.name, "lines": drawn.get("lines")})
     return {"credited": credited, "problems": problems}

@@ -478,8 +478,7 @@ def test_run_log_points_the_ledger_at_the_run(tmp_path):
 
 @pytest.mark.parametrize("refused,name,kept", [(1, "story_02_reveal.jpg", "story_01_hook.jpg"),
                                                (0, "story_01_hook.jpg", "story_02_reveal.jpg")])
-def test_a_story_frame_no_face_can_draw_is_refused_and_the_others_drawn(
-        tmp_path, monkeypatch, refused, name, kept, credit_story_photos):
+def test_a_story_frame_no_face_can_draw_is_refused_and_the_others_drawn(tmp_path, monkeypatch, refused, name, kept):
     """The Story's frames since QF-80 are hook and reveal: either one refused is not written (an earlier render of it
     removed), and the other is drawn."""
     from src.multi_format import MultiFormatGenerator
@@ -500,7 +499,6 @@ def test_a_story_frame_no_face_can_draw_is_refused_and_the_others_drawn(
     payload = {"title": "x", "narration_script": "x", "first_comment": "?", "hashtags": ["#x"],
                "story_slides": [slide, slide], "poll": {}}
     payload = signed(payload)
-    credit_story_photos(photo)
     frames = gen.generate_story_sequence(photo, payload, tmp_path / "run", scene_images=[photo])
     assert [f.name for f in frames] == [kept]
     assert not stale.exists()

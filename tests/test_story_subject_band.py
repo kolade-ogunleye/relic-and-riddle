@@ -41,13 +41,12 @@ def test_cover_scale_band_draws_the_region_centre(tmp_path, trusted_subject, fra
     assert r > 220 and b > 220 and g < 35
 
 
-def test_designated_whole_story_photo_keeps_its_edges_and_native_size(tmp_path, credit_story_photos):
+def test_designated_whole_story_photo_keeps_its_edges_and_native_size(tmp_path):
     from src.image_presentation import designate
     photo = tmp_path / "object.png"
     source = Image.new("RGBA", (280, 180), (120, 110, 90, 255))
     ImageDraw.Draw(source).rectangle((0, 0, 20, 20), fill=(0, 255, 0, 0))
     source.save(photo)
-    credit_story_photos(photo)
     designate(photo, "Show the entire object")
     frame, layout = mf.MultiFormatGenerator()._render_story_frame(photo, SLIDE, 0, 2, {})
     pic = layout.meta["layout_record"]["photo"]
@@ -93,3 +92,35 @@ def test_story_tries_the_legal_three_line_setting_on_its_wide_column(tmp_path):
     assert len({p.xy[1] for p in lay.plates["title_2"]}) == 2
     assert " ".join(p.text for p in lay.plates["title_2"]) == "CARVED UNDERGROUND"
     assert not lay.problems()
+
+
+def _subject(crop, rbox=(0.3, 0.3, 0.7, 0.7)):
+    rec = {"box": list(rbox), "source": "central", "confidence": 0.0}
+    return sr.Subject(rec, (0, 0, mf.VIDEO_WIDTH, mf.VIDEO_HEIGHT), crop, rbox)
+
+
+def test_centering_keeps_the_photo_checks_x_window_when_it_shows_the_centre():
+    # Review S2-1: the deck window or the photo-fitness move set x (off a matte or a foreign object); the band is
+    # full width, so only y moves to the region's centre.
+    full = _subject((0.117, 0.0, 0.961, 1.0))
+    band = full.centered_in((0, 970, mf.VIDEO_WIDTH, 1580))
+    assert band.crop[0] == pytest.approx(0.117) and band.crop[2] == pytest.approx(0.961)
+    assert band.crop[1] < 0.5 < band.crop[3]
+
+
+def test_centering_moves_x_only_when_the_window_leaves_out_the_centre():
+    full = _subject((0.0, 0.0, 0.4, 1.0), rbox=(0.6, 0.4, 0.9, 0.6))
+    band = full.centered_in((0, 970, mf.VIDEO_WIDTH, 1580))
+    assert band.crop[0] < 0.75 < band.crop[2]
+
+
+def test_centering_stays_inside_the_fitters_moved_crop():
+    # A moved photo-fitness crop (clean content y 0.2-0.9) bounds the band's window even when the region's centre
+    # would pull it outside: a matte or a foreign object never comes back into the band.
+    moved = (0.1, 0.2, 0.9, 0.9)
+    full = _subject(moved, rbox=(0.3, 0.05, 0.7, 0.25))
+    band = full.centered_in((0, 970, mf.VIDEO_WIDTH, 1580), bounds=moved)
+    assert band.crop[1] >= 0.2 - 1e-9 and band.crop[3] <= 0.9 + 1e-9
+    assert band.crop[0] == pytest.approx(0.1) and band.crop[2] == pytest.approx(0.9)
+    unbounded = full.centered_in((0, 970, mf.VIDEO_WIDTH, 1580))
+    assert unbounded.crop[1] < 0.2   # without the bound the window would leave the clean content

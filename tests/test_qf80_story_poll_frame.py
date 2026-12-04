@@ -45,12 +45,11 @@ def _legacy_stories(run_dir):
     return paths
 
 
-def test_the_sequence_is_hook_and_reveal_with_no_poll_room(tmp_path, credit_story_photos):
+def test_the_sequence_is_hook_and_reveal_with_no_poll_room(tmp_path):
     hero = tmp_path / "hero.jpg"
     Image.new("RGB", (1080, 1920), (50, 50, 50)).save(hero)
     (tmp_path / "stories").mkdir()
     Image.new("RGB", (108, 192)).save(tmp_path / "stories" / POLL_FRAME)  # an earlier render's poll frame
-    credit_story_photos(hero)
     slides = MultiFormatGenerator().generate_story_sequence(hero, PAYLOAD, tmp_path)
     assert [p.name for p in slides] == FRAMES
     assert sorted(p.name for p in (tmp_path / "stories").glob("story_*.jpg")) == FRAMES

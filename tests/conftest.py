@@ -524,15 +524,6 @@ def cycle6_badge(request, monkeypatch):
 
 
 @pytest.fixture
-def credit_story_photos():
-    """Record the studio source of the synthetic photos used to exercise the Story generator."""
-    def record(*photos):
-        entries = [{"file": photo.name, "license": "CC0", "artist": "Test studio"} for photo in photos]
-        (photos[0].parent / "credits.json").write_text(json.dumps({"images": entries}), encoding="utf-8")
-    return record
-
-
-@pytest.fixture
 def trusted_subject(monkeypatch):
     """Layout c8 round 9 (lander ruling on the re-review: the test-only zone switches removed): `use(surface)` gives
     every photograph a REVIEWED subject region clear of that surface's copy, so the shipped path draws the full-bleed

@@ -257,7 +257,7 @@ def test_the_text_uses_the_band_the_cues_reserved(gen, tmp_path):
     assert share[3] <= px(gen.KEY_BOTTOM) and share[3] >= px(gen.KEY_BOTTOM - gen.KEY_GAP) - px(14)
 
 
-def test_story_frames_carry_no_arrow(gen, tmp_path, monkeypatch, credit_story_photos):
+def test_story_frames_carry_no_arrow(gen, tmp_path, monkeypatch):
     # the pointer is drawn on the hook frame (operator reversal of the 2026-11-26 ruling, 2026-11-28)
     drawn = []
     real_text = ImageDraw.ImageDraw.text
@@ -266,7 +266,6 @@ def test_story_frames_carry_no_arrow(gen, tmp_path, monkeypatch, credit_story_ph
     payload = {"story_slides": [slide, slide, slide], "poll": PAYLOAD["poll"], "title": "T", "caption": "", "first_comment": ""}
     payload = signed(payload)
     photos = _photos(tmp_path)
-    credit_story_photos(*photos)
     gen.generate_story_sequence(photos[0], payload, tmp_path, scene_images=photos)
     # tracked: drawn a letter at a time (2026-10-29); lane D cycle 4: it names the profile, never a link it lacks
     assert "FULL STORY ON OUR PROFILE" in "".join(drawn)

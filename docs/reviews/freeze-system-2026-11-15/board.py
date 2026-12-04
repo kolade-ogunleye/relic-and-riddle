@@ -630,7 +630,7 @@ def prefetched(key):
 # then the rank 1 draws) is unchanged.
 ROW2_RANK = -1
 COMPOSE_SECONDS = {"row 2 end screen": 470, "row 2 end card": 100, "end sequence": 400, "caption run": 120,
-                   "then-and-now": 90, "callout": 60}   # s, a compose draw's default estimate (board.json has each's)
+                   "then-and-now": 90, "callout": 60, "graphic beat": 90}   # s, a compose draw's default estimate (board.json has each's)
 
 
 def compose_prior(timings: Path | None) -> dict[str, float]:
@@ -903,6 +903,11 @@ def prefetch_compose(pool, rows: set[int], dev: Path, work: Path, clips: Path,
             PREFETCH[("caption run", topic, tag)] = submit(f"caption run {topic} {tag}", bx.caption_run, str(TREE[0]),
                                                            work, clips, topic, tag)
             done.append(f"caption run {topic} {tag}")
+    if 12 in rows:   # FX-BOARD F02: the graphic beat cases (row 12)
+        import board_beats as bb
+        for name in bb.beat_cases(dev):
+            bb.PREFETCH[name] = submit(f"graphic beat {name}", bb.draw_beat, clips, work, dev, name)
+            done.append(f"graphic beat {name}")
     if 12 in rows:   # cycle 4: the then-and-now clips (row 12)
         for topic, tag, _size, _case in bm.thennow_cases():
             bm.MOTION_PREFETCH[("thennow", topic, tag)] = submit(f"then-and-now clip {topic} {tag}", bm.draw_thennow,
@@ -1066,6 +1071,7 @@ def row12_motion(out: Path, dev: Path, work: Path, manifest: dict) -> list[str]:
         manifest["labels"][f"card__hook__{g}__916 (row 12)"] = f"REFUSED: {why}"
     made += thennow_motion(out, clips, work, clip_rec)   # cycle 4 (panel 5 MO): then-and-now and callout clips
     made += callout_motion(out, clips, work, clip_rec)
+    made += beat_motion(out, clips, work, dev, clip_rec, manifest)   # FX-BOARD F02: the graphics on their beats
     # the act dissolve
     diss = bm.act_dissolve(dev, clips, bx.ASWAN_DECK_RUN) or {"missing": "act dissolve not drawn"}
     if "missing" in diss:
@@ -1144,6 +1150,35 @@ def callout_motion(out: Path, clips: Path, work: Path, clip_rec) -> list[str]:
     clip_rec(seq, "12", label)
     return motion_case(out, "row12_motion_callouts__reference_pair__916", seq, label, bm.callout_timing(seq),
                        bm.callout_curves(seq), 576)
+
+
+def beat_motion(out: Path, clips: Path, work: Path, dev: Path, clip_rec, manifest: dict) -> list[str]:
+    """Row 12, FX-BOARD F02 (the motion lens could not judge the in-video graphics): per graphic kind (map, route,
+    timeline, number card, scale) the run's graphic re-drawn by this tree and cut to a REAL shipped beat as the
+    composer cuts it (board_beats.py), decoded once: strip (with the renderer's last frame, which the cut may never
+    show), curves (the whole choreography against the cut) and timing table. A refused case is a refusal row."""
+    import board_beats as bb
+    import board_evidence as be
+    made = []
+    for name, seq in bb.beat_sequences(clips, work, dev).items():
+        if isinstance(seq, dict):
+            be.REFUSED.append((f"beat_{name} (row 12)", "refused (board beat case)", str(seq["refused"])[:400]))
+            continue
+        stem = seq.record["stem"]
+        label = bb.beat_label(seq)
+        clip_rec(seq, "12", label)
+        manifest["clips"][seq.clip["path"].name]["beat"] = {
+            k: seq.record[k] for k in ("kind", "run", "index", "beat_s", "clip_dur", "shown_frames", "renderer_frames",
+                                       "renderer_at_rest", "rest_shown", "unfinished_at_cut", "stand_in")}
+        sname = f"row12_motion_{stem}"
+        made += motion_case(out, sname, seq, label, bb.beat_timing(seq), bb.beat_curves(seq), 576)
+        # the renderer's last frame beside the strip: what the drawing ends on, shown or not
+        rest = seq.rest.resize((round(seq.rest.width * 576 / seq.rest.height), 576))
+        sheet([(f"{sname.split('__', 1)[-1]} renderer's last frame (t={seq.record['renderer_seconds']:.2f}s, "
+                + ("shown" if seq.record.get("rest_shown") else "NOT shown: after the cut") + ")", rest)],
+              out / f"{sname}_rest", tile_h=576, cols=1)
+        made.append(f"{sname}_rest")
+    return made
 
 
 def frame_no(n: str) -> int:
@@ -2328,6 +2363,8 @@ def main() -> None:
                         "row": str(r), "what": be.label(item["name"], item["label"]), "frames": item["seq"].n,
                         "seconds": round(item["seq"].n / bm.FPS, 3), "sha256": item["clip"]["sha256"],
                         "encoder": item["clip"]["encoder"]}
+                    if item.get("badge_record") is not None:   # FX-BOARD S6: where the forced badge stands, or why not
+                        manifest.setdefault("badge_cases", {})[item["name"]] = item["badge_record"]
             if r == 7:   # the burst changes, frame by frame (word ease, plate fade), and the reading record
                 strips = []
                 for item in items:

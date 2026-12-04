@@ -289,8 +289,12 @@ def current_graphic(run: Path, kind: str, size: tuple[int, int], work: Path) -> 
                                            narration=p.get("narration_script") or "")
             elif kind == "timeline":
                 graphics.render_timeline(p["timeline"], out, width=w, height=h, photo=_stat_photo(run))
-            elif kind == "scale":
-                graphics.render_scale(p["scale_fact"], out, width=w, height=h)
+            elif kind == "scale":   # FX-BOARD F02: as graphics.make_all draws it (signed figures, the narration)
+                from src.visual_engine import evidence_figures
+                vs = run / "verified_script.json"
+                ev = evidence_figures(json.loads(vs.read_text(encoding="utf-8")) if vs.is_file() else p)
+                graphics.render_scale(p["scale_fact"], out, width=w, height=h, evidence=ev,
+                                      narration=p.get("narration_script") or "")
             else:
                 raise ValueError(kind)
         Path(str(out) + ".omissions.json").write_text(json.dumps(hold_rows(omitted), indent=1, ensure_ascii=False),

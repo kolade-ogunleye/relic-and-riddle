@@ -488,25 +488,76 @@ def caption_frames(tree: Path, work: Path, clips: Path | None = None) -> list[di
         for suffix, recon in (("", None), ("__badge", [(0.0, end)])):
             ass = work / f"enc_{case['topic']}{suffix}.ass"
             kw = {"width": 1920, "height": 1080} if wide else {}
+            c_ground, c_clips, c_note, badge = ground, gclips, note, None
+            if recon:   # FX-BOARD S6: the forced badge on a ground production draws it on (badge_ground)
+                c_ground, c_clips, c_note, badge = badge_ground(case, t, size, recon, ground, gclips, note)
             comp = vc.VideoComposer()
             comp.build_subtitles(words, ass, emphasis=case.get("emphasis_words") or None,
-                                 reconstruction_intervals=recon, graphic_clips=gclips, **kw)
+                                 reconstruction_intervals=recon, graphic_clips=c_clips, **kw)
             text = ass.read_text(encoding="utf-8")
             bursts = be.ass_bursts(text)
             seconds = min(6.0, max(t + 0.5, bursts[min(CAPTION_CLIP_BURSTS, len(bursts)) - 1]["hide"] if bursts else 3.0))
             name = f"captions__{case['topic']}{suffix}__encoded"
-            clip = encode_caption_clip(ground, ass, 0.0, seconds, size, tree / "fonts", clips / f"{name}.mp4")
+            clip = encode_caption_clip(c_ground, ass, 0.0, seconds, size, tree / "fonts", clips / f"{name}.mp4")
             k_t = round(t * bm.FPS)
             changes = {round(b["show"] * bm.FPS) for b in bursts[1:CAPTION_CLIP_BURSTS]}
             keep = {k_t} | {c + d for c in changes for d in range(-1, 5)}
             seq = bm.Seq(name, clip, size, None, keep=lambda i, keep=keep: i in keep)
             clip["frames"] = seq.n
+            if badge is not None:   # what the badge did on this clip, as build_subtitles planned it
+                badge["plan"] = [{k: r.get(k) for k in ("start", "end", "corner", "graphic")}
+                                 for r in getattr(comp, "last_badge", None) or []]
+                badge["shown"] = any(r["corner"] is not None for r in badge["plan"])
+            label = f"production encode t={t:.2f}s (frame {k_t} of the clip) on {c_note}"
+            if badge is not None and not badge["shown"]:
+                label += (" | RECORDED OMISSION: the badge yields over the whole clip (RECON_BADGE_RULE: it never "
+                          "overlaps a graphic's drawn content) and no non-graphic ground was found; equal to the "
+                          "plain case by design")
             out.append({"name": name, "badge": bool(suffix), "image": seq.kept.get(k_t), "seq": seq, "clip": clip,
                         "ass": text, "words": words, "record": getattr(comp, "last_reading_rate", None),
                         "case": case["topic"], "format": case.get("format"), "changes": sorted(changes),
-                        "label": f"production encode t={t:.2f}s (frame {k_t} of the clip) on {note}"})
+                        "badge_record": badge, "label": label})
     _cache["captions"] = out
     return out
+
+
+def badge_ground(case: dict[str, Any], t: float, size: tuple[int, int], recon: list, ground, gclips, note: str):
+    """FX-BOARD S6 (panel-10 pre-read: the Amber forced-badge case was byte-identical to the plain one). The badge is
+    forced on from 0 s; over a graphic clip it yields wherever the graphic's corner is taken (clear_badge_intervals /
+    badge_plan, RECON_BADGE_RULE), so on a graphic ground the case could show no badge at all. Production draws the
+    badge on a reconstruction's own beat, which is a picture, never a graphic: when the badge would yield over the
+    whole clip, the case takes the run's REAL scene at t (board_beats.run_beats: the master's scenes on the beats the
+    planner cut, the fixture timeline's photo for that scene) when that scene is not a graphic. (ground, graphic
+    clips, note, record); the record says which ground and why; with no such scene the yield stays, recorded."""
+    import board_beats as bb
+    import fixtures as fx
+
+    from src import video_composer as vc
+    w, h = size
+    rec: dict[str, Any] = {"ground": note, "graphic_ground": bool(gclips)}
+    if not gclips or any(r["corner"] is not None for r in vc.badge_plan(list(recon), gclips, w, h)):
+        return ground, gclips, note, rec
+    rb = bb.run_beats(fx.path(case["run"]))
+    tl = case.get("timeline") or []
+    if rb is None or len(tl) != len(rb["scenes"]):
+        rec["why"] = "the badge yields whole over the graphic ground; the run has no composition to place t in"
+        return ground, gclips, note, rec
+    edges = [0.0]
+    for d in rb["clip_durs"]:
+        edges.append(edges[-1] + d)
+    k = max(i for i in range(len(rb["scenes"])) if edges[i] <= t)
+    scene, photo = rb["scenes"][k], tl[k].get("photo")
+    if scene.startswith("graphic_") or not photo or not fx.path(photo).is_file():
+        rec["why"] = f"the badge yields whole over the graphic ground; the run's real scene at t ({scene}) is a graphic"
+        return ground, gclips, note, rec
+    from PIL import Image, ImageOps
+    with Image.open(fx.path(photo)) as im:
+        alt = ImageOps.fit(im.convert("RGB"), size, Image.LANCZOS)
+    rec.update(ground=f"the run's scene {k + 1} ({scene}: {Path(str(photo)).name})", scene=k + 1,
+               why=(f"over {note} the forced badge yields for the whole clip (RECON_BADGE_RULE); production draws the "
+                    f"badge on a picture beat, and at t={t:.2f}s the run's master shows scene {k + 1} "
+                    f"({edges[k]:.2f}-{edges[k + 1]:.2f} s, {rb['source']})"))
+    return alt, None, f"{rec['ground']} (badge case: {rec['why']})", rec
 
 
 CAPTION_RUN_PAD = 120    # px above and below the caption lines' own y range in a band crop

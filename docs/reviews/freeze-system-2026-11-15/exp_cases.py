@@ -75,6 +75,24 @@ def cycle5_rows(tree: Path) -> list[dict]:
     return rows
 
 
+BEAT_KINDS = ("map", "route", "timeline", "number", "scale")   # board_beats.BEAT_KINDS (its names)
+
+
+def beat_rows() -> list[dict]:
+    """FX-BOARD F02: per graphic kind its beat clip (clips/beat_<kind>__<run>__916.mp4) and its row-12 sheet, curves,
+    timing table and rest frame. The run is the dev checkout's (the shortest shipped beat), so the case is a pattern."""
+    rows = []
+    for k in BEAT_KINDS:
+        # freeze_common.classify: clips/beat_<kind>__<run>__916.mp4 -> case beat_<kind>__<run>, format 916;
+        # row12_motion_<kind>__<run>__916.png -> case <run>, format 916; its _curves/_timing/_rest -> format default
+        rows.append({"surface": "clips", "case": f"beat_{k}__*", "format": "916", "refused_as": f"beat_{k}"})
+        rows.append({"surface": f"row12_motion_{k}", "case": "*", "format": "916", "refused_as": f"beat_{k}"})
+        for kind in ("curves", "timing", "rest"):
+            rows.append({"surface": f"row12_motion_{k}", "case": f"*__916_{kind}", "format": "default",
+                         "refused_as": f"beat_{k}"})
+    return rows
+
+
 def refused_stems(refusals: Path) -> set[str]:
     """The surface names a palette's refusal table records as refused or not drawn (its `surface` column's name)."""
     rows = json.loads(refusals.read_text(encoding="utf-8"))
@@ -82,7 +100,7 @@ def refused_stems(refusals: Path) -> set[str]:
 
 
 def build(base: list[dict], palette: str, tree: Path, refusals: Path | None = None, cycle4: bool = True,
-          cycle5: bool = True) -> tuple[list[dict], list[str]]:
+          cycle5: bool = True, beats: bool = True) -> tuple[list[dict], list[str]]:
     out, dropped = [], []
     for r in base:
         r = dict(r)
@@ -95,6 +113,9 @@ def build(base: list[dict], palette: str, tree: Path, refusals: Path | None = No
     if cycle4 and cycle5:   # a tree before cycle 4 is before cycle 5 too
         have = {(r["surface"], r["case"], r["format"]) for r in out}
         out += [r for r in cycle5_rows(tree) if (r["surface"], r["case"], r["format"]) not in have]
+    if cycle4 and cycle5 and beats:   # a tree before cycle 5 is before the beat cases too
+        have = {(r["surface"], r["case"], r["format"]) for r in out}
+        out += [r for r in beat_rows() if (r["surface"], r["case"], r["format"]) not in have]
     gone = refused_stems(refusals) if refusals is not None else set()
     keep = []
     for r in out:
@@ -115,9 +136,10 @@ def main(argv=None) -> int:
     ap.add_argument("--refusals", type=Path)
     ap.add_argument("--drop-cycle4", action="store_true")
     ap.add_argument("--drop-cycle5", action="store_true", help="for a tree before cycle 5's evidence")
+    ap.add_argument("--drop-beats", action="store_true", help="for a tree before FX-BOARD's graphic beat cases")
     a = ap.parse_args(argv)
     base = json.loads(a.base.read_text(encoding="utf-8"))
-    out, dropped = build(base, a.palette, a.tree, a.refusals, not a.drop_cycle4, not a.drop_cycle5)
+    out, dropped = build(base, a.palette, a.tree, a.refusals, not a.drop_cycle4, not a.drop_cycle5, not a.drop_beats)
     for d in dropped:
         print(f"exp_cases: {d} left out (refused on this palette's board)", file=sys.stderr)
     sys.stdout.write(json.dumps(out) + "\n")

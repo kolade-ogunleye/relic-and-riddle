@@ -69,7 +69,7 @@ def test_the_poll_room_sits_on_a_feathered_band_not_a_hard_edged_box(tmp_path) -
     assert np.abs(np.diff(below)).max() < 8                  # feathered over ~120 px under the room
 
 
-def test_no_poll_room_is_written_now_the_poll_frame_is_cut(tmp_path) -> None:
+def test_no_poll_room_is_written_now_the_poll_frame_is_cut(tmp_path, credit_story_photos) -> None:
     # Until QF-80 the poll frame's sticker room was written for the operator; the frame is no longer made.
     photos = [_photo(tmp_path / f"p{i}.jpg", c, (1080, 1920)) for i, c in enumerate([(90, 80, 70), (60, 70, 90), (200, 200, 200)])]
     payload = {"story_slides": [
@@ -77,6 +77,7 @@ def test_no_poll_room_is_written_now_the_poll_frame_is_cut(tmp_path) -> None:
         {"kicker": "WHAT HE FOUND", "line1": "AN UNDERGROUND CITY", "line2": "~280 FEET DEEP", "body": "Stables and wells."},
         QUESTION], "poll": POLL, "narration_script": "It was about 280 feet deep."}
     payload = signed(payload)
+    credit_story_photos(*photos)
     M().generate_story_sequence(photos[0], payload, tmp_path / "run", scene_images=photos)
     manifest = json.loads((tmp_path / "run" / "companion_posting.json").read_text(encoding="utf-8"))
     layout = json.loads((tmp_path / "run" / "stories" / "layout.json").read_text(encoding="utf-8"))

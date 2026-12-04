@@ -4223,6 +4223,8 @@ class PipelineCoordinator:
         (run_dir / "qa_report.json").write_text(qa.model_dump_json(indent=2) if qa else "null", encoding="utf-8")
         log.info("%s", re.sub(r"<[^>]+>", "", payload["qa_summary"]).replace("\n", " | "))
         self._verify_final_copy(payload, topic)
+        from src.multi_format import restore_story_body_omissions
+        restore_story_body_omissions(payload, story_slides)
         # Persist the final payload: publishing reads it back (caption incl. music/image credits).
         self.db.update_run(run_id, "pending_approval", master_video_path=master_mp4, script_payload=payload,
                            thumbnail_cover_path=thumb_916, thumbnail_grid_path=thumb_1x1)

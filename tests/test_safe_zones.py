@@ -126,7 +126,7 @@ def test_the_map_label_stays_inside_the_reel_box(tmp_path):
     assert _bright_outside(poster, graphics.map_text_box(W, H), threshold=235, grow=4) == 0  # the relief is never this bright
 
 
-def test_story_text_blocks_stay_inside_the_story_box(tmp_path):
+def test_story_text_blocks_stay_inside_the_story_box(tmp_path, credit_story_photos):
     from src.multi_format import MultiFormatGenerator
     hero = tmp_path / "hero.jpg"
     Image.new("RGB", (1080, 1920), (50, 50, 50)).save(hero)
@@ -141,6 +141,7 @@ def test_story_text_blocks_stay_inside_the_story_box(tmp_path):
     }
     # lane B c3b: the layout copy's figures are signed ("Thirty miles across"), so the pre-draw gate draws them
     from tests.figure_evidence import signed
+    credit_story_photos(hero)
     slides = MultiFormatGenerator().generate_story_sequence(hero, signed(payload), tmp_path)
     layout = json.loads((tmp_path / "stories" / "layout.json").read_text(encoding="utf-8"))
     box = safe_zones.safe_box("story")

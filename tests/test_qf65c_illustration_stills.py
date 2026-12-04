@@ -94,22 +94,26 @@ def test_a_story_sequence_from_an_illustration_draws_no_illustration_frame(tmp_p
     assert type(err).__name__ == "NoRealPhotos" and "AI" in str(err) and "gap_gen_x.jpg" in str(err)
 
 
-def test_a_story_never_falls_back_to_an_illustrated_hero_or_draws_a_copy_of_one(tmp_path, monkeypatch):
+def test_a_story_never_falls_back_to_an_illustrated_hero_or_draws_a_copy_of_one(
+        tmp_path, monkeypatch, credit_story_photos):
     seen = []
     _rotate(monkeypatch, seen)
     art = _photo(tmp_path / "run" / "gap_gen_beat03.png", colour=(20, 20, 20))
     copy = _copy_of(art, "prepared_beat03.jpg")          # its name no longer says gap_gen_
     real = _photo(tmp_path / "pool" / "01_commons.jpg")
+    credit_story_photos(real)
     slides = mf.MultiFormatGenerator().generate_story_sequence(art, STORY, tmp_path, scene_images=[copy, real, art])
     assert len(slides) == 2
     assert set(_shown(tmp_path / "stories")) == {"01_commons.jpg"}
     assert all(Path(p).name == "01_commons.jpg" for stills in seen for p in stills)
 
 
-def test_a_real_hero_still_serves_a_story_whose_scene_stills_are_all_illustrations(tmp_path, monkeypatch):
+def test_a_real_hero_still_serves_a_story_whose_scene_stills_are_all_illustrations(
+        tmp_path, monkeypatch, credit_story_photos):
     _rotate(monkeypatch)
     art = _photo(tmp_path / "gap_gen_x.jpg", colour=(20, 20, 20))
     hero = _photo(tmp_path / "hero.jpg")
+    credit_story_photos(hero)
     slides = mf.MultiFormatGenerator().generate_story_sequence(hero, STORY, tmp_path, scene_images=[art])
     assert len(slides) == 2 and set(_shown(tmp_path / "stories")) == {"hero.jpg"}
 

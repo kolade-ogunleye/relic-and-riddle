@@ -758,9 +758,12 @@ def main() -> None:
         if kind == "story":
             # cycle 3 (lane D): poll {} as generate_story_sequence passes it since QF-80 (no frame asks the poll);
             # an older recipe's poll would turn the reveal into a question frame and step its title down
+            size = int(r.get("title_px") or title_px or 0) or None
+            if hasattr(gen, "render_story_recipe"):
+                return gen.render_story_recipe(dict(r, poll={}, title_px=size), tight=bool(rec.get("tight")))
+            # Historical comparison trees predate source-checked recipe replay.
             return gen._render_story_frame(Path(r["photo"]), r["slide"], int(r["index"]), int(r["count"]),
-                                           {}, tight=bool(rec.get("tight")),
-                                           title_px=int(r.get("title_px") or title_px or 0) or None)
+                                           {}, tight=bool(rec.get("tight")), title_px=size)
         return gen._render_carousel_slide(
             r["archetype"], Path(r["photo"]), Path(r["photo_next"]), r["card"], int(r["index"]),
             int(r["total"]), r.get("poll") or {}, r.get("share") or "", bool(r.get("facebook")),

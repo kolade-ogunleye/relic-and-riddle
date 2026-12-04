@@ -37,7 +37,7 @@ def test_title_moves_away_from_busy_detail():
     assert calm_center_y(bottom_busy) == 760
 
 
-def test_story_kicker_alignment(tmp_path):
+def test_story_kicker_alignment(tmp_path, credit_story_photos):
     from src.multi_format import MultiFormatGenerator
     hero = tmp_path / "hero.jpg"
     Image.new("RGB", (1080, 1920), (50, 50, 50)).save(hero)
@@ -52,6 +52,7 @@ def test_story_kicker_alignment(tmp_path):
         "poll": {"options": ["Hand Tools", "Lost Technology"]}
     }
     gen = MultiFormatGenerator()
+    credit_story_photos(hero)
     slides = gen.generate_story_sequence(hero, payload, tmp_path)
     assert len(slides) == 1
     assert Image.open(slides[0]).size == (1080, 1920)

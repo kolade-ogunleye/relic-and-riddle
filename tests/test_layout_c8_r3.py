@@ -86,10 +86,14 @@ def test_a_trusted_subject_the_text_and_credit_clear_keeps_the_full_bleed_story(
     # restated 2026-12-02 (round 9): a reviewed box (the only trusted source) instead of an agreed pair
     from src.multi_format import MultiFormatGenerator
     p = _photo(tmp_path, size=(1200, 2000))
-    trusted_subject(box=[0.30, 0.86, 0.70, 0.99])                                # low in the frame, clear
+    trusted_subject("story")                                                      # clear of text and organic UI
     try:
         _im, lay = MultiFormatGenerator()._render_story_frame(p, SLIDE, 0, 3, {})
         assert lay.meta["zones"]["mode"] == "full_bleed"
+        # FZ-STORY, 2026-12-04: the original low box clears the copy but sits under the reply bar.
+        trusted_subject(box=[0.30, 0.86, 0.70, 0.99])
+        _im, lay = MultiFormatGenerator()._render_story_frame(p, SLIDE, 0, 3, {})
+        assert lay.meta["zones"]["reason"] == "trusted subject outside the clear window"
         # the same subject behind the text block: zoned
         trusted_subject(box=[0.2, 0.15, 0.8, 0.5])
         _im, lay = MultiFormatGenerator()._render_story_frame(p, SLIDE, 0, 3, {})

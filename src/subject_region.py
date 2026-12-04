@@ -228,6 +228,28 @@ class Subject:
         """The region in surface px (clipped to the drawn box), None when the crop leaves it out."""
         return to_output(self.rbox, (1, 1), self.crop, self.out_box)
 
+    def centered_in(self, band: Sequence[float]) -> Subject:
+        """Move the source window to the region's centre at the current photo scale.
+
+        The band determines how much source fits. Clamp each end at the photograph's
+        edge so an off-centre region keeps the largest possible intersection there.
+        """
+        view = self._to_photo(band)
+
+        def axis(i: int) -> tuple[float, float]:
+            span = min(1.0, view[i + 2] - view[i])
+            centre = (self.rbox[i] + self.rbox[i + 2]) / 2
+            start = min(max(0.0, centre - span / 2), 1.0 - span)
+            return start, start + span
+
+        x0, x1 = axis(0)
+        y0, y1 = axis(1)
+        return Subject(self.rec, band, (x0, y0, x1, y1), self.rbox)
+
+    def contains_center(self) -> bool:
+        cx, cy = (self.rbox[0] + self.rbox[2]) / 2, (self.rbox[1] + self.rbox[3]) / 2
+        return self.crop[0] <= cx <= self.crop[2] and self.crop[1] <= cy <= self.crop[3]
+
     @property
     def weighted(self) -> bool:
         return self.rec.get("source") == "central"

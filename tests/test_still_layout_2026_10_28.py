@@ -14,7 +14,7 @@ from src.multi_format import MultiFormatGenerator
 from src.visual_engine import COVER_STYLES, VisualEngine, cover_text_zone
 from tests.figure_evidence import signed  # lane B c3b: the layout copy's figures are signed
 
-# The production copy, verbatim (C:\tmp\audit\prod\output\<run>\verified_script.json).
+# Archived verified-script fixture, preserved verbatim.
 ANTIKYTHERA = {
     "title": "The Antikythera Mechanism", "narration_script": "x", "first_comment": "?", "hashtags": ["#x"],
     "story_slides": [
@@ -74,10 +74,12 @@ def _assert_clean(entry, zone):
     assert not any(still_layout.intersects(a, b) for i, a in enumerate(boxes) for b in boxes[i + 1:])
 
 
-def test_antikythera_story_text_and_a_long_line_stay_whole_inside_the_story_box(tmp_path, monkeypatch):
+def test_antikythera_story_text_and_a_long_line_stay_whole_inside_the_story_box(
+        tmp_path, monkeypatch, credit_story_photos):
     # restated 2026-12-02 (layout c8 r9, the test-only switch removed): the shipped Story copy budget applies;
     # the body is drawn whole or withheld whole, never cut
     photo = _photo(tmp_path)
+    credit_story_photos(photo)
     slides = MultiFormatGenerator().generate_story_sequence(photo, ANTIKYTHERA, tmp_path)
     records, layout = _records(tmp_path / "stories"), json.loads((tmp_path / "stories" / "layout.json").read_text(encoding="utf-8"))
     zone = safe_zones.safe_box("story")
@@ -230,10 +232,11 @@ def test_a_cut_off_finding_redraws_once_then_is_minor_if_it_persists(tmp_path, l
     assert issues[0]["severity"] == "minor" and "no layout record" in issues[0]["issue"] and looked["calls"] == 1
 
 
-def test_story_and_carousel_cut_offs_redraw_through_the_audit(tmp_path, looked, monkeypatch):
+def test_story_and_carousel_cut_offs_redraw_through_the_audit(tmp_path, looked, monkeypatch, credit_story_photos):
     from src.video_qa import QualityAuditor
     monkeypatch.setattr(MultiFormatGenerator, "_match_photos", lambda self, cards, stills: [stills[i % len(stills)] for i in range(len(cards))])
     photo = _photo(tmp_path)
+    credit_story_photos(photo)
     MultiFormatGenerator().generate_story_sequence(photo, ANTIKYTHERA, tmp_path)
     MultiFormatGenerator().generate_carousel_sequence([photo, _photo(tmp_path, "q.jpg")], RICHAT, tmp_path)
     cut = (["text_cut_off"], "The body text is truncated mid-sentence at '35 meshing'.")

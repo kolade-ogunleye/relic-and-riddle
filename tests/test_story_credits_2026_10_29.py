@@ -13,8 +13,8 @@ from PIL import Image
 
 from src import credits, safe_zones, still_layout
 from src.multi_format import (POLL_STICKER_ROOM, STORY_CREDIT_CONTRAST, STORY_CREDIT_LINES, STORY_CREDIT_MIN_PX,
-                              MultiFormatGenerator, redraw_story_frame, story_credit, story_credit_fits,
-                              story_credit_report)
+                              MultiFormatGenerator, StoryCreditFitError, redraw_story_frame, story_credit,
+                              story_credit_fits, story_credit_report)
 
 MORODER = ("This Photo was taken by Wolfgang Moroder.  \n\nFeel free to use my photos, but please mention me as the author "
            "and send me a  message. \n\n\n\nThis image is not in the public domain. Please respect the copyright "
@@ -130,9 +130,9 @@ def test_what_each_licence_asks_the_frame_to_say(tmp_path):
                             "creativecommons.org/licenses/by/2.0 · adapted: cropped, with text added")]
     # Openverse leaves attribution_required unset: a CC BY licence still asks for it
     assert story_credit(_topic(tmp_path, dict(BY_SA, attribution_required=None), "ov.jpg"))["required"]
-    assert not story_credit(_topic(tmp_path, CC0, "cc0.jpg"))["required"]
-    assert not story_credit(_topic(tmp_path, dict(CC0, license="Public domain"), "pd.jpg"))["required"]
-    assert not story_credit(_topic(tmp_path, None, "map.jpg"))["required"]   # our own graphic: no credits entry
+    for licence in ("CC0", "Public domain"):
+        courtesy = story_credit(_topic(tmp_path, dict(CC0, license=licence), f"{licence}.jpg"))
+        assert not courtesy["required"] and courtesy["lines"] == [f"Photo: {CC0['artist']}"]
 
 
 @pytest.mark.parametrize("index", [0, 1, 2])
@@ -169,14 +169,37 @@ def test_the_contrast_is_measured_on_the_pixels_under_the_line(tmp_path):
     assert (0.7287 + 0.05) / (np.percentile(lum, 90) + 0.05) >= STORY_CREDIT_CONTRAST  # LIGHT (225) is 0.7529; the stroke darker
 
 
-def test_a_cc0_or_unrecorded_photo_gets_no_credit_and_the_frame_is_unchanged(tmp_path):
+def test_a_cc0_frame_draws_its_courtesy_credit_and_an_unsourced_photo_cannot_be_selected(tmp_path):
     gen = MultiFormatGenerator()
     plain = _topic(tmp_path, None, "plain.jpg", colour=(120, 110, 100))
     cc0 = _topic(tmp_path, CC0, "cc0.jpg", colour=(120, 110, 100))
-    a, lay_a = gen._render_story_frame(plain, SLIDE, 1, 3, {})
-    b, lay_b = gen._render_story_frame(cc0, SLIDE, 1, 3, {})
-    assert not lay_b.meta["photo_credit"]["required"] and "photo_credit" not in [e["name"] for e in lay_b.elements]
-    assert np.array_equal(np.asarray(a), np.asarray(b))
+    assert not story_credit_fits(plain)
+    _, lay = gen._render_story_frame(cc0, SLIDE, 1, 3, {})
+    credit = lay.meta["photo_credit"]
+    assert not credit["required"] and credit["drawn"] == [f"Photo: {CC0['artist']}"]
+    assert credit["complete"] and safe_zones.inside(credit["box"], safe_zones.safe_box("story"))
+
+
+def test_a_courtesy_credit_uses_the_recorded_source_when_the_creator_is_unknown(tmp_path):
+    photo = _topic(tmp_path, dict(CC0, artist="Unknown"), "cc0.jpg")
+    assert story_credit(photo)["lines"] == ["Photo source: commons.wikimedia.org/wiki/File:Marble.jpg"]
+    assert story_credit_fits(photo)
+
+
+@pytest.mark.parametrize("entry", [None, dict(CC0, license=""), dict(CC0, artist="", source_url="")])
+def test_missing_credit_metadata_holds_fresh_frames_and_saved_recipes(tmp_path, entry):
+    from src.refusal import Declined
+    photo = _topic(tmp_path, entry)
+    gen = MultiFormatGenerator()
+    with pytest.raises(StoryCreditFitError):
+        gen.generate_story_sequence(photo, _payload(), tmp_path / "run")
+    destination = tmp_path / "run" / "stories" / "story_02_reveal.jpg"
+    recipe = {"photo": str(photo), "index": 1, "count": 2, "slide": SLIDE}
+    with pytest.raises(Declined, match="multi_format.story_credit"):
+        gen.render_story_recipe(recipe, tight=False)  # the board's entry
+    with pytest.raises(Declined, match="multi_format.story_credit"):
+        redraw_story_frame(destination, recipe)
+    assert not destination.exists()
 
 
 def test_a_credit_longer_than_its_lines_is_drawn_whole_and_known_and_a_missing_glyph_is_reported(tmp_path):
@@ -212,9 +235,9 @@ def test_the_sequence_records_what_it_credited_and_the_report_asserts_it(tmp_pat
     frames = gen.generate_story_sequence(sa, _payload(), out, scene_images=[sa, cc0])
     report = story_credit_report(frames)
     assert report["problems"] == []
-    assert [c["frame"] for c in report["credited"]] == ["story_01_hook.jpg"]  # no third frame (QF-80)
+    assert [c["frame"] for c in report["credited"]] == [f.name for f in frames]
     manifest = json.loads((out / "companion_posting.json").read_text(encoding="utf-8"))
-    assert manifest["story_credits"]["story_02_reveal.jpg"] == []
+    assert manifest["story_credits"]["story_02_reveal.jpg"] == [f"Photo: {CC0['artist']}"]
     assert manifest["story_credits"]["story_01_hook.jpg"][0].startswith(
         f"Photo: “{BY_SA['title'][len('File:'):-len('.jpg')]}” by Wolfgang Moroder")   # QF-126c: the title first
     for frame in frames:

@@ -29,7 +29,7 @@ it is called, and must be checked live before it is enabled:
   - The US National Archives catalog is not included: its catalog API (v2) is understood to need an API key
     (not verified from its documentation here), and the brief was to skip a source that needs one.
 
-Requests are made one at a time with a pause between, and identify the bot like commons.HEADERS.
+Requests are made one at a time with a pause between, and identify the bot like commons.PLAIN_HEADERS (no contact).
 
 Used by the topic's pool fetch (scripts/fetch_commons_images.py) and, since 2026-10-29, by the search for a single
 narration line when Commons has nothing for it (src/beat_images.py): the same picture checks follow (the look at
@@ -48,7 +48,7 @@ from typing import Dict, List, Optional
 import requests
 
 from . import config
-from .commons import HEADERS
+from .commons import PLAIN_HEADERS as HEADERS   # no contact: these services do not ask for one
 from .credits import normalize
 from .image_rights import basis, public_domain, recorded_basis_ok
 from .source_policy import blocked_source

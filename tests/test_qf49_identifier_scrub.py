@@ -44,10 +44,8 @@ def test_archive_user_agent_takes_the_contact_from_settings_and_names_no_handle(
     monkeypatch.setattr(archive_film, "PAUSE", 0)
     assert archive_film._get(archive_film.SEARCH, {"q": "x"}) == {"response": {"docs": []}}
     ua = sent["headers"]["User-Agent"]
-    assert sent["url"] == archive_film.SEARCH and ua == archive_film.user_agent(config.BRAND_CONTACT)
-    assert "github.com/" not in ua and ua.startswith("RelicAndRiddle/1.0 (archive film for history videos")
-    assert archive_film.user_agent("press@example.org").endswith("; press@example.org)")
-    assert archive_film.user_agent("") == "RelicAndRiddle/1.0 (archive film for history videos)"
+    assert sent["url"] == archive_film.SEARCH and ua == "RelicAndRiddle/1.0 (archive film for history videos)"
+    assert "@" not in ua and "github.com/" not in ua   # no contact: archive.org does not ask for one
 
 
 def test_a_recorded_sound_effect_names_its_tracked_path(monkeypatch, tmp_path):

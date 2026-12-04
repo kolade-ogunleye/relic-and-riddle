@@ -81,7 +81,7 @@ def download(url: str, provider: str, dest: Path, extra_headers: Optional[dict] 
     parsed = urlparse(url)
     if not url_allowed(url, provider):
         raise ValueError(f"refusing to download from {parsed.scheme}://{parsed.hostname}")
-    headers = commons.HEADERS if provider == "commons" else {"User-Agent": commons.HEADERS["User-Agent"]}
+    headers = commons.headers_for(url)   # the contact only for a Wikimedia host
     headers = {**headers, **(extra_headers or {})}
     with requests.get(url, stream=True, timeout=(15, 120), headers=headers, allow_redirects=False) as resp:
         if resp.is_redirect:

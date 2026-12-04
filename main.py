@@ -3912,6 +3912,10 @@ class PipelineCoordinator:
                 beats, scenes, durations, fit_report, held, where = self._hold_short_pool(
                     run_id, topic, beats, scenes, durations, fit_report, available, storyboard=plan_notes == STORYBOARD_NOTES)
                 planned = list(scenes)  # the plan the repair pass judges (the overflow re-plan replaced the first)
+            # FX-MOTION F01: a graphic too short to read even with its build played faster gets a later cut
+            from src.scene_planner import fit_graphic_beats
+            beats, durations, graphic_moves = fit_graphic_beats(beats, scenes, durations, words)
+            payload["graphic_beats"] = graphic_moves
             if config.VIDEO_HEIGHT > config.VIDEO_WIDTH:
                 from src.scene_planner import fit_holds, reel_photo_coverage
                 from src.visual_engine import MissingAssetsError

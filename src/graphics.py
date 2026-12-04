@@ -7918,6 +7918,10 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     if result and last:
         record_contrast(out, last[0], measured)
         write_label_masks(out, measured)
+        write_map_timing(out, "map", "pin" if style == "pin" and not area else "dot", t_pin, t_bar,
+                         label_plates + c_plates, bar_plates,
+                         [(n_, pl, n_ in nb_after_globe) for n_, pl in nb_plates] + [(f"water_{w_.name}", pl, False)
+                                                                                     for w_, pl in waters])
         if not area:
             marker_masks.append(("marker", mark_mask((width, height), lambda dd: dd.polygon(
                 pin_outline(anchor, k), fill=255) if style == "pin" else dd.ellipse(
@@ -7990,14 +7994,51 @@ def _record_globe_contrast(out: Path, rest: Image.Image, globe: Image.Image | No
     side.write_text(json.dumps(record, indent=1, ensure_ascii=False), encoding="utf-8", newline="\n")
 
 
+TRANSIENT_NAME_MIN_S = 1.2   # s up (graphic_timing.HOLD_MIN_S) a name the zoom cuts must have, else not drawn
+
+
+def marker_label_window(style: str, t0: float | None = None) -> tuple[float, float]:
+    """(starts to show, landed) of the site's name and the home's (marker_label_motion's own timing)."""
+    t0 = MAP_PIN_AT if t0 is None else t0
+    if style == "pin":
+        return t0 + PIN_FALL_S + 0.10, t0 + PIN_FALL_S + 0.10 + 0.25
+    return t0 + DOT_POP_S + 0.15, t0 + DOT_POP_S + 0.15 + 0.35
+
+
+def write_map_timing(out: Path, kind: str, style: str, t_pin: float, t_bar: float | None,
+                     names: Sequence[tuple[str, Any]], bar: Sequence[tuple[str, Any]],
+                     ambient: Sequence[tuple[str, Any, bool]]) -> None:
+    """FX-MOTION F01: the locator's (and the route's) text items for graphic_timing: the site's and the home's names
+    with the marker, the scale's figures with its bar, the neighbours and seas as ambient (context, scanned)."""
+    from . import graphic_timing as gt
+    s0, s1 = marker_label_window(style, t_pin)
+    items = [gt.item(n_, pl.text, s0, s1) for n_, pl in names if pl is not None and not getattr(pl, "empty", False)]
+    if t_bar is not None:
+        items += [gt.item(n_, pl.text, t_bar + SCALE_DRAW_S - 0.15, t_bar + SCALE_DRAW_S)
+                  for n_, pl in bar if pl is not None and not getattr(pl, "empty", False)]
+    for n_, pl, after_globe in ambient:
+        if pl is None or getattr(pl, "empty", False):
+            continue
+        if n_.startswith("water_"):
+            items.append(gt.item(n_, pl.text, t_pin, t_pin + 0.5, ambient=True))
+        else:
+            a0 = GLOBE_OUT + GLOBE_OUT_S if after_globe else MAP_TRAVEL - 0.2
+            items.append(gt.item(n_, pl.text, a0, a0 + 0.4, ambient=True))
+    gt.write(out, kind, items)
+
+
 def map_label_plan(labels: list[dict[str, Any]], zooms: list[float], width: int, height: int,
                    bw: int, bh: int) -> list[list[dict[str, Any]]]:
     """Each frame's country names: {"name", "box": its frame pixels, "mask": what is pasted, None for a name
     drawn into the base}. A name outside the close-up is shown only while its whole box lies in the safe box
     (get_text_box); the zoom only ever carries it outward, so it is shown from the first frame until just
-    before it would be cut, fading out over 0.3 s. A name not wholly inside on the first frame is not drawn."""
+    before it would be cut, fading out over 0.3 s. A name not wholly inside on the first frame is not drawn, nor one
+    the frame cuts within TRANSIENT_NAME_MIN_S of the clip played at graphic_timing.SPEED_MAX (FX-MOTION F03: names
+    hold or never appear; no flash)."""
     safe = get_text_box(width, height)
     fade = max(1, round(0.3 * VIDEO_FPS))
+    from . import graphic_timing
+    transient_min = math.ceil(TRANSIENT_NAME_MIN_S * graphic_timing.SPEED_MAX * VIDEO_FPS)
 
     def frame_box(box, zoom):
         cw, ch = bw / zoom, bh / zoom
@@ -8019,6 +8060,10 @@ def map_label_plan(labels: list[dict[str, Any]], zooms: list[float], width: int,
         shown = 0
         while shown < len(boxes) and within(boxes[shown]):
             shown += 1
+        if shown < len(boxes) and shown < transient_min:
+            # FX-MOTION F03: a name the zoom cuts before it has been up long enough to read, even with the build
+            # played at its fastest, is not drawn at all (PORTUGAL and MALI were up 0.3 s on Richat's opening)
+            continue
         for i in range(shown):
             b = boxes[i]
             mask = lab["sprite"].resize((b[2] - b[0], b[3] - b[1]), Image.BICUBIC)
@@ -8927,7 +8972,7 @@ class RevealSchedule:
     restore: float
 
     def appear(self, k: int, t: float) -> float:
-        return _ease((t - self.at[k]) / 0.45)
+        return _ease((t - self.at[k]) / REVEAL_APPEAR_S)
 
     def level(self, k: int, t: float) -> float:
         """Event k's brightness (0-1): its landing times how far it has dimmed since the next one landed."""
@@ -8961,8 +9006,23 @@ class RevealSchedule:
         return positions[-1] + (end - positions[-1]) * _ease_io((t - self.at[-1]) / 0.7)
 
 
+REVEAL_APPEAR_S = 0.45  # s: an event's words come in over this from its landing (RevealSchedule.appear)
 REVEAL_FIRST = 0.025   # round 4: the first landing at 2.5 % of the clip, inside the composer's 0.4 s cross-fade
 BACKDROP_DRIFT = 0.015  # round 4: the timeline's ground scales 1.0 -> 1.015 over the clip, so no frame is frozen
+
+
+def write_reveal_timing(out: Path, kind: str, plates: Sequence[tuple[str, Any]], sched: "RevealSchedule") -> None:
+    """FX-MOTION F01: a timeline's text items for graphic_timing: event k's year, label and the span that lands with
+    it ("year{k}", "label{k}", "gap{k}") show from its landing (sched.at[k]) over appear()'s 0.45 s."""
+    from . import graphic_timing as gt
+    items = []
+    for name, pl in plates:
+        m = re.match(r"(?:year|label|gap)(\d+)", name)
+        if pl is None or getattr(pl, "empty", False) or m is None or int(m.group(1)) >= len(sched.at):
+            continue
+        at = float(sched.at[int(m.group(1))])
+        items.append(gt.item(name, pl.text, at, at + REVEAL_APPEAR_S))
+    gt.write(out, kind, items)
 
 
 def reveal_schedule(count: int, clip: float) -> RevealSchedule:
@@ -9743,6 +9803,7 @@ def _render_timeline_tall(events: list[dict[str, Any]], out: Path, width: int, h
     if result and last:
         record_contrast(out, last[0], plates)
         record_nontext(out, last[0], marks_nt, drift((n - 1) / VIDEO_FPS))
+        write_reveal_timing(out, "timeline", plates, sched)
     return result
 
 
@@ -10925,6 +10986,7 @@ def _render_timeline_wide(events: list[dict[str, Any]], out: Path, width: int, h
     if result and last:
         record_contrast(out, last[0], plates)
         record_nontext(out, last[0], marks_nt, drift((n - 1) / VIDEO_FPS))
+        write_reveal_timing(out, "timeline", plates, sched)
     return result
 
 
@@ -11762,6 +11824,16 @@ SCALE_SETTLE = 2.6            # s: the landmark lands (a depth) or finishes risi
 SCALE_MEANING_AT = 2.75       # round 4: the line of meaning on the impact, not 0.6 s after it (3.2 before)
 SCALE_HOLD_PUSH = 0.025       # round 4: the drawing pushes in 1.0 -> 1.025 about its tip over the hold
 SCALE_HOLD_FROM = 3.0         # s: the hold's push starts once the meaning is in
+
+
+SCALE_LABEL_IN_S = 0.4         # s: a scale drawing's word comes in over this from its at_of time
+
+
+def write_scale_timing(out: Path, plates: Sequence[tuple[str, Any]], at_of: Callable[[str], float]) -> None:
+    """FX-MOTION F01: the scale drawing's text items for graphic_timing, each from its own at_of time."""
+    from . import graphic_timing as gt
+    gt.write(out, "scale", [gt.item(name, pl.text, at_of(name), at_of(name) + SCALE_LABEL_IN_S)
+                            for name, pl in plates if pl is not None and not getattr(pl, "empty", False)])
 
 
 def subject_figure_font(other, text: str, room: float, track: float, px: int | None = None):
@@ -13065,6 +13137,15 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         centre = ((shaft[0] + ref_cx) / 2, base_y - max(feet, ref_feet) * px_ft)
     last: list = []
 
+    def at_of(name: str) -> float:
+        at = {"subject": 0.1, "figure": 0.4, "figure_metric": 0.5, "block_label": 1.5,
+              "ref_label": t_bracket + 0.1 if depth else 2.4, "bracket": t_bracket + 0.1,
+              "floor_figure": 1.5}.get(name)
+        if at is None:
+            at = (0.5 + 0.1 * int(name[5:]) if name.startswith("ruler")
+                  else (t_bracket + 0.2 if depth else 2.5) if name.startswith("ref_note") else SCALE_MEANING_AT)
+        return at
+
     def compose(t: float, push: bool = True) -> Image.Image:
         """One frame: the drawing and the words tied to it, pushed in over the hold; then the heading and the
         meaning, which never move (the push stays inside the drawing's own air)."""
@@ -13117,14 +13198,6 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
             tx0, ty, tx1 = ref_tick
             d.line([(tx0, ty), (tx0 + (tx1 - tx0) * ab, ty)], fill=(*brand.STONE_LT, 255), width=2)
 
-        def at_of(name: str) -> float:
-            at = {"subject": 0.1, "figure": 0.4, "figure_metric": 0.5, "block_label": 1.5,
-                  "ref_label": t_bracket + 0.1 if depth else 2.4, "bracket": t_bracket + 0.1,
-                  "floor_figure": 1.5}.get(name)
-            if at is None:
-                at = (0.5 + 0.1 * int(name[5:]) if name.startswith("ruler")
-                      else (t_bracket + 0.2 if depth else 2.5) if name.startswith("ref_note") else SCALE_MEANING_AT)
-            return at
         for name, plate in plates:
             if name in heading or name.startswith("meaning"):
                 continue
@@ -13157,6 +13230,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
                                      (x0, top, box_x1, bottom), statement, labelled, derive, axis_out)
         record_contrast(out, last[0], plates, ruler_rows)   # the push ends at 1.0: the last frame is the planned layout
         record_layout(out, layout)
+        write_scale_timing(out, plates, at_of)
         size = (width, height)
         if depth:
             marks = [("ground_line", mark_mask(size, lambda d: [d.rectangle([a_, line_y - 2, b_, line_y + 1], fill=255)
@@ -13650,6 +13724,7 @@ def _render_scale_wide(fact: dict[str, Any], feet: float, ref_label: str, ref_fe
                                      (X(WIDE_TITLE_SAFE[0]), Y(top_d), X(cx0 - 20), Y(WIDE_TITLE_SAFE[3])),
                                      statement, labelled, derive, axis_out)
         record_contrast(out, last[0], plates, ruler_rows)   # the push ends at 1.0 (see the 9:16 renderer)
+        write_scale_timing(out, plates, at_of)
         record_layout(out, layout)
         size, lw = (width, height), max(1, round(S(3)))
         if depth:
@@ -14247,8 +14322,10 @@ def _stat_clip(cards: list[dict[str, Any]], plans: list[dict[str, Any]], bg: Ima
     probe = ImageDraw.Draw(Image.new("RGB", (8, 8)))
     rest = _pushed_in(bg, push_in((n - 1) / VIDEO_FPS, CLIP_SECONDS))
     plates: list[tuple[str, Any]] = []
+    card_from: list[int] = []      # FX-MOTION F01: where each card's plates start in `plates` (its timing record)
     two = len(plans) > 1
     for k, p in enumerate(plans):   # each line planned on the resting frame: its halo, a figure per character
+        card_from.append(len(plates))
         x0 = p["x0"]
         p["dims"] = two and k == 0
         for r in p["rows"]:
@@ -14374,6 +14451,11 @@ def _stat_clip(cards: list[dict[str, Any]], plans: list[dict[str, Any]], bg: Ima
     result = _encode(frames(), out, n, width=width, height=height)
     if result and last:
         record_contrast(out, last[0], plates)
+        from . import graphic_timing as gt   # FX-MOTION F01: each card's words with it, its figure settling last
+        card_of = [sum(1 for c in card_from if c <= j) - 1 for j in range(len(plates))]
+        gt.write(out, "numbers", [gt.item(name, pl.text, count_start(card_of[j]),
+                                          count_start(card_of[j]) + max(MOTION["reveal"], FIGURE_SETTLE))
+                                  for j, (name, pl) in enumerate(plates) if not getattr(pl, "empty", False)])
     return result
 
 
@@ -16691,6 +16773,14 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     if result and last:
         record_contrast(out, last[0], measured)
         write_label_masks(out, measured)
+        from . import graphic_timing as gt   # FX-MOTION F01: each stop's name as its leg arrives, then the bar
+        gt.write(out, "route", [gt.item(name, pl.text, arrive[stop_of[id(pl)]] + 0.05, arrive[stop_of[id(pl)]] + 0.40)
+                                for name, pl in plates if not pl.empty]
+                 + [gt.item(n_, pl.text, 0.2, 0.6) for n_, pl in r_cplates if pl is not None and not pl.empty]
+                 + [gt.item(n_, pl.text, 0.2, 0.6, ambient=True) for n_, pl in r_nbplates
+                    if pl is not None and not pl.empty]
+                 + ([gt.item(n_, pl.text, t_bar + SCALE_DRAW_S - 0.15, t_bar + SCALE_DRAW_S) for n_, pl in bar_plates
+                     if not pl.empty] if bar else []))
         # the globe is gone by the last frame: measured on the map with it shown
         shown = _draw_globe(rest.copy(), globe, gbox or (0, 0, 0, 0), GLOBE_FADE + 0.05, out_at=globe_out)
         record_nontext(out, shown, globe_marks(globe, gbox or (0, 0, 0, 0), (width, height)))

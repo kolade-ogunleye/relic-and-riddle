@@ -149,7 +149,14 @@ def test_every_map_label_is_wholly_inside_the_safe_box_on_every_frame(monkeypatc
     x0, y0, x1, y1 = graphics.get_text_box(w, h)
     assert len(plan) == int(graphics.CLIP_SECONDS * graphics.VIDEO_FPS)
     names = {lab["name"] for frame in plan for lab in frame}
-    assert {"Lithuania", "Ukraine"} & names                                # names are still drawn in the wide view
+    # FX-MOTION F03 (2026-12-04): a name the zoom cuts is drawn only if it stays up long enough to read with the
+    # build at its fastest (graphics.TRANSIENT_NAME_MIN_S x graphic_timing.SPEED_MAX); else never (no flash). The
+    # wide view's names that hold (drawn into the base) are unaffected.
+    from src import graphic_timing
+    floor = graphics.TRANSIENT_NAME_MIN_S * graphic_timing.SPEED_MAX * graphics.VIDEO_FPS
+    for name in names:
+        up = sum(any(lab["name"] == name for lab in frame) for frame in plan)
+        assert up == len(plan) or up >= floor, (name, up)
     for i, frame in enumerate(plan):
         for lab in frame:
             l, t, r, b = lab["box"]

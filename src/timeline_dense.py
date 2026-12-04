@@ -299,4 +299,5 @@ def render(events, out, width, height, photo, layout):
     if result and last_frame:
         g.record_contrast(out, last_frame[0], plates)
         g.record_nontext(out, last_frame[0], marks_nt, drift((count - 1) / g.VIDEO_FPS))
+        g.write_reveal_timing(out, "timeline", plates, schedule)
     return result

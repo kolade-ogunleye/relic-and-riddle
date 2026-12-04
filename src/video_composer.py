@@ -8739,6 +8739,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         sweep_stale(output_mp4_path.parent)          # what a killed render left behind
         camera_dir = output_mp4_path.parent / f"{output_mp4_path.stem}.camera-{uuid.uuid4().hex[:12]}"
         cameras: list[tuple[int, Path, Path, float, dict[str, Any]]] = []
+        self.last_graphic_timing = []
         for i, item in enumerate(scene_images):
             item = Path(item)
             clip_dur = clip_durs[i]
@@ -8756,7 +8757,22 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     input_args += ["-t", f"{clip_dur:.3f}", "-i", str(clip)]
                     filter_parts.append(f"[{i}:v]fps={VIDEO_FPS},setsar=1,{BT709_TAGS}[v{i}]")
                     continue
-                input_args += ["-t", f"{clip_dur:.3f}", "-i", str(item)]
+                # FX-MOTION F01: a graphic's build plays faster where its beat is too short to read its words
+                # (src/graphic_timing.py); the rest of the clip and the narration as they are
+                retime, src_dur = "", clip_dur
+                if item.stem.startswith("graphic_") and not (i == 0 and opening_card):
+                    from . import graphic_timing
+                    rec = graphic_timing.read(item)
+                    if rec is not None:
+                        got = graphic_timing.fit(rec, clip_dur)
+                        self.last_graphic_timing.append({"clip": item.name, "kind": rec.get("kind"), **got})
+                        retime = graphic_timing.retime_filter(float(got["speed"]), float(rec["settle_s"]))
+                        src_dur = graphic_timing.source_seconds(float(got["speed"]), float(rec["settle_s"]), clip_dur)
+                        if got["decision"] != "as designed":
+                            log.info("Graphic %s on %.2f s: %s (build x%.2f, reading ends %.2f s%s).", item.name,
+                                     clip_dur, got["decision"], got["speed"], got["reading_end_s"],
+                                     f", {got['short_s']:.2f} s short" if got["decision"] == "short" else "")
+                input_args += ["-t", f"{src_dur:.3f}", "-i", str(item)]
                 # A parallax clip, or an AI motion clip animated from a photo, is a photograph in motion: it takes
                 # the same 16-bit photo curve as a still, so a photo's grade does not depend on whether the depth
                 # model ran. Graphic, illustration and footage clips keep their supplied colour (QF-86).
@@ -8765,14 +8781,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 if width > height and self._is_portrait_video(item):
                     fg_h = int(round(height * 0.94)) // 2 * 2
                     filter_parts.append(
-                        f"[{i}:v]tpad=stop_mode=clone:stop=-1,split[bg_in{i}][fg_in{i}];"
+                        f"[{i}:v]{retime}tpad=stop_mode=clone:stop=-1,split[bg_in{i}][fg_in{i}];"
                         f"[bg_in{i}]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},boxblur=25:5,eq=brightness=-0.15[bg{i}];"
                         f"[fg_in{i}]scale=-2:{fg_h}[fg{i}];"
                         f"[bg{i}][fg{i}]overlay=(W-w)/2:(H-h)/2,fps={VIDEO_FPS},setsar=1,{clip_in}[v{i}]"
                     )
                 else:
                     filter_parts.append(
-                        f"[{i}:v]tpad=stop_mode=clone:stop=-1,scale={width}:{height}:force_original_aspect_ratio=increase,"
+                        f"[{i}:v]{retime}tpad=stop_mode=clone:stop=-1,scale={width}:{height}:force_original_aspect_ratio=increase,"
                         f"crop={width}:{height},fps={VIDEO_FPS},setsar=1,{clip_in}[v{i}]"
                     )
                 continue
@@ -8975,6 +8991,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         manifest["full_image_spans"] = full_image_spans(scene_images, starts, ends, bridge)
         # QF-88: the captions' reading rate as delivered (the release gate notes the narration's pace from it)
         manifest["reading_rate"] = getattr(self, "last_reading_rate", None)
+        manifest["graphic_timing"] = list(getattr(self, "last_graphic_timing", None) or [])
         # QF-134: the encoder the picture was delivered with, and every output argument (the same on every machine,
         # x264's thread count included: QF-139); the intermediate is the loop bridge's body, when there is one.
         manifest["video_encoder"] = {"master": list(encoder_args),

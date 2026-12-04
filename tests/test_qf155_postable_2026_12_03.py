@@ -49,6 +49,14 @@ def _run(db, tmp_path, run_id, status, created_h, updated_h=None, n=0, held=Fals
     return run_id
 
 
+def _both(db, run_id):
+    """The label with "created → finished" (QF-156), spelled out here rather than read from finish_label."""
+    from src.local_time import local
+    r = db.get_run(run_id)
+    made, done = (local(r[k]).strftime("%d %b %H:%M") for k in ("created_at", "updated_at"))
+    return db.run_label(run_id)[:-len(made)] + f"{made} → {done}"
+
+
 def _callbacks(buttons):
     return [b["callback_data"] for row in buttons for b in row]
 
@@ -125,8 +133,10 @@ def test_newest_stopped_run_is_the_one_that_stopped_last(db, tmp_path, monkeypat
     _run(db, tmp_path, "run_second", "failed", 10, n=1, error="encoder crashed")
     text, buttons = h("creviews", "")
     assert buttons[0] == [{"text": "⛔ Newest stopped run", "callback_data": f"chist:{db.run_key('run_first')}"}]
+    # 2026-12-03 (QF-156, S3-1, lander ruling): a run that finished 2 h or more after it was created shows both
+    # times; any other keeps its created label
     assert [ln for ln in text.split("\n") if ln.startswith("  • ")] == [
-        f"  • {html.escape(db.run_label(r))}" for r in ("run_first", "run_second")]
+        f"  • {html.escape(_both(db, 'run_first'))}", f"  • {html.escape(db.run_label('run_second'))}"]
 
 
 def test_newest_dry_run_is_the_one_that_finished_last(db, tmp_path, monkeypatch):
@@ -136,8 +146,9 @@ def test_newest_dry_run_is_the_one_that_finished_last(db, tmp_path, monkeypatch)
     text, buttons = h("creviews", "")
     assert buttons == [[{"text": "🚀 Newest dry run", "callback_data": f"chist:{db.run_key('run_a')}"}],
                        [HISTORY_BUTTON], [HOME]]
+    # 2026-12-03 (QF-156, S3-1, lander ruling): both times for the re-rendered run, the created label otherwise
     assert [ln for ln in text.split("\n") if ln.startswith("  • ")] == [
-        f"  • {html.escape(db.run_label(r))}" for r in ("run_a", "run_b")]
+        f"  • {html.escape(_both(db, 'run_a'))}", f"  • {html.escape(db.run_label('run_b'))}"]
 
 
 def test_a_dry_run_of_the_last_two_days_is_not_called_earlier(db, tmp_path, monkeypatch):

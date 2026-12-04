@@ -173,9 +173,9 @@ def test_the_amber_routes_bar_clears_the_home_outline_and_every_border(tmp_path,
         cap["borders"].append(np.asarray(got, bool))
         return got
 
-    def spy_place(bars, width, height, labels, hard=None, soft=None, box=None):
+    def spy_place(bars, width, height, labels, hard=None, soft=None, box=None, **kw):   # kw: maptokens' home fill
         cap["hard"] = None if hard is None else np.asarray(hard, bool)
-        cap["got"] = real_place(bars, width, height, labels, hard, soft, box)
+        cap["got"] = real_place(bars, width, height, labels, hard, soft, box, **kw)
         return cap["got"]
     monkeypatch.setattr(graphics, "land_borders", spy_borders)
     monkeypatch.setattr(graphics, "furniture_scale_bar", spy_place)

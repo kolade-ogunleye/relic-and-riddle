@@ -4022,7 +4022,8 @@ class TelegramApprovalBot:
         The tap gets one toast saying what happened; nothing is sent as a message (design §6.1, §9)."""
         from . import notifications as notes
         kind, _, target = callback.partition(":")
-        entry_home = self._item_home(item["id"], came_from)   # QF-153: where it was when tapped, if the action closes it
+        # If the action closes the item, return to the page that held it when tapped (QF-153).
+        entry_home = self._item_home(item["id"], came_from)
         acting = {"cq": cq["id"], "done": None, "reason": "", "said": "", "toasts": []}
         token = _ITEM_ACTION.set(acting)
         error = None

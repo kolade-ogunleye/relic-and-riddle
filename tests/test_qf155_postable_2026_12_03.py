@@ -4,17 +4,28 @@ and the dry-run pointer said "Post for real is on each one's page" (REVIEW-qf154
 buttons opened the newest created run, not the one that finished last (S3-3), and the reviews-waiting page called a
 dry run of the last two days "earlier" (S3-2).
 
-Revert table (each fix reverted on its own; the tests that then fail):
+Each entry lists the fix, its individual reversion and the tests that fail.
 
-| Fix | Reverted to | Fails |
-|-----|-------------|-------|
-| F1a `post_candidates` uses `_postable` | the status + video filter | test_a_gate_failed_dry_run_is_offered_post_for_real_nowhere, test_every_surface_agrees_with_history |
-| F1b `history_details` uses `_postable` | the status + video filter | test_a_gate_failed_dry_run_is_offered_post_for_real_nowhere, test_every_surface_agrees_with_history |
-| F1c the pointer line names held runs | "Post for real is on each one's page" always | test_a_gate_failed_dry_run_is_offered_post_for_real_nowhere, test_the_pointer_does_not_promise_post_for_real_for_a_held_run |
-| F1d 📄, not 🚀, when the newest is held | "🚀 Newest dry run" always | test_a_gate_failed_dry_run_is_offered_post_for_real_nowhere, test_the_pointer_does_not_promise_post_for_real_for_a_held_run |
-| F2a `stopped_after_render` sorted by finish | list_recent_runs order (created) | test_newest_stopped_run_is_the_one_that_stopped_last |
-| F2b `earlier_dry_runs` sorted by finish | History order (created) | test_newest_dry_run_is_the_one_that_finished_last |
-| F3 "finished dry run" wording | "earlier dry run" | test_a_dry_run_of_the_last_two_days_is_not_called_earlier, test_a_gate_failed_dry_run_is_offered_post_for_real_nowhere, test_the_pointer_does_not_promise_post_for_real_for_a_held_run |
+- F1a. Replace `_postable` in `post_candidates` with the status + video filter.
+  * test_a_gate_failed_dry_run_is_offered_post_for_real_nowhere
+  * test_every_surface_agrees_with_history
+- F1b. Replace `_postable` in `history_details` with the status + video filter.
+  * test_a_gate_failed_dry_run_is_offered_post_for_real_nowhere
+  * test_every_surface_agrees_with_history
+- F1c. Always say "Post for real is on each one's page" in the pointer, including when it names held runs.
+  * test_a_gate_failed_dry_run_is_offered_post_for_real_nowhere
+  * test_the_pointer_does_not_promise_post_for_real_for_a_held_run
+- F1d. Always use "🚀 Newest dry run", changing 📄 to 🚀 when the newest is held.
+  * test_a_gate_failed_dry_run_is_offered_post_for_real_nowhere
+  * test_the_pointer_does_not_promise_post_for_real_for_a_held_run
+- F2a. Return `stopped_after_render` in list_recent_runs creation order in place of finish order.
+  * test_newest_stopped_run_is_the_one_that_stopped_last
+- F2b. Return `earlier_dry_runs` in History creation order in place of finish order.
+  * test_newest_dry_run_is_the_one_that_finished_last
+- F3. Restore "earlier dry run" in place of "finished dry run".
+  * test_a_dry_run_of_the_last_two_days_is_not_called_earlier
+  * test_a_gate_failed_dry_run_is_offered_post_for_real_nowhere
+  * test_the_pointer_does_not_promise_post_for_real_for_a_held_run
 
 F1b alone is behaviour-equivalent to QF-154's own guard (`not (report and problems)`); it is the shared check
 that makes the surfaces agree by construction, and the agreement test fails if History's rule drifts.
@@ -22,7 +33,7 @@ that makes the surfaces agree by construction, and the agreement test fails if H
 
 import html
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from src import config, control, notice_conditions
 from src.control import HISTORY_BUTTON, HOME, make_command_handler
@@ -32,7 +43,7 @@ FAIL = {"checks": [{"name": "visual_checks", "status": "fail",
 
 
 def _stamps(db, run_id, created_h, updated_h=None):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     created = (now - timedelta(hours=created_h)).isoformat()
     updated = (now - timedelta(hours=created_h if updated_h is None else updated_h)).isoformat()
     with db._conn() as conn:
@@ -47,6 +58,14 @@ def _run(db, tmp_path, run_id, status, created_h, updated_h=None, n=0, held=Fals
         (tmp_path / run_id / "release_report.json").write_text(json.dumps(FAIL), encoding="utf-8")
     _stamps(db, run_id, created_h, updated_h)
     return run_id
+
+
+def _both(db, run_id):
+    """The label with "created → finished" (QF-156), spelled out here rather than read from finish_label."""
+    from src.local_time import local
+    r = db.get_run(run_id)
+    made, done = (local(r[k]).strftime("%d %b %H:%M") for k in ("created_at", "updated_at"))
+    return db.run_label(run_id)[:-len(made)] + f"{made} → {done}"
 
 
 def _callbacks(buttons):
@@ -72,11 +91,12 @@ def test_a_gate_failed_dry_run_is_offered_post_for_real_nowhere(db, tmp_path, mo
     assert not [cb for cb in _callbacks(dash) if cb.startswith("postreal:")]
     assert not [i for i in notice_conditions.current(db) if "candidate:" in i["key"]]
     text, buttons = h("creviews", "")
-    assert text.split("\n")[0] == "No reviews are waiting." and "Post candidates" not in text
+    lines = text.split("\n")
+    assert lines[0] == "No reviews are waiting." and "Post candidates" not in text
     assert not [cb for cb in _callbacks(buttons) if cb.startswith("postreal:")]
     # still pointed to, newest first, with the truth about Post for real
-    assert "2 finished dry runs · in 📚 History" in text.split("\n")
-    assert "<i>Not listed here as post candidates; the release gate held them: their pages say why.</i>" in text.split("\n")
+    assert "2 finished dry runs · in 📚 History" in lines
+    assert "<i>Not listed here as post candidates; the release gate held them: their pages say why.</i>" in lines
     assert buttons[0] == [{"text": "📄 Newest dry run", "callback_data": f"chist:{db.run_key(s1)}"}]
     for run_id in (s1, d1):
         page, pbuttons = h("chist", db.run_key(run_id))
@@ -105,7 +125,10 @@ def test_the_pointer_does_not_promise_post_for_real_for_a_held_run(db, tmp_path,
     text, buttons = h("creviews", "")
     lines = text.split("\n")
     assert "2 finished dry runs · in 📚 History" in lines
-    assert "<i>Not listed here as post candidates; Post for real is on each one's page, except the 1 held by the release gate.</i>" in lines
+    assert (
+        "<i>Not listed here as post candidates; Post for real is on each one's page, "
+        "except the 1 held by the release gate.</i>"
+    ) in lines
     assert buttons[0] == [{"text": "📄 Newest dry run", "callback_data": f"chist:{db.run_key(held)}"}]
     # none held: the line stays as QF-154 wrote it, and the newest is offered with 🚀
     (tmp_path / held / "release_report.json").unlink()
@@ -116,7 +139,8 @@ def test_the_pointer_does_not_promise_post_for_real_for_a_held_run(db, tmp_path,
     (tmp_path / held / "release_report.json").write_text(json.dumps(FAIL), encoding="utf-8")
     with db._conn() as conn:
         conn.execute("UPDATE runs SET status = 'published' WHERE run_id = 'run_old'")
-    assert "<i>Not listed here as post candidates; the release gate held it: its page says why.</i>" in h("creviews", "")[0].split("\n")
+    lines = h("creviews", "")[0].split("\n")
+    assert "<i>Not listed here as post candidates; the release gate held it: its page says why.</i>" in lines
 
 
 def test_newest_stopped_run_is_the_one_that_stopped_last(db, tmp_path, monkeypatch):
@@ -125,8 +149,10 @@ def test_newest_stopped_run_is_the_one_that_stopped_last(db, tmp_path, monkeypat
     _run(db, tmp_path, "run_second", "failed", 10, n=1, error="encoder crashed")
     text, buttons = h("creviews", "")
     assert buttons[0] == [{"text": "⛔ Newest stopped run", "callback_data": f"chist:{db.run_key('run_first')}"}]
+    # 2026-12-03 (QF-156, S3-1, lander ruling): a run that finished 2 h or more after it was created shows both
+    # times; any other keeps its created label
     assert [ln for ln in text.split("\n") if ln.startswith("  • ")] == [
-        f"  • {html.escape(db.run_label(r))}" for r in ("run_first", "run_second")]
+        f"  • {html.escape(_both(db, 'run_first'))}", f"  • {html.escape(db.run_label('run_second'))}"]
 
 
 def test_newest_dry_run_is_the_one_that_finished_last(db, tmp_path, monkeypatch):
@@ -136,8 +162,9 @@ def test_newest_dry_run_is_the_one_that_finished_last(db, tmp_path, monkeypatch)
     text, buttons = h("creviews", "")
     assert buttons == [[{"text": "🚀 Newest dry run", "callback_data": f"chist:{db.run_key('run_a')}"}],
                        [HISTORY_BUTTON], [HOME]]
+    # 2026-12-03 (QF-156, S3-1, lander ruling): both times for the re-rendered run, the created label otherwise
     assert [ln for ln in text.split("\n") if ln.startswith("  • ")] == [
-        f"  • {html.escape(db.run_label(r))}" for r in ("run_a", "run_b")]
+        f"  • {html.escape(_both(db, 'run_a'))}", f"  • {html.escape(db.run_label('run_b'))}"]
 
 
 def test_a_dry_run_of_the_last_two_days_is_not_called_earlier(db, tmp_path, monkeypatch):

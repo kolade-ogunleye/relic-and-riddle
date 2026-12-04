@@ -264,6 +264,8 @@ CROP_SITES = {
     "visual_engine:VisualEngine.generate_thumbnails": "self._hero_source, cleaned by photo_hygiene.clean_hero",
     # layout c8 (2026-12-01, lander ruling R4): an unregistered 9:16 pair's NOW pane, from frame_pair's cleaned source
     "then_now:_now_pane.place": "frame_pair's recent photo (then_now._load_clean_subject, cleaned), fitted to its pane",
+    # FX-MOTION F04 (2026-12-04): an unregistered 9:16 pair's THEN pane, the same way
+    "then_now:_then_pane.place": "frame_pair's old photo (then_now._load_clean_subject, cleaned), fitted to its pane",
 }
 
 

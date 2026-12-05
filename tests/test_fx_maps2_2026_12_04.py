@@ -162,3 +162,20 @@ def test_only_admin0_countries_are_recorded_as_withheld():
     assert graphics.admin0_nameable({"display": "Cyprus", "type": "Sovereign country", "label_rank": 5})
     assert not graphics.admin0_nameable({"display": "Akrotiri Sovereign Base Area", "type": "", "label_rank": 6})
     assert not graphics.admin0_nameable({"display": "Siachen", "type": "Indeterminate", "label_rank": 5})
+
+
+def _place(sizes, arc_clear):
+    n = len(sizes)
+    return {"union": [(400.0, 400.0, 600.0, 430.0)] * n, "reach": [21.0] * n, "arc_clear": arc_clear,
+            "size": sizes, "lead": [False] * n, "vague": [False] * n, "hero": [False] * n}
+
+
+def test_the_clearance_move_never_changes_a_stop_names_size():
+    # round 5 (review R4-1, lander ruling; KHOLAT SYAKHL went from cap 24 to 22 px on the Amber route 9:16 beside
+    # CATHERINE PALACE at 24): the only place whose plate clears the arc needs a smaller size, so the name stays
+    box = [FRAME]
+    place = _place([34, 31], [False, True])
+    assert graphics.route_clearance_move(place, 0, np.asarray([True, True]), box) == 0
+    # a qualifying place at the same size still wins, after a smaller one earlier in the order
+    place = _place([34, 31, 34], [False, True, True])
+    assert graphics.route_clearance_move(place, 0, np.asarray([True, True, True]), box) == 2

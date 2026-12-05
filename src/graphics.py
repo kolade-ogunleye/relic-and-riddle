@@ -15822,6 +15822,27 @@ def route_names_clear(cands, reach: Sequence[float], stops: list[Box], legs: lis
     return boxes_clear(cands, stops, margin) & boxes_clear(cands + grow, legs, margin)
 
 
+def route_clearance_move(place: dict[str, Any], i: int, cand, boxes: list[Box]) -> int:
+    """FX-MAPS2 round 4 (review F07) and round 5 (review R4-1, lander ruling): the place a stop's chosen name
+    (`place`'s candidate `i`) moves to so its held plate clears the legs by its whole reach: the first candidate in
+    `cand` (a (C,) bool mask: free of the furniture, of the other names and of stacking) that is arc-clear, its plate
+    inside every box in `boxes`, no leader where `i` had none, not vaguer, of the same hero status and of the SAME
+    size (one system across a route's stops outranks extra clearance); else `i`, so the move costs nothing."""
+    import numpy as np
+    if place["arc_clear"][i]:
+        return i
+    for j in np.flatnonzero(cand):
+        j = int(j)
+        u_, r_ = place["union"][j], place["reach"][j]
+        inside = all(bx[0] <= u_[0] - r_ and u_[2] + r_ <= bx[2] and bx[1] <= u_[1] - r_ and u_[3] + r_ <= bx[3]
+                     for bx in boxes)
+        if (inside and place["arc_clear"][j] and place["size"][j] == place["size"][i]
+                and place["lead"][j] <= place["lead"][i] and place["vague"][j] <= place["vague"][i]
+                and place["hero"][j] == place["hero"][i]):
+            return j
+    return i
+
+
 def boxes_clear(cands, obstacles: list[tuple[float, float, float, float]], margin: float):
     """Which candidates (an array (C, L, 4) of their lines' boxes, NaN rows unused) clear every obstacle by
     `margin` (LayoutConstraintSolver.boxes_intersect, vectorised): a (C,) bool array."""
@@ -16238,10 +16259,10 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
                                                                                  u[3] + a_)) > 0
                 found.append(((vague, on_land, 1000 if hero else -round(min(near - dist, ROUTE_NAME_MARGIN)) if vague else 0,
                                size_drop, lead, round(dist / 12) if lead else 0, pref, slide, max_lines, tier), specs,
-                              boxes, u, lead, hero, plate_reach))
+                              boxes, u, lead, hero, plate_reach, f_fit.size))
         if not found:
             return {"specs": [], "boxes": np.zeros((0, 3, 4)), "union": [], "lead": [], "vague": [], "hero": [],
-                    "arc_clear": [], "reach": []}
+                    "arc_clear": [], "reach": [], "size": []}
         arr = np.full((len(found), max(len(f[2]) for f in found), 4), np.nan)   # fit_lines may keep more lines
         for i, f in enumerate(found):
             arr[i, :len(f[2])] = f[2]
@@ -16255,7 +16276,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
         return {"specs": [found[i][1] for i in order], "boxes": arr[order], "union": [found[i][3] for i in order],
                 "lead": [found[i][4] for i in order], "vague": [found[i][0][0] for i in order],
                 "hero": [found[i][5] for i in order], "arc_clear": [bool(pref[i]) for i in order],
-                "reach": [float(found[i][6]) for i in order]}
+                "reach": [float(found[i][6]) for i in order], "size": [found[i][7] for i in order]}
     places = [name_places(k, x, y, p["label"]) for k, ((x, y), p) in enumerate(zip(pts, located))]
     stop_r = [ROUTE_STOP_R for _k in range(len(pts))]   # round 6: the destination is the same dot
     for k, ((x, y), p) in enumerate(zip(pts, located)):
@@ -16333,7 +16354,9 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
         # a leg moves to its best place whose plate clears the legs by its whole reach, where that place is as near
         # (no leader where it had none), as clear (not vaguer, not the hero's last resort unless it was), free of the
         # furniture, of every other chosen name (ROUTE_NAME_AIR) and of stacking, its held plate inside the box;
-        # else it stays: no name is lost
+        # else it stays: no name is lost. FX-MAPS2 round 5 (review R4-1, lander ruling: one system across a route's
+        # stops outranks extra clearance; KHOLAT SYAKHL dropped from cap 24 to 22 px beside CATHERINE PALACE at 24):
+        # the move never changes the name's size, only a place at the same size qualifies
         for k in sorted(got):
             i = got[k]
             if places[k]["arc_clear"][i]:
@@ -16342,16 +16365,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
                       if not np.isnan(b[0])]
             others_u = [tuple(unions[m][j]) for m, j in got.items() if m != k]
             cand = free[k] & boxes_clear(places[k]["boxes"], others, ROUTE_NAME_AIR) & stacks_clear(unions[k], others_u)
-            for j in np.flatnonzero(cand):
-                j = int(j)
-                u_, r_ = places[k]["union"][j], places[k]["reach"][j]
-                inside = all(bx[0] <= u_[0] - r_ and u_[2] + r_ <= bx[2] and bx[1] <= u_[1] - r_ and u_[3] + r_ <= bx[3]
-                             for bx in ((sx0, sy0, sx1, sy1), get_text_box(width, height)))
-                if (inside and places[k]["arc_clear"][j] and places[k]["lead"][j] <= places[k]["lead"][i]
-                        and places[k]["vague"][j] <= places[k]["vague"][i]
-                        and places[k]["hero"][j] == places[k]["hero"][i]):
-                    got[k] = j
-                    break
+            got[k] = route_clearance_move(places[k], i, cand, [(sx0, sy0, sx1, sy1), get_text_box(width, height)])
         specs = [(f"stop{k}", sp) for k in sorted(got) for sp in places[k]["specs"][got[k]]]
         leaders = [route_leader((x, y), places[k]["union"][got[k]], stop_r[k] + 3)
                    if k in got and places[k]["lead"][got[k]] else None for k, (x, y) in enumerate(pts)]

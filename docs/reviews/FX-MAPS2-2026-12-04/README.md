@@ -112,3 +112,21 @@ Round-1 claims re-checked on the final tree:
   longer holds: it was a by-product in round 1.
 - **R4:** a base name is refused on a fragment only where its box meets the resting view (`fragment_refuses`).
 - **R5:** only admin-0 countries are recorded as withheld (`admin0_nameable`).
+
+## Round 5 (review R4-1, lander ruling)
+
+The clearance post-pass never changes a stop name's size: one system across a route's stops outranks extra
+clearance. It moves a name only to a qualifying place at the same size (`route_clearance_move`); otherwise the name
+stays where the base layout put it. Evidence: `R5_route_916_size_before_after.jpg` (Amber route 9:16, cba647c4
+against round 5).
+
+| Amber route 9:16 | Base (b0f9bf35) | Round 4 (cba647c4) | Round 5 |
+| --- | --- | --- | --- |
+| KHOLAT SYAKHL cap height / ink width | 24 / 324 px | 22 / 306 px | 24 / 324 px |
+| CATHERINE PALACE cap height / ink width | 24 / 390 px | 24 / 390 px | 24 / 390 px |
+| KHOLAT SYAKHL plate to arc | 2.2 px | 33.0 px | 2.2 px (base place) |
+| CATHERINE PALACE plate to arc | 5.4 px | 36.0 px | 36.0 px |
+| RUSSIA ink to arc / to nearest plate | 12.4 / 11.8 px | 29.0 / 30.0 px | 21.2 / 20.6 px |
+
+No place at 24 px clears the arc by the plate's whole reach for KHOLAT SYAKHL on this layout, so it keeps its base
+place and its plate sits 2.2 px from the arc, as in base. RUSSIA now sits below the arc, still kept off both plates.

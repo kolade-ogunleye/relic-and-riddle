@@ -4855,6 +4855,15 @@ MAP_KIND = "map"
 MAP_FOCUS = (0.5, 0.36)   # this share of the poster's height (its centre: the map's pin) lands at this share of the slide's
 _DIAGRAM_WORDS[MAP_KIND] = ("where", "desert", "located", "location", "country", "region", "map", "landmark",
                             "space", "orbit", "visible", "border", "coast", "near", "across")
+# FX-MAPPHOTO S10 (2026-12-04, Fable pre-read: the Nazca deck's slide 06 "MODERN DRONE VIEWS / ... geoglyphs across
+# the plateau" took the locator map on the one word "across"). A word that names a place outright (MAP_PLACE_WORDS)
+# counts MAP_PLACE_WEIGHT; the others ("across", "near", "visible", ...) say place only beside more. A slide takes the
+# map only when its words reach MAP_SAYS_MIN: the drawing goes to the slide whose copy is about where the subject is,
+# else the deck has no drawn slide (the slide keeps its photograph).
+MAP_PLACE_WORDS = ("where", "located", "location", "country", "region", "map", "border", "coast")
+MAP_PLACE_WEIGHT = 2
+MAP_SAYS_MIN = 2
+DIAGRAM_RULE = 2   # the carousel_diagram record's rule version: a record kept under an older rule is decided again
 
 
 MAP_FOOT_INK = 0.94   # the ink foot under the map slide's stack: the map's lines and labels there all but gone
@@ -4931,15 +4940,26 @@ def diagram_poster(output_dir: Path, graphics: list[Path] | None = None) -> tupl
     return (kind, posters[kind]) if kind else None
 
 
+def _singular(word: str, words) -> str:
+    """`word` as it stands in `words`, its plural taken as the word ("countries" -> "country"), else ""."""
+    for w in (word, word[:-3] + "y" if word.endswith("ies") else "", word[:-1] if word.endswith("s") else ""):
+        if w and w in words:
+            return w
+    return ""
+
+
 def carousel_diagram(output_dir: Path, cards: list[dict[str, Any]],
                      graphics: list[Path] | None = None) -> tuple[int, Path] | None:
     """(slide index, poster) for the carousel's one diagram slide, or None: the run's explanatory graphic on
     whichever of DIAGRAM_SLIDES says most about what it draws (else the first). The locator map (MAP_KIND, the
-    fallback drawing) goes only on a slide whose words are about place (_DIAGRAM_WORDS["map"]: "visible from
-    space ... desert landmark"), on any content slide (slide 2 included: the place is often said first), the one
-    that says most, DIAGRAM_SLIDES first on a tie; with no such slide the deck has no drawn slide (round 4 review,
-    2026-11-02: the map replaced the photo of a myth-bust about the crater theory). Decided once per run and kept
-    in CAROUSEL_DIAGRAM, so the Instagram and Facebook copies, drawn at once, show it on the same slide."""
+    fallback drawing) goes only on a slide whose words are about place: its _DIAGRAM_WORDS["map"] words (plurals as
+    the word) reach MAP_SAYS_MIN, a word of MAP_PLACE_WORDS counting MAP_PLACE_WEIGHT and the others one ("visible
+    from space ... desert landmark" reaches it; "geoglyphs across the plateau" alone does not), on any content slide
+    (slide 2 included: the place is often said first), the one that says most, DIAGRAM_SLIDES first on a tie; with
+    no such slide the deck has no drawn slide (round 4 review, 2026-11-02: the map replaced the photo of a myth-bust
+    about the crater theory). Decided once per run and kept in CAROUSEL_DIAGRAM, so the Instagram and Facebook
+    copies, drawn at once, show it on the same slide.
+    """
     output_dir = Path(output_dir)
     record = output_dir / CAROUSEL_DIAGRAM
     key = [f"{c.get('heading', '')}|{c.get('body', '')}" for c in cards]
@@ -4948,7 +4968,8 @@ def carousel_diagram(output_dir: Path, cards: list[dict[str, Any]],
             kept = json.loads(record.read_text(encoding="utf-8")) if record.is_file() else {}
         except (OSError, ValueError):
             kept = {}
-        if kept.get("key") == key and (not kept.get("poster") or Path(kept["poster"]).is_file()):
+        if (kept.get("key") == key and kept.get("rule") == DIAGRAM_RULE
+                and (not kept.get("poster") or Path(kept["poster"]).is_file())):
             return (int(kept["index"]), Path(kept["poster"])) if kept.get("poster") else None
         found = diagram_poster(output_dir, graphics)
         slots = [i for i in DIAGRAM_SLIDES if 0 < i < len(cards) - 1]
@@ -4959,16 +4980,19 @@ def carousel_diagram(output_dir: Path, cards: list[dict[str, Any]],
 
             def says(i):
                 text = re.findall(r"[a-z]+", f"{cards[i].get('heading', '')} {cards[i].get('body', '')}".lower())
+                if kind == MAP_KIND:   # a plural is its word ("countries", "borders", "coasts", "maps")
+                    text = [w for w in (_singular(w, words) for w in text) if w]
+                    return sum(MAP_PLACE_WEIGHT if w in MAP_PLACE_WORDS else 1 for w in text)
                 return sum(w in words for w in text)
             if kind == MAP_KIND:
-                slots = [i for i in range(1, len(cards) - 1) if says(i) > 0]
+                slots = [i for i in range(1, len(cards) - 1) if says(i) >= MAP_SAYS_MIN]
                 index = max(slots, key=lambda i: (says(i), i in DIAGRAM_SLIDES, -i)) if slots else None
             else:
                 index = max(slots, key=lambda i: (says(i), -i))
             chosen = (index, poster) if index is not None else None
         try:
             output_dir.mkdir(parents=True, exist_ok=True)
-            record.write_text(json.dumps({"key": key, "index": chosen[0] if chosen else None,
+            record.write_text(json.dumps({"key": key, "rule": DIAGRAM_RULE, "index": chosen[0] if chosen else None,
                                           "poster": str(chosen[1]) if chosen else ""}, indent=1, ensure_ascii=False),
                               encoding="utf-8", newline="\n")
         except OSError as e:

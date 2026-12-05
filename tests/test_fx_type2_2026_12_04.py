@@ -270,19 +270,31 @@ def test_s11_the_cover_disclosure_is_the_two_line_form_on_every_window(window):
 
 @pytest.mark.parametrize("raises", [False, True])
 def test_s3_the_figure_floors_are_reset_when_the_deck_finishes(monkeypatch, tmp_path, raises):
-    """Lander round 3 (review should-fix 2): the planned floors never outlive the deck on its thread."""
-    from src import multi_format as mf
+    """Lander round 3 (review should-fix 2): the planned floors never outlive the deck on its thread. A real deck is
+    drawn; its planner leaves floors set as plan_figure_floors does for a stat slide (then fails, when `raises`)."""
+    from PIL import Image
 
-    def deck(self, *a, **k):
+    from src import multi_format as mf
+    real = mf.plan_figure_floors
+
+    def planner(key, draw_both):
+        out = real(key, draw_both)
         mf._render_state.figure_floors = {1: 4}   # as plan_figure_floors leaves them for the deck's own draws
         if raises:
             raise RuntimeError("a slide failed")
-        return []
-    monkeypatch.setattr(mf.MultiFormatGenerator, "_carousel_sequence", deck, raising=False)
+        return out
+    monkeypatch.setattr(mf, "plan_figure_floors", planner)
+    photos = []
+    for i in range(3):
+        photos.append(tmp_path / f"0{i}.jpg")
+        Image.new("RGB", (1200, 1500), (40 * i, 60, 90)).save(photos[-1])
+    cards = [{"heading": "The dome", "body": "Built in concrete."}, {"heading": "The mix", "body": "Lime clasts."},
+             {"heading": "Your view", "body": "Which mattered more?"}]
+    payload = {"carousel_slides": cards, "title": "T", "poll": {}}
     gen = mf.MultiFormatGenerator()
     if raises:
         with pytest.raises(RuntimeError):
-            gen.generate_carousel_sequence([], {}, tmp_path)
+            gen.generate_carousel_sequence(photos, payload, tmp_path)
     else:
-        assert gen.generate_carousel_sequence([], {}, tmp_path) == []
+        assert len(gen.generate_carousel_sequence(photos, payload, tmp_path)) == 3
     assert mf._render_state.figure_floors == {}

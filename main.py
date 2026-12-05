@@ -1050,6 +1050,7 @@ class PipelineCoordinator:
                 # Like the Reel, a rejected draft is rewritten with the checker's findings (up to 3 drafts);
                 # one shot failed Richat on a single untraced place name after 10 minutes of writing.
                 feedback = ""
+                kept = None   # FX-TYPE S7: the last passed draft whose only problem is a chapter last resort
                 for draft in range(1, 4):
                     self._check_cancel(run_id)
                     deep_dive_pkg = self.script_engine.generate_deep_dive(topic, feedback=feedback)
@@ -1091,6 +1092,8 @@ class PipelineCoordinator:
                     from src.design_cards import chapter_fit_problems
                     chapters = chapter_fit_problems([a.act_title for a in deep_dive_pkg.acts]) if passed else []
                     if (fit or chapters) and draft < 3:
+                        if chapters and not fit:
+                            kept = (deep_dive_pkg, act_issues)
                         feedback = ""
                         if fit:
                             log.warning("Deep-dive draft %d: the title does not set on its covers (%s)", draft, fit)
@@ -1110,6 +1113,11 @@ class PipelineCoordinator:
                         break
                     feedback = ("The fact checker rejected these sentences; remove or reword each so it states only "
                                 "what the fact sheet says:\n" + "\n".join(f"- {i}" for i in act_issues))
+                if not passed and kept is not None:
+                    # a chapter's recorded last resort is drawable: it never costs a run that had a verified script
+                    log.warning("Deep-dive: no later draft passed; using the verified draft whose chapter title "
+                                "sets only with its recorded last resort")
+                    (deep_dive_pkg, act_issues), passed = kept, True
                 if passed:
                     package_path.write_text(deep_dive_pkg.model_dump_json(indent=2), encoding="utf-8")
                     checkpoints.complete("deep_script", script_inputs, [package_path])

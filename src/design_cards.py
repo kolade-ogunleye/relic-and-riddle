@@ -21,6 +21,7 @@ and no caption starts before its `caption_clear_until_s`.
 """
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import logging
@@ -1913,8 +1914,15 @@ def chapter_fit_problems(titles: Sequence[str]) -> list[str]:
             continue
         why = []
         for width, height in ((1080, 1920), (1920, 1080)):
+            geo = _Geo(width, height)
             try:
-                (_px, lines), _left, last_resort = _chapter_fit(title.upper(), _Geo(width, height), col_tall, title_x)
+                (_px, lines), _left, last_resort = _chapter_fit(title.upper(), geo, col_tall, title_x)
+                # review round 2: at the set's one size, as plan_chapter_card draws it (a title refused under the
+                # set's cap keeps its own size there, so its own fit stands)
+                cap = _chapter_set_px(tuple(t.upper() for t in clean), width, height, total)
+                if cap is not None and cap < _px:
+                    with contextlib.suppress(CardRefused):
+                        (_px, lines), _left, last_resort = _chapter_fit(title.upper(), geo, col_tall, title_x, cap)
             except CardRefused as e:
                 why.append(f"the {width}x{height} card cannot set it ({e.reason})")
                 continue

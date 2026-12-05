@@ -1027,8 +1027,12 @@ def main() -> None:
             for suffix, recon in (("", None), ("__badge", [(0.0, end)])):
                 ass = work / f"cap_{case['topic']}{suffix}.ass"
                 kw = {"width": 1920, "height": 1080} if wide else {}
-                vc.VideoComposer().build_subtitles(words, ass, emphasis=case.get("emphasis_words") or None,
-                                                   reconstruction_intervals=recon, **kw)
+                comp = vc.VideoComposer()
+                comp.build_subtitles(words, ass, emphasis=case.get("emphasis_words") or None,
+                                     reconstruction_intervals=recon, **kw)
+                if recon:   # FX-BOARD round 3 (review F13 b): where the badge stands, so a yield is recorded
+                    result.setdefault("badge_plans", {})[f"captions__{case['topic']}{suffix}__frame"] = [
+                        {k: r.get(k) for k in ("start", "end", "corner")} for r in getattr(comp, "last_badge", None) or []]
                 text = ass.read_bytes()
                 result["surfaces"][f"captions__{case['topic']}{suffix}__ass"] = {
                     "sha256": hashlib.sha256(text).hexdigest()}

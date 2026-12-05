@@ -27,16 +27,22 @@ def _render(fact, tmp_path):
 @pytest.mark.skipif(not FFMPEG, reason="FFmpeg renders the clip")
 @pytest.mark.parametrize("fact", [DEPTH, HEIGHT])
 def test_nothing_is_drawn_just_above_the_line_of_meaning(fact, tmp_path) -> None:
+    """FX-MOTION round 4 (lander ruling 2026-12-04): the 9:16 Reel's compact scale has no line of meaning (the narration
+    says it; the 16:9 deep dive keeps it): no meaning row is drawn, the drawing takes the freed foot of the Reel box
+    (its words stay inside it), and nothing is drawn below the box (the caption band)."""
     record, last = _render(fact, tmp_path)
-    meaning = next(e for e in record["elements"] if e["name"] == "meaning0")
-    y0 = meaning["box"][1]
-    band = last[y0 - 36:y0 - 4, 70:880]   # the 32 px of air above the words, across the Reel box
-    sea = np.array(graphics.SEA)
-    assert np.abs(band - sea).max() < 40   # background only: no ground section, ground line or drawing
+    assert not [e for e in record["elements"] if e["name"].startswith("meaning")]
+    _x0, _y0, _x1, y1 = graphics.get_text_box(1080, 1920)
+    assert max(e["box"][3] for e in record["elements"]) <= y1
+    band = last[y1 + 12:y1 + 60, 70:880]   # under the box: the caption band's ground, nothing of the graphic
+    assert np.abs(band - np.array(graphics.SEA)).max() < 40
 
 
 @pytest.mark.skipif(not FFMPEG, reason="FFmpeg renders the clip")
 def test_the_height_block_carries_its_hedged_figure(tmp_path) -> None:
     record, _ = _render(HEIGHT, tmp_path)
-    label = next(e for e in record["elements"] if e["name"] == "block_label")
-    assert label["text"] == "ABOUT 105 FT" and label["drawn"] >= 4.5
+    # lander ruling (FX-MOTION round 5): never two copies of one figure on the 9:16 Reel's compact drawing: the
+    # heading states the hedged figure and the block carries none
+    head = next(e for e in record["elements"] if e["name"] == "figure")
+    assert head["text"].startswith("ABOUT 105 FT") and head["drawn"] >= 4.5
+    assert not any(e["name"] == "block_label" for e in record["elements"])

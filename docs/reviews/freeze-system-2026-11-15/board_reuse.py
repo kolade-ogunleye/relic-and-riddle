@@ -75,7 +75,8 @@ BY_JOB = ("seconds", "omissions")
 BY_SURFACE = ("surfaces", "story_title_px", "retired", "rerouted", "bridge_ladder",
               "surface_omissions", "masthead_records", "photo_choice", "pointer_records", "layout_records",
               # cycle 8 (ruling V1; captype round 2, C4): each surface's drawn-line and type records (panel TY2, TY4)
-              "line_records", "type_records")
+              "line_records", "type_records",
+              "badge_plans")   # FX-BOARD round 3: a forced-badge frame's badge plan, keyed by its surface
 BY_EITHER = ("errors",)
 # surfaces.json keys that say how the board was made, not what was drawn (composed_inputs leaves them out)
 NOT_DRAWN = ("seconds", "reused_seconds", "input_files", "src_sha256", "count")

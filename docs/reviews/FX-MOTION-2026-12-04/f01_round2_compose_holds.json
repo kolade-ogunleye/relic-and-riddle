@@ -1,0 +1,37 @@
+{
+ "graphic_map.mp4": {
+  "beat_s": 4.9,
+  "on_screen_settled_s": {
+   "place OUADANE": 2.93,
+   "region ADRAR PLATEAU, MAURITANIA": 2.93,
+   "country MAURITANIA": 2.97,
+   "scale 200 KM": 2.73,
+   "scale_secondary 60 MI": 2.73,
+   "neighbour_MALI M A L I": 3.4,
+   "neighbour_SENEGAL SENEGAL": 3.37,
+   "neighbour_ALGERIA ALGERIA": 3.37,
+   "neighbour_MOROCCO MOROCCO": 3.37
+  }
+ },
+ "graphic_timeline.mp4": {
+  "beat_s": 5.167,
+  "on_screen_settled_s": {
+   "year0 1969": 1.97,
+   "label0 IMPACT CRATER": 2.03,
+   "label0 THEORY DISPROVED": 2.03,
+   "year1 2022": 2.53,
+   "label1 NAMED GEOLOGICAL": 2.53,
+   "label1 HERITAGE SITE": 2.53,
+   "gap1 53 YEARS LATER": 2.53
+  }
+ },
+ "graphic_numbers.mp4": {
+  "beat_s": 3.5,
+  "on_screen_settled_s": {
+   "figure 94\u2013104": 2.67,
+   "unit MILLION YEARS AGO": 2.93,
+   "label SUBSURFACE MAGMA": 2.93,
+   "label INTRUSION COOLED": 2.93
+  }
+ }
+}

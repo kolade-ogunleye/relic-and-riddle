@@ -234,8 +234,12 @@ def test_m4_wieliczka_draws_no_unsigned_181_and_records_it(tmp_path, no_encode, 
     assert "181" not in texts, texts
     assert any("the derived figure ABOUT 181 M" in str(o.get("omitted")) and "does not sign it" in str(o.get("reason"))
                for o in omitted), omitted
-    # the line of meaning still names the pyramid with its own figure
-    assert "Great Pyramid, 146.5 m," in texts
+    # the pyramid is still named with its own figure: the line of meaning on 16:9; on the 9:16 Reel's compact form
+    # (FX-MOTION round 4, lander ruling) its legend row on the drawing
+    if size[0] > size[1]:
+        assert "Great Pyramid, 146.5 m," in texts
+    else:
+        assert "GREAT PYRAMID 146.5 M" in texts, texts
 
 
 @pytest.mark.parametrize("size", [(1080, 1920), (1920, 1080)])
@@ -399,10 +403,14 @@ def test_m1_nazca_every_label_holds_the_gate_on_its_delivered_views(tmp_path, mo
 def test_m4_every_production_scale_call_hands_the_runs_evidence():
     """make_all, the carousel slide's redraw and the board's surfaces call render_scale with the run's signed figures
     (a call without them is not checked: a unit test of the drawing)."""
+    import ast
     import re
     src = (ROOT / "src" / "graphics.py").read_text(encoding="utf-8")
-    calls = re.findall(r"render_scale\(payload\[\"scale_fact\"\][^)]*\)", src)
-    assert calls and all("evidence=" in c for c in calls), calls
+    # parsed, not matched (FX-INTEG review F1: a regex stopped at the first ")" inside the call, out_of("scale"))
+    calls = [node for node in ast.walk(ast.parse(src)) if isinstance(node, ast.Call)
+             and getattr(node.func, "id", getattr(node.func, "attr", "")) == "render_scale" and node.args
+             and ast.unparse(node.args[0]) == "payload['scale_fact']"]
+    assert calls and all(any(k.arg == "evidence" for k in c.keywords) for c in calls), [ast.unparse(c) for c in calls]
     mf = (ROOT / "src" / "multi_format.py").read_text(encoding="utf-8")
     assert all("evidence=evidence" in c for c in re.findall(r"graphics\.render_scale\([^)]*\)", mf))
     rs = (QF35A / "render_surfaces.py").read_text(encoding="utf-8")

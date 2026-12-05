@@ -152,7 +152,7 @@ mark's pop); captions <= 17 cps shown.
 from __future__ import annotations
 
 import functools
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import Any
 
@@ -532,6 +532,8 @@ TYPE_FALLBACK: Mapping[str, Mapping[str, float]] = MappingProxyType({
                                                             "body": 34}.items()}),
     # wide display_xl 160 (round 7, was 150): the YouTube headline's one fallback tier holds its feed floor
     # (youtube_thumbnail.HERO_FLOOR: 12 px of cap at 168 px wide; 150 gave 11.3)
+    # the 16:9 line of meaning's 30 px step is not a label tier here (maptokens MT2, review S3-6): it is declared for
+    # that one line (DECLARED_SIZES "label.line_of_meaning"), so no other 16:9 label is on-token at 30
     "wide": MappingProxyType({"display_xl": 160, "display_l": 152, "display_m": 112, "body": 46, "credit": 22}),
 })
 # The figure role's one step ladder (reference display units; freeze SYS-D-1): a stated quantity drawn as a hero
@@ -546,6 +548,69 @@ TYPE_FLOOR: Mapping[str, Mapping[str, float]] = MappingProxyType({
     "carousel": MappingProxyType({"label": 36, "data_label": 36, "credit": 22 * 4 / 3}),
     "wide": MappingProxyType({"label": 30, "data_label": 30, "credit": 22}),
 })
+# Map roles (freeze cycle 8, maptokens; lander rulings on captype round 8 and the maps16 merge: "port the maps' ladders
+# into the token table as map roles, rather than 40 exceptions"). A map's words are not one TYPE size: a map names a
+# site, its stops, the home, its neighbours and its waters at the sizes its own ladder holds in the room the
+# geography leaves, and its scale bar figures at the data floor. The ladders are tokens here, derived from the place
+# tokens and the canvas floors, and every map draw asks for one of them by its role (graphics reads its steps from
+# map_steps / map_floor_px; tests/test_maptokens_c8.py holds every map draw of the registry on its role's tokens):
+#   map_label: every word a map or route draws in the label face (the site's name and region line, a stop's name, the
+#     home's and the neighbours' names, a sea's name, on a halo or on a held plate): place.px x place.site_step down
+#     in MAP_STEP_PX steps to the place labels' last step (place.px down to PLACE_MIN_PX), each raised to the map
+#     floor, plus the map floor itself (the neighbour and water names, set under it and raised to it);
+#   map_data: the scale bar's figures (the data face): the data-label floor (TYPE_FLOOR "data_label").
+# The map floor (map_floor_px) is the frame's label floor (TYPE_FLOOR) raised to MAP_DELIVERED_PX at the platform
+# model's width (maps16 round 2, J9: 36 px on 1920 x 1080). A size between two tokens is never drawn: a name its token
+# does not hold takes the next smaller token, or the map's own omission and plate rules (maps16).
+MAP_STEP_PX = 2               # design px: one step of a map label's ladder
+PLACE_MIN_PX = 28             # design px: the place labels' last step (the route's ROUTE_NAME_MIN_PX)
+MAP_DELIVERED_PX = 18         # px at the platform model's width (960) a map label is at least (maps16 round 2, J9)
+MAP_PLATFORM_WIDTH = 960      # multi_format.PLATFORM_WIDTH (the platform re-encode's width), held equal by a test
+MAP_ROLES: tuple[str, ...] = ("map_label", "map_data")
+
+
+def map_floor_px(width: int, height: int, role: str = "map_label") -> int:
+    """The least px a map's `role` draws on a `width` x `height` frame: map_data, the data-label floor (TYPE_FLOOR);
+    map_label, the label floor raised to MAP_DELIVERED_PX at the platform model's width."""
+    import math
+    if role == "map_data":
+        return math.ceil(label_floor_px(width, height, "data_label") - 1e-6)
+    return max(math.ceil(label_floor_px(width, height) - 1e-6),
+               math.ceil(MAP_DELIVERED_PX * width / MAP_PLATFORM_WIDTH - 1e-6))
+
+
+def map_floored_px(px: float, width: int, height: int) -> int:
+    """`px` rounded and raised to the map floor of the frame (graphics.map_floored)."""
+    return max(round(px), map_floor_px(width, height))
+
+
+def map_steps(width: int, height: int, site: bool = False) -> list[int]:
+    """The map_label ladder's steps a place label takes on the frame, largest first: the place labels' (place.px down
+    by MAP_STEP_PX to PLACE_MIN_PX, scaled to the frame), or with `site` the story's own site's (place.px x
+    place.site_step down to the place labels' last step), each at least the map floor."""
+    k = 1.0 if height > width else min(width / 1920, height / 1080)
+    top, low = round(tok("place.px") * k), round(min(PLACE_MIN_PX, tok("place.px")) * k)
+    place = list(dict.fromkeys(map_floored_px(px, width, height) for px in range(top, low - 1, -MAP_STEP_PX))) or [top]
+    if not site:
+        return place
+    top = round(tok("place.px") * tok("place.site_step") * k)
+    return list(dict.fromkeys(map_floored_px(px, width, height)
+                              for px in range(top, place[-1] - 1, -MAP_STEP_PX))) or [top]
+
+
+def map_sizes(role: str, canvas: str, width: float | None = None) -> tuple[float, ...]:
+    """A map role's tokens on a frame of `canvas` class `width` wide (default the class's own), largest first."""
+    w0, h0 = CANVASES[canvas]
+    w = round(float(width) if width else w0)
+    h = round(w * h0 / w0)
+    if role == "map_data":
+        return (float(map_floor_px(w, h, role)),)
+    if role != "map_label":
+        raise KeyError(f"{role} is not a map role")
+    got = set(map_steps(w, h)) | set(map_steps(w, h, site=True)) | {map_floor_px(w, h)}
+    return tuple(sorted((float(v) for v in got), reverse=True))
+
+
 FACE: Mapping[str, str] = MappingProxyType({   # type role -> brand font role
     "display_xl": "display", "display_l": "display", "display_m": "display", "figure": "display",
     "kicker": "text", "body": "text", "label": "text", "data_label": "data", "credit": "data", "masthead": "masthead"})
@@ -663,9 +728,7 @@ SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "graphics:_render_map": "A",
     "graphics:_render_scale_vertical": "A",
     "graphics:_render_scale_wide": "A",
-    # captype F1 (lander ruling "F1 CI", 2026-12-02): the 16:9 line of meaning's one step under its band, to
-    # SCALE_MEANING_NAMED_MIN_WIDE (30 design px, off the wide label tier 34). Backlog row maptokens: port it onto
-    # the ladder. Declared here, not ported, so the off-tier size stays visible.
+    # captype F1: the 16:9 line of meaning tries the wide label token and then its own declared floor.
     "graphics:_render_scale_wide.mean_rows_at": "A",
     "graphics:_render_timeline_tall.measure": "A",
     "graphics:_render_timeline_tall.span_font": "A",
@@ -776,6 +839,9 @@ RUNTIME_SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "graphics:_plan": "A",                # QF-138 (lane A c1): sized by its callers, measured and drawn here
     "graphics:_plan_thin": "A",
     "graphics:ruler_label": "A",          # QF-138 (lane A c1): sized by its callers, measured and drawn here
+    # FX-MOTION round 4 (the Reel's compact scale): the landmark's legend row, sized by its caller at the drawing's
+    # stated-quantity size (SCALE_RULER_PX, 28 on 9:16, the size of every other figure on the drawing), drawn here
+    "graphics:slide_legend": "A",
     "graphics:_render_cross_section.compose": "A",
     "graphics:_render_scale_vertical.compose": "A",
     "graphics:_render_timeline_tall": "A",
@@ -1184,6 +1250,11 @@ ROLE_COLOURS: Mapping[str, tuple[str, ...]] = MappingProxyType({
     "label": ("BONE", "INK", "GOLD"),
     "data_label": ("BONE", "INK", "SCALE_LINE", "STONE_LT"),
     "credit": ("BONE", "INK", "STONE_LT"),
+    # MT2 restores the colour checks the words and scale figures had under label and data_label.
+    # MT3 (review of MT2, S2-A): the map's own reviewed inks: the neighbour names (STONE_LT), the home pin's light
+    # gold, and the home name's INK at a COUNTRY_INK step over the home fill (home_name_ink, below).
+    "map_label": ("BONE", "INK", "GOLD", "STONE_LT", "GOLD_LIGHT"),
+    "map_data": ("BONE", "INK", "SCALE_LINE", "STONE_LT"),
 })
 # Declared exceptions (a size off the tiers that is ruled and recorded where drawn): name -> (rule, canvas, lowest,
 # highest), px of the canvas class (the carousel's in its 1440 px, as TYPE). Only the caller naming it may use it.
@@ -1227,6 +1298,11 @@ DECLARED_SIZES: Mapping[str, tuple[str, str, float, float]] = MappingProxyType({
     # (5 raster rows). Measured and shown in docs/reviews/captype-c8-2026-12/round8 (README, stills at 320 px).
     "label.youtube_dim": ("the YouTube figure's dimension word: a thumbnail label step legible at 320 px wide", "wide",
                           44, 44),
+    # maptokens MT2 (review S3-6, the lander's ruling on captype F1): the 16:9 line of meaning's one step under its
+    # band, where a landmark line would split off its figure (graphics._render_scale_wide.mean_rows_at only): the 16:9
+    # label floor (TYPE_FLOOR), not a label tier for any other 16:9 label
+    "label.line_of_meaning": ("the 16:9 line of meaning's step under its band: the 16:9 label floor", "wide",
+                              TYPE_FLOOR["wide"]["label"], TYPE_FLOOR["wide"]["label"]),
     "masthead.youtube": ("SYS-B-5: the YouTube thumbnail's one masthead step (masthead.youtube_px), hook ratio held",
                          "wide", SYSTEM_TOKENS["masthead.youtube_px"], SYSTEM_TOKENS["masthead.youtube_px"]),
 })
@@ -1241,6 +1317,10 @@ def role_sizes(role: str, canvas: str, width: float | None = None) -> tuple[floa
     """The sizes `role` may be drawn at on `canvas`, in px of a frame `width` wide (default the canvas class's own
     width): its TYPE size, its TYPE_FALLBACK tier, and for the figure role every FIGURE_STEPS step (reference design px,
     the carousel's x 4/3 as TYPE's). Largest first. KeyError for a role the canvas does not use."""
+    if role in MAP_ROLES:
+        if canvas == "carousel":
+            raise KeyError(f"{role} is not used on {canvas}")
+        return map_sizes(role, canvas, width)
     w0 = CANVASES[canvas][0]
     k = (float(width) if width else w0) / w0
     head = TYPE[canvas][role]
@@ -1292,10 +1372,31 @@ def token_problem(role: str, canvas: str, px: float, width: float | None = None,
             rgb = tuple(int(v) for v in colour[:3]) if isinstance(colour, (tuple, list)) else None
             if isinstance(colour, str) and colour not in allowed:
                 return f"{role} in {colour} is not one of its colours ({', '.join(allowed)})"
-            if rgb is not None and rgb not in names.values():
+            if rgb is not None and rgb not in names.values() and not (base == "map_label" and home_name_ink(rgb)):
                 return (f"{role} in #{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x} is not one of its colours "
                         f"({', '.join(allowed)})")
     return ""
+
+
+# graphics.country_spot's opacity steps for INK in the home fill (COUNTRY_INK and its raises), mirrored here so the
+# judge does not import graphics; tests/test_maptokens_c8.py pins them equal.
+HOME_NAME_INK_STEPS = (0.55, 0.65, 0.75, 0.85, 0.95)
+
+
+def home_name_ink(rgb: Sequence[int]) -> bool:
+    """Whether `rgb` is the home country's name as graphics.country_spot builds it: INK at one of its opacity steps
+    over the home fill (HOME_TINT shaded within its relief envelope), within the rounding of the drawn colour (MT3)."""
+    from . import brand
+    lo, hi = brand.MAP_RELIEF_ENVELOPE["HOME_TINT"]
+    ink, home = brand.INK[:3], brand.HOME_TINT[:3]
+    for a in HOME_NAME_INK_STEPS:
+        tol = 0.6 / (1 - a) + 1.0                       # one rounded level in the drawn colour, divided back out
+        ground = [(c - a * i) / (1 - a) for c, i in zip(rgb[:3], ink, strict=True)]
+        ks = [g / h for g, h in zip(ground, home, strict=True) if h]
+        k = min(max(sum(ks) / len(ks), lo), hi)
+        if all(abs(g - k * h) <= tol for g, h in zip(ground, home, strict=True)):
+            return True
+    return False
 
 
 def check_type(role: str, canvas: str, px: float, width: float | None = None, colour: Any = None,

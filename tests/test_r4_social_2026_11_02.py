@@ -430,13 +430,38 @@ def test_the_map_goes_on_the_slide_about_place_never_on_an_unrelated_one(tmp_pat
     nothing = [dict(c, heading="ROCKS") if i else c for i, c in enumerate(nothing)]
     assert carousel_diagram(tmp_path / "b", nothing, [poster]) is None           # no slide about place: no map slide
     # a tie between a DIAGRAM_SLIDES slot and slide 2 goes to the slot
-    tie = [COVER, {"heading": "A", "body": "In the desert."}, {"heading": "B", "body": "Seen from the desert."},
+    tie = [COVER, {"heading": "A", "body": "Where the desert ends."},
+           {"heading": "B", "body": "Seen from where the desert ends."},
            {"heading": "C", "body": "x"}, {"heading": "Q", "body": "?"}]
     assert carousel_diagram(tmp_path / "c", tie, [poster]) == (2, poster)
     # an explanatory drawing keeps its slot rule: the first slot when no slide speaks of it
     section = tmp_path / "graphics" / "graphic_section.jpg"
     Image.new("RGB", (1080, 1920), (20, 20, 20)).save(section)
     assert carousel_diagram(tmp_path / "d", nothing, [section])[0] == multi_format.DIAGRAM_SLIDES[0]
+
+
+def test_one_passing_place_word_does_not_take_the_map(tmp_path) -> None:
+    """FX-MAPPHOTO S10: the Nazca deck's "MODERN DRONE VIEWS / ... geoglyphs across the plateau" took the locator map
+    on "across" alone; a slide takes the map only when its copy is about where the subject is."""
+    poster = _map_poster(tmp_path / "graphics")
+    drones = [COVER, {"heading": "MODERN DRONE VIEWS",
+                      "body": "Drones identified several hundred previously unrecorded geoglyphs across the plateau."},
+              {"heading": "A", "body": "Lines."}, {"heading": "B", "body": "Figures."}, {"heading": "Q", "body": "?"}]
+    assert carousel_diagram(tmp_path / "a", drones, [poster]) is None
+    placed = [*drones[:2], {"heading": "THE PAMPA", "body": "Located on a dry plateau near the coast of Peru."},
+              *drones[3:]]
+    assert carousel_diagram(tmp_path / "b", placed, [poster]) == (2, poster)
+    plural = [*drones[:2], {"heading": "TWO COUNTRIES", "body": "Lines run over the borders of the coasts."},
+              *drones[3:]]
+    assert carousel_diagram(tmp_path / "p", plural, [poster]) == (2, poster)     # plurals are their words
+    assert multi_format._singular("countries", multi_format._DIAGRAM_WORDS["map"]) == "country"
+    # a record kept under the older rule is decided again
+    import json
+    rec = tmp_path / "a" / multi_format.CAROUSEL_DIAGRAM
+    old = json.loads(rec.read_text(encoding="utf-8"))
+    rec.write_text(json.dumps({**{k: v for k, v in old.items() if k != "rule"}, "index": 1, "poster": str(poster)}),
+                   encoding="utf-8")
+    assert carousel_diagram(tmp_path / "a", drones, [poster]) is None
 
 
 def _labelled_map(folder: Path, bar_y: int = 1035) -> Path:

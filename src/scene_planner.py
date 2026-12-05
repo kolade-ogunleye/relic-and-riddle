@@ -1860,6 +1860,50 @@ def fit_holds(beats: list[dict[str, Any]], scenes: list[Path], durations: list[f
     return beats, durations, moves
 
 
+def fit_graphic_beats(beats: list[dict[str, Any]], scenes: list[Path], durations: list[float],
+                      words: list[dict[str, Any]], min_beat: float = MIN_BEAT
+                      ) -> tuple[list[dict[str, Any]], list[float], list[dict[str, Any]]]:
+    """FX-MOTION F01: a graphic whose words cannot be read on its beat even with its build played at
+    graphic_timing.SPEED_MAX gets a longer beat where the narration allows: the cut after it moves later, onto the
+    start of a word (cuts still land between words), by the least that covers the shortfall, while the next shot
+    keeps `min_beat` and is not itself a graphic. Returns (beats, durations, moves); a graphic that cannot be helped
+    is recorded with "cut": "kept" and its shortfall (the composer then shows it at SPEED_MAX)."""
+    from . import graphic_timing
+    n = len(scenes)
+    if not words or len(beats) != n or len(durations) != n:
+        return beats, durations, []
+    beats, durations = [dict(b) for b in beats], [float(d) for d in durations]
+    moves: list[dict[str, Any]] = []
+    for k in range(n):
+        clip = Path(scenes[k])
+        if not clip.stem.startswith("graphic_"):
+            continue
+        short = graphic_timing.short_by(clip, durations[k])
+        if short <= 1e-6:
+            continue
+        end = float(beats[k]["end"])
+        nxt_ok = k + 1 < n and not Path(scenes[k + 1]).stem.startswith("graphic_")
+        cut = None
+        if nxt_ok:
+            limit = end + durations[k + 1] - min_beat
+            cut = next((float(w["start"]) for w in words
+                        if end + short - 1e-6 <= float(w["start"]) <= limit + 1e-6), None)
+        if cut is None:
+            moves.append({"beat": k + 1, "clip": clip.name, "cut": "kept", "short_s": round(short, 3)})
+            log.info("Beat %d: %s needs %.2f s more to be read; the narration leaves no room (next shot at its "
+                     "floor or a graphic).", k + 1, clip.name, short)
+            continue
+        shift = cut - end
+        durations[k] += shift
+        durations[k + 1] -= shift
+        beats[k]["end"] = cut
+        beats[k + 1]["start"] = cut
+        moves.append({"beat": k + 1, "clip": clip.name, "cut": "later", "seconds": round(shift, 3),
+                      "short_s": round(short, 3)})
+        log.info("Beat %d: %s's cut moved %.2f s later, onto a word, so its words are read.", k + 1, clip.name, shift)
+    return beats, durations, moves
+
+
 def still_shortfall(n_beats: int, media: List[Path]) -> int:
     """How many beats the distinct stills in `media` cannot cover, as if every beat took a photo: the reserve made
     from it is used only where a picture would otherwise repeat, so an estimate on the high side costs nothing."""

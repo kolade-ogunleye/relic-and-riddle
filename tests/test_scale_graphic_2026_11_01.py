@@ -26,12 +26,20 @@ def _record(out: Path) -> dict:
 ])
 def test_scale_says_what_the_comparison_means(tmp_path: Path, monkeypatch, fact, first) -> None:
     monkeypatch.setattr(graphics, "CLIP_SECONDS", 3.5)
+    # FX-MOTION round 4 (lander ruling 2026-12-04): the 16:9 deep dive says what the comparison means in its line of
+    # meaning; the 9:16 Reel's compact form leaves the sentence to the narration and labels the landmark instead
+    wide = _record(graphics.render_scale(fact, tmp_path / "scale_wide.mp4", width=1920, height=1080))
+    wide_texts = {e["name"]: e["text"] for e in wide["elements"]}
+    # freeze lane A cycle 3: a 32 m subject now compares with the nearer sourced landmark (the 60 ft Rushmore head),
+    # whose sentence goes on after the subject's figure: the subject and its signed figure still lead it
+    said = " ".join(t for n, t in sorted(wide_texts.items()) if n.startswith("meaning"))   # its rows, in order
+    assert said.startswith(first.rstrip(".,")), said
     out = graphics.render_scale(fact, tmp_path / "scale.mp4")
     rec = _record(out)
     texts = {e["name"]: e["text"] for e in rec["elements"]}
-    # freeze lane A cycle 3: a 32 m subject now compares with the nearer sourced landmark (the 60 ft Rushmore head),
-    # whose sentence goes on after the subject's figure: the subject and its signed figure still lead it
-    assert texts["meaning0"].startswith(first.rstrip(".,")) and texts["figure"].startswith("ABOUT ")
+    assert texts["figure"].startswith("ABOUT ")
+    assert not [n for n in texts if n.startswith(("meaning", "figure_metric", "subject"))]
+    assert any(n.startswith(("ref_label", "ref_name")) for n in texts)   # the landmark labelled on the drawing
     x0, y0, x1, y1 = graphics.get_text_box(1080, 1920)
     for e in rec["elements"]:
         assert e["drawn"] >= 4.5, e

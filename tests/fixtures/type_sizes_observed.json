@@ -301,6 +301,7 @@
   42.0,
   51.0,
   65.0,
+  66.0,
   68.0
  ],
  "graphics:_plan": [
@@ -345,6 +346,9 @@
   35.0,
   38.0,
   76.0
+ ],
+ "graphics:_render_scale_vertical.compose": [
+  28.0
  ],
  "graphics:_render_scale_wide": [
   38.0
@@ -518,6 +522,7 @@
   42.0,
   51.0,
   65.0,
+  66.0,
   271.0,
   273.0,
   301.0,
@@ -790,6 +795,9 @@
  "graphics:scale_figure_lines": [
   92.0,
   94.0
+ ],
+ "graphics:slide_legend": [
+  28.0
  ],
  "graphics:subject_figure_font": [
   38.0

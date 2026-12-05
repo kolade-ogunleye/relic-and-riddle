@@ -159,8 +159,12 @@ def test_number_cards_stay_inside_the_organic_box_measured_at_the_size_they_are_
 def test_every_portrait_graphic_keeps_its_words_whole_inside_the_organic_box(tmp_path, monkeypatch):
     box = safe_zones.graphics_box()
     jobs = {
-        "scale_height": (lambda: graphics.render_scale(OBELISK, tmp_path / "s.mp4"), ["Unfinished obelisk"]),
-        "scale_depth": (lambda: graphics.render_scale(DEPTH, tmp_path / "d.mp4"), ["Derinkuyu depth"]),
+        # FX-MOTION rounds 4/5b (lander ruling): the Reel's scale is the compact form, with no subject name line (the
+        # narration names the subject on its beat): its words are the heading's figure and the landmark's name
+        "scale_height": (lambda: graphics.render_scale(OBELISK, tmp_path / "s.mp4"),
+                         ["About 138 ft long", "Statue of Liberty"]),
+        "scale_depth": (lambda: graphics.render_scale(DEPTH, tmp_path / "d.mp4"),
+                        ["About 280 ft deep", "Statue of Liberty"]),
         "section": (lambda: graphics.render_cross_section(SECTION, tmp_path / "c.mp4"),
                     [SECTION["subject"]] + [lv["label"] for lv in SECTION["levels"]]),
         "timeline": (lambda: graphics.render_timeline(DERINKUYU, tmp_path / "t.mp4"),

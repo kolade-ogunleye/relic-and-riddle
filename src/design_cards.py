@@ -21,6 +21,7 @@ and no caption starts before its `caption_clear_until_s`.
 """
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import logging
@@ -447,7 +448,7 @@ REWRAP_MAX_WORDS = 32      # the re-wrap search (every break set) runs on texts 
 
 
 def _wrap(text: str, font: Any, measure: int, max_lines: int, min_lines: int = 1, even: bool = False,
-          cohesive: bool = False) -> list[str] | None:
+          cohesive: bool = False, names: frozenset[int] = frozenset()) -> list[str] | None:
     """`text` in balanced lines no wider than `measure` (ink), never with a qualifier, a figure's magnitude or
     its unit on another line than the figure (round 2 review 7: such a break re-wraps instead of refusing);
     display type (`even`) never ends a line but the last on the heading engine's never set (src/heading.py valid,
@@ -457,9 +458,11 @@ def _wrap(text: str, font: Any, measure: int, max_lines: int, min_lines: int = 1
     where the text has four words or more, then the most even widths. With `cohesive` (the myth card's fact, freeze
     panel round 4: "WHEN SUSPECTED / COESITE"), among breaks as good on those counts the fewest that part two content
     words (neither a WEAK_LINE_END nor a stop word, the first not closing on punctuation) come first, so a line
-    breaks before a function word where the measure allows it."""
+    breaks before a function word where the measure allows it. `names` (FX-TYPE2 S11: the 16:9 myth card's
+    THE RICHAT / STRUCTURE IS): the break positions inside a proper name (line_policy.name_bonds on the copy's own
+    case); with display type a break there comes after every break that keeps the names whole, at each line count."""
     lines = balanced_wrap(_PROBE, text, font, measure)
-    if (not even and lines and min_lines <= len(lines) <= max_lines
+    if (not even and not names and lines and min_lines <= len(lines) <= max_lines
             and all(_width(ln, font) <= measure for ln in lines) and not _qualifier_split(lines)):
         return lines
     words = text.split()
@@ -505,13 +508,14 @@ def _wrap(text: str, font: Any, measure: int, max_lines: int, min_lines: int = 1
             # always beats one with, whatever their balance
             stop = sum(words[j - 1].lower().strip(".,;:") in W1_STOPS for _, j in spans[:-1]) if even else 0
             split = sum(_parts_phrase(words[j - 1], words[j]) for _, j in spans[:-1]) if cohesive else 0
-            score = (stop, lone, weak, split, sum((w - mean) ** 2 for w in ws), max(ws))  # most even, then narrowest
+            name = sum(j in names for _, j in spans[:-1]) if even else 0
+            score = (name, stop, lone, weak, split, sum((w - mean) ** 2 for w in ws), max(ws))  # most even, narrowest
             if best is None or score < best[0]:
                 best = (score, cand)
         # round 7 (F18): a lone-word row is held like a hanging break: one more line is tried first ("EVIDENCE" alone)
-        if best and (best[0][2] == 0 or not even) and best[0][0] == 0 and (best[0][1] == 0 or not even):
-            return fallback[1] if fallback and fallback[0][:3] <= best[0][:3] else best[1]
-        if best and (fallback is None or best[0][:2] < fallback[0][:2]):
+        if best and (best[0][3] == 0 or not even) and best[0][:2] == (0, 0) and (best[0][2] == 0 or not even):
+            return fallback[1] if fallback and fallback[0][:4] <= best[0][:4] else best[1]
+        if best and (fallback is None or best[0][:3] < fallback[0][:3]):
             fallback = best      # a hanging break: one more line is tried first
     return fallback[1] if fallback else None
 
@@ -577,12 +581,12 @@ def _qualifier_split(lines: Sequence[str]) -> bool:
 
 def _design_wrap(text: str, face: str, weight: int | None, px: float, measure: float, max_lines: int,
                  geo: _Geo, even: bool = False, cohesive: bool = False, min_lines: int = 1,
-                 role: str | None = None) -> list[str] | None:
+                 role: str | None = None, names: frozenset[int] = frozenset()) -> list[str] | None:
     """The line breaks decided once at design size (1080 or 1920 wide), so every render size shows the same
     composition (round 2 review 9: 3 lines at 1080x1920, 4 at 720x1280). Only if a design line would not fit
     the scaled measure (font px rounding) is it re-broken at the frame's own size."""
     lines = _wrap(text, get_font(face, round(px), weight=weight, role=role), round(measure), max_lines, min_lines, even=even,
-                  cohesive=cohesive)
+                  cohesive=cohesive, names=names)
     if lines is None or geo.k == 1:
         return lines
     f = get_font(face, geo.px(px), weight=weight, role=role)
@@ -591,7 +595,7 @@ def _design_wrap(text: str, face: str, weight: int | None, px: float, measure: f
     slack = 0 if geo.wide else DESIGN_WRAP_SLACK
     if all(_width(ln, f) <= geo.px(measure + slack) for ln in lines):
         return lines
-    return _wrap(text, f, geo.px(measure), max_lines, min_lines, even=even, cohesive=cohesive)
+    return _wrap(text, f, geo.px(measure), max_lines, min_lines, even=even, cohesive=cohesive, names=names)
 
 
 def _union(boxes: Sequence[Sequence[int]]) -> tuple[int, int, int, int]:
@@ -1890,6 +1894,52 @@ def _chapter_fit(t: str, geo: _Geo, col_tall: int, title_x: int, cap_px: int | N
     return fit, tall_left, conj_last_resort
 
 
+CHAPTER_FIT_PROBLEM = "Chapter fit: "
+
+
+def chapter_fit_problems(titles: Sequence[str]) -> list[str]:
+    """FX-TYPE S7 (Fable pre-read 2026-12-04: ARCHAEOLOGICAL / EVIDENCE AND / REFUTED CLAIMS): each authored chapter
+    title set by the chapter card's own rule (_chapter_fit, on each format's canvas, with the video's numeral column) at
+    authoring time. A title whose only form is the recorded last resort (a row ending on a conjunction: every legal
+    form of the declared ladder, both columns, two and three rows, is exhausted first) or that no rule sets is named,
+    so the deep dive's draft retry asks for a retitle (main.py), as the cover's fit does (cover_fit); past the last
+    draft the card draws its recorded last resort as before. One problem per title, CHAPTER_FIT_PROBLEM first."""
+    clean = [" ".join(str(t or "").split()) for t in titles]
+    total = len(clean)
+    if not 1 <= total <= 12:
+        return []
+    total_t = f"/ {total}" if total >= 2 else ""
+    title_x = 153 + _numeral_column(total, total_t) + CHAPTER_GAP + 2 + CHAPTER_GAP
+    col_tall = _numeral_tall(total)
+    out = []
+    for number, title in enumerate(clean, 1):
+        if not title:
+            continue
+        why = []
+        for width, height in ((1080, 1920), (1920, 1080)):
+            geo = _Geo(width, height)
+            try:
+                (_px, lines), _left, last_resort = _chapter_fit(title.upper(), geo, col_tall, title_x)
+                # review round 2: at the set's one size, as plan_chapter_card draws it (a title refused under the
+                # set's cap keeps its own size there, so its own fit stands)
+                cap = _chapter_set_px(tuple(t.upper() for t in clean), width, height, total)
+                if cap is not None and cap < _px:
+                    with contextlib.suppress(CardRefused):
+                        (_px, lines), _left, last_resort = _chapter_fit(title.upper(), geo, col_tall, title_x, cap)
+            except CardRefused as e:
+                why.append(f"the {width}x{height} card cannot set it ({e.reason})")
+                continue
+            if last_resort:
+                ends = [ln.split()[-1] for ln in lines[:-1] if ln.split()[-1].lower().strip(".,;:") in W1_STOPS]
+                why.append(f"the {width}x{height} card sets it only as {' / '.join(lines)}, a row ending on "
+                           f"{', '.join(ends) or 'a conjunction'} (the recorded last resort)")
+        if why:
+            out.append(f"{CHAPTER_FIT_PROBLEM}chapter {number} title \"{title}\": {'; '.join(why)}. Retitle it in "
+                       "fewer or shorter words, so no row has to end on AND, OR or BUT, keeping what the fact sheet "
+                       "says.")
+    return out
+
+
 CHAPTER_SET_ROUNDS = 4     # lane F cycle 4: the set's size settles within this many rounds (each only steps down)
 
 
@@ -2233,7 +2283,7 @@ def plan_myth_fact(spec: MythFact, sheet: dict, width: int = 1080, height: int =
     spec = MythFact(myth, fid, fact_t, fid, spec.photo, spec.fact_at, spec.myth_src)
     m_draw, f_draw = myth.upper(), fact_t.upper()
     _glyphs_ok(m_draw, brand.DISPLAY_FONT, None)
-    fit, column = myth_set(m_draw, f_draw, host, geo)
+    fit, column = myth_set(m_draw, f_draw, host, geo, myth_names(myth))
     if fit is None:
         raise CardRefused("the myth or the fact runs past its line limit at the floor size"
                           + (" with its source line kept" if host else ""), code="no_fit")
@@ -2479,12 +2529,14 @@ def _source_width(host: str, geo: _Geo) -> int:
                                                                           weight=SOURCE_WEIGHT, role='credit'))
 
 
-def _myth_wrap(m_draw: str, pm: int, m_meas: int, m_lim: int, geo: _Geo) -> list[str] | None:
+def _myth_wrap(m_draw: str, pm: int, m_meas: int, m_lim: int, geo: _Geo,
+               names: frozenset[int] = frozenset()) -> list[str] | None:
     """The myth's lines at `pm`, broken inside the measure less the strike's overhang on both sides (T1), unless that
     costs a line the full measure does not (the clamp to the zone then trims the overhang instead)."""
-    full = _design_wrap(m_draw, brand.DISPLAY_FONT, None, pm, m_meas, m_lim, geo, even=True, role='display_m')
+    full = _design_wrap(m_draw, brand.DISPLAY_FONT, None, pm, m_meas, m_lim, geo, even=True, role='display_m',
+                        names=names)
     held = _design_wrap(m_draw, brand.DISPLAY_FONT, None, pm, m_meas - 2 * math.ceil(STRIKE_OVERHANG * pm), m_lim, geo,
-                        even=True, role='display_m')
+                        even=True, role='display_m', names=names)
     if held and full and len(held) == len(full) and _stop_end(held) != _stop_end(full):
         # freeze panel W2: of two wraps with one line count, the one with no stop-word end (the strike's clamp then
         # trims the overhang)
@@ -2492,13 +2544,21 @@ def _myth_wrap(m_draw: str, pm: int, m_meas: int, m_lim: int, geo: _Geo) -> list
     return held if held and (not full or len(held) <= len(full)) else full
 
 
-def myth_set(m_draw: str, f_draw: str, host: str | None, geo: _Geo) -> tuple[Any, tuple[int, int] | None]:
+def myth_names(myth: str) -> frozenset[int]:
+    """FX-TYPE2 S11: the break positions inside a proper name in the myth as written (line_policy.name_bonds reads
+    names from the copy's own case; the card draws it in capitals, where no name can be told)."""
+    from .line_policy import name_bonds
+    return frozenset(name_bonds(str(myth or "").split()))
+
+
+def myth_set(m_draw: str, f_draw: str, host: str | None, geo: _Geo,
+             names: frozenset[int] = frozenset()) -> tuple[Any, tuple[int, int] | None]:
     """(_myth_fit's result or None, the column): the margin column, and on 9:16 the box column (ruling 3) where the
     margin column sets it under MYTH_FLOOR_SOURCE or not at all and the box column does better."""
-    fit = _myth_fit(m_draw, f_draw, host, geo)
+    fit = _myth_fit(m_draw, f_draw, host, geo, names=names)
     if not geo.wide and (fit is None or fit[0] < MYTH_FLOOR_SOURCE):
         # the margin column never costs the type its floor: under it (or refused) the box column, when it does better
-        boxed = _myth_fit(m_draw, f_draw, host, geo, MYTH_BOX_COLUMN)
+        boxed = _myth_fit(m_draw, f_draw, host, geo, MYTH_BOX_COLUMN, names=names)
         if boxed is not None and (fit is None or boxed[0] > fit[0]):
             return boxed, MYTH_BOX_COLUMN
     return fit, None
@@ -2534,7 +2594,7 @@ def myth_fit_problem(myth: str, correction: str, source_url: str = "") -> str:
             return (f"{MYTH_COPY_RULE}: the {fmt} myth card takes a myth of at most {lim_m} and a correction of at "
                     f"most {lim_f} characters")
         try:
-            fit, _ = myth_set(typeset(m).upper(), typeset(c).upper(), host, _Geo(*size))
+            fit, _ = myth_set(typeset(m).upper(), typeset(c).upper(), host, _Geo(*size), myth_names(typeset(m)))
         except LayoutError as e:     # CardRefused, GlyphRefused (a glyph no bundled face draws): the one refusal type
             return f"{MYTH_COPY_RULE}: the {fmt} myth card cannot set it: {getattr(e, 'reason', None) or e}"
         if fit is None:
@@ -2542,7 +2602,8 @@ def myth_fit_problem(myth: str, correction: str, source_url: str = "") -> str:
     return ""
 
 
-def _myth_fit(m_draw: str, f_draw: str, host: str | None, geo: _Geo, column: tuple[int, int] | None = None):
+def _myth_fit(m_draw: str, f_draw: str, host: str | None, geo: _Geo, column: tuple[int, int] | None = None,
+              names: frozenset[int] = frozenset()):
     """(P, myth lines, fact lines, host, why omitted, myth px, compact) at the largest size that fits; None when none
     does. Never a smaller size to save a line (review 2026-11-03: an extra line is preferred), and lines are evenly
     broken with no lone word (_wrap even). The source line is never dropped (design handover, 2026-11-04).
@@ -2569,7 +2630,7 @@ def _myth_fit(m_draw: str, f_draw: str, host: str | None, geo: _Geo, column: tup
         return lines
 
     def mwrap(pm: int, lim: int) -> list[str] | None:
-        return ok(_myth_wrap(m_draw, pm, m_meas, lim, geo))
+        return ok(_myth_wrap(m_draw, pm, m_meas, lim, geo, names))
 
     def fwrap(P: int, lim: int) -> list[str] | None:
         return ok(_design_wrap(f_draw, brand.DISPLAY_FONT, None, P, f_meas, lim, geo, even=True, cohesive=True, role='display_m'))
@@ -2660,6 +2721,14 @@ def _myth_fit(m_draw: str, f_draw: str, host: str | None, geo: _Geo, column: tup
                 return cand
         return out
 
+    def name_split(lines: list[str]) -> bool:
+        """A break between the myth's rows falls inside a proper name (`names`, word positions)."""
+        cuts, at = set(), 0
+        for ln in lines[:-1]:
+            at += len(ln.split())
+            cuts.add(at)
+        return bool(cuts & names)
+
     def weak_ends(lines: list[str]) -> int:
         return sum(ln.split()[-1].lower().strip(".,;:") in WEAK_LINE_END for ln in lines[:-1] if ln.split())
 
@@ -2672,6 +2741,7 @@ def _myth_fit(m_draw: str, f_draw: str, host: str | None, geo: _Geo, column: tup
         f_low = f_rows[3] if hosted else f_rows[1][-1]
         if f_low + 12 > room:
             return None
+        split_fit = None
         for r in MYTH_WIDE_RATIOS:
             pm = myth_px(P, True, r)
             if hosted and pm < MYTH_WIDE_MYTH_FLOOR:
@@ -2685,8 +2755,13 @@ def _myth_fit(m_draw: str, f_draw: str, host: str | None, geo: _Geo, column: tup
             # M3: the myth column may stand at most one myth line taller than the fact column
             if m_low > f_low + m_step or max(m_low, f_low) + 12 > room:
                 continue
+            if names and name_split(ml):
+                # FX-TYPE2 S11 (THE RICHAT / STRUCTURE IS): a myth share that parts a proper name is taken only when
+                # no smaller share at this fact size keeps every name on one row
+                split_fit = split_fit or (P, ml, f_lines, pm, False)
+                continue
             return P, ml, f_lines, pm, False
-        return None
+        return split_fit
 
     def wide_first(hosted: bool, allow_lone: bool = False):
         """W2 before M2: when the only breaks with no stop-word end leave a myth word alone ("EXTRATERRESTRIALS /

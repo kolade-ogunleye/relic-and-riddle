@@ -970,13 +970,19 @@ class MetaPublisher:
         # request showing AI media is not sent there (held_platforms says why). Nor is one with a still that has no
         # record (a run made before still records) unless its run's video traces wholly to real media (QF-65b;
         # operator decision 2026-11-12: fail closed; ai_label.assess_photos' facebook_hold), its clips that are gone
-        # verified against the run's provenance.json by sha256 (QF-65d; no lookup elsewhere).
+        # verified against the run's provenance.json by sha256 (QF-65d; no lookup elsewhere). Each rights decision
+        # that verification makes (ai_label.ledger_rights, QF-65e) is logged and kept with the publication record.
         from . import ai_label
         held: dict[str, str] = {}
         flagged: dict[str, bool] = {}
         kept = []
+        decisions: list[dict[str, str]] = []
         for i, (batch, batch_platforms, key) in zip(parts, batches):
             label = ai_label.assess_photos(batch)
+            for decision in label.get("rights_decisions") or []:
+                if decision not in decisions:
+                    decisions.append(decision)
+                    log.info("Rights decision (%s, %s): %s: %s", run_id, kind, decision["decision"], decision["reason"])
             flagged[key] = bool(label["on"])
             if label["facebook_hold"] and "facebook" in batch_platforms:
                 held["facebook"] = ("not posted to Facebook, which has no AI label for photo posts: "
@@ -985,10 +991,12 @@ class MetaPublisher:
             if batch_platforms:
                 kept.append((i, (batch, batch_platforms, key)))
         parts, batches = [i for i, _ in kept], [b for _, b in kept]
+        rights = {"rights_decisions": decisions} if decisions else {}
         if not batches:
             if not dry_run:
-                self.db.record_publication(topic_id, run_id, channel, "failed", {"error": held["facebook"], "held": held})
-            return {"status": "failed", "error": held["facebook"], "posted_parts": 0, "held_platforms": held}
+                self.db.record_publication(topic_id, run_id, channel, "failed",
+                                           {"error": held["facebook"], "held": held, **rights})
+            return {"status": "failed", "error": held["facebook"], "posted_parts": 0, "held_platforms": held, **rights}
         alt_texts = {}
         if kind != "story":  # Stories take no alt text through Upload-Post
             from .multi_format import slide_alt_text
@@ -1001,10 +1009,10 @@ class MetaPublisher:
                                             "is_ai_generated": flagged.get(key, False),
                                             **({"alt_text": alt_texts.get(key), "first_comment": first_comment}
                                                if kind != "story" else {}),
-                                            **({"held": held} if held else {})})
+                                            **({"held": held} if held else {}), **rights})
             log.info("Dry run: %s not posted (%d request(s) planned).", kind, len(batches))
             return {"status": "simulated", "posted_parts": 0, "planned_parts": len(batches),
-                    **({"held_platforms": held} if held else {})}
+                    **({"held_platforms": held} if held else {}), **rights}
         up = next((p for p in self.publishers if isinstance(p, UploadPostPublisher)), None)
         if up is None or not up.configured():
             return {"status": "failed", "error": "Upload-Post is not configured (needed for Stories and carousels)"}
@@ -1027,10 +1035,10 @@ class MetaPublisher:
                 return {"status": "unknown", "error": str(e), "posted_parts": len(done), "part": i, "failed": failed, "ok": ok}
             # The request id and platforms are kept: audience metrics are fetched by them later.
             self.db.record_publication(topic_id, run_id, channel, "published",
-                                       dict(res, part=i, request_id=key, platforms=batch_platforms))
+                                       dict(res, part=i, request_id=key, platforms=batch_platforms, **rights))
             done.append(res)
         urls: Dict[str, Any] = {}
         for r in done:
             urls.update(r.get("post_urls") or {})
         return {"status": "published", "post_urls": urls, "posted_parts": len(done),
-                **({"held_platforms": held} if held else {})}
+                **({"held_platforms": held} if held else {}), **rights}

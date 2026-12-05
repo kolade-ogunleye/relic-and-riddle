@@ -1,0 +1,112 @@
+## gol_gumbaz_whispering_gallery
+px 66 ladder (80, 74, 66)
+ trial 80 {'unit': 0, 'short': 0, 'name': 0, 'figure': 0, 'glue': 0, 'lead_rows': 0, 'lone': 4, 'name_rows': 1, 'seam': 0, 'oneword': 3, 'weak': 2, 'step': 7, 'soft': 117.38, 'bursts': 30, 'faulted': 9}
+ trial 74 {'unit': 0, 'short': 0, 'name': 0, 'figure': 0, 'glue': 0, 'lead_rows': 0, 'lone': 4, 'name_rows': 1, 'seam': 0, 'oneword': 3, 'weak': 2, 'step': 0, 'soft': 116.48, 'bursts': 31, 'faulted': 9}
+ trial 66 {'unit': 0, 'short': 0, 'name': 0, 'figure': 0, 'glue': 0, 'lead_rows': 0, 'lone': 1, 'name_rows': 1, 'seam': 0, 'oneword': 3, 'weak': 1, 'step': 0, 'soft': 114.81, 'bursts': 30, 'faulted': 6}
+ LONE along the curved / boundary | no construction of the sentence has fewer lone faults at the line budget
+ NAMEROWS upon Mohammad Adil / Shah's death, leaving | no construction of the sentence has fewer name_rows faults at the line budget
+BURST along the curved / boundary on 1.47 chosen (0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0)
+   split along | the curved boundary on 0.36 1.11 forms ('one', 0, '', False) ('one', 0, '', False) class (2, 'closed_word')
+   split along the | curved boundary on 0.46 1.01 forms ('one', 0, '', False) ('one', 0, '', False) class (2, 'closed_word')
+   split along the curved | boundary on 0.85 0.61 forms ('one', 0, '', False) ('one', 0, '', False) class (1, 'pre_modifier')
+BURST upon Mohammad Adil / Shah's death, leaving on 2.9 chosen (0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0)
+   split upon | Mohammad Adil Shah's death, leaving on 0.34 2.55 forms ('one', 0, '', False) ('two', 3, '', False) class (4, 'figure')
+   split upon Mohammad | Adil Shah's death, leaving on 0.78 2.12 forms ('one', 0, '', False) ('two', 2, '', False) class (4, 'name')
+   split upon Mohammad Adil | Shah's death, leaving on 1.12 1.77 forms ('one', 0, '', False) ('one', 0, '', False) class (4, 'name')
+   split upon Mohammad Adil Shah's | death, leaving on 1.51 1.39 forms ('two', 2, 'name_rows', False) ('one', 0, '', False) class (1, 'pre_modifier')
+   split upon Mohammad Adil Shah's death, | leaving on 2.54 0.36 forms ('two', 2, 'name_rows', False) ('one', 0, '', False) class (0, 'clause')
+## tunguska_event_1908
+px 66 ladder (80, 74, 66)
+ trial 80 {'unit': 0, 'short': 0, 'name': 0, 'figure': 0, 'glue': 1, 'lead_rows': 0, 'lone': 5, 'name_rows': 1, 'seam': 0, 'oneword': 1, 'weak': 1, 'step': 5, 'soft': 100.74, 'bursts': 27, 'faulted': 8}
+ trial 74 {'unit': 0, 'short': 0, 'name': 0, 'figure': 0, 'glue': 1, 'lead_rows': 0, 'lone': 5, 'name_rows': 1, 'seam': 0, 'oneword': 1, 'weak': 1, 'step': 0, 'soft': 96.41, 'bursts': 28, 'faulted': 8}
+ trial 66 {'unit': 0, 'short': 0, 'name': 0, 'figure': 0, 'glue': 1, 'lead_rows': 0, 'lone': 2, 'name_rows': 1, 'seam': 0, 'oneword': 1, 'weak': 1, 'step': 0, 'soft': 84.88, 'bursts': 29, 'faulted': 6}
+ LONE by the explosion / rippled | no construction of the sentence has fewer lone faults at the line budget
+ LONE been formally / identified | no construction of the sentence has fewer lone faults at the line budget
+ NAMEROWS the Podkamennaya / Tunguska River | every other construction of the sentence is worse at a higher rank: figure 0 -> 2
+BURST by the explosion / rippled on 1.29 chosen (0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0)
+   split by | the explosion rippled on 0.17 1.12 forms ('one', 0, '', False) ('one', 0, '', False) class (2, 'closed_word')
+   split by the | explosion rippled on 0.24 1.05 forms ('one', 0, '', False) ('one', 0, '', False) class (2, 'closed_word')
+   split by the explosion | rippled on 0.94 0.34 forms ('one', 0, '', False) ('one', 0, '', False) class (0, 'neutral')
+BURST been formally / identified on 1.29 chosen (0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0)
+   split been | formally identified on 0.18 1.11 forms ('one', 0, '', False) ('one', 0, '', False) class (2, 'closed_word')
+   split been formally | identified on 0.64 0.65 forms ('one', 0, '', False) ('one', 0, '', False) class (1, 'phrase_unit')
+BURST the Podkamennaya / Tunguska River on 1.8 chosen (0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0)
+   split the | Podkamennaya Tunguska River on 0.1 1.7 forms ('one', 0, '', False) None class (2, 'closed_word')
+   split the Podkamennaya | Tunguska River on 0.87 0.93 forms ('one', 0, '', False) ('one', 0, '', False) class (4, 'key_term')
+   split the Podkamennaya Tunguska | River on 1.45 0.34 forms None ('one', 0, '', False) class (4, 'key_term')
+## voynich_manuscript
+px 66 ladder (80, 74, 66)
+ trial 80 {'unit': 0, 'short': 0, 'name': 0, 'figure': 0, 'glue': 2, 'lead_rows': 0, 'lone': 7, 'name_rows': 2, 'seam': 0, 'oneword': 2, 'weak': 3, 'step': 3, 'soft': 121.04, 'bursts': 34, 'faulted': 14}
+ trial 74 {'unit': 0, 'short': 0, 'name': 0, 'figure': 0, 'glue': 2, 'lead_rows': 0, 'lone': 4, 'name_rows': 1, 'seam': 0, 'oneword': 3, 'weak': 2, 'step': 2, 'soft': 116.36, 'bursts': 32, 'faulted': 12}
+ trial 66 {'unit': 0, 'short': 0, 'name': 0, 'figure': 0, 'glue': 1, 'lead_rows': 0, 'lone': 4, 'name_rows': 1, 'seam': 0, 'oneword': 1, 'weak': 0, 'step': 0, 'soft': 103.99, 'bursts': 30, 'faulted': 7}
+ LONE Radiocarbon / dating established | no construction of the sentence has fewer lone faults at the line budget
+ LONE in an unidentified / script | no construction of the sentence has fewer lone faults at the line budget
+ LONE Beside botanical / diagrams | no construction of the sentence has fewer lone faults at the line budget
+ LONE American / and British military | no construction of the sentence has fewer lone faults at the line budget
+ NAMEROWS from both World / War One | every other construction of the sentence is worse at a higher rank: lead_rows 0 -> 1
+BURST Radiocarbon / dating established on 1.84 chosen (0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0)
+   split Radiocarbon | dating established on 0.7 1.14 forms ('one', 0, '', False) ('one', 0, '', False) class (0, 'neutral')
+   split Radiocarbon dating | established on 1.08 0.75 forms ('one', 0, '', False) ('one', 0, '', False) class (0, 'neutral')
+BURST in an unidentified / script on 1.44 chosen (0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0)
+   split in | an unidentified script on 0.14 1.3 forms ('one', 0, '', False) ('one', 0, '', False) class (2, 'closed_word')
+   split in an | unidentified script on 0.26 1.19 forms ('one', 0, '', False) ('one', 0, '', False) class (2, 'closed_word')
+   split in an unidentified | script on 0.96 0.48 forms ('one', 0, '', False) ('one', 0, '', False) class (1, 'pre_modifier')
+BURST Beside botanical / diagrams on 1.57 chosen (0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0)
+   split Beside | botanical diagrams on 0.41 1.16 forms ('one', 0, '', False) ('one', 0, '', False) class (2, 'closed_word')
+   split Beside botanical | diagrams on 0.91 0.66 forms ('one', 0, '', False) ('one', 0, '', False) class (1, 'pre_modifier')
+BURST American / and British military on 1.61 chosen (0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0)
+   split American | and British military on 0.64 0.97 forms ('one', 0, '', False) ('one', 0, '', False) class (0, 'opener')
+   split American and | British military on 0.82 0.79 forms ('one', 0, '', False) ('one', 0, '', False) class (2, 'closed_word')
+   split American and British | military on 1.17 0.43 forms ('one', 0, '', False) ('one', 0, '', False) class (1, 'phrase_unit')
+BURST from both World / War One on 1.43 chosen (0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0)
+   split from | both World War One on 0.23 1.2 forms ('one', 0, '', False) ('one', 0, '', False) class (2, 'closed_word')
+   split from both | World War One on 0.52 0.91 forms ('one', 0, '', False) ('one', 0, '', False) class (2, 'closed_word')
+   split from both World | War One on 0.8 0.62 forms ('one', 0, '', False) ('one', 0, '', False) class (4, 'name')
+   split from both World War | One on 1.03 0.4 forms ('one', 0, '', False) ('one', 0, '', False) class (4, 'name')
+px 74 ladder (80, 74, 66)
+ trial 80 {'unit': 0, 'short': 0, 'name': 0, 'figure': 0, 'glue': 1, 'lead_rows': 0, 'lone': 6, 'name_rows': 1, 'seam': 0, 'oneword': 4, 'weak': 2, 'step': 2, 'soft': 97.52, 'bursts': 33, 'faulted': 11}
+ trial 74 {'unit': 0, 'short': 0, 'name': 0, 'figure': 0, 'glue': 0, 'lead_rows': 0, 'lone': 6, 'name_rows': 1, 'seam': 0, 'oneword': 4, 'weak': 2, 'step': 2, 'soft': 95.94, 'bursts': 32, 'faulted': 10}
+ trial 66 {'unit': 0, 'short': 0, 'name': 0, 'figure': 0, 'glue': 0, 'lead_rows': 0, 'lone': 5, 'name_rows': 1, 'seam': 0, 'oneword': 4, 'weak': 3, 'step': 0, 'soft': 89.83, 'bursts': 32, 'faulted': 10}
+ LONE disassembled / the Amber Room | no construction of the sentence has fewer lone faults at the line budget
+ LONE following / eighteenth-century | no construction of the sentence has fewer lone faults at the line budget
+ LONE Documentation / tracking | every other construction of the sentence is worse at a higher rank: glue 0 -> 1
+ LONE was most likely / incinerated | every other construction of the sentence is worse at a higher rank: glue 0 -> 1
+ STEP of Army Group North
+ STEP in August 1944, when Allied bombers
+ NAMEROWS when Königsberg / Castle was bombed | every other construction of the sentence is worse at a higher rank: glue 0 -> 1
+BURST disassembled / the Amber Room on 1.44 chosen (0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0)
+   split disassembled | the Amber Room on 0.68 0.77 forms ('one', 0, '', False) ('one', 0, '', False) class (0, 'opener')
+   split disassembled the | Amber Room on 0.77 0.68 forms ('one', 0, '', False) ('one', 0, '', False) class (4, 'name')
+   split disassembled the Amber | Room on 1.15 0.29 forms ('two', 1, '', True) ('one', 0, '', False) class (4, 'name')
+   alt North disassembled the Amber Room on 1.95 form ('two', 2, '', False, 74)
+   alt disassembled the Amber Room in on 1.62 form ('two', 1, '', True, 74)
+   alt the Amber Room on 0.77 form ('one', 0, '', False, 74)
+   alt disassembled the Amber on 1.15 form ('two', 1, '', True, 74)
+BURST following / eighteenth-century on 1.33 chosen (0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1, 0)
+   split following | eighteenth-century on 0.56 0.77 forms ('one', 0, '', False) ('one', 0, '', False) class (0, 'neutral')
+   alt estimate, following eighteenth-century on 2.26 form ('two', 2, '', True, 74)
+   alt following eighteenth-century expansions, on 2.65 form None
+   alt eighteenth-century on 0.77 form ('one', 0, '', False, 74)
+   alt following on 0.56 form ('one', 0, '', False, 74)
+BURST Documentation / tracking on 1.26 chosen (0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0)
+   split Documentation | tracking on 0.79 0.47 forms ('one', 0, '', False) ('one', 0, '', False) class (0, 'neutral')
+   alt Documentation tracking its on 1.47 form ('two', 1, '', True, 74)
+   alt tracking on 0.47 form ('one', 0, '', False, 74)
+   alt Documentation on 0.79 form ('one', 0, '', False, 74)
+BURST was most likely / incinerated on 1.61 chosen (0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0)
+   split was | most likely incinerated on 0.18 1.43 forms ('one', 0, '', False) ('two', 2, '', True) class (2, 'closed_word')
+   split was most | likely incinerated on 0.52 1.08 forms ('one', 0, '', False) ('one', 0, '', False) class (4, 'figure')
+   split was most likely | incinerated on 0.85 0.75 forms ('one', 0, '', False) ('one', 0, '', False) class (3, 'claim')
+   alt room was most likely incinerated on 1.98 form None
+   alt was most likely incinerated when on 1.81 form ('two', 3, '', False, 74)
+   alt most likely incinerated on 1.43 form ('two', 2, '', True, 74)
+   alt was most likely on 0.85 form ('one', 0, '', False, 74)
+BURST when Königsberg / Castle was bombed on 1.89 chosen (0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0)
+   split when | Königsberg Castle was bombed on 0.2 1.68 forms ('one', 0, '', False) ('two', 2, '', False) class (2, 'closed_word')
+   split when Königsberg | Castle was bombed on 0.79 1.1 forms ('one', 0, '', False) ('one', 0, '', False) class (4, 'name')
+   split when Königsberg Castle | was bombed on 1.28 0.61 forms None ('one', 0, '', False) class (0, 'opener')
+   split when Königsberg Castle was | bombed on 1.45 0.43 forms ('two', 2, 'name_rows', False) ('one', 0, '', False) class (2, 'closed_word')
+   alt incinerated when Königsberg Castle was bombed on 2.64 form None
+   alt when Königsberg Castle was bombed by on 2.07 form None
+   alt Königsberg Castle was bombed on 1.68 form ('two', 2, '', False, 74)
+   alt when Königsberg Castle was on 1.45 form ('two', 2, 'name_rows', False, 74)

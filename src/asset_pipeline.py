@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from .config import ASSETS_DIR, BASE_DIR
-from .credits import load_credits, save_credits
+from .credits import load_credits, pool_lock, save_credits
 
 log = logging.getLogger(__name__)
 
@@ -175,9 +175,10 @@ def ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats=
             # search is recorded whatever its result, so a failing or timed-out search is not repeated at every
             # run start for a pool that is ready.
             _fetch(tid, assets_dir, target if len(images) >= TARGET_POOL else None)
-            credits = _load_pool(folder)
-            credits["pool_fetched_at"] = datetime.now(UTC).isoformat()
-            save_credits(folder, credits)
+            with pool_lock(folder):
+                credits = _load_pool(folder)
+                credits["pool_fetched_at"] = datetime.now(UTC).isoformat()
+                save_credits(folder, credits)
         summary = review_pool(topic, folder)
         log.info("Photo pool for %s: %s (%s kept; %s).", tid, summary["status"], summary["kept"],
                  not_ready_reason(tid, assets_dir))

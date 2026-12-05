@@ -344,7 +344,7 @@ def test_rewriting_the_music_library_never_drops_tracks_whose_audio_is_missing(t
     (tmp_path / "a").mkdir()
     (tmp_path / "a" / "x.mp3").write_bytes(b"audio")       # y's audio has not been copied yet
     assert [t["file"] for t in music.load_library()] == ["a/x.mp3"]   # only x to pick here...
-    assert "Kept" in music.approve_track(music.track_key(records[0]))
+    assert "Kept" in music.approve_track(music.decision_key(records[0]))
     kept = _json.loads(lib.read_text(encoding="utf-8"))
     assert [t["file"] for t in kept] == ["a/x.mp3", "a/y.mp3"]           # ...but nothing lost
     assert kept[0]["reviewed"] is True and kept[1]["source_url"] == "u2"

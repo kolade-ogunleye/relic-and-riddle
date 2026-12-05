@@ -10,7 +10,8 @@ from urllib.parse import urlparse
 
 from PIL import Image, ImageOps
 
-from .credits import PHOTO_SIDECARS, load_credits, save_credits, license_allowed, sheet_order, write_contact_sheet
+from .credits import (PHOTO_SIDECARS, license_allowed, load_credits, pool_lock, save_credits, sheet_order,
+                      write_contact_sheet)
 from .publication_lock import exclusive
 from .telegram_commands import PHOTO_VERBS
 
@@ -89,14 +90,15 @@ def add_image(db, assets_dir, ref, rights, content, uploaded_by):
             (directory / name).write_bytes(kept)
         else:
             image.save(directory / name, "PNG")   # decoded once (rotated, CMYK, not a JPEG): lossless (QF-13)
-        credits = load_credits(directory)
-        credits["reviewed"] = False
-        credits["images"].append({"file": name, "title": "Operator-supplied image", "artist": rights["author"],
-            "license": rights["licence"], "license_url": rights["licence_url"], "source_url": rights["source"],
-            "attribution_required": rights["licence"].upper().startswith("CC BY"), "uploaded_by": str(uploaded_by),
-            **({"own_work": True} if rights.get("own_work") else {})})
-        save_credits(directory, credits)
-        write_contact_sheet(directory, credits["images"])
+        with pool_lock(directory):   # the same writer lock as Drop, Undo, Keep and the background screening
+            credits = load_credits(directory)
+            credits["reviewed"] = False
+            credits["images"].append({"file": name, "title": "Operator-supplied image", "artist": rights["author"],
+                "license": rights["licence"], "license_url": rights["licence_url"], "source_url": rights["source"],
+                "attribution_required": rights["licence"].upper().startswith("CC BY"), "uploaded_by": str(uploaded_by),
+                **({"own_work": True} if rights.get("own_work") else {})})
+            save_credits(directory, credits)
+            write_contact_sheet(directory, credits["images"])
         return topic["id"]
 
 

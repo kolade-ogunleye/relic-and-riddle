@@ -72,7 +72,7 @@ LEGACY_ACTIONS_NS = "alert-actions"   # an earlier-chat notice's buttons by "<ch
 # Item actions whose handler says whether it was done (notifications.Outcome); a reply that does not say is not done.
 SAY_THEIR_OUTCOME = {"upd", "rerender", "carredraw", "carspace", "carexpire"}
 PLAIN_TOASTS = {"", "Working", "Request checked", "Request received", "Updated", "Working; you can keep using the bot"}
-PANEL_ACTIONS = {"ccar", "reviewpick", "pickbump", "pickdrop", "cideas", "cpropose", "ccov", "cmusic", "cdisc", "cprop", "cstat", "cimages", "caccounts", "imagepick", "imagehelp", "review", "filmlist", "mkeep", "mnext", "mdel", "mcancel", "mreview", "musicmenu", "mfmenu", "mlibrary", "chelp"}
+PANEL_ACTIONS = {"ccar", "reviewpick", "pickbump", "pickdrop", "cideas", "cpropose", "ccov", "cmusic", "cdisc", "cprop", "cstat", "cimages", "caccounts", "imagepick", "imagehelp", "review", "filmlist", "filmundo", "mkeep", "mnext", "mdel", "mcancel", "mreview", "musicmenu", "mfmenu", "mlibrary", "chelp"}
 # Cards removed before acting (their own Cancel/Skip/Next buttons).
 DELETE_FIRST = {"tskip"}
 # Decision buttons: disabled before acting so a second tap can't repeat the decision.
@@ -5966,30 +5966,43 @@ class TelegramApprovalBot:
                     file_path = file_info.get('file_path')
                     if file_path:
                         from . import config
-                        from .control import _resolve_topic_dir
-                        topic_dir = _resolve_topic_dir(topic_ref, config.ASSETS_DIR, db=self.db)
+                        from . import footage
                         from .telegram_images import topic_for
-                        topic_for(self.db, photo_topic_ref(topic_dir.name))
-                        footage_dir = topic_dir / 'footage'
-                        footage_dir.mkdir(parents=True, exist_ok=True)
-                        dest = footage_dir / 'curated_footage.mp4'
+                        # The topic as the caption names it: its ID (the copied caption carries it, so it stays the
+                        # same topic when the list is renumbered: TG-G3 review), or a number typed from the
+                        # current list. A topic needs no photo set to take a clip.
+                        topic = topic_for(self.db, topic_ref)
+                        footage_dir = Path(config.ASSETS_DIR) / topic['id'] / 'footage'
+                        staging = footage_dir / footage.UPLOADS
+                        staging.mkdir(parents=True, exist_ok=True)
                         content = self.download_image(doc_or_vid)
                         import tempfile, subprocess
-                        with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False, dir=footage_dir) as staged:
+                        with tempfile.NamedTemporaryFile(suffix=".upload", delete=False, dir=staging) as staged:
                             staged.write(content)
                             staged_path = Path(staged.name)
                         try:
                             check = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(staged_path)], capture_output=True, timeout=20)
                             if check.returncode or b"video" not in check.stdout:
                                 raise ValueError("Upload is not a readable video")
-                            staged_path.replace(dest)
+                            cand = {'provider': 'curated', 'title': 'Telegram Curated Clip',
+                                    'artist': rights.get('author') or 'unknown',
+                                    'license': rights.get('licence', 'unverified'),
+                                    'source_url': rights.get('source', ''),
+                                    'license_url': rights.get('licence_url', ''),
+                                    'uploaded_by': f"telegram:{msg.get('from', {}).get('id', '')}"}
+                            status, token = footage.save_upload(footage_dir, staged_path, cand)
                         finally:
                             staged_path.unlink(missing_ok=True)
-                        cand = {'provider': 'curated', 'title': 'Telegram Curated Clip', 'artist': rights.get('author') or 'unknown', 'license': rights.get('licence', 'unverified'), 'source_url': rights.get('source', ''), 'license_url': rights.get('licence_url', ''), 'uploaded_by': f"telegram:{msg.get('from', {}).get('id', '')}"}
-                        (footage_dir / 'curated_footage.json').write_text(json.dumps(cand, indent=2, ensure_ascii=False), encoding='utf-8')
                         missing = [k for k in ('source', 'licence', 'licence_url') if k not in rights]
                         note = '' if not missing else f"\n⚠️ No {', '.join(missing)} given, so the release gate will hold any video using it. Resend with <code>/footage topic | source: URL | licence: CC BY 4.0 | licence_url: URL</code>."
-                        self._upload_reply(msg, f'✅ Video clip received and saved for <b>{html.escape(topic_dir.name)}</b>.{note}', group="studio")
+                        name = f"#{topic['serial']} · {html.escape(topic['title'])}"
+                        said = {"saved": f"✅ Video clip saved for <b>{name}</b>.",
+                                "replaced": f"✅ Video clip saved for <b>{name}</b>. It replaced the topic's earlier clip.",
+                                "unchanged": f"ℹ️ <b>{name}</b> already has this clip with these rights; nothing changed.",
+                                }[status]
+                        undo_cb = f"footundo:{photo_topic_ref(topic['id'])}@{token}"
+                        undo = [[{"text": "↩️ Undo upload", "callback_data": undo_cb}]] if token else None
+                        self._upload_reply(msg, said + note, group="studio", buttons=undo)
                     else:
                         self._upload_reply(msg, "🎞 Telegram didn't hand the clip over (no file path). Send it again.", group="studio")
                 except Exception as exc:

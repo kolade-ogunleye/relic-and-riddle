@@ -166,6 +166,104 @@ def make_segment(src: Path, info: Dict[str, Any], out: Path) -> Path:
     return out
 
 
+# ------------------------------------------------------------------ the operator's clip (/footage upload)
+UPLOAD_MOVIE, UPLOAD_RIGHTS = "curated_footage.mp4", "curated_footage.json"
+UPLOADS = ".uploads"            # staging and the replaced pair, never read as footage (get_curated_footage: files only)
+UPLOAD_UNDO_MINUTES = 10
+
+
+def _upload_receipts(folder: Path) -> list[Path]:
+    """Live Undo receipts of uploads, newest first; expired ones and their saved pair are removed."""
+    live = []
+    for receipt in (folder / UPLOADS).glob("*.receipt.json") if (folder / UPLOADS).is_dir() else []:
+        deadline = receipt.name.partition("-")[0]
+        if not deadline.isdecimal():
+            continue
+        if int(deadline) <= time.time() * 1000:
+            for path in receipt.parent.glob(receipt.name.partition(".")[0] + ".*"):
+                path.unlink(missing_ok=True)
+        else:
+            live.append(receipt)
+    return sorted(live, key=lambda r: r.name, reverse=True)
+
+
+def _put_back(folder: Path, token: str, prior: dict) -> None:
+    """The movie and rights record as they were before upload `token`: the saved copies, or neither."""
+    import os
+    import shutil
+    saved = folder / UPLOADS
+    for name, kept in ((UPLOAD_MOVIE, f"{token}.prior.mp4"), (UPLOAD_RIGHTS, f"{token}.prior.json")):
+        if prior.get(name):
+            staged = saved / f"{token}.restore.tmp"
+            shutil.copyfile(saved / kept, staged)
+            os.replace(staged, folder / name)
+        else:
+            (folder / name).unlink(missing_ok=True)
+
+
+def save_upload(folder: Path, staged: Path, record: dict[str, Any]) -> tuple[str, str]:
+    """Publish an uploaded clip and its rights record as one pair under the footage writer lock (TG-G3 review: a
+    failed rights write left the new clip under the previous clip's licence). The record carries the clip's digest,
+    so a record never vouches for other bytes (get_curated_footage). The pair it replaces is kept for an Undo of
+    UPLOAD_UNDO_MINUTES; any failure puts that pair back. The same clip with the same rights sent again changes
+    nothing. Returns (status, token): status "saved", "replaced" or "unchanged"; the token names the Undo."""
+    import os
+    import shutil
+    from uuid import uuid4
+
+    from .atomic_files import write_json
+    from .credits import sha256_file
+    from .publication_lock import publication_lock
+    movie, rights = folder / UPLOAD_MOVIE, folder / UPLOAD_RIGHTS
+    digest = sha256_file(staged)
+    record = {**record, "sha256": digest}
+    with publication_lock(rights, "curated-footage", wait=10):
+        try:
+            current = json.loads(rights.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            current = None
+        if sha256_file(movie) == digest and isinstance(current, dict) and current == record:
+            return "unchanged", ""
+        _upload_receipts(folder)
+        saved = folder / UPLOADS
+        saved.mkdir(parents=True, exist_ok=True)
+        token = f"{round((time.time() + UPLOAD_UNDO_MINUTES * 60) * 1000)}-{uuid4().hex[:12]}"
+        prior = {UPLOAD_MOVIE: movie.is_file(), UPLOAD_RIGHTS: rights.is_file()}
+        if prior[UPLOAD_MOVIE]:
+            shutil.copyfile(movie, saved / f"{token}.prior.mp4")
+        if prior[UPLOAD_RIGHTS]:
+            shutil.copyfile(rights, saved / f"{token}.prior.json")
+        write_json(saved / f"{token}.receipt.json", {"prior": prior, "sha256": digest, "record": record})
+        try:
+            os.replace(staged, movie)
+            write_json(rights, record)
+        except BaseException:
+            _put_back(folder, token, prior)
+            for path in saved.glob(token + ".*"):
+                path.unlink(missing_ok=True)
+            raise
+        return ("replaced" if prior[UPLOAD_MOVIE] else "saved"), token
+
+
+def undo_upload(folder: Path, token: str) -> str:
+    """Put back the clip and rights record that upload `token` replaced (or remove a first clip), while its Undo
+    lasts and the clip is still the one uploaded."""
+    from .credits import sha256_file
+    from .publication_lock import publication_lock
+    with publication_lock(folder / UPLOAD_RIGHTS, "curated-footage", wait=10):
+        receipt = next((r for r in _upload_receipts(folder) if r.name == f"{token}.receipt.json"), None)
+        if receipt is None:
+            return "This Undo is no longer available."
+        saved = json.loads(receipt.read_text(encoding="utf-8"))
+        if sha256_file(folder / UPLOAD_MOVIE) != saved["sha256"]:
+            return "The clip changed after this upload; nothing was undone."
+        _put_back(folder, token, saved["prior"])
+        for path in receipt.parent.glob(token + ".*"):
+            path.unlink(missing_ok=True)
+        return ("Put back the clip this upload replaced." if saved["prior"].get(UPLOAD_MOVIE)
+                else "Removed the uploaded clip.")
+
+
 def get_curated_footage(topic_id: str, work_dir: Path) -> Tuple[List[Path], List[Dict[str, Any]]]:
     """Ingests human-curated video clips dropped into assets/<topic_id>/footage/."""
     if not topic_id:
@@ -189,6 +287,12 @@ def get_curated_footage(topic_id: str, work_dir: Path) -> Tuple[List[Path], List
                 cand = {}
         else:
             cand = {}
+        # A record that names its clip's bytes vouches only for them (an uploaded clip's, an approved archive
+        # film's): other bytes at that path carry no rights and are not used (TG-G3 review).
+        from .credits import sha256_file
+        if cand.get("sha256") and sha256_file(p) != cand["sha256"]:
+            log.warning("Curated footage %s skipped: its rights record is for different bytes.", p.name)
+            continue
         # QF-57: a public-domain film with no worldwide basis may not be released, so it is not used either (no
         # render that the release gate would then block). The basis is read from the asset record (its stored basis,
         # or the operator's recorded approval) before the run-time note below replaces that record's check_note.

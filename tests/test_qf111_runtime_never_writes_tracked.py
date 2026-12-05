@@ -40,7 +40,9 @@ def test_a_music_approval_leaves_the_shipped_library_as_it_is(checkout, monkeypa
                             "creator": "c", "duration_ms": 60000, "license": "cc0"}])
     monkeypatch.setattr(music, "LIBRARY", library)
     monkeypatch.setattr(music, "MUSIC_DIR", library.parent)
-    music.approve_track(music.track_key({"file": "mysterious/a.mp3"}))
+    (library.parent / "mysterious").mkdir(parents=True, exist_ok=True)
+    (library.parent / "mysterious" / "a.mp3").write_bytes(b"ID3 a")   # Keep decides only audio that is here
+    assert "Kept" in music.approve_track(music.decision_key(music.load_library(available_only=False)[0]))
     assert library.read_bytes() == seed
     assert music.load_library(available_only=False)[0]["reviewed"] is True
 

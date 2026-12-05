@@ -629,6 +629,40 @@ def pending_tracks() -> List[Dict[str, Any]]:
     return [t for t in load_library() if not t.get("reviewed")]
 
 
+def review_queue() -> list[dict[str, Any]]:
+    """The tracks waiting for review, each with its own persisted review key: a row from before review keys gets
+    one here, under the library lock, before its card is shown (TG-G3 review: two rows with the same file had one
+    path-derived key, and Keep on the second card approved the first)."""
+    if not any(not t.get("reviewed") and not t.get("review_key") for t in load_library()):
+        return pending_tracks()
+    with publication_lock(LIBRARY, "music-library", wait=3):
+        tracks = load_library(available_only=False)
+        for track in tracks:
+            if not track.get("reviewed") and not track.get("review_key"):
+                track["review_key"] = uuid4().hex[:24]
+        save_library(tracks)
+    return pending_tracks()
+
+
+def card_digest(track: dict[str, Any]) -> str:
+    """What a review card shows and plays: the audio's bytes and the rights and facts on the card. A decision names
+    it, and is refused when the track differs now (TG-G3 review: Keep approved a different file put at the same
+    path, and a file that was gone)."""
+    import hashlib
+    from .credits import sha256_file
+    audio = sha256_file(_track_path(track))
+    if not audio:
+        return ""
+    shown = [audio, track.get("title"), track.get("creator"), license_name(track), track.get("source_url"),
+             track.get("mood"), track.get("duration_ms"), content_id_status(track)["content_id_safe"]]
+    return hashlib.sha256(json.dumps(shown, sort_keys=True, default=str).encode()).hexdigest()[:12]
+
+
+def decision_key(track: dict[str, Any]) -> str:
+    """The Keep and Remove buttons' key: the admission's review key and the card's digest (under 64 bytes)."""
+    return f"{track_key(track)}.{card_digest(track)}"
+
+
 def _track_path(track: dict) -> Path:
     path = MUSIC_DIR / track["file"]
     if MUSIC_DIR.resolve() not in path.resolve().parents:
@@ -667,16 +701,26 @@ def latest_track_removal() -> tuple[str, str] | None:
 
 
 def review_track(key: str, *, keep: bool) -> tuple[str, str | None]:
-    """Apply a decision only to a pending row under the same lock as downloads and Undo."""
+    """Apply a decision only to a pending row under the same lock as downloads and Undo, and only to the track its
+    card showed and played: `key` is decision_key() (review key, then the card's digest)."""
     from .atomic_files import write_json
     from .credits import sha256_file
+    key, _, shown = key.partition(".")
     with publication_lock(LIBRARY, "music-library", wait=3):
         tracks = load_library(available_only=False)
-        track = next((t for t in tracks if track_key(t) == key), None)
-        if track is None:
+        matches = [t for t in tracks if track_key(t) == key]
+        if not matches:
             return "That track is no longer waiting for review.", None
+        if len(matches) > 1:
+            return "Two library entries share this card; nothing was decided. Open Music again.", None
+        track = matches[0]
         if track.get("reviewed"):
             return f"Already kept “{track['title']}”.", None
+        current = card_digest(track)
+        if not current:
+            return f"The audio of “{track['title']}” is unavailable; nothing was decided.", None
+        if not shown or shown != current:
+            return f"“{track['title']}” changed since its card was shown; nothing was decided. Open it again.", None
         if keep:
             track["reviewed"] = True
             save_library(tracks)

@@ -25,6 +25,11 @@ def track(tmp_path, monkeypatch):
     return row, path
 
 
+def _rows():
+    """The library as saved, without the review key a card gives a row from before review keys (TG-G3 fix)."""
+    return [{k: v for k, v in t.items() if k != "review_key"} for t in music.load_library(False)]
+
+
 @pytest.fixture
 def tap(db):
     calls = []
@@ -60,7 +65,7 @@ def test_keep_then_late_remove_preserves_audio_and_library(track, tap):
     assert "Kept “Quiet Strings”" in tap(buttons["✅ Keep Track"])[0]
     text, _ = tap(buttons["🗑 Remove Track"])
     assert path.is_file() and path.read_bytes() == b"ID3 synthetic track"
-    assert music.load_library(False) == [dict(row, reviewed=True)]
+    assert _rows() == [dict(row, reviewed=True)]
     assert "Already kept “Quiet Strings”." in text
 
 
@@ -69,14 +74,14 @@ def test_pending_alias_cannot_remove_audio_used_by_a_kept_track(track):
     kept = dict(row, reviewed=True)
     alias = dict(row, file="epic/../epic/quiet.mp3", source_url="https://example.org/other")
     music.save_library([kept, alias])
-    music.remove_track(music.track_key(alias))
+    assert "Two library entries share this track" in music.remove_track(music.decision_key(alias))
     assert path.is_file() and path.read_bytes() == b"ID3 synthetic track"
     assert music.load_library(False) == [kept, alias]
 
 
 def test_remove_from_a_previous_download_cannot_remove_its_replacement(track, monkeypatch):
     row, path = track
-    old_key = music.track_key(row)
+    old_key = music.decision_key(row)
     music.remove_track(old_key)
     later = time.time() + 601
     monkeypatch.setattr(time, "time", lambda: later)
@@ -96,7 +101,7 @@ def test_removal_undo_restores_bytes_metadata_and_a_fresh_review(track, tap, mor
         music.save_library([row, *others])
     _, original = tap("mreview:")
     text, removed = tap(original["🗑 Remove Track"])
-    assert "Removed “Quiet Strings”." in text and music.load_library(False) == others and not path.exists()
+    assert "Removed “Quiet Strings”." in text and _rows() == others and not path.exists()
     undo = removed["Undo removal (10 min)"]
     assert not music.register_download(row, b"ID3 duplicate")
     # Leaving the receipt and returning to Music still offers the exact removal.
@@ -108,9 +113,9 @@ def test_removal_undo_restores_bytes_metadata_and_a_fresh_review(track, tap, mor
     assert current["🗑 Remove Track"] != original["🗑 Remove Track"]
     tap(original["🗑 Remove Track"])
     tap(undo)
-    assert music.pending_tracks() == [restored, *others] and path.is_file()
+    assert music.pending_tracks()[0] == restored and _rows()[1:] == others and path.is_file()
     tap(current["✅ Keep Track"])
-    assert music.load_library(False) == [dict(restored, reviewed=True), *others]
+    assert music.load_library(False)[0] == dict(restored, reviewed=True) and _rows()[1:] == others
 
 
 def test_undo_refuses_replacement_and_expires(track, tap, monkeypatch):
@@ -136,10 +141,10 @@ def test_library_write_failure_leaves_pending_track_intact(track, monkeypatch):
 
     with monkeypatch.context() as patch, pytest.raises(OSError, match="library write failed"):
         patch.setattr(music, "save_library", fail_save)
-        music.remove_track(music.track_key(row))
+        music.remove_track(music.decision_key(row))
     assert path.is_file() and path.read_bytes() == b"ID3 synthetic track"
     assert music.load_library(False) == [row]
-    _, token = music.review_track(music.track_key(row), keep=False)
+    _, token = music.review_track(music.decision_key(row), keep=False)
     with monkeypatch.context() as patch, pytest.raises(OSError, match="library write failed"):
         patch.setattr(music, "save_library", fail_save)
         music.undo_track_removal(token)
@@ -175,11 +180,12 @@ def test_remove_arriving_during_keep_observes_the_committed_decision(track, monk
     def remove():
         assert writing.wait(5)
         removing.set()
-        return music.remove_track(music.track_key(row))
+        return music.remove_track(decision)
 
+    decision = music.decision_key(row)
     monkeypatch.setattr(music, "save_library", delayed_save)
     with ThreadPoolExecutor(2) as pool:
-        keep = pool.submit(music.approve_track, music.track_key(row))
+        keep = pool.submit(music.approve_track, decision)
         late = pool.submit(remove)
         assert "Kept" in keep.result() and "Already kept" in late.result()
     assert music.load_library(False) == [dict(row, reviewed=True)] and path.is_file()

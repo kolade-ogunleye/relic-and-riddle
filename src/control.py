@@ -2468,9 +2468,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     {"text": "← Topic pictures", "callback_data": f"imgcancel:{key}"}],
                    [{"text": "📎 Copy drop command", "copy_text": {"text": f"/photos {ref} drop @{revision} "}},
                     {"text": "📎 Copy keep command", "copy_text": {"text": f"/photos {ref} keep @{revision} "}}]]
-        undos = available_photo_drops(credits)
+        undos = available_photo_drops(topic_dir)
         if undos:
-            buttons.append([photo_undo_button(ref, undos[-1])])
+            buttons.append([photo_undo_button(ref, undos[0])])   # the newest Drop first
         return send_photo(topic_dir / CONTACT_SHEET, caption, [*buttons, [{"text": "🖼 Other topics", "callback_data": "reviewpick:0"}], [HOME]])
 
     def match_topic(topics, ref):
@@ -3219,11 +3219,18 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             from .telegram_images import topic_for
             topic = topic_for(db, args)
             args = topic_ref(topic["id"])
-            summary = ""
-            t_dir = _resolve_topic_dir(args, assets_dir, db=db)
-            if host_state.exists(t_dir / "credits.json"):  # where the set stands (operator, 2026-10-25)
-                summary = "\n\n" + "\n".join(review_caption(t_dir, title=topic["title"]).split("\n")[2:]).strip()
-            return (f"🖼 <b>#{topic['serial']} · {html.escape(topic['title'])}</b>{summary}\n\nFetch licensed photos, upload your own with guided prompts, or review this set. New images need human review.",
+            # The registered topic, whether or not it has a photo set yet: Fetch and Upload are how a first set is
+            # made (TG-G3 review: 8 of 39 development topics had none, and this screen failed before offering them).
+            t_dir = assets_dir / topic["id"]
+            heading = f"🖼 <b>#{topic['serial']} · {html.escape(topic['title'])}</b>"
+            if not host_state.exists(t_dir / "credits.json"):
+                return (f"{heading}\n\nNo photos yet. Fetch licensed photos or upload your own with guided prompts. "
+                        "New images need human review.",
+                        [[job_button(db, f"fetchimages:{args}", "🔎 Fetch photos"),
+                          {"text": "📎 Upload my image", "callback_data": f"upload:{args}"}], [HOME]])
+            # where the set stands (operator, 2026-10-25)
+            summary = "\n\n" + "\n".join(review_caption(t_dir, title=topic["title"]).split("\n")[2:]).strip()
+            return (f"{heading}{summary}\n\nFetch licensed photos, upload your own with guided prompts, or review this set. New images need human review.",
                     [[job_button(db, f"fetchimages:{args}", "🔎 Fetch more"), {"text": "📎 Upload my image", "callback_data": f"upload:{args}"}],
                      [{"text": "🖼 Review the set", "callback_data": f"review:{args}"}], [HOME]])
         if command == "fetchimages":
@@ -3315,7 +3322,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     msg = keep_images(topic_dir, numbers, revision, keep=command == "keep")
             except StalePhotoSelection as stale:
                 msg = str(stale)
-            if revision in available_photo_drops(load_credits(topic_dir)):
+            if revision in available_photo_drops(topic_dir):
                 back.insert(0, [photo_undo_button(ref, revision)])
             return html.escape(msg) + f"\n<b>{html.escape(set_title(topic_dir))}</b>", back
         if command == "photoundo":
@@ -3338,7 +3345,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             elif command == "mcancel":  # Cancel on cards from earlier releases: up to the Music menu
                 return handle("musicmenu", "")
             to_music = {"text": "← Music", "callback_data": "musicmenu:"}
-            pending = music.pending_tracks()
+            pending = music.review_queue()   # each waiting track with its own review key
             if not pending:
                 approved = sum(1 for t in music.load_library() if t.get("reviewed"))
                 return (reply + "\n" if reply else "") + (
@@ -3359,10 +3366,11 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
 
             nxt = pending[cur_idx]
             key = music.track_key(nxt)
+            decide = music.decision_key(nxt)   # Keep and Remove name the audio and rights this card plays and shows
             buttons = [
                 [
-                    {"text": "✅ Keep Track", "callback_data": f"mkeep:{key}"},
-                    {"text": "🗑 Remove Track", "callback_data": f"mdel:{key}"},
+                    {"text": "✅ Keep Track", "callback_data": f"mkeep:{decide}"},
+                    {"text": "🗑 Remove Track", "callback_data": f"mdel:{decide}"},
                 ]
             ]
             # Leaving the review goes up one level (the track stays waiting), not all the way to the dashboard.
@@ -3571,7 +3579,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command == "resume":
             db.set_setting(PAUSED_KEY, "false")
             return f"▶️ Scheduled runs and posts resumed. Next: {html.escape(next_run() or 'not scheduled')}"
-        if command in ("filmlist", "filmfind", "filmuse", "filmdrop"):
+        if command in ("filmlist", "filmfind", "filmuse", "filmdrop", "filmundo"):
             # Archive film (src/archive_film.py): found where its licence is stated, used only once approved
             from . import archive_film
             from .telegram_bot import safe_html_truncate
@@ -3589,6 +3597,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 ask = found["ask"]
                 note = (f"🔎 Found {len(found['saved'])} new film(s) with an open licence." if found["saved"]
                         else "🔎 No new openly licensed film was found for this topic.") + "\n\n"
+            elif command == "filmundo":   # a dropped film back on the sheet (its Undo, on any reopened sheet)
+                done, said = archive_film.undo_drop(assets_dir, topic["id"], numbers[0] if numbers else "")
+                note = (f"↩️ Back on the sheet: {safe_html_truncate(html.escape(said), 85)}" if done
+                        else html.escape(said)) + "\n\n"
             elif command in ("filmuse", "filmdrop"):
                 pairs = zip(numbers[::2], numbers[1::2], strict=False)
                 picked = [(int(n), tag) for n, tag in pairs if re.fullmatch("[0-9]{1,6}", n)]
@@ -3610,20 +3622,31 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     if send_photo(still, safe_html_truncate(text, budget), buttons, cache_key=cache_key):
                         return ""
                 return text, buttons
+        if command == "footundo":   # the Undo on an uploaded clip's receipt (src/footage.py save_upload)
+            from . import footage
+            from .telegram_images import topic_for
+            ref, _, token = args.strip().partition("@")
+            topic = topic_for(db, ref)
+            reply = footage.undo_upload(Path(assets_dir) / topic["id"] / "footage", token)
+            return (f"🎞 {html.escape(reply)}\n<b>#{topic['serial']} · {html.escape(topic['title'])}</b>",
+                    [[{"text": "🎞 Footage", "callback_data": "cfootage:"}], [HOME]])
         if command == "footage":
             # Footage is supplied as a file the operator holds the rights to (send the video with the
             # caption "/footage <topic>"). Links are not downloaded: a downloaded clip carries no licence
             # evidence, and downloading from YouTube conflicts with its Terms of Service.
-            try:  # a ready-to-copy caption for the next topic (the copy button needs a concrete command)
+            # A ready-to-copy caption for the next topic (the copy button needs a concrete command). It names the
+            # topic by its ID, never its list number: a saved caption sent after the list was renumbered wrote another
+            # topic's clip (TG-G3 review). A number typed from the current list still works.
+            try:
                 nxt = db.get_next_topic()
-                example = str({t["id"]: i for i, t in enumerate(db.list_all_topics(), 1)}.get(nxt["id"], 1)) if nxt else "1"
             except Exception:
-                example = "1"
+                nxt = None
+            example, named = (nxt["id"], f" (here: {html.escape(nxt['title'])})") if nxt else ("topic_id", "")
             # The whole caption, rights included: the short form saved a clip the release gate then held
             # (review, 2026-10-25). The copy button fills it in, ready for the URLs.
             form = f"/footage {example} | source: URL | licence: CC BY 4.0 | licence_url: URL | author: Name"
             return ("🎞 <b>Footage</b>\nA licensed clip for a topic, used where it shows the place itself.\n\n"
-                    "Send the video file to this chat (up to 20 MB) with this caption, the topic's number first:\n"
+                    f"Send the video file to this chat (up to 20 MB) with this caption, the topic first{named}:\n"
                     f"<code>{html.escape(form)}</code>\n\n"
                     "<i>Without its source, licence and licence URL the release gate holds any video using it. Links "
                     "aren't downloaded: their rights can't be verified, and YouTube's terms prohibit downloading.</i>",

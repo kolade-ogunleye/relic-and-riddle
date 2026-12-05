@@ -20,7 +20,7 @@ import re
 import time
 import unicodedata
 import zipfile
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -1433,6 +1433,26 @@ def pool_record(path) -> Any:
     return with_shipped_attribution(data, path) if isinstance(data, dict) else data
 
 
+@contextmanager
+def pool_lock(topic_dir: Path, wait: float = 30):
+    """One writer of a photo pool's record at a time, across processes: the operator's Drop, Undo, Keep and Approve,
+    and the background screening and review, which call a vision model between reading and writing the record and
+    apply their verdicts under this lock to the photos still in the set (TG-G3 review: a screening that loaded the
+    set before a Drop saved the dropped row back, and the Drop's Undo was lost). The lock file sits beside this
+    host's copy of the record (gitignored publication_locks/)."""
+    from . import host_state
+    from .publication_lock import publication_lock
+    with publication_lock(host_state.host_copy(Path(topic_dir) / CREDITS_FILE), "photo-pool", wait=wait):
+        yield
+
+
+def photo_identity(topic_dir: Path, rows: list[dict[str, Any]]) -> list:
+    """The photos a reader saw: each row's file, the bytes it held and its keep mark, in order. A writer that read
+    the set before a slow step compares this under pool_lock before it applies anything."""
+    return [(row.get("file"), sha256_file(Path(topic_dir) / str(row.get("file") or "")), bool(row.get("operator_keep")))
+            for row in rows]
+
+
 def save_credits(topic_dir: Path, data: Dict[str, Any]) -> None:
     """A pool's record (fetches, the operator's review, drops) goes to this host's copy, never the tracked
     assets/<topic>/credits.json (QF-111: production's rewritten copies made the deployer refuse releases). A folder
@@ -1540,6 +1560,11 @@ def write_contact_sheet(
 
 def approve_set(topic_dir: Path, min_images: int) -> str:
     """Marks a fetched set reviewed. Raises ValueError if it can't be."""
+    with pool_lock(topic_dir):
+        return _approve_set(topic_dir, min_images)
+
+
+def _approve_set(topic_dir: Path, min_images: int) -> str:
     from . import host_state
     if not host_state.exists(topic_dir / CREDITS_FILE):
         raise ValueError(f"No fetched images for {topic_dir.name}.")
@@ -1617,10 +1642,25 @@ def _pool_fingerprint(topic_dir, credits):
     return hashlib.sha256(json.dumps([credits.get("reviewed"), records], sort_keys=True).encode()).hexdigest()
 
 
-def available_photo_drops(credits):
-    now = time.time()
-    return list(dict.fromkeys(row["operator_drop"] for row in credits.get("rejected_by_review", [])
-                              if row.get("operator_drop") and row.get("undo_until", 0) > now))
+def _drop_receipt(topic_dir: Path, revision: str) -> dict | None:
+    """A Drop's recovery receipt: its archive (the files and the original credit rows), while its window lasts.
+    The archive alone is the receipt, never the replaceable rejection list (TG-G3 review)."""
+    if not re.fullmatch(r"[0-9a-f]{32}", revision or ""):
+        return None
+    archive = Path(topic_dir) / f".photo-drop-{revision}.zip"
+    try:
+        with zipfile.ZipFile(archive) as saved:
+            receipt = json.loads(saved.read("receipt.json"))
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+        return None
+    return receipt if time.time() < receipt.get("until", 0) else None
+
+
+def available_photo_drops(topic_dir: Path) -> list[str]:
+    """The revisions of this set's Drops that can still be undone, newest first."""
+    archives = sorted(Path(topic_dir).glob(".photo-drop-*.zip"), key=lambda p: p.stat().st_mtime_ns, reverse=True)
+    names = [p.name[len(".photo-drop-"):-len(".zip")] for p in archives]
+    return [rev for rev in names if _drop_receipt(topic_dir, rev)]
 
 
 def _refresh_photo_sheet(topic_dir, images):
@@ -1635,6 +1675,11 @@ def _refresh_photo_sheet(topic_dir, images):
 
 def drop_images(topic_dir: Path, numbers: list[int], revision: str) -> str:
     """Retain the selected files and their original credit entries before committing the removal."""
+    with pool_lock(topic_dir):
+        return _drop_images(topic_dir, numbers, revision)
+
+
+def _drop_images(topic_dir: Path, numbers: list[int], revision: str) -> str:
     from .image_review import readiness, readiness_text
     credits, chosen = _photo_selection(topic_dir, numbers, revision)
     removed = [(i, row) for i, row in enumerate(credits["images"]) if row.get("file") in chosen]
@@ -1673,7 +1718,7 @@ def drop_images(topic_dir: Path, numbers: list[int], revision: str) -> str:
         for path in files:
             path.unlink(missing_ok=True)
     except OSError:
-        undo_photo_drop(topic_dir, revision)
+        _undo_photo_drop(topic_dir, revision)
         raise
     count = len(chosen)
     result = f"Removed {count} photo{'s' if count != 1 else ''}. {len(images)} remain."
@@ -1685,13 +1730,17 @@ def drop_images(topic_dir: Path, numbers: list[int], revision: str) -> str:
 
 
 def undo_photo_drop(topic_dir: Path, revision: str) -> str:
+    with pool_lock(topic_dir):
+        return _undo_photo_drop(topic_dir, revision)
+
+
+def _undo_photo_drop(topic_dir: Path, revision: str) -> str:
     credits = load_credits(topic_dir, include_missing=True)
     rejected = credits.get("rejected_by_review", [])
-    if not re.fullmatch(r"[0-9a-f]{32}", revision) or not any(row.get("operator_drop") == revision for row in rejected):
-        return "This drop has already been undone or is unavailable."
     archive = topic_dir / f".photo-drop-{revision}.zip"
-    if not archive.is_file():
-        return "The Undo window for this drop has ended."
+    if not re.fullmatch(r"[0-9a-f]{32}", revision) or not archive.is_file():
+        # The archive is the receipt (removed once undone or expired); the rejection list is only its record.
+        return "This drop has already been undone or is unavailable."
     with zipfile.ZipFile(archive) as saved, ExitStack() as rollback:
         receipt = json.loads(saved.read("receipt.json"))
         if time.time() >= receipt["until"]:
@@ -1729,6 +1778,11 @@ def undo_photo_drop(topic_dir: Path, revision: str) -> str:
 
 def keep_images(topic_dir: Path, numbers: list[int], revision: str, keep: bool = True) -> str:
     """Change the keep mark of the selected assets from one numbered sheet."""
+    with pool_lock(topic_dir):
+        return _keep_images(topic_dir, numbers, revision, keep)
+
+
+def _keep_images(topic_dir: Path, numbers: list[int], revision: str, keep: bool) -> str:
     credits, chosen = _photo_selection(topic_dir, numbers, revision)
     images = credits["images"]
     for im in images:

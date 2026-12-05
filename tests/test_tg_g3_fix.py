@@ -1,0 +1,419 @@
+"""TG-G3 fix round: no handler that drops, replaces, attests or approves a photo, film clip or music track loses the
+operator's data or binds a decision to bytes they did not see. Every case drives the real Telegram dispatch path
+(TelegramApprovalBot._process_update with the HTTP transport stubbed) and asserts the persisted records and files."""
+
+import hashlib
+import json
+from types import SimpleNamespace
+
+import pytest
+from PIL import Image
+
+from src import credits, image_review
+from src.control import make_command_handler
+from src.telegram_bot import TelegramApprovalBot
+from tests import test_qf172_music_removal as qf172
+
+
+class Chat:
+    """The bot with its HTTP transport recorded: every card it sends or edits, with its buttons."""
+
+    def __init__(self, db, monkeypatch):
+        self.bot = TelegramApprovalBot(db=db, bot_token="fixture", chat_id="11", approver_ids={"11"})
+        self.cards = []
+        self.update = 0
+
+        def post(url, **kwargs):
+            data = kwargs.get("data") or kwargs.get("json") or {}
+            message_id = data.get("message_id") or len(self.cards) + 100
+            text = data.get("text") or data.get("caption")
+            if "media" in data:
+                media = json.loads(data["media"]) if isinstance(data["media"], str) else data["media"]
+                text = media.get("caption")
+            if text and "reply_markup" in data:
+                markup = data["reply_markup"]
+                buttons = json.loads(markup) if isinstance(markup, str) else markup
+                self.cards.append((text, buttons.get("inline_keyboard", []), message_id))
+            elif text:
+                self.cards.append((text, [], message_id))
+            return SimpleNamespace(headers={"content-type": "application/json"}, status_code=200, ok=True,
+                                   json=lambda: {"ok": True, "result": {"message_id": message_id,
+                                                                        "file_path": "clip.mp4",
+                                                                        "photo": [{"file_id": "x"}]}})
+
+        monkeypatch.setattr("src.telegram_bot._post", post)
+
+    def type(self, handler, text):
+        self.update += 1
+        self.bot._process_update({"update_id": self.update, "message": {
+            "from": {"id": 11}, "chat": {"id": 11}, "message_id": self.update, "text": text}}, handler)
+        self.bot.drain()
+        return self.cards[-1] if self.cards else None
+
+    def send_file(self, handler, caption, kind="video"):
+        self.update += 1
+        self.bot._process_update({"update_id": self.update, "message": {
+            "from": {"id": 11}, "chat": {"id": 11}, "message_id": self.update, "caption": caption,
+            kind: {"file_id": f"f{self.update}", "file_size": 1000}}}, handler)
+        self.bot.drain()
+        return self.cards[-1]
+
+    def tap(self, handler, callback, message_id=7):
+        self.update += 1
+        self.bot._process_update({"update_id": self.update, "callback_query": {
+            "id": f"cb{self.update}", "from": {"id": 11}, "data": callback,
+            "message": {"message_id": message_id, "chat": {"id": 11}}}}, handler)
+        self.bot.drain()
+        return self.cards[-1]
+
+
+def button(card, label):
+    found = [b for row in card[1] for b in row if label in b["text"]]
+    assert found, f"no {label!r} button on {card[0][:80]!r}: {[b['text'] for row in card[1] for b in row]}"
+    return found[0]
+
+
+# ---------------------------------------------------------------------------------------------------- photos
+@pytest.fixture
+def pictures(db, tmp_path):
+    directory = tmp_path / "01_topic"
+    directory.mkdir()
+    rows = []
+    for i in range(9):
+        name = f"tile-{i + 1}.png"
+        Image.new("RGB", (48, 36), (i * 24, 30, 90)).save(directory / name)
+        rows.append({"file": name, "title": f"Tile {i + 1}", "license": "CC BY 4.0",
+                     "source_url": f"https://example.org/photo/{i}", "artist": "Archive"})
+    credits.save_credits(directory, {"reviewed": False, "images": rows})
+    sent = []
+
+    def send(path, caption, buttons):
+        sent.append((path.read_bytes(), caption, buttons))
+        return True
+
+    handler = make_command_handler(db, lambda: None, lambda: "", send_photo=send, assets_dir=tmp_path)
+    return directory, handler, sent
+
+
+def _copied(pictures, verb="drop"):
+    _, handler, sent = pictures
+    handler("photos", "1 review")
+    return next(b["copy_text"]["text"] for row in sent[-1][2] for b in row
+                if "copy_text" in b and f" {verb} " in b["copy_text"]["text"])
+
+
+def _verdict(n):
+    return image_review.PhotoVerdict(index=n, shows_topic="yes", usable=True, quality=4, depiction="original",
+                                     safe=True, reason="the site itself")
+
+
+def test_background_screening_during_a_telegram_drop_keeps_the_drop_and_its_undo(pictures, db, monkeypatch):
+    """S1: a screening that loaded the set before the operator's Drop saved the dropped row back over it, and the
+    Drop's Undo then said it was unavailable."""
+    directory, handler, sent = pictures
+    chat = Chat(db, monkeypatch)
+    command = _copied(pictures) + "2"
+    dropped = directory / "tile-2.png"
+    image = dropped.read_bytes()
+    receipts = []
+
+    def verdicts(topic, topic_dir, images, cross_batch=True):
+        receipts.append(chat.type(handler, command))   # the operator drops tile 2 while the model is asked
+        return {i: _verdict(i) for i in range(1, len(images) + 1)}
+
+    monkeypatch.setattr(image_review, "_verdicts", verdicts)
+    screened = image_review.screen_unchecked({"id": "01_topic", "title": "Topic 1"}, directory)
+    record = credits.load_credits(directory, include_missing=True)
+    assert "Removed 1 photo" in receipts[0][0]
+    assert [r["file"] for r in record["images"]] == [f"tile-{i}.png" for i in (1, 3, 4, 5, 6, 7, 8, 9)]
+    assert screened == 8
+    assert all(r["vision_review"]["shows_topic"] == "yes" for r in record["images"])
+    assert not dropped.exists()
+
+    chat.type(handler, "/photos 1 review")   # Undo stays reachable from the reopened set's sheet too
+    undo = button(receipts[0], "Undo drop")["callback_data"]
+    assert [b["callback_data"] for row in sent[-1][2] for b in row if b["text"] == "Undo drop"] == [undo]
+    restored = chat.tap(handler, undo)
+    assert "Restored 1 photo" in restored[0]
+    assert dropped.read_bytes() == image
+    assert [r["file"] for r in credits.load_credits(directory)["images"]].count("tile-2.png") == 1
+
+
+def test_review_pool_is_not_applied_over_a_drop_made_while_the_model_looked(pictures, db, monkeypatch):
+    """The same class: the full vision review replaces the image list, so a Drop made meanwhile stands and the
+    review is not applied to a set it did not see."""
+    directory, handler, _ = pictures
+    chat = Chat(db, monkeypatch)
+    command = _copied(pictures) + "3"
+
+    def verdicts(topic, topic_dir, images, cross_batch=True):
+        chat.type(handler, command)
+        return {i: _verdict(i) for i in range(1, len(images) + 1)}
+
+    monkeypatch.setattr(image_review, "_verdicts", verdicts)
+    summary = image_review.review_pool({"id": "01_topic", "title": "Topic 1"}, directory, force=True)
+    assert summary["status"].startswith("photo set changed")
+    record = credits.load_credits(directory, include_missing=True)
+    assert "tile-3.png" not in [r["file"] for r in record["images"]] and not (directory / "tile-3.png").exists()
+    assert credits.available_photo_drops(directory)
+
+
+@pytest.mark.parametrize("sidecar", credits.PHOTO_SIDECARS)
+def test_a_stale_drop_is_refused_when_one_sidecar_changes_in_place(pictures, db, monkeypatch, sidecar):
+    """S2: the revision binds each sidecar's bytes, not only its name. One existing sidecar is changed in place
+    (same name, same length) after the sheet was copied; the copied Drop must be refused and nothing removed."""
+    directory, handler, _ = pictures
+    chat = Chat(db, monkeypatch)
+    for suffix in credits.PHOTO_SIDECARS:
+        (directory / f"tile-2.png{suffix}").write_bytes(b"original-" + suffix.encode())
+    command = _copied(pictures) + "2"
+    before = credits.load_credits(directory, include_missing=True)
+    files = {p.name: p.read_bytes() for p in directory.iterdir() if p.is_file() and p.suffix != ".zip"
+             and p.name != credits.CONTACT_SHEET}
+    target = directory / f"tile-2.png{sidecar}"
+    original = target.read_bytes()
+    target.write_bytes(original.replace(b"original", b"ORIGINAL"))   # same name, same length, other bytes
+    assert len(target.read_bytes()) == len(original)
+    files[target.name] = target.read_bytes()
+
+    reply = chat.type(handler, command)
+    assert "These photos changed" in reply[0]
+    assert credits.load_credits(directory, include_missing=True) == before
+    assert {name: (directory / name).read_bytes() for name in files} == files
+    assert not list(directory.glob(".photo-drop-*.zip"))
+
+
+def test_pictures_offers_fetch_and_upload_for_a_topic_without_a_photo_set(db, tmp_path, monkeypatch):
+    """S2: a registered topic with no credit ledger opened Pictures to an error; Fetch and Upload were behind it."""
+    handler = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)
+    chat = Chat(db, monkeypatch)
+    card = chat.tap(handler, "imagehelp:02_topic")
+    assert "Topic 2" in card[0] and "no fetched images" not in card[0]
+    callbacks = [b.get("callback_data", "") for row in card[1] for b in row]
+    assert any(c.startswith("fetchimages:02_topic") for c in callbacks)
+    assert "upload:02_topic" in callbacks
+    assert not any(c.startswith("review:") for c in callbacks)   # nothing to review yet
+    assert sum(c == "cdash:" for c in callbacks) == 1
+    typed = chat.type(handler, "/photos 2")
+    assert "Topic 2" in typed[0] and any(b.get("callback_data") == "upload:02_topic" for row in typed[1] for b in row)
+
+
+# ---------------------------------------------------------------------------------------------------- footage
+@pytest.fixture
+def clips(db, tmp_path, monkeypatch):
+    """Three registered topics, each with a photo set (the earlier receiver required one), the asset root at tmp."""
+    import subprocess
+
+    from src import config
+    for topic in db.list_all_topics():
+        (tmp_path / topic["id"]).mkdir()
+        credits.save_credits(tmp_path / topic["id"], {"reviewed": False, "images": []})
+    monkeypatch.setattr(config, "ASSETS_DIR", tmp_path)
+    real_run = subprocess.run
+
+    def run(cmd, *args, **kwargs):   # ffprobe reads any upload of these fixtures as a video
+        if cmd and cmd[0] == "ffprobe":
+            return SimpleNamespace(returncode=0, stdout=b"video\n", stderr=b"")
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    handler = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)
+    chat = Chat(db, monkeypatch)
+    upload = {"content": b"clip-one"}
+    chat.bot.download_image = lambda item: upload["content"]
+    return tmp_path, handler, chat, upload
+
+
+def _caption(card):
+    return button(card, "Copy the caption")["copy_text"]["text"]
+
+
+def _clip(root, topic_id):
+    folder = root / topic_id / "footage"
+    movie, record = folder / "curated_footage.mp4", folder / "curated_footage.json"
+    return (movie.read_bytes() if movie.exists() else None,
+            json.loads(record.read_text(encoding="utf-8")) if record.exists() else None)
+
+
+def test_a_saved_footage_caption_keeps_its_topic_after_the_list_is_renumbered(clips, db):
+    """S1: the copied caption named the topic by its list number; after an earlier topic left the list, the same
+    caption wrote another topic's clip (twice, and nothing could undo it)."""
+    root, handler, chat, upload = clips
+    db.drop_topic("01_topic")                       # the next topic is now #2 · Topic 2
+    caption = _caption(chat.tap(handler, "cfootage:"))
+    for blank, value in (("source: URL", "source: https://example.org/clip"), ("author: Name", "author: Ann"),
+                         ("licence_url: URL", "licence_url: https://creativecommons.org/licenses/by/4.0/")):
+        caption = caption.replace(blank, value)
+    with db._conn() as conn:                        # the list is renumbered: Topic 3 is now #2
+        conn.execute("DELETE FROM topics WHERE id='01_topic'")
+    first = chat.send_file(handler, caption)
+    again = chat.send_file(handler, caption)        # the same clip sent twice
+    assert "Topic 2" in first[0] and "saved" in first[0]
+    assert "nothing changed" in again[0]
+    movie, record = _clip(root, "02_topic")
+    assert movie == b"clip-one" and record["license"] == "CC BY 4.0"
+    assert record["sha256"] == hashlib.sha256(b"clip-one").hexdigest()
+    assert _clip(root, "03_topic") == (None, None)
+    undo = button(first, "Undo upload")["callback_data"]
+    assert len(undo.encode()) <= 64
+    assert "Removed the uploaded clip" in chat.tap(handler, undo)[0]
+    assert _clip(root, "02_topic") == (None, None)
+
+
+def test_a_failed_rights_write_leaves_the_previous_clip_and_licence_together(clips, db, monkeypatch):
+    """S1: the movie was replaced before the rights record; when the record could not be written the new bytes sat
+    under the previous clip's licence."""
+    import pathlib
+
+    from src import atomic_files
+    root, handler, chat, upload = clips
+    folder = root / "02_topic" / "footage"
+    folder.mkdir()
+    (folder / "curated_footage.mp4").write_bytes(b"old-clip")
+    old = {"provider": "curated", "license": "CC0", "source_url": "https://example.org/old", "artist": "Old"}
+    (folder / "curated_footage.json").write_text(json.dumps(old), encoding="utf-8")
+    caption = ("/footage 02_topic | source: https://example.org/new | licence: CC BY 4.0 | "
+               "licence_url: https://creativecommons.org/licenses/by/4.0/ | author: New")
+    upload["content"] = b"new-clip"
+    real_write_json, real_write_text = atomic_files.write_json, pathlib.Path.write_text
+
+    def refuse(path, *args, **kwargs):
+        if pathlib.Path(path).name == "curated_footage.json":
+            raise OSError("rights write unavailable")
+        return real_write_json(path, *args, **kwargs)
+
+    monkeypatch.setattr(atomic_files, "write_json", refuse)
+    monkeypatch.setattr(pathlib.Path, "write_text", lambda self, *a, **k: (
+        refuse(self) if self.name == "curated_footage.json" else real_write_text(self, *a, **k)))
+    reply = chat.send_file(handler, caption)
+    assert "wasn't saved" in reply[0]
+    assert _clip(root, "02_topic") == (b"old-clip", old)
+    monkeypatch.setattr(atomic_files, "write_json", real_write_json)
+    monkeypatch.setattr(pathlib.Path, "write_text", real_write_text)
+
+    replaced = chat.send_file(handler, caption)
+    assert "replaced the topic's earlier clip" in replaced[0]
+    assert _clip(root, "02_topic")[0] == b"new-clip"
+    assert "Put back the clip" in chat.tap(handler, button(replaced, "Undo upload")["callback_data"])[0]
+    assert _clip(root, "02_topic") == (b"old-clip", old)
+    pair = {"curated_footage.mp4", "curated_footage.json"}
+    assert not [p for p in folder.iterdir() if p.is_file() and p.name not in pair]
+
+
+def test_footage_ingest_skips_a_clip_whose_record_vouches_for_other_bytes(tmp_path, monkeypatch):
+    """The rights record names its clip's bytes; other bytes at that path carry no licence into a video."""
+    from src import config, footage, picture_qa
+    folder = tmp_path / "t" / "footage"
+    folder.mkdir(parents=True)
+    (folder / "a.mp4").write_bytes(b"approved")
+    (folder / "a.json").write_text(json.dumps({"license": "CC0", "sha256": hashlib.sha256(b"approved").hexdigest(),
+                                               "source_url": "https://example.org/a"}), encoding="utf-8")
+    (folder / "b.mp4").write_bytes(b"replaced later")
+    (folder / "b.json").write_text(json.dumps({"license": "CC0", "sha256": hashlib.sha256(b"approved").hexdigest(),
+                                               "source_url": "https://example.org/b"}), encoding="utf-8")
+    monkeypatch.setattr(config, "ASSETS_DIR", tmp_path)
+    monkeypatch.setattr(footage, "probe", lambda p: {"duration": 9.0, "width": 640, "height": 480})
+    monkeypatch.setattr(footage, "make_segment", lambda src, info, out: out.write_bytes(src.read_bytes()) and out)
+    monkeypatch.setattr(picture_qa, "ingest_problems", lambda clip: [])
+    _, records = footage.get_curated_footage("t", tmp_path / "work")
+    assert [r["source_url"] for r in records] == ["https://example.org/a"]
+
+
+# ---------------------------------------------------------------------------------------------------- archive film
+def _film(folder, name, colour):
+    clip = folder / f"{name}.mp4"
+    clip.write_bytes(f"film {name}".encode())
+    clip.with_suffix(".json").write_text(json.dumps({
+        "id": name, "title": f"Film {name}", "license": "CC0", "source_url": f"https://example.org/{name}",
+        "license_url": "https://creativecommons.org/publicdomain/zero/1.0/", "provider": "Archive"}), encoding="utf-8")
+    Image.new("RGB", (80, 60), colour).save(clip.with_suffix(".jpg"))
+    return clip
+
+
+def _snapshot(folder):
+    return {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()}
+
+
+def test_archive_drop_can_be_undone_from_the_reopened_sheet_after_a_restart(db, tmp_path, monkeypatch):
+    """S1: Drop deleted the film's movie, still and rights record; after a restart the reopened sheet offered no
+    way back."""
+    pending = tmp_path / "01_topic" / "footage" / "pending"
+    pending.mkdir(parents=True)
+    _film(pending, "01_A", "red")
+    _film(pending, "02_B", "blue")
+    before = _snapshot(pending)
+    chat = Chat(db, monkeypatch)
+    handler = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path, send_photo=chat.bot.send_photo)
+    sheet = chat.type(handler, "/footage 1")
+    drop = button(sheet, "Copy Drop 1")["copy_text"]["text"]
+    dropped = chat.type(handler, drop)
+    assert "Dropped: Film 01_A" in dropped[0] and not (pending / "01_A.mp4").exists()
+
+    chat = Chat(db, monkeypatch)                      # a restart: a new bot and handler over the same folders
+    handler = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path, send_photo=chat.bot.send_photo)
+    reopened = chat.type(handler, "/footage 1")
+    undo = button(reopened, "Undo drop")
+    assert len(undo["text"]) <= 28 and len(undo["callback_data"].encode()) <= 64
+    assert sum(b.get("callback_data") == "cdash:" for row in reopened[1] for b in row) == 1
+    restored = chat.tap(handler, undo["callback_data"])
+    assert "Back on the sheet: Film 01_A" in restored[0]
+    assert _snapshot(pending) == before
+    decisions = json.loads((pending.parent / "decisions.json").read_text(encoding="utf-8"))
+    assert "01_A" not in decisions
+    assert "This drop can no longer be undone" in chat.tap(handler, undo["callback_data"])[0]
+    assert _snapshot(pending) == before
+    use = button(chat.type(handler, "/footage 1"), "Copy Use 1")["copy_text"]["text"]
+    chat.type(handler, use)                           # the restored film is a normal candidate again
+    record = json.loads((pending.parent / "A.json").read_text(encoding="utf-8"))
+    assert record["sha256"] == hashlib.sha256(b"film 01_A").hexdigest()
+
+
+# ---------------------------------------------------------------------------------------------------- music
+# The music rows' fixtures: a pending library row with its audio, and taps through the real dispatch, recorded.
+track, music_tap = qf172.track, qf172.tap
+
+
+@pytest.mark.parametrize("change", ["other audio", "audio gone", "other rights"])
+def test_music_keep_and_remove_decide_only_the_track_the_card_played(track, music_tap, change):
+    """S1: Keep approved a different file put at the same path after the card was shown, and approved a track whose
+    audio was gone."""
+    from src import music
+    row, path = track
+    _, card = music_tap("mreview:")
+    if change == "other audio":
+        path.write_bytes(b"ID3 a different recording")
+    elif change == "audio gone":
+        path.unlink()
+    else:
+        tracks = music.load_library(False)
+        tracks[0]["license"] = "cc-by-nc"
+        music.save_library(tracks)
+    for label in ("✅ Keep Track", "🗑 Remove Track"):
+        text, _ = music_tap(card[label])
+        assert "nothing was decided" in text
+    pending, = music.load_library(False)
+    assert not pending.get("reviewed")
+    assert not (music.MUSIC_DIR / ".removed").is_dir() or not list((music.MUSIC_DIR / ".removed").iterdir())
+    if change == "other audio":
+        assert path.read_bytes() == b"ID3 a different recording"
+    if change != "audio gone":
+        _, fresh = music_tap("mreview:")           # the new card names the current track and can decide it
+        assert fresh["✅ Keep Track"] != card["✅ Keep Track"]
+        assert "Kept" in music_tap(fresh["✅ Keep Track"])[0]
+        assert music.load_library(False)[0]["reviewed"] is True
+
+
+def test_music_keep_on_the_second_of_two_legacy_rows_keeps_that_row(track, music_tap):
+    """S1: two rows from before review keys shared one path-derived key; Keep on the second card approved the
+    first. Each waiting row now gets its own key before its card is shown."""
+    from src import music
+    row, path = track
+    second = dict(row, title="Second Take", source_url="https://example.org/second")
+    music.save_library([row, second])
+    _, first_card = music_tap("mreview:")
+    text, second_card = music_tap(first_card["⏭ Next Track"])
+    assert "Second Take" in text
+    assert "Kept “Second Take”" in music_tap(second_card["✅ Keep Track"])[0]
+    rows = music.load_library(False)
+    assert [(t["title"], bool(t.get("reviewed"))) for t in rows] == [("Quiet Strings", False), ("Second Take", True)]
+    assert len({t["review_key"] for t in rows}) == 2 and path.is_file()

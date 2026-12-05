@@ -1,6 +1,6 @@
 {
  "item3_synthetic": {
-  "total": 11,
+  "total": 14,
   "matched": 0,
   "decisions_recorded": 0,
   "cases": {
@@ -242,6 +242,72 @@
      "decision": "",
      "reason": "",
      "held_reason": "",
+     "recorded": false,
+     "matches": false
+    }
+   },
+   "unverified_own_work_flag_without_source": {
+    "expect": "hold",
+    "matches": false,
+    "story": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "",
+     "reason": "",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (story_02.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the licence record of scene_01.mp4's photo is incomplete",
+     "recorded": false,
+     "matches": false
+    },
+    "carousel": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "",
+     "reason": "",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (carousel_slide_01.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the licence record of scene_01.mp4's photo is incomplete",
+     "recorded": false,
+     "matches": false
+    }
+   },
+   "unverified_own_work_flag_with_junk_source": {
+    "expect": "hold",
+    "matches": false,
+    "story": {
+     "facebook": true,
+     "instagram_flagged": true,
+     "decision": "",
+     "reason": "",
+     "held_reason": "",
+     "recorded": false,
+     "matches": false
+    },
+    "carousel": {
+     "facebook": true,
+     "instagram_flagged": true,
+     "decision": "",
+     "reason": "",
+     "held_reason": "",
+     "recorded": false,
+     "matches": false
+    }
+   },
+   "verified_without_source_url": {
+    "expect": "hold",
+    "matches": false,
+    "story": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "",
+     "reason": "",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (story_02.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the licence record of scene_01.mp4's photo is incomplete",
+     "recorded": false,
+     "matches": false
+    },
+    "carousel": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "",
+     "reason": "",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (carousel_slide_01.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the licence record of scene_01.mp4's photo is incomplete",
      "recorded": false,
      "matches": false
     }

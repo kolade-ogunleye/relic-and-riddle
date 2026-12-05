@@ -17,7 +17,8 @@ The rule:
   time), but the run's licence record for that source passes. That record is the ledger entry, written from the
   photo's credit at render time. It must have:
   - a licence on the posting gate's accepted list (`credits.license_allowed`, share-alike included);
-  - the photo's source URL (one http(s) URL, or the operator's "Own work");
+  - the photo's source URL (one http(s) URL, or a source recorded as "Own work ...", as the operator's own upload
+    records it; an `own_work` flag never stands in for it, review round 2 F1);
   - a source that is not excluded (`source_policy.blocked_source`);
   - the author and the title, when the licence asks for credit.
 - **held**: anything else, so the rule fails closed. That covers a missing or unknown `rights_status`, and a licence
@@ -58,9 +59,11 @@ QF-126's posting credit gate did **not** cover a withdrawn credit, so it is fixe
 - A Story frame whose photo's entry was removed passed the frame credit check.
 
 `credits.withdrawn_credit(photo)` reads the photo's credit as credits.json records it today, beside the photo or
-along a derived copy's lineage. The credit counts as withdrawn when:
+along a derived copy's lineage. The entry is looked up in `images`, then in `rejected_by_review`. A review rejection
+(the vision review's, or the operator's /drop) is about content fit, not rights (lander ruling, round 2), so it
+withdraws nothing by itself. The credit counts as withdrawn when:
 
-- the entry is gone from a readable credits.json, or is listed as rejected there;
+- the entry is in neither list of a readable credits.json;
 - the entry now has no licence, or a licence not accepted;
 - the source is now excluded.
 
@@ -91,19 +94,23 @@ Run: `python docs/reviews/quality-fixes-2026-11/QF-65e/measure.py <repo root> [-
 
 | | before | after |
 |---|---|---|
-| item 3: cases matching the ruling (of 11) | 0 | **11** |
-| item 3: decisions recorded (of 22 posts) | 0 | **22** |
-| item 3: fail-closed cases posted to Facebook | 6 of 16 posts | **0** |
+| item 3: cases matching the ruling (of 14) | 0 | **14** |
+| item 3: decisions recorded (of 28 posts) | 0 | **28** |
+| item 3: fail-closed cases posted to Facebook | 8 of 20 posts | **0** |
 | item 2: anchor-frame clip under parallax/ held as AI (of 1) | 0 (posted) | **1** |
-| item 4: withdrawals caught by the posting gate (of 4) | n/a (no check) | **4** |
+| item 4: withdrawals caught by the posting gate (of 5) | n/a (no check) | **5** |
+| item 4: credits that must still pass (of 3) | n/a | **3** |
 
 - Before, item 3's fail-closed cases split two ways:
-  - Posted to Facebook as verified: the excluded source, the missing status and the unknown status.
-  - Held without a rights decision: the missing licence, the licence not accepted, the missing source URL and the
-    missing author. QF-65d's own licence check held them.
+  - Posted to Facebook as verified: the excluded source, the missing status, the unknown status, and an `own_work`
+    flag beside a source that is not a URL ("see note").
+  - Held without a rights decision: the missing licence, the licence not accepted, the missing source URL, the
+    missing author, an `own_work` flag with no source, and "verified" with no source URL. QF-65d's own licence check
+    held them.
 - Before, the three "unverified" passes and the verified control posted with no decision recorded.
-- Item 4: the 4 withdrawals are entry removed, licence changed, licence removed and source excluded. A credits.json
-  that cannot be read still withdraws nothing and is left to the ledger.
+- Item 4: the 5 withdrawals are entry removed, licence changed, licence removed, source excluded, and an entry in
+  `rejected_by_review` whose licence is not accepted. The 3 that must pass are the credit kept, an entry in
+  `rejected_by_review` with an accepted licence, and a credits.json that cannot be read (left to the ledger).
 
 ### Development runs (50 run folders, read only)
 
@@ -116,7 +123,9 @@ Run: `python docs/reviews/quality-fixes-2026-11/QF-65e/measure.py <repo root> [-
 | Instagram flagged | 66 | 66 |
 | the same without Facebook's carousel copy: total / posted / held | 64 / 59 / 5 | 64 / 59 / 5 |
 | rights decisions recorded | 0 | **69** (61 verified, 8 passed with their licence record) |
-| photo posts the item-4 gate flags as withdrawn (24 with recorded photos) | n/a | **0** |
+| item-4 gate, recorded slides: photos named / here to check / flagged | n/a | **94 / 94 / 0** |
+| item-4 gate, carousels without slide records (ledger-credited): photos named / checkable / flagged | n/a | **342 / 342 / 0** |
+| photo posts the item-4 gate flags as withdrawn | n/a | **0** |
 
 - No real photo post changes. The 6 posts kept off Facebook keep their reasons:
   - Kailasa, 2 posts: no video record, and the ledger lists an AI motion clip.
@@ -149,7 +158,10 @@ Run: `python docs/reviews/quality-fixes-2026-11/QF-65e/measure.py <repo root> [-
 - A credits.json that cannot be read withdraws nothing. The ledger's record then decides (QF-126 round 2).
 - A photo whose entry was removed but whose file was deleted too is found as withdrawn only through a carousel's or
   frame's record. Slides without a record are checked on the episode's photos that are here.
+- measure.py reads a recorded path as recorded, else under `<repo root>` by its last `assets/` or `output/` folder,
+  so a sample copied from another machine is checked rather than skipped; the gate counts say how many were here to
+  check. The live gate reads recorded paths as recorded (it runs on the machine that recorded them).
 - A derived copy whose lineage record is gone, in a folder whose credits.json can be read but does not list it, was
   credited from the ledger before. Now it is held as withdrawn: nothing today says it is credited, so the gate fails
   closed. `test_an_unread_credit_entry_asks_what_the_ledger_records_for_that_photo` (QF-126) now expects this hold.
-  No development photo post is affected: 0 of the 24 posts with recorded photos are flagged.
+  No development photo post is affected: 0 photos flagged on either path.

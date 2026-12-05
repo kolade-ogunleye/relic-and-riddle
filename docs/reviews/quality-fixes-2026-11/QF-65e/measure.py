@@ -18,7 +18,10 @@ request is recorded. Prints JSON.
 - "real_runs": every photo post of every development run (Story frame sets, carousels, Facebook's carousel copy):
   sent to Facebook or held (with the reason), Instagram flagged, each rights decision recorded, every ledger entry
   that is not "verified" with the decision it got (or why none was needed), and the posting gate's withdrawn-credit
-  check on the photos the stills show.
+  check on both of its paths: the photos recorded slides show, and for a carousel with a slide without a record
+  every photo its run's ledger credits (_ledger_credited_carousel). Recorded paths are read as recorded, else under
+  <repo root> by their last assets/ or output/ folder (a sample copied from another machine); the counts say how
+  many photos were named, here to check, and flagged.
 """
 
 import argparse
@@ -69,13 +72,17 @@ def withdrawn(cases_module) -> dict:
         from src.credits import withdrawn_credit
     except ImportError:
         return {"present": False}
-    variants = {
-        "kept": lambda imgs: imgs,
-        "entry_removed": lambda imgs: [],
-        "licence_changed": lambda imgs: [{**imgs[0], "license": "CC BY-NC 4.0"}],
-        "source_excluded": lambda imgs: [{**imgs[0], "source_url": "https://www.davidrumsey.com/luna/x"}],
-        "licence_removed": lambda imgs: [{**imgs[0], "license": ""}],
+    variants = {   # each gives the credits.json written after render
+        "kept": lambda imgs: {"images": imgs},
+        "rejected_in_review_valid_licence": lambda imgs: {"images": [], "rejected_by_review": imgs},
+        "entry_removed": lambda imgs: {"images": []},
+        "rejected_in_review_unaccepted_licence": lambda imgs: {
+            "images": [], "rejected_by_review": [{**imgs[0], "license": "CC BY-NC 4.0"}]},
+        "licence_changed": lambda imgs: {"images": [{**imgs[0], "license": "CC BY-NC 4.0"}]},
+        "source_excluded": lambda imgs: {"images": [{**imgs[0], "source_url": "https://www.davidrumsey.com/luna/x"}]},
+        "licence_removed": lambda imgs: {"images": [{**imgs[0], "license": ""}]},
     }
+    passes = ("kept", "rejected_in_review_valid_licence", "unreadable_file")
     out = {}
     for name, change in variants.items():
         with tempfile.TemporaryDirectory() as d:
@@ -83,17 +90,66 @@ def withdrawn(cases_module) -> dict:
             cases_module.build_run(work, "verified_complete_control")
             pool = work / "assets" / "topic"
             data = json.loads((pool / "credits.json").read_text(encoding="utf-8"))
-            (pool / "credits.json").write_text(json.dumps({"images": change(data["images"])}), encoding="utf-8")
+            (pool / "credits.json").write_text(json.dumps(change(data["images"])), encoding="utf-8")
             out[name] = withdrawn_credit(pool / "01_commons.jpg")
     with tempfile.TemporaryDirectory() as d:
         work = Path(d)
         cases_module.build_run(work, "verified_complete_control")
         (work / "assets" / "topic" / "credits.json").write_text("{not json", encoding="utf-8")
         out["unreadable_file"] = withdrawn_credit(work / "assets" / "topic" / "01_commons.jpg")
-    caught = sum(bool(v) for k, v in out.items() if k not in ("kept", "unreadable_file"))
-    return {"present": True, "withdrawals_caught": f"{caught} of {len(variants) - 1}",
-            "kept_passes": out["kept"] == "", "unreadable_left_to_the_ledger": out["unreadable_file"] == "",
+    caught = sum(bool(v) for k, v in out.items() if k not in passes)
+    return {"present": True, "withdrawals_caught": f"{caught} of {len(out) - len(passes)}",
+            "passes_kept": f"{sum(out[k] == '' for k in passes)} of {len(passes)}",
             "reasons": out}
+
+
+def _local(recorded, root: Path):
+    """A recorded path on this machine: as recorded, else at the same place under <root> by its last assets/ or
+    output/ folder (a ledger or slide record written on another machine, as ai_label._here reads them)."""
+    path = Path(str(recorded))
+    if path.is_file():
+        return path
+    parts = str(recorded).replace(chr(92), "/").split("/")
+    for anchor in ("assets", "output"):
+        if anchor in parts:
+            local = root.joinpath(*parts[len(parts) - 1 - parts[::-1].index(anchor):])
+            if local.is_file():
+                return local
+    return None
+
+
+def _gate(photos, root: Path, gate: Counter, withdrawn_credit) -> list:
+    """The posting gate's withdrawn-credit check on recorded photos: counts the photos named, those here to check,
+    and those flagged; the flags."""
+    flags = []
+    for recorded in dict.fromkeys(str(p) for p in photos):
+        gate["photos_named"] += 1
+        local = _local(recorded, root)
+        if local is None:
+            continue
+        gate["photos_checkable"] += 1
+        why = withdrawn_credit(local)
+        gate["photos_flagged"] += bool(why)
+        if why:
+            flags.append(why)
+    return flags
+
+
+def _ledger_photos(run: Path) -> list:
+    """The photos _ledger_credited_carousel checks for a carousel without slide records: every image the run's
+    ledger asks a credit for (credits.required_credits), the asset and what it was made from."""
+    from src.credits import required_credits
+    try:
+        asked = required_credits(json.loads((run / "provenance.json").read_text(encoding="utf-8")), run)
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        return []
+    out = []
+    for item in asked:
+        record = item.get("record") if item.get("kind") == "image" else None
+        if isinstance(record, dict):
+            out += [p for p in [record.get("path"), *(record.get("source_paths") or [])]
+                    if p and Path(str(p)).suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")]
+    return out
 
 
 def real_runs(output: Path) -> dict:
@@ -107,6 +163,7 @@ def real_runs(output: Path) -> dict:
     posts, c = [], Counter()
     decided: dict[tuple, dict] = {}
     gate = Counter()
+    gates = {"recorded_slides": Counter(), "ledger_credited": Counter()}
     gate_flags = []
     runs = sorted(p for p in output.glob("run_*") if p.is_dir())
     for run in runs:
@@ -131,12 +188,16 @@ def real_runs(output: Path) -> dict:
                           "rights_decisions": [f"{d.get('file')}: {d.get('decision')}" for d in decisions]})
             if withdrawn_credit is not None:
                 shown = list(dict.fromkeys(p for s in group for p in slide_photos(Path(s))))
-                flags = [f"{Path(p).name}: {why}" for p in shown for why in [withdrawn_credit(p)] if why]
                 gate["posts_checked"] += 1
-                gate["posts_with_shown_photos"] += bool(shown)
+                path = "recorded_slides"
+                flags = _gate(shown, output.parent, gates[path], withdrawn_credit)
+                if folder != "stories" and any(not slide_photos(Path(s)) for s in group):
+                    # a carousel slide without a record: its caption credits every photo of the run's ledger
+                    path = "ledger_credited"
+                    flags += _gate(_ledger_photos(run), output.parent, gates[path], withdrawn_credit)
                 gate["posts_flagged_withdrawn"] += bool(flags)
                 if flags:
-                    gate_flags.append({"run": run.name, "kind": folder, "flags": flags})
+                    gate_flags.append({"run": run.name, "kind": folder, "path": path, "flags": flags})
     entries, by_decision = [], Counter()
     bare_runs = {p["run"] for p in posts if p["bare"]}
     for run in runs:
@@ -169,7 +230,8 @@ def real_runs(output: Path) -> dict:
             "decisions_by_kind": dict(Counter(d["decision"] for d in decided.values())),
             "not_verified_ledger_entries": {"total": len(entries), "by_decision": dict(by_decision),
                                             "entries": entries},
-            "posting_gate_withdrawn": ({**dict(gate), "flagged": gate_flags} if withdrawn_credit else "n/a (base)")}
+            "posting_gate_withdrawn": ({**dict(gate), **{k: dict(v) for k, v in gates.items()}, "flagged": gate_flags}
+                                       if withdrawn_credit else "n/a (base)")}
 
 
 def main() -> None:

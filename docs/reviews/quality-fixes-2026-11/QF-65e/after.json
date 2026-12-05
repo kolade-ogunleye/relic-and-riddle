@@ -1,8 +1,8 @@
 {
  "item3_synthetic": {
-  "total": 11,
-  "matched": 11,
-  "decisions_recorded": 22,
+  "total": 14,
+  "matched": 14,
+  "decisions_recorded": 28,
   "cases": {
    "nasa_pd_with_source_url": {
     "expect": "pass",
@@ -245,6 +245,72 @@
      "recorded": true,
      "matches": true
     }
+   },
+   "unverified_own_work_flag_without_source": {
+    "expect": "hold",
+    "matches": true,
+    "story": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "held",
+     "reason": "the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has no source URL",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (story_02.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has no source URL",
+     "recorded": true,
+     "matches": true
+    },
+    "carousel": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "held",
+     "reason": "the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has no source URL",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (carousel_slide_01.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has no source URL",
+     "recorded": true,
+     "matches": true
+    }
+   },
+   "unverified_own_work_flag_with_junk_source": {
+    "expect": "hold",
+    "matches": true,
+    "story": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "held",
+     "reason": "the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has no source URL",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (story_02.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has no source URL",
+     "recorded": true,
+     "matches": true
+    },
+    "carousel": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "held",
+     "reason": "the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has no source URL",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (carousel_slide_01.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has no source URL",
+     "recorded": true,
+     "matches": true
+    }
+   },
+   "verified_without_source_url": {
+    "expect": "hold",
+    "matches": true,
+    "story": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "held",
+     "reason": "the rights of scene_01.mp4 are not verified: rights verified, and the licence record of its photo has no source URL",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (story_02.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the rights of scene_01.mp4 are not verified: rights verified, and the licence record of its photo has no source URL",
+     "recorded": true,
+     "matches": true
+    },
+    "carousel": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "held",
+     "reason": "the rights of scene_01.mp4 are not verified: rights verified, and the licence record of its photo has no source URL",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (carousel_slide_01.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the rights of scene_01.mp4 are not verified: rights verified, and the licence record of its photo has no source URL",
+     "recorded": true,
+     "matches": true
+    }
    }
   }
  },
@@ -279,12 +345,13 @@
  },
  "item4_synthetic": {
   "present": true,
-  "withdrawals_caught": "4 of 4",
-  "kept_passes": true,
-  "unreadable_left_to_the_ledger": true,
+  "withdrawals_caught": "5 of 5",
+  "passes_kept": "3 of 3",
   "reasons": {
    "kept": "",
+   "rejected_in_review_valid_licence": "",
    "entry_removed": "01_commons.jpg: credits.json beside it no longer has its credit record",
+   "rejected_in_review_unaccepted_licence": "01_commons.jpg: its credit record in credits.json now has a licence not accepted (CC BY-NC 4.0)",
    "licence_changed": "01_commons.jpg: its credit record in credits.json now has a licence not accepted (CC BY-NC 4.0)",
    "source_excluded": "01_commons.jpg: its source is now excluded (David Rumsey Map Collection: its scans are CC BY-NC-SA (commercial use by permission only))",
    "licence_removed": "01_commons.jpg: its credit record in credits.json now has no licence",
@@ -1449,8 +1516,17 @@
   },
   "posting_gate_withdrawn": {
    "posts_checked": 90,
-   "posts_with_shown_photos": 24,
    "posts_flagged_withdrawn": 0,
+   "recorded_slides": {
+    "photos_named": 94,
+    "photos_checkable": 94,
+    "photos_flagged": 0
+   },
+   "ledger_credited": {
+    "photos_named": 342,
+    "photos_checkable": 342,
+    "photos_flagged": 0
+   },
    "flagged": []
   }
  }

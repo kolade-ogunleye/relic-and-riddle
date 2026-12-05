@@ -124,7 +124,7 @@ PHOTO = {"artist": "Ann Lee", "title": "File:Vault.jpg", "license": "CC BY 4.0",
          "source_url": "https://commons.wikimedia.org/wiki/File:Vault.jpg", "license_url": cases.BY4}
 WITHDRAWALS = {
     "entry_removed": lambda e: {"images": []},
-    "rejected": lambda e: {"images": [], "rejected": [e]},
+    "rejected_by_review_unaccepted": lambda e: {"images": [], "rejected_by_review": [{**e, "license": "CC BY-NC 4.0"}]},
     "licence_changed": lambda e: {"images": [{**e, "license": "CC BY-NC 4.0"}]},
     "licence_removed": lambda e: {"images": [{**e, "license": ""}]},
     "source_excluded": lambda e: {"images": [{**e, "source_url": "https://www.davidrumsey.com/luna/x"}]},
@@ -153,6 +153,20 @@ def test_a_carousel_whose_photo_credit_was_withdrawn_after_render_is_not_posted(
     with pytest.raises(CarouselCreditHold, match="withdrawn after the video was made") as held:
         _coordinator()._carousel_request("r1", payload, slides)
     assert "vault.jpg" in str(held.value)
+
+
+def test_a_photo_rejected_in_review_with_a_valid_licence_keeps_its_credit(tmp_path):
+    """Lander ruling (round 2): a review rejection (rejected_by_review, the vision review's or the operator's /drop)
+    is about content fit, not rights. Its entry, with an accepted licence and a source not excluded, still credits
+    it."""
+    from src.credits import withdrawn_credit
+    from tests.test_qf126_cc_by_credits import _coordinator, _recorded_carousel
+    slides, run_dir = _recorded_carousel(tmp_path, {"vault.jpg": PHOTO}, ledger=_ledger_of)
+    entry = json.loads((run_dir / "photos" / "credits.json").read_text(encoding="utf-8"))["images"][0]
+    (run_dir / "photos" / "credits.json").write_text(json.dumps({"images": [], "rejected_by_review": [
+        {**entry, "vision_review": {"reason": "does not show the subject", "kept": False}}]}), encoding="utf-8")
+    assert withdrawn_credit(run_dir / "photos" / "vault.jpg") == ""
+    assert _coordinator()._carousel_request("r1", {"carousel_caption": "Swipe."}, slides)[0].startswith("Swipe.")
 
 
 def test_an_unreadable_credit_file_still_leaves_the_photo_to_the_ledger(tmp_path):

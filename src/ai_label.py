@@ -366,7 +366,7 @@ def ledger_rights(entry: dict[str, Any], name: str, pictured: bool = True) -> di
     if not pictured:
         return ({**out, "decision": "verified", "reason": f"{name}: rights verified at render time (our own graphic)"}
                 if status == RIGHTS_VERIFIED else held("rights unverified, and it has no photo licence to pass on"))
-    own_work = bool(entry.get("own_work")) or source.lower().startswith("own work")
+    own_work = source.lower().startswith("own work")   # the operator's own photo records its source so, never a flag
     artist = str(entry.get("artist") or "").strip()
     excluded = blocked_source(entry)
     lacking = ("no licence" if not licence

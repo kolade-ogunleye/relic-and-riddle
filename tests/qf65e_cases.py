@@ -48,6 +48,18 @@ def _unknown_status(asset: dict[str, Any]) -> None:
     asset["rights_status"] = "pending"
 
 
+def _own_work_flag(source: str) -> Callable[[dict[str, Any]], None]:
+    # an own_work flag with no source page: the flag never stands in for the source URL (review round 2, F1)
+    def edit(asset: dict[str, Any]) -> None:
+        asset.update(own_work=True, source_url=source)
+    return edit
+
+
+def _verified_without_source(asset: dict[str, Any]) -> None:
+    # "verified" with no source URL: held, as QF-65d's base held a licence record without one
+    asset.update(rights_status="verified", source_url="")
+
+
 # case -> the photo's credit, an edit of the clip's ledger entry, what the post must do ("pass": sent to Facebook,
 # "hold": kept off it) and the decision ledger_rights must record for the clip.
 CASES: dict[str, dict[str, Any]] = {
@@ -79,6 +91,12 @@ CASES: dict[str, dict[str, Any]] = {
         "credit": _credit(), "edit": _unknown_status, "expect": "hold", "decision": "held"},
     "verified_complete_control": {
         "credit": _credit(), "expect": "pass", "decision": "verified"},
+    "unverified_own_work_flag_without_source": {
+        "credit": _credit(license_url=None), "edit": _own_work_flag(""), "expect": "hold", "decision": "held"},
+    "unverified_own_work_flag_with_junk_source": {
+        "credit": _credit(license_url=None), "edit": _own_work_flag("see note"), "expect": "hold", "decision": "held"},
+    "verified_without_source_url": {
+        "credit": _credit(), "edit": _verified_without_source, "expect": "hold", "decision": "held"},
 }
 
 # Item 2 (belt and braces): a gone clip recorded under parallax/ but made from a motion anchor frame (src/motion.py

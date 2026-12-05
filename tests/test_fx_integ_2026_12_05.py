@@ -18,6 +18,7 @@ import pytest
 
 from src import graphics, lineage, refusal
 from src.graphics import LayoutError
+from omission_ledger import omission_ledger as omission_ledger  # autouse: the ledger round each test, as make_all
 
 # The Colossi dev run 1792952878's verified_script: its scale_fact as recorded, and its narration's height sentence
 COLOSSI = {"value": 60.0, "unit": "ft", "dimension": "height", "subject": "Colossi of Memnon", "approximate": False}

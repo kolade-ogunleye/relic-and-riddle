@@ -1902,6 +1902,12 @@ class TelegramApprovalBot:
         if not self.is_configured():
             return None
         is_file_id = isinstance(media_path_or_file_id, str) and not Path(media_path_or_file_id).is_file()
+        if not is_file_id and cache_key:
+            # The same image (its cache key names its content) was uploaded before: its file id, never the bytes
+            # again (TG-G3 review S3: a return to the same film page re-uploaded its sheet, a standalone one did not).
+            cached = self.db.get_cached_telegram_media(cache_key)
+            if cached:
+                media_path_or_file_id, is_file_id = cached, True
         media_input = {
             "type": "photo",
             "media": media_path_or_file_id if is_file_id else "attach://photo_file",

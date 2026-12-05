@@ -56,9 +56,13 @@ OPEN_URLS = ["http://creativecommons.org/publicdomain/mark/1.0/", "https://creat
              "http://creativecommons.org/licenses/by-sa/3.0/"]
 ASK = {"prelinger": "Prelinger Archives: prelingerclips@gmail.com"}
 PENDING, DECISIONS = "pending", "decisions.json"
+REVERSALS = "reversals.jsonl"   # every undone Use, for the audit: what was approved, when it was reversed
 FILMS_PER_PAGE = 2
-DROPPED = ".dropped"            # a dropped film's movie, still and rights, kept for its Undo (pending/.dropped/)
+DROPPED = ".dropped"            # a decided film's receipt (and a dropped one's files), kept for its Undo
 DROP_UNDO_MINUTES = 10
+# Names an approved film may never take: the folder's own records and the operator's uploaded clip (a film named
+# "01_decisions.mp4" was given decisions.mp4, whose rights record is the journal: TG-G3 review).
+RESERVED_STEMS = {"decisions", "reversals", "pending", "curated_footage", DROPPED}
 
 
 def _get(url: str, params: Optional[dict] = None) -> Optional[dict]:
@@ -296,6 +300,11 @@ def card(assets_dir: Path, topic: dict, ask=None, key: str = "", *, items=None, 
                    else "held by " + ", ".join(r.get("collections") or [r.get("provider", "")]))
             still = "" if path.with_suffix(".jpg").is_file() else " · no still"
             year = f" · {field(r['year'], 4)}" if r.get("year") else ""
+            if not complete(r):   # shown and held: its neighbours stay actionable (TG-G3 review)
+                missing = ", ".join(k for k in REQUIRED if not str(r.get(k) or "").strip())
+                lines.append(f"{n}. <b>{field(r.get('title') or path.stem, 55)}</b> · held: its record has no "
+                             f"{field(missing, 40)}; it can only be dropped")
+                continue
             lines.append(f"{n}. <b>{field(r['title'], 55)}</b> · {field(r['license'], 30)}{still}\n"
                          f"Record {field(r['id'], 40)}{year} · {r.get('duration', 0):.0f} s · {field(who, 45)}")
     else:
@@ -327,20 +336,22 @@ def review(assets_dir: Path, topic: dict, ask, key: str, with_sheet: bool, page:
         from .control import pager
         choices = []
         for n, (_, record) in enumerate(visible, offset + 1):
-            links = [{"text": f"Film {n} source", "url": record["source_url"]}]
+            links = [{"text": f"Film {n} source", "url": record["source_url"]}] if record.get("source_url") else []
             if record.get("license_url"):
                 links.append({"text": f"Film {n} licence", "url": record["license_url"]})
-            choices.append(links)
+            if links:
+                choices.append(links)
             row = []
-            for verb in ("use", "drop"):
+            for verb in ("use", "drop") if complete(record) else ("drop",):
                 tag = choice_tag(stamp, n, verb == "use")
                 row.append({"text": f"Copy {verb.title()} {n}", "copy_text": {"text": f"/footage {key} {verb} {n} {tag}"}})
             choices.append(row)
         choices += pager(f"filmlist:{key} ", page, pages)
-        for token, receipt in dropped:   # a Drop stays reversible from any reopened sheet while its Undo lasts
+        for token, receipt in dropped:   # a decision stays reversible from any reopened sheet while its Undo lasts
             label = " ".join(str(receipt.get("title") or receipt["film"]).split())
             label = label if len(label) <= 13 else label[:12].rstrip() + "…"   # the button stays within 28
-            choices.append([{"text": f"↩️ Undo drop: {label}", "callback_data": f"filmundo:{key} {token}"}])
+            verb = "use" if receipt.get("target") else "drop"
+            choices.append([{"text": f"↩️ Undo {verb}: {label}", "callback_data": f"filmundo:{key} {token}"}])
         yield text, choices, still, f"film:{stamp}:{page}:{sha256_file(still)}"
 
 
@@ -365,11 +376,18 @@ def decide(assets_dir: Path, topic_id: str, choices: list[tuple[int, str]], use:
 
 def _decide(folder: Path, decided: dict, items, use: bool, stamp: str) -> list[str]:
     """Persist the exact attestation and destination before moving any assets."""
-    occupied = {p.stem.casefold() for p in folder.iterdir()}
+    occupied = {p.stem.casefold() for p in folder.iterdir()} | RESERVED_STEMS
     done = []
     for path, record in items:
-        if record["id"] in decided:
-            continue
+        # The journal entry is the offer's own: a second offer of the same archive record (a legacy duplicate) is
+        # decided by its own file, never skipped as already decided (TG-G3 review: it was stranded for good).
+        key = record.get("id") or path.stem
+        if key in decided:
+            key = f"{key}@{path.name}"
+            if key in decided:
+                continue
+        if use and not complete(record):
+            continue   # an incomplete rights record is never attested (the sheet shows it held)
         target = ""
         if use:
             stem = Path(path.name.split("_", 1)[-1]).stem
@@ -388,9 +406,8 @@ def _decide(folder: Path, decided: dict, items, use: bool, stamp: str) -> list[s
                 check_note=record["check_note"],
                 sheet_revision=stamp,
             )
-        decided[record["id"]] = {"pending": path.name, "target": target + ".mp4" if use else "", "record": record,
-                                 "undo": "" if use else
-                                 f"{round((time.time() + DROP_UNDO_MINUTES * 60) * 1000)}-{uuid4().hex[:12]}",
+        decided[key] = {"pending": path.name, "target": target + ".mp4" if use else "", "record": record,
+                        "undo": f"{round((time.time() + DROP_UNDO_MINUTES * 60) * 1000)}-{uuid4().hex[:12]}",
                                  "movie_sha": sha256_file(path), "rights_sha": sha256_file(path.with_suffix(".json")),
                                  "still_sha": sha256_file(path.with_suffix(".jpg"))}
         done.append(record.get("title", path.stem))
@@ -399,21 +416,35 @@ def _decide(folder: Path, decided: dict, items, use: bool, stamp: str) -> list[s
     return done
 
 
-def _keep_dropped(folder: Path, film_id: str, tx: dict, path: Path, rights: Path, still: Path) -> None:
-    """Move a dropped film's three files aside with a receipt naming them, so its Undo can put back exactly them
-    (TG-G3 review: a Drop removed them, and a reopened sheet had no way back). Replays after an interruption."""
+REQUIRED = ("id", "title", "license", "source_url")
+
+
+def complete(record: dict) -> bool:
+    """Whether a pending film's rights record has what its card and its attestation need."""
+    return isinstance(record, dict) and all(str(record.get(k) or "").strip() for k in REQUIRED)
+
+
+def _keep_receipt(folder: Path, film_id: str, tx: dict, path: Path, rights: Path, still: Path) -> None:
+    """A decision's Undo receipt (TG-G3 review: a Drop removed the film's files and a reopened sheet had no way back;
+    a Use could not be reversed). A Drop's three files move aside with it; a Use keeps a copy of the pending rights
+    record, its movie and still having moved to their approved place. Replays after an interruption."""
     token = tx["undo"]
     if not re.fullmatch(r"[0-9]{13}-[0-9a-f]{12}", token):
         raise ValueError("Invalid Undo receipt in the archive film decision.")
     kept = folder / PENDING / DROPPED
     kept.mkdir(parents=True, exist_ok=True)
     receipt = kept / f"{token}.receipt.json"
+    if rights.exists() and not (kept / f"{token}.rights.json").exists():
+        import shutil
+        shutil.copyfile(rights, kept / f"{token}.rights.json")
     if not receipt.exists():
-        write_json(receipt, {"film": film_id, "pending": tx["pending"], "title": tx["record"].get("title", film_id),
+        write_json(receipt, {"film": film_id, "pending": tx["pending"], "target": tx["target"],
+                             "title": tx["record"].get("title", film_id),
                              **{k: tx[k] for k in ("movie_sha", "rights_sha", "still_sha")}})
-    for source, suffix in ((path, ".mp4"), (rights, ".rights.json"), (still, ".jpg")):
-        if source.exists():
-            source.replace(kept / f"{token}{suffix}")
+    if not tx["target"]:
+        for source, suffix in ((path, ".mp4"), (still, ".jpg")):
+            if source.exists():
+                source.replace(kept / f"{token}{suffix}")
 
 
 def _drop_receipts(folder: Path) -> list[tuple[str, dict]]:
@@ -435,29 +466,38 @@ def _drop_receipts(folder: Path) -> list[tuple[str, dict]]:
     return sorted(live, reverse=True)
 
 
-def undo_drop(assets_dir: Path, topic_id: str, token: str) -> tuple[bool, str]:
-    """Put a dropped film back on the sheet: its own movie, still and rights record, under the decision lock.
+def undo_decision(assets_dir: Path, topic_id: str, token: str) -> tuple[bool, str]:
+    """Reverse a Drop or a Use while its Undo lasts, under the decision lock: the film's own movie, still and rights
+    record go back on the sheet (checked by their digests), and an undone Use is written to the reversal log.
     Returns (done, the film's title or why nothing changed)."""
     folder = Path(assets_dir) / topic_id / "footage"
     with _film_lock(folder) as decided:
         found = dict(_drop_receipts(folder)).get(token)
-        if found is None or decided.get(found["film"]) != "dropped":
-            return False, "This drop can no longer be undone."
+        use = bool(found and found.get("target"))
+        if found is None or decided.get(found["film"]) != ("used" if use else "dropped"):
+            return False, "This decision can no longer be undone."
         kept = folder / PENDING / DROPPED
-        name = found["pending"]
-        if name != Path(name).name or Path(name).suffix.lower() != ".mp4":
-            raise ValueError("Invalid filename in the drop receipt.")
-        target = folder / PENDING / name
-        files = [(kept / f"{token}.mp4", target, "movie_sha"),
-                 (kept / f"{token}.rights.json", target.with_suffix(".json"), "rights_sha"),
-                 (kept / f"{token}.jpg", target.with_suffix(".jpg"), "still_sha")]
-        if any(dest.exists() for _, dest, _ in files):
+        names = [found["pending"]] + ([found["target"]] if use else [])
+        if any(n != Path(n).name or Path(n).suffix.lower() != ".mp4" for n in names):
+            raise ValueError("Invalid filename in the decision receipt.")
+        dest = folder / PENDING / found["pending"]
+        source = folder / found["target"] if use else kept / f"{token}.mp4"
+        still = source.with_suffix(".jpg") if use else kept / f"{token}.jpg"
+        files = [(source, dest, "movie_sha"), (kept / f"{token}.rights.json", dest.with_suffix(".json"), "rights_sha"),
+                 (still, dest.with_suffix(".jpg"), "still_sha")]
+        if any(d.exists() for _, d, _ in files):
             return False, "Another film now uses this film's place; nothing was changed."
         if any(sha256_file(saved) != found[key] for saved, _, key in files if found[key] or saved.exists()):
-            return False, "The dropped film's files changed; nothing was changed."
-        for saved, dest, _ in files:
+            return False, "The film's files changed since the decision; nothing was changed."
+        for saved, target, _ in files:
             if saved.exists():
-                saved.replace(dest)
+                saved.replace(target)
+        if use:
+            (folder / found["target"]).with_suffix(".json").unlink(missing_ok=True)   # its attestation
+            with (folder / REVERSALS).open("a", encoding="utf-8", newline="\n") as log_file:
+                log_file.write(json.dumps({"film": found["film"], "reversed": "use", "file": found["target"],
+                                           "title": found.get("title"), "movie_sha": found["movie_sha"],
+                                           "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}) + "\n")
         del decided[found["film"]]
         write_json(folder / DECISIONS, decided)
         (kept / f"{token}.receipt.json").unlink(missing_ok=True)
@@ -493,9 +533,9 @@ def _finish_decisions(folder: Path, decided: dict) -> None:
                 if still.exists():
                     still.replace(target_still)
                 path.rename(target)
-        elif tx.get("undo"):
-            _keep_dropped(folder, film_id, tx, path, rights, still)
-        else:   # a journal entry from before drops were kept
+        if tx.get("undo"):
+            _keep_receipt(folder, film_id, tx, path, rights, still)
+        elif not target_name:   # a journal entry from before drops were kept
             path.unlink(missing_ok=True)
             still.unlink(missing_ok=True)
         rights.unlink(missing_ok=True)

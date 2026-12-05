@@ -41,7 +41,7 @@ from src.commons import (  # noqa: E402
     find_categories,
     search,
 )
-from src.credits import license_allowed, load_credits, normalize, save_credits, write_contact_sheet  # noqa: E402
+from src.credits import license_allowed, load_credits, normalize, pool_lock, save_credits, write_contact_sheet  # noqa: E402
 from src.db import PipelineDatabase  # noqa: E402
 from src.museum_sources import openverse_search as search_openverse  # noqa: E402
 
@@ -75,6 +75,15 @@ def _fetch_pass(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     checkpoint()
     topic_dir = (assets_dir or ASSETS_DIR) / topic["id"]  # resolved per call, never frozen at import
     topic_dir.mkdir(parents=True, exist_ok=True)
+    # The whole pass is one writer of the pool's record (src/credits.py pool_lock): it reads the record once and
+    # saves it as it goes, so a Drop, Undo, Keep or Approve made meanwhile was saved over (TG-G3 review). An edit
+    # tapped during a fetch is refused with what is happening; the fetch waits for an edit in progress.
+    with pool_lock(topic_dir, wait=120):
+        return _fetch_pass_locked(topic, spec, allow_sa, target_images, topic_dir, checkpoint)
+
+
+def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: int, topic_dir: Path,
+                       checkpoint) -> int:
     credits = load_credits(topic_dir)
     images = credits["images"]
     essential_titles = spec.get("essential_images") or {}

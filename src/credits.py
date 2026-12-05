@@ -1433,16 +1433,42 @@ def pool_record(path) -> Any:
     return with_shipped_attribution(data, path) if isinstance(data, dict) else data
 
 
+POOL_BUSY = "Photos of this topic are being fetched or screened right now; nothing was changed. Try again shortly."
+
+
+class PoolBusy(ValueError):
+    """Another writer (a fetch, a screening) holds the photo pool: said to the operator as it is."""
+
+
+def pool_images(path) -> list[dict[str, Any]]:
+    """The photo rows of a pool's record at `path` (its credits.json), in either shape a record has: the current
+    {"images": [...]} or the legacy bare list. Every reader of a pool's rows goes through here (TG-G3 review:
+    privacy, video QA and the scene planner read only the current shape, and a legacy list made a credited photo
+    look uncredited). An unreadable or missing record has no rows."""
+    try:
+        data = pool_record(path)
+    except (OSError, ValueError):
+        return []
+    rows = data if isinstance(data, list) else data.get("images") if isinstance(data, dict) else None
+    return [row for row in rows or [] if isinstance(row, dict)]
+
+
 @contextmanager
-def pool_lock(topic_dir: Path, wait: float = 30):
+def pool_lock(topic_dir: Path, wait: float = 5):
     """One writer of a photo pool's record at a time, across processes: the operator's Drop, Undo, Keep and Approve,
     and the background screening and review, which call a vision model between reading and writing the record and
     apply their verdicts under this lock to the photos still in the set (TG-G3 review: a screening that loaded the
     set before a Drop saved the dropped row back, and the Drop's Undo was lost). The lock file sits beside this
-    host's copy of the record (gitignored publication_locks/)."""
+    host's copy of the record (gitignored publication_locks/). A fetch holds it for its whole pass
+    (scripts/fetch_commons_images.py); an edit that cannot get it within `wait` seconds raises PoolBusy."""
     from . import host_state
     from .publication_lock import publication_lock
-    with publication_lock(host_state.host_copy(Path(topic_dir) / CREDITS_FILE), "photo-pool", wait=wait):
+    with ExitStack() as held:
+        try:
+            held.enter_context(publication_lock(host_state.host_copy(Path(topic_dir) / CREDITS_FILE), "photo-pool",
+                                                wait=wait))
+        except ValueError:   # only the lock's own refusal: errors from the caller's work propagate
+            raise PoolBusy(POOL_BUSY) from None
         yield
 
 
@@ -1458,7 +1484,30 @@ def save_credits(topic_dir: Path, data: Dict[str, Any]) -> None:
     assets/<topic>/credits.json (QF-111: production's rewritten copies made the deployer refuse releases). A folder
     outside the checkout (a run's, a test's) is written in place."""
     from . import host_state
-    host_state.write_json(topic_dir / CREDITS_FILE, data)
+    host_state.write_json(topic_dir / CREDITS_FILE, _with_offline_rows(Path(topic_dir), data))
+
+
+def _with_offline_rows(topic_dir: Path, data: Any) -> Any:
+    """`data` with every row of the record as saved whose photo is not on this host and that `data` does not name at
+    all (as a pool photo, a rejection or a reserve), back in its place. Most writers read only the photos present
+    here, and wrote the record back without the others: approving, uploading or fetching on a host missing one file
+    dropped that photo's credit for good (TG-G3 review). A photo is removed from the record only with its file."""
+    from . import host_state
+    if not isinstance(data, dict) or not host_state.exists(topic_dir / CREDITS_FILE):
+        return data
+    try:
+        saved = load_credits(topic_dir, include_missing=True)["images"]
+    except (OSError, ValueError, TypeError, AttributeError):
+        return data
+    named = {row.get("file") for key in ("images", "rejected_by_review", "diversity_reserve")
+             for row in data.get(key) or [] if isinstance(row, dict)}
+    images = list(data.get("images") or [])
+    for index, row in enumerate(saved):
+        name = row.get("file") if isinstance(row, dict) else None
+        if name and name not in named and not (topic_dir / name).is_file():
+            images.insert(min(index, len(images)), row)
+            named.add(name)
+    return data if len(images) == len(data.get("images") or []) else {**data, "images": images}
 
 
 CREDIT_ADAPTED = " · adapted: cropped, with motion and text added"
@@ -1520,9 +1569,19 @@ def write_contact_sheet(
 
     for i, c in enumerate(ordered_items):
         x, y = (i % cols) * cell_w, (i // cols) * cell_h
-        with Image.open(topic_dir / c["file"]) as im:
-            im.thumbnail((cell_w - 8, cell_h - 8))
-            sheet.paste(im, (x + 4, y + 4))
+        try:
+            with Image.open(topic_dir / c["file"]) as im:
+                im.thumbnail((cell_w - 8, cell_h - 8))
+                sheet.paste(im, (x + 4, y + 4))
+        except (OSError, ValueError, Image.DecompressionBombError):
+            # One unreadable file never costs the whole sheet (TG-G3 review): its tile keeps its number and names
+            # the file, so it can be dropped while the other photos are reviewed.
+            draw.rectangle([x + 4, y + 4, x + cell_w - 4, y + cell_h - 4], fill=(64, 64, 64))
+            draw.text((x + cell_w // 2, y + cell_h // 2 - 14), "UNREADABLE FILE", font=font_badge,
+                      fill=(252, 165, 165), anchor="mm")
+            name = str(c["file"]) if len(str(c["file"])) <= 40 else str(c["file"])[:39] + "…"
+            draw.text((x + cell_w // 2, y + cell_h // 2 + 12), name, font=font_text, fill=(241, 245, 249), anchor="mm")
+            c = {**c, "vision_review": {"reason": f"Cannot be opened: {c['file']}. Drop it or replace the file."}}
 
         # Top-left tile number badge (corresponds 1:1 to Beat number)
         draw.rounded_rectangle([x + 10, y + 10, x + 70, y + 66], radius=8, fill=(0, 0, 0))
@@ -1556,6 +1615,19 @@ def write_contact_sheet(
     path = topic_dir / CONTACT_SHEET
     sheet.save(path, quality=85)
     return path
+
+
+def unreadable_tiles(topic_dir: Path, images: list[dict[str, Any]]) -> list[tuple[int, str]]:
+    """(sheet number, file) of each photo of the sheet whose file cannot be decoded."""
+    from PIL import Image
+    bad = []
+    for n, row in enumerate(sheet_order(topic_dir, images), 1):
+        try:
+            with Image.open(topic_dir / row["file"]) as im:
+                im.load()
+        except (OSError, ValueError, Image.DecompressionBombError):
+            bad.append((n, str(row["file"])))
+    return bad
 
 
 def approve_set(topic_dir: Path, min_images: int) -> str:
@@ -1682,6 +1754,7 @@ def drop_images(topic_dir: Path, numbers: list[int], revision: str) -> str:
 def _drop_images(topic_dir: Path, numbers: list[int], revision: str) -> str:
     from .image_review import readiness, readiness_text
     credits, chosen = _photo_selection(topic_dir, numbers, revision)
+    original = list(credits["images"])
     removed = [(i, row) for i, row in enumerate(credits["images"]) if row.get("file") in chosen]
     was_reviewed = bool(credits.get("reviewed"))
     credits["images"] = [row for row in credits["images"] if row.get("file") not in chosen]
@@ -1708,6 +1781,7 @@ def _drop_images(topic_dir: Path, numbers: list[int], revision: str) -> str:
                 saved.write(path, path.name)
             saved.writestr("receipt.json", json.dumps({
                 "until": until, "removed": removed, "reviewed": was_reviewed,
+                "order": [row.get("file") for row in original],   # the set before the drop: Undo's neighbours
                 "remaining": _pool_fingerprint(topic_dir, credits),
             }))
         staged.replace(archive)
@@ -1727,6 +1801,19 @@ def _drop_images(topic_dir: Path, numbers: list[int], revision: str) -> str:
     elif images:
         result += " " + readiness_text(images) + "."
     return result + _refresh_photo_sheet(topic_dir, images)
+
+
+def _restored_place(images: list, order: list | None, row: dict, index: int) -> int:
+    """Where an undone photo goes back: right after the nearest photo that preceded it when it was dropped and is in
+    the set now (TG-G3 review: undoing two drops oldest first swapped two surviving photos). A receipt from before
+    the order was recorded uses its index."""
+    if not order or row.get("file") not in order:
+        return min(index, len(images))
+    files = [r.get("file") for r in images]
+    for before in reversed(order[:order.index(row.get("file"))]):
+        if before in files:
+            return files.index(before) + 1
+    return 0
 
 
 def undo_photo_drop(topic_dir: Path, revision: str) -> str:
@@ -1764,7 +1851,7 @@ def _undo_photo_drop(topic_dir: Path, revision: str) -> str:
                 finally:
                     staged.unlink(missing_ok=True)
         for index, row in receipt["removed"]:
-            credits["images"].insert(index, row)
+            credits["images"].insert(_restored_place(credits["images"], receipt.get("order"), row, index), row)
         credits["rejected_by_review"] = [row for row in rejected if row.get("operator_drop") != revision]
         credits["reviewed"] = bool(still_reviewed)
         credits["photo_edit"] = revision  # restoring the same bytes never re-arms the original copied Drop

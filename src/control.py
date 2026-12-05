@@ -21,7 +21,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import requests
 
 from .config import ASSETS_DIR, CLAUDE_MONTHLY_BUDGET_USD, MEDIA_MONTHLY_BUDGET_USD, HEALTHCHECK_PING_URL, MIN_SCENE_IMAGES, is_configured
-from .credits import (CONTACT_SHEET, CREDITS_FILE, PHOTO_UNDO_MINUTES, STALE_PHOTOS, StalePhotoSelection,
+from .credits import (CONTACT_SHEET, CREDITS_FILE, PHOTO_UNDO_MINUTES, STALE_PHOTOS, PoolBusy, StalePhotoSelection,
                       approve_set, available_photo_drops, drop_images, keep_images, load_credits, save_credits,
                       undo_photo_drop, write_contact_sheet)
 from .db import PipelineDatabase
@@ -2461,6 +2461,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         credits = load_credits(topic_dir)
         caption = review_caption(topic_dir, ref_hint=ref, title=set_title(topic_dir))
         write_contact_sheet(topic_dir, credits["images"])
+        from .credits import unreadable_tiles
+        bad = unreadable_tiles(topic_dir, credits["images"])
+        if bad:   # named, so the operator can drop or replace them while reviewing the rest
+            caption += "\n⚠️ Cannot be opened: " + ", ".join(f"#{n} {html.escape(name)}" for n, name in bad[:4])
         if revision != review_digest(topic_dir):
             raise StalePhotoSelection(STALE_PHOTOS)
         key = f"{ref}@{revision}"
@@ -3320,7 +3324,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     msg = drop_images(topic_dir, numbers, revision) + f" Undo is available for {PHOTO_UNDO_MINUTES} minutes."
                 else:
                     msg = keep_images(topic_dir, numbers, revision, keep=command == "keep")
-            except StalePhotoSelection as stale:
+            except (StalePhotoSelection, PoolBusy) as stale:   # a fetch or screening holds the set: nothing changed
                 msg = str(stale)
             if revision in available_photo_drops(topic_dir):
                 back.insert(0, [photo_undo_button(ref, revision)])
@@ -3328,7 +3332,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command == "photoundo":
             ref, _, revision = args.partition("@")
             topic_dir = _resolve_topic_dir(ref, assets_dir, db=db)
-            msg = undo_photo_drop(topic_dir, revision)
+            try:
+                msg = undo_photo_drop(topic_dir, revision)
+            except PoolBusy as busy:
+                msg = str(busy)
             return msg + f"\n<b>{html.escape(set_title(topic_dir))}</b>", [
                 [{"text": "Open current set", "callback_data": f"review:{topic_ref(topic_dir.name)}"}], [HOME]]
         if command in ("music", "mreview", "mkeep", "mdel", "mcancel", "mnext"):
@@ -3598,7 +3605,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 note = (f"🔎 Found {len(found['saved'])} new film(s) with an open licence." if found["saved"]
                         else "🔎 No new openly licensed film was found for this topic.") + "\n\n"
             elif command == "filmundo":   # a dropped film back on the sheet (its Undo, on any reopened sheet)
-                done, said = archive_film.undo_drop(assets_dir, topic["id"], numbers[0] if numbers else "")
+                done, said = archive_film.undo_decision(assets_dir, topic["id"], numbers[0] if numbers else "")
                 note = (f"↩️ Back on the sheet: {safe_html_truncate(html.escape(said), 85)}" if done
                         else html.escape(said)) + "\n\n"
             elif command in ("filmuse", "filmdrop"):

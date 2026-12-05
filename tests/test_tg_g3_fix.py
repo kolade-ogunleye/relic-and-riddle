@@ -360,7 +360,7 @@ def test_archive_drop_can_be_undone_from_the_reopened_sheet_after_a_restart(db, 
     assert _snapshot(pending) == before
     decisions = json.loads((pending.parent / "decisions.json").read_text(encoding="utf-8"))
     assert "01_A" not in decisions
-    assert "This drop can no longer be undone" in chat.tap(handler, undo["callback_data"])[0]
+    assert "This decision can no longer be undone" in chat.tap(handler, undo["callback_data"])[0]
     assert _snapshot(pending) == before
     use = button(chat.type(handler, "/footage 1"), "Copy Use 1")["copy_text"]["text"]
     chat.type(handler, use)                           # the restored film is a normal candidate again
@@ -417,3 +417,231 @@ def test_music_keep_on_the_second_of_two_legacy_rows_keeps_that_row(track, music
     rows = music.load_library(False)
     assert [(t["title"], bool(t.get("reviewed"))) for t in rows] == [("Quiet Strings", False), ("Second Take", True)]
     assert len({t["review_key"] for t in rows}) == 2 and path.is_file()
+
+
+# ---------------------------------------------------------------------------------------------------- round 2
+def _offline_row(directory):
+    """A photo whose file this host does not have yet (copied later): its credit must survive every writer."""
+    row = {"file": "offline.png", "title": "Held off disk", "license": "CC BY 4.0", "artist": "Archive",
+           "source_url": "https://example.org/photo/offline"}
+    data = credits.load_credits(directory, include_missing=True)
+    data["images"].insert(1, row)
+    credits.save_credits(directory, data)
+    return row
+
+
+def _sheet_button(pictures, label):
+    _, handler, sent = pictures
+    handler("photos", "1 review")
+    return next(b for row in sent[-1][2] for b in row if b["text"] == label)
+
+
+def test_approve_and_a_background_fetch_keep_an_offline_photos_credit(pictures, db, monkeypatch):
+    """Approve (a Telegram tap) and the fetcher's pass read only the photos present here and wrote the record back
+    without the others: a photo not yet copied to this host lost its credit for good."""
+    from scripts import fetch_commons_images as fetch
+    directory, handler, _ = pictures
+    row = _offline_row(directory)
+    chat = Chat(db, monkeypatch)
+    approved = chat.tap(handler, _sheet_button(pictures, "✅ Approve")["callback_data"])
+    assert "Approved" in approved[0]
+    assert row in credits.load_credits(directory, include_missing=True)["images"]
+    fetch._fetch_pass({"id": "01_topic", "title": "Topic 1"}, {}, False, 9, directory.parent)
+    assert row in credits.load_credits(directory, include_missing=True)["images"]
+    Image.new("RGB", (48, 36), (1, 2, 3)).save(directory / "offline.png")   # the file arrives
+    assert "offline.png" in [r["file"] for r in credits.load_credits(directory)["images"]]
+
+
+def test_a_drop_tapped_during_a_background_fetch_is_refused_not_saved_over(pictures, db, monkeypatch):
+    """The fetcher read the record, the operator dropped a photo, and the fetcher's next save put the dropped row
+    back without its file. The fetch now holds the pool's writer lock for its pass, and the Drop says so."""
+    from scripts import fetch_commons_images as fetch
+    from src import photo_pool
+    directory, handler, _ = pictures
+    chat = Chat(db, monkeypatch)
+    command = _copied(pictures) + "2"
+    replies, refresh = [], photo_pool.refresh
+
+    def refresh_during_fetch(topic_dir, images):
+        if not replies:
+            replies.append(chat.type(handler, command))   # the operator's Drop lands mid-fetch
+        return refresh(topic_dir, images)
+
+    monkeypatch.setattr(photo_pool, "refresh", refresh_during_fetch)
+    fetch._fetch_pass({"id": "01_topic", "title": "Topic 1"}, {}, False, 9, directory.parent)
+    record = [r["file"] for r in credits.load_credits(directory, include_missing=True)["images"]]
+    assert sorted(record) == sorted(p.name for p in directory.glob("tile-*.png"))   # every row has its file
+    assert "being fetched" in replies[0][0] and (directory / "tile-2.png").is_file()
+    monkeypatch.setattr(photo_pool, "refresh", refresh)
+    assert "Removed 1 photo" in chat.type(handler, _copied(pictures) + "2")[0]   # after the fetch, it applies
+
+
+def _tile_number(pictures, name):
+    """The number the current sheet shows for a photo file."""
+    directory = pictures[0]
+    shown = credits.sheet_order(directory, credits.load_credits(directory)["images"])
+    return str([row["file"] for row in shown].index(name) + 1)
+
+
+def test_undoing_two_drops_oldest_first_restores_the_original_order(pictures, db, monkeypatch):
+    """Two valid Undo receipts used oldest first put two surviving photos in each other's place."""
+    directory, handler, _ = pictures
+    chat = Chat(db, monkeypatch)
+    original = [r["file"] for r in credits.load_credits(directory)["images"]]
+    first = chat.type(handler, _copied(pictures) + _tile_number(pictures, "tile-2.png"))
+    second = chat.type(handler, _copied(pictures) + _tile_number(pictures, "tile-4.png"))
+    assert "Removed 1 photo" in first[0] and "Removed 1 photo" in second[0]
+    for receipt in (first, second):
+        assert "Restored 1 photo" in chat.tap(handler, button(receipt, "Undo drop")["callback_data"])[0]
+    assert [r["file"] for r in credits.load_credits(directory)["images"]] == original
+
+
+def test_one_unreadable_photo_does_not_block_its_sheet(pictures, db, monkeypatch):
+    """A truncated file raised while the sheet was drawn, and no sheet was sent: the other photos could not be
+    reviewed. The sheet is sent with that tile named, and the tile can be dropped."""
+    directory, handler, sent = pictures
+    chat = Chat(db, monkeypatch)
+    (directory / "tile-5.png").write_bytes((directory / "tile-5.png").read_bytes()[:40])   # truncated
+    before = len(sent)
+    chat.type(handler, "/photos 1 review")
+    assert len(sent) == before + 1                     # the sheet went out, naming the bad tile
+    assert f"#{_tile_number(pictures, 'tile-5.png')} tile-5.png" in sent[-1][1]
+    with Image.open(directory / credits.CONTACT_SHEET) as drawn:
+        assert drawn.size[0] > 0
+    number = _tile_number(pictures, "tile-5.png")
+    assert "Removed 1 photo" in chat.type(handler, _copied(pictures) + number)[0]
+    assert not (directory / "tile-5.png").exists()
+    assert len(credits.load_credits(directory)["images"]) == 8
+
+
+def test_a_music_download_whose_library_write_failed_can_be_retried(tmp_path, monkeypatch):
+    """A failed library save left the new audio file and no row; retrying the same download raised
+    FileExistsError for good."""
+    from src import music
+    monkeypatch.setattr(music, "MUSIC_DIR", tmp_path)
+    monkeypatch.setattr(music, "LIBRARY", tmp_path / "library.json")
+    music.save_library([])
+    track = {"file": "epic/new.mp3", "title": "New", "creator": "Ensemble", "license": "cc0", "mood": "epic",
+             "source_url": "https://example.org/new", "duration_ms": 60000, "reviewed": False}
+    save = music.save_library
+
+    def fail(_):
+        raise OSError("library write failed")
+
+    monkeypatch.setattr(music, "save_library", fail)
+    with pytest.raises(OSError):
+        music.register_download(track, b"ID3 new")
+    assert not (tmp_path / "epic" / "new.mp3").exists()
+    monkeypatch.setattr(music, "save_library", save)
+    assert music.register_download(track, b"ID3 new") is True
+    assert [t["file"] for t in music.load_library(False)] == ["epic/new.mp3"]
+
+
+@pytest.mark.parametrize("shape", ["list", "dict"])
+def test_every_pool_reader_reads_a_legacy_list_shaped_record(tmp_path, shape):
+    """The record's legacy bare-list shape: load_credits and ai_label found the photo's credit, privacy, video QA
+    and the scene planner did not (the planner raised on .get). One reader (credits.pool_images) serves them all."""
+    from src import ai_label, multi_format, privacy, scene_planner, video_qa
+    folder = tmp_path / "pool"
+    folder.mkdir()
+    Image.new("RGB", (48, 36)).save(folder / "a.png")
+    row = {"file": "a.png", "title": "A", "license": "CC BY 4.0", "artist": "Archive", "year": 1500,
+           "source_url": "https://example.org/a"}
+    (folder / "credits.json").write_text(json.dumps([row] if shape == "list" else {"images": [row]}),
+                                         encoding="utf-8")
+    scene_planner._folder_credits.cache_clear()
+    assert credits.load_credits(folder)["images"] == [row]
+    assert privacy._source_record(folder / "a.png") == row
+    assert video_qa._photo_record(folder / "a.png") == row
+    assert scene_planner._folder_credits(str(folder)) == (row,)
+    assert ai_label._credited(folder / "a.png") and multi_format.photo_credit(folder / "a.png") == row
+
+
+def _films(db, tmp_path, monkeypatch, *names):
+    pending = tmp_path / "01_topic" / "footage" / "pending"
+    pending.mkdir(parents=True)
+    for i, name in enumerate(names):
+        _film(pending, name, (40 * i, 90, 160))
+    chat = Chat(db, monkeypatch)
+    handler = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path, send_photo=chat.bot.send_photo)
+    return pending, chat, handler
+
+
+def test_a_film_use_can_be_reversed_and_the_reversal_is_logged(db, tmp_path, monkeypatch):
+    """A Use could not be taken back. Its Undo puts the film's own files back on the sheet, removes the attestation
+    and writes the reversal to the folder's audit log."""
+    pending, chat, handler = _films(db, tmp_path, monkeypatch, "01_A", "02_B")
+    before = _snapshot(pending)
+    chat.type(handler, button(chat.type(handler, "/footage 1"), "Copy Use 1")["copy_text"]["text"])
+    assert (pending.parent / "A.mp4").is_file() and (pending.parent / "A.json").is_file()
+    undo = button(chat.type(handler, "/footage 1"), "Undo use")
+    assert len(undo["text"]) <= 28 and len(undo["callback_data"].encode()) <= 64
+    assert "Back on the sheet: Film 01_A" in chat.tap(handler, undo["callback_data"])[0]
+    assert _snapshot(pending) == before
+    assert not list(pending.parent.glob("A.*"))
+    log = [json.loads(line) for line in (pending.parent / "reversals.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [(e["film"], e["reversed"], e["file"]) for e in log] == [("01_A", "use", "A.mp4")]
+    assert "01_A" not in json.loads((pending.parent / "decisions.json").read_text(encoding="utf-8"))
+
+
+def test_a_film_named_like_the_journal_is_used_under_another_name(db, tmp_path, monkeypatch):
+    """A fresh film named 01_decisions.mp4 was given decisions.mp4, whose rights record is the journal itself:
+    Use failed and every reopen replayed the error."""
+    pending, chat, handler = _films(db, tmp_path, monkeypatch, "01_decisions")
+    reply = chat.type(handler, button(chat.type(handler, "/footage 1"), "Copy Use 1")["copy_text"]["text"])
+    assert "In use: Film 01_decisions" in reply[0]
+    journal = json.loads((pending.parent / "decisions.json").read_text(encoding="utf-8"))
+    assert journal == {"01_decisions": "used"}
+    assert [p.name for p in pending.parent.glob("*.mp4")] == ["decisions-2.mp4"]
+    assert "Waiting for you" not in chat.type(handler, "/footage 1")[0]
+
+
+def test_two_offers_of_one_archive_record_are_each_decided(db, tmp_path, monkeypatch):
+    """Two offers sharing an archive ID: after one was used, Use and Drop on the other returned nothing, for good.
+    One incomplete record beside a healthy film raised for the whole sheet."""
+    pending, chat, handler = _films(db, tmp_path, monkeypatch, "01_A", "02_A")
+    record = json.loads((pending / "02_A.json").read_text(encoding="utf-8"))
+    (pending / "02_A.json").write_text(json.dumps({**record, "id": "01_A"}), encoding="utf-8")
+    chat.type(handler, button(chat.type(handler, "/footage 1"), "Copy Use 1")["copy_text"]["text"])
+    dropped = chat.type(handler, button(chat.type(handler, "/footage 1"), "Copy Drop 1")["copy_text"]["text"])
+    assert "Dropped: Film 02_A" in dropped[0] and not (pending / "02_A.mp4").exists()
+    _film(pending, "03_C", "green")
+    _film(pending, "04_D", "white")
+    (pending / "03_C.json").write_text(json.dumps({"id": "03_C", "title": "Film 03_C"}), encoding="utf-8")
+    sheet = chat.type(handler, "/footage 1")
+    assert "held: its record has no license, source_url" in sheet[0]
+    labels = [b["text"] for row in sheet[1] for b in row]
+    assert "Copy Use 1" not in labels and "Copy Drop 1" in labels and "Copy Use 2" in labels
+    assert "In use: Film 04_D" in chat.type(handler, button(sheet, "Copy Use 2")["copy_text"]["text"])[0]
+
+
+def test_returning_to_the_same_film_page_reuses_the_uploaded_sheet(db, tmp_path, monkeypatch):
+    """S3: an identical in-panel film sheet uploaded its bytes again on every return to the page."""
+    pending, chat, handler = _films(db, tmp_path, monkeypatch, "01_A", "02_B")
+    uploads = []
+    post = __import__("src.telegram_bot", fromlist=["_post"])._post
+
+    def counting(url, **kwargs):
+        if url.endswith(("sendPhoto", "editMessageMedia")):
+            uploads.append((url.rsplit("/", 1)[-1], bool(kwargs.get("files"))))
+        return post(url, **kwargs)
+
+    monkeypatch.setattr("src.telegram_bot._post", counting)
+    for _ in range(3):
+        chat.tap(handler, "filmlist:01_topic")
+    assert [u for u in uploads if u[0] == "editMessageMedia"] == [("editMessageMedia", True),
+                                                                   ("editMessageMedia", False),
+                                                                   ("editMessageMedia", False)]
+
+
+def test_an_old_music_card_answers_with_the_current_card_ready_to_decide(track, music_tap):
+    """A Keep or Remove from a card sent before decisions named their track is refused, and the same answer is the
+    track's current card: one tap decides it, never a dead end."""
+    from src import music
+    row, path = track
+    legacy = "mkeep:" + music.track_key(row)            # what a card from the earlier release carries
+    text, buttons = music_tap(legacy)
+    assert "nothing was decided" in text and "current card is below" in text and "Quiet Strings" in text
+    assert not music.load_library(False)[0].get("reviewed")
+    assert "Kept “Quiet Strings”" in music_tap(buttons["✅ Keep Track"])[0]
+    assert music.load_library(False)[0]["reviewed"] is True and path.is_file()

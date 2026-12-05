@@ -277,9 +277,20 @@ def register_download(track, content):
         path = _track_path(track)
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("xb") as stream:
-            stream.write(content)
+            try:
+                stream.write(content)
+            except BaseException:
+                stream.close()
+                path.unlink(missing_ok=True)
+                raise
         tracks.append(dict(track, review_key=uuid4().hex[:24]))
-        save_library(tracks)
+        try:
+            save_library(tracks)
+        except BaseException:
+            # The audio and its row are admitted together: the file this call created goes, so a retry of the same
+            # download is admitted (TG-G3 review: a failed library write left the file, and every retry failed).
+            path.unlink(missing_ok=True)
+            raise
         return True
 
 
@@ -712,7 +723,8 @@ def review_track(key: str, *, keep: bool) -> tuple[str, str | None]:
         if not matches:
             return "That track is no longer waiting for review.", None
         if len(matches) > 1:
-            return "Two library entries share this card; nothing was decided. Open Music again.", None
+            return ("Two library entries share this card; nothing was decided. "
+                    "Each has its own card now: decide it below."), None
         track = matches[0]
         if track.get("reviewed"):
             return f"Already kept “{track['title']}”.", None
@@ -720,7 +732,8 @@ def review_track(key: str, *, keep: bool) -> tuple[str, str | None]:
         if not current:
             return f"The audio of “{track['title']}” is unavailable; nothing was decided.", None
         if not shown or shown != current:
-            return f"“{track['title']}” changed since its card was shown; nothing was decided. Open it again.", None
+            return (f"“{track['title']}” changed since its card was shown; nothing was decided. "
+                    "Its current card is below."), None
         if keep:
             track["reviewed"] = True
             save_library(tracks)

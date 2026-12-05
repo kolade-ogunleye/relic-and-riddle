@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import commons, free_llm, host_state, photo_pool, photo_quality, prompt_fence
 from .config import MIN_SCENE_IMAGES
-from .credits import load_credits, photo_identity, pool_lock, save_credits
+from .credits import PoolBusy, load_credits, photo_identity, pool_lock, save_credits
 from .llm import LLMError, image_block, verdict_reason
 
 log = logging.getLogger(__name__)
@@ -300,7 +300,15 @@ def screen_unchecked(topic: Dict[str, Any], topic_dir: Path) -> int:
     if by_index is None:
         log.warning("Photos of %s not screened: no vision model answered; they stay unused.", topic["id"])
         return 0
-    with pool_lock(topic_dir):
+    try:
+        return _apply_screening(topic, topic_dir, pending, seen, by_index)
+    except PoolBusy:   # a fetch holds the set: these photos stay unchecked and are screened next time
+        log.info("Photos of %s not screened now: the set is being changed.", topic["id"])
+        return 0
+
+
+def _apply_screening(topic, topic_dir, pending, seen, by_index) -> int:
+    with pool_lock(topic_dir, wait=60):
         current = load_credits(topic_dir, include_missing=True)   # offline rows are written back as they are
         rows = {row.get("file"): row for row in current["images"]}
         screened = []
@@ -407,21 +415,30 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
     # Applied under the pool's lock (credits.pool_lock) only to the set that was reviewed: a Drop, Undo, Keep or
     # approval made while the model was asked stands, and this review is not applied (TG-G3 review). A row whose
     # file is not on this host is written back as it was.
-    with pool_lock(topic_dir):
-        current = load_credits(topic_dir, include_missing=True)
-        present = load_credits(topic_dir)["images"]
-        if _human_decided(current) or photo_identity(topic_dir, present) != reviewed_set:
-            return changed
-        offline = [row for row in current["images"] if row not in present]
-        current.update(images=kept + offline, reviewed=approved, reviewed_by="vision" if approved else None,
-                       pool_diversity=diversity,
-                       diversity_reserve=current.get("diversity_reserve", []) + reserve,
-                       review_fingerprint=pool_fingerprint(kept),
-                       review_note=(f"Vision review {datetime.now(timezone.utc):%Y-%m-%d}: kept {len(kept)} of "
-                                    f"{len(images)} ({usable_note})"
-                                    + ("" if approved else "; held: " + "; ".join(
-                                        diversity["holds"] + ([] if video_ready(kept) else [f"fewer than {MIN_SCENE_IMAGES} usable for the video"])))
-                                    + ("; diversity notice: " + "; ".join(notices) if notices else "")),
-                       rejected_by_review=current.get("rejected_by_review", []) + dropped)
-        save_credits(topic_dir, current)
+    def apply_review() -> bool:
+        with pool_lock(topic_dir, wait=60):
+            current = load_credits(topic_dir, include_missing=True)
+            present = load_credits(topic_dir)["images"]
+            if _human_decided(current) or photo_identity(topic_dir, present) != reviewed_set:
+                return False
+            offline = [row for row in current["images"] if row not in present]
+            current.update(images=kept + offline, reviewed=approved, reviewed_by="vision" if approved else None,
+                           pool_diversity=diversity,
+                           diversity_reserve=current.get("diversity_reserve", []) + reserve,
+                           review_fingerprint=pool_fingerprint(kept),
+                           review_note=(f"Vision review {datetime.now(timezone.utc):%Y-%m-%d}: kept {len(kept)} of "
+                                        f"{len(images)} ({usable_note})"
+                                        + ("" if approved else "; held: " + "; ".join(
+                                            diversity["holds"] + ([] if video_ready(kept) else [f"fewer than {MIN_SCENE_IMAGES} usable for the video"])))
+                                        + ("; diversity notice: " + "; ".join(notices) if notices else "")),
+                           rejected_by_review=current.get("rejected_by_review", []) + dropped)
+            save_credits(topic_dir, current)
+            return True
+
+    try:
+        applied = apply_review()
+    except PoolBusy:   # a fetch holds the set: reviewed again next time
+        applied = False
+    if not applied:
+        return changed
     return summary

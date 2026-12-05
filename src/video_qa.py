@@ -77,12 +77,8 @@ def _lineage_chain(asset: Path, depth: int = 6) -> Tuple[List[Dict[str, Any]], P
 def _photo_record(image: Path) -> Dict[str, Any]:
     """The photo's own credit record (its folder's credits.json, as the privacy check reads it), or {}."""
     for credits in (image.parent / "credits.json", image.parent.parent / "credits.json"):
-        try:
-            from .credits import pool_record
-            records = pool_record(credits).get("images", [])
-        except (OSError, ValueError, AttributeError):
-            continue
-        for record in records:
+        from .credits import pool_images
+        for record in pool_images(credits):
             if isinstance(record, dict) and record.get("file") == image.name:
                 return record
     return {}

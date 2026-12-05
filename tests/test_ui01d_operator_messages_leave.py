@@ -164,13 +164,15 @@ def test_a_staged_footage_clip_leaves_and_its_receipt_is_in_the_dashboard(db, mo
     import subprocess
 
     from src import (
-        control,
         image_upload,  # noqa: F401  (imported first: it binds topic_for at import, never the stand-in below)
     )
     bot, fake, dash = make_bot(db, monkeypatch)
+    from src import config
     (tmp_path / "topic-1").mkdir()
-    monkeypatch.setattr(control, "_resolve_topic_dir", lambda ref, assets, db=None: tmp_path / "topic-1")
-    monkeypatch.setattr("src.telegram_images.topic_for", lambda db_, name: name)
+    monkeypatch.setattr(config, "ASSETS_DIR", tmp_path)
+    # The receiver resolves the topic as the caption names it (TG-G3 fix: by ID, not through a photo set)
+    monkeypatch.setattr("src.telegram_images.topic_for",
+                        lambda db_, name: {"id": name, "title": "Topic One", "serial": 1})
     monkeypatch.setattr(bot, "download_image", lambda item: b"mp4")
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0, "stdout": b"video"})())
     real = fake.__call__
@@ -185,7 +187,7 @@ def test_a_staged_footage_clip_leaves_and_its_receipt_is_in_the_dashboard(db, mo
     assert (tmp_path / "topic-1" / "footage" / "curated_footage.mp4").is_file()
     assert 603 in fake.deleted
     assert not [d for m, d in fake.calls[before:] if m == "sendMessage"]
-    assert fake.messages[dash]["text"].startswith("✅ Video clip received and saved for <b>topic-1</b>.")
+    assert fake.messages[dash]["text"].startswith("✅ Video clip saved for <b>#1 · Topic One</b>.")
 
 
 def test_a_sticker_while_text_is_asked_for_says_it_was_not_text(db, monkeypatch):

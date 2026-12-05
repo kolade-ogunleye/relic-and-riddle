@@ -43,13 +43,8 @@ REASONS_SHOWN = 3
 
 def _credited(photo: Path) -> bool:
     """Whether the photo's folder credits it (credits.json, a list or {"images": [...]}): a sourced photo's record."""
-    try:
-        from .credits import pool_record
-        data = pool_record(photo.parent / "credits.json")
-    except (OSError, ValueError):
-        return False
-    images = data if isinstance(data, list) else (data.get("images") if isinstance(data, dict) else None)
-    return any(isinstance(e, dict) and e.get("file") == photo.name for e in images or [])
+    from .credits import pool_images
+    return any(e.get("file") == photo.name for e in pool_images(photo.parent / "credits.json"))
 
 
 def trace(path: Any, credits_needed: bool = True, _seen: frozenset = frozenset()) -> tuple[str, str]:

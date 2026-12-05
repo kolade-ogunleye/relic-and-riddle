@@ -278,11 +278,8 @@ def open_on_scale(chosen: List[Path], stills: List[Path]) -> List[Path]:
 
 @lru_cache(maxsize=64)
 def _folder_credits(folder: str) -> tuple:
-    try:
-        from .credits import pool_record
-        return tuple(pool_record(Path(folder) / "credits.json").get("images", []))
-    except (OSError, ValueError):
-        return ()
+    from .credits import pool_images
+    return tuple(pool_images(Path(folder) / "credits.json"))
 
 
 def _clip_label(p: Path) -> str:

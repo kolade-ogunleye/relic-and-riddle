@@ -6,7 +6,6 @@ broadcast captures, named in its title or subjects, held for the operator, and r
 """
 
 import json
-from pathlib import Path
 
 import pytest
 
@@ -63,19 +62,24 @@ def test_found_films_wait_for_the_operator_then_are_used_or_dropped_for_good(arc
     monkeypatch.setattr(archive_film, "europeana_candidates", lambda q, k: [])
     monkeypatch.setattr(footage, "download", lambda url, provider, dest, **k: dest.write_bytes(b"mp4") or dest)
     monkeypatch.setattr(footage, "probe", lambda p: {"duration": 505.7, "width": 640, "height": 480})
-    monkeypatch.setattr(archive_film.subprocess, "run", lambda cmd, **k: Path(cmd[-1]).write_bytes(b"jpg"))
+    # ffmpeg can finish successfully without producing a still for a very short movie.
+    monkeypatch.setattr(archive_film.subprocess, "run", lambda *args, **kwargs: None)
     topic = {"id": "pompeii", "title": "Pompeii"}
     found = archive_film.find(topic, {"queries": ["Pompeii"], "keywords": ["pompeii"]}, tmp_path)
     assert [r["id"] for r in found["saved"]] == ["PompeiiAndVesuvius", "HugeOnly"] and found["ask"]
     pending = archive_film.pending_list(tmp_path, "pompeii")
     assert len(pending) == 2 and pending[0][1]["license"] == "Public domain"
-    assert archive_film.decide(tmp_path, "pompeii", [2], use=False) == ["Pompeii And Vesuvius"]   # HugeOnly, dropped
+    assert all(not path.with_suffix(".jpg").exists() for path, _ in pending)
+    stamp = archive_film.revision("pompeii", pending)
+    drop = archive_film.choice_tag(stamp, 2, False)
+    assert archive_film.decide(tmp_path, "pompeii", [(2, drop)], use=False) == ["Pompeii And Vesuvius"]
     assert len(archive_film.pending_list(tmp_path, "pompeii")) == 1
     assert not list((tmp_path / "pompeii" / "footage").glob("*.mp4"))          # nothing in use until approved
-    card = archive_film.card(tmp_path, topic, found["ask"], key="7")
-    assert "/footage 7 use 1 2" in card and "/footage N" not in card              # the topic's own number
+    with archive_film.review(tmp_path, topic, found["ask"], "7", False) as (card, choices, _, _):
+        use = next(b["copy_text"]["text"] for row in choices for b in row if b["text"] == "Copy Use 1")
+    assert use.startswith("/footage 7 use 1 @") and "/footage N" not in card
     assert "Waiting for you" in card and "Pompeii And Vesuvius" in card and "prelingerclips@gmail.com" in card
-    assert archive_film.decide(tmp_path, "pompeii", [1], use=True) == ["Pompeii And Vesuvius"]
+    assert archive_film.decide(tmp_path, "pompeii", [(1, use.split()[-1])], use=True) == ["Pompeii And Vesuvius"]
     used = list((tmp_path / "pompeii" / "footage").glob("*.mp4"))
     record = json.loads(used[0].with_suffix(".json").read_text(encoding="utf-8"))
     assert record["provider"] == "archive.org" and "approved by the operator" in record["check_note"]

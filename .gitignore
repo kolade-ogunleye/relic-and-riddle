@@ -104,3 +104,4 @@ assets/**/*.quality.json
 assets/**/*.presentation.json
 assets/**/*.source
 assets/**/.orientation_backup/
+assets/**/.photo-drop-*

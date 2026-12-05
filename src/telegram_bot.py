@@ -27,6 +27,7 @@ from typing import Any, Callable, Dict, List, Optional, Set
 import requests
 
 from .local_time import show as show_time
+from .telegram_images import topic_ref as photo_topic_ref
 from . import config
 from .review_evidence import ReviewEvidence, read_gate, valid_gate
 from .config import (
@@ -72,7 +73,7 @@ LEGACY_ACTIONS_NS = "alert-actions"   # an earlier-chat notice's buttons by "<ch
 # Item actions whose handler says whether it was done (notifications.Outcome); a reply that does not say is not done.
 SAY_THEIR_OUTCOME = {"upd", "rerender", "carredraw", "carspace", "carexpire"}
 PLAIN_TOASTS = {"", "Working", "Request checked", "Request received", "Updated", "Working; you can keep using the bot"}
-PANEL_ACTIONS = {"ccar", "reviewpick", "pickbump", "pickdrop", "cideas", "cpropose", "ccov", "cmusic", "cdisc", "cprop", "cstat", "cimages", "caccounts", "imagepick", "imagehelp", "review", "mkeep", "mnext", "mdel", "mcancel", "mreview", "musicmenu", "mfmenu", "mlibrary", "chelp"}
+PANEL_ACTIONS = {"ccar", "reviewpick", "pickbump", "pickdrop", "cideas", "cpropose", "ccov", "cmusic", "cdisc", "cprop", "cstat", "cimages", "caccounts", "imagepick", "imagehelp", "review", "filmlist", "filmundo", "mkeep", "mnext", "mdel", "mcancel", "mreview", "musicmenu", "mfmenu", "mlibrary", "chelp"}
 # Cards removed before acting (their own Cancel/Skip/Next buttons).
 DELETE_FIRST = {"tskip"}
 # Decision buttons: disabled before acting so a second tap can't repeat the decision.
@@ -2060,6 +2061,15 @@ class TelegramApprovalBot:
         if not self.is_configured():
             return None
         is_file_id = isinstance(media_path_or_file_id, str) and not Path(media_path_or_file_id).is_file()
+        if not is_file_id and cache_key:
+            # The same image was uploaded before: its file id, never the bytes again (TG-G3 review S3: a return to
+            # the same film page re-uploaded its sheet). Only for a key that names the file's own bytes (it ends in
+            # their sha256): a key that names a slot (a run's cover) would show an older upload (TG-G3 review R5).
+            from .credits import sha256_file
+            if cache_key.rpartition(":")[2] == sha256_file(Path(media_path_or_file_id)):
+                cached = self.db.get_cached_telegram_media(cache_key)
+                if cached:
+                    media_path_or_file_id, is_file_id = cached, True
         media_input = {
             "type": "photo",
             "media": media_path_or_file_id if is_file_id else "attach://photo_file",
@@ -6094,7 +6104,8 @@ class TelegramApprovalBot:
                         else:
                             state = wizard.answer(chat_id, user_id, target.partition(':')[2], expected_id=target.partition(':')[0], expected_stage='licence')
                         if state.get('stage') == 'complete':
-                            self.show_navigation_panel(msg_id, 'Image saved. Review the set before use.', [[{'text': '🖼 Review the set', 'callback_data': f"review:{state['topic']}"}], [{'text': '← Topic pictures', 'callback_data': f"imagehelp:{state['topic']}"}], [DONE_BUTTON]])
+                            ref = photo_topic_ref(state['topic'])
+                            self.show_navigation_panel(msg_id, 'Image saved. Review the set before use.', [[{'text': '🖼 Review the set', 'callback_data': f"review:{ref}"}], [{'text': '← Topic pictures', 'callback_data': f"imagehelp:{ref}"}], [DONE_BUTTON]])
                         else:
                             self.show_upload(state)
                     self._answer_callback(cq['id'], 'Updated')
@@ -6373,7 +6384,7 @@ class TelegramApprovalBot:
                     try:
                         state = wizard.answer(chat, user, text)
                         if state['stage'] == 'complete':
-                            self.show_navigation_panel(state['message_id'], 'Image saved. Review the set before use.', [[{'text': 'Review set', 'callback_data': f"review:{state['topic']}"}], [DONE_BUTTON]])
+                            self.show_navigation_panel(state['message_id'], 'Image saved. Review the set before use.', [[{'text': 'Review set', 'callback_data': f"review:{photo_topic_ref(state['topic'])}"}], [DONE_BUTTON]])
                         else:
                             self.show_upload(state)
                     except ValueError as exc:
@@ -6391,7 +6402,7 @@ class TelegramApprovalBot:
                 ref, rights = parse_caption(image_caption.partition(' ')[2])
                 content = self.download_image(image_item)
                 topic_id = add_image(self.db, config.ASSETS_DIR, ref, rights, content, msg.get('from', {}).get('id'))
-                self._upload_reply(msg, f'🖼 Image saved for <code>{html.escape(topic_id)}</code>. The set needs human review.', buttons=[[{'text': 'Review set', 'callback_data': f'review:{ref}'}], [DONE_BUTTON]], record_alert=False, group="studio")
+                self._upload_reply(msg, f'🖼 Image saved for <code>{html.escape(topic_id)}</code>. The set needs human review.', buttons=[[{'text': 'Review set', 'callback_data': f'review:{photo_topic_ref(topic_id)}'}], [DONE_BUTTON]], record_alert=False, group="studio")
             except Exception as exc:
                 message = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
                 self._upload_reply(msg, f'⚠️ Image upload failed: {html.escape(message)}', buttons=[[DONE_BUTTON]], record_alert=False, group="studio")
@@ -6456,30 +6467,43 @@ class TelegramApprovalBot:
                     file_path = file_info.get('file_path')
                     if file_path:
                         from . import config
-                        from .control import _resolve_topic_dir
-                        topic_dir = _resolve_topic_dir(topic_ref, config.ASSETS_DIR, db=self.db)
+                        from . import footage
                         from .telegram_images import topic_for
-                        topic_for(self.db, topic_dir.name)
-                        footage_dir = topic_dir / 'footage'
-                        footage_dir.mkdir(parents=True, exist_ok=True)
-                        dest = footage_dir / 'curated_footage.mp4'
+                        # The topic as the caption names it: its ID (the copied caption carries it, so it stays the
+                        # same topic when the list is renumbered: TG-G3 review), or a number typed from the
+                        # current list. A topic needs no photo set to take a clip.
+                        topic = topic_for(self.db, topic_ref)
+                        footage_dir = Path(config.ASSETS_DIR) / topic['id'] / 'footage'
+                        staging = footage_dir / footage.UPLOADS
+                        staging.mkdir(parents=True, exist_ok=True)
                         content = self.download_image(doc_or_vid)
                         import tempfile, subprocess
-                        with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False, dir=footage_dir) as staged:
+                        with tempfile.NamedTemporaryFile(suffix=".upload", delete=False, dir=staging) as staged:
                             staged.write(content)
                             staged_path = Path(staged.name)
                         try:
                             check = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(staged_path)], capture_output=True, timeout=20)
                             if check.returncode or b"video" not in check.stdout:
                                 raise ValueError("Upload is not a readable video")
-                            staged_path.replace(dest)
+                            cand = {'provider': 'curated', 'title': 'Telegram Curated Clip',
+                                    'artist': rights.get('author') or 'unknown',
+                                    'license': rights.get('licence', 'unverified'),
+                                    'source_url': rights.get('source', ''),
+                                    'license_url': rights.get('licence_url', ''),
+                                    'uploaded_by': f"telegram:{msg.get('from', {}).get('id', '')}"}
+                            status, token = footage.save_upload(footage_dir, staged_path, cand)
                         finally:
                             staged_path.unlink(missing_ok=True)
-                        cand = {'provider': 'curated', 'title': 'Telegram Curated Clip', 'artist': rights.get('author') or 'unknown', 'license': rights.get('licence', 'unverified'), 'source_url': rights.get('source', ''), 'license_url': rights.get('licence_url', ''), 'uploaded_by': f"telegram:{msg.get('from', {}).get('id', '')}"}
-                        (footage_dir / 'curated_footage.json').write_text(json.dumps(cand, indent=2, ensure_ascii=False), encoding='utf-8')
                         missing = [k for k in ('source', 'licence', 'licence_url') if k not in rights]
                         note = '' if not missing else f"\n⚠️ No {', '.join(missing)} given, so the release gate will hold any video using it. Resend with <code>/footage topic | source: URL | licence: CC BY 4.0 | licence_url: URL</code>."
-                        self._upload_reply(msg, f'✅ Video clip received and saved for <b>{html.escape(topic_dir.name)}</b>.{note}', group="studio")
+                        name = f"#{topic['serial']} · {html.escape(topic['title'])}"
+                        said = {"saved": f"✅ Video clip saved for <b>{name}</b>.",
+                                "replaced": f"✅ Video clip saved for <b>{name}</b>. It replaced the topic's earlier clip.",
+                                "unchanged": f"ℹ️ <b>{name}</b> already has this clip with these rights; nothing changed.",
+                                }[status]
+                        undo_cb = f"footundo:{photo_topic_ref(topic['id'])}@{token}"
+                        undo = [[{"text": "↩️ Undo upload", "callback_data": undo_cb}]] if token else None
+                        self._upload_reply(msg, said + note, group="studio", buttons=undo)
                     else:
                         self._upload_reply(msg, "🎞 Telegram didn't hand the clip over (no file path). Send it again.", group="studio")
                 except Exception as exc:

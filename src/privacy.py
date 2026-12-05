@@ -673,12 +673,8 @@ def _source_record(image_path: Path) -> dict | None:
             break
         image_path = Path(sources[0]["path"])
     for credits in (image_path.parent / "credits.json", image_path.parent.parent / "credits.json"):
-        try:
-            from .credits import pool_record
-            records = pool_record(credits).get("images", [])
-        except (OSError, ValueError, AttributeError):
-            continue
-        for record in records:
+        from .credits import pool_images
+        for record in pool_images(credits):
             if record.get("file") == image_path.name:
                 return record
     return None

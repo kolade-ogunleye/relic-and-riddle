@@ -780,23 +780,21 @@ def test_an_undo_kept_inside_its_window_is_honoured_after_the_window(pictures, d
     """R4: a kept Undo survives its window (e.g. the bot restarted before running it): the next tap restores."""
     import time
 
-    from src import control
     directory, handler, _ = pictures
     chat = Chat(db, monkeypatch)
     receipt = chat.type(handler, _copied(pictures) + "2")
     undo = button(receipt, "Undo drop")["callback_data"]
-    real_undo = control.undo_photo_drop
-    # the background run of the kept Undo never happens here (as if the bot restarted first)
-    monkeypatch.setattr(control, "undo_photo_drop",
-                        lambda d, rev, wait=5: "not run" if wait == 60 else real_undo(d, rev))
+    back = _bot_stops_before_its_kept_undo_runs(monkeypatch)   # its background run never happens here
     proc = _hold(directory, tmp_path, 60)
     try:
         assert "Your Undo is kept" in chat.tap(handler, undo)[0]
     finally:
         _release(proc)
+    back()
     real = time.time
     monkeypatch.setattr(time, "time", lambda: real() + 11 * 60)   # the fetch outlasted the window
-    assert "Restored 1 photo" in chat.tap(handler, undo)[0]
+    restarted = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)   # the bot's next process
+    assert "Restored 1 photo" in chat.tap(restarted, undo)[0]
     assert (directory / "tile-2.png").is_file()
 
 
@@ -1242,3 +1240,43 @@ def test_the_fetcher_exits_with_its_own_code_only_when_the_pool_was_busy(db, mon
     monkeypatch.setattr(fetch, "fetch_topic", fetch_topic)
     assert fetch.main() == code
     assert credits.POOL_BUSY_EXIT == 75
+
+
+# ---------------------------------------------------------------------------------------------------- round 4b
+@pytest.mark.parametrize("waiter", ["same process", "after a restart"])
+def test_a_photo_undo_tapped_while_the_topic_is_producing_is_kept_until_the_run_ends(pictures, db, monkeypatch,
+                                                                                    tmp_path, waiter):
+    """P1: the guard refused a photo Undo while a video of the topic was made ("This topic is producing"), so a run
+    longer than the 10-minute window made the Drop permanent, unchosen. It is kept, waits out the run (as film and
+    clip Undos do), then runs hash-checked under the lock, and the outcome is said."""
+    import time
+
+    from src import control
+    monkeypatch.setattr(control, "UNDO_POLL_SECONDS", 0.05)
+    directory = pictures[0]
+    said = []
+    handler = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path, send_photo=lambda *a, **k: True,
+                                   send_message=lambda text, b=None: said.append((text, b or [])))
+    chat = Chat(db, monkeypatch)
+    undo = button(chat.type(handler, _copied(pictures) + "2"), "Undo drop")["callback_data"]
+    now = "2026-12-05T00:00:00Z"
+    with db._conn() as conn:
+        conn.execute("INSERT INTO runs (run_id, topic_id, status, created_at, updated_at) VALUES (?,?,?,?,?)",
+                     ("run_p", "01_topic", "producing", now, now))
+    back = _bot_stops_before_its_kept_undo_runs(monkeypatch) if waiter == "after a restart" else (lambda: None)
+    reply = chat.tap(handler, undo)                     # inside its window, while the run makes the video
+    back()
+    assert "your Undo is kept; you'll be told here when it runs" in reply[0]
+    assert any(b.get("text") == "Open current set" for row in reply[1] for b in row)
+    _later(monkeypatch, 11 * 60)                        # the run outlasts the Undo window
+    if waiter == "after a restart":
+        said = []
+        _restart(db, tmp_path, said)
+    time.sleep(1.0)
+    assert not said and not (directory / "tile-2.png").exists()   # nothing runs while the video is made
+    _run_ends(db)
+    _wait_for(said, seconds=30)
+    assert said and "Restored 1 photo" in said[0][0]
+    assert any(b.get("text") == "Open current set" for row in said[0][1] for b in row)
+    assert [r["file"] for r in credits.load_credits(directory)["images"]].count("tile-2.png") == 1
+    assert (directory / "tile-2.png").is_file() and not list(directory.glob(".photo-drop-*"))

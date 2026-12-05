@@ -163,7 +163,9 @@ def deployer_notice(db: PipelineDatabase) -> Optional[str]:
     return notice
 
 SendPhoto = Callable[[Path, str, Optional[list]], bool]
-UNDO_POLL_SECONDS = 30   # how often a kept film or clip Undo looks whether the topic's run has ended
+PHOTO_UNDO_KEPT_FOR_RUN = ("This topic's video is being made — your Undo is kept; you'll be told here when it "
+                           "runs.")
+UNDO_POLL_SECONDS = 30   # how often a kept photo, film or clip Undo looks whether the topic's run has ended
 from .telegram_ui import HOME
 from .telegram_ui import hourglass  # 🏠 Dashboard, the one home button of every screen (2026-10-25 overhaul)
 from .local_time import show as show_time
@@ -2512,29 +2514,46 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 "as the run ends; you are told here when it is done.")
 
     def wait_photo_undo(topic_dir: Path, revision: str) -> bool:
-        """Run a kept photo Undo as soon as the set is free (hash-checked under the lock as any Undo) and say the
-        outcome in the chat; past its window plus KEPT_UNDO_HOURS it expires instead (K1). False when a waiter
-        for it already runs in this process."""
+        """Run a kept photo Undo once the set is free and no video of the topic is being made (as film and clip
+        Undos wait out a run, TG-G3 review P1), hash-checked under the pool lock as any Undo, inside the topic's
+        image lock a run takes to start; say the outcome in the chat. Past its window plus KEPT_UNDO_HOURS it
+        expires instead (K1). False when a waiter for it already runs in this process."""
+        from contextlib import ExitStack
+
         from .credits import UNDO_KEPT_EXPIRED, kept_photo_undo_deadline
-        if not claim(f"photo:{topic_dir.name}:{revision}"):
+        from .publication_lock import publication_lock
+        key = f"photo:{topic_dir.name}:{revision}"
+        if not claim(key):
             return False
+
+        def attempt() -> str | None:
+            """The outcome, or None while it has to wait (a run, a fetch, a moment's lock)."""
+            with ExitStack() as stack:
+                try:   # held for a moment by a run starting or a photo tap: tried again (never blocks a run start)
+                    stack.enter_context(publication_lock(db.db_path, "topic-images:" + topic_dir.name))
+                except ValueError:
+                    return None
+                expired = clock.time() >= kept_photo_undo_deadline(topic_dir, revision)
+                if producing(topic_dir.name) and not expired:
+                    return None
+                try:
+                    return undo_photo_drop(topic_dir, revision)   # past its cap this only expires it
+                except PoolBusy:
+                    return UNDO_KEPT_EXPIRED if expired else None   # marker and archive go at the next drop or tap
 
         def run_later():
             try:
                 while True:
                     try:
-                        outcome = undo_photo_drop(topic_dir, revision, wait=60)
-                        break
-                    except PoolBusy:
-                        if clock.time() >= kept_photo_undo_deadline(topic_dir, revision):
-                            outcome = UNDO_KEPT_EXPIRED   # its marker and archive go at the next drop or tap
-                            break
+                        outcome = attempt()
                     except Exception as exc:  # noqa: BLE001 - said in the chat, never lost in a thread
                         outcome = f"The kept Undo could not run: {exc}"
+                    if outcome is not None:
                         break
+                    clock.sleep(UNDO_POLL_SECONDS if producing(topic_dir.name) else 1)
             finally:
                 with kept_guard:
-                    kept_now.discard(f"photo:{topic_dir.name}:{revision}")
+                    kept_now.discard(key)
             if send_message:
                 send_message(f"↩️ {html.escape(outcome)}\n<b>{html.escape(set_title(topic_dir))}</b>",
                              [[{"text": "Open current set", "callback_data": f"review:{topic_ref(topic_dir.name)}"}],
@@ -2543,13 +2562,13 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         threading.Thread(target=run_later, name=f"photo-undo-{revision[:8]}", daemon=True).start()
         return True
 
-    def queue_photo_undo(topic_dir: Path, revision: str) -> str:
-        """An Undo tapped inside its window while a fetch or check holds the set: kept, and run as soon as the set is
-        free, with the outcome said in the chat (TG-G3 review R4)."""
+    def queue_photo_undo(topic_dir: Path, revision: str, kept: str = "") -> str:
+        """An Undo tapped inside its window while a fetch or check holds the set, or while a video of the topic is
+        made: kept, and run as soon as both end, with the outcome said in the chat (TG-G3 review R4, P1)."""
         from .credits import UNDO_ALREADY_KEPT, UNDO_QUEUED, request_photo_undo
         if not request_photo_undo(topic_dir, revision):
             return "The Undo window for this drop has ended."
-        return UNDO_QUEUED if wait_photo_undo(topic_dir, revision) else UNDO_ALREADY_KEPT
+        return (kept or UNDO_QUEUED) if wait_photo_undo(topic_dir, revision) else UNDO_ALREADY_KEPT
 
     def film_undo_use(topic: dict, token: str) -> Callable[[], str]:
         from . import archive_film
@@ -3488,7 +3507,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             with kept_guard:
                 waiting = f"photo:{topic_dir.name}:{revision}" in kept_now
             try:
-                msg = UNDO_ALREADY_KEPT if waiting else undo_photo_drop(topic_dir, revision)
+                if waiting:
+                    msg = UNDO_ALREADY_KEPT
+                elif producing(topic_dir.name):   # a run may be reading the photos: kept until it ends (P1)
+                    msg = queue_photo_undo(topic_dir, revision, PHOTO_UNDO_KEPT_FOR_RUN)
+                else:
+                    msg = undo_photo_drop(topic_dir, revision)
             except PoolBusy:
                 msg = queue_photo_undo(topic_dir, revision)
             return msg + f"\n<b>{html.escape(set_title(topic_dir))}</b>", [
@@ -4138,7 +4162,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             from .publication_lock import publication_lock
             with publication_lock(db.db_path, "topic-images:" + directory.name):
                 with db._conn() as conn:
-                    if conn.execute("SELECT 1 FROM runs WHERE topic_id=? AND status='producing'", (directory.name,)).fetchone():
+                    # An Undo is never refused for a run: it is kept and runs when the run ends (TG-G3 review P1)
+                    if command not in {"phundo", "photoundo"} and conn.execute(
+                            "SELECT 1 FROM runs WHERE topic_id=? AND status='producing'", (directory.name,)).fetchone():
                         raise ValueError("This topic is producing; images cannot be changed or approved")
                 return original_handle(command, topic_ref(directory.name) + args[len(ref):])
         return original_handle(command, args)

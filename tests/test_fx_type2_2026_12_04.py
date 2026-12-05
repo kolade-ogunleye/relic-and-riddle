@@ -101,6 +101,25 @@ def test_s1_a_clean_draft_asks_no_edit(monkeypatch, curated_payload):
     assert calls["writer"] == 1 and out["caption_fit"] == {"before": 0, "asked": False, "kept": False, "after": 0}
 
 
+@pytest.mark.parametrize("before_break, kept", [(False, False), (True, True)])
+def test_s1_the_fit_edit_never_brings_a_fresh_caption_break(monkeypatch, curated_payload, before_break, kept):
+    """Lander round 3 (review should-fix 1, QF-150's "fresh" check): the fit edit is refused when the edited sentence
+    carries a caption never-end break it did not carry before (a never-end break ranks above a one-word row); a break
+    the sentence already had does not refuse it."""
+    draft, edit = "Alpha beta gamma. Delta epsilon zeta.", "Alfa beta gamma. Delta epsilon zeta."
+    engine, calls = _engine(monkeypatch, curated_payload, {draft: ["Alpha beta gamma."]}, [draft])
+
+    def problems(pkg):
+        broken = {"Alfa beta gamma."} | ({"Alpha beta gamma."} if before_break else set())
+        return [f"{script_engine.CAPTION_BREAK_PROBLEM}the captions of “{s}” must break at ..."
+                for s in script_engine._split_sentences(pkg.narration_script) if s in broken]
+    monkeypatch.setattr(script_engine, "draft_problems", problems)
+    monkeypatch.setattr(engine, "_revise_surgically", lambda previous, findings, sheet: _draft(curated_payload, edit))
+    out = engine.generate_script({"id": "t1", "title": "T"})
+    assert calls["writer"] == 1 and out["caption_fit"]["kept"] is kept
+    assert out["narration_script"] == (edit if kept else draft)
+
+
 # ---------------------------------------------------------------------------------------------------------- S3
 def test_s3_one_figure_size_over_both_copies_the_deeper_tier():
     from types import SimpleNamespace
@@ -247,3 +266,23 @@ def test_s11_the_cover_disclosure_is_the_two_line_form_on_every_window(window):
     lay.meta["composition"] = {"image_box": window}
     _provenance(Image.new("RGBA", (1080, 1920), (90, 70, 50, 255)), lay)
     assert lay.meta["provenance"]["lines"] == badge_lines() == ["AI ILLUSTRATION", "NOT A PHOTO"]
+
+
+@pytest.mark.parametrize("raises", [False, True])
+def test_s3_the_figure_floors_are_reset_when_the_deck_finishes(monkeypatch, tmp_path, raises):
+    """Lander round 3 (review should-fix 2): the planned floors never outlive the deck on its thread."""
+    from src import multi_format as mf
+
+    def deck(self, *a, **k):
+        mf._render_state.figure_floors = {1: 4}   # as plan_figure_floors leaves them for the deck's own draws
+        if raises:
+            raise RuntimeError("a slide failed")
+        return []
+    monkeypatch.setattr(mf.MultiFormatGenerator, "_carousel_sequence", deck, raising=False)
+    gen = mf.MultiFormatGenerator()
+    if raises:
+        with pytest.raises(RuntimeError):
+            gen.generate_carousel_sequence([], {}, tmp_path)
+    else:
+        assert gen.generate_carousel_sequence([], {}, tmp_path) == []
+    assert mf._render_state.figure_floors == {}

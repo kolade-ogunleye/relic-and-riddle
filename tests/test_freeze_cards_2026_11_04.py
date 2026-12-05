@@ -914,14 +914,18 @@ def test_w2_sahara_fixture_titles():
 
 @pytest.mark.parametrize("field", ["short", "long", "nodate", "longest"])
 def test_w2_richat_myth_breaks(field, richat):
-    """W2: the 16:9 Richat myth sets 'THE RICHAT / STRUCTURE IS / AN IMPACT CRATER' (no line ends on AN) for the
-    short, long and longest fields; the long fact has no line ending on WAS or a stop word."""
+    """W2: the 16:9 Richat myth sets 'THE RICHAT STRUCTURE / IS AN IMPACT CRATER' (no line ends on AN, the name
+    whole) for the short, long and longest fields; the long fact has no line ending on WAS or a stop word.
+    FX-TYPE2 S11, lander ruling 2026-12-04: a proper name stays whole on one row; the myth may set one or two steps
+    smaller within the declared ladder, because a clean break outranks size within the ladder (the retired pin was
+    'THE RICHAT / STRUCTURE IS / AN IMPACT CRATER', the name parted)."""
     m, c = {"short": (RICHAT_MYTH, RICHAT_SHORT), "long": (RICHAT_MYTH, RICHAT_LONG),
             "nodate": (RICHAT_MYTH, RICHAT_LONG_NODATE), "longest": RICHAT_LONGEST}[field]
     plan = richat_myth(richat, c, m, WIDE)
     ml, fl = lines_of(plan, "myth"), lines_of(plan, "fact")
     if field != "longest":
-        assert ml == ["THE RICHAT", "STRUCTURE IS", "AN IMPACT CRATER"], ml
+        assert ml == ["THE RICHAT STRUCTURE", "IS AN IMPACT CRATER"], ml
+        assert plan.meta["anchors"]["myth_px"] >= dc.MYTH_WIDE_MYTH_FLOOR, plan.meta["anchors"]
     assert no_stop_end(ml) and no_stop_end(fl), (ml, fl)
     assert not any(ln.split()[-1] == "WAS" for ln in fl[:-1]), fl
     # round 4 (review: the 16:9 longest fact read 'WHEN SUSPECTED / COESITE WAS IDENTIFIED'): no field splits it
@@ -1160,28 +1164,31 @@ def test_fr1_h6_dissolve_measured_on_the_frame_at_the_spec_time(ground, photos, 
 def test_m10_wide_columns(richat):
     """M10: divider 786, the fact column to 1766; the long field sets its fact in 4 lines at >= 96 with no weak line
     end ('THE IMPACT THEORY / WAS DISPROVED / WHEN SUSPECTED COESITE / WAS IDENTIFIED AS BARITE'; four lines one step
-    smaller beat five with as many weak ends) and the myth at >= 84 (round 4: the 16:9 myth share starts at 0.88, so
-    myth_px(96) = 84); richat_short's myth at >= 84 and fact >= 120; the source drop max(68, round(0.58 P)). The 1969
-    field (RICHAT_LONG, round 4) sets 4 lines at 92: its first line 'IMPACT THEORY DISPROVED' inks 961 px at 96
-    against the 926 column."""
+    smaller beat five with as many weak ends); richat_short's fact >= 120; the source drop max(68, round(0.58 P)). The
+    1969 field (RICHAT_LONG, round 4) sets 4 lines at 92: its first line 'IMPACT THEORY DISPROVED' inks 961 px at 96
+    against the 926 column. The myth size: FX-TYPE2 S11, lander ruling 2026-12-04: a proper name stays whole on one
+    row (THE RICHAT STRUCTURE / IS AN IMPACT CRATER), and the myth may set one or two steps smaller within the
+    declared ladder for it (84 -> 72, 80 -> 68 px), because a clean break outranks size within the ladder; it stays
+    on the ladder, never under MYTH_WIDE_MYTH_FLOOR (was: myth >= 84, round 4's share 0.88 x 96)."""
     assert dc.MYTH_X[True] == (153, 840) and dc.MYTH_MEASURE[True] == (617, 926)
     long_ = richat_myth(richat, RICHAT_LONG_NODATE, size=WIDE)
     a = long_.meta["anchors"]
     assert lines_of(long_, "fact") == ["THE IMPACT THEORY", "WAS DISPROVED", "WHEN SUSPECTED COESITE",
                                        "WAS IDENTIFIED AS BARITE"], lines_of(long_, "fact")
     assert a["px"] >= 96, a["px"]
-    assert a["myth_px"] >= 84, (a["px"], a["myth_px"])
+    assert a["myth_px"] == 72 and a["myth_px"] >= dc.MYTH_WIDE_MYTH_FLOOR, (a["px"], a["myth_px"])
+    assert a["myth_px"] % 2 == 0   # myth_px's even steps
     dated = richat_myth(richat, RICHAT_LONG, size=WIDE)
     assert lines_of(dated, "fact") == ["IMPACT THEORY DISPROVED", "WHEN SUSPECTED COESITE", "WAS IDENTIFIED",
                                        "IN 1969 AS BARITE"], lines_of(dated, "fact")
-    assert dated.meta["anchors"]["px"] == 92 and dated.meta["anchors"]["myth_px"] == 80
+    assert dated.meta["anchors"]["px"] == 92 and dated.meta["anchors"]["myth_px"] == 68 >= dc.MYTH_WIDE_MYTH_FLOOR
     fl = lines_of(long_, "fact")
     assert not any(ln.split()[-1].lower() in dc.WEAK_LINE_END for ln in fl[:-1]), fl
     e = els(long_)
     assert e["divider"].box[0] == 786
     assert e["source"].xy[1] - a["fact_baselines"][-1] >= max(68, round(0.58 * a["px"]))
     short = richat_myth(richat, RICHAT_SHORT, size=WIDE).meta["anchors"]
-    assert short["myth_px"] >= 84 and short["px"] >= 120, short
+    assert short["myth_px"] >= dc.MYTH_WIDE_MYTH_FLOOR and short["px"] >= 120, short
     top, bottom = a["block"]
     assert abs((top + bottom) / 2 - 475) <= 2
 

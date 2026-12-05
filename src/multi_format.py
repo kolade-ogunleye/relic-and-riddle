@@ -4405,6 +4405,17 @@ class MultiFormatGenerator:
     def generate_carousel_sequence(self, scene_images: list[Path], script_payload: dict[str, Any], output_dir: Path,
                                    facebook: bool = False, graphics: list[Path] | None = None,
                                    strict_match: bool = False) -> list[Path]:
+        """The deck (_carousel_sequence). Lander round 3 (FX-TYPE2 review should-fix 2): the stat slides' planned
+        figure floors (_render_state.figure_floors, plan_figure_floors) hold for the whole deck, its collage redraw
+        included, and are reset on this thread when the deck finishes, raised or not, so no later draw inherits them."""
+        try:
+            return self._carousel_sequence(scene_images, script_payload, output_dir, facebook, graphics, strict_match)
+        finally:
+            _render_state.figure_floors = {}
+
+    def _carousel_sequence(self, scene_images: list[Path], script_payload: dict[str, Any], output_dir: Path,
+                           facebook: bool = False, graphics: list[Path] | None = None,
+                           strict_match: bool = False) -> list[Path]:
         """Multi-Template Editorial Carousel (CAROUSEL_SIZE, 1440x1800, 4:5):
         Dynamically routes each slide to one of five editorial layout archetypes
         (Full-Bleed Immersive, Comparative Side-by-Side, Architectural Blueprint, Colossal Stat, Debate).

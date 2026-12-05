@@ -3562,6 +3562,15 @@ class ScriptEngine:
         why = _caption_edit_fault(pkg.narration_script, edited.narration_script, named)
         if not why and blocking_problems(after):
             why = "it brought " + " ".join(blocking_problems(after))[:160]
+        if not why:
+            # lander round 3 (review should-fix 1): as QF-150's "fresh" check, the edit may not bring a caption
+            # never-end break (a fault ranked above the one-word row it removes) into a sentence that had none
+            before = {said(s) for s in _caption_break_sentences(problems)}
+            was = {said(b): said(a) for a, b in zip(old_s, new_s, strict=True) if a != b}
+            fresh = [s for s in _caption_break_sentences([p for p in after if p.startswith(CAPTION_BREAK_PROBLEM)])
+                     if said(s) not in before and was.get(said(s)) not in before]
+            if fresh:
+                why = "it brought a caption break in " + "; ".join(fresh)[:160]
         if why:
             log.warning("Caption fit edit not kept (%s); the draft goes on as it was.", why)
             return pkg, problems

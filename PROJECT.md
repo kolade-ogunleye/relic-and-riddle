@@ -69,6 +69,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/backup_health.py` | Recovery freshness as the pipeline sees it: the backup worker's redacted status receipt, never its spool or keys. |
 | `src/backup_runtime.py` | Durable backup jobs: staging is local, cloud completion requires read-back proof. |
 | `src/backup_snapshot.py` | Portable, encrypted application snapshots and isolated, authenticated restores. |
+| `src/bait_check.py` | Engagement bait and clickbait in the copy we post: one detector for every text, safe removal, the rest to the copy edit (release, 2026-12-05). |
 | `src/band_edge.py` | The one band / plate edge (design-freeze cycle 0 round 7, panel F8 and F17). |
 | `src/beat_images.py` | Per-beat image sourcing, so the picture matches what the narrator is saying. |
 | `src/brand.py` | The channel's colour tokens, in one place (visual overhaul, 2026-10-29). |
@@ -170,6 +171,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/photo_subject.py` | Where is a photograph's subject? A derived subject box, kept as data beside the photograph (design-freeze cycle 6, SUBJECT stream). |
 | `src/picture_coverage.py` | Every narrated line has a planned, honest visual (2026-11-02). |
 | `src/picture_qa.py` | Objective picture checks on a delivered master, for the release gate (QF-10). |
+| `src/platform_copy.py` | Each platform's own caption for one post, derived from the reviewed one; identical texts across platforms are not sent (release, 2026-12-05). |
 | `src/plate_form.py` | The ground text stands on over a photograph: the shipped bands ("base") or the block family ("block"). |
 | `src/policy_watch.py` | Weekly watch for Meta policy changes that affect this channel. |
 | `src/post_schedule.py` | When each kind of post goes out (POST_TIMEZONE, US Eastern by default). |

@@ -648,15 +648,26 @@ def _also_posted(posted: dict[str, Any], copy: dict[str, str]) -> list[str]:
     short = []
     short.append("the title above" if copy.get("short.title") == title else f"title {_one_line(copy.get('short.title'))}")
     description = copy.get("short.description", "")
-    short.append("the caption above" if description == caption
+    changes = _changed_lines(caption, description) if description != caption else ""
+    short.append("the caption above" if description == caption else f"the caption above with {e(changes)}" if changes
                  else f"description {_one_line(description)}")
     short.append("the hashtags as tags" if copy.get("short.tags", "") == tags
                  else f"tags {_one_line(copy.get('short.tags') or 'none')}")
     off = "" if posted.get("shorts") else " (not posted: YouTube Shorts are turned off)"
     # The first item is the one the card keeps when its room is short (_card_text): the YouTube Short when it is
     # posted; while YOUTUBE_SHORTS is off it is not, and goes last.
-    items = ["Facebook Reel: the title and the caption above"]   # the card's title and caption are these (_card_text)
+    # Facebook's text is its own (platform_copy: no two platforms receive identical text), said as its changes
+    fb = copy.get("reel.facebook_caption", caption)
+    label = fb[:-len(caption)].strip() if caption and fb != caption and fb.endswith(caption) else ""
+    fb_changes = (f"“{label}” as its first line" if label and "\n" not in label
+                  else _changed_lines(caption, fb) if fb != caption else "")
+    # the card's title and caption are the Facebook Reel's when its text is the caption (_card_text)
+    items = ["Facebook Reel: the title and the caption above" if fb == caption
+             else f"Facebook Reel: the title above, and the caption above with {e(fb_changes)}" if fb_changes
+             else f"Facebook Reel: the title above, and the text {_one_line(fb)}"]
     items.insert(0 if posted.get("shorts") else 1, f"YouTube Short{off}: " + ", ".join(short))
+    for held in posted.get("copy_held") or []:   # release bait check and caption variation (2026-12-05)
+        items.insert(0, "⚠️ " + e(str(held)))
     if posted.get("carousel_held"):   # QF-65c: its plan cannot make a deck; Approve books it held, never posted
         items.append("Carousel (Instagram and Facebook), its caption and slides: not posted, held when you approve: "
                      + e(str(posted["carousel_held"])))

@@ -31,7 +31,7 @@ from typing import Any
 # card line is refused by check_envelope (the allowlist cannot drift from the card).
 ENVELOPE_FIELDS: dict[str, tuple[str, ...]] = {
     "title": ("reel.title", "short.title"),
-    "caption": ("reel.caption", "short.description"),
+    "caption": ("reel.caption", "reel.facebook_caption", "short.description"),
     "hashtags": ("hashtags", "short.tags"),
     "first_comment": ("reel.first_comment",),
     "youtube_title": ("youtube.title",),
@@ -164,18 +164,25 @@ def envelope_metadata(payload: dict[str, Any], topic: dict[str, Any] | None,
     derived from its media (ai_label.assess_video, QF-65a); without one, the setting alone (META_IS_AI_GENERATED)."""
     from .config import META_IS_AI_GENERATED
     from .publisher import with_disclosure
+    from .bait_check import strip_bait
     final, _ = publishable_hashtags(payload.get("hashtags") or [], hashtag_candidates(topic))
     units = run_units(payload)
+    # Release bait check (2026-12-05): a bait sentence an earlier script, a cached one or an operator's edit still
+    # carries is removed where that is safe (bait_check.strip_bait), so the card shows and Approve posts the same
+    # text; bait that cannot be removed safely holds the post (post_problems, check_envelope).
+
+    def unbait(text: Any) -> str:
+        return strip_bait(str(text or ""))[0]
     return {
         "title": retag(units(payload["title"]), final),
-        "caption": with_disclosure(retag(units(payload["caption"]), final), payload),
+        "caption": with_disclosure(retag(units(unbait(payload["caption"])), final), payload),
         "location": payload.get("location", {}),
         "hashtags": final,
         "meta_topic_categories": payload.get("meta_topic_categories", []),
-        "first_comment": retag(units(payload.get("first_comment", "")), final),
+        "first_comment": retag(units(unbait(payload.get("first_comment", ""))), final),
         "is_ai_generated": bool(ai_label.get("on")) if isinstance(ai_label, dict) else META_IS_AI_GENERATED,
         "youtube_title": retag(units(payload.get("youtube_title", "")), final),
-        "description": (with_disclosure(retag(units(payload.get("description", "")), final), payload)
+        "description": (with_disclosure(retag(units(unbait(payload.get("description", ""))), final), payload)
                         if payload.get("description") else ""),
         "tags": list(payload.get("tags", [])),
     }
@@ -203,13 +210,14 @@ def card_copy(meta: dict[str, Any], youtube: bool = False) -> dict[str, str]:
     reel = reel_fields(meta)
     short = youtube_short_fields(meta)
     out.update({"reel.title": reel["title"], "reel.caption": reel["caption"],
-                "reel.first_comment": reel["first_comment"],
+                "reel.facebook_caption": reel["facebook_caption"], "reel.first_comment": reel["first_comment"],
                 "short.title": short["title"], "short.description": short["description"],
                 "short.tags": ", ".join(short["tags"])})
     return out
 
 
-REEL_CAPTION = "Reel caption (Instagram and Facebook)"
+REEL_CAPTION = "Reel caption (Instagram)"
+FACEBOOK_TEXT = "Facebook Reel text"
 SHORT_DESCRIPTION = "YouTube Short description"
 YOUTUBE_DESCRIPTION = "YouTube description"
 
@@ -223,8 +231,10 @@ def credit_texts(meta: dict[str, Any], youtube: bool = False) -> tuple[dict[str,
     from .publisher import reel_fields, youtube_fields, youtube_short_fields
     if youtube:
         return ({YOUTUBE_DESCRIPTION: youtube_fields(meta)["description"]}, {YOUTUBE_DESCRIPTION: YOUTUBE_DESCRIPTION_MAX})
-    return ({REEL_CAPTION: reel_fields(meta)["caption"], SHORT_DESCRIPTION: youtube_short_fields(meta)["description"]},
-            {REEL_CAPTION: CAPTION_MAX, SHORT_DESCRIPTION: YOUTUBE_DESCRIPTION_MAX})
+    reel = reel_fields(meta)
+    return ({REEL_CAPTION: reel["caption"], FACEBOOK_TEXT: reel["facebook_caption"],
+             SHORT_DESCRIPTION: youtube_short_fields(meta)["description"]},
+            {REEL_CAPTION: CAPTION_MAX, FACEBOOK_TEXT: CAPTION_MAX, SHORT_DESCRIPTION: YOUTUBE_DESCRIPTION_MAX})
 
 
 def payload_credit_texts(payload: dict[str, Any], youtube: bool = False) -> tuple[dict[str, str], dict[str, int]]:
@@ -245,7 +255,9 @@ CAROUSEL_PLATFORMS = ("instagram", "facebook")   # each gets its own carousel re
 def carousel_base(payload: dict[str, Any], final: list[str]) -> str:
     """The carousel's own caption (the Reel caption for a script without one) carrying no hashtag outside `final`:
     the text the carousel post starts from (main.PipelineCoordinator._carousel_post) and the card shows."""
-    return retag(run_units(payload)((payload.get("carousel_caption") or "").strip() or payload.get("caption", "")), final)
+    from .bait_check import strip_bait
+    text = (payload.get("carousel_caption") or "").strip() or payload.get("caption", "")
+    return retag(run_units(payload)(strip_bait(text)[0]), final)
 
 
 def carousel_captions(base: str) -> dict[str, str]:
@@ -341,10 +353,12 @@ def card_record(payload: dict[str, Any], db: Any, run_dir: Path | None = None,
     held = no_real_photo(run_dir) if at_slot and not documentary else None
     if not documentary and (slides or at_slot or payload.get("carousel_caption")):  # a run with a carousel to post
         copy.update(carousel_copy(payload, final, run_dir))
+    held_copy = post_problems(copy, metadata=None if documentary else meta)
     return {"copy": copy, "hashtags": final, "dropped": dropped, "candidates": candidates,
             "documentary": documentary, "shorts": bool(config.YOUTUBE_SHORTS),
             **({"carousel_at_slot": True} if at_slot and not documentary else {}),
             **({"carousel_held": held} if held else {}),
+            **({"copy_held": held_copy} if held_copy else {}),
             "carousel_own": bool((payload.get("carousel_caption") or "").strip()),
             "ai_label": label, "ai_label_photos": ai_label.assess_photos(photos) if photos else None,
             **schedule(db, now=now, window_seconds=window_seconds,
@@ -384,7 +398,45 @@ def carousel_post_base(payload: dict[str, Any], db: Any, run_id: str, topic_id: 
         for label, text in carousel_captions(base).items():
             if shown.get(label) != text:
                 raise ValueError(f"Not posted: the {label} to be posted is not what the review card showed.")
+    held = post_problems(carousel_captions(base))
+    if held:
+        raise ValueError(" ".join(held))
     return base, final
+
+
+# The card labels of the texts a viewer reads (hashtags, tags and alt texts are not prose)
+_PROSE = ("reel.title", "reel.caption", "reel.facebook_caption", "reel.first_comment", "short.title", "short.description",
+          "youtube.title", "youtube.description")
+
+
+def post_problems(copy: dict[str, str], metadata: dict[str, Any] | None = None) -> list[str]:
+    """Why Approve must not post this copy ({card label: exact string}), or []: engagement bait or clickbait still in
+    a text after the safe removal (bait_check; it needs the one edit), or two platforms receiving identical text for
+    one post (platform_copy; `metadata`: the Reel's, whose TikTok cross-post is compared too)."""
+    from .bait_check import ASK, CLICKBAIT, bait_findings
+    from .platform_copy import check_distinct
+    out = []
+    for label, text in copy.items():
+        if label in _PROSE or label.startswith("carousel."):
+            # capitals in a title are a headline's (the cover's lines are drawn so); asks and clickbait are read
+            found = [f for f in bait_findings(text, shouting=not label.endswith("title"))
+                     if label.endswith("title") is False or f.kind in (ASK, CLICKBAIT)]
+            if found:
+                out.append(f"Not posted: engagement bait in the {label} ("
+                           + "; ".join(dict.fromkeys(f"'{f.phrase}' ({f.kind})" for f in found))
+                           + "): edit the text, keeping a genuine question with no ask to comment.")
+    sets = [{"instagram": copy.get("carousel.instagram", ""), "facebook": copy.get("carousel.facebook", "")}]
+    if "reel.caption" in copy:
+        from .publisher import tiktok_fields
+        sets.append({"instagram": copy["reel.caption"], "facebook": copy.get("reel.facebook_caption", ""),
+                     "youtube_short": copy.get("short.description", ""),
+                     **({"tiktok": tiktok_fields(metadata)["caption"]} if metadata else {})})
+    for texts, what in zip(sets, ("carousel", "Reel")[:len(sets)], strict=True):
+        try:
+            check_distinct(texts, what)
+        except ValueError as e:
+            out.append(str(e))
+    return out
 
 
 def check_envelope(metadata: dict[str, Any], record: dict[str, Any] | None, youtube: bool) -> None:
@@ -393,6 +445,9 @@ def check_envelope(metadata: dict[str, Any], record: dict[str, Any] | None, yout
     outside = sorted(set(metadata) - set(ENVELOPE_FIELDS) - set(RECORDED_ONLY))
     if outside:
         raise ValueError(f"Not posted: {', '.join(outside)} is not a publishable field (not on the review card).")
+    held = post_problems(card_copy(metadata, youtube=youtube), metadata=None if youtube else metadata)
+    if held:
+        raise ValueError(" ".join(held))
     if record is None:
         return
     shown = record.get("copy") or {}

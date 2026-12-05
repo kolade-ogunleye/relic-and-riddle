@@ -1,0 +1,240 @@
+"""
+src/platform_copy.py
+====================
+Each platform's own caption for one post (release addition, lander 2026-12-05).
+
+Originality is rewarded and duplicates are demoted on every platform we post to (POSTING-STRATEGY-2026-12-05,
+item 5): the Reel went out with one caption, word for word, as Instagram's caption, Facebook's text and the YouTube
+Short's description. Each platform now receives its own text, derived deterministically from the one reviewed
+caption: the same sentences (facts, hedges, the genuine question, the share line), the same hashtags line, the same
+credit lines and the same AI disclosure, in an order and with an opening line of the platform's own. Nothing is
+written here: no sentence is added that the writer, the fact check or the operator did not already pass, so no fact
+can be invented.
+
+  Instagram       the caption as written: its curiosity line first, shown before "more"
+  Facebook        a label line first (the post's title), then the caption: the peer pattern on Facebook is a label
+                  line, then the backstory (FB-TEXT-POSTS-SPEC-2026-12-05, section 2)
+  YouTube Short   the first body paragraph first (the place and the context, which search reads), then the
+                  curiosity line, then the rest
+  TikTok          the genuine question first, then the curiosity line and the rest (the future cross-post, QF-152)
+
+When a rule does not apply (no title, a one-paragraph caption, no question) or would repeat a text another platform
+already receives, the next rule in that platform's order is used; the caption's limit (credits.CAPTION_MAX) is
+kept. `identical_pairs` and `check_distinct` are the gate on a set of texts: a publish envelope whose platforms
+would receive identical text is not sent.
+
+Topic-agnostic: the rules read the caption's structure (lines, paragraphs, a question mark), never its words.
+"""
+
+from __future__ import annotations
+
+import re
+
+INSTAGRAM, FACEBOOK, YOUTUBE_SHORT, TIKTOK = "instagram", "facebook", "youtube_short", "tiktok"
+PLATFORMS = (INSTAGRAM, FACEBOOK, YOUTUBE_SHORT, TIKTOK)
+NAMES = {INSTAGRAM: "Instagram", FACEBOOK: "Facebook", YOUTUBE_SHORT: "YouTube Short", TIKTOK: "TikTok"}
+
+_HASHTAG_ONLY = re.compile(r"^(?:\s*#\w+)+\s*$")
+_EMOJI = re.compile("[\U0001F300-\U0001FAFF☀-➿][︎️‍\U0001F3FB-\U0001F3FF]*")
+
+
+def _tail_line(line: str) -> bool:
+    """A line that closes every platform's text as it is: hashtags only, a credit line, the AI disclosure."""
+    from .credits import is_attribution_line
+    from .publisher import ILLUSTRATION_DISCLOSURE
+    s = line.strip()
+    return bool(_HASHTAG_ONLY.match(s)) or is_attribution_line(s) or s == ILLUSTRATION_DISCLOSURE
+
+
+def split_caption(caption: str) -> tuple[list[str], str]:
+    """([the body's lines, blank lines kept as ""], the tail: the hashtags, credit and disclosure lines that close
+    the caption, as written). The tail starts at the first tail line after which only tail or blank lines follow."""
+    lines = (caption or "").strip("\n").split("\n")
+    cut = len(lines)
+    for i in range(len(lines) - 1, -1, -1):
+        if not lines[i].strip() or _tail_line(lines[i]):
+            cut = i
+            continue
+        break
+    while cut < len(lines) and not lines[cut].strip():
+        cut += 1
+    body = lines[:cut]
+    while body and not body[-1].strip():
+        body.pop()
+    return body, "\n".join(lines[cut:])
+
+
+def _join(body: list[str], tail: str) -> str:
+    text = re.sub(r"\n{3,}", "\n\n", "\n".join(body).strip("\n"))
+    return (text + ("\n\n" + tail if tail else "")).strip("\n")
+
+
+def _paragraphs(body: list[str]) -> list[list[str]]:
+    out: list[list[str]] = [[]]
+    for line in body:
+        if line.strip():
+            out[-1].append(line)
+        elif out[-1]:
+            out.append([])
+    return [p for p in out if p]
+
+
+def _flatten(paragraphs: list[list[str]]) -> list[str]:
+    body: list[str] = []
+    for p in paragraphs:
+        body += ([""] if body else []) + p
+    return body
+
+
+def _hook_split(body: list[str]) -> tuple[str, list[list[str]]] | None:
+    """(the curiosity line, the paragraphs after it), or None when the caption has nothing after it. A caption written
+    as one line of several sentences: its first sentence is the curiosity line, the others the paragraph after it."""
+    paragraphs = _paragraphs(body)
+    if not paragraphs:
+        return None
+    hook, first_rest = paragraphs[0][0], paragraphs[0][1:]
+    rest = ([first_rest] if first_rest else []) + paragraphs[1:]
+    if not rest:
+        cut = _FIRST_SENTENCE.match(hook)
+        if cut is None:
+            return None
+        hook, rest = cut.group(1).strip(), [[hook[cut.end():].strip()]]
+    return hook, rest
+
+
+# The first sentence of a line that has more after it: ends after . ! ? (a closing quote and decorating emoji kept)
+_FIRST_SENTENCE = re.compile(r"(.+?[.!?][\"'”’)]*(?:\s*" + _EMOJI.pattern + r")*)\s+(?=\S)")
+
+
+def _label_line(body: list[str], tail: str, title: str, caption: str = "") -> str | None:
+    """The title (emoji removed) as a line of its own above the caption, which follows exactly as written."""
+    label = " ".join(_EMOJI.sub("", title or "").split()).strip()
+    if not label or not body:
+        return None
+    first = next((ln for ln in body if ln.strip()), "")
+    if first.strip().casefold().startswith(label.casefold()):
+        return None   # the caption already opens on it
+    return label + "\n\n" + caption.strip("\n") if caption else _join([label, ""] + body, tail)
+
+
+def _body_first(body: list[str], tail: str, title: str) -> str | None:
+    split = _hook_split(body)
+    if split is None:
+        return None
+    hook, rest = split
+    return _join(_flatten(rest[:1] + [[hook]] + rest[1:]), tail)
+
+
+_QUESTION = re.compile(r"(?:^|(?<=[.!?])[\"'”’)]*(?:\s*" + _EMOJI.pattern + r")*\s+)"
+                       r"([^.!?\n]*\?[\"'”’)]*(?:\s*" + _EMOJI.pattern + r")*)(?=\s|$)")
+
+
+def _question_at(paragraphs: list[list[str]]) -> tuple[int, int, int, int] | None:
+    """(paragraph, line, start, end) of the caption's genuine question: its last sentence that ends on a question
+    mark (an emoji may follow it), never the curiosity line itself."""
+    found = None
+    for i, p in enumerate(paragraphs):
+        for j, line in enumerate(p):
+            if (i, j) == (0, 0):
+                continue
+            for m in _QUESTION.finditer(line):
+                if m.group(1).strip():
+                    found = (i, j, m.start(1), m.end(1))
+    return found
+
+
+def _question_first(body: list[str], tail: str, title: str) -> str | None:
+    paragraphs = _paragraphs(body)
+    at = _question_at(paragraphs)
+    if at is None:
+        return None
+    i, j, a, b = at
+    line = paragraphs[i][j]
+    question = line[a:b].strip()
+    left = " ".join((line[:a] + " " + line[b:]).split())
+    rest = [[(left if (n, k) == (i, j) else ln) for k, ln in enumerate(p) if (n, k) != (i, j) or left]
+            for n, p in enumerate(paragraphs)]
+    return _join(_flatten([[question]] + [p for p in rest if p]), tail)
+
+
+def _hook_last(body: list[str], tail: str, title: str) -> str | None:
+    """The curiosity line moved to close the body, before its last paragraph (the share line or the question)."""
+    split = _hook_split(body)
+    if split is None:
+        return None
+    hook, rest = split
+    return _join(_flatten(rest[:-1] + [[hook]] + rest[-1:]), tail) if len(rest) > 1 else None
+
+
+def _title_lead(body: list[str], tail: str, title: str) -> str | None:
+    """The title leading the first line ("<title>: <curiosity line>"), TikTok's last resort before the label line."""
+    label = " ".join(_EMOJI.sub("", title or "").split()).strip().rstrip(":")
+    first = next((n for n, ln in enumerate(body) if ln.strip()), None)
+    if not label or first is None or body[first].strip().casefold().startswith(label.casefold()):
+        return None
+    return _join(body[:first] + [f"{label}: {body[first].strip()}"] + body[first + 1:], tail)
+
+
+def _label_last(body: list[str], tail: str, title: str) -> str | None:
+    """The title as a closing line of the body, before the hashtags and credits: the last resort of a one-sentence
+    caption."""
+    label = " ".join(_EMOJI.sub("", title or "").split()).strip()
+    if not label or not any(ln.strip() for ln in body):
+        return None
+    return _join(body + ["", label], tail)
+
+
+_RULES = {
+    FACEBOOK: (_label_line, _body_first, _question_first, _hook_last),
+    YOUTUBE_SHORT: (_body_first, _question_first, _hook_last, _title_lead, _label_last, _label_line),
+    TIKTOK: (_question_first, _hook_last, _body_first, _title_lead, _label_last, _label_line),
+}
+
+
+def platform_captions(caption: str, title: str = "") -> dict[str, str]:
+    """{platform: the text it receives} for one post (PLATFORMS), deterministic. Instagram's is the caption as
+    written; each other platform takes the first of its rules (_RULES) that applies, keeps the caption's limit and
+    gives a text no platform before it receives. When none does, it takes the caption as written, and
+    check_distinct refuses the set."""
+    from .credits import CAPTION_MAX
+    caption = caption or ""
+    body, tail = split_caption(caption)
+    out = {INSTAGRAM: caption}
+    for platform, rules in _RULES.items():
+        chosen = caption
+        for rule in rules:
+            text = rule(body, tail, title, caption) if rule is _label_line else rule(body, tail, title)
+            if text and text not in out.values() and (len(text) <= CAPTION_MAX or len(text) <= len(caption)):
+                chosen = text
+                break
+        out[platform] = chosen
+    return out
+
+
+def facebook_grid_caption(text: str) -> str:
+    """A carousel caption in Facebook's own order, for a grid post whose text would otherwise be Instagram's word for
+    word: the body first, else the question first, else the curiosity line last; `text` itself when no rule applies
+    (check_distinct then refuses the set)."""
+    body, tail = split_caption(text)
+    for rule in (_body_first, _question_first, _hook_last):
+        out = rule(body, tail, "")
+        if out and out.strip() != (text or "").strip():
+            return out
+    return text
+
+
+def identical_pairs(texts: dict[str, str]) -> list[tuple[str, str]]:
+    """Each pair of platforms whose texts are identical (after outer whitespace), in PLATFORMS order; empty texts
+    (a platform not posted) are not compared."""
+    keys = [k for k in texts if (texts[k] or "").strip()]
+    return [(a, b) for n, a in enumerate(keys) for b in keys[n + 1:] if texts[a].strip() == texts[b].strip()]
+
+
+def check_distinct(texts: dict[str, str], what: str = "post") -> None:
+    """Raises ValueError when two platforms would receive identical text for one post (duplicates are demoted on
+    every platform)."""
+    pairs = identical_pairs(texts)
+    if pairs:
+        said = ", ".join(f"{NAMES.get(a, a)} and {NAMES.get(b, b)}" for a, b in pairs)
+        raise ValueError(f"Not posted: {said} would receive identical text for this {what}; each platform gets its "
+                         "own caption. Edit the caption so it has a title or more than one paragraph.")

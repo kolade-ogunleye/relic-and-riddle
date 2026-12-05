@@ -147,3 +147,18 @@ def test_land_is_never_removed_from_a_map():
     # round 3 (lander ruling): nothing that drops or hides land remains
     for gone in ("edge_sliver", "edge_fragments", "edge_hide_alpha", "EDGE_HIDE_FADE"):
         assert not hasattr(graphics, gone), gone
+
+
+def test_a_base_name_is_refused_on_a_fragment_only_where_the_resting_view_shows_it():
+    # round 4 (review R4): CYPRUS stays named through the opening, where Cyprus is whole, and off the cut third at rest
+    frag = [graphics.geo.map_geometry.polygon([_rect(-400, 300, 20, 360)])]
+    rest = (0.0, 0.0, 1080.0, 1920.0)
+    assert graphics.fragment_refuses((0, 320, 80, 350), frag, rest)
+    assert not graphics.fragment_refuses((-300, 320, -200, 350), frag, rest)    # off the resting view: kept
+
+
+def test_only_admin0_countries_are_recorded_as_withheld():
+    # round 4 (review R5): the 1:10m sub-entities with no 1:50m row carry no type
+    assert graphics.admin0_nameable({"display": "Cyprus", "type": "Sovereign country", "label_rank": 5})
+    assert not graphics.admin0_nameable({"display": "Akrotiri Sovereign Base Area", "type": "", "label_rank": 6})
+    assert not graphics.admin0_nameable({"display": "Siachen", "type": "Indeterminate", "label_rank": 5})

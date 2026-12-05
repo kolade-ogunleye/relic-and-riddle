@@ -92,3 +92,23 @@ Round-1 claims re-checked on the final tree:
 - Amber 9:16: 73 px from the round-1 final (FINLAND named, ESTONIA tracked); Amber 16:9: 179 px.
 - LEBANON to the plate: 32 px.
 - Cyprus: drawn as cropped (9,405 land px in x 0-200, y 200-420); CYPRUS recorded as withheld.
+
+## Round 4 (review MERGE-AFTER-FIXES)
+
+- **F07 route.** The plate's reach from the legs is no longer a filter or a ranking key; both changed layouts and
+  cost stop names. After the layout, a chosen name moves to its best place whose held plate clears the legs by its
+  whole reach, but only where that costs nothing. The new place must be:
+  - no nearer a leader;
+  - no vaguer;
+  - clear of the furniture, of every other name and of stacking;
+  - with its plate inside the box.
+
+  Otherwise the name stays. The neighbours keep `ROUTE_NAME_NB_AIR` off a stop's ink, as base; the home's name keeps
+  it off the plate as drawn.
+- **Own-lakes rule for base names.** It now checks the name's ink only, not its measure's ring: with the ring, the
+  Egypt route's ISRAEL lost its base place and the far IRAQ was named.
+- **Amber route, 9:16 (plated):** plate to arc 33.0 / 36.0 px; RUSSIA sits above the arc, clear of both plates.
+- **Amber route, 16:9 (bare, as base):** ink to arc 36.0 / 42.0 px, the same as base. One treatment across ratios no
+  longer holds: it was a by-product in round 1.
+- **R4:** a base name is refused on a fragment only where its box meets the resting view (`fragment_refuses`).
+- **R5:** only admin-0 countries are recorded as withheld (`admin0_nameable`).

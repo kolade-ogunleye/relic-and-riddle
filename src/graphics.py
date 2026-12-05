@@ -2226,8 +2226,8 @@ def relief_base(lat0: float, lon0: float, bw: int, bh: int, kx: float, coslat: f
     home_np = np.asarray(home_m) if home is not None else None
     placed: list[tuple[float, float, float, float]] = list(reserved)  # e.g. the pin and place label
     # FX-MAPS2 (F08: FINLAND set over Saimaa's lakes on the Amber 9:16 base, 3.20:1 delivered, so withheld while 16:9
-    # named it): a name's ink and its measure's ring stand on its country's land, never over its own lakes
-    hole_pad = ground_reach(ctx.frame_width) * bpp if ctx is not None and ctx.frame_width else 0.0
+    # named it): a name's ink stands on its country's land, never over its own lakes; round 4 (review F07: with its
+    # measure's ring as well, the Egypt route's ISRAEL lost its base place and the far IRAQ was named): the ink only
     for c in sorted(visible, key=lambda c: (c["label_rank"], -c["size"])):
         # Areas of indeterminate status (e.g. Siachen Glacier) are not countries and stay unnamed.
         if (c is home and not name_home) or not c["label_at"] or c["label_rank"] > 5 or c.get("type") == "Indeterminate":
@@ -2264,10 +2264,10 @@ def relief_base(lat0: float, lon0: float, bw: int, bh: int, kx: float, coslat: f
                 continue
             if c is not home and name_on_mask(home_np, (l, t, r, b)):
                 continue
-            if box_on_holes(rings, (l, t, r, b), hole_pad, bpp):
+            if box_on_holes(rings, (l, t, r, b), 0.0, bpp):
                 continue
-            if box_on_shapes((l, t, r, b), frag_shapes):
-                continue    # FX-MAPS2 round 3: never on a fragment the resting frame's edge cuts
+            if fragment_refuses((l, t, r, b), frag_shapes, final_view):
+                continue    # FX-MAPS2 round 3/4: never on a fragment where the resting frame shows the name
             if _place_name(c, name, font, (x, y), (l, t, r, b), bw, bh, label_bottom_fraction, final_view, final_safe,
                            placed, transient, draw, rings=rings):
                 if named is not None:
@@ -4230,6 +4230,19 @@ def box_on_shapes(box: Box, shapes: Sequence[Any]) -> bool:
     return any(sh.intersects(b_) for sh in shapes)
 
 
+def fragment_refuses(box: Box, shapes: Sequence[Any], final_view: Box) -> bool:
+    """FX-MAPS2 round 3/4 (review R4: CYPRUS was withheld through the whole Damascus 9:16 opening, where Cyprus is
+    whole): a base name's place is refused on a fragment the resting view cuts only where the name's box also meets
+    that view (where the resting frame would show it on the fragment)."""
+    return box_on_shapes(box, shapes) and box_on_shapes(box, [geo.map_geometry.box(*final_view)])
+
+
+def admin0_nameable(c: geo.Country) -> bool:
+    """FX-MAPS2 round 4 (review R5): an admin-0 country a map names (the 1:50m join sets its type; a 1:10m entity
+    with no 1:50m row, Akrotiri, Dhekelia, the UN buffer zone, has none), as neighbours_in_view names them."""
+    return bool(c.get("type")) and c.get("type") != "Indeterminate" and int(c.get("label_rank", 99)) <= 6
+
+
 def fragment_parts(to_frame: Callable[[float, float], tuple[float, float]], width: float, height: float,
                    polys: Sequence[tuple[geo.Country, list[geo.Ring]]]) -> set[int]:
     """FX-MAPS2 round 3: the indices of `polys` (_view_polygons of this frame) on a landmass the frame's edge cuts
@@ -4249,7 +4262,7 @@ def fragment_only_names(to_frame: Callable[[float, float], tuple[float, float]],
     whole: set[str] = set()
     for m, (c, _poly) in enumerate(polys):
         nm = str(c.get("display") or "").upper()
-        if nm and c.get("type") != "Indeterminate" and c.get("label_rank", 99) <= 6:   # as neighbours_in_view names
+        if nm and admin0_nameable(c):
             (on_frag if m in frag else whole).add(nm)
     return on_frag - whole
 
@@ -16227,15 +16240,22 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
                                size_drop, lead, round(dist / 12) if lead else 0, pref, slide, max_lines, tier), specs,
                               boxes, u, lead, hero, plate_reach))
         if not found:
-            return {"specs": [], "boxes": np.zeros((0, 3, 4)), "union": [], "lead": [], "vague": [], "hero": []}
+            return {"specs": [], "boxes": np.zeros((0, 3, 4)), "union": [], "lead": [], "vague": [], "hero": [],
+                    "arc_clear": [], "reach": []}
         arr = np.full((len(found), max(len(f[2]) for f in found), 4), np.nan)   # fit_lines may keep more lines
         for i, f in enumerate(found):
             arr[i, :len(f[2])] = f[2]
-        ok = route_names_clear(arr, [f[6] for f in found], fixed[:len(pts)], fixed[len(pts):], 8)
+        ok = boxes_clear(arr, fixed, 8)
+        # FX-MAPS2 round 4 (review F07: as a filter, and as a ranking key, the plate's reach changed the layouts and
+        # cost stop names on the 'five' and 'corners' routes): each place says whether its held plate clears the
+        # legs by its whole reach (route_names_clear); place_names moves a chosen name to such a place only where
+        # that costs nothing (arc_clear_swap)
+        pref = route_names_clear(arr, [f[6] for f in found], fixed[:len(pts)], fixed[len(pts):], 8)
         order = sorted((i for i in range(len(found)) if ok[i]), key=lambda i: found[i][0])
         return {"specs": [found[i][1] for i in order], "boxes": arr[order], "union": [found[i][3] for i in order],
                 "lead": [found[i][4] for i in order], "vague": [found[i][0][0] for i in order],
-                "hero": [found[i][5] for i in order]}
+                "hero": [found[i][5] for i in order], "arc_clear": [bool(pref[i]) for i in order],
+                "reach": [float(found[i][6]) for i in order]}
     places = [name_places(k, x, y, p["label"]) for k, ((x, y), p) in enumerate(zip(pts, located))]
     stop_r = [ROUTE_STOP_R for _k in range(len(pts))]   # round 6: the destination is the same dot
     for k, ((x, y), p) in enumerate(zip(pts, located)):
@@ -16308,6 +16328,30 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
                         [int(h) for h in hits]
                     orders += [(rest_, i) for i in picks]
         got, vague, stacked = best
+        got = dict(got)
+        # FX-MAPS2 round 4 (review F07; KHOLAT SYAKHL's plate touched the arc on 9:16): a name whose held plate meets
+        # a leg moves to its best place whose plate clears the legs by its whole reach, where that place is as near
+        # (no leader where it had none), as clear (not vaguer, not the hero's last resort unless it was), free of the
+        # furniture, of every other chosen name (ROUTE_NAME_AIR) and of stacking, its held plate inside the box;
+        # else it stays: no name is lost
+        for k in sorted(got):
+            i = got[k]
+            if places[k]["arc_clear"][i]:
+                continue
+            others = [tuple(b) for m, j in got.items() if m != k for b in places[m]["boxes"][j]
+                      if not np.isnan(b[0])]
+            others_u = [tuple(unions[m][j]) for m, j in got.items() if m != k]
+            cand = free[k] & boxes_clear(places[k]["boxes"], others, ROUTE_NAME_AIR) & stacks_clear(unions[k], others_u)
+            for j in np.flatnonzero(cand):
+                j = int(j)
+                u_, r_ = places[k]["union"][j], places[k]["reach"][j]
+                inside = all(bx[0] <= u_[0] - r_ and u_[2] + r_ <= bx[2] and bx[1] <= u_[1] - r_ and u_[3] + r_ <= bx[3]
+                             for bx in ((sx0, sy0, sx1, sy1), get_text_box(width, height)))
+                if (inside and places[k]["arc_clear"][j] and places[k]["lead"][j] <= places[k]["lead"][i]
+                        and places[k]["vague"][j] <= places[k]["vague"][i]
+                        and places[k]["hero"][j] == places[k]["hero"][i]):
+                    got[k] = j
+                    break
         specs = [(f"stop{k}", sp) for k in sorted(got) for sp in places[k]["specs"][got[k]]]
         leaders = [route_leader((x, y), places[k]["union"][got[k]], stop_r[k] + 3)
                    if k in got and places[k]["lead"][got[k]] else None for k, (x, y) in enumerate(pts)]
@@ -16441,11 +16485,9 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     # round 16 (review: the Vietnam route's THAILAND sat 6 px under HUE IMPERIAL CITY, VIETNAM under Hanoi's name,
     # and the stop read as Thailand's): every country's name keeps ROUTE_NAME_NB_AIR off a stop's name
     nb_air = ROUTE_NAME_NB_AIR * min(width, height) / 1080
-    # FX-MAPS2 (F07): a stop's name counted with its held plate's whole reach (held_plate_reach), as drawn
-    words = tuple((b[0] * scale - a_ * scale, b[1] * scale - a_ * scale, b[2] * scale + a_ * scale,
-                   b[3] * scale + a_ * scale)
-                  for b, a_ in [(sp[4], nb_air + held_plate_reach(sp[2].size, width)) for _, sp in plates]
-                  + [(_leader_box(ld), nb_air) for ld in leaders if ld])
+    words = tuple((b[0] * scale - nb_air * scale, b[1] * scale - nb_air * scale, b[2] * scale + nb_air * scale,
+                   b[3] * scale + nb_air * scale)
+                  for b in [sp[4] for _, sp in plates] + [_leader_box(ld) for ld in leaders if ld])
     # round 4: the destination's country as the figure; round 15 (coordinator directive 1): the entity whose ground
     # holds the destination (geo.site_home), never a name looked up
     home = geo.site_home(float(located[-1]["lon"]), float(located[-1]["lat"]),
@@ -16563,9 +16605,11 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     # and the neighbours in view the base left unnamed (close_neighbours), two in all where there is room
     taken_r = (route_words + list(fixed) + [w_.box for w_ in wl] + ([gbox] if gbox else [])
                + (list(blay["boxes"]) if blay else [])
-               # round 16: ROUTE_NAME_NB_AIR off a stop's name; FX-MAPS2 (F07: RUSSIA squeezed between the 9:16
-               # plates): off its held plate's whole reach, as drawn
-               + [_grow(sp[4], nb_air + held_plate_reach(sp[2].size, width)) for _, sp in plates])
+               + [_grow(sp[4], nb_air) for _, sp in plates])     # round 16: ROUTE_NAME_NB_AIR off a stop's name
+    # FX-MAPS2 (F07: RUSSIA squeezed between the 9:16 plates): the home's name keeps ROUTE_NAME_NB_AIR off a stop's
+    # held plate as drawn (its whole reach); round 4 (review F07: the Egypt route lost ISRAEL and named IRAQ when the
+    # neighbours kept it too): the neighbours keep it off the name's ink, as base
+    taken_home = taken_r + [_grow(sp[4], nb_air + held_plate_reach(sp[2].size, width)) for _, sp in plates]
     r_cname = None
     if home is not None and str(home["display"]) not in named:
         import cv2
@@ -16577,13 +16621,13 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
             rings_r.allow = name_ground_mask(home, from_frame, width, height)
         far = (-1e5, -1e5, -1e5 + 1, -1e5 + 1)
         r_text = str(home["display"]).upper()
-        spot_r = country_spot(r_text, rings_r, home_r, land_f, far[:2], far, taken_r, [], width, height, ids=ids_r)
+        spot_r = country_spot(r_text, rings_r, home_r, land_f, far[:2], far, taken_home, [], width, height, ids=ids_r)
         r_offground = False
         if spot_r is None:
             # freeze cycle 8 (maps16; c7 B5 and lander ruling R3 for routes): a home name with no place in its own
             # ground nor on open water beside it (Andorra, San Marino) is set off its ground over the land round it,
             # at the outside name's size, with its leader to its territory, as a locator sets it
-            off = country_outside_place(r_text, home_r, far[:2], taken_r, width, height, None, land_f, None, ids_r,
+            off = country_outside_place(r_text, home_r, far[:2], taken_home, width, height, None, land_f, None, ids_r,
                                         over_land=True)
             if off is not None:
                 spot_r, r_offground = CountrySpot(off[0], off[1], map_floored(COUNTRY_OUT_PX * (
@@ -16591,7 +16635,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
                 log.info("Route: the home's name %r has no place in its ground nor on open water; set off its ground "
                          "over the land beside it, with its leader (R3).", r_text)
         if spot_r is not None:
-            r_cname = country_name(rest, r_text, spot_r, rings_r, home_r, land_f, far[:2], far, taken_r, [], width,
+            r_cname = country_name(rest, r_text, spot_r, rings_r, home_r, land_f, far[:2], far, taken_home, [], width,
                                    height, ids_r)
             if r_cname is not None and r_offground:
                 r_cname = dataclasses.replace(r_cname, offground=True, fill=offground_fill())

@@ -1,0 +1,110 @@
+{
+ "beat": 2,
+ "before": {
+  "seconds": 3.533,
+  "as_shipped": "trimmed, no retime",
+  "plate_fully_on_s": 0.583,
+  "scale_figures_on_s": 0.333,
+  "fit_now": {
+   "settle_s": 3.2,
+   "seconds": 3.533,
+   "late_chars": 11,
+   "decision": "short",
+   "speed": 2.0,
+   "reading_end_s": 4.468,
+   "hold_s": 1.933,
+   "short_s": 0.935
+  }
+ },
+ "after": {
+  "seconds": 4.477,
+  "settle_s": 3.2,
+  "late_chars": 11,
+  "decision": "retimed",
+  "speed": 1.99,
+  "reading_end_s": 4.474,
+  "hold_s": 2.869,
+  "short_s": 0.0,
+  "plate_fully_on_s": 2.994,
+  "scale_figures_on_s": 2.869
+ },
+ "planner_moves": [
+  {
+   "beat": 2,
+   "clip": "graphic_map.mp4",
+   "cut": "later",
+   "seconds": 0.944,
+   "short_s": 0.935
+  }
+ ],
+ "record": {
+  "kind": "map",
+  "settle_s": 3.2,
+  "items": [
+   {
+    "name": "place",
+    "text": "OUADANE",
+    "start": 2.7,
+    "land": 2.95,
+    "ambient": false
+   },
+   {
+    "name": "region",
+    "text": "ADRAR PLATEAU, MAURITANIA",
+    "start": 2.7,
+    "land": 2.95,
+    "ambient": false
+   },
+   {
+    "name": "country",
+    "text": "MAURITANIA",
+    "start": 2.7,
+    "land": 2.95,
+    "ambient": false
+   },
+   {
+    "name": "scale",
+    "text": "200 KM",
+    "start": 3.05,
+    "land": 3.2,
+    "ambient": false
+   },
+   {
+    "name": "scale_secondary",
+    "text": "60 MI",
+    "start": 3.05,
+    "land": 3.2,
+    "ambient": false
+   },
+   {
+    "name": "neighbour_MALI",
+    "text": "M A L I",
+    "start": 2.0,
+    "land": 2.4,
+    "ambient": true
+   },
+   {
+    "name": "neighbour_SENEGAL",
+    "text": "SENEGAL",
+    "start": 2.0,
+    "land": 2.4,
+    "ambient": true
+   },
+   {
+    "name": "neighbour_ALGERIA",
+    "text": "ALGERIA",
+    "start": 2.0,
+    "land": 2.4,
+    "ambient": true
+   },
+   {
+    "name": "neighbour_MOROCCO",
+    "text": "MOROCCO",
+    "start": 2.0,
+    "land": 2.4,
+    "ambient": true
+   }
+  ],
+  "late_chars": 11
+ }
+}

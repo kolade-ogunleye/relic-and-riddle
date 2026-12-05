@@ -123,3 +123,29 @@ def test_an_island_of_several_parts_is_judged_as_one_landmass():
     # a large landmass the edge cuts keeps every part, the cut one too
     mainland = _rect(-3000, -3000, 40, 3000)
     assert graphics.edge_fragments([mainland, _rect(40, 100, 60, 120), None], FRAME) == set()
+
+
+def _views(n=10):
+    # a camera narrowing on the frame's centre: the opening view 3x the resting one
+    out = []
+    for i in range(n):
+        f = 3.0 - 2.0 * i / (n - 1)
+        out.append((540 - 540 * f, 960 - 960 * f, 540 + 540 * f, 960 + 960 * f))
+    return out
+
+
+def test_a_landmass_whole_on_the_opening_frames_is_never_hidden_there():
+    # FX-MAPS2 round 2 (review R1: Cyprus, whole on the Damascus 9:16 opening, was sea there): an island the resting
+    # frame cuts to a fragment is hidden only on the frames that cut it so, shown on the others
+    views = _views()
+    island = graphics.geo.map_geometry.polygon([_rect(-300, 300, 60, 500)])
+    alpha = graphics.edge_hide_alpha([island], views, 2.0, 2)
+    assert alpha[0] == 0.0 and alpha[-1] == 1.0
+    whole_on = [i for i, r in enumerate(views) if r[0] <= -300 and r[1] <= 300]
+    assert whole_on and all(alpha[i] == 0.0 for i in whole_on)   # whole on screen: drawn, never sea
+
+
+def test_an_islet_cut_on_every_frame_is_hidden_on_every_frame():
+    views = [(0.0, 0.0, 1080.0, 1920.0)] * 5
+    islet = graphics.geo.map_geometry.polygon([_rect(-20, 1030, 12, 1048)])
+    assert graphics.edge_hide_alpha([islet], views, 2.0, 1) == [1.0] * 5

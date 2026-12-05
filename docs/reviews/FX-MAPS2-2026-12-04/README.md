@@ -62,3 +62,23 @@ distance transform.
 - A name whose tracked form finds no room still falls back to normal spacing (FINLAND on Amber 9:16, MOROCCO on
   Richat 9:16, the Damascus 9:16 neighbours): withholding it would cost the name. Left open.
 - Kaliningrad: see above (the brief's item is wrong on inspection: not an island fragment).
+
+## Round 2 (review R1: land turned to sea on the opening frames)
+
+The base is every frame of the travel, so a landmass left out because the resting view cuts it was sea on the
+opening frames too. The locator now draws the full base, plus a copy of the base without the landmasses the resting
+view cuts. On each frame, a landmass is hidden only where that frame's view cuts it to a fragment
+(`edge_hide_alpha`: 0 while it shows as more than a fragment, then fading to 1 over `EDGE_HIDE_FADE` 0.3 s). Its
+base names follow the same rule. Each hidden landmass and each of its names is recorded (`EDGE_RULE`). The route
+keeps the outright drop, because its view does not travel.
+
+Land turned to sea against the base tree (4426896d), on frames of the same render:
+
+| Case | f000 | f030 | f045 | f179 (rest) |
+| --- | --- | --- | --- | --- |
+| Damascus 9:16 | 0 px | 0 px | 0 px | 9,408 px (the cut third of Cyprus, hidden from 1.7 s, recorded) |
+| Greek fire 9:16 | 0 px | 0 px | 0 px | 608 px (the Cyprus and Greek-island slivers at the edges, hidden from 1.8 s / 2.0 s, recorded) |
+| Richat 9:16 | - | - | - | the Cape Verde islet cut at the left edge: 0 lit rows on column 0 (hidden from 2.1 s) |
+
+Evidence: R1_damascus_916_frames_before_after.jpg and R1_greekfire_916_frames_before_after.jpg (frames 0, 30, 45
+and 179, before | after, half size).

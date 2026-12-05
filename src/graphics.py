@@ -28,7 +28,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 from PIL.ImageFont import FreeTypeFont
 
 from . import brand_system as _bs   # maptokens c8: the map roles' ladders (map_steps, map_floor_px)
@@ -1977,6 +1977,7 @@ def relief_base(lat0: float, lon0: float, bw: int, bh: int, kx: float, coslat: f
                 transient: list[dict[str, Any]] | None = None, name_px: int = 66,
                 skip: frozenset[str] | set[str] = frozenset(), name_home: bool = False,
                 named: list[str] | None = None, polar: "PolarProjection | None" = None,
+                edge_out: "list[EdgeGroup] | None" = None, edge_drop: bool = True,
                 named_boxes: list[tuple[str, tuple[float, float, float, float]]] | None = None,
                 defer_loops: list["DeferredLoop"] | None = None, defer_px2: float = 0.0,
                 keep: frozenset[int] = frozenset()) -> Image.Image:
@@ -2035,10 +2036,17 @@ def relief_base(lat0: float, lon0: float, bw: int, bh: int, kx: float, coslat: f
             at_ += len(poly)
         else:
             drawn_all.append([[project(x, y) for x, y in r] for r in poly])
-    # FX-MAPS2: a landmass the resting frame's edge cuts to a fragment is not drawn (edge_fragments)
-    drop_ = edge_fragments([None if any(geo.seam_edges_of(poly[0])) else d[0]
-                            for (_c, poly), d in zip(polys, drawn_all, strict=True)],
-                           final_view, EDGE_TOUCH_PX * bpp)
+    # FX-MAPS2: a landmass the resting frame's edge cuts to a fragment (edge_groups) is not drawn where `edge_drop`;
+    # round 2 (review R1: the base is every frame of the travel, and Cyprus, whole on the opening frames, was sea
+    # there): the locator draws it (edge_drop False), is told the groups (`edge_out`), and hides each only on the
+    # frames whose view cuts it to a fragment (_render_map, edge_hide_alpha)
+    groups_ = edge_groups([None if any(geo.seam_edges_of(poly[0])) else d[0]
+                           for (_c, poly), d in zip(polys, drawn_all, strict=True)],
+                          final_view, EDGE_TOUCH_PX * bpp)
+    if edge_out is not None:
+        edge_out.extend(dataclasses.replace(g_, names=frozenset(str(polys[m][0].get("display") or "").upper()
+                                                                 for m in g_.parts) - {""}) for g_ in groups_)
+    drop_ = {m for g_ in groups_ for m in g_.parts} if edge_drop else set()
     for n_, ((c, poly), drawn_poly) in enumerate(zip(polys, drawn_all, strict=True)):
         if n_ in drop_:
             continue
@@ -4208,9 +4216,71 @@ def edge_sliver(ring: Sequence[tuple[float, float]], rect: Box, touch: float = 0
 def edge_fragments(rings: Sequence[Sequence[tuple[float, float]] | None], rect: Box,
                    touch: float = 0.0) -> set[int]:
     """The indices of the land parts (outer rings, px; None: not judged, a seam's cut) to leave out as fragments the
-    frame `rect` cuts, judged per landmass (edge_sliver's rule on the parts within 1 px of one another, taken
-    together): Cyprus is several parts (Cyprus, N. Cyprus's pieces, the neutral ground), and leaving out the cut one
-    alone left the others' pieces floating at the Damascus 9:16 frame's edge."""
+    frame `rect` cuts (edge_groups)."""
+    return {m for g in edge_groups(rings, rect, touch) for m in g.parts}
+
+
+@dataclass(frozen=True)
+class EdgeGroup:
+    """FX-MAPS2: a landmass the frame's edge cuts to a fragment (edge_groups): its parts' indices, their shapes (px,
+    the frame's own), and the countries they belong to (filled by the caller)."""
+    parts: frozenset[int]
+    shapes: tuple[Any, ...]
+    names: frozenset[str] = frozenset()
+
+
+def landmass_fragment(shapes: Sequence[Any], rect: Box) -> bool:
+    """Whether a landmass (its parts' shapes, px) is a fragment of itself in the view `rect`: no more than
+    EDGE_SLIVER_PART of the view whole, and what shows of it under EDGE_SLIVER_SHARE of the view, or under
+    EDGE_PART_SHOWN of a landmass under EDGE_PART_SHARE of the view. Nothing of it in view: True (nothing shown)."""
+    x0, y0, x1, y1 = rect
+    frame = max(1.0, (x1 - x0) * (y1 - y0))
+    whole = sum(float(sh.area) for sh in shapes)
+    if whole >= EDGE_SLIVER_PART * frame:
+        return False
+    box_ = geo.map_geometry.box(x0, y0, x1, y1)
+    shown = sum(float(sh.intersection(box_).area) for sh in shapes)
+    if shown <= 0.0:
+        return True
+    return shown < EDGE_SLIVER_SHARE * frame or (whole < EDGE_PART_SHARE * frame and shown < EDGE_PART_SHOWN * whole)
+
+
+EDGE_HIDE_FADE = 0.3     # s: a landmass a frame cuts to a fragment fades out over this, as a name leaving does
+EDGE_RULE = ("a landmass is shown whole or not at all: on the frames whose edge cuts it to a fragment it is not "
+             "drawn, on every other frame it is (FX-MAPS2)")
+
+
+def edge_hide_alpha(shapes: Sequence[Any], rects: Sequence[Box], touch: float, fade: int) -> list[float]:
+    """FX-MAPS2 round 2 (review R1: Cyprus, whole on the Damascus 9:16 opening frames, was drawn as sea there):
+    how far a landmass is hidden on each frame of a camera path (`rects`, its views, nested and narrowing): 0 on
+    every frame that shows more of it than a fragment (landmass_fragment in that view, cut or touched within
+    `touch` px by its edge), rising to 1 over `fade` frames from the frame after which every view cuts it to a
+    fragment; the last frame (the resting view the groups were judged on) is 1."""
+    n = len(rects)
+    if not n:
+        return []
+    bounds = geo.map_geometry.union_all(list(shapes)).bounds
+
+    def frag(r: Box) -> bool:
+        x0, y0, x1, y1 = r
+        inside = (bounds[0] >= x0 + touch and bounds[2] <= x1 - touch and bounds[1] >= y0 + touch
+                  and bounds[3] <= y1 - touch)
+        return not inside and landmass_fragment(shapes, r)
+
+    first = n - 1
+    while first > 0 and frag(rects[first - 1]):
+        first -= 1
+    out = [0.0] * n
+    for i in range(first, n):
+        out[i] = min(1.0, (i - first + 1) / max(1, fade))
+    out[-1] = 1.0
+    return out
+
+
+def edge_groups(rings: Sequence[Sequence[tuple[float, float]] | None], rect: Box,
+                touch: float = 0.0) -> list[EdgeGroup]:
+    """The landmasses (the parts within 1 px of one another: Cyprus is Cyprus, N. Cyprus's pieces and the neutral
+    ground) the frame `rect` cuts (or touches within `touch` px) to a fragment of itself (landmass_fragment)."""
     from shapely import STRtree
     x0, y0, x1, y1 = rect
     frame = max(1.0, (x1 - x0) * (y1 - y0))
@@ -4224,14 +4294,13 @@ def edge_fragments(rings: Sequence[Sequence[tuple[float, float]] | None], rect: 
 
     starts = [i for i in idx if cut(rings[i])]   # type: ignore[arg-type]
     if not starts:
-        return set()
+        return []
     shapes = {i: geo.map_geometry.polygon([rings[i]]) for i in idx}
     order = list(shapes)
     tree = STRtree([shapes[i] for i in order])
     big = EDGE_SLIVER_PART * frame
-    box_ = geo.map_geometry.box(x0, y0, x1, y1)
     seen: set[int] = set()
-    out: set[int] = set()
+    out: list[EdgeGroup] = []
     for i in starts:
         if i in seen:
             continue
@@ -4247,10 +4316,9 @@ def edge_fragments(rings: Sequence[Sequence[tuple[float, float]] | None], rect: 
         seen |= group
         if whole >= big:
             continue                                  # a continent's or a large island's: never left out
-        whole = sum(float(shapes[m].area) for m in group)
-        shown = sum(float(shapes[m].intersection(box_).area) for m in group)
-        if shown < EDGE_SLIVER_SHARE * frame or (whole < EDGE_PART_SHARE * frame and shown < EDGE_PART_SHOWN * whole):
-            out |= group
+        members = tuple(shapes[m] for m in sorted(group))
+        if landmass_fragment(members, rect):
+            out.append(EdgeGroup(frozenset(group), members))
     return out
 
 
@@ -7482,10 +7550,21 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         loops_main.clear()
         token = _RELIEF_CTX.set(ctx)
         try:
+            groups: list[EdgeGroup] = []
             b = relief_base(lat0, lon0, bw, bh, kx, coslat, home, project, final_view,
                             label_bottom_fraction=get_text_bounds(width, height)[1] / height, reserved=reserved,
                             final_safe=to_base(sx0, sy0) + to_base(sx1, sy1), transient=lab, name_px=name_px,
-                            skip=skip, polar=pv_base, defer_loops=loops_main, defer_px2=loop_px2, keep=keep_ids)
+                            skip=skip, polar=pv_base, defer_loops=loops_main, defer_px2=loop_px2, keep=keep_ids,
+                            edge_out=groups, edge_drop=False)
+            if groups:
+                # FX-MAPS2 round 2 (review R1): the landmasses the resting frame cuts to a fragment stay in the base
+                # (the opening frames show them whole); the same base without them, for the frames that cut them
+                cut = relief_base(lat0, lon0, bw, bh, kx, coslat, home, project, final_view,
+                                  label_bottom_fraction=get_text_bounds(width, height)[1] / height, reserved=reserved,
+                                  final_safe=to_base(sx0, sy0) + to_base(sx1, sy1), transient=[], name_px=name_px,
+                                  skip=skip, polar=pv_base, defer_loops=[], defer_px2=loop_px2, keep=keep_ids)
+                b.info["edge_groups"] = (cut, groups)
+                b.info["edge_labels"] = lab
         finally:
             _RELIEF_CTX.reset(token)
         return b, lab
@@ -7517,11 +7596,61 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         finally:
             _RELIEF_CTX.reset(token)
     site_base = to_base(*anchor)
+    hide_memo: dict[int, list[tuple[EdgeGroup, Image.Image, list[float]]]] = {}
+
+    def edge_hides(b: Image.Image) -> list[tuple[EdgeGroup, Image.Image, list[float]]]:
+        """FX-MAPS2 round 2 (review R1): each landmass the resting frame cuts to a fragment, its region on the base
+        (where the base without it differs, round the landmass and its names) and its hide on each frame (0 where the
+        frame shows it whole or more than a fragment: never sea where land shows; edge_hide_alpha)."""
+        got = hide_memo.get(id(b))
+        if got is not None:
+            return got
+        out_: list[tuple[EdgeGroup, Image.Image, list[float]]] = []
+        info = b.info.get("edge_groups")
+        if info:
+            import numpy as np
+            cut_, groups_ = info
+            diff_ = np.asarray(ImageChops.difference(b.convert("RGB"), cut_.convert("RGB")).convert("L")) > 0
+            rects = [(bw / 2 - bw / 2 / z, bh / 2 - bh / 2 / z, bw / 2 + bw / 2 / z, bh / 2 + bh / 2 / z)
+                     for z in zooms]
+            fade_ = round(EDGE_HIDE_FADE * VIDEO_FPS)
+            for g_ in groups_:
+                x0_, y0_, x1_, y1_ = geo.map_geometry.union_all(list(g_.shapes)).bounds
+                pad_ = 2 * name_px
+                for lab_ in b.info.get("edge_labels", []):
+                    if str(lab_["name"]).upper() in g_.names:
+                        bx = lab_.get("gbox") or lab_["box"]
+                        x0_, y0_, x1_, y1_ = min(x0_, bx[0]), min(y0_, bx[1]), max(x1_, bx[2]), max(y1_, bx[3])
+                m_ = np.zeros_like(diff_)
+                ys_ = slice(max(0, int(y0_ - pad_)), min(bh, int(y1_ + pad_) + 1))
+                xs_ = slice(max(0, int(x0_ - pad_)), min(bw, int(x1_ + pad_) + 1))
+                m_[ys_, xs_] = diff_[ys_, xs_]
+                out_.append((g_, Image.fromarray(m_.astype(np.uint8) * 255, "L"),
+                             edge_hide_alpha(g_.shapes, rects, EDGE_TOUCH_PX * scale / zf, fade_)))
+        hide_memo[id(b)] = out_
+        return out_
+
+    def base_crop(b: Image.Image, box_: Box, i: int) -> Image.Image:
+        """The main base cropped to `box_` at frame `i`, each edge landmass hidden as far as that frame cuts it."""
+        im_ = b.resize((width, height), Image.BICUBIC, box=box_).convert("RGB")
+        hides = edge_hides(b)
+        if hides:
+            cut_ = b.info["edge_groups"][0].resize((width, height), Image.BICUBIC, box=box_).convert("RGB")
+            for _g, m_, alpha_ in hides:
+                if alpha_[i] > 0:
+                    mm = m_.resize((width, height), Image.BILINEAR, box=box_).point(lambda v, a=alpha_[i]: round(v * a))
+                    im_ = Image.composite(cut_, im_, mm)
+        return im_
+
 
     def resting(b: Image.Image) -> Image.Image:
         view_ = (bw / 2 - bw / 2 / zf_last, bh / 2 - bh / 2 / zf_last, bw / 2 + bw / 2 / zf_last, bh / 2 + bh / 2 / zf_last)
-        return deferred_loops_on(b.resize((width, height), Image.BICUBIC, box=view_).convert("RGB"), loops_main, view_,
-                                 width, height)
+        return deferred_loops_on(base_crop(b, view_, len(zooms) - 1), loops_main, view_, width, height)
+
+    def at_rest(labs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The base's names the resting frame shows: not those on a landmass it hides (edge_hides)."""
+        gone = {nm for g_, _m, a_ in edge_hides(base) if a_[-1] > 0 for nm in g_.names}
+        return [lab_ for lab_ in labs if str(lab_["name"]).upper() not in gone]
     rest = resting(base)
     if not area and zoom * HOME_ZOOM_STEP >= HOME_ZOOM_MIN:
         try:
@@ -7537,7 +7666,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                                view_shift=view_shift)
     # Neighbours' names under the measured-contrast rule (round 4): each name drawn into the base is measured on
     # the resting view, and the base is drawn again without any name under brand.TEXT_CONTRAST.
-    names = _base_name_plates(labels, rest, final_view, width, height)
+    names = _base_name_plates(at_rest(labels), rest, final_view, width, height)
     # c7 round 3 (ruling B3): its raised target steers its halo (least_name_halo) but never decides whether it is drawn:
     # the gate does, and its delivered frame (a name withheld there is math.inf)
     weak = {nm.text for nm in names if nm.contrast is not None and (
@@ -7549,7 +7678,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     if weak:
         base, labels = build(weak)
         rest = resting(base)
-        names = _base_name_plates(labels, rest, final_view, width, height)
+        names = _base_name_plates(at_rest(labels), rest, final_view, width, height)
     # round 9 (review 6): the neighbours by adjacency. A name the base drew for a country that does not share the
     # home's border, while one that does is unnamed, gives way to it (the base is drawn again without it; the
     # close-up names the adjacent ones below)
@@ -7578,7 +7707,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             weak = set(weak) | drop
             base, labels = build(weak)
             rest = resting(base)
-            names = _base_name_plates(labels, rest, final_view, width, height)
+            names = _base_name_plates(at_rest(labels), rest, final_view, width, height)
     # round 13 (directive 1): the name verifier's neighbour check on every name the base draws on the close-up;
     # one over a third country's ground (or mostly off its own) is drawn again without it (logged)
     table = view_country_table(width, height, to_frame)
@@ -7591,7 +7720,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         dropped |= set(bad_base)
         base, labels = build(weak | {str(lab["name"]) for lab in labels if str(lab["name"]).upper() in bad_base})
         rest = resting(base)
-        names = _base_name_plates(labels, rest, final_view, width, height)
+        names = _base_name_plates(at_rest(labels), rest, final_view, width, height)
     plan = map_label_plan(labels, zooms, width, height, bw, bh)
     # the seas' names, then every word planned on the resting view (their halos solved there)
     waters: list[tuple[WaterLabel, _MaskPlate]] = []
@@ -7687,7 +7816,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         weak = set(weak) | set(base_blocked)
         base, labels = build(weak)
         rest = resting(base)
-        names = _base_name_plates(labels, rest, final_view, width, height)
+        names = _base_name_plates(at_rest(labels), rest, final_view, width, height)
         plan = map_label_plan(labels, zooms, width, height, bw, bh)
         shown_rest = [lab for lab in plan[-1] if lab["mask"] is not None]
         for nm, u in sorted(base_blocked.items()):
@@ -7769,6 +7898,17 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         if t_.replace(" ", "").upper() in drawn_names or label_boost(f"neighbour_{t_.upper()}") == math.inf:
             continue   # (one withheld for its delivered reading is recorded with that reason: record_withheld_labels)
         yield_part(surface_of("map", out), f"{NAME_ELEMENT['neighbour']} {t_.upper()}", MAP_BASE_NAME_RULE, why_)
+    # FX-MAPS2 round 2 (review R1): each landmass the frames hide, and the base's names on it, recorded
+    for g_, _m, a_ in edge_hides(base):
+        t_hide = next((j for j, a in enumerate(a_) if a > 0), len(a_) - 1) / VIDEO_FPS
+        who = ", ".join(sorted(g_.names)) or "unnamed land"
+        why_ = (f"the frame's edge cuts it to a fragment from {t_hide:.1f} s (shown whole before, then faded out "
+                f"over {EDGE_HIDE_FADE} s)")
+        yield_part(surface_of("map", out), f"the land at the frame's edge ({who})", EDGE_RULE, why_)
+        for lab_ in labels:
+            if str(lab_["name"]).upper() in g_.names:
+                yield_part(surface_of("map", out), f"{NAME_ELEMENT['neighbour']} {str(lab_['name']).upper()}",
+                           EDGE_RULE, "it stands on that land: " + why_)
     # FX-MAPS2 (F08: the Amber 9:16 locator left BELARUS and LITHUANIA unnamed with no record): every nameable country
     # in view the map leaves unnamed is recorded; a part recorded above for its own reason keeps that row (record_drop)
     for nm in sorted(visible):
@@ -7959,10 +8099,9 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                                       box=(ww_ / 2 - ww_ / 2 / wz, wh_ / 2 - wh_ / 2 / wz,
                                            ww_ / 2 + ww_ / 2 / wz, wh_ / 2 + wh_ / 2 / wz))
                 if zoom >= 1.0:
-                    im = Image.blend(im, base.resize((width, height), Image.BICUBIC, box=box).convert("RGB"),
-                                     (zoom - 1.0) / WIDE_HANDOVER)
+                    im = Image.blend(im, base_crop(base, box, i), (zoom - 1.0) / WIDE_HANDOVER)
             if im is None:
-                im = base.resize((width, height), Image.BICUBIC, box=box).convert("RGB")
+                im = base_crop(base, box, i)
             if zoom >= 1.0:
                 im = deferred_loops_on(im, loops_main, (bw / 2 - cw / 2, bh / 2 - ch / 2, bw / 2 + cw / 2, bh / 2 + ch / 2),
                                        width, height)
@@ -7971,8 +8110,9 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                 wz_ = max(1.0, zoom * span_open / span_wide)
                 im = deferred_loops_on(im, loops_wide, (ww_ / 2 - ww_ / 2 / wz_, wh_ / 2 - wh_ / 2 / wz_,
                                                         ww_ / 2 + ww_ / 2 / wz_, wh_ / 2 + wh_ / 2 / wz_), width, height)
+            hidden_ = {nm for g_, _m, a_ in edge_hides(base) if a_[i] > 0 for nm in g_.names}
             for lab in plan[i]:
-                if lab["mask"] is not None:
+                if lab["mask"] is not None and str(lab["name"]).upper() not in hidden_:
                     tg = transient_ground(lab, im.size, width)   # round 3 (F3): its known ground, with it
                     if tg is not None and im.mode == "RGB":
                         im = tg.draw(im, float(lab.get("alpha", 1.0)))

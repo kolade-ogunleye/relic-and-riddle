@@ -4016,9 +4016,6 @@ class MultiFormatGenerator:
             tops, record = list(range(base_top, lift_max + 1, max(1, px(8)))) or [base_top], poster
             if tops[-1] != lift_max:
                 tops.append(lift_max)
-            # F09: only when no lift clears, the map sits lower (its place under the masthead's band), least first
-            drop_min = max(0, base_top - px(MAP_DROP_MAX))
-            tops += [t for t in range(base_top - max(1, px(8)), drop_min - 1, -max(1, px(8)))]
         bands = map_label_bands(record, full, k, px)
         pin_y = full.height / 2
         primary, secondary = [], []
@@ -4027,28 +4024,16 @@ class MultiFormatGenerator:
         primary_bottom = max([pin_y + px(MAP_PIN)] + [b[3] for b in primary])
         primary_top = min([pin_y - px(MAP_PIN)] + [b[1] for b in primary])
         foot_low = stack_top - px(MAP_CLEAR)          # the foot's full ink starts here at the latest
-        # FX-MAPPHOTO F09 (2026-12-04): a map slide's masthead stands on the INK header band (MASTHEAD_BAND, forced
-        # on a map slide in _render_carousel_slide), never on the top-edge scrim, whose 300 design px reach dimmed the
-        # map's subject on Instagram only (Richat slide 2: the place plate's ink (194, 191, 185) against Facebook's
-        # (253, 250, 242)). The place label and pin stand under that band and its fade (the post's one masthead form),
-        # on both copies, so the map is cut the same on each.
-        form = getattr(_render_state, "masthead_form", None) or "line"
-        head_room = (self._masthead_box(cw, False, "diagram", inset=False, form=form)[3]
-                     + px(self.MASTHEAD_BAND_FADE) + px(MAP_GAP))
-
-        def foot(top, fade):
-            """y1 for this cut: from the foot up, a label the fade would half cover is laid wholly under full ink."""
-            y1 = foot_low
-            for b in sorted(secondary, key=lambda b: -b[3]):
-                if b[1] - top < y1 and b[3] - top > y1 - fade:
-                    y1 = min(y1, b[1] - top)
-            return y1
+        head_room = px(self.HEADER_Y) + px(80)         # the place label stays under the masthead, as a drawing does
 
         def cut(top, fade):
             """(top, fade, y1) when this cut shows the place whole and no label half under the foot, else None."""
             if primary_top - top < head_room:
                 return None
-            y1 = foot(top, fade)
+            y1 = foot_low
+            for b in sorted(secondary, key=lambda b: -b[3]):   # from the foot up: a half-covered label is covered
+                if b[1] - top < y1 and b[3] - top > y1 - fade:
+                    y1 = min(y1, b[1] - top)
             return (top, fade, y1) if y1 - fade >= primary_bottom - top + px(MAP_GAP) else None
         step = max(1, px(10))
         choice = None
@@ -4061,9 +4046,7 @@ class MultiFormatGenerator:
         clear = choice is not None
         if not clear:
             log.warning("Locator map slide: no cut keeps the map's labels clear of the text (%.40s).", heading)
-            # still no name on the fade's seam (F09: SENEGAL was drawn half into the fade): the fallback cut keeps the
-            # foot's label rule, the place shown as far as the cut allows
-            choice = (tops[0], px(MAP_FADE_MIN), foot(tops[0], px(MAP_FADE_MIN)))
+            choice = (tops[0], px(MAP_FADE_MIN), foot_low)
         top, fade, y1 = choice
         im = full.crop((0, top, cw, top + chh))
         # The ink foot: none above y1 - fade, a smooth rise to MAP_FOOT_INK at y1, held to the slide's foot.
@@ -4202,10 +4185,6 @@ class MultiFormatGenerator:
             mb = self._masthead_box(cw, bool(facebook), archetype,
                                     inset=self._fb_cover_inset() and archetype == "cover", form=form)
             calm = masthead_calm(im, mb)
-            if ((getattr(lay, "meta", None) or {}).get("diagram") or {}).get("kind") == MAP_KIND:
-                # F09: a map's top is its subject's ground (a plate, a pin, names): never dimmed by the scrim, the
-                # band ends above the place (_render_map_slide's head room)
-                calm = {**calm, "calm": False, "why": "a locator map slide: the masthead stands on its header band"}
             if calm["calm"] and self.MASTHEAD_BAND:
                 # a calm strip is a known ground only where the mark reads there after the platform re-encode
                 # (Richat s03: calm and bright, 4.04 delivered): a trial mark, measured as delivered
@@ -4756,7 +4735,6 @@ MAP_GAP = 12          # design px from the place label and pin to where the foot
 MAP_PIN = 30          # design px about the poster's centre the pin (22 px, its ink outline) takes
 MAP_LABEL_REACH = 380  # design px above the pin the place label can stand (graphics.render_map: 72 px plus it)
 MAP_LIFT_MAX = 160    # design px the map may rise above MAP_FOCUS to clear its labels
-MAP_DROP_MAX = 400    # design px the map may sit lower than MAP_FOCUS (F09: its place under the masthead band)
 MAP_LABEL_INK = 200   # a pixel at least this bright in every channel is label ink (bone type, the scale bar)
 
 

@@ -48,21 +48,11 @@ Measured (columns of the tile at least 70 % INK, left half / right half): Amber 
 0/0, Richat 48/48 -> 48/48 (its contained landscape photo; the cover's own layout, unchanged).
 Evidence: `S9_amber_grid_tile_before_after.jpg`, `S9_wieliczka_grid_tile_before_after.jpg`.
 
-## F09: the Instagram masthead dimmed the locator map's place
+## F09: reverted (round 2)
 
-Cause: the masthead's top-edge scrim (masthead.draw, reach baseline + 300 design px) ran over the map's place plate
-and pin on the Instagram copy only (Facebook interior slides draw no masthead).
-
-Fix: a locator-map slide's masthead always stands on the INK header band (`MASTHEAD_BAND`), never on the scrim; the
-map slide's head room is that band's bottom plus its fade plus MAP_GAP for the post's masthead form, the same on both
-copies; when no lift clears it the map may sit lower (MAP_DROP_MAX); the fallback cut (no cut clears) still applies the
-foot's label rule, so no name is drawn half into the fade.
-
-Measured on Richat slide 2 (run 1793272675, production's deck entry): brightest pixel of the place plate's ink,
-Instagram 204/203/199 -> 255/255/255, Facebook 255/255/255 both (the copies now match). SENEGAL no longer sits on the
-fade's seam: with the map at its resting cut, it and MALI lie under the full ink foot (0.94), where they still show as
-faint ghosts; the edge islets on the left are untouched (graphics-level, open). Evidence:
-`F09_richat_slide02_ig_before_after.jpg`, `F09_richat_slide02_fb_before_after.jpg`.
+The first F09 build (masthead forced onto the INK band, larger head room, downward placement, a fallback that raised
+the foot over seam-crossing labels) was rejected in review: it cut the subject country at both ends and ghosted
+SENEGAL and MALI under the foot on both copies. It is reverted; see "Round 2" below.
 
 ## S10: the locator map on a slide whose copy is not about place
 

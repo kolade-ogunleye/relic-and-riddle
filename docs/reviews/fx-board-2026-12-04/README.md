@@ -107,6 +107,25 @@ the clip); every other listed clip's frame count matches.
 
 ## Round 3 (integration with FX-MOTION, 2026-12-04)
 
+> SUPERSEDED IN PART (FX-MOTION rounds 3-5, 3e756a20 / 115555e5 and after; FX-INTEG review F5). The table and the
+> evidence image below were measured at 714e369d. At that point the composer resampled the build with setpts
+> (`graphic_timing.retime_filter` / `source_seconds`), and the planner fitted with a one-frame margin. That chain is
+> deleted:
+> - A graphic whose beat needs a faster build is now drawn again at the fitted speed (`graphics.built_at`;
+>   `graphics.retime_for_beats` in main.py). The composer shows it frame for frame, with no setpts.
+> - The one-frame tolerance moved into the composer's fit (`graphic_timing.FRAME_TOLERANCE_S`), and the planner
+>   fits the beat itself.
+> - The board does the same: `draw_beat` draws again under `built_at`, and `composer_indices` runs the composer's
+>   chain without a retime.
+>
+> So the "one and two source frames" zig-zag described below no longer happens. The independent review measured
+> every delivered frame equal to its design instant (FX-INTEG review section 1).
+>
+> Known changes to the rows:
+> - The number card (Richat beat 6) is no longer moved; it is retimed x1.53 on its 3.333 s cut.
+> - The scale (Wieliczka) uses the Reel's compact form: as designed, its last word held 1.38 s.
+> - The other rows need re-measuring at the final tree on the next board render.
+
 The beat cases now follow FX-MOTION's planner and composer by calling them: board_beats.replan runs the run's planned
 beats through scene_planner.fit_graphic_beats and fit_holds (main.py's order) with the re-drawn graphic's timing
 record; the composer's decision is graphic_timing.fit on that record; the delivered frames come from compose_video's
@@ -133,4 +152,5 @@ formats) are labelled STAND-IN: unregistered pairs (then_now.is_registered false
 production never draws.
 
 Evidence: `f02r3_map_beat_with_fx_motion_before_after.jpg` (before: fx-board alone, 2.967 s, as drawn; after: the
-integration tree, cut 3.900 s, build x1.63, with curves on the delivered clock).
+integration tree at 714e369d, cut 3.900 s, build x1.63 by the retired setpts resample, with curves on the delivered
+clock). Superseded: the native redraw's cadence is in docs/reviews/FX-MOTION-2026-12-04/r3_map_cadence*.

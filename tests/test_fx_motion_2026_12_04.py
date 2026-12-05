@@ -183,6 +183,17 @@ def test_clip_clock_draws_the_build_faster_in_even_steps():
     assert graphics.clip_time(3) == 3 / fps                                   # restored outside
 
 
+def test_the_backdrop_drift_runs_to_the_beats_end_on_a_faster_build():
+    """FX-INTEG review advisory: a build drawn faster spends its design clock early; the ground's drift and the
+    card's push run on the delivered clock (delivered_time), so no frame of the beat is frozen."""
+    fps = graphics.VIDEO_FPS
+    with graphics.built_at(1.88, 4.41):
+        scales = [graphics.drift_scale(graphics.clip_time(i)) for i in range(int(5.167 * fps))]
+        assert graphics.delivered_time(graphics.clip_time(100)) == pytest.approx(100 / fps)
+    assert all(b > a for a, b in zip(scales, scales[1:], strict=False))
+    assert graphics.delivered_time(2.0) == 2.0
+
+
 def test_needed_names_the_graphics_whose_beat_needs_a_faster_build(tmp_path, records):
     clip = tmp_path / "graphic_map.mp4"
     Path(str(clip) + gt.TIMING_SIDECAR).write_text(json.dumps(records["map"]), encoding="utf-8")
@@ -209,6 +220,35 @@ def test_retime_for_beats_draws_the_graphic_again_at_its_speed(tmp_path, records
     speed = gt.fit(records["map"], 4.5 + gt.FRAME_TOLERANCE_S)["speed"]
     assert calls == [{"map": (speed, records["map"]["settle_s"])}]
     assert got[1].name == "graphic_map.x9.mp4" and got[0] == scenes[0] and rows[0]["speed"] == speed
+
+
+def test_a_faster_draw_adds_no_layout_hold(tmp_path, monkeypatch):
+    """FX-INTEG review F2: make_all(retime=...) re-draws a graphic whose x1 draw already recorded its omissions: it adds
+    none to payload["layout_holds"] (no duplicate review-card line), and a refused faster draw is named in
+    retime_refused, never held, while its x1 clip ships."""
+    from src import refusal
+    from src.graphics import LayoutError
+
+    def omits(events, out, *a, **k):
+        refusal.omit("timeline " + Path(out).name, "a label", "a rule", "no room")
+        Path(out).parent.mkdir(parents=True, exist_ok=True)
+        Path(out).write_bytes(b"x")
+        return Path(out)
+    payload = {"timeline": [{"year": 1}], "layout_holds": [{"deck": "graphics/timeline", "error": "x1's own"}]}
+    monkeypatch.setattr(graphics, "render_timeline", omits)
+    graphics.make_all(payload, {}, tmp_path / "graphics", retime={"timeline": (1.5, 4.4)})
+    assert payload["layout_holds"] == [{"deck": "graphics/timeline", "error": "x1's own"}]
+
+    def refuses(*a, **k):
+        err = LayoutError("timeline declined at x1.5")
+        err.code = "test_refused"
+        raise err
+    monkeypatch.setattr(graphics, "render_timeline", refuses)
+    why: dict = {}
+    assert graphics.make_all(payload, {}, tmp_path / "graphics", retime={"timeline": (1.6, 4.4)},
+                             retime_refused=why) == []
+    assert payload["layout_holds"] == [{"deck": "graphics/timeline", "error": "x1's own"}]
+    assert why["timeline"].startswith("test_refused")
 
 
 def test_composer_shows_graphics_as_drawn_and_records_their_fit():

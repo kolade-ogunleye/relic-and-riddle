@@ -325,8 +325,13 @@ def test_the_diagram_slide_copy_is_the_graphics_own_verified_words(tmp_path, pla
     copy = graphics.scale_copy(fact)
     rec = _record(graphics.render_scale(fact, tmp_path / "s.mp4", *TALL))
     texts = {e["name"]: e["text"] for e in rec["elements"]}
-    assert texts["figure"] == copy["figure"] and texts.get("figure_metric", "") == copy["metric"]
-    drawn = " ".join(t for n, t in sorted(texts.items()) if n.startswith("meaning"))
+    assert texts["figure"] == copy["figure"]
+    # FX-MOTION round 4 (lander ruling): the Reel's compact scale draws no conversion or meaning; the slide keeps the
+    # full form's, the strings the 16:9 graphic draws from the same signed fact
+    assert "figure_metric" not in texts and not any(n.startswith("meaning") for n in texts)
+    wide = {e["name"]: e["text"] for e in _record(graphics.render_scale(fact, tmp_path / "w.mp4", *WIDE))["elements"]}
+    assert wide.get("figure_metric", "") == copy["metric"]
+    drawn = " ".join(t for n, t in sorted(wide.items()) if n.startswith("meaning"))
     assert " ".join(" ".join(copy["meaning"]).split()) == " ".join(drawn.split())
 
 

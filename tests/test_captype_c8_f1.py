@@ -89,8 +89,10 @@ def test_f1_the_landmark_figure_steps_down_before_the_comparison_is_withheld(tmp
     """Colossi 1792952878 9:16 (lander ruling on F1): "60 FEET" found no clear place at 28 px and the comparison was
     withheld; stepped down its ladder (27 px, the label floor) it is placed and the comparison is drawn, as at base."""
     texts = _texts(tmp_path, COLOSSI, (1080, 1920), COLOSSI_NARRATION)
-    assert "is nearly the same height." in texts, texts
-    assert "Mount Rushmore head, 60 feet," in texts, texts
+    # FX-MOTION round 4 (lander ruling) / FX-INTEG R4-1: the Reel's compact drawing names its landmark with its figure
+    # on the drawing (no line of meaning): "Mount Rushmore head" and "60 feet" are still found there
+    assert any("MOUNT RUSHMORE HEAD" in t.upper() for t in texts), texts
+    assert texts.count("60 FEET") >= 2, texts   # the subject's block label and the landmark's figure
 
 
 def test_f1_the_carousel_drawing_takes_the_form(tmp_path, poster):

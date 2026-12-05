@@ -352,10 +352,13 @@ def draw_beat(clips: Path, work: Path, dev: Path, name: str) -> dict[str, Any]:
     plan = replan(beat_run, case["index"], plan_clip)
     fitted = graphic_timing.fit(timing, plan["clip_dur"] + graphic_timing.FRAME_TOLERANCE_S)   # as the composer fits
     speed, settle = float(fitted.get("speed") or 1.0), float((timing or {}).get("settle_s") or 0.0)
+    drawn, drawn_note = 1.0, None
     if speed > 1.0 + 1e-9:   # drawn again with its build at the fitted speed, as production does (retime_for_beats)
         fast, _t = _draw_one(case, name, Path(work), Path(dev), (speed, settle))
         if fast:
-            frames = fast
+            frames, drawn = fast, speed
+        else:   # FX-INTEG review F6: production keeps the x1 clip and logs; so does the board, labelled so
+            drawn_note = f"the x{speed:.2f} draw drew nothing: the clip as drawn (x1) is cut, as production ships it"
     mad = _mad(frames)
     left = unfinished_px(frames)
     rest = at_rest(left)
@@ -367,7 +370,8 @@ def draw_beat(clips: Path, work: Path, dev: Path, name: str) -> dict[str, Any]:
     rest_t = None if rest is None else rest / FPS
     rec.update(planned_beat_s=plan["planned_s"], beat_s=plan["beat_s"], clip_dur=plan["clip_dur"],
                moves=plan["moves"], timing=fitted, has_timing_record=timing is not None,
-               renderer_frames=len(frames), renderer_seconds=round(len(frames) / FPS, 3), drawn_speed=speed,
+               renderer_frames=len(frames), renderer_seconds=round(len(frames) / FPS, 3), drawn_speed=drawn,
+               drawn_note=drawn_note,
                clip_seconds_constant=getattr(graphics, "CLIP_SECONDS", None), shown_frames=len(shown),
                shown_share=round((max(idx) + 1) / len(frames), 3), renderer_mad=[round(v, 3) for v in mad],
                renderer_at_rest=rest, rest_shown_s=None if rest_t is None else round(rest_t, 3),
@@ -457,6 +461,8 @@ def beat_timing(seq) -> list[tuple]:
                  "compose_video clip_durs (frame grid); its filter chain run on an index clip (composer_indices); "
                  "a faster build drawn at its speed (graphics.built_at, as retime_for_beats)"))
     rows.append(("composer decision", "-", "-", _timing_txt(r) + " (graphic_timing.fit on the renderer's record)"))
+    rows.append(("drawn at", "-", f"x{float(r.get('drawn_speed') or 1.0):.2f}",
+                 r.get("drawn_note") or "graphics.built_at, as retime_for_beats draws it"))
     for k in ("speed", "settle_s", "reading_end_s", "hold_s", "short_s"):
         if k in tm:
             rows.append((f"  {k}", "-", str(tm[k]), "graphic_timing.fit"))

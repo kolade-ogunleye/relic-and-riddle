@@ -148,7 +148,11 @@ def test_the_signed_facts_unit_leads():
 def test_a_metre_fact_draws_metres_first_everywhere(tmp_path, plan_only, size):
     rec = _record(graphics.render_scale(WIELICZKA, tmp_path / "scale.mp4", *size))
     texts = {e["name"]: e["text"] for e in rec["elements"]}
-    assert texts["figure"] == "ABOUT 327 M DEEP" and texts["figure_metric"] == "1,073 FT"
+    assert texts["figure"] == "ABOUT 327 M DEEP"
+    if size == WIDE:
+        assert texts["figure_metric"] == "1,073 FT"
+    else:   # FX-MOTION round 4 (lander ruling): the Reel's compact scale draws no conversion line
+        assert "figure_metric" not in texts
     assert texts["ruler0"] == "0 M" and "FT" not in " ".join(t for n, t in texts.items() if n.startswith("ruler"))
 
 
@@ -163,15 +167,19 @@ def test_the_scale_figure_and_its_conversion_are_the_figure_face_in_gold(tmp_pat
     graphics.render_scale(WIELICZKA, tmp_path / "scale.mp4", *size)
     figure_family = graphics.figure_font(40).getname()[0]
     # Round 8 (operator ruling 8): the number and its unit gold, the hedge and the dimension word bone; one face
-    for text in ("327 M", "1,073 FT"):
+    wide = size == WIDE   # FX-MOTION round 4: the conversion is the 16:9 form's alone (the Reel's compact scale)
+    for text in ("327 M", "1,073 FT") if wide else ("327 M",):
         plates = _plates_with(plan_only, text)
         assert plates and all(_family(p.font) == figure_family and p.fill == tuple(brand.GOLD) for p in plates), text
     for text in ("ABOUT", "DEEP"):
         plates = _plates_with(plan_only, text)
         assert plates and all(_family(p.font) == figure_family and p.fill == tuple(brand.BONE) for p in plates), text
-    conv = _plates_with(plan_only, "1,073 FT")[0].font.size
-    lead = _plates_with(plan_only, "327 M")[0].font.size
-    assert conv <= brand_system.tok("figure.conversion") * lead + 1
+    if wide:
+        conv = _plates_with(plan_only, "1,073 FT")[0].font.size
+        lead = _plates_with(plan_only, "327 M")[0].font.size
+        assert conv <= brand_system.tok("figure.conversion") * lead + 1
+    else:
+        assert not _plates_with(plan_only, "1,073 FT")
     data_family = graphics.data_font(30).getname()[0]
     assert {_family(p.font) for p in plan_only if p.text in ("0", "M", "100", "200", "300")} == {data_family}
 

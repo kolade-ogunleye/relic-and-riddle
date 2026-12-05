@@ -298,6 +298,6 @@ def render(events, out, width, height, photo, layout):
     result = g._encode(frames(), out, count, width=width, height=height)
     if result and last_frame:
         g.record_contrast(out, last_frame[0], plates)
-        g.record_nontext(out, last_frame[0], marks_nt, drift((count - 1) / g.VIDEO_FPS))
+        g.record_nontext(out, last_frame[0], marks_nt, drift(g.clip_time(count - 1)))
         g.write_reveal_timing(out, "timeline", plates, schedule)
     return result

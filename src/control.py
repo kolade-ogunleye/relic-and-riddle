@@ -2527,19 +2527,25 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return False
 
         def attempt() -> str | None:
-            """The outcome, or None while it has to wait (a run, a fetch, a moment's lock)."""
+            """The outcome, or None while it has to wait (a run, a fetch, a moment's lock). The topic's image lock
+            is held only for the producing check and the Undo itself, never while waiting for the pool: a run start
+            and a photo tap take it with no wait (TG-G3 review W1: a waiter that held it through a fetch refused
+            them)."""
+            from .asset_pipeline import pool_busy
+            expired = clock.time() >= kept_photo_undo_deadline(topic_dir, revision)
+            if pool_busy(topic_dir):
+                return UNDO_KEPT_EXPIRED if expired else None   # marker and archive go at the next drop or tap
             with ExitStack() as stack:
-                try:   # held for a moment by a run starting or a photo tap: tried again (never blocks a run start)
+                try:   # held for a moment by a run starting or a photo tap: tried again
                     stack.enter_context(publication_lock(db.db_path, "topic-images:" + topic_dir.name))
                 except ValueError:
                     return None
-                expired = clock.time() >= kept_photo_undo_deadline(topic_dir, revision)
                 if producing(topic_dir.name) and not expired:
                     return None
                 try:
-                    return undo_photo_drop(topic_dir, revision)   # past its cap this only expires it
-                except PoolBusy:
-                    return UNDO_KEPT_EXPIRED if expired else None   # marker and archive go at the next drop or tap
+                    return undo_photo_drop(topic_dir, revision, wait=0)   # past its cap this only expires it
+                except PoolBusy:   # a fetch took the pool since the check above
+                    return UNDO_KEPT_EXPIRED if expired else None
 
         def run_later():
             try:

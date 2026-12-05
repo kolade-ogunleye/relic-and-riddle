@@ -1280,3 +1280,39 @@ def test_a_photo_undo_tapped_while_the_topic_is_producing_is_kept_until_the_run_
     assert any(b.get("text") == "Open current set" for row in said[0][1] for b in row)
     assert [r["file"] for r in credits.load_credits(directory)["images"]].count("tile-2.png") == 1
     assert (directory / "tile-2.png").is_file() and not list(directory.glob(".photo-drop-*"))
+
+
+# ---------------------------------------------------------------------------------------------------- round 4c
+def test_a_kept_undo_waiting_out_a_fetch_never_holds_the_topic_lock_a_run_start_needs(pictures, db, monkeypatch,
+                                                                                      tmp_path):
+    """W1: while a fetch held the pool, the kept Undo's waiter held topic-images:<topic> up to 5 s per try (it waited
+    for the pool inside it): 36 of 40 run-start acquisitions (wait 0, main.py) were refused, and a Keep tap answered
+    "/keep failed: Publication is in progress" instead of the busy text."""
+    import time
+
+    from src.publication_lock import publication_lock
+    directory = pictures[0]
+    said = []
+    handler = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path, send_photo=lambda *a, **k: True,
+                                   send_message=lambda text, b=None: said.append(text))
+    chat = Chat(db, monkeypatch)
+    undo = button(chat.type(handler, _copied(pictures) + "2"), "Undo drop")["callback_data"]
+    keep = _copied(pictures, "keep") + "3"
+    proc = _hold(directory, tmp_path, 60)
+    try:
+        assert "Your Undo is kept" in chat.tap(handler, undo)[0]
+        acquired = 0
+        for _ in range(40):                              # what a run start does (main.py: topic-images, wait 0)
+            try:
+                with publication_lock(db.db_path, "topic-images:" + directory.name):
+                    acquired += 1
+            except ValueError:
+                pass
+            time.sleep(0.25)
+        kept = chat.type(handler, keep)
+    finally:
+        _release(proc)
+    assert acquired == 40
+    assert "Nothing was changed" in kept[0] and "Publication is in progress" not in kept[0]
+    _wait_for(said)
+    assert said and "Restored 1 photo" in said[0]

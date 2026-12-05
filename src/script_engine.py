@@ -2158,6 +2158,67 @@ def caption_break_record(narration: str, emphasis: Optional[List[str]] = None) -
             "sentences": len({f["sentence"] for f in found})}
 
 
+# FX-TYPE2 S1 (lander ruling 2026-12-04, option c): a sentence whose 9:16 captions, as the clip's own construction
+# builds them (caption_construct.construct, the renderer's tiers, sizes and dwell, unchanged), can be set only with a
+# one-word row, a burst ending on a closed (stop) word, or a proper name split across rows or bursts goes back to the
+# writer at authoring for a rewrite, inside the draft count generate_script already has (no extra draft); the last
+# draft ships as the construction sets it, recorded at render as before. The dwell, the caption sync, the tier order
+# and the voice are never changed for it.
+CAPTION_FIT_PROBLEM = "Caption fit: "
+_CAPTION_FIT_KINDS = {"lone_row": "a row of one word", "closed_end": "a caption ending on a word that cannot end one",
+                      "name_rows": "a name split across two rows", "name_parted": "a name split across two captions"}
+
+
+def caption_fit_findings(narration: str, emphasis: list[str] | None = None,
+                         words: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Each such form the 9:16 construction keeps on this narration: {"kind": a _CAPTION_FIT_KINDS key, "sentence": its
+    sentence (as the captions say it), "shown": the caption as drawn (" / " a row break, " | " the next caption)}.
+    `words` defaults to the nominal timing (nominal_caption_words), as the script stage plans before the voice."""
+    from .caption_construct import construct, sentence_spans
+    words = [dict(w) for w in (words if words is not None else nominal_caption_words(narration))]
+    if not words:
+        return []
+    _bursts, _forms, rec = construct(words, emphasis)
+    spans = sentence_spans(words)
+    at_index: dict[float, int] = {}
+    for k, w in enumerate(words):
+        at_index.setdefault(round(float(w.get("start", 0.0)), 2), k)
+
+    def sentence(at: float) -> str:
+        k = at_index.get(round(float(at), 2), 0)
+        lo, hi = next(((a, b) for a, b in spans if a <= k < b), (0, len(words)))
+        return " ".join(str(w["word"]) for w in words[lo:hi])
+
+    out = []
+    for kind in ("lone_row", "closed_end", "name_rows"):
+        for r in rec.get(kind) or []:
+            shown = r["text"] + (" | " + r["next"] if r.get("next") else "")
+            out.append({"kind": kind, "sentence": sentence(r["at"]), "shown": shown})
+    for r in rec.get("parted") or []:
+        if r.get("bond") in ("name", "key_term"):
+            out.append({"kind": "name_parted", "sentence": sentence(r["at"]), "shown": r["text"] + " | " + r["next"]})
+    return out
+
+
+def caption_fit_problems(narration: str, emphasis: list[str] | None = None) -> list[str]:
+    """One problem per sentence caption_fit_findings names, CAPTION_FIT_PROBLEM first: the draft retry's reason
+    (ScriptEngine._generate_script). Advice only: a planning failure never stops a draft."""
+    try:
+        found = caption_fit_findings(narration, emphasis)
+    except Exception as e:   # noqa: BLE001  advice only: the render records what it sets
+        log.warning("Caption fit check could not plan the narration (%s).", e)
+        return []
+    by_sentence: dict[str, list[str]] = {}
+    for f in found:
+        by_sentence.setdefault(f["sentence"], []).append(f"“{f['shown']}” ({_CAPTION_FIT_KINDS[f['kind']]})")
+    return [f"{CAPTION_FIT_PROBLEM}the on-screen captions of “{sentence}” can only be set as "
+            + "; ".join(dict.fromkeys(shown))
+            + ". Rewrite that sentence so its words group into short phrases of two words or more, each name kept "
+            "whole beside the words around it (for example a shorter clause, or the long word next to its noun), "
+            "keeping every fact, figure, name and hedge, and the sentence's length"
+            for sentence, shown in by_sentence.items()]
+
+
 # ---------------------------------------------------------------- engagement bait
 # Meta demotes posts that ask for likes, reactions, votes, shares to a number of people, tags or set comment
 # replies (about.fb.com/news/2017/12/news-feed-fyi-fighting-engagement-bait-on-facebook/). An ask to share this
@@ -3026,6 +3087,7 @@ class ScriptEngine:
             # What this call cost in drafts, for the run's record (the record said "1 round" for a run whose
             # log showed two drafts rejected here: Memnon, 2026-10-25).
             self.last_drafts, self.last_draft_problems = 0, []
+            held = None   # FX-TYPE2 S1: the passing draft sent back only for its captions' fit, (pkg, problems, fit)
             for attempt in range(1, max_attempts + 1):
                 self.last_drafts = attempt
                 self._report(f"Writing draft {attempt} of {max_attempts}")
@@ -3043,9 +3105,30 @@ class ScriptEngine:
                 # Roman concrete 2026-10-29: a caption line, then a poll, each cost a rewrite and a new length).
                 pkg, problems = self._narrow_edits(pkg, problems, self._sheet(topic))
                 blocking = blocking_problems(problems)
+                # FX-TYPE2 S1: the captions' fit at authoring (caption_fit_problems): a draft that passes every
+                # check but sets a sentence's captions only with a one-word row, a closed-word end or a name split
+                # goes back for that sentence's rewrite while drafts remain; the draft with the fewest such
+                # sentences is kept, so a passing draft is never lost to a later one that fails
+                fit = caption_fit_problems(pkg.narration_script, pkg.emphasis_words)
+                if not blocking and fit and attempt < max_attempts:
+                    if held is None or len(fit) < len(held[2]):
+                        held = (pkg, problems, fit)
+                    log.warning("Attempt %d: the captions set only with a fault (%s); rewriting those sentences.",
+                                attempt, fit)
+                    self.last_draft_problems.append(f"draft {attempt}: caption fit ({len(fit)} sentence(s))")
+                    improve.note_problems(fit, "structure")
+                    feedback = (base_feedback + "\n\nA previous draft's on-screen captions cannot be set cleanly: "
+                                + " ".join(fit) + f"\n\n<previous_narration>\n{pkg.narration_script}\n"
+                                "</previous_narration>\nRewrite only the sentences named above; keep the rest of the "
+                                "narration, its length, and the other fields as they are.")
+                    self._report(f"Draft {attempt} of {max_attempts}: captions rewrite ({len(fit)} sentence(s))")
+                    continue
                 if not blocking:
+                    if held is not None and len(held[2]) < len(fit):   # the earlier passing draft sets better
+                        pkg, problems = held[0], held[1]
                     _note_kept_hook(problems)
                     return self._finalize(pkg, topic, origin=writer_origin(), fact_sheet_used=self._sheet(topic) is not None)
+                problems = problems + fit   # the rewrite's feedback names the captions' fit too
                 log.warning("Attempt %d failed structural checks: %s", attempt, problems)
                 self.last_draft_problems.append(f"draft {attempt}: {_short_reason(problems)}")
                 last_problems = problems
@@ -3073,6 +3156,11 @@ class ScriptEngine:
                             + " Fix these." + carry)
                 self._report(f"Draft {attempt} of {max_attempts} rejected ({_short_reason(blocking)})"
                              + ("; rewriting" if attempt < max_attempts else ""))
+            if held is not None:   # FX-TYPE2 S1: the later drafts failed; the passing draft ships as it sets
+                log.warning("The captions' rewrite did not pass its checks; keeping the draft that passed them.")
+                _note_kept_hook(held[1])
+                return self._finalize(held[0], topic, origin=writer_origin(),
+                                      fact_sheet_used=self._sheet(topic) is not None)
             log.warning("The script writer (%s) did not produce a usable script; trying a curated script.", writer_origin())
 
         curated = self._load_curated(topic["id"])

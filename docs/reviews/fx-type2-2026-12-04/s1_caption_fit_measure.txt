@@ -1,0 +1,41 @@
+richat_structure_sahara_eye 16:9: not a 9:16 caption case (16:9 bursts are one line; the check is 9:16)
+## gol_gumbaz_whispering_gallery 9:16: 5 sentences; flagged at authoring (nominal timing) 2, on the voiced words 2; check 3.67 s
+   nominal lone_row: are guided / continuously
+   nominal lone_row: along the curved / boundary
+   nominal name_rows: upon Mohammad Adil / Shah's death, leaving
+   voiced  lone_row: along the curved / boundary
+   voiced  name_rows: upon Mohammad Adil / Shah's death, leaving
+## tunguska_event_1908 9:16: 4 sentences; flagged at authoring (nominal timing) 3, on the voiced words 3; check 2.73 s
+   nominal lone_row: by the explosion / rippled
+   nominal lone_row: been formally / identified
+   nominal closed_end: time, near | the Podkamennaya Tunguska
+   nominal name_rows: the Podkamennaya / Tunguska River
+   voiced  lone_row: by the explosion / rippled
+   voiced  lone_row: been formally / identified
+   voiced  closed_end: time, near | the Podkamennaya Tunguska
+   voiced  name_rows: the Podkamennaya / Tunguska River
+## amber_room_heist 9:16: 6 sentences; flagged at authoring (nominal timing) 4, on the voiced words 4; check 2.59 s
+   nominal lone_row: By one estimate, / following
+   nominal lone_row: Documentation / tracking
+   nominal lone_row: was most likely / incinerated
+   nominal name_rows: of Army Group / North disassembled
+   nominal name_rows: when Königsberg / Castle was bombed
+   voiced  lone_row: disassembled / the Amber Room
+   voiced  lone_row: following / eighteenth-century
+   voiced  lone_row: Documentation / tracking
+   voiced  lone_row: was most likely / incinerated
+   voiced  name_rows: when Königsberg / Castle was bombed
+## voynich_manuscript 9:16: 6 sentences; flagged at authoring (nominal timing) 4, on the voiced words 4; check 2.77 s
+   nominal lone_row: Radiocarbon / dating established
+   nominal lone_row: in an unidentified / script
+   nominal lone_row: Beside botanical / diagrams
+   nominal lone_row: American / and British military
+   nominal closed_end: where the most | common word appears
+   nominal name_rows: from both World / War One
+   voiced  lone_row: Radiocarbon / dating established
+   voiced  lone_row: in an unidentified / script
+   voiced  lone_row: Beside botanical / diagrams
+   voiced  lone_row: American / and British military
+   voiced  closed_end: to Zipf's law / where the most | common word appears
+   voiced  name_rows: from both World / War One
+TOTAL 9:16: 13 of 21 sentences flagged at authoring

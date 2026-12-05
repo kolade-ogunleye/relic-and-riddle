@@ -185,6 +185,9 @@ def test_a_stale_drop_is_refused_when_one_sidecar_changes_in_place(pictures, db,
 
 def test_pictures_offers_fetch_and_upload_for_a_topic_without_a_photo_set(db, tmp_path, monkeypatch):
     """S2: a registered topic with no credit ledger opened Pictures to an error; Fetch and Upload were behind it."""
+    from src import telegram_images
+    # a curated search exists: Fetch can run (without one, the card offers Upload only: TG-G4 review S2-2)
+    monkeypatch.setattr(telegram_images, "_image_queries", lambda: {"02_topic": {"queries": ["q"]}})
     handler = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)
     chat = Chat(db, monkeypatch)
     card = chat.tap(handler, "imagehelp:02_topic")

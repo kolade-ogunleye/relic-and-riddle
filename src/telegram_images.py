@@ -28,7 +28,10 @@ def topic_ref(topic_id):
 
 
 def numbered_topic(topics, ref):
-    """Resolve the database insertion serial or a stable ID, returning the displayed serial and row."""
+    """Resolve the database insertion serial or a stable ID, returning the displayed serial and row. A typed number
+    is a row; "t:<bank ID>" names a bank ID explicitly, even a numeric one (TG-G4 review S1-1)."""
+    if ref.startswith("t:"):
+        return next(((n, t) for n, t in enumerate(topics, 1) if t["id"] == ref[2:]), (None, None))
     if ref.isdecimal():
         n = int(ref)
         if not 1 <= n <= len(topics):
@@ -41,10 +44,14 @@ def numbered_topic(topics, ref):
     return matches[0] if matches else (None, None)
 
 
-def topic_for(db, ref):
+def topic_for(db, ref, check_producing=True):
     serial, topic = numbered_topic(db.list_all_topics(), ref)
     if not topic or Path(topic["id"]).name != topic["id"] or topic["id"] in (".", ".."):
         raise ValueError("Unknown topic; use its number or ID from /queue")
+    if not check_producing:
+        return {**topic, "serial": serial}
+    if not check_producing:
+        return topic
     with db._conn() as conn:
         if conn.execute("SELECT 1 FROM runs WHERE topic_id=? AND status='producing'", (topic["id"],)).fetchone():
             raise ValueError("This topic has a producing run; inspect/finish it before changing images")
@@ -114,6 +121,32 @@ def add_image(db, assets_dir, ref, rights, content, uploaded_by):
         return topic["id"]
 
 
+def canonical_ref(db, ref):
+    """The stable topic_ref for whatever a typed or tapped reference names, so one topic is one job however it was
+    asked for (TG-G4 review S2-2); the reference unchanged when it names no topic (the handler then says why)."""
+    try:
+        return topic_ref(topic_for(db, ref, check_producing=False)["id"])
+    except ValueError:
+        return ref
+
+
+def _image_queries():
+    from . import config
+    from .topic_store import read_queries
+    return read_queries(config.TOPICS_DIR / "image_queries.json")   # with this host's own (QF-111)
+
+
+FETCH_HOLD = "No curated photo search for this topic yet: upload your own photos."
+
+
+def fetch_hold(topic_id):
+    """Why Fetch cannot run for this topic ("" when it can): the screens and the fetch read the same searches."""
+    try:
+        return "" if _image_queries().get(topic_id) else FETCH_HOLD
+    except (OSError, ValueError) as exc:
+        return f"Photo searches unreadable ({exc}): upload your own photos."
+
+
 def fetch_images(db, assets_dir, ref):
     topic = topic_for(db, ref)
     with exclusive(db.db_path, "topic-images:" + topic["id"]) as acquired:
@@ -122,11 +155,9 @@ def fetch_images(db, assets_dir, ref):
         topic_for(db, topic_ref(topic["id"]))
         from . import config
         from scripts.fetch_commons_images import fetch_topic
-        from .topic_store import read_queries
-        specs = read_queries(config.TOPICS_DIR / "image_queries.json")   # with this host's own (QF-111)
-        spec = specs.get(topic["id"])
+        spec = _image_queries().get(topic["id"])
         if not spec:
-            raise ValueError("No curated image search for this topic yet; use /photos N upload to supply photos")
+            raise ValueError(FETCH_HOLD)
         count = fetch_topic(topic, spec, config.IMAGES_ALLOW_SHARE_ALIKE, assets_dir=Path(assets_dir))
         try:  # the new photos get their verdicts now, so the sheet you review shows them (2026-10-25)
             from .image_review import screen_unchecked

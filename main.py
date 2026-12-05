@@ -1593,7 +1593,10 @@ class PipelineCoordinator:
         if not POST_SCHEDULING:
             return APPROVAL_TIMEOUT_SECONDS
         now = datetime.now(timezone.utc)
-        slot = post_schedule.next_reel_slot(now, self._booked_reel_days())
+        try:
+            slot = post_schedule.next_reel_slot(now, self._booked_reel_days())
+        except ValueError:   # an unreadable booking: the card says it holds (publishable.schedule); default window
+            return APPROVAL_TIMEOUT_SECONDS
         until_slot = (slot - now).total_seconds() - 20 * 60
         # ...and never into the next daily run, which needs the production lock this wait holds.
         from zoneinfo import ZoneInfo
@@ -4472,8 +4475,13 @@ class PipelineCoordinator:
                               run_id=run_id)
 
     def _booked_reel_days(self, exclude_id: Optional[int] = None) -> set:
-        return {datetime.fromisoformat(p["due_at"]).astimezone(post_schedule.tz()).date()
-                for p in self.db.list_scheduled_posts(("pending",)) if p["kind"] == "reel" and p["id"] != exclude_id}
+        """The days booked Reels hold. ValueError (said as a scheduling hold) when a booked Reel's time cannot be
+        read: no day can then be shown to be free, so nothing is booked beside it (TG-G4 review S1-5)."""
+        try:
+            return post_schedule.booked_reel_days(p for p in self.db.list_scheduled_posts(("pending",))
+                                                  if p["id"] != exclude_id)
+        except ValueError as exc:
+            raise ValueError(f"{post_schedule.UNREADABLE_BOOKING} ({exc})") from exc
 
     def post_due(self, now: Optional[datetime] = None) -> None:
         """Publishes every post whose slot has come. A Reel slot missed by more than
@@ -5689,7 +5697,10 @@ class PipelineCoordinator:
             with StageTimer(run_dir).stage("upload"):
                 return upload()
         finally:
-            file_findings(self.db, run["run_id"], run_dir)
+            try:   # observational: the upload's receipt or error stands, never the budget check's (TG-G4 S1-4)
+                file_findings(self.db, run["run_id"], run_dir)
+            except Exception as e:  # noqa: BLE001
+                log.warning("Stage budgets of %s not checked: %s", run["run_id"], e)
 
     def _publish_run_locked(self, run_id: str, dry_run: bool = False, previous_status: str = "queued") -> Dict[str, Any]:
         self._check_cancel(run_id)

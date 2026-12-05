@@ -27,7 +27,7 @@ UNKNOWN_AUTHOR = re.compile(r"\bunknown|\banonym")
 
 
 def protected(image: dict) -> bool:
-    return bool(image.get("operator_keep") or image.get("presentation") == "full_image")
+    return image.get("operator_keep") is True or image.get("presentation") == "full_image"
 
 
 def crop_budget(images: list[dict]) -> bool:

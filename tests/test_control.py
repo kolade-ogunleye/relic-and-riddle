@@ -382,7 +382,7 @@ def test_review_cancel_and_swap_visual_reorder(tmp_path):
     assert others['callback_data'] == 'reviewpick:0' and home['callback_data'] == 'cdash:'
 
     # 2. imgcancel callback leaves topic unreviewed
-    cancel_res, back = h('imgcancel', 'derinkuyu')
+    cancel_res, back = h('imgcancel', 't:derinkuyu')   # the explicit bank-ID form is still read (TG-G4 S1-1)
     assert 'Photo set review closed' in cancel_res and back[0][0]['callback_data'] == 'imagehelp:derinkuyu'
     assert load_credits(d1)['reviewed'] is False
 
@@ -459,11 +459,11 @@ def test_music_mnext_and_duplicate_imgok(tmp_path):
     h = make_command_handler(db, lambda: None, lambda: "", assets_dir=assets_dir)
 
     # First approve
-    appr1 = h("imgok", "t1@" + __import__("src.telegram_images", fromlist=["review_digest"]).review_digest(d1))
+    appr1 = h("imgok", "t:t1@" + __import__("src.telegram_images", fromlist=["review_digest"]).review_digest(d1))
     assert "✅" in appr1[0]
 
     # Second approve click should report already approved
-    appr2 = h("imgok", "t1@" + __import__("src.telegram_images", fromlist=["review_digest"]).review_digest(d1))
+    appr2 = h("imgok", "t:t1@" + __import__("src.telegram_images", fromlist=["review_digest"]).review_digest(d1))
     assert "was already approved" in appr2[0]
 
 

@@ -298,14 +298,17 @@ def schedule(db: Any, now: datetime | None = None, window_seconds: int | None = 
     slot, hold = None, ""
     if posting == "slot" and config.POST_SCHEDULING:
         try:
-            taken = {datetime.fromisoformat(p["due_at"]).astimezone(post_schedule.tz()).date()
-                     for p in db.list_scheduled_posts(("pending",)) if p.get("kind") == "reel" and p.get("due_at")}
-            slot = (next_safe_slot(db, topic_id, now, taken, run_id=run_id) if hasattr(db, "topic_problem")
-                    else post_schedule.next_reel_slot(now, taken)).isoformat()
-        except SensitiveSpacingError as exc:   # no day is safe yet: the card says so, never "posted at once"
-            hold = str(exc)
-        except (KeyError, ValueError, TypeError, AttributeError):  # a schedule misconfiguration never costs the card
-            slot = None
+            taken = post_schedule.booked_reel_days(db.list_scheduled_posts(("pending",)))
+        except ValueError:   # the booking main would book beside cannot be placed: a hold, never "posted at once"
+            hold = post_schedule.UNREADABLE_BOOKING
+        else:
+            try:
+                slot = (next_safe_slot(db, topic_id, now, taken, run_id=run_id) if hasattr(db, "topic_problem")
+                        else post_schedule.next_reel_slot(now, taken)).isoformat()
+            except SensitiveSpacingError as exc:   # no day is safe yet: the card says so, never "posted at once"
+                hold = str(exc)
+            except (KeyError, ValueError, TypeError, AttributeError):  # a misconfigured schedule never costs the card
+                slot = None
     elif posting == "now" and topic_id and hasattr(db, "topic_problem"):
         hold = db.topic_problem(topic_id, now, run_id=run_id, spacing_only=True)
     seconds = window_seconds if window_seconds is not None else config.APPROVAL_TIMEOUT_SECONDS

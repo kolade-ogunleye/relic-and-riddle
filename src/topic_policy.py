@@ -222,7 +222,11 @@ def spacing_problem(conn: Any, topic_id: str, at: Any = None, *, run_id: str = "
             continue
         if booked[1] == "unknown" or not booked[0]:
             return UNCONFIRMED
-        if abs((day - _day(booked[0])).days) <= gap:
+        try:
+            booked_day = _day(booked[0])
+        except (ValueError, OverflowError):
+            return UNCONFIRMED  # An unreadable booking cannot establish safe spacing for another topic.
+        if abs((day - booked_day).days) <= gap:
             return TOO_CLOSE
     return ""
 

@@ -1353,10 +1353,49 @@ def load_credits(topic_dir: Path, *, include_missing: bool = False) -> Dict[str,
     data = pool_record(path)   # this host's copy of a pool's record (QF-111), else the shipped one
     if isinstance(data, list):  # legacy format
         data = {"reviewed": False, "images": data}
-    data["images"] = data.get("images", [])
+    problem = record_problem(data)
+    if problem:
+        raise ValueError(problem)
+    data.setdefault("reviewed", False)
     if not include_missing:
         data["images"] = _present_images(topic_dir, data["images"])
     return data
+
+
+_SHOWS_TOPIC = ("yes", "partly", "no")
+
+
+def record_problem(data: Any) -> str:
+    """Why a pool's record (credits.json, a dict or the legacy list) cannot decide which photos a video may use, ""
+    when it can. Every field a decision reads is checked by type, so a damaged value ("false" for false) is never read
+    as its truthiness (TG-G4 review S1-2). Supported legacy shapes stay readable: the bare list, a missing "reviewed",
+    a verdict with no "shows_topic" (unchecked), a verdict without "usable" or "safe" (weak)."""
+    if isinstance(data, list):
+        data = {"images": data}
+    if not isinstance(data, dict) or not isinstance(data.get("images"), list):
+        return "Photo credits must contain a list of images"
+    if not isinstance(data.get("reviewed", False), bool):
+        return "Photo credits have an unreadable review state"
+    for c in data["images"]:
+        if not isinstance(c, dict) or not isinstance(c.get("file"), str) or not c["file"]:
+            return "Each photo credit needs a file name"
+        if Path(c["file"]).name != c["file"] or c["file"] in (".", ".."):
+            return "A photo credit names a file outside its set"
+        if c.get("operator_keep") is not None and not isinstance(c["operator_keep"], bool):
+            return "Photo credits have an unreadable keep mark"
+        verdict = c.get("vision_review")
+        if verdict is None:
+            continue
+        if not isinstance(verdict, dict):
+            return "Photo credits have an unreadable vision review"
+        if "shows_topic" in verdict and verdict["shows_topic"] not in _SHOWS_TOPIC:
+            return "Photo credits have an unreadable vision review"
+        if any(verdict.get(k) is not None and not isinstance(verdict[k], bool) for k in ("usable", "safe", "kept")):
+            return "Photo credits have an unreadable vision review"
+        duplicate = verdict.get("duplicate_of")
+        if duplicate is not None and (isinstance(duplicate, bool) or not isinstance(duplicate, int)):
+            return "Photo credits have an unreadable vision review"
+    return ""
 
 
 # A photo's rights and attribution: the shipped record's for the SAME photo (QF-111 review 1 B2, review 2 B4), so a
@@ -1835,6 +1874,8 @@ def drop_images(topic_dir: Path, numbers: list[int], revision: str) -> str:
 def _drop_images(topic_dir: Path, numbers: list[int], revision: str) -> str:
     from .image_review import readiness, readiness_text
     credits, chosen = _photo_selection(topic_dir, numbers, revision)
+    if not isinstance(credits.get("rejected_by_review", []), list):   # checked before anything changes (TG-G4 S1-3)
+        raise ValueError("Photo credits have an unreadable rejection history; nothing was removed")
     original = list(credits["images"])
     removed = [(i, row) for i, row in enumerate(credits["images"]) if row.get("file") in chosen]
     was_reviewed = bool(credits.get("reviewed"))

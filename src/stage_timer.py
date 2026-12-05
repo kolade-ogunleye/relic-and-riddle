@@ -35,13 +35,40 @@ def category(stage: str, policy: dict[str, Any]) -> str | None:
 
 
 def totals(rows: list[dict[str, Any]], policy: dict[str, Any]) -> dict[str, float]:
-    """Seconds per budgeted stage over every attempt in a timings file."""
+    """Seconds per budgeted stage over every attempt in a timings file (rows as stage_rows returns them)."""
     out: dict[str, float] = {}
     for row in rows:
-        group = category(str(row.get("stage", "")), policy)
+        group = category(row["stage"], policy)
         if group:
-            out[group] = out.get(group, 0.0) + float(row.get("seconds") or 0)
+            out[group] = out.get(group, 0.0) + row["seconds"]
     return out
+
+
+def stage_rows(data: object) -> tuple[list[dict[str, Any]], int]:
+    """(the readable rows of a timings file, how many were not readable). A readable row names its stage, has a
+    finite, non-negative duration and, when it has one, a readable "at" time. Every reader of timings.json (the
+    budgets, the weekly digest, the Dashboard's run length) goes through here, so one damaged row is counted as
+    damaged and never stops a reader (TG-G4 review S1-4). A file that is not a list is one unreadable record."""
+    if not isinstance(data, list):
+        return [], 1
+    rows, damaged = [], 0
+    for row in data:
+        try:
+            stage, seconds = row["stage"], row["seconds"]
+            if not isinstance(stage, str) or not stage.strip() or isinstance(seconds, bool):
+                raise ValueError
+            seconds = float(seconds)
+            if not math.isfinite(seconds) or seconds < 0:
+                raise ValueError
+            if "at" in row:
+                from datetime import UTC, datetime
+                when = datetime.fromisoformat(row["at"])
+                (when if when.tzinfo else when.replace(tzinfo=UTC)).timestamp()
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            damaged += 1
+            continue
+        rows.append({**row, "seconds": seconds})
+    return rows, damaged
 
 
 def over_budget(rows: list[dict[str, Any]], policy: dict[str, Any]) -> list[tuple[str, float, float]]:
@@ -51,12 +78,17 @@ def over_budget(rows: list[dict[str, Any]], policy: dict[str, Any]) -> list[tupl
             if seconds > policy["minutes"][group] * 60.0 * limit]
 
 
-def _read(path: Path) -> list[dict[str, Any]]:
+def _raw(path: Path) -> list[Any]:
+    """The file's rows as stored (damaged ones included, so a write keeps them), [] when it is unreadable."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return []
     return data if isinstance(data, list) else []
+
+
+def _read(path: Path) -> list[dict[str, Any]]:
+    return stage_rows(_raw(path))[0]
 
 
 def _detail(group: str, seconds: float, budget: float, multiplier: float) -> str:
@@ -84,7 +116,7 @@ def file_findings(db, run_id: str, run_dir: Path) -> int:
             filed += improve.record(db, klass, _detail(group, seconds, budget, float(policy["warning_multiplier"])),
                                     "stage_timer", run_id=run_id, topic_id=run.get("topic_id"))
         return filed
-    except (OSError, ValueError, KeyError, TypeError) as e:
+    except Exception as e:  # noqa: BLE001 - observational: a budget check never costs the run or its upload
         log.warning("Could not check the stage budgets of %s: %s", run_id, e)
         return 0
 
@@ -136,7 +168,10 @@ class StageTimer:
             yield
             ok = True
         finally:
-            self.record(name, time.perf_counter() - started, ok)
+            try:   # timing is observational: it never replaces the stage's own result or error (TG-G4 S1-4)
+                self.record(name, time.perf_counter() - started, ok)
+            except Exception as e:  # noqa: BLE001
+                log.warning("Stage %s timing not recorded: %s", name, e)
 
     def record(self, name: str, seconds: float, ok: bool = True) -> None:
         if not (isinstance(seconds, (int, float)) and math.isfinite(seconds) and seconds >= 0):
@@ -145,15 +180,16 @@ class StageTimer:
         log.info("Stage %-24s %7.2fs%s", name, seconds, "" if ok else " (failed)")
         try:
             with _WRITE_LOCK:
-                data = _read(self.path)
-                before = data[:]
-                data.append({"stage": name, "seconds": round(seconds, 3), "ok": ok,
-                             "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+                stored = _raw(self.path)
+                before = stage_rows(stored)[0]
+                stored.append({"stage": name, "seconds": round(seconds, 3), "ok": ok,
+                               "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
                 self.path.parent.mkdir(parents=True, exist_ok=True)
-                self.path.write_text(json.dumps(data, indent=1), encoding="utf-8")
-        except OSError as e:
+                self.path.write_text(json.dumps(stored, indent=1), encoding="utf-8")
+        except (OSError, TypeError, ValueError) as e:
             log.debug("Could not record stage timing: %s", e)
             return
+        data = stage_rows(stored)[0]
         try:
             policy = budgets()
             group = category(name, policy)
@@ -161,5 +197,5 @@ class StageTimer:
                 total = totals(data, policy)[group]
                 log.warning("Stage budget: %s", _detail(group, total, policy["minutes"][group] * 60.0,
                                                         float(policy["warning_multiplier"])))
-        except (OSError, ValueError, KeyError, TypeError) as e:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
             log.debug("Stage budget not checked: %s", e)

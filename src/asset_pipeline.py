@@ -233,9 +233,12 @@ def first_ready(topics: Iterable[Dict[str, Any]], assets_dir: Optional[Path] = N
     topic passed over is logged with its reason and, given a `skipped` list, added to it as (topic, reason)
     so the caller can say so: a run is never started on a pool the video would refuse."""
     for topic in topics:
-        if ensure_pool(topic, assets_dir):
-            return topic
-        reason = not_ready_reason(topic["id"], assets_dir)
+        try:
+            if ensure_pool(topic, assets_dir):
+                return topic
+            reason = not_ready_reason(topic["id"], assets_dir)
+        except ValueError as e:   # a damaged set is passed over; a healthy one after it is still chosen (TG-G4 S1-2)
+            reason = f"its photo credits are unreadable ({e})"
         log.info("Skipping %s: %s.", topic["id"], reason)
         if skipped is not None:
             skipped.append((topic, reason))

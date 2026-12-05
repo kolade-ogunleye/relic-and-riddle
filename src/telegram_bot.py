@@ -6384,7 +6384,7 @@ class TelegramApprovalBot:
                     try:
                         state = wizard.answer(chat, user, text)
                         if state['stage'] == 'complete':
-                            self.show_navigation_panel(state['message_id'], 'Image saved. Review the set before use.', [[{'text': 'Review set', 'callback_data': f"review:{photo_topic_ref(state['topic'])}"}], [DONE_BUTTON]])
+                            self.show_navigation_panel(state['message_id'], 'Image saved. Review the set before use.', [[{'text': '🖼 Review the set', 'callback_data': f"review:{photo_topic_ref(state['topic'])}"}], [{'text': '← Topic pictures', 'callback_data': f"imagehelp:{photo_topic_ref(state['topic'])}"}], [DONE_BUTTON]])
                         else:
                             self.show_upload(state)
                     except ValueError as exc:
@@ -6854,6 +6854,9 @@ class TelegramApprovalBot:
 
     def _run_command(self, command_handler: Callable[[str, str], str], command: str, args: str, target=None) -> None:
         if command in {"fetchimages", "mfetch", "filmfind"}:
+            if command == "fetchimages":   # typed or tapped, one topic is one job (TG-G4 review S2-2)
+                from .telegram_images import canonical_ref
+                args = canonical_ref(self.db, args.strip())
             if target:
                 self._run_panel_command(command_handler, command, args, target[0], False, target[2], late=True)
             else:
@@ -6892,6 +6895,10 @@ class TelegramApprovalBot:
         return came_from(trail, callback)
 
     def _run_panel_command(self, handler, action, target, message_id, is_media, revision, late=False):
+        if action == "fetchimages":   # the job is keyed by the topic, not by how it was named (TG-G4 review S2-2)
+            from .telegram_images import canonical_ref
+            target = canonical_ref(self.db, target)
+
         def work():
             panel = [self, self._current_panel(message_id), is_media, False, revision]
             token = _PANEL.set(panel)

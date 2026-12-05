@@ -82,14 +82,52 @@ def carousel_max_age() -> timedelta:
     return timedelta(days=config.CAROUSEL_MAX_AGE_DAYS)
 
 
-def _parse(iso: Optional[str]) -> Optional[datetime]:
-    if not iso:
+# Room around a time for the day and slot arithmetic done on it (a week's slots, a carousel's window).
+_PLACEABLE = timedelta(days=400)
+
+
+def booking_time(value: object) -> Optional[datetime]:
+    """A stored booking time (an ISO string; one without an offset is UTC): None when none is stored, ValueError when
+    one is stored but cannot be read or placed in the schedule's days (the one parser for bookings: Posting, Slots,
+    Status, the release gate's forecast, the booked days; TG-G4 review S3). A caller tells an unknown time from a
+    usable one by the exception."""
+    if value is None or value == "":
         return None
+    if not isinstance(value, str):
+        raise ValueError(f"booking time {value!r} is not a time")
+    moment = datetime.fromisoformat(value)
+    moment = moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
     try:
-        moment = datetime.fromisoformat(str(iso))
+        (moment - _PLACEABLE).astimezone(tz())
+        (moment + _PLACEABLE).astimezone(tz())
+    except OverflowError as exc:
+        raise ValueError(f"booking time {value} is outside the schedule's days") from exc
+    return moment
+
+
+UNREADABLE_BOOKING = "A booked Reel's time is unreadable, so no slot can be shown to be free; fix it on Posting first"
+
+
+def booked_reel_days(posts: Iterable[dict[str, Any]]) -> set:
+    """The audience's days of the booked Reels among `posts`. ValueError when a booked Reel's time cannot be read:
+    which day it holds is unknown, so no slot may be offered as free beside it (TG-G4 review S1-5)."""
+    days = set()
+    for p in posts:
+        if p.get("kind") != "reel":
+            continue
+        moment = booking_time(p.get("due_at"))
+        if moment is None:
+            raise ValueError("a booked Reel has no time")
+        days.add(moment.astimezone(tz()).date())
+    return days
+
+
+def _parse(iso: object) -> Optional[datetime]:
+    """booking_time, with an unreadable time read as none (where a fallback follows)."""
+    try:
+        return booking_time(iso)
     except ValueError:
         return None
-    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
 
 def carousel_reel(db, post: Dict[str, Any]) -> Tuple[str, datetime]:

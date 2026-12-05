@@ -46,11 +46,13 @@ def authoritative_images(topic_id: str, assets_dir=None) -> int | None:
     from .image_review import tier
     folder = Path(assets_dir or ASSETS_DIR) / topic_id
     try:
-        from .credits import pool_record
+        from .credits import pool_record, record_problem
         credits = pool_record(folder / "credits.json")
     except (OSError, ValueError):
         return None
-    if not isinstance(credits, dict) or not credits.get("reviewed"):
+    # The record is checked as the photo screens check it (credits.record_problem): a damaged decision ("true" for
+    # true) never counts a photo, and a damaged set is not judged (TG-G4 review S1-2).
+    if not isinstance(credits, dict) or record_problem(credits) or credits.get("reviewed") is not True:
         return None
     files, titles = set(), set()
     for rec in credits.get("images") or []:

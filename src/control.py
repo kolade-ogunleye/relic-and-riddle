@@ -234,20 +234,31 @@ def _fetched_sets(assets_dir: Path) -> List[Path]:
                   and host_state.exists(d / CREDITS_FILE)) if assets_dir.is_dir() else []   # QF-111
 
 
+def _topic_asset_dir(assets_dir: Path, ref: str) -> Path:
+    """The direct child for a topic ID, whether its first photo has arrived or not."""
+    from pathlib import PureWindowsPath
+    if not ref or ref in (".", "..") or any(c in ref for c in "/\\:") or PureWindowsPath(ref).drive:
+        raise ValueError("Use a topic number or ID from /photos")
+    candidate = assets_dir / ref
+    if candidate.resolve().parent != assets_dir.resolve():
+        raise ValueError("Use a topic number or ID from /photos")
+    return candidate
+
+
 def _resolve_topic_dir(ref: str, assets_dir: Path, db: Optional[PipelineDatabase] = None) -> Path:
     """Resolve only a single known folder inside the canonical asset root."""
     ref = ref.strip()
-    if ref.isdecimal():
+    if ref.isdecimal() or ref.startswith("t:"):
         _, topic = numbered_topic(db.list_all_topics() if db else [], ref)
+        if topic is None:
+            raise ValueError("Unknown topic ID")
         ref = topic["id"]
     elif ref.startswith("~"):
         matches = [d for d in _fetched_sets(assets_dir) if topic_ref(d.name) == ref]
         if len(matches) != 1:
             raise ValueError("No unique fetched image set; open /photos")
         return matches[0]
-    if not ref or ref in (".", "..") or any(c in ref for c in "/\\:"):
-        raise ValueError("Use a topic number or ID from /photos")
-    candidate = (assets_dir / ref).resolve()
+    candidate = _topic_asset_dir(assets_dir, ref).resolve()
     if candidate != assets_dir.resolve() / ref or not host_state.exists(candidate / CREDITS_FILE):
         raise ValueError("This topic has no fetched images; open /photos to fetch or upload")
     return candidate
@@ -353,14 +364,32 @@ def _added_topic_notes(db: PipelineDatabase, topic_id: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+# A set's record that cannot be read: the file (OSError), its JSON or its fields (ValueError, credits.record_problem),
+# or nesting too deep to parse. A rendering bug (TypeError, KeyError...) is not damaged data and is not hidden as one.
+PHOTO_RECORD_ERRORS = (OSError, ValueError, RecursionError)
+
+
+def _photo_set_status(topic_dir: Path) -> tuple[int, bool, dict] | None:
+    """Count and measure one saved set. An unreadable set contributes to no readiness total."""
+    try:
+        cr = load_credits(topic_dir)
+        reviewed = cr["reviewed"]
+        return len(cr["images"]), reviewed, readiness(cr["images"], reviewed)
+    except PHOTO_RECORD_ERRORS:
+        return None
+
+
 def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = None) -> str:
-    review, short, approved = [], [], 0
+    review, short, unreadable, approved = [], [], [], 0
     topics = {t["id"]: (i, t["title"]) for i, t in enumerate(db.list_all_topics() if db else [], 1)}
     sets = sorted(_fetched_sets(assets_dir), key=lambda d: topics.get(d.name, (len(topics) + 1,))[0])
 
     for d in sets:
-        cr = load_credits(d)
-        n = len(cr["images"])
+        status = _photo_set_status(d)
+        if status is None:   # a damaged record is listed as unreadable, never counted (TG-G4 review S1-2)
+            unreadable.append(html.escape(topics[d.name][1] if d.name in topics else d.name.replace("_", " ")))
+            continue
+        n, reviewed, r = status
         if d.name in topics:
             serial, title = topics[d.name]
             label = f"#{serial} · {html.escape(title)}"
@@ -369,10 +398,9 @@ def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = 
         label += f" · {n} photo{'s' if n != 1 else ''}"
         # Counted as the video counts (image_review.readiness): an approved set of 2 Topic + 4 Context showed
         # as approved here and failed at run start (production 2026-10-28).
-        r = readiness(cr["images"], bool(cr["reviewed"]))
         if r["ready"] or r["pending"]:
             approved += 1
-        elif cr["reviewed"]:
+        elif reviewed:
             short.append(f"{label} · {r['usable']} of {MIN_SCENE_IMAGES} usable")
         elif n >= MIN_SCENE_IMAGES:
             review.append(label)
@@ -383,6 +411,8 @@ def images_text(assets_dir: Path = ASSETS_DIR, db: Optional[PipelineDatabase] = 
         lines += ["", "<b>To review</b> · <code>/photos N review</code>"] + shown_and_more(review)
     if short:
         lines += ["", f"<b>Short of {MIN_SCENE_IMAGES} photos a video can use</b> · <code>/photos N fetch</code> or upload"] + shown_and_more(short)
+    if unreadable:
+        lines += ["", f"<b>Photo credits unreadable</b> · {len(unreadable)}"] + shown_and_more(unreadable)
     return "\n".join(lines)
 
 
@@ -436,11 +466,12 @@ def chosen_cover(run_dir: Path) -> Optional[str]:
         return None
 
 
-def review_caption(topic_dir: Path, ref_hint: Optional[str] = None, title: Optional[str] = None) -> str:
+def review_caption(topic_dir: Path, ref_hint: Optional[str] = None, title: Optional[str] = None,
+                   *, credits: dict | None = None) -> str:
     """The sheet's caption: what the set holds and which photos a video may use (operator, 2026-10-25: weak
     photos reached the video, and the old storyboard list repeated one caption under keyword picks)."""
     from .image_review import CONTEXT_SHOTS_MAX, TIER_LABELS, readiness_text, tier, usable_photos
-    cr = load_credits(topic_dir)
+    cr = load_credits(topic_dir) if credits is None else credits
     images = cr["images"]
     r = readiness(images, bool(cr.get("reviewed")))
     status_tag = (" (approved)" if r["ready"] or r["pending"] else " (approved, short for a video)") if cr.get("reviewed") else ""
@@ -701,22 +732,25 @@ def health_line(db: PipelineDatabase, days: int = 7) -> str:
     """How the system has been doing, on one dashboard line: runs, how many reached review, failures,
     the median length of finished runs, and what the post-run self-audit found (src/card_ledger.py).
     The operator had to ask for every one of these (2026-10-24)."""
-    import json as _json
     import statistics
-    from datetime import datetime, timedelta, timezone
     from . import card_ledger, improve
     since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     runs = [r for r in db.list_recent_runs(limit=80) if (r.get("created_at") or "") >= since]
     reached = sum(1 for r in runs if r.get("status") in REACHED_REVIEW)
     failed = sum(1 for r in runs if r.get("status") in STOPPED)
     lengths = []
+    unreadable = 0
     for r in runs:
         try:
-            timings = _json.loads((config.OUTPUT_DIR / r["run_id"] / "timings.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            timings = json.loads((config.OUTPUT_DIR / r["run_id"] / "timings.json").read_text(encoding="utf-8"))
+        except FileNotFoundError:  # A run can stop before it records a stage.
             continue
-        seconds = card_ledger.run_seconds(timings)
-        if seconds:
+        except (OSError, ValueError, RecursionError):
+            unreadable += 1
+            continue
+        seconds, damaged = card_ledger.run_timing(timings)
+        unreadable += damaged
+        if seconds is not None:
             lengths.append(seconds / 60)
     try:
         improve.ensure_schema(db)
@@ -728,6 +762,8 @@ def health_line(db: PipelineDatabase, days: int = 7) -> str:
     text = f"🩺 Last {days} days · {len(runs)} run(s) · {reached} reached review · {failed} failed"
     if lengths:
         text += f" · median {statistics.median(lengths):.0f} min"
+    if unreadable:
+        text += f" · Timing data unreadable in {unreadable} run{'s' if unreadable != 1 else ''}"
     text += f" · self-audit: {audit} finding(s)" if audit else " · self-audit clean"
     return text
 
@@ -890,7 +926,7 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
         for p in upcoming[:6]:
             slot = plan.get(p["id"]) if not p["due_at"] else None   # a carousel's real slot, as Posting shows it
             wait = spacing_wait(db, p, outlook=outlook) if not p["due_at"] else None   # QF-73: a wait says so
-            when = "posting now" if p["status"] == "posting" else fmt(datetime.fromisoformat(p["due_at"])) if p["due_at"] else (
+            when = "posting now" if p["status"] == "posting" else _when(p["due_at"], ahead=False) if p["due_at"] else (
                 spacing_words(wait, slot) if wait else fmt(slot) if slot else "after its Reel")
             lines.append(f"   ◦ {names.get(p['kind'], p['kind'])} {e(when)} — {e(db.run_label(p['run_id']))}")
         if len(upcoming) > 6:
@@ -1637,15 +1673,15 @@ def _post_links(db: PipelineDatabase, run_id: str, kind: Optional[str] = None) -
 
 
 def _when(iso: Optional[str], ahead: bool = True) -> str:
-    from .post_schedule import fmt, fmt_ahead
-    if not iso:
-        return ""
+    """A stored time as the screens show it: "" when none is stored, "time unreadable" when one is stored but cannot
+    be read (post_schedule.booking_time), so a slot is never shown blank (TG-G4 review S2-1)."""
+    from .post_schedule import booking_time, fmt, fmt_ahead
     try:
-        moment = datetime.fromisoformat(str(iso))
+        moment = booking_time(iso)
     except ValueError:
+        return "time unreadable"
+    if moment is None:
         return ""
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
     return fmt_ahead(moment) if ahead else fmt(moment)
 
 
@@ -2059,9 +2095,11 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     stale = dashboard_line()  # only while a backup or drill is overdue (QF-72); /status always has the line
     if stale:
         lines.append(stale)
-    digest = None if clean else weekly_digest(db)   # the clean chat: an info item with Open digest
+    digest, digest_error = (None, "") if clean else _digest_record(db)
     if digest:
         lines.append(f"📰 This week's digest is ready ({e(digest['label'])})")
+    elif digest_error:
+        lines.append(f"📰 {digest_error}")
 
     waiting_reviews = len(pending) + len(timed_out)  # timed-out reviews are decisions waiting too
     row1 = []  # what waits for a decision; Reviews itself is counted on its own button below
@@ -2084,7 +2122,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
         verb = "Make again" if late.get("status") in ("rejected", "regenerate") else "Re-render"  # rejected: regenerated with the reason given
         # The run is named in Needs you above; the button is the verb (a name on it ran past 28 characters).
         row1.append({"text": f"🔁 {verb}", "callback_data": f"rerender:{db.run_key(late['run_id'])}"})
-    if digest:
+    if digest or digest_error:
         row1.append({"text": "📰 Weekly digest", "callback_data": "cdigest:"})
     buttons = [row1] if row1 else []
     render_btn = {"text": "⚡ Progress" if active else (f"⚡ Render #{next((i for i,t in enumerate(topics,1) if next_t and t['id']==next_t['id']),1)} now"),
@@ -2155,10 +2193,9 @@ def next_slot_line(db: PipelineDatabase, booked: List[Dict[str, Any]]) -> str:
     read as three episodes booked into a slot that Slots showed free (operator, 2026-10-27)."""
     from . import post_schedule
     try:
-        taken = {datetime.fromisoformat(p["due_at"]).astimezone(post_schedule.tz()).date()
-                 for p in booked if p["kind"] == "reel" and p.get("due_at")}
+        taken = post_schedule.booked_reel_days(booked)
         slot = post_schedule.fmt(post_schedule.next_reel_slot(datetime.now(timezone.utc), taken))
-    except Exception:  # a schedule misconfiguration never breaks the dashboard
+    except Exception:  # an unreadable booking or a schedule misconfiguration never breaks the dashboard
         return still_to_post(booked)
     return f"next free Reel slot {slot} · {still_to_post(booked)}"
 
@@ -2167,16 +2204,27 @@ HEARTBEAT_KEY = "heartbeat_at"
 DIGEST_KEY = "weekly_digest"
 
 
+def _recorded_time(value: object) -> datetime | None:
+    """An offset is needed to establish the age of a saved measurement."""
+    if not isinstance(value, str):
+        return None
+    try:
+        when = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return when if when.tzinfo else None
+
+
 def heartbeat_line(db: PipelineDatabase) -> Optional[str]:
     """The daily heartbeat's line on the dashboard, for the day after it beat (it replaced a message that
     repeated the full status: operator, 2026-10-25)."""
-    from datetime import datetime, timedelta, timezone
     at = db.get_setting(HEARTBEAT_KEY)
-    try:
-        when = datetime.fromisoformat(at) if at else None
-    except ValueError:
-        when = None
-    if not when or datetime.now(timezone.utc) - when > timedelta(hours=26):
+    if at is None:
+        return None
+    when = _recorded_time(at)
+    if when is None or when > datetime.now(UTC):
+        return "💓 Heartbeat time unreadable"
+    if datetime.now(UTC) - when > timedelta(hours=26):
         return None
     from .local_time import show
     return f"💓 {html.escape(show(at, '%H:%M'))} heartbeat · daemon running"
@@ -2187,16 +2235,47 @@ def record_heartbeat(db: PipelineDatabase) -> None:
     db.set_setting(HEARTBEAT_KEY, datetime.now(timezone.utc).isoformat())
 
 
-def weekly_digest(db: PipelineDatabase) -> Optional[Dict[str, str]]:
-    """This week's digest ({"text", "label", "at"}) while it is under a week old, else None."""
-    from datetime import datetime, timedelta, timezone
+def _digest_record(db: PipelineDatabase) -> tuple[dict[str, str] | None, str]:
+    """The current digest, or the reason the Digest screen cannot show one."""
+    raw = db.get_setting(DIGEST_KEY)
+    if raw is None:
+        return None, ""
     try:
-        record = json.loads(db.get_setting(DIGEST_KEY) or "{}")
-        if record and datetime.now(timezone.utc) - datetime.fromisoformat(record["at"]) <= timedelta(days=7):
-            return record
-    except (ValueError, KeyError, TypeError):
-        pass
-    return None
+        record = json.loads(raw)
+    except (TypeError, ValueError, RecursionError):
+        record = None
+    if not isinstance(record, dict):
+        return None, "Weekly digest unavailable. Saved record unreadable."
+    when = _recorded_time(record.get("at"))
+    if when is None:
+        return None, "Weekly digest unavailable. Saved timestamp unreadable."
+    age = datetime.now(UTC) - when
+    if age < timedelta(0):
+        return None, "Weekly digest unavailable. Saved timestamp is in the future."
+    if age > timedelta(days=7):
+        return None, ""
+    if not _sendable(record.get("text")):
+        return None, "Weekly digest unavailable. Saved text unreadable."
+    if not _sendable(record.get("label")):   # the saved time names it (TG-G4 review S2-3)
+        from .local_time import show
+        record["label"] = show(when, "%a %d %b")
+    return record, ""
+
+
+def _sendable(text: object) -> bool:
+    """Text Telegram can carry: a non-blank string that encodes as UTF-8 (an unpaired surrogate does not)."""
+    if not isinstance(text, str) or not text.strip():
+        return False
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def weekly_digest(db: PipelineDatabase) -> Optional[Dict[str, str]]:
+    """A readable, current digest for the Dashboard and its ready notification."""
+    return _digest_record(db)[0]
 
 
 def record_weekly_digest(db: PipelineDatabase, text: str) -> None:
@@ -3340,9 +3419,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return ("\n".join(lines + more), buttons + pager("creviews:", page, pages) + more_buttons
                     + [[HISTORY_BUTTON], [HOME]])
         if command in ("digest", "cdigest"):  # the week's digest, in the panel (operator, 2026-10-25)
-            record = weekly_digest(db)
-            body = record["text"] if record else "📰 <b>Weekly digest</b>\nNone yet: it comes on Monday mornings."
-            return body, [[HOME]]
+            record, reason = _digest_record(db)
+            return (record["text"] if record else "📰 <b>Weekly digest</b>\n"
+                    + (reason or "No digest recorded in the last 7 days.")), [[HOME]]
         if command in ("history", "chistory"):  # typed /reviews history opens Review history
             _service_seen(db)   # UI-01g: "Back online" asked for this look
             text, buttons = review_history(db, int(args) if args.strip().isdigit() else 0)
@@ -3509,18 +3588,27 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             args = topic_ref(topic["id"])
             # The registered topic, whether or not it has a photo set yet: Fetch and Upload are how a first set is
             # made (TG-G3 review: 8 of 39 development topics had none, and this screen failed before offering them).
-            t_dir = assets_dir / topic["id"]
             heading = f"🖼 <b>#{topic['serial']} · {html.escape(topic['title'])}</b>"
-            if not host_state.exists(t_dir / "credits.json"):
-                return (f"{heading}\n\nNo photos yet. Fetch licensed photos or upload your own with guided prompts. "
-                        "New images need human review.",
-                        [[job_button(db, f"fetchimages:{args}", "🔎 Fetch photos"),
-                          {"text": "📎 Upload my image", "callback_data": f"upload:{args}"}], [HOME]])
-            # where the set stands (operator, 2026-10-25)
-            summary = "\n\n" + "\n".join(review_caption(t_dir, title=topic["title"]).split("\n")[2:]).strip()
-            return (f"{heading}{summary}\n\nFetch licensed photos, upload your own with guided prompts, or review this set. New images need human review.",
-                    [[job_button(db, f"fetchimages:{args}", "🔎 Fetch more"), {"text": "📎 Upload my image", "callback_data": f"upload:{args}"}],
-                     [{"text": "🖼 Review the set", "callback_data": f"review:{args}"}], [HOME]])
+            back = [[{"text": "← Photo sets", "callback_data": "imagepick:0"}], [HOME]]
+            try:
+                t_dir = _topic_asset_dir(assets_dir, topic["id"])
+                cr = load_credits(t_dir)
+                # where the set stands (operator, 2026-10-25)
+                summary = ("\n".join(review_caption(t_dir, title=topic["title"], credits=cr).split("\n")[2:]).strip()
+                           if cr["images"] else "No photos yet.")
+            except PHOTO_RECORD_ERRORS:   # a damaged record is named, never a crash (TG-G4 review S1-2)
+                return heading + "\n\nPhoto credits unreadable.", back
+            from .telegram_images import fetch_hold
+            hold = fetch_hold(topic["id"])   # Fetch is offered only where it can run (TG-G4 review S2-2)
+            upload = {"text": "📎 Upload my image", "callback_data": f"upload:{args}"}
+            buttons = [[upload] if hold else
+                       [job_button(db, f"fetchimages:{args}", "🔎 Fetch more" if cr["images"] else "🔎 Fetch photos"), upload]]
+            if cr["images"]:
+                buttons.append([{"text": "🖼 Review the set", "callback_data": f"review:{args}"}])
+            note = f"\n\n🔎 {html.escape(hold)}" if hold else ""
+            doors = ("Fetch licensed photos, upload your own with guided prompts, or review this set." if cr["images"]
+                     else "Fetch licensed photos or upload your own with guided prompts.")
+            return f"{heading}\n\n{summary}{note}\n\n{doors} New images need human review.", buttons + back
         if command == "fetchimages":
             if not args:
                 return handle("imagepick", "")
@@ -3553,19 +3641,17 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command == "reviewpick":
             # Every topic with fetched images, paged, each marked approved / needs review / too few images
             # (the picker used to stop at the first five queued topics, which hid the rest).
-            topics = db.list_all_topics()
             sets = []
-            for serial, t in enumerate(topics, 1):
+            for serial, t in enumerate(db.list_all_topics(), 1):
                 try:
-                    td = _resolve_topic_dir(topic_ref(t["id"]), assets_dir, db=db)
-                    cr = load_credits(td)
-                except Exception:
-                    continue
-                if cr.get("images"):
-                    count = len(cr["images"])
-                    r = readiness(cr["images"], bool(cr.get("reviewed")))  # the video's count (2026-10-28)
-                    mark = ("✅" if r["ready"] or r["pending"] else "⛔" if cr.get("reviewed") or count < MIN_SCENE_IMAGES
-                            else "⚠️")
+                    status = _photo_set_status(_topic_asset_dir(assets_dir, t["id"]))
+                except ValueError:
+                    status = None
+                if status is None:   # listed as unreadable, so it can be opened and fixed (TG-G4 review S1-2)
+                    sets.append((serial, t, None, "⚠️"))
+                elif status[0]:
+                    count, reviewed, r = status   # the video's count (2026-10-28)
+                    mark = "✅" if r["ready"] or r["pending"] else "⛔" if reviewed or count < MIN_SCENE_IMAGES else "⚠️"
                     sets.append((serial, t, count, mark))
             back = [[{"text": "← Pictures", "callback_data": "cimages:"}], [HOME]]
             if not sets:
@@ -3573,11 +3659,15 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             pages = -(-len(sets) // 8)
             page = min(int(args) if args.isdigit() else 0, pages - 1)
             shown = sets[page * 8:page * 8 + 8]
-            counts = {m: sum(1 for s in sets if s[3] == m) for m in ("✅", "⚠️", "⛔")}
+            counts = {m: sum(1 for _, _, count, mark in sets if count is not None and mark == m) for m in ("✅", "⚠️", "⛔")}
+            lines = [f"{mark} <b>#{n}</b> · {html.escape(t['title'])} · "
+                     + (f"{count} images" if count is not None else "Photo credits unreadable")
+                     for n, t, count, mark in shown]
             text = ("🖼 <b>Photo sets</b>" + (f" · page {page + 1} of {pages}" if pages > 1 else "")
                     + f"\n✅ approved {counts['✅']} · ⚠️ needs your review {counts['⚠️']} · ⛔ too few a video can use (need {MIN_SCENE_IMAGES}) {counts['⛔']}\n\n"
-                    + "\n".join(f"{mark} <b>#{n}</b> · {html.escape(t['title'])} · {count} images" for n, t, count, mark in shown))
-            numbers = [{"text": str(n), "callback_data": f"review:{topic_ref(t['id'])}"} for n, t, _, _ in shown]
+                    + "\n".join(lines))
+            numbers = [{"text": str(n), "callback_data": f"{'imagehelp' if count is None else 'review'}:{topic_ref(t['id'])}"}
+                       for n, t, count, _ in shown]
             return text, [row for row in (numbers[:4], numbers[4:]) if row] + pager("reviewpick:", page, pages) + back
         if command == "review":
             ref = args.strip()
@@ -4296,9 +4386,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             from .publication_lock import publication_lock
             with publication_lock(db.db_path, args.partition(":")[0]):
                 return original_handle(command, args)
+        args = args.strip()
         parts = args.split()
         valid_mutation_args = command not in {"drop", "keep", "unkeep"} or (len(parts) > 1 and parts[1].startswith("@"))
-        if (command in {"review", "imgok", "photoundo", "phundo", "drop", "keep", "unkeep"} and args.strip()
+        if (command in {"review", "imgok", "photoundo", "phundo", "drop", "keep", "unkeep"} and args
                 and valid_mutation_args):
             ref = args.split()[0].split("@",1)[0]
             directory = _resolve_topic_dir(ref, assets_dir, db=db)
@@ -4309,6 +4400,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     if command not in {"phundo", "photoundo"} and conn.execute(
                             "SELECT 1 FROM runs WHERE topic_id=? AND status='producing'", (directory.name,)).fetchone():
                         raise ValueError("This topic is producing; images cannot be changed or approved")
+                # The handler acts on the set locked here, never on a second lookup of the typed reference (TG-G4 S1-1)
                 return original_handle(command, topic_ref(directory.name) + args[len(ref):])
         return original_handle(command, args)
     # UI-01g: the review panel draws the carousel preview in itself; it asks for the pages here (never a command)

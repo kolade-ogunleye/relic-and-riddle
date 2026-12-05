@@ -8,7 +8,56 @@ sheet says 1902, so every date is checked against its sources before it is used.
 Round 2 (after review REL-ANNIV) applied the lander's ruling, truth first: **every date, Reel and text, needs two
 independent agreeing sources**. A date with one source is unverified and never used.
 
-## Round 3 (lander ruling N1 and review R2-1): the current state
+## Round 4 (curated outside sources): the current state
+
+**New field.** A record can carry `outside_sources`: a list of `{url, publisher, quote, date (YYYY-MM-DD),
+checked_on, checked_by}`.
+- A well-formed entry counts as one independent non-Wikimedia source under the provenance rule.
+- An entry giving a different day is a conflict.
+- A malformed entry counts for nothing.
+- The bank lint refuses an entry whose URL is on a Wikimedia site or not https, or whose quote does not contain its
+  `date`. It also refuses a missing publisher, `checked_on` or `checked_by`.
+- The seeding keeps these entries (`CURATED`), passes them to `reconcile`, and is still byte-idempotent offline.
+
+The quotes below were given by the lander, who checked the pages. This build made no network call.
+
+**Data (curated, `checked_by: lander`, 2026-12-05):**
+- **Tunguska 30 Jun 1908:** NASA History,
+  https://www.nasa.gov/history/115-years-ago-the-tunguska-asteroid-impact-event/ ("June 30, 1908"). With the fact
+  sheet's enwiki URL this makes 2 independent sources, so the date is **usable (Reel)** again. Wikidata P585 still
+  adds nothing, because it is unreferenced.
+- **Amber Room 14 Oct 1941:** Atlas Obscura, https://www.atlasobscura.com/articles/amber-room-mystery-russia-nazis,
+  gives **17 October 1941**. This is now a conflict, never used.
+- **Antikythera 17 May:** the conflict stands. Both records' notes now say the following. The Antikythera Mechanism
+  Research Project (Hellenic Ministry of Culture, https://www.antikythera-mechanism.gr/history and
+  /history/people/spyridon-stais) dates the identification to May 1902: 18 May (Julian) on its timeline and 23 May
+  (Julian) on the person page, credited to Spyridon Stais. 17 May is never used.
+
+**R3-1: one provenance never counts twice.** Sources are keyed by site.
+- A Wikidata "stated in" (P248) work counts under its official website's host (P856). For example, Britannica counts
+  as britannica.com, so with a britannica.com fact-sheet URL it is one source, not two.
+- A stated-in work whose website is not known is not counted. On the Wikidata side, only reference URLs (P854) then
+  count.
+- A curated outside source and a fact-sheet URL on the same host count once.
+- The seeding now records the cited works' P856 (`work_sites`) whenever it fetches. The stored record predates this
+  and has no `work_sites`. That is safe: no stated-in reference decides any current date. The only one is Rapa Nui's,
+  which is excluded as a designation. So I re-fetched nothing.
+
+**Counts after round 4:**
+
+| | Round 3 | **Round 4** |
+|---|---|---|
+| Usable | 1 | **2** |
+| Usable Reel dates | 0 | **1** (Tunguska 30 Jun 1908: enwiki + NASA History) |
+| Usable text dates | 1 | 1 (Odesa 3 Jul 1941: enwiki + histrf.ru) |
+| Conflicts | 3 | **4** (Antikythera ×2, Dyatlov, Amber Room) |
+| Unverified | 6 | 4 (Odesa 29 Jul, Odesa 30 May, Voynich, Damascus `skip`) |
+| **Usable dates per year** | 1 | **2** |
+
+With Tunguska usable again, the round-2 card evidence ("Anniversary in 9 days: 30 Jun 1908 (119 years)" on
+21 Jun 2027) applies to the real bank again.
+
+## Round 3 (lander ruling N1 and review R2-1)
 
 **Ruling N1 (truth first): "independent" means independent provenance.**
 - A Wikidata date counts as a second source only when its statement carries a reference outside Wikimedia: a

@@ -114,7 +114,8 @@ def _valid(year: int, month: int, day: int) -> bool:
 
 # ------------------------------------------------------------------ candidates from the two sources
 
-def wikidata_candidates(entity: dict[str, Any], event_labels: dict[str, str] | None = None) -> dict[str, list]:
+def wikidata_candidates(entity: dict[str, Any], event_labels: dict[str, str] | None = None,
+                        work_sites: dict[str, str] | None = None) -> dict[str, list]:
     """{"candidates": [...], "heritage": [...], "skipped": [...]} of an item's day-precision dates. Candidates are main
     values of EVENT_PROPERTIES and the dates on its significant-event (P793) statements; every date inside a
     heritage-designation statement, a P793 event naming a designation (DESIGNATION: "World Heritage in Danger") and
@@ -153,18 +154,20 @@ def wikidata_candidates(entity: dict[str, Any], event_labels: dict[str, str] | N
             elif prop in EVENT_PROPERTIES:
                 designation = prop == "P571" and DESIGNATION.search(label)
                 add(st.get("mainsnak"), prop, f"{label}: {EVENT_PROPERTIES[prop]}",
-                    out["heritage"] if designation else None, statement_refs(st, event_labels))
+                    out["heritage"] if designation else None, statement_refs(st, event_labels, work_sites))
             elif prop == SIGNIFICANT_EVENT:
                 target = (((st.get("mainsnak") or {}).get("datavalue") or {}).get("value") or {}).get("id", "")
                 name = (event_labels or {}).get(target) or target
                 for q in ("P585", "P580"):
                     for snak in (st.get("qualifiers") or {}).get(q) or []:
                         add(snak, f"{prop}>{q}", f"{label}: {name}",
-                            out["heritage"] if DESIGNATION.search(name) else None, statement_refs(st, event_labels))
+                            out["heritage"] if DESIGNATION.search(name) else None,
+                            statement_refs(st, event_labels, work_sites))
     return out
 
 
-def statement_refs(statement: dict[str, Any], labels: dict[str, str] | None = None) -> list[dict[str, str]]:
+def statement_refs(statement: dict[str, Any], labels: dict[str, str] | None = None,
+                   work_sites: dict[str, str] | None = None) -> list[dict[str, str]]:
     """The references of a Wikidata statement: each reference URL (P854) and each stated-in item (P248, with its
     English label from `labels`). An "imported from Wikimedia project" (P143) reference names no source: left out."""
     out: list[dict[str, str]] = []
@@ -177,25 +180,27 @@ def statement_refs(statement: dict[str, Any], labels: dict[str, str] | None = No
         for snak in snaks.get(STATED_IN) or []:
             target = ((snak.get("datavalue") or {}).get("value") or {}).get("id", "")
             if target:
-                out.append({"stated_in": target, "label": (labels or {}).get(target, "")})
+                out.append({"stated_in": target, "label": (labels or {}).get(target, ""),
+                            "website": (work_sites or {}).get(target, "")})
     return out
 
 
 def independent_references(refs: Iterable[dict[str, str]]) -> list[str]:
-    """The provenance keys of the references outside Wikimedia (lander ruling N1, 2026-12-05): a reference URL's site
-    unless it is a Wikimedia project, or "stated in <label>" unless the work is a Wikimedia project or has no known
-    label (fails closed). An unreferenced or Wikipedia-imported statement has none: it and the Wikipedia article are
-    one source."""
+    """The provenance keys of the references outside Wikimedia (lander ruling N1, 2026-12-05), each a site so that one
+    provenance never counts twice (R3-1): a reference URL's site unless it is a Wikimedia project, and a stated-in
+    work's official website (P856) unless the work is a Wikimedia project. A stated-in work whose website is not known
+    is not counted (fails closed). An unreferenced or Wikipedia-imported statement has none: it and the Wikipedia
+    article are one source."""
     keys: list[str] = []
     for ref in refs:
         if ref.get("url"):
             key = site(ref["url"])
             if key and key not in WIKIMEDIA_SITES and key not in keys:
                 keys.append(key)
-        elif ref.get("stated_in"):
-            name = str(ref.get("label") or "")
-            if name and not re.search(r"wiki", name, re.I) and f"stated in {name}" not in keys:
-                keys.append(f"stated in {name}")
+        elif ref.get("stated_in"):   # R3-1: keyed by the work's official website (P856), else not counted
+            name, key = str(ref.get("label") or ""), site(str(ref.get("website") or ""))
+            if key and key not in WIKIMEDIA_SITES and not re.search(r"wiki", name, re.I) and key not in keys:
+                keys.append(key)
     return keys
 
 
@@ -256,9 +261,42 @@ def article_says(text: str, year: int, month: int, day: int) -> str:
     return "differs" if any((m, d) == (month, day) for _y, m, d in dates) else "absent"
 
 
+def outside_source_problems(source: Any) -> list[str]:
+    """What makes a curated outside source malformed (the bank lint): it must name a public HTTPS page off Wikimedia,
+    its publisher, the date it gives (`date`, YYYY-MM-DD) inside its quoted words, when it was checked and by whom."""
+    if not isinstance(source, dict):
+        return ["an outside source must be an object"]
+    problems = []
+    url = str(source.get("url", ""))
+    if not url.startswith("https://") or not site(url):
+        problems.append("outside source url must be an https URL")
+    elif site(url) in WIKIMEDIA_SITES:
+        problems.append(f"outside source {url} is a Wikimedia page, not an outside source")
+    if not str(source.get("publisher", "")).strip():
+        problems.append("outside source publisher is required")
+    try:
+        given = date.fromisoformat(str(source.get("date", "")))
+    except ValueError:
+        problems.append(f"outside source date {source.get('date')!r} is not YYYY-MM-DD")
+    else:
+        if (given.year, given.month, given.day) not in dates_in(str(source.get("quote", ""))):
+            problems.append(f"outside source quote does not contain {given.isoformat()}")
+    try:
+        date.fromisoformat(str(source.get("checked_on", "")))
+    except ValueError:
+        problems.append("outside source checked_on must be YYYY-MM-DD")
+    if not str(source.get("checked_by", "")).strip():
+        problems.append("outside source checked_by is required")
+    return problems
+
+
 def reconcile(wikidata: Iterable[dict], fact_sheet: Iterable[dict], article: str = "",
-              article_url: str = "") -> list[dict[str, Any]]:
+              article_url: str = "", outside: dict | None = None) -> list[dict[str, Any]]:
     """The anniversary records of one topic from its candidates (and the text of its item's Wikipedia article).
+
+    `outside` maps a record's (year, month, day) to its curated outside sources (`outside_sources`: a page off
+    Wikimedia that a person checked, with the date it gives in its quoted words). A well-formed one giving this date
+    is one independent source; one giving another day is a conflict.
 
     The rule: a date is verified when at least two independent sources (distinct provenance: `site`) give the same
     day, month and year: the fact sheet's evidence URLs (a fact not disputed), the article, and Wikidata only through
@@ -300,9 +338,9 @@ def reconcile(wikidata: Iterable[dict], fact_sheet: Iterable[dict], article: str
             for u in c.get("urls") or [c["url"]]:
                 sources.setdefault(site(u), f"fact sheet {c['where']} ({c['fact']}) cites {u}")
         if wd:   # N1: Wikidata is its own source only through a reference outside Wikimedia
-            outside = independent_references(r for c in wd for r in c.get("refs") or [])
-            if outside:
-                sources.setdefault(outside[0], f"Wikidata {wd[0]['property']} (reference: {outside[0]})")
+            referenced = independent_references(r for c in wd for r in c.get("refs") or [])
+            if referenced:
+                sources.setdefault(referenced[0], f"Wikidata {wd[0]['property']} (reference: {referenced[0]})")
             elif "wikipedia.org" in sources:   # it agrees, but adds no provenance of its own: say so, count it once
                 sources["wikipedia.org"] += (f"; Wikidata {wd[0]['property']} agrees but has no reference outside "
                                              "Wikimedia (the same source)")
@@ -311,6 +349,17 @@ def reconcile(wikidata: Iterable[dict], fact_sheet: Iterable[dict], article: str
                                             "source with Wikipedia)")
         if said == "agrees" and article_url:
             sources.setdefault(site(article_url), f"the Wikipedia article ({article_url})")
+        curated = list((outside or {}).get((y, m, d)) or [])
+        for src in curated:
+            if outside_source_problems(src):
+                continue   # a malformed one counts for nothing (the bank lint names it)
+            if src["date"] == here.isoformat():
+                sources.setdefault(site(src["url"]), f"{src['publisher']} ({src['url']}), checked {src['checked_on']} "
+                                                     f"by {src['checked_by']}")
+            else:
+                given = date.fromisoformat(src["date"])
+                conflicts.append(f"{src['publisher']} gives {given.day} {MONTHS[given.month - 1]} {given.year} "
+                                 f"({src['url']})")
         if len(sources) >= 2:
             how = f"{len(sources)} independent sources agree: " + "; ".join(sources.values())
         elif sources:
@@ -329,6 +378,7 @@ def reconcile(wikidata: Iterable[dict], fact_sheet: Iterable[dict], article: str
             "use": "reel" if own else "text",
             "checked": sorted({u for c in wd + clean for u in c.get("urls") or [c["url"]]}
                               | ({article_url} if said == "agrees" and article_url else set())),
+            **({"outside_sources": curated} if curated else {}),
         })
     return records
 
@@ -365,6 +415,10 @@ def record_problems(record: Any) -> list[str]:
         problems.append("event is required")
     if record.get("verified") and not str(record.get("how", "")).strip():
         problems.append("a verified date says how it was verified")
+    if not isinstance(record.get("outside_sources", []), list):
+        problems.append("outside_sources must be a list")
+    else:
+        problems += [p for src in record.get("outside_sources", []) for p in outside_source_problems(src)]
     return problems
 
 

@@ -33,7 +33,7 @@ FACT_SHEETS = ROOT / "data/fact_sheets"
 WIKIDATA_API = "https://www.wikidata.org/w/api.php"
 WIKIPEDIA_API = "https://en.wikipedia.org/w/api.php"
 MAXLAG = 30   # read-only; the replica lag sat above 5 s all day on 2026-12-05 (maxlag=5 refused for 4 min)
-CURATED = ("event", "use", "note")   # hand curation a re-run keeps for the same date
+CURATED = ("event", "use", "note", "outside_sources")   # hand curation a re-run keeps for the same date
 
 
 def qids(bank: dict) -> dict:
@@ -74,6 +74,7 @@ def fetch(bank: dict) -> dict:
     targets = sorted({((s.get("mainsnak") or {}).get("datavalue") or {}).get("value", {}).get("id", "")
                       for e in entities.values() for s in (e.get("claims") or {}).get("P793") or []} - {""})
     labels = _labels(targets + _cited_works(entities))
+    work_sites = _work_sites(_cited_works(entities))
     articles = {}
     for _qid, entity in sorted(entities.items()):
         title = ((entity.get("sitelinks") or {}).get("enwiki") or {}).get("title")
@@ -82,7 +83,7 @@ def fetch(bank: dict) -> dict:
                                           "redirects": 1, "formatversion": 2})
             pages = (answer.get("query") or {}).get("pages") or []
             articles[title] = pages[0].get("extract", "") if pages else ""
-    return {"entities": entities, "event_labels": labels, "articles": articles}
+    return {"entities": entities, "event_labels": labels, "articles": articles, "work_sites": work_sites}
 
 
 def _labels(qids_: list) -> dict:
@@ -94,6 +95,21 @@ def _labels(qids_: list) -> dict:
         labels.update({q: ((e.get("labels") or {}).get("en") or {}).get("value", q)
                        for q, e in (answer.get("entities") or {}).items()})
     return labels
+
+
+def _work_sites(qids_: list) -> dict:
+    """{cited work: its official website (P856)}: the key a stated-in reference counts under (R3-1)."""
+    sites = {}
+    targets = sorted(set(qids_))
+    for start in range(0, len(targets), 50):
+        answer = _api(WIKIDATA_API, {"action": "wbgetentities", "ids": "|".join(targets[start:start + 50]),
+                                     "props": "claims"})
+        for q, e in (answer.get("entities") or {}).items():
+            for st in (e.get("claims") or {}).get("P856") or []:
+                value = ((st.get("mainsnak") or {}).get("datavalue") or {}).get("value")
+                if isinstance(value, str) and st.get("rank") != "deprecated":
+                    sites.setdefault(q, value)
+    return sites
 
 
 def _cited_works(entities: dict) -> list:
@@ -120,7 +136,9 @@ def fetch_references(answers: dict) -> dict:
         entities[q] = dict(entities.get(q) or {}, claims=e.get("claims") or {})
     labels = dict(answers.get("event_labels") or {})
     labels.update(_labels([q for q in _cited_works(entities) if q not in labels]))
-    return _trim(dict(answers, entities=entities, event_labels=labels))
+    sites = dict(answers.get("work_sites") or {})
+    sites.update(_work_sites([q for q in _cited_works(entities) if q not in sites]))
+    return _trim(dict(answers, entities=entities, event_labels=labels, work_sites=sites))
 
 
 def _trim(answers: dict) -> dict:
@@ -161,7 +179,7 @@ def build(bank: dict, answers: dict) -> tuple[dict, dict]:
     for topic in bank["topics"]:
         tid = topic["id"]
         entity = answers["entities"].get(ids.get(tid, ""), {})
-        found = wikidata_candidates(entity, answers.get("event_labels")) if entity else \
+        found = wikidata_candidates(entity, answers.get("event_labels"), answers.get("work_sites")) if entity else \
             {"candidates": [], "heritage": [], "skipped": []}
         counts["with_qid"] += bool(entity)
         counts["wikidata_day_dates"] += len(found["candidates"])
@@ -169,9 +187,11 @@ def build(bank: dict, answers: dict) -> tuple[dict, dict]:
         counts["julian_skipped"] += len(found["skipped"])
         title = ((entity.get("sitelinks") or {}).get("enwiki") or {}).get("title", "")
         article_url = f"https://en.wikipedia.org/wiki/{title.replace(' ', '_')}" if title else ""
-        records = reconcile(found["candidates"], fact_sheet_candidates(fact_sheet(tid)),
-                            answers.get("articles", {}).get(title, ""), article_url)
         old = {(r.get("month_day"), r.get("year")): r for r in topic.get("anniversaries") or []}
+        outside = {(year, int(md[:2]), int(md[3:])): r["outside_sources"] for (md, year), r in old.items()
+                   if r.get("outside_sources")}   # curated, checked by a person: kept and counted (round 4)
+        records = reconcile(found["candidates"], fact_sheet_candidates(fact_sheet(tid)),
+                            answers.get("articles", {}).get(title, ""), article_url, outside)
         for r in records:
             r.update({k: old[(r["month_day"], r["year"])][k] for k in CURATED
                       if k in old.get((r["month_day"], r["year"]), {})})

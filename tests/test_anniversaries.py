@@ -445,8 +445,9 @@ def test_wikidata_without_a_reference_outside_wikimedia_is_one_source_with_wikip
 
 
 @pytest.mark.parametrize("refs, key", [([{"url": "https://archive.example/report"}], "archive.example"),
-                                       ([{"stated_in": "Q5", "label": "Encyclopaedia Sample"}],
-                                        "stated in Encyclopaedia Sample")])
+                                       ([{"stated_in": "Q5", "label": "Encyclopaedia Sample",
+                                          "website": "https://www.encyclopaedia.example/"}],
+                                        "encyclopaedia.example")])
 def test_wikidata_with_a_reference_outside_wikimedia_is_a_second_source(refs, key):
     record = an.reconcile(_wd(refs), an.fact_sheet_candidates(ENWIKI))[0]
     assert an.usable(record) and f"(reference: {key})" in record["how"]
@@ -456,9 +457,86 @@ def test_statement_references_read_reference_urls_and_stated_in_and_skip_importe
     statement = {"references": [{"snaks": {"P143": [{"datavalue": {"value": {"id": "Q328"}}}]}},
                                 {"snaks": {"P854": [{"datavalue": {"value": "https://archive.example/r"}}],
                                            "P248": [{"datavalue": {"value": {"id": "Q5"}}}]}}]}
-    refs = an.statement_refs(statement, {"Q5": "Encyclopaedia Sample"})
-    assert refs == [{"url": "https://archive.example/r"}, {"stated_in": "Q5", "label": "Encyclopaedia Sample"}]
-    assert an.independent_references(refs) == ["archive.example", "stated in Encyclopaedia Sample"]
+    sites = {"Q5": "https://www.encyclopaedia.example/"}
+    refs = an.statement_refs(statement, {"Q5": "Encyclopaedia Sample"}, sites)
+    assert refs == [{"url": "https://archive.example/r"},
+                    {"stated_in": "Q5", "label": "Encyclopaedia Sample", "website": "https://www.encyclopaedia.example/"}]
+    assert an.independent_references(refs) == ["archive.example", "encyclopaedia.example"]
+    # R3-1: a work whose official website is not known is not counted.
+    assert an.independent_references(an.statement_refs(statement, {"Q5": "Encyclopaedia Sample"})) == [
+        "archive.example"]
     entity = {"id": "Q1", "labels": {"en": {"value": "Sample"}},
               "claims": {"P585": [dict(statement, rank="normal", mainsnak=_time("+1908-06-30T00:00:00Z"))]}}
-    assert an.wikidata_candidates(entity, {"Q5": "Encyclopaedia Sample"})["candidates"][0]["refs"] == refs
+    assert an.wikidata_candidates(entity, {"Q5": "Encyclopaedia Sample"}, sites)["candidates"][0]["refs"] == refs
+
+
+# ------------------------------------------------------------------ round 4 (curated outside sources)
+
+def _outside(**change):
+    return {"url": "https://history.example/report", "publisher": "Sample History", "quote": "June 30, 1908",
+            "date": "1908-06-30", "checked_on": "2026-12-05", "checked_by": "lander", **change}
+
+
+def test_a_curated_outside_source_is_one_independent_source():
+    alone = an.reconcile([], an.fact_sheet_candidates(ENWIKI))[0]
+    assert not an.usable(alone)
+    record = an.reconcile([], an.fact_sheet_candidates(ENWIKI), outside={(1908, 6, 30): [_outside()]})[0]
+    assert an.usable(record) and "Sample History (https://history.example/report), checked 2026-12-05 by lander" \
+        in record["how"]
+    assert record["outside_sources"] == [_outside()] and an.record_problems(record) == []
+    # It verifies a seeded date; on its own it makes no record (one source).
+    assert an.reconcile([], [], outside={(1908, 6, 30): [_outside()]}) == []
+
+
+def test_a_curated_outside_source_giving_another_day_is_a_conflict():
+    record = an.reconcile([], an.fact_sheet_candidates(ENWIKI),
+                          outside={(1908, 6, 30): [_outside(quote="3 July 1908", date="1908-07-03")]})[0]
+    assert not an.usable(record) and "Sample History gives 3 July 1908" in record["conflict"]
+
+
+@pytest.mark.parametrize("change, problem", [
+    ({"url": "https://en.wikipedia.org/wiki/Sample"}, "is a Wikimedia page"),
+    ({"url": "http://history.example/report"}, "must be an https URL"),
+    ({"quote": "in the summer of 1908"}, "quote does not contain 1908-06-30"),
+    ({"date": "30 June 1908"}, "is not YYYY-MM-DD"),
+    ({"publisher": ""}, "publisher is required"),
+    ({"checked_by": ""}, "checked_by is required"),
+    ({"checked_on": "today"}, "checked_on must be YYYY-MM-DD"),
+])
+def test_the_lint_refuses_a_malformed_outside_source_and_it_counts_for_nothing(change, problem):
+    assert any(problem in p for p in an.record_problems(_record(outside_sources=[_outside(**change)])))
+    record = an.reconcile([], an.fact_sheet_candidates(ENWIKI), outside={(1908, 6, 30): [_outside(**change)]})[0]
+    assert not record["verified"]
+
+
+def test_the_seeding_keeps_curated_outside_sources():
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("seed", Path(__file__).resolve().parents[1]
+                                                  / "scripts/seed_anniversaries.py")
+    seed = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(seed)
+    assert "outside_sources" in seed.CURATED
+    bank = {"total": 1, "topics": [{"id": "sample_topic", "anniversaries": [
+        _record(source="https://en.wikipedia.org/wiki/Sample", outside_sources=[_outside()])]}]}
+    answers = {"entities": {}, "articles": {}, "event_labels": {}}
+    seed.fact_sheet = lambda tid: ENWIKI
+    built, counts = seed.build(bank, answers)
+    record = built["topics"][0]["anniversaries"][0]
+    assert record["outside_sources"] == [_outside()] and an.usable(record) and counts["usable"] == 1
+
+
+def test_one_provenance_never_counts_twice():
+    # R3-1: Wikidata "stated in" Britannica (website britannica.com) and a fact sheet citing britannica.com: one source.
+    britannica = {"facts": [{"id": "f", "statement": "It struck on 30 June 1908.", "disputed": False,
+                             "evidence": [{"url": "https://www.britannica.com/event/Sample",
+                                           "quote": "30 June 1908"}]}]}
+    stated = _wd([{"stated_in": "Q455", "label": "Encyclopaedia Britannica", "website": "https://www.britannica.com/"}])
+    record = an.reconcile(stated, an.fact_sheet_candidates(britannica))[0]
+    assert not an.usable(record) and record["how"].startswith("one source only")
+    # ...and a curated outside source on the same host as a fact-sheet URL counts once too.
+    same_host = _outside(url="https://www.britannica.com/topic/Other", publisher="Britannica", quote="30 June 1908")
+    record = an.reconcile([], an.fact_sheet_candidates(britannica), outside={(1908, 6, 30): [same_host]})[0]
+    assert not an.usable(record)
+    # Different hosts: two sources.
+    assert an.usable(an.reconcile(stated, an.fact_sheet_candidates(ENWIKI))[0])

@@ -183,7 +183,8 @@
           "use": "reel",
           "checked": [
             "https://www.wikidata.org/wiki/Q182324#P575"
-          ]
+          ],
+          "note": "The Antikythera Mechanism Research Project (Hellenic Ministry of Culture: https://www.antikythera-mechanism.gr/history and /history/people/spyridon-stais) dates the identification to May 1902: 18 May (Julian) on its timeline, 23 May (Julian) on the person page, credited to Spyridon Stais. 17 May stays never used (checked by the lander, 2026-12-05)"
         },
         {
           "event": "A gear is noticed in an Antikythera fragment",
@@ -196,7 +197,8 @@
           "use": "text",
           "checked": [
             "https://en.wikipedia.org/wiki/Antikythera_mechanism"
-          ]
+          ],
+          "note": "The Antikythera Mechanism Research Project (Hellenic Ministry of Culture: https://www.antikythera-mechanism.gr/history and /history/people/spyridon-stais) dates the identification to May 1902: 18 May (Julian) on its timeline, 23 May (Julian) on the person page, credited to Spyridon Stais. 17 May stays never used (checked by the lander, 2026-12-05)"
         }
       ]
     },
@@ -951,12 +953,22 @@
           "source": "https://en.wikipedia.org/wiki/Amber_Room",
           "verified": false,
           "how": "one source only: fact sheet quote (amber-room-nazi-looting-1941) cites https://en.wikipedia.org/wiki/Amber_Room",
-          "conflict": "",
+          "conflict": "Atlas Obscura gives 17 October 1941 (https://www.atlasobscura.com/articles/amber-room-mystery-russia-nazis)",
           "use": "text",
           "checked": [
             "https://en.wikipedia.org/wiki/Amber_Room"
           ],
-          "note": "enwiki only; needs a second source of independent provenance giving the same day: a non-Wikimedia page (encyclopaedia, archive, academic or official) in the fact sheet's evidence, or a reference outside Wikimedia on the Wikidata statement (round 3, lander ruling N1)"
+          "outside_sources": [
+            {
+              "url": "https://www.atlasobscura.com/articles/amber-room-mystery-russia-nazis",
+              "publisher": "Atlas Obscura",
+              "quote": "17 October 1941",
+              "date": "1941-10-17",
+              "checked_on": "2026-12-05",
+              "checked_by": "lander"
+            }
+          ],
+          "note": "enwiki gives 14 October 1941, Atlas Obscura 17 October 1941 (outside_sources, checked by the lander): a conflict, never used"
         }
       ]
     },
@@ -1049,8 +1061,8 @@
           "month_day": "06-30",
           "year": 1908,
           "source": "https://en.wikipedia.org/wiki/Tunguska_event",
-          "verified": false,
-          "how": "one source only: fact sheet statement (tunguska-date-02) cites https://en.wikipedia.org/wiki/Tunguska_event; Wikidata P585 agrees but has no reference outside Wikimedia (the same source)",
+          "verified": true,
+          "how": "2 independent sources agree: fact sheet statement (tunguska-date-02) cites https://en.wikipedia.org/wiki/Tunguska_event; Wikidata P585 agrees but has no reference outside Wikimedia (the same source); NASA History (https://www.nasa.gov/history/115-years-ago-the-tunguska-asteroid-impact-event/), checked 2026-12-05 by lander",
           "conflict": "",
           "use": "reel",
           "checked": [
@@ -1058,7 +1070,17 @@
             "https://www.wikidata.org/wiki/Q125953#P575",
             "https://www.wikidata.org/wiki/Q125953#P585"
           ],
-          "note": "enwiki only: Wikidata P585 is unreferenced and P575 is imported from Wikipedia; needs a second source of independent provenance giving the same day: a non-Wikimedia page (encyclopaedia, archive, academic or official) in the fact sheet's evidence, or a reference outside Wikimedia on the Wikidata statement (round 3, lander ruling N1)"
+          "outside_sources": [
+            {
+              "url": "https://www.nasa.gov/history/115-years-ago-the-tunguska-asteroid-impact-event/",
+              "publisher": "NASA History",
+              "quote": "June 30, 1908",
+              "date": "1908-06-30",
+              "checked_on": "2026-12-05",
+              "checked_by": "lander"
+            }
+          ],
+          "note": "Wikidata P585 is unreferenced and P575 is imported from Wikipedia: the second source is NASA History (outside_sources, checked by the lander)"
         }
       ]
     },

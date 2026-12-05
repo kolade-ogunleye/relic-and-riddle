@@ -67,20 +67,18 @@
    "records": 1,
    "verified": 0,
    "reel": 0,
-   "conflicts": [],
-   "unverified": [
-    "10-14 1941: one source only: fact sheet quote (amber-room-nazi-looting-1941) cites https://en.wikipedia.org/wiki/Amber_Room"
+   "conflicts": [
+    "10-14 1941: Atlas Obscura gives 17 October 1941 (https://www.atlasobscura.com/articles/amber-room-mystery-russia-nazis)"
    ],
+   "unverified": [],
    "heritage_excluded": 0
   },
   "tunguska_event_1908": {
    "records": 1,
-   "verified": 0,
-   "reel": 0,
+   "verified": 1,
+   "reel": 1,
    "conflicts": [],
-   "unverified": [
-    "06-30 1908: one source only: fact sheet statement (tunguska-date-02) cites https://en.wikipedia.org/wiki/Tunguska_event; Wikidata P585 agrees but has no reference outside Wikimedia (the same source)"
-   ],
+   "unverified": [],
    "heritage_excluded": 0
   },
   "dyatlov_pass_incident": {
@@ -143,11 +141,11 @@
   }
  },
  "records": 10,
- "usable": 1,
- "usable_reel": 0,
+ "usable": 2,
+ "usable_reel": 1,
  "usable_text_only": 1,
- "conflicts": 3,
- "unverified": 6,
- "topics_with_usable": 1,
- "usable_per_year_non_leap": 1
+ "conflicts": 4,
+ "unverified": 4,
+ "topics_with_usable": 2,
+ "usable_per_year_non_leap": 2
 }

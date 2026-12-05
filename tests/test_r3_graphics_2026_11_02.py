@@ -266,18 +266,33 @@ def test_depth_carries_a_bracket_with_the_gap_and_a_data_face_ruler(tmp_path, mo
     rulers = [p for n, p in st["plates"] if n.startswith("ruler")]
     assert [p.text for p in rulers][0] == "0 FT"
     assert all(brand.DATA_FONT.replace(" ", "") in Path(p.font.path).stem for p in rulers)
-    # freeze cycle 5 (FIGURES, rulings 3 and 8): the floor's figure is the fact, a stated quantity in the figure face
-    # (hedge bone, number and unit gold), never an axis figure; no axis figure carries a hedge or the figure colour
-    floor = rows["floor_figure"]
-    assert floor.text == "ABOUT 280 FT"
-    assert [(p.text, tuple(p.fill)) for p in floor.plates] == [("ABOUT", tuple(brand.BONE)), ("280 FT", tuple(brand.GOLD))]
-    assert all(Path(p.font.path) == Path(graphics.figure_font(40).path) for p in floor.plates)
+    # no axis figure carries a hedge or the figure colour
     assert not any("ABOUT" in p.text or tuple(p.fill) == tuple(brand.GOLD) for p in rulers)
-    # freeze cycle 5 (review D2): the landmark's height is stated by the line of meaning, never beside the ruler
-    assert "ref_label" not in rows and rows["bracket"].derived["rule"] == "difference"
-    assert "305 ft" in " ".join(p.text for n, p in st["plates"] if n.startswith("meaning"))   # "about 305 ft"
+    assert rows["bracket"].derived["rule"] == "difference"
     figure = " ".join(p.text for n, p in st["plates"] if re.fullmatch(r"figure\d*", n))
-    assert figure == "ABOUT 280 FT DEEP" and rows["figure_metric"].text == "85 M"
+    assert figure == "ABOUT 280 FT DEEP"
+    if size[0] > size[1]:
+        # the full form (16:9). freeze cycle 5 (FIGURES, rulings 3 and 8): the floor's figure is the fact, a stated
+        # quantity in the figure face (hedge bone, number and unit gold), never an axis figure
+        floor = rows["floor_figure"]
+        assert floor.text == "ABOUT 280 FT"
+        assert [(p.text, tuple(p.fill)) for p in floor.plates] == [("ABOUT", tuple(brand.BONE)),
+                                                                   ("280 FT", tuple(brand.GOLD))]
+        assert all(Path(p.font.path) == Path(graphics.figure_font(40).path) for p in floor.plates)
+        # freeze cycle 5 (review D2): the landmark's height is stated by the line of meaning, never beside the ruler
+        assert "ref_label" not in rows
+        assert "305 ft" in " ".join(p.text for n, p in st["plates"] if n.startswith("meaning"))   # "about 305 ft"
+        assert rows["figure_metric"].text == "85 M"
+    else:
+        # FX-MOTION round 4 (lander ruling): the Reel's compact form states the depth once, in its heading (no floor
+        # figure, conversion, subject line or meaning), and names its landmark itself in a legend row (its name,
+        # then its figure in the figure face), never at its apex beside the depth ruler
+        assert not {"floor_figure", "figure_metric", "subject"} & set(rows)
+        assert not any(n.startswith("meaning") for n in rows)
+        assert [p.text for n, p in st["plates"] if "280" in p.text] == ["ABOUT 280 FT DEEP"]
+        assert " ".join(p.text for n, p in st["plates"] if n.startswith("ref_name")) == "STATUE OF LIBERTY"
+        assert [(p.text, tuple(p.fill)) for p in rows["ref_label"].plates] == [("ABOUT", tuple(brand.BONE)),
+                                                                               ("305 FT", tuple(brand.GOLD))]
     assert all(e["drawn"] >= brand.TEXT_CONTRAST for e in st["record"]["elements"]), st["record"]["elements"]
     _no_collisions(st["plates"])
     x0, y0, x1, y1 = graphics.get_text_box(*size)
@@ -288,11 +303,18 @@ def test_depth_carries_a_bracket_with_the_gap_and_a_data_face_ruler(tmp_path, mo
 def test_height_labels_the_landmarks_figure_at_its_top(tmp_path, monkeypatch, size) -> None:
     st = _render(monkeypatch, lambda: graphics.render_scale(HEIGHT, tmp_path / "s.mp4", width=size[0], height=size[1]))
     rows = dict(st["plates"])
-    assert rows["ref_label"].text == "ABOUT 305 FT" and rows["block_label"].text == "ABOUT 107 FT"   # review 2
+    assert rows["ref_label"].text == "ABOUT 305 FT"                                                   # review 2
     meaning = [p for n, p in st["plates"] if n.startswith("meaning")]
-    assert " ".join(p.text for p in meaning).upper().endswith("IS ABOUT 3 TIMES AS TALL.")   # round 4: subject first
-    if size[0] < size[1]:
-        assert all(p.font.size >= graphics.SCALE_MEANING_PX[1] for p in meaning)
+    if size[0] > size[1]:
+        assert rows["block_label"].text == "ABOUT 107 FT"
+        assert " ".join(p.text for p in meaning).upper().endswith("IS ABOUT 3 TIMES AS TALL.")   # round 4: subject first
+    else:
+        # FX-MOTION rounds 4 and 5b (lander ruling): the Reel's compact form has no meaning, and its heading states
+        # the subject's figure once (the block's label would repeat it); the landmark is named at its figure
+        assert not meaning and "block_label" not in rows
+        assert [p.text for _, p in st["plates"] if "107" in p.text] == ["ABOUT 107 FT TALL"]
+        named = " ".join(p.text for n, p in st["plates"] if n.startswith("ref_note"))
+        assert named.startswith("STATUE OF LIBERTY"), named
     _no_collisions(st["plates"])
 
 
@@ -543,24 +565,40 @@ def test_span_helpers() -> None:
 
 
 def test_tall_depth_sets_the_metres_under_the_figure_and_keeps_air_over_the_bracket(tmp_path, monkeypatch) -> None:
-    st = _render(monkeypatch, lambda: graphics.render_scale(DEPTH, tmp_path / "s.mp4"))
+    # FX-MOTION round 4 (lander ruling): the metres line is the full form's (16:9 here); the Reel's compact 9:16
+    # heading is the feet figure alone, and the bracket's note keeps its air under it
+    st = _render(monkeypatch, lambda: graphics.render_scale(DEPTH, tmp_path / "w.mp4", width=1920, height=1080))
     rows = dict(st["plates"])
-    fig, met, note = rows["figure"], rows["figure_metric"], rows["bracket"]
+    fig, met = rows["figure"], rows["figure_metric"]
+    assert met.text == "85 M"
     assert met.box[1] > fig.box[3]                                  # its own line, under the feet
     assert abs(met.box[0] - fig.box[0]) <= 8                         # on the same left edge
-    # the bracket's note clear of the heading lines over its columns (round 5: of the feet figure; the short
-    # metres line is a gap away sideways, and the note sits under its row)
-    assert note.box[1] - fig.box[3] >= graphics.SCALE_TEXT_GAP and note.box[1] > met.box[3]
-    assert note.box[0] - met.box[2] >= graphics.SCALE_TEXT_GAP
+    _no_collisions(st["plates"])
+    st = _render(monkeypatch, lambda: graphics.render_scale(DEPTH, tmp_path / "s.mp4"))
+    rows = dict(st["plates"])
+    fig, note = rows["figure"], rows["bracket"]
+    assert "figure_metric" not in rows
+    # the bracket's note clear of the heading over its columns
+    assert note.box[1] - fig.box[3] >= graphics.SCALE_TEXT_GAP
     assert graphics.SCALE_TEXT_GAP == 44
+    _no_collisions(st["plates"])
 
 
 def test_tall_height_sets_the_metres_under_the_figure(tmp_path, monkeypatch) -> None:
+    # FX-MOTION rounds 4 and 5b (lander ruling): the metres line and the block's label are the full form's (16:9
+    # here); on the Reel's compact 9:16 the heading states the figure once and the drawing's words keep air under it
+    st = _render(monkeypatch, lambda: graphics.render_scale(HEIGHT, tmp_path / "w.mp4", width=1920, height=1080))
+    rows = dict(st["plates"])
+    assert rows["figure_metric"].text == "33 M"
+    assert rows["figure_metric"].box[1] > rows["figure"].box[3]
+    assert abs(rows["figure_metric"].box[0] - rows["figure"].box[0]) <= 8
+    assert rows["block_label"].text == "ABOUT 107 FT"
+    _no_collisions(st["plates"])
     st = _render(monkeypatch, lambda: graphics.render_scale(HEIGHT, tmp_path / "s.mp4"))
     rows = dict(st["plates"])
-    assert rows["figure_metric"].box[1] > rows["figure"].box[3]
-    assert rows["block_label"].text == "ABOUT 107 FT"
-    assert rows["block_label"].box[1] - rows["figure_metric"].box[3] >= graphics.SCALE_TEXT_GAP
+    assert not {"figure_metric", "block_label"} & set(rows)
+    assert rows["figure"].text == "ABOUT 107 FT TALL"
+    assert rows["ref_label"].box[1] - rows["figure"].box[3] >= graphics.SCALE_TEXT_GAP
     _no_collisions(st["plates"])
 
 
@@ -667,8 +705,8 @@ def test_the_9x16_depth_figure_keeps_its_height(tmp_path, monkeypatch) -> None:
     assert graphics.SCALE_TEXT_GAP == 44
     note = rows["bracket"]
     assert note.box[1] - rows["figure"].box[3] >= graphics.SCALE_TEXT_GAP   # clear of the feet figure over it
-    assert note.box[1] > rows["figure_metric"].box[3]                       # under the metres' row, not on it
-    assert note.box[0] - rows["figure_metric"].box[2] >= graphics.SCALE_TEXT_GAP
+    # FX-MOTION round 4 (lander ruling): the Reel's compact heading is the figure alone (no metres row to clear)
+    assert "figure_metric" not in rows
     _no_collisions(st["plates"])
 
 
@@ -677,28 +715,37 @@ def test_the_9x16_height_figure_keeps_its_height(tmp_path, monkeypatch) -> None:
     hh, st = _landmark_height(monkeypatch, HEIGHT, tmp_path)
     assert hh >= 390, hh
     rows = dict(st["plates"])
-    gap = graphics.SCALE_TEXT_GAP
-    heads = [rows[k].box for k in ("subject", "figure", "figure_metric")]
-    for name in ("block_label", "ref_label"):
+    # FX-MOTION rounds 4 and 5b (lander ruling): the Reel's compact heading is the figure alone, which states the
+    # subject's figure once (no subject line, metres row or block label)
+    assert not {"subject", "figure_metric", "block_label"} & set(rows)
+    heads = [rows["figure"].box]
+    words = [n for n in rows if n == "ref_label" or n.startswith("ref_note")]
+    assert "ref_label" in words and len(words) > 1                              # the landmark's figure, named
+    for name in words:
         b = rows[name].box
         assert b[1] >= graphics.heading_clear(heads, b[0], b[2], 0) - 1, name   # air under, and beside, the heading
-    assert rows["block_label"].box[1] - rows["figure_metric"].box[3] >= gap
     _no_collisions(st["plates"])
 
 
 @pytest.mark.parametrize("fact", [DEPTH, HEIGHT])
-def test_the_9x16_meaning_sits_on_the_box_foot_with_air_over_it(tmp_path, monkeypatch, fact) -> None:
+def test_the_9x16_drawing_takes_the_box_foot_with_air_over_any_words_under_it(tmp_path, monkeypatch, fact) -> None:
+    """Round 5 review: the 9:16 meaning's last line sat on the box foot so the drawing kept its height. FX-MOTION
+    round 4 (lander ruling): the Reel's compact form has no meaning; the drawing (or its landmark's legend in the
+    foot band) takes the freed foot, and the drawing keeps clear air over any words set under it."""
     _hh, st = _landmark_height(monkeypatch, fact, tmp_path)
     _x0, top, _x1, bottom = graphics.get_text_box(1080, 1920)
     rows = dict(st["plates"])
-    lines = sorted((n, p) for n, p in st["plates"] if n.startswith("meaning"))
+    assert not any(n.startswith("meaning") for n in rows)
     assert all(top <= p.box[1] and p.box[3] <= bottom for _, p in st["plates"])
-    assert bottom - lines[-1][1].box[3] <= 8                                 # no wasted line step under it
     frame = np.asarray(st["frames"][-1])
     ink_rows = np.where((np.abs(frame[:, 100:860].astype(int) - graphics.SEA).max(axis=-1) > 30).any(axis=1))[0]
-    drawing = [y for y in ink_rows if rows["figure_metric"].box[3] + 4 < y < lines[0][1].box[1] - 4
+    # no foot left empty: the last ink within a text gap of the box foot (measured at 5b0d319b: the height's "0 FT"
+    # 2 px over it, the depth's legend figure 26 px, where slide_legend sets it in the reserved band)
+    assert bottom - ink_rows.max() < graphics.SCALE_TEXT_GAP, bottom - ink_rows.max()
+    drawing = [y for y in ink_rows if rows["figure"].box[3] + 4 < y
                and not any(p.box[1] - 2 <= y <= p.box[3] + 2 for n, p in st["plates"])]
-    assert drawing and lines[0][1].box[1] - max(drawing) >= graphics.SCALE_TEXT_GAP - 2
+    under = [p.box[1] for n, p in st["plates"] if drawing and p.box[1] > max(drawing) and not n.startswith("ruler")]
+    assert drawing and all(y - max(drawing) >= graphics.SCALE_TEXT_GAP - 2 for y in under), (max(drawing), under)
 
 
 # ============================================================================ round 4 review 3: the route's scale bar

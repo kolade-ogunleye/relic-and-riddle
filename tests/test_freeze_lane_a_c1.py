@@ -156,8 +156,15 @@ def test_the_subject_is_drawn_at_its_signed_size_and_its_other_dimension_stays_s
     else:                                 # stands: its height up the ruler, never wider than a slender share of it
         assert abs(h - signed) <= 2.5, (h, signed)
         assert w <= graphics.SUBJECT_UPRIGHT_ASPECT * h + 2 or w <= graphics.SUBJECT_MIN_PX + 1, (w, h)
-    # its label stands over it and clear of the ruler's figures
+    # its label stands over it and clear of the ruler's figures. FX-MOTION round 5b (lander ruling): on the Reel's
+    # compact 9:16 form the heading states the subject's signed figure once and the block carries no copy of it; the
+    # heading is then the label that stands over the subject, clear of the ruler's figures
     lab = _el(rec, "block_label")
+    if size == TALL:
+        assert lab is None
+        lab = _el(rec, "figure")
+        signed_figure = f"{'ABOUT ' if fact['approximate'] else ''}{fact['value']:g} {fact['unit'].upper()} "
+        assert lab is not None and lab["text"].startswith(signed_figure), (lab, signed_figure)
     assert lab is not None and lab["box"][3] <= sy0
     for r in rec["rulers"]:
         rb = r["box"]

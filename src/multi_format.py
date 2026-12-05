@@ -14,6 +14,7 @@ import json
 import logging
 import re
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -471,6 +472,53 @@ def story_fields(slide: dict[str, Any], poll: dict[str, Any] | None = None) -> t
     return l1, l2
 
 
+def story_title_rebreak(rows: list, l1: str, l2: str, font, width: float, d) -> tuple[list, dict] | None:
+    """FX-TYPE S2 (Fable pre-read 2026-12-04: WOODEN STAKES / FOUND, a one-word last row at balance 0.38): a Story
+    title whose two fields, each set on its own, leave a lone last row (line_policy lone_last_row: a one-word last row
+    of a heading of three words or more under heading.balance_min) is re-broken as ONE heading by the policy's own
+    re-break (line_policy.lone_last_rebreak, lander ruling R3: no more rows, no higher line rule broken, the evenest),
+    each word keeping its field's colour (field_runs: the payoff gold, its opening function words bone). `rows`:
+    title_plan's (name, y, run, font, fill, dx) rows of the two fields. Returns (rows with y the drawn line's index,
+    record) or None where no lone last row stands or no legal re-break exists (the stacked form stays).
+    Review round 2 (Odessa A HIDDEN LABYRINTH / CARVED / UNDERGROUND): only a stacked plan that already fits (at most
+    STORY_TITLE_LINES rows, each within `width`) is re-broken, into the same number of rows, so the re-break never
+    changes which size or measure the ladder takes; and only where the lone last row is the SHORT one (its ink under
+    the row above's), as R3 ("a single short word") and the panel instrument read it."""
+    from . import line_policy
+    ys = sorted({r[1] for r in rows})
+    drawn = [" ".join(r[2] for r in sorted((r for r in rows if r[1] == y), key=lambda r: r[5])) for y in ys]
+    ink = [d.textlength(t, font=font) for t in drawn]
+    if (len(drawn) < 2 or len(drawn) > STORY_TITLE_LINES or max(ink) > width
+            or len(drawn[-1].split()) != 1 or ink[-1] >= ink[-2]):
+        return None
+    again = line_policy.lone_last_rebreak(drawn, lambda t: d.textlength(t, font=font), width)
+    if again is None or len(again) != len(drawn):
+        return None
+    words = []   # (word, gold, field name) in reading order, each field coloured as field_rows draws it
+    for name, text, gold in (("title_1", l1, False), ("title_2", l2, True)):
+        for line_runs in field_runs(text, (), gold, lockup=(l1, l2)):
+            for run, role in line_runs:
+                words += [(w, role in GOLD_ROLES, name) for w in run.split()]
+    out, k = [], 0
+    for i, line in enumerate(again):
+        dx, cur = 0, None
+        for _w in line.split():
+            word, gold, name = words[k]
+            k += 1
+            if cur is not None and cur[1] == gold and cur[2] == name:
+                cur[0].append(word)
+                continue
+            if cur is not None:
+                text = " ".join(cur[0])
+                out.append((cur[2], i, text, font, brand.GOLD if cur[1] else brand.BONE, dx))
+                dx += round(d.textlength(text + " ", font=font))
+            cur = ([word], gold, name)
+        if cur is not None:
+            out.append((cur[2], i, " ".join(cur[0]), font, brand.GOLD if cur[1] else brand.BONE, dx))
+    return out, {"ruled": drawn, "rows": list(again),
+                 "rule": "lone_last_row re-broken as one heading (line_policy.lone_last_rebreak, ruling R3)"}
+
+
 ACCENT_RISE_MIN = 2   # px of ink above the cap line that count as an accent's rise (a capital's antialiasing overshoot is 1)
 
 
@@ -546,6 +594,10 @@ def story_window(photo: Path, text_box: tuple[float, float, float, float]) -> tu
         rec["fit"] = {k: v for k, v in fit.items() if k != "window"}
         if fit["moved"]:
             return pf.crop(clean, fit["box"], size).convert("RGB"), rec
+    else:
+        from PIL import ImageOps
+        with Image.open(photo) as im:
+            rec["whole_size"] = list(ImageOps.exif_transpose(im).size)
     return cover_crop(photo, size, tuple(rec["centering"])).convert("RGB"), rec
 
 
@@ -806,19 +858,17 @@ def gold_clash(im: Image.Image, box, gold=None) -> float:
 
 
 # Layout c8 round 5 (lander rulings on round 4, revised F4; F3 by an enumerated construction set): the Story's
-# photograph is FULL-BLEED at the frame's own window (story_window: the base crop and scale, so the drawn subject is
-# never smaller than before), and the copy (text block and credit) stands on an INK ZONE across the frame. Two
-# constructions, each with two quantised band edges, scored on the subject region's area left visible in the
-# frame's clear window (the rows clear of the platform's top bar, STORY_BAR_TOP, and reply bar, STORY_BAR_FOOT):
+# photograph fills the band at the frame's cover scale, with the subject centred in the rows clear of the organic
+# Story controls. The text block and credit stand on an ink zone across the frame. Two constructions, each with
+# two quantised band edges, scored on the subject region's drawn area:
 #   "copy_top":    ink from the frame's top to the band edge (the first of STORY_BAND_TOPS at least
 #                  STORY_ZONE_GAP under the ink's foot), the photograph fading in below it;
 #   "copy_bottom": the copy moved to end at the safe box's foot, ink from the band edge (the first of
 #                  STORY_BAND_BOTTOMS with the copy fitting under it) to the frame's foot, the photograph above.
 # The gates come first (copy inside the Story safe box; copy off the subject: the ink zone spans the frame's width
 # from its edge, so no subject pixel shows beyond the copy); then the larger visible subject area; a tie keeps
-# "copy_top" (the sequence's one text anchor). The platform bar at the photograph's other end takes an ink fade
-# (STORY_BAR_FADE) when the region would leave more than STORY_BAR_SHARE of its visible rows there (revised F4: at
-# least 90 % of the subject's visible pixels clear of the bars). A copy that fits neither construction's edges takes
+# "copy_top" (the sequence's one text anchor). The band fades to ink at the far platform bar. A copy that fits
+# neither construction's edges takes
 # the ONE ruled fallback: "copy_top" with the edge STORY_ZONE_GAP under the ink's foot ("band_below_block").
 # copy_top's two band edges (round 6, the copy budget): measured on the 18 dev Story frames at the type tokens with
 # the body withheld (r6 budget_base.json; 787 as drawn), the ink's foot is 594-787 on a reveal and 870-943 on a hook
@@ -829,7 +879,7 @@ STORY_ZONE_GAP = 24
 STORY_ZONE_FADE = 64       # px of the photograph at the band edge that fade into the ink
 STORY_BAR_TOP = 269        # the organic Story's top bar (= the safe box's top inset)
 STORY_BAR_FOOT = 340       # the organic Story's reply bar (lander assumption, round 4 rulings; to check on a capture)
-STORY_BAR_FADE = (40, 60)  # the bar's ink fade: from this far inside the clear window to this far into the bar
+STORY_BAR_FADE = 100       # px fading to the bar's ink, inside the photo band
 STORY_BAR_SHARE = 0.10
 
 
@@ -846,24 +896,27 @@ def _story_clear(subj, box) -> bool:
     return _sr.share_of(subj, box) <= _sr.CLEAR_MAX and ix * iy / s_area <= _sr.CLEAR_MAX
 
 
-def _story_construction(kind: str, edge: int, sb) -> dict[str, Any]:
-    """One Story construction scored on the subject region `sb` (frame px, or None): whether the far bar takes its
-    fade, and the region's area left visible (in the clear window when the bar is faded)."""
-    H, W = VIDEO_HEIGHT, VIDEO_WIDTH
-    vis = (edge, H) if kind == "copy_top" else (0, edge)
-    rec: dict[str, Any] = {"construction": kind, "edge": int(edge), "bar_fade": False, "subject_px": 0}
-    if sb is None:
-        return rec
-    sw = max(0.0, min(W, sb[2]) - max(0, sb[0]))
-    rows = max(0.0, min(vis[1], sb[3]) - max(vis[0], sb[1]))
-    bar = (H - STORY_BAR_FOOT, H) if kind == "copy_top" else (0, STORY_BAR_TOP)
-    in_bar = max(0.0, min(vis[1], bar[1], sb[3]) - max(vis[0], bar[0], sb[1]))
-    rec["bar_fade"] = bool(rows and in_bar / rows > STORY_BAR_SHARE)
-    lo, hi = vis
-    if rec["bar_fade"]:
-        lo, hi = (lo, H - STORY_BAR_FOOT) if kind == "copy_top" else (STORY_BAR_TOP, hi)
-    rec["subject_px"] = int(sw * max(0.0, min(hi, sb[3]) - max(lo, sb[1])))
-    return rec
+def _whole_story_subject(rec, size, band):
+    """The drawn bounds of a designated whole image, at native size or smaller."""
+    from . import subject_region as sr
+    x0, y0, x1, y1 = band
+    w, h = size
+    scale = min(1.0, (x1 - x0) / w, (y1 - y0) / h)
+    w, h = max(1, round(w * scale)), max(1, round(h * scale))
+    x, y = x0 + (x1 - x0 - w) // 2, y0 + (y1 - y0 - h) // 2
+    return sr.Subject(rec, (x, y, x + w, y + h))
+
+
+def _story_construction(kind: str, edge: int, full, whole_size, shift: int, bounds=None) -> dict[str, Any]:
+    """Place the subject in the actual open band, then score its drawn area there."""
+    y0, y1 = (edge, VIDEO_HEIGHT - STORY_BAR_FOOT) if kind == "copy_top" else (STORY_BAR_TOP, edge)
+    band = (0, y0, VIDEO_WIDTH, y1)
+    # the photo-fitness crop bounds the window when it moved it (off a matte or a foreign object)
+    subject = (_whole_story_subject(full.rec, whole_size, band) if whole_size else
+               full.centered_in(band, bounds=bounds))
+    sb = subject.box
+    return {"construction": kind, "edge": int(edge), "bar_fade": True, "text_shift": shift, "subject": subject,
+            "subject_px": int((sb[2] - sb[0]) * (sb[3] - sb[1])) if sb else 0}
 
 
 STORY_INK_FOOT = STORY_BAND_TOPS[0] - STORY_ZONE_GAP   # the copy budget: the zoned frame's ink foot (round 6)
@@ -892,16 +945,22 @@ def story_zone_plan(photo: Path, window: dict | None, text_box, credit_x, credit
                     under_top: int) -> dict[str, Any]:
     """The Story frame's zones: {"mode": "full_bleed" | "zoned", "construction", "band_top", "fallback",
     "credit_top", "text_shift", "bar_fade", "constructions" (each one's score), "subject", "region", "reason"}.
-    Full-bleed with no ink zone for a TRUSTED region (subject_region.trusted) that the text block and the credit both
-    clear; else the better of the two constructions above, the photograph full-bleed under both."""
+    A reviewed region can keep the full frame when the text, credit and organic UI clear it. Otherwise choose
+    the band that shows the largest region at the frame's cover scale."""
     from . import subject_region as _sr
     size = (VIDEO_WIDTH, VIDEO_HEIGHT)
     fit_ = (window or {}).get("fit") or {}
-    full = _sr.frame_subject(photo, size, (window or {}).get("centering", (0.5, 0.5)),
-                             box=fit_.get("box") if fit_.get("moved") else None)
+    whole_size = (window or {}).get("whole_size")
+    full = (_whole_story_subject(_sr.region(photo), whole_size, (0, 0, *size)) if whole_size else
+            _sr.frame_subject(photo, size, (window or {}).get("centering", (0.5, 0.5)),
+                              box=fit_.get("box") if fit_.get("moved") else None))
     region = {k: full.rec.get(k) for k in ("source", "confidence", "box")}
+    fit_bounds = full.crop if fit_.get("moved") and not whole_size else None   # FZ-STORY review S2-1
     out: dict[str, Any] = {"region": region, "fallback": None, "subject": full}
-    if _sr.trusted(full.rec):
+    organic = (0, STORY_BAR_TOP, VIDEO_WIDTH, VIDEO_HEIGHT - STORY_BAR_FOOT)
+    clear_window = (full.contains_center() and full.box is not None
+                    and _sr.on_region(full.box, organic) >= 1 - STORY_BAR_SHARE)
+    if _sr.trusted(full.rec) and clear_window:
         tops = ([foot_top] if foot_top is not None else []) + [min(foot_top if foot_top is not None else under_top,
                                                                    under_top)]
         credits = [t for t in tops if credit_h and _story_clear(full, (credit_x[0], t - 8, credit_x[1],
@@ -915,47 +974,50 @@ def story_zone_plan(photo: Path, window: dict | None, text_box, credit_x, credit
     text_top = text_box[1] + 8
     ink_foot = (under_top + credit_h + 6) if credit_h else text_box[3]
     ink_h = ink_foot - text_top
-    sb = full.box
     cands = []
     top_edge = next((b for b in STORY_BAND_TOPS if b >= ink_foot + STORY_ZONE_GAP), None)
     if top_edge is not None:
-        cands.append(dict(_story_construction("copy_top", top_edge, sb), text_shift=0))
+        cands.append(_story_construction("copy_top", top_edge, full, whole_size, 0, bounds=fit_bounds))
     room = sy1 - 10
     bot_edge = next((b for b in STORY_BAND_BOTTOMS if b + STORY_ZONE_GAP + ink_h <= room), None)
     if bot_edge is not None:
-        cands.append(dict(_story_construction("copy_bottom", bot_edge, sb),
-                          text_shift=int(bot_edge + STORY_ZONE_GAP - text_top)))
+        cands.append(_story_construction("copy_bottom", bot_edge, full, whole_size,
+                                         int(bot_edge + STORY_ZONE_GAP - text_top), bounds=fit_bounds))
     if not cands:
-        cands.append(dict(_story_construction("copy_top", int(ink_foot + STORY_ZONE_GAP), sb), text_shift=0))
+        cands.append(_story_construction("copy_top", int(ink_foot + STORY_ZONE_GAP), full, whole_size, 0,
+                                         bounds=fit_bounds))
         out["fallback"] = "band_below_block"
     pick = max(cands, key=lambda c: (c["subject_px"], c["construction"] == "copy_top"))
     shift = pick["text_shift"]
-    # the subject as the frame SHOWS it: the region's rows under the ink zone (and a faded bar) are not drawn, so the
-    # copy on the ink lies on none of it (the same picture mapping, its out box cut to the photograph's open rows)
-    H = VIDEO_HEIGHT
-    if pick["construction"] == "copy_top":
-        v0, v1 = pick["edge"], (H - STORY_BAR_FOOT if pick["bar_fade"] else H)
-    else:
-        v0, v1 = (STORY_BAR_TOP if pick["bar_fade"] else 0), pick["edge"]
-    ox0, oy0, ox1, oy1 = full.out_box
-    c0, c1, c2, c3 = full.crop
-    fy = lambda y: c1 + (y - oy0) / max(1e-9, oy1 - oy0) * (c3 - c1)  # noqa: E731
-    out["subject"] = _sr.Subject(full.rec, (ox0, v0, ox1, v1), (c0, fy(v0), c2, fy(v1)), full.rbox)
+    out["subject"] = pick["subject"]
     out.update(mode="zoned", construction=pick["construction"], band_top=pick["edge"], text_shift=shift,
                bar_fade=pick["bar_fade"], credit_top=(under_top + shift if credit_h else None),
                constructions=[{k: c[k] for k in ("construction", "edge", "bar_fade", "subject_px")} for c in cands],
                reason=("subject region not trusted (" + str(region["source"]) + ")") if not _sr.trusted(full.rec)
+               else "trusted subject outside the clear window" if not clear_window
                else "trusted subject under the text or the credit")
     return out
 
 
-def story_zone_ground(base: Image.Image, zone: dict[str, Any]) -> Image.Image:
-    """The ink zone laid on the full-bleed photograph (before any text): the palette's ink token from the frame's
-    edge to the band edge, the photograph fading in over STORY_ZONE_FADE px; the far platform bar's ink fade when
-    the plan asks for it."""
+def story_zone_ground(photo: Path, zone: dict[str, Any], window: dict) -> Image.Image:
+    """Draw the chosen source window straight into its band, fading to the palette's ink at both edges."""
     import numpy as np
-    H = VIDEO_HEIGHT
-    y = np.arange(H, dtype=np.float32)
+    from . import photo_fitness as pf
+    subject = zone["subject"]
+    x0, y0, x1, y1 = map(int, subject.out_box)
+    size = (x1 - x0, y1 - y0)
+    if window.get("whole_size"):
+        from .image_presentation import fit_image
+        with Image.open(photo) as im:
+            pic = fit_image(im, size).convert("RGB")
+    else:
+        clean, _ = pf.load(photo)
+        crop = tuple(v * side for v, side in zip(subject.crop, clean.size * 2, strict=True))
+        pic = pf.crop(clean, crop, size)
+        # The fitter's move flag controls the contrast retry. Record the band crop actually drawn for either fit.
+        window["fit"] = pf.drawn_record(photo, pf.Window(size, name="story"), window["fit"],
+                                        {"box": crop, "moved": window["fit"]["moved"]})
+    y = np.arange(y0, y1, dtype=np.float32)
 
     def ramp(a: float, b: float) -> np.ndarray:      # 0 at a, 1 at b (smoothstep), either direction
         t = np.clip((y - a) / (b - a), 0.0, 1.0)
@@ -963,15 +1025,14 @@ def story_zone_ground(base: Image.Image, zone: dict[str, Any]) -> Image.Image:
     e = float(zone["band_top"])
     top = zone.get("construction", "copy_top") == "copy_top"
     alpha = ramp(e + STORY_ZONE_FADE, e) if top else ramp(e - STORY_ZONE_FADE, e)
-    if zone.get("bar_fade"):
-        a, b = STORY_BAR_FADE
-        bar = (ramp(H - STORY_BAR_FOOT - a, H - STORY_BAR_FOOT + b) if top
-               else ramp(STORY_BAR_TOP + a, STORY_BAR_TOP - b))
-        alpha = np.maximum(alpha, bar)
-    arr = np.asarray(base.convert("RGB"), np.float32)
+    bar_y = VIDEO_HEIGHT - STORY_BAR_FOOT if top else STORY_BAR_TOP
+    alpha = np.maximum(alpha, ramp(bar_y - STORY_BAR_FADE if top else bar_y + STORY_BAR_FADE, bar_y))
+    arr = np.asarray(pic, np.float32)
     ink = np.array(brand.INK2[:3], np.float32)
     al = alpha[:, None, None]
-    return Image.fromarray((arr * (1 - al) + ink * al).round().astype(np.uint8))
+    canvas = Image.new("RGB", (VIDEO_WIDTH, VIDEO_HEIGHT), brand.INK2)
+    canvas.paste(Image.fromarray((arr * (1 - al) + ink * al).round().astype(np.uint8)), (x0, y0))
+    return canvas
 
 
 def story_ground(base: Image.Image, d, rows, x: float, top: float, block: float, plain=(), band_on=None):
@@ -1233,6 +1294,53 @@ def keep_deck_set_form(key: str, value: tuple) -> None:
         _DECK_FORMS[key] = value
         while len(_DECK_FORMS) > DECK_STEPS_KEPT:
             _DECK_FORMS.pop(next(iter(_DECK_FORMS)))
+
+
+_DECK_FIGURES: dict[str, dict[int, int]] = {}
+
+
+def deck_set_figures(key: str) -> dict[int, int] | None:
+    """FX-TYPE2 S3: the figure tier floors {slide index: tier} a copy of this deck settled on, or None."""
+    with _DECK_STEPS_LOCK:
+        return _DECK_FIGURES.get(key)
+
+
+def keep_deck_set_figures(key: str, floors: dict[int, int]) -> None:
+    with _DECK_STEPS_LOCK:
+        _DECK_FIGURES[key] = dict(floors)
+        while len(_DECK_FIGURES) > DECK_STEPS_KEPT:
+            _DECK_FIGURES.pop(next(iter(_DECK_FIGURES)))
+
+
+def figure_set_floors(*decks) -> dict[int, int]:
+    """FX-TYPE2 S3 (Fable pre-read: the Richat stat slide's figure at 220 px on Instagram, 255 px on Facebook): the
+    Instagram and Facebook copies are the same slides, so a stat slide's figure is ONE size: each stat slide's figure
+    tier (its stack ladder's, lay.meta["stack_tiers"]) over the drawn copies (draw_deck's {index: (im, lay, ...)}),
+    the deeper (smaller) of them, which both canvases allow, since a copy's stack fits at any figure step under its
+    own. Only the slides whose copies differ are named."""
+    tiers: dict[int, set[int]] = {}
+    for deck in decks:
+        for i, entry in deck.items():
+            meta = getattr(entry[1], "meta", None) or {}
+            st = meta.get("stack_tiers") or {}
+            if meta.get("stat") and "figure" in st:
+                tiers.setdefault(i, set()).add(int(st["figure"]))
+    return {i: max(t) for i, t in tiers.items() if len(t) > 1}
+
+
+def plan_figure_floors(key: str, draw_both: Callable[[], tuple[dict, dict]]) -> tuple[dict, dict]:
+    """FX-TYPE2 S3: both copies drawn (`draw_both`: (this copy, the other copy), draw_deck's dicts); where a stat
+    slide's copies took different figure tiers (figure_set_floors), both are drawn again on the deeper one
+    (_render_state.figure_floors, read by _render_colossal_stat) and the floors are kept for the other copy's call
+    (keep_deck_set_figures; deck_set_figures) and each slide's redraw recipe ("figure_floor")."""
+    _render_state.figure_floors = {}
+    drawn, sibling = draw_both()
+    floors = figure_set_floors(drawn, sibling)
+    if floors:
+        _render_state.figure_floors = floors
+        drawn, sibling = draw_both()
+    keep_deck_set_figures(key, floors)
+    return drawn, sibling
 
 
 def stack_failures(*decks_and_copy) -> list[str]:
@@ -1630,8 +1738,7 @@ class MultiFormatGenerator:
                                 scene_images: list[Path] = None, lookup=None) -> list[Path]:
         """Two Story frames, each on its own matched photo: hook and reveal (STORY_FRAMES; QF-80). The script's
         third slide, the poll's question, is not drawn: the native poll sticker can't be posted through the API.
-        Text sits on the calmest band of the photo inside Story-safe zones (clear of the profile bar
-        at the top and the reply bar at the bottom), over a soft gradient rather than a box.
+        The text and photo credit sit inside the Story safe box. An unreviewed photo has its own band.
         An AI-made picture (ai_label.is_ai_picture: an illustration, or a copy of one) is never a frame, the hero
         fallback included; with no real photo left, NoRealPhotos is raised and no frame is drawn (QF-65c).
         A photo whose credit cannot be set whole and legibly on a frame is not used either (QF-126c,
@@ -1751,7 +1858,7 @@ class MultiFormatGenerator:
                 hedges = slide_hedged(story_hedged, "Story", i + 1, "frame")
                 if hedges:   # lane B c3c: the figures drawn with their signed hedge, on the frame's own record
                     lay.meta["figure_hedged"] = recipe["figure_hedged"] = hedges
-                record_story_body_withheld(script_payload, i + 1, lay)   # LF1: the run's ledger (review card)
+                record_story_body_withheld(script_payload, i + 1, lay.meta)
             layout.append({**lay.meta, "frame": name})
             base.save(path, quality=95)
             _delivered_contrast(lay, path)
@@ -1833,10 +1940,9 @@ class MultiFormatGenerator:
         lay.plates = {}
         base, window = story_window(photo, (x, sy0, x + max_w, sy1))
         d = ImageDraw.Draw(base)
-        # The photo's credit, when its licence asks for one (story_credit; 2026-10-29): at the foot of the Story box,
-        # above the reply bar and clear of the poll sticker's room, which both sit lower. Set in the data face (IBM
-        # Plex Mono), left-aligned on the text column; its backing is shaded only as far as 4.5:1 needs, before any
-        # text is drawn; the frame's text block then stays above it.
+        # The photo's credit, when its licence asks for one (story_credit; 2026-10-29), its measured height reserved
+        # before the text is placed: on a zoned frame both share the ink zone; a full-bleed frame sets it at a safe
+        # anchor clear of its reviewed subject.
         credit = dict(story_credit(photo, pages))
         text_floor = sy1
         from . import plate_form as _pf
@@ -1844,7 +1950,8 @@ class MultiFormatGenerator:
         credit_items: list = []
         band_on = None
         c_fill = brand.STONE_LT
-        if credit["required"]:
+        has_credit = bool(credit["lines"])
+        if has_credit:
             # at most STORY_CREDIT_LINES lines, never under 22 px; "fits" False when it takes more (QF-126c: the
             # Story does not choose such a photo; a redraw that meets one draws it whole and the report holds it)
             setting = story_credit_fit(d, credit["lines"], max_w)
@@ -1917,16 +2024,29 @@ class MultiFormatGenerator:
 
         title_w = [STORY_TITLE_W]   # the title's measure; the text column only as the last resort (below)
 
+        def title_step(font, previous: str, line: str) -> int:
+            """Keep the display line gap between the previous row's lowest ink and this row's capitals or accents."""
+            cap = cap_height(font)
+            rise = accent_rise(d, line, font)
+            if not previous:
+                return cap + rise
+            descent = d.textbbox((0, 0), previous, font=font, anchor="ls")[3]
+            # A capital can overshoot by one pixel. A comma or a true descender needs its ink below the baseline.
+            return round(cap * brand_system.SPEC["lead.display"]) + rise + (descent if descent > 1 else 0)
+
+        title_rebreak: dict = {}   # FX-TYPE S2: the last plan's lone-last-row re-break, for the frame's record
+
         def title_plan(size: int, wrap: bool = True, fig_from: int = 0):
             """(rows, height) of the title at `size`: rows of (name, baseline offset from the title's top, text,
             font, fill, x offset). `fig_from`: the reveal figure's first step tried (STORY_FIGURE_STEPS[fig_from:])."""
-            out, y = [], 0
+            out, y, previous = [], 0, ""
+            title_rebreak.clear()
             f = get_font(brand.DISPLAY_FONT, size, role='display_xl')
 
             def field_rows(name: str, text: str, gold: bool) -> None:
                 """One title field set by the engine at the Story's one size: one line, else a valid break (before a
                 stop word, no lone-word row); `gold`: the payoff field, gold but for the function words that open it."""
-                nonlocal y
+                nonlocal y, previous
                 form = set_field(text, lambda t, sz: d.textlength(t, font=get_font(brand.DISPLAY_FONT, sz, role='display_xl')),
                                  title_w[0] if wrap else 10 ** 6, size, max_lines=2 if wrap else 1)
                 if form is None and wrap:   # the break gives way before the size (a lone row, recorded), never under
@@ -1935,11 +2055,9 @@ class MultiFormatGenerator:
                 if form is None:   # no break at this size: the field on one line (fits() then refuses it)
                     form = Form(tuple(text.split()), (), size, 0)
                 for line_runs in field_runs(text, form.cuts, gold, lockup=(l1, l2)):
-                    # lane D cycle 3 (stress realism, reachable on real copy: the Gol Gumbaz Story 'WITHOÚT
-                    # TENSION' at 1.19, the Antikythera kicker over an accented title at 1.02): a line's accents
-                    # keep the gap to the kicker or the line above, the pitch growing by their rise
-                    y += accent_rise(d, " ".join(r for r, _ in line_runs), f)
-                    y += cap_height(f) if not out else round(cap_height(f) * brand_system.SPEC["lead.display"])
+                    line = " ".join(r for r, _ in line_runs)
+                    y += title_step(f, previous, line)
+                    previous = line
                     dx = 0
                     for run, role in line_runs:
                         out.append((name, y, run, f, brand.GOLD if role in GOLD_ROLES else brand.BONE, dx))
@@ -1994,6 +2112,18 @@ class MultiFormatGenerator:
             for name, text, gold in (("title_1", l1, False), ("title_2", l2, True)):
                 if text:
                     field_rows(name, text, gold)
+            if l1.strip() and l2.strip():
+                again = story_title_rebreak(out, l1, l2, f, title_w[0], d)
+                if again is not None:
+                    out, ruled = again
+                    title_rebreak.clear()
+                    title_rebreak.update(ruled)
+                    y, previous = 0, ""
+                    for k, (name, _y, run, f_, fill, dx) in enumerate(out):
+                        if dx == 0:
+                            y += title_step(f, previous, " ".join(r[2] for r in out[k:] if r[1] == _y))
+                            previous = " ".join(r[2] for r in out[k:] if r[1] == _y)
+                        out[k] = (name, y, run, f_, fill, dx)
             return out, y
 
         def fits(plan) -> bool:
@@ -2053,8 +2183,14 @@ class MultiFormatGenerator:
             # the body's own column) before it is refused. Measured: 8 of the 9 real frames the old last resort drew
             # wrapped at 106 set on one line here.
             title_w[0] = max_w
-            trials[:] = [(round(sz), False) for sz in brand_system.display_steps("tall", t_min) if round(sz) <= t_size]
-            got = choose(sticker, n_body) or choose(sticker, min(n_body, STORY_BODY_LINES))
+            # Exhaust the wide single-line settings first. A field that still needs a break gets the same
+            # three-row construction and wrapped-type floor as it did on the narrower title measure.
+            for wide_wrap, floor in ((False, t_min), (True, wrap_floor)):
+                trials[:] = [(round(sz), wide_wrap) for sz in brand_system.display_steps("tall", floor)
+                             if round(sz) <= max(t_size, floor)]
+                got = choose(sticker, n_body) or choose(sticker, min(n_body, STORY_BODY_LINES))
+                if got:
+                    break
         got = got or (t_min, False, None, 0)   # one line a field at the floor: drawn whole or refused below
         size, wrap, fixed, fig_from = got
         if fixed is None:
@@ -2065,13 +2201,13 @@ class MultiFormatGenerator:
         t_rows, t_height = title_plan(size, wrap, fig_from)
         s1 = s2 = False
         if not fits((t_rows, t_height)):   # even the floor does not fit: one line each, whole or refused (QF-23)
+            title_rebreak.clear()   # drawn one line a field: no re-break stands on the record
             l1, font_t, s1 = fit_line(d, l1, brand.DISPLAY_FONT, t_min, title_w[0], t_min, role='display_xl')
             l2, _, s2 = fit_line(d, l2, brand.DISPLAY_FONT, t_min, title_w[0], t_min, role='display_xl')
             hero = None
-            ct = cap_height(font_t)
-            b1 = ct + accent_rise(d, l1, font_t)                       # lane D cycle 3: accents keep the gaps
+            b1 = title_step(font_t, "", l1)
             t_rows = [r for r in (("title_1", b1, l1, font_t, brand.BONE, 0),
-                                  ("title_2", b1 + round(ct * brand_system.SPEC["lead.display"]) + accent_rise(d, l2, font_t), l2, font_t,
+                                  ("title_2", b1 + title_step(font_t, l1, l2), l2, font_t,
                                    brand.GOLD, 0)) if r[2]]
             t_height = t_rows[-1][1] if t_rows else 0
         n_room = max(1, (room - fixed - t_height - b_gap - 16) // b_step + 1)   # 16: the last line's descenders
@@ -2126,7 +2262,7 @@ class MultiFormatGenerator:
 
         def ink_foot(block: int, top: int) -> int:
             """The copy's ink foot on the zoned frame: the text block, then the credit under it at its gap."""
-            return int(top + block + (STORY_CREDIT_GAP + len(c_drawn) * c_lead + 6 if credit["required"] else 8))
+            return int(top + block + (STORY_CREDIT_GAP + len(c_drawn) * c_lead + 6 if has_credit else 8))
         rows, sticker_at, pointer_rec, block, top = lay_rows(body_lines)
         # Layout c8 round 6 (lander ruling on round 5, the Story copy budget): the zoned frame's copy has a budget,
         # its ink foot at most STORY_INK_FOOT, so the photograph keeps the rows under it (story_copy_budget). The
@@ -2145,16 +2281,15 @@ class MultiFormatGenerator:
         # where the photograph's subject region is TRUSTED (ruling L1) and the text block and the credit both clear
         # it (story_zone_plan). Recorded in lay.meta["zones"].
         zone = story_zone_plan(photo, window, (x - 16, top - 8, x + max_w + 16, top + block + 8),
-                               (x - 16, x + (c_w if credit["required"] else 0) + 16),
-                               (len(c_drawn) * c_lead) if credit["required"] else 0,
-                               (sy1 - 10 - len(c_drawn) * c_lead) if credit["required"] else None,
+                               (x - 16, x + (c_w if has_credit else 0) + 16),
+                               (len(c_drawn) * c_lead) if has_credit else 0,
+                               (sy1 - 10 - len(c_drawn) * c_lead) if has_credit else None,
                                top + block + STORY_CREDIT_GAP)
         if zone["mode"] == "zoned":
-            # round 5 (revised F4): the photograph stays full-bleed; the ink zone is laid on it before any text
-            base = story_zone_ground(base, zone)
+            base = story_zone_ground(photo, zone, window)
             d = ImageDraw.Draw(base)
             top += zone["text_shift"]        # 0 for "copy_top"; "copy_bottom" ends the copy at the safe box's foot
-        if credit["required"] and zone["mode"] == "zoned":
+        if has_credit and zone["mode"] == "zoned":
             # the credit sits in the ink zone directly under the text block (its "under_block" anchor), by construction
             # off the photograph: recorded with the zone's subject (the photo zone's), on which it lies 0
             from . import subject_region as _sr
@@ -2165,7 +2300,7 @@ class MultiFormatGenerator:
             credit["placement"] = {k: placed[k] for k in ("anchor", "on_subject", "clear", "fallback", "region")}
             credit["placement"].update(subject=placed["subject"], zone="ink")
             credit_band(c_top)
-        elif credit["required"]:
+        elif has_credit:
             # Layout c8 (subject-aware placement by construction): the credit's anchors in order, the foot of the
             # Story box (its place since 2026-10-29) and directly under the text block; the first clear of the
             # photograph's subject region is taken, else the kind's ruled fallback (join the text block: under it
@@ -2175,9 +2310,7 @@ class MultiFormatGenerator:
             c_h = len(c_drawn) * c_lead
             foot_top = sy1 - 10 - c_h
             under_top = min(foot_top, top + block + STORY_CREDIT_GAP)
-            fit_ = (window or {}).get("fit") or {}
-            subj = _sr.frame_subject(photo, (VIDEO_WIDTH, VIDEO_HEIGHT), (window or {}).get("centering", (0.5, 0.5)),
-                                     box=fit_.get("box") if fit_.get("moved") else None)
+            subj = zone["subject"]
             anchors = [(name, (x - 16, t - 8, x + c_w + 16, t + c_h + 6))
                        for name, t in (("foot", foot_top), ("under_block", under_top))]
             placed = _sr.place("credit", anchors, subj, (sx0, sy0, sx1, sy1))
@@ -2239,7 +2372,7 @@ class MultiFormatGenerator:
         # native sticker, placed by the operator in POLL_STICKER_ROOM, is the only way to answer it.
         from .still_layout import union
         ux0, uy0, ux1, uy1 = union([tuple(e["box"]) for e in lay.elements])
-        if credit["required"]:  # drawn last, recorded as its own element (text_box stays the frame's text block)
+        if has_credit:  # drawn last, recorded as its own element (text_box stays the frame's text block)
             im, plates = story_credit_plates(im, x, c_top, c_lead, c_drawn, font_c, c_fill)
             lay.plates["photo_credit"] = plates
             credit["box"] = list(record_contrast(lay, "photo_credit", plates))
@@ -2282,6 +2415,7 @@ class MultiFormatGenerator:
                     "copy_budget": budget,
                     # freeze cycle 5 (review D2): the line-break violations left in the body lines this frame drew
                     **({"line_faults": _story_faults} if _story_faults else {}),
+                    **({"title_rebreak": dict(title_rebreak)} if title_rebreak else {}),
                     "title_px": size, "story_title_px": story_px, "window": window, "title_measure": title_w[0], "story_size_off": size != t_size,
                     "text_box": [min(ux0, x), uy0, max(ux1, x + max_w), max(uy1, int(y_end))],
                     "safe_box": [sx0, sy0, sx1, sy1],
@@ -2292,17 +2426,11 @@ class MultiFormatGenerator:
         lay.meta["zones"] = {k: v for k, v in zone.items() if k != "subject"}
         try:   # the panel's layout record (ruling V1): the subject region through the frame's photo window
             from . import subject_region as _sr
-            if zone["mode"] == "zoned":
-                subj_w = zone["subject"]
-            else:
-                fit_w = (window or {}).get("fit") or {}
-                subj_w = _sr.frame_subject(photo, (VIDEO_WIDTH, VIDEO_HEIGHT),
-                                           (window or {}).get("centering", (0.5, 0.5)),
-                                           box=fit_w.get("box") if fit_w.get("moved") else None)
-            lay.meta["layout_record"] = _sr.layout_record(subj_w, (VIDEO_WIDTH, VIDEO_HEIGHT), lay.elements, photo)
+            lay.meta["layout_record"] = _sr.layout_record(zone["subject"], (VIDEO_WIDTH, VIDEO_HEIGHT), lay.elements,
+                                                          photo)
         except Exception as e:  # noqa: BLE001  a record, never a reason to lose the frame
             lay.meta["layout_record"] = {"error": f"{type(e).__name__}: {e}"[:200]}
-        record_story_body_withheld(None, i + 1, lay)   # LF1: on the open omissions ledger (the board's record)
+        record_story_body_withheld(None, i + 1, lay.meta)   # the board's open omissions ledger
         return base, lay
 
     # 4:5 is the tallest ratio Meta's content-publishing API accepts for feed images (4:5 to 1.91:1);
@@ -3100,7 +3228,11 @@ class MultiFormatGenerator:
             for step in steps:
                 f_num = role_font(brand.DISPLAY_FONT, "figure", "carousel", px=step, width=cw_, surface="stat figure")
                 f_unit = unit_font(step, 0.42)
-                if d.textlength(num, font=f_num) + (px(18) + d.textlength(unit, font=f_unit) if unit else 0) <= width:
+                # FX-TYPE2 S3 (one treatment): a referent of two words or more is always its own lockup beside the
+                # unit, never inline after it on one copy and stacked on the other (Gol Gumbaz: FT EXTERNAL DIAMETER
+                # on Instagram, FT EXTERNAL / DIAMETER on Facebook)
+                if not ref_halves and d.textlength(num, font=f_num) + (
+                        px(18) + d.textlength(unit, font=f_unit) if unit else 0) <= width:
                     fs, fu = f_num, f_unit
                     break
                 if ref_halves:
@@ -3277,7 +3409,7 @@ class MultiFormatGenerator:
     def _slide_text(self, im: Image.Image, lay, cw: int, chh: int, heading: str, body: str, kicker: str = "",
                     stat: str = "", full: bool = True, two_tone: bool | str = False, tight: bool = False, b_lines: int = 3,
                     h_spec=(112, 60), extra=None, content: bool = False, deep: bool = False,
-                    margin: int | None = None, referent: str = ""):
+                    margin: int | None = None, referent: str = "", figure_floor: int | None = None):
         """Plans a slide's stack at the largest scale whose top clears KEY_TOP, its foot on the shared line; on a
         content slide (`content`) the kicker and the heading sit on the deck's fixed baselines
         (_content_baselines) while the stack fits them. Shades behind it (a full-bleed photo) and draws it.
@@ -3360,6 +3492,9 @@ class MultiFormatGenerator:
                   else self._stack_ladder(scales, bool(stat), two_tone is True and not content
                                           and h_spec[0] < brand_system.TYPE["carousel"]["display_xl"] * 3 / 4,
                                           not content, self._canvas_w(px)))
+        if figure_floor and stat:
+            # FX-TYPE2 S3: the deck's one figure size over both copies (figure_set_floors): no figure tier above it
+            ladder = [e for e in ladder if e[1] is None or e[1]["figure"] >= figure_floor] or ladder
 
         chosen: dict[str, Any] = {}
 
@@ -3813,9 +3948,14 @@ class MultiFormatGenerator:
         # (band_first: 560 on Facebook, LF1), which is captype F4's mark (the hedge never on the photograph), so F4's own
         # keep is gone; the figure names what it measures (referent, F6)
 
+        floor = (getattr(_render_state, "figure_floors", None) or {}).get(index)
+        if lay is not None and floor:
+            lay.meta["figure_set"] = {"floor": floor, "rule": "one figure size over both copies (figure_set_floors)"}
+
         def text(im, lay_, full):
             return self._slide_text(im, lay_, cw, chh, heading, body, kicker=tag, stat=stat, full=False, tight=tight,
-                                    b_lines=3, h_spec=(84, 52), referent=referent)   # its figure leads
+                                    b_lines=3, h_spec=(84, 52), referent=referent,
+                                    figure_floor=floor)   # its figure leads
         return self._split_zoned(photo, "colossal_stat", cw, chh, text, lay)
 
     def _render_debate(self, photo: Path, card: dict[str, Any], index: int, total: int, cw: int, chh: int, poll: dict[str, Any], f_small,
@@ -4279,363 +4419,386 @@ class MultiFormatGenerator:
         a photo (carousel_diagram), the same slide in both copies; without one nothing changes.
         `strict_match`: a failed photo match raises PhotoMatchFailed instead of rotating the photos (QF-81).
         An AI-made picture (ai_label.is_ai_picture) is never a slide's photo; with no real photo left, NoRealPhotos
-        is raised and no slide is drawn (QF-65c)."""
+        is raised and no slide is drawn (QF-65c).
+        Lander round 3 (FX-TYPE2 review should-fix 2): the stat slides' planned figure floors
+        (_render_state.figure_floors, plan_figure_floors) hold for the whole deck, its collage redraw included, and are
+        reset on this thread when the deck finishes, raised or not, so no later draw inherits them."""
         from . import still_layout
         from .ai_label import no_real_photo_reason, real_stills
-        out_dir = output_dir / ("carousel_fb" if facebook else "carousel")
-        out_dir.mkdir(parents=True, exist_ok=True)
-        stills, left_out = real_stills([p for p in scene_images if not is_video(p)])
-        if not stills:
-            raise NoRealPhotos(no_real_photo_reason(left_out, "carousel"))
-        cards = script_payload["carousel_slides"]
-        # lander ruling 3 (third review, 2026-11-28): the palette's shortfall on INK on the run's record, once per run
-        from . import plate_form as _plate_form
-        _plate_form.record_palette_finding(script_payload)
-        poll = script_payload.get("poll") or {}
-        total = len(cards)
-        photos = self._carousel_photos(cards, stills, output_dir, strict=strict_match)
-        from .script_engine import share_prompt
-        share = share_prompt(script_payload)  # the closing slide asks for a share and a follow (2026-10-25)
-        narration = script_payload.get("narration_script") or ""
-        # round 3 (F6): a stat figure's referent may come from the run's signed copy (the narration and the post's
-        # caption, both verified with the run: Wieliczka's "a maximum depth of 327 meters" is the caption's)
-        _render_state.narration = "\n".join(str(script_payload.get(k) or "") for k in ("narration_script", "caption"))
-        from .figures import names_from
-        names_from(narration)  # lander ruling 5 (round 3): numbers inside names read from the mixed-case narration
-        subject = standalone_subject(script_payload)   # both copies (2026-11-02): one rule for IG and FB
-        gate_surface = "Facebook carousel" if facebook else "carousel"
-        # Lane D cycle 4 (the slide-drop fallback, cycle 3 ruling b): a content slide the figure gate would leave with
-        # nothing readable is dropped, recorded, when the deck stays coherent (slides_to_drop); otherwise gate_deck
-        # refuses the deck below, as before. Decided on the copy as drawn, the same on both copies.
-        from .figures import deck_lead
-        lead0 = deck_lead(script_payload)
-        drop = slides_to_drop([dict(card, **{k: spoken_units(card[k], narration, lead0) for k in ("heading", "body")
-                                             if isinstance(card.get(k), str)}) for card in cards],
-                              script_payload, gate_surface)
-        dropped_rows: list[dict[str, Any]] = []
-        if drop:
-            gone = {e["slide"] - 1 for e in drop}
-            dropped_rows = record_dropped(script_payload, gate_surface, drop, cards, len(cards) - len(gone))
-            cards = [c for i, c in enumerate(cards) if i not in gone]
-            photos = [p for i, p in enumerate(photos) if i not in gone]
+        try:
+            out_dir = output_dir / ("carousel_fb" if facebook else "carousel")
+            out_dir.mkdir(parents=True, exist_ok=True)
+            stills, left_out = real_stills([p for p in scene_images if not is_video(p)])
+            if not stills:
+                raise NoRealPhotos(no_real_photo_reason(left_out, "carousel"))
+            cards = script_payload["carousel_slides"]
+            # lander ruling 3 (third review, 2026-11-28): the palette's INK shortfall on the run's record, once per run
+            from . import plate_form as _plate_form
+            _plate_form.record_palette_finding(script_payload)
+            poll = script_payload.get("poll") or {}
             total = len(cards)
+            photos = self._carousel_photos(cards, stills, output_dir, strict=strict_match)
+            from .script_engine import share_prompt
+            share = share_prompt(script_payload)  # the closing slide asks for a share and a follow (2026-10-25)
+            narration = script_payload.get("narration_script") or ""
+            # round 3 (F6): a stat figure's referent may come from the run's signed copy (the narration and the post's
+            # caption, both verified with the run: Wieliczka's "a maximum depth of 327 meters" is the caption's)
+            _render_state.narration = "\n".join(str(script_payload.get(k) or "")
+                                                for k in ("narration_script", "caption"))
+            from .figures import names_from
+            names_from(narration)  # lander ruling 5 (round 3): numbers inside names read from the mixed-case narration
+            subject = standalone_subject(script_payload)   # both copies (2026-11-02): one rule for IG and FB
+            gate_surface = "Facebook carousel" if facebook else "carousel"
+            # Lane D cycle 4 (the slide-drop fallback, cycle 3 ruling b): a content slide the figure gate would leave
+            # with nothing readable is dropped, recorded, when the deck stays coherent (slides_to_drop); otherwise
+            # gate_deck refuses the deck below, as before. Decided on the copy as drawn, the same on both copies.
+            from .figures import deck_lead
+            lead0 = deck_lead(script_payload)
+            drop = slides_to_drop([dict(card, **{k: spoken_units(card[k], narration, lead0) for k in ("heading", "body")
+                                                 if isinstance(card.get(k), str)}) for card in cards],
+                                  script_payload, gate_surface)
+            dropped_rows: list[dict[str, Any]] = []
+            if drop:
+                gone = {e["slide"] - 1 for e in drop}
+                dropped_rows = record_dropped(script_payload, gate_surface, drop, cards, len(cards) - len(gone))
+                cards = [c for i, c in enumerate(cards) if i not in gone]
+                photos = [p for i, p in enumerate(photos) if i not in gone]
+                total = len(cards)
 
-        slides = []
-        archetypes = self.sequence_archetypes(cards)
-        diagram = carousel_diagram(output_dir, cards, graphics)
-        withheld: dict[str, Any] | None = None
-        # freeze cycle 7 (M1): the run's own map poster, which a map slide's labels may have drawn again
-        map_source = diagram[1] if diagram and is_map_poster(diagram[1]) else None
-        if diagram:
-            # cycle 0 round 8: the drawing as the active brand and this code draw it, from the signed field; never a
-            # stale stored poster (current_poster); no drawing that can be redrawn -> the slide keeps its photo
-            drawn_poster, why = current_poster(output_dir, diagram[1], script_payload, room=self.diagram_room(),
-                                               slide_width=self.CAROUSEL_SIZE[0],
-                                               boosts=_MAP_SLIDE_BOOSTS.get((str(output_dir), str(map_source)))
-                                               if map_source is not None else None)
-            log.info("Carousel diagram slide %d: %s.", diagram[0] + 1, why)
-            diagram = (diagram[0], drawn_poster) if drawn_poster is not None else None
-        if diagram:
-            # lane D cycle 1 (r8 AD R3): a drawing laid too small for the carousel's label floor is not the deck's
-            # drawn slide; the slide keeps its photo. Judged on the two-line frame (the smaller room) of both copies,
-            # so the Instagram and Facebook copies decide the same (one set, ruling c).
-            ok, why_small = self.diagram_legible(diagram[1], ((False, 2), (True, 2)))
-            if not ok:
-                log.warning("Carousel diagram slide %d withheld: its labels would draw under the carousel label "
-                            "floor (%s); the slide keeps its photo.", diagram[0] + 1, why_small)
-                withheld = {"slide": diagram[0] + 1, "poster": str(diagram[1]), **why_small}
-                retract_drawing_omissions(script_payload, diagram[1])   # SYS-A-c4-4: no slide shows that drawing
-                diagram = None
-        if diagram:
-            archetypes = [("diagram" if i == diagram[0] else a) for i, a in enumerate(archetypes)]
-        # Lane D cycle 4 (AD-P5-01, lander-verified: the Aswan scale slide drew the Statue of Liberty and no sentence on
-        # the slide named it): a diagram slide whose copy does not name the comparator its drawing draws says it, after
-        # its own signed body (diagram_comparator: the reference file's name, no figure); the drawing keeps its labels
-        comparator: dict[str, Any] | None = None
-        if diagram:
-            comparator = diagram_comparator(cards[diagram[0]], diagram[1], script_payload)
-            if comparator:
-                comparator["slide"] = diagram[0] + 1
-                cards = [dict(c, body=comparator["body"]) if i == diagram[0] else c for i, c in enumerate(cards)]
-        # One unit per run: figures in the unit the narration speaks (2026-10-29), after the photo match; cycle 0
-        # round 8: the signed scale fact's unit decides a length's lead for the whole deck (the diagram slide leads
-        # in it, so every other slide states it first: figures.deck_lead).
-        from .figures import deck_lead
-        lead = deck_lead(script_payload)
-        cards = [dict(card, **{k: spoken_units(card[k], narration, lead) for k in ("heading", "body")
-                               if isinstance(card.get(k), str)}) for card in cards]
-        # Lane B c3b: every slide's heading and body (the colossal stat's figure row is read from the body) and the
-        # closing slide's poll question through the one pre-draw figure gate (visual_engine.gate_drawn), as drawn
-        # Lane B c3c: a figure that lacks only its signed hedge is drawn with it ("RESTING PLACE OF ABOUT 7,000")
-        # where the slide holds it at the deck's own size rules: the deck's heading tier and both copies' heading
-        # frames unchanged (else every hedged slide takes the plain form), and the slide drawn without a problem or a
-        # shortened field (else that slide takes the plain form); the plain form withholds the figure as before
-        gate_hedged: list[dict[str, Any]] = []
-        cards, poll, gate_rows = gate_deck(cards, poll, script_payload, gate_surface, hedged=gate_hedged)
-        # Lane D cycle 3 (lander correction of ruling 4): the diagram slide keeps its OWN signed heading and body; the
-        # drawing carries only its own labels (render_scale drawing_floor draws no title, figure or meaning), so the
-        # deck has one title system and no slide's signed copy is replaced (cycle 2 set the drawing's scale copy
-        # here and the Aswan deck lost "ANCIENT WORK MARKS" and its body).
+            slides = []
+            archetypes = self.sequence_archetypes(cards)
+            diagram = carousel_diagram(output_dir, cards, graphics)
+            withheld: dict[str, Any] | None = None
+            # freeze cycle 7 (M1): the run's own map poster, which a map slide's labels may have drawn again
+            map_source = diagram[1] if diagram and is_map_poster(diagram[1]) else None
+            if diagram:
+                # cycle 0 round 8: the drawing as the active brand and this code draw it, from the signed field; never a
+                # stale stored poster (current_poster); no drawing that can be redrawn -> the slide keeps its photo
+                drawn_poster, why = current_poster(output_dir, diagram[1], script_payload, room=self.diagram_room(),
+                                                   slide_width=self.CAROUSEL_SIZE[0],
+                                                   boosts=_MAP_SLIDE_BOOSTS.get((str(output_dir), str(map_source)))
+                                                   if map_source is not None else None)
+                log.info("Carousel diagram slide %d: %s.", diagram[0] + 1, why)
+                diagram = (diagram[0], drawn_poster) if drawn_poster is not None else None
+            if diagram:
+                # lane D cycle 1 (r8 AD R3): a drawing laid too small for the carousel's label floor is not the deck's
+                # drawn slide; the slide keeps its photo. Judged on the two-line frame (the smaller room) of both
+                # copies, so the Instagram and Facebook copies decide the same (one set, ruling c).
+                ok, why_small = self.diagram_legible(diagram[1], ((False, 2), (True, 2)))
+                if not ok:
+                    log.warning("Carousel diagram slide %d withheld: its labels would draw under the carousel label "
+                                "floor (%s); the slide keeps its photo.", diagram[0] + 1, why_small)
+                    withheld = {"slide": diagram[0] + 1, "poster": str(diagram[1]), **why_small}
+                    retract_drawing_omissions(script_payload, diagram[1])   # SYS-A-c4-4: no slide shows that drawing
+                    diagram = None
+            if diagram:
+                archetypes = [("diagram" if i == diagram[0] else a) for i, a in enumerate(archetypes)]
+            # Lane D cycle 4 (AD-P5-01, lander-verified: the Aswan scale slide drew the Statue of Liberty and no
+            # sentence on the slide named it): a diagram slide whose copy does not name the comparator its drawing draws
+            # says it, after its own signed body (diagram_comparator: the reference file's name, no figure); the drawing
+            # keeps its labels
+            comparator: dict[str, Any] | None = None
+            if diagram:
+                comparator = diagram_comparator(cards[diagram[0]], diagram[1], script_payload)
+                if comparator:
+                    comparator["slide"] = diagram[0] + 1
+                    cards = [dict(c, body=comparator["body"]) if i == diagram[0] else c for i, c in enumerate(cards)]
+            # One unit per run: figures in the unit the narration speaks (2026-10-29), after the photo match; cycle 0
+            # round 8: the signed scale fact's unit decides a length's lead for the whole deck (the diagram slide leads
+            # in it, so every other slide states it first: figures.deck_lead).
+            from .figures import deck_lead
+            lead = deck_lead(script_payload)
+            cards = [dict(card, **{k: spoken_units(card[k], narration, lead) for k in ("heading", "body")
+                                   if isinstance(card.get(k), str)}) for card in cards]
+            # Lane B c3b: every slide's heading and body (the colossal stat's figure row is read from the body) and the
+            # closing slide's poll question through the one pre-draw figure gate (visual_engine.gate_drawn), as drawn
+            # Lane B c3c: a figure that lacks only its signed hedge is drawn with it ("RESTING PLACE OF ABOUT 7,000")
+            # where the slide holds it at the deck's own size rules: the deck's heading tier and both copies' heading
+            # frames unchanged (else every hedged slide takes the plain form), and the slide drawn without a problem or
+            # a shortened field (else that slide takes the plain form); the plain form withholds the figure as before
+            gate_hedged: list[dict[str, Any]] = []
+            cards, poll, gate_rows = gate_deck(cards, poll, script_payload, gate_surface, hedged=gate_hedged)
+            # Lane D cycle 3 (lander correction of ruling 4): the diagram slide keeps its OWN signed heading and body;
+            # the drawing carries only its own labels (render_scale drawing_floor draws no title, figure or meaning), so
+            # the deck has one title system and no slide's signed copy is replaced (cycle 2 set the drawing's scale copy
+            # here and the Aswan deck lost "ANCIENT WORK MARKS" and its body).
 
-        # SYS-D-5: the deck's one content-heading tier, over both copies (one size per deck, one form per heading)
-        _render_state.tile_px = None
-        if gate_hedged:
-            plain_cards = plain_deck(cards, gate_hedged)
-            if (self._deck_heading_tier(cards, archetypes) != self._deck_heading_tier(plain_cards, archetypes)
-                    or any(self._deck_heading_frame(cards, archetypes, fb)
-                           != self._deck_heading_frame(plain_cards, archetypes, fb) for fb in (False, True))):
-                log.info("%s: the hedged headings change the deck's size decisions; drawn plain.", gate_surface)
-                gate_rows += revert_hedges(cards, poll, gate_hedged, {h["slide"] for h in gate_hedged},
-                                           script_payload, gate_surface)
-        tier = self._deck_heading_tier(cards, archetypes)
-
-        def copy_layout(fb: bool) -> tuple[int, dict[int, dict[str, Any]], list[int]]:
-            """A copy's heading frame (one for every slide of the copy), its swipe strips and its drawing order."""
-            _render_state.heading_tier = tier   # the frame is measured at the deck's tier
-            frame_ = self._deck_heading_frame(cards, archetypes, fb)
-            # Instagram's swipe strip (round 4): slide 2 is drawn first, so slide 1's strip meets slide 2's kicker rule.
-            strips_: dict[int, dict[str, Any]] = {}
-            order_ = list(range(total))
-            if not fb and total > 2 and archetypes[0] == "cover" and archetypes[1] not in self.NON_CONTENT_ARCHETYPES:
-                order_ = [1, 0] + order_[2:]
-                strips_[1] = {"side": "left"}
-            return frame_, strips_, order_
-
-        layouts = {facebook: copy_layout(facebook)}
-        frame, _strips, order = layouts[facebook]
-        drawn_paths: dict[int, Path] = {}
-        # the deck window rule (cycle 0 round 8): how many earlier slides show each slide's photograph
-        shown = [None if archetypes[j] == "diagram" else Path(photos[j]) for j in range(total)]
-        showing = [sum(1 for q in shown[:j] if q is not None and q == shown[j]) for j in range(total)]
-
-        def draw_deck(kicker_step, fb: bool = facebook):
-            """Every slide of the copy `fb` drawn (not saved) with the deck's kicker step (None: each kicker its own,
-            surveyed)."""
-            nonlocal diagram   # freeze cycle 7 (M1): a map slide's poster drawn again for its labels is the deck's
-            if fb not in layouts:
-                layouts[fb] = copy_layout(fb)
-            frame, strips, order = layouts[fb]
-            done: dict[int, tuple] = {}
-            strips_now = {k: dict(v) for k, v in strips.items()}
-            for i in order:
-                card = cards[i]
-                archetype = archetypes[i]
-                photo = diagram[1] if archetype == "diagram" else photos[i]
-                photo_next = photos[(i + 1) % len(photos)]
-                strip = strips_now.get(i)
-                for round_ in range(LABEL_SLIDE_ROUNDS):
-                    with kicker_set(kicker_step, survey=kicker_step is None):
-                        im, lay, attempts = still_layout.drawn(
-                            lambda tight, strip=strip, window=showing[i], card=card, archetype=archetype, photo=photo,
-                            photo_next=photo_next, i=i: self._render_carousel_slide(
-                                archetype, photo, photo_next, card, i, total, poll, share, fb, tight=tight,
-                                subject=subject, heading_frame=frame, strip=strip, lead=lead, window=window,
-                                heading_tier=tier))
-                    if archetype != "diagram" or not is_map_poster(photo) or map_source is None:
-                        break
-                    # freeze cycle 7 (M1): the map's labels judged on this slide as delivered (map_slide_short)
-                    short = map_slide_short(im, lay, photo)
-                    if isinstance(getattr(lay, "meta", None), dict):
-                        lay.meta.setdefault("diagram", {})["labels_delivered"] = {
-                            "short": {n_: [round(v[0], 2), v[1]] for n_, v in short.items()}, "round": round_}
-                    if not short:
-                        break
-                    if round_ == LABEL_SLIDE_ROUNDS - 1:
-                        log.warning("Map slide %d: label(s) %s under %.1f:1 after every redraw.", i + 1,
-                                    ", ".join(sorted(short)), brand.TEXT_CONTRAST)
-                        break
-                    skey = (str(output_dir), str(map_source))
-                    from . import graphics as _g
-                    boosts = _g.next_boosts(_MAP_SLIDE_BOOSTS.get(skey, {}), short,
-                                            round_ >= _g.LABEL_REPLAN_MAX)
-                    _MAP_SLIDE_BOOSTS[skey] = boosts
-                    new, why_b = current_poster(output_dir, map_source, script_payload, room=self.diagram_room(),
-                                                slide_width=self.CAROUSEL_SIZE[0], boosts=boosts)
-                    log.info("Map slide %d: label(s) %s under %.1f:1 on the slide; poster drawn again (%s).", i + 1,
-                             ", ".join(f"{n_} {v[0]:.2f}" for n_, v in sorted(short.items())), brand.TEXT_CONTRAST,
-                             why_b)
-                    if new is None:
-                        break
-                    retract_drawing_omissions(script_payload, photo)   # the poster drawn before is no slide's
-                    photo = new
-                    diagram = (diagram[0], new)
-                drew = lay.meta.get("swipe_strip") or {}
-                if i == 1 and drew.get("box"):
-                    strips_now[0] = {"side": "right", "y0": drew["box"][1], "y1": drew["box"][3]}
-                done[i] = (im, lay, attempts, archetype, photo, photo_next, card, drew)
-            return done
-
-        # Cycle 0 round 8 (R1, one treatment per set): the deck's kickers are ONE set. The deck is drawn with each
-        # kicker on its own step and every step its ground holds surveyed; when the kickers' steps differ, the deck
-        # is drawn again with the least intrusive step that holds on every kicker's ground (deck_kicker_step),
-        # colour kept wherever it holds for the whole deck. No such step: each keeps its own (gates never traded).
-        # SYS-R8 integration (lander ruling 3): the Instagram and Facebook copies are the SAME slides, so they are
-        # one set: the step is planned once over both copies' kickers (the first copy drawn surveys the other copy
-        # too) and kept for the deck (deck_set_step), so the second copy draws on it without planning again.
-        def plan_deck():
-            key = deck_set_key(output_dir, cards, archetypes, photos, diagram, poll, share, subject, lead, showing)
-            # freeze cycle 6 (MASTHEAD M1): the post's ONE masthead form, from both copies' covers as drawn, and kept
-            # for the other copy (deck_set_form) once both copies' slides were checked
-            kept = deck_set_form(key)
-            if kept is not None:
-                _render_state.masthead_form, _render_state.masthead_form_note = kept
-            else:
-                _render_state.masthead_form = self._deck_masthead_form(cards, archetypes, photos, total, poll, share,
-                                                                       subject, lead)
-            planned, step = deck_set_step(key)
-            if planned:
-                return draw_deck(step), step
-            drawn = draw_deck(None)
-            sibling = draw_deck(None, not facebook)
-            if _render_state.masthead_form == "stacked":
-                # lander ruling 2026-11-27 (2c): any slide of either copy whose stacked mark fails its check makes the
-                # WHOLE post fall back to the one-line form, recorded with the slide and the measured values
-                failed = stack_failures(drawn, sibling, facebook)
-                if failed:
-                    _render_state.masthead_form = "line"
-                    _render_state.masthead_form_note = ("the post fell back to the one-line form: " + "; ".join(failed))
-                    drawn = draw_deck(None)
-                    sibling = draw_deck(None, not facebook)
-            keep_deck_set_form(key, (_render_state.masthead_form, getattr(_render_state, "masthead_form_note", None)))
-            step = deck_kicker_step([drawn[i][1] for i in order] + [entry[1] for entry in sibling.values()])
-            keep_deck_set_step(key, step)
-            if step is not None and not kickers_on([drawn[i][1] for i in order], step):
-                drawn = draw_deck(step)
-            return drawn, step
-
-        drawn_deck, deck_step = plan_deck()
-        # lane B c3c: a hedged slide drawn with a problem or a shortened field takes its plain form (the poll's question
-        # with any such slide), and the deck is measured and drawn again from its copy as it now stands
-        misfit = {h["slide"] for h in gate_hedged
-                  if h["slide"] is not None and not _hedged_fits(drawn_deck[h["slide"] - 1][:2])}
-        if misfit and any(h["slide"] is None for h in gate_hedged):
-            misfit.add(None)
-        if misfit:
-            log.info("%s: hedged slide(s) %s do not fit; drawn plain.", gate_surface,
-                     sorted(i for i in misfit if i is not None))
-            gate_rows += revert_hedges(cards, poll, gate_hedged, misfit, script_payload, gate_surface)
+            # SYS-D-5: the deck's one content-heading tier, over both copies (one size per deck, one form per heading)
             _render_state.tile_px = None
+            if gate_hedged:
+                plain_cards = plain_deck(cards, gate_hedged)
+                if (self._deck_heading_tier(cards, archetypes) != self._deck_heading_tier(plain_cards, archetypes)
+                        or any(self._deck_heading_frame(cards, archetypes, fb)
+                               != self._deck_heading_frame(plain_cards, archetypes, fb) for fb in (False, True))):
+                    log.info("%s: the hedged headings change the deck's size decisions; drawn plain.", gate_surface)
+                    gate_rows += revert_hedges(cards, poll, gate_hedged, {h["slide"] for h in gate_hedged},
+                                               script_payload, gate_surface)
             tier = self._deck_heading_tier(cards, archetypes)
-            layouts.clear()
-            layouts[facebook] = copy_layout(facebook)
+
+            def copy_layout(fb: bool) -> tuple[int, dict[int, dict[str, Any]], list[int]]:
+                """A copy's heading frame (one for every slide of the copy), its swipe strips and its drawing order."""
+                _render_state.heading_tier = tier   # the frame is measured at the deck's tier
+                frame_ = self._deck_heading_frame(cards, archetypes, fb)
+                # Instagram's swipe strip (round 4): slide 2 is drawn first, so slide 1's strip meets slide 2's kicker
+                # rule.
+                strips_: dict[int, dict[str, Any]] = {}
+                order_ = list(range(total))
+                if (not fb and total > 2 and archetypes[0] == "cover"
+                        and archetypes[1] not in self.NON_CONTENT_ARCHETYPES):
+                    order_ = [1, 0] + order_[2:]
+                    strips_[1] = {"side": "left"}
+                return frame_, strips_, order_
+
+            layouts = {facebook: copy_layout(facebook)}
             frame, _strips, order = layouts[facebook]
+            drawn_paths: dict[int, Path] = {}
+            # the deck window rule (cycle 0 round 8): how many earlier slides show each slide's photograph
+            shown = [None if archetypes[j] == "diagram" else Path(photos[j]) for j in range(total)]
+            showing = [sum(1 for q in shown[:j] if q is not None and q == shown[j]) for j in range(total)]
+
+            def draw_deck(kicker_step, fb: bool = facebook):
+                """Every slide of the copy `fb` drawn (not saved) with the deck's kicker step (None: each kicker its
+                own, surveyed)."""
+                nonlocal diagram   # freeze cycle 7 (M1): a map slide's poster drawn again for its labels is the deck's
+                if fb not in layouts:
+                    layouts[fb] = copy_layout(fb)
+                frame, strips, order = layouts[fb]
+                done: dict[int, tuple] = {}
+                strips_now = {k: dict(v) for k, v in strips.items()}
+                for i in order:
+                    card = cards[i]
+                    archetype = archetypes[i]
+                    photo = diagram[1] if archetype == "diagram" else photos[i]
+                    photo_next = photos[(i + 1) % len(photos)]
+                    strip = strips_now.get(i)
+                    for round_ in range(LABEL_SLIDE_ROUNDS):
+                        with kicker_set(kicker_step, survey=kicker_step is None):
+                            im, lay, attempts = still_layout.drawn(
+                                lambda tight, strip=strip, window=showing[i], card=card, archetype=archetype,
+                                photo=photo, photo_next=photo_next, i=i: self._render_carousel_slide(
+                                    archetype, photo, photo_next, card, i, total, poll, share, fb, tight=tight,
+                                    subject=subject, heading_frame=frame, strip=strip, lead=lead, window=window,
+                                    heading_tier=tier))
+                        if archetype != "diagram" or not is_map_poster(photo) or map_source is None:
+                            break
+                        # freeze cycle 7 (M1): the map's labels judged on this slide as delivered (map_slide_short)
+                        short = map_slide_short(im, lay, photo)
+                        if isinstance(getattr(lay, "meta", None), dict):
+                            lay.meta.setdefault("diagram", {})["labels_delivered"] = {
+                                "short": {n_: [round(v[0], 2), v[1]] for n_, v in short.items()}, "round": round_}
+                        if not short:
+                            break
+                        if round_ == LABEL_SLIDE_ROUNDS - 1:
+                            log.warning("Map slide %d: label(s) %s under %.1f:1 after every redraw.", i + 1,
+                                        ", ".join(sorted(short)), brand.TEXT_CONTRAST)
+                            break
+                        skey = (str(output_dir), str(map_source))
+                        from . import graphics as _g
+                        boosts = _g.next_boosts(_MAP_SLIDE_BOOSTS.get(skey, {}), short,
+                                                round_ >= _g.LABEL_REPLAN_MAX)
+                        _MAP_SLIDE_BOOSTS[skey] = boosts
+                        new, why_b = current_poster(output_dir, map_source, script_payload, room=self.diagram_room(),
+                                                    slide_width=self.CAROUSEL_SIZE[0], boosts=boosts)
+                        log.info("Map slide %d: label(s) %s under %.1f:1 on the slide; poster drawn again (%s).", i + 1,
+                                 ", ".join(f"{n_} {v[0]:.2f}" for n_, v in sorted(short.items())), brand.TEXT_CONTRAST,
+                                 why_b)
+                        if new is None:
+                            break
+                        retract_drawing_omissions(script_payload, photo)   # the poster drawn before is no slide's
+                        photo = new
+                        diagram = (diagram[0], new)
+                    drew = lay.meta.get("swipe_strip") or {}
+                    if i == 1 and drew.get("box"):
+                        strips_now[0] = {"side": "right", "y0": drew["box"][1], "y1": drew["box"][3]}
+                    done[i] = (im, lay, attempts, archetype, photo, photo_next, card, drew)
+                return done
+
+            # Cycle 0 round 8 (R1, one treatment per set): the deck's kickers are ONE set. The deck is drawn with each
+            # kicker on its own step and every step its ground holds surveyed; when the kickers' steps differ, the deck
+            # is drawn again with the least intrusive step that holds on every kicker's ground (deck_kicker_step),
+            # colour kept wherever it holds for the whole deck. No such step: each keeps its own (gates never traded).
+            # SYS-R8 integration (lander ruling 3): the Instagram and Facebook copies are the SAME slides, so they are
+            # one set: the step is planned once over both copies' kickers (the first copy drawn surveys the other copy
+            # too) and kept for the deck (deck_set_step), so the second copy draws on it without planning again.
+            def plan_deck():
+                key = deck_set_key(output_dir, cards, archetypes, photos, diagram, poll, share, subject, lead, showing)
+                # freeze cycle 6 (MASTHEAD M1): the post's ONE masthead form, from both copies' covers as drawn, and
+                # kept for the other copy (deck_set_form) once both copies' slides were checked
+                kept = deck_set_form(key)
+                if kept is not None:
+                    _render_state.masthead_form, _render_state.masthead_form_note = kept
+                else:
+                    _render_state.masthead_form = self._deck_masthead_form(cards, archetypes, photos, total, poll,
+                                                                           share, subject, lead)
+                planned, step = deck_set_step(key)
+                _render_state.figure_floors = deck_set_figures(key) or {}   # FX-TYPE2 S3: the other copy's floors
+                if planned:
+                    return draw_deck(step), step
+                # FX-TYPE2 S3: a stat slide's figure is one size on both copies (plan_figure_floors)
+                drawn, sibling = plan_figure_floors(
+                    key, lambda: (draw_deck(None), draw_deck(None, not facebook)))
+                if _render_state.masthead_form == "stacked":
+                    # lander ruling 2026-11-27 (2c): any slide of either copy whose stacked mark fails its check makes
+                    # the WHOLE post fall back to the one-line form, recorded with the slide and the measured values
+                    failed = stack_failures(drawn, sibling, facebook)
+                    if failed:
+                        _render_state.masthead_form = "line"
+                        _render_state.masthead_form_note = (
+                            "the post fell back to the one-line form: " + "; ".join(failed))
+                        drawn = draw_deck(None)
+                        sibling = draw_deck(None, not facebook)
+                keep_deck_set_form(key, (_render_state.masthead_form,
+                                         getattr(_render_state, "masthead_form_note", None)))
+                step = deck_kicker_step([drawn[i][1] for i in order] + [entry[1] for entry in sibling.values()])
+                keep_deck_set_step(key, step)
+                if step is not None and not kickers_on([drawn[i][1] for i in order], step):
+                    drawn = draw_deck(step)
+                return drawn, step
+
             drawn_deck, deck_step = plan_deck()
-        if comparator:
-            j = comparator["slide"] - 1
-            lay_j = drawn_deck[j][1]
-            if lay_j.problems() or "body" in list(getattr(lay_j, "shortened", None) or []):
-                # the comparator line does not fit the slide whole: the slide keeps its own body; the omission recorded
-                tail = " " + comparator["line"]
-                cards = [dict(c, body=c["body"][:-len(tail)] if c["body"].endswith(tail) else c["body"])
-                         if i == j else c for i, c in enumerate(cards)]
-                comparator = {**comparator, "drawn": False,
-                              "reason": "the slide's body does not hold the comparator line whole"}
-                record_comparator_omitted(script_payload, gate_surface, comparator)
+            # lane B c3c: a hedged slide drawn with a problem or a shortened field takes its plain form (the poll's
+            # question with any such slide), and the deck is measured and drawn again from its copy as it now stands
+            misfit = {h["slide"] for h in gate_hedged
+                      if h["slide"] is not None and not _hedged_fits(drawn_deck[h["slide"] - 1][:2])}
+            if misfit and any(h["slide"] is None for h in gate_hedged):
+                misfit.add(None)
+            if misfit:
+                log.info("%s: hedged slide(s) %s do not fit; drawn plain.", gate_surface,
+                         sorted(i for i in misfit if i is not None))
+                gate_rows += revert_hedges(cards, poll, gate_hedged, misfit, script_payload, gate_surface)
+                _render_state.tile_px = None
+                tier = self._deck_heading_tier(cards, archetypes)
                 layouts.clear()
                 layouts[facebook] = copy_layout(facebook)
                 frame, _strips, order = layouts[facebook]
                 drawn_deck, deck_step = plan_deck()
-            else:
-                comparator = {**comparator, "drawn": True}
-        from .visual_engine import record_hedged
-        record_hedged(script_payload, gate_hedged)
-        for i in order:
-            im, lay, attempts, archetype, photo, photo_next, card, drew = drawn_deck[i]
-            if isinstance(getattr(lay, "meta", None), dict):
-                lay.meta["kicker_set"] = {"step": list(deck_step) if deck_step else None, "slides": total}
-                held = slide_withheld(gate_rows, gate_surface, i + 1)
-                if held:   # lane B c3b: the figures the gate withheld from this slide, on its own record
-                    lay.meta["figure_withheld"] = held
-                hedges = slide_hedged(gate_hedged, gate_surface, i + 1)
-                if hedges:   # lane B c3c: the figures drawn with their signed hedge, on the slide's own record
-                    lay.meta["figure_hedged"] = hedges
-            path = out_dir / f"carousel_slide_{i + 1:02d}.jpg"
-            record_masthead_withheld(script_payload, gate_surface, i + 1, lay)   # freeze c5: never an unrecorded drop
-            self._save_slide(im, path)
-            _delivered_contrast(lay, path)
-            still_layout.save(path, lay, {"renderer": "multi_format.redraw_carousel_slide", "archetype": archetype,
-                                          "photo": str(photo), "photo_next": str(photo_next), "card": card, "index": i,
-                                          "total": total, "poll": poll, "share": share, "facebook": facebook,
-                                          "subject": subject, "heading_frame": frame, "heading_tier": tier,
-                                          "lead": lead,
-                                          "window": showing[i],
-                                          "masthead_form": getattr(_render_state, "masthead_form", None) or "line",
-                                          **({"kicker_step": list(deck_step)} if deck_step else {}),
-                                          **({"diagram_withheld": withheld}
-                                             if withheld and i == withheld["slide"] - 1 else {}),
-                                          **({"figure_withheld": lay.meta["figure_withheld"]}
-                                             if lay.meta.get("figure_withheld") else {}),
-                                          **({"figure_hedged": lay.meta["figure_hedged"]}
-                                             if lay.meta.get("figure_hedged") else {}),
-                                          **({"deck_dropped": dropped_rows} if dropped_rows else {}),
-                                          # freeze cycle 5: each photo window's crop and its fit (an unfit window is drawn as
-                                          # asked and RECORDED here with its problems: src/photo_fitness.py)
-                                          **({"windows": lay.meta["windows"]} if lay.meta.get("windows") else {}),
-                                          **({"comparator": comparator} if comparator and i == comparator["slide"] - 1
-                                             else {}),
-                                          **({"strip": drew} if drew else {})}, attempts)
-            drawn_paths[i] = path
-        slides = [drawn_paths[i] for i in range(total)]
-        prune_stale_slides(out_dir, total)   # lane D cycle 4: a shorter deck leaves no older slide behind
-
-        if facebook:
-            # lane D cycle 3 (lander ruling 2 of the second review): in the 5-photo collage the cover and the second
-            # photo are the two equal top tiles; a headline second tile steps its heading down the ladder until the
-            # cover's heading is COLLAGE_COVER_OVER_TILE x it (the first such step), on this copy only
-            step = collage_tile_step([str(x) for x in slides])
-            if step is not None:
-                j, size = step
-                card, archetype = cards[j], archetypes[j]
-                photo = diagram[1] if archetype == "diagram" else photos[j]
-                photo_next = photos[(j + 1) % len(photos)]
-                with kicker_set(deck_step, survey=deck_step is None):
-                    im, lay, attempts = still_layout.drawn(
-                        lambda tight: self._render_carousel_slide(
-                            archetype, photo, photo_next, card, j, total, poll, share, True, tight=tight,
-                            subject=subject, heading_frame=frame, lead=lead, window=showing[j], heading_tier=tier,
-                            heading_px=size))
-                _render_state.tile_px = None   # never left set for the next deck's measuring
-                if not lay.problems():
-                    path = drawn_paths[j]
-                    if isinstance(getattr(lay, "meta", None), dict):
-                        lay.meta["kicker_set"] = {"step": list(deck_step) if deck_step else None, "slides": total}
-                        held = slide_withheld(gate_rows, gate_surface, j + 1)
-                        if held:
-                            lay.meta["figure_withheld"] = held
-                        hedges = slide_hedged(gate_hedged, gate_surface, j + 1)
-                        if hedges:
-                            lay.meta["figure_hedged"] = hedges
-                    record_masthead_withheld(script_payload, gate_surface, j + 1, lay)
-                    self._save_slide(im, path)
-                    _delivered_contrast(lay, path)
-                    still_layout.save(path, lay, {"renderer": "multi_format.redraw_carousel_slide",
-                                                  "archetype": archetype, "photo": str(photo),
-                                                  "photo_next": str(photo_next), "card": card, "index": j,
-                                                  "total": total, "poll": poll, "share": share, "facebook": True,
-                                                  "subject": subject, "heading_frame": frame, "heading_tier": tier,
-                                                  "lead": lead, "window": showing[j], "heading_px": size,
-                                                  "masthead_form": getattr(_render_state, "masthead_form", None)
-                                                  or "line",
-                                                  "kicker_line_exempt": lay.meta.get("kicker_line_exempt"),
-                                                  **({"deck_dropped": dropped_rows} if dropped_rows else {}),
-                                                  # freeze cycle 5: each photo window's crop and its fit (an unfit window is drawn as
-                                                  # asked and RECORDED here with its problems: src/photo_fitness.py)
-                                                  **({"windows": lay.meta["windows"]} if lay.meta.get("windows") else {}),
-                                                  **({"comparator": comparator}
-                                                     if comparator and j == comparator["slide"] - 1 else {}),
-                                                  **({"figure_withheld": lay.meta["figure_withheld"]}
-                                                     if lay.meta.get("figure_withheld") else {}),
-                                                  **({"figure_hedged": lay.meta["figure_hedged"]}
-                                                     if lay.meta.get("figure_hedged") else {}),
-                                                  **({"kicker_step": list(deck_step)} if deck_step else {})},
-                                      attempts)
+            if comparator:
+                j = comparator["slide"] - 1
+                lay_j = drawn_deck[j][1]
+                if lay_j.problems() or "body" in list(getattr(lay_j, "shortened", None) or []):
+                    # the comparator line does not fit the slide whole: the slide keeps its own body; the omission
+                    # recorded
+                    tail = " " + comparator["line"]
+                    cards = [dict(c, body=c["body"][:-len(tail)] if c["body"].endswith(tail) else c["body"])
+                             if i == j else c for i, c in enumerate(cards)]
+                    comparator = {**comparator, "drawn": False,
+                                  "reason": "the slide's body does not hold the comparator line whole"}
+                    record_comparator_omitted(script_payload, gate_surface, comparator)
+                    layouts.clear()
+                    layouts[facebook] = copy_layout(facebook)
+                    frame, _strips, order = layouts[facebook]
+                    drawn_deck, deck_step = plan_deck()
                 else:
-                    log.warning("Facebook collage: tile 2 (slide %d) at %s px drew with problems %s; kept at the "
-                                "deck's tier.", j + 1, size, lay.problems())
-            write_collage_report(slides, out_dir)
-        log.info("Generated %d multi-template carousel slides -> %s", len(slides), out_dir)
-        _render_state.masthead_form = _render_state.masthead_form_note = None   # never left for another deck
-        return slides
+                    comparator = {**comparator, "drawn": True}
+            from .visual_engine import record_hedged
+            record_hedged(script_payload, gate_hedged)
+            for i in order:
+                im, lay, attempts, archetype, photo, photo_next, card, drew = drawn_deck[i]
+                if isinstance(getattr(lay, "meta", None), dict):
+                    lay.meta["kicker_set"] = {"step": list(deck_step) if deck_step else None, "slides": total}
+                    held = slide_withheld(gate_rows, gate_surface, i + 1)
+                    if held:   # lane B c3b: the figures the gate withheld from this slide, on its own record
+                        lay.meta["figure_withheld"] = held
+                    hedges = slide_hedged(gate_hedged, gate_surface, i + 1)
+                    if hedges:   # lane B c3c: the figures drawn with their signed hedge, on the slide's own record
+                        lay.meta["figure_hedged"] = hedges
+                path = out_dir / f"carousel_slide_{i + 1:02d}.jpg"
+                # freeze c5: never an unrecorded drop
+                record_masthead_withheld(script_payload, gate_surface, i + 1, lay)
+                self._save_slide(im, path)
+                _delivered_contrast(lay, path)
+                still_layout.save(path, lay, {"renderer": "multi_format.redraw_carousel_slide", "archetype": archetype,
+                                              "photo": str(photo), "photo_next": str(photo_next), "card": card,
+                                              "index": i,
+                                              "total": total, "poll": poll, "share": share, "facebook": facebook,
+                                              "subject": subject, "heading_frame": frame, "heading_tier": tier,
+                                              "lead": lead,
+                                              "window": showing[i],
+                                              "masthead_form": getattr(_render_state, "masthead_form", None) or "line",
+                                              **({"kicker_step": list(deck_step)} if deck_step else {}),
+                                              **({"figure_floor": _render_state.figure_floors[i]}
+                                                 if (getattr(_render_state, "figure_floors", None) or {}).get(i)
+                                                 else {}),
+                                              **({"diagram_withheld": withheld}
+                                                 if withheld and i == withheld["slide"] - 1 else {}),
+                                              **({"figure_withheld": lay.meta["figure_withheld"]}
+                                                 if lay.meta.get("figure_withheld") else {}),
+                                              **({"figure_hedged": lay.meta["figure_hedged"]}
+                                                 if lay.meta.get("figure_hedged") else {}),
+                                              **({"deck_dropped": dropped_rows} if dropped_rows else {}),
+                                              # freeze cycle 5: each photo window's crop and its fit (an unfit window is
+                                              # drawn as asked and RECORDED here with its problems:
+                                              # src/photo_fitness.py)
+                                              **({"windows": lay.meta["windows"]} if lay.meta.get("windows") else {}),
+                                              **({"comparator": comparator}
+                                                 if comparator and i == comparator["slide"] - 1 else {}),
+                                              **({"strip": drew} if drew else {})}, attempts)
+                drawn_paths[i] = path
+            slides = [drawn_paths[i] for i in range(total)]
+            prune_stale_slides(out_dir, total)   # lane D cycle 4: a shorter deck leaves no older slide behind
+
+            if facebook:
+                # lane D cycle 3 (lander ruling 2 of the second review): in the 5-photo collage the cover and the second
+                # photo are the two equal top tiles; a headline second tile steps its heading down the ladder until the
+                # cover's heading is COLLAGE_COVER_OVER_TILE x it (the first such step), on this copy only
+                step = collage_tile_step([str(x) for x in slides])
+                if step is not None:
+                    j, size = step
+                    card, archetype = cards[j], archetypes[j]
+                    photo = diagram[1] if archetype == "diagram" else photos[j]
+                    photo_next = photos[(j + 1) % len(photos)]
+                    with kicker_set(deck_step, survey=deck_step is None):
+                        im, lay, attempts = still_layout.drawn(
+                            lambda tight: self._render_carousel_slide(
+                                archetype, photo, photo_next, card, j, total, poll, share, True, tight=tight,
+                                subject=subject, heading_frame=frame, lead=lead, window=showing[j], heading_tier=tier,
+                                heading_px=size))
+                    _render_state.tile_px = None   # never left set for the next deck's measuring
+                    if not lay.problems():
+                        path = drawn_paths[j]
+                        if isinstance(getattr(lay, "meta", None), dict):
+                            lay.meta["kicker_set"] = {"step": list(deck_step) if deck_step else None, "slides": total}
+                            held = slide_withheld(gate_rows, gate_surface, j + 1)
+                            if held:
+                                lay.meta["figure_withheld"] = held
+                            hedges = slide_hedged(gate_hedged, gate_surface, j + 1)
+                            if hedges:
+                                lay.meta["figure_hedged"] = hedges
+                        record_masthead_withheld(script_payload, gate_surface, j + 1, lay)
+                        self._save_slide(im, path)
+                        _delivered_contrast(lay, path)
+                        still_layout.save(path, lay, {"renderer": "multi_format.redraw_carousel_slide",
+                                                      "archetype": archetype, "photo": str(photo),
+                                                      "photo_next": str(photo_next), "card": card, "index": j,
+                                                      "total": total, "poll": poll, "share": share, "facebook": True,
+                                                      "subject": subject, "heading_frame": frame, "heading_tier": tier,
+                                                      "lead": lead, "window": showing[j], "heading_px": size,
+                                                      "masthead_form": getattr(_render_state, "masthead_form", None)
+                                                      or "line",
+                                                      "kicker_line_exempt": lay.meta.get("kicker_line_exempt"),
+                                                      **({"deck_dropped": dropped_rows} if dropped_rows else {}),
+                                                      # freeze cycle 5: each photo window's crop and its fit (an unfit
+                                                      # window is drawn as asked and RECORDED here with its problems:
+                                                      # src/photo_fitness.py)
+                                                      **({"windows": lay.meta["windows"]}
+                                                         if lay.meta.get("windows") else {}),
+                                                      **({"comparator": comparator}
+                                                         if comparator and j == comparator["slide"] - 1 else {}),
+                                                      **({"figure_withheld": lay.meta["figure_withheld"]}
+                                                         if lay.meta.get("figure_withheld") else {}),
+                                                      **({"figure_hedged": lay.meta["figure_hedged"]}
+                                                         if lay.meta.get("figure_hedged") else {}),
+                                                      **({"kicker_step": list(deck_step)} if deck_step else {})},
+                                          attempts)
+                    else:
+                        log.warning("Facebook collage: tile 2 (slide %d) at %s px drew with problems %s; kept at the "
+                                    "deck's tier.", j + 1, size, lay.problems())
+                write_collage_report(slides, out_dir)
+            log.info("Generated %d multi-template carousel slides -> %s", len(slides), out_dir)
+            _render_state.masthead_form = _render_state.masthead_form_note = None   # never left for another deck
+            return slides
+        finally:
+            _render_state.figure_floors = {}
 
 
 _CONTRAST = re.compile(r"\b(?:versus|vs\.?|compared|unlike|contrast|above and below|then and now|modern)\b")
@@ -4700,6 +4863,15 @@ MAP_KIND = "map"
 MAP_FOCUS = (0.5, 0.36)   # this share of the poster's height (its centre: the map's pin) lands at this share of the slide's
 _DIAGRAM_WORDS[MAP_KIND] = ("where", "desert", "located", "location", "country", "region", "map", "landmark",
                             "space", "orbit", "visible", "border", "coast", "near", "across")
+# FX-MAPPHOTO S10 (2026-12-04, Fable pre-read: the Nazca deck's slide 06 "MODERN DRONE VIEWS / ... geoglyphs across
+# the plateau" took the locator map on the one word "across"). A word that names a place outright (MAP_PLACE_WORDS)
+# counts MAP_PLACE_WEIGHT; the others ("across", "near", "visible", ...) say place only beside more. A slide takes the
+# map only when its words reach MAP_SAYS_MIN: the drawing goes to the slide whose copy is about where the subject is,
+# else the deck has no drawn slide (the slide keeps its photograph).
+MAP_PLACE_WORDS = ("where", "located", "location", "country", "region", "map", "border", "coast")
+MAP_PLACE_WEIGHT = 2
+MAP_SAYS_MIN = 2
+DIAGRAM_RULE = 2   # the carousel_diagram record's rule version: a record kept under an older rule is decided again
 
 
 MAP_FOOT_INK = 0.94   # the ink foot under the map slide's stack: the map's lines and labels there all but gone
@@ -4776,15 +4948,26 @@ def diagram_poster(output_dir: Path, graphics: list[Path] | None = None) -> tupl
     return (kind, posters[kind]) if kind else None
 
 
+def _singular(word: str, words) -> str:
+    """`word` as it stands in `words`, its plural taken as the word ("countries" -> "country"), else ""."""
+    for w in (word, word[:-3] + "y" if word.endswith("ies") else "", word[:-1] if word.endswith("s") else ""):
+        if w and w in words:
+            return w
+    return ""
+
+
 def carousel_diagram(output_dir: Path, cards: list[dict[str, Any]],
                      graphics: list[Path] | None = None) -> tuple[int, Path] | None:
     """(slide index, poster) for the carousel's one diagram slide, or None: the run's explanatory graphic on
     whichever of DIAGRAM_SLIDES says most about what it draws (else the first). The locator map (MAP_KIND, the
-    fallback drawing) goes only on a slide whose words are about place (_DIAGRAM_WORDS["map"]: "visible from
-    space ... desert landmark"), on any content slide (slide 2 included: the place is often said first), the one
-    that says most, DIAGRAM_SLIDES first on a tie; with no such slide the deck has no drawn slide (round 4 review,
-    2026-11-02: the map replaced the photo of a myth-bust about the crater theory). Decided once per run and kept
-    in CAROUSEL_DIAGRAM, so the Instagram and Facebook copies, drawn at once, show it on the same slide."""
+    fallback drawing) goes only on a slide whose words are about place: its _DIAGRAM_WORDS["map"] words (plurals as
+    the word) reach MAP_SAYS_MIN, a word of MAP_PLACE_WORDS counting MAP_PLACE_WEIGHT and the others one ("visible
+    from space ... desert landmark" reaches it; "geoglyphs across the plateau" alone does not), on any content slide
+    (slide 2 included: the place is often said first), the one that says most, DIAGRAM_SLIDES first on a tie; with
+    no such slide the deck has no drawn slide (round 4 review, 2026-11-02: the map replaced the photo of a myth-bust
+    about the crater theory). Decided once per run and kept in CAROUSEL_DIAGRAM, so the Instagram and Facebook
+    copies, drawn at once, show it on the same slide.
+    """
     output_dir = Path(output_dir)
     record = output_dir / CAROUSEL_DIAGRAM
     key = [f"{c.get('heading', '')}|{c.get('body', '')}" for c in cards]
@@ -4793,7 +4976,8 @@ def carousel_diagram(output_dir: Path, cards: list[dict[str, Any]],
             kept = json.loads(record.read_text(encoding="utf-8")) if record.is_file() else {}
         except (OSError, ValueError):
             kept = {}
-        if kept.get("key") == key and (not kept.get("poster") or Path(kept["poster"]).is_file()):
+        if (kept.get("key") == key and kept.get("rule") == DIAGRAM_RULE
+                and (not kept.get("poster") or Path(kept["poster"]).is_file())):
             return (int(kept["index"]), Path(kept["poster"])) if kept.get("poster") else None
         found = diagram_poster(output_dir, graphics)
         slots = [i for i in DIAGRAM_SLIDES if 0 < i < len(cards) - 1]
@@ -4804,16 +4988,19 @@ def carousel_diagram(output_dir: Path, cards: list[dict[str, Any]],
 
             def says(i):
                 text = re.findall(r"[a-z]+", f"{cards[i].get('heading', '')} {cards[i].get('body', '')}".lower())
+                if kind == MAP_KIND:   # a plural is its word ("countries", "borders", "coasts", "maps")
+                    text = [w for w in (_singular(w, words) for w in text) if w]
+                    return sum(MAP_PLACE_WEIGHT if w in MAP_PLACE_WORDS else 1 for w in text)
                 return sum(w in words for w in text)
             if kind == MAP_KIND:
-                slots = [i for i in range(1, len(cards) - 1) if says(i) > 0]
+                slots = [i for i in range(1, len(cards) - 1) if says(i) >= MAP_SAYS_MIN]
                 index = max(slots, key=lambda i: (says(i), i in DIAGRAM_SLIDES, -i)) if slots else None
             else:
                 index = max(slots, key=lambda i: (says(i), -i))
             chosen = (index, poster) if index is not None else None
         try:
             output_dir.mkdir(parents=True, exist_ok=True)
-            record.write_text(json.dumps({"key": key, "index": chosen[0] if chosen else None,
+            record.write_text(json.dumps({"key": key, "rule": DIAGRAM_RULE, "index": chosen[0] if chosen else None,
                                           "poster": str(chosen[1]) if chosen else ""}, indent=1, ensure_ascii=False),
                               encoding="utf-8", newline="\n")
         except OSError as e:
@@ -4911,10 +5098,9 @@ def record_drawn_without(script_payload: dict[str, Any] | None, name: str, omitt
 STORY_BUDGET_RULE = "a Story body over the zoned frame's copy budget is withheld whole (multi_format.story_copy_budget)"
 
 
-def record_story_body_withheld(script_payload: dict[str, Any] | None, frame: int, lay) -> dict[str, Any] | None:
+def record_story_body_withheld(script_payload: dict[str, Any] | None, frame: int, meta: dict) -> dict[str, Any] | None:
     """A Story frame (`frame`, 1-based) drawn without its signed body because story_copy_budget withheld it, on the
     ledgers (record_drawn_without). Returns the row, None when the body was drawn or the frame has none."""
-    meta = getattr(lay, "meta", None) or {}
     b = meta.get("copy_budget") or {}
     if b.get("body") != "withheld":
         return None
@@ -4922,6 +5108,30 @@ def record_story_body_withheld(script_payload: dict[str, Any] | None, frame: int
            f"({b.get('budget')} px), so the photograph keeps the rows under it")
     return record_drawn_without(script_payload, f"Story frame {frame}", str(meta.get("body_source") or "the body"),
                                 STORY_BUDGET_RULE, why, slide=frame)
+
+
+def _story_layout(folder: Path) -> dict[str, dict]:
+    try:
+        return {e["frame"]: e for e in json.loads((folder / "layout.json").read_text(encoding="utf-8"))
+                if isinstance(e, dict) and e.get("frame")}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def restore_story_body_omissions(payload: dict[str, Any], frames: list[Path]) -> None:
+    """Restore the final frames' omissions for review after a cache hit or a tighter QA redraw."""
+    if not frames:
+        return
+    layout = _story_layout(Path(frames[0]).parent)
+    for part, path in story_posting_frames(frames):
+        meta = layout.get(Path(path).name)
+        if not meta:
+            continue
+        # A redraw may now fit the body, or withhold it at a different measured foot.
+        holds = payload.get("layout_holds", [])
+        holds[:] = [h for h in holds if not (isinstance(h, dict) and h.get("rule") == STORY_BUDGET_RULE
+                                              and h.get("slide") == part)]
+        record_story_body_withheld(payload, part, meta)
 
 
 REDRAWN_DIR = "graphics_redrawn"   # <run>/graphics_redrawn/<brand+code key>/graphic_<kind>.jpg (cycle 0 round 8)
@@ -5694,8 +5904,9 @@ def _contrast(im: Image.Image, box, text_rgb) -> float:
 def story_credit_report(frames: list[Path]) -> dict[str, Any]:
     """For the release report: {"credited": [{"frame", "lines"}], "problems": [...]}. Every frame whose photo's
     licence asks for attribution must carry that credit, drawn whole, at the contrast it needs; a frame without its
-    layout record cannot show what it credited, which is a problem too."""
-    from .credits import source_page_ids
+    layout record cannot show what it credited, which is a problem too. So is a photo whose credit was withdrawn
+    after the frame was drawn (credits.withdrawn_credit, QF-65e)."""
+    from .credits import source_page_ids, withdrawn_credit
     from .hold_advice import STORY_REDRAW
     credited, problems = [], []
     by_dir: dict[str, dict[str, Any]] = {}
@@ -5710,6 +5921,10 @@ def story_credit_report(frames: list[Path]) -> dict[str, Any]:
         drawn = (by_dir[folder].get(frame.name) or {}).get("photo_credit")
         if not photo or drawn is None:
             problems.append(f"{frame.name}: no layout record of its photo and credit (drawn before 2026-10-29?)")
+            continue
+        withdrawn = withdrawn_credit(Path(photo))
+        if withdrawn:   # QF-65e: its credit was withdrawn after the frame was drawn; the frame may not post
+            problems.append(f"{frame.name}: its photo may no longer be shown ({withdrawn}{STORY_REDRAW}")
             continue
         # The photo's page by its id or by its recorded address (QF-126c): either is its complete credit, so a
         # frame drawn before an id was found is not held for it.
@@ -5727,9 +5942,11 @@ def story_credit_report(frames: list[Path]) -> dict[str, Any]:
                             f"{drawn.get('px')} px, more than {STORY_CREDIT_LINES} at {STORY_CREDIT_MIN_PX} px or more "
                             f"(the frame needs a photo whose credit fits{STORY_REDRAW}")
         elif not drawn.get("complete"):
-            problems.append(f"{frame.name}: the credit could not be drawn whole (a character the font lacks): {drawn.get('drawn')}")
+            problems.append(f"{frame.name}: the credit could not be drawn whole (a character the font lacks): "
+                            f"{drawn.get('drawn')}")
         elif float(drawn.get("contrast") or 0) < STORY_CREDIT_CONTRAST:
-            problems.append(f"{frame.name}: the credit's contrast is {drawn.get('contrast')}:1, under {STORY_CREDIT_CONTRAST}:1")
+            problems.append(f"{frame.name}: the credit's contrast is {drawn.get('contrast')}:1, "
+                            f"under {STORY_CREDIT_CONTRAST}:1")
         else:
             credited.append({"frame": frame.name, "lines": drawn.get("lines")})
     return {"credited": credited, "problems": problems}
@@ -6234,19 +6451,21 @@ def redraw_carousel_slide(path: Path, recipe: dict[str, Any], tight: bool = True
     from . import still_layout
     path = Path(path)
     gen = MultiFormatGenerator()
-    with kicker_set(recipe.get("kicker_step")):   # the deck's one kicker step (round 8 R1)
-        im, lay = gen._render_carousel_slide(recipe["archetype"], Path(recipe["photo"]), Path(recipe["photo_next"]),
-                                             recipe["card"], int(recipe["index"]), int(recipe["total"]),
-                                             recipe.get("poll") or {}, recipe.get("share") or "",
-                                             bool(recipe.get("facebook")),
-                                             tight=tight, subject=recipe.get("subject") or "",
-                                             heading_frame=int(recipe.get("heading_frame") or 2), lead=recipe.get("lead"),
-                                             heading_tier=int(recipe.get("heading_tier") or 0),
-                                             strip=_redraw_strip(recipe.get("strip"), path),
-                                             window=int(recipe.get("window") or 0),
-                                             heading_px=recipe.get("heading_px"),
-                                             masthead_form=recipe.get("masthead_form") or "line")
-        _render_state.tile_px = None
+    _render_state.figure_floors = ({int(recipe["index"]): int(recipe["figure_floor"])}
+                                   if recipe.get("figure_floor") else {})   # FX-TYPE2 S3: the deck's figure size
+    try:
+        with kicker_set(recipe.get("kicker_step")):   # the deck's one kicker step (round 8 R1)
+            im, lay = gen._render_carousel_slide(
+                recipe["archetype"], Path(recipe["photo"]), Path(recipe["photo_next"]), recipe["card"],
+                int(recipe["index"]), int(recipe["total"]), recipe.get("poll") or {}, recipe.get("share") or "",
+                bool(recipe.get("facebook")), tight=tight, subject=recipe.get("subject") or "",
+                heading_frame=int(recipe.get("heading_frame") or 2), lead=recipe.get("lead"),
+                heading_tier=int(recipe.get("heading_tier") or 0), strip=_redraw_strip(recipe.get("strip"), path),
+                window=int(recipe.get("window") or 0), heading_px=recipe.get("heading_px"),
+                masthead_form=recipe.get("masthead_form") or "line")
+            _render_state.tile_px = None
+    finally:
+        _render_state.figure_floors = {}   # never left set for the next slide drawn on this thread
     gen._save_slide(im, path)
     _delivered_contrast(lay, path)
     prior = still_layout.load(path) or {}

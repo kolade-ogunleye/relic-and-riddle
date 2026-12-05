@@ -1050,6 +1050,7 @@ class PipelineCoordinator:
                 # Like the Reel, a rejected draft is rewritten with the checker's findings (up to 3 drafts);
                 # one shot failed Richat on a single untraced place name after 10 minutes of writing.
                 feedback = ""
+                kept = None   # FX-TYPE S7: the last passed draft whose only problem is a chapter last resort
                 for draft in range(1, 4):
                     self._check_cancel(run_id)
                     deep_dive_pkg = self.script_engine.generate_deep_dive(topic, feedback=feedback)
@@ -1085,17 +1086,38 @@ class PipelineCoordinator:
                                + cover_fit.youtube_chain_problems(fit_ctx, hero_img))
                         if yt_problems and fit:
                             fit += yt_problems
-                    if fit and draft < 3:
-                        log.warning("Deep-dive draft %d: the title does not set on its covers (%s)", draft, fit)
-                        feedback = ("The title is the cover's headline and does not set on the YouTube thumbnail or "
-                                    "the Reel cover at its size floor; write a shorter title (fewer, shorter words, "
-                                    "each half a whole phrase), stating only what the fact sheet says:\n"
-                                    + "\n".join(f"- {p}" for p in fit))
+                    # FX-TYPE S7: a chapter title whose card sets it only with its recorded last resort (a row
+                    # ending on a conjunction) goes back in the same retry for a retitle (design_cards' own rule);
+                    # past the last draft the card draws the recorded last resort as before
+                    from src.design_cards import chapter_fit_problems
+                    chapters = chapter_fit_problems([a.act_title for a in deep_dive_pkg.acts]) if passed else []
+                    if (fit or chapters) and draft < 3:
+                        if chapters and not fit:
+                            kept = (deep_dive_pkg, act_issues)
+                        feedback = ""
+                        if fit:
+                            log.warning("Deep-dive draft %d: the title does not set on its covers (%s)", draft, fit)
+                            feedback = ("The title is the cover's headline and does not set on the YouTube thumbnail "
+                                        "or the Reel cover at its size floor; write a shorter title (fewer, shorter "
+                                        "words, each half a whole phrase), stating only what the fact sheet says:\n"
+                                        + "\n".join(f"- {p}" for p in fit))
+                        if chapters:
+                            log.warning("Deep-dive draft %d: a chapter title sets only with a last resort (%s)",
+                                        draft, chapters)
+                            feedback += ("\n\n" if feedback else "") + (
+                                "A chapter title is drawn on its chapter card and sets there only with a row ending "
+                                "on a conjunction; retitle each act named below (fewer or shorter words), stating "
+                                "only what the fact sheet says:\n" + "\n".join(f"- {p}" for p in chapters))
                         continue
                     if passed:
                         break
                     feedback = ("The fact checker rejected these sentences; remove or reword each so it states only "
                                 "what the fact sheet says:\n" + "\n".join(f"- {i}" for i in act_issues))
+                if not passed and kept is not None:
+                    # a chapter's recorded last resort is drawable: it never costs a run that had a verified script
+                    log.warning("Deep-dive: no later draft passed; using the verified draft whose chapter title "
+                                "sets only with its recorded last resort")
+                    (deep_dive_pkg, act_issues), passed = kept, True
                 if passed:
                     package_path.write_text(deep_dive_pkg.model_dump_json(indent=2), encoding="utf-8")
                     checkpoints.complete("deep_script", script_inputs, [package_path])
@@ -1381,7 +1403,7 @@ class PipelineCoordinator:
                          "presentation": policy_inputs(extended_scenes),
                          "sources": file_inputs([*extended_scenes, vo_path, bed_path, words_path,
                          Path("src/video_composer.py"), Path("src/encoded_audio.py"), Path("src/encoding.py"),
-                         Path("src/still_camera.py"), Path("src/camera_motion.py")]),
+                         Path("src/still_camera.py"), Path("src/camera_motion.py"), Path("src/graphic_timing.py")]),
                          "durations": durations, "emphasis": topic.get("key_facts", [])[:5],
                          "act_cuts": act_cuts or []}
         if checkpoints.reusable("deep_render", render_inputs):
@@ -3919,6 +3941,12 @@ class PipelineCoordinator:
                 beats, scenes, durations, fit_report, held, where = self._hold_short_pool(
                     run_id, topic, beats, scenes, durations, fit_report, available, storyboard=plan_notes == STORYBOARD_NOTES)
                 planned = list(scenes)  # the plan the repair pass judges (the overflow re-plan replaced the first)
+            # FX-MOTION F01: a graphic too short to read even with its build played faster gets a later cut
+            from src.scene_planner import fit_graphic_beats
+            beats, durations, graphic_moves = fit_graphic_beats(beats, scenes, durations, words)
+            # every attempt's moves kept (a repair re-plan reuses the moved durations: its own record would be empty)
+            payload["graphic_beats"] = [*(r for r in payload.get("graphic_beats") or [] if r.get("attempt") != attempt),
+                                        *({**m, "attempt": attempt} for m in graphic_moves)]
             if config.VIDEO_HEIGHT > config.VIDEO_WIDTH:
                 from src.scene_planner import fit_holds, reel_photo_coverage
                 from src.visual_engine import MissingAssetsError
@@ -4056,21 +4084,28 @@ class PipelineCoordinator:
                 "rules": file_inputs([Path("src/video_composer.py")])},
                 lambda rendered=render_words: [self.video_composer.export_subtitles_srt(rendered, master_mp4.with_suffix(".srt")),
                                                self.video_composer.export_subtitles_vtt(rendered, master_mp4.with_suffix(".vtt"))])
-            render_inputs = {"design_cards": card_composition.cache_inputs([*scenes, *([hook] if hook else [])]),
+            # FX-MOTION round 3: a graphic whose beat needs a faster build is drawn at that speed (every frame a new
+            # drawing; cached per graphic and speed) and shown in its place; the plan's own records keep its name
+            render_scenes, drawn_faster = graphics.retime_for_beats(
+                scenes, render_durations, render_schedule["total"], payload, topic, run_dir / "graphics",
+                photo=hero_img, palette=payload.get("art_direction"))
+            payload["graphic_drawn_faster"] = drawn_faster
+            render_inputs = {"design_cards": card_composition.cache_inputs([*render_scenes, *([hook] if hook else [])]),
                              "opening_offset_s": render_schedule["offset"],
-                             "presentation": policy_inputs(scenes),
-                             "media": file_inputs([*scenes, render_schedule["voice"], render_schedule["bed"]]), "words": render_words,
+                             "presentation": policy_inputs(render_scenes),
+                             "media": file_inputs([*render_scenes, render_schedule["voice"], render_schedule["bed"]]), "words": render_words,
                              "durations": render_durations, "emphasis": payload.get("emphasis_words"), "end_card": card_key,
                              "loop_follow_overlay": follow_requested(),   # QF-83 (clean loop 2026-11-28): drawn into the master
                              "grade_bias": (payload.get("art_direction") or {}).get("grade_bias") or 0.0,  # part of the master
                              "rules": file_inputs([Path("src/video_composer.py"), Path("src/end_card.py"), Path("src/config.py"),
                                                    Path("src/encoding.py"), Path("src/encoded_audio.py"), Path("src/delivery_profiles.py"),
-                                                   Path("src/still_camera.py"), Path("src/camera_motion.py")]),
+                                                   Path("src/still_camera.py"), Path("src/camera_motion.py"),
+                                                   Path("src/graphic_timing.py")]),
                              "fonts": packaging_inputs["fonts"]}
             self._check_cancel(run_id)
             if not render_checkpoint.reusable("master", render_inputs):
                 self._progress_note(run_id, topic.get("title", run_id), 3, "Synthesizing graphics, stills & motion · rendering the master video")
-                self.video_composer.compose_video(scenes, render_schedule["voice"], render_schedule["bed"],
+                self.video_composer.compose_video(render_scenes, render_schedule["voice"], render_schedule["bed"],
                                                   render_words, render_schedule["total"], master_mp4, durations=render_durations,
                                                   **({"opening_card": hook, "caption_offset_s": render_schedule["offset"]} if hook else {}),
                                                   emphasis=payload.get("emphasis_words"),
@@ -4230,6 +4265,8 @@ class PipelineCoordinator:
         (run_dir / "qa_report.json").write_text(qa.model_dump_json(indent=2) if qa else "null", encoding="utf-8")
         log.info("%s", re.sub(r"<[^>]+>", "", payload["qa_summary"]).replace("\n", " | "))
         self._verify_final_copy(payload, topic)
+        from src.multi_format import restore_story_body_omissions
+        restore_story_body_omissions(payload, story_slides)
         # Persist the final payload: publishing reads it back (caption incl. music/image credits).
         self.db.update_run(run_id, "pending_approval", master_video_path=master_mp4, script_payload=payload,
                            thumbnail_cover_path=thumb_916, thumbnail_grid_path=thumb_1x1)
@@ -4623,6 +4660,7 @@ class PipelineCoordinator:
             ledger_photo_credits,
             with_compact_photo_lines,
             with_page_ids,
+            withdrawn_credit,
         )
         from src.multi_format import (
             CAROUSEL_ADAPTED,
@@ -4635,8 +4673,13 @@ class PipelineCoordinator:
         slide_lines, readable = carousel_credits(shown)
         entries: list[dict[str, Any]] = []
         from_ledger: list[dict[str, Any]] = []
-        unread, ledger = 0, None
+        unread, ledger, withdrawn = 0, None, []
         for photo in dict.fromkeys(photo for slide in shown for photo in slide_photos(slide)):
+            # QF-65e: a credit withdrawn since render is not credited from the ledger's older record: held
+            why = withdrawn_credit(photo)
+            if why:
+                withdrawn.append(why)
+                continue
             entry = photo_credit(photo)
             if entry:
                 entries.append(entry)
@@ -4654,6 +4697,9 @@ class PipelineCoordinator:
             else:
                 from_ledger += found
         restore = CarouselCreditHold.RESTORE
+        if withdrawn:
+            raise CarouselCreditHold(f"the credit of {len(withdrawn)} of its photos was withdrawn after the video was "
+                                     f"made, so it may not be shown ({'; '.join(withdrawn)})", redraw=restore)
         if unread:
             # The run's other credits are no credit for this photo, so the caption is not filled from them: held.
             ledger_file = shown[0].parent.parent / "provenance.json"
@@ -4733,9 +4779,11 @@ class PipelineCoordinator:
             _credit_subject,
             compact_credit_works,
             incomplete_credit,
+            recorded_photos,
             required_credits,
             split_attribution,
             with_compact_photo_lines,
+            withdrawn_credit,
         )
         from src.multi_format import CAROUSEL_ADAPTED, CAROUSEL_SHARE_ALIKE
         run_dir = shown[0].parent.parent
@@ -4748,6 +4796,11 @@ class PipelineCoordinator:
             raise CarouselCreditHold(f"{why}, and the episode's provenance record could not be read "
                                      f"({type(e).__name__})") from e
         photos = [item for item in asked if item["kind"] == "image"]
+        withdrawn = [why for item in photos for photo in recorded_photos(item.get("record"))
+                     for why in [withdrawn_credit(photo)] if why]
+        if withdrawn:   # QF-65e: a photo of the episode whose credit was withdrawn after render
+            raise CarouselCreditHold(f"{why}, and the credit of one was withdrawn after the video was made "
+                                     f"({'; '.join(dict.fromkeys(withdrawn))})")
         for item in photos:
             lacking = incomplete_credit(item, regenerate=False)
             if lacking:

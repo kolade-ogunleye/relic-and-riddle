@@ -173,9 +173,9 @@ def test_the_amber_routes_bar_clears_the_home_outline_and_every_border(tmp_path,
         cap["borders"].append(np.asarray(got, bool))
         return got
 
-    def spy_place(bars, width, height, labels, hard=None, soft=None, box=None):
+    def spy_place(bars, width, height, labels, hard=None, soft=None, box=None, **kw):   # kw: maptokens' home fill
         cap["hard"] = None if hard is None else np.asarray(hard, bool)
-        cap["got"] = real_place(bars, width, height, labels, hard, soft, box)
+        cap["got"] = real_place(bars, width, height, labels, hard, soft, box, **kw)
         return cap["got"]
     monkeypatch.setattr(graphics, "land_borders", spy_borders)
     monkeypatch.setattr(graphics, "furniture_scale_bar", spy_place)
@@ -337,8 +337,18 @@ def _locator(tmp_path, monkeypatch, key, size):
         return real_target(im, xy, k, alpha, pulse)
     monkeypatch.setattr(graphics, "_draw_target", spy_target)
     out = tmp_path / f"{key}.mp4"
-    st = _render(monkeypatch, lambda: graphics.render_map(FRAMING_PLACES[key], out, width=size[0], height=size[1]),
-                 fps=1)
+
+    def job():
+        # the delivered clip's frames only: a frame drawn to measure the layout before the clip is encoded (FX-MOTION
+        # F03's opening-name probe draws a late travel frame first) is not the clip's first frame
+        inner = graphics._encode
+
+        def delivered(frames, *a, **k):
+            calls.clear()
+            return inner(frames, *a, **k)
+        monkeypatch.setattr(graphics, "_encode", delivered)
+        return graphics.render_map(FRAMING_PLACES[key], out, width=size[0], height=size[1])
+    st = _render(monkeypatch, job, fps=1)
     st["layout"] = json.loads(Path(str(out) + ".layout.json").read_text(encoding="utf-8"))
     st["dots"] = calls
     return st

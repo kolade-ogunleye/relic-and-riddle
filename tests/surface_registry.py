@@ -611,6 +611,11 @@ def branches() -> dict[str, dict[str, Callable]]:
                                 "region": _on_world("map", _same_geo, {"lat": 38.3735, "lon": 34.7347,
                                                                        "label": "Derinkuyu", "region": "Cappadocia",
                                                                        "country": "Turkey", "approximate": False}),
+                                # maptokens MT2 (review S1-1): a region-fallback place (geo.is_region_fallback,
+                                # locate matched the topic's region): its area and "APPROX. LOCATION" under its name
+                                "approx": _on_world("map", _coast_geo, {"lat": 41.0, "lon": 35.0, "label": "Pontus",
+                                                                        "country": "Turkey", "approximate": True,
+                                                                        "matched": "region"}),
                                 # lane A cycle 3 (final): a home name set on two rows, 9:16 only
                                 "long_home": _only("tall", _on_world("map", _long_home_geo, {
                                     "lat": -49.35, "lon": 70.22, "label": "Port-aux-Francais",
@@ -774,9 +779,10 @@ def _synthetic_geo():
 GEO_CACHED = ("countries_50m", "marine_polygons", "_detail_land_index", "countries_10m", "countries_detail")
 
 
-def render_all(tmp: Path) -> list[str]:
+def render_all(tmp: Path, each=None) -> list[str]:
     """Every registered surface and branch rendered once (frames iterated, nothing encoded, 1 fps, a card's last frame);
-    returns the keys rendered."""
+    returns the keys rendered. `each(key, go)` (maptokens c8, the judge's frame record) is called per key with the
+    render as `go()`, so a caller can record each surface apart on its own frame; by default it is called directly."""
     from src import callouts, geo, graphics, then_now
     tmp.mkdir(parents=True, exist_ok=True)
     ctx = _Ctx(tmp)
@@ -801,8 +807,10 @@ def render_all(tmp: Path) -> list[str]:
         from src.refusal import collecting
         for key in registry():
             kind, branch, canvas = split_key(key)
-            with collecting():
-                (forks[kind][branch] if branch else table[kind])(ctx, CANVAS.get(canvas))
+            def go(kind=kind, branch=branch, canvas=canvas):
+                with collecting():
+                    (forks[kind][branch] if branch else table[kind])(ctx, CANVAS.get(canvas))
+            each(key, go) if each else go()
             done.append(key)
     finally:
         (graphics._encode, then_now._encode, callouts._encode, graphics.VIDEO_FPS, graphics.graded_frame) = saved

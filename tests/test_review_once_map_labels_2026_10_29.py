@@ -157,7 +157,12 @@ def test_every_map_label_is_wholly_inside_the_safe_box_on_every_frame(monkeypatc
     x0, y0, x1, y1 = graphics.get_text_box(w, h)
     assert len(plan) == int(graphics.CLIP_SECONDS * graphics.VIDEO_FPS)
     names = {lab["name"] for frame in plan for lab in frame}
-    assert {"Lithuania", "Ukraine"} & names                                # names are still drawn in the wide view
+    assert {lab["name"] for lab in plan[0]}                                 # names are still drawn in the wide view
+    # FX-MOTION F03 (lander ruling 2026-12-04): a name the zoom cuts is drawn only for at least its own reading time
+    # at the fastest the build may play (graphics.transient_frames); a name that holds to rest is always kept
+    for name in names:
+        up = sum(any(lab["name"] == name for lab in frame) for frame in plan)
+        assert up == len(plan) or up >= graphics.transient_frames(name), (name, up)
     for i, frame in enumerate(plan):
         for lab in frame:
             l, t, r, b = lab["box"]

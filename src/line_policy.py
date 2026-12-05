@@ -734,12 +734,22 @@ FORM_LAST_RESORT_KEYS = ("conjunction_end", "locked_last_resort", "keep_together
 def line_block(role: str, lines: Sequence[str], last_resort: Sequence[bool] | None = None,
                faults: list[dict] | None = None) -> dict:
     """One text block's record: its drawn lines (top to bottom, whitespace collapsed), a last-resort flag per line
-    (missing flags are False) and its faults (violations() of the drawn lines when the caller gives none)."""
+    (missing flags are False) and its faults (violations() of the drawn lines when the caller gives none; a display
+    block (DISPLAY_ROLES) also carries its lone_last_row, FX-TYPE S2: the Story's WOODEN STAKES / FOUND was on the
+    record clean)."""
     rows = [" ".join(str(ln).split()) for ln in lines if str(ln or "").strip()]
     flags = [bool(x) for x in (last_resort or [])][:len(rows)]
     flags += [False] * (len(rows) - len(flags))
-    return {"role": str(role), "lines": rows, "last_resort": flags,
-            "faults": [dict(f) for f in (violations(rows) if faults is None else faults)]}
+    if faults is None:
+        faults = violations(rows)
+        if str(role) in DISPLAY_ROLES:
+            faults += [f for f in violations(rows, heading=True) if f["fault"] == LONE_LAST]
+    return {"role": str(role), "lines": rows, "last_resort": flags, "faults": [dict(f) for f in faults]}
+
+
+# the block roles set as display type: their one-word last row is judged as a heading's (lone_last_row), as the
+# panel instrument reads them (tools panel_measures line_findings display=True)
+DISPLAY_ROLES = ("heading", "title", "stat", "kicker", "label")
 
 
 def fault_lines(faults: Sequence[dict] | None) -> set[int]:

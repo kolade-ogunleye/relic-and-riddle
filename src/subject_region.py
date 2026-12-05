@@ -228,6 +228,33 @@ class Subject:
         """The region in surface px (clipped to the drawn box), None when the crop leaves it out."""
         return to_output(self.rbox, (1, 1), self.crop, self.out_box)
 
+    def centered_in(self, band: Sequence[float], bounds: Sequence[float] | None = None) -> Subject:
+        """Move the source window to the region's centre at the current photo scale, along y only.
+
+        The band determines how much source fits. The window's x stays where the photo checks put it (the band is
+        full width, so its x span is the crop's), unless that x window leaves out the region's centre. `bounds`
+        (0-1 on the photograph: the photo-fitness crop when it moved the window off a matte or a foreign object)
+        holds the window inside; else the photograph's edges do. An off-centre region keeps the largest
+        intersection those limits allow (review of FZ-STORY, S2-1).
+        """
+        view = self._to_photo(band)
+        lo = bounds if bounds is not None else (0.0, 0.0, 1.0, 1.0)
+
+        def axis(i: int) -> tuple[float, float]:
+            span = min(lo[i + 2] - lo[i], view[i + 2] - view[i])
+            centre = (self.rbox[i] + self.rbox[i + 2]) / 2
+            start = min(max(lo[i], centre - span / 2), lo[i + 2] - span)
+            return start, start + span
+
+        cx = (self.rbox[0] + self.rbox[2]) / 2
+        x0, x1 = (view[0], view[2]) if view[0] <= cx <= view[2] else axis(0)
+        y0, y1 = axis(1)
+        return Subject(self.rec, band, (x0, y0, x1, y1), self.rbox)
+
+    def contains_center(self) -> bool:
+        cx, cy = (self.rbox[0] + self.rbox[2]) / 2, (self.rbox[1] + self.rbox[3]) / 2
+        return self.crop[0] <= cx <= self.crop[2] and self.crop[1] <= cy <= self.crop[3]
+
     @property
     def weighted(self) -> bool:
         return self.rec.get("source") == "central"

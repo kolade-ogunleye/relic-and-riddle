@@ -631,10 +631,11 @@ def test_an_unread_credit_entry_asks_what_the_ledger_records_for_that_photo(tmp_
             request(name, assets)
         assert type(held.value).__name__ == "CarouselCreditHold" and held.value.final is False, name
         assert "Restore or correct the photo's credit record" in held.value.redraw
-    # A derived copy whose lineage file is gone is the same case: nothing leads back to its photo's entry.
+    # A derived copy whose lineage file is gone: nothing leads back to its photo's entry, and the credits.json beside
+    # it, which can be read, does not credit it. Held (QF-65e: taken as a credit withdrawn, never left to a ledger).
     slides, _ = _recorded_carousel(tmp_path / "lineage_gone", {"vault.jpg": PHOTO}, credits=json.dumps(
         {"images": [{**PHOTO, "file": "original.jpg"}]}))
-    with pytest.raises(ValueError, match="credit record of 1 of its photos .* provenance record is missing"):
+    with pytest.raises(ValueError, match="credit of 1 of its photos was withdrawn .* no longer has its credit record"):
         _coordinator()._carousel_request("r1", payload, slides)
     # A deck whose every entry is read needs no ledger: it is sent, never held for a missing one.
     slides, _ = _recorded_carousel(tmp_path / "whole", {"vault.jpg": PHOTO, "door.jpg": DOOR})

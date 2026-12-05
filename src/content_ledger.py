@@ -160,13 +160,6 @@ def photo_signature(path: Path | str) -> dict[str, Any] | None:
         return None
 
 
-def _same_photo(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    if a.get("source_sha256") and a.get("source_sha256") == b.get("source_sha256"):
-        return True
-    from .photo_pool import duplicate_of
-    return duplicate_of(a, [b]) is not None
-
-
 # ------------------------------------------------------------------ the plan of a post
 @dataclass
 class PostPlan:
@@ -238,7 +231,13 @@ def _live_rows(db: Any, item: str, *, since: str | None = None, topic_id: str | 
     out = []
     for r in rows:
         d = dict(r)
-        d["detail"] = json.loads(d.get("detail") or "{}")
+        try:   # an unreadable row is skipped, never a refusal of every post (review F2)
+            d["detail"] = json.loads(d.get("detail") or "{}")
+            if not isinstance(d["detail"], dict):
+                raise ValueError("not an object")
+        except (TypeError, ValueError) as e:
+            log.warning("Content ledger: row %s skipped, its detail cannot be read (%s).", d.get("id"), e)
+            continue
         out.append(d)
     return out
 
@@ -257,15 +256,62 @@ def _family(row: dict[str, Any], plan: PostPlan) -> bool:
 
 _KIND_WORDS = {"reel": "Reel", "story": "Story", "carousel": "carousel", "fb_text": "Facebook text post",
                "fb_photo": "Facebook photo card"}
+PLATFORM_NAMES = {"facebook": "Facebook", "instagram": "Instagram", "youtube-short": "YouTube Short",
+                  "youtube": "YouTube", "tiktok": "TikTok"}
+
+
+def platform_name(platform: str) -> str:
+    return PLATFORM_NAMES.get(platform, platform)
+
+
+def _day(iso: str) -> str:
+    try:
+        return datetime.fromisoformat(iso).strftime("%d %b %Y").lstrip("0")
+    except (TypeError, ValueError):
+        return (iso or "")[:10]
 
 
 def _describe(row: dict[str, Any], label: Callable[[str], str] | None) -> str:
+    """The other post in the operator's words, with one date: the run's label carries its own, else the post's."""
     who = _KIND_WORDS.get(row["kind"], row["kind"])
     run = row.get("run_id") or ""
-    name = (label(run) if (label and run) else run) or row["post_key"]
-    when = (row.get("posted_at") or "")[:10]
     state = "posted" if row["state"] == "published" else "booked"
-    return f"the {who} of {name} on {row['platform']} ({state} {when})"
+    where = platform_name(row["platform"])
+    if label and run:
+        return f"the {who} of {label(run)} ({state} on {where})"
+    return f"the {who} of {run or row['post_key']} ({state} on {where}, {_day(row.get('posted_at') or '')})"
+
+
+def _photo_index(rows: list[dict[str, Any]]) -> list[tuple[dict[str, Any], str, int | None, int | None, bool]]:
+    """Each photo row's hashes read once per check: (row, sha256, pHash bits, dHash bits, flat)."""
+    out = []
+    for r in rows:
+        d = r["detail"]
+        try:
+            ph, dh = int(d.get("phash"), 16), int(d.get("dhash"), 16)
+        except (TypeError, ValueError):
+            ph = dh = None
+        out.append((r, str(d.get("source_sha256") or r.get("item_hash") or ""), ph, dh, bool(d.get("hash_flat"))))
+    return out
+
+
+def _photo_hit(sig: dict[str, Any], index) -> dict[str, Any] | None:
+    """The first indexed row showing the same photograph as `sig` (photo_pool.duplicate_of's rule)."""
+    from .photo_pool import DUPLICATE_DISTANCE
+    sha = sig.get("source_sha256")
+    try:
+        ph, dh = int(sig["phash"], 16), int(sig["dhash"], 16)
+    except (KeyError, TypeError, ValueError):
+        ph = dh = None
+    flat = bool(sig.get("hash_flat"))
+    for row, other_sha, oph, odh, oflat in index:
+        if sha and sha == other_sha:
+            return row
+        if ph is None or oph is None or (flat and oflat):
+            continue    # two flat frames are the same photo only by their bytes
+        if (ph ^ oph).bit_count() + (dh ^ odh).bit_count() <= DUPLICATE_DISTANCE:
+            return row
+    return None
 
 
 def check(db: Any, plan: PostPlan, now: datetime | None = None,
@@ -288,7 +334,11 @@ def check(db: Any, plan: PostPlan, now: datetime | None = None,
 
     threshold = float(_cfg("CAPTION_NEAR_DUPLICATE", 0.6))
     since = _since(_cfg("CONTENT_CAPTION_REUSE_DAYS", 0), now)
-    captions = [r for r in _live_rows(db, "caption", since=since) if not _itself(r, plan)]
+    # A run's Reel, Stories and carousel are one family (review F1): its carousel caption may paraphrase its Reel's
+    # (the dev damascus pair scored 0.67); whether it should is the caption writer's question, not a repeat post's
+    # A separate request of the same kind (a TikTok cross-post of the Reel) is held to its own caption.
+    captions = [r for r in _live_rows(db, "caption", since=since)
+                if not _itself(r, plan) and not (_family(r, plan) and r["kind"] != plan.kind)]
     said: set[str] = set()
     for platform in plan.platforms:
         text = plan.caption_for(platform)
@@ -296,31 +346,43 @@ def check(db: Any, plan: PostPlan, now: datetime | None = None,
         if len(norm.split()) < CAPTION_MIN_WORDS or norm in said:
             continue
         said.add(norm)
+        mine_hash, mine = hashlib.sha256(norm.encode("utf-8")).hexdigest(), _shingles(norm)   # once, not per row
         best, score = None, 0.0
         for r in captions:
-            other = r["detail"].get("text") or ""
-            s = 1.0 if r["item_hash"] == caption_hash(text) else caption_similarity(norm, other)
+            if r["item_hash"] == mine_hash:
+                best, score = r, 1.0
+                break
+            theirs = _shingles(r["detail"].get("text") or "")
+            s = len(mine & theirs) / min(len(mine), len(theirs)) if mine and theirs else 0.0
             if s > score:
                 best, score = r, s
         if best is not None and score >= threshold:
             how = "repeats word for word" if score >= 1.0 else f"nearly repeats ({score:.0%} of its wording)"
             conflicts.append({"item": "caption", "platform": platform, "similarity": round(score, 3), "with": best})
             what = _KIND_WORDS.get(plan.kind, plan.kind)
-            reasons.append(f"the {platform} caption of this {what} {how} the caption of {_describe(best, label)}; "
-                           "write it fresh")
+            reasons.append(f"the {platform_name(platform)} caption of this {what} {how} the caption of "
+                           f"{_describe(best, label)}. Make a new version writes a new caption")
 
     if plan.photos:
         since = _since(_cfg("PHOTO_REUSE_DAYS", 90), now)
-        shown = [r for r in _live_rows(db, "photo", since=since) if not _itself(r, plan) and not _family(r, plan)]
+        days = float(_cfg("PHOTO_REUSE_DAYS", 90))
+        shown = _photo_index([r for r in _live_rows(db, "photo", since=since)
+                              if not _itself(r, plan) and not _family(r, plan)])
         for path in dict.fromkeys(str(p) for p in plan.photos):
             sig = photo_signature(path)
             if sig is None:
                 continue
-            hit = next((r for r in shown if _same_photo(sig, r["detail"])), None)
+            hit = _photo_hit(sig, shown)
             if hit:
                 conflicts.append({"item": "photo", "path": path, "with": hit})
-                reasons.append(f"its photo {root_photo(path).name} was shown by {_describe(hit, label)}; a hero, "
-                               f"cover or card photo is not shown again within {_cfg('PHOTO_REUSE_DAYS', 90):g} days")
+                try:
+                    free = _day((datetime.fromisoformat(hit["posted_at"]) + timedelta(days=days)).isoformat())
+                except (TypeError, ValueError):
+                    free = ""
+                then = (f"; it can be shown again from {free}" if free else "") + (
+                    ", or once that booking is cancelled" if hit["state"] == "booked" else "")
+                reasons.append(f"its photo {root_photo(path).name} was shown by {_describe(hit, label)}, and a "
+                               f"cover or card photo is shown once in {days:g} days{then}")
     return Verdict(ok=not reasons, reasons=reasons, conflicts=conflicts)
 
 
@@ -402,10 +464,8 @@ def photo_in_use(db: Any, path: Path | str, run_id: str = "", kind: str = "reel"
         return None
     probe = PostPlan(topic_id="", kind=kind, platforms=[], run_id=run_id or "planning", photos=[])
     since = _since(_cfg("PHOTO_REUSE_DAYS", 90), now or _now())
-    for r in _live_rows(db, "photo", since=since):
-        if not _family(r, probe) and _same_photo(sig, r["detail"]):
-            return f"{root_photo(path).name} was shown by {_describe(r, None)}"
-    return None
+    hit = _photo_hit(sig, _photo_index([r for r in _live_rows(db, "photo", since=since) if not _family(r, probe)]))
+    return f"{root_photo(path).name} was shown by {_describe(hit, None)}" if hit else None
 
 
 # ------------------------------------------------------------------ a run's own posts, from its records
@@ -498,6 +558,7 @@ def run_plans(run: dict[str, Any], platforms: list[str], sheet: dict[str, Any] |
 
 # ------------------------------------------------------------------ backfill
 BACKFILL_KEY = "content_ledger_backfilled"
+BACKFILL_RETRY_KEY = "content_ledger_backfill_retry"   # [[run_id, kind], ...] whose backfill raised
 _CHANNEL_KIND = {"upload-post:story": "story", "upload-post:carousel": "carousel"}
 
 
@@ -524,10 +585,17 @@ def _receipt_platforms(channel: str, payload: dict[str, Any]) -> list[str]:
 
 def backfill(db: Any, force: bool = False) -> int:
     """Once per database: the ledger rows of every post published before the ledger existed, from the publication
-    receipts (status "published") and each run's records. Additive (INSERT, never a change to a receipt), and a run
-    whose records are gone or unreadable is skipped. Returns the rows written."""
+    receipts (status "published") and each run's records. Additive (INSERT, never a change to a receipt). A post whose
+    run raised an error is recorded in BACKFILL_RETRY_KEY and tried again at the next start (review F4b) until it
+    goes in; a run whose records are gone is not an error (nothing to record). Returns the rows written."""
+    retry = set()
     if db.get_setting(BACKFILL_KEY) and not force:
-        return 0
+        try:
+            retry = {tuple(x) for x in json.loads(db.get_setting(BACKFILL_RETRY_KEY) or "[]")}
+        except (TypeError, ValueError):
+            retry = set()
+        if not retry:
+            return 0
     with db._conn() as conn:
         rows = conn.execute("SELECT run_id, channel, response_payload_json, created_at FROM publications "
                             "WHERE status = 'published' ORDER BY id").fetchall()
@@ -544,8 +612,10 @@ def backfill(db: Any, force: bool = False) -> int:
         platforms, first = per.get(key, (set(), r["created_at"]))
         platforms.update(_receipt_platforms(r["channel"], payload if isinstance(payload, dict) else {}))
         per[key] = (platforms, min(first, r["created_at"]))
-    written = 0
+    written, failed = 0, []
     for (run_id, kind), (platforms, at) in per.items():
+        if retry and (run_id, kind) not in retry:
+            continue
         run = db.get_run(run_id)
         if not run:
             continue
@@ -553,7 +623,9 @@ def backfill(db: Any, force: bool = False) -> int:
             plan = run_plans(run, sorted(platforms), kinds=(kind,))[kind]
             written += record(db, plan, "published", at=at, source="backfill")
         except Exception:   # noqa: BLE001 - one run's records never stop the others, nor startup
-            log.exception("Content ledger backfill skipped %s (%s).", run_id, kind)
+            log.exception("Content ledger backfill skipped %s (%s); it is tried again at the next start.", run_id, kind)
+            failed.append([run_id, kind])
+    db.set_setting(BACKFILL_RETRY_KEY, json.dumps(failed))
     db.set_setting(BACKFILL_KEY, _now().isoformat())
     return written
 

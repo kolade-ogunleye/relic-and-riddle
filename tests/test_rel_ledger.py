@@ -148,7 +148,7 @@ def test_a_text_post_cannot_state_a_fact_a_reel_stated_on_the_same_platform(db):
     cl.record(db, cl.PostPlan("t1", "reel", ["facebook", "instagram"], run_id="ra", facts=[FACT_1]), "published")
     text = cl.PostPlan("t1", "fb_text", ["facebook"], post_key="text-1", facts=["the ring is 40 kilometres ACROSS"])
     v = cl.check(db, text, now=NOW)
-    assert not v.ok and "was already stated by the Reel of ra on facebook" in str(v)
+    assert not v.ok and "was already stated by the Reel of ra (posted on Facebook" in str(v)
     assert cl.check(db, cl.PostPlan("t1", "fb_text", ["facebook"], post_key="text-2", facts=[FACT_2]), now=NOW).ok
 
 
@@ -332,8 +332,8 @@ def test_the_release_gate_refuses_a_reel_repeating_another_post(db, tmp_path):
     _run_with_records(db, tmp_path, "r_first", CAPTION_A, 31)
     cl.record(db, cl.run_plan(db, "r_first", "reel", ["facebook", "instagram"]), "published")
     _run_with_records(db, tmp_path, "r_again", CAPTION_A, 32)
-    fake = SimpleNamespace(db=db, _ledger_platforms=lambda: ["facebook", "instagram"])
-    with pytest.raises(ReleaseBlocked, match="Not posted: the facebook caption of this Reel repeats word for word"):
+    fake = _coordinator_stub(db, [])
+    with pytest.raises(ReleaseBlocked, match="^the Facebook caption of this Reel repeats word for word"):
         main.PipelineCoordinator._ledger_gate(fake, db.get_run("r_again"))
     _run_with_records(db, tmp_path, "r_fresh", CAPTION_B, 33)
     main.PipelineCoordinator._ledger_gate(fake, db.get_run("r_fresh"))   # passes
@@ -430,3 +430,162 @@ def test_a_resumed_rerender_of_the_same_run_is_its_own_post(db, tmp_path):
     _booked_version(db, tmp_path, "r_v1")
     plan = cl.run_plan(db, "r_v1", "reel", ["facebook", "instagram"])
     assert cl.check(db, plan, now=NOW).ok         # Re-render (resume) keeps the run id: its own rows
+
+
+# ------------------------------------------------------------------ round 3 (review F1-F4)
+# The real dev pair (damascus_steel_nanotubes, 2026-10-25): the carousel caption paraphrases its own Reel's (0.67)
+DAMASCUS_REEL = (
+    "Damascus steel is characterized by distinctive surface patterns reminiscent of flowing water. ⚔️\n\n"
+    "From the 3rd century to the 17th century, ingots of wootz steel were shipped from South India to production "
+    "centers across the Middle East. Although imported steel was forged into swords within Damascus, there is no "
+    "evidence of local crucible steel smelting in the city. The crucible steel-making techniques used to produce the "
+    "material were originally developed in India and Sri Lanka.\n\nWhat ancient manufacturing technique do you find "
+    "most impressive? 🤔\n\n#DamascusSteel #AncientMetallurgy #CrucibleSteel #SyrianHistory")
+DAMASCUS_CAROUSEL = (
+    "Swipe through to uncover the forensic science behind historical crucible steel. ⚔️\n\nAlthough imported steel "
+    "was forged into swords within Damascus, there is no evidence of local crucible steel smelting in the city. From "
+    "the 3rd century to the 17th century, ingots of wootz steel were shipped from South India to production centers "
+    "across the Middle East.\n\nWhich ancient metallurgical feat surprises you most? 🤔\n\n#DamascusSteel "
+    "#AncientMetallurgy #CrucibleSteel #SyrianHistory")
+
+
+def test_a_carousel_caption_may_paraphrase_its_own_reel_but_not_another_runs(db):
+    _topic(db, "t1")
+    assert cl.caption_similarity(cl.normalize_caption(DAMASCUS_REEL),
+                                 cl.normalize_caption(DAMASCUS_CAROUSEL)) > config.CAPTION_NEAR_DUPLICATE
+    cl.record(db, cl.PostPlan("t1", "reel", ["facebook", "instagram"], run_id="r1", caption=DAMASCUS_REEL), "booked")
+    own = cl.PostPlan("t1", "carousel", ["facebook", "instagram"], run_id="r1", caption=DAMASCUS_CAROUSEL)
+    assert cl.check(db, own, now=NOW).ok                          # its own Reel: one family
+    other = cl.PostPlan("t1", "carousel", ["facebook", "instagram"], run_id="r2", caption=DAMASCUS_CAROUSEL)
+    assert not cl.check(db, other, now=NOW).ok                    # another run's Reel: a repeat
+
+
+def test_an_unreadable_row_is_skipped_and_the_others_still_hold(db):
+    _topic(db, "t1")
+    cl.record(db, cl.PostPlan("t1", "reel", ["facebook"], run_id="ra", caption=CAPTION_A), "published")
+    cl.record(db, cl.PostPlan("t1", "reel", ["facebook"], run_id="rx", caption=CAPTION_B), "published")
+    with db._conn() as conn:
+        conn.execute("UPDATE content_ledger SET detail = '{not json' WHERE run_id = 'rx'")
+    assert len(cl._live_rows(db, "caption")) == 1
+    assert cl.check(db, cl.PostPlan("t1", "reel", ["facebook"], run_id="rb", caption=CAPTION_B), now=NOW).ok
+    assert not cl.check(db, cl.PostPlan("t1", "reel", ["facebook"], run_id="rc", caption=CAPTION_A), now=NOW).ok
+
+
+def _coordinator_stub(db, alerts):
+    """PipelineCoordinator's ledger methods on a stand-in: its db, platforms and _alert (a list's append)."""
+    import main
+    fake = SimpleNamespace(db=db, _alert=lambda text, **kw: alerts.append((text, kw)),
+                           _ledger_platforms=lambda: ["facebook", "instagram"])
+    for name in ("_ledger_gate", "_ledger_check", "_ledger_error"):
+        setattr(fake, name, getattr(main.PipelineCoordinator, name).__get__(fake))
+    return fake
+
+
+@pytest.mark.parametrize("error", [sqlite3.OperationalError("database is locked"),
+                                   sqlite3.DatabaseError("database disk image is malformed"),
+                                   OSError("cannot identify image file"), TypeError("unhashable type: 'list'")])
+def test_the_gate_fails_open_on_an_internal_error_with_one_notice(db, tmp_path, monkeypatch, error):
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)      # the item fields reach the stand-in
+    _run_with_records(db, tmp_path, "r1", CAPTION_A, 61)
+    alerts = []
+    fake = _coordinator_stub(db, alerts)
+
+    def broken(*a, **k):
+        raise error
+    monkeypatch.setattr(cl, "_live_rows", broken)
+    fake._ledger_gate(db.get_run("r1"))                           # no raise: the Reel goes on
+    fake._ledger_gate(db.get_run("r1"))
+    needs = [t for t, kw in alerts if kw.get("key") == "ledger-error:r1"]
+    assert needs and "Repeat check skipped" in needs[0] and "goes on without it" in needs[0]
+    assert all(kw.get("replace") for t, kw in alerts)             # one item per run, replaced, never piled up
+
+
+def test_a_real_refusal_still_holds_and_reads_once(db, tmp_path):
+    from src.release import ReleaseBlocked
+    _run_with_records(db, tmp_path, "r_first", CAPTION_A, 71)
+    cl.record(db, cl.run_plan(db, "r_first", "reel", ["facebook", "instagram"]), "published")
+    _run_with_records(db, tmp_path, "r_again", CAPTION_A, 72)
+    fake = _coordinator_stub(db, [])
+    with pytest.raises(ReleaseBlocked) as caught:
+        fake._ledger_gate(db.get_run("r_again"))
+    text = str(caught.value)
+    assert "Not posted" not in text                              # _blocked_reply adds it once (review F3)
+    assert "the Facebook caption of this Reel repeats word for word" in text
+    assert "Make a new version writes a new caption" in text
+    assert "facebook" not in text.replace("Facebook", "")       # display names only
+    assert text.count("2026") <= 1                               # one date (the run's label carries it)
+
+
+def test_a_photo_refusal_names_when_it_frees_and_the_booking_to_cancel(db, tmp_path):
+    _topic(db, "t1")
+    hero = _photo(tmp_path / "hero.jpg", 81)
+    db.create_run("ra", "01_topic")
+    booking = db.add_scheduled_post("ra", "reel", NOW.isoformat(), [])
+    cl.record(db, cl.PostPlan("t1", "reel", ["facebook"], run_id="ra", photos=[str(hero)]), "booked",
+              booking_id=booking, at=NOW)
+    v = cl.check(db, cl.PostPlan("t1", "carousel", ["instagram"], run_id="rb", photos=[str(hero)]), now=NOW)
+    assert "it can be shown again from 5 Mar 2027" in str(v) and "or once that booking is cancelled" in str(v)
+
+
+def test_book_followers_books_the_companions_unchecked_on_an_error(db, tmp_path, monkeypatch):
+    import main
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
+    run_dir, _ = _run_with_records(db, tmp_path, "r1", CAPTION_A, 91)
+    (run_dir / "stories").mkdir()
+    _photo(run_dir / "stories" / "story_01_hook.jpg", 92)
+    db.update_run("r1", "scheduled")
+    alerts = []
+    fake = _coordinator_stub(db, alerts)
+
+    def broken(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(cl, "_live_rows", broken)
+    lines = main.PipelineCoordinator._book_followers(fake, "r1", run_dir, NOW)
+    assert any("Story frames" in x for x in lines)
+    assert [p["kind"] for p in db.list_scheduled_posts(("pending", "waiting"), run_id="r1")] == ["story"]
+    assert any(kw.get("key") == "ledger-error:r1" for _, kw in alerts)
+
+
+def test_the_backfill_tries_an_errored_run_again_at_the_next_start(db, tmp_path, monkeypatch):
+    _run_with_records(db, tmp_path, "r_pub", CAPTION_A, 95)
+    db.record_publication("01_topic", "r_pub", "upload-post", "published", {"platforms": ["facebook"]})
+    real = cl.run_plans
+
+    def broken(*a, **k):
+        raise OSError("records unreadable for now")
+    monkeypatch.setattr(cl, "run_plans", broken)
+    assert cl.backfill(db) == 0
+    assert json.loads(db.get_setting(cl.BACKFILL_RETRY_KEY)) == [["r_pub", "reel"]]
+    monkeypatch.setattr(cl, "run_plans", real)
+    assert cl.backfill(db) > 0                                    # the next start
+    assert json.loads(db.get_setting(cl.BACKFILL_RETRY_KEY)) == []
+    assert cl.backfill(db) == 0
+
+
+def test_check_time_at_forty_thousand_rows(db, tmp_path):
+    """Review F4c: 20,000 caption rows and 20,000 photo rows. Reported, with a generous ceiling."""
+    import time
+    _topic(db, "t1")
+    rng = np.random.default_rng(5)
+    words = [f"w{i}" for i in range(3000)]
+    with db._conn() as conn:
+        for i in range(20000):
+            text = " ".join(rng.choice(words, 40))
+            conn.execute("INSERT INTO content_ledger (post_key, run_id, topic_id, kind, platform, item, item_hash, "
+                         "detail, state, posted_at, recorded_at) VALUES (?, ?, 't1', 'reel', 'facebook', 'caption', ?,"
+                         " ?, 'published', ?, ?)", (f"c{i}:reel", f"c{i}", f"h{i}", json.dumps({"text": text}),
+                                                    NOW.isoformat(), NOW.isoformat()))
+            bits = int(rng.integers(0, 2 ** 62))
+            conn.execute("INSERT INTO content_ledger (post_key, run_id, topic_id, kind, platform, item, item_hash, "
+                         "detail, state, posted_at, recorded_at) VALUES (?, ?, 't1', 'reel', 'facebook', 'photo', ?,"
+                         " ?, 'published', ?, ?)", (f"p{i}:reel", f"p{i}", f"s{i}",
+                                                    json.dumps({"source_sha256": f"s{i}", "phash": f"{bits:016x}",
+                                                                "dhash": f"{bits ^ 0xFFFF:016x}"}),
+                                                    NOW.isoformat(), NOW.isoformat()))
+    photos = [str(_photo(tmp_path / f"c{i}.jpg", 200 + i)) for i in range(10)]
+    plan = cl.PostPlan("t1", "carousel", ["facebook", "instagram"], run_id="new", caption=CAPTION_B, photos=photos)
+    started = time.perf_counter()
+    assert cl.check(db, plan, now=NOW).ok
+    took = time.perf_counter() - started
+    print(f"check, 10 photos + 2 captions against 40,000 rows: {took:.2f} s")
+    assert took < 30

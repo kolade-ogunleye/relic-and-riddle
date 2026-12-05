@@ -40,7 +40,7 @@ platform markers.
 | `docstring-parser` | 0.18.0 | MIT License | all |
 | `edge-tts` | 7.3.1 | GNU Lesser General Public License v3 (LGPLv3) | all |
 | `execnet` | 2.1.2 | MIT | all |
-| `filelock` | 4.2.9 | MIT | all |
+| `filelock` | 4.3.3 | MIT | all |
 | `flatbuffers` | 25.12.19 | Apache Software License | all |
 | `fonttools` | 4.68.0 | MIT | all |
 | `frozenlist` | 1.8.0 | Apache-2.0 | all |

@@ -1998,7 +1998,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
                      + (f"\n  • and {len(pending) - 3} more" if len(pending) > 3 else ""))
     timed_out = db.timed_out_reviews() if hasattr(db, "timed_out_reviews") else []
     if timed_out:  # their topics wait for this decision instead of being made again
-        needs.append(f"⌛ <b>{len(timed_out)} review{'s' if len(timed_out) != 1 else ''} timed out</b> · Resend or Reject in Reviews\n"
+        needs.append(f"⌛ <b>{len(timed_out)} review{'s' if len(timed_out) != 1 else ''} timed out</b> · resend it from Reviews to decide it\n"
                      + "\n".join(f"  • {e(db.run_label(r['run_id']))}" for r in timed_out[:2]))
     if waiting_proposals:
         needs.append(f"🧭 <b>{len(waiting_proposals)} improvement proposal(s)</b> — /improve")
@@ -3154,7 +3154,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 if kind != section:
                     section = kind
                     if kind == "timed_out":  # its topic waits for this decision (TIMEOUT_HOLD_DAYS)
-                        lines += ["", "⌛ <b>Timed out</b> · its topic waits for you; the card has Reject on it"]
+                        lines += ["", "⌛ <b>Timed out</b> · its topic waits for you: tap its number to resend it; "
+                                  "its card then has the decision buttons"]
                     else:
                         lines.append("")
                 lines.append(f"{n}. {html.escape(db.run_label(run_id))}")

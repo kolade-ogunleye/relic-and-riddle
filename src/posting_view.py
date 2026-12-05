@@ -712,8 +712,8 @@ def confirm_new_version(db, run_id: str) -> tuple[str, list[list[dict[str, str]]
     text = (f"♻️ <b>Make a new version?</b>\n{label}\n\n"
             + ("Its bookings are cancelled and a new version is made from " if booked else
                "A new version is made from ")   # a run held before its booking (TG G1 round 3c)
-            + "this one, reusing what it can; it comes to you for review, and is booked again only once you approve "
-              "it.")
+            + "this one, reusing what it can; it comes to you for review"
+            + (", and is booked again only once you approve it." if booked else "."))
     return (text,
             [[{"text": "✅ Yes, make it", "callback_data": f"newversion:{db.run_key(run_id)}"}],
              [{"text": "✖ Not now", "callback_data": f"cpost:{db.run_key(run_id)}"}]])

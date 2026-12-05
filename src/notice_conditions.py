@@ -68,13 +68,14 @@ def current(db) -> list[dict[str, Any]]:
         out.append({"key": PREFIX + "timed-out", "section": notes.NEEDS, "emoji": "⏰", "title": "Review timed out",
                     "subject": db.run_label(run_id), "run": run_id, "count": 1,
                     "body": "No decision came within the review window, so nothing was posted. The render is kept: "
-                            "resend it for review, or reject it later from 🎬 Reviews.",
+                            "Resend for review brings its card back, with its decision buttons.",
                     "actions": [{"text": "Resend for review", "callback_data": f"resend:{db.run_key(run_id)}"}]})
     elif timed_out:
         out.append({"key": PREFIX + "timed-out", "section": notes.NEEDS, "emoji": "⏰",
                     "title": "Review timed out" if len(timed_out) == 1 else f"{len(timed_out)} reviews timed out",
                     "subject": db.run_label(timed_out[0]["run_id"]) if len(timed_out) == 1 else "",
-                    "body": "Nothing was posted; the render is kept. Resend it for review, or reject it, from 🎬 Reviews."
+                    "body": "Nothing was posted; the render is kept. Resend it from 🎬 Reviews: its card comes back with "
+                            "its decision buttons."
                             + ("\n" + "\n".join(f"• {e(db.run_label(r['run_id']))}" for r in timed_out[:3]) if len(timed_out) > 1 else ""),
                     "count": len(timed_out), "actions": [{"text": "🎬 Reviews", "callback_data": "creviews:"}]})
     try:

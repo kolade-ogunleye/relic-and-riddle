@@ -228,3 +228,61 @@ def test_the_vocabulary_catches_an_absent_button():
         advice_names_its_buttons("Not posted. Make a new version: it comes to you for review first.",
                                  [[{"text": "📋 Details"}]])
     advice_names_its_buttons("Nothing to do here: it was approved before this check existed.", [])
+
+
+# ------------------------------------------------------------------------------------------------ round 3e
+def _panel_rows(chat):
+    markup = chat.wire.msgs[chat.bot.review.message()]["reply_markup"]
+    return [b["text"] for row in (json.loads(markup) if isinstance(markup, str) else markup)["inline_keyboard"]
+            for b in row]
+
+
+def test_a_refused_reviews_resend_never_shows_on_the_next_review(chat):
+    """R3D-1: after a refused decision on A, switching to B draws B without A's Resend."""
+    root, _ = chat.review("rev_a")
+    chat.review("rev_b")
+    mid = chat.send("rev_a")
+    chat.send("rev_b")
+    mid = chat.bot.review.message()
+    chat.tap("rvp:" + chat.db.run_key("rev_a"), mid)
+    approve = chat.wire.button(chat.db, chat.bot.review.message(), "rva")
+    (root / "master.mp4").write_bytes(b"another cut entirely")
+    chat.tap(approve, chat.bot.review.message())
+    assert "Resend for review" in _panel_rows(chat)                       # A: refused, its Resend shown
+    chat.tap("rvp:" + chat.db.run_key("rev_b"), chat.bot.review.message())
+    assert chat.bot.review.view()["run"] == "rev_b"
+    assert "Resend for review" not in _panel_rows(chat)                   # B: nothing about it was refused
+
+
+@pytest.mark.parametrize("clean", [True, False], ids=["clean-chat", "earlier-chat"])
+def test_the_timeout_notice_and_the_reviews_list_agree(chat, monkeypatch, clean):
+    """A timed-out review is decided after a resend, on the card it brings back: every surface says that."""
+    from src import notice_conditions
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", clean, raising=False)
+    chat.review("rev_a")
+    chat.send("rev_a")
+    with chat.db._conn() as conn:
+        conn.execute("UPDATE approvals SET decision='timeout' WHERE run_id='rev_a'")
+    chat.db.update_run("rev_a", "timeout")
+    assert chat.db.timed_out_reviews()
+    said = []
+    chat.bot.notify = lambda text, **kw: said.append(text) or 1
+    chat.bot.timeout_notice("rev_a")
+    listed, rows = control.make_command_handler(chat.db, lambda: None, lambda: "")("creviews", "")
+    conditions = [c["body"] for c in notice_conditions.current(chat.db) if "timed out" in c.get("title", "").lower()]
+    for text in said + [listed] + conditions:
+        words = re.sub(r"<[^>]+>", "", text).lower()
+        assert "resend" in words and "reject it later" not in words and "or reject it" not in words, text
+    assert any(b["callback_data"].startswith("resend:") for row in rows for b in row)   # the list resends it
+
+
+@pytest.mark.parametrize("booked", [True, False])
+def test_the_new_version_confirmation_mentions_booking_only_when_booked(chat, booked):
+    from src.posting_view import confirm_new_version
+    _approved(chat)
+    chat.db.update_run("rev_a", "scheduled" if booked else "simulated")
+    if booked:
+        chat.db.add_scheduled_post("rev_a", "reel", (datetime.now(UTC) + timedelta(days=1)).isoformat(), [],
+                                   status="blocked")
+    text, _ = confirm_new_version(chat.db, "rev_a")
+    assert ("booked again" in text) is booked and ("bookings are cancelled" in text) is booked

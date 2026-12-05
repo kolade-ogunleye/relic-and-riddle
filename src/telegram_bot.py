@@ -5448,14 +5448,14 @@ class TelegramApprovalBot:
             key = self.db.run_key(run_id)
             notes.say(self.notify, f"⏰ <b>Review timed out</b> · {html.escape(self.db.run_label(run_id))}\n\n"
                       "No decision came within the review window, so nothing was posted. The render is kept: "
-                      "Resend for review brings it back.",
+                      "Resend for review brings its card back, with its decision buttons.",
                       group="needs", key=f"fail:{run_id}", run=run_id, replace=True,
                       subject=self.db.run_label(run_id),
                       actions=[{"text": "Resend for review", "callback_data": f"resend:{key}"},
                                {"text": "Details", "callback_data": f"chist:{key}"}])
             return
         notice = self.notify(f"⌛ No decision on {html.escape(self.db.run_label(run_id))}; nothing was posted. "
-                             "The render is kept: Resend for review brings it back.",
+                             "The render is kept: Resend for review brings its card back, with its decision buttons.",
                              buttons=[{"text": "📨 Resend for review", "callback_data": f"resend:{self.db.run_key(run_id)}"}],
                              group="needs")
         if type(notice) is int:  # removed when the review is sent again, from wherever

@@ -455,7 +455,9 @@ class ReviewPanel:
 
     @staticmethod
     def _summary_view(view: dict[str, Any], run_id: str) -> dict[str, Any]:
-        return {**view, "run": run_id, "tab": "sum", "sub": 1, "face": None, "input": None, "notice": None}
+        # a refused decision's Resend belongs to that review only (TG G1 round 3e, R3D-1)
+        return {**view, "run": run_id, "tab": "sum", "sub": 1, "face": None, "input": None, "notice": None,
+                "resend": None}
 
     @_serial
     def redraw_if_asked(self) -> bool:
@@ -727,7 +729,7 @@ class ReviewPanel:
             if shown and visible_len("\n".join(shown)) <= room:
                 text += f"\n<blockquote expandable>{head}\n" + "\n".join(shown) + "</blockquote>"
         rows: list[list[dict[str, Any]]] = []
-        if view.get("resend"):   # a decision was refused: the Resend its notice names (TG G1 round 3d)
+        if view.get("resend") == [view.get("run"), view.get("revision")]:   # its own refused decision only (3d, 3e)
             rows.append([{"text": "Resend for review", "callback_data": f"resend:{key}"}])
         if posted.get("error"):
             rows.append([{"text": "Open Posts", "callback_data": f"rvt:{key}:pst"}])
@@ -1373,7 +1375,7 @@ class ReviewPanel:
         over with the one this tap read."""
         current = self.view()
         if current.get("run") == view.get("run") and current.get("revision") == view.get("revision"):
-            current.update(notice=self.REFUSED, resend=True)
+            current.update(notice=self.REFUSED, resend=[current.get("run"), current.get("revision")])
             self.draw(view=current)
         return self.REFUSED
 

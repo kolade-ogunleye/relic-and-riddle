@@ -233,7 +233,14 @@ def test_height_carries_the_shared_ruler_and_the_landmark_note(tmp_path, monkeyp
     assert all(p.font.size >= (graphics.SCALE_REFERENT_NOTE_PX if size[0] < size[1] else 20)
                for n, p in st["plates"] if n.startswith("ref_note"))
     assert all(p.contrast >= brand.TEXT_CONTRAST for _n, p in st["plates"])
-    assert rows["meaning0"].text.startswith("Kailasa Temple")
+    if size[0] > size[1]:
+        assert rows["meaning0"].text.startswith("Kailasa Temple")   # the full form (16:9): the subject named first
+    else:
+        # FX-MOTION rounds 4/5b (lander ruling): the Reel's compact form has no line of meaning (the narration names
+        # the subject on its beat); its heading states the subject's figure, once, and the landmark is still named
+        assert not any(n.startswith("meaning") for n, _p in st["plates"])
+        assert [p.text for _n, p in st["plates"] if "107" in p.text] == ["ABOUT 107 FT TALL"]
+        assert note.startswith("STATUE OF LIBERTY")
 
 
 def test_wide_figure_prefers_one_line(tmp_path, monkeypatch) -> None:

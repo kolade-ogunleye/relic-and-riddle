@@ -185,6 +185,11 @@ def pairing(name: str) -> tuple[str, str]:
                 return REAL, "the Richat card copy on the Richat photo (tests' committed card fields)"
             return STAND_IN, (f"the Richat card copy on the {CARD_GROUNDS[g]} photo (cross-run pairing); "
                               f"{_no_card_field(g)}")
+    m = re.match(r"thennow__(\w+?)__(916|169)$", n)
+    if m and thennow_registered(m.group(1)) is False:   # FX-BOARD round 3: production draws registered pairs only
+        return STAND_IN, ("unregistered pair (the fixture's two photos are not one registered picture, "
+                          "then_now.is_registered); production draws registered pairs only (then_now.source refuses "
+                          "an unregistered pair): the wipe and type are judged, not as a production state")
     if n.startswith("callouts__reference_pair"):
         return STAND_IN, "the operator's reference pair labels (tests) on the Amber Room photo; no run drew a callout"
     if n.startswith("captions__") and "__badge" in n:
@@ -218,6 +223,21 @@ def pairing(name: str) -> tuple[str, str]:
     if n.startswith(PROBE_PREFIXES):
         return "UNCLASSIFIED", "a probe kind with no pairing rule"
     return REAL, ""
+
+
+def thennow_registered(topic: str) -> bool | None:
+    """Is the catalogue's then-and-now pair for `topic` one registered picture (then_now.is_registered on the two
+    photos' sizes)? None when it cannot be read (no case, a photo missing, an older tree)."""
+    try:
+        import fixtures as fx
+        from PIL import Image
+
+        from src.then_now import is_registered
+        case = next(c for c in fx.load("thennow") if c["topic"] == topic)
+        with Image.open(fx.path(case["old"])) as a, Image.open(fx.path(case["new"])) as b:
+            return bool(is_registered(a.size, b.size))
+    except Exception:  # noqa: BLE001
+        return None
 
 
 # cycle 4: grounds the board draws with another run's copy because their topic has no run (a stress case by

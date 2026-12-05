@@ -680,7 +680,11 @@ def caption_run(tree: Path, work: Path, clips: Path, topic: str, tag: str) -> di
     rates = be.caption_rates(words, text, getattr(comp, "last_reading_rate", None))
     if not bursts:
         return {"name": name, "clip": None, "tiles": [], "rows": [], "record": rates, "topic": topic, "tag": tag}
-    ground, note = be.caption_ground(case, bursts[0]["show"] + 0.05, size, work)
+    # FX-BOARD round 3: the run's REAL scene at the first burst where its composition lines up, else the fixture's
+    # estimate labelled ESTIMATED (caption_case_ground); either way one ground held for the whole run
+    ground, _gclips, note, _scene = caption_case_ground(case, bursts[0]["show"] + 0.05, size, work,
+                                                        bursts[-1]["hide"] if bursts else 0.0)
+    note = f"{note} (held for the whole run)"
     seconds = bursts[-1]["hide"] + 0.2
     clip = encode_caption_clip(ground, ass, 0.0, seconds, size, Path(tree) / "fonts", clips / f"{name}.mp4",
                                timeout=max(600.0, seconds * 40))   # a whole narration: minutes of video

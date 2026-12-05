@@ -65,15 +65,78 @@ def test_the_cut_is_compose_videos_rule_at_this_tree(mods):
     assert abs(sum(durs) - 387 / 30) < 1e-9
 
 
-def test_a_changed_composer_rule_refuses_the_case(mods, monkeypatch):
+def test_a_changed_composer_or_planner_rule_is_a_board_error(mods, monkeypatch):
     bb = mods["board_beats"]
     real = inspect.getsource
 
     def edited(obj):
-        return real(obj).replace("tpad=stop_mode=clone:stop=-1", "tpad=stop_mode=add")
+        return real(obj).replace("{retime}tpad=stop_mode=clone:stop=-1", "tpad=stop_mode=add")
     monkeypatch.setattr(bb.inspect, "getsource", edited)
     why = bb.composer_rule()
-    assert why and "tpad=stop_mode=clone:stop=-1" in why and "composer_cut" in why
+    assert why and "{retime}tpad=stop_mode=clone:stop=-1" in why and "composer_cut" in why
+    with pytest.raises(bb.ComposerRuleChanged):   # an error, never a refusal row that drops the expected cases
+        bb.check_rule()
+    monkeypatch.setattr(bb.inspect, "getsource", real)
+    assert bb.composer_rule() is None
+    monkeypatch.setattr(bb, "PLANNER_MARKS", tuple(reversed(bb.PLANNER_MARKS)))   # main.py's order is checked too
+    assert "main.py" in (bb.composer_rule() or "")
+
+
+def test_a_retimed_build_shows_the_frames_compose_videos_chain_shows(mods):
+    bb = mods["board_beats"]
+    from src import graphic_timing
+    idx = bb.composer_indices(180, 3.0, 1.5, 3.0)   # build [0, 3 s] at x1.5 -> settles at 2.0 s, then as drawn
+    assert len(idx) == 90 and idx == sorted(idx) and idx[0] <= 1
+    settle_at = round(3.0 / 1.5 * 30)               # delivered frame 60 shows the settle (source frame 90)
+    assert abs(idx[settle_at] - 90) <= 1
+    # after it: one for one (ffmpeg's fps holds one frame at the setpts expression's seam: what the master shows)
+    assert all(b - a == 1 for a, b in zip(idx[settle_at + 2:], idx[settle_at + 3:], strict=False))
+    assert max(idx) + 1 <= round(graphic_timing.source_seconds(1.5, 3.0, 3.0) * 30) + 1
+    assert bb.shown_time(3.0, 1.5, 3.0) == 2.0 and bb.shown_time(4.0, 1.5, 3.0) == 3.0
+
+
+def test_a_short_graphic_gets_the_planners_later_cut(mods, tmp_path):
+    bb = mods["board_beats"]
+    from src import graphic_timing
+    # scene 2 a graphic whose record cannot be read in its 2.6 s beat even at SPEED_MAX; the next word at 7.2 s
+    words = [{"word": w, "start": s, "dur": 0.3} for w, s in
+             (("a.", 0.0), ("b", 3.7), ("c.", 4.0), ("d", 7.2), ("e.", 7.6), ("f.", 12.0))]
+    run = tmp_path / "output" / "run_s_1792000001"
+    run.mkdir(parents=True)
+    scenes = [str(tmp_path / "s1.jpg"), str(tmp_path / "graphic_map.mp4"), str(tmp_path / "s3.jpg")]
+    (run / "t_master.composition.json").write_text(json.dumps({"scenes": {s: "0" for s in scenes}, "width": 1080,
+                                                               "height": 1920}), encoding="utf-8")
+    (run / "words.json").write_text(json.dumps(words), encoding="utf-8")
+    beats = [{"beat": 1, "seconds": 4.0, "line": "a"}, {"beat": 2, "seconds": 2.6, "line": "b"},
+             {"beat": 3, "seconds": 5.7, "line": "c"}]
+    (run / "beat_coverage.json").write_text(json.dumps({"beats": beats}), encoding="utf-8")
+    clip = tmp_path / "plan" / "graphic_map.mp4"
+    clip.parent.mkdir()
+    graphic_timing.write(clip, "map", [graphic_timing.item("site", "A LONG SITE NAME HERE", 1.0, 2.0),
+                                       graphic_timing.item("home", "A HOME COUNTRY NAME", 1.5, 2.2)])
+    assert graphic_timing.short_by(clip, 2.6 - 1 / 30) > 0
+    plan = bb.replan(run, 1, clip)
+    assert plan["planned_s"] == 2.6 and plan["beat_s"] > 2.6 and plan["moves"][0]["cut"] == "later"
+    assert abs(plan["clip_dur"] - plan["beat_s"]) <= 1 / 30 + 1e-9
+
+
+def test_unregistered_then_and_now_pairs_are_stand_ins(mods, monkeypatch):
+    import board_evidence as be
+    monkeypatch.setattr(be, "thennow_registered", lambda topic: False)
+    cls, why = be.pairing("thennow__roman_self_healing_concrete__916")
+    assert cls == be.STAND_IN and "unregistered pair" in why and "registered pairs only" in why
+    monkeypatch.setattr(be, "thennow_registered", lambda topic: True)
+    assert be.pairing("thennow__roman_self_healing_concrete__916")[0] == be.REAL
+
+
+def test_caption_whole_runs_and_render_surfaces_badges_carry_their_records():
+    bx_src = (BOARD / "board_extras.py").read_text(encoding="utf-8")
+    assert "ground, _gclips, note, _scene = caption_case_ground(case, bursts[0][\"show\"] + 0.05" in bx_src
+    rs = (ROOT / "docs" / "reviews" / "quality-fixes-2026-11" / "QF-35a" / "render_surfaces.py").read_text(
+        encoding="utf-8")
+    assert 'result.setdefault("badge_plans", {})' in rs
+    b_src = (BOARD / "board.py").read_text(encoding="utf-8")
+    assert '"badge_plans",' in b_src and '(surfaces_rec or {}).get("badge_plans")' in b_src
 
 
 def test_the_cut_shows_the_beats_frames_and_holds_a_short_drawing(mods):

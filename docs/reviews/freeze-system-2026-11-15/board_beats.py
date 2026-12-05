@@ -55,28 +55,81 @@ def composer_clip_durs(durations: list[float], vo_dur: float) -> list[float]:
     return [e - s for s, e in zip(starts, ends, strict=True)]
 
 
-# the composer's graphic branch as this cut reproduces it: the clip read for its beat, its last frame held, trimmed
-COMPOSER_MARKS = ('input_args += ["-t", f"{clip_dur:.3f}", "-i", str(item)]', "tpad=stop_mode=clone:stop=-1",
-                  "trim=duration={clip_dur:.9f}", "clip_durs = [end - start for start, end in zip(starts, ends)]")
+# the composer's graphic branch as this cut reproduces it (FX-MOTION merged): the clip's build retimed from its
+# timing record (graphic_timing.fit / retime_filter / source_seconds), read for its source seconds, its last frame
+# held, taken at the delivery rate, trimmed to the beat
+COMPOSER_MARKS = ('input_args += ["-t", f"{src_dur:.3f}", "-i", str(item)]', "{retime}tpad=stop_mode=clone:stop=-1",
+                  "graphic_timing.fit(rec, clip_dur)", "graphic_timing.retime_filter(",
+                  "graphic_timing.source_seconds(", "trim=duration={clip_dur:.9f}",
+                  "clip_durs = [end - start for start, end in zip(starts, ends)]")
+# main.py's planner order: a graphic's cut moves later first (fit_graphic_beats), then a held still's (fit_holds, 9:16)
+PLANNER_MARKS = ("fit_graphic_beats(beats, scenes, durations, words)", "fit_holds(beats, scenes, durations, words)")
+
+
+class ComposerRuleChanged(RuntimeError):
+    """This tree fits a graphic to its beat in a way board_beats does not reproduce: a board ERROR (never a refusal
+    row, so no palette's expected cases drop the beat cases silently)."""
 
 
 def composer_rule() -> str | None:
-    """None when this tree's compose_video still fits a graphic clip to its beat as composer_cut does (read from its
-    source), else what changed: the board then refuses the beat cases rather than show a rule production dropped."""
+    """None when this tree's compose_video and main.py's planner still fit a graphic as replan/composer_cut do (read
+    from their source), else what changed."""
     from src.video_composer import VideoComposer
     src = inspect.getsource(VideoComposer.compose_video)
     missing = [m for m in COMPOSER_MARKS if m not in src]
+    main = Path(inspect.getsourcefile(VideoComposer)).resolve().parent.parent / "main.py"
+    msrc = main.read_text(encoding="utf-8") if main.is_file() else ""
+    at = [msrc.find(m) for m in PLANNER_MARKS]
+    if -1 in at or at != sorted(at):
+        missing.append("main.py: " + " before ".join(PLANNER_MARKS))
     if missing:
-        return ("compose_video no longer fits a graphic clip by read-for-the-beat, hold, trim (missing: "
-                + "; ".join(missing) + "): update board_beats.composer_cut to this tree's rule")
+        return ("this tree no longer fits a graphic to its beat as board_beats reproduces it (missing: "
+                + "; ".join(missing) + "): update board_beats.replan / composer_cut to this tree's rule")
     return None
 
 
-def composer_cut(frames: list, clip_dur: float) -> list:
-    """The frames a viewer sees on the beat: the first round(clip_dur * FPS), the last held when the drawing is
-    shorter than the beat (compose_video's -t / tpad clone / trim)."""
-    n = round(clip_dur * FPS)
-    return [frames[min(i, len(frames) - 1)] for i in range(n)]
+def check_rule() -> None:
+    why = composer_rule()
+    if why:
+        raise ComposerRuleChanged(why)
+
+
+def composer_indices(n_src: int, clip_dur: float, speed: float = 1.0, settle: float = 0.0) -> list[int]:
+    """Which source frame each delivered frame of the beat shows, found by running compose_video's own filter chain
+    on an index clip (no re-derived arithmetic): the build retimed by graphic_timing.retime_filter, the input read for
+    graphic_timing.source_seconds (-t, ms), tpad clone, fps at the delivery rate, trim to clip_dur."""
+    import subprocess
+
+    import numpy as np
+
+    from src import graphic_timing
+    src_dur = graphic_timing.source_seconds(speed, settle, clip_dur)
+    retime = graphic_timing.retime_filter(speed, settle)
+    n_out = round(clip_dur * FPS)
+    raw = bytearray()
+    for i in range(n_src):
+        raw += bytes((i % 256, i // 256, 0)) * 4
+    graph = f"{retime}tpad=stop_mode=clone:stop=-1,fps={FPS},trim=duration={clip_dur:.9f},setpts=PTS-STARTPTS"
+    got = subprocess.run(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "2x2", "-r", str(FPS),
+                          "-t", f"{src_dur:.3f}", "-i", "-", "-vf", graph, "-frames:v", str(n_out), "-f", "rawvideo",
+                          "-pix_fmt", "rgb24", "-"], input=bytes(raw), capture_output=True, check=True, timeout=120)
+    px = np.frombuffer(got.stdout, np.uint8).reshape(-1, 2, 2, 3)[:, 0, 0, :].astype(int)
+    idx = [int(r) + 256 * int(g) for r, g, _ in px]
+    if len(idx) != n_out:
+        raise RuntimeError(f"composer_indices: {len(idx)} frames, the beat holds {n_out}")
+    return idx
+
+
+def composer_cut(frames: list, clip_dur: float, speed: float = 1.0, settle: float = 0.0) -> list:
+    """The frames a viewer sees on the beat, as compose_video shows the clip (composer_indices)."""
+    return [frames[i] for i in composer_indices(len(frames), clip_dur, speed, settle)]
+
+
+def shown_time(t: float, speed: float, settle: float) -> float:
+    """A source second's time on the delivered clip's clock (the retime's inverse; graphic_timing's mapping)."""
+    if speed <= 1.0 + 1e-9:
+        return t
+    return t / speed if t <= settle else settle / speed + (t - settle)
 
 
 # ---------------------------------------------------------------------------------------------- the shipped beats
@@ -110,8 +163,27 @@ def run_beats(run: Path) -> dict[str, Any] | None:
         source = "scene_planner.segment_beats over the run's words.json (no beat record kept)"
     if len(seconds) != len(scenes):
         return None
+    starts = [sum(seconds[:k]) for k in range(len(seconds))]
     return {"run": run.name, "scenes": scenes, "seconds": seconds, "lines": lines, "source": source,
-            "clip_durs": composer_clip_durs(seconds, total)}
+            "clip_durs": composer_clip_durs(seconds, total), "total": total, "words": words,
+            "scene_paths": list(rec.get("scenes") or {}),
+            "beats": [{"start": s, "end": s + d, "text": ln} for s, d, ln in zip(starts, seconds, lines, strict=True)]}
+
+
+def replan(run: Path, index: int, clip: Path) -> dict[str, Any]:
+    """The beat as main.py plans it at this tree: the run's planned beats with the case's clip (its timing record
+    beside it) at `index`, through scene_planner.fit_graphic_beats then fit_holds (9:16, main.py's order), cut on the
+    frame grid. {planned_s, beat_s (fitted), clip_dur, moves}."""
+    from src.scene_planner import fit_graphic_beats, fit_holds
+    rb = run_beats(run)
+    scenes = [Path(p) for p in rb["scene_paths"]]
+    scenes[index] = Path(clip)
+    beats, durations, words = rb["beats"], list(rb["seconds"]), rb["words"]
+    beats, durations, gmoves = fit_graphic_beats(beats, scenes, durations, words)
+    beats, durations, hmoves = fit_holds(beats, scenes, durations, words)
+    return {"planned_s": round(rb["seconds"][index], 3), "beat_s": round(durations[index], 3),
+            "clip_dur": round(composer_clip_durs(durations, rb["total"])[index], 6),
+            "moves": [*gmoves, *hmoves]}
 
 
 def shipped_beats(dev: Path) -> list[dict[str, Any]]:
@@ -164,7 +236,8 @@ def beat_cases(dev: Path) -> dict[str, dict[str, Any]]:
             why = (f"no dev run shipped a route graphic: the route board case's stand-in stops (render_surfaces.py) on "
                    f"{rr.name}, cut at the shortest shipped graphic beat of any kind ({least['kind']}, {least['run']} "
                    f"beat {least['index'] + 1}, {least['clip_dur']:.3f} s)")
-            out["route"] = {"candidates": [dict(least, kind="route", run=rr.name, shipped=0, stand_in=why,
+            out["route"] = {"candidates": [dict(least, kind="route", run=rr.name, beat_run=least["run"],
+                                                shipped=0, stand_in=why,
                                                 stem=f"route__{rr.name[4:]}_new_stops__916")], "stand_in": why}
     _cache["cases"] = out
     return out
@@ -224,14 +297,28 @@ def at_rest(unfinished: list[int]) -> int | None:
     return None
 
 
+def drawn_path(name: str, run: Path, work: Path) -> Path:
+    """Where the draw's clip (and so its graphic_timing record, <clip>.timing.json) is written."""
+    if name == "route":
+        return Path(work) / f"beat_route_{run.name}.mp4"
+    return Path(work) / f"ground_{BEAT_KINDS[name]}_{run.name}.mp4"
+
+
 def _draw_one(case: dict[str, Any], name: str, work: Path, dev: Path):
+    """(frames, the renderer's timing record or None)."""
     import board_evidence as be
+
+    from src import graphic_timing
     run = Path(dev) / "output" / case["run"]
     Path(work).mkdir(parents=True, exist_ok=True)
+    side = Path(str(drawn_path(name, run, work)) + graphic_timing.TIMING_SIDECAR)
+    side.unlink(missing_ok=True)   # never a previous draw's record
     surface = f"beat_{case['stem']} (row 12)"
     if name == "route":
-        return be.guarded(surface, _route_frames, run, (1080, 1920), Path(work))
-    return be.guarded(surface, be.current_graphic, run, BEAT_KINDS[name], (1080, 1920), Path(work))
+        frames = be.guarded(surface, _route_frames, run, (1080, 1920), Path(work))
+    else:
+        frames = be.guarded(surface, be.current_graphic, run, BEAT_KINDS[name], (1080, 1920), Path(work))
+    return frames, graphic_timing.read(drawn_path(name, run, work))
 
 
 def draw_beat(clips: Path, work: Path, dev: Path, name: str) -> dict[str, Any]:
@@ -244,15 +331,12 @@ def draw_beat(clips: Path, work: Path, dev: Path, name: str) -> dict[str, Any]:
     t0 = time.perf_counter()
     cands = beat_cases(Path(dev))[name]["candidates"]
     keys = ("kind", "run", "index", "beat_s", "clip_dur", "line", "source", "shipped", "stand_in", "stem")
-    why = composer_rule()
-    if why:
-        return {"clip": None, "record": dict({k: cands[0][k] for k in keys}, refused=why), "rest": None,
-                "seconds": time.perf_counter() - t0}
+    check_rule()   # a changed rule is a board error, never a refusal row
     import board_evidence as be
-    refused, frames, case = [], None, cands[0]
+    refused, frames, timing, case = [], None, None, cands[0]
     for case in cands[:TRIES]:
         n_ref = len(be.REFUSED)
-        frames = _draw_one(case, name, Path(work), Path(dev))
+        frames, timing = _draw_one(case, name, Path(work), Path(dev))
         if frames:
             break
         refused.append(f"{case['run']} beat {case['index'] + 1}"
@@ -266,15 +350,33 @@ def draw_beat(clips: Path, work: Path, dev: Path, name: str) -> dict[str, Any]:
     mad = _mad(frames)
     left = unfinished_px(frames)
     rest = at_rest(left)
-    shown = composer_cut(frames, case["clip_dur"])
+    # the beat as this tree plans it (FX-MOTION: a graphic too short to read gets a later cut) and fits the clip to it
+    from src import graphic_timing
+    beat_run = Path(dev) / "output" / case.get("beat_run", case["run"])
+    plan_dir = Path(work) / f"plan_{case['stem']}"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    plan_clip = plan_dir / f"graphic_{BEAT_KINDS[name]}.mp4"   # the planner reads graphic_* scenes' records
+    side = Path(str(plan_clip) + graphic_timing.TIMING_SIDECAR)
+    side.unlink(missing_ok=True)
+    if timing is not None:
+        side.write_text(json.dumps(timing), encoding="utf-8", newline="\n")
+    plan = replan(beat_run, case["index"], plan_clip)
+    fitted = graphic_timing.fit(timing, plan["clip_dur"])
+    speed, settle = float(fitted.get("speed") or 1.0), float((timing or {}).get("settle_s") or 0.0)
+    shown = composer_cut(frames, plan["clip_dur"], speed, settle)
+    left_shown = unfinished_px([*shown, frames[-1]])[:-1]
     clip = bm.encode(shown, Path(clips) / f"beat_{case['stem']}.mp4", (1080, 1920))
     clip["encoder"] = "composer cut (board_beats.composer_cut) + the delivery encoder: " + clip["encoder"]
-    rec.update(renderer_frames=len(frames), renderer_seconds=round(len(frames) / FPS, 3),
+    idx = composer_indices(len(frames), plan["clip_dur"], speed, settle)
+    rest_t = None if rest is None else shown_time(rest / FPS, speed, settle)
+    rec.update(planned_beat_s=plan["planned_s"], beat_s=plan["beat_s"], clip_dur=plan["clip_dur"],
+               moves=plan["moves"], timing=fitted, has_timing_record=timing is not None,
+               renderer_frames=len(frames), renderer_seconds=round(len(frames) / FPS, 3),
                clip_seconds_constant=getattr(graphics, "CLIP_SECONDS", None), shown_frames=len(shown),
-               shown_share=round(min(len(shown), len(frames)) / len(frames), 3),
-               renderer_mad=[round(v, 3) for v in mad],
-               renderer_at_rest=rest, rest_shown=None if rest is None else rest < len(shown),
-               unfinished_at_cut=left[min(len(shown), len(frames)) - 1])
+               shown_share=round((max(idx) + 1) / len(frames), 3), renderer_mad=[round(v, 3) for v in mad],
+               renderer_at_rest=rest, rest_shown_s=None if rest_t is None else round(rest_t, 3),
+               rest_shown=None if rest_t is None else rest_t < plan["clip_dur"] - 1e-6,
+               unfinished_at_cut=left_shown[-1])
     return {"clip": clip, "record": rec, "rest": frames[-1], "seconds": time.perf_counter() - t0}
 
 
@@ -311,35 +413,67 @@ def beat_word(r: dict[str, Any]) -> str:
     return "real shipped beat" if shipped(r) else "real planned beat"
 
 
+def _timing_txt(r: dict[str, Any]) -> str:
+    tm = r.get("timing") or {}
+    if not r.get("has_timing_record"):
+        return "no timing record: played as drawn"
+    if tm.get("decision") == "as designed":
+        return "played as designed"
+    return (f"{tm.get('decision')}: build x{float(tm.get('speed') or 1):.2f} (settle {tm.get('settle_s')} s), reading "
+            f"ends {tm.get('reading_end_s')} s, hold {tm.get('hold_s')} s"
+            + (f", {tm.get('short_s')} s short" if tm.get("decision") == "short" else ""))
+
+
+def _moved_txt(r: dict[str, Any]) -> str:
+    planned, fitted = r.get("planned_beat_s"), r.get("beat_s")
+    if planned is None or fitted is None or abs(float(fitted) - float(planned)) < 1e-3:
+        return "cut kept"
+    return f"cut moved {float(fitted) - float(planned):+.3f} s (planned {planned} s -> {fitted} s)"
+
+
 def beat_label(seq) -> str:
     r = seq.record
     head = f"STAND-IN: {r['stand_in']}; " if r.get("stand_in") else ""
-    rest = r.get("renderer_at_rest")
-    rest_txt = (f"the drawing completes at {rest / FPS:.2f} s, " + ("inside the beat" if r.get("rest_shown")
+    rest_t = r.get("rest_shown_s")
+    rest_txt = (f"the drawing completes at {rest_t:.2f} s on the delivered clock, " + (
+                "inside the beat" if r.get("rest_shown")
                 else f"AFTER the cut: never seen ({r.get('unfinished_at_cut')} px unfinished at the cut)")
-                if rest is not None else "the drawing moves to its last frame")
-    return (f"{head}{r['kind']} on {r['run']}'s {beat_word(r)} {r['index'] + 1} ({r['clip_dur']:.3f} s shown of the "
-            f"renderer's {r['renderer_seconds']:.2f} s; {rest_txt}); this tree's renderer, cut by this tree's composer "
-            "rule, production encode")
+                if rest_t is not None else "the drawing moves to its last frame")
+    return (f"{head}{r['kind']} on {r['run']}'s {beat_word(r)} {r['index'] + 1} ({_moved_txt(r)}; "
+            f"{r['clip_dur']:.3f} s shown; {_timing_txt(r)}; {rest_txt}); this tree's renderer, planner "
+            "(fit_graphic_beats, fit_holds) and this tree's composer rule (graphic_timing.fit), production encode")
 
 
 def beat_timing(seq) -> list[tuple]:
     r = seq.record
+    tm = r.get("timing") or {}
     rows: list[tuple] = [("what", "frame", "time (s)", "source")]
-    rows.append(("beat (planned)", "-", f"{r['beat_s']:.3f}", f"{r['run']} beat {r['index'] + 1}: {r['source']}"))
+    rows.append(("beat (planned)", "-", f"{float(r.get('planned_beat_s', r['beat_s'])):.3f}",
+                 f"{r['run']} beat {r['index'] + 1}: {r['source']}"))
+    rows.append(("beat (fitted by this tree's planner)", "-", f"{float(r['beat_s']):.3f}",
+                 _moved_txt(r) + " (scene_planner.fit_graphic_beats, then fit_holds)"))
+    for m in r.get("moves") or []:
+        rows.append(("planner move", "-", "-", json.dumps(m, default=str)[:200]))
     rows.append(("beat line", "-", "-", r["line"][:120]))
     rows.append(("beat kind", "-", "-", beat_word(r) + (" (its master was cut on it)" if shipped(r) else
                  " (re-derived; the run's master was cut by the retired crossfade rule)")))
     rows.append(("cut by this tree's composer", r["shown_frames"], f"{r['clip_dur']:.3f}",
-                 "compose_video clip_durs (frame grid), -t / tpad clone / trim (board_beats.composer_cut)"))
+                 "compose_video clip_durs (frame grid); its filter chain run on an index clip (composer_indices)"))
+    rows.append(("composer decision", "-", "-", _timing_txt(r) + " (graphic_timing.fit on the renderer's record)"))
+    for k in ("speed", "settle_s", "reading_end_s", "hold_s", "short_s"):
+        if k in tm:
+            rows.append((f"  {k}", "-", str(tm[k]), "graphic_timing.fit"))
     rows.append(("renderer clip", r["renderer_frames"], f"{r['renderer_seconds']:.3f}",
                  f"graphics.CLIP_SECONDS {r['clip_seconds_constant']}"))
-    rows.append(("share of the choreography shown", "-", f"{r['shown_share']:.3f}", "shown frames / renderer frames"))
+    rows.append(("share of the choreography shown", "-", f"{r['shown_share']:.3f}",
+                 "last source frame shown / renderer frames"))
     rest = r.get("renderer_at_rest")
     rows.append(("unfinished pixels on the last shown frame", "-", "-",
                  f"{r.get('unfinished_at_cut')} px (half res) differ from the renderer's last frame by > {DONE_STEP}"))
-    rows.append(("drawing complete (it and every later frame = the last)", "-" if rest is None else rest,
-                 "-" if rest is None else f"{rest / FPS:.3f}",
+    rows.append(("drawing complete (source clock)", "-" if rest is None else rest,
+                 "-" if rest is None else f"{rest / FPS:.3f}", "it and every later renderer frame = the last"))
+    rows.append(("drawing complete (delivered clock)", "-", "-" if r.get("rest_shown_s") is None
+                 else f"{float(r['rest_shown_s']):.3f}",
                  "inside the beat" if r.get("rest_shown") else "after the cut (not shown)"))
     rows.append(("graphic beats of this kind in the dev masters", r["shipped"], "-",
                  "the case: the shortest this tree draws"))
@@ -352,19 +486,22 @@ def beat_timing(seq) -> list[tuple]:
 
 
 def beat_curves(seq):
-    """The renderer's whole choreography (frame-to-frame MAD of its drawn frames) against the cut clip's decoded
-    MAD, the cut and the frame the drawing comes to rest on, on real time."""
+    """The renderer's whole choreography (frame-to-frame MAD of its drawn frames) on the DELIVERED clock (its build
+    retimed as the composer plays it) against the cut clip's decoded MAD, the cut and when the drawing completes."""
     import board_motion as bm
     r = seq.record
+    tm = r.get("timing") or {}
+    speed, settle = float(tm.get("speed") or 1.0), float(tm.get("settle_s") or 0.0)
     full = r.get("renderer_mad") or []
     top = max([*full, *seq.mad, 1.0])
-    series = {"renderer MAD (whole clip)": ([i / FPS for i in range(len(full))],
-                                                                   [v / top for v in full]),
+    series = {"renderer MAD (retimed clock)": ([shown_time(i / FPS, speed, settle) for i in range(len(full))],
+                                               [v / top for v in full]),
               "cut clip MAD (decoded)": ([i / FPS for i in range(seq.n)], [v / top for v in seq.mad])}
     marks = {"beat cut": r["clip_dur"]}
-    if r.get("renderer_at_rest") is not None:
-        marks["drawing complete"] = r["renderer_at_rest"] / FPS
+    if r.get("rest_shown_s") is not None:
+        marks["drawing complete"] = float(r["rest_shown_s"])
+    if speed > 1.0 + 1e-9:
+        marks["build ends"] = settle / speed
     stand = "STAND-IN route: " if r.get("stand_in") else ""
-    return bm.plot(series, f"{stand}{r['kind']} beat ({r['run']} beat {r['index'] + 1}): the choreography against "
-                   "the cut",
-                   f"MAD / {top:.1f}", (0, 1.05), marks=marks)
+    return bm.plot(series, f"{stand}{r['kind']} beat ({r['run']} beat {r['index'] + 1}, {_timing_txt(r)}): the "
+                   "choreography against the cut", f"MAD / {top:.1f}", (0, 1.05), marks=marks)

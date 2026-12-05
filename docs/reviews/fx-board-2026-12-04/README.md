@@ -104,3 +104,33 @@ the clip); every other listed clip's frame count matches.
   real picture scene, or keeps its ground and records why.
 - the panel tools' tests/test_fxboard_tools.py (7, outside the repo): F11 folding, F13 content checks (5 fail on the
   pre-fxboard tools).
+
+## Round 3 (integration with FX-MOTION, 2026-12-04)
+
+The beat cases now follow FX-MOTION's planner and composer by calling them: board_beats.replan runs the run's planned
+beats through scene_planner.fit_graphic_beats and fit_holds (main.py's order) with the re-drawn graphic's timing
+record; the composer's decision is graphic_timing.fit on that record; the delivered frames come from compose_video's
+own filter chain (graphic_timing.retime_filter, source_seconds, tpad, fps, trim) run by ffmpeg on an index clip
+(composer_indices). A changed planner or composer rule is a board error (no beat case, no refusal row), so the gate
+refuses every palette's board. Re-measured on single renders at the integration tree:
+
+| kind | run, beat | planned beat (s) | fitted beat (s) / planner move | cut (s, frames) | composer decision | build ends / reading ends (s) | hold (s) | drawing complete, delivered clock (s) | unfinished px at the cut | draw (s) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| map | unfinished_obelisk_aswan_1793056896 beat 2 | 2.985 | 3.903 (cut later +0.918, short 0.634) | 3.900 (117) | retimed x1.63 (settle 3.20) | 1.96 / 3.892 | 1.937 | 1.963, inside | 0 | 288 |
+| number | richat_structure_sahara_eye_1796358116 beat 6 | 3.342 | 3.495 (cut later +0.153, short 0.027) | 3.500 (105) | as designed (settle 1.00) | 1.00 / 3.435 | 2.5 | 0.800, inside | 0 | 96 |
+| timeline | roman_self_healing_concrete_1793163918 beat 2 | 3.992 | 5.140 (cut later +1.148, short 1.08) | 5.167 (155) | retimed x1.88 (settle 4.41) | 2.35 / 5.165 | 2.821 | 3.002, inside | 0 | 54 |
+| scale | wieliczka_salt_mine_1792974672 beat 6 | 4.528 | 4.528 (cut KEPT, short 3.32) | 4.533 (136) | SHORT: x2.00 (settle 3.15), 3.281 s short | 1.58 / 7.815 | 2.958 | 4.192, inside | 0 | 137 |
+| route (STAND-IN) | amber_room_heist_1792801257 at aswan's map beat 2 | 2.985 | 3.903 (cut later +0.918, short 0.599) | 3.900 (117) | retimed x1.75 (settle 4.70) | 2.69 / 3.886 | 1.214 | 2.686, inside | 0 | 577 |
+
+Observed on the decoded map clip: during the x1.63 build, consecutive frame steps alternate between one and two
+source frames (the delivered MAD zig-zags; ffmpeg's fps after setpts), an uneven cadence for the lens (MO4) to judge.
+The scale case is SHORT (x2.00, reading needs 7.815 s on a 4.533 s cut, 3.281 s short; the planner keeps the cut).
+
+Also: caption whole runs (row 7) stand on the real scene at their first burst, else an "ESTIMATED ground", held for the
+whole run (labelled); render_surfaces' forced-badge frames record their badge plan (board.json badge_cases), so the
+gate accepts an identical badge frame only on a recorded yield; the board's then-and-now cases (Roman, Memnon; both
+formats) are labelled STAND-IN: unregistered pairs (then_now.is_registered false on the fixture photos), which
+production never draws.
+
+Evidence: `f02r3_map_beat_with_fx_motion_before_after.jpg` (before: fx-board alone, 2.967 s, as drawn; after: the
+integration tree, cut 3.900 s, build x1.63, with curves on the delivered clock).

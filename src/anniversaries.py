@@ -7,14 +7,14 @@ hand:
     {"event": "...", "month_day": "06-30", "year": 1908, "source": "https://...", "verified": true,
      "how": "...", "conflict": "", "use": "reel"}
 
-A record is used only when it is verified against its source and carries no conflict (`usable`): a fact-sheet
-statement or evidence quote with its source URL, or a Wikidata date that a second source (the fact sheet, or the
-item's own Wikipedia article) gives as the same day, month and year. A disagreement between sources is recorded in
-`conflict` and the date is never used. Heritage-listing dates are excluded by rule (they drew no attention on the
-day, decisions/TREND-SIGNALS-CHECK-2026-12-05). `use` is "reel" for the topic's own event (the date its Wikidata
-item gives as its point in time, discovery or start), which brings the topic forward 7-14 days ahead and books its
-approved Reel for the day itself (topic_policy.next_safe_slot), and "text" for a side date, which only feeds an F5
-text post; "skip" is a verified date curated out, with a `note`.
+A record is used only when it is verified and carries no conflict (`usable`): at least two independent sources
+(distinct sites: a fact-sheet evidence URL, Wikidata, the item's own Wikipedia article, another evidence URL) give the
+same day, month and year (lander ruling, 2026-12-05: one source is never enough, however good). A disagreement
+between sources is recorded in `conflict` and the date is never used. Heritage-listing and other designation dates
+are excluded by rule (they drew no attention on the day, decisions/TREND-SIGNALS-CHECK-2026-12-05). `use` is "reel"
+for the topic's own event (the date its Wikidata item gives as its point in time, discovery or start), which brings
+the topic forward 7-14 days ahead and books its approved Reel for the day itself (topic_policy.next_safe_slot), and
+"text" for a side date, which only feeds an F5 text post; "skip" is a date curated out, with a `note`.
 
 Everything here is offline; only the seeding script reads Wikidata and Wikipedia.
 """
@@ -25,6 +25,7 @@ from datetime import date, datetime
 import re
 from collections.abc import Iterable
 from typing import Any
+from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 from . import config
@@ -42,11 +43,22 @@ EVENT_PROPERTIES = {
     "P585": "the event", "P575": "the discovery", "P571": "the founding", "P580": "the start", "P582": "the end",
     "P577": "the publication", "P1619": "the official opening", "P746": "the disappearance",
 }
-# Of those, the ones that date the topic's own event (a Reel anniversary); P577/P582/P746 stay side dates.
-OWN_EVENT_PROPERTIES = ("P585", "P575", "P571", "P580", "P1619")
+# Of those, the ones that date the topic's own event (a Reel anniversary). P571 (inception) is not one: on a site or
+# a park it is a founding or designation date. P577/P582/P746 stay side dates too.
+OWN_EVENT_PROPERTIES = ("P585", "P575", "P580", "P1619")
+# A designation, not an event: a significant event (P793) naming one, or an inception (P571) of an item that is one
+# (a park, a reserve). Their dates join the heritage listings, excluded by rule.
+DESIGNATION = re.compile(r"heritage|national park|nature reserve|protected area|biosphere|ramsar|inscri|designat"
+                         r"|\blisted\b|\bin danger\b", re.I)
+NEARBY_DAYS = 7   # Wikidata and a fact sheet giving days this close in the same year disagree on one event
+# A source may be in another language: Russian month names (genitive, as a date writes them) are read day-first too.
+_RUSSIAN = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
+            "ноября", "декабря")
+MONTH_INDEX = {name: i + 1 for names in (MONTHS, _RUSSIAN) for i, name in enumerate(names)}
 _MONTH = "|".join(MONTHS)
+_ANY_MONTH = "|".join(MONTH_INDEX)
 _DATE = re.compile(
-    rf"\b(?:(?P<d1>\d{{1,2}})\s+(?P<m1>{_MONTH})(?:\s*\[[^\]]{{0,40}}\])?,?\s+(?P<y1>\d{{3,4}})"
+    rf"\b(?:(?P<d1>\d{{1,2}})\s+(?P<m1>{_ANY_MONTH})(?:\s*\[[^\]]{{0,40}}\])?,?\s+(?P<y1>\d{{3,4}})"
     rf"|(?P<m2>{_MONTH})\s+(?P<d2>\d{{1,2}})(?:\s*\[[^\]]{{0,40}}\])?,?\s+(?P<y2>\d{{3,4}}))"
     r"(?!\s*(?:BC|BCE|B\.C\.)\b)(?!\d)")
 _EITHER = re.compile(r"\b\d{1,2}(?:st|nd|rd|th)?\s*(?:or|and|to|-|\u2013|\u2014|/)\s*$")
@@ -62,7 +74,7 @@ def dates_in(text: str, uncertain: bool = False) -> list[tuple[int, int, int]]:
     found = []
     for m in _DATE.finditer(text):
         day, month, year = (m["d1"], m["m1"], m["y1"]) if m["d1"] else (m["d2"], m["m2"], m["y2"])
-        y, mo, d = int(year), MONTHS.index(month) + 1, int(day)
+        y, mo, d = int(year), MONTH_INDEX[month], int(day)
         either = bool(m["d1"]) and bool(_EITHER.search(text[max(0, m.start() - 16):m.start()]))
         if _valid(y, mo, d) and either == uncertain:
             found.append((y, mo, d))
@@ -72,9 +84,9 @@ def dates_in(text: str, uncertain: bool = False) -> list[tuple[int, int, int]]:
 def day_months_in(text: str) -> set[tuple[int, int]]:
     """(month, day) of every day-and-month mention in `text`, with or without a year."""
     out = set()
-    for m in re.finditer(rf"\b(\d{{1,2}})\s+({_MONTH})\b|\b({_MONTH})\s+(\d{{1,2}})\b(?!\d)", str(text or "")):
+    for m in re.finditer(rf"\b(\d{{1,2}})\s+({_ANY_MONTH})\b|\b({_MONTH})\s+(\d{{1,2}})\b(?!\d)", str(text or "")):
         day, month = (m[1], m[2]) if m[1] else (m[4], m[3])
-        out.add((MONTHS.index(month) + 1, int(day)))
+        out.add((MONTH_INDEX[month], int(day)))
     return out
 
 
@@ -91,7 +103,9 @@ def _valid(year: int, month: int, day: int) -> bool:
 def wikidata_candidates(entity: dict[str, Any], event_labels: dict[str, str] | None = None) -> dict[str, list]:
     """{"candidates": [...], "heritage": [...], "skipped": [...]} of an item's day-precision dates. Candidates are main
     values of EVENT_PROPERTIES and the dates on its significant-event (P793) statements; every date inside a
-    heritage-designation statement goes to "heritage" (excluded by rule); a Julian-calendar day goes to "skipped"
+    heritage-designation statement, a P793 event naming a designation (DESIGNATION: "World Heritage in Danger") and
+    the inception of a designated item (a national park) go to "heritage" (excluded by rule); a Julian-calendar day
+    goes to "skipped"
     (no conversion is guessed). Other qualifier dates (image dates, list memberships, update stamps) are not events."""
     qid = entity.get("id", "")
     label = ((entity.get("labels") or {}).get("en") or {}).get("value") or qid
@@ -122,13 +136,16 @@ def wikidata_candidates(entity: dict[str, Any], event_labels: dict[str, str] | N
                     for snak in snaks:
                         add(snak, f"{prop}>{q}", "heritage listing", out["heritage"])
             elif prop in EVENT_PROPERTIES:
-                add(st.get("mainsnak"), prop, f"{label}: {EVENT_PROPERTIES[prop]}")
+                designation = prop == "P571" and DESIGNATION.search(label)
+                add(st.get("mainsnak"), prop, f"{label}: {EVENT_PROPERTIES[prop]}",
+                    out["heritage"] if designation else None)
             elif prop == SIGNIFICANT_EVENT:
                 target = (((st.get("mainsnak") or {}).get("datavalue") or {}).get("value") or {}).get("id", "")
                 name = (event_labels or {}).get(target) or target
                 for q in ("P585", "P580"):
                     for snak in (st.get("qualifiers") or {}).get(q) or []:
-                        add(snak, f"{prop}>{q}", f"{label}: {name}")
+                        add(snak, f"{prop}>{q}", f"{label}: {name}",
+                            out["heritage"] if DESIGNATION.search(name) else None)
     return out
 
 
@@ -141,38 +158,51 @@ def fact_sheet_candidates(sheet: dict[str, Any]) -> list[dict[str, Any]]:
     out = []
     for fact in sheet.get("facts") or []:
         evidence = [e for e in fact.get("evidence") or [] if str(e.get("url", "")).startswith("https://")]
-        seen = set()
-        for y, m, d in dates_in(fact.get("statement", "")):
-            for e in evidence:
-                same_url = " ".join(x.get("quote", "") for x in evidence if x.get("url") == e["url"])
-                if (m, d) in day_months_in(e.get("quote", "")) and re.search(rf"\b{y}\b", same_url) \
-                        and (y, m, d) not in dates_in(same_url, uncertain=True):
-                    out.append(_fs(fact, y, m, d, e["url"], "statement"))
-                    seen.add((y, m, d))
-                    break
-        if dates_in(fact.get("statement", "")):
+        by_url: dict[str, str] = {}
+        for e in evidence:
+            by_url[e["url"]] = (by_url.get(e["url"], "") + " " + str(e.get("quote", ""))).strip()
+        stated = dates_in(fact.get("statement", ""))
+        for y, m, d in stated:
+            urls = [u for u, quotes in by_url.items()
+                    if any((m, d) in day_months_in(e.get("quote", "")) for e in evidence if e["url"] == u)
+                    and re.search(rf"\b{y}\b", quotes) and (y, m, d) not in dates_in(quotes, uncertain=True)]
+            if urls:
+                out.append(_fs(fact, y, m, d, urls, "statement"))
+        if stated:
             continue   # a statement with its own day: another date in its quotes is a side mention
-        for e in evidence:   # a quote's date backs the fact only when the statement names its year (not a byline)
-            for y, m, d in dates_in(e.get("quote", "")):
-                if (y, m, d) not in seen and re.search(rf"\b{y}\b", fact.get("statement", "")):
-                    out.append(_fs(fact, y, m, d, e["url"], "quote", e.get("quote", "")))
-                    seen.add((y, m, d))
+        quoted: dict[tuple[int, int, int], list[str]] = {}
+        for u, quotes in by_url.items():   # a quote's date backs the fact only when the statement names its year
+            for y, m, d in dates_in(quotes):
+                if re.search(rf"\b{y}\b", fact.get("statement", "")) and u not in quoted.get((y, m, d), []):
+                    quoted.setdefault((y, m, d), []).append(u)
+        for (y, m, d), urls in quoted.items():
+            text = next(str(e.get("quote", "")) for e in evidence if (y, m, d) in dates_in(e.get("quote", "")))
+            out.append(_fs(fact, y, m, d, urls, "quote", text))
     return out
 
 
-def _fs(fact, y, m, d, url, where, quote=""):
-    return {"source": "fact sheet", "fact": fact.get("id", ""), "year": y, "month": m, "day": d, "url": url,
-            "where": where, "disputed": bool(fact.get("disputed")), "text": quote or fact.get("statement", "")}
+def _fs(fact, y, m, d, urls, where, quote=""):
+    return {"source": "fact sheet", "fact": fact.get("id", ""), "year": y, "month": m, "day": d, "url": urls[0],
+            "urls": list(urls), "where": where, "disputed": bool(fact.get("disputed")),
+            "text": quote or fact.get("statement", "")}
+
+
+def site(url: str) -> str:
+    """The site a source URL is on, for independence: "en.wikipedia.org" and "www.wikidata.org" are wikipedia.org and
+    wikidata.org; two pages of one site are one source."""
+    host = (urlparse(str(url or "")).hostname or "").lower()
+    parts = host.split(".")
+    return ".".join(parts[-2:]) if len(parts) >= 2 else host
 
 
 def article_says(text: str, year: int, month: int, day: int) -> str:
-    """'agrees' when an article gives this exact date, 'uncertain' when it gives it only as one of two days,
+    """'uncertain' when an article gives this date anywhere as one of two days, else 'agrees' when it gives it,
     'differs' when it gives this day and month only with another year, else 'absent'."""
     dates = dates_in(text)
+    if (year, month, day) in dates_in(text, uncertain=True):   # first: an uncertain mention anywhere fails closed
+        return "uncertain"
     if (year, month, day) in dates:
         return "agrees"
-    if (year, month, day) in dates_in(text, uncertain=True):
-        return "uncertain"
     return "differs" if any((m, d) == (month, day) for _y, m, d in dates) else "absent"
 
 
@@ -180,53 +210,66 @@ def reconcile(wikidata: Iterable[dict], fact_sheet: Iterable[dict], article: str
               article_url: str = "") -> list[dict[str, Any]]:
     """The anniversary records of one topic from its candidates (and the text of its item's Wikipedia article).
 
-    The rule: a date is verified when a fact sheet gives it with its source and the fact is not disputed, or when
-    Wikidata gives it and a second source agrees (the fact sheet, or the article). Any other source giving the same
-    day and month with another year is a conflict: the record keeps both and is never used. Wikidata alone, or a
-    disputed fact alone, stays unverified."""
+    The rule: a date is verified when at least two independent sources (distinct sites, `site`) give the same day,
+    month and year: the fact sheet's evidence URLs (a fact not disputed), Wikidata, the article. It is a conflict,
+    recorded on every date involved and never used, when another source gives the same day and month in another
+    year, when Wikidata and the fact sheet give days within NEARBY_DAYS of each other in the same year (one event,
+    two days), or when the article gives the day as one of two. One source alone stays unverified."""
     wikidata, fact_sheet = list(wikidata), list(fact_sheet)
+    every = wikidata + fact_sheet
     by_date: dict[tuple[int, int, int], dict[str, list]] = {}
-    for c in wikidata + fact_sheet:
+    for c in every:
         by_date.setdefault((c["year"], c["month"], c["day"]), {"wikidata": [], "fact sheet": []})[c["source"]].append(c)
     records = []
     for (y, m, d), found in sorted(by_date.items(), key=lambda kv: (kv[0][1], kv[0][2], kv[0][0])):
         wd = sorted(found["wikidata"], key=lambda c: list(EVENT_PROPERTIES).index(c["property"].split(">")[-1]))
         fs = found["fact sheet"]
         clean = [c for c in fs if not c["disputed"]]
-        others = sorted({c["year"] for c in wikidata + fact_sheet
-                         if (c["month"], c["day"]) == (m, d) and c["year"] != y})
-        said = article_says(article, y, m, d) if wd and article else "absent"
-        conflict = ""
+        said = article_says(article, y, m, d) if article else "absent"
+        conflicts = []
+        others = sorted({c["year"] for c in every if (c["month"], c["day"]) == (m, d) and c["year"] != y})
         if others:
-            conflict = (f"another source gives {d} {MONTHS[m - 1]} {', '.join(map(str, others))}: "
-                        + "; ".join(f"{c['source']} {c['year']} ({c['url']})"
-                                    for c in wikidata + fact_sheet if (c["month"], c["day"]) == (m, d)))
-        elif said == "differs":
-            conflict = f"the Wikipedia article gives {d} {MONTHS[m - 1]} with another year ({article_url})"
+            conflicts.append(f"another source gives {d} {MONTHS[m - 1]} {', '.join(map(str, others))}: "
+                             + "; ".join(f"{c['source']} {c['year']} ({c['url']})"
+                                         for c in every if (c["month"], c["day"]) == (m, d)))
+        here = date(y, m, d)
+        near = sorted({(c["source"], c["year"], c["month"], c["day"]) for c in every
+                       if c["year"] == y and (c["month"], c["day"]) != (m, d)
+                       and abs((date(c["year"], c["month"], c["day"]) - here).days) <= NEARBY_DAYS
+                       and ((c["source"] == "wikidata" and fs) or (c["source"] == "fact sheet" and wd))})
+        if near:
+            conflicts.append("another source gives a nearby day: " + "; ".join(
+                f"{src} {dd} {MONTHS[mm - 1]} {yy}" for src, yy, mm, dd in near))
+        if said == "differs":
+            conflicts.append(f"the Wikipedia article gives {d} {MONTHS[m - 1]} with another year ({article_url})")
         elif said == "uncertain":
-            conflict = f"the Wikipedia article gives the day as one of two ({article_url})"
-        how, verified = "", False
-        if clean:
-            first = clean[0]
-            how = f"fact sheet {first['where']} ({first['fact']}) cites {first['url']}"
-            verified = True
-            if wd:
-                how += f"; Wikidata {wd[0]['property']} agrees"
-        elif wd and said == "agrees":
-            how, verified = f"Wikidata {wd[0]['property']} and the Wikipedia article ({article_url}) agree", True
+            conflicts.append(f"the Wikipedia article gives the day as one of two ({article_url})")
+        sources: dict[str, str] = {}   # site -> what it is
+        for c in clean:
+            for u in c.get("urls") or [c["url"]]:
+                sources.setdefault(site(u), f"fact sheet {c['where']} ({c['fact']}) cites {u}")
+        if wd:
+            sources.setdefault(site(wd[0]["url"]), f"Wikidata {wd[0]['property']}")
+        if said == "agrees" and article_url:
+            sources.setdefault(site(article_url), f"the Wikipedia article ({article_url})")
+        if len(sources) >= 2:
+            how = f"{len(sources)} independent sources agree: " + "; ".join(sources.values())
+        elif sources:
+            how = "one source only: " + next(iter(sources.values()))
         elif fs:
             how = f"fact sheet marks {fs[0]['fact']} disputed"
         else:
-            how = "Wikidata only; no second source gives this date"
+            how = "no source gives this date"
         own = any(c["property"] in OWN_EVENT_PROPERTIES for c in wd)
         lead = wd[0] if wd else (clean or fs)[0]
         records.append({
             "event": lead.get("event") or _clip(lead.get("text", "")),
             "month_day": f"{m:02d}-{d:02d}", "year": y,
             "source": (clean[0]["url"] if clean else lead["url"]),
-            "verified": bool(verified and not conflict), "how": how, "conflict": conflict,
+            "verified": len(sources) >= 2 and not conflicts, "how": how, "conflict": " | ".join(conflicts),
             "use": "reel" if own else "text",
-            "checked": sorted({c["url"] for c in wd + fs} | ({article_url} if wd and said == "agrees" else set())),
+            "checked": sorted({u for c in wd + clean for u in c.get("urls") or [c["url"]]}
+                              | ({article_url} if said == "agrees" and article_url else set())),
         })
     return records
 
@@ -301,7 +344,8 @@ def _entry(topic: dict[str, Any], record: dict[str, Any], day: date, now: date) 
     return {"topic_id": topic.get("id"), "title": topic.get("title", ""), "date": day.isoformat(),
             "days": (day - now).days, "years": day.year - int(record["year"]), "event": record["event"],
             "year": int(record["year"]), "month_day": record["month_day"], "use": record["use"],
-            "source": record["source"], "how": record.get("how", "")}
+            "source": record["source"], "how": record.get("how", ""), "note": record.get("note", ""),
+            "sensitivity": list(topic.get("sensitivity") or []), "hold": topic.get("hold") or ""}
 
 
 def upcoming(topic: dict[str, Any], now: date, lead: tuple[int, int] | None = None,
@@ -328,6 +372,15 @@ def booking_day(topic: dict[str, Any] | None, now: datetime) -> date | None:
     return date.fromisoformat(found[0]["date"]) if found else None
 
 
+def slot_reason(topic: dict[str, Any] | None, slot: datetime) -> str:
+    """Why a Reel is booked for `slot`, when that is its own anniversary ("the anniversary: 30 Jun 1908"), else ""."""
+    day = slot.astimezone(ZoneInfo(config.POST_TIMEZONE)).date()
+    for record in (topic or {}).get("anniversaries") or []:
+        if usable(record) and record["use"] == "reel" and occurrence(record, day.year) == day:
+            return f"the anniversary: {day.day} {MONTHS[day.month - 1][:3]} {record['year']}"
+    return ""
+
+
 def reel_flag(topic: dict[str, Any], now: date | None = None) -> dict[str, Any] | None:
     """The topic's own anniversary 7-14 days ahead (ANNIVERSARY_LEAD_*), or None: such a topic is made first so its
     Reel is ready to post on the day."""
@@ -337,7 +390,8 @@ def reel_flag(topic: dict[str, Any], now: date | None = None) -> dict[str, Any] 
 
 def on_this_day(topics: Iterable[dict[str, Any]], day: date) -> list[dict[str, Any]]:
     """F5 "on this day" text-post candidates for `day`: every usable anniversary (own event or side date) falling
-    on it. The record the text-post product consumes: topic_id, title, date, years, event, year, source, how."""
+    on it. The record the text-post product consumes: topic_id, title, date, years, event, year, source, how, the
+    curator's note, and the topic's sensitivity and hold (the text-post product applies them: topic_policy)."""
     return [e for t in topics for e in upcoming(t, day, lead=(0, 0))]
 
 
@@ -358,8 +412,7 @@ def card_line(topic: dict[str, Any], now: date | None = None) -> str:
     if not flag:
         return ""
     day = date.fromisoformat(flag["date"])
-    when = "tomorrow" if flag["days"] == 1 else f"in {flag['days']} days"
-    return (f"📅 <b>Anniversary {when}:</b> {day.day} {MONTHS[day.month - 1][:3]} {flag['year']} "
+    return (f"📅 <b>Anniversary in {flag['days']} days:</b> {day.day} {MONTHS[day.month - 1][:3]} {flag['year']} "
             f"({flag['years']} years)")
 
 

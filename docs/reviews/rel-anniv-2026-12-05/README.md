@@ -3,7 +3,10 @@
 Approved for the first release on 2026-12-05 (FIRST-RELEASE decision, "Operator approvals"). The evidence behind it
 (TREND-SIGNALS-CHECK, 2026-12-05): 5 of 14 known anniversaries drew 2.7 to 14x their usual Wikipedia attention on
 the day, and heritage-listing dates drew none. Wikidata gave the Antikythera discovery year as 1901, but our fact
-sheet says 1902, so every date is checked against its source before it is used.
+sheet says 1902, so every date is checked against its sources before it is used.
+
+Round 2 (after review REL-ANNIV) applied the lander's ruling, truth first: **every date, Reel and text, needs two
+independent agreeing sources**. A date with one source is unverified and never used.
 
 ## What was built
 
@@ -12,98 +15,109 @@ sheet says 1902, so every date is checked against its source before it is used.
   agreed) and an optional curator `note`. The bank lint (`topic_policy.lint_bank`) refuses a malformed record.
 - **Seeding** (`scripts/seed_anniversaries.py`):
   - Reads Wikidata with one `wbgetentities` call for all 39 items and one call for the labels of significant
-    events. For each topic with a Wikidata date, it then reads the item's English Wikipedia article as a second
-    source (5 calls).
-  - Every request goes one at a time through `src.commons._get`. That means the Wikimedia contact header
-    (`headers_for`), a 1 s pause before each request, a retry that waits on `maxlag`, and honouring `Retry-After`.
-  - `maxlag` is 30 s, not 5. All day on 5 Dec the replica lag stayed above 5 s: the first run was refused for 4
-    minutes and stopped cleanly. The trend check measured the same thing.
+    events. For each topic with a Wikidata date, it then reads the item's English Wikipedia article (5 calls).
+  - Every request goes one at a time through `src.commons._get`: the Wikimedia contact header (`headers_for`), a
+    1 s pause before each request, a retry that waits on `maxlag`, and `Retry-After` honoured.
+  - `maxlag` is 30 s, not 5. All day on 5 Dec the replica lag stayed above 5 s: the first run was refused for
+    4 minutes and stopped cleanly. The trend check measured the same thing.
   - It also reads our fact sheets, offline.
   - It writes what it read to `wikimedia_answers.json`: the dated statements without their references, and only
-    the article paragraphs that contain dates. `--offline` rebuilds the records from that file with no network
-    call. A re-run keeps the curated `event`, `use` and `note` for the same date (checked: offline re-seed after
-    curation gives a byte-identical bank).
-- **The rule** (`src/anniversaries.py`, `reconcile` and `usable`). A date is used only if:
-  - a fact-sheet statement gives it and its own evidence quote gives the same day, month and year (a date written
-    in a quote counts only when the statement names that year and gives no day of its own, so bylines and side
-    mentions do not count); or
-  - Wikidata gives it and a second source (the fact sheet, or the item's Wikipedia article) gives the same date.
+    the article paragraphs that contain dates.
+  - `--offline` rebuilds the records from that file with no network call. A re-run keeps the curated `event`,
+    `use` and `note` for the same date. Checked: an offline re-seed after curation gives a byte-identical bank.
+- **The rule** (`src/anniversaries.py`, `reconcile` and `usable`). A date is verified only when at least **two
+  independent sources** give the same day, month and year. Sources are counted by site, so two Wikipedia pages
+  (any language) count as one. The possible sources are:
+  - each evidence URL of an undisputed fact-sheet fact;
+  - Wikidata;
+  - the item's Wikipedia article.
 
-  These dates are never used:
-  - a disputed fact;
-  - a date from Wikidata alone;
-  - a day the source gives as "one of two" (for example "1 or 2 February 1959");
-  - any case where another source gives the same day with a different year (a conflict: both dates are recorded,
-    and neither is used).
+  How a fact-sheet URL backs a date:
+  - **A date in a statement** counts for a URL when that URL's quotes give its day, month and year, not as one of
+    two days.
+  - **A date in a quote** counts only when the statement names that year and gives no day of its own. This keeps
+    bylines and side mentions out.
+  - **Russian month names** (the genitive forms dates are written in) are read too, so a Russian source can be the
+    second source.
 
-  Heritage-designation dates (P1435) are excluded by rule. Julian-calendar values are skipped (none occurred).
+  These are conflicts. Each is recorded on every date involved, and none is ever used:
+  - the same day and month in another year;
+  - Wikidata and the fact sheet giving days within 7 days of each other in the same year (one event, two days);
+  - the article giving the day as one of two ("1 or 2 February 1959"), wherever that appears, even if an exact
+    mention appears elsewhere.
+
+  Heritage designations are excluded by rule:
+  - P1435;
+  - P793 events naming a designation, such as "World Heritage in Danger";
+  - the inception (P571) of a designated item, such as a national park.
+
+  P571 is never a Reel event. Julian-calendar values are skipped (none occurred).
 - **Selection** (`db.ranked_topics`). A topic whose own verified anniversary (`use: reel`) is 7 to 14 audience days
   ahead (POST_TIMEZONE) sorts first, sooner dates before later ones. Only an operator's Bump goes before it. Holds,
   sensitive-topic spacing and the image gate still apply.
-- **Booking** (`topic_policy.next_safe_slot`, used by Approve and by the review card's slot line). An approved Reel
-  of such a topic books the anniversary day's own slot, if that slot is free, still ahead and allowed by the
-  spacing rule. Otherwise it books the first safe slot, as before.
+- **Booking** (`topic_policy.next_safe_slot`). Approve, the review card's slot line, Move and rescheduling all go
+  through this function. A Reel of such a topic books the anniversary day's own slot if that slot is free, still
+  ahead and allowed by the spacing rule. Otherwise it books the first safe slot, as before.
+  - **Why it says so:** the review card's slot line, the review panel's "Posts …" line and the approval receipt add
+    "(the anniversary: 30 Jun 1908)" when the slot is the anniversary.
+  - **No false missed-slot notice** (`worker_deadline.missed_slot_notice`). It now judges a booking by the same rule
+    (`next_safe_slot`). A Reel booked on its anniversary, or pushed by sensitive-topic spacing, no longer gets
+    "Missed today's slot". Before round 2, int6 already sent that false notice for a spacing push.
+  - **Move and Bump:**
+    - *Move.* A Reel booked before its anniversary, because the day was taken, moves to the anniversary day once
+      that day is free, not to the next free day. A Reel already on its anniversary moves to the day after, as
+      before. The confirmation names the real slot.
+    - *Bump, or making the topic by name.* If you Bump an anniversary topic, or make it by name, inside its 14-day
+      window, its approved Reel books the anniversary day, not the next slot.
+    - *Post now* is unaffected.
 - **F5 text posts** (`anniversaries.on_this_day(topics, day)` and `text_post_plan(topics, now, horizon)`). These
   give the candidates due on each day, for both `reel` and `text` dates. Each candidate has `topic_id`, `title`,
-  `date`, `days`, `years`, `event`, `year`, `month_day`, `use`, `source` and `how`. The text-post product consumes
-  these records. The text-post product is built elsewhere and has no scheduler here, so nothing is stored.
+  `date`, `days`, `years`, `event`, `year`, `month_day`, `use`, `source`, `how`, the curator's `note`, and the
+  topic's `sensitivity` and `hold`, so the text-post product can apply `topic_policy`. That product is built
+  elsewhere, so nothing is stored here.
 - **Telegram** (the Queue's topic lines and the dashboard's "Next up"). A flagged topic shows
   `📅 <b>Anniversary in N days:</b> 30 Jun 1908 (119 years)` (style rule 3). There are no new screens or buttons.
 
-## Counts (the real bank, seeded 2026-12-05)
+## Counts (the real bank, re-seeded offline 2026-12-05, round 2)
 
 `counts.json` has the full breakdown.
 
-| Measure | Count |
-|---|---|
-| Bank topics | 39 |
-| Topics with a Wikidata item | 39 (31 from the snapshot, 8 from the QF-73 verified identities) |
-| Wikidata day-precision event dates | 6 |
-| Heritage-listing dates excluded by rule | 8 (Göbekli Tepe 1, Flannan 1, Wieliczka 1, Gorgan 1, Monte Albán 1, Palenque 1, Nan Madol 2) |
-| Records written | 11 |
-| Verified and usable | **5**: 1 Reel anniversary and 4 text-only dates |
-| Verified but curated out (`skip`) | 1 |
-| Conflicts (recorded, never used) | 3 |
-| Unverified (one source only) | 2 |
-| Topics with a usable date | 3 |
-| Usable dates per year | **5**: 1 Reel and 4 F5 text posts. There is no 29 February date, so a leap year also has 5 |
+| Measure | Round 1 | **Round 2** |
+|---|---|---|
+| Bank topics | 39 | 39 |
+| Topics with a Wikidata item | 39 | 39 |
+| Wikidata day-precision event dates | 6 | 5 (the park's founding is now a designation) |
+| Designation dates excluded by rule | 8 | 9 |
+| Records written | 11 | 10 |
+| Verified and usable | 5 | **2**: 1 Reel and 1 text |
+| Conflicts (recorded, never used) | 3 | 3 |
+| Unverified (one source, or curated out) | 2 + 1 skip | 5, including the Damascus `skip` |
+| Topics with a usable date | 3 | 2 |
+| **Usable dates per year** | 5 | **2**: no 29 February date, so a leap year also has 2 |
 
-Verified dates per topic:
+Dates per topic:
 
-| Topic | Date | Status | Use | How |
+| Topic | Date | Status | Use | Sources |
 |---|---|---|---|---|
-| tunguska_event_1908 | 30 Jun 1908 | verified | reel | Fact-sheet statement tunguska-date-02, with Wikidata P585 agreeing |
-| amber_room_heist | 14 Oct 1941 | verified | text | Fact-sheet evidence quote (statement says "In 1941") |
-| odessa_catacombs | 3 Jul 1941 | verified | text | Fact-sheet statement fact_10 (note: Soviet-wide partisan history) |
-| odessa_catacombs | 29 Jul 1941 | verified | text | Fact-sheet statement fact_9 (same note) |
-| odessa_catacombs | 30 May 1942 | verified | text | Fact-sheet statement fact_11 (same note) |
-| damascus_steel_nanotubes | 4 Nov 1894 | verified, **skip** | none | Curator: the legend it debunks is about killing enslaved people, so it is not an on-this-day post |
-| antikythera_mechanism | 17 May 1901 / 1902 | **conflict** | none | Wikidata P575 says 1901. The fact sheet (disputed) and Wikipedia say 1902 |
+| tunguska_event_1908 | 30 Jun 1908 | **verified** | reel | Fact sheet (enwiki) and Wikidata P585. The article agrees too, but it is the same site as the fact sheet's URL |
+| odessa_catacombs | 3 Jul 1941 | **verified** | text | Fact sheet fact_10: enwiki and histrf.ru ("3 июля 1941 г."). Note: Soviet-wide partisan history |
+| odessa_catacombs | 29 Jul 1941 | unverified | text | enwiki only. Note: the directive is widely dated 29 June 1941, as the fact sheet's own histrf.ru source title says (review F3) |
+| odessa_catacombs | 30 May 1942 | unverified | text | enwiki only |
+| amber_room_heist | 14 Oct 1941 | unverified | text | enwiki only (fact-sheet quote) |
+| damascus_steel_nanotubes | 4 Nov 1894 | unverified, skip | none | enwiki only. Curator: the legend it debunks is about killing enslaved people |
+| antikythera_mechanism | 17 May 1901 / 1902 | **conflict** | none | Wikidata P575 says 1901. The article and the (disputed) fact sheet say 1902 |
 | dyatlov_pass_incident | 2 Feb 1959 | **conflict** | none | Wikidata P585 says 2 Feb. The article says "1 or 2 February 1959" |
 | voynich_manuscript | 7 Oct 1915 | unverified | none | Wikidata P793 (an art exhibition) only |
-| rapa_nui | 16 Jan 1935 | unverified | none | Wikidata P571 of the national-park item only |
 
-The F5 calendar for 2027, from `text_post_plan(bank, 2027-01-01, 364)`:
+`rapa_nui`'s 16 Jan 1935 (the national park's P571) is now excluded as a designation and is no longer a record.
 
-| Date | Topic | Use | Event |
-|---|---|---|---|
-| 30 May | odessa_catacombs | text | The Central Headquarters of the Partisan Movement is set up |
-| 30 Jun | tunguska_event_1908 | reel | The Tunguska explosion over Central Siberia |
-| 3 Jul | odessa_catacombs | text | A radio speech calls for partisan war behind enemy lines |
-| 29 Jul | odessa_catacombs | text | Soviet directives order partisan units formed |
-| 14 Oct | amber_room_heist | text | The looted Amber Room reaches Königsberg |
+The F5 calendar for 2027 has two dates: **30 Jun** (Tunguska, reel) and **3 Jul** (Odesa, text).
 
-**Reading:** the trend check estimated 8 to 12 usable dates a year. The source rule gives 5, and only 1 of them is
-a Reel anniversary. Of the measured high-lift dates:
-- Tunguska is in.
-- Antikythera (2.97x) is held by a real year conflict.
-- Louvre and Stonehenge are not bank topics.
-- Easter Island is not covered: the verified identity for `rapa_nui` is the national-park item, not the island.
-
-Ways to raise the yield without lowering the bar:
-- a reviewed correction of the Antikythera Wikidata year, or an operator ruling on that conflict;
-- fact sheets for the 19 topics that have none;
-- adding new topics with known event dates.
+**Reading.** The two-source rule leaves one Reel anniversary and one text date a year. The three Odesa and Amber
+Room dates are single-source enwiki dates. Each would come back with one more independent source that gives the
+same day, which is a fact-sheet evidence pass, not a code change. Antikythera (2.97x attention on the day) needs an
+operator ruling or a reviewed Wikidata correction. The other ways to raise the yield are fact sheets for the 19
+topics that have none, and new topics with known event dates.
 
 ## Before and after (the real bank in a scratch database, audience day 21 Jun 2027)
 
@@ -121,6 +135,15 @@ after   🎯 <b>Next:</b> 22. The Tunguska Event of 1908
         ➡️ Next up: <b>The Tunguska Event of 1908</b>
         📅 <b>Anniversary in 9 days:</b> 30 Jun 1908 (119 years)
 ```
+
+Round 2 slot line and receipt, for an approval on 20 Jun 2026. These come from
+`test_the_card_and_the_receipt_say_why_a_reel_is_booked_days_out` and
+`test_approving_an_anniversary_reel_books_its_day_without_a_missed_slot_notice`:
+
+| | Card slot line / receipt | Missed-slot notice |
+|---|---|---|
+| Before | `🗓 Slot: Tue 30 Jun 19:00 EDT` | `⏰ Missed today's slot (Sat 20 Jun 19:00 EDT): "Topic 3" … booked for Tue 30 Jun 19:00 EDT.` (false) |
+| After | `🗓 <b>Slot:</b> Tue 30 Jun 19:00 EDT (the anniversary: 30 Jun 1908) · <b>review closes</b> Sat 20 Jun 23:00 EDT` (real output, `publishable.schedule` + `_schedule_line`) | none |
 
 The change is in Telegram text, not in an image, so there is no JPEG pair. The text above is the evidence.
 

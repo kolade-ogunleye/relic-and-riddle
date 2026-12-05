@@ -1170,7 +1170,8 @@ class ReviewPanel:
             return ""
         if posted.get("slot"):
             try:
-                return f"Posts {post_schedule.fmt(datetime.fromisoformat(str(posted['slot'])))}."
+                why = f" ({posted['slot_reason']})" if posted.get("slot_reason") else ""
+                return f"Posts {post_schedule.fmt(datetime.fromisoformat(str(posted['slot'])))}{why}."
             except (TypeError, ValueError):
                 return ""
         if posted.get("posting") == "dry_run":

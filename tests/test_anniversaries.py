@@ -101,7 +101,7 @@ def test_verification_rule_unverified_and_conflicting_dates_are_never_used():
     # Wikidata alone: unverified, never used.
     alone = an.reconcile(wd, [])
     assert [r["verified"] for r in alone] == [False] and not any(map(an.usable, alone))
-    assert "no second source" in alone[0]["how"]
+    assert alone[0]["how"] == "one source only: Wikidata P585"
     # Wikidata and the item's article agreeing: verified, the topic's own event (a Reel anniversary).
     agreed = an.reconcile(wd, [], "It happened on 30 June 1908.", "https://en.wikipedia.org/wiki/Sample")
     assert an.usable(agreed[0]) and agreed[0]["use"] == "reel"
@@ -113,7 +113,16 @@ def test_verification_rule_unverified_and_conflicting_dates_are_never_used():
     fs = an.fact_sheet_candidates({"facts": [_fs_fact("On 4 November 1894 an article ran.",
                                                       ["the November 4, 1894 issue"])]})
     side = an.reconcile([], fs)
-    assert an.usable(side[0]) and side[0]["use"] == "text"
+    assert not an.usable(side[0]) and side[0]["how"].startswith("one source only")   # lander ruling: two sources
+    # ...two evidence URLs on different sites: verified, a side date ("text") as Wikidata does not date the item.
+    fs = an.fact_sheet_candidates({"facts": [{**_fs_fact("On 4 November 1894 an article ran.",
+                                                         ["the November 4, 1894 issue"]),
+                                              "evidence": [{"url": "https://one.example/a", "quote": "the November 4, "
+                                                            "1894 issue"},
+                                                           {"url": "https://two.example/b", "quote": "on 4 November "
+                                                            "1894"}]}]})
+    side = an.reconcile([], fs)
+    assert an.usable(side[0]) and side[0]["use"] == "text" and side[0]["how"].startswith("2 independent sources")
     # A disputed fact alone: unverified.
     disputed = an.fact_sheet_candidates({"facts": [_fs_fact("On 17 May 1902 a gear was noticed.",
                                                             ["On 17 May 1902, a gear was noticed."], disputed=True)]})
@@ -250,3 +259,139 @@ def test_the_topic_card_shows_the_anniversary(tmp_path, monkeypatch):
     from src.control import dashboard_text_and_buttons
     dash, _ = dashboard_text_and_buttons(db, assets_dir=tmp_path)
     assert "➡️ Next up: <b>Topic 3</b>\n📅 <b>Anniversary in 9 days:</b>" in dash
+
+
+# ------------------------------------------------------------------ round 2 (review REL-ANNIV, lander ruling)
+
+def _two_site_fact(statement, quote, fid="f1"):
+    return {"id": fid, "statement": statement, "disputed": False,
+            "evidence": [{"url": "https://en.wikipedia.org/wiki/Sample", "quote": quote},
+                         {"url": "https://other.example/page", "quote": quote}]}
+
+
+def test_one_source_is_never_enough_and_two_pages_of_one_site_are_one_source():
+    one_site = {"facts": [{"id": "f", "statement": "On 3 July 1941 a speech ran.", "disputed": False,
+                           "evidence": [{"url": "https://en.wikipedia.org/wiki/A", "quote": "on 3 July 1941"},
+                                        {"url": "https://de.wikipedia.org/wiki/B", "quote": "on 3 July 1941"}]}]}
+    assert not an.usable(an.reconcile([], an.fact_sheet_candidates(one_site))[0])
+    two_sites = {"facts": [_two_site_fact("On 3 July 1941 a speech ran.", "on 3 July 1941")]}
+    assert an.usable(an.reconcile([], an.fact_sheet_candidates(two_sites))[0])
+
+
+def test_a_source_in_russian_counts_as_a_second_source():
+    sheet = {"facts": [{"id": "f", "statement": "On July 3, 1941 a speech ran.", "disputed": False,
+                        "evidence": [{"url": "https://en.wikipedia.org/wiki/A", "quote": "his speech on 3 July 1941"},
+                                     {"url": "https://ru.example/b", "quote": "3 июля 1941 г. в речи"}]}]}
+    assert an.dates_in("3 июля 1941 г.") == [(1941, 7, 3)]
+    record = an.reconcile([], an.fact_sheet_candidates(sheet))[0]
+    assert an.usable(record) and record["checked"] == ["https://en.wikipedia.org/wiki/A", "https://ru.example/b"]
+
+
+def test_wikidata_and_a_fact_sheet_giving_nearby_days_in_one_year_conflict(tmp_path):
+    # F2a: Wikidata 30 Jun 1908, the fact sheet (two sites) 1 July 1908: one event, two days. Neither is used.
+    wd = [{"source": "wikidata", "property": "P585", "year": 1908, "month": 6, "day": 30,
+           "url": "https://www.wikidata.org/wiki/Q1#P585", "event": "Sample: the event"}]
+    fs = an.fact_sheet_candidates({"facts": [_two_site_fact("It struck on 1 July 1908.", "on 1 July 1908")]})
+    records = an.reconcile(wd, fs)
+    assert [(r["month_day"], bool(r["conflict"]), an.usable(r)) for r in records] == [
+        ("06-30", True, False), ("07-01", True, False)]
+    # A date of another year, or weeks apart, is another event: no conflict.
+    far = an.fact_sheet_candidates({"facts": [_two_site_fact("It was found on 1 September 1908.",
+                                                             "on 1 September 1908")]})
+    assert [bool(r["conflict"]) for r in an.reconcile(wd, far)] == [False, False]
+
+
+def test_an_uncertain_mention_anywhere_in_the_article_fails_closed():
+    # F2b: "1 or 2 February 1959" in one paragraph, "2 February 1959" in another: not agreement.
+    text = "The hikers died on 1 or 2 February 1959. ... The tent was found on 2 February 1959 later."
+    assert an.article_says(text, 1959, 2, 2) == "uncertain"
+    wd = [{"source": "wikidata", "property": "P585", "year": 1959, "month": 2, "day": 2,
+           "url": "https://www.wikidata.org/wiki/Q3#P585", "event": "Sample: the event"}]
+    assert not an.usable(an.reconcile(wd, [], text, "https://en.wikipedia.org/wiki/S")[0])
+
+
+def test_designation_events_and_a_parks_founding_are_excluded_and_inception_is_never_a_reel_event():
+    # F2c: P793 "list of World Heritage in Danger" at day precision, and P571 of a national-park item.
+    entity = {"id": "Q5", "labels": {"en": {"value": "Sample site"}}, "claims": {
+        "P793": [{"rank": "normal", "mainsnak": {"datavalue": {"value": {"id": "Q222384"}}},
+                  "qualifiers": {"P580": [_time("+1992-12-14T00:00:00Z")]}}],
+        "P571": [{"rank": "normal", "mainsnak": _time("+1900-05-01T00:00:00Z")}]}}
+    found = an.wikidata_candidates(entity, {"Q222384": "list of World Heritage in Danger"})
+    assert [(c["year"], c["property"]) for c in found["heritage"]] == [(1992, "P793>P580")]
+    assert [c["property"] for c in found["candidates"]] == ["P571"]
+    park = dict(entity, labels={"en": {"value": "Sample National Park"}})
+    labels = {"Q222384": "list of World Heritage in Danger"}
+    assert [c["property"] for c in an.wikidata_candidates(park, labels)["heritage"]] == ["P793>P580", "P571"]
+    agreed = an.reconcile(found["candidates"], [], "It was founded on 1 May 1900.", "https://en.wikipedia.org/wiki/S")
+    assert an.usable(agreed[0]) and agreed[0]["use"] == "text"   # inception: a side date, never the Reel's
+
+
+def test_the_text_post_record_carries_sensitivity_hold_and_the_curator_note():
+    # F4: the F5 product applies them without a second lookup.
+    topic = {"id": "t", "title": "T", "sensitivity": ["Wartime deaths"], "hold": "",
+             "anniversaries": [_record(use="text", note="say how the topic fits")]}
+    entry = an.on_this_day([topic], date(2026, 6, 30))[0]
+    assert (entry["sensitivity"], entry["hold"], entry["note"]) == (["Wartime deaths"], "", "say how the topic fits")
+    held = an.text_post_plan([dict(topic, hold="Photo searches pending")], date(2026, 6, 25))[0]
+    assert held["hold"] == "Photo searches pending"
+
+
+def test_the_card_and_the_receipt_say_why_a_reel_is_booked_days_out(tmp_path):
+    # F5: the slot line and the receipt name the anniversary.
+    from datetime import UTC, datetime
+    from src import publishable
+    from src.telegram_bot import _schedule_line
+    db = _db(tmp_path, _record())
+    plan = publishable.schedule(db, now=datetime(2026, 6, 20, 15, tzinfo=UTC), posting="slot", topic_id="t3",
+                                run_id="r")
+    assert plan["slot_reason"] == "the anniversary: 30 Jun 1908"
+    assert "(the anniversary: 30 Jun 1908)" in _schedule_line(plan)
+    assert "slot_reason" not in publishable.schedule(db, now=datetime(2026, 6, 20, 15, tzinfo=UTC), posting="slot",
+                                                     topic_id="t1", run_id="r")
+
+
+def test_an_anniversary_booking_or_a_spacing_push_is_not_a_missed_slot(tmp_path):
+    # F1: missed_slot_notice judges the booking by the booking rule (next_safe_slot), not the plain next free slot.
+    from datetime import UTC, datetime
+    from src import worker_deadline
+    from src.topic_policy import next_safe_slot
+    db = _db(tmp_path, _record())
+    started = datetime(2026, 6, 20, 13, tzinfo=UTC)
+    db.create_run("r3", "t3")
+    db.set_setting(worker_deadline.STARTED_PREFIX + "r3", started.isoformat())
+    booked = next_safe_slot(db, "t3", started, set(), run_id="r3")           # the anniversary day, 10 days out
+    notes = []
+    assert not worker_deadline.missed_slot_notice(db, db.get_run("r3"), booked, started, set(), notes.append)
+    assert not notes
+    # A run approved after its own anniversary day still hears that it missed the slot it was made for.
+    late = datetime(2026, 7, 1, 13, tzinfo=UTC)
+    later = next_safe_slot(db, "t3", late, set(), run_id="r3")
+    assert worker_deadline.missed_slot_notice(db, db.get_run("r3"), later, late, set(), notes.append) and notes
+
+
+def test_approving_an_anniversary_reel_books_its_day_without_a_missed_slot_notice(tmp_path, curated_payload,
+                                                                                  monkeypatch):
+    # F1 on the approve path (main.schedule_run), the false notice the review reproduced.
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+    import main
+    from src import post_schedule
+    monkeypatch.setattr("src.release.require_release", lambda *a, **k: {"status": "pass"})
+    db = _db(tmp_path, _record())
+    c = main.PipelineCoordinator(db, schedule_posts=True)
+    run_dir = tmp_path / "r3"
+    run_dir.mkdir()
+    (run_dir / "m.mp4").write_bytes(b"0")
+    curated_payload.update(topic_id="t3", human_reviewed=True)
+    db.create_run("r3", "t3")
+    db.update_run("r3", "pending_approval", script_payload=curated_payload, master_video_path=run_dir / "m.mp4",
+                  thumbnail_cover_path=run_dir / "m.mp4", thumbnail_grid_path=run_dir / "m.mp4")
+    db.set_setting("run_started:r3", datetime(2026, 6, 20, 13, tzinfo=UTC).isoformat())
+    alerts, stamped = [], []
+    c._alert = lambda text, buttons=None, group=None: alerts.append(text)
+    c.telegram_bot = SimpleNamespace(stamp_review_outcome=lambda run_id, text: stamped.append(text) or True)
+    out = c.schedule_run("r3", now=datetime(2026, 6, 20, 21, tzinfo=UTC))
+    day = datetime.fromisoformat(out["scheduled_for"]).astimezone(post_schedule.tz()).date()
+    assert day == date(2026, 6, 30)
+    assert not [a for a in alerts if "Missed" in a]
+    assert "(the anniversary: 30 Jun 1908)" in stamped[0]

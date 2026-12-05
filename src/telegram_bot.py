@@ -605,6 +605,8 @@ def _schedule_line(posted: dict[str, Any]) -> str:
         closes = closes[11:]
     line = "🗓 <b>Slot:</b> " + (html.escape(slot) if slot else "none, a dry run posts nothing"
                                  if posted.get("posting") == "dry_run" else "posted as soon as you approve")
+    if slot and posted.get("slot_reason"):   # a slot days out: its anniversary (src/anniversaries.slot_reason)
+        line += f" ({html.escape(str(posted['slot_reason']))})"
     return line + (f" · <b>review closes</b> {html.escape(closes)}" if closes else "") + "\n"
 
 

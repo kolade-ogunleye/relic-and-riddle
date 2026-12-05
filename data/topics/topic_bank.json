@@ -178,8 +178,8 @@
           "year": 1901,
           "source": "https://www.wikidata.org/wiki/Q182324#P575",
           "verified": false,
-          "how": "Wikidata only; no second source gives this date",
-          "conflict": "another source gives 17 May 1902: wikidata 1901 (https://www.wikidata.org/wiki/Q182324#P575); fact sheet 1902 (https://en.wikipedia.org/wiki/Antikythera_mechanism)",
+          "how": "one source only: Wikidata P575",
+          "conflict": "another source gives 17 May 1902: wikidata 1901 (https://www.wikidata.org/wiki/Q182324#P575); fact sheet 1902 (https://en.wikipedia.org/wiki/Antikythera_mechanism) | the Wikipedia article gives 17 May with another year (https://en.wikipedia.org/wiki/Antikythera_mechanism)",
           "use": "reel",
           "checked": [
             "https://www.wikidata.org/wiki/Q182324#P575"
@@ -191,7 +191,7 @@
           "year": 1902,
           "source": "https://en.wikipedia.org/wiki/Antikythera_mechanism",
           "verified": false,
-          "how": "fact sheet marks stais-discovery-gear disputed",
+          "how": "one source only: the Wikipedia article (https://en.wikipedia.org/wiki/Antikythera_mechanism)",
           "conflict": "another source gives 17 May 1901: wikidata 1901 (https://www.wikidata.org/wiki/Q182324#P575); fact sheet 1902 (https://en.wikipedia.org/wiki/Antikythera_mechanism)",
           "use": "text",
           "checked": [
@@ -290,8 +290,8 @@
           "month_day": "11-04",
           "year": 1894,
           "source": "https://en.wikipedia.org/wiki/Damascus_steel",
-          "verified": true,
-          "how": "fact sheet statement (damascus-13) cites https://en.wikipedia.org/wiki/Damascus_steel",
+          "verified": false,
+          "how": "one source only: fact sheet statement (damascus-13) cites https://en.wikipedia.org/wiki/Damascus_steel",
           "conflict": "",
           "use": "skip",
           "checked": [
@@ -766,7 +766,7 @@
           "year": 1915,
           "source": "https://www.wikidata.org/wiki/Q179492#P793>P580",
           "verified": false,
-          "how": "Wikidata only; no second source gives this date",
+          "how": "one source only: Wikidata P793>P580",
           "conflict": "",
           "use": "text",
           "checked": [
@@ -822,8 +822,8 @@
           "month_day": "05-30",
           "year": 1942,
           "source": "https://en.wikipedia.org/wiki/Soviet_partisans",
-          "verified": true,
-          "how": "fact sheet statement (fact_11) cites https://en.wikipedia.org/wiki/Soviet_partisans",
+          "verified": false,
+          "how": "one source only: fact sheet statement (fact_11) cites https://en.wikipedia.org/wiki/Soviet_partisans",
           "conflict": "",
           "use": "text",
           "checked": [
@@ -837,11 +837,12 @@
           "year": 1941,
           "source": "https://en.wikipedia.org/wiki/Soviet_partisans",
           "verified": true,
-          "how": "fact sheet statement (fact_10) cites https://en.wikipedia.org/wiki/Soviet_partisans",
+          "how": "2 independent sources agree: fact sheet statement (fact_10) cites https://en.wikipedia.org/wiki/Soviet_partisans; fact sheet statement (fact_10) cites https://histrf.ru/lenta-vremeni/event/view/29-iiunia-dien-pamiati-partizan-i-podpol-shchikov",
           "conflict": "",
           "use": "text",
           "checked": [
-            "https://en.wikipedia.org/wiki/Soviet_partisans"
+            "https://en.wikipedia.org/wiki/Soviet_partisans",
+            "https://histrf.ru/lenta-vremeni/event/view/29-iiunia-dien-pamiati-partizan-i-podpol-shchikov"
           ],
           "note": "Soviet-wide partisan history: the post says how the catacombs' partisans fit, from the fact sheet"
         },
@@ -850,14 +851,14 @@
           "month_day": "07-29",
           "year": 1941,
           "source": "https://en.wikipedia.org/wiki/Soviet_partisans",
-          "verified": true,
-          "how": "fact sheet statement (fact_9) cites https://en.wikipedia.org/wiki/Soviet_partisans",
+          "verified": false,
+          "how": "one source only: fact sheet statement (fact_9) cites https://en.wikipedia.org/wiki/Soviet_partisans",
           "conflict": "",
           "use": "text",
           "checked": [
             "https://en.wikipedia.org/wiki/Soviet_partisans"
           ],
-          "note": "Soviet-wide partisan history: the post says how the catacombs' partisans fit, from the fact sheet"
+          "note": "one source only (enwiki); the directive is widely dated 29 June 1941, as the fact sheet's own histrf.ru source title says: unverified until a second source settles the day (review F3)"
         }
       ]
     },
@@ -948,8 +949,8 @@
           "month_day": "10-14",
           "year": 1941,
           "source": "https://en.wikipedia.org/wiki/Amber_Room",
-          "verified": true,
-          "how": "fact sheet quote (amber-room-nazi-looting-1941) cites https://en.wikipedia.org/wiki/Amber_Room",
+          "verified": false,
+          "how": "one source only: fact sheet quote (amber-room-nazi-looting-1941) cites https://en.wikipedia.org/wiki/Amber_Room",
           "conflict": "",
           "use": "text",
           "checked": [
@@ -1048,7 +1049,7 @@
           "year": 1908,
           "source": "https://en.wikipedia.org/wiki/Tunguska_event",
           "verified": true,
-          "how": "fact sheet statement (tunguska-date-02) cites https://en.wikipedia.org/wiki/Tunguska_event; Wikidata P585 agrees",
+          "how": "2 independent sources agree: fact sheet statement (tunguska-date-02) cites https://en.wikipedia.org/wiki/Tunguska_event; Wikidata P585",
           "conflict": "",
           "use": "reel",
           "checked": [
@@ -1149,7 +1150,7 @@
           "year": 1959,
           "source": "https://www.wikidata.org/wiki/Q814484#P585",
           "verified": false,
-          "how": "Wikidata only; no second source gives this date",
+          "how": "one source only: Wikidata P585",
           "conflict": "the Wikipedia article gives the day as one of two (https://en.wikipedia.org/wiki/Dyatlov_Pass_incident)",
           "use": "reel",
           "checked": [
@@ -1752,22 +1753,7 @@
       "sensitivity": [
         "Living Indigenous and sacred heritage"
       ],
-      "hold": "Photo searches pending: QF-54a requires a recorded Wikidata answer for every curated image search, which needs a network step; the verified QID is in the QF-73 evidence",
-      "anniversaries": [
-        {
-          "event": "Rapa Nui National Park: the founding",
-          "month_day": "01-16",
-          "year": 1935,
-          "source": "https://www.wikidata.org/wiki/Q1763364#P571",
-          "verified": false,
-          "how": "Wikidata only; no second source gives this date",
-          "conflict": "",
-          "use": "reel",
-          "checked": [
-            "https://www.wikidata.org/wiki/Q1763364#P571"
-          ]
-        }
-      ]
+      "hold": "Photo searches pending: QF-54a requires a recorded Wikidata answer for every curated image search, which needs a network step; the verified QID is in the QF-73 evidence"
     }
   ]
 }

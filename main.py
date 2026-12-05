@@ -4391,7 +4391,10 @@ class PipelineCoordinator:
                                            lambda text: _notice(self, text, section="needs", key=f"missed:{run_id}",
                                                                 actions=self._episode_action(run_id)))
         worker_deadline.forget(self.db, run_id)  # decided and booked: its production start has served its purpose
-        lines = [f"🎬 Reel: {post_schedule.fmt(slot)}"] + self._book_followers(run_id, run_dir, slot)
+        from src.anniversaries import slot_reason   # a slot days out says why (its anniversary)
+        why = slot_reason(self.db.get_topic_by_id(run["topic_id"]), slot)
+        lines = ([f"🎬 Reel: {post_schedule.fmt(slot)}" + (f" ({why})" if why else "")]
+                 + self._book_followers(run_id, run_dir, slot))
         self.db.update_run(run_id, "scheduled")
         self.topic_engine.record_status(run["topic_id"], "scheduled", run_id=run_id)
         # The review card becomes the schedule's receipt (a separate alert said the same thing again).

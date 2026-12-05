@@ -579,6 +579,9 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             buttons.append([{"text": "⚡ Post now", "callback_data": f"postnowask:{key}"}])
             buttons.append([{"text": "⏭ Next free slot", "callback_data": f"movepost:{p['id']}"},
                             {"text": "⏹ Cancel booking", "callback_data": f"cancelask:{p['id']}"}])
+        if p["kind"] == "story" and p["status"] == "pending" and post_schedule._parse(p["due_at"]) is None:
+            # held with an unreadable time (main._post_one_due): its own way out, whatever its Reel did
+            buttons.append([{"text": "⏹ Cancel Stories booking", "callback_data": f"cancelask:{p['id']}"}])
         if p["kind"] in ("story", "carousel") and p["status"] in ("unknown", "failed") and (
                 detail.get("failed") or "failed=[" in str(detail.get("error") or "")):
             buttons.append([{"text": f"🔁 Retry {name}", "callback_data": f"retrypost:{p['id']}"}])

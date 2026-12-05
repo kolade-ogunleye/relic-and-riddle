@@ -4530,9 +4530,15 @@ class PipelineCoordinator:
         except ValueError:
             due = None
         if due is None:   # held, said once with its fix; a ValueError is never logged as a crash each pass (N2)
+            if post["kind"] == "reel":
+                raise post_schedule.UnreadableBooking(post_schedule.UNREADABLE_BOOKING)
+            if (self.db.get_run(post["run_id"]) or {}).get("status") == "published":   # no Reel action is left
+                raise post_schedule.UnreadableBooking(
+                    "Its booked time is unreadable and its Reel has posted, so it is held: remove it on Posting "
+                    "with Cancel Stories booking")
             raise post_schedule.UnreadableBooking(
-                post_schedule.UNREADABLE_BOOKING if post["kind"] == "reel"
-                else "Its booked time is unreadable, so it is held: fix its Reel on Posting")
+                "Its booked time is unreadable, so it is held: on Posting, its Reel's Next free slot books it "
+                "again with the Reel, or Cancel Stories booking removes it")
         if due > now or not self._may_post(post["run_id"]):
             return
         run = self.db.get_run(post["run_id"]) or {}

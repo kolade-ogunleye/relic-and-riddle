@@ -145,6 +145,14 @@ def test_n1_every_topic_button_fits_64_bytes_and_names_its_own_topic(bank_db, sh
     db.record_approval(review_run, topic_id, message_id=None)
     monkeypatch.setattr(config, "OUTPUT_DIR", out)
     monkeypatch.setattr(control, "OUTPUT_DIR", out, raising=False)
+    panel = _tap_now(bot, handle, wire, f"ccov:{db.run_key(review_run)}")
+    for letter in "abc":   # each variant button previews in place and keeps the panel's buttons (review F1)
+        flip = next(c for c in panel if c.startswith("cov:") and c.endswith(":" + letter))
+        before = len(wire.calls)
+        panel = _tap_now(bot, handle, wire, flip)
+        method, data = next((m, d) for m, d in wire.calls[before:] if m.startswith("editMessage"))
+        assert method == "editMessageMedia" and f"Variant {letter.upper()}" in json.loads(data["media"])["caption"]
+        assert {c[:4] for c in panel} >= {"cov:", "covl"} and all(len(c.encode()) <= LIMIT for c in panel)
     lock = next(c for c in _tap_now(bot, handle, wire, f"ccov:{db.run_key(review_run)}") if c.startswith("covlock:"))
     _tap_now(bot, handle, wire, lock)
     assert lock.endswith(":b")   # the variant previewed
@@ -317,3 +325,28 @@ def test_n3b_a_damaged_rejection_history_is_caught_before_vision_quota_and_selec
     skipped = []
     assert asset_pipeline.first_ready([first, second], tmp_path, skipped)["id"] == second["id"]
     assert skipped and "unreadable" in skipped[0][1]
+
+
+def test_n2_a_story_with_an_unreadable_time_after_its_reel_posted_names_what_works(db, tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+    first = db.list_all_topics()[0]
+    _booked_episode(db, "posted", first["id"], None)
+    db.update_run("posted", "published")
+    reel = next(p for p in db.list_scheduled_posts(("pending",)) if p["kind"] == "reel")
+    db.update_scheduled_post(reel["id"], "published")
+    story = next(p for p in db.list_scheduled_posts(("pending",)) if p["kind"] == "story")
+    said = []
+    c = _coordinator(db, said)
+    monkeypatch.setattr(c, "_recover_photo_claims", lambda: None, raising=False)
+    monkeypatch.setattr(c, "_post_carousel_if_due", lambda now: None, raising=False)
+    c._post_due(datetime.now(UTC))
+    assert len(said) == 1 and "Cancel Stories booking" in said[0] and "fix its Reel" not in said[0]
+    bot, wire, _, _ = _bot(db, monkeypatch, tmp_path / "assets", tmp_path)
+    handle = control.make_command_handler(db, lambda: None, lambda: "", send_photo=bot.send_photo,
+                                          assets_dir=tmp_path / "assets", run_actions={"cancelpost": c.cancel_post})
+    wire.messages[42] = {"text": "Posting"}
+    episode = _tap_now(bot, handle, wire, f"cpost:{db.run_key('posted')}")
+    assert f"cancelask:{story['id']}" in episode            # the screen offers the action the hold names
+    assert f"cancelpost:{story['id']}" in _tap_now(bot, handle, wire, f"cancelask:{story['id']}")
+    _tap_now(bot, handle, wire, f"cancelpost:{story['id']}")
+    assert not db.list_scheduled_posts(("pending",), run_id="posted")

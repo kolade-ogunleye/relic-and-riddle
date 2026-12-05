@@ -5708,6 +5708,7 @@ class TelegramApprovalBot:
         """Flips the cover variant in-place on an existing Telegram photo message using editMessageMedia."""
         var_letter = variant_letter.lower()
         from .config import OUTPUT_DIR
+        run_name = self.db.resolve_run(run_name)   # the Covers screen's buttons name the run by its key (TG-G4 N1)
         if Path(run_name).name != run_name or run_name in (".", "..") or var_letter not in ("a", "b", "c"):
             return False
         r_dir = (OUTPUT_DIR / run_name).resolve()
@@ -5730,15 +5731,16 @@ class TelegramApprovalBot:
         mark = lambda v: "✓" if v == chosen else ("👁" if v == var_letter else "📌")  # noqa: E731
         run_rec = self.db.get_run(run_name) or {}
         reviewable = run_rec.get("status") == "pending_approval" and (self.db.get_approval(run_name) or {}).get("decision") == "pending"
+        key = self.db.run_key(run_name) if run_rec else run_name   # within 64 bytes: the folder name carries the topic
         buttons = [
             [
-                {"text": f"{mark('a')} A: Blueprint", "callback_data": f"cov:{run_name}:a"},
-                {"text": f"{mark('b')} B: Intrigue", "callback_data": f"cov:{run_name}:b"},
+                {"text": f"{mark('a')} A: Blueprint", "callback_data": f"cov:{key}:a"},
+                {"text": f"{mark('b')} B: Intrigue", "callback_data": f"cov:{key}:b"},
             ],
             [
-                {"text": f"{mark('c')} C: Minimal", "callback_data": f"cov:{run_name}:c"},
+                {"text": f"{mark('c')} C: Minimal", "callback_data": f"cov:{key}:c"},
             ],
-            *([[{"text": f"🔒 Lock {var_letter.upper()}", "callback_data": f"covlock:{run_name}:{var_letter}"}]]
+            *([[{"text": f"🔒 Lock {var_letter.upper()}", "callback_data": f"covlock:{key}:{var_letter}"}]]
               if reviewable else []),
             [back or DONE_BUTTON],  # keep the way back the panel was opened with (Close or Dashboard)
         ]

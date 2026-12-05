@@ -103,7 +103,11 @@ def test_footage_and_motion_clips_pass_the_fixed_count(machine_with_32_cores, mo
 
 def test_splice_and_review_proxy_ignore_the_machine(machine_with_32_cores, monkeypatch, tmp_path):
     commands = []
-    monkeypatch.setattr(vc, "_run_ffmpeg", lambda cmd, *a, **k: commands.append([str(c) for c in cmd]))
+
+    def ffmpeg(cmd, *a, **k):   # records the command and writes its output, as ffmpeg would (the proxy is hashed after)
+        commands.append([str(c) for c in cmd])
+        Path(str(cmd[-1])).write_bytes(b"encoded")
+    monkeypatch.setattr(vc, "_run_ffmpeg", ffmpeg)
     monkeypatch.setattr(vc, "video_colorspace", lambda path: "bt709")
     master, clip = tmp_path / "master.mp4", tmp_path / "beat.mp4"
     master.write_bytes(b"m")

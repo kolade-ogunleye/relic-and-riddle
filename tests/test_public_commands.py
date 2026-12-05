@@ -8,6 +8,14 @@ from src.control import make_command_handler
 from src.telegram_commands import menu
 
 
+def _stand_in_handler():
+    """A command handler stand-in with the real one's start-up hook (TG-G3 K1: main calls it at each bot start)."""
+    def handler(command, args):
+        return ""
+    handler.resume_kept_undos = lambda: 0
+    return handler
+
+
 def test_typed_panels_are_public_commands(db):
     from src.telegram_commands import ALIASES
     public = {entry["command"] for entry in menu()}
@@ -66,7 +74,7 @@ def test_the_daemon_chains_a_produce_batch_after_each_clean_run(monkeypatch):
 
     def handler(db_, schedule_text, trigger_run, **kwargs):
         captured["produce"] = kwargs.get("produce_batch")
-        return lambda c, a: ""
+        return _stand_in_handler()
     monkeypatch.setattr(main, "PipelineCoordinator", lambda **kw: coordinator)
     monkeypatch.setattr(main, "make_command_handler", handler)
     monkeypatch.setattr(main, "is_paused", lambda db: False)

@@ -68,8 +68,6 @@ def topic_for(db, ref, check_producing=True):
         raise ValueError("Unknown topic; use its number or ID from /queue")
     if not check_producing:
         return {**topic, "serial": serial}
-    if not check_producing:
-        return topic
     with db._conn() as conn:
         if conn.execute("SELECT 1 FROM runs WHERE topic_id=? AND status='producing'", (topic["id"],)).fetchone():
             raise ValueError("This topic has a producing run; inspect/finish it before changing images")

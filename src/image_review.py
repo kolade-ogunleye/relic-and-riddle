@@ -160,12 +160,13 @@ def tier(img: Dict[str, Any]) -> str:
     from .image_rights import rights_held
     if rights_held(img):
         return "weak"
-    if img.get("operator_keep"):
+    if img.get("operator_keep") is True:
         return "kept"
-    v = img.get("vision_review") or {}
-    if "shows_topic" not in v:
+    v = img.get("vision_review")
+    if not isinstance(v, dict) or "shows_topic" not in v:
         return "unchecked"
-    if not (v.get("usable") and v.get("safe")) or v.get("duplicate_of"):
+    # Only a real true clears a photo: a damaged "false" is never read by its truthiness (credits.record_problem).
+    if v.get("usable") is not True or v.get("safe") is not True or v.get("duplicate_of") is not None:
         return "weak"
     return {"yes": "topic", "partly": "context"}.get(v.get("shows_topic"), "weak")
 
@@ -237,9 +238,10 @@ def readiness(images: List[Dict[str, Any]], reviewed: bool = True, need: int = M
     for im in images:
         counts[tier(im)] += 1
     usable = len(usable_photos(images, context_max))
-    ready = bool(reviewed) and usable >= need
+    reviewed = reviewed is True   # an approval is a real true, never a damaged value's truthiness
+    ready = reviewed and usable >= need
     return {**counts, "usable": usable, "need": need, "context_max": context_max, "short": max(0, need - usable),
-            "ready": ready, "pending": bool(reviewed) and not ready and usable + counts["unchecked"] >= need}
+            "ready": ready, "pending": reviewed and not ready and usable + counts["unchecked"] >= need}
 
 
 def video_ready(images: List[Dict[str, Any]], reviewed: bool = True) -> bool:

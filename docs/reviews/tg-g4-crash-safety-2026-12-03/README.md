@@ -257,3 +257,19 @@ Counts are unique pytest items. Protected template reads and the stock three-int
 | test_video_formats_and_shorts.py | 11 | — | — | — | — |
 
 </details>
+
+## Fix round TG-G4-FIX (2026-12-05)
+
+The independent review ruled the first build do-not-merge. Each finding below is closed for its class. The tests are in [test_tg_g4_fix.py](../../../tests/test_tg_g4_fix.py). They drive the bot's own dispatch, using taps and typed replies through `_process_update` into the real command handler, and they assert the saved ledgers. On the pre-fix commit, 28 of these cases fail, including both cases of the rewritten stable-ID test.
+
+| Finding | Before | After |
+|---|---|---|
+| S1-1 wrong topic | Sheet, receipt and copied commands carried the bare bank ID. `1` resolved to row 1, so Approve changed row 1's identical set. | Every button and copied command carries `t:<bank ID>`. The image lock resolves the set once and passes the locked ID to the handler. An old sheet with a bare ID asks for a fresh sheet and changes nothing. |
+| S1-2 malformed flags | `"false"` read as true. A nine-photo pool counted as approved and authoritative, and a damaged set stopped selection. | `credits.record_problem` checks every decision field by type for the normal reader and for the raw reader (`topic_engine`). `tier` and `readiness` accept only a real `True`. Selection skips a damaged set and reaches a healthy sibling. Legacy shapes still read. |
+| S1-3 drop then fail | A photo file was deleted, then a `null` history raised. The ledger still listed the missing file. | History and paths are checked first. The ledger is saved before any file is deleted, so a failed save deletes nothing. |
+| S1-4 lost receipt | `[null]` in `timings.json` raised from timing code after a successful upload. | One validated reader (`stage_timer.stage_rows`) serves the budgets, digest, Dashboard and resumed writes. Timing and budget failures are logged, and the upload's own result is returned. |
+| S1-5 conflicting decisions | The card forecast "now", booking raised, and the release gate reported idle. | Booking times come from one parser (`post_schedule.booking_time`). The card keeps "slot" with a scheduling hold, booking refuses with the same words, and the release gate treats an unreadable or unplaceable pending time as busy. |
+| S2-1 Slots | An active carousel with no time was dropped. A year-9999 Reel overflowed. Status crashed, and the Episode slot was blank. | Such a carousel is listed as "Booking time unknown", and its slots are not offered as free. An unplaceable time is unreadable. Status and Episode show "time unreadable". |
+| S2-2 Fetch | Fetch was offered on topics without a curated search, then refused. Typed and tapped Fetch started two jobs. | Those topics show the hold and offer Upload. Fetch jobs use the canonical topic ID, so a second request is refused as already running. |
+| S2-3 digest surrogate | An unpaired surrogate passed as readable text. | Text must encode as UTF-8. An unreadable label is derived from the saved time. |
+| S3 lean | Two identical booking parsers plus a third conversion. `PHOTO_RECORD_ERRORS` caught rendering bugs. | One parser remains (`posting_view._dt` is deleted). Photo errors are narrowed to `OSError`, `ValueError` and `RecursionError`. |

@@ -303,10 +303,10 @@ def test_dual_resolution_serial_and_slug(tmp_path, monkeypatch):
 
     # 2. /review by serial number '1' and by slug 'gobekli_tepe_enclosure_d'
     assert h('review', '1') == ''
-    assert sent[-1][2][0][0]['callback_data'].startswith('imgok:gobekli_tepe_enclosure_d@')
+    assert sent[-1][2][0][0]['callback_data'].startswith('imgok:t:gobekli_tepe_enclosure_d@')
 
     assert h('review', 'gobekli_tepe_enclosure_d') == ''
-    assert sent[-1][2][0][0]['callback_data'].startswith('imgok:gobekli_tepe_enclosure_d@')
+    assert sent[-1][2][0][0]['callback_data'].startswith('imgok:t:gobekli_tepe_enclosure_d@')
 
     # 3. /drop by serial number '1' and by slug
     assert 'Removed 1; 5 images remain' in h('drop', '1 2')
@@ -372,14 +372,16 @@ def test_review_cancel_and_swap_visual_reorder(tmp_path):
     res = h('review', '1')
     assert res == ''
     (approve, back), (drop, swap), (others,) = sent[-1][2]
-    assert approve['text'] == '✅ Approve' and approve['callback_data'].startswith('imgok:derinkuyu@')
-    assert back['text'] == '← Topic pictures' and back['callback_data'].startswith('imgcancel:derinkuyu@')
+    assert approve['text'] == '✅ Approve' and approve['callback_data'].startswith('imgok:t:derinkuyu@')
+    assert back['text'] == '← Topic pictures' and back['callback_data'].startswith('imgcancel:t:derinkuyu@')
     assert drop['copy_text']['text'].endswith(' drop ') and swap['copy_text']['text'].endswith(' keep ')  # topic filled in (swap retired 2026-10-25)
     assert others['callback_data'] == 'reviewpick:0'
 
     # 2. imgcancel callback leaves topic unreviewed
-    cancel_res, back = h('imgcancel', 'derinkuyu')
-    assert 'Photo set review closed' in cancel_res and back[0][0]['callback_data'] == 'imagehelp:derinkuyu'
+    cancel_res, back = h('imgcancel', 't:derinkuyu')
+    assert 'Photo set review closed' in cancel_res and back[0][0]['callback_data'] == 'imagehelp:t:derinkuyu'
+    legacy, back = h('imgcancel', 'derinkuyu')   # a sheet from before stable IDs (TG-G4 S1-1): closed, nothing named
+    assert 'Photo set review closed' in legacy and back[0][0]['callback_data'] == 'reviewpick:0'
     assert load_credits(d1)['reviewed'] is False
 
     # 3. /swap 1 2 4 swaps beats 2 and 4 in both storyboard and credits
@@ -455,11 +457,11 @@ def test_music_mnext_and_duplicate_imgok(tmp_path):
     h = make_command_handler(db, lambda: None, lambda: "", assets_dir=assets_dir)
 
     # First approve
-    appr1 = h("imgok", "t1@" + __import__("src.telegram_images", fromlist=["review_digest"]).review_digest(d1))
+    appr1 = h("imgok", "t:t1@" + __import__("src.telegram_images", fromlist=["review_digest"]).review_digest(d1))
     assert "✅" in appr1[0]
 
     # Second approve click should report already approved
-    appr2 = h("imgok", "t1@" + __import__("src.telegram_images", fromlist=["review_digest"]).review_digest(d1))
+    appr2 = h("imgok", "t:t1@" + __import__("src.telegram_images", fromlist=["review_digest"]).review_digest(d1))
     assert "was already approved" in appr2[0]
 
 

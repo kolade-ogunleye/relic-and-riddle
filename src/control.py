@@ -266,6 +266,18 @@ def _resolve_topic_dir(ref: str, assets_dir: Path, db: Optional[PipelineDatabase
     return matches[0]
 
 
+def _sheet_ref(db: PipelineDatabase, topic_dir: Path) -> str:
+    """The reference a button or copied command carries for a photo set: "t:<bank ID>" for a bank topic, which no
+    row number can be mistaken for, else the set's own folder name (TG-G4 review S1-1)."""
+    return ("t:" + topic_dir.name) if db.get_topic_by_id(topic_dir.name) else topic_dir.name
+
+
+def _legacy_sheet_ref(db: PipelineDatabase, ref: str) -> bool:
+    """A sheet action from before stable IDs: a bare number or bank ID, which may now name a different row."""
+    ref = ref.strip()
+    return not ref.startswith("t:") and (ref.isdigit() or db.get_topic_by_id(ref) is not None)
+
+
 @serialized
 def _add_topic_to_bank(db: PipelineDatabase, title: str, u_site=None,
                        source_url: str = "") -> Tuple[str, str, Dict[str, Any]]:
@@ -366,7 +378,9 @@ def _added_topic_notes(db: PipelineDatabase, topic_id: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-PHOTO_RECORD_ERRORS = (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError)
+# A set's record that cannot be read: the file (OSError), its JSON or its fields (ValueError, credits.record_problem),
+# or nesting too deep to parse. A rendering bug (TypeError, KeyError...) is not damaged data and is not hidden as one.
+PHOTO_RECORD_ERRORS = (OSError, ValueError, RecursionError)
 
 
 def _photo_set_status(topic_dir: Path) -> tuple[int, bool, dict] | None:
@@ -942,7 +956,7 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
         for p in upcoming[:6]:
             slot = plan.get(p["id"]) if not p["due_at"] else None   # a carousel's real slot, as Posting shows it
             wait = spacing_wait(db, p, outlook=outlook) if not p["due_at"] else None   # QF-73: a wait says so
-            when = "posting now" if p["status"] == "posting" else fmt(datetime.fromisoformat(p["due_at"])) if p["due_at"] else (
+            when = "posting now" if p["status"] == "posting" else _when(p["due_at"], ahead=False) if p["due_at"] else (
                 spacing_words(wait, slot) if wait else fmt(slot) if slot else "after its Reel")
             lines.append(f"   ◦ {names.get(p['kind'], p['kind'])} {e(when)} — {e(db.run_label(p['run_id']))}")
         if len(upcoming) > 6:
@@ -1687,15 +1701,15 @@ def _post_links(db: PipelineDatabase, run_id: str, kind: Optional[str] = None) -
 
 
 def _when(iso: Optional[str], ahead: bool = True) -> str:
-    from .post_schedule import fmt, fmt_ahead
-    if not iso:
-        return ""
+    """A stored time as the screens show it: "" when none is stored, "time unreadable" when one is stored but cannot
+    be read (post_schedule.booking_time), so a slot is never shown blank (TG-G4 review S2-1)."""
+    from .post_schedule import booking_time, fmt, fmt_ahead
     try:
-        moment = datetime.fromisoformat(str(iso))
+        moment = booking_time(iso)
     except ValueError:
+        return "time unreadable"
+    if moment is None:
         return ""
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
     return fmt_ahead(moment) if ahead else fmt(moment)
 
 
@@ -2125,10 +2139,9 @@ def next_slot_line(db: PipelineDatabase, booked: List[Dict[str, Any]]) -> str:
     read as three episodes booked into a slot that Slots showed free (operator, 2026-10-27)."""
     from . import post_schedule
     try:
-        taken = {datetime.fromisoformat(p["due_at"]).astimezone(post_schedule.tz()).date()
-                 for p in booked if p["kind"] == "reel" and p.get("due_at")}
+        taken = post_schedule.booked_reel_days(booked)
         slot = post_schedule.fmt(post_schedule.next_reel_slot(datetime.now(timezone.utc), taken))
-    except Exception:  # a schedule misconfiguration never breaks the dashboard
+    except Exception:  # an unreadable booking or a schedule misconfiguration never breaks the dashboard
         return still_to_post(booked)
     return f"next free Reel slot {slot} · {still_to_post(booked)}"
 
@@ -2187,12 +2200,23 @@ def _digest_record(db: PipelineDatabase) -> tuple[dict[str, str] | None, str]:
         return None, "Weekly digest unavailable. Saved timestamp is in the future."
     if age > timedelta(days=7):
         return None, ""
-    if not isinstance(record.get("text"), str) or not record["text"].strip():
+    if not _sendable(record.get("text")):
         return None, "Weekly digest unavailable. Saved text unreadable."
-    if not isinstance(record.get("label"), str) or not record["label"].strip():
+    if not _sendable(record.get("label")):   # the saved time names it (TG-G4 review S2-3)
         from .local_time import show
         record["label"] = show(when, "%a %d %b")
     return record, ""
+
+
+def _sendable(text: object) -> bool:
+    """Text Telegram can carry: a non-blank string that encodes as UTF-8 (an unpaired surrogate does not)."""
+    if not isinstance(text, str) or not text.strip():
+        return False
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def weekly_digest(db: PipelineDatabase) -> Optional[Dict[str, str]]:
@@ -2539,19 +2563,19 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
     def send_sheet(topic_dir: Path) -> bool:
         if send_photo is None:
             return False
-        key = topic_dir.name
+        ref = _sheet_ref(db, topic_dir)   # the set itself, never a row number that can move (TG-G4 S1-1)
         serial = str({t["id"]: i for i, t in enumerate(db.list_all_topics(), 1)}.get(topic_dir.name, topic_dir.name))
         caption = review_caption(topic_dir, ref_hint=serial, title=(db.get_topic_by_id(topic_dir.name) or {}).get("title"))
         write_contact_sheet(topic_dir, load_credits(topic_dir)["images"])
         from .telegram_images import review_digest
-        key += "@" + review_digest(topic_dir)
+        key = ref + "@" + review_digest(topic_dir)
         # Edit right from the sheet (copy the command with this topic filled in, add the numbers), or go
         # up one level: the topic's images (fetch, upload, review) or another topic.
         return send_photo(topic_dir / CONTACT_SHEET, caption,
                           [[{"text": "✅ Approve", "callback_data": f"imgok:{key}"},
                             {"text": "← Topic pictures", "callback_data": f"imgcancel:{key}"}],
-                           [{"text": "📎 Copy drop command", "copy_text": {"text": f"/photos {serial} drop "}},
-                            {"text": "📎 Copy keep command", "copy_text": {"text": f"/photos {serial} keep "}}],
+                           [{"text": "📎 Copy drop command", "copy_text": {"text": f"/photos {ref} drop "}},
+                            {"text": "📎 Copy keep command", "copy_text": {"text": f"/photos {ref} keep "}}],
                            [{"text": "🖼 Other topics", "callback_data": "reviewpick:0"}]])
 
     def match_topic(topics, ref):
@@ -3305,11 +3329,15 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                            if cr["images"] else "No photos yet.")
             except PHOTO_RECORD_ERRORS:
                 return heading + "\n\nPhoto credits unreadable.", back
-            buttons = [[job_button(db, f"fetchimages:{args}", "🔎 Fetch more" if cr["images"] else "🔎 Fetch photos"),
-                        {"text": "📎 Upload my image", "callback_data": f"upload:{args}"}]]
+            from .telegram_images import fetch_hold
+            hold = fetch_hold(topic["id"])   # Fetch is offered only where it can run (TG-G4 review S2-2)
+            upload = {"text": "📎 Upload my image", "callback_data": f"upload:{args}"}
+            buttons = [[upload] if hold else
+                       [job_button(db, f"fetchimages:{args}", "🔎 Fetch more" if cr["images"] else "🔎 Fetch photos"), upload]]
             if cr["images"]:
                 buttons.append([{"text": "🖼 Review the set", "callback_data": f"review:{args}"}])
-            return heading + "\n\n" + summary + "\n\nNew images need human review.", buttons + back
+            note = f"\n\n🔎 {html.escape(hold)}" if hold else ""
+            return heading + "\n\n" + summary + note + "\n\nNew images need human review.", buttons + back
         if command == "fetchimages":
             if not args:
                 return handle("imagepick", "")
@@ -3319,8 +3347,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return (f"🖼 <b>Photos fetched</b>\n{count} eligible photo{'s' if count != 1 else ''} for "
                     f"<b>{html.escape(name)}</b>; review {'it' if count == 1 else 'them'} before a video uses "
                     f"{'it' if count == 1 else 'them'}.",
-                    [[{"text": "🖼 Review the set", "callback_data": f"review:{args}"}],
-                     [{"text": "← Topic pictures", "callback_data": f"imagehelp:{args}"}], [HOME]])
+                    [[{"text": "🖼 Review the set", "callback_data": f"review:t:{topic_id}"}],
+                     [{"text": "← Topic pictures", "callback_data": f"imagehelp:t:{topic_id}"}], [HOME]])
         if command == "cpause":
             handle("pause", "")
             dash_text, dash_buttons = dashboard_text_and_buttons(db, next_run(), assets_dir=assets_dir)
@@ -3625,10 +3653,15 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command in ("imgok", "imgcancel"):
             # Both end on the topic's image menu (where the review was opened), not on a dead card.
             ref, _, digest = args.rpartition("@") if "@" in args else (args, "", "")
-            back = ([[{"text": "← Topic pictures", "callback_data": f"imagehelp:{ref}"}]] if ref else []) + [[HOME]]
-            if not ref:
-                return "This review is obsolete. Open its photo set again (<code>/photos N review</code>) before approving.", back
+            if not ref or _legacy_sheet_ref(db, ref):   # a row number may now be another topic: a fresh sheet decides
+                sets = [[{"text": "🖼 Photo sets", "callback_data": "reviewpick:0"}], [HOME]]
+                if command == "imgcancel":
+                    return "🖼 Photo set review closed; nothing was changed.", sets
+                return ("This review is obsolete. Open its photo set again (<code>/photos N review</code>) before "
+                        "approving; nothing was changed.", sets)
             t_dir = _resolve_topic_dir(ref, assets_dir, db=db)
+            ref = _sheet_ref(db, t_dir)
+            back = [[{"text": "← Topic pictures", "callback_data": f"imagehelp:{ref}"}], [HOME]]
             t_name = (db.get_topic_by_id(t_dir.name) or {}).get("title") or t_dir.name.replace("_", " ")
             if command == "imgcancel":
                 state = "approved" if load_credits(t_dir).get("reviewed") else "not approved"
@@ -3986,8 +4019,13 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return original_handle(command, args)
         valid_mutation_args = (command not in {"drop", "keep", "unkeep"} or (len(args.split()) >= 2 and all(v.isdigit() for v in args.split()[1:])))
         if command in {"review", "imgok", "drop", "keep", "unkeep"} and args.strip() and valid_mutation_args:
+            args = args.strip()
             ref = args.split()[0].split("@",1)[0]
+            if command == "imgok" and _legacy_sheet_ref(db, ref):
+                return original_handle(command, args)   # refused there: it changes nothing
             directory = _resolve_topic_dir(ref, assets_dir, db=db)
+            # The handler acts on the set locked here, never on a second lookup of the typed reference (TG-G4 S1-1)
+            args = _sheet_ref(db, directory) + args[len(ref):]
             from .publication_lock import publication_lock
             with publication_lock(db.db_path, "topic-images:" + directory.name):
                 with db._conn() as conn:

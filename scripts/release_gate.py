@@ -8,7 +8,7 @@ account, which cannot read .env, so it imports nothing from src.
 Busy means any of:
 - a run is being made, is approved and about to publish, or is publishing;
 - a run awaiting review has a decision nothing has acted on yet (or no review recorded yet);
-- a scheduled post is due within the next hour;
+- a scheduled post is due within the next hour, or is booked at a time that cannot be read;
 - a daemon job holds a busy lease (fact sheets, the improvement cycle, package updates); the production run's lease
   does not count while its worker only waits on a review that is still undecided;
 - the daily run starts within 15 minutes or began less than 15 minutes ago.
@@ -52,6 +52,16 @@ def _parse(ts: Optional[str]) -> Optional[datetime]:
     return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
 
 
+def _placeable(when: datetime) -> bool:
+    """Whether the schedule's day arithmetic can place this time (src/post_schedule.booking_time's range)."""
+    try:
+        when - timedelta(days=400)
+        when + timedelta(days=400)
+    except OverflowError:
+        return False
+    return True
+
+
 def _daily_reason(schedule: Optional[str], now: datetime) -> Optional[str]:
     if not schedule:
         return None
@@ -85,8 +95,12 @@ def check(db_path: str, now: Optional[datetime] = None) -> List[str]:
         for row in db.execute("SELECT kind FROM scheduled_posts WHERE status = 'posting'"):   # QF-69b
             reasons.append(f"a {row['kind']} post is being uploaded")
         for row in db.execute("SELECT kind, due_at FROM scheduled_posts WHERE status = 'pending'"):
-            due = _parse(row["due_at"])
-            if due and due - now <= POST_HORIZON:
+            due = _parse(row["due_at"]) if isinstance(row["due_at"], str) else None
+            if due is not None and not _placeable(due):
+                due = None   # the daemon cannot place it in a day either (src/post_schedule.booking_time)
+            if due is None:   # when it posts is unknown, so it may be due now: never idle (TG-G4 review S1-5)
+                reasons.append(f"a {row['kind']} post is booked at an unreadable time")
+            elif due - now <= POST_HORIZON:
                 reasons.append(f"a {row['kind']} post is due at {row['due_at']}")
         settings = dict(db.execute("SELECT key, value FROM settings WHERE key = ? OR key LIKE ?",
                                    (SCHEDULE_KEY, LEASE_PREFIX + "%")).fetchall())

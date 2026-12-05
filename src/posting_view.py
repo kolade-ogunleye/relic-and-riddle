@@ -83,7 +83,7 @@ def expiry_words(p: dict[str, Any]) -> str:
     reason = str(detail.get("reason") or "")
     if p["status"] != "expired" or not detail.get("expired_at") or not reason or reason == SPACING:
         return ""
-    end = _dt(detail.get("window_end"))
+    end = post_schedule._parse(detail.get("window_end"))
     return reason + (f" (until {post_schedule.fmt(end)})" if end else "")
 
 
@@ -120,16 +120,6 @@ PAUSED_LINE = "⏸ <b>Paused</b>: nothing posts until you resume (a Reel slot mi
 
 def _first_upper(text: str) -> str:
     return text[:1].upper() + text[1:]
-
-
-def _dt(iso: Optional[str]) -> Optional[datetime]:
-    if not iso:
-        return None
-    try:
-        moment = datetime.fromisoformat(str(iso))
-    except ValueError:
-        return None
-    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
 
 def _clock(when: datetime) -> str:
@@ -212,7 +202,7 @@ def _rank(post: dict[str, Any], overrides: Any = (), lead: Any = None, ahead: An
     if not detail.get("priority"):
         asked = post["id"] in overrides or post["id"] in ahead
         return (asked, float("-inf") if asked else 0.0, post["id"])
-    chosen = _dt(detail.get("priority_at") or detail.get("spacing_override_at"))
+    chosen = post_schedule._parse(detail.get("priority_at") or detail.get("spacing_override_at"))
     return (True, -chosen.timestamp() if chosen else 0.0, post["id"])
 
 
@@ -696,17 +686,24 @@ def slots_screen(db, week: int = 0, now: Optional[datetime] = None) -> Tuple[str
     undated_kinds = set()
     for p in db.list_scheduled_posts(("pending", "posting", "published", "unknown", "failed")):
         kind = p["kind"]
-        if kind not in POST_NAME or (kind == "carousel" and p.get("due_at") is None):
-            continue  # A carousel can take a forecast slot without having a stored time.
-        due = _dt(p.get("due_at"))
+        if kind not in POST_NAME:
+            continue
+        active = p["status"] in ("pending", "posting", "unknown")
         try:
-            day = due.astimezone(post_schedule.tz()).date() if due else None
-        except OverflowError:
-            day = None
+            due = post_schedule.booking_time(p.get("due_at"))
+        except ValueError:
+            due, words = None, "Booking time unreadable"
+        else:
+            # A finished carousel with no stored time is history; an active one with none is booked at a time
+            # nobody can name: it is listed, and its slots are not advertised as free (TG-G4 review S2-1).
+            if due is None and kind == "carousel" and not active:
+                continue
+            words = "Booking time unknown" if kind == "carousel" else "Booking time unreadable"
+        day = due.astimezone(post_schedule.tz()).date() if due else None
         if day is None:
             label = html.escape(db.run_label(p["run_id"]))
-            unreadable.append(f"  {KIND_ICON[kind]} {POST_NAME[kind]} · {label} · Booking time unreadable")
-            if p["status"] in ("pending", "posting", "unknown"):
+            unreadable.append(f"  {KIND_ICON[kind]} {POST_NAME[kind]} · {label} · {words}")
+            if active:
                 undated_kinds.add(kind)
         elif start <= day < start + timedelta(days=7):
             bookings.setdefault(day, []).append((due, p))

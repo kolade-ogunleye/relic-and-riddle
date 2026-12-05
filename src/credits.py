@@ -1346,17 +1346,48 @@ def load_credits(topic_dir: Path) -> Dict[str, Any]:
     data = pool_record(path)   # this host's copy of a pool's record (QF-111), else the shipped one
     if isinstance(data, list):  # legacy format
         data = {"reviewed": False, "images": data}
-    if not isinstance(data, dict) or not isinstance(data.get("images"), list):
-        raise ValueError("Photo credits must contain a list of images")
-    if not isinstance(data.get("reviewed", False), bool):
-        raise ValueError("Photo credits have an unreadable review state")
-    if not all(isinstance(c, dict) and isinstance(c.get("file"), str) and c["file"] for c in data["images"]):
-        raise ValueError("Each photo credit needs a file name")
+    problem = record_problem(data)
+    if problem:
+        raise ValueError(problem)
     data.setdefault("reviewed", False)
     data["images"] = [c for c in data["images"] if (topic_dir / c["file"]).is_file()]
-    if any(c.get("vision_review") is not None and not isinstance(c["vision_review"], dict) for c in data["images"]):
-        raise ValueError("Photo credits have an unreadable vision review")
     return data
+
+
+_SHOWS_TOPIC = ("yes", "partly", "no")
+
+
+def record_problem(data: Any) -> str:
+    """Why a pool's record (credits.json, a dict or the legacy list) cannot decide which photos a video may use, ""
+    when it can. Every field a decision reads is checked by type, so a damaged value ("false" for false) is never read
+    as its truthiness (TG-G4 review S1-2). Supported legacy shapes stay readable: the bare list, a missing "reviewed",
+    a verdict with no "shows_topic" (unchecked), a verdict without "usable" or "safe" (weak)."""
+    if isinstance(data, list):
+        data = {"images": data}
+    if not isinstance(data, dict) or not isinstance(data.get("images"), list):
+        return "Photo credits must contain a list of images"
+    if not isinstance(data.get("reviewed", False), bool):
+        return "Photo credits have an unreadable review state"
+    for c in data["images"]:
+        if not isinstance(c, dict) or not isinstance(c.get("file"), str) or not c["file"]:
+            return "Each photo credit needs a file name"
+        if Path(c["file"]).name != c["file"] or c["file"] in (".", ".."):
+            return "A photo credit names a file outside its set"
+        if c.get("operator_keep") is not None and not isinstance(c["operator_keep"], bool):
+            return "Photo credits have an unreadable keep mark"
+        verdict = c.get("vision_review")
+        if verdict is None:
+            continue
+        if not isinstance(verdict, dict):
+            return "Photo credits have an unreadable vision review"
+        if "shows_topic" in verdict and verdict["shows_topic"] not in _SHOWS_TOPIC:
+            return "Photo credits have an unreadable vision review"
+        if any(verdict.get(k) is not None and not isinstance(verdict[k], bool) for k in ("usable", "safe", "kept")):
+            return "Photo credits have an unreadable vision review"
+        duplicate = verdict.get("duplicate_of")
+        if duplicate is not None and (isinstance(duplicate, bool) or not isinstance(duplicate, int)):
+            return "Photo credits have an unreadable vision review"
+    return ""
 
 
 # A photo's rights and attribution: the shipped record's for the SAME photo (QF-111 review 1 B2, review 2 B4), so a
@@ -1568,18 +1599,24 @@ def approve_set(topic_dir: Path, min_images: int) -> str:
 
 
 def drop_images(topic_dir: Path, numbers: List[int]) -> str:
-    """Deletes images by their contact-sheet number (1-based) and marks the set unreviewed."""
+    """Deletes images by their contact-sheet number (1-based) and marks the set unreviewed. Everything is checked
+    before anything changes, and the record is saved before a file is deleted: a failure leaves the set as it was,
+    and an interrupted deletion leaves at most a file the record no longer lists (TG-G4 review S1-3)."""
     credits = load_credits(topic_dir)
     images = credits["images"]
     shown = sheet_order(topic_dir, images)  # the numbering on the contact sheet
     bad = [n for n in numbers if not 1 <= n <= len(shown)]
     if bad or not numbers:
         raise ValueError(f"Numbers must be between 1 and {len(shown)}.")
+    history = credits.get("rejected_by_review", [])
+    if not isinstance(history, list):
+        raise ValueError("Photo credits have an unreadable rejection history; nothing was removed")
     doomed = {shown[n - 1]["file"] for n in set(numbers)}
-    for f in doomed:
-        (topic_dir / f).unlink(missing_ok=True)
+    root = topic_dir.resolve()
+    if any((topic_dir / f).resolve().parent != root for f in doomed):
+        raise ValueError("A photo credit names a file outside its set; nothing was removed")
     # Remembered as rejected, so a later refill never fetches the same photo again.
-    credits["rejected_by_review"] = credits.get("rejected_by_review", []) + [
+    credits["rejected_by_review"] = history + [
         {**im, "vision_review": {"reason": "dropped by the operator", "kept": False}}
         for im in images if im["file"] in doomed]
     images[:] = [im for im in images if im["file"] not in doomed]
@@ -1593,6 +1630,8 @@ def drop_images(topic_dir: Path, numbers: List[int]) -> str:
     still_approved = r["ready"] or r["pending"]
     credits["reviewed"] = still_approved
     save_credits(topic_dir, credits)
+    for f in doomed:
+        (topic_dir / f).unlink(missing_ok=True)
     if images:
         write_contact_sheet(topic_dir, images)
     return (f"Removed {len(set(numbers))}; {len(images)} images remain in {topic_dir.name}"

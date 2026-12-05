@@ -106,72 +106,92 @@ def test_qf182_one_bad_photo_set_preserves_the_hub_picker_and_other_topic(db, tm
 
 @pytest.mark.parametrize("key", ["03_topic", "1"])
 def test_qf182_empty_bank_topic_opens_its_first_upload_and_fetch_by_stable_id(db, tmp_path, monkeypatch, key):
-    from scripts import fetch_commons_images
-    from src import image_review, topic_store
-    from tests.test_operator_jobs_upload import image_bytes
-    from src.image_upload import ImageUpload
-    from tests.test_ui01b_dashboard_in_place import make_bot
+    """Rewritten per the TG-G4 review S2-4: every step goes through the bot's dispatch (the picker and detail taps,
+    the Upload tap, the wizard's final typed reply, the receipt's Review, the contact sheet's Approve, the Fetch tap),
+    both sets' ledgers are asserted, and the producing state changes between the lookup made before the image lock
+    and the one made inside it."""
+    from contextlib import contextmanager
 
-    topic = db.list_all_topics()[2]
+    from scripts import fetch_commons_images
+    from src import image_review, telegram_images, topic_store
+    from tests.test_operator_jobs_upload import image_bytes
+    from tests.test_tg_g4_fix import PHOTOS, _bot, _keyboard, _pool, _tap, _type
+
+    first, _, topic = db.list_all_topics()
     with db._conn() as conn:
         conn.execute("UPDATE topics SET id=? WHERE id=?", (key, topic["id"]))
     assets = tmp_path / "assets"
+    _pool(assets / first["id"])   # row 1's own set: "1" typed is row 1, never the bank ID "1"
     decoy = assets / ("other_" + key)
     decoy.mkdir(parents=True)
     (decoy / "other.jpg").write_bytes(b"other photo")
     save_credits(decoy, {"images": [{"file": "other.jpg"}]})
-    handle = _handler(db, assets)
-    _, picker = handle("imagepick", "0")
+    ledgers = {d: (d / "credits.json").read_bytes() for d in (assets / first["id"], decoy)}
+    monkeypatch.setattr(topic_store, "read_queries", lambda path: {key: {"queries": ["fixture query"]}})
+    bot, wire, wizard, handle = _bot(db, monkeypatch, assets, tmp_path)
+    wire.messages[42] = {"text": "Pictures"}
+
+    _tap(bot, handle, 42, "imagepick:0")
     choice = f"imagehelp:t:{key}"
-    assert choice in _callbacks(picker)
-    text, buttons = _tap(handle, choice)
-    assert topic["title"] in text and "No photos yet" in text and not (assets / key).exists()
-    actions = _callbacks(buttons)
-    assert not any(c.startswith("review:") for c in actions)
+    assert choice in _keyboard(wire, 42)
+    _tap(bot, handle, 42, choice)
+    assert topic["title"] in wire.messages[42]["text"] and "No photos yet" in wire.messages[42]["text"]
+    actions = _keyboard(wire, 42)
+    assert not any(c.startswith("review:") for c in actions) and not (assets / key).exists()
+    fetch_tap = next(c for c in actions if c.startswith("fetchimages:"))
 
-    # Deliver the keyboard's Upload tap through the bot into a real persisted wizard.
-    bot, wire = make_bot(db, monkeypatch)
-    wizard = ImageUpload(db, tmp_path / "uploads", assets)
-    monkeypatch.setattr(bot, "image_wizard", lambda: wizard)
-    wire.messages[42] = {"text": text}
-    upload = next(c for c in actions if c.startswith("upload:"))
-    bot._process_update({"callback_query": {"id": "open-upload", "data": upload, "from": {"id": 7},
-                                           "message": {"message_id": 42, "chat": {"id": 100}}}}, handle)
-    state = wizard.load("100", "7")
-    assert state["topic"] == key and state["stage"] == "file"
-    assert topic["title"] in wire.messages[42]["text"]
-
-    def finish_upload():
+    def upload(final_lock=None):
+        _tap(bot, handle, 42, next(c for c in actions if c.startswith("upload:")))
+        state = wizard.load("100", "7")
+        assert state["topic"] == key and state["stage"] == "file"
         wizard.file("100", "7", image_bytes(), state["id"])
-        for answer in ("https://example.org/photo", "CC BY 4.0",
-                       "https://creativecommons.org/licenses/by/4.0/", "Fixture"):
-            result = wizard.answer("100", "7", answer)
-        assert result["stage"] == "complete" and result["topic"] == key
+        for answer in ("https://example.org/photo", "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"):
+            wizard.answer("100", "7", answer)
+        if final_lock:
+            monkeypatch.setattr(telegram_images, "exclusive", final_lock)
+        _type(bot, handle, "Fixture")   # the final reply, typed into the chat
 
-    if key.isdigit():  # The numeric ID belongs to the third row. Its upload must never go to the first.
-        finish_upload()
+    # The topic starts producing after the lookup before the lock and before the one inside it: refused, unchanged.
+    @contextmanager
+    def lock_then_produce(path, name):
+        db.create_run("racing", key)
+        db.update_run("racing", "producing")
+        yield True
+    real_lock = telegram_images.exclusive
+    upload(lock_then_produce)
+    assert "producing" in wire.messages[42]["text"] and not (assets / key / "credits.json").exists()
+    db.update_run("racing", "failed")
+    monkeypatch.setattr(telegram_images, "exclusive", real_lock)
+    wizard.cancel("100", "7")
 
     def fetch(topic_record, spec, share_alike, assets_dir):
         assert topic_record["id"] == key and assets_dir == assets
         directory = assets_dir / key
         directory.mkdir(exist_ok=True)
-        (directory / "first.jpg").write_bytes(image_bytes())
+        for n in range(PHOTOS):
+            (directory / f"first_{n}.jpg").write_bytes(image_bytes())
         record = load_credits(directory)
-        record["images"].append({"file": "first.jpg"})
+        record["images"] += [{"file": f"first_{n}.jpg", "vision_review": {"shows_topic": "yes", "usable": True,
+                                                                          "safe": True, "reason": "fixture"}}
+                             for n in range(PHOTOS)]
         save_credits(directory, record)
-        return 1
+        return PHOTOS
 
-    monkeypatch.setattr(topic_store, "read_queries", lambda path: {key: {"queries": ["fixture query"]}})
     monkeypatch.setattr(fetch_commons_images, "fetch_topic", fetch)
     monkeypatch.setattr(image_review, "screen_unchecked", lambda *args: None)
-    receipt, rows = _tap(handle, next(c for c in actions if c.startswith("fetchimages:")))
-    assert "1 eligible photo" in receipt and topic["title"] in receipt
-    review = f"review:t:{key}"
-    assert review in _callbacks(rows) and (assets / key / "first.jpg").is_file()
-    if not key.isdigit():
-        finish_upload()
-    assert topic["title"] in _tap(handle, review)
-    assert len(load_credits(assets / key)["images"]) == 2 and len(load_credits(decoy)["images"]) == 1
+    _tap(bot, handle, 42, fetch_tap)
+    assert f"{PHOTOS} eligible photos" in wire.messages[42]["text"] and topic["title"] in wire.messages[42]["text"]
+    assert f"review:t:{key}" in _keyboard(wire, 42)
+    upload()
+    review = next(c for c in _keyboard(wire, 42) if c.startswith("review:"))
+    assert review == f"review:t:{key}"
+    _tap(bot, handle, 42, review)
+    approve = next(c for c in _keyboard(wire, 42) if c.startswith("imgok:"))
+    _tap(bot, handle, 42, approve)
+
+    shown = load_credits(assets / key)
+    assert shown["reviewed"] is True and len(shown["images"]) == PHOTOS + 1
+    assert {d: (d / "credits.json").read_bytes() for d in ledgers} == ledgers   # row 1 and the decoy untouched
 
 
 @pytest.mark.parametrize(("kind", "bad_time"), [("reel", "not-a-date"), ("reel", None),

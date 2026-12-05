@@ -5621,7 +5621,7 @@ class TelegramApprovalBot:
                         else:
                             state = wizard.answer(chat_id, user_id, target.partition(':')[2], expected_id=target.partition(':')[0], expected_stage='licence')
                         if state.get('stage') == 'complete':
-                            self.show_navigation_panel(msg_id, 'Image saved. Review the set before use.', [[{'text': '🖼 Review the set', 'callback_data': f"review:{state['topic']}"}], [{'text': '← Topic pictures', 'callback_data': f"imagehelp:{state['topic']}"}], [DONE_BUTTON]])
+                            self.show_navigation_panel(msg_id, 'Image saved. Review the set before use.', [[{'text': '🖼 Review the set', 'callback_data': f"review:t:{state['topic']}"}], [{'text': '← Topic pictures', 'callback_data': f"imagehelp:t:{state['topic']}"}], [DONE_BUTTON]])
                         else:
                             self.show_upload(state)
                     self._answer_callback(cq['id'], 'Updated')
@@ -5881,7 +5881,7 @@ class TelegramApprovalBot:
                     try:
                         state = wizard.answer(chat, user, text)
                         if state['stage'] == 'complete':
-                            self.show_navigation_panel(state['message_id'], 'Image saved. Review the set before use.', [[{'text': 'Review set', 'callback_data': f"review:{state['topic']}"}], [DONE_BUTTON]])
+                            self.show_navigation_panel(state['message_id'], 'Image saved. Review the set before use.', [[{'text': '🖼 Review the set', 'callback_data': f"review:t:{state['topic']}"}], [{'text': '← Topic pictures', 'callback_data': f"imagehelp:t:{state['topic']}"}], [DONE_BUTTON]])
                         else:
                             self.show_upload(state)
                     except ValueError as exc:
@@ -5899,7 +5899,7 @@ class TelegramApprovalBot:
                 ref, rights = parse_caption(image_caption.partition(' ')[2])
                 content = self.download_image(image_item)
                 topic_id = add_image(self.db, config.ASSETS_DIR, ref, rights, content, msg.get('from', {}).get('id'))
-                self._upload_reply(msg, f'🖼 Image saved for <code>{html.escape(topic_id)}</code>. The set needs human review.', buttons=[[{'text': 'Review set', 'callback_data': f'review:{ref}'}], [DONE_BUTTON]], record_alert=False, group="studio")
+                self._upload_reply(msg, f'🖼 Image saved for <code>{html.escape(topic_id)}</code>. The set needs human review.', buttons=[[{'text': 'Review set', 'callback_data': f'review:t:{topic_id}'}], [DONE_BUTTON]], record_alert=False, group="studio")
             except Exception as exc:
                 message = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
                 self._upload_reply(msg, f'⚠️ Image upload failed: {html.escape(message)}', buttons=[[DONE_BUTTON]], record_alert=False, group="studio")
@@ -6273,6 +6273,9 @@ class TelegramApprovalBot:
 
     def _run_command(self, command_handler: Callable[[str, str], str], command: str, args: str, target=None) -> None:
         if command in {"fetchimages", "mfetch", "filmfind"}:
+            if command == "fetchimages":   # typed or tapped, one topic is one job (TG-G4 review S2-2)
+                from .telegram_images import canonical_ref
+                args = canonical_ref(self.db, args.strip())
             if target:
                 self._run_panel_command(command_handler, command, args, target[0], False, target[2], late=True)
             else:
@@ -6311,6 +6314,10 @@ class TelegramApprovalBot:
         return came_from(trail, callback)
 
     def _run_panel_command(self, handler, action, target, message_id, is_media, revision, late=False):
+        if action == "fetchimages":   # the job is keyed by the topic, not by how it was named (TG-G4 review S2-2)
+            from .telegram_images import canonical_ref
+            target = canonical_ref(self.db, target)
+
         def work():
             panel = [self, self._current_panel(message_id), is_media, False, revision]
             token = _PANEL.set(panel)

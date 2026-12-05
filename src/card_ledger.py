@@ -12,7 +12,6 @@ where a recurring finding becomes a proposal.
 import html
 import json
 import logging
-import math
 import re
 from datetime import UTC, datetime, timezone
 from pathlib import Path
@@ -79,30 +78,24 @@ def _read_json(path: Path):
 
 
 def run_timing(timings: object) -> tuple[float | None, bool]:
-    """Seconds measured in the latest review session and whether any timing data was unreadable."""
-    if not isinstance(timings, list):
-        return None, True
-    session = []
-    unreadable = False
-    for row in timings:
-        try:
-            if not isinstance(row, dict) or not isinstance(row.get("stage"), str) or not row["stage"].strip():
-                raise ValueError
-            when = datetime.fromisoformat(row["at"])
-            stamp = (when if when.tzinfo else when.replace(tzinfo=UTC)).timestamp()
-            seconds = float(row["seconds"])
-            if isinstance(row["seconds"], bool) or not math.isfinite(seconds) or seconds < 0:
-                raise ValueError
-        except (KeyError, TypeError, ValueError, OverflowError, OSError):
-            unreadable = True
+    """Seconds measured in the latest review session and whether any timing data was unreadable (the rows as
+    stage_timer.stage_rows reads them for every reader; a row with no time cannot place its session)."""
+    from .stage_timer import stage_rows
+    rows, damaged = stage_rows(timings)
+    session: list[tuple[float, float, str]] = []
+    for row in rows:
+        if "at" not in row:
+            damaged += 1
             continue
-        if session and stamp - seconds - session[-1][0] > SESSION_GAP_SECONDS:
+        when = datetime.fromisoformat(row["at"])
+        stamp = (when if when.tzinfo else when.replace(tzinfo=UTC)).timestamp()
+        if session and stamp - row["seconds"] - session[-1][0] > SESSION_GAP_SECONDS:
             session.clear()
-        session.append((stamp, seconds, row["stage"]))
+        session.append((stamp, row["seconds"], row["stage"]))
     if not any(stage == "review_proxy" for _, _, stage in session):
-        return None, unreadable
+        return None, bool(damaged)
     stamps = [stamp for stamp, _, _ in session]
-    return max(stamps) - min(stamps) + session[0][1], unreadable
+    return max(stamps) - min(stamps) + session[0][1], bool(damaged)
 
 
 def run_seconds(timings: object) -> Optional[float]:

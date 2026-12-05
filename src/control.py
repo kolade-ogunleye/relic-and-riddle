@@ -23,7 +23,7 @@ import requests
 from .config import ASSETS_DIR, CLAUDE_MONTHLY_BUDGET_USD, MEDIA_MONTHLY_BUDGET_USD, HEALTHCHECK_PING_URL, MIN_SCENE_IMAGES, is_configured
 from .credits import CONTACT_SHEET, CREDITS_FILE, approve_set, drop_images, load_credits, save_credits, write_contact_sheet
 from .db import PipelineDatabase
-from . import config
+from . import anniversaries, config
 from .topic_store import serialized
 
 
@@ -1979,6 +1979,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     lines.append(queue_line(len(queued), ready))
     if next_t:
         lines.append(f"➡️ Next up: <b>{e(next_t['title'])}</b>")
+        lines += [line for line in (anniversaries.card_line(next_t),) if line]   # the anniversary calendar
     booked = db.list_scheduled_posts(("pending", "waiting", "posting"))   # QF-69b: an upload in flight still waits
     lines.append("🗓 Posting: " + e(next_slot_line(db, booked)))
     lines += ["", "<b>This month</b>", spend_summary(db).replace("💳 This month · ", "💳 ")]
@@ -2383,6 +2384,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         except Exception:
             pass
         topic_serial = {t["id"]: i for i, t in enumerate(topics, 1)}
+        day = anniversaries.today()
+
+        def _anniversary(topic: dict[str, Any]) -> str:   # the anniversary calendar's line, under the readiness
+            line = anniversaries.card_line(topic, day)
+            return f"\n    {line}" if line else ""
+
         lines = [f"📋 <b>Queue</b> · {len(queued)} queued", ""]
         limit = max(5, len(queued)) if show_all else 5  # /queue all: every topic on one page
         page = max(0, min(page, max(0, (len(queued)-2)//limit)))
@@ -2393,7 +2400,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             sn = topic_serial.get(next_t['id'], 1)
             p_badge = " [🚀 Priority #1]" if next_t.get("priority", 0) > 0 else ""
             r_badge = _readiness(next_t['id'])
-            lines.append(f"🎯 <b>Next:</b> {sn}. {html.escape(next_t['title'])}{p_badge}\n    <b>{r_badge}</b>\n")
+            lines.append(f"🎯 <b>Next:</b> {sn}. {html.escape(next_t['title'])}{p_badge}\n    <b>{r_badge}</b>"
+                         f"{_anniversary(next_t)}\n")
             if busy:  # Telegram has no disabled button: it says what is happening and opens the progress instead
                 buttons.append({"text": f"⏳ Rendering #{topic_serial.get(busy, sn)} · progress", "callback_data": "cprog:"})
             else:
@@ -2405,7 +2413,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     s = topic_serial.get(t['id'], '')
                     p_badge = " [🚀 Priority]" if t.get("priority", 0) > 0 else ""
                     rb = _readiness(t['id'])
-                    lines.append(f"  {s}. {html.escape(t['title'])}{p_badge}\n    <i>{rb}</i>")
+                    lines.append(f"  {s}. {html.escape(t['title'])}{p_badge}\n    <i>{rb}</i>{_anniversary(t)}")
                 if len(remaining) > limit:
                     lines.append(f"  <i>{len(remaining)} other topics · use the page buttons below</i>")
                 # Add bump button for the second item
@@ -2420,7 +2428,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             for t in queued[page*limit:(page+1)*limit]:
                 s = topic_serial.get(t['id'], '')
                 rb = _readiness(t['id'])
-                lines.append(f"  {s}. {html.escape(t['title'])}\n    <i>{rb}</i>")
+                lines.append(f"  {s}. {html.escape(t['title'])}\n    <i>{rb}</i>{_anniversary(t)}")
             if len(queued) > limit + 1:
                 lines.append(f"  <i>…and {len(queued) - (limit + 1)} more · <code>/queue all</code></i>")
         else:

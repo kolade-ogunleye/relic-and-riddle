@@ -170,7 +170,35 @@
         }
       ],
       "region_group": "Europe",
-      "sensitivity": []
+      "sensitivity": [],
+      "anniversaries": [
+        {
+          "event": "Antikythera mechanism: the discovery",
+          "month_day": "05-17",
+          "year": 1901,
+          "source": "https://www.wikidata.org/wiki/Q182324#P575",
+          "verified": false,
+          "how": "Wikidata only; no second source gives this date",
+          "conflict": "another source gives 17 May 1902: wikidata 1901 (https://www.wikidata.org/wiki/Q182324#P575); fact sheet 1902 (https://en.wikipedia.org/wiki/Antikythera_mechanism)",
+          "use": "reel",
+          "checked": [
+            "https://www.wikidata.org/wiki/Q182324#P575"
+          ]
+        },
+        {
+          "event": "A gear is noticed in an Antikythera fragment",
+          "month_day": "05-17",
+          "year": 1902,
+          "source": "https://en.wikipedia.org/wiki/Antikythera_mechanism",
+          "verified": false,
+          "how": "fact sheet marks stais-discovery-gear disputed",
+          "conflict": "another source gives 17 May 1901: wikidata 1901 (https://www.wikidata.org/wiki/Q182324#P575); fact sheet 1902 (https://en.wikipedia.org/wiki/Antikythera_mechanism)",
+          "use": "text",
+          "checked": [
+            "https://en.wikipedia.org/wiki/Antikythera_mechanism"
+          ]
+        }
+      ]
     },
     {
       "id": "gobekli_tepe_enclosure_d",
@@ -255,7 +283,23 @@
         }
       ],
       "region_group": "West Asia",
-      "sensitivity": []
+      "sensitivity": [],
+      "anniversaries": [
+        {
+          "event": "A newspaper prank starts a Damascus-blade quenching legend",
+          "month_day": "11-04",
+          "year": 1894,
+          "source": "https://en.wikipedia.org/wiki/Damascus_steel",
+          "verified": true,
+          "how": "fact sheet statement (damascus-13) cites https://en.wikipedia.org/wiki/Damascus_steel",
+          "conflict": "",
+          "use": "skip",
+          "checked": [
+            "https://en.wikipedia.org/wiki/Damascus_steel"
+          ],
+          "note": "the legend it debunks is about killing enslaved people: not an on-this-day post (curator, 2026-12-05)"
+        }
+      ]
     },
     {
       "id": "camp_century_nuclear_ice_city",
@@ -714,7 +758,22 @@
         }
       ],
       "region_group": "North America",
-      "sensitivity": []
+      "sensitivity": [],
+      "anniversaries": [
+        {
+          "event": "Voynich manuscript: art exhibition",
+          "month_day": "10-07",
+          "year": 1915,
+          "source": "https://www.wikidata.org/wiki/Q179492#P793>P580",
+          "verified": false,
+          "how": "Wikidata only; no second source gives this date",
+          "conflict": "",
+          "use": "text",
+          "checked": [
+            "https://www.wikidata.org/wiki/Q179492#P793>P580"
+          ]
+        }
+      ]
     },
     {
       "id": "odessa_catacombs",
@@ -756,6 +815,50 @@
       "region_group": "Europe",
       "sensitivity": [
         "Wartime shelter and deaths"
+      ],
+      "anniversaries": [
+        {
+          "event": "The Central Headquarters of the Partisan Movement is set up",
+          "month_day": "05-30",
+          "year": 1942,
+          "source": "https://en.wikipedia.org/wiki/Soviet_partisans",
+          "verified": true,
+          "how": "fact sheet statement (fact_11) cites https://en.wikipedia.org/wiki/Soviet_partisans",
+          "conflict": "",
+          "use": "text",
+          "checked": [
+            "https://en.wikipedia.org/wiki/Soviet_partisans"
+          ],
+          "note": "Soviet-wide partisan history: the post says how the catacombs' partisans fit, from the fact sheet"
+        },
+        {
+          "event": "A radio speech calls for partisan war behind enemy lines",
+          "month_day": "07-03",
+          "year": 1941,
+          "source": "https://en.wikipedia.org/wiki/Soviet_partisans",
+          "verified": true,
+          "how": "fact sheet statement (fact_10) cites https://en.wikipedia.org/wiki/Soviet_partisans",
+          "conflict": "",
+          "use": "text",
+          "checked": [
+            "https://en.wikipedia.org/wiki/Soviet_partisans"
+          ],
+          "note": "Soviet-wide partisan history: the post says how the catacombs' partisans fit, from the fact sheet"
+        },
+        {
+          "event": "Soviet directives order partisan units formed",
+          "month_day": "07-29",
+          "year": 1941,
+          "source": "https://en.wikipedia.org/wiki/Soviet_partisans",
+          "verified": true,
+          "how": "fact sheet statement (fact_9) cites https://en.wikipedia.org/wiki/Soviet_partisans",
+          "conflict": "",
+          "use": "text",
+          "checked": [
+            "https://en.wikipedia.org/wiki/Soviet_partisans"
+          ],
+          "note": "Soviet-wide partisan history: the post says how the catacombs' partisans fit, from the fact sheet"
+        }
       ]
     },
     {
@@ -838,6 +941,21 @@
       "region_group": "Europe",
       "sensitivity": [
         "Wartime looting"
+      ],
+      "anniversaries": [
+        {
+          "event": "The looted Amber Room reaches Königsberg",
+          "month_day": "10-14",
+          "year": 1941,
+          "source": "https://en.wikipedia.org/wiki/Amber_Room",
+          "verified": true,
+          "how": "fact sheet quote (amber-room-nazi-looting-1941) cites https://en.wikipedia.org/wiki/Amber_Room",
+          "conflict": "",
+          "use": "text",
+          "checked": [
+            "https://en.wikipedia.org/wiki/Amber_Room"
+          ]
+        }
       ]
     },
     {
@@ -922,6 +1040,23 @@
       "region_group": "North Asia",
       "sensitivity": [
         "Disaster and affected communities"
+      ],
+      "anniversaries": [
+        {
+          "event": "The Tunguska explosion over Central Siberia",
+          "month_day": "06-30",
+          "year": 1908,
+          "source": "https://en.wikipedia.org/wiki/Tunguska_event",
+          "verified": true,
+          "how": "fact sheet statement (tunguska-date-02) cites https://en.wikipedia.org/wiki/Tunguska_event; Wikidata P585 agrees",
+          "conflict": "",
+          "use": "reel",
+          "checked": [
+            "https://en.wikipedia.org/wiki/Tunguska_event",
+            "https://www.wikidata.org/wiki/Q125953#P575",
+            "https://www.wikidata.org/wiki/Q125953#P585"
+          ]
+        }
       ]
     },
     {
@@ -1006,6 +1141,21 @@
       "region_group": "Europe",
       "sensitivity": [
         "Deaths of identifiable people; avoid sensationalism"
+      ],
+      "anniversaries": [
+        {
+          "event": "Dyatlov Pass incident: the event",
+          "month_day": "02-02",
+          "year": 1959,
+          "source": "https://www.wikidata.org/wiki/Q814484#P585",
+          "verified": false,
+          "how": "Wikidata only; no second source gives this date",
+          "conflict": "the Wikipedia article gives the day as one of two (https://en.wikipedia.org/wiki/Dyatlov_Pass_incident)",
+          "use": "reel",
+          "checked": [
+            "https://www.wikidata.org/wiki/Q814484#P585"
+          ]
+        }
       ]
     },
     {
@@ -1602,7 +1752,22 @@
       "sensitivity": [
         "Living Indigenous and sacred heritage"
       ],
-      "hold": "Photo searches pending: QF-54a requires a recorded Wikidata answer for every curated image search, which needs a network step; the verified QID is in the QF-73 evidence"
+      "hold": "Photo searches pending: QF-54a requires a recorded Wikidata answer for every curated image search, which needs a network step; the verified QID is in the QF-73 evidence",
+      "anniversaries": [
+        {
+          "event": "Rapa Nui National Park: the founding",
+          "month_day": "01-16",
+          "year": 1935,
+          "source": "https://www.wikidata.org/wiki/Q1763364#P571",
+          "verified": false,
+          "how": "Wikidata only; no second source gives this date",
+          "conflict": "",
+          "use": "reel",
+          "checked": [
+            "https://www.wikidata.org/wiki/Q1763364#P571"
+          ]
+        }
+      ]
     }
   ]
 }

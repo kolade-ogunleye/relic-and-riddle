@@ -27,7 +27,8 @@ from typing import Any
 
 from . import config, url_guard
 
-EDITORIAL_KEYS = ("sources", "sensitivity", "region_group", "hold")
+# anniversaries: the anniversary calendar (src/anniversaries.py)
+EDITORIAL_KEYS = ("sources", "sensitivity", "region_group", "hold", "anniversaries")
 UNASSESSED = "Editorial sensitivity assessment pending"   # a topic nobody has assessed is treated as sensitive
 UNCLASSIFIED = "unclassified"
 VIRAL_TAG = "#reelsviral"
@@ -133,8 +134,8 @@ def intake_problems(topic: dict[str, Any]) -> list[str]:
 def lint_bank(bank: dict[str, Any]) -> list[str]:
     """Every problem of the committed bank (scripts/lint_topic_bank.py, CI): a topic without a source, a hook that
     fails QF-14's rule or drops a hedge its key facts keep, no concrete fact, no region group or sensitivity
-    assessment, the viral hashtag, a duplicate id, a region group above config.TOPIC_REGION_MAX_SHARE, or a wrong
-    total."""
+    assessment, the viral hashtag, a malformed anniversary, a duplicate id, a region group above
+    config.TOPIC_REGION_MAX_SHARE, or a wrong total."""
     from .script_engine import hook_problems
     topics = bank.get("topics") or []
     problems: list[str] = []
@@ -163,6 +164,13 @@ def lint_bank(bank: dict[str, Any]) -> list[str]:
             problems.append(f"{tid}: hold must be a reason")
         if any(str(tag).casefold() == VIRAL_TAG for tag in topic.get("hashtags") or []):
             problems.append(f"{tid}: remove the #ReelsViral hashtag")
+        dates = topic.get("anniversaries", [])
+        if not isinstance(dates, list):
+            problems.append(f"{tid}: anniversaries must be a list")
+        else:
+            from .anniversaries import record_problems
+            problems += [f"{tid}: anniversary {i + 1}: {p}" for i, record in enumerate(dates)
+                         for p in record_problems(record)]
     for region, count in sorted(regions.items()):
         if count > len(topics) * config.TOPIC_REGION_MAX_SHARE:
             problems.append(f"{region}: {count} of {len(topics)} topics exceeds "
@@ -239,8 +247,20 @@ def topic_problem(conn: Any, topic_id: str, at: Any = None, *, run_id: str = "",
 
 def next_safe_slot(db: Any, topic_id: str, now: datetime, taken_days: Any, *, run_id: str = "") -> datetime:
     """post_schedule.next_reel_slot, moved on day by day until the topic's spacing allows it. Raises
-    SensitiveSpacingError while another sensitive publication is unconfirmed (no day is safe until it is known)."""
-    from .post_schedule import next_reel_slot
+    SensitiveSpacingError while another sensitive publication is unconfirmed (no day is safe until it is known).
+    A topic whose own verified anniversary is today or within ANNIVERSARY_LEAD_MAX_DAYS books that day's slot when it
+    is free, still ahead and allowed by the spacing (the anniversary calendar); otherwise the first safe slot."""
+    from .anniversaries import booking_day
+    from .post_schedule import LEAD, next_reel_slot, reel_time
+    taken_days = set(taken_days)
+    topic = db.get_topic_by_id(topic_id) if topic_id and hasattr(db, "get_topic_by_id") else None
+    day = booking_day(topic, now)
+    if day and day not in taken_days and reel_time(day) >= now + LEAD:
+        problem = db.topic_problem(topic_id, reel_time(day), run_id=run_id, spacing_only=True)
+        if problem == UNCONFIRMED:
+            raise SensitiveSpacingError(problem)
+        if not problem:
+            return reel_time(day)
     cursor = now
     for _ in range(400):
         slot = next_reel_slot(cursor, taken_days)

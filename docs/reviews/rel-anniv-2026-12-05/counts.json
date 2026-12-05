@@ -1,0 +1,146 @@
+{
+ "topics": 39,
+ "with_qid": 39,
+ "wikidata_day_dates": 6,
+ "heritage_excluded": 8,
+ "julian_skipped": 0,
+ "per_topic": {
+  "antikythera_mechanism": {
+   "records": 2,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [
+    "05-17 1901: another source gives 17 May 1902: wikidata 1901 (https://www.wikidata.org/wiki/Q182324#P575); fact sheet 1902 (https://en.wikipedia.org/wiki/Antikythera_mechanism)",
+    "05-17 1902: another source gives 17 May 1901: wikidata 1901 (https://www.wikidata.org/wiki/Q182324#P575); fact sheet 1902 (https://en.wikipedia.org/wiki/Antikythera_mechanism)"
+   ],
+   "unverified": [],
+   "heritage_excluded": 0
+  },
+  "gobekli_tepe_enclosure_d": {
+   "records": 0,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [],
+   "heritage_excluded": 1
+  },
+  "damascus_steel_nanotubes": {
+   "records": 1,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [],
+   "heritage_excluded": 0
+  },
+  "flannan_isle_lighthouse_disappearance": {
+   "records": 0,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [],
+   "heritage_excluded": 1
+  },
+  "voynich_manuscript": {
+   "records": 1,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [
+    "10-07 1915: Wikidata only; no second source gives this date"
+   ],
+   "heritage_excluded": 0
+  },
+  "odessa_catacombs": {
+   "records": 3,
+   "verified": 3,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [],
+   "heritage_excluded": 0
+  },
+  "amber_room_heist": {
+   "records": 1,
+   "verified": 1,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [],
+   "heritage_excluded": 0
+  },
+  "tunguska_event_1908": {
+   "records": 1,
+   "verified": 1,
+   "reel": 1,
+   "conflicts": [],
+   "unverified": [],
+   "heritage_excluded": 0
+  },
+  "dyatlov_pass_incident": {
+   "records": 1,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [
+    "02-02 1959: the Wikipedia article gives the day as one of two (https://en.wikipedia.org/wiki/Dyatlov_Pass_incident)"
+   ],
+   "unverified": [],
+   "heritage_excluded": 0
+  },
+  "wieliczka_salt_mine": {
+   "records": 0,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [],
+   "heritage_excluded": 1
+  },
+  "great_wall_of_gorgan": {
+   "records": 0,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [],
+   "heritage_excluded": 1
+  },
+  "monte_alban": {
+   "records": 0,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [],
+   "heritage_excluded": 1
+  },
+  "palenque": {
+   "records": 0,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [],
+   "heritage_excluded": 1
+  },
+  "nan_madol": {
+   "records": 0,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [],
+   "heritage_excluded": 2
+  },
+  "rapa_nui": {
+   "records": 1,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [
+    "01-16 1935: Wikidata only; no second source gives this date"
+   ],
+   "heritage_excluded": 0
+  }
+ },
+ "records": 11,
+ "usable": 5,
+ "usable_reel": 1,
+ "usable_text_only": 4,
+ "conflicts": 3,
+ "unverified": 2,
+ "topics_with_usable": 3,
+ "usable_per_year_non_leap": 5
+}

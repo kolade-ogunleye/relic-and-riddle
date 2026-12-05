@@ -1,7 +1,7 @@
 """FX-MAPS2 (panel-10 pre-read F07, F08, F09 remainder): maps by construction.
 
-- A land part the frame's edge cuts is shown whole or not at all (edge_sliver): Kaliningrad's sliver on the Amber
-  9:16 locator, the Cape Verde islets on the Richat poster.
+- Land is never removed (round 3, lander ruling); a landmass the frame's edge cuts to a fragment carries no name
+  (edge_groups, box_on_shapes): the Cyprus third on Damascus 9:16, the Cape Verde islet on Richat 9:16.
 - A neighbour's name over its own country's inland water stands on its own ground (FINLAND over Saimaa was withheld
   on 9:16 as "23 of 25 points on its own ground" while 16:9 named it).
 - A route's stop name keeps its air from the legs with its held plate's whole reach (KHOLAT SYAKHL's plate touched the
@@ -19,19 +19,27 @@ def _rect(x0, y0, x1, y1):
     return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
 
 
-def test_a_small_part_the_frame_cuts_to_a_fragment_is_dropped():
+def _parts(rings, rect, touch=0.0):
+    return {m for g in graphics.edge_groups(rings, rect, touch) for m in g.parts}
+
+
+def _frag(ring, rect, touch=0.0):
+    return bool(_parts([ring], rect, touch))
+
+
+def test_a_small_part_the_frame_cuts_to_a_fragment_is_a_fragment():
     # an exclave whose tip shows at the frame's left edge (Kaliningrad on the Amber 9:16 locator): 20 x 90 px shown
-    assert graphics.edge_sliver(_rect(-120, 1300, 20, 1390), FRAME)
+    assert _frag(_rect(-120, 1300, 20, 1390), FRAME)
     # an islet chain cut by the edge, under half of it shown (Cape Verde on the Richat poster)
-    assert graphics.edge_sliver(_rect(-300, 100, 60, 190), FRAME)
+    assert _frag(_rect(-300, 100, 60, 190), FRAME)
 
 
-def test_a_part_shown_whole_mostly_or_a_continents_corner_stays():
-    assert not graphics.edge_sliver(_rect(100, 100, 150, 150), FRAME)            # inside the frame: whole
-    assert not graphics.edge_sliver(_rect(-10, 100, 160, 190), FRAME)            # cut, most of it shown
+def test_a_part_shown_whole_mostly_or_a_continents_corner_is_no_fragment():
+    assert not _frag(_rect(100, 100, 150, 150), FRAME)            # inside the frame: whole
+    assert not _frag(_rect(-10, 100, 160, 190), FRAME)            # cut, most of it shown
     # a large part's corner (a continent's) is never left out: that would draw a false coast
-    assert not graphics.edge_sliver(_rect(-2000, -2000, 30, 30), FRAME)
-    assert not graphics.edge_sliver(_rect(-500, 2000, 300, 2500), FRAME)          # off the frame: not drawn anyway
+    assert not _frag(_rect(-2000, -2000, 30, 30), FRAME)
+    assert not _frag(_rect(-500, 2000, 300, 2500), FRAME)          # off the frame: not drawn anyway
 
 
 def _lake_country():
@@ -97,20 +105,20 @@ def test_a_base_name_never_stands_over_its_own_lake():
     assert not graphics.box_on_holes(rings, (20, 120, 145, 146), pad=0)
 
 
-def test_a_mid_sized_islands_sliver_is_dropped_its_larger_share_kept():
+def test_a_mid_sized_islands_sliver_is_a_fragment_its_larger_share_not():
     # Cyprus on Damascus 9:16: a part ~3 % of the frame whole, 20 x 60 px of it shown at the edge
-    assert graphics.edge_sliver(_rect(-1000, 300, 20, 360), FRAME)
+    assert _frag(_rect(-1000, 300, 20, 360), FRAME)
     # under half of it shown: a fragment too (the Damascus 9:16 frame showed a third of Cyprus)
-    assert graphics.edge_sliver(_rect(-170, 360, 90, 570), FRAME)
+    assert _frag(_rect(-170, 360, 90, 570), FRAME)
     # most of it shown: kept, it reads as the island
-    assert not graphics.edge_sliver(_rect(-100, 360, 160, 570), FRAME)
+    assert not _frag(_rect(-100, 360, 160, 570), FRAME)
 
 
 def test_an_islet_whose_coast_ends_on_the_edge_counts_as_cut():
     # the Cape Verde islet on the Richat 9:16 frame: its ring's left end on x 0 (its coast stroke cut there)
     islet = _rect(0, 1030, 12, 1048)
-    assert not graphics.edge_sliver(islet, FRAME)                 # by its ring alone it is "inside"
-    assert graphics.edge_sliver(islet, FRAME, touch=graphics.EDGE_TOUCH_PX)
+    assert not _frag(islet, FRAME)                 # by its ring alone it is "inside"
+    assert _frag(islet, FRAME, touch=graphics.EDGE_TOUCH_PX)
 
 
 def test_an_island_of_several_parts_is_judged_as_one_landmass():
@@ -119,33 +127,23 @@ def test_an_island_of_several_parts_is_judged_as_one_landmass():
     cut_part = _rect(-400, 300, 20, 360)
     piece = _rect(20, 330, 60, 360)              # shares the cut part's edge at x 20
     far_islet = _rect(300, 300, 320, 320)        # another island, whole: kept
-    assert graphics.edge_fragments([cut_part, piece, far_islet], FRAME) == {0, 1}
+    assert _parts([cut_part, piece, far_islet], FRAME) == {0, 1}
     # a large landmass the edge cuts keeps every part, the cut one too
     mainland = _rect(-3000, -3000, 40, 3000)
-    assert graphics.edge_fragments([mainland, _rect(40, 100, 60, 120), None], FRAME) == set()
+    assert _parts([mainland, _rect(40, 100, 60, 120), None], FRAME) == set()
 
 
-def _views(n=10):
-    # a camera narrowing on the frame's centre: the opening view 3x the resting one
-    out = []
-    for i in range(n):
-        f = 3.0 - 2.0 * i / (n - 1)
-        out.append((540 - 540 * f, 960 - 960 * f, 540 + 540 * f, 960 + 960 * f))
-    return out
+
+def test_no_name_stands_on_a_fragment():
+    # round 3: the land is drawn; a name's place that meets a fragment's parts is refused
+    shapes = [g for gr in graphics.edge_groups([_rect(-400, 300, 20, 360)], FRAME) for g in gr.shapes]
+    assert shapes
+    assert graphics.box_on_shapes((0, 320, 80, 350), shapes)
+    assert not graphics.box_on_shapes((100, 320, 300, 350), shapes)
+    assert not graphics.box_on_shapes((0, 320, 80, 350), [])
 
 
-def test_a_landmass_whole_on_the_opening_frames_is_never_hidden_there():
-    # FX-MAPS2 round 2 (review R1: Cyprus, whole on the Damascus 9:16 opening, was sea there): an island the resting
-    # frame cuts to a fragment is hidden only on the frames that cut it so, shown on the others
-    views = _views()
-    island = graphics.geo.map_geometry.polygon([_rect(-300, 300, 60, 500)])
-    alpha = graphics.edge_hide_alpha([island], views, 2.0, 2)
-    assert alpha[0] == 0.0 and alpha[-1] == 1.0
-    whole_on = [i for i, r in enumerate(views) if r[0] <= -300 and r[1] <= 300]
-    assert whole_on and all(alpha[i] == 0.0 for i in whole_on)   # whole on screen: drawn, never sea
-
-
-def test_an_islet_cut_on_every_frame_is_hidden_on_every_frame():
-    views = [(0.0, 0.0, 1080.0, 1920.0)] * 5
-    islet = graphics.geo.map_geometry.polygon([_rect(-20, 1030, 12, 1048)])
-    assert graphics.edge_hide_alpha([islet], views, 2.0, 1) == [1.0] * 5
+def test_land_is_never_removed_from_a_map():
+    # round 3 (lander ruling): nothing that drops or hides land remains
+    for gone in ("edge_sliver", "edge_fragments", "edge_hide_alpha", "EDGE_HIDE_FADE"):
+        assert not hasattr(graphics, gone), gone

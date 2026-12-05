@@ -9,19 +9,18 @@ size.
 | --- | --- |
 | F08_amber_map_916_before_after.jpg | Amber 9:16 locator: FINLAND named (as on 16:9), ESTONIA tracked |
 | F08_amber_map_169_before_after.jpg | Amber 16:9 locator: the reference |
-| F08_damascus_map_916_before_after.jpg | Damascus 9:16: LEBANON off the site plate; the cut third of Cyprus gone whole |
-| F09_richat_map_916_before_after.jpg | Richat 9:16: the Cape Verde islet cut by the left edge gone; the whole islets stay |
+| F08_damascus_map_916_before_after.jpg | Damascus 9:16: LEBANON off the site plate; Cyprus drawn as cropped, unnamed |
+| F09_richat_map_916_before_after.jpg | Richat 9:16: land as base (the cut Cape Verde islet stays drawn, unnamed) |
 | F07_route_916_before_after.jpg, F07_route_169_before_after.jpg | Route: stop plates clear of the arc, RUSSIA clear of the plates, one treatment |
 
 ## Rules (src/graphics.py)
 
-1. A landmass is shown whole or not at all (`edge_fragments`, `edge_sliver`, `EDGE_*`). The parts within 1 px of
-   one another are one landmass (Cyprus is Cyprus, N. Cyprus's pieces and neutral ground). A landmass the frame's
-   edge cuts (or touches within `EDGE_TOUCH_PX`, where its coast stroke is cut) is left out when what shows is a
-   fragment: under 0.25 % of the frame, of a landmass no bigger than a quarter of the frame; or under half of a
-   landmass under 5 % of the frame. A larger landmass (a continent's) always stays, so no sea is drawn where land
-   is. Applied where the resting frame's ground is drawn (`relief_base`, on the resting view) and on the frame's
-   country tables and masks (`_view_polygons`, `view_masks`), so names and records see the same land.
+1. Land is never removed from a map, at rest or in travel (round 3, lander ruling: a landmass the frame's edge cuts
+   is honest cropping). A landmass (the parts within 1 px of one another) the frame's edge cuts to a fragment
+   (`edge_groups`, `landmass_fragment`, `EDGE_*`: under 0.25 % of the frame shown of a landmass up to a quarter of
+   it, or under half shown of a landmass under 5 % of it) carries no name: the base's names never meet it
+   (`box_on_shapes`, relief_base), the close-up's never stand on it (`fragment_parts`, close_neighbours), and a
+   country whose only ground in view is such a fragment is recorded as withheld (`fragment_only_names`).
 2. A neighbour's name over its own country's inland water stands on its own ground (`neighbour_name_fault`,
    `_outer_rings`); and a base name is never set over its country's own lakes, its measure's ring included
    (`box_on_holes`, in `relief_base`'s name loop).
@@ -47,8 +46,7 @@ distance transform.
 | Amber 9:16 ESTONIA | normal spacing beside tracked LATVIA | tracked |
 | Amber 9:16 Kaliningrad sliver | gold, 20 x 90 px at the left edge | unchanged, by the rule: it is the continent's landmass. Leaving it out drew sea (10, 15, 25) at (2, 1350) where land is |
 | Damascus 9:16 LEBANON to the site plate | 15 px | 32 px (token 24) |
-| Damascus 9:16 Cyprus | a third of the island at the left edge: 9,390 land px in x 0-200, y 200-420 | 0 (the island left out whole) |
-| Richat 9:16 Cape Verde | the islet whose ring ends on x 0: 12 rows lit on column 0 (y 950-1060) | 0 |
+| Damascus 9:16 Cyprus | a third of the island at the left edge, unnamed there | the same land (no pixel turned to sea on frames 0/30/45/179); CYPRUS recorded as withheld |
 | Route 9:16 stop plate to the arc | KHOLAT SYAKHL 2.2 px, CATHERINE PALACE 5.4 px | 32.0, 36.0 px |
 | Route 16:9 stop label to the arc | bare names beside the stops | 35.0, 37.0 px |
 | Route stop-name treatment | 9:16 held plates, 16:9 bare | held plates on both |
@@ -61,24 +59,36 @@ distance transform.
   overturn the ruling; a legend entry is a new design element. Left open.
 - A name whose tracked form finds no room still falls back to normal spacing (FINLAND on Amber 9:16, MOROCCO on
   Richat 9:16, the Damascus 9:16 neighbours): withholding it would cost the name. Left open.
-- Kaliningrad: see above (the brief's item is wrong on inspection: not an island fragment).
+- Kaliningrad, Cyprus, the Cape Verde islet: drawn as the frame crops them (round 3 ruling); only their names are
+  withheld on a fragment.
 
-## Round 2 (review R1: land turned to sea on the opening frames)
+## Round 2 and round 3
 
-The base is every frame of the travel, so a landmass left out because the resting view cuts it was sea on the
-opening frames too. The locator now draws the full base, plus a copy of the base without the landmasses the resting
-view cuts. On each frame, a landmass is hidden only where that frame's view cuts it to a fragment
-(`edge_hide_alpha`: 0 while it shows as more than a fragment, then fading to 1 over `EDGE_HIDE_FADE` 0.3 s). Its
-base names follow the same rule. Each hidden landmass and each of its names is recorded (`EDGE_RULE`). The route
-keeps the outright drop, because its view does not travel.
+Round 2 (review R1) hid the cut landmasses frame by frame. It was superseded by the round 3 lander ruling: land is
+never removed. The drop and hide machinery (the second base, the fade, the rest-view drop, the route's drop) is gone;
+only the fragment's name is withheld. Land turned to sea against the base tree (4426896d), on frames 0/30/45/179 of the
+same renderer: see HANDBACK-FX-MAPS2 Round 3 and the table below.
 
-Land turned to sea against the base tree (4426896d), on frames of the same render:
+Land turned to sea, final tree against the base tree (4426896d), same renderer and frames (px classified as sea in
+the after frame and not in the before, of the pixels that changed):
 
 | Case | f000 | f030 | f045 | f179 (rest) |
 | --- | --- | --- | --- | --- |
-| Damascus 9:16 | 0 px | 0 px | 0 px | 9,408 px (the cut third of Cyprus, hidden from 1.7 s, recorded) |
-| Greek fire 9:16 | 0 px | 0 px | 0 px | 608 px (the Cyprus and Greek-island slivers at the edges, hidden from 1.8 s / 2.0 s, recorded) |
-| Richat 9:16 | - | - | - | the Cape Verde islet cut at the left edge: 0 lit rows on column 0 (hidden from 2.1 s) |
+| Damascus 9:16 | 0 | 0 | 0 | 0 |
+| Greek fire 9:16 | 0 | 0 | 0 | 0 |
+| Richat 9:16 | 184 (the PORTUGAL name, see below) | 0 | 0 | 0 |
+| Amber 9:16 | 6 | 13 | 0 | 0 |
+| Amber 16:9 | 7 | 37 | 0 | 0 |
+| Route 9:16 | 0 | 23 | 23 | 23 |
+| Route 16:9 | 0 | 2 | 2 | 2 |
 
-Evidence: R1_damascus_916_frames_before_after.jpg and R1_greekfire_916_frames_before_after.jpg (frames 0, 30, 45
-and 179, before | after, half size).
+The non-zero counts are name pixels, not land, checked on crops. Richat f000: the opening-only PORTUGAL base name
+(dropped at rest in both trees, "made room for SENEGAL") is no longer set over its own reservoir (rule 2). The other
+counts come from moved or retracked names and the route's stop plates.
+
+Round-1 claims re-checked on the final tree:
+- Route plate to the arc: 32.0 / 36.0 px on 9:16 and 35.0 / 37.0 px on 16:9.
+- Amber 16:9: GULF OF FINLAND drawn.
+- Amber 9:16: 73 px from the round-1 final (FINLAND named, ESTONIA tracked); Amber 16:9: 179 px.
+- LEBANON to the plate: 32 px.
+- Cyprus: drawn as cropped (9,405 land px in x 0-200, y 200-420); CYPRUS recorded as withheld.

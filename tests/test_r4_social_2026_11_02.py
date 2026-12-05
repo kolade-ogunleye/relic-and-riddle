@@ -451,6 +451,10 @@ def test_one_passing_place_word_does_not_take_the_map(tmp_path) -> None:
     placed = [*drones[:2], {"heading": "THE PAMPA", "body": "Located on a dry plateau near the coast of Peru."},
               *drones[3:]]
     assert carousel_diagram(tmp_path / "b", placed, [poster]) == (2, poster)
+    plural = [*drones[:2], {"heading": "TWO COUNTRIES", "body": "Lines run over the borders of the coasts."},
+              *drones[3:]]
+    assert carousel_diagram(tmp_path / "p", plural, [poster]) == (2, poster)     # plurals are their words
+    assert multi_format._singular("countries", multi_format._DIAGRAM_WORDS["map"]) == "country"
     # a record kept under the older rule is decided again
     import json
     rec = tmp_path / "a" / multi_format.CAROUSEL_DIAGRAM
@@ -577,4 +581,3 @@ def test_the_share_line_does_not_end_a_line_on_an_article(tmp_path) -> None:
     lines = [p.text for p in lay.plates["share"]]
     assert " ".join(lines) == share and not any(multi_format.dangles(x) for x in lines[:-1]), lines
     assert not lay.problems()
-

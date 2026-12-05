@@ -53,3 +53,57 @@ def test_ground_without_a_mark_and_a_caption_set_into_the_picture_are_left():
 
 def test_the_corner_mark_detector_is_one_of_the_hero_window_detectors():
     assert hero_window.corner_marks in hero_window.DETECTORS
+
+
+# ---- round 2 (review of 2026-12-04: M1-M3 and the clean() memo)
+
+def _text(im, xy, text, fill, px=54):
+    font = typography.get_font(brand.TEXT_FONT, px, weight=500)
+    ImageDraw.Draw(im).text(xy, text, font=font, fill=fill)
+    return im
+
+
+def test_a_glyph_run_clipped_by_the_frame_is_content_not_a_mark():
+    """M1: roof tiles, pickets, a mirror frame running off the picture's edge read as a glyph run; a run nearer the
+    frame than MARK_FRAME_MIN of its glyph height is no mark (Amber 15, Wieliczka 20, Aswan 14 ...)."""
+    im = _terrain()
+    font = typography.get_font(brand.TEXT_FONT, 54, weight=500)
+    _x0, y0, _x1, _y1 = ImageDraw.Draw(im).textbbox((0, 0), "sentinelhub", font=font)
+    _text(im, (40, -y0 - 6), "sentinelhub", (235, 235, 230))       # its tops cut by the top edge
+    assert hero_window.corner_marks(im) == []
+    assert hero_window.corner_marks(_logo(_terrain())[0])         # a logo set off the frame still is one
+
+
+def test_a_faint_glyph_run_is_texture_not_printed_ink():
+    """M2: paper grain or worn texture is not printed ink: under MARK_CONTRAST_MIN levels the run is no mark."""
+    ground = Image.new("RGB", (3000, 1800), (120, 112, 100))
+    faint = _text(ground.copy(), (40, 1700), "sentinelhub", (160, 152, 140))      # 40 levels over the ground
+    assert hero_window.corner_marks(faint) == []
+    strong = _text(ground.copy(), (40, 1700), "sentinelhub", (235, 235, 230))
+    assert hero_window.corner_marks(strong)
+
+
+def test_the_mark_cut_is_taken_once_from_the_files_own_corners():
+    """M3: a band whose cut exposes another glyph run on the new edge is not followed by a second cut; the mark cut
+    per edge stays within MARK_CUT_MAX of the original height."""
+    im, top, _bottom = _logo(_terrain())                          # logo 1 at the foot
+    _text(im, (30, 1600), "copernicusdata", (235, 235, 230))      # logo 2 just past MARK_EDGE of the file's foot
+    h = im.size[1]
+    first = hero_window.corner_marks(im)
+    assert first and first[0][1] > 1640                           # only the foot's logo in the file's corners
+    hero_window._clean_memo.clear()
+    _x0, y0, _x1, y1 = hero_window.clean(im)[1]
+    assert y1 >= first[0][1] and h - y1 <= hero_window.MARK_CUT_MAX * h
+
+
+def test_clean_is_kept_per_picture_and_keyed_by_its_pixels(monkeypatch):
+    im, _t, _b = _logo(_terrain())
+    hero_window._clean_memo.clear()
+    first = hero_window.clean(im)
+    calls = []
+    monkeypatch.setattr(hero_window, "forbidden", lambda *a, **k: calls.append(1) or [])
+    again = hero_window.clean(im.copy())                           # same pixels: no detector runs again
+    assert not calls and again[1] == first[1] and again[0].size == first[0].size
+    other = _terrain(seed=11)
+    hero_window.clean(other)                                       # other pixels: detected afresh
+    assert calls

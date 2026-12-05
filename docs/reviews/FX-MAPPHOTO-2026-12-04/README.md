@@ -63,7 +63,17 @@ Evidence: `S9_amber_grid_tile_before_after.jpg`, `S9_wieliczka_grid_tile_before_
 
 The first F09 build (masthead forced onto the INK band, larger head room, downward placement, a fallback that raised
 the foot over seam-crossing labels) was rejected in review: it cut the subject country at both ends and ghosted
-SENEGAL and MALI under the foot on both copies. It is reverted; see "Round 2" below.
+SENEGAL and MALI under the foot on both copies. It is reverted.
+
+Round 2 redo, to the review's spec (F1 names under the foot withheld from their glyph masks, never ghosted; F2 the
+foot fixed at the stack's clearance and the subject country whole above the fade where a cut allows; F3 Instagram's
+place clears the scrim's reach, else the masthead stands on the INK band; Facebook keeps its own head room), drawn on
+Richat slide 2 through the board runner (production's deck entry): no cut cleared the labels on either tree (both
+fall back). Against base: Instagram's plate ink 204 -> 255 (gain), but the band took the map's top (Mauritania's north
+cut) and SENEGAL, legible above the fade at base, was withheld; Facebook gained nothing and lost SENEGAL too. Not a
+clear improvement on both copies, so the redo was NOT landed; F09 stays at base. The attempt's diff and renders are
+kept in the builder's scratch (named in the hand-back), not in the tree.
+
 
 ## S10: the locator map on a slide whose copy is not about place
 

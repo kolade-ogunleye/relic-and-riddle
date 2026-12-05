@@ -4801,15 +4801,26 @@ def diagram_poster(output_dir: Path, graphics: list[Path] | None = None) -> tupl
     return (kind, posters[kind]) if kind else None
 
 
+def _singular(word: str, words) -> str:
+    """`word` as it stands in `words`, its plural taken as the word ("countries" -> "country"), else ""."""
+    for w in (word, word[:-3] + "y" if word.endswith("ies") else "", word[:-1] if word.endswith("s") else ""):
+        if w and w in words:
+            return w
+    return ""
+
+
 def carousel_diagram(output_dir: Path, cards: list[dict[str, Any]],
                      graphics: list[Path] | None = None) -> tuple[int, Path] | None:
     """(slide index, poster) for the carousel's one diagram slide, or None: the run's explanatory graphic on
     whichever of DIAGRAM_SLIDES says most about what it draws (else the first). The locator map (MAP_KIND, the
-    fallback drawing) goes only on a slide whose words are about place (_DIAGRAM_WORDS["map"]: "visible from
-    space ... desert landmark"), on any content slide (slide 2 included: the place is often said first), the one
-    that says most, DIAGRAM_SLIDES first on a tie; with no such slide the deck has no drawn slide (round 4 review,
-    2026-11-02: the map replaced the photo of a myth-bust about the crater theory). Decided once per run and kept
-    in CAROUSEL_DIAGRAM, so the Instagram and Facebook copies, drawn at once, show it on the same slide."""
+    fallback drawing) goes only on a slide whose words are about place: its _DIAGRAM_WORDS["map"] words (plurals as
+    the word) reach MAP_SAYS_MIN, a word of MAP_PLACE_WORDS counting MAP_PLACE_WEIGHT and the others one ("visible
+    from space ... desert landmark" reaches it; "geoglyphs across the plateau" alone does not), on any content slide
+    (slide 2 included: the place is often said first), the one that says most, DIAGRAM_SLIDES first on a tie; with
+    no such slide the deck has no drawn slide (round 4 review, 2026-11-02: the map replaced the photo of a myth-bust
+    about the crater theory). Decided once per run and kept in CAROUSEL_DIAGRAM, so the Instagram and Facebook
+    copies, drawn at once, show it on the same slide.
+    """
     output_dir = Path(output_dir)
     record = output_dir / CAROUSEL_DIAGRAM
     key = [f"{c.get('heading', '')}|{c.get('body', '')}" for c in cards]
@@ -4830,8 +4841,9 @@ def carousel_diagram(output_dir: Path, cards: list[dict[str, Any]],
 
             def says(i):
                 text = re.findall(r"[a-z]+", f"{cards[i].get('heading', '')} {cards[i].get('body', '')}".lower())
-                if kind == MAP_KIND:
-                    return sum(MAP_PLACE_WEIGHT if w in MAP_PLACE_WORDS else 1 for w in text if w in words)
+                if kind == MAP_KIND:   # a plural is its word ("countries", "borders", "coasts", "maps")
+                    text = [w for w in (_singular(w, words) for w in text) if w]
+                    return sum(MAP_PLACE_WEIGHT if w in MAP_PLACE_WORDS else 1 for w in text)
                 return sum(w in words for w in text)
             if kind == MAP_KIND:
                 slots = [i for i in range(1, len(cards) - 1) if says(i) >= MAP_SAYS_MIN]

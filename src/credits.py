@@ -1433,7 +1433,15 @@ def pool_record(path) -> Any:
     return with_shipped_attribution(data, path) if isinstance(data, dict) else data
 
 
-POOL_BUSY = "Photos of this topic are being fetched or screened right now; nothing was changed. Try again shortly."
+# What a refused edit says (TG-G3 review R4): what is happening, that nothing changed and what to do next. A copied
+# Drop or Keep is stale once the fetch adds photos, so it never says "try again".
+POOL_BUSY = ("A photo fetch or check for this topic is running (it can take a few minutes). Nothing was changed. "
+             "When it finishes the sheet is renumbered: open the set again and copy a new command.")
+POOL_BUSY_APPROVE = ("A photo fetch or check for this topic is running (it can take a few minutes). Nothing was "
+                     "approved. When it finishes, open the set again: it may hold new photos to look at first.")
+UNDO_QUEUED = ("A photo fetch or check for this topic is running. Your Undo is kept and runs as soon as it finishes; "
+               "you are told here when it is done.")
+STALE_APPROVAL = "Images changed since this review. Open its photo set again (/photos N review); nothing was approved."
 
 
 class PoolBusy(ValueError):
@@ -1630,9 +1638,15 @@ def unreadable_tiles(topic_dir: Path, images: list[dict[str, Any]]) -> list[tupl
     return bad
 
 
-def approve_set(topic_dir: Path, min_images: int) -> str:
-    """Marks a fetched set reviewed. Raises ValueError if it can't be."""
+def approve_set(topic_dir: Path, min_images: int, digest: str | None = None) -> str:
+    """Marks a fetched set reviewed. Raises ValueError if it can't be. With `digest` (the reviewed sheet's
+    review_digest) it approves only that set, compared under the pool lock: a fetch that finished while the tap
+    waited for the lock added photos the operator never saw (TG-G3 review R2). Raises StalePhotoSelection then."""
     with pool_lock(topic_dir):
+        if digest is not None:
+            from .telegram_images import review_digest
+            if review_digest(topic_dir) != digest:
+                raise StalePhotoSelection(STALE_APPROVAL)
         return _approve_set(topic_dir, min_images)
 
 
@@ -1725,7 +1739,26 @@ def _drop_receipt(topic_dir: Path, revision: str) -> dict | None:
             receipt = json.loads(saved.read("receipt.json"))
     except (OSError, KeyError, ValueError, zipfile.BadZipFile):
         return None
-    return receipt if time.time() < receipt.get("until", 0) else None
+    return receipt if time.time() < receipt.get("until", 0) or _undo_requested(topic_dir, revision) else None
+
+
+def _undo_marker(topic_dir: Path, revision: str) -> Path:
+    return Path(topic_dir) / f".photo-drop-{revision}.undo"
+
+
+def _undo_requested(topic_dir: Path, revision: str) -> bool:
+    """Whether this Drop's Undo was asked for inside its window while the set was busy: it is honoured late."""
+    return _undo_marker(topic_dir, revision).is_file()
+
+
+def request_photo_undo(topic_dir: Path, revision: str) -> bool:
+    """Record an Undo tapped inside its window while another writer held the set (TG-G3 review R4: the Undo lapsed
+    behind a long fetch). The drop's archive is then kept past its window until the Undo runs. False when the
+    window had already ended."""
+    if not _drop_receipt(topic_dir, revision):
+        return False
+    _undo_marker(topic_dir, revision).write_text(str(time.time()), encoding="utf-8")
+    return True
 
 
 def available_photo_drops(topic_dir: Path) -> list[str]:
@@ -1770,7 +1803,8 @@ def _drop_images(topic_dir: Path, numbers: list[int], revision: str) -> str:
 
     for old in topic_dir.glob(".photo-drop-*.zip"):
         if (re.fullmatch(r"\.photo-drop-[0-9a-f]{32}\.zip", old.name)
-                and old.stat().st_mtime <= now - PHOTO_UNDO_MINUTES * 60):
+                and old.stat().st_mtime <= now - PHOTO_UNDO_MINUTES * 60
+                and not old.with_suffix(".undo").is_file()):   # an Undo asked for in time is still owed
             old.unlink()
     archive = topic_dir / f".photo-drop-{revision}.zip"
     staged = archive.with_suffix(".tmp")
@@ -1816,8 +1850,8 @@ def _restored_place(images: list, order: list | None, row: dict, index: int) -> 
     return 0
 
 
-def undo_photo_drop(topic_dir: Path, revision: str) -> str:
-    with pool_lock(topic_dir):
+def undo_photo_drop(topic_dir: Path, revision: str, wait: float = 5) -> str:
+    with pool_lock(topic_dir, wait=wait):
         return _undo_photo_drop(topic_dir, revision)
 
 
@@ -1830,7 +1864,7 @@ def _undo_photo_drop(topic_dir: Path, revision: str) -> str:
         return "This drop has already been undone or is unavailable."
     with zipfile.ZipFile(archive) as saved, ExitStack() as rollback:
         receipt = json.loads(saved.read("receipt.json"))
-        if time.time() >= receipt["until"]:
+        if time.time() >= receipt["until"] and not _undo_requested(topic_dir, revision):
             return "The Undo window for this drop has ended."
         still_reviewed = receipt["reviewed"] and _pool_fingerprint(topic_dir, credits) == receipt["remaining"]
         active = {topic_dir / row["file"] for row in credits["images"] if row.get("file")}
@@ -1858,6 +1892,7 @@ def _undo_photo_drop(topic_dir: Path, revision: str) -> str:
         save_credits(topic_dir, credits)
         rollback.pop_all()
     archive.unlink()
+    _undo_marker(topic_dir, revision).unlink(missing_ok=True)
     count = len(receipt["removed"])
     return (f"Restored {count} photo{'s' if count != 1 else ''} to the set."
             + _refresh_photo_sheet(topic_dir, _present_images(topic_dir, credits["images"])))

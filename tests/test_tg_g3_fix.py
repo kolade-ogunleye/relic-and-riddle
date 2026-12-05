@@ -471,7 +471,8 @@ def test_a_drop_tapped_during_a_background_fetch_is_refused_not_saved_over(pictu
     fetch._fetch_pass({"id": "01_topic", "title": "Topic 1"}, {}, False, 9, directory.parent)
     record = [r["file"] for r in credits.load_credits(directory, include_missing=True)["images"]]
     assert sorted(record) == sorted(p.name for p in directory.glob("tile-*.png"))   # every row has its file
-    assert "being fetched" in replies[0][0] and (directory / "tile-2.png").is_file()
+    assert "photo fetch or check for this topic is running" in replies[0][0] and "open the set again" in replies[0][0]
+    assert (directory / "tile-2.png").is_file()
     monkeypatch.setattr(photo_pool, "refresh", refresh)
     assert "Removed 1 photo" in chat.type(handler, _copied(pictures) + "2")[0]   # after the fetch, it applies
 
@@ -645,3 +646,318 @@ def test_an_old_music_card_answers_with_the_current_card_ready_to_decide(track, 
     assert not music.load_library(False)[0].get("reviewed")
     assert "Kept “Quiet Strings”" in music_tap(buttons["✅ Keep Track"])[0]
     assert music.load_library(False)[0]["reviewed"] is True and path.is_file()
+
+
+# ---------------------------------------------------------------------------------------------------- round 3
+def _hold(directory, tmp_path, seconds, add_after=None):
+    """Another process (a fetch) holds the pool's writer lock; returns it once it does."""
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+    flag = tmp_path / f"held-{time.time_ns()}"
+    args = [sys.executable, str(Path(__file__).with_name("pool_holder.py")), str(Path(__file__).resolve().parents[1]),
+            str(directory), str(flag), str(seconds)] + ([str(add_after)] if add_after is not None else [])
+    proc = subprocess.Popen(args)
+    deadline = time.time() + 30
+    while not flag.exists() and time.time() < deadline:
+        time.sleep(0.05)
+    assert flag.exists(), "the holder never got the lock"
+    return proc
+
+
+def _release(proc):
+    proc.kill()
+    proc.wait()
+
+
+def test_putting_a_photo_upright_never_undoes_a_drop_made_while_it_downloaded(pictures, db, monkeypatch):
+    """R1: put_upright (every run start) read the record, downloaded, and wrote the whole record back: a Drop made
+    during the download came back as a row without its file, and its Undo was lost."""
+    from src import commons, photo_orientation
+    directory, handler, _ = pictures
+    data = credits.load_credits(directory)
+    for row in data["images"]:
+        if row["file"] == "tile-5.png":
+            row.update(width=36, height=48, download_url="https://example.org/upright.jpg")   # stored turned over
+    credits.save_credits(directory, data)
+    chat = Chat(db, monkeypatch)
+    command = _copied(pictures) + _tile_number(pictures, "tile-3.png")
+    receipts = []
+
+    def download(url, dest, *a, **k):
+        receipts.append(chat.type(handler, command))     # the operator drops tile 3 while the photo downloads
+        Image.new("RGB", (36, 48), (1, 1, 1)).save(dest)
+        return 36, 48
+
+    monkeypatch.setattr(commons, "download_jpeg", download)
+    done, still = photo_orientation.put_upright(directory)
+    record = credits.load_credits(directory, include_missing=True)["images"]
+    assert "Removed 1 photo" in receipts[0][0] and not still and "fetched again upright" in done[0]
+    assert not [r["file"] for r in record if not (directory / r["file"]).exists()]   # no row without its file
+    assert "tile-5.png" in [r["file"] for r in record] and "tile-3.png" not in [r["file"] for r in record]
+    assert "Restored 1 photo" in chat.tap(handler, button(receipts[0], "Undo drop")["callback_data"])[0]
+
+
+def test_approve_never_approves_photos_a_fetch_added_while_the_tap_waited(pictures, db, monkeypatch, tmp_path):
+    """R2: the sheet's digest was compared before approve_set waited for the lock; a fetch that finished during the
+    wait was approved unseen."""
+    directory, handler, _ = pictures
+    chat = Chat(db, monkeypatch)
+    approve = _sheet_button(pictures, "✅ Approve")["callback_data"]
+    proc = _hold(directory, tmp_path, 2.0, add_after=0.5)    # adds a photo at 0.5 s, releases at 2 s
+    reply = chat.tap(handler, approve)
+    proc.wait()
+    data = credits.load_credits(directory, include_missing=True)
+    assert "Images changed since this review" in reply[0] and not data.get("reviewed")
+    assert "fetched-new.png" in [r["file"] for r in data["images"]]
+    assert any(b["text"] == "← Topic pictures" for row in reply[1] for b in row)
+
+
+def test_a_busy_approve_says_so_and_keeps_its_way_back(pictures, db, monkeypatch, tmp_path):
+    """R7: a busy Approve lost "← Topic pictures"; R4: it says what happens, not "try again shortly"."""
+    directory, handler, _ = pictures
+    chat = Chat(db, monkeypatch)
+    approve = _sheet_button(pictures, "✅ Approve")["callback_data"]
+    proc = _hold(directory, tmp_path, 60)
+    try:
+        reply = chat.tap(handler, approve)
+    finally:
+        _release(proc)
+    assert "Nothing was approved" in reply[0] and "try again" not in reply[0].lower()
+    assert any(b["text"] == "← Topic pictures" for row in reply[1] for b in row)
+    assert not credits.load_credits(directory).get("reviewed")
+
+
+def test_a_run_passes_over_a_topic_whose_photos_are_being_fetched(pictures, monkeypatch, tmp_path):
+    """R3: PoolBusy escaped ensure_pool and failed the scheduled run's topic selection; a fetch that did not run
+    was recorded as made."""
+    import importlib
+
+    from src import asset_pipeline
+    ap = importlib.reload(asset_pipeline)   # the conftest stubs ensure_pool
+    directory, _, _ = pictures
+    for f in directory.glob("tile-*"):
+        f.unlink()
+    credits.save_credits(directory, {"reviewed": False, "images": []})   # a short automatic pool
+    monkeypatch.setattr(ap.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=1, stderr="busy"))
+    monkeypatch.setattr(image_review, "review_pool", lambda *a, **k: {"status": "held", "kept": 0})
+    skipped = []
+    proc = _hold(directory, tmp_path, 60)
+    try:
+        assert ap.first_ready([{"id": "01_topic", "title": "Topic 1"}], directory.parent, skipped) is None
+    finally:
+        _release(proc)
+    assert "being fetched or checked" in skipped[0][1]
+    assert not credits.load_credits(directory).get("pool_fetched_at")   # the failed fetch is not recorded
+
+
+def test_an_undo_tapped_during_a_fetch_is_kept_and_runs_when_it_ends(pictures, db, monkeypatch, tmp_path):
+    """R4: the busy Undo was refused, and behind a fetch longer than its window the drop became permanent."""
+    import time
+    directory, _, _ = pictures
+    said = []
+    handler = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path,
+                                   send_photo=lambda *a, **k: True, send_message=lambda text, b=None: said.append(text))
+    chat = Chat(db, monkeypatch)
+    receipt = chat.type(handler, _copied(pictures) + "2")
+    undo = button(receipt, "Undo drop")["callback_data"]
+    proc = _hold(directory, tmp_path, 60)
+    try:
+        kept = chat.tap(handler, undo)
+        assert "Your Undo is kept" in kept[0] and not (directory / "tile-2.png").exists()
+    finally:
+        _release(proc)
+    deadline = time.time() + 90
+    while not said and time.time() < deadline:
+        time.sleep(0.2)
+    assert said and "Restored 1 photo" in said[0]
+    assert (directory / "tile-2.png").is_file()
+
+
+def test_an_undo_kept_inside_its_window_is_honoured_after_the_window(pictures, db, monkeypatch, tmp_path):
+    """R4: a kept Undo survives its window (e.g. the bot restarted before running it): the next tap restores."""
+    import time
+
+    from src import control
+    directory, handler, _ = pictures
+    chat = Chat(db, monkeypatch)
+    receipt = chat.type(handler, _copied(pictures) + "2")
+    undo = button(receipt, "Undo drop")["callback_data"]
+    real_undo = control.undo_photo_drop
+    # the background run of the kept Undo never happens here (as if the bot restarted first)
+    monkeypatch.setattr(control, "undo_photo_drop",
+                        lambda d, rev, wait=5: "not run" if wait == 60 else real_undo(d, rev))
+    proc = _hold(directory, tmp_path, 60)
+    try:
+        assert "Your Undo is kept" in chat.tap(handler, undo)[0]
+    finally:
+        _release(proc)
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() + 11 * 60)   # the fetch outlasted the window
+    assert "Restored 1 photo" in chat.tap(handler, undo)[0]
+    assert (directory / "tile-2.png").is_file()
+
+
+def test_busy_drop_and_keep_say_what_happens(pictures, db, monkeypatch, tmp_path):
+    """R4: a copied Drop or Keep is stale once the fetch adds photos: the refusal says to copy a new command."""
+    directory, handler, _ = pictures
+    chat = Chat(db, monkeypatch)
+    drop, keep = _copied(pictures) + "2", _copied(pictures, "keep") + "3"
+    proc = _hold(directory, tmp_path, 60)
+    try:
+        replies = [chat.type(handler, drop), chat.type(handler, keep)]
+    finally:
+        _release(proc)
+    for reply in replies:
+        assert "Nothing was changed" in reply[0] and "copy a new command" in reply[0]
+        assert "try again" not in reply[0].lower()
+        assert any(b["text"] == "Open current set" for row in reply[1] for b in row)
+    assert (directory / "tile-2.png").is_file()
+    assert not any(r.get("operator_keep") for r in credits.load_credits(directory)["images"])
+
+
+def test_a_redrawn_cover_is_uploaded_again_not_reused_from_an_older_upload(db, monkeypatch, tmp_path):
+    """R5: the S3 reuse sent an older cached file id for a key that names a slot, not the bytes."""
+    from src.credits import sha256_file
+    chat = Chat(db, monkeypatch)
+    uploads = []
+    post = __import__("src.telegram_bot", fromlist=["_post"])._post
+
+    def counting(url, **kwargs):
+        if url.endswith("editMessageMedia"):
+            uploads.append((json.loads(kwargs["data"]["media"])["media"], bool(kwargs.get("files"))))
+        return post(url, **kwargs)
+
+    monkeypatch.setattr("src.telegram_bot._post", counting)
+    cover = tmp_path / "cover_a.jpg"
+    Image.new("RGB", (40, 30), (9, 9, 9)).save(cover)
+    db.set_cached_telegram_media("cover:run_x:a", "OLD-FILE-ID")
+    Image.new("RGB", (40, 30), (250, 0, 0)).save(cover)       # the cover was redrawn under the same slot
+    chat.bot.edit_message_media(5, cover, "Cover", [[]], "cover:run_x:a")
+    assert uploads[-1] == ("attach://photo_file", True)
+    keyed = f"cover:run_x:a:{sha256_file(cover)}"            # a content key: the same bytes are reused
+    db.set_cached_telegram_media(keyed, "SAME-BYTES-ID")
+    chat.bot.edit_message_media(5, cover, "Cover", [[]], keyed)
+    assert uploads[-1] == ("SAME-BYTES-ID", False)
+
+
+def test_an_upload_refused_as_busy_leaves_no_file(pictures, db, monkeypatch, tmp_path):
+    """R6: the caption upload refused as busy left telegram_<id>.jpg in the pool with no record."""
+    import io
+
+    from src import config
+    directory, handler, _ = pictures
+    monkeypatch.setattr(config, "ASSETS_DIR", directory.parent)
+    chat = Chat(db, monkeypatch)
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 48), (5, 200, 5)).save(buf, "JPEG")
+    chat.bot.download_image = lambda item: buf.getvalue()
+    before = {p.name for p in directory.iterdir() if p.is_file()}
+    caption = ("/photos 1 | source: https://example.org/p | licence: CC BY 4.0 | "
+               "licence_url: https://creativecommons.org/licenses/by/4.0/ | author: Someone")
+    proc = _hold(directory, tmp_path, 60)
+    try:
+        chat.update += 1
+        chat.bot._process_update({"update_id": chat.update, "message": {
+            "from": {"id": 11}, "chat": {"id": 11}, "message_id": chat.update, "caption": caption,
+            "photo": [{"file_id": "p1", "file_size": 1000}]}}, handler)
+        chat.bot.drain()
+    finally:
+        _release(proc)
+    assert "Nothing was saved" in chat.cards[-1][0]
+    assert {p.name for p in directory.iterdir() if p.is_file()} - before == set()
+
+
+def test_film_undo_buttons_tell_similar_titles_apart(db, tmp_path, monkeypatch):
+    """R8: titles were cut to 12 characters, so two "Panorama of…" drops showed the same Undo button."""
+    pending, chat, handler = _films(db, tmp_path, monkeypatch, "01_A", "02_B")
+    for name, title in (("01_A", "Panorama of Rome 1920"), ("02_B", "Panorama of Rome 1935")):
+        record = json.loads((pending / f"{name}.json").read_text(encoding="utf-8"))
+        (pending / f"{name}.json").write_text(json.dumps({**record, "title": title}), encoding="utf-8")
+    for _ in range(2):
+        chat.type(handler, button(chat.type(handler, "/footage 1"), "Copy Drop 1")["copy_text"]["text"])
+    sheet = chat.type(handler, "/footage 1")
+    labels = [b["text"] for row in sheet[1] for b in row if b["text"].startswith("↩️ Undo")]
+    assert len(labels) == 2 and len(set(labels)) == 2 and all(len(label) <= 28 for label in labels)
+    assert {label[-4:] for label in labels} == {"1920", "1935"}
+
+
+def test_the_photo_undo_button_fits_telegram_at_the_longest_topic_reference(tmp_path, monkeypatch):
+    """The Undo callback was exactly 64 bytes with a 21-character topic reference; it is now under the limit."""
+    from src.db import PipelineDatabase
+    long_id = "a_topic_with_a_long_identifier_for_its_reference"
+    bank = tmp_path / "bank.json"
+    bank.write_text(json.dumps({"topics": [{"id": long_id, "title": "Long", "hook": "h",
+                                            "location": {"name": "X", "country": "Y"}}]}), encoding="utf-8")
+    db = PipelineDatabase(db_path=tmp_path / "long.db", topic_bank_file=bank)
+    assets = tmp_path / "assets"
+    directory = assets / long_id
+    directory.mkdir(parents=True)
+    rows = []
+    for i in range(6):
+        Image.new("RGB", (48, 36), (i * 30, 30, 90)).save(directory / f"tile-{i + 1}.png")
+        rows.append({"file": f"tile-{i + 1}.png", "title": f"Tile {i + 1}", "license": "CC BY 4.0",
+                     "source_url": f"https://example.org/l/{i}", "artist": "Archive"})
+    credits.save_credits(directory, {"reviewed": False, "images": rows})
+    sent = []
+    handler = make_command_handler(db, lambda: None, lambda: "", assets_dir=assets,
+                                   send_photo=lambda path, caption, buttons, **k: sent.append(buttons) or True)
+    chat = Chat(db, monkeypatch)
+    chat.type(handler, "/photos 1 review")
+    drop = next(b["copy_text"]["text"] for row in sent[-1] for b in row
+                if "copy_text" in b and " drop " in b["copy_text"]["text"])
+    receipt = chat.type(handler, drop + "2")
+    undo = button(receipt, "Undo drop")["callback_data"]
+    assert len(undo.split(":", 1)[1].split("@")[0]) == 21 and len(undo.encode()) < 64
+    assert "Restored 1 photo" in chat.tap(handler, undo)[0]
+
+
+@pytest.mark.parametrize("kind", ["film use", "footage upload"])
+def test_an_undo_tapped_while_the_topic_is_producing_is_kept_and_runs_after(db, tmp_path, monkeypatch, kind):
+    """R4 for film and footage: their Undo was refused while a video of the topic was made ("producing run"), and
+    lapsed if the run outlasted its window. It is kept and runs when the run ends, with the outcome said."""
+    import subprocess
+    import time as clock
+
+    from src import config, control
+    monkeypatch.setattr(control, "UNDO_POLL_SECONDS", 0.05)
+    said = []
+    if kind == "film use":
+        pending, chat, _ = _films(db, tmp_path, monkeypatch, "01_A")
+        handler = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path,
+                                       send_photo=chat.bot.send_photo, send_message=lambda t, b=None: said.append(t))
+        before = _snapshot(pending)
+        chat.type(handler, button(chat.type(handler, "/footage 1"), "Copy Use 1")["copy_text"]["text"])
+        undo = button(chat.type(handler, "/footage 1"), "Undo use")["callback_data"]
+    else:
+        monkeypatch.setattr(config, "ASSETS_DIR", tmp_path)
+        real_run = subprocess.run
+        monkeypatch.setattr(subprocess, "run", lambda cmd, *a, **k: SimpleNamespace(returncode=0, stdout=b"video")
+                            if cmd and cmd[0] == "ffprobe" else real_run(cmd, *a, **k))
+        handler = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path,
+                                       send_message=lambda t, b=None: said.append(t))
+        chat = Chat(db, monkeypatch)
+        chat.bot.download_image = lambda item: b"clip-one"
+        caption = ("/footage 01_topic | source: https://example.org/c | licence: CC BY 4.0 | "
+                   "licence_url: https://creativecommons.org/licenses/by/4.0/ | author: A")
+        undo = button(chat.send_file(handler, caption), "Undo upload")["callback_data"]
+    now = "2026-12-05T00:00:00Z"
+    with db._conn() as conn:
+        conn.execute("INSERT INTO runs (run_id, topic_id, status, created_at, updated_at) VALUES (?,?,?,?,?)",
+                     ("run_p", "01_topic", "producing", now, now))
+    reply = chat.tap(handler, undo)                     # inside its window, while the run is making the video
+    assert "Your Undo is kept" in reply[0] and not said
+    real = clock.time
+    monkeypatch.setattr(clock, "time", lambda: real() + 11 * 60)   # the run outlasts the Undo window
+    with db._conn() as conn:
+        conn.execute("UPDATE runs SET status='simulated' WHERE run_id='run_p'")
+    deadline = real() + 30
+    while not said and real() < deadline:
+        clock.sleep(0.05)
+    assert said, "the kept Undo never ran"
+    if kind == "film use":
+        assert "Back on the sheet: Film 01_A" in said[0] and _snapshot(pending) == before
+    else:
+        assert "Removed the uploaded clip" in said[0]
+        assert not (tmp_path / "01_topic" / "footage" / "curated_footage.mp4").exists()

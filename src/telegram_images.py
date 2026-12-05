@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 
 from PIL import Image, ImageOps
 
-from .credits import (PHOTO_SIDECARS, license_allowed, load_credits, pool_lock, save_credits, sheet_order,
+from .credits import (PHOTO_SIDECARS, PoolBusy, license_allowed, load_credits, pool_lock, save_credits, sheet_order,
                       write_contact_sheet)
 from .publication_lock import exclusive
 from .telegram_commands import PHOTO_VERBS
@@ -86,11 +86,17 @@ def add_image(db, assets_dir, ref, rights, content, uploaded_by):
         directory = Path(assets_dir) / topic["id"]
         directory.mkdir(parents=True, exist_ok=True)
         name = "telegram_" + uuid4().hex + (".jpg" if kept is not None else ".png")
-        if kept is not None:
-            (directory / name).write_bytes(kept)
-        else:
-            image.save(directory / name, "PNG")   # decoded once (rotated, CMYK, not a JPEG): lossless (QF-13)
-        with pool_lock(directory):   # the same writer lock as Drop, Undo, Keep and the background screening
+        lock = pool_lock(directory)   # the same writer lock as Drop, Undo, Keep and the background screening
+        try:
+            lock.__enter__()
+        except PoolBusy:   # nothing is written: no file is left without its record (TG-G3 review R6)
+            raise PoolBusy("A photo fetch or check for this topic is running (it can take a few minutes). "
+                           "Nothing was saved. Send the image again when it finishes.") from None
+        try:
+            if kept is not None:
+                (directory / name).write_bytes(kept)
+            else:
+                image.save(directory / name, "PNG")   # decoded once (rotated, CMYK, not a JPEG): lossless (QF-13)
             credits = load_credits(directory)
             credits["reviewed"] = False
             credits["images"].append({"file": name, "title": "Operator-supplied image", "artist": rights["author"],
@@ -99,6 +105,12 @@ def add_image(db, assets_dir, ref, rights, content, uploaded_by):
                 **({"own_work": True} if rights.get("own_work") else {})})
             save_credits(directory, credits)
             write_contact_sheet(directory, credits["images"])
+        except BaseException:
+            if not any(r.get("file") == name for r in load_credits(directory, include_missing=True)["images"]):
+                (directory / name).unlink(missing_ok=True)
+            raise
+        finally:
+            lock.__exit__(None, None, None)
         return topic["id"]
 
 

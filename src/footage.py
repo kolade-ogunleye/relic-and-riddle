@@ -179,8 +179,9 @@ def _upload_receipts(folder: Path) -> list[Path]:
         deadline = receipt.name.partition("-")[0]
         if not deadline.isdecimal():
             continue
-        if int(deadline) <= time.time() * 1000:
-            for path in receipt.parent.glob(receipt.name.partition(".")[0] + ".*"):
+        token = receipt.name.partition(".")[0]
+        if int(deadline) <= time.time() * 1000 and not (receipt.parent / f"{token}.requested").is_file():
+            for path in receipt.parent.glob(token + ".*"):
                 path.unlink(missing_ok=True)
         else:
             live.append(receipt)
@@ -243,6 +244,17 @@ def save_upload(folder: Path, staged: Path, record: dict[str, Any]) -> tuple[str
                 path.unlink(missing_ok=True)
             raise
         return ("replaced" if prior[UPLOAD_MOVIE] else "saved"), token
+
+
+def request_undo(folder: Path, token: str) -> bool:
+    """Keep an upload's Undo asked for inside its window that cannot run now (a video of the topic is being made):
+    its receipt and the replaced pair outlive the window until it runs (TG-G3 review R4)."""
+    from .publication_lock import publication_lock
+    with publication_lock(folder / UPLOAD_RIGHTS, "curated-footage", wait=10):
+        if not any(r.name == f"{token}.receipt.json" for r in _upload_receipts(folder)):
+            return False
+        (folder / UPLOADS / f"{token}.requested").write_text(str(time.time()), encoding="utf-8")
+        return True
 
 
 def undo_upload(folder: Path, token: str) -> str:

@@ -163,6 +163,7 @@ def deployer_notice(db: PipelineDatabase) -> Optional[str]:
     return notice
 
 SendPhoto = Callable[[Path, str, Optional[list]], bool]
+UNDO_POLL_SECONDS = 30   # how often a kept film or clip Undo looks whether the topic's run has ended
 from .telegram_ui import HOME
 from .telegram_ui import hourglass  # 🏠 Dashboard, the one home button of every screen (2026-10-25 overhaul)
 from .local_time import show as show_time
@@ -2449,8 +2450,74 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         serial, topic = numbered_topic(db.list_all_topics(), topic_ref(topic_dir.name))
         return f"#{serial} · {topic['title']}" if topic else topic_dir.name
 
+    def producing(topic_id: str) -> bool:
+        with db._conn() as conn:
+            return bool(conn.execute("SELECT 1 FROM runs WHERE topic_id=? AND status='producing'",
+                                     (topic_id,)).fetchone())
+
+    def undo_topic(ref: str) -> dict:
+        """The topic of an Undo, whether or not a video of it is being made (an Undo is never refused for that)."""
+        serial, topic = numbered_topic(db.list_all_topics(), ref)
+        if not topic or Path(topic["id"]).name != topic["id"] or topic["id"] in (".", ".."):
+            raise ValueError("Unknown topic; use its number or ID from /queue")
+        return {**topic, "serial": serial}
+
+    def keep_undo(topic: dict, run: Callable[[], str], name: str) -> str:
+        """A film or clip Undo asked for while a video of the topic is being made: its receipt is kept past its
+        window, and it runs once the run ends, with the outcome said in the chat (TG-G3 review R4)."""
+        def later():
+            deadline = clock.monotonic() + 6 * 3600
+            outcome = "The kept Undo is still waiting: a video of this topic has been in production for 6 hours."
+            while clock.monotonic() < deadline:
+                if producing(topic["id"]):
+                    clock.sleep(UNDO_POLL_SECONDS)
+                    continue
+                try:
+                    outcome = run()
+                    break
+                except ValueError:   # its lock is held for a moment: tried again
+                    clock.sleep(5)
+                except Exception as exc:  # noqa: BLE001 - said in the chat, never lost in a thread
+                    outcome = f"The kept Undo could not run: {exc}"
+                    break
+            if send_message:
+                send_message(f"↩️ {html.escape(outcome)}\n<b>{name}</b>", [[HOME]])
+
+        threading.Thread(target=later, name=f"undo-{topic['id'][:16]}", daemon=True).start()
+        return ("A video of this topic is being made and may be using this clip. Your Undo is kept and runs as soon "
+                "as the run ends; you are told here when it is done.")
+
+    def queue_photo_undo(topic_dir: Path, revision: str) -> str:
+        """An Undo tapped inside its window while a fetch or check holds the set: kept, and run as soon as the set is
+        free (hash-checked under the lock as any Undo), with the outcome said in the chat (TG-G3 review R4)."""
+        from .credits import UNDO_QUEUED, request_photo_undo
+        if not request_photo_undo(topic_dir, revision):
+            return "The Undo window for this drop has ended."
+
+        def run_later():
+            deadline = clock.monotonic() + 3 * 3600
+            while clock.monotonic() < deadline:
+                try:
+                    outcome = undo_photo_drop(topic_dir, revision, wait=60)
+                    break
+                except PoolBusy:
+                    continue
+                except Exception as exc:  # noqa: BLE001 - said in the chat, never lost in a thread
+                    outcome = f"The kept Undo could not run: {exc}"
+                    break
+            else:
+                outcome = "The kept Undo is still waiting: the photo set has been busy for 3 hours. Tap Undo again."
+            if send_message:
+                send_message(f"↩️ {html.escape(outcome)}\n<b>{html.escape(set_title(topic_dir))}</b>",
+                             [[{"text": "Open current set", "callback_data": f"review:{topic_ref(topic_dir.name)}"}],
+                              [HOME]])
+
+        threading.Thread(target=run_later, name=f"photo-undo-{revision[:8]}", daemon=True).start()
+        return UNDO_QUEUED
+
     def photo_undo_button(ref, revision):
-        return {"text": "Undo drop", "callback_data": f"photoundo:{ref}@{revision}"}
+        # "phundo": 7 + a 21-character topic ref + "@" + 32 = 61 bytes, under Telegram's 64 ("photoundo" was 64)
+        return {"text": "Undo drop", "callback_data": f"phundo:{ref}@{revision}"}
 
     def send_sheet(topic_dir: Path) -> bool:
         if send_photo is None:
@@ -2798,7 +2865,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if not cover_to_show.exists():
                 cover_to_show = var_b if var_b.exists() else (var_a if var_a.exists() else var_c)
             if send_photo and cover_to_show.exists():
-                send_photo(cover_to_show, caption, buttons, cache_key=f"cover:{run_dir.name}:{selected}")
+                from .credits import sha256_file
+                # The key names the cover's bytes: a redrawn cover is never shown from an older upload (TG-G3 R5)
+                send_photo(cover_to_show, caption, buttons,
+                           cache_key=f"cover:{run_dir.name}:{selected}:{sha256_file(cover_to_show)}")
                 return ""
             return caption
         if command in ("cov", "covlock"):
@@ -3329,13 +3399,13 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if revision in available_photo_drops(topic_dir):
                 back.insert(0, [photo_undo_button(ref, revision)])
             return html.escape(msg) + f"\n<b>{html.escape(set_title(topic_dir))}</b>", back
-        if command == "photoundo":
+        if command in ("phundo", "photoundo"):   # photoundo: buttons sent before the shorter name
             ref, _, revision = args.partition("@")
             topic_dir = _resolve_topic_dir(ref, assets_dir, db=db)
             try:
                 msg = undo_photo_drop(topic_dir, revision)
-            except PoolBusy as busy:
-                msg = str(busy)
+            except PoolBusy:
+                msg = queue_photo_undo(topic_dir, revision)
             return msg + f"\n<b>{html.escape(set_title(topic_dir))}</b>", [
                 [{"text": "Open current set", "callback_data": f"review:{topic_ref(topic_dir.name)}"}], [HOME]]
         if command in ("music", "mreview", "mkeep", "mdel", "mcancel", "mnext"):
@@ -3570,7 +3640,14 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return "Images changed since this review. Open its photo set again (<code>/photos N review</code>); nothing was approved.", back
             if load_credits(t_dir).get("reviewed"):
                 return f"ℹ️ The photo set of <b>{html.escape(t_name)}</b> was already approved.", back
-            return "✅ " + html.escape(approve_set(t_dir, MIN_SCENE_IMAGES)), back
+            try:   # the sheet's digest is compared again under the pool lock (TG-G3 review R2)
+                return "✅ " + html.escape(approve_set(t_dir, MIN_SCENE_IMAGES, digest)), back
+            except StalePhotoSelection:
+                return ("Images changed since this review. Open its photo set again (<code>/photos N review</code>); "
+                        "nothing was approved."), back
+            except PoolBusy:   # its way back stays (TG-G3 review R7)
+                from .credits import POOL_BUSY_APPROVE
+                return html.escape(POOL_BUSY_APPROVE), back
         if command == "status":
             return status_text(db, next_run(), voice_quota())
         if command == "next":
@@ -3592,7 +3669,24 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             from .telegram_bot import safe_html_truncate
             from .telegram_images import topic_for
             ref, *numbers = args.split()
-            topic = topic_for(db, ref)
+            if command == "filmundo":
+                topic = undo_topic(ref)
+                receipt = archive_film.decision_receipt(assets_dir, topic["id"], numbers[0] if numbers else "")
+                if receipt and receipt.get("target") and producing(topic["id"]):
+                    # Taking back a Use while a video of the topic is made: kept, and run when the run ends.
+                    token = numbers[0]
+                    name = f"#{topic['serial']} · {html.escape(topic['title'])}"
+
+                    def undo_use() -> str:
+                        done, said = archive_film.undo_decision(assets_dir, topic["id"], token)
+                        return f"Back on the sheet: {said}" if done else said
+
+                    kept = archive_film.request_undo(assets_dir, topic["id"], token)
+                    reply = keep_undo(topic, undo_use, name) if kept else "This decision can no longer be undone."
+                    sheet = {"text": "🎞 Archive film", "callback_data": f"filmlist:{topic_ref(topic['id'])}"}
+                    return html.escape(reply) + f"\n<b>{name}</b>", [[sheet], [HOME]]
+            else:
+                topic = topic_for(db, ref)
             key = topic_ref(topic["id"])
             ask = None
             note = ""
@@ -3631,11 +3725,16 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return text, buttons
         if command == "footundo":   # the Undo on an uploaded clip's receipt (src/footage.py save_upload)
             from . import footage
-            from .telegram_images import topic_for
             ref, _, token = args.strip().partition("@")
-            topic = topic_for(db, ref)
-            reply = footage.undo_upload(Path(assets_dir) / topic["id"] / "footage", token)
-            return (f"🎞 {html.escape(reply)}\n<b>#{topic['serial']} · {html.escape(topic['title'])}</b>",
+            topic = undo_topic(ref)
+            folder = Path(assets_dir) / topic["id"] / "footage"
+            name = f"#{topic['serial']} · {html.escape(topic['title'])}"
+            if producing(topic["id"]):   # a run may be reading the clip: kept, and run when it ends
+                reply = (keep_undo(topic, lambda: footage.undo_upload(folder, token), name)
+                         if footage.request_undo(folder, token) else "This Undo is no longer available.")
+            else:
+                reply = footage.undo_upload(folder, token)
+            return (f"🎞 {html.escape(reply)}\n<b>{name}</b>",
                     [[{"text": "🎞 Footage", "callback_data": "cfootage:"}], [HOME]])
         if command == "footage":
             # Footage is supplied as a file the operator holds the rights to (send the video with the
@@ -3941,7 +4040,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return original_handle(command, args)
         parts = args.split()
         valid_mutation_args = command not in {"drop", "keep", "unkeep"} or (len(parts) > 1 and parts[1].startswith("@"))
-        if command in {"review", "imgok", "photoundo", "drop", "keep", "unkeep"} and args.strip() and valid_mutation_args:
+        if (command in {"review", "imgok", "photoundo", "phundo", "drop", "keep", "unkeep"} and args.strip()
+                and valid_mutation_args):
             ref = args.split()[0].split("@",1)[0]
             directory = _resolve_topic_dir(ref, assets_dir, db=db)
             from .publication_lock import publication_lock

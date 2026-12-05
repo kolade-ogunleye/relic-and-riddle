@@ -347,12 +347,40 @@ def review(assets_dir: Path, topic: dict, ask, key: str, with_sheet: bool, page:
                 row.append({"text": f"Copy {verb.title()} {n}", "copy_text": {"text": f"/footage {key} {verb} {n} {tag}"}})
             choices.append(row)
         choices += pager(f"filmlist:{key} ", page, pages)
-        for token, receipt in dropped:   # a decision stays reversible from any reopened sheet while its Undo lasts
-            label = " ".join(str(receipt.get("title") or receipt["film"]).split())
-            label = label if len(label) <= 13 else label[:12].rstrip() + "…"   # the button stays within 28
+        labels = undo_labels([receipt for _, receipt in dropped])
+        for (token, receipt), label in zip(dropped, labels, strict=True):   # reversible from any reopened sheet
             verb = "use" if receipt.get("target") else "drop"
             choices.append([{"text": f"↩️ Undo {verb}: {label}", "callback_data": f"filmundo:{key} {token}"}])
         yield text, choices, still, f"film:{stamp}:{page}:{sha256_file(still)}"
+
+
+UNDO_LABEL = 13   # "↩️ Undo drop: " plus this many characters stays within the 28 a button shows whole
+
+
+def undo_labels(receipts: list[dict]) -> list[str]:
+    """Each Undo button's film, within UNDO_LABEL characters, told apart from the others shown with it (TG-G3 review
+    R8: two "Panorama of…" drops showed the same button). A title too long is shortened at its start; when two would
+    read the same, both show its start and end ("Panor…1935"), and failing that the archive record's end."""
+    def fit(text: str) -> str:
+        return text if len(text) <= UNDO_LABEL else text[:UNDO_LABEL - 1].rstrip() + "…"
+
+    def ends(text: str) -> str:
+        if len(text) <= UNDO_LABEL:
+            return text
+        head = (UNDO_LABEL - 1) // 2
+        return text[:head].rstrip() + "…" + text[-(UNDO_LABEL - 1 - head):].lstrip()
+
+    titles = [" ".join(str(r.get("title") or r.get("film") or "").split()) for r in receipts]
+    labels = [fit(t) for t in titles]
+    for shorten in (ends, None):
+        clash = {x for x in labels if labels.count(x) > 1}
+        if not clash:
+            break
+        for i, label in enumerate(labels):
+            if label in clash:
+                film = str(receipts[i].get("film") or "")
+                labels[i] = shorten(titles[i]) if shorten else "…" + film[-(UNDO_LABEL - 1):]
+    return labels
 
 
 def decide(assets_dir: Path, topic_id: str, choices: list[tuple[int, str]], use: bool) -> list[str] | None:
@@ -455,7 +483,7 @@ def _drop_receipts(folder: Path) -> list[tuple[str, dict]]:
         token = receipt.name.partition(".")[0]
         if not re.fullmatch(r"[0-9]{13}-[0-9a-f]{12}", token):
             continue
-        if int(token.partition("-")[0]) <= time.time() * 1000:
+        if int(token.partition("-")[0]) <= time.time() * 1000 and not (kept / f"{token}.requested").is_file():
             for path in kept.glob(token + ".*"):
                 path.unlink(missing_ok=True)
             continue
@@ -464,6 +492,24 @@ def _drop_receipts(folder: Path) -> list[tuple[str, dict]]:
         except (OSError, ValueError):
             continue
     return sorted(live, reverse=True)
+
+
+def decision_receipt(assets_dir: Path, topic_id: str, token: str) -> dict | None:
+    """The live receipt of a decision's Undo, or None."""
+    folder = Path(assets_dir) / topic_id / "footage"
+    with _film_lock(folder):
+        return dict(_drop_receipts(folder)).get(token)
+
+
+def request_undo(assets_dir: Path, topic_id: str, token: str) -> bool:
+    """Keep an Undo asked for inside its window that cannot run now (a video of the topic is being made): its
+    receipt outlives the window until the Undo runs (TG-G3 review R4). False when the window had ended."""
+    folder = Path(assets_dir) / topic_id / "footage"
+    with _film_lock(folder):
+        if token not in dict(_drop_receipts(folder)):
+            return False
+        (folder / PENDING / DROPPED / f"{token}.requested").write_text(str(time.time()), encoding="utf-8")
+        return True
 
 
 def undo_decision(assets_dir: Path, topic_id: str, token: str) -> tuple[bool, str]:
@@ -501,6 +547,7 @@ def undo_decision(assets_dir: Path, topic_id: str, token: str) -> tuple[bool, st
         del decided[found["film"]]
         write_json(folder / DECISIONS, decided)
         (kept / f"{token}.receipt.json").unlink(missing_ok=True)
+        (kept / f"{token}.requested").unlink(missing_ok=True)
         return True, found.get("title") or found["film"]
 
 

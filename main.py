@@ -4618,6 +4618,7 @@ class PipelineCoordinator:
             ledger_photo_credits,
             with_compact_photo_lines,
             with_page_ids,
+            withdrawn_credit,
         )
         from src.multi_format import (
             CAROUSEL_ADAPTED,
@@ -4630,8 +4631,13 @@ class PipelineCoordinator:
         slide_lines, readable = carousel_credits(shown)
         entries: list[dict[str, Any]] = []
         from_ledger: list[dict[str, Any]] = []
-        unread, ledger = 0, None
+        unread, ledger, withdrawn = 0, None, []
         for photo in dict.fromkeys(photo for slide in shown for photo in slide_photos(slide)):
+            # QF-65e: a credit withdrawn since render is not credited from the ledger's older record: held
+            why = withdrawn_credit(photo)
+            if why:
+                withdrawn.append(why)
+                continue
             entry = photo_credit(photo)
             if entry:
                 entries.append(entry)
@@ -4649,6 +4655,9 @@ class PipelineCoordinator:
             else:
                 from_ledger += found
         restore = CarouselCreditHold.RESTORE
+        if withdrawn:
+            raise CarouselCreditHold(f"the credit of {len(withdrawn)} of its photos was withdrawn after the video was "
+                                     f"made, so it may not be shown ({'; '.join(withdrawn)})", redraw=restore)
         if unread:
             # The run's other credits are no credit for this photo, so the caption is not filled from them: held.
             ledger_file = shown[0].parent.parent / "provenance.json"
@@ -4728,9 +4737,11 @@ class PipelineCoordinator:
             _credit_subject,
             compact_credit_works,
             incomplete_credit,
+            recorded_photos,
             required_credits,
             split_attribution,
             with_compact_photo_lines,
+            withdrawn_credit,
         )
         from src.multi_format import CAROUSEL_ADAPTED, CAROUSEL_SHARE_ALIKE
         run_dir = shown[0].parent.parent
@@ -4743,6 +4754,11 @@ class PipelineCoordinator:
             raise CarouselCreditHold(f"{why}, and the episode's provenance record could not be read "
                                      f"({type(e).__name__})") from e
         photos = [item for item in asked if item["kind"] == "image"]
+        withdrawn = [why for item in photos for photo in recorded_photos(item.get("record"))
+                     for why in [withdrawn_credit(photo)] if why]
+        if withdrawn:   # QF-65e: a photo of the episode whose credit was withdrawn after render
+            raise CarouselCreditHold(f"{why}, and the credit of one was withdrawn after the video was made "
+                                     f"({'; '.join(dict.fromkeys(withdrawn))})")
         for item in photos:
             lacking = incomplete_credit(item, regenerate=False)
             if lacking:

@@ -1,0 +1,1457 @@
+{
+ "item3_synthetic": {
+  "total": 11,
+  "matched": 11,
+  "decisions_recorded": 22,
+  "cases": {
+   "nasa_pd_with_source_url": {
+    "expect": "pass",
+    "matches": true,
+    "story": {
+     "facebook": true,
+     "instagram_flagged": true,
+     "decision": "passed_with_licence_record",
+     "reason": "scene_01.mp4: rights unverified at render time; passed on its licence record (Public domain, https://commons.wikimedia.org/wiki/File:ISS_view_of_the_structure.jpg)",
+     "held_reason": "",
+     "recorded": true,
+     "matches": true
+    },
+    "carousel": {
+     "facebook": true,
+     "instagram_flagged": true,
+     "decision": "passed_with_licence_record",
+     "reason": "scene_01.mp4: rights unverified at render time; passed on its licence record (Public domain, https://commons.wikimedia.org/wiki/File:ISS_view_of_the_structure.jpg)",
+     "held_reason": "",
+     "recorded": true,
+     "matches": true
+    }
+   },
+   "skylitzes_pd_with_source_url": {
+    "expect": "pass",
+    "matches": true,
+    "story": {
+     "facebook": true,
+     "instagram_flagged": true,
+     "decision": "passed_with_licence_record",
+     "reason": "scene_01.mp4: rights unverified at render time; passed on its licence record (Public domain, https://commons.wikimedia.org/wiki/File:Greekfire-madridskylitzes1.jpg)",
+     "held_reason": "",
+     "recorded": true,
+     "matches": true
+    },
+    "carousel": {
+     "facebook": true,
+     "instagram_flagged": true,
+     "decision": "passed_with_licence_record",
+     "reason": "scene_01.mp4: rights unverified at render time; passed on its licence record (Public domain, https://commons.wikimedia.org/wiki/File:Greekfire-madridskylitzes1.jpg)",
+     "held_reason": "",
+     "recorded": true,
+     "matches": true
+    }
+   },
+   "cc_by_complete_unverified": {
+    "expect": "pass",
+    "matches": true,
+    "story": {
+     "facebook": true,
+     "instagram_flagged": true,
+     "decision": "passed_with_licence_record",
+     "reason": "scene_01.mp4: rights unverified at render time; passed on its licence record (CC BY 4.0, https://commons.wikimedia.org/wiki/File:Stone_hall.jpg)",
+     "held_reason": "",
+     "recorded": true,
+     "matches": true
+    },
+    "carousel": {
+     "facebook": true,
+     "instagram_flagged": true,
+     "decision": "passed_with_licence_record",
+     "reason": "scene_01.mp4: rights unverified at render time; passed on its licence record (CC BY 4.0, https://commons.wikimedia.org/wiki/File:Stone_hall.jpg)",
+     "held_reason": "",
+     "recorded": true,
+     "matches": true
+    }
+   },
+   "unverified_missing_license": {
+    "expect": "hold",
+    "matches": true,
+    "story": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "held",
+     "reason": "the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has no licence",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (story_02.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has no licence",
+     "recorded": true,
+     "matches": true
+    },
+    "carousel": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "held",
+     "reason": "the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has no licence",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (carousel_slide_01.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has no licence",
+     "recorded": true,
+     "matches": true
+    }
+   },
+   "unverified_disallowed_license": {
+    "expect": "hold",
+    "matches": true,
+    "story": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "held",
+     "reason": "the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has its licence (CC BY-NC 4.0) is not on the accepted list",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (story_02.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has its licence (CC BY-NC 4.0) is not on the accepted list",
+     "recorded": true,
+     "matches": true
+    },
+    "carousel": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "held",
+     "reason": "the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has its licence (CC BY-NC 4.0) is not on the accepted list",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (carousel_slide_01.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has its licence (CC BY-NC 4.0) is not on the accepted list",
+     "recorded": true,
+     "matches": true
+    }
+   },
+   "unverified_missing_source_url": {
+    "expect": "hold",
+    "matches": true,
+    "story": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "held",
+     "reason": "the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has no source URL",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (story_02.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has no source URL",
+     "recorded": true,
+     "matches": true
+    },
+    "carousel": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "held",
+     "reason": "the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has no source URL",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (carousel_slide_01.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has no source URL",
+     "recorded": true,
+     "matches": true
+    }
+   },
+   "unverified_blocked_source": {
+    "expect": "hold",
+    "matches": true,
+    "story": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "held",
+     "reason": "the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has its source is excluded (David Rumsey Map Collection: its scans are CC BY-NC-SA (commercial use by permission only))",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (story_02.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has its source is excluded (David Rumsey Map Collection: its scans are CC BY-NC-SA (commercial use by permission only))",
+     "recorded": true,
+     "matches": true
+    },
+    "carousel": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "held",
+     "reason": "the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has its source is excluded (David Rumsey Map Collection: its scans are CC BY-NC-SA (commercial use by permission only))",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (carousel_slide_01.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has its source is excluded (David Rumsey Map Collection: its scans are CC BY-NC-SA (commercial use by permission only))",
+     "recorded": true,
+     "matches": true
+    }
+   },
+   "unverified_cc_by_missing_artist": {
+    "expect": "hold",
+    "matches": true,
+    "story": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "held",
+     "reason": "the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has no author or title, which its licence asks to credit",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (story_02.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has no author or title, which its licence asks to credit",
+     "recorded": true,
+     "matches": true
+    },
+    "carousel": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "held",
+     "reason": "the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has no author or title, which its licence asks to credit",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (carousel_slide_01.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the rights of scene_01.mp4 are not verified: rights unverified, and the licence record of its photo has no author or title, which its licence asks to credit",
+     "recorded": true,
+     "matches": true
+    }
+   },
+   "missing_rights_status": {
+    "expect": "hold",
+    "matches": true,
+    "story": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "held",
+     "reason": "the rights of scene_01.mp4 are not verified: its record has no rights status",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (story_02.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the rights of scene_01.mp4 are not verified: its record has no rights status",
+     "recorded": true,
+     "matches": true
+    },
+    "carousel": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "held",
+     "reason": "the rights of scene_01.mp4 are not verified: its record has no rights status",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (carousel_slide_01.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the rights of scene_01.mp4 are not verified: its record has no rights status",
+     "recorded": true,
+     "matches": true
+    }
+   },
+   "unrecognised_rights_status": {
+    "expect": "hold",
+    "matches": true,
+    "story": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "held",
+     "reason": "the rights of scene_01.mp4 are not verified: its rights status is 'pending'",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (story_02.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the rights of scene_01.mp4 are not verified: its rights status is 'pending'",
+     "recorded": true,
+     "matches": true
+    },
+    "carousel": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "held",
+     "reason": "the rights of scene_01.mp4 are not verified: its rights status is 'pending'",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (carousel_slide_01.jpg) from a video not wholly traceable: scene_01.mp4 is missing, and provenance.json cannot verify it: the rights of scene_01.mp4 are not verified: its rights status is 'pending'",
+     "recorded": true,
+     "matches": true
+    }
+   },
+   "verified_complete_control": {
+    "expect": "pass",
+    "matches": true,
+    "story": {
+     "facebook": true,
+     "instagram_flagged": true,
+     "decision": "verified",
+     "reason": "scene_01.mp4: rights verified at render time (CC BY 4.0)",
+     "held_reason": "",
+     "recorded": true,
+     "matches": true
+    },
+    "carousel": {
+     "facebook": true,
+     "instagram_flagged": true,
+     "decision": "verified",
+     "reason": "scene_01.mp4: rights verified at render time (CC BY 4.0)",
+     "held_reason": "",
+     "recorded": true,
+     "matches": true
+    }
+   }
+  }
+ },
+ "item2_synthetic": {
+  "total": 1,
+  "matched": 1,
+  "decisions_recorded": 0,
+  "cases": {
+   "anchor_frame_under_parallax": {
+    "expect": "hold",
+    "matches": true,
+    "story": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "",
+     "reason": "",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (story_02.jpg) from a video showing AI media: AI motion clip (scene_01.mp4, made from scene_01_anchor.png)",
+     "recorded": false,
+     "matches": true
+    },
+    "carousel": {
+     "facebook": false,
+     "instagram_flagged": true,
+     "decision": "",
+     "reason": "",
+     "held_reason": "not posted to Facebook, which has no AI label for photo posts: a still with no record (carousel_slide_01.jpg) from a video showing AI media: AI motion clip (scene_01.mp4, made from scene_01_anchor.png)",
+     "recorded": false,
+     "matches": true
+    }
+   }
+  }
+ },
+ "item4_synthetic": {
+  "present": true,
+  "withdrawals_caught": "4 of 4",
+  "kept_passes": true,
+  "unreadable_left_to_the_ledger": true,
+  "reasons": {
+   "kept": "",
+   "entry_removed": "01_commons.jpg: credits.json beside it no longer has its credit record",
+   "licence_changed": "01_commons.jpg: its credit record in credits.json now has a licence not accepted (CC BY-NC 4.0)",
+   "source_excluded": "01_commons.jpg: its source is now excluded (David Rumsey Map Collection: its scans are CC BY-NC-SA (commercial use by permission only))",
+   "licence_removed": "01_commons.jpg: its credit record in credits.json now has no licence",
+   "unreadable_file": ""
+  }
+ },
+ "real_runs": {
+  "run_folders": 50,
+  "photo_posts": {
+   "total": 90,
+   "facebook_posted": 84,
+   "instagram_flagged": 66,
+   "held_without_reason": 0,
+   "facebook_held": 6
+  },
+  "photo_posts_without_carousel_fb": {
+   "total": 64,
+   "facebook_posted": 59,
+   "facebook_held": 5
+  },
+  "posts": [
+   {
+    "run": "run_amber_room_heist_1792790550",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": [
+     "scene_01.mp4: verified",
+     "scene_03.mp4: verified",
+     "scene_04.mp4: verified",
+     "scene_05.mp4: verified",
+     "scene_06.mp4: verified",
+     "scene_07.mp4: verified",
+     "scene_08.mp4: verified",
+     "scene_09.mp4: verified",
+     "scene_10.mp4: verified",
+     "scene_12.mp4: verified"
+    ]
+   },
+   {
+    "run": "run_amber_room_heist_1792790550",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": [
+     "scene_01.mp4: verified",
+     "scene_03.mp4: verified",
+     "scene_04.mp4: verified",
+     "scene_05.mp4: verified",
+     "scene_06.mp4: verified",
+     "scene_07.mp4: verified",
+     "scene_08.mp4: verified",
+     "scene_09.mp4: verified",
+     "scene_10.mp4: verified",
+     "scene_12.mp4: verified"
+    ]
+   },
+   {
+    "run": "run_amber_room_heist_1792790550",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": [
+     "scene_01.mp4: verified",
+     "scene_03.mp4: verified",
+     "scene_04.mp4: verified",
+     "scene_05.mp4: verified",
+     "scene_06.mp4: verified",
+     "scene_07.mp4: verified",
+     "scene_08.mp4: verified",
+     "scene_09.mp4: verified",
+     "scene_10.mp4: verified",
+     "scene_12.mp4: verified"
+    ]
+   },
+   {
+    "run": "run_amber_room_heist_1792801257",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": [
+     "scene_01.mp4: verified",
+     "scene_03.mp4: verified",
+     "scene_05.mp4: verified",
+     "scene_06.mp4: verified",
+     "scene_08.mp4: verified",
+     "scene_09.mp4: verified",
+     "scene_10.mp4: verified",
+     "scene_11.mp4: verified"
+    ]
+   },
+   {
+    "run": "run_amber_room_heist_1792801257",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": [
+     "scene_01.mp4: verified",
+     "scene_03.mp4: verified",
+     "scene_05.mp4: verified",
+     "scene_06.mp4: verified",
+     "scene_08.mp4: verified",
+     "scene_09.mp4: verified",
+     "scene_10.mp4: verified",
+     "scene_11.mp4: verified"
+    ]
+   },
+   {
+    "run": "run_amber_room_heist_1792801257",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": [
+     "scene_01.mp4: verified",
+     "scene_03.mp4: verified",
+     "scene_05.mp4: verified",
+     "scene_06.mp4: verified",
+     "scene_08.mp4: verified",
+     "scene_09.mp4: verified",
+     "scene_10.mp4: verified",
+     "scene_11.mp4: verified"
+    ]
+   },
+   {
+    "run": "run_amber_room_heist_1792805842",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": [
+     "scene_01.mp4: verified",
+     "scene_02.mp4: verified",
+     "scene_03.mp4: verified",
+     "scene_04.mp4: verified",
+     "scene_05.mp4: verified",
+     "scene_07.mp4: verified",
+     "scene_09.mp4: verified",
+     "scene_10.mp4: verified"
+    ]
+   },
+   {
+    "run": "run_amber_room_heist_1792805842",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": [
+     "scene_01.mp4: verified",
+     "scene_02.mp4: verified",
+     "scene_03.mp4: verified",
+     "scene_04.mp4: verified",
+     "scene_05.mp4: verified",
+     "scene_07.mp4: verified",
+     "scene_09.mp4: verified",
+     "scene_10.mp4: verified"
+    ]
+   },
+   {
+    "run": "run_amber_room_heist_1792805842",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": [
+     "scene_01.mp4: verified",
+     "scene_02.mp4: verified",
+     "scene_03.mp4: verified",
+     "scene_04.mp4: verified",
+     "scene_05.mp4: verified",
+     "scene_07.mp4: verified",
+     "scene_09.mp4: verified",
+     "scene_10.mp4: verified"
+    ]
+   },
+   {
+    "run": "run_damascus_steel_nanotubes_1792732472_short",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": [
+     "scene_01.mp4: verified",
+     "scene_02.mp4: verified",
+     "scene_03.mp4: verified",
+     "scene_04.mp4: verified",
+     "scene_05.mp4: verified",
+     "scene_06.mp4: verified",
+     "scene_07.mp4: verified",
+     "scene_09.mp4: verified",
+     "scene_10.mp4: verified"
+    ]
+   },
+   {
+    "run": "run_damascus_steel_nanotubes_1792732472_short",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": [
+     "scene_01.mp4: verified",
+     "scene_02.mp4: verified",
+     "scene_03.mp4: verified",
+     "scene_04.mp4: verified",
+     "scene_05.mp4: verified",
+     "scene_06.mp4: verified",
+     "scene_07.mp4: verified",
+     "scene_09.mp4: verified",
+     "scene_10.mp4: verified"
+    ]
+   },
+   {
+    "run": "run_gol_gumbaz_whispering_gallery_1793278143",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_gol_gumbaz_whispering_gallery_1793278143",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_gol_gumbaz_whispering_gallery_1793278143",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_greek_fire_siphon_1792735284_short",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": [
+     "scene_01.mp4: passed_with_licence_record",
+     "scene_03.mp4: verified",
+     "scene_04.mp4: verified",
+     "scene_05.mp4: verified",
+     "scene_06.mp4: passed_with_licence_record",
+     "scene_07.mp4: verified",
+     "scene_08.mp4: passed_with_licence_record",
+     "scene_09.mp4: verified",
+     "scene_10.mp4: verified",
+     "scene_11.mp4: passed_with_licence_record"
+    ]
+   },
+   {
+    "run": "run_greek_fire_siphon_1792735284_short",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": [
+     "scene_01.mp4: passed_with_licence_record",
+     "scene_03.mp4: verified",
+     "scene_04.mp4: verified",
+     "scene_05.mp4: verified",
+     "scene_06.mp4: passed_with_licence_record",
+     "scene_07.mp4: verified",
+     "scene_08.mp4: passed_with_licence_record",
+     "scene_09.mp4: verified",
+     "scene_10.mp4: verified",
+     "scene_11.mp4: passed_with_licence_record"
+    ]
+   },
+   {
+    "run": "run_hal_saflieni_hypogeum_1792949304",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_hal_saflieni_hypogeum_1792949304",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_hal_saflieni_hypogeum_1792949304",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_kailasa_temple_monolith_1792524470",
+    "kind": "stories",
+    "facebook": "held",
+    "bare": true,
+    "reason": "a still with no record (story_01_hook.jpg) and no video record to judge it by; its provenance.json lists AI motion clip (motion_01.mp4)",
+    "rights_decisions": []
+   },
+   {
+    "run": "run_kailasa_temple_monolith_1792524470",
+    "kind": "carousel",
+    "facebook": "held",
+    "bare": true,
+    "reason": "a still with no record (carousel_slide_01.jpg) and no video record to judge it by; its provenance.json lists AI motion clip (motion_01.mp4)",
+    "rights_decisions": []
+   },
+   {
+    "run": "run_nazca_lines_runway_paradox_1792961797",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_nazca_lines_runway_paradox_1792961797",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_nazca_lines_runway_paradox_1792961797",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_nazca_lines_runway_paradox_1793247464",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_nazca_lines_runway_paradox_1793247464",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_nazca_lines_runway_paradox_1793247464",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_nazca_lines_runway_paradox_1793251266",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_nazca_lines_runway_paradox_1793251266",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_nazca_lines_runway_paradox_1793251266",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_nazca_lines_runway_paradox_1793262388",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_nazca_lines_runway_paradox_1793262388",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_nazca_lines_runway_paradox_1793262388",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_nazca_lines_runway_paradox_1793267092",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_nazca_lines_runway_paradox_1793267092",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_nazca_lines_runway_paradox_1793267092",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_odessa_catacombs_1792970549",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_odessa_catacombs_1792970549",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_odessa_catacombs_1792970549",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_odessa_catacombs_1793098390",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_odessa_catacombs_1793098390",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_odessa_catacombs_1793098390",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_odessa_catacombs_1793100750",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_odessa_catacombs_1793100750",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_odessa_catacombs_1793100750",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_odessa_catacombs_1793159709",
+    "kind": "carousel",
+    "facebook": "held",
+    "bare": true,
+    "reason": "a still with no record (carousel_slide_01.jpg) and no video record to judge it by",
+    "rights_decisions": []
+   },
+   {
+    "run": "run_richat_structure_sahara_eye_1792737039_short",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": [
+     "scene_01.mp4: verified",
+     "scene_02.mp4: verified",
+     "scene_03.mp4: verified",
+     "scene_04.mp4: verified",
+     "scene_05.mp4: verified",
+     "scene_06.mp4: passed_with_licence_record",
+     "scene_07.mp4: passed_with_licence_record",
+     "scene_09.mp4: passed_with_licence_record",
+     "scene_10.mp4: passed_with_licence_record"
+    ]
+   },
+   {
+    "run": "run_richat_structure_sahara_eye_1792737039_short",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": [
+     "scene_01.mp4: verified",
+     "scene_02.mp4: verified",
+     "scene_03.mp4: verified",
+     "scene_04.mp4: verified",
+     "scene_05.mp4: verified",
+     "scene_06.mp4: passed_with_licence_record",
+     "scene_07.mp4: passed_with_licence_record",
+     "scene_09.mp4: passed_with_licence_record",
+     "scene_10.mp4: passed_with_licence_record"
+    ]
+   },
+   {
+    "run": "run_richat_structure_sahara_eye_1792778206",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": [
+     "scene_01.mp4: verified",
+     "scene_03.mp4: verified",
+     "scene_04.mp4: verified",
+     "scene_05.mp4: verified",
+     "scene_06.mp4: verified",
+     "scene_08.mp4: verified",
+     "scene_09.mp4: verified"
+    ]
+   },
+   {
+    "run": "run_richat_structure_sahara_eye_1792778206",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": [
+     "scene_01.mp4: verified",
+     "scene_03.mp4: verified",
+     "scene_04.mp4: verified",
+     "scene_05.mp4: verified",
+     "scene_06.mp4: verified",
+     "scene_08.mp4: verified",
+     "scene_09.mp4: verified"
+    ]
+   },
+   {
+    "run": "run_richat_structure_sahara_eye_1792778206",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": [
+     "scene_01.mp4: verified",
+     "scene_03.mp4: verified",
+     "scene_04.mp4: verified",
+     "scene_05.mp4: verified",
+     "scene_06.mp4: verified",
+     "scene_08.mp4: verified",
+     "scene_09.mp4: verified"
+    ]
+   },
+   {
+    "run": "run_richat_structure_sahara_eye_1793272675",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_richat_structure_sahara_eye_1793272675",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_richat_structure_sahara_eye_1793272675",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_richat_structure_sahara_eye_1793474843",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_richat_structure_sahara_eye_1793474843",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_richat_structure_sahara_eye_1793474843",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_richat_structure_sahara_eye_1796046522",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_richat_structure_sahara_eye_1796358116",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_roman_self_healing_concrete_1793161347",
+    "kind": "stories",
+    "facebook": "held",
+    "bare": true,
+    "reason": "a still with no record (story_01_hook.jpg) and no video record to judge it by",
+    "rights_decisions": []
+   },
+   {
+    "run": "run_roman_self_healing_concrete_1793161347",
+    "kind": "carousel",
+    "facebook": "held",
+    "bare": true,
+    "reason": "a still with no record (carousel_slide_01.jpg) and no video record to judge it by",
+    "rights_decisions": []
+   },
+   {
+    "run": "run_roman_self_healing_concrete_1793161347",
+    "kind": "carousel_fb",
+    "facebook": "held",
+    "bare": true,
+    "reason": "a still with no record (carousel_slide_01.jpg) and no video record to judge it by",
+    "rights_decisions": []
+   },
+   {
+    "run": "run_roman_self_healing_concrete_1793163918",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_roman_self_healing_concrete_1793163918",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_roman_self_healing_concrete_1793163918",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_roman_self_healing_concrete_1795857682",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": false,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_singing_colossi_of_memnon_1792952878",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_singing_colossi_of_memnon_1792952878",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_singing_colossi_of_memnon_1792952878",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_trepanation_miracle_1792995462",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_trepanation_miracle_1792995462",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_trepanation_miracle_1792995462",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_tunguska_event_1908_1792930600",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": [
+     "scene_01.mp4: verified",
+     "scene_03.mp4: verified",
+     "scene_04.mp4: verified",
+     "scene_05.mp4: verified",
+     "scene_07.mp4: verified",
+     "scene_08.mp4: verified",
+     "scene_09.mp4: verified",
+     "scene_10.mp4: verified"
+    ]
+   },
+   {
+    "run": "run_tunguska_event_1908_1792930600",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": [
+     "scene_01.mp4: verified",
+     "scene_03.mp4: verified",
+     "scene_04.mp4: verified",
+     "scene_05.mp4: verified",
+     "scene_07.mp4: verified",
+     "scene_08.mp4: verified",
+     "scene_09.mp4: verified",
+     "scene_10.mp4: verified"
+    ]
+   },
+   {
+    "run": "run_tunguska_event_1908_1792930600",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": [
+     "scene_01.mp4: verified",
+     "scene_03.mp4: verified",
+     "scene_04.mp4: verified",
+     "scene_05.mp4: verified",
+     "scene_07.mp4: verified",
+     "scene_08.mp4: verified",
+     "scene_09.mp4: verified",
+     "scene_10.mp4: verified"
+    ]
+   },
+   {
+    "run": "run_unfinished_obelisk_aswan_1792985912",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_unfinished_obelisk_aswan_1792985912",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_unfinished_obelisk_aswan_1792985912",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_unfinished_obelisk_aswan_1792993374",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_unfinished_obelisk_aswan_1792993374",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_unfinished_obelisk_aswan_1792993374",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_unfinished_obelisk_aswan_1793056896",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_unfinished_obelisk_aswan_1793056896",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_unfinished_obelisk_aswan_1793056896",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_voynich_manuscript_1792965308",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_voynich_manuscript_1792965308",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_voynich_manuscript_1792965308",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_wieliczka_salt_mine_1792974672",
+    "kind": "stories",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_wieliczka_salt_mine_1792974672",
+    "kind": "carousel",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   },
+   {
+    "run": "run_wieliczka_salt_mine_1792974672",
+    "kind": "carousel_fb",
+    "facebook": "posted",
+    "bare": true,
+    "rights_decisions": []
+   }
+  ],
+  "decisions_recorded": 69,
+  "decisions_by_kind": {
+   "verified": 61,
+   "passed_with_licence_record": 8
+  },
+  "not_verified_ledger_entries": {
+   "total": 35,
+   "by_decision": {
+    "passed_with_licence_record": 8,
+    "not consulted: the run's video is judged without the ledger (no video record, or AI first)": 1,
+    "not consulted: no photo post of the run has a still without a record": 14,
+    "not consulted: the file is on disk, judged by its own record": 12
+   },
+   "entries": [
+    {
+     "run": "run_greek_fire_siphon_1792735284_short",
+     "file": "scene_01.mp4",
+     "rights_status": "unverified",
+     "license": "Public domain",
+     "source_url": "https://commons.wikimedia.org/wiki/File:Greekfire-madridskylitzes1.jpg",
+     "decision": "passed_with_licence_record",
+     "reason": "scene_01.mp4: rights unverified at render time; passed on its licence record (Public domain, https://commons.wikimedia.org/wiki/File:Greekfire-madridskylitzes1.jpg)"
+    },
+    {
+     "run": "run_greek_fire_siphon_1792735284_short",
+     "file": "scene_06.mp4",
+     "rights_status": "unverified",
+     "license": "Public domain",
+     "source_url": "https://commons.wikimedia.org/wiki/File:Greekfire-madridskylitzes1.jpg",
+     "decision": "passed_with_licence_record",
+     "reason": "scene_06.mp4: rights unverified at render time; passed on its licence record (Public domain, https://commons.wikimedia.org/wiki/File:Greekfire-madridskylitzes1.jpg)"
+    },
+    {
+     "run": "run_greek_fire_siphon_1792735284_short",
+     "file": "scene_08.mp4",
+     "rights_status": "unverified",
+     "license": "Public domain",
+     "source_url": "https://commons.wikimedia.org/wiki/File:MadridSkylitzesFol34v.jpg",
+     "decision": "passed_with_licence_record",
+     "reason": "scene_08.mp4: rights unverified at render time; passed on its licence record (Public domain, https://commons.wikimedia.org/wiki/File:MadridSkylitzesFol34v.jpg)"
+    },
+    {
+     "run": "run_greek_fire_siphon_1792735284_short",
+     "file": "scene_11.mp4",
+     "rights_status": "unverified",
+     "license": "Public domain",
+     "source_url": "https://commons.wikimedia.org/wiki/File:Greekfire-madridskylitzes1.jpg",
+     "decision": "passed_with_licence_record",
+     "reason": "scene_11.mp4: rights unverified at render time; passed on its licence record (Public domain, https://commons.wikimedia.org/wiki/File:Greekfire-madridskylitzes1.jpg)"
+    },
+    {
+     "run": "run_kailasa_temple_monolith_1792524470",
+     "file": "motion_01.mp4",
+     "rights_status": "unverified",
+     "license": null,
+     "source_url": null,
+     "decision": "not consulted: the run's video is judged without the ledger (no video record, or AI first)"
+    },
+    {
+     "run": "run_richat_structure_sahara_eye_1792737039_short",
+     "file": "scene_06.mp4",
+     "rights_status": "unverified",
+     "license": "Public domain",
+     "source_url": "https://commons.wikimedia.org/wiki/File:The_%22Eye_of_the_Sahara%22_in_the_African_nation_of_Mauritania_(iss069e005536).jpg",
+     "decision": "passed_with_licence_record",
+     "reason": "scene_06.mp4: rights unverified at render time; passed on its licence record (Public domain, https://commons.wikimedia.org/wiki/File:The_%22Eye_of_the_Sahara%22_in_the_African_nation_of_Mauritania_(iss069e005536).jpg)"
+    },
+    {
+     "run": "run_richat_structure_sahara_eye_1792737039_short",
+     "file": "scene_07.mp4",
+     "rights_status": "unverified",
+     "license": "Public domain",
+     "source_url": "https://commons.wikimedia.org/wiki/File:The_%22Eye_of_the_Sahara%22_in_the_African_nation_of_Mauritania_(iss069e005471).jpg",
+     "decision": "passed_with_licence_record",
+     "reason": "scene_07.mp4: rights unverified at render time; passed on its licence record (Public domain, https://commons.wikimedia.org/wiki/File:The_%22Eye_of_the_Sahara%22_in_the_African_nation_of_Mauritania_(iss069e005471).jpg)"
+    },
+    {
+     "run": "run_richat_structure_sahara_eye_1792737039_short",
+     "file": "scene_09.mp4",
+     "rights_status": "unverified",
+     "license": "Public domain",
+     "source_url": "https://commons.wikimedia.org/wiki/File:ISS-59_Richat_Structure_(2).jpg",
+     "decision": "passed_with_licence_record",
+     "reason": "scene_09.mp4: rights unverified at render time; passed on its licence record (Public domain, https://commons.wikimedia.org/wiki/File:ISS-59_Richat_Structure_(2).jpg)"
+    },
+    {
+     "run": "run_richat_structure_sahara_eye_1792737039_short",
+     "file": "scene_10.mp4",
+     "rights_status": "unverified",
+     "license": "Public domain",
+     "source_url": "https://commons.wikimedia.org/wiki/File:ISS-59_Eye_of_Sahara_with_the_Richat_Structure_in_Mauritania.jpg",
+     "decision": "passed_with_licence_record",
+     "reason": "scene_10.mp4: rights unverified at render time; passed on its licence record (Public domain, https://commons.wikimedia.org/wiki/File:ISS-59_Eye_of_Sahara_with_the_Richat_Structure_in_Mauritania.jpg)"
+    },
+    {
+     "run": "run_richat_structure_sahara_eye_1792740961_long",
+     "file": "06_commons.jpg",
+     "rights_status": "unverified",
+     "license": "Public domain",
+     "source_url": "https://commons.wikimedia.org/wiki/File:The_%22Eye_of_the_Sahara%22_in_the_African_nation_of_Mauritania_(iss069e005536).jpg",
+     "decision": "not consulted: no photo post of the run has a still without a record"
+    },
+    {
+     "run": "run_richat_structure_sahara_eye_1792740961_long",
+     "file": "07_commons_25fae6b82d8a67cf.jpg",
+     "rights_status": "unverified",
+     "license": "Public domain",
+     "source_url": "https://commons.wikimedia.org/wiki/File:The_%22Eye_of_the_Sahara%22_in_the_African_nation_of_Mauritania_(iss069e005471).jpg",
+     "decision": "not consulted: no photo post of the run has a still without a record"
+    },
+    {
+     "run": "run_richat_structure_sahara_eye_1792740961_long",
+     "file": "08_commons.jpg",
+     "rights_status": "unverified",
+     "license": "Public domain",
+     "source_url": "https://commons.wikimedia.org/wiki/File:The_%22Eye_of_the_Sahara%22_in_the_African_nation_of_Mauritania_(iss069e005526).jpg",
+     "decision": "not consulted: no photo post of the run has a still without a record"
+    },
+    {
+     "run": "run_richat_structure_sahara_eye_1792740961_long",
+     "file": "09_commons.jpg",
+     "rights_status": "unverified",
+     "license": "Public domain",
+     "source_url": "https://commons.wikimedia.org/wiki/File:ISS-59_Richat_Structure_(2).jpg",
+     "decision": "not consulted: no photo post of the run has a still without a record"
+    },
+    {
+     "run": "run_richat_structure_sahara_eye_1792740961_long",
+     "file": "10_commons.jpg",
+     "rights_status": "unverified",
+     "license": "Public domain",
+     "source_url": "https://commons.wikimedia.org/wiki/File:ISS-59_Eye_of_Sahara_with_the_Richat_Structure_in_Mauritania.jpg",
+     "decision": "not consulted: no photo post of the run has a still without a record"
+    },
+    {
+     "run": "run_richat_structure_sahara_eye_1792740961_long",
+     "file": "11_commons.jpg",
+     "rights_status": "unverified",
+     "license": "Public domain",
+     "source_url": "https://commons.wikimedia.org/wiki/File:ISS-61_Richat_Structure_(1).jpg",
+     "decision": "not consulted: no photo post of the run has a still without a record"
+    },
+    {
+     "run": "run_richat_structure_sahara_eye_1792740961_long",
+     "file": "12_commons.jpg",
+     "rights_status": "unverified",
+     "license": "Public domain",
+     "source_url": "https://commons.wikimedia.org/wiki/File:ISS-59_Richat_Structure_(1).jpg",
+     "decision": "not consulted: no photo post of the run has a still without a record"
+    },
+    {
+     "run": "run_richat_structure_sahara_eye_1792740961_long",
+     "file": "13_commons.jpg",
+     "rights_status": "unverified",
+     "license": "Public domain",
+     "source_url": "https://commons.wikimedia.org/wiki/File:Richat_Structure_by_Landsat_7.jpg",
+     "decision": "not consulted: no photo post of the run has a still without a record"
+    },
+    {
+     "run": "run_richat_structure_sahara_eye_1792740961_long",
+     "file": "14_commons.jpg",
+     "rights_status": "unverified",
+     "license": "Public domain",
+     "source_url": "https://commons.wikimedia.org/wiki/File:AS09-19-3050_Richat_Structure.jpg",
+     "decision": "not consulted: no photo post of the run has a still without a record"
+    },
+    {
+     "run": "run_richat_structure_sahara_eye_1792740961_long",
+     "file": "15_commons.jpg",
+     "rights_status": "unverified",
+     "license": "Public domain",
+     "source_url": "https://commons.wikimedia.org/wiki/File:ISS-42_Richat_Structure,_Eye_of_the_Sahara.jpg",
+     "decision": "not consulted: no photo post of the run has a still without a record"
+    },
+    {
+     "run": "run_richat_structure_sahara_eye_1792740961_long",
+     "file": "16_commons.jpg",
+     "rights_status": "unverified",
+     "license": "Public domain",
+     "source_url": "https://commons.wikimedia.org/wiki/File:ISS-42_Richat_Structure.jpg",
+     "decision": "not consulted: no photo post of the run has a still without a record"
+    },
+    {
+     "run": "run_richat_structure_sahara_eye_1792740961_long",
+     "file": "18_commons.jpg",
+     "rights_status": "unverified",
+     "license": "Public domain",
+     "source_url": "https://commons.wikimedia.org/wiki/File:ISS-66_Richat_structure,_Mauritania.jpg",
+     "decision": "not consulted: no photo post of the run has a still without a record"
+    },
+    {
+     "run": "run_richat_structure_sahara_eye_1792740961_long",
+     "file": "19_commons.jpg",
+     "rights_status": "unverified",
+     "license": "Public domain",
+     "source_url": "https://commons.wikimedia.org/wiki/File:Richat_Structure_ISS030-E-12516.jpg",
+     "decision": "not consulted: no photo post of the run has a still without a record"
+    },
+    {
+     "run": "run_richat_structure_sahara_eye_1792740961_long",
+     "file": "20_commons_405b0b5e2991a4b5.jpg",
+     "rights_status": "unverified",
+     "license": "Public domain",
+     "source_url": "https://commons.wikimedia.org/wiki/File:Richat_Structure_from_Gemini_IV.jpg",
+     "decision": "not consulted: no photo post of the run has a still without a record"
+    },
+    {
+     "run": "run_singing_colossi_of_memnon_1792952878",
+     "file": "scene_04.mp4",
+     "rights_status": "unverified",
+     "license": "CC BY 4.0",
+     "source_url": "https://commons.wikimedia.org/wiki/File:Colossal_statues_of_Memnon,_seen_during_the_flooding_of_the_Wellcome_V0049353.jpg",
+     "decision": "not consulted: the file is on disk, judged by its own record"
+    },
+    {
+     "run": "run_trepanation_miracle_1792995462",
+     "file": "scene_01.mp4",
+     "rights_status": "unverified",
+     "license": "CC BY 4.0",
+     "source_url": "https://commons.wikimedia.org/wiki/File:Edinburgh_Skull,_trepanning_showing_hole_in_back_of_skull_Wellcome_M0009393.jpg",
+     "decision": "not consulted: the file is on disk, judged by its own record"
+    },
+    {
+     "run": "run_trepanation_miracle_1792995462",
+     "file": "scene_02.mp4",
+     "rights_status": "unverified",
+     "license": "CC BY 4.0",
+     "source_url": "https://commons.wikimedia.org/wiki/File:A_human_skull_showing_signs_of_Trepanning._Wellcome_L0035689.jpg",
+     "decision": "not consulted: the file is on disk, judged by its own record"
+    },
+    {
+     "run": "run_trepanation_miracle_1792995462",
+     "file": "scene_03.mp4",
+     "rights_status": "unverified",
+     "license": "CC BY 4.0",
+     "source_url": "https://commons.wikimedia.org/wiki/File:A_human_skull_showing_signs_of_Trepanning._Wellcome_L0035690.jpg",
+     "decision": "not consulted: the file is on disk, judged by its own record"
+    },
+    {
+     "run": "run_trepanation_miracle_1792995462",
+     "file": "scene_04.mp4",
+     "rights_status": "unverified",
+     "license": "CC BY 4.0",
+     "source_url": "https://commons.wikimedia.org/wiki/File:Human_skull_illustrating_different_methods_of_trephination_o_Wellcome_L0058796.jpg",
+     "decision": "not consulted: the file is on disk, judged by its own record"
+    },
+    {
+     "run": "run_trepanation_miracle_1792995462",
+     "file": "scene_05.mp4",
+     "rights_status": "unverified",
+     "license": "CC BY 4.0",
+     "source_url": "https://commons.wikimedia.org/wiki/File:Piece_of_skull_used_in_a_trephination_experiment_with_an_obs_Wellcome_L0058784.jpg",
+     "decision": "not consulted: the file is on disk, judged by its own record"
+    },
+    {
+     "run": "run_trepanation_miracle_1792995462",
+     "file": "scene_06.mp4",
+     "rights_status": "unverified",
+     "license": "CC BY 4.0",
+     "source_url": "https://commons.wikimedia.org/wiki/File:Human_skull_illustrating_different_methods_of_trephination_o_Wellcome_L0058798.jpg",
+     "decision": "not consulted: the file is on disk, judged by its own record"
+    },
+    {
+     "run": "run_trepanation_miracle_1792995462",
+     "file": "scene_07.mp4",
+     "rights_status": "unverified",
+     "license": "CC BY 4.0",
+     "source_url": "https://commons.wikimedia.org/wiki/File:Diorama_showing_trephination_in_Neolithic_times,_England,_19_Wellcome_L0058021.jpg",
+     "decision": "not consulted: the file is on disk, judged by its own record"
+    },
+    {
+     "run": "run_trepanation_miracle_1792995462",
+     "file": "scene_08.mp4",
+     "rights_status": "unverified",
+     "license": "CC BY 4.0",
+     "source_url": "https://commons.wikimedia.org/wiki/File:Piece_of_skull_showing_a_trephination_experiment_using_a_sha_Wellcome_L0058785.jpg",
+     "decision": "not consulted: the file is on disk, judged by its own record"
+    },
+    {
+     "run": "run_trepanation_miracle_1792995462",
+     "file": "graphic_numbers.mp4",
+     "rights_status": "unverified",
+     "license": "CC BY 4.0",
+     "source_url": "https://commons.wikimedia.org/wiki/File:Diorama_showing_trephination_in_Neolithic_times,_England,_19_Wellcome_L0058021.jpg",
+     "decision": "not consulted: the file is on disk, judged by its own record"
+    },
+    {
+     "run": "run_trepanation_miracle_1792995462",
+     "file": "scene_10.mp4",
+     "rights_status": "unverified",
+     "license": "CC BY 4.0",
+     "source_url": "https://commons.wikimedia.org/wiki/File:Trephined_skullin_showing_different_stages_of_healing_Wellcome_L0004561.jpg",
+     "decision": "not consulted: the file is on disk, judged by its own record"
+    },
+    {
+     "run": "run_trepanation_miracle_1792995462",
+     "file": "scene_11.mp4",
+     "rights_status": "unverified",
+     "license": "CC BY 4.0",
+     "source_url": "https://commons.wikimedia.org/wiki/File:A_human_skull_showing_signs_of_Trepanning._Wellcome_L0035688.jpg",
+     "decision": "not consulted: the file is on disk, judged by its own record"
+    }
+   ]
+  },
+  "posting_gate_withdrawn": {
+   "posts_checked": 90,
+   "posts_with_shown_photos": 24,
+   "posts_flagged_withdrawn": 0,
+   "flagged": []
+  }
+ }
+}

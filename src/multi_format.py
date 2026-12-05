@@ -5733,8 +5733,9 @@ def _contrast(im: Image.Image, box, text_rgb) -> float:
 def story_credit_report(frames: list[Path]) -> dict[str, Any]:
     """For the release report: {"credited": [{"frame", "lines"}], "problems": [...]}. Every frame whose photo's
     licence asks for attribution must carry that credit, drawn whole, at the contrast it needs; a frame without its
-    layout record cannot show what it credited, which is a problem too."""
-    from .credits import source_page_ids
+    layout record cannot show what it credited, which is a problem too. So is a photo whose credit was withdrawn
+    after the frame was drawn (credits.withdrawn_credit, QF-65e)."""
+    from .credits import source_page_ids, withdrawn_credit
     from .hold_advice import STORY_REDRAW
     credited, problems = [], []
     by_dir: dict[str, dict[str, Any]] = {}
@@ -5749,6 +5750,10 @@ def story_credit_report(frames: list[Path]) -> dict[str, Any]:
         drawn = (by_dir[folder].get(frame.name) or {}).get("photo_credit")
         if not photo or drawn is None:
             problems.append(f"{frame.name}: no layout record of its photo and credit (drawn before 2026-10-29?)")
+            continue
+        withdrawn = withdrawn_credit(Path(photo))
+        if withdrawn:   # QF-65e: its credit was withdrawn after the frame was drawn; the frame may not post
+            problems.append(f"{frame.name}: its photo may no longer be shown ({withdrawn}{STORY_REDRAW}")
             continue
         # The photo's page by its id or by its recorded address (QF-126c): either is its complete credit, so a
         # frame drawn before an id was found is not held for it.

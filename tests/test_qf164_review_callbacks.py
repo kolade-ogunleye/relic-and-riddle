@@ -24,7 +24,7 @@ def test_undo_requires_a_fresh_approve(db, tmp_path, monkeypatch, shared):
 
     assert tap(bot, old_approve, original, "old-approve") is None
     assert db.get_approval("first")["decision"] == "pending"
-    assert answers(wire)[-1] == "This review changed. Open its current card."
+    assert answers(wire)[-1] == "This review changed since this card was drawn, so nothing was done."
     assert tap(bot, callback_for(wire, current, "Approve & post"), current, "new-approve") == "approved"
 
 
@@ -60,7 +60,7 @@ def test_reason_deadline_is_checked_before_any_decision(db, tmp_path, monkeypatc
 
     assert tap(bot, delayed, mid, "late-choice") is None
     assert db.get_approval("first")["decision"] == "pending"
-    assert answers(wire)[-1] == "This review changed. Open its current card."
+    assert answers(wire)[-1] == "This review changed since this card was drawn, so nothing was done."
     assert db.get_setting("decision_reason:first") is None
 
 

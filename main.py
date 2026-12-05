@@ -1618,7 +1618,8 @@ class PipelineCoordinator:
         if not run or appr.get("decision") != "pending":
             return "That run is no longer waiting for review."
         if expected_revision is not None and appr.get("revision") != expected_revision:
-            return "This review changed. Open its current card."
+            from src.review_panel import CHANGED_REVIEW
+            return CHANGED_REVIEW
         changes = {f: v.strip() for f, v in changes.items() if f in self.EDITABLE_FIELDS and (v or "").strip()}
         if not changes:
             return "Nothing to change."
@@ -2398,7 +2399,7 @@ class PipelineCoordinator:
             return f"💬 The run's caption file ({html.escape(srt.name)}) is no longer kept."
         broken = self._binding_problem(run_id, require_approval=True)
         if broken:   # QF-114: only the review you approved goes up
-            return f"💬 Captions not added: {_held_words(broken, live=True)}"
+            return f"💬 Captions not added: {_held_words(broken, live=True, any_reason=True)}"
         try:
             res = FacebookPageReelsPublisher().upload_captions(video_id, srt)
         except NotConfigured:
@@ -2450,7 +2451,7 @@ class PipelineCoordinator:
             return f"🖼 The run's cover ({html.escape(cover.name)}) is no longer kept."
         broken = self._binding_problem(run_id, require_approval=True)
         if broken:   # QF-114: only the review you approved goes up
-            return f"🖼 Cover not set: {_held_words(broken, live=True)}"
+            return f"🖼 Cover not set: {_held_words(broken, live=True, any_reason=True)}"
         try:
             res = FacebookPageReelsPublisher().set_cover(video_id, cover)
         except NotConfigured:
@@ -2491,7 +2492,7 @@ class PipelineCoordinator:
             return f"▶️ The run's cover ({html.escape(cover.name)}) is no longer kept."
         broken = self._binding_problem(run_id, require_approval=True)
         if broken:   # QF-114: only the review you approved goes up
-            return f"▶️ Thumbnail not set: {_held_words(broken, live=True)}"
+            return f"▶️ Thumbnail not set: {_held_words(broken, live=True, any_reason=True)}"
         res = UploadPostPublisher().set_youtube_thumbnail(video_id, cover)
         self.db.record_publication(run["topic_id"], run_id, "youtube:thumbnail", "published" if res.get("set") else "failed",
                                    {k: v for k, v in res.items() if k != "thumbnails"})
@@ -2533,7 +2534,7 @@ class PipelineCoordinator:
             return "▶️ YouTube Shorts are turned off (YOUTUBE_SHORTS)."
         broken = self._binding_problem(run_id, require_approval=True)
         if broken:   # QF-114: the Short uploads the master you approved, or nothing
-            return f"▶️ Not posted: {_held_words(broken, live=True)}"
+            return f"▶️ Not posted: {_held_words(broken, live=True, any_reason=True)}"
         envelope = self.publisher.build_envelope(run_id, Path(run["master_video_path"]), Path(run["thumbnail_cover_path"]),
                                                  Path(run["thumbnail_grid_path"]), run["script_payload"])
         short = self.publisher.publish_short(envelope, dry_run=False)   # behind the voice licence gate (QF-127)
@@ -4909,9 +4910,9 @@ class PipelineCoordinator:
                                   detail={"error": f"not the review you approved: {broken}", "binding": True}):
                 return "failed"   # cancelled (or changed) since this pass read it: nothing written or said
             name = {"story": "Stories", "carousel": "Carousel"}.get(kind, kind)
-            generic = " Nothing was posted. Make a new version: it comes to you for review first."
+            # after its Reel posted (they follow it): nothing here can make them match the review (TG G1 3d)
             _notice(self, f"❌ <b>{name} not posted</b> for {html.escape(self.db.run_label(post['run_id']))}: "
-                    + _held_words(broken, live=True, generic=generic),
+                    + _held_words(broken, live=True, any_reason=True, nothing_posted=True),
                     section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True,
                     buttons=[[{"text": "📋 Details", "callback_data": f"cpost:{self.db.run_key(post['run_id'])}"}]])
             return "failed"
@@ -5465,9 +5466,7 @@ class PipelineCoordinator:
         broken = self._binding_problem(run_id)
         if broken:
             from src.release import ReleaseBlocked
-            from src.telegram_state import NAMES_ITS_ACTION
-            advice = "" if broken in NAMES_ITS_ACTION else " Make a new version: it comes to you for review first."
-            raise ReleaseBlocked(f"Not posted: {broken}.{advice}")
+            raise ReleaseBlocked(f"Not posted: {broken}.")   # each surface says what works there (TG G1 3d)
 
     RECHECK_WAIT_PREFIX = "fact_recheck_wait:"
     RECHECK_MAX_TRIES = 6            # then it waits for Post now (which tries once more)
@@ -6994,19 +6993,24 @@ def new_version(coordinator: "PipelineCoordinator", run_id: str, rerender, busy=
     return f"♻️ {html.escape(refusal)}" if refusal else rerender(run_id)
 
 
+def _resend_row(db, run_id: str) -> list[dict[str, str]]:
+    return [{"text": "Resend for review", "callback_data": f"resend:{db.run_key(run_id)}"}]
+
+
 def _unprefixed(error: Exception) -> str:
     """An error's words without its own "Not posted: " (the reply already says it: TG G1 round 3c)."""
     return re.sub(r"^\s*Not posted:\s*", "", str(error))
 
 
-def _held_words(broken: str, live: bool = False, generic: str = "") -> str:
-    """A held step's reason in HTML, with advice that names only what works on that screen (TG G1 round 3c): an
-    approval from before the proof existed gets, where its Reel is live, the plain reason it is not done here; any
-    other reason keeps the surface's `generic` advice."""
+def _held_words(broken: str, live: bool = False, any_reason: bool = False, nothing_posted: bool = False) -> str:
+    """A held step's reason in HTML, with advice that names only what works on that screen (TG G1 rounds 3c, 3d):
+    where its Reel is live, the plain words that it is not done here, for an approval from before the proof existed
+    (and, with `any_reason`, for every reason: Stories and carousel follow a live Reel)."""
     from src.telegram_state import LIVE_REEL_ADVICE, NAMES_ITS_ACTION
-    if broken in NAMES_ITS_ACTION:
-        return f"{html.escape(broken)}." + (f" {html.escape(LIVE_REEL_ADVICE)}" if live else "")
-    return f"{html.escape(broken)}." + generic
+    said = " Nothing was posted." if nothing_posted else ""
+    if live and (any_reason or broken in NAMES_ITS_ACTION):
+        return f"{html.escape(broken)}.{said} {html.escape(LIVE_REEL_ADVICE)}"
+    return f"{html.escape(broken)}.{said}"
 
 
 def _error_words(error: Exception) -> str:
@@ -7332,8 +7336,8 @@ def main(argv=None) -> int:
                     result = coordinator.request_approval(run_id, resend=resend)
                 except Exception as e:
                     notifications.say(bot.notify, f"⚠️ Couldn't {'re-send' if resend else 'resume'} the review: {html.escape(str(e)[:300])}",
-                        group="needs", key=f"review-lost:{run_id}", run=run_id,
-                        actions=[{"text": "Resend for review", "callback_data": f"resend:{coordinator.db.run_key(run_id)}"}])
+                        group="needs", key=f"review-lost:{run_id}", run=run_id, buttons=_resend_row(coordinator.db, run_id),
+                        actions=_resend_row(coordinator.db, run_id))   # the earlier chat gets the button too (TG G1 3d)
                     return
                 finally:
                     if owner:
@@ -7857,8 +7861,8 @@ def main(argv=None) -> int:
                     result = coordinator.request_approval(run_id, dry_run=args.dry_run, resend=resend)
                 except Exception as e:
                     notifications.say(bot.notify, f"⚠️ Couldn't {'re-send' if resend else 'resume'} the review: {html.escape(str(e)[:300])}",
-                        group="needs", key=f"review-lost:{run_id}", run=run_id,
-                        actions=[{"text": "Resend for review", "callback_data": f"resend:{coordinator.db.run_key(run_id)}"}])
+                        group="needs", key=f"review-lost:{run_id}", run=run_id, buttons=_resend_row(coordinator.db, run_id),
+                        actions=_resend_row(coordinator.db, run_id))   # the earlier chat gets the button too (TG G1 3d)
                     return
                 finally:
                     if owner:

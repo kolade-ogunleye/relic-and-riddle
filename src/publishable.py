@@ -428,8 +428,8 @@ def load_record(db: Any, run_id: str) -> dict[str, Any] | None:
     if record is None and not reviewed_in_telegram(db, run_id):
         return None
     if not isinstance(record, dict):
-        raise ValueError("Not posted: the posting copy the review card showed is no longer recorded; resend the "
-                         "card and review it again.")
+        raise ValueError("Not posted: the posting copy the review card showed is no longer recorded, so the post "
+                         "cannot be checked against it.")
     return record
 
 
@@ -503,5 +503,5 @@ def _check_shown_copy(record: dict, expected: dict[str, str]) -> None:
     shown = record.get("copy") or {}
     for label, text in expected.items():
         if shown.get(label) != text:
-            raise ValueError(f"Not posted: the {label} to be posted is not what the review card showed; "
-                             "resend the card and review it again.")
+            raise ValueError(f"Not posted: the {label} to be posted is not what the review card showed, "
+                             "so it is not posted.")

@@ -159,7 +159,8 @@ class TelegramMediaEditUncertain(TelegramEditUncertain):
     """Telegram may have changed the displayed media before its reply was lost."""
 
 
-CHANGED_REVIEW_TEXT = "This review changed. Open its current card."   # as review_panel.CHANGED_REVIEW
+# as review_panel.CHANGED_REVIEW
+CHANGED_REVIEW_TEXT = "This review changed since this card was drawn, so nothing was done."
 
 
 class _Retry(Exception):
@@ -3018,6 +3019,24 @@ class TelegramApprovalBot:
             log.info("Could not remove the Undo button of %s: %s", run_id, e)
             return False
 
+    def _resend_row(self, run_id: str) -> list[dict[str, str]]:
+        return [{"text": "📨 Resend for review", "callback_data": f"resend:{self.db.run_key(run_id)}"}]
+
+    def _refuse_on_card(self, cq: dict[str, Any], run_id: str, text: str) -> None:
+        """A review card's refusal that names Resend for review: the toast, and the button it names on that card
+        (its other buttons kept), so the advice always names a button on the screen (TG G1 round 3d)."""
+        self._answer_callback(cq["id"], text)
+        msg = cq.get("message") or {}
+        if not msg.get("message_id") or not run_id:
+            return
+        rows = [row for row in ((msg.get("reply_markup") or {}).get("inline_keyboard") or [])
+                if not any(str(b.get("callback_data", "")).startswith("resend:") for b in row)]
+        try:
+            self._api("editMessageReplyMarkup", data={"chat_id": self.chat_id, "message_id": msg["message_id"],
+                      "reply_markup": json.dumps({"inline_keyboard": rows + [self._resend_row(run_id)]})})
+        except Exception as e:  # noqa: BLE001 - the toast was said; the review stays in Reviews with Resend
+            log.warning("Resend not offered on the card of %s: %s", run_id, _MASKER.mask(str(e)))
+
     def _undo_refusal(self, run_id: str, decision: str, fresh: bool) -> str:
         """Why an Undo did nothing, in plain words."""
         if undo_minutes() <= 0:
@@ -3603,7 +3622,7 @@ class TelegramApprovalBot:
         if not v2_card and not _legacy_layout(self.db, run_id, msg):
             # A V2 pair whose record cannot be read (an ID or the list lost): its unqualified Reject must not fall
             # back to the legacy card's immediate Reject (TG G1 review, S1-8). A fresh delivery restores the controls.
-            self._answer_callback(cq["id"], "This review's card could not be verified. Resend it for review.")
+            self._refuse_on_card(cq, run_id, "This review's card could not be verified. Resend it for review.")
             return None
         legacy_rev = None if v2_card or not qualifier or action in V2_ONLY_ACTIONS else qualifier
         if (v2_card and not config.TELEGRAM_CARDS_V2) or (not v2_card and (action in V2_ONLY_ACTIONS
@@ -3678,7 +3697,7 @@ class TelegramApprovalBot:
                 self._answer_callback(cq["id"], "That reason is no longer offered. Tap Reject again.")
                 return None
             if not card_matches(self.db, run_id, msg_id):
-                self._answer_callback(cq["id"], "This copy is not verified or changed. Resend it for review.")
+                self._refuse_on_card(cq, run_id, "This copy is not verified or changed. Resend it for review.")
                 return None
             applied = self.db.decide_telegram_review(run_id, msg_id, "rejected", f"telegram:{user_id}",
                                                      revision=revision, until=prompt["until"])
@@ -3718,9 +3737,11 @@ class TelegramApprovalBot:
                 window = float(APPROVAL_TIMEOUT_SECONDS)
             if not fresh or not self.db.undo_review_decision(run_id, decision, msg_id, undo_minutes() * 60, window,
                                                              revision=revision):
-                self._answer_callback(cq["id"], self._undo_refusal(run_id, decision, fresh))
+                refusal = self._undo_refusal(run_id, decision, fresh)
+                self._answer_callback(cq["id"], refusal)
+                rows = [self._resend_row(run_id)] if "resend" in refusal.lower() else []   # what it names is there
                 self._api("editMessageReplyMarkup", data={"chat_id": self.chat_id, "message_id": msg_id,
-                                                          "reply_markup": json.dumps({"inline_keyboard": []})})
+                                                          "reply_markup": json.dumps({"inline_keyboard": rows})})
                 return None
             self._v2_card_status(run_id, msg_id, "waiting")
             reopened = self.db.get_approval(run_id)
@@ -3741,13 +3762,13 @@ class TelegramApprovalBot:
             return None
 
         if not card_matches(self.db, run_id, msg_id):
-            self._answer_callback(cq["id"], "This copy is not verified or changed. Resend it for review.")
+            self._refuse_on_card(cq, run_id, "This copy is not verified or changed. Resend it for review.")
             return None
         decision = ACTIONS[action]
         if decision == "approved":
             hold = ReviewEvidence.load(self.db, run_id).hold
             if hold:
-                self._answer_callback(cq["id"], hold + ". Resend for review.")
+                self._refuse_on_card(cq, run_id, hold + ". Resend it for review.")
                 return None
         applied = self.db.decide_telegram_review(run_id, msg_id, decision, f"telegram:{user_id}", revision=revision)
         if not applied:
@@ -5427,14 +5448,14 @@ class TelegramApprovalBot:
             key = self.db.run_key(run_id)
             notes.say(self.notify, f"⏰ <b>Review timed out</b> · {html.escape(self.db.run_label(run_id))}\n\n"
                       "No decision came within the review window, so nothing was posted. The render is kept: "
-                      "resend it for review, or reject it later from 🎬 Reviews.",
+                      "Resend for review brings it back.",
                       group="needs", key=f"fail:{run_id}", run=run_id, replace=True,
                       subject=self.db.run_label(run_id),
                       actions=[{"text": "Resend for review", "callback_data": f"resend:{key}"},
                                {"text": "Details", "callback_data": f"chist:{key}"}])
             return
         notice = self.notify(f"⌛ No decision on {html.escape(self.db.run_label(run_id))}; nothing was posted. "
-                             "The render is kept: resend it here, or later from Reviews on the dashboard.",
+                             "The render is kept: Resend for review brings it back.",
                              buttons=[{"text": "📨 Resend for review", "callback_data": f"resend:{self.db.run_key(run_id)}"}],
                              group="needs")
         if type(notice) is int:  # removed when the review is sent again, from wherever
@@ -6563,7 +6584,7 @@ class TelegramApprovalBot:
             args = f'{edit_key} {body}'
             audit_payload = f'/edittext {text[:80]}'
         elif is_auth and self._EDIT_MARKER.search((reply_to or {}).get('text') or text):
-            self.notify("This edit prompt has closed. Open Edit text on the current review.",
+            self.notify("This edit prompt has closed, so nothing was changed.",
                         group="studio", record_alert=False, transient=True)
             return
         elif reply_to and re.search('\\[run (\\d+)\\]', reply_to.get('text') or '') and (

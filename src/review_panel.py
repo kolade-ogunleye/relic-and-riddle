@@ -61,7 +61,7 @@ REDRAW_KEY = "review-panel-redraw"   # set by a process that is not the renderer
 REVIEW_ACTIONS = {"rvp", "rvt", "rvi", "rva", "rvb", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc",
                   "rvshow", "rvua", "rvx"}
 DECISION_CONTROLS = {"rva", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc"}
-CHANGED_REVIEW = "This review changed. Open its current card."
+CHANGED_REVIEW = "This review changed since this card was drawn, so nothing was done."
 TITLE_ROOM = 160                    # a title longer than this is cut at a word on every face (UI-01g)
 HOOK_FLOOR = 60                     # ... and a hook or a typed note is never cut below this to make a face fit
 PREVIEW_SECONDS = 20 * 60           # a carousel preview still being drawn after this is given up (UI-01g)
@@ -727,6 +727,8 @@ class ReviewPanel:
             if shown and visible_len("\n".join(shown)) <= room:
                 text += f"\n<blockquote expandable>{head}\n" + "\n".join(shown) + "</blockquote>"
         rows: list[list[dict[str, Any]]] = []
+        if view.get("resend"):   # a decision was refused: the Resend its notice names (TG G1 round 3d)
+            rows.append([{"text": "Resend for review", "callback_data": f"resend:{key}"}])
         if posted.get("error"):
             rows.append([{"text": "Open Posts", "callback_data": f"rvt:{key}:pst"}])
         elif release is None:
@@ -1363,6 +1365,18 @@ class ReviewPanel:
             after.update(face=None, tab="pst", sub=1, notice=clip(plain(reply or ""), 300) or None)
             self.draw(view=after)
 
+    REFUSED = "This copy is not verified or changed, or the review has closed. Resend it for review."
+
+    def _refused_decision(self, view: dict[str, Any]) -> str:
+        """A decision the review refused: the toast, and the panel redrawn with the Resend for review it names. The
+        view is read again first: one that changed meanwhile (a prompt replaced) is kept as it is now, never drawn
+        over with the one this tap read."""
+        current = self.view()
+        if current.get("run") == view.get("run") and current.get("revision") == view.get("revision"):
+            current.update(notice=self.REFUSED, resend=True)
+            self.draw(view=current)
+        return self.REFUSED
+
     def _toast_into(self, view: dict[str, Any], words: str) -> None:
         view.update(face=None, input=None, notice=words)
         self.draw(view=view)
@@ -1663,7 +1677,7 @@ class ReviewPanel:
                     view.update(face=None, notice=None)
                     self.draw(view=view, media=True)
                 else:
-                    answer = "This copy is not verified or changed, or the review has closed. Resend it for review."
+                    answer = self._refused_decision(view)
             elif action in ("rvr", "rvg"):
                 view.update(run=run_id, tab="sum", face="reject" if action == "rvr" else "regen",
                             face_until=self.clock() + REASON_SECONDS, prompt=secrets.token_urlsafe(6),
@@ -1699,7 +1713,7 @@ class ReviewPanel:
                     self.draw(view=view)
                     answer = ("New version started" if regen else "Rejected") + f" ({reason_labels()[arg]})"
                 else:
-                    answer = "This copy is not verified or changed, or the review has closed. Resend it for review."
+                    answer = self._refused_decision(view)
             elif action == "rvn":
                 if view.get("face") != "regen":
                     answer = "Tap Regenerate first."
@@ -1710,7 +1724,7 @@ class ReviewPanel:
                     self.draw(view=view, media=True)
                     answer = "New version started"
                 else:
-                    answer = "This copy is not verified or changed, or the review has closed. Resend it for review."
+                    answer = self._refused_decision(view)
             elif action == "rvd":
                 view.update(face=None, input=None, notice=None)
                 self.draw(view=view, media=True)

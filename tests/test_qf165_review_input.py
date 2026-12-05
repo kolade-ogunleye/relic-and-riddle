@@ -127,7 +127,7 @@ def test_redelivery_before_the_edit_handler_starts_preserves_the_new_cut(db, tmp
         return replies[-1]
 
     typed(bot, "Text sent for the older cut", handler=after_redelivery)
-    assert not checked and replies == ["This review changed. Open its current card."]
+    assert not checked and replies == ["This review changed since this card was drawn, so nothing was done."]
     assert db.get_run("first")["script_payload"] == original
 
 

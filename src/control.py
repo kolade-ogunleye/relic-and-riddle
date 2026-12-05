@@ -2956,7 +2956,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                             return f"{locked}. The review card is being sent again with it, below."
                         except Exception as e:
                             log.warning("Review card not re-sent after the cover lock for %s: %s", r_name, e)
-                    return f"{locked} for <code>{html.escape(r_name)}</code>. Resend this run for review before approving."
+                    return (f"{locked} for <code>{html.escape(r_name)}</code>. Its review card no longer matches it, so it cannot "
+                            "be approved until the review is sent again.")
             return "Cover was not changed: the requested variant is missing or invalid."
         if command == "audit":
             limit = 10
@@ -3092,7 +3093,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             payload = (db.get_run(run_id) or {}).get("script_payload") or {}
             approval = db.get_approval(run_id) or {}
             if wanted and str(approval.get("revision")) != wanted:
-                return "✏️ This review changed since that card was sent. Open its current card to edit it."
+                return "✏️ This review changed since that card was sent, so nothing was opened for editing."
             key = db.run_key(run_id)
             if approval.get("revision") is not None:
                 key += f"@{approval['revision']}"

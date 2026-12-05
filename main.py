@@ -6852,6 +6852,13 @@ def resume_reviews(coordinator, follow, waiting: Optional[set] = None, decided_o
         if pid:
             log.info("Not resuming the review wait for %s: process %s owns it.", run_id, pid)
     runs = [r for r in runs if not owned[r]]
+    bot = getattr(coordinator, "telegram_bot", None)
+    if not decided_only and hasattr(bot, "_recover_pair_journals"):
+        # A review pair interrupted by the stop before it was recorded: withdrawn and alerted with Resend
+        try:
+            bot._recover_pair_journals(time.time(), only=set(runs))
+        except Exception as e:  # noqa: BLE001 - the waits resume either way
+            log.warning("Could not recover interrupted review deliveries: %s", e)
     for run_id in runs:
         log.info("Resuming the review wait for %s.", run_id)
         follow(run_id, resend=False)

@@ -30,6 +30,7 @@ from src.local_time import local
 
 FAIL = {"checks": [{"name": "visual_checks", "status": "fail",
                     "detail": [{"issue": "beat 2: caption clipped at the edge", "severity": "major"}]}]}
+PASS = {"status": "pass", "dry_run": True, "checks": [{"name": "visual_checks", "status": "pass"}]}   # a passing gate
 GATE = "visual_checks: beat 2: caption clipped at the edge"
 
 
@@ -37,8 +38,9 @@ def _run(db, tmp_path, run_id, status, created_h, updated_h=None, n=0, held=Fals
     db.create_run(run_id, db.list_all_topics()[n % 3]["id"])
     (tmp_path / run_id).mkdir(exist_ok=True)
     db.update_run(run_id, status, **({"master_video_path": str(tmp_path / run_id / "m.mp4")} if video else {}))
-    if held:
-        (tmp_path / run_id / "release_report.json").write_text(json.dumps(FAIL), encoding="utf-8")
+    if video:   # Post for real reads the master and its own report
+        (tmp_path / run_id / "m.mp4").write_bytes(b"master")
+        (tmp_path / run_id / "release_report.json").write_text(json.dumps(FAIL if held else PASS), encoding="utf-8")
     now = datetime.now(UTC)
     created = (now - timedelta(hours=created_h)).isoformat()
     updated = (now - timedelta(hours=created_h if updated_h is None else updated_h)).isoformat()
@@ -111,7 +113,8 @@ def test_postreal_does_not_offer_a_held_run(db, tmp_path, monkeypatch):
         assert "This run has no video to post." in text
         assert not [c for c in _callbacks(buttons) if c.startswith(("promote:", "postnow:"))]
         text, buttons = h(command, db.run_key(ok))
-        assert "Post this for real?" in text and f"promote:{db.run_key(ok)}" in _callbacks(buttons)
+        assert "Post this for real?" in text
+        assert any(c.startswith(f"promote:{db.run_key(ok)}:") for c in _callbacks(buttons))
     for row in buttons:
         for b in row:
             assert len(b["text"]) <= 28 and len(b["callback_data"].encode()) <= 64
@@ -133,7 +136,7 @@ def test_the_pointer_marks_held_runs(db, tmp_path, monkeypatch):
                      "  • and 2 more, 2 held"]
     # none held: no marks, "and N more" as before
     for r in runs:
-        (tmp_path / r / "release_report.json").unlink(missing_ok=True)
+        (tmp_path / r / "release_report.json").write_text(json.dumps(PASS), encoding="utf-8")
     shown = [ln for ln in h("creviews", "")[0].split("\n") if ln.startswith("  • ")]
     assert shown == [f"  • {label}" for label in labels[:3]] + ["  • and 2 more"]
 

@@ -1171,9 +1171,12 @@ class ReviewPanel:
     def _settle(self, mid: int, restore: dict[str, Any] | None) -> None:
         """The edit's outcome is known: the journal goes, and the controls of `restore` (the page Telegram shows
         now, when it is known) are bound again, only while its review still matches the card proof at this ID."""
-        from .telegram_state import card_matches
+        from .telegram_state import get
         run_id, revision = (restore or {}).get("run"), (restore or {}).get("revision")
-        proof = bool(run_id and revision is not None and card_matches(self.db, run_id, mid))
+        record = self.record(run_id) if run_id else None
+        # The stored proof, not a fresh hash of every file on each redraw: a decision hashes the files itself (_decide)
+        proof = bool(record and revision is not None and record.get("revision") == revision
+                     and get(self.db, "review-card", f"{run_id}:{mid}") == record.get("fingerprint"))
         with self.db._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute("DELETE FROM telegram_transport WHERE namespace=? AND key=?", (JOURNAL, str(mid)))
@@ -1297,7 +1300,7 @@ class ReviewPanel:
             expected = f"{self.db.run_key(run_id)}:{_control_revision(view)}"
             keyboard = (reply.get("reply_markup") or {}).get("inline_keyboard")
             same_prompt = (any(decode(self.db, b.get("callback_data", "")) in {f"rvc:{expected}", f"rvd:{expected}"}
-                               for row in keyboard for b in row) if keyboard else caption == plain(self.face(view)[0]))
+                               for row in keyboard for b in row) if keyboard else caption == self._delivered(view))
             if reply.get("message_id") != message_id or not same_prompt:
                 self.say("That reply was for an earlier review. Send your text on the current prompt.")
                 return True
@@ -1339,6 +1342,13 @@ class ReviewPanel:
             self.draw(view=view, media=True)
             return True
         return False
+
+    def _delivered(self, view: dict[str, Any]) -> str:
+        """The face's caption as Telegram shows it (after the bot's formatter), in plain text."""
+        from .notifications import plain
+        from .telegram_presentation import format_payload
+        shown = format_payload("editMessageCaption", {"caption": self.face(view)[0], "parse_mode": "HTML"})
+        return plain(shown["caption"])
 
     @_serial
     def _edit_result(self, run_id: str, revision: int, reply: str) -> None:

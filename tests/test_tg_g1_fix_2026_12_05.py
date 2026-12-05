@@ -31,7 +31,7 @@ class Wire:
     gets a handle named after its bytes; `intercept` can answer (or interrupt) a call first."""
 
     def __init__(self):
-        self.msgs, self.next, self.intercept, self.answers = {}, 100, None, []
+        self.msgs, self.next, self.intercept, self.answers, self.deleted = {}, 100, None, [], set()
 
     def _handle(self, ref, files, kind):
         if ref and str(ref).startswith("attach://"):
@@ -56,12 +56,21 @@ class Wire:
         if m == "answerCallbackQuery":
             self.answers.append(d.get("text", ""))
             return _reply()
-        if m in ("sendVideo", "sendPhoto", "sendMessage"):
+        if m == "sendMediaGroup":
+            out = []
+            for item in json.loads(d["media"]):
+                self.next += 1
+                h = self._handle(item.get("media"), f, item["type"])
+                self.msgs[self.next] = {**item, "method": m, "file": h}
+                out.append({"message_id": self.next, item["type"]: [{"file_id": h}] if item["type"] == "photo"
+                            else {"file_id": h}})
+            return _reply(result=out)
+        if m in ("sendVideo", "sendPhoto", "sendMessage", "sendRichMessage"):
             self.next += 1
             mid = self.next
             self.msgs[mid] = {**d, "method": m}
             res = {"message_id": mid}
-            if m != "sendMessage":
+            if m in ("sendVideo", "sendPhoto"):
                 k = m[4:].lower()
                 h = self._handle(d.get(k) or k, f, k)
                 self.msgs[mid]["file"] = h
@@ -83,7 +92,8 @@ class Wire:
                 if field in d:
                     msg[field] = d[field]
             return _reply(result=res)
-        if m in ("deleteMessage", "deleteMessages", "pinChatMessage", "sendChatAction"):
+        if m in ("deleteMessage", "deleteMessages"):
+            self.deleted.update(json.loads(d["message_ids"]) if "message_ids" in d else [int(d["message_id"])])
             return _reply()
         return _reply()
 
@@ -440,3 +450,205 @@ def test_s1_9_an_old_v2_edit_button_does_not_open_the_replacement_form(db, monke
     reply = control.make_command_handler(db, lambda: None, lambda: "")("edit", "47@2 7")
     assert "changed" in str(reply)
 
+
+
+def _quoted(chat, mid, keyboard=True):
+    """The replied message as Telegram hands it back: its plain caption as shown, with or without its keyboard."""
+    from src.notifications import plain
+    msg = chat.wire.msgs[mid]
+    out = {"message_id": mid, "chat": {"id": 100}, "caption": plain(msg.get("caption") or "")}
+    if keyboard:
+        markup = msg.get("reply_markup")
+        out["reply_markup"] = json.loads(markup) if isinstance(markup, str) else markup
+    return out
+
+
+def _typed(chat, text, reply=None, quote=None, handler=None):
+    msg = {"message_id": 900 + len(chat.wire.msgs), "from": {"id": 7}, "chat": {"id": 100}, "text": text,
+           "date": int(time.time())}
+    if reply:
+        msg["reply_to_message"] = reply
+    if quote:
+        msg["quote"] = {"text": quote, "is_manual": True, "position": 0}
+    chat.bot.start_operator_job = lambda title, work, **kw: work()
+    chat.bot.show_dashboard = lambda *a, **kw: True
+    chat.bot._run_command = lambda h, cmd, args, target=None: h(cmd, args)
+    chat.bot._process_update({"message": msg}, handler or control.make_command_handler(chat.db, lambda: None,
+                                                                                         lambda: ""))
+
+
+def _issues(chat):
+    return [i["run_id"] for i in chat.db.list_open_issues()]
+
+
+@pytest.fixture
+def two_reviews(chat, monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "ISSUES_DIR", tmp_path / "issues", raising=False)
+    for run in ("rev_a", "rev_b"):
+        chat.review(run)
+        chat.send(run)
+    mid = chat.bot.review.message()
+    chat.tap("rvp:" + chat.db.run_key("rev_a"), mid)
+    return mid
+
+
+def test_s1_7_a_keyboardless_reply_files_against_the_run_it_showed(chat, two_reviews):
+    mid = two_reviews
+    _typed(chat, "/issue The crop cuts the dome", reply=_quoted(chat, mid, keyboard=False))
+    assert _issues(chat) == ["rev_a"]
+
+
+def test_s1_7_a_selected_quote_of_an_edited_message_is_not_filed_on_the_run_shown_now(chat, two_reviews):
+    from src.notifications import plain
+    mid = two_reviews
+    original = plain(chat.wire.msgs[mid]["caption"])
+    line = next(x for x in original.splitlines() if x.startswith("Run #"))
+    chat.tap("rvp:" + chat.db.run_key("rev_b"), mid)
+    _typed(chat, "/issue The quoted run", reply=_quoted(chat, chat.bot.review.message()), quote=line)
+    assert "rev_b" not in _issues(chat)
+
+
+def test_s1_7_a_bare_issue_keeps_the_run_it_was_sent_about(chat, two_reviews):
+    mid = two_reviews
+    _typed(chat, "/issue", reply=_quoted(chat, mid, keyboard=False))
+    chat.tap("rvp:" + chat.db.run_key("rev_b"), mid)
+    _typed(chat, "Check this crop")
+    assert _issues(chat) == ["rev_a"]
+
+
+# ------------------------------------------------------------------------------------------------ round 2
+@pytest.fixture
+def cards(chat, monkeypatch):
+    """The earlier layouts (no review panel): V2 pairs when `v2`, else the legacy card."""
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False, raising=False)
+    monkeypatch.setattr(config, "TELEGRAM_CARDS_V2", True, raising=False)
+    return chat
+
+
+def _tap_on(chat, data, mid, **message):
+    cq = {"id": f"q{mid}{len(chat.wire.answers)}", "data": data, "from": {"id": 7, "first_name": "Op"},
+          "message": {"message_id": mid, "chat": {"id": 100}, **message}}
+    return chat.bot._handle_callback(cq)
+
+
+@pytest.mark.parametrize("damage", ["missing-id", "no-list", "wrong-type"])
+def test_s1_8_an_unreadable_v2_pair_never_rejects_at_once(cards, damage):
+    chat = cards
+    chat.review("rev_a")
+    chat.send("rev_a")
+    mid = chat.db.get_approval("rev_a")["telegram_message_id"]
+    assert ts.get(chat.db, "review-kind", f"rev_a:{mid}") == "pair"
+    saved = ts.get(chat.db, "review-messages", "rev_a")
+    chat.db.delete_telegram_card("review:rev_a")
+    ts.put(chat.db, "review-messages", "rev_a", {"missing-id": saved[:1], "no-list": None, "wrong-type": "x"}[damage])
+    _tap_on(chat, "reject:" + chat.db.run_key("rev_a"), mid, video={"file_id": "v"})   # a pre-revision saved tap
+    assert chat.decision("rev_a") == "pending"
+
+
+def test_s1_10_a_cover_lock_retires_the_legacy_cards_old_decisions(cards, monkeypatch):
+    chat = cards
+    monkeypatch.setattr(config, "TELEGRAM_CARDS_V2", False, raising=False)
+    root, _ = chat.review("rev_a")
+    mid = chat.send("rev_a")
+    old = chat.wire.button(chat.db, mid, "approve")
+    from PIL import Image
+    Image.new("RGB", (20, 20), "yellow").save(root / "thumbnail_variant_b_intrigue.jpg")
+    handler = control.make_command_handler(chat.db, lambda: None, lambda: "",
+                                           run_actions={"cover": chat.bot.refresh_review_cover})
+    handler("covlock", "rev_a:b")
+    assert chat.db.get_approval("rev_a")["revision"] == 1
+    card = chat.db.get_approval("rev_a")["telegram_message_id"]
+    _tap_on(chat, old, card)
+    assert chat.decision("rev_a") == "pending"
+    _tap_on(chat, chat.wire.button(chat.db, card, "approve"), card)
+    assert chat.decision("rev_a") == "approved"
+
+
+def test_s2_a_pair_interrupted_before_it_was_recorded_is_withdrawn_and_alerted_at_startup(cards, monkeypatch):
+    import main
+    chat = cards
+    chat.review("rev_a")
+
+    def stop(*a, **k):
+        raise SystemExit("restart after both acknowledgements, before the record")
+    monkeypatch.setattr(chat.db, "bind_review_message", stop)
+    with pytest.raises(SystemExit):
+        chat.send("rev_a")
+    monkeypatch.setattr(chat.db, "bind_review_message", type(chat.db).bind_review_message.__get__(chat.db))
+    sent = {m for m, d in chat.wire.msgs.items() if d.get("method") in ("sendVideo", "sendRichMessage")}
+    assert len(sent) == 2
+    bot = telegram_bot.TelegramApprovalBot(db=chat.db, bot_token="123:abc", chat_id="100", approver_ids={"7"})
+    bot._queue_navigation = lambda work: work() or True
+    co = SimpleNamespace(db=chat.db, telegram_bot=bot)
+    main.resume_reviews(co, lambda run_id, resend: None)
+    assert sent <= chat.wire.deleted
+    alerts = [d for d in chat.wire.msgs.values() if "Review not delivered" in str(d.get("text"))]
+    assert alerts and "resend:" in str(alerts[-1].get("reply_markup"))
+
+
+def test_s2_a_damaged_neighbouring_card_does_not_stop_the_alert_retry(cards):
+    chat = cards
+    for run in ("rev_a", "rev_b"):
+        chat.review(run)
+    chat.wire.intercept = lambda m, d, f: (_reply(False, False, 503, "unavailable") if m == "sendMessage"
+                                           and d.get("message_thread_id") == config.TELEGRAM_TOPICS["needs"] else None)
+    chat.send("rev_a")
+    chat.wire.intercept = None
+    pending = chat.db.get_approval("rev_a")["telegram_message_id"]
+    assert ts.get(chat.db, "review-need-notice", "rev_a") == {"pending": pending}
+    chat.db.put_telegram_card("review:rev_b", config.TELEGRAM_TOPICS["reviews"], 999, "review_pair",
+                              {"run_id": "rev_b", "status": "waiting"})
+    with chat.db._conn() as conn:
+        conn.execute("UPDATE telegram_cards SET payload='{' WHERE card_id='review:rev_b'")
+    chat.bot.reap_decided_reviews()
+    assert isinstance(ts.get(chat.db, "review-need-notice", "rev_a"), int)
+
+
+class _Stop(BaseException):
+    """Ends a wait the test's updates have run out for (never caught by the bot's own handlers)."""
+
+
+def test_s2_the_standalone_waiter_reads_the_words_its_panel_asks_for(chat):
+    chat.review("rev_a")
+    mid = chat.send("rev_a")
+    step = iter(range(1, 20))
+    seen = []
+
+    def updates(method, data, files):
+        if method != "getUpdates":
+            return None
+        i = next(step)
+        kinds = json.loads(data["allowed_updates"])
+        seen.append(kinds)
+        if i == 1:
+            cb = chat.wire.button(chat.db, mid, "rvg")
+        elif i == 2:
+            cb = next(ts.decode(chat.db, b["callback_data"]) for row in json.loads(chat.wire.msgs[mid]["reply_markup"])[
+                "inline_keyboard"] for b in row if ts.decode(chat.db, b["callback_data"]).startswith("rvs:")
+                and ":other:" in ts.decode(chat.db, b["callback_data"]))
+        elif i == 3:
+            msg = {"message_id": 800, "from": {"id": 7}, "chat": {"id": 100}, "text": "Use the other crop",
+                   "date": int(time.time())}
+            return _reply(result=[{"update_id": 300 + i, "message": msg}] if "message" in kinds else [])
+        else:
+            raise _Stop("the waiter kept polling")
+        cq = {"id": f"w{i}", "data": cb, "from": {"id": 7, "first_name": "Op"},
+              "message": {"message_id": mid, "chat": {"id": 100}}}
+        return _reply(result=[{"update_id": 300 + i, "callback_query": cq}])
+    chat.wire.intercept = updates
+    try:
+        outcome = chat.bot.wait_for_decision("rev_a", timeout_seconds=60, poll_interval=0)
+    except _Stop:
+        outcome = "kept polling without the typed words"
+    assert outcome == "regenerate"
+    assert "message" in seen[2]
+
+
+def test_s2_every_actionable_v2_review_screen_has_one_home():
+    """The V2 cards (topic Reviews) carry the one 🏠; the clean chat's review panel sits under the dashboard and has
+    none by design (D1, src/telegram_ui.py and tests/test_ui01e_review_panel.py)."""
+    from src.telegram_ui import HOME_CB
+    keyboard = telegram_bot._v2_review_keyboard("47", False, 0)["inline_keyboard"]
+    assert sum(b.get("callback_data") == HOME_CB for row in keyboard for b in row) == 1
+    undo = telegram_bot._v2_undo_keyboard("47", 0, "approved", time.time() + 60)["inline_keyboard"]
+    assert sum(b.get("callback_data") == HOME_CB for row in undo for b in row) == 1

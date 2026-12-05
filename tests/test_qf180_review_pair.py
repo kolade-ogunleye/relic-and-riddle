@@ -112,7 +112,7 @@ def test_alert_503_preserves_reject_reasons_and_approval_grace(pair, db):
     assert wire.tap(bot, mid, "keepit") == "kept"
     assert wire.tap(bot, mid, "approve") == "approved"
     assert v2_card_decision(db, "pair", db.get_approval("pair"))
-    assert [button.partition(":")[0] for button in wire.keyboard()] == ["undoappr"]
+    assert [button.partition(":")[0] for button in wire.keyboard()] == ["undoappr", "cdash"]   # with its one 🏠
     assert wire.tap(bot, mid, "undoappr") == "undone"
     assert db.get_approval("pair")["decision"] == "pending"
     assert delivered == mid
@@ -192,6 +192,8 @@ def test_preupgrade_fallback_with_two_ids_keeps_its_plain_card_semantics(pair, d
     mid = send()
     video = next(sent for method, sent in wire.sent if method == "sendVideo")
     put(db, "review-messages", "pair", [video, mid])   # the old fallback's exact cleanup list
+    with db._conn() as conn:   # ... on a card delivered before layouts were recorded (its buttons name no revision)
+        conn.execute("DELETE FROM telegram_transport WHERE namespace='review-kind'")
     assert not bot._is_v2_card("pair", mid)
     tap = {"id": "plain", "data": f"reject:{db.run_key('pair')}", "from": {"id": 555},
            "message": {"message_id": mid, "chat": {"id": 555}}}

@@ -1762,11 +1762,11 @@ def _promotion_problem(r: dict[str, Any]) -> str | None:
 
 
 def _postable(r: dict[str, Any]) -> bool:
-    """Whether Post for real? is offered for this run: a finished dry run (simulated) with its video, whose own
-    release-gate line did not fail. One check for Reviews, the dashboard, Needs you and History, so no surface
-    offers what another withholds (QF-155). The confirmation it opens reads the run as the live gate does
-    (_promotion_problem) before it issues its one-use consent; promote_run still runs the live gate itself."""
-    return bool(r.get("status") == "simulated" and r.get("master_video_path") and not _held_by_release_gate(r))
+    """Whether Post for real? is offered for this run: a finished dry run (simulated) that the live gate's reading of
+    its own master and report does not hold (_promotion_problem). One check for Reviews, the dashboard, Needs you,
+    History, the Pin and the confirmation itself, so no surface offers what another withholds (QF-155; TG G1
+    review). promote_run still runs the live gate itself."""
+    return bool(r.get("status") == "simulated" and not _promotion_problem(r))
 
 
 PROMOTE_CONSENT = "promote-consent"   # telegram_state namespace: one Post for real confirmation, used once
@@ -1776,12 +1776,16 @@ PROMOTE_CONSENT_SECONDS = 300         # a confirmation is good for this long
 def _promotion_binding(db: PipelineDatabase, run_id: str) -> dict[str, Any] | None:
     """What a Post for real confirmation is for: the approval it confirms (its revision and card) and the bytes
     and copy that would post (the review fingerprint), with the posting plan. None when it cannot be read."""
-    from .telegram_state import review_fingerprint
+    from .telegram_state import _sha256, review_fingerprint
     approval = db.get_approval(run_id) or {}
     try:
         fingerprint = review_fingerprint(db, run_id)
     except (OSError, ValueError):
-        return None
+        # A run without its full review set (no cover or Stories): bound to its master's bytes
+        try:
+            fingerprint = "master:" + _sha256(Path((db.get_run(run_id) or {}).get("master_video_path") or ""))
+        except OSError:
+            return None
     return {"run": run_id, "decision": approval.get("decision"), "revision": approval.get("revision"),
             "card": approval.get("telegram_message_id"), "fingerprint": fingerprint,
             "plan": "slots" if config.POST_SCHEDULING else "now"}
@@ -1790,7 +1794,8 @@ def _promotion_binding(db: PipelineDatabase, run_id: str) -> dict[str, Any] | No
 def promotion_consent(db: PipelineDatabase, run_id: str) -> str | None:
     """A one-use confirmation for this run as it is now (_promotion_binding), good for PROMOTE_CONSENT_SECONDS."""
     import secrets
-    from .telegram_state import put
+    from .telegram_state import initialize, put
+    initialize(db)
     binding = _promotion_binding(db, run_id)
     if binding is None:
         return None
@@ -1802,6 +1807,8 @@ def promotion_consent(db: PipelineDatabase, run_id: str) -> str | None:
 def consume_promotion_consent(db: PipelineDatabase, run_id: str, token: str) -> str | None:
     """Uses the confirmation up (one statement, so two taps never both post) and says why it no longer stands, or
     None when it confirms this run exactly as it is now, within its time."""
+    from .telegram_state import initialize
+    initialize(db)
     with db._conn() as conn:
         row = conn.execute("DELETE FROM telegram_transport WHERE namespace=? AND key=? RETURNING value",
                            (PROMOTE_CONSENT, token)).fetchone() if token else None
@@ -3476,8 +3483,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return "🚀 Unknown run. Use the Run ID from its card or receipt."
             if run.get("status") not in ("simulated", "approved"):
                 return f"🚀 {html.escape(db.run_label(run_id))} is {html.escape(run['status'].replace('_', ' '))}; only a finished dry run (simulated) can be posted."
-            gate = _gate_problems(run)
-            why = f"The release gate held this run: {'; '.join(gate[:3])}" if gate else _promotion_problem(run)
+            why = _promotion_problem(run)
             token = None if why else promotion_consent(db, run_id)
             if why or not token:
                 # A typed /post or an old chat button: not offered where no list or page offers it (QF-156), read as
@@ -3595,9 +3601,11 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 # only with the confirmation issued for this run as it is now, used once (TG G1 review, QF-163)
                 stale = consume_promotion_consent(db, run_id, token)
                 if stale:
-                    return (f"🚀 Not posted. {stale} Open Post for real again to confirm it as it is now.",
-                            [[{"text": "🚀 Post for real?", "callback_data": f"postreal:{db.run_key(run_id)}"}],
-                             [HOME]])
+                    again = _postable(db.get_run(run_id) or {})   # offered again only where it can post
+                    return (f"🚀 Not posted. {stale}" + (" Open Post for real again to confirm it as it is now."
+                                                        if again else ""),
+                            ([[{"text": "🚀 Post for real?", "callback_data": f"postreal:{db.run_key(run_id)}"}]]
+                             if again else []) + [[HOME]])
             result = action(run_id)
             blocked = command in ("postnow", "retryreel", "rebook") and any(
                 p["kind"] == "reel" for p in db.list_scheduled_posts(("blocked",), run_id=run_id))

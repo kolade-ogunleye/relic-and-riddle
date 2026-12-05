@@ -21,7 +21,7 @@ def initialize(db):
 
 # Never purged: a post is checked against the card you approved, its files and the copy it showed, for as long as
 # it can post (QF-114; TG G1 review: the copy and the delivered bytes are part of that proof).
-KEPT = ("review-card", "review-files", "review-copy", "review-assets", "review-panel", "review-proxy")
+KEPT = ("review-card", "review-files", "review-copy", "review-assets", "review-panel", "review-proxy", "review-kind")
 
 
 def put(db, namespace, key, value, *, files=None, conn=None):

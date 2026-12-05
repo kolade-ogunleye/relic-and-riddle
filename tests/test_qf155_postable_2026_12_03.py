@@ -42,6 +42,9 @@ FAIL = {"checks": [{"name": "visual_checks", "status": "fail",
                     "detail": [{"issue": "beat 2: caption clipped at the edge", "severity": "major"}]}]}
 
 
+PASS = {"status": "pass", "dry_run": True, "checks": [{"name": "visual_checks", "status": "pass"}]}   # a passing gate
+
+
 def _stamps(db, run_id, created_h, updated_h=None):
     now = datetime.now(UTC)
     created = (now - timedelta(hours=created_h)).isoformat()
@@ -53,9 +56,9 @@ def _stamps(db, run_id, created_h, updated_h=None):
 def _run(db, tmp_path, run_id, status, created_h, updated_h=None, n=0, held=False, **kw):
     db.create_run(run_id, db.list_all_topics()[n % 3]["id"])
     (tmp_path / run_id).mkdir(exist_ok=True)
+    (tmp_path / run_id / "m.mp4").write_bytes(b"master")      # Post for real reads the master and its own report
     db.update_run(run_id, status, master_video_path=str(tmp_path / run_id / "m.mp4"), **kw)
-    if held:
-        (tmp_path / run_id / "release_report.json").write_text(json.dumps(FAIL), encoding="utf-8")
+    (tmp_path / run_id / "release_report.json").write_text(json.dumps(FAIL if held else PASS), encoding="utf-8")
     _stamps(db, run_id, created_h, updated_h)
     return run_id
 
@@ -131,7 +134,7 @@ def test_the_pointer_does_not_promise_post_for_real_for_a_held_run(db, tmp_path,
     ) in lines
     assert buttons[0] == [{"text": "📄 Newest dry run", "callback_data": f"chist:{db.run_key(held)}"}]
     # none held: the line stays as QF-154 wrote it, and the newest is offered with 🚀
-    (tmp_path / held / "release_report.json").unlink()
+    (tmp_path / held / "release_report.json").write_text(json.dumps(PASS), encoding="utf-8")
     text, buttons = h("creviews", "")
     assert "<i>Not listed here as post candidates; Post for real is on each one's page.</i>" in text.split("\n")
     assert buttons[0][0]["text"] == "🚀 Newest dry run"

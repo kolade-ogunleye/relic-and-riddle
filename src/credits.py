@@ -590,6 +590,63 @@ def _photo_identity(photo: Path) -> tuple[set[str], set[str]]:
     return paths, sums
 
 
+def withdrawn_credit(photo: Path) -> str:
+    """Why a photo a post shows may no longer be shown by its credit as credits.json records it today ("" when it
+    may). A post's credit lines are read from the record as it was at render time where today's cannot be read (the
+    run's ledger, QF-126 round 2), so a credit withdrawn after render is caught here, at posting (QF-65e item 4; fails
+    closed). The photo's entry is found as photo_credit finds it: beside it, else along a derived copy's lineage.
+    The entry is looked up in "images", then in "rejected_by_review": a review rejection is about how a photo fits
+    the content, not its rights (lander ruling, QF-65e round 2), so it withdraws nothing by itself. Withdrawn: the
+    entry is in neither list of a credits.json that can be read, or it now has no licence, a licence not on the
+    accepted list (license_allowed, share-alike included), or an excluded source (source_policy.blocked_source).
+    A picture whose lineage record names no source (our own drawing, an illustration) has no entry to withdraw; a
+    credits.json that cannot be read withdraws nothing (the ledger then decides, as before)."""
+    from .lineage import sidecar
+    from .source_policy import blocked_source
+    photo = Path(photo)
+    for _ in range(4):
+        try:
+            data = pool_record(photo.parent / CREDITS_FILE)
+        except (OSError, ValueError):
+            data = None
+        images = data if isinstance(data, list) else data.get("images") if isinstance(data, dict) else None
+        reviewed_out = (data.get("rejected_by_review") if isinstance(data, dict) else None) or []
+        entry = next((e for e in [*(images or []), *(reviewed_out if isinstance(reviewed_out, list) else [])]
+                      if isinstance(e, dict) and e.get("file") == photo.name), None)
+        if entry:
+            licence = str(entry.get("license") or "").strip()
+            excluded = blocked_source(entry)
+            if not licence:
+                return f"{photo.name}: its credit record in {CREDITS_FILE} now has no licence"
+            if not license_allowed(licence, allow_share_alike=True):
+                return f"{photo.name}: its credit record in {CREDITS_FILE} now has a licence not accepted ({licence})"
+            if excluded:
+                return f"{photo.name}: its source is now excluded ({excluded})"
+            return ""
+        try:
+            record = json.loads(sidecar(photo).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            record = None
+        if record is None:   # an original photo: its own folder's record is the only one that credits it
+            if not isinstance(images, list):
+                return ""
+            # an original's entry removed, or a derived copy whose lineage record is gone: nothing credits it today
+            return f"{photo.name}: {CREDITS_FILE} beside it no longer has its credit record"
+        try:
+            photo = Path(record["sources"][0]["path"])
+        except (KeyError, IndexError, TypeError):
+            return ""
+    return ""
+
+
+def recorded_photos(record: Any) -> list[Path]:
+    """The pictures a ledger asset record names (the asset and what it was made from) that are files here."""
+    record = record if isinstance(record, dict) else {}
+    names = [record.get("path"), *(record.get("source_paths") or [])]
+    return [Path(str(p)) for p in dict.fromkeys(names)
+            if p and Path(str(p)).suffix.lower() in (".jpg", ".jpeg", ".png", ".webp") and Path(str(p)).is_file()]
+
+
 def ledger_photo_credits(data: dict, photo: Path) -> list[dict[str, Any]] | None:
     """The credit records a run's provenance ledger (`data`) asks for one photo, found by the photo's recorded path
     or checksum, through its lineage: the ledger asset that is the photo, that the photo was made from, or that was

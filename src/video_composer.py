@@ -7219,7 +7219,7 @@ def badge_plan(intervals: list[tuple[float, float]], graphic_clips: list[tuple[f
             over = [(ga, gb, c) for ga, gb, c in gc if ga < b - 1e-6 and gb > a + 1e-6]
             whys: list[str] = []
             free = list(RECON_BADGE_CORNERS)
-            for ga, gb, c in over:
+            for ga, _gb, c in over:
                 for cn in list(free):
                     why = badge_corner_free(c, (a - ga, b - ga), cn, width, height)
                     if why is not None:
@@ -8739,6 +8739,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         sweep_stale(output_mp4_path.parent)          # what a killed render left behind
         camera_dir = output_mp4_path.parent / f"{output_mp4_path.stem}.camera-{uuid.uuid4().hex[:12]}"
         cameras: list[tuple[int, Path, Path, float, dict[str, Any]]] = []
+        self.last_graphic_timing = []
         for i, item in enumerate(scene_images):
             item = Path(item)
             clip_dur = clip_durs[i]
@@ -8756,6 +8757,24 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     input_args += ["-t", f"{clip_dur:.3f}", "-i", str(clip)]
                     filter_parts.append(f"[{i}:v]fps={VIDEO_FPS},setsar=1,{BT709_TAGS}[v{i}]")
                     continue
+                # FX-MOTION F01 (round 3): a graphic whose beat is too short to read its words at the speed it was
+                # drawn comes already drawn faster (graphics.retime_for_beats, built_at: every frame a new drawing);
+                # it is shown as drawn, and the fit to its beat is recorded (graphic_timing)
+                if item.stem.startswith("graphic_") and not (i == 0 and opening_card):
+                    from . import graphic_timing
+                    rec = graphic_timing.read(item)
+                    if rec is not None:
+                        got = graphic_timing.fit(rec, clip_dur + graphic_timing.FRAME_TOLERANCE_S)
+                        built = float(rec.get("built_speed") or 1.0)
+                        row = {"clip": item.name, "kind": rec.get("kind"), **got, "built_speed": built}
+                        self.last_graphic_timing.append(row)
+                        if float(got["speed"]) > built + graphic_timing.SPEED_STEP + 1e-9:
+                            log.warning("Graphic %s on %.2f s needs its build x%.2f and was drawn at x%.2f: shown "
+                                        "as drawn.", item.name, clip_dur, got["speed"], built)
+                        elif got["decision"] != "as designed":
+                            log.info("Graphic %s on %.2f s: %s (drawn x%.2f, reading ends %.2f s%s).", item.name,
+                                     clip_dur, got["decision"], built, got["reading_end_s"],
+                                     f", {got['short_s']:.2f} s short" if got["decision"] == "short" else "")
                 input_args += ["-t", f"{clip_dur:.3f}", "-i", str(item)]
                 # A parallax clip, or an AI motion clip animated from a photo, is a photograph in motion: it takes
                 # the same 16-bit photo curve as a still, so a photo's grade does not depend on whether the depth
@@ -8975,6 +8994,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         manifest["full_image_spans"] = full_image_spans(scene_images, starts, ends, bridge)
         # QF-88: the captions' reading rate as delivered (the release gate notes the narration's pace from it)
         manifest["reading_rate"] = getattr(self, "last_reading_rate", None)
+        manifest["graphic_timing"] = list(getattr(self, "last_graphic_timing", None) or [])
         # QF-134: the encoder the picture was delivered with, and every output argument (the same on every machine,
         # x264's thread count included: QF-139); the intermediate is the loop bridge's body, when there is one.
         manifest["video_encoder"] = {"master": list(encoder_args),

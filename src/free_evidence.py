@@ -21,7 +21,7 @@ from urllib.parse import urlparse
 import requests
 
 from . import url_guard
-from .commons import HEADERS
+from .commons import HEADERS, PLAIN_HEADERS
 
 log = logging.getLogger(__name__)
 
@@ -69,7 +69,7 @@ def page_text(url: str) -> Optional[str]:
     The URL comes from an article's external links, i.e. from whoever edited it (QF-44): redirects are followed by
     hand and every hop must be HTTPS to a public host (src/url_guard: no private, loopback or link-local address, no
     local name). A HEAD first turns away what says it is not a page before its body is asked for."""
-    headers = {"User-Agent": HEADERS["User-Agent"]}
+    headers = dict(PLAIN_HEADERS)   # a cited page or OpenAlex: no contact
     try:
         head = url_guard.follow(url, requests.head, headers=headers, timeout=20)
         if head.status_code == 200 and head.headers.get("Content-Type") and not _html(head.headers["Content-Type"]):
@@ -114,7 +114,7 @@ def fetch_openalex_scholarly_evidence(query: str, max_works: int = 3) -> Tuple[L
     search relevance alone returns unrelated papers."""
     import urllib.parse
     url = f"https://api.openalex.org/works?search={urllib.parse.quote(query)}&per-page={max_works}"
-    headers = {"User-Agent": HEADERS["User-Agent"]}
+    headers = dict(PLAIN_HEADERS)   # a cited page or OpenAlex: no contact
     wanted = _topic_words(query)
     quotes, sources = [], []
     try:

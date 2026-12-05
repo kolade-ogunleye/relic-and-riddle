@@ -42,13 +42,9 @@ SEARCH = "https://archive.org/advancedsearch.php"
 METADATA = "https://archive.org/metadata/"
 
 
-def user_agent(contact: str = "") -> str:
-    """archive.org's User-Agent for this client: the brand, what it is for, and the operator's contact (BRAND_CONTACT)
-    when one is set. No contact is written into the source (QF-49)."""
-    return "RelicAndRiddle/1.0 (archive film for history videos" + (f"; {contact}" if contact else "") + ")"
-
-
-UA = {"User-Agent": user_agent(config.BRAND_CONTACT)}
+# archive.org's User-Agent: the brand and what it is for. No contact: archive.org does not ask for one, and a contact
+# goes only to a service whose policy asks for it (operator, 2026-12-04; commons.headers_for).
+UA = {"User-Agent": "RelicAndRiddle/1.0 (archive film for history videos)"}
 PAUSE = 1.0                     # archive.org asks automated clients to space their requests
 BROADCAST = {"tvarchive", "tvnews"}
 COMMUNITY = {"opensource_movies", "opensource", "community_video", "communityvideos", "folksoundomy"}

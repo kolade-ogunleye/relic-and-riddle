@@ -15,7 +15,8 @@ Now every post's flag is derived from the records of the files it shows, and the
   assess_photos   a Story frame or carousel slides: the photos each still's record says it shows; facebook_hold
                   when they show AI media, or when a still has no record and its run's video is not wholly real
                   (QF-65b, fail closed); a scene whose file or record is gone is verified against the run's
-                  provenance.json, bound by sha256 (QF-65d)
+                  provenance.json, bound by sha256 (QF-65d), its rights decided by ledger_rights and recorded
+                  (rights_decisions, QF-65e)
   card_line       the review card's line: whether the label is on, and why
 
 What each platform takes (cited in docs/reviews/quality-fixes-2026-11/QF-65a/README.md): Instagram's is_ai_generated
@@ -261,19 +262,22 @@ def assess_photos(photos: Iterable[Any]) -> dict[str, Any]:
     photos = list(photos or [])
     for still in photos:
         _collect(_still_verdicts(still, "slide"), ai, unknown)
-    held = _record_less_hold([s for s in photos if s and still_sources(s) is None])
+    decisions: list[dict[str, str]] = []
+    held = _record_less_hold([s for s in photos if s and still_sources(s) is None], decisions)
     return {**_result(ai, unknown, False), "facebook_hold": bool(ai or held),
-            "facebook_reasons": list(dict.fromkeys(ai)) + held}
+            "facebook_reasons": list(dict.fromkeys(ai)) + held,
+            **({"rights_decisions": decisions} if decisions else {})}
 
 
-def _record_less_hold(stills: list[Any]) -> list[str]:
+def _record_less_hold(stills: list[Any], decisions: list[dict[str, str]] | None = None) -> list[str]:
     """Why stills with no record (a run made before still records) are kept off Facebook, which has no AI label for
     photo posts (QF-65b; operator decision 2026-11-12: fail closed). Such a still is judged by its run's video (the
     run folder holding its stories/ or carousel/ folder): the master's scenes, from its composition manifest, and
     the picture check's illustrated beats. It goes to Facebook only when every one of them traces to real media;
     AI media, media that cannot be traced, or no readable video record keep it off. A scene whose own file or
     record is gone (an older run's parallax/ clips) is verified against the run's provenance.json instead
-    (_ledger_scene, QF-65d), never by a lookup elsewhere. [] when none is held."""
+    (_ledger_scene, QF-65d), never by a lookup elsewhere; each rights decision that verification makes
+    (ledger_rights, QF-65e) is added to `decisions`. [] when none is held."""
     reasons: list[str] = []
     by_run: dict[Path, str] = {}
     for still in stills:
@@ -293,6 +297,8 @@ def _record_less_hold(stills: list[Any]) -> list[str]:
             label = assess_video(master, payload if isinstance(payload, dict) else None, setting=False)
             if label["unknown"] and not label["ai_media"]:
                 label = _ledger_video(run, manifest, label)
+                if decisions is not None:
+                    decisions += label.get("rights_decisions") or []
             if label["ai_media"] or label["unknown"]:
                 reasons.append(f"a still with no record ({name}) from a video "
                                + ("showing AI media" if label["ai_media"] else "not wholly traceable")
@@ -305,6 +311,8 @@ LEDGER_NOTE = "provenance.json"
 PHOTO_CLIP = ("parallax", "scene_")     # src/parallax.py: a camera move over one still, never a generated picture
 OWN_GRAPHIC = ("graphics", "graphic_")  # src/graphics.py: our own drawing (a map, a timeline, a number card)
 MOTION_DIR, MOTION_PREFIX = "motion", "motion_"   # src/motion.py: AI motion clips and their anchor frames
+ANCHOR_SUFFIX = "_anchor"   # src/motion.py: the frame a clip is made from is <name>_anchor.png (QF-65e item 2)
+RIGHTS_VERIFIED, RIGHTS_UNVERIFIED = "verified", "unverified"   # credits.py's rights_status, as the ledger records it
 
 
 def _parts(path: Any) -> list[str]:
@@ -314,6 +322,67 @@ def _parts(path: Any) -> list[str]:
 
 def _key(path: Any) -> str:
     return "/".join(_parts(path)).lower()
+
+
+def _motion(path: Any) -> bool:
+    """Whether a recorded path is AI motion media by where src/motion.py writes it: a clip in motion/ named
+    motion_NN, or a frame a clip is made from (<name>_anchor, wherever it lies: QF-65e item 2, so a clip whose path
+    no longer says motion/ is still known by what it was made from)."""
+    parts = [p.lower() for p in _parts(path)]
+    return bool(parts) and (parts[-1].startswith(MOTION_PREFIX) or parts[-2:-1] == [MOTION_DIR]
+                            or Path(parts[-1]).stem.endswith(ANCHOR_SUFFIX))
+
+
+def ledger_rights(entry: dict[str, Any], name: str, pictured: bool = True) -> dict[str, str]:
+    """Whether the run's ledger clears the rights of one clip it verifies (QF-65e; lander ruling on "unverified"). The
+    one place the ledger's rights_status is decided for posting: _ledger_scene calls it, and its decision is
+    recorded with the reason ({"file", "decision", "rights_status", "license", "source_url", "reason"}).
+
+    - "verified": the ledger's rights_status is "verified" (credits.py found the licence's evidence at render time)
+      and, for a clip made from a photo, its licence record is complete as below.
+    - "passed_with_licence_record": rights_status "unverified" (the rights were not confirmed at render time), but
+      the run's licence record for that source (the ledger entry, written from the photo's credit at render time)
+      carries a licence on the posting gate's accepted list (credits.license_allowed, share-alike included) and the
+      photo's source URL, from a source that is not excluded (source_policy.blocked_source), with the author and
+      the title when the licence asks for credit.
+    - "held": anything else, which fails closed. That is a missing or unknown rights_status, or a licence record
+      that is missing, not accepted, excluded, without its source URL, or without the credit its licence asks for.
+      The clip then stays untraceable: kept off Facebook, Instagram flagged.
+    `pictured`: whether the clip was made from a photo (our own graphic with no picture has no photo licence: it
+    passes only on its own "verified")."""
+    from .credits import _credit_url, license_allowed, needs_attribution
+    from .source_policy import blocked_source
+    entry = entry if isinstance(entry, dict) else {}
+    status = entry.get("rights_status")
+    licence = str(entry.get("license") or "").strip()
+    source = str(entry.get("source_url") or "").strip()
+    out = {"file": name, "rights_status": str(status) if status is not None else "", "license": licence,
+           "source_url": source}
+
+    def held(why: str) -> dict[str, str]:
+        return {**out, "decision": "held", "reason": f"the rights of {name} are not verified: {why}"}
+    if status not in (RIGHTS_VERIFIED, RIGHTS_UNVERIFIED):
+        return held("its record has no rights status" if status is None else f"its rights status is {status!r}")
+    if not pictured:
+        return ({**out, "decision": "verified", "reason": f"{name}: rights verified at render time (our own graphic)"}
+                if status == RIGHTS_VERIFIED else held("rights unverified, and it has no photo licence to pass on"))
+    own_work = source.lower().startswith("own work")   # the operator's own photo records its source so, never a flag
+    artist = str(entry.get("artist") or "").strip()
+    excluded = blocked_source(entry)
+    lacking = ("no licence" if not licence
+               else f"its licence ({licence}) is not on the accepted list" if not license_allowed(
+                   licence, allow_share_alike=True)
+               else f"its source is excluded ({excluded})" if excluded
+               else "no source URL" if not (own_work or _credit_url(source) == source)
+               else "no author or title, which its licence asks to credit" if needs_attribution(entry) and not (
+                   entry.get("title") and artist and artist.lower() != "unknown")
+               else "")
+    if lacking:
+        return held(f"rights {status}, and the licence record of its photo has {lacking}")
+    if status == RIGHTS_VERIFIED:
+        return {**out, "decision": "verified", "reason": f"{name}: rights verified at render time ({licence})"}
+    return {**out, "decision": "passed_with_licence_record",
+            "reason": f"{name}: rights unverified at render time; passed on its licence record ({licence}, {source})"}
 
 
 def _ledger_video(run: Path, manifest: Path, label: dict[str, Any]) -> dict[str, Any]:
@@ -342,7 +411,7 @@ def _ledger_video(run: Path, manifest: Path, label: dict[str, Any]) -> dict[str,
             else:
                 verdict = found
         _collect([(verdict, why)], ai, unknown)
-    return _result(ai, unknown, False)
+    return {**_result(ai, unknown, False), "rights_decisions": list(ledger["decisions"])}
 
 
 def _ledger_ai_note(run: Path) -> str:
@@ -355,7 +424,7 @@ def _ledger_ai_note(run: Path) -> str:
     named = []
     for asset in assets if isinstance(assets, list) else []:
         parts = [p.lower() for p in _parts(asset.get("path") if isinstance(asset, dict) else "")]
-        if parts and (parts[-1].startswith(MOTION_PREFIX) or parts[-2:-1] == [MOTION_DIR]):
+        if parts and _motion(asset["path"]):
             named.append(f"AI motion clip ({_parts(asset['path'])[-1]})")
         elif parts and (Path(parts[-1]).stem.startswith(ILLUSTRATION_PREFIXES)
                         or asset.get("origin") == "archaeological_reconstruction" or asset.get("illustration")):
@@ -368,7 +437,7 @@ def _ledger(run: Path, manifest: Path) -> dict[str, Any]:
     recorded them), "problem" ("" or why it cannot verify the video: missing, unreadable, or recorded for other bytes
     of the composition manifest or the master), "hashes" (a cache)}."""
     from .credits import sha256_file
-    out: dict[str, Any] = {"data": {}, "root": None, "problem": "", "hashes": {}}
+    out: dict[str, Any] = {"data": {}, "root": None, "problem": "", "hashes": {}, "decisions": []}
     try:
         data = json.loads((run / LEDGER_NOTE).read_text(encoding="utf-8"))
     except OSError:
@@ -411,15 +480,15 @@ def _here(run: Path, ledger: dict[str, Any], recorded: Any) -> Path | None:
 
 def _ledger_scene(run: Path, scene: Any, recorded: str, ledger: dict[str, Any]) -> tuple[str, str]:
     """("ai" | "real" | "unknown", why) for one scene of the video whose file or record is gone, from the ledger
-    (QF-65d). AI when the scene is an AI motion clip (src/motion.py writes them to motion/ as motion_NN) or the
-    ledger records an AI illustration in it. Real only when every link is bound by sha256 and nothing in it is AI:
+    (QF-65d). AI when the scene is an AI motion clip (src/motion.py writes them to motion/ as motion_NN, made from a
+    <name>_anchor frame: _motion) or the ledger records an AI illustration in it. Real only when every link is bound by sha256 and nothing in it is AI:
     - the ledger's entry for the scene has the checksum the manifest records (and the file, if still here, has it);
     - the scene is one of this run's parallax clips (a camera move over one still) or our own graphics;
     - every picture it was made from has a recorded checksum, none is an AI illustration, each one still here has
       the recorded bytes and is not AI by its own record, and at least one is here to check (the anchor);
-    - its licence record names a free licence and the photo's source, and the author and title when it asks for
-      credit."""
-    from .credits import license_allowed, needs_attribution, sha256_file
+    - its rights clear (ledger_rights, QF-65e: its rights_status, or for "unverified" its licence record), a
+      decision added to ledger["decisions"] with its reason."""
+    from .credits import sha256_file
     hashes = ledger["hashes"]
 
     def digest(path: Path) -> str:
@@ -427,13 +496,9 @@ def _ledger_scene(run: Path, scene: Any, recorded: str, ledger: dict[str, Any]) 
             hashes[str(path)] = sha256_file(path)
         return hashes[str(path)]
 
-    def motion(path: Any) -> bool:
-        parts = [p.lower() for p in _parts(path)]
-        return bool(parts) and (parts[-1].startswith(MOTION_PREFIX) or parts[-2:-1] == [MOTION_DIR])
-
     parts = [p.lower() for p in _parts(scene)]
     name = _parts(scene)[-1] if parts else str(scene)
-    if motion(scene):   # AI whatever else is recorded: its own record, which says so, is the file that is gone
+    if _motion(scene):   # AI whatever else is recorded: its own record, which says so, is the file that is gone
         # Its path in the video's manifest says so; the ledger is named only when it holds the clip (QF-65e item 1,
         # folded into UI-01h: a run with no provenance.json was told the clip was "in provenance.json")
         if ledger["problem"]:
@@ -451,8 +516,8 @@ def _ledger_scene(run: Path, scene: Any, recorded: str, ledger: dict[str, Any]) 
         return "unknown", f"no record of {name}"
     sources = [str(s) for s in entry.get("source_paths") or [] if _parts(s)]
     pictures = [s for s in sources if Path(_parts(s)[-1]).suffix.lower() in IMAGE_SUFFIXES]
-    if any(motion(s) for s in sources):
-        return "ai", f"AI motion clip ({name}, made from {_parts(next(s for s in sources if motion(s)))[-1]})"
+    if any(_motion(s) for s in sources):
+        return "ai", f"AI motion clip ({name}, made from {_parts(next(s for s in sources if _motion(s)))[-1]})"
     drawn = [s for s in pictures if Path(_parts(s)[-1]).stem.startswith(ILLUSTRATION_PREFIXES)]
     if drawn or entry.get("origin") == "archaeological_reconstruction" or entry.get("illustration") \
             or Path(name).stem.startswith(ILLUSTRATION_PREFIXES):
@@ -487,14 +552,9 @@ def _ledger_scene(run: Path, scene: Any, recorded: str, ledger: dict[str, Any]) 
         anchored = True
     if pictures and not anchored:
         return "unknown", f"none of the pictures {name} was made from is here to check"
-    if pictures:
-        artist = str(entry.get("artist") or "").strip()
-        credited = license_allowed(str(entry.get("license") or ""), allow_share_alike=True) and bool(entry.get("source_url"))
-        if credited and needs_attribution(entry):
-            credited = bool(entry.get("title")) and bool(artist) and artist.lower() != "unknown"
-        if not credited:
-            return "unknown", f"the licence record of {name}'s photo is incomplete"
-    return "real", ""
+    decision = ledger_rights(entry, name, pictured=bool(pictures))
+    ledger["decisions"].append(decision)
+    return ("unknown", decision["reason"]) if decision["decision"] == "held" else ("real", "")
 
 
 def _why(label: dict[str, Any]) -> str:

@@ -32,17 +32,39 @@ def test_a_drawn_body_records_nothing_and_no_open_ledger_never_refuses_the_frame
     (tmp_path / "c").mkdir()
     _im, lay2 = MultiFormatGenerator()._render_story_frame(_photo(tmp_path / "c"), SLIDE, 1, 3, {})  # no ledger
     payload: dict = {}
-    row = record_story_body_withheld(payload, 2, lay2)
-    record_story_body_withheld(payload, 2, lay2)
+    row = record_story_body_withheld(payload, 2, lay2.meta)
+    record_story_body_withheld(payload, 2, lay2.meta)
     assert row is not None and payload["layout_holds"] == [row]          # the run's ledger: once, for the card
 
 
-def test_the_story_sequence_puts_the_withheld_body_on_the_runs_ledger():
-    import inspect
+def test_the_review_card_keeps_story_omissions_when_packaging_reuses_frames(db, tmp_path, monkeypatch, curated_payload):
+    from copy import deepcopy
 
+    from main import PipelineCoordinator
     from src import multi_format as mf
-    src = inspect.getsource(mf.MultiFormatGenerator.generate_story_sequence)
-    assert "record_story_body_withheld(script_payload, i + 1, lay)" in src
+    from src.telegram_bot import layout_hold_lines
+    from tests.test_qf65c_illustration_stills import _make_run
+
+    photo = _photo(tmp_path)
+    monkeypatch.setattr(PipelineCoordinator, "_prepare_images", staticmethod(lambda media, hero, run: (media, hero, 0)))
+    script = dict(curated_payload, story_slides=[SLIDE, SLIDE], caption="Story.", topic_id="01_topic")
+    first = deepcopy(script)
+    _make_run(db, tmp_path, monkeypatch, first, [photo], photo)
+    expected = [row for row in first["layout_holds"] if row.get("rule") == mf.STORY_BUDGET_RULE]
+    assert [row["slide"] for row in expected] == [1, 2]
+    assert all(row["omitted"] == SLIDE["body"] for row in expected)
+
+    # Resume the same run. Its stored JPEGs must be reused and its card must still say what was withheld and why.
+    monkeypatch.setattr(db, "create_run", lambda *args: None)
+    def unexpected_draw(*args, **kwargs):
+        raise AssertionError("the Story should be read from the packaging cache")
+    monkeypatch.setattr(mf.MultiFormatGenerator, "generate_story_sequence", unexpected_draw)
+    resumed = deepcopy(script)
+    _make_run(db, tmp_path, monkeypatch, resumed, [photo], photo)
+    actual = [row for row in resumed.get("layout_holds", []) if row.get("rule") == mf.STORY_BUDGET_RULE]
+    assert actual == expected
+    for row, line in zip(expected, layout_hold_lines(actual), strict=True):
+        assert row["omitted"] in line and row["reason"] in line
 
 
 # ---------------------------------------------------------------- item 1: two band tops per ratio, by construction

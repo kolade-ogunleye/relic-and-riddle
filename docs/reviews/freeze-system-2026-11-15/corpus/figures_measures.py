@@ -641,6 +641,7 @@ def region_line_rows(rec: dict[str, Any], region: str) -> list[tuple]:
 # --------------------------------------------------------------------------------------------- FIG-09
 SUBJECT_FIGURE = ("floor_figure", "block_label")      # a scale drawing's own figure for its subject (the answer)
 OTHER_FIGURES = ("ref_label", "bracket")              # the landmark's figure and the derived difference
+COMPACT_FORMATS = ("916",)                            # the Reel's compact scale form: its heading carries the answer
 
 
 def hierarchy_rows(rec: dict[str, Any]) -> list[tuple]:
@@ -657,6 +658,10 @@ def hierarchy_rows(rec: dict[str, Any]) -> list[tuple]:
     subj = [e for e in rec["elements"] if e["name"] in SUBJECT_FIGURE]
     other = [e for e in rec["elements"] if e["name"] in OTHER_FIGURES]
     where = (rec["run"], surface(rec), "answer")
+    if not subj and rec["format"] in COMPACT_FORMATS:
+        # FX-MOTION rounds 4/5b (lander ruling): the Reel's compact form states the subject's figure once, in its
+        # heading (no floor figure, no block label repeating it): the heading's figure is the answer there
+        subj = [e for e in rec["elements"] if e["name"] == "figure" and any(ch.isdigit() for ch in e["text"])]
     if not subj:
         dropped = any(("floor figure" in str(o.get("omitted")) or "block" in str(o.get("omitted")))
                       for o in rec.get("omissions") or [])

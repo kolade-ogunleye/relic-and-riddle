@@ -261,8 +261,8 @@ COMMONS_CONTACT = (os.getenv("COMMONS_CONTACT") or "").strip()
 # (https://commons.wikimedia.org/?curid=<id>, MediaWiki's own address for a page). Off: the full file-page links
 # only; a post whose credits then do not fit is held, as before.
 CREDIT_SHORT_SOURCE_LINKS = (os.getenv("CREDIT_SHORT_SOURCE_LINKS") or "true").lower() in ("true", "1", "yes")
-# The brand's public contact (a URL or email) named in the User-Agent of other open-archive clients (archive.org).
-# Unset: the User-Agent names the brand and purpose only. Kept out of the source (QF-49).
+# No longer sent anywhere (2026-12-04: a contact goes only to a service whose policy asks for it, commons.headers_for).
+# Kept only while .env.example still lists it; remove both together.
 BRAND_CONTACT = (os.getenv("BRAND_CONTACT") or "").strip()
 # Largest picture download read (MB) before it is refused undecoded; originals over 35 MB are fetched as thumbnails
 try:

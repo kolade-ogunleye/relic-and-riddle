@@ -263,7 +263,7 @@ def render(events, out, width, height, photo, layout):
 
     def frames():
         for frame_index in range(count):
-            time = frame_index / g.VIDEO_FPS
+            time = g.clip_time(frame_index)
             image = drift(time)
             draw = ImageDraw.Draw(image, "RGBA")
             head = schedule.head(nodes, time, nodes[-1])
@@ -298,5 +298,6 @@ def render(events, out, width, height, photo, layout):
     result = g._encode(frames(), out, count, width=width, height=height)
     if result and last_frame:
         g.record_contrast(out, last_frame[0], plates)
-        g.record_nontext(out, last_frame[0], marks_nt, drift((count - 1) / g.VIDEO_FPS))
+        g.record_nontext(out, last_frame[0], marks_nt, drift(g.clip_time(count - 1)))
+        g.write_reveal_timing(out, "timeline", plates, schedule)
     return result

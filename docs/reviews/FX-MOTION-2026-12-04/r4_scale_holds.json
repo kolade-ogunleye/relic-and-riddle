@@ -1,0 +1,41 @@
+{
+ "case": "Wieliczka scale (wieliczka_salt_mine_1792974672), its board beat 4.533 s, compact Reel form",
+ "beat_s": 4.533,
+ "frames": 136,
+ "method": "99th-percentile luma in each text box (+8 px for the push) reaches 95 % of its value on the cut's last frame",
+ "items": {
+  "figure ABOUT 327 METERS DEEP": {
+   "full_from_s": 0.67,
+   "on_screen_full_s": 3.87
+  },
+  "ruler0 0 M": {
+   "full_from_s": 0.0,
+   "on_screen_full_s": 4.53
+  },
+  "ruler1 100": {
+   "full_from_s": 0.87,
+   "on_screen_full_s": 3.67
+  },
+  "ruler2 200": {
+   "full_from_s": 0.97,
+   "on_screen_full_s": 3.57
+  },
+  "ruler3 300": {
+   "full_from_s": 1.07,
+   "on_screen_full_s": 3.47
+  },
+  "ref_name0 GREAT PYRAMID": {
+   "full_from_s": 0.33,
+   "on_screen_full_s": 4.2
+  },
+  "ref_label 146.5 METERS": {
+   "full_from_s": 0.37,
+   "on_screen_full_s": 4.17
+  }
+ },
+ "hold_after_last_word_lands_s": 1.383,
+ "required_rest_s": "max(HOLD_MIN_S 1.2, late chars / 17) = max(1.2, 13/17)",
+ "characters": 58,
+ "legend_note": "the legend's boxes sit inside the shaft against its gold wall, which the luma measure reads from frame 0; checked on frames instead: absent at 2.6 s, fading at 3.0 s, full at 3.2 s, as its record lands it (3.15 s)",
+ "hold_source": "the record's last landing (legend, 3.15 s), confirmed on frames; the measured items above hold longer"
+}

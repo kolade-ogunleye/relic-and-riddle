@@ -46,8 +46,12 @@ def test_f1_the_scale_graphic_draws_the_runs_feet(tmp_path, poster, size):
     texts = _texts(tmp_path, OBELISK, size, ASWAN)
     joined = " | ".join(texts)
     assert any("ABOUT 138 FEET" in t for t in texts), joined            # the heading's figure (9:16 one row, 16:9 rows)
-    assert "Unfinished obelisk: about 138 feet long." in texts or any("about 138 feet" in t for t in texts), joined
-    assert "42 M" in texts, joined                                       # the narration writes "42 m": its form is M
+    if size[0] > size[1]:   # FX-MOTION round 4: the Reel's compact scale leaves the line of meaning to the narration
+        assert "Unfinished obelisk: about 138 feet long." in texts or any("about 138 feet" in t for t in texts), joined
+    else:
+        assert not any("about 138 feet" in t for t in texts), joined
+    if size[0] > size[1]:   # the conversion line (round 4: not on the Reel's compact form)
+        assert "42 M" in texts, joined                                   # the narration writes "42 m": its form is M
     assert not [t for t in texts if " FT" in f" {t} " or t.endswith(" FT") or " ft" in f" {t} "], joined
 
 
@@ -85,8 +89,11 @@ def test_f1_the_landmark_figure_steps_down_before_the_comparison_is_withheld(tmp
     """Colossi 1792952878 9:16 (lander ruling on F1): "60 FEET" found no clear place at 28 px and the comparison was
     withheld; stepped down its ladder (27 px, the label floor) it is placed and the comparison is drawn, as at base."""
     texts = _texts(tmp_path, COLOSSI, (1080, 1920), COLOSSI_NARRATION)
-    assert "is nearly the same height." in texts, texts
-    assert "Mount Rushmore head, 60 feet," in texts, texts
+    # FX-MOTION round 4 (lander ruling) / FX-INTEG R4-1: the Reel's compact drawing names its landmark with its figure
+    # on the drawing (no line of meaning): "Mount Rushmore head" and "60 feet" are still found there
+    assert any("MOUNT RUSHMORE HEAD" in t.upper() for t in texts), texts
+    # the landmark's figure (the block's own "60 FEET" repeated the heading's and is not drawn twice: round 5 ruling)
+    assert "60 FEET" in texts and "60 FEET TALL" in texts, texts
 
 
 def test_f1_the_carousel_drawing_takes_the_form(tmp_path, poster):

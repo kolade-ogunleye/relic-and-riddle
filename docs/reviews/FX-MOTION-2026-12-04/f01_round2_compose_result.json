@@ -1,0 +1,80 @@
+{
+ "durations_before": [
+  4.279,
+  3.533,
+  4.834,
+  5.153,
+  4.809,
+  3.342,
+  4.707,
+  4.86,
+  2.972,
+  4.464
+ ],
+ "durations_after": [
+  4.279,
+  4.872020000000001,
+  3.494979999999998,
+  5.153,
+  4.809,
+  3.4945409999999995,
+  4.5544590000000005,
+  4.86,
+  2.972,
+  4.464
+ ],
+ "planner_moves": [
+  {
+   "beat": 2,
+   "clip": "graphic_map.mp4",
+   "cut": "later",
+   "seconds": 1.339,
+   "short_s": 0.968
+  },
+  {
+   "beat": 6,
+   "clip": "graphic_numbers.mp4",
+   "cut": "later",
+   "seconds": 0.153,
+   "short_s": 0.027
+  }
+ ],
+ "graphic_timing": [
+  {
+   "clip": "graphic_map.mp4",
+   "kind": "map",
+   "settle_s": 3.2,
+   "seconds": 4.9,
+   "late_chars": 11,
+   "decision": "retimed",
+   "speed": 1.52,
+   "reading_end_s": 4.894,
+   "hold_s": 2.795,
+   "short_s": 0.0
+  },
+  {
+   "clip": "graphic_timeline.mp4",
+   "kind": "timeline",
+   "settle_s": 4.41,
+   "seconds": 5.167,
+   "late_chars": 47,
+   "decision": "retimed",
+   "speed": 1.65,
+   "reading_end_s": 5.165,
+   "hold_s": 2.494,
+   "short_s": 0.0
+  },
+  {
+   "clip": "graphic_numbers.mp4",
+   "kind": "numbers",
+   "settle_s": 1.0,
+   "seconds": 3.5,
+   "late_chars": 55,
+   "decision": "as designed",
+   "speed": 1.0,
+   "reading_end_s": 3.435,
+   "hold_s": 2.5,
+   "short_s": 0.0
+  }
+ ]
+}

@@ -137,7 +137,10 @@ def coord(db, tmp_path, curated_payload, monkeypatch):
         run_dir = tmp_path / run_id
         (run_dir / "m.mp4").parent.mkdir(parents=True, exist_ok=True)
         (run_dir / "m.mp4").write_bytes(b"0")
-        carousel_lazy.plan(run_dir, [_photo(run_dir / "photos" / "p1.jpg"), _photo(run_dir / "photos" / "p2.jpg", 40)],
+        # each episode its own photographs (REL-LEDGER: a card photo another run showed is not shown again)
+        own = sum(map(ord, run_id)) % 97
+        carousel_lazy.plan(run_dir, [_photo(run_dir / "photos" / "p1.jpg", 120 + own),
+                                     _photo(run_dir / "photos" / "p2.jpg", 10 + own % 20)],
                            dict(curated_payload))
         # QF-126: a rendered run has a provenance ledger; its photos ask no credit
         from run_ledgers import write_ledger

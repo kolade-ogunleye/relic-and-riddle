@@ -25,7 +25,8 @@ The gate (check) is consulted wherever a post is planned or booked, and refuses 
   its own Stories and carousel are one family (FAMILY_KINDS): they are built on the same photographs by design.
 
 Only live rows count: published ones, and booked ones whose booking is still open or has posted (a cancelled,
-failed or expired booking frees what it held). Dry runs record nothing.
+failed or expired booking frees what it held) and whose run was not superseded (SUPERSEDED_RUNS: a version sent
+back for a new one, rejected, failed). Dry runs record nothing.
 """
 from __future__ import annotations
 
@@ -48,6 +49,11 @@ KINDS = FAMILY_KINDS + FACT_GATED_KINDS
 ITEMS = ("fact", "caption", "photo")
 # A booking in one of these statuses holds nothing: it will never post (db.scheduled_posts statuses).
 RELEASED_BOOKINGS = ("cancelled", "failed", "expired", "simulated")
+# A booked (never published) post of a run in one of these statuses holds nothing: the run was sent back for a new
+# version (Make a new version, Regenerate), rejected, failed, cancelled, timed out or made a post candidate again
+# (simulated: a cancelled booking, or a dry run), so its new version, a later run
+# of the same topic, is never refused by what the superseded version would have said or shown.
+SUPERSEDED_RUNS = ("regenerate", "rejected", "failed", "cancelled", "timeout", "simulated")
 # Fewer words than this after normalization: too short to call a repeat (a one-line Story caption, an emoji)
 CAPTION_MIN_WORDS = 6
 SHINGLE = 3                                        # word n-grams of the near-duplicate measure
@@ -211,10 +217,13 @@ def _live_rows(db: Any, item: str, *, since: str | None = None, topic_id: str | 
                item_hash: str | None = None) -> list[dict[str, Any]]:
     """The ledger's live rows of `item`: published, or booked with the booking still holding (open or posted)."""
     released = ",".join("?" * len(RELEASED_BOOKINGS))
+    gone = ",".join("?" * len(SUPERSEDED_RUNS))
     q = (f"SELECT l.* FROM content_ledger l LEFT JOIN scheduled_posts s ON s.id = l.booking_id "
-         f"WHERE l.item = ? AND (l.state = 'published' OR (l.state = 'booked' AND "
-         f"(l.booking_id IS NULL OR (s.id IS NOT NULL AND s.status NOT IN ({released})))))")
-    args: list[Any] = [item, *RELEASED_BOOKINGS]
+         f"LEFT JOIN runs r ON r.run_id = l.run_id "
+         f"WHERE l.item = ? AND (l.state = 'published' OR (l.state = 'booked' "
+         f"AND (r.status IS NULL OR r.status NOT IN ({gone})) "
+         f"AND (l.booking_id IS NULL OR (s.id IS NOT NULL AND s.status NOT IN ({released})))))")
+    args: list[Any] = [item, *SUPERSEDED_RUNS, *RELEASED_BOOKINGS]
     if since:
         q += " AND l.posted_at >= ?"
         args.append(since)

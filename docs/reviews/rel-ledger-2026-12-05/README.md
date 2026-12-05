@@ -97,3 +97,28 @@ publisher recording the caption as sent.
   carousel draw does not yet swap in the next photo.
 - A partial photo post (some frames posted, then unknown) is not recorded until the outcome is reconciled.
 - A fact restated in different words after a sheet rebuild hashes differently (exact statement hash by design).
+
+## Round 2 (lander rulings, 2026-12-05)
+
+- Carousel order: the carousel's photos are checked only once its plan is sound (`carousel_lazy.plan_problem` is
+  None), so a broken plan is held at its slot with its own reason (QF-81c), never as a repeat. The QF-81 test
+  fixture now gives each episode its own photos.
+- New versions: a booked (never published) row no longer holds when its run was superseded
+  (`SUPERSEDED_RUNS`: regenerate, rejected, failed, cancelled, timeout, simulated). Make a new version also cancels
+  the old bookings, which releases them anyway; Regenerate and a re-render after Reject start a new run of the same
+  topic; Re-render (resume) keeps the run id, so its rows are its own. A published row always holds.
+- The 11 runs the round-1 replay refused (every earlier run treated as published, the harshest case) are all
+  same-topic re-runs of topics never published on dev (times_published 0):
+
+  | Refused run | Conflict | With (dev status) |
+  |---|---|---|
+  | odessa_catacombs 1793098390, 1793100750, 1793159709 | caption | 1792970549 (timeout) |
+  | roman_self_healing_concrete 1793163918 | caption | 1793161347 (failed) |
+  | nazca_lines_runway_paradox 1793251266, 1793262388, 1793267092 | caption, photo | 1793247464 (failed) |
+  | richat_structure_sahara_eye 1793474473, 1793474843 | caption | 1793468053 (failed) |
+  | richat_structure_sahara_eye 1796046522, 1796358116 | photo | 1793272675 (simulated) |
+
+  Replayed with the earlier runs only booked and carrying their dev status, 0 of 11 are refused (9 conflicts were
+  with failed or timed-out runs; the last 2 with a simulated run, released since round 2). A version is refused only
+  by a run that was published (in production a published topic is not re-run) or by another live, unsuperseded
+  booking of the same content, which is a real duplicate.

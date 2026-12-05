@@ -356,3 +356,77 @@ def test_a_published_reel_and_carousel_are_recorded_by_the_publisher(db, tmp_pat
         ("facebook", "caption", "published"), ("instagram", "caption", "published"), ("facebook", "photo", "published")}
     # the caption as sent, not the script's
     assert not cl.check(db, cl.PostPlan("01_topic", "carousel", ["facebook"], run_id="r9", caption=CAPTION_A)).ok
+
+
+# ------------------------------------------------------------------ round 2: new versions and settled bookings
+def _booked_version(db, tmp_path, run_id, booking_kind="reel"):
+    """A version of the topic booked with everything it says and shows recorded, as _schedule_run records it."""
+    _run_with_records(db, tmp_path, run_id, CAPTION_A, 51)
+    db.update_run(run_id, "scheduled")
+    booking = db.add_scheduled_post(run_id, booking_kind, NOW.isoformat(), [])
+    plan = cl.run_plan(db, run_id, "reel", ["facebook", "instagram"])
+    plan.facts = [FACT_1]
+    cl.record(db, plan, "booked", booking_id=booking)
+    return booking
+
+
+def _new_version_verdict(db, tmp_path, run_id):
+    """The next version of the same topic: same caption, same hero photo (it was made from the same records)."""
+    run_dir = tmp_path / run_id
+    run_dir.mkdir()
+    hero = run_dir / "hero_source.jpg"
+    hero.write_bytes((tmp_path / "r_v1" / "hero_source.jpg").read_bytes())
+    (run_dir / "still_layout.json").write_text(json.dumps(
+        {"thumbnail_cover.jpg": {"recipe": {"hero": str(hero)}}}), encoding="utf-8")
+    (run_dir / "master.mp4").write_bytes(b"0")
+    db.create_run(run_id, "01_topic")
+    db.update_run(run_id, "approved", master_video_path=str(run_dir / "master.mp4"),
+                  script_payload={"topic_id": "01_topic", "caption": CAPTION_A})
+    plan = cl.run_plan(db, run_id, "reel", ["facebook", "instagram"])
+    return cl.check(db, plan, now=NOW), cl.photo_in_use(db, hero, run_id=run_id)
+
+
+def test_a_booked_version_blocks_another_run_while_it_holds(db, tmp_path):
+    _booked_version(db, tmp_path, "r_v1")
+    verdict, in_use = _new_version_verdict(db, tmp_path, "r_v2")
+    assert not verdict.ok and in_use                  # the control: a live booking of another run does hold
+
+
+@pytest.mark.parametrize("how", ["make a new version", "regenerate", "rejected", "failed", "timeout",
+                                 "simulated"])
+def test_a_new_version_is_never_refused_by_its_superseded_unpublished_version(db, tmp_path, how):
+    booking = _booked_version(db, tmp_path, "r_v1")
+    if how == "make a new version":               # main.prepare_new_version: bookings cancelled, run "regenerate"
+        assert db.cancel_reel_bookings("r_v1", "replaced by a new version") == 1
+        db.update_run("r_v1", "regenerate")
+    else:                                         # the version sent back while its booking is still on the books
+        db.update_run("r_v1", how)
+    assert db.booking_open(booking) == (how != "make a new version")
+    verdict, in_use = _new_version_verdict(db, tmp_path, "r_v2")
+    assert verdict.ok, str(verdict)
+    assert in_use is None                         # the hero planner may use the same photo again
+    sheet = {"facts": [{"id": "fact-1", "statement": FACT_1}]}
+    assert [f["id"] for f in cl.unused_facts(db, "01_topic", "facebook", sheet=sheet)] == ["fact-1"]
+
+
+@pytest.mark.parametrize("status", ["cancelled", "failed", "expired"])
+def test_a_settled_booking_frees_its_rows(db, tmp_path, status):
+    booking = _booked_version(db, tmp_path, "r_v1")
+    assert not _new_version_verdict(db, tmp_path, "r_v2")[0].ok
+    db.update_scheduled_post(booking, status, detail={"reason": "test"})
+    verdict, in_use = _new_version_verdict(db, tmp_path, "r_v3")
+    assert verdict.ok and in_use is None
+
+
+def test_a_published_version_still_blocks_a_new_one(db, tmp_path):
+    _booked_version(db, tmp_path, "r_v1")
+    cl.record_published(db, "r_v1", "reel", ["facebook", "instagram"])
+    db.update_run("r_v1", "rejected")             # whatever its run says later: it went out
+    verdict, _ = _new_version_verdict(db, tmp_path, "r_v2")
+    assert not verdict.ok
+
+
+def test_a_resumed_rerender_of_the_same_run_is_its_own_post(db, tmp_path):
+    _booked_version(db, tmp_path, "r_v1")
+    plan = cl.run_plan(db, "r_v1", "reel", ["facebook", "instagram"])
+    assert cl.check(db, plan, now=NOW).ok         # Re-render (resume) keeps the run id: its own rows

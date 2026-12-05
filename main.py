@@ -4437,11 +4437,13 @@ class PipelineCoordinator:
             # is held) is known now, and its slot would only hold it (final, as there): held at once, so the notice
             # and Posting say so now and no slot is ever planned for it (the slot loop plans waiting carousels only)
             problem = None if carousel else carousel_lazy.no_real_photo(run_dir)
-            repeat = content_ledger.check(self.db, plans["carousel"], label=self.db.run_label) if (
-                not problem and "carousel" in plans) else None
+            # REL-LEDGER: its photos are checked only once its plan is sound, so a broken plan is held at its slot
+            # with its own reason (QF-81c), never as a repeat of another post's photo
+            sound = not problem and "carousel" in plans and (carousel or carousel_lazy.plan_problem(run_dir) is None)
+            repeat = content_ledger.check(self.db, plans["carousel"], label=self.db.run_label) if sound else None
             if repeat is not None and not repeat.ok:
                 problem = str(repeat)
-            elif "carousel" in plans and not problem:
+            elif repeat is not None:
                 content_ledger.record_booked(self.db, plans["carousel"], post_id)
             if problem:
                 self._hold_carousel(post, carousel_lazy.CarouselHeld(problem), final=True, when="when it was booked")

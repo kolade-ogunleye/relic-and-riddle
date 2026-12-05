@@ -669,11 +669,15 @@ class ReviewPanel:
         from .telegram_bot import _ai_label_line
         ai = _ai_label_line(posted, brief=True)   # QF-65a: whether the post carries the AI label; whole on Posts
         ai = ai.replace("; more in the reply", "; all of it on Posts") if ai else ""
+        from .run_cost import format_run_cost_line
+
+        cost_line = format_run_cost_line(getattr(self, "db", None), view["run"])
 
         def above(regen, hook) -> list[str]:
             return [self._head(index, total, "sum"), title,
                     *([f"🔄 New version · your note: {_e(regen)}"] if regen else []), lede,
-                    *([f"<i>“{_e(hook)}”</i>"] if hook else []), *([_e(slot)] if slot else []), *([ai] if ai else [])]
+                    *([f"<i>“{_e(hook)}”</i>"] if hook else []), *([_e(slot)] if slot else []), *([ai] if ai else []),
+                    *([cost_line] if cost_line else [])]
         # UI-01g: the face always fits the caption. A typed note or a hook far longer than any real one is cut at a
         # word, the longer first (never below HOOK_FLOOR), with room kept for the facts line; real ones are whole.
         for _ in range(2):

@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field, ValidationError
 from . import commons, free_llm, host_state, photo_pool, photo_quality, prompt_fence
 from .config import MIN_SCENE_IMAGES
 from .credits import load_credits, save_credits
-from .llm import LLMError, image_block, verdict_reason
+from .llm import LLMError, image_block, task as llm_task, verdict_reason
 
 log = logging.getLogger(__name__)
 
@@ -111,6 +111,7 @@ def _accepted(verdict: PhotoVerdict) -> bool:
     return verdict.shows_topic in ("yes", "partly") and verdict.usable and verdict.safe and not verdict.duplicate_of
 
 
+@llm_task("image_review")
 def _batch_verdicts(topic: dict[str, Any], topic_dir: Path, images: list[dict[str, Any]]) -> dict[int, PhotoVerdict] | None:
     loc = topic.get("location") or {}
     mark = prompt_fence.new_token()

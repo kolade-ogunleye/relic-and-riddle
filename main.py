@@ -43,6 +43,7 @@ from src.credits import caption_credit_line, generate_provenance_ledger, load_cr
 from src.db import REVIEW_CLAIM_PREFIX, UNDONE_BY, UNDOABLE, PipelineDatabase, QueueEmpty
 from src.telegram_bot import HANDED_OFF
 from src.control import clip_words, heartbeat_text, is_paused, make_command_handler, ping_healthcheck, record_run_mode
+from src.run_cost import run_context, stage_context, submit_with_context
 from src import beat_images, callouts, colour_balance, config, footage, graphics, motion, notifications, post_schedule, privacy, then_now, worker_deadline
 from src.llm import claude_available as llm_available
 from src.scene_planner import degraded_note, documentary_cuts, fit_findings, fit_note, fit_to_lines, plan_scenes, segment_beats
@@ -479,9 +480,10 @@ class PipelineCoordinator:
         from src.ops import RunLog
         sink = RunLog(run_dir).start()  # the run's own DEBUG log and model-call record (output/<run>/)
         try:
-            result = self._produce_and_publish(topic, run_id, run_dir, auto_approve, dry_run, previous_status)
-            self._finish_progress(topic.get("title", tid), run_id, success=True)
-            self._collect_findings(run_id, run_dir, tid)
+            with run_context(run_id):
+                result = self._produce_and_publish(topic, run_id, run_dir, auto_approve, dry_run, previous_status)
+                self._finish_progress(topic.get("title", tid), run_id, success=True)
+                self._collect_findings(run_id, run_dir, tid)
         except worker_deadline.RunDeadlineExceeded as e:  # stopped at its deadline (_stop_at_deadline), files kept
             self._collect_findings(run_id, run_dir, tid, error=f"RunDeadlineExceeded: {e}")
             return {"status": "timed_out", "run_id": run_id, "topic_id": tid}
@@ -1029,6 +1031,8 @@ class PipelineCoordinator:
                 except Exception:
                     pass
 
+        _run_cost_ctx = run_context(run_id)
+        _run_cost_ctx.__enter__()
         try:
             self._check_cancel(run_id)
             # 1. Visual assets
@@ -1176,8 +1180,10 @@ class PipelineCoordinator:
             else:
                 self._check_cancel(run_id)
                 vo_path = run_dir / VOICEOVER_FILE  # a new take is always the WAV (QF-08)
-                words = self.audio_engine.generate_narration(raw_narration, vo_path, licensed_only=licensed_req,
-                                                             allow_paid=allow_paid)
+                with stage_context("voice"):
+                    words = self.audio_engine.generate_narration(
+                        raw_narration, vo_path, licensed_only=licensed_req, allow_paid=allow_paid
+                    )
                 words_path.write_text(json.dumps(words), encoding="utf-8")
                 vo_dur = self.audio_engine.get_duration(vo_path)
                 log.info("Deep-Dive Voiceover: %.2fs (%d words timed)", vo_dur, len(words))
@@ -1218,12 +1224,20 @@ class PipelineCoordinator:
                 # Background score with broadcast sidechain ducking and act-boundary risers. The sound plan comes
                 # first: its dominant mood chooses the music (QF-84; never a default mood).
                 from src import sound_plan as sound_plan_mod
-                plan, mood_record = sound_plan_mod.plan_and_mood(words, topic.get("title", ""))
-                (run_dir / "sound_plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
-                music = music_for(dict(payload, topic_id=topic.get("id")), vo_dur + 0.5, run_dir,
-                                  self.audio_engine.voice_quota(), is_documentary=True,
-                                  mood_record=mood_record, published=self.db.music_published_uses(),
-                                  dry_run=dry_run, previous=self._previous_music(self._feedback()))
+                with stage_context("media"):
+                    plan, mood_record = sound_plan_mod.plan_and_mood(words, topic.get("title", ""))
+                    (run_dir / "sound_plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
+                    music = music_for(
+                        dict(payload, topic_id=topic.get("id")),
+                        vo_dur + 0.5,
+                        run_dir,
+                        self.audio_engine.voice_quota(),
+                        is_documentary=True,
+                        mood_record=mood_record,
+                        published=self.db.music_published_uses(),
+                        dry_run=dry_run,
+                        previous=self._previous_music(self._feedback()),
+                    )
                 payload["music_note"] = music_note(music)
                 self.db.record_music_selection(run_id, music_selection_rows(music))
                 if music.get("credit"):
@@ -1278,15 +1292,22 @@ class PipelineCoordinator:
                 doc_art = art_direction.record(run_dir, hero_img)
                 payload["art_direction"] = doc_art
                 # the documentary master grades its photos at bias 0 (compose_deep_dive), so do the graphics' photos
-                fut_graphics = pool.submit(graphics.make_all, payload, topic, graphics_dir, photo=hero_img, width=1920, height=1080, palette=doc_art,
-                                           grade_bias=0.0, words=words)
-                # each glyph event names what it was drawn on (QF-94)
                 from src.font_engine import on_surface
-                fut_callouts = pool.submit(on_surface, "photo callouts", callouts.make, payload, topic, scene_media,
-                                           graphics_dir, width=1920, height=1080, words=words,
-                                           auto_approve=auto_approve, grade_bias=0.0)
-                fut_then_now = pool.submit(on_surface, "graphic then/now", then_now.make, topic, graphics_dir,
-                                           width=1920, height=1080, grade_bias=0.0)
+                with stage_context("media"):
+                    fut_graphics = submit_with_context(
+                        pool, graphics.make_all, payload, topic, graphics_dir, photo=hero_img,
+                        width=1920, height=1080, palette=doc_art, grade_bias=0.0, words=words,
+                    )
+                    # each glyph event names what it was drawn on (QF-94)
+                    fut_callouts = submit_with_context(
+                        pool, on_surface, "photo callouts", callouts.make, payload, topic, scene_media,
+                        graphics_dir, width=1920, height=1080, words=words,
+                        auto_approve=auto_approve, grade_bias=0.0,
+                    )
+                    fut_then_now = submit_with_context(
+                        pool, on_surface, "graphic then/now", then_now.make, topic, graphics_dir,
+                        width=1920, height=1080, grade_bias=0.0,
+                    )
 
                 own_graphics = fut_graphics.result()
                 labelled = fut_callouts.result()
@@ -1326,12 +1347,13 @@ class PipelineCoordinator:
             from src.font_engine import on_surface
             # Cycle 0 round 8 (ruling 6, panel MG-3): each surface is drawn and refused on its own (refusal.LayoutError
             # recorded per surface, cover_job_results), so a YouTube refusal never discards a drawn Reel cover and grid
-            fut_thumbs = thumb_pool.submit(cover_job, (
-                ("cover", lambda: on_surface("cover", self.visual_engine.generate_thumbnails, hero_img, payload,
-                                             run_dir, variants=False)),
-                ("YouTube thumbnail", lambda: on_surface(
-                    "YouTube thumbnail", self.visual_engine.generate_youtube_thumbnail, hero_img, payload,
-                    run_dir / "thumbnail_youtube_16x9.jpg"))))
+            with stage_context("media"):
+                fut_thumbs = submit_with_context(thumb_pool, cover_job, (
+                    ("cover", lambda: on_surface("cover", self.visual_engine.generate_thumbnails, hero_img, payload,
+                                                 run_dir, variants=False)),
+                    ("YouTube thumbnail", lambda: on_surface(
+                        "YouTube thumbnail", self.visual_engine.generate_youtube_thumbnail, hero_img, payload,
+                        run_dir / "thumbnail_youtube_16x9.jpg"))))
             thumb_pool.shutdown(wait=False)
             step(4, "Rendering the documentary, preparing review")
             try:
@@ -1365,6 +1387,8 @@ class PipelineCoordinator:
                 "status": "failed",
                 "error": str(e),
             }
+        finally:
+            _run_cost_ctx.__exit__(None, None, None)
 
     def _render_and_certify_deep_dive(self, topic, tid, run_id, run_dir, parent_run_id, payload, words, vo_dur,
                                       vo_path, bed_path, words_path, extended_scenes, durations, cuts, master_mp4,
@@ -1931,11 +1955,12 @@ class PipelineCoordinator:
         from src.ops import RunLog
         sink = RunLog(run_dir).start()
         try:
-            result = self._produce_and_publish(topic, run_id, run_dir, auto_approve, dry_run, previous_status)
-            # As run_cycle does: the progress card ends and the run's findings (the self-audit among them) are
-            # filed. A resumed run skipped both, so its cards were never checked (2026-10-24).
-            self._finish_progress(topic.get("title", run_id), run_id, success=True)
-            self._collect_findings(run_id, run_dir, topic["id"])
+            with run_context(run_id):
+                result = self._produce_and_publish(topic, run_id, run_dir, auto_approve, dry_run, previous_status)
+                # As run_cycle does: the progress card ends and the run's findings (the self-audit among them) are
+                # filed. A resumed run skipped both, so its cards were never checked (2026-10-24).
+                self._finish_progress(topic.get("title", run_id), run_id, success=True)
+                self._collect_findings(run_id, run_dir, topic["id"])
         except worker_deadline.RunDeadlineExceeded as e:  # stopped at its deadline (_stop_at_deadline), files kept
             self._collect_findings(run_id, run_dir, topic["id"], error=f"RunDeadlineExceeded: {e}")
             return {"status": "timed_out", "run_id": run_id, "topic_id": topic["id"]}
@@ -2621,6 +2646,14 @@ class PipelineCoordinator:
         return False
 
     def _produce_and_publish(self, topic, run_id, run_dir, auto_approve, dry_run, previous_status) -> Dict[str, Any]:
+        with run_context(run_id):
+            return self._produce_and_publish_in_context(
+                topic, run_id, run_dir, auto_approve, dry_run, previous_status
+            )
+
+    def _produce_and_publish_in_context(
+        self, topic, run_id, run_dir, auto_approve, dry_run, previous_status
+    ) -> dict[str, Any]:
         self._check_cancel(run_id)
         self.progress_msg_id = None
         feedback = self._feedback()
@@ -2800,12 +2833,13 @@ class PipelineCoordinator:
                                self.audio_engine.eleven_voice if self.audio_engine.last_provider == "elevenlabs" else self.audio_engine.voice,
                                payload["narration_script"], self.audio_engine.get_duration(vo_path), speed=speed)
                 return made
-            words = voice_at(speech_speed)
-            # A read that came out over the ceiling (ElevenLabs varies about 5% between takes: production's
-            # 2026-10-25 run read 114 words in 53.7 s against 52). A voice that honours its rate setting (Azure,
-            # Edge) is made once more at the rate the overrun needs; ElevenLabs once more as it is. A take is
-            # never time-stretched (the operator heard a 4% stretch as awkward, 2026-10-25).
-            words, speech_speed = self._fit_take(vo_path, words, speech_speed, voice_at, voice_inputs)
+            with stage_context("voice"):
+                words = voice_at(speech_speed)
+                # A read that came out over the ceiling (ElevenLabs varies about 5% between takes: production's
+                # 2026-10-25 run read 114 words in 53.7 s against 52). A voice that honours its rate setting (Azure,
+                # Edge) is made once more at the rate the overrun needs; ElevenLabs once more as it is. A take is
+                # never time-stretched (the operator heard a 4% stretch as awkward, 2026-10-25).
+                words, speech_speed = self._fit_take(vo_path, words, speech_speed, voice_at, voice_inputs)
             words_path.write_text(json.dumps(words), encoding="utf-8")
             v_tier = getattr(self.audio_engine, "last_tier", None)   # QF-127: the tier and the basis of the status
             v_plan = None if v_tier is None else getattr(self.audio_engine, "last_plan_status", None)
@@ -2848,7 +2882,8 @@ class PipelineCoordinator:
         # Image preparation (upscaling, face privacy) needs neither music nor the bed, so it runs
         # while they are made. It starts only once the voiceover has passed, as before.
         prep_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="image-prep")
-        prepared = prep_pool.submit(self._prepare_images, scene_media, hero_img, run_dir)
+        with stage_context("media"):
+            prepared = submit_with_context(prep_pool, self._prepare_images, scene_media, hero_img, run_dir)
         prep_pool.shutdown(wait=False)  # the worker finishes its one job; the caller collects it
         try:
             return self._produce_bed_and_render(topic, run_id, run_dir, payload, scene_media, hero_img,
@@ -2966,14 +3001,17 @@ class PipelineCoordinator:
                     pass
             # The sound plan first: its dominant mood chooses the music (QF-84; never a default mood).
             from src import sound_plan as sound_plan_mod
-            plan, mood_record = sound_plan_mod.plan_and_mood(words, topic.get("title", ""))  # plan None: word cues
-            plan_path = run_dir / "sound_plan.json"
-            plan_path.write_text(json.dumps(plan, indent=1), encoding="utf-8")
-            music = music_for(dict(payload, topic_id=topic.get("id")), bed_seconds, run_dir,
-                              self.audio_engine.voice_quota(),
-                              exclude=self._previous_tracks(self._feedback()),  # "Music / sound": not the same track
-                              mood_record=mood_record, published=self.db.music_published_uses(),
-                              dry_run=dry_run, previous=self._previous_music(self._feedback()))
+            with stage_context("media"):
+                plan, mood_record = sound_plan_mod.plan_and_mood(words, topic.get("title", ""))  # plan None: word cues
+                plan_path = run_dir / "sound_plan.json"
+                plan_path.write_text(json.dumps(plan, indent=1), encoding="utf-8")
+                music = music_for(
+                    dict(payload, topic_id=topic.get("id")), bed_seconds, run_dir,
+                    self.audio_engine.voice_quota(),
+                    exclude=self._previous_tracks(self._feedback()),  # "Music / sound": not the same track
+                    mood_record=mood_record, published=self.db.music_published_uses(),
+                    dry_run=dry_run, previous=self._previous_music(self._feedback()),
+                )
             self.audio_engine.generate_ambient_bed(bed_seconds, bed_path, words=words,
                                                   music_path=music["path"], sr=profile.audio_sample_rate,
                                                   loop_seamless=profile.loop_seamless, sound_plan=plan,
@@ -3780,38 +3818,53 @@ class PipelineCoordinator:
         with loads_cleared(), concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
             # each glyph event names what it was drawn on (QF-94)
             from src.font_engine import on_surface
-            fut_thumb = pool.submit(cached_artifacts, run_dir, "thumbnails", packaging_inputs,
-                                    lambda: on_surface("cover", self.visual_engine.generate_thumbnails, hero_img,
-                                                       payload, run_dir, style=style))
             from src.credits import short_link_lookup
-            fut_story = pool.submit(cached_artifacts, run_dir, "stories", packaging_inputs,
-                                    lambda: self.multiformat_gen.generate_story_sequence(
-                                        hero_img, payload, run_dir, scene_images=strong_media + ai_left_out,
-                                        lookup=short_link_lookup()))   # QF-126c: the photo page's shortest address
-            from src import art_direction
+            from src import art_direction, carousel_lazy
+
             art = art_direction.record(run_dir, hero_img)  # the topic's accent and grade bias, recorded in palette.json
             payload["art_direction"] = art
-            fut_graphics = pool.submit(graphics.make_all, payload, topic, run_dir / "graphics", photo=hero_img, palette=art,
-                                       words=words)
-            # The carousel is not drawn here: only the episode that takes a carousel slot draws it, then (QF-81:
-            # seven a week were drawn for three slots). The run records the photos it will be drawn from.
-            from src import carousel_lazy
-            carousel_plan = carousel_lazy.plan(run_dir, strong_media + ai_left_out, payload)
-            # QF-65c: a carousel whose plan left out AI pictures and cannot make a deck without them is known to be
-            # held now: the review card says so (✋ Held, its "Also posted" list) and Approve books it held, not at
-            # its slot 48 h later
-            carousel_problem = carousel_lazy.no_real_photo(run_dir) if carousel_plan else None
-            if carousel_problem:
-                payload.setdefault("photo_holds", []).append({"deck": "carousel", "error": carousel_problem,
-                                                              "moved": []})
+            with stage_context("media"):
+                fut_thumb = submit_with_context(
+                    pool, cached_artifacts, run_dir, "thumbnails", packaging_inputs,
+                    lambda: on_surface("cover", self.visual_engine.generate_thumbnails, hero_img, payload,
+                                       run_dir, style=style),
+                )
+                fut_story = submit_with_context(
+                    pool, cached_artifacts, run_dir, "stories", packaging_inputs,
+                    lambda: self.multiformat_gen.generate_story_sequence(
+                        hero_img, payload, run_dir, scene_images=strong_media + ai_left_out,
+                        lookup=short_link_lookup(),
+                    ),  # QF-126c: the photo page's shortest address
+                )
+                fut_graphics = submit_with_context(
+                    pool, graphics.make_all, payload, topic, run_dir / "graphics",
+                    photo=hero_img, palette=art, words=words,
+                )
+                # The carousel is not drawn here: only the episode that takes a carousel slot draws it, then (QF-81:
+                # seven a week were drawn for three slots). The run records the photos it will be drawn from.
+                carousel_plan = carousel_lazy.plan(run_dir, strong_media + ai_left_out, payload)
+                # QF-65c: a carousel whose plan left out AI pictures and cannot make a deck without them is known to be
+                # held now: the review card says so (✋ Held, its "Also posted" list) and Approve books it held, not at
+                # its slot 48 h later
+                carousel_problem = carousel_lazy.no_real_photo(run_dir) if carousel_plan else None
+                if carousel_problem:
+                    payload.setdefault("photo_holds", []).append({"deck": "carousel", "error": carousel_problem,
+                                                                  "moved": []})
 
-            fut_beats = pool.submit(beat_images.source, beats, topic, run_dir / "beat_images", plan=query_plan) if query_plan else None
-            fut_footage = pool.submit(footage.source, beats, topic, run_dir / "footage", plan=query_plan) if query_plan else None
-            fut_callouts = pool.submit(on_surface, "photo callouts",
-                                       callouts.make, payload, topic, scene_media, run_dir / "graphics", words=words,
-                                       auto_approve=auto_approve)
-            fut_then_now = pool.submit(on_surface, "graphic then/now", then_now.make, topic, run_dir / "graphics",
-                                       grade_bias=float(art.get("grade_bias") or 0.0))   # the master's bias (QF-86)
+                fut_beats = (submit_with_context(pool, beat_images.source, beats, topic, run_dir / "beat_images",
+                                                 plan=query_plan)
+                             if query_plan else None)
+                fut_footage = (submit_with_context(pool, footage.source, beats, topic, run_dir / "footage",
+                                                   plan=query_plan)
+                               if query_plan else None)
+                fut_callouts = submit_with_context(
+                    pool, on_surface, "photo callouts", callouts.make, payload, topic, scene_media,
+                    run_dir / "graphics", words=words, auto_approve=auto_approve,
+                )
+                fut_then_now = submit_with_context(
+                    pool, on_surface, "graphic then/now", then_now.make, topic, run_dir / "graphics",
+                    grade_bias=float(art.get("grade_bias") or 0.0),  # the master's bias (QF-86)
+                )
 
             thumb_916, thumb_1x1 = fut_thumb.result()
             # A deck whose checked copy cannot be set whole (typography.LayoutError, QF-23) is held on its own, its
@@ -3993,10 +4046,13 @@ class PipelineCoordinator:
             # AI motion for the opening photo (only with a media budget; real footage and our graphics come first).
             self._check_cancel(run_id)
             paid_motion = (not dry_run) or self.paid_motion_in_dry_run or config.MOTION_IN_DRY_RUNS
-            scenes, motion_used = motion.apply(self.db, scenes, run_dir / "motion", memo=motion_memo, topic=topic,
-                                               allow_paid=paid_motion,
-                                               seed_dirs=self._previous_motion_dirs(),  # a regeneration keeps its paid clips
-                                               durations=durations)
+            with stage_context("motion"):
+                scenes, motion_used = motion.apply(
+                    self.db, scenes, run_dir / "motion", memo=motion_memo, topic=topic,
+                    allow_paid=paid_motion,
+                    seed_dirs=self._previous_motion_dirs(),  # a regeneration keeps its paid clips
+                    durations=durations,
+                )
             payload["motion_note"] = (f"🤖 AI motion ({', '.join(motion_used)}) animates {len(motion_used)} real photo(s); "
                                       "the Reel carries the AI label") if motion_used else ""
             from src import hook_learning
@@ -4086,7 +4142,8 @@ class PipelineCoordinator:
             # master and cover, so the LLM review runs while the audit measures.
             t0 = time.perf_counter()
             qa_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-            fut_qa = qa_pool.submit(review_render, master_mp4, render_beats, thumb_916, run_dir, scenes)
+            with stage_context("checks"):
+                fut_qa = submit_with_context(qa_pool, review_render, master_mp4, render_beats, thumb_916, run_dir, scenes)
             # Deterministic quality audit (payload key "self_healing" kept for existing runs)
             try:
                 timeline_cuts = []

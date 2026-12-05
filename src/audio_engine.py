@@ -615,6 +615,25 @@ class AudioEngine:
         self.last_plan_status = status.strip().lower() if isinstance(status, str) else None
         self.last_licensed, self.last_licence_basis = voice_licence.licence(provider, tier, status)
 
+    @staticmethod
+    def _record_voice_usage(provider: str, tier: Any, characters: int, output_path: Path) -> None:
+        """Record TTS characters and estimated cost into media_usage under stage='voice'."""
+        try:
+            from .db import PipelineDatabase
+            from .run_cost import voice_cost_usd
+
+            norm_tier = tier.strip().lower() if isinstance(tier, str) else None
+            cost = voice_cost_usd(provider, characters, norm_tier)
+            PipelineDatabase().record_media_usage(
+                provider,
+                Path(output_path).name,
+                cost,
+                stage="voice",
+                units=int(characters),
+            )
+        except Exception as e:  # accounting must never break voice synthesis
+            log.warning("Could not record voice usage: %s", e)
+
     def generate_narration(self, text: str, output_path: Path, licensed_only: bool = False,
                            allow_paid: bool = True, speed: float = 1.0) -> Words:
         """licensed_only (real runs): skip unlicensed voices; raise NoLicensedVoice if none is left.
@@ -652,6 +671,7 @@ class AudioEngine:
                 eleven_text = VoiceProsody.apply_prosody_elevenlabs(text)
                 words = self._generate_elevenlabs(eleven_text, output_path)
                 self._voiced_by("elevenlabs", self.eleven_tier, plan_status)
+                self._record_voice_usage("elevenlabs", self.eleven_tier, len(eleven_text), output_path)
                 return spoken_only(align_words_with_script(orig_text, words))
             except Exception as e:
                 status = getattr(getattr(e, "response", None), "status_code", None)
@@ -672,6 +692,7 @@ class AudioEngine:
                 if not words:
                     raise RuntimeError("Azure Speech returned no word boundaries")
                 self._voiced_by("azure", self.azure_tier)
+                self._record_voice_usage("azure", self.azure_tier, len(strip_ssml_tags(text)), output_path)
                 self.fallback_reason = "; ".join(reasons)
                 return spoken_only(align_words_with_script(orig_text, words))
             except Exception as e:
@@ -697,6 +718,7 @@ class AudioEngine:
         if not words:
             raise RuntimeError("edge-tts returned no word boundaries; captions cannot be timed.")
         self._voiced_by("edge-tts", "")
+        self._record_voice_usage("edge-tts", "", len(strip_ssml_tags(edge_text)), output_path)
         return spoken_only(align_words_with_script(orig_text, words))
 
     def voice_quota(self) -> Optional[Dict[str, Any]]:

@@ -3845,6 +3845,7 @@ class ScriptEngine:
             return self.fact_checker.second_opinion(payload)
         return result
 
+    @llm_task("script_writing")
     def generate_deep_dive(self, topic: Dict[str, Any], feedback: str = "") -> DeepDivePackage:
         """Generates a complete 5-act long-form documentary script package (~3:30 to 5:00 min)."""
         sheet = self._sheet(topic)

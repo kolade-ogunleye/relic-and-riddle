@@ -105,20 +105,52 @@ def booking_time(value: object) -> Optional[datetime]:
     return moment
 
 
-UNREADABLE_BOOKING = "A booked Reel's time is unreadable, so no slot can be shown to be free; fix it on Posting first"
+UNREADABLE_BOOKING = ("This Reel's booked time is unreadable, so it is held: fix it on Posting with Next free slot "
+                      "or Cancel booking")
+
+
+class UnreadableBooking(ValueError):
+    """A booking held because its time cannot be read; its message is said to the operator as it is."""
+
+
+def unreadable_reels(posts: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The booked Reels among `posts` whose time is missing, unreadable or outside the schedule's days."""
+    out = []
+    for p in posts:
+        if p.get("kind") == "reel":
+            try:
+                if booking_time(p.get("due_at")) is not None:
+                    continue
+            except ValueError:
+                pass
+            out.append(p)
+    return out
+
+
+def unreadable_note(posts: Iterable[dict[str, Any]]) -> str:
+    """The card's note (never a hold) beside a booking made while other Reels' times are unreadable (Q3)."""
+    count = len(unreadable_reels(posts))
+    if not count:
+        return ""
+    return (f"{count} booked Reel{' has' if count == 1 else 's have'} an unreadable time and "
+            f"{'is' if count == 1 else 'are'} held: fix {'it' if count == 1 else 'them'} on Posting")
 
 
 def booked_reel_days(posts: Iterable[dict[str, Any]]) -> set:
-    """The audience's days of the booked Reels among `posts`. ValueError when a booked Reel's time cannot be read:
-    which day it holds is unknown, so no slot may be offered as free beside it (TG-G4 review S1-5)."""
+    """The audience's days of the booked Reels among `posts` whose time can be read. A Reel whose time cannot be read
+    holds no day: it never posts while unreadable (main._post_one_due holds it), and each way back (Next free slot,
+    Cancel) places it against these days, so other Reels book normally beside it (TG-G4 integration Q3; the lander's
+    ruling replacing S1-5's hold on every booking). unreadable_reels names them."""
     days = set()
     for p in posts:
         if p.get("kind") != "reel":
             continue
-        moment = booking_time(p.get("due_at"))
-        if moment is None:
-            raise ValueError("a booked Reel has no time")
-        days.add(moment.astimezone(tz()).date())
+        try:
+            moment = booking_time(p.get("due_at"))
+        except ValueError:
+            continue
+        if moment is not None:
+            days.add(moment.astimezone(tz()).date())
     return days
 
 

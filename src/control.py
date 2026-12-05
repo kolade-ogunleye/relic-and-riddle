@@ -21,9 +21,9 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import requests
 
 from .config import ASSETS_DIR, CLAUDE_MONTHLY_BUDGET_USD, MEDIA_MONTHLY_BUDGET_USD, HEALTHCHECK_PING_URL, MIN_SCENE_IMAGES, is_configured
-from .credits import (CONTACT_SHEET, CREDITS_FILE, PHOTO_UNDO_MINUTES, STALE_PHOTOS, PoolBusy, StalePhotoSelection,
-                      approve_set, available_photo_drops, drop_images, keep_images, load_credits, save_credits,
-                      undo_photo_drop, write_contact_sheet)
+from .credits import (CONTACT_SHEET, CREDITS_FILE, PHOTO_RECORD_ERRORS, PHOTO_UNDO_MINUTES, STALE_PHOTOS, PoolBusy,
+                      StalePhotoSelection, approve_set, available_photo_drops, drop_images, keep_images, load_credits,
+                      save_credits, undo_photo_drop, write_contact_sheet)
 from .db import PipelineDatabase
 from . import config
 from .telegram_images import numbered_topic, topic_ref
@@ -364,9 +364,6 @@ def _added_topic_notes(db: PipelineDatabase, topic_id: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-# A set's record that cannot be read: the file (OSError), its JSON or its fields (ValueError, credits.record_problem),
-# or nesting too deep to parse. A rendering bug (TypeError, KeyError...) is not damaged data and is not hidden as one.
-PHOTO_RECORD_ERRORS = (OSError, ValueError, RecursionError)
 
 
 def _photo_set_status(topic_dir: Path) -> tuple[int, bool, dict] | None:
@@ -2126,7 +2123,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
         row1.append({"text": "📰 Weekly digest", "callback_data": "cdigest:"})
     buttons = [row1] if row1 else []
     render_btn = {"text": "⚡ Progress" if active else (f"⚡ Render #{next((i for i,t in enumerate(topics,1) if next_t and t['id']==next_t['id']),1)} now"),
-                  "callback_data": "cprog:" if active else (f"qrender:{next_t['id']}" if next_t else "qrender:1")}
+                  "callback_data": "cprog:" if active else (f"qrender:{topic_ref(next_t['id'])}" if next_t else "qrender:1")}
     # One action per topic: when the next topic is the one Re-render / Make again above is for, Render now
     # would make it a second way (operator, 2026-10-25). The Queue still starts it afresh.
     same_topic = bool(late and next_t and not active and late.get("topic_id") == next_t.get("id"))
@@ -2545,7 +2542,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if busy:  # Telegram has no disabled button: it says what is happening and opens the progress instead
                 buttons.append({"text": f"⏳ Rendering #{topic_serial.get(busy, sn)} · progress", "callback_data": "cprog:"})
             else:
-                buttons.append({"text": f"⚡ Render #{sn} now", "callback_data": f"qrender:{next_t['id']}"})  # as on the dashboard
+                buttons.append({"text": f"⚡ Render #{sn} now", "callback_data": f"qrender:{topic_ref(next_t['id'])}"})  # as on the dashboard
             remaining = [t for t in queued if t["id"] != next_t["id"]]
             if remaining:
                 lines.append("<b>Other queued topics</b>")
@@ -2558,12 +2555,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     lines.append(f"  <i>{len(remaining)} other topics · use the page buttons below</i>")
                 # Add bump button for the second item
                 second_t = remaining[0]
-                buttons.append({"text": f"⬆ Bump #{topic_serial.get(second_t['id'], 2)}", "callback_data": f"qbump:{second_t['id']}"})
+                buttons.append({"text": f"⬆ Bump #{topic_serial.get(second_t['id'], 2)}", "callback_data": f"qbump:{topic_ref(second_t['id'])}"})
             if next_t["id"] != busy:  # never drop the topic being made
-                buttons.append({"text": f"🗑 Drop #{sn}", "callback_data": f"qdrop:{next_t['id']}"})
+                buttons.append({"text": f"🗑 Drop #{sn}", "callback_data": f"qdrop:{topic_ref(next_t['id'])}"})
             elif remaining:  # while it is made, Drop pairs with Bump on the topic after it (Bump alone was offered)
                 after = remaining[0]
-                buttons.append({"text": f"🗑 Drop #{topic_serial.get(after['id'], 2)}", "callback_data": f"qdrop:{after['id']}"})
+                buttons.append({"text": f"🗑 Drop #{topic_serial.get(after['id'], 2)}", "callback_data": f"qdrop:{topic_ref(after['id'])}"})
         elif queued:
             for t in queued[page*limit:(page+1)*limit]:
                 s = topic_serial.get(t['id'], '')
@@ -2625,10 +2622,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
 
     def undo_topic(ref: str) -> dict:
         """The topic of an Undo, whether or not a video of it is being made (an Undo is never refused for that)."""
-        serial, topic = numbered_topic(db.list_all_topics(), ref)
-        if not topic or Path(topic["id"]).name != topic["id"] or topic["id"] in (".", ".."):
-            raise ValueError("Unknown topic; use its number or ID from /queue")
-        return {**topic, "serial": serial}
+        from .telegram_images import topic_for
+        return topic_for(db, ref, check_producing=False)
 
     kept_now: set = set()        # the kept Undos with a waiter in this process (one waiter each, K3)
     kept_guard = threading.Lock()
@@ -2881,7 +2876,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             current = db.get_next_topic()
             topics = db.list_all_topics()
             serials = {str(i): t["id"] for i, t in enumerate(topics, 1)}
-            requested = serials.get(args.strip(), args.strip())
+            from .telegram_images import topic_id_of
+            requested = serials.get(args.strip()) or topic_id_of(db, args)   # a typed row or a button's token
             if args.strip().isdigit() and (not current or current["id"] != requested):
                 # Typed /render N: that topic, now (it refused any topic but the next, saying "the queue
                 # changed" when it had not: review, 2026-10-25). It moves to the front, then starts.
@@ -2903,6 +2899,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 db.set_setting(RUN_STARTING_KEY, json.dumps({"topic": current["id"], "at": clock.time()}))
             q_text, q_buttons = render_queue_text_and_buttons(starting=current["id"] if started else None)
             return f"⚡ <b>Run:</b> {html.escape(res)}\n\n{q_text}", q_buttons
+        if command in ("qbump", "qdrop"):
+            from .telegram_images import topic_id_of
+            args = topic_id_of(db, args)   # the button's compact token (TG-G4 integration N1)
         if command == "qbump":
             if not db.bump_topic(args):
                 return "Queue changed; this item cannot be bumped.", [[HOME]]
@@ -2936,7 +2935,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                      "🗑 <b>Drop a topic from the queue</b> (<code>/queue undo</code> restores it)")
             text = title + (f" · page {page + 1} of {pages}" if pages > 1 else "") + "\n\n" + "\n".join(
                 f"<b>{serial[t['id']]}.</b> {html.escape(t['title'])}" for t in shown)
-            numbers = [{"text": str(serial[t["id"]]), "callback_data": f"q{verb}:{t['id']}"} for t in shown]
+            numbers = [{"text": str(serial[t["id"]]), "callback_data": f"q{verb}:{topic_ref(t['id'])}"} for t in shown]
             return text, ([row for row in (numbers[:4], numbers[4:]) if row] + pager(command + ":", page, pages)
                           + [[{"text": "← Queue", "callback_data": "qrefresh:"}], [HOME]])
         if command in ("bump", "drop_topic", "requeue") and len(topic_refs(args)) > 1:
@@ -3113,18 +3112,19 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             chosen = chosen_cover(run_dir)
             selected = chosen or ("b" if var_b.exists() else "a" if var_a.exists() else "c")   # the one previewed
             mark = lambda v, name: ("✓ " if v == chosen else "📌 ") + f"{v.upper()}: {name}"  # noqa: E731
+            run_ref = db.run_key(run_dir.name) if run_rec else run_dir.name   # its folder name carries the topic ID
             buttons = [
                 [
-                    {"text": mark("a", "Blueprint"), "callback_data": f"cov:{run_dir.name}:a"},
-                    {"text": mark("b", "Intrigue"), "callback_data": f"cov:{run_dir.name}:b"},
+                    {"text": mark("a", "Blueprint"), "callback_data": f"cov:{run_ref}:a"},
+                    {"text": mark("b", "Intrigue"), "callback_data": f"cov:{run_ref}:b"},
                 ],
                 [
-                    {"text": mark("c", "Minimal"), "callback_data": f"cov:{run_dir.name}:c"},
+                    {"text": mark("c", "Minimal"), "callback_data": f"cov:{run_ref}:c"},
                     {"text": "🔄 Refresh", "callback_data": "ccov:"},
                 ],
             ]
             if reviewable:
-                buttons.append([{"text": f"🔒 Lock Variant {selected.upper()}", "callback_data": f"covlock:{run_dir.name}:{selected}"}])
+                buttons.append([{"text": f"🔒 Lock Variant {selected.upper()}", "callback_data": f"covlock:{run_ref}:{selected}"}])
             buttons.append([HOME])
             label = html.escape(db.run_label(run_dir.name)) if run_rec else f"<code>{html.escape(run_dir.name)}</code>"
             caption = (
@@ -3147,7 +3147,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command in ("cov", "covlock"):
             parts = args.split(":")
             if len(parts) >= 2:
-                r_name, var_letter = parts[0], parts[1].lower()
+                r_name, var_letter = db.resolve_run(parts[0]), parts[1].lower()   # a run key or its full ID
                 from .config import OUTPUT_DIR
                 if Path(r_name).name != r_name or r_name in (".","..") or var_letter not in ("a","b","c"):
                     raise ValueError("Invalid cover reference")
@@ -3864,12 +3864,15 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return "Booking changes work while the bot or daemon is running."
             try:
                 post_id = int(args.strip())
-                run_of = next((p["run_id"] for p in db.list_scheduled_posts(
-                    ("pending", "waiting", "published", "failed", "unknown", "cancelled", "expired", "blocked", "posting"))
-                if p["id"] == post_id), None)
-                result = action(post_id)
             except ValueError:
                 return "That booking id is not valid."
+            run_of = next((p["run_id"] for p in db.list_scheduled_posts(
+                ("pending", "waiting", "published", "failed", "unknown", "cancelled", "expired", "blocked", "posting"))
+                if p["id"] == post_id), None)
+            try:
+                result = action(post_id)
+            except ValueError as exc:   # the action's own words, never "not valid" for a valid id (N2)
+                result = "⚠️ " + html.escape(str(exc))
             text, buttons = posting_episode(db, run_of) if run_of else posting_panel(db)  # back to where it was
             return f"{result}\n\n{text}", buttons + [[HOME]]
         if command == "produce":
@@ -4109,8 +4112,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 q_text, _ = render_queue_text_and_buttons(show_all=True)
                 return q_text
             topics = db.list_all_topics()
-            match = None
-            if ref.isdigit():
+            # a button's compact token (TG-G4 integration N1) names its topic, even one whose ID is a number
+            match = numbered_topic(topics, ref)[1] if ref.startswith(("~", "t:")) else None
+            if not match and ref.isdigit():
                 idx = int(ref) - 1
                 if 0 <= idx < len(topics):
                     match = topics[idx]
@@ -4384,14 +4388,15 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         command, args = normalise_command(command, args)
         if command == "covlock" and ":" in args:
             from .publication_lock import publication_lock
-            with publication_lock(db.db_path, args.partition(":")[0]):
-                return original_handle(command, args)
-        args = args.strip()
+            run_id = db.resolve_run(args.partition(":")[0])   # the run's own lock, whichever way the button names it
+            with publication_lock(db.db_path, run_id):
+                return original_handle(command, run_id + ":" + args.partition(":")[2])
         parts = args.split()
         valid_mutation_args = command not in {"drop", "keep", "unkeep"} or (len(parts) > 1 and parts[1].startswith("@"))
-        if (command in {"review", "imgok", "photoundo", "phundo", "drop", "keep", "unkeep"} and args
+        if (command in {"review", "imgok", "photoundo", "phundo", "drop", "keep", "unkeep"} and parts
                 and valid_mutation_args):
-            ref = args.split()[0].split("@",1)[0]
+            args = args.strip()
+            ref = parts[0].split("@",1)[0]
             directory = _resolve_topic_dir(ref, assets_dir, db=db)
             from .publication_lock import publication_lock
             with publication_lock(db.db_path, "topic-images:" + directory.name):

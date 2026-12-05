@@ -273,3 +273,16 @@ The independent review ruled the first build do-not-merge. Each finding below is
 | S2-2 Fetch | Fetch was offered on topics without a curated search, then refused. Typed and tapped Fetch started two jobs. | Those topics show the hold and offer Upload. Fetch jobs use the canonical topic ID, so a second request is refused as already running. |
 | S2-3 digest surrogate | An unpaired surrogate passed as readable text. | Text must encode as UTF-8. An unreadable label is derived from the saved time. |
 | S3 lean | Two identical booking parsers plus a third conversion. `PHOTO_RECORD_ERRORS` caught rendering bugs. | One parser remains (`posting_view._dt` is deleted). Photo errors are narrowed to `OSError`, `ValueError` and `RecursionError`. |
+
+## Integration round TG-G4-INTEG (2026-12-05)
+
+Merged into the first-release candidate beside TG-G1 and TG-G3, then the second review's findings were fixed. The tests are in [test_tg_g4_integ.py](../../../tests/test_tg_g4_integ.py). On the merge commit before the fixes, 31 of their 57 cases fail.
+
+| Finding | Before | After |
+|---|---|---|
+| Merge: topic references | TG-G3 gave buttons a compact topic token; TG-G4 gave them `t:<bank ID>`. | One form: the compact token (`telegram_images.topic_ref`, at most 21 characters). `t:<bank ID>` is still read. TG-G3's sheet digest binds the topic folder, so an old or renumbered sheet is refused and changes nothing. |
+| N1 64-byte buttons | The queue's Render, Bump and Drop, Back to the queue and the cover buttons carried the full topic ID or run folder name. A long ID made Telegram refuse the whole message. | Every button that names a topic carries the compact token, and covers name the run by its short key. A test drives each screen for all 39 bank topics, a 64-character ID, a numeric ID and a verb-like ID. It uses a fake Telegram that refuses buttons over 64 bytes, and checks that each button acts on its own topic. |
+| N2 damaged booking's own fix | Next free slot answered "That booking id is not valid." or raised. The due pass logged a crash every minute. | Next free slot books an unreadable or unplaceable time from now, and its Stories move with it. The due pass holds the booking once, in plain words naming Next free slot or Cancel booking. |
+| Q3 (lander ruling) | One unreadable Reel held every new slot booking. | It holds only itself. Other Reels book normally, and the review card adds a note naming the damaged booking. The release gate still reports busy, naming the fix. |
+| N3a timings | `typical_run_seconds` parsed timings itself; `"at": 5` or deep nesting broke the progress card. | It reads through `stage_timer.stage_rows` and passes over a damaged file. |
+| N3b rejection history | A `null` history crashed `review_pool` after its vision call and stopped topic selection. | `credits.record_problem` checks `rejected_by_review` and `diversity_reserve`. `review_pool` returns before any vision call, and `not_ready_reason` names the damage. `first_ready` skips the damaged set (`PHOTO_RECORD_ERRORS`). |

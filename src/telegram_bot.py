@@ -756,7 +756,9 @@ def _schedule_line(posted: dict[str, Any]) -> str:
         closes = closes[11:]
     line = "🗓 <b>Slot:</b> " + (html.escape(slot) if slot else "none, a dry run posts nothing"
                                  if posted.get("posting") == "dry_run" else "posted as soon as you approve")
-    return line + (f" · <b>review closes</b> {html.escape(closes)}" if closes else "") + "\n"
+    # Q3: other Reels with an unreadable time are a note, never a hold on this booking
+    note = f"\n⚠️ {html.escape(str(posted['booking_note']))}" if posted.get("booking_note") else ""
+    return line + (f" · <b>review closes</b> {html.escape(closes)}" if closes else "") + note + "\n"
 
 
 def _posted_hashtags_line(posted: dict[str, Any]) -> str:
@@ -1338,11 +1340,17 @@ def typical_run_seconds(last: int = 5, reused_voice: Optional[bool] = None) -> O
     Only a run made in one go to its review counts: a resumed run's stamps span the hours between its
     sessions (2026-10-24: "~79 min" left for a re-render), and one that stopped early is not a run's length."""
     from .config import OUTPUT_DIR
+    from .stage_timer import stage_rows
     totals = []
     for timings in sorted(OUTPUT_DIR.glob("*/timings.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:last * 4]:
         try:
-            rows = json.loads(timings.read_text(encoding="utf-8"))
-            stamps = [datetime.fromisoformat(r["at"].replace("Z", "+00:00")) for r in rows]
+            rows, damaged = stage_rows(json.loads(timings.read_text(encoding="utf-8")))
+        except (OSError, ValueError, RecursionError):
+            continue
+        if damaged or not rows:   # a damaged timings file is no run's length, and never stops the card (TG-G4 N3a)
+            continue
+        try:
+            stamps = [datetime.fromisoformat(r["at"]) for r in rows]   # stage_rows read each "at"
             if not any(r.get("stage") == "review_proxy" for r in rows):
                 continue
             gaps = [(b - a).total_seconds() - float(r["seconds"]) for a, b, r in zip(stamps, stamps[1:], rows[1:])]
@@ -1353,7 +1361,7 @@ def typical_run_seconds(last: int = 5, reused_voice: Optional[bool] = None) -> O
                 if voice is None or (voice < VOICE_REUSED_SECONDS) != reused_voice:
                     continue
             totals.append((max(stamps) - min(stamps)).total_seconds() + float(rows[0]["seconds"]))
-        except (OSError, ValueError, KeyError, IndexError, TypeError):
+        except (ValueError, KeyError, TypeError, OverflowError):   # a row without a time, or naive beside aware
             continue
         if len(totals) == last:
             break
@@ -4463,7 +4471,8 @@ class TelegramApprovalBot:
             return False
         try:
             if kind == "requeue":
-                return (self.db.get_topic_by_id(target.strip()) or {}).get("status") == "queued"
+                from .telegram_images import topic_id_of
+                return (self.db.get_topic_by_id(topic_id_of(self.db, target)) or {}).get("status") == "queued"
             if kind == "retrypost" and target.strip().isdigit():
                 post = next((p for p in self.db.list_scheduled_posts(
                     ("pending", "waiting", "published", "failed", "unknown", "cancelled", "expired", "blocked"))
@@ -4856,7 +4865,8 @@ class TelegramApprovalBot:
             if late:  # from a fact-checked script onward it is made again in place
                 buttons.insert(0, [{"text": "🔁 Re-render", "callback_data": f"rerender:{self.db.run_key(run_id)}"}])
             elif run and run.get("topic_id"):  # a failed topic is set aside (operator, 2026-10-25: "wasn't requeued")
-                buttons.insert(0, [{"text": "↩️ Back to the queue", "callback_data": f"requeue:{run['topic_id']}"}])
+                back = f"requeue:{photo_topic_ref(run['topic_id'])}"   # its compact token (TG-G4 integration N1)
+                buttons.insert(0, [{"text": "↩️ Back to the queue", "callback_data": back}])
             from .card_ledger import record as record_card
             record_card(run_id, "failure", text, buttons, message_id)
             return self.edit_message_text(message_id, text, buttons=buttons)
@@ -4932,8 +4942,8 @@ class TelegramApprovalBot:
             else:
                 body = ("Nothing was posted. It stopped before its script passed the fact check, so nothing is worth "
                         f"keeping; the topic is set aside.\n{reason}")
-                actions = ([{"text": "Back to the queue", "callback_data": f"requeue:{run['topic_id']}"}]
-                           if run.get("topic_id") else [])
+                back = "requeue:" + photo_topic_ref(run["topic_id"]) if run.get("topic_id") else ""
+                actions = [{"text": "Back to the queue", "callback_data": back}] if back else []
             actions.append({"text": "Details", "callback_data": f"chist:{self.db.run_key(run_id)}"})
             notes.post(self.db, notes.NEEDS, f"fail:{run_id}", failed_heading(self.db, run_id), body, emoji="❌",
                        subject=label, actions=actions, run=run_id, replace=True)
@@ -6501,7 +6511,8 @@ class TelegramApprovalBot:
                                 "replaced": f"✅ Video clip saved for <b>{name}</b>. It replaced the topic's earlier clip.",
                                 "unchanged": f"ℹ️ <b>{name}</b> already has this clip with these rights; nothing changed.",
                                 }[status]
-                        undo_cb = f"footundo:{photo_topic_ref(topic['id'])}@{token}"
+                        from .telegram_images import topic_callback
+                        undo_cb = topic_callback("footundo", topic["id"], "@" + str(token))
                         undo = [[{"text": "↩️ Undo upload", "callback_data": undo_cb}]] if token else None
                         self._upload_reply(msg, said + note, group="studio", buttons=undo)
                     else:

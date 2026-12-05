@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from .config import ASSETS_DIR, BASE_DIR
-from .credits import POOL_BUSY_EXIT, PoolBusy, load_credits, pool_lock, save_credits
+from .credits import PHOTO_RECORD_ERRORS, POOL_BUSY_EXIT, PoolBusy, load_credits, pool_lock, save_credits
 
 log = logging.getLogger(__name__)
 
@@ -45,7 +45,10 @@ def not_ready_reason(topic_id: str, assets_dir: Optional[Path] = None) -> str:
     folder = (assets_dir or ASSETS_DIR) / topic_id
     if folder.is_dir() and pool_busy(folder):
         return "its photos are being fetched or checked right now; it is tried again at the next run"
-    credits = _load_pool(folder)
+    try:
+        credits = _load_pool(folder)
+    except PHOTO_RECORD_ERRORS as exc:   # one line for a damaged set, never a crash of the list it is in (N3b)
+        return f"its photo credits are unreadable ({exc})"
     images = credits.get("images", [])
     if not images and credits.get("fetch_held"):
         return "no photos: the photo search is held. " + credits["fetch_held"]
@@ -237,7 +240,7 @@ def first_ready(topics: Iterable[Dict[str, Any]], assets_dir: Optional[Path] = N
             if ensure_pool(topic, assets_dir):
                 return topic
             reason = not_ready_reason(topic["id"], assets_dir)
-        except ValueError as e:   # a damaged set is passed over; a healthy one after it is still chosen (TG-G4 S1-2)
+        except PHOTO_RECORD_ERRORS as e:   # a damaged set is passed over; a healthy one after it is still chosen (S1-2)
             reason = f"its photo credits are unreadable ({e})"
         log.info("Skipping %s: %s.", topic["id"], reason)
         if skipped is not None:

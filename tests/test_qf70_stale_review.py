@@ -260,7 +260,10 @@ def _daily(monkeypatch, result, worker=None, decided=None, settings=None):
                                   request_approval=lambda run_id, **k: followed.append((run_id, k)) or dict(
                                       decided or {"status": "rejected", "decision": "rejected"}))
     monkeypatch.setattr(main, "PipelineCoordinator", lambda **kw: coordinator)
-    monkeypatch.setattr(main, "make_command_handler", lambda *a, **k: (lambda c, a: ""))
+    def handler(command, args):
+        return ""
+    handler.resume_kept_undos = lambda: 0   # the real handler's start-up hook (TG-G3 K1)
+    monkeypatch.setattr(main, "make_command_handler", lambda *a, **k: handler)
     monkeypatch.setattr(main, "is_paused", lambda db: False)
     monkeypatch.setattr("src.control.startup_dashboard_card", lambda *a, **k: ("", []))
     monkeypatch.setattr(main, "ping_healthcheck", lambda: None)

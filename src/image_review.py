@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import commons, free_llm, host_state, photo_pool, photo_quality, prompt_fence
 from .config import MIN_SCENE_IMAGES
-from .credits import PoolBusy, load_credits, photo_identity, pool_lock, save_credits
+from .credits import PHOTO_RECORD_ERRORS, PoolBusy, load_credits, photo_identity, pool_lock, save_credits
 from .llm import LLMError, image_block, verdict_reason
 
 log = logging.getLogger(__name__)
@@ -358,7 +358,10 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
     (files stay on disk) and approves the pool on merit. Returns a summary. A pool unchanged since its
     last review (no photo added or removed) is not sent again unless forced: the verdict would repeat,
     and each review spends free vision quota on every photo."""
-    credits = load_credits(topic_dir)
+    try:
+        credits = load_credits(topic_dir)
+    except PHOTO_RECORD_ERRORS as exc:   # a damaged record: said, and no vision quota spent on it (TG-G4 N3b)
+        return {"topic": topic["id"], "status": f"photo credits unreadable ({exc})", "kept": 0}
     if _human_decided(credits):
         return {"topic": topic["id"], "status": "operator decision stands", "kept": len(credits["images"])}
     photo_pool.refresh(topic_dir, credits["images"])

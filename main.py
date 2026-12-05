@@ -2218,7 +2218,11 @@ class PipelineCoordinator:
         post = next((p for p in self.db.list_scheduled_posts(("pending",)) if p["id"] == int(post_id) and p["kind"] == "reel"), None)
         if post is None:
             return "⏭ That Reel booking is no longer pending."
-        after = datetime.fromisoformat(post["due_at"]) + timedelta(minutes=1)
+        try:
+            booked = post_schedule.booking_time(post["due_at"])
+        except ValueError:   # an unreadable or unplaceable time: Next free slot is its fix, booked from now (N2)
+            booked = None
+        after = (booked or datetime.now(UTC)) + timedelta(minutes=1)
         slot = self._reel_slot(post["run_id"], after, self._booked_reel_days(exclude_id=post["id"]))
         if not _write_booking(self.db, post["id"], "pending", due_at=slot.astimezone(timezone.utc).isoformat(),
                                              expect=post.get("status")):   # QF-69: changed since it was read
@@ -4475,13 +4479,10 @@ class PipelineCoordinator:
                               run_id=run_id)
 
     def _booked_reel_days(self, exclude_id: Optional[int] = None) -> set:
-        """The days booked Reels hold. ValueError (said as a scheduling hold) when a booked Reel's time cannot be
-        read: no day can then be shown to be free, so nothing is booked beside it (TG-G4 review S1-5)."""
-        try:
-            return post_schedule.booked_reel_days(p for p in self.db.list_scheduled_posts(("pending",))
-                                                  if p["id"] != exclude_id)
-        except ValueError as exc:
-            raise ValueError(f"{post_schedule.UNREADABLE_BOOKING} ({exc})") from exc
+        """The days booked Reels hold. A Reel whose time cannot be read holds only itself (it is held at
+        _post_one_due), so the others book normally beside it (TG-G4 integration Q3)."""
+        return post_schedule.booked_reel_days(p for p in self.db.list_scheduled_posts(("pending",))
+                                              if p["id"] != exclude_id)
 
     def post_due(self, now: Optional[datetime] = None) -> None:
         """Publishes every post whose slot has come. A Reel slot missed by more than
@@ -4524,7 +4525,14 @@ class PipelineCoordinator:
         self._recover_photo_claims()   # one whose upload raised in this pass is settled now, said once
 
     def _post_one_due(self, post: dict[str, Any], now: datetime) -> None:
-        due = datetime.fromisoformat(post["due_at"])
+        try:
+            due = post_schedule.booking_time(post["due_at"])
+        except ValueError:
+            due = None
+        if due is None:   # held, said once with its fix; a ValueError is never logged as a crash each pass (N2)
+            raise post_schedule.UnreadableBooking(
+                post_schedule.UNREADABLE_BOOKING if post["kind"] == "reel"
+                else "Its booked time is unreadable, so it is held: fix its Reel on Posting")
         if due > now or not self._may_post(post["run_id"]):
             return
         run = self.db.get_run(post["run_id"]) or {}
@@ -4617,7 +4625,7 @@ class PipelineCoordinator:
         """Keeps a booking that hit an error which may pass: it is tried again at the next pass, and the error is
         said once (again only when it changes), never every minute (QF-110)."""
         from src.fact_evidence import RecheckUnavailable
-        said = _error_words(exc)
+        said = str(exc) if isinstance(exc, post_schedule.UnreadableBooking) else _error_words(exc)   # plain words (N2)
         detail = dict(post.get("detail") or {})
         if detail.get("held") == said or not self._still(post):
             return

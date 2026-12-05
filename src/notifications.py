@@ -517,6 +517,7 @@ def failure_actions(db, run_id: str) -> list[dict[str, str]]:
     the fact check (src/resume_points.py), else Back to the queue; then Details (its review history)."""
     from .config import OUTPUT_DIR
     from .resume_points import worth_resuming
+    from .telegram_images import topic_ref
     try:   # it is called while a failure is being reported: it never raises over the failure it describes
         run = db.get_run(run_id) or {}
         late = bool(run) and worth_resuming(OUTPUT_DIR / run_id, run)
@@ -527,7 +528,7 @@ def failure_actions(db, run_id: str) -> list[dict[str, str]]:
     if late:
         out.append({"text": "Re-render", "callback_data": f"rerender:{key}"})
     elif run.get("topic_id"):
-        out.append({"text": "Back to the queue", "callback_data": f"requeue:{run['topic_id']}"})
+        out.append({"text": "Back to the queue", "callback_data": f"requeue:{topic_ref(run['topic_id'])}"})
     out.append({"text": "Details", "callback_data": f"chist:{key}"})
     return out
 

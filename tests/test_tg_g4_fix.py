@@ -260,8 +260,8 @@ def test_s1_3_drop_with_damaged_history_deletes_nothing(db, tmp_path, monkeypatc
     files_before = sorted(p.name for p in folder.glob("*.jpg"))
     ledger_before = (folder / "credits.json").read_bytes()
     bot, wire, _, handle = _bot(db, monkeypatch, assets, tmp_path)
-    from src.telegram_images import review_digest
-    _type(bot, handle, f"/photos t:{topic['id']} drop @{review_digest(folder)} 2")   # the sheet's copied command
+    # a copied command (its sheet was drawn before the record was damaged): refused, and nothing is touched
+    _type(bot, handle, f"/photos t:{topic['id']} drop @{'0' * 32} 2")
     assert any("rejection history" in str(m.get("text", "")) for m in wire.messages.values())   # refused, said why
     assert sorted(p.name for p in folder.glob("*.jpg")) == files_before
     assert (folder / "credits.json").read_bytes() == ledger_before
@@ -340,7 +340,9 @@ def test_s1_4_digest_and_dashboard_read_damaged_timings(db, tmp_path, monkeypatc
     assert "Timing data unreadable" in wire.messages[42]["text"]
 
 
-# ---------------------------------------------------------------- S1-5: an unreadable booking holds everything
+# ---------------------------------------------------------------- S1-5: an unreadable booking, said the same way
+# everywhere. Lander ruling Q3 (TG-G4 integration): it holds only its own Reel; the card, the booking and the gate
+# agree that a healthy slot books, the damaged Reel stays held and a deploy waits.
 def _unreadable_booking(db, due="not-a-date"):
     topic = db.list_all_topics()[0]
     db.create_run("booked", topic["id"])
@@ -354,18 +356,16 @@ def _unreadable_booking(db, due="not-a-date"):
 def test_s1_5_card_booking_and_release_gate_agree_on_a_hold(db, tmp_path, monkeypatch, due):
     import main
     from scripts import release_gate
-    from src import post_schedule, publishable
+    from src import publishable
     from src.telegram_bot import _schedule_line
     monkeypatch.setattr(config, "POST_SCHEDULING", True, raising=False)
     _unreadable_booking(db, due)
     other = db.list_all_topics()[1]
     forecast = publishable.schedule(db, posting="slot", topic_id=other["id"], run_id="next")
-    assert forecast["posting"] == "slot" and forecast["slot"] is None
-    assert forecast["scheduling_hold"] == post_schedule.UNREADABLE_BOOKING
+    assert forecast["posting"] == "slot" and forecast["slot"] and "scheduling_hold" not in forecast
     line = _schedule_line(forecast)
-    assert "Waiting" in line and "posted as soon as you approve" not in line
-    with pytest.raises(ValueError, match="unreadable"):
-        main.PipelineCoordinator._booked_reel_days(SimpleNamespace(db=db))
+    assert "Slot:" in line and "unreadable time" in line and "posted as soon as you approve" not in line
+    assert main.PipelineCoordinator._booked_reel_days(SimpleNamespace(db=db)) == set()
     reasons = release_gate.check(str(db.db_path))
     assert any("unreadable time" in r for r in reasons)
 

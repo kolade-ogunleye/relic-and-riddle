@@ -1363,6 +1363,9 @@ def load_credits(topic_dir: Path, *, include_missing: bool = False) -> Dict[str,
 
 
 _SHOWS_TOPIC = ("yes", "partly", "no")
+# A set's record that cannot be read: the file (OSError), its JSON or its fields (ValueError, record_problem), or
+# nesting too deep to parse. A rendering bug (TypeError, KeyError...) is not damaged data and is not hidden as one.
+PHOTO_RECORD_ERRORS = (OSError, ValueError, RecursionError)
 
 
 def record_problem(data: Any) -> str:
@@ -1376,6 +1379,10 @@ def record_problem(data: Any) -> str:
         return "Photo credits must contain a list of images"
     if not isinstance(data.get("reviewed", False), bool):
         return "Photo credits have an unreadable review state"
+    for key, what in (("rejected_by_review", "rejection history"), ("diversity_reserve", "reserve list")):
+        rows = data.get(key, [])   # a refill and the drop history read these: a list of records, or absent (N3b)
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            return f"Photo credits have an unreadable {what}"
     for c in data["images"]:
         if not isinstance(c, dict) or not isinstance(c.get("file"), str) or not c["file"]:
             return "Each photo credit needs a file name"
@@ -1873,9 +1880,7 @@ def drop_images(topic_dir: Path, numbers: list[int], revision: str) -> str:
 
 def _drop_images(topic_dir: Path, numbers: list[int], revision: str) -> str:
     from .image_review import readiness, readiness_text
-    credits, chosen = _photo_selection(topic_dir, numbers, revision)
-    if not isinstance(credits.get("rejected_by_review", []), list):   # checked before anything changes (TG-G4 S1-3)
-        raise ValueError("Photo credits have an unreadable rejection history; nothing was removed")
+    credits, chosen = _photo_selection(topic_dir, numbers, revision)   # record_problem checked its history (S1-3)
     original = list(credits["images"])
     removed = [(i, row) for i, row in enumerate(credits["images"]) if row.get("file") in chosen]
     was_reviewed = bool(credits.get("reviewed"))

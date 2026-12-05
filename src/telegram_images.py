@@ -27,6 +27,13 @@ def topic_ref(topic_id):
     return "~" + hashlib.sha256(topic_id.encode()).hexdigest()[:20]
 
 
+def topic_callback(action, topic_id, tail=""):
+    """A button's callback_data about one topic: the action, the topic's compact token and a tail (a sheet digest or
+    an Undo token). With topic_ref at most 21 characters, every such button fits Telegram's 64 bytes for any topic ID
+    (TG-G4 integration N1; tests/test_tg_g4_integ.py enumerates them over the shipped bank)."""
+    return f"{action}:{topic_ref(topic_id)}{tail}"
+
+
 def numbered_topic(topics, ref):
     """Resolve the database insertion serial or a stable ID, returning the displayed serial and row. A typed number
     is a row; "t:<bank ID>" names a bank ID explicitly, even a numeric one (TG-G4 review S1-1)."""
@@ -42,6 +49,17 @@ def numbered_topic(topics, ref):
     if len(matches) > 1:
         raise ValueError("Ambiguous topic ID")
     return matches[0] if matches else (None, None)
+
+
+def topic_id_of(db, ref):
+    """The bank ID a button's topic token names (topic_ref, "t:<ID>" or the ID itself), so every callback that
+    carries a topic stays within Telegram's 64 bytes (TG-G4 integration N1). A token that names no topic is returned
+    unchanged, for the handler to refuse; one naming two topics raises ValueError."""
+    ref = ref.strip()
+    if ref.startswith(("~", "t:")):
+        _, topic = numbered_topic(db.list_all_topics(), ref)
+        return topic["id"] if topic else ref
+    return ref
 
 
 def topic_for(db, ref, check_producing=True):

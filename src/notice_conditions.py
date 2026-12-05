@@ -130,7 +130,7 @@ def current(db) -> list[dict[str, Any]]:
                     "subject": db.run_label(late["run_id"]), "run": late["run_id"],
                     "body": (e(reason) + "\n" if reason else "") + "The work made so far is kept.", "count": 1,
                     "actions": [{"text": verb, "callback_data": f"rerender:{key}"},
-                                {"text": "Details", "callback_data": f"chist:{late['run_id']}"}]})
+                                {"text": "Details", "callback_data": f"chist:{key}"}]})
     candidates = control.post_candidates(db, limit=1) if not active else []
     if candidates:
         run_id = candidates[0]["run_id"]

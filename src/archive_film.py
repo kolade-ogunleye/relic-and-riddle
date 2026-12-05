@@ -334,6 +334,7 @@ def review(assets_dir: Path, topic: dict, ask, key: str, with_sheet: bool, page:
             dropped = _drop_receipts(folder)[:2]
             still = sheet(visible, Path(temp) / "sheet.jpg", offset + 1) if with_sheet else None
         from .control import pager
+        from .telegram_images import topic_callback
         choices = []
         for n, (_, record) in enumerate(visible, offset + 1):
             links = [{"text": f"Film {n} source", "url": record["source_url"]}] if record.get("source_url") else []
@@ -350,7 +351,8 @@ def review(assets_dir: Path, topic: dict, ask, key: str, with_sheet: bool, page:
         labels = undo_labels([receipt for _, receipt in dropped])
         for (token, receipt), label in zip(dropped, labels, strict=True):   # reversible from any reopened sheet
             verb = "use" if receipt.get("target") else "drop"
-            choices.append([{"text": f"↩️ Undo {verb}: {label}", "callback_data": f"filmundo:{key} {token}"}])
+            undo = topic_callback("filmundo", topic["id"], " " + token)
+            choices.append([{"text": f"↩️ Undo {verb}: {label}", "callback_data": undo}])
         yield text, choices, still, f"film:{stamp}:{page}:{sha256_file(still)}"
 
 

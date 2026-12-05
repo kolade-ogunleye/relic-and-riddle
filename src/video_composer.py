@@ -7210,6 +7210,7 @@ def badge_plan(intervals: list[tuple[float, float]], graphic_clips: list[tuple[f
     (top_left); it takes the alternative only for a stretch of RECON_BADGE_MIN_S or more that starts on a cut (a
     graphic's first frame) or is the whole interval; any other stretch whose place is taken yields, as base did; and a
     drawn stretch under RECON_BADGE_MIN_S yields too. Every stretch is recorded."""
+    from . import graphic_timing
     rows: list[dict[str, Any]] = []
     gc = [(float(a), float(b), Path(c)) for a, b, c in (graphic_clips or [])]
     for start_t, end_t in intervals:
@@ -7220,8 +7221,11 @@ def badge_plan(intervals: list[tuple[float, float]], graphic_clips: list[tuple[f
             whys: list[str] = []
             free = list(RECON_BADGE_CORNERS)
             for ga, gb, c in over:
+                # FX-MOTION F01: the frames the clip shows there, through its retime (graphic_timing)
+                local = (graphic_timing.shown_to_source(c, gb - ga, a - ga),
+                         graphic_timing.shown_to_source(c, gb - ga, b - ga))
                 for cn in list(free):
-                    why = badge_corner_free(c, (a - ga, b - ga), cn, width, height)
+                    why = badge_corner_free(c, local, cn, width, height)
                     if why is not None:
                         free.remove(cn)
                         whys.append(f"{cn} over {c.name}: {why}")

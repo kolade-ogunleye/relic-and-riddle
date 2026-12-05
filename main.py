@@ -1381,7 +1381,7 @@ class PipelineCoordinator:
                          "presentation": policy_inputs(extended_scenes),
                          "sources": file_inputs([*extended_scenes, vo_path, bed_path, words_path,
                          Path("src/video_composer.py"), Path("src/encoded_audio.py"), Path("src/encoding.py"),
-                         Path("src/still_camera.py"), Path("src/camera_motion.py")]),
+                         Path("src/still_camera.py"), Path("src/camera_motion.py"), Path("src/graphic_timing.py")]),
                          "durations": durations, "emphasis": topic.get("key_facts", [])[:5],
                          "act_cuts": act_cuts or []}
         if checkpoints.reusable("deep_render", render_inputs):
@@ -3915,7 +3915,9 @@ class PipelineCoordinator:
             # FX-MOTION F01: a graphic too short to read even with its build played faster gets a later cut
             from src.scene_planner import fit_graphic_beats
             beats, durations, graphic_moves = fit_graphic_beats(beats, scenes, durations, words)
-            payload["graphic_beats"] = graphic_moves
+            # every attempt's moves kept (a repair re-plan reuses the moved durations: its own record would be empty)
+            payload["graphic_beats"] = [*(r for r in payload.get("graphic_beats") or [] if r.get("attempt") != attempt),
+                                        *({**m, "attempt": attempt} for m in graphic_moves)]
             if config.VIDEO_HEIGHT > config.VIDEO_WIDTH:
                 from src.scene_planner import fit_holds, reel_photo_coverage
                 from src.visual_engine import MissingAssetsError
@@ -4062,7 +4064,8 @@ class PipelineCoordinator:
                              "grade_bias": (payload.get("art_direction") or {}).get("grade_bias") or 0.0,  # part of the master
                              "rules": file_inputs([Path("src/video_composer.py"), Path("src/end_card.py"), Path("src/config.py"),
                                                    Path("src/encoding.py"), Path("src/encoded_audio.py"), Path("src/delivery_profiles.py"),
-                                                   Path("src/still_camera.py"), Path("src/camera_motion.py")]),
+                                                   Path("src/still_camera.py"), Path("src/camera_motion.py"),
+                                                   Path("src/graphic_timing.py")]),
                              "fonts": packaging_inputs["fonts"]}
             self._check_cancel(run_id)
             if not render_checkpoint.reusable("master", render_inputs):

@@ -928,39 +928,6 @@ def _now_pane(im: Image.Image, big: tuple[int, int], width: int, height: int):
     return layer, (lambda m: place(m, m.mode, 0)), [top, big[1]]
 
 
-THEN_GROUND_BLUR = 40     # px (at the big size): the soft copy under an unregistered THEN pane
-THEN_GROUND_DIM = 0.45    # and its brightness
-
-
-def _then_pane(im: Image.Image, mask: Image.Image | None, big: tuple[int, int], width: int, height: int):
-    """(the THEN layer at `big`, its mask transform, [top, bottom] big rows its pane fills): `im` cover-fitted to the
-    big rows the 9:16 THEN pane can show at any push zoom (the top to the divider's rest, plus a 2 % seam margin),
-    centred on its subject (the subject mask's box where one is known, else the photo's middle), graded as the
-    master grades a photo; the rows below carry the same photograph blurred and darkened (the dwell and the wipe
-    show them until NOW covers them)."""
-    from PIL import ImageEnhance, ImageFilter, ImageOps
-
-    from .photo_grade import grade
-    bottom = min(big[1], round(_split_at(width, height) * big[1] / height + 0.02 * big[1]))
-    size = (big[0], bottom)
-    centre = (0.5, 0.5)
-    box = mask.getbbox() if mask is not None else None
-    if box:
-        centre = ((box[0] + box[2]) / 2 / mask.width, (box[1] + box[3]) / 2 / mask.height)
-
-    def place(src: Image.Image, mode, ground) -> Image.Image:
-        resample = Image.LANCZOS if mode is None else Image.NEAREST
-        if mode is None:
-            out = ImageOps.fit(src, big, resample).filter(ImageFilter.GaussianBlur(THEN_GROUND_BLUR))
-            out = ImageEnhance.Brightness(out).enhance(THEN_GROUND_DIM)
-        else:
-            out = Image.new(mode, big, ground)
-        out.paste(ImageOps.fit(src, size, resample, centering=centre), (0, 0))
-        return out
-    layer = grade(place(im.convert("RGB"), None, None))
-    return layer, (lambda m: place(m, m.mode, 0)), [0, bottom]
-
-
 def frame_pair(old: Path, new: Path, width: int, height: int, subjects: list | None = None
                ) -> tuple[Image.Image, Image.Image, dict[str, Any]]:
     """Both photos cover-cropped at (1 + PUSH) x the frame, scan borders trimmed and (9:16) re-anchored on one
@@ -975,15 +942,8 @@ def frame_pair(old: Path, new: Path, width: int, height: int, subjects: list | N
     masks = [m for _, m in loaded]
 
     def _out(a: Image.Image, b: Image.Image, geo) -> tuple[Image.Image, Image.Image, dict[str, Any]]:
-        now_geo = then_geo = geo
+        now_geo = geo
         if info.get("registered") is False and width < height:
-            # FX-MOTION F04 (panel 10 pre-read, Memnon 9:16): the THEN photograph of an unregistered pair is cut for
-            # its own pane too, its subject kept whole there: the band stood across the colossus through the dwell
-            # and the pane at rest kept the top of a full-frame window (the 1876 statue cut at the waist). Below the
-            # pane, the rows the dwell and the wipe show before NOW covers them carry a soft, darkened copy of it.
-            a, then_geo, rows = _then_pane(ims[0], masks[0], big, width, height)
-            info["then_window"] = {"rule": "pane: the unregistered THEN photograph fitted to its own pane, its "
-                                           "subject centred", "pane_rows_big": rows}
             # Design freeze cycle 8, stream LAYOUT (lander ruling R4, panel 9 CD-F5 Memnon NOW): an UNREGISTERED
             # 9:16 pair cannot compare one window's two halves (recorded "unregistered"), so the NOW pane is cut
             # for its own pane by construction: the recent photograph cover-fitted to the rows the NOW pane can
@@ -994,7 +954,7 @@ def frame_pair(old: Path, new: Path, width: int, height: int, subjects: list | N
             info["now_window"] = {"rule": "pane: the unregistered NOW photograph fitted to its own pane",
                                   "pane_rows_big": rows}
         if subjects is not None:
-            subjects[:] = [None if masks[0] is None else then_geo(masks[0]),
+            subjects[:] = [None if masks[0] is None else geo(masks[0]),
                            None if masks[1] is None else now_geo(masks[1])]
         return a, b, info
 

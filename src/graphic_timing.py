@@ -125,6 +125,20 @@ def short_by(clip: Path, seconds: float) -> float:
     return float(got.get("short_s") or 0.0)
 
 
+def shown_to_source(clip: Path, shown: float, t: float) -> float:
+    """The source second a graphic clip shown for `shown` seconds (and retimed as the composer fits it) shows at its
+    own second `t`: what a check that decodes the clip (the AI badge's corner plan) must read. `t` itself for a clip
+    without a record or one played as designed."""
+    rec = read(clip)
+    if rec is None:
+        return t
+    speed = float(fit(rec, shown).get("speed") or 1.0)
+    settle = float(rec.get("settle_s") or 0.0)
+    if speed <= 1.0 + 1e-9:
+        return t
+    return t * speed if t <= settle / speed else settle + (t - settle / speed)
+
+
 def retime_filter(speed: float, settle: float) -> str:
     """The ffmpeg filter that plays a clip's build [0, settle] `speed` times faster and the rest as drawn (setpts on
     the source's own clock; the composer's fps filter after it then takes the frames at the delivery rate)."""

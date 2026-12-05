@@ -1,6 +1,6 @@
-"""FX-MOTION (pre-panel-10 fixes, 2026-12-04): a graphic's words are read on its beat (F01), map names hold or never
-appear (F03), the unregistered 9:16 then-and-now's THEN photograph is cut for its own pane (F04), and the video check
-knows a map draws islets as land (F15)."""
+"""FX-MOTION (pre-panel-10 fixes, 2026-12-04): a graphic's words are read on its beat (F01); a map name the zoom
+cuts is up long enough to read and every wide opening keeps a held name (F03); the video check knows a map draws
+islets as land (F15)."""
 from __future__ import annotations
 
 import json
@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image
 
 from src import graphic_timing as gt
 from src import graphics
@@ -173,10 +173,51 @@ def test_planner_lengthens_a_beat_onto_a_word(tmp_path, records):
     assert moves2[0]["cut"] == "kept" and nd2 == [4.2, 3.533, MIN_BEAT]
 
 
+def test_planner_keeps_a_frame_of_margin(tmp_path, records):
+    """The composer fits the clip it shows (cuts rounded to the frame): the planner's beat leaves one frame spare, so
+    the composer never records a false "short" for a beat the planner fitted."""
+    clip = tmp_path / "graphic_map.mp4"
+    clip.write_bytes(b"")
+    Path(str(clip) + gt.TIMING_SIDECAR).write_text(json.dumps(records["map"]), encoding="utf-8")
+    from src.scene_planner import fit_graphic_beats
+    words = [{"word": f"w{i}", "start": round(i / 30 * 3, 4), "dur": 0.05} for i in range(200)]
+    beats = [{"start": 0.0, "end": 4.2}, {"start": 4.2, "end": 7.733}, {"start": 7.733, "end": 15.0}]
+    scenes = [tmp_path / "a.jpg", clip, tmp_path / "b.jpg"]
+    _b, nd, moves = fit_graphic_beats(beats, scenes, [b["end"] - b["start"] for b in beats], words)
+    assert moves[0]["cut"] == "later"
+    assert gt.fit(records["map"], nd[1] - 1 / 30)["decision"] == "retimed"
+
+
+def test_shown_to_source_follows_the_retime(tmp_path, records):
+    clip = tmp_path / "graphic_map.mp4"
+    Path(str(clip) + gt.TIMING_SIDECAR).write_text(json.dumps(records["map"]), encoding="utf-8")
+    shown = 4.5
+    f = gt.fit(records["map"], shown)
+    k, s_ = f["speed"], records["map"]["settle_s"]
+    assert k > 1
+    assert gt.shown_to_source(clip, shown, 0.5) == pytest.approx(0.5 * k)
+    assert gt.shown_to_source(clip, shown, 4.0) == pytest.approx(s_ + 4.0 - s_ / k)
+    assert gt.shown_to_source(clip, 9.0, 4.0) == 4.0                          # as designed: its own seconds
+    assert gt.shown_to_source(tmp_path / "graphic_none.mp4", shown, 1.0) == 1.0
+
+
+def test_badge_plan_judges_the_retimed_frames(tmp_path, records, monkeypatch):
+    from src import video_composer as vc
+    clip = tmp_path / "graphic_map.mp4"
+    Path(str(clip) + gt.TIMING_SIDECAR).write_text(json.dumps(records["map"]), encoding="utf-8")
+    seen = []
+    monkeypatch.setattr(vc, "badge_corner_free", lambda c, local, cn, w, h: seen.append(local) or None)
+    vc.badge_plan([(9.5, 10.5)], [(10.0, 14.5, clip)], 1080, 1920)
+    k = gt.fit(records["map"], 4.5)["speed"]
+    assert seen and seen[0][0] == pytest.approx(0.0) and seen[0][1] == pytest.approx(0.5 * k)
+
+
 def test_composer_retimes_graphics_from_their_record():
     src = (Path(__file__).resolve().parents[1] / "src" / "video_composer.py").read_text(encoding="utf-8")
     assert "graphic_timing.retime_filter(" in src and "graphic_timing.source_seconds(" in src
     assert 'manifest["graphic_timing"]' in src
+    main = (Path(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8")
+    assert main.count('Path("src/graphic_timing.py")') == 2                 # both masters' render cache rules
 
 
 # ------------------------------------------------------------------ F03: names hold or never appear
@@ -200,32 +241,23 @@ def test_a_name_the_zoom_cuts_soon_is_never_drawn():
     assert shown[near_edge["name"]] == 0
 
 
-# ------------------------------------------------------------------ F04: the THEN photograph in its own pane
-def test_unregistered_then_photo_is_cut_for_its_pane(tmp_path):
-    """A landscape THEN photo whose subject (a tall dark figure) fills the middle third of its height: at 9:16 its
-    pane keeps the whole figure above the band, and nothing of it lies under the band's rows."""
-    from src import then_now
-    old = Image.new("RGB", (1600, 1200), (215, 205, 190))
-    d = ImageDraw.Draw(old)
-    d.rectangle((700, 250, 900, 1000), fill=(40, 35, 30))          # the subject: rows 250-1000 of 1200
-    for x in range(0, 1600, 40):
-        d.line((x, 1000, x + 20, 1200), fill=(120, 110, 100), width=3)
-    new = Image.new("RGB", (1500, 1000), (150, 170, 200))
-    ImageDraw.Draw(new).rectangle((600, 300, 800, 900), fill=(160, 120, 80))
-    po, pn = tmp_path / "old.png", tmp_path / "new.png"
-    old.save(po)
-    new.save(pn)
-    w, h = 1080, 1920
-    a, _b, info = then_now.frame_pair(po, pn, w, h)
-    assert info["registered"] is False and "then_window" in info
-    split = then_now._split_at(w, h)
-    rest = np.asarray(then_now.pushed(a, graphics.CLIP_SECONDS, (w, h)).convert("L"))
-    pane = rest[:split]
-    col = pane[:, w // 2 - 20:w // 2 + 20].mean(axis=1)
-    rows = np.flatnonzero(col < 80)                 # the sharp figure's rows in the THEN pane at rest
-    assert rows.size and rows[0] > 0, rows[:1]
-    assert rows[-1] < split - 20, (rows[-1], split)   # its foot above the band: whole, not cut at the waist
-    assert rows[-1] - rows[0] > 0.4 * split           # and large in its pane
+def test_transient_floor_is_the_names_reading_at_the_fastest_build():
+    from src.graphic_timing import SPEED_MAX, cps
+    for name in ("Mali", "Portugal", "United Kingdom"):
+        want = SPEED_MAX * (len(name) / cps() + graphics.TRANSIENT_NAME_FADE_S) * graphics.VIDEO_FPS
+        assert graphics.transient_frames(name) == int(np.ceil(want - 1e-9))
+    assert graphics.transient_frames("Portugal") / graphics.VIDEO_FPS < graphics.MAP_TRAVEL   # can be met
+
+
+def test_opening_name_keeps_a_held_name_and_needs_no_early_home():
+    early: dict = {}
+    plan = [[{"name": "Syria", "mask": None}] for _ in range(10)]
+    got = graphics.opening_name(plan, [("country", _plate("TURKEY"))], None, None, None, early, [], None, 1.0, 1, 1,
+                                None, 1080, 1920, "pin")
+    assert got == {"held": ["Syria"], "rule": "a name the frames hold"} and early == {}
+    got = graphics.opening_name([[] for _ in range(10)], [], None, None, None, early, [], None, 1.0, 1, 1, None,
+                                1080, 1920, "pin")
+    assert got["held"] == [] and got["why"] and early == {}
 
 
 # ------------------------------------------------------------------ F15: the video check knows islets are land
@@ -234,3 +266,4 @@ def test_video_qa_prompt_says_islets_are_land():
     text = " ".join(video_qa.SYSTEM.split())
     assert "A map draws every island as land" in text
     assert "islands, not stray marks" in text
+    assert "for example" in text and "a bar, tick or line standing without its words" in text

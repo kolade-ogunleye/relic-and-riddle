@@ -1385,6 +1385,24 @@ def record_drop(surface: str, element: str, rule: str, reason: str) -> None:
     omit(surface, element, rule, reason)
 
 
+def withdraw_drawn_landmark(surface: str, plates: Sequence[tuple[str, Any]], ref_label: str, ref_feet: float,
+                            unit: str) -> None:
+    """FX-INTEG G1 (truth of the record): a scale drawing's landmark figure or name that an earlier layout pass
+    recorded as dropped, and that the delivered drawing does show (on the drawing, or in a legend: the compact Reel
+    scale's foot band), is taken back off the omission ledger. Only the landmark's own plates count (ref_label for
+    its figure; ref_name/ref_note rows for its name), never another plate that happens to read the same ("60 FEET" of
+    the subject block). What the drawing truly leaves out (a referent note it could not place) stays recorded."""
+    from .refusal import withdraw
+    drawn = [(n_, str(pl.text).strip().upper()) for n_, pl in plates if not getattr(pl, "empty", False)]
+    figure = landmark_text(ref_label, ref_feet, unit)
+    if any(n_ == "ref_label" and t == figure.strip().upper() for n_, t in drawn):
+        withdraw(surface, f"the landmark's figure {figure}")
+    words = " ".join(t for n_, t in drawn if n_.startswith(("ref_name", "ref_note")))
+    name = re.sub(r"^the\s+", "", _landmark_name(ref_label), flags=re.I).strip().upper()
+    if name and re.search(rf"(^|\W){re.escape(name)}(\W|$)", words):
+        withdraw(surface, f"the landmark {_landmark_name(ref_label)}")
+
+
 AXIS_YIELD_RULE = ("an axis figure yields to a stated quantity, to another label and to the frame's margin, never "
                    "the reverse; the yielded figure is recorded (freeze cycle 5, FIGURES)")
 
@@ -13381,6 +13399,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
                     "its figure has no clear legend place on the slide's drawing (ruling R2: the depth alone)")
         return _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, height, drawing_floor,
                                       derive=False, landmark=False)
+    withdraw_drawn_landmark(surface_of("scale", out), plates, ref_label, ref_feet, unit)
     line_spans = datum_spans(x0, x1, zero_boxes, 8)          # the ground line yields round its zero label (F11)
     ruler_rows = [ruler_record(f"ruler{j}", pl, round(ft * per_ft(unit), 6), at, line_spans if ft == 0 else ())
                   for j, (ft, at, pl) in enumerate(ruler_marks)]

@@ -18,10 +18,21 @@ ET = ZoneInfo("America/New_York")
 TUE = datetime(2026, 11, 10, tzinfo=ET)
 
 
-def _photo(path: Path, shade: int = 90) -> Path:
+def _photo(path: Path, shade: int = 90, own: bool = False) -> Path:
+    """A plain test photo in `shade`. `own`: a photograph of its own (a coarse pattern seeded by the path), as each
+    episode's photos are its own (REL-LEDGER: a card photo another run showed is not shown again within 90 days; plain
+    frames of one shade are one photograph to the ledger)."""
+    import hashlib
+
     from PIL import Image
     path.parent.mkdir(parents=True, exist_ok=True)
-    Image.new("RGB", (64, 80), (shade, 70, 50)).save(path)
+    if not own:
+        Image.new("RGB", (64, 80), (shade, 70, 50)).save(path)
+        return path
+    seed = hashlib.sha512(str(path.resolve()).encode()).digest()
+    cells = Image.new("RGB", (4, 5))
+    cells.putdata([(seed[i] // 2 + shade // 2, 70, seed[i + 20] // 2) for i in range(20)])
+    cells.resize((64, 80), Image.Resampling.NEAREST).save(path)
     return path
 
 
@@ -137,11 +148,8 @@ def coord(db, tmp_path, curated_payload, monkeypatch):
         run_dir = tmp_path / run_id
         (run_dir / "m.mp4").parent.mkdir(parents=True, exist_ok=True)
         (run_dir / "m.mp4").write_bytes(b"0")
-        # each episode its own photographs (REL-LEDGER: a card photo another run showed is not shown again)
-        own = sum(map(ord, run_id)) % 97
-        carousel_lazy.plan(run_dir, [_photo(run_dir / "photos" / "p1.jpg", 120 + own),
-                                     _photo(run_dir / "photos" / "p2.jpg", 10 + own % 20)],
-                           dict(curated_payload))
+        carousel_lazy.plan(run_dir, [_photo(run_dir / "photos" / "p1.jpg", own=True),
+                                     _photo(run_dir / "photos" / "p2.jpg", 40, own=True)], dict(curated_payload))
         # QF-126: a rendered run has a provenance ledger; its photos ask no credit
         from run_ledgers import write_ledger
         write_ledger(run_dir, [run_dir / "photos" / "p1.jpg", run_dir / "photos" / "p2.jpg"])
@@ -701,7 +709,8 @@ def _draw_showing(coord, monkeypatch, run_dir, ai_slide=None, ai_in_facebook=Tru
     (run_dir / "photos" / "credits.json").write_text(json.dumps({"images": [{"file": "p1.jpg", "license": "CC0"},
                                                                             {"file": "p2.jpg", "license": "CC0"}]}),
                                                       encoding="utf-8")
-    art = _photo(run_dir / "gap_gen_beat02.jpg")
+    art = run_dir / "gap_gen_beat02.jpg"
+    art.write_bytes(photo.read_bytes())   # the same pixels as the credited photo, as the fixture always drew it
 
     def draw(stills, payload, output_dir, facebook=False, graphics=None, strict_match=False):
         coord.drawn.append((Path(output_dir).parent.name, facebook))

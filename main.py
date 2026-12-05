@@ -4055,10 +4055,16 @@ class PipelineCoordinator:
                 "rules": file_inputs([Path("src/video_composer.py")])},
                 lambda rendered=render_words: [self.video_composer.export_subtitles_srt(rendered, master_mp4.with_suffix(".srt")),
                                                self.video_composer.export_subtitles_vtt(rendered, master_mp4.with_suffix(".vtt"))])
-            render_inputs = {"design_cards": card_composition.cache_inputs([*scenes, *([hook] if hook else [])]),
+            # FX-MOTION round 3: a graphic whose beat needs a faster build is drawn at that speed (every frame a new
+            # drawing; cached per graphic and speed) and shown in its place; the plan's own records keep its name
+            render_scenes, drawn_faster = graphics.retime_for_beats(
+                scenes, render_durations, render_schedule["total"], payload, topic, run_dir / "graphics",
+                photo=hero_img, palette=payload.get("art_direction"))
+            payload["graphic_drawn_faster"] = drawn_faster
+            render_inputs = {"design_cards": card_composition.cache_inputs([*render_scenes, *([hook] if hook else [])]),
                              "opening_offset_s": render_schedule["offset"],
-                             "presentation": policy_inputs(scenes),
-                             "media": file_inputs([*scenes, render_schedule["voice"], render_schedule["bed"]]), "words": render_words,
+                             "presentation": policy_inputs(render_scenes),
+                             "media": file_inputs([*render_scenes, render_schedule["voice"], render_schedule["bed"]]), "words": render_words,
                              "durations": render_durations, "emphasis": payload.get("emphasis_words"), "end_card": card_key,
                              "loop_follow_overlay": follow_requested(),   # QF-83 (clean loop 2026-11-28): drawn into the master
                              "grade_bias": (payload.get("art_direction") or {}).get("grade_bias") or 0.0,  # part of the master
@@ -4070,7 +4076,7 @@ class PipelineCoordinator:
             self._check_cancel(run_id)
             if not render_checkpoint.reusable("master", render_inputs):
                 self._progress_note(run_id, topic.get("title", run_id), 3, "Synthesizing graphics, stills & motion · rendering the master video")
-                self.video_composer.compose_video(scenes, render_schedule["voice"], render_schedule["bed"],
+                self.video_composer.compose_video(render_scenes, render_schedule["voice"], render_schedule["bed"],
                                                   render_words, render_schedule["total"], master_mp4, durations=render_durations,
                                                   **({"opening_card": hook, "caption_offset_s": render_schedule["offset"]} if hook else {}),
                                                   emphasis=payload.get("emphasis_words"),

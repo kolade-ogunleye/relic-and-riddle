@@ -96,3 +96,47 @@ F03 round-2 strip: `f03_round2_richat_opening_half.jpg` (Richat 9:16 re-rendered
 point, frames 0-3.0 s, every sixth frame). There is no PORTUGAL or MALI flash. MAURITANIA enters at 0.43 s (min
 5.36:1, 1.2 % of its box off its fill) and rides its land to its resting place. The plan-only table above used the
 reviewer's site point, so its entry time (0.63 s) differs slightly.
+
+## Round 3 (integration branch claude/fx-integ)
+
+### JUDDER: the build is now drawn at its speed, not resampled
+- Every renderer reads its frame times from `graphics.clip_time(i)`. That covers the map's frames and its camera
+  (`camera_spans`), the route, the timelines (both renderers and the dense one), the number cards and the scale
+  drawings.
+- Under `graphics.built_at(speed, settle)`, the build runs `speed` times faster and the rest at its own pace.
+- `graphics.retime_for_beats` (main.py, just before the master render) draws each graphic whose beat needs it at the
+  fitted speed (`graphic_timing.needed`). It uses `make_all(retime=...)`, writes to `graphics/retimed/`, and keeps
+  its own cache per graphic and speed. The render uses that clip.
+- The composer shows the clip as drawn and records the fit. The setpts retime (`retime_filter`, `source_seconds`,
+  `shown_to_source`) is deleted.
+
+Cadence on Richat (`r3_map_cadence.json`, `r3_timeline_cadence.json`, `r3_map_cadence_half.jpg`):
+
+| clip | design-time step per delivered frame | step irregularity (mean abs. MAD change / mean MAD), native | same, retired setpts |
+|---|---|---|---|
+| map x1.63 | 1.63 source frames on all 58 build frames | 0.096 (smooth, monotone) | 0.313 (alternating short/long) |
+| timeline x1.65 | 1.65 on all 80 | 0.563 | 0.828 |
+
+The zero-MAD frames left in both are holds in the design itself (the timeline between landings, the map before the pin).
+
+### SCALE SHORT
+- The Wieliczka scale draws 132 characters: subject 19, figure 21, conversion 10, floor figure 11, rulers 9,
+  meaning 62. That is 7.86 s to read at 17 cps from its first word.
+- Front-loading does not help. With the meaning and floor figure entering with the figure, the reading still ends
+  at 7.815 s, 3.25 s past a 4.53 s beat. The total, not the order, is the bound.
+- So it is bounded at authoring, mirroring the chapter titles' fit:
+  - `script_engine.scale_fit_problems` lays out the 9:16 scale drawing with nothing drawn (`graphics.scale_fit_need`,
+    about 5 s, memoised) and fits it as the composer does on the longest Reel beat (`SCALE_FIT_BEAT` = 4.5 s =
+    `scene_planner.MAX_BEAT`).
+  - A short comparison goes to the copy edit (`_COPY_PREFIXES`: `scale_fact`): a shorter subject, or null. It never
+    blocks.
+- Measured on Wieliczka: 7.815 s at 2x, short by 3.315 s. With the subject "Wieliczka": 7.226 s, still short by
+  2.726 s.
+- So the copy edit's only reading-model-honest outcome is no scale graphic. Past the edit it ships and the composer
+  records it short. The reading model is unchanged.
+
+### Advisories from the round-2 review
+- A1: the planner fits the beat itself; the composer and `needed()` allow the one frame their cuts round by
+  (`FRAME_TOLERANCE_S`). On Richat the map's cut moves 0.944 s onto "rings", so the rings photo meets its word. No
+  graphic is recorded short: map 4.50 s at x1.91, timeline 5.167 s at x1.63, number card 3.333 s at x1.53.
+- A2: the opening name's truth and contrast are measured on every travel frame.

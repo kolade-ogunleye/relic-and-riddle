@@ -13,6 +13,7 @@ are fixed, sourced values (REFERENCES; docs/sources.md).
 """
 
 import concurrent.futures
+import contextlib
 import dataclasses
 import logging
 import math
@@ -1440,12 +1441,40 @@ MAP_HOME_NAME_WEIGHT = 600   # a route's own country named in the base: the coun
 MAP_NAME_HALO = 0.75  # the depth of its ink halo
 
 
+# FX-MOTION round 3 (2026-12-04): a graphic's build drawn natively at the speed its beat needs
+# (graphic_timing.fit). Every renderer reads its frames' time from clip_time(i): under built_at(speed, settle) the
+# build [0, settle] runs `speed` times faster and the rest at its own pace, each delivered frame a new drawing at its
+# own instant (the composer's setpts retime stepped one and two source frames alternately). Its default is the
+# drawn clock (i / fps).
+_CLIP_CLOCK: _ctxvars.ContextVar[tuple[float, float]] = _ctxvars.ContextVar("clip_clock", default=(1.0, 0.0))
+
+
+def clip_time(i: int, fps: float | None = None) -> float:
+    """The design time (s) the clip's frame `i` draws: i / fps (the module's VIDEO_FPS, read when called), the build
+    sped up under built_at."""
+    t = i / (VIDEO_FPS if fps is None else fps)
+    speed, settle = _CLIP_CLOCK.get()
+    if speed <= 1.0 + 1e-9 or settle <= 0:
+        return t
+    return t * speed if t <= settle / speed else settle + (t - settle / speed)
+
+
+@contextlib.contextmanager
+def built_at(speed: float, settle: float):
+    """Renderers called inside draw their build `speed` times faster (clip_time)."""
+    token = _CLIP_CLOCK.set((float(speed), float(settle)))
+    try:
+        yield
+    finally:
+        _CLIP_CLOCK.reset(token)
+
+
 def camera_spans(n: int, wide: float, close: float, travel: float, fps: int) -> list[float]:
     """The locator's span (degrees across the frame) on each of `n` frames (round 3, 2026-11-02): eased in and
     out in log space over `travel` seconds, so each halving of the view takes the same time (a cubic ease-out on
     the linear span spent most of the move in the first half-second), then held."""
     lw, lc = math.log(wide), math.log(close)
-    return [math.exp(lw + (lc - lw) * _ease_io(i / fps / travel)) for i in range(n)]
+    return [math.exp(lw + (lc - lw) * _ease_io(clip_time(i, fps) / travel)) for i in range(n)]
 
 
 GLOBE_PX = 200            # round 6: the context globe inset's diameter at 1080 wide, 9:16 (160 before)
@@ -7785,7 +7814,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
 
     def draw_frame(i: int, t_at: float | None = None) -> Image.Image:
         if True:   # freeze cycle 7 (M1): one frame on demand (the resting frame is judged before any is encoded)
-            t = i / VIDEO_FPS if t_at is None else t_at
+            t = clip_time(i) if t_at is None else t_at
             zoom = zooms[i]
             cw, ch = bw / zoom, bh / zoom
             box = (max(0.0, bw / 2 - cw / 2), max(0.0, bh / 2 - ch / 2), min(float(bw), bw / 2 + cw / 2),
@@ -7832,7 +7861,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             a_lab, rise = marker_label_motion(t, "pin" if style == "pin" and not area else "dot")
             a_c = a_lab
             if early.get("from") is not None and i >= early["from"]:   # F03: the home's name held from the opening
-                a_e = _ease((t - early["from"] / VIDEO_FPS) / COUNTRY_EARLY_IN)
+                a_e = _ease((t - clip_time(early["from"])) / COUNTRY_EARLY_IN)
                 moved = early["moved"].get(i)
                 if moved is not None:     # on the travel: with its own land, at the map point of its resting place
                     for pl in moved:
@@ -7937,7 +7966,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                          [(n_, pl, n_ in nb_after_globe) for n_, pl in nb_plates] + [(f"water_{w_.name}", pl, False)
                                                                                      for w_, pl in waters],
                          early=c_plates if early.get("from") is not None else (),
-                         early_at=(early.get("from") or 0) / VIDEO_FPS)
+                         early_at=clip_time(early.get("from") or 0))
         if not area:
             marker_masks.append(("marker", mark_mask((width, height), lambda dd: dd.polygon(
                 pin_outline(anchor, k), fill=255) if style == "pin" else dd.ellipse(
@@ -8025,7 +8054,6 @@ def transient_frames(name: str) -> int:
 
 
 COUNTRY_EARLY_IN = 0.4        # s: the home's name, held from the opening, fades in over this from frame 0
-COUNTRY_EARLY_STEP = 6        # frames between the travel frames its truth and contrast are checked on
 COUNTRY_EARLY_HOME = 0.98     # the share of its plate box that must lie on the home's own fill on each of them
 
 
@@ -8087,7 +8115,7 @@ def opening_name(plan: list, c_plates: list, cname: Any, c_leader: Any, draw_fra
             win = hm[b_[1]:b_[3], b_[0]:b_[2]]
             off = max(off, 1.0 - (float(win.mean()) if win.size else 0.0))
         good = boxes_in and off <= 1.0 - COUNTRY_EARLY_HOME + 1e-9
-        if good and (i % COUNTRY_EARLY_STEP == 0 or i == travel[-1]):
+        if good:   # every travel frame measured (lander, round 2 A2)
             moved[i] = shifted
             # measured fully in, on the frame as drawn (its entry set COUNTRY_EARLY_IN before it)
             early.update({"from": i - round(COUNTRY_EARLY_IN * VIDEO_FPS), "moved": moved})
@@ -9889,7 +9917,7 @@ def _render_timeline_tall(events: list[dict[str, Any]], out: Path, width: int, h
 
     def frames():
         for i in range(n):
-            t = i / VIDEO_FPS
+            t = clip_time(i)
             im = drift(t)
             d = ImageDraw.Draw(im, "RGBA")
             head = sched.head(ys, t, ys[-1])
@@ -11057,7 +11085,7 @@ def _render_timeline_wide(events: list[dict[str, Any]], out: Path, width: int, h
 
     def frames():
         for i in range(n):
-            t = i / VIDEO_FPS
+            t = clip_time(i)
             im = drift(t)
             d = ImageDraw.Draw(im, "RGBA")
             head = sched.head(xs, t, end)
@@ -11947,6 +11975,33 @@ SCALE_SETTLE = 2.6            # s: the landmark lands (a depth) or finishes risi
 SCALE_MEANING_AT = 2.75       # round 4: the line of meaning on the impact, not 0.6 s after it (3.2 before)
 SCALE_HOLD_PUSH = 0.025       # round 4: the drawing pushes in 1.0 -> 1.025 about its tip over the hold
 SCALE_HOLD_FROM = 3.0         # s: the hold's push starts once the meaning is in
+
+
+_TIMING_ONLY: _ctxvars.ContextVar[bool] = _ctxvars.ContextVar("timing_only", default=False)
+SCALE_FIT_BEAT = 4.5   # s: the longest beat a Reel graphic is planned on (scene_planner.MAX_BEAT; held equal by a test)
+
+
+def scale_fit_need(fact: dict[str, Any], narration: str = "", evidence: list | None = None) -> dict[str, Any] | None:
+    """FX-MOTION round 3 (SCALE SHORT): the 9:16 scale drawing's reading on its longest planned beat, from its own
+    layout (render_scale, laid out and not drawn: its timing record), fitted as the composer fits it
+    (graphic_timing.fit on SCALE_FIT_BEAT). None when the drawing declines the fact (it refuses at render anyway)."""
+    import tempfile
+
+    from . import graphic_timing
+    tok_ = _TIMING_ONLY.set(True)
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "graphic_scale.mp4"
+            from .refusal import Declined, collecting
+            try:
+                with collecting():   # its omissions recorded as make_all records them (here, discarded)
+                    render_scale(dict(fact), out, narration=narration, evidence=evidence)
+            except (LayoutError, Declined):
+                return None
+            rec = graphic_timing.read(out)
+    finally:
+        _TIMING_ONLY.reset(tok_)
+    return None if rec is None else {"record": rec, "fit": graphic_timing.fit(rec, SCALE_FIT_BEAT)}
 
 
 SCALE_LABEL_IN_S = 0.4         # s: a scale drawing's word comes in over this from its at_of time
@@ -13268,6 +13323,9 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
             at = (0.5 + 0.1 * int(name[5:]) if name.startswith("ruler")
                   else (t_bracket + 0.2 if depth else 2.5) if name.startswith("ref_note") else SCALE_MEANING_AT)
         return at
+    if _TIMING_ONLY.get():   # FX-MOTION round 3: the authoring check's reading record, nothing drawn
+        write_scale_timing(out, plates, at_of)
+        return out
 
     def compose(t: float, push: bool = True) -> Image.Image:
         """One frame: the drawing and the words tied to it, pushed in over the hold; then the heading and the
@@ -13338,7 +13396,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
 
     def frames():
         for i in range(n):
-            t = i / VIDEO_FPS
+            t = clip_time(i)
             im = compose(t)
             if i == n - 1:
                 last.append(im.copy())
@@ -13831,7 +13889,7 @@ def _render_scale_wide(fact: dict[str, Any], feet: float, ref_label: str, ref_fe
 
     def frames():
         for i in range(n):
-            t = i / VIDEO_FPS
+            t = clip_time(i)
             im = compose(t)
             if i == n - 1:
                 last.append(im.copy())
@@ -14514,7 +14572,7 @@ def _stat_clip(cards: list[dict[str, Any]], plans: list[dict[str, Any]], bg: Ima
 
     def frames():
         for i in range(n):
-            t = i / VIDEO_FPS
+            t = clip_time(i)
             im = _pushed_in(bg, push_in(t, CLIP_SECONDS))  # a slow push on the photo: a card never sits static
             for k, (card, p) in enumerate(zip(cards, plans)):
                 start = count_start(k)
@@ -15510,7 +15568,7 @@ def _render_cross_section(cs: dict[str, Any], levels: list[dict[str, Any]], tota
 
     def frames():
         for i in range(n):
-            t = i / VIDEO_FPS
+            t = clip_time(i)
             im = _push_about(compose(t), section_drift(t, hold, t_last, drift_max), centre)
             if i == n - 1:
                 last.append(im.copy())
@@ -16833,7 +16891,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
                                     px=scale_label_font(width, height).size) if bar else [])   # F16: the 9:16 floor
 
     def draw_frame(i: int, t_at: float | None = None) -> Image.Image:
-        t = i / VIDEO_FPS if t_at is None else t_at
+        t = clip_time(i) if t_at is None else t_at
         im = under(t)
         for name, pl in plates:
             k = stop_of[id(pl)]
@@ -16932,28 +16990,68 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
 PHOTO_BUILDERS = frozenset({"numbers", "timeline"})  # builders that draw the hero photo as a backdrop
 
 
+GRAPHIC_STEMS = {"numbers": "numbers", "cross-section": "section", "route": "route", "map": "map",
+                 "timeline": "timeline", "scale": "scale"}   # make_all's graphic names -> graphic_<stem>.mp4
+
+
+def retime_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, payload: dict[str, Any],
+                     topic: dict[str, Any], work_dir: Path, **make_all_kwargs: Any
+                     ) -> tuple[list[Path], list[dict[str, Any]]]:
+    """FX-MOTION round 3: each graphic of the plan whose beat needs a faster build (graphic_timing.needed) drawn again
+    at that speed (make_all(retime=...): built_at, its own cache per speed) and put in the plan in its place. Returns
+    (scenes, rows: {beat, clip, drawn, speed, settle_s}); a graphic whose faster draw fails keeps its clip (logged)."""
+    from . import graphic_timing
+    by_stem = {v: k for k, v in GRAPHIC_STEMS.items()}
+    want = graphic_timing.needed(list(scenes), list(durations), vo_dur, VIDEO_FPS)
+    scenes, rows = list(scenes), []
+    for w in want:
+        name = by_stem.get(Path(w["clip"]).stem.removeprefix("graphic_").split(".")[0])
+        if name is None:
+            continue
+        got = make_all(payload, topic, Path(work_dir), retime={name: (w["speed"], w["settle_s"])}, **make_all_kwargs)
+        row = {"beat": w["index"] + 1, "clip": Path(w["clip"]).name, "speed": w["speed"], "settle_s": w["settle_s"],
+               "drawn": got[0].name if got else None}
+        if got:
+            scenes[w["index"]] = got[0]
+        else:
+            log.warning("Graphic %s: its x%.2f draw failed; the clip as drawn is shown.", Path(w["clip"]).name,
+                        w["speed"])
+        rows.append(row)
+    return scenes, rows
+
+
 def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, photo: Path | None = None, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT,
-             palette: dict[str, Any] | None = None, grade_bias: float | None = None, words=None) -> list[Path]:
+             palette: dict[str, Any] | None = None, grade_bias: float | None = None, words=None,
+             retime: Mapping[str, tuple[float, float]] | None = None) -> list[Path]:
     """Every graphic the script and topic support. Never raises: graphics are optional.
     `photo`: the topic's hero photo, used (blurred) behind the number cards.
     `palette`: the run's art direction (src/art_direction.py), made active here because this runs in a
     worker thread, where the caller's context variable would not be seen.
     `grade_bias`: the bias the master grades this run's photos with (QF-86; default the palette's grade_bias); a
-    photo drawn inside a graphic takes the same grade (src/photo_grade.py)."""
+    photo drawn inside a graphic takes the same grade (src/photo_grade.py).
+    `retime` (FX-MOTION round 3): {graphic name: (speed, settle_s)}: only those graphics, each drawn with its build
+    `speed` times faster (built_at) into retimed/graphic_<name>.x<speed>.mp4, cached per graphic and speed
+    (retime_for_beats); no design cards."""
     from .art_direction import use_palette
     from .figures import deck_lead
     use_palette(palette)
     bias = float((palette or {}).get("grade_bias") or 0.0) if grade_bias is None else float(grade_bias)
     made: list[Path] = []
     jobs = []
+
+    def out_of(name: str) -> Path:
+        stem = GRAPHIC_STEMS[name]
+        if retime and name in retime:
+            return work_dir / "retimed" / f"graphic_{stem}.x{retime[name][0]:.2f}.mp4"   # out of the posters' glob
+        return work_dir / f"graphic_{stem}.mp4"
     if payload.get("stat_cards"):
-        jobs.append(("numbers", lambda: render_stat_cards(payload["stat_cards"], work_dir / "graphic_numbers.mp4", photo, width=width, height=height,
+        jobs.append(("numbers", lambda: render_stat_cards(payload["stat_cards"], out_of("numbers"), photo, width=width, height=height,
                                                                 narration=payload.get("narration_script") or "",
                                                                 lead=deck_lead(payload))))
     if payload.get("cross_section"):
-        jobs.append(("cross-section", lambda: render_cross_section(payload["cross_section"], work_dir / "graphic_section.mp4", width=width, height=height)))
+        jobs.append(("cross-section", lambda: render_cross_section(payload["cross_section"], out_of("cross-section"), width=width, height=height)))
     if payload.get("route"):
-        jobs.append(("route", lambda: render_route(payload["route"], work_dir / "graphic_route.mp4", width=width, height=height)))
+        jobs.append(("route", lambda: render_route(payload["route"], out_of("route"), width=width, height=height)))
     # The rolling-stone door and ventilation diagrams are retired (2026-11-02) and their renderers deleted
     # (2026-11-03): an old payload that still carries `rolling_stone_defense` or `ventilation_airflow` renders its
     # other graphics and not these.
@@ -16973,15 +17071,15 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
         if updates:
             place = dict(place, **updates)
     if place:
-        jobs.append(("map", lambda: render_map(place, work_dir / "graphic_map.mp4", width=width, height=height,
+        jobs.append(("map", lambda: render_map(place, out_of("map"), width=width, height=height,
                                                narration=payload.get("narration_script") or "")))
     if payload.get("timeline"):
-        jobs.append(("timeline", lambda: render_timeline(payload["timeline"], work_dir / "graphic_timeline.mp4", width=width,
+        jobs.append(("timeline", lambda: render_timeline(payload["timeline"], out_of("timeline"), width=width,
                                                          height=height, photo=photo)))
     if payload.get("scale_fact"):
         from .visual_engine import evidence_figures   # freeze cycle 7 (M4): a derived figure only where signed
         signed_ev = evidence_figures(payload)
-        jobs.append(("scale", lambda: render_scale(payload["scale_fact"], work_dir / "graphic_scale.mp4", width=width,
+        jobs.append(("scale", lambda: render_scale(payload["scale_fact"], out_of("scale"), width=width,
                                                    height=height, evidence=signed_ev,
                                                    narration=payload.get("narration_script") or "")))
     def _run_job(name, job):
@@ -17012,7 +17110,10 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
             inputs["narration"] = payload.get("narration_script") or ""
         if name in PHOTO_BUILDERS:   # the photo's grade is part of the picture (QF-86)
             inputs["photo_grade_bias"] = bias
-        checkpoint = Checkpoints(work_dir / "stage_cache" / name)
+        clock = (retime or {}).get(name)
+        if clock is not None:   # FX-MOTION round 3: its own cache per speed
+            inputs["built_at"] = [round(float(clock[0]), 4), round(float(clock[1]), 4)]
+        checkpoint = Checkpoints(work_dir / "stage_cache" / (name if clock is None else f"{name}.x{clock[0]:.2f}"))
         try:
             if checkpoint.reusable("graphic", inputs):
                 return Path(next(iter(checkpoint.read()["graphic"]["outputs"])))
@@ -17020,7 +17121,7 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
             from .photo_grade import using
             # set in the worker thread that draws this graphic: its photos' grade (QF-86) and its glyph events'
             # surface (QF-94), two independent thread-local values, each restored on exit
-            with using(bias), surface(f"graphic {name}"):
+            with using(bias), surface(f"graphic {name}"), built_at(*(clock or (1.0, 0.0))):
                 result = job()
             # Maps incorporate external relief/geodata and require their own source
             # registry. Only these builders are entirely drawn by this module.
@@ -17059,6 +17160,8 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
     # freeze lane A cycle 3: the graphics' recorded omissions (refusal.omit: a map or route drawn without its scale
     # bar) go on one ledger, handed on to the review card and the release gate as layout holds
     from .refusal import collecting, hold_rows
+    if retime is not None:
+        jobs = [(name, job) for name, job in jobs if name in retime]
     with collecting() as omitted:
         if len(jobs) <= 1:
             results = [_run_job(name, job) for name, job in jobs]
@@ -17075,6 +17178,8 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
         payload.setdefault("layout_holds", []).extend(hold_rows(omitted))
 
     made = [p for p in results if p]
+    if retime is not None:
+        return made
     from . import card_composition
     made += card_composition.make_all(payload, work_dir / "design_cards", photo=photo, width=width, height=height, words=words)
     log.info("Original graphics (%dx%d): %s", width, height, ", ".join(p.stem.replace("graphic_", "") for p in made) or "none")

@@ -4,7 +4,6 @@ islets as land (F15)."""
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -88,7 +87,6 @@ def test_records_carry_their_schedules(records):
 def test_full_length_beat_plays_as_designed(records, kind):
     got = gt.fit(records[kind], graphics.CLIP_SECONDS + 1.0)
     assert got["decision"] == "as designed" and got["speed"] == 1.0
-    assert gt.retime_filter(got["speed"], records[kind]["settle_s"]) == ""
 
 
 @pytest.mark.parametrize("kind", ["map", "route", "timeline", "numbers", "scale"])
@@ -125,32 +123,6 @@ def test_no_record_plays_as_before(tmp_path):
     assert gt.fit(gt.read(tmp_path / "graphic_x.mp4"), 3.0)["decision"] == "no record"
 
 
-def test_retime_filter_compresses_only_the_build(tmp_path):
-    """The composer's retime on a real clip: frame k of a 30 fps source encodes k in its grey level; after the filter,
-    output time t shows source time t x speed in the build and settle + (t - settle / speed) after it."""
-    src = tmp_path / "src.mp4"
-    n = 120
-    frames = b"".join(bytes([2 * k]) * (32 * 32) for k in range(n))
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "32x32", "-r", "30",
-                    "-i", "-", "-c:v", "ffv1", str(src)], input=frames, check=True)
-    speed, settle, shown = 2.0, 2.0, 3.0
-    out = tmp_path / "out.mkv"
-    src_s = gt.source_seconds(speed, settle, shown)
-    assert src_s == pytest.approx(settle + (shown - settle / speed))
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-t", f"{src_s:.3f}", "-i", str(src), "-filter_complex",
-                    f"[0:v]{gt.retime_filter(speed, settle)}tpad=stop_mode=clone:stop=-1,fps=30,"
-                    f"trim=duration={shown},setpts=PTS-STARTPTS[o]", "-map", "[o]", "-c:v", "ffv1", str(out)],
-                   check=True)
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-f", "rawvideo", "-pix_fmt", "gray", "-"],
-                         capture_output=True, check=True).stdout
-    got = np.frombuffer(raw, np.uint8).reshape(-1, 32, 32)[:, 16, 16].astype(int) // 2
-    assert len(got) == round(shown * 30)
-    for i, k in enumerate(got):
-        t = i / 30
-        want = t * speed * 30 if t < settle / speed else (settle + t - settle / speed) * 30
-        assert abs(k - want) <= 2, (i, k, want)
-
-
 def test_planner_lengthens_a_beat_onto_a_word(tmp_path, records):
     clip = tmp_path / "graphic_map.mp4"
     clip.write_bytes(b"")
@@ -173,9 +145,9 @@ def test_planner_lengthens_a_beat_onto_a_word(tmp_path, records):
     assert moves2[0]["cut"] == "kept" and nd2 == [4.2, 3.533, MIN_BEAT]
 
 
-def test_planner_keeps_a_frame_of_margin(tmp_path, records):
-    """The composer fits the clip it shows (cuts rounded to the frame): the planner's beat leaves one frame spare, so
-    the composer never records a false "short" for a beat the planner fitted."""
+def test_a_planned_beat_is_never_recorded_short_for_its_frame_rounding(tmp_path, records):
+    """Round 2 A1: the planner fits the beat itself (no frame of margin: a cut is not moved a whole word later for
+    it); the composer's fit, and graphic_timing.needed, allow the frame its cuts may land short by."""
     clip = tmp_path / "graphic_map.mp4"
     clip.write_bytes(b"")
     Path(str(clip) + gt.TIMING_SIDECAR).write_text(json.dumps(records["map"]), encoding="utf-8")
@@ -185,39 +157,70 @@ def test_planner_keeps_a_frame_of_margin(tmp_path, records):
     scenes = [tmp_path / "a.jpg", clip, tmp_path / "b.jpg"]
     _b, nd, moves = fit_graphic_beats(beats, scenes, [b["end"] - b["start"] for b in beats], words)
     assert moves[0]["cut"] == "later"
-    assert gt.fit(records["map"], nd[1] - 1 / 30)["decision"] == "retimed"
+    assert gt.fit(records["map"], nd[1])["decision"] == "retimed"
+    shown = nd[1] - 1 / 30                                                    # the composer's cut, a frame short
+    assert gt.fit(records["map"], shown + gt.FRAME_TOLERANCE_S)["decision"] == "retimed"
 
 
-def test_shown_to_source_follows_the_retime(tmp_path, records):
+def test_clip_clock_draws_the_build_faster_in_even_steps():
+    """Round 3: under built_at(speed, settle) every renderer frame is drawn at design time clip_time(i): the build in
+    equal steps of speed / fps (every delivered frame a new drawing, no repeated or skipped cadence), the rest at its
+    own pace, continuous at the seam."""
+    fps = graphics.VIDEO_FPS
+    assert [graphics.clip_time(i) for i in range(5)] == [i / fps for i in range(5)]
+    speed, settle = 1.63, 3.2
+    with graphics.built_at(speed, settle):
+        ts = [graphics.clip_time(i) for i in range(int(graphics.CLIP_SECONDS * fps))]
+        spans = graphics.camera_spans(10, 40.0, 4.0, graphics.MAP_TRAVEL, fps)
+    seam = int(settle / speed * fps)
+    steps = [b - a for a, b in zip(ts, ts[1:], strict=False)]
+    assert all(abs(d - speed / fps) < 1e-9 for d in steps[:seam - 1])
+    assert all(abs(d - 1 / fps) < 1e-9 for d in steps[seam + 1:])
+    assert all(0 < d <= speed / fps + 1e-9 for d in steps)
+    assert ts[-1] == pytest.approx(settle + (len(ts) - 1) / fps - settle / speed)
+    plain = graphics.camera_spans(40, 40.0, 4.0, graphics.MAP_TRAVEL, fps)
+    assert spans[5] == pytest.approx(plain[round(5 * speed)], rel=0.02) and spans[5] != plain[5]   # the camera too
+    assert graphics.clip_time(3) == 3 / fps                                   # restored outside
+
+
+def test_needed_names_the_graphics_whose_beat_needs_a_faster_build(tmp_path, records):
     clip = tmp_path / "graphic_map.mp4"
     Path(str(clip) + gt.TIMING_SIDECAR).write_text(json.dumps(records["map"]), encoding="utf-8")
-    shown = 4.5
-    f = gt.fit(records["map"], shown)
-    k, s_ = f["speed"], records["map"]["settle_s"]
-    assert k > 1
-    assert gt.shown_to_source(clip, shown, 0.5) == pytest.approx(0.5 * k)
-    assert gt.shown_to_source(clip, shown, 4.0) == pytest.approx(s_ + 4.0 - s_ / k)
-    assert gt.shown_to_source(clip, 9.0, 4.0) == 4.0                          # as designed: its own seconds
-    assert gt.shown_to_source(tmp_path / "graphic_none.mp4", shown, 1.0) == 1.0
+    scenes = [tmp_path / "a.jpg", clip, tmp_path / "b.jpg"]
+    want = gt.needed(scenes, [4.0, 4.5, 4.0], 12.5, 30)
+    assert [w["index"] for w in want] == [1]
+    assert want[0]["speed"] == gt.fit(records["map"], 4.5 + gt.FRAME_TOLERANCE_S)["speed"] > 1
+    assert gt.needed(scenes, [4.0, 9.0, 4.0], 17.0, 30) == []
+    assert gt.clip_seconds([1.01, 2.0], 3.0, 30) == [pytest.approx(1.0), pytest.approx(2.0)]
 
 
-def test_badge_plan_judges_the_retimed_frames(tmp_path, records, monkeypatch):
-    from src import video_composer as vc
+def test_retime_for_beats_draws_the_graphic_again_at_its_speed(tmp_path, records, monkeypatch):
     clip = tmp_path / "graphic_map.mp4"
     Path(str(clip) + gt.TIMING_SIDECAR).write_text(json.dumps(records["map"]), encoding="utf-8")
-    seen = []
-    monkeypatch.setattr(vc, "badge_corner_free", lambda c, local, cn, w, h: seen.append(local) or None)
-    vc.badge_plan([(9.5, 10.5)], [(10.0, 14.5, clip)], 1080, 1920)
-    k = gt.fit(records["map"], 4.5)["speed"]
-    assert seen and seen[0][0] == pytest.approx(0.0) and seen[0][1] == pytest.approx(0.5 * k)
+    calls = []
+
+    def fake_make_all(payload, topic, work_dir, retime=None, **kw):
+        calls.append(retime)
+        out = Path(work_dir) / "retimed" / "graphic_map.x9.mp4"
+        return [out]
+    monkeypatch.setattr(graphics, "make_all", fake_make_all)
+    scenes = [tmp_path / "a.jpg", clip, tmp_path / "b.jpg"]
+    got, rows = graphics.retime_for_beats(scenes, [4.0, 4.5, 4.0], 12.5, {}, {}, tmp_path)
+    speed = gt.fit(records["map"], 4.5 + gt.FRAME_TOLERANCE_S)["speed"]
+    assert calls == [{"map": (speed, records["map"]["settle_s"])}]
+    assert got[1].name == "graphic_map.x9.mp4" and got[0] == scenes[0] and rows[0]["speed"] == speed
 
 
-def test_composer_retimes_graphics_from_their_record():
+def test_composer_shows_graphics_as_drawn_and_records_their_fit():
     src = (Path(__file__).resolve().parents[1] / "src" / "video_composer.py").read_text(encoding="utf-8")
-    assert "graphic_timing.retime_filter(" in src and "graphic_timing.source_seconds(" in src
+    assert "graphic_timing.fit(rec, clip_dur + graphic_timing.FRAME_TOLERANCE_S)" in src
+    assert 'rec.get("built_speed")' in src
+    assert "setpts='if(" not in src and "retime_filter" not in src
     assert 'manifest["graphic_timing"]' in src
     main = (Path(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8")
     assert main.count('Path("src/graphic_timing.py")') == 2                 # both masters' render cache rules
+    assert "graphics.retime_for_beats(" in main
+    assert main.index("graphics.retime_for_beats(") < main.index("compose_video(render_scenes")
 
 
 # ------------------------------------------------------------------ F03: names hold or never appear
@@ -258,6 +261,34 @@ def test_opening_name_keeps_a_held_name_and_needs_no_early_home():
     got = graphics.opening_name([[] for _ in range(10)], [], None, None, None, early, [], None, 1.0, 1, 1, None,
                                 1080, 1920, "pin")
     assert got["held"] == [] and got["why"] and early == {}
+
+
+def test_scale_fit_is_checked_at_authoring_on_the_longest_reel_beat(monkeypatch):
+    """Round 3 (SCALE SHORT): a scale comparison whose words cannot be read on the longest beat a Reel plans a graphic
+    on, even with its build at the fastest, goes to the copy edit (scale_fact), never blocking."""
+    from src import script_engine as se
+    from src.models import ScaleFact
+    from src.scene_planner import MAX_BEAT
+    assert graphics.SCALE_FIT_BEAT == MAX_BEAT
+    rec = gt.record("scale", [gt.item("subject", "WIELICZKA SALT MINE", 0.1, 0.5),
+                              gt.item("meaning", "The Great Pyramid, 146.5 meters, would vanish below the ground.",
+                                      2.75, 3.15)])
+    seen = []
+
+    def need(fact, narration="", evidence=None):
+        seen.append(fact["subject"])
+        return {"record": rec, "fit": gt.fit(rec, graphics.SCALE_FIT_BEAT)}
+    monkeypatch.setattr(graphics, "scale_fit_need", need)
+    se._SCALE_FIT_MEMO.clear()
+    pkg = SimpleNamespace(scale_fact=ScaleFact(value=327, unit="m", dimension="depth", subject="Wieliczka Salt Mine"),
+                          narration_script="It is 327 meters deep.")
+    got = se.scale_fit_problems(pkg)
+    assert len(got) == 1 and got[0].startswith(se.SCALE_FIT_PROBLEM) and "scale_fact" in got[0]
+    assert se.blocking_problems(got) == []
+    assert any(prefix == se.SCALE_FIT_PROBLEM and fields == ("scale_fact",) for prefix, fields in se._COPY_PREFIXES)
+    se.scale_fit_problems(pkg)
+    assert seen == ["Wieliczka Salt Mine"]                                   # measured once per fact and narration
+    assert se.scale_fit_problems(SimpleNamespace(scale_fact=None, narration_script="")) == []
 
 
 # ------------------------------------------------------------------ F15: the video check knows islets are land

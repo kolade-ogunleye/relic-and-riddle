@@ -263,7 +263,7 @@ def render(events, out, width, height, photo, layout):
 
     def frames():
         for frame_index in range(count):
-            time = frame_index / g.VIDEO_FPS
+            time = g.clip_time(frame_index)
             image = drift(time)
             draw = ImageDraw.Draw(image, "RGBA")
             head = schedule.head(nodes, time, nodes[-1])

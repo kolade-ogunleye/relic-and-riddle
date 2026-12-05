@@ -1874,13 +1874,11 @@ def fit_graphic_beats(beats: list[dict[str, Any]], scenes: list[Path], durations
         return beats, durations, []
     beats, durations = [dict(b) for b in beats], [float(d) for d in durations]
     moves: list[dict[str, Any]] = []
-    frame = 1.0 / config.VIDEO_FPS
     for k in range(n):
         clip = Path(scenes[k])
         if not clip.stem.startswith("graphic_"):
             continue
-        # one frame of margin: the composer fits the clip it shows, whose cuts are rounded to the frame
-        short = graphic_timing.short_by(clip, durations[k] - frame)
+        short = graphic_timing.short_by(clip, durations[k])
         if short <= 1e-6:
             continue
         end = float(beats[k]["end"])

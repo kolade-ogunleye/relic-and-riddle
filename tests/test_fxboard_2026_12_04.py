@@ -70,10 +70,10 @@ def test_a_changed_composer_or_planner_rule_is_a_board_error(mods, monkeypatch):
     real = inspect.getsource
 
     def edited(obj):
-        return real(obj).replace("{retime}tpad=stop_mode=clone:stop=-1", "tpad=stop_mode=add")
+        return real(obj).replace("[{i}:v]tpad=stop_mode=clone:stop=-1", "[{i}:v]tpad=stop_mode=add")
     monkeypatch.setattr(bb.inspect, "getsource", edited)
     why = bb.composer_rule()
-    assert why and "{retime}tpad=stop_mode=clone:stop=-1" in why and "composer_cut" in why
+    assert why and "[{i}:v]tpad=stop_mode=clone:stop=-1" in why and "composer_cut" in why
     with pytest.raises(bb.ComposerRuleChanged):   # an error, never a refusal row that drops the expected cases
         bb.check_rule()
     monkeypatch.setattr(bb.inspect, "getsource", real)
@@ -82,17 +82,25 @@ def test_a_changed_composer_or_planner_rule_is_a_board_error(mods, monkeypatch):
     assert "main.py" in (bb.composer_rule() or "")
 
 
-def test_a_retimed_build_shows_the_frames_compose_videos_chain_shows(mods):
+def test_a_faster_build_is_drawn_at_its_speed_and_cut_frame_for_frame(mods, monkeypatch, tmp_path):
+    """FX-MOTION round 3: the composer shows a graphic as drawn (no setpts retime), so the cut is frame for frame;
+    a beat that needs a faster build is drawn again under production's graphics.built_at at the fitted speed."""
     bb = mods["board_beats"]
-    from src import graphic_timing
-    idx = bb.composer_indices(180, 3.0, 1.5, 3.0)   # build [0, 3 s] at x1.5 -> settles at 2.0 s, then as drawn
-    assert len(idx) == 90 and idx == sorted(idx) and idx[0] <= 1
-    settle_at = round(3.0 / 1.5 * 30)               # delivered frame 60 shows the settle (source frame 90)
-    assert abs(idx[settle_at] - 90) <= 1
-    # after it: one for one (ffmpeg's fps holds one frame at the setpts expression's seam: what the master shows)
-    assert all(b - a == 1 for a, b in zip(idx[settle_at + 2:], idx[settle_at + 3:], strict=False))
-    assert max(idx) + 1 <= round(graphic_timing.source_seconds(1.5, 3.0, 3.0) * 30) + 1
-    assert bb.shown_time(3.0, 1.5, 3.0) == 2.0 and bb.shown_time(4.0, 1.5, 3.0) == 3.0
+    import board_evidence as be
+
+    from src import graphics
+    assert bb.composer_indices(180, 3.0) == list(range(90))
+    seen = []
+
+    def fake_graphic(run, kind, size, work):
+        seen.append(graphics._CLIP_CLOCK.get())
+        return ["frame"]
+    monkeypatch.setattr(be, "current_graphic", fake_graphic)
+    monkeypatch.setattr(be, "guarded", lambda surface, fn, *a: fn(*a))
+    case = {"run": "run_x_1", "stem": "map__x__916"}
+    bb._draw_one(case, "map", tmp_path, tmp_path, (1.63, 3.2))
+    bb._draw_one(case, "map", tmp_path, tmp_path)
+    assert seen == [(1.63, 3.2), (1.0, 0.0)] and graphics._CLIP_CLOCK.get() == (1.0, 0.0)
 
 
 def test_a_short_graphic_gets_the_planners_later_cut(mods, tmp_path):

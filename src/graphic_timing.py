@@ -25,8 +25,10 @@ to show, when it has landed, and its characters. Its `settle_s` is the last land
     graphic's beat by that much where the narration allows (scene_planner.fit_graphic_beats: the cut after it moves
     later, to a word's start, while the next shot keeps MIN_BEAT), before the composer retimes.
 
-The composer applies retime_filter() to the clip and records every decision (the composition record's
-"graphic_timing"). A clip without a timing record plays as before.
+Round 3 (2026-12-04): the faster build is DRAWN, not resampled: graphics.retime_for_beats re-draws each graphic
+needed() names under graphics.built_at(speed, settle_s) (every renderer reads its frames' time from
+graphics.clip_time), cached per graphic and speed, and the plan takes that clip; the composer shows it as drawn and
+records every fit (the composition record's "graphic_timing"). A clip without a timing record plays as before.
 """
 from __future__ import annotations
 
@@ -42,6 +44,9 @@ TIMING_SIDECAR = ".timing.json"
 HOLD_MIN_S = 1.2     # s: the last word a graphic shows stays at rest at least this long (the brief's floor)
 SPEED_MAX = 2.0      # the build plays at most this much faster than drawn (legible motion, no jerk)
 SPEED_STEP = 0.01    # the factor's resolution
+FRAME_TOLERANCE_S = 1 / 30   # s: the composer's cuts land on the frame grid, up to a frame off the planner's beat: its
+#                              fit (needed, and the composition record) allows that frame, so a beat the planner
+#                              fitted is never drawn or recorded short for its rounding (lander, round 2 A1)
 
 
 def cps() -> float:
@@ -63,8 +68,11 @@ def record(kind: str, items: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
 
 
 def write(out: Path, kind: str, items: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
-    """The clip's timing record, beside it (<clip>.timing.json)."""
+    """The clip's timing record, beside it (<clip>.timing.json), on the design clock; "built_speed": the speed its
+    build was drawn at (graphics.built_at; 1 for the clip as designed)."""
+    from .graphics import _CLIP_CLOCK
     rec = record(kind, items)
+    rec["built_speed"] = float(_CLIP_CLOCK.get()[0])
     Path(str(out) + TIMING_SIDECAR).write_text(json.dumps(rec, indent=1, ensure_ascii=False), encoding="utf-8",
                                                newline="\n")
     return rec
@@ -125,32 +133,27 @@ def short_by(clip: Path, seconds: float) -> float:
     return float(got.get("short_s") or 0.0)
 
 
-def shown_to_source(clip: Path, shown: float, t: float) -> float:
-    """The source second a graphic clip shown for `shown` seconds (and retimed as the composer fits it) shows at its
-    own second `t`: what a check that decodes the clip (the AI badge's corner plan) must read. `t` itself for a clip
-    without a record or one played as designed."""
-    rec = read(clip)
-    if rec is None:
-        return t
-    speed = float(fit(rec, shown).get("speed") or 1.0)
-    settle = float(rec.get("settle_s") or 0.0)
-    if speed <= 1.0 + 1e-9:
-        return t
-    return t * speed if t <= settle / speed else settle + (t - settle / speed)
+def clip_seconds(durations: list[float], vo_dur: float, fps: int) -> list[float]:
+    """Each scene's seconds on screen as compose_video cuts a Reel (no act dissolve): boundaries on the frame grid,
+    the last scene to the narration's end rounded up to a frame."""
+    import math
+    n = len(durations)
+    bounds = [round(sum(durations[:k + 1]) * fps) / fps for k in range(n - 1)]
+    starts, ends = [0.0, *bounds], [*bounds, math.ceil(vo_dur * fps) / fps]
+    return [e - s for s, e in zip(starts, ends, strict=True)]
 
 
-def retime_filter(speed: float, settle: float) -> str:
-    """The ffmpeg filter that plays a clip's build [0, settle] `speed` times faster and the rest as drawn (setpts on
-    the source's own clock; the composer's fps filter after it then takes the frames at the delivery rate)."""
-    if speed <= 1.0 + 1e-9 or settle <= 0:
-        return ""
-    s, k = f"{settle:.6f}", f"{speed:.6f}"
-    return f"setpts='if(lte(T,{s}),T/{k},T-{s}+{s}/{k})/TB',"
-
-
-def source_seconds(speed: float, settle: float, shown: float) -> float:
-    """The seconds of source a retimed clip shown `shown` seconds reads."""
-    if speed <= 1.0 + 1e-9:
-        return shown
-    built = settle / speed
-    return settle * min(1.0, shown / built) if shown <= built else settle + (shown - built)
+def needed(scenes: list[Path], durations: list[float], vo_dur: float, fps: int) -> list[dict[str, Any]]:
+    """The graphics of a plan whose beat needs their build drawn faster: {index, clip, speed, settle_s, fit} for each
+    graphic_* scene with a record whose fit's speed is over 1 (its beat as the composer cuts it, clip_seconds)."""
+    out: list[dict[str, Any]] = []
+    for k, (clip, shown) in enumerate(zip(scenes, clip_seconds(durations, vo_dur, fps), strict=True)):
+        clip = Path(clip)
+        rec = read(clip) if clip.stem.startswith("graphic_") else None
+        if rec is None:
+            continue
+        got = fit(rec, shown + FRAME_TOLERANCE_S)
+        if float(got.get("speed") or 1.0) > 1.0 + 1e-9:
+            out.append({"index": k, "clip": clip, "speed": float(got["speed"]),
+                        "settle_s": float(rec.get("settle_s") or 0.0), "fit": got})
+    return out

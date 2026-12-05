@@ -1824,6 +1824,44 @@ def _evidence_payload(pkg: Any, sheet: Optional[Dict[str, Any]]) -> Dict[str, An
     return payload
 
 
+SCALE_FIT_PROBLEM = "Scale fit: "
+_SCALE_FIT_MEMO: dict[str, list[str]] = {}
+
+
+def scale_fit_problems(pkg: Any) -> list[str]:
+    """FX-MOTION round 3 (SCALE SHORT; the chapter titles' authoring-fit pattern, design_cards.chapter_fit_problems):
+    the scale comparison as the 9:16 drawing lays it out (graphics.scale_fit_need: its own layout's reading record),
+    fitted as the composer fits a graphic on the longest beat a Reel plans it on (graphics.SCALE_FIT_BEAT) with its
+    build at the fastest (graphic_timing.SPEED_MAX). A comparison whose words cannot be read there goes to the copy
+    edit (_COPY_PREFIXES: scale_fact) for a shorter subject, or no scale graphic; past the edit it ships and the
+    composer records it short. The reading model is never relaxed to pass it. Never blocking."""
+    fact = getattr(pkg, "scale_fact", None)
+    if fact is None:
+        return []
+    from . import graphics
+    from .visual_engine import evidence_figures
+    data = fact.model_dump() if hasattr(fact, "model_dump") else dict(fact)
+    narration = str(getattr(pkg, "narration_script", "") or "")
+    import hashlib
+    key = hashlib.sha256(json.dumps([data, narration], sort_keys=True, default=str).encode()).hexdigest()
+    if key not in _SCALE_FIT_MEMO:
+        try:
+            got = graphics.scale_fit_need(data, narration, evidence_figures(_evidence_payload(pkg, None)))
+        except Exception as e:  # noqa: BLE001  advice only: a layout that cannot be measured is not a draft problem
+            log.info("Scale fit not measured (%s).", e)
+            got = None
+        out: list[str] = []
+        if got is not None and got["fit"].get("decision") == "short":
+            fit, rec = got["fit"], got["record"]
+            chars = sum(len(i["text"]) for i in rec["items"] if not i.get("ambient"))
+            out.append(f"{SCALE_FIT_PROBLEM}the scale comparison of \"{data.get('subject')}\" draws {chars} characters "
+                       f"of words, {fit['reading_end_s']:.1f} s to read even with its build at its fastest, on a "
+                       f"beat of at most {graphics.SCALE_FIT_BEAT:g} s. Give scale_fact a shorter subject name, or "
+                       "set scale_fact to null when no shorter form reads.")
+        _SCALE_FIT_MEMO[key] = out
+    return list(_SCALE_FIT_MEMO[key])
+
+
 def drawn_figure_problems(pkg: Any, sheet: Optional[Dict[str, Any]] = None) -> List[str]:
     """One finding per carousel slide, Story frame and poll question whose drawn copy states a figure the draw-time gate
     would withhold (visual_engine.gate_drawn over _evidence_payload, after the deck's unit rule): the figure as drawn,
@@ -2613,6 +2651,7 @@ _COPY_PREFIXES = (
     (HEADLINE_PROBLEM + "caption", ("caption",)),
     (trace_check.COVER_PROBLEM, ("thumbnail",)),   # a cover line that drops a limit or a size's measure
     ("Cover fit: ", ("thumbnail",)),   # round 8: a headline the YouTube thumbnail or Reel cover cannot set (cover_fit)
+    (SCALE_FIT_PROBLEM, ("scale_fact",)),   # FX-MOTION round 3: a scale comparison too long to read on its beat
     # lane C cycle 4: a slide, Story or poll figure the draw-time gate would withhold (drawn_figure_problems)
     (DRAWN_FIGURE_PROBLEM + "carousel slide", ("carousel_slides",)),
     (DRAWN_FIGURE_PROBLEM + "Story slide", ("story_slides",)), (DRAWN_FIGURE_PROBLEM + "poll", ("poll",)),
@@ -2771,6 +2810,7 @@ def draft_problems(pkg: ScriptPackage) -> List[str]:
             + payoff_problems(pkg.narration_script, pkg.payoff_sentence) + hedge_problems(pkg.narration_script)
             + story_problems(pkg) + headline_problems(pkg) + cover_problems(pkg) + cover_fit_problems(pkg)
             + drawn_figure_problems(pkg)   # lane C cycle 4: the copy edit, never blocking
+            + scale_fit_problems(pkg)   # FX-MOTION round 3: the copy edit, never blocking
             + caption_break_problems(pkg.narration_script, pkg.emphasis_words))   # QF-150: advice, never blocking
 
 
@@ -2824,7 +2864,7 @@ def blocking_problems(problems: List[str]) -> List[str]:
     # copy edit like a cover's fit; one the edit cannot sign is withheld at draw and recorded, never a rewrite
     return [p for p in problems
             if not p.startswith((STORY_PROBLEM, HOOK_SIGNAL_PROBLEM, PAYOFF_NOUN_PROBLEM, HEDGE_WORDING_PROBLEM,
-                                 "Cover fit: ", CAPTION_BREAK_PROBLEM, DRAWN_FIGURE_PROBLEM))]
+                                 "Cover fit: ", CAPTION_BREAK_PROBLEM, DRAWN_FIGURE_PROBLEM, SCALE_FIT_PROBLEM))]
 
 
 def hook_signal_note(narration: str) -> str:

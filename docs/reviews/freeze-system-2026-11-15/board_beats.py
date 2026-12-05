@@ -55,15 +55,16 @@ def composer_clip_durs(durations: list[float], vo_dur: float) -> list[float]:
     return [e - s for s, e in zip(starts, ends, strict=True)]
 
 
-# the composer's graphic branch as this cut reproduces it (FX-MOTION merged): the clip's build retimed from its
-# timing record (graphic_timing.fit / retime_filter / source_seconds), read for its source seconds, its last frame
-# held, taken at the delivery rate, trimmed to the beat
-COMPOSER_MARKS = ('input_args += ["-t", f"{src_dur:.3f}", "-i", str(item)]', "{retime}tpad=stop_mode=clone:stop=-1",
-                  "graphic_timing.fit(rec, clip_dur)", "graphic_timing.retime_filter(",
-                  "graphic_timing.source_seconds(", "trim=duration={clip_dur:.9f}",
+# the composer's graphic branch as this cut reproduces it (FX-MOTION round 3): the clip as drawn (a graphic whose beat
+# needs a faster build is DRAWN faster: main.py's graphics.retime_for_beats, graphics.built_at), read for its beat,
+# its last frame held, taken at the delivery rate, trimmed to the beat; the fit recorded (graphic_timing.fit)
+COMPOSER_MARKS = ('input_args += ["-t", f"{clip_dur:.3f}", "-i", str(item)]', "[{i}:v]tpad=stop_mode=clone:stop=-1",
+                  "graphic_timing.fit(rec, clip_dur + graphic_timing.FRAME_TOLERANCE_S)", 'rec.get("built_speed")', "trim=duration={clip_dur:.9f}",
                   "clip_durs = [end - start for start, end in zip(starts, ends)]")
-# main.py's planner order: a graphic's cut moves later first (fit_graphic_beats), then a held still's (fit_holds, 9:16)
-PLANNER_MARKS = ("fit_graphic_beats(beats, scenes, durations, words)", "fit_holds(beats, scenes, durations, words)")
+# main.py's planner order: a graphic's cut moves later first (fit_graphic_beats), then a held still's (fit_holds, 9:16);
+# then each graphic whose beat needs it is drawn faster and shown in its place (retime_for_beats, before the render)
+PLANNER_MARKS = ("fit_graphic_beats(beats, scenes, durations, words)", "fit_holds(beats, scenes, durations, words)",
+                 "graphics.retime_for_beats(", "compose_video(render_scenes")
 
 
 class ComposerRuleChanged(RuntimeError):
@@ -94,24 +95,20 @@ def check_rule() -> None:
         raise ComposerRuleChanged(why)
 
 
-def composer_indices(n_src: int, clip_dur: float, speed: float = 1.0, settle: float = 0.0) -> list[int]:
-    """Which source frame each delivered frame of the beat shows, found by running compose_video's own filter chain
-    on an index clip (no re-derived arithmetic): the build retimed by graphic_timing.retime_filter, the input read for
-    graphic_timing.source_seconds (-t, ms), tpad clone, fps at the delivery rate, trim to clip_dur."""
+def composer_indices(n_src: int, clip_dur: float) -> list[int]:
+    """Which drawn frame each delivered frame of the beat shows, found by running compose_video's own filter chain
+    on an index clip (no re-derived arithmetic): the input read for the beat (-t, ms), tpad clone, fps at the delivery
+    rate, trim to clip_dur. A faster build is drawn, not resampled (FX-MOTION round 3), so it is frame for frame."""
     import subprocess
 
     import numpy as np
-
-    from src import graphic_timing
-    src_dur = graphic_timing.source_seconds(speed, settle, clip_dur)
-    retime = graphic_timing.retime_filter(speed, settle)
     n_out = round(clip_dur * FPS)
     raw = bytearray()
     for i in range(n_src):
         raw += bytes((i % 256, i // 256, 0)) * 4
-    graph = f"{retime}tpad=stop_mode=clone:stop=-1,fps={FPS},trim=duration={clip_dur:.9f},setpts=PTS-STARTPTS"
+    graph = f"tpad=stop_mode=clone:stop=-1,fps={FPS},trim=duration={clip_dur:.9f},setpts=PTS-STARTPTS"
     got = subprocess.run(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "2x2", "-r", str(FPS),
-                          "-t", f"{src_dur:.3f}", "-i", "-", "-vf", graph, "-frames:v", str(n_out), "-f", "rawvideo",
+                          "-t", f"{clip_dur:.3f}", "-i", "-", "-vf", graph, "-frames:v", str(n_out), "-f", "rawvideo",
                           "-pix_fmt", "rgb24", "-"], input=bytes(raw), capture_output=True, check=True, timeout=120)
     px = np.frombuffer(got.stdout, np.uint8).reshape(-1, 2, 2, 3)[:, 0, 0, :].astype(int)
     idx = [int(r) + 256 * int(g) for r, g, _ in px]
@@ -120,16 +117,9 @@ def composer_indices(n_src: int, clip_dur: float, speed: float = 1.0, settle: fl
     return idx
 
 
-def composer_cut(frames: list, clip_dur: float, speed: float = 1.0, settle: float = 0.0) -> list:
+def composer_cut(frames: list, clip_dur: float) -> list:
     """The frames a viewer sees on the beat, as compose_video shows the clip (composer_indices)."""
-    return [frames[i] for i in composer_indices(len(frames), clip_dur, speed, settle)]
-
-
-def shown_time(t: float, speed: float, settle: float) -> float:
-    """A source second's time on the delivered clip's clock (the retime's inverse; graphic_timing's mapping)."""
-    if speed <= 1.0 + 1e-9:
-        return t
-    return t / speed if t <= settle else settle / speed + (t - settle)
+    return [frames[i] for i in composer_indices(len(frames), clip_dur)]
 
 
 # ---------------------------------------------------------------------------------------------- the shipped beats
@@ -304,20 +294,22 @@ def drawn_path(name: str, run: Path, work: Path) -> Path:
     return Path(work) / f"ground_{BEAT_KINDS[name]}_{run.name}.mp4"
 
 
-def _draw_one(case: dict[str, Any], name: str, work: Path, dev: Path):
-    """(frames, the renderer's timing record or None)."""
+def _draw_one(case: dict[str, Any], name: str, work: Path, dev: Path, clock: tuple[float, float] = (1.0, 0.0)):
+    """(frames, the renderer's timing record or None); `clock`: (speed, settle_s), drawn under production's
+    graphics.built_at, as main.py's graphics.retime_for_beats draws a graphic whose beat needs a faster build."""
     import board_evidence as be
 
-    from src import graphic_timing
+    from src import graphic_timing, graphics
     run = Path(dev) / "output" / case["run"]
     Path(work).mkdir(parents=True, exist_ok=True)
     side = Path(str(drawn_path(name, run, work)) + graphic_timing.TIMING_SIDECAR)
     side.unlink(missing_ok=True)   # never a previous draw's record
     surface = f"beat_{case['stem']} (row 12)"
-    if name == "route":
-        frames = be.guarded(surface, _route_frames, run, (1080, 1920), Path(work))
-    else:
-        frames = be.guarded(surface, be.current_graphic, run, BEAT_KINDS[name], (1080, 1920), Path(work))
+    with graphics.built_at(*clock):
+        if name == "route":
+            frames = be.guarded(surface, _route_frames, run, (1080, 1920), Path(work))
+        else:
+            frames = be.guarded(surface, be.current_graphic, run, BEAT_KINDS[name], (1080, 1920), Path(work))
     return frames, graphic_timing.read(drawn_path(name, run, work))
 
 
@@ -347,9 +339,6 @@ def draw_beat(clips: Path, work: Path, dev: Path, name: str) -> dict[str, Any]:
         why = f"this tree's renderer refused every try ({', '.join(refused)})"
         return {"clip": None, "record": dict(rec, refused=why),
                 "rest": None, "seconds": time.perf_counter() - t0}
-    mad = _mad(frames)
-    left = unfinished_px(frames)
-    rest = at_rest(left)
     # the beat as this tree plans it (FX-MOTION: a graphic too short to read gets a later cut) and fits the clip to it
     from src import graphic_timing
     beat_run = Path(dev) / "output" / case.get("beat_run", case["run"])
@@ -361,17 +350,24 @@ def draw_beat(clips: Path, work: Path, dev: Path, name: str) -> dict[str, Any]:
     if timing is not None:
         side.write_text(json.dumps(timing), encoding="utf-8", newline="\n")
     plan = replan(beat_run, case["index"], plan_clip)
-    fitted = graphic_timing.fit(timing, plan["clip_dur"])
+    fitted = graphic_timing.fit(timing, plan["clip_dur"] + graphic_timing.FRAME_TOLERANCE_S)   # as the composer fits
     speed, settle = float(fitted.get("speed") or 1.0), float((timing or {}).get("settle_s") or 0.0)
-    shown = composer_cut(frames, plan["clip_dur"], speed, settle)
+    if speed > 1.0 + 1e-9:   # drawn again with its build at the fitted speed, as production does (retime_for_beats)
+        fast, _t = _draw_one(case, name, Path(work), Path(dev), (speed, settle))
+        if fast:
+            frames = fast
+    mad = _mad(frames)
+    left = unfinished_px(frames)
+    rest = at_rest(left)
+    shown = composer_cut(frames, plan["clip_dur"])
     left_shown = unfinished_px([*shown, frames[-1]])[:-1]
     clip = bm.encode(shown, Path(clips) / f"beat_{case['stem']}.mp4", (1080, 1920))
     clip["encoder"] = "composer cut (board_beats.composer_cut) + the delivery encoder: " + clip["encoder"]
-    idx = composer_indices(len(frames), plan["clip_dur"], speed, settle)
-    rest_t = None if rest is None else shown_time(rest / FPS, speed, settle)
+    idx = composer_indices(len(frames), plan["clip_dur"])
+    rest_t = None if rest is None else rest / FPS
     rec.update(planned_beat_s=plan["planned_s"], beat_s=plan["beat_s"], clip_dur=plan["clip_dur"],
                moves=plan["moves"], timing=fitted, has_timing_record=timing is not None,
-               renderer_frames=len(frames), renderer_seconds=round(len(frames) / FPS, 3),
+               renderer_frames=len(frames), renderer_seconds=round(len(frames) / FPS, 3), drawn_speed=speed,
                clip_seconds_constant=getattr(graphics, "CLIP_SECONDS", None), shown_frames=len(shown),
                shown_share=round((max(idx) + 1) / len(frames), 3), renderer_mad=[round(v, 3) for v in mad],
                renderer_at_rest=rest, rest_shown_s=None if rest_t is None else round(rest_t, 3),
@@ -458,7 +454,8 @@ def beat_timing(seq) -> list[tuple]:
     rows.append(("beat kind", "-", "-", beat_word(r) + (" (its master was cut on it)" if shipped(r) else
                  " (re-derived; the run's master was cut by the retired crossfade rule)")))
     rows.append(("cut by this tree's composer", r["shown_frames"], f"{r['clip_dur']:.3f}",
-                 "compose_video clip_durs (frame grid); its filter chain run on an index clip (composer_indices)"))
+                 "compose_video clip_durs (frame grid); its filter chain run on an index clip (composer_indices); "
+                 "a faster build drawn at its speed (graphics.built_at, as retime_for_beats)"))
     rows.append(("composer decision", "-", "-", _timing_txt(r) + " (graphic_timing.fit on the renderer's record)"))
     for k in ("speed", "settle_s", "reading_end_s", "hold_s", "short_s"):
         if k in tm:
@@ -470,7 +467,7 @@ def beat_timing(seq) -> list[tuple]:
     rest = r.get("renderer_at_rest")
     rows.append(("unfinished pixels on the last shown frame", "-", "-",
                  f"{r.get('unfinished_at_cut')} px (half res) differ from the renderer's last frame by > {DONE_STEP}"))
-    rows.append(("drawing complete (source clock)", "-" if rest is None else rest,
+    rows.append(("drawing complete (drawn clock = delivered)", "-" if rest is None else rest,
                  "-" if rest is None else f"{rest / FPS:.3f}", "it and every later renderer frame = the last"))
     rows.append(("drawing complete (delivered clock)", "-", "-" if r.get("rest_shown_s") is None
                  else f"{float(r['rest_shown_s']):.3f}",
@@ -494,7 +491,7 @@ def beat_curves(seq):
     speed, settle = float(tm.get("speed") or 1.0), float(tm.get("settle_s") or 0.0)
     full = r.get("renderer_mad") or []
     top = max([*full, *seq.mad, 1.0])
-    series = {"renderer MAD (retimed clock)": ([shown_time(i / FPS, speed, settle) for i in range(len(full))],
+    series = {"renderer MAD (drawn at the fitted speed)": ([i / FPS for i in range(len(full))],
                                                [v / top for v in full]),
               "cut clip MAD (decoded)": ([i / FPS for i in range(seq.n)], [v / top for v in seq.mad])}
     marks = {"beat cut": r["clip_dur"]}

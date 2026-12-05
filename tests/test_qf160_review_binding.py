@@ -111,6 +111,8 @@ def test_a_previous_proxy_cannot_authorize_a_new_master(db, tmp_path, monkeypatc
     root, payload = a_review(db, tmp_path, monkeypatch, "proxy")
     proxy, cover = root / "review_proxy.mp4", root / "thumbnail_cover.jpg"
     proxy.write_bytes(b"first preview")
+    from src.telegram_state import record_proxy
+    record_proxy(root / "master.mp4", proxy)
     mid = deliver(wire.bot, db, root, payload, "proxy")
     replace_bytes(root / "master.mp4")
     action = wire.approve_button(mid)
@@ -118,6 +120,8 @@ def test_a_previous_proxy_cannot_authorize_a_new_master(db, tmp_path, monkeypatc
     assert wire.bot.send_approval_request(proxy, cover, payload, "proxy") is None
     assert wire.tap(action, mid) is None and db.get_approval("proxy")["decision"] == "pending"
     proxy.write_bytes(b"replacement preview")
+    from src.telegram_state import record_proxy
+    record_proxy(root / "master.mp4", proxy)   # the producer's record: this preview is of the new master
     assert wire.bot.send_approval_request(proxy, cover, payload, "proxy") == mid
     assert wire.visible[mid] == proxy.read_bytes() and wire.tap(wire.approve_button(mid), mid) == "approved"
 

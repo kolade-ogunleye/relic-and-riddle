@@ -37,11 +37,13 @@ class FakeTelegram:
         self.next_id, self.calls, self.messages, self.deleted, self.uploads = 100, [], {}, set(), []
 
     def _file_ids(self, mid, kinds):
+        # Each upload gets its own handle, as Telegram's file ids are per file (not per message)
+        n = len(self.uploads)
         out = {}
         if "video" in kinds:
-            out["video"] = {"file_id": f"vid-{mid}", "cover": [{"file_id": f"cov-{mid}"}]}
+            out["video"] = {"file_id": f"vid-{mid}-{n}", "cover": [{"file_id": f"cov-{mid}-{n}"}]}
         if "photo" in kinds:
-            out["photo"] = [{"file_id": f"pic-{mid}-s"}, {"file_id": f"pic-{mid}"}]
+            out["photo"] = [{"file_id": f"pic-{mid}-{n}-s"}, {"file_id": f"pic-{mid}-{n}"}]
         return out
 
     def __call__(self, method, timeout=30, **kw):
@@ -191,7 +193,7 @@ def test_a_review_is_one_silent_video_message_with_its_summary_face_and_nothing_
     assert rows(fake, mid)[2][1]["style"] == "danger"                     # Reject: danger, last, on the right
     assert (db.get_approval("rv1") or {})["telegram_message_id"] == mid
     record = bot.review.record("rv1")
-    assert record["video_id"] == f"vid-{mid}" and record["cover_id"] == f"cov-{mid}"
+    assert record["video_id"].startswith(f"vid-{mid}-") and record["cover_id"].startswith(f"cov-{mid}-")
 
 
 def test_a_second_review_raises_the_count_in_place_and_the_pager_is_soonest_closing_first(db, tmp_path, monkeypatch):

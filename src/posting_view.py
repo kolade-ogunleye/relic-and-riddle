@@ -655,7 +655,16 @@ def confirm_post_now(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                 + (", then as a YouTube Short" if "youtube-short" in targets else "")
                 + (f"; {' and '.join(then)}." if then else "."))
     return (f"⚡ <b>Post now?</b>\n{label}\n\n{what} This can't be undone.",
-            [[{"text": "✅ Yes, post it now", "callback_data": f"postnow:{db.run_key(run_id)}"}], no])
+            [[{"text": "✅ Yes, post it now", "callback_data": _post_now_data(db, run_id, run)}], no])
+
+
+def _post_now_data(db, run_id: str, run: dict) -> str:
+    """Post now of a booked Reel posts its booking; of a run not yet booked it promotes it, which takes a one-use
+    confirmation of the run as it is now (control.promotion_consent)."""
+    if run.get("status") == "scheduled":
+        return f"postnow:{db.run_key(run_id)}"
+    from .control import promotion_consent
+    return f"postnow:{db.run_key(run_id)}:{promotion_consent(db, run_id) or ''}"
 
 
 def confirm_new_version(db, run_id: str) -> tuple[str, list[list[dict[str, str]]]]:

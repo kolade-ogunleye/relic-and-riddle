@@ -1670,8 +1670,8 @@ class PipelineCoordinator:
             self.telegram_bot._strip_buttons(appr["telegram_message_id"])
         # The review copy, as every re-send uses: the master (78 MB) was over Telegram's upload limit, so the
         # edited card failed with "A deliverable review video is required" (dev, 2026-10-23).
-        proxy = run_dir / "review_proxy.mp4"
-        video = proxy if proxy.is_file() else Path(run["master_video_path"])
+        from src.telegram_state import review_video
+        video = review_video(run)   # the proxy only when it is proven to be of this master
         self.telegram_bot.send_approval_request(video, Path(run["thumbnail_cover_path"] or run_dir / "thumbnail_cover.jpg"), payload, run_id)
         for f in changes:
             log.info("Edited %s of %s: %r -> %r", f, run_id, old[f][:60], changes[f][:60])
@@ -1697,9 +1697,9 @@ class PipelineCoordinator:
             self.db.record_approval(run_id, run["topic_id"])
         self.db.update_run(run_id, "pending_approval")
         if resend:
+            from src.telegram_state import review_video
             run_dir = Path(run["master_video_path"]).parent
-            proxy = run_dir / "review_proxy.mp4"
-            video = proxy if proxy.exists() else Path(run["master_video_path"])
+            video = review_video(run)   # the proxy only when it is proven to be of this master
             # QF-126: the card shows, and Approve posts, the copy with its credits
             run = PipelineCoordinator._recredited(self, run)
             self.telegram_bot.send_approval_request(video, Path(run["thumbnail_cover_path"] or run_dir / "thumbnail_cover.jpg"),
@@ -2375,7 +2375,7 @@ class PipelineCoordinator:
         srt = master.with_suffix(".srt")
         if not srt.is_file():
             return f"💬 The run's caption file ({html.escape(srt.name)}) is no longer kept."
-        broken = self._binding_problem(run_id)
+        broken = self._binding_problem(run_id, require_approval=True)
         if broken:   # QF-114: only the review you approved goes up
             return f"💬 Captions not added: {html.escape(broken)}."
         try:
@@ -2427,7 +2427,7 @@ class PipelineCoordinator:
         cover = Path(run.get("thumbnail_cover_path") or Path(run.get("master_video_path") or "").parent / "thumbnail_cover.jpg")
         if not cover.is_file():
             return f"🖼 The run's cover ({html.escape(cover.name)}) is no longer kept."
-        broken = self._binding_problem(run_id)
+        broken = self._binding_problem(run_id, require_approval=True)
         if broken:   # QF-114: only the review you approved goes up
             return f"🖼 Cover not set: {html.escape(broken)}."
         try:
@@ -2468,7 +2468,7 @@ class PipelineCoordinator:
         cover = Path(run.get("thumbnail_cover_path") or Path(run.get("master_video_path") or "").parent / "thumbnail_cover.jpg")
         if not cover.is_file():
             return f"▶️ The run's cover ({html.escape(cover.name)}) is no longer kept."
-        broken = self._binding_problem(run_id)
+        broken = self._binding_problem(run_id, require_approval=True)
         if broken:   # QF-114: only the review you approved goes up
             return f"▶️ Thumbnail not set: {html.escape(broken)}."
         res = UploadPostPublisher().set_youtube_thumbnail(video_id, cover)
@@ -2510,7 +2510,7 @@ class PipelineCoordinator:
             return "▶️ The last YouTube Short's outcome is unknown: check YouTube Studio first, so it never goes up twice."
         if not config.YOUTUBE_SHORTS:
             return "▶️ YouTube Shorts are turned off (YOUTUBE_SHORTS)."
-        broken = self._binding_problem(run_id)
+        broken = self._binding_problem(run_id, require_approval=True)
         if broken:   # QF-114: the Short uploads the master you approved, or nothing
             return f"▶️ Not posted: {html.escape(broken)}."
         envelope = self.publisher.build_envelope(run_id, Path(run["master_video_path"]), Path(run["thumbnail_cover_path"]),
@@ -5419,74 +5419,21 @@ class PipelineCoordinator:
         return now if shown and shown == now else None
 
     def _approval_broken(self, run_id: str) -> str | None:
-        """Why the run no longer matches the review card you approved (QF-81b), or None. Only a Telegram approval
-        whose card fingerprint was recorded binds (as _approved_fingerprint): an approval with no card record (the
-        command line, the auto-approve flag) is not bound, as before."""
-        from src.telegram_state import get, review_fingerprint
-        approval = self.db.get_approval(run_id) or {}
-        if approval.get("decision") != "approved":
-            return None
-        if approval.get("telegram_message_id") is None:
-            return CARD_RECORD_GONE if str(approval.get("decided_by")).partition(":")[0] == "telegram" else None
-        shown = get(self.db, "review-card", f"{run_id}:{approval['telegram_message_id']}")
-        if not shown:   # QF-114: held before the carousel takes its slot, as every other post is
-            return CARD_RECORD_GONE + ", so it is not posted as the carousel you approved"
-        try:
-            now = review_fingerprint(self.db, run_id)
-        except Exception as e:  # noqa: BLE001 - a reviewed file missing or unreadable: held, with the reason
-            return f"a file of the review you approved can no longer be read ({e})"
-        if now != shown:
-            return "its plan or files changed after you approved the review, so it is not the carousel you approved"
-        changed = self._files_changed(run_id, approval)
-        if changed:   # QF-114: checked here too, before the carousel takes its slot
-            return f"its {changed} changed after you approved the review, so it is not the carousel you approved"
-        return None
+        """Why the carousel no longer matches the review card you approved (QF-81b), or None: the one proof reader
+        (telegram_state.publication_problem), worded for the carousel."""
+        broken = self._binding_problem(run_id)
+        return f"{broken}, so it is not the carousel you approved" if broken else None
 
-    def _files_changed(self, run_id: str, approval: dict) -> str | None:
-        """The files recorded with the approved card (telegram_state.review_files: composition record, provenance
-        ledger, captions) that differ now, named; None when none does or the card has no file record (QF-114)."""
-        from src.telegram_state import get, review_files
-        recorded = get(self.db, "review-files", f"{run_id}:{approval['telegram_message_id']}")
-        if not isinstance(recorded, dict) or not recorded:
-            return None
-        try:
-            current = review_files(self.db, run_id)
-        except OSError:
-            return "unreadable review files"
-        changed = [name for name, digest in recorded.items() if current.get(name) != digest]
-        return " and ".join(changed) if changed else None
-
-    def _binding_problem(self, run_id: str) -> str | None:
+    def _binding_problem(self, run_id: str, require_approval: bool = False) -> str | None:
         """Why this run is no longer the review you approved (QF-114), or None. Checked before every real post (the
-        Reel, its Stories and carousel, their retries, Post now and the booking): the review fingerprint (the copy,
-        video, cover, Stories and carousel) against the approved card's, and the master's composition record and
-        provenance ledger and captions against those recorded with that card. An approval with no card (the
-        auto-approve flag: no message) is not bound, as before. A Telegram approval whose card record is gone (purged
-        before review records were kept for good, telegram_state.put) cannot be checked, so it is held. A card
-        recorded before QF-114 has no file record: only its fingerprint is checked."""
-        from src.telegram_state import get, review_fingerprint
-        approval = self.db.get_approval(run_id) or {}
-        if approval.get("decision") != "approved":
-            return None
-        if approval.get("telegram_message_id") is None:
-            return CARD_RECORD_GONE if str(approval.get("decided_by")).partition(":")[0] == "telegram" else None
-        key = f"{run_id}:{approval['telegram_message_id']}"
+        Reel, its Stories and carousel, their retries, Post now, the booking, the Short and the Facebook finishing):
+        one reader for all of them (telegram_state.publication_problem). A record that is missing is never taken
+        as permission; only an explicit command-line or auto-approve origin with no card is unbound."""
+        from src.telegram_state import publication_problem
         try:
-            shown = get(self.db, "review-card", key)
-        except sqlite3.OperationalError:
-            return CARD_RECORD_GONE   # this approval names a Telegram message, so its binding is required
-        if not shown:
+            return publication_problem(self.db, run_id, require_approval=require_approval)
+        except sqlite3.Error:
             return CARD_RECORD_GONE
-        try:
-            now = review_fingerprint(self.db, run_id)
-        except Exception as e:  # noqa: BLE001 - a reviewed file missing or unreadable: held, with the reason
-            return f"a file of the review you approved can no longer be read ({e})"
-        if now != shown:
-            return "its video, cover, Stories, carousel or text changed after you approved the review"
-        changed = self._files_changed(run_id, approval)
-        if changed:
-            return f"its {changed} changed after you approved the review"
-        return None
 
     def _require_binding(self, run_id: str) -> None:
         """Raises ReleaseBlocked when the run is not the review you approved (QF-114)."""
@@ -6345,6 +6292,26 @@ def revises_script(fb: Dict[str, Any]) -> bool:
         return False
     words = set(re.findall(r"[a-z]+", str(fb["text"]).lower()))
     return any(w in words for w in _WORDS_ABOUT_SCRIPT) or "voice over" in str(fb["text"]).lower()
+
+
+def cli_review_problem(db, run_id: str, approval: dict) -> str | None:
+    """Why a command-line Approve may not decide this run's review in Telegram, or None. A review delivered in
+    Telegram is decided on what that card showed: its current delivery (the bound card, its files and copy as on
+    disk now), its posting checks, before its deadline. A run never delivered for review has no card to match."""
+    from src.review_evidence import ReviewEvidence
+    from src.telegram_state import card_matches, reviewed_in_telegram
+    if approval.get("decision") != "pending" or not reviewed_in_telegram(db, run_id):
+        return None
+    mid = approval.get("telegram_message_id")
+    if mid is None or not card_matches(db, run_id, mid):
+        return "has no current review card in Telegram that matches its files"
+    try:
+        if float(approval.get("expires_at") or 0) <= time.time():
+            return "has a review whose window has closed"
+    except (TypeError, ValueError):
+        return "has a review whose window cannot be read"
+    hold = ReviewEvidence.load(db, run_id).hold
+    return f"is held on its review card ({hold})" if hold else None
 
 
 def gate_problems(db, run_id: str, dry_run: Optional[bool] = None) -> List[str]:
@@ -8082,6 +8049,11 @@ def main(argv=None) -> int:
             decision = {"approve": "approved", "reject": "rejected", "regenerate": "regenerate"}[args.review_action]
             appr = db.get_approval(args.run_id) or {}
             blocked = gate_problems(db, args.run_id) if decision == "approved" and appr.get("decision") == "pending" else []
+            stale = cli_review_problem(db, args.run_id, appr) if decision == "approved" and not blocked else None
+            if stale:
+                print(f"Refusing: {args.run_id} {stale}. The review stays open: resend it (`review send "
+                      f"{args.run_id}`), then decide on the current card.")
+                return 1
             if blocked:
                 # As on the card, which offers no Approve here: the review stays open for Edit, Regenerate or
                 # Reject (dev, 2026-10-27: approved seven times, refused at release each time).

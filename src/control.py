@@ -976,10 +976,12 @@ HISTORY_BUTTON = {"text": "📚 Review history", "callback_data": "chistory:"}
 
 
 def _read_run_json(run_id: str, name: str):
+    """A run's JSON record (an object), or None when it is missing, unreadable or of another shape."""
     try:
-        return json.loads((config.OUTPUT_DIR / run_id / name).read_text(encoding="utf-8"))
+        value = json.loads((config.OUTPUT_DIR / run_id / name).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    return value if isinstance(value, dict) else None
 
 
 def _run_findings(db: PipelineDatabase, r: Dict[str, Any]) -> List[str]:
@@ -1742,16 +1744,79 @@ def _held_by_release_gate(r: dict[str, Any]) -> bool:
     return bool(_gate_problems(r))
 
 
-def _gate_line(r: dict[str, Any]) -> str:
-    """The gate line History's details page shows for a held run (its first three problems)."""
-    return "; ".join(_gate_problems(r)[:3])
+def _promotion_problem(r: dict[str, Any]) -> str | None:
+    """Why Post for real is not offered for this run, or None: read as the live gate reads it, from the master's
+    own folder: the master must be there, with its validated release report beside it, and no check that holds a
+    live post (needs_review included). A missing, unreadable or malformed report is never read as "no blockers"."""
+    from .hold_advice import FAILED
+    from .release import release_problems
+    from .review_evidence import read_gate
+    master = r.get("master_video_path")
+    if not master or not Path(master).is_file():
+        return "This run has no video to post."
+    report = read_gate(master)
+    if report is None:
+        return "Its release report is missing or cannot be read, so it cannot be checked for posting."
+    problems = release_problems(report, dry_run=False, surface=FAILED)
+    return f"The release gate held this run: {'; '.join(problems[:3])}" if problems else None
 
 
 def _postable(r: dict[str, Any]) -> bool:
-    """Whether Post for real is offered for this run: a finished dry run (simulated) with its video, whose own
+    """Whether Post for real? is offered for this run: a finished dry run (simulated) with its video, whose own
     release-gate line did not fail. One check for Reviews, the dashboard, Needs you and History, so no surface
-    offers what another withholds (QF-155). promote_run still runs the live gate itself."""
+    offers what another withholds (QF-155). The confirmation it opens reads the run as the live gate does
+    (_promotion_problem) before it issues its one-use consent; promote_run still runs the live gate itself."""
     return bool(r.get("status") == "simulated" and r.get("master_video_path") and not _held_by_release_gate(r))
+
+
+PROMOTE_CONSENT = "promote-consent"   # telegram_state namespace: one Post for real confirmation, used once
+PROMOTE_CONSENT_SECONDS = 300         # a confirmation is good for this long
+
+
+def _promotion_binding(db: PipelineDatabase, run_id: str) -> dict[str, Any] | None:
+    """What a Post for real confirmation is for: the approval it confirms (its revision and card) and the bytes
+    and copy that would post (the review fingerprint), with the posting plan. None when it cannot be read."""
+    from .telegram_state import review_fingerprint
+    approval = db.get_approval(run_id) or {}
+    try:
+        fingerprint = review_fingerprint(db, run_id)
+    except (OSError, ValueError):
+        return None
+    return {"run": run_id, "decision": approval.get("decision"), "revision": approval.get("revision"),
+            "card": approval.get("telegram_message_id"), "fingerprint": fingerprint,
+            "plan": "slots" if config.POST_SCHEDULING else "now"}
+
+
+def promotion_consent(db: PipelineDatabase, run_id: str) -> str | None:
+    """A one-use confirmation for this run as it is now (_promotion_binding), good for PROMOTE_CONSENT_SECONDS."""
+    import secrets
+    from .telegram_state import put
+    binding = _promotion_binding(db, run_id)
+    if binding is None:
+        return None
+    token = secrets.token_urlsafe(6)
+    put(db, PROMOTE_CONSENT, token, {**binding, "until": clock.time() + PROMOTE_CONSENT_SECONDS})
+    return token
+
+
+def consume_promotion_consent(db: PipelineDatabase, run_id: str, token: str) -> str | None:
+    """Uses the confirmation up (one statement, so two taps never both post) and says why it no longer stands, or
+    None when it confirms this run exactly as it is now, within its time."""
+    with db._conn() as conn:
+        row = conn.execute("DELETE FROM telegram_transport WHERE namespace=? AND key=? RETURNING value",
+                           (PROMOTE_CONSENT, token)).fetchone() if token else None
+    try:
+        held = json.loads(row[0]) if row else None
+    except ValueError:
+        held = None
+    if not isinstance(held, dict) or held.get("run") != run_id:
+        return "This confirmation was already used or is no longer valid."
+    if clock.time() >= float(held.get("until") or 0):
+        return "This confirmation expired."
+    current = _promotion_binding(db, run_id)
+    if current is None or any(held.get(k) != current.get(k) for k in current):
+        return "The run, its approval or its posting plan changed since you confirmed."
+    return None
 
 
 def earlier_dry_runs(db: PipelineDatabase, listed: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -3003,9 +3068,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return text
         if command == "edit":
             ref, _, user = args.strip().partition(" ")
+            ref, _, wanted = ref.partition("@")   # a card's Edit names the revision it was delivered at
             run_id = db.resolve_run(ref)
             payload = (db.get_run(run_id) or {}).get("script_payload") or {}
             approval = db.get_approval(run_id) or {}
+            if wanted and str(approval.get("revision")) != wanted:
+                return "✏️ This review changed since that card was sent. Open its current card to edit it."
             key = db.run_key(run_id)
             if approval.get("revision") is not None:
                 key += f"@{approval['revision']}"
@@ -3071,11 +3139,11 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                         lines.append("")
                 lines.append(f"{n}. {html.escape(db.run_label(run_id))}")
             from .review_panel import STATE, has_delivery_manifest
-            from .telegram_state import get
+            from .telegram_state import get_record
             panel = config.TELEGRAM_CLEAN_CHAT and db.get_telegram_card("layout:review")
             actions = []
             for kind, run_id in shown:
-                record = get(db, STATE, run_id) if panel and kind == "waiting" else None
+                record = get_record(db, STATE, run_id) if panel and kind == "waiting" else None
                 action = "rvshow" if has_delivery_manifest(record) else "resend"
                 actions.append(f"{action}:{db.run_key(run_id)}")
             buttons = number_buttons(actions, page * LIST_PAGE + 1)
@@ -3408,20 +3476,23 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return "🚀 Unknown run. Use the Run ID from its card or receipt."
             if run.get("status") not in ("simulated", "approved"):
                 return f"🚀 {html.escape(db.run_label(run_id))} is {html.escape(run['status'].replace('_', ' '))}; only a finished dry run (simulated) can be posted."
-            gate = _gate_line(run)
-            if gate or not run.get("master_video_path"):
+            gate = _gate_problems(run)
+            why = f"The release gate held this run: {'; '.join(gate[:3])}" if gate else _promotion_problem(run)
+            token = None if why else promotion_consent(db, run_id)
+            if why or not token:
                 # A typed /post or an old chat button: not offered where no list or page offers it (QF-156), read as
-                # History's gate line reads it. promote_run's live gate stays the last guard.
-                why = (
-                    f"The release gate held this run: {html.escape(gate)}" if gate else "This run has no video to post."
-                )
-                return (f"🚀 <b>Not offered for posting</b>\n\n{html.escape(db.run_label(run_id))}\n\n{why}",
+                # the live gate reads it (_promotion_problem). promote_run's live gate stays the last guard.
+                why = why or "Its files cannot be read, so it cannot be checked for posting."
+                label = html.escape(db.run_label(run_id))
+                return (f"🚀 <b>Not offered for posting</b>\n\n{label}\n\n{html.escape(why)}",
                         [[{"text": "📄 Details", "callback_data": f"chist:{db.run_key(run_id)}"}], [HOME]])
             from . import config as app_config
             where = "booked into the next free posting slot (Stories after it, the carousel in its next slot)" if app_config.POST_SCHEDULING else "posted now"
-            buttons = [[{"text": "✅ Yes, post it", "callback_data": f"promote:{db.run_key(run_id)}"}]]
+            # One confirmation, used once, for this run as it is now (its approval, bytes and plan), for 5 minutes
+            buttons = [[{"text": "✅ Yes, post it", "callback_data": f"promote:{db.run_key(run_id)}:{token}"}]]
             if app_config.POST_SCHEDULING:  # on demand (operator, 2026-10-24): the Reel at once, Stories and carousel after it
-                buttons.append([{"text": "⚡ Post now instead", "callback_data": f"postnow:{db.run_key(run_id)}"}])
+                buttons.append([{"text": "⚡ Post now instead",
+                                 "callback_data": f"postnow:{db.run_key(run_id)}:{token}"}])
             return (f"🚀 <b>Post this for real?</b>\n\n{html.escape(db.run_label(run_id))}\n\n"
                     f"It will be {where} on Facebook, Instagram and YouTube, after the release checks run in live mode. "
                     "This is the one action that publishes; the daily runs stay in dry-run mode.",
@@ -3515,7 +3586,18 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if action is None:   # not done: an item offering it stays open (UI-01a)
                 from .notifications import Outcome
                 return Outcome("That button only works while the daemon is running.", done=False)
-            run_id = db.resolve_run(args)
+            ref, _, token = args.partition(":") if command in ("promote", "postnow") else (args, "", "")
+            run_id = db.resolve_run(ref)
+            promotes = command == "promote" or (command == "postnow" and (db.get_run(run_id) or {}).get("status")
+                                                  != "scheduled")
+            if promotes:
+                # Post for real (and Post now of a run not yet booked) is the one action that publishes a dry run:
+                # only with the confirmation issued for this run as it is now, used once (TG G1 review, QF-163)
+                stale = consume_promotion_consent(db, run_id, token)
+                if stale:
+                    return (f"🚀 Not posted. {stale} Open Post for real again to confirm it as it is now.",
+                            [[{"text": "🚀 Post for real?", "callback_data": f"postreal:{db.run_key(run_id)}"}],
+                             [HOME]])
             result = action(run_id)
             blocked = command in ("postnow", "retryreel", "rebook") and any(
                 p["kind"] == "reel" for p in db.list_scheduled_posts(("blocked",), run_id=run_id))

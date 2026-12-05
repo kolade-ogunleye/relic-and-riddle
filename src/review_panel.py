@@ -46,6 +46,9 @@ log = logging.getLogger(__name__)
 
 SLOT = "review"
 STATE = "review-panel"              # telegram_state namespace: each delivered review's record (files, file ids)
+HANDLES = "review-media-handle"     # telegram_state namespace: a Telegram file handle -> its uploaded bytes' digest
+JOURNAL = "review-edit-journal"     # telegram_state namespace: a panel edit in flight, by message ID (its controls are
+                                    # suspended until Telegram's answer is known)
 CAPTION_LIMIT = 1024                # Telegram's caption, after entities (F9)
 ROOM = 1000                         # what a face's text may use: a margin for the head line's digits
 SENSITIVE_CHIP = "Sensitive topic · "   # topic_policy.sensitivity_note's chip (QF-73), in the topic's origin note
@@ -69,7 +72,7 @@ def enabled() -> bool:
 
 
 def has_delivery_manifest(record: dict[str, Any] | None) -> bool:
-    return bool(record and record.get("revision") is not None and record.get("fingerprint")
+    return bool(isinstance(record, dict) and record.get("revision") is not None and record.get("fingerprint")
                 and record.get("files") and record.get("video_hash"))
 
 
@@ -341,9 +344,8 @@ class ReviewPanel:
 
     # ---------------------------------------------------------- state
     def record(self, run_id: str) -> dict[str, Any] | None:
-        from .telegram_state import get
-        value = get(self.db, STATE, run_id)
-        return value if isinstance(value, dict) else None
+        from .telegram_state import get_record
+        return get_record(self.db, STATE, run_id)
 
     def _put_record(self, run_id: str, value: dict[str, Any]) -> None:
         from .telegram_state import put
@@ -836,7 +838,7 @@ class ReviewPanel:
             if not picture.get("sha256") or sha256_file(Path(picture["path"])) != picture["sha256"]:
                 raise ValueError("The review picture changed. Resend this review.")
             media = {"type": "photo", "caption": caption, "parse_mode": "HTML"}
-            if picture.get("id"):
+            if self._handle_of(picture.get("id"), picture["sha256"]):
                 media["media"] = picture["id"]
             else:
                 media["media"] = "attach://photo"
@@ -844,44 +846,83 @@ class ReviewPanel:
             return media, files
         media = {"type": "video", "caption": caption, "parse_mode": "HTML", "supports_streaming": True,
                  **(record.get("width_height") or {})}
-        if record.get("video_id"):
+        # A cached handle is used only when it is bound to the very bytes it stands for (the digest of the upload
+        # that returned it): a damaged or swapped handle uploads the verified file again (TG G1 review, S1-11).
+        if self._handle_of(record.get("video_id"), record["video_hash"]):
             media["media"] = record["video_id"]
         else:
             media["media"] = "attach://video"
             files["video"] = (Path(record["video"]), record["video_hash"])
-        if record.get("cover_id"):
+        if self._handle_of(record.get("cover_id"), record.get("cover_hash")):
             media["cover"] = record["cover_id"]
         elif record.get("cover"):
             media["cover"] = "attach://cover"
             files["cover"] = (Path(record["cover"]), record["cover_hash"])
         return media, files
 
+    def _handle_of(self, handle: str | None, digest: str | None) -> bool:
+        """True when this Telegram file handle was returned for an upload of exactly these bytes."""
+        from .telegram_state import get
+        if not handle or not digest:
+            return False
+        try:
+            return get(self.db, HANDLES, handle) == digest
+        except ValueError:
+            return False
+
+    def _returned_matches(self, result, picture, record, sent: dict) -> bool:
+        """Telegram's returned media is the media meant: a handle it returns that is bound to other bytes is not."""
+        from .telegram_state import get
+        if picture is not None:
+            items, digest = (result.get("photo") or [])[-1:], picture["sha256"]
+        else:
+            items, digest = [result.get("video") or {}], record["video_hash"]
+        for item in items:
+            for handle in (item.get("file_unique_id"), item.get("file_id")):
+                try:
+                    known = get(self.db, HANDLES, handle) if handle else None
+                except ValueError:
+                    known = None
+                if known is not None and known != digest:
+                    return False
+        return True
+
     @staticmethod
-    def _remember(record, result, picture) -> None:
-        """Save Telegram file IDs against the specific bytes used for this request."""
+    def _remember(record, result, picture, sent: dict) -> list[tuple[str, str]]:
+        """Save Telegram file IDs against the specific bytes used for this request; returns the handles to bind to
+        their digests (only for bytes this request uploaded: `sent`, by attachment name)."""
+        bound: list[tuple[str, str]] = []
         if picture is not None:
             sizes = result.get("photo") or []
-            if sizes and not picture.get("id"):
+            if sizes and "photo" in sent:
                 for p in (record.get("pictures") or []) + ((record.get("carousel") or {}).get("pages") or []):
                     if p.get("sha256") == picture["sha256"]:
                         p["id"] = sizes[-1].get("file_id")
-            return
+                handles = (sizes[-1].get("file_id"), sizes[-1].get("file_unique_id"))
+                bound += [(h, picture["sha256"]) for h in handles if h]
+            return bound
         video = result.get("video") or {}
-        if video.get("file_id") and not record.get("video_id"):
+        if video.get("file_id") and "video" in sent:
             record["video_id"] = video["file_id"]
+            bound += [(h, record["video_hash"]) for h in (video.get("file_id"), video.get("file_unique_id")) if h]
         covers = video.get("cover") or []
-        if covers and not record.get("cover_id"):
+        if covers and "cover" in sent and record.get("cover_hash"):
             record["cover_id"] = covers[-1].get("file_id")
+            handles = (covers[-1].get("file_id"), covers[-1].get("file_unique_id"))
+            bound += [(h, record["cover_hash"]) for h in handles if h]
+        return bound
 
-    def _ack_media(self, view, mid, record, picture, result, *, keep=True) -> bool:
+    def _ack_media(self, view, mid, record, picture, result, *, keep=True, sent=None) -> bool:
         """Associate this message with the media Telegram accepted. Never bind a caption edit or an off-page run."""
         from . import notifications as notes
         from .telegram_state import get, put, review_matches
         run_id, revision = view["run"], view["revision"]
         fingerprint, files = record["fingerprint"], record["files"]
         view["media_hash"] = record["video_hash"] if picture is None else picture["sha256"]
+        sent = sent or {}
         verified = (review_matches(self.db, run_id, fingerprint, files)
-                    and (picture is None or sha256_file(Path(picture["path"])) == picture["sha256"]))
+                    and (picture is None or sha256_file(Path(picture["path"])) == picture["sha256"])
+                    and self._returned_matches(result, picture, record, sent))
         # A photo page can carry forward a video already acknowledged for this revision (e.g. an ordered re-post).
         # It cannot establish the video binding for a new delivery.
         prior_key = f"{run_id}:{self.message()}"
@@ -893,7 +934,8 @@ class ReviewPanel:
             pending = conn.execute("SELECT 1 FROM approvals WHERE run_id=? AND revision=? AND decision='pending'",
                                    (run_id, revision)).fetchone()
             if pending and verified:
-                self._remember(record, result, picture)
+                for handle, digest in self._remember(record, result, picture, sent):
+                    put(self.db, HANDLES, handle, digest, conn=conn)
                 put(self.db, STATE, run_id, record, conn=conn)
                 if video_seen:
                     put(self.db, "review-card", f"{run_id}:{mid}", fingerprint, files=files, conn=conn)
@@ -935,6 +977,7 @@ class ReviewPanel:
         with self.db._conn() as conn:
             conn.execute("UPDATE approvals SET telegram_message_id=NULL "
                          "WHERE telegram_message_id=? AND decision='pending'", (mid,))
+            conn.execute("DELETE FROM telegram_transport WHERE namespace=? AND key=?", (JOURNAL, str(mid)))
             self._save({**self.view(), "revision": None, "input": None}, mid, conn=conn)
             put(self.db, "message-run", f"{self.bot.chat_id}:{mid}", None, conn=conn)
         self._disarm()
@@ -995,7 +1038,7 @@ class ReviewPanel:
             return None
         self.bot._record_kind(mid, media=True)
         view.update(sent_at=self.clock(), media=kind)
-        verified = self._ack_media(view, mid, record, picture, result, keep=keep)
+        verified = self._ack_media(view, mid, record, picture, result, keep=keep, sent=files)
         from .layout_repost import seen
         seen(self.db, mid)
         if not verified and not keep:
@@ -1005,7 +1048,7 @@ class ReviewPanel:
     def draw(self, media: bool = False, *, view: dict[str, Any] | None = None) -> bool:
         """Draws the face in view: its caption and keyboard in place, or its media too (paging, Pictures) with
         editMessageMedia from the file id. With no review left the panel is deleted. Renderer only."""
-        from .telegram_bot import TelegramMediaEditUncertain
+        from .telegram_bot import TelegramEditUncertain
         if self._not_here():
             return False
         mid = self.message()
@@ -1042,9 +1085,23 @@ class ReviewPanel:
         media = media or kind != previous.get("media")
         view["media"] = kind
         markup = json.dumps({"inline_keyboard": rows})
-        try:
-            if not mid:
+        if not mid:
+            try:
                 return bool(self._send(view))
+            except Exception as e:  # noqa: BLE001 - a failed draw keeps the panel as it was
+                log.warning("Could not draw the review panel: %s", e)
+                return False
+        if self._journaled(mid):
+            # An earlier edit of this message was interrupted (a restart while it was in flight): what it shows is
+            # not known, so it is replaced by a fresh, acknowledged delivery before anything is drawn on it.
+            return self._replace_uncertain(mid, view)
+        # An edit that changes what the message's controls mean (another video, another question) first suspends
+        # them, durably: until Telegram's answer is known, no saved button decides anything (TG G1 review, S1-1).
+        changes = media or _control_revision(previous) != _control_revision(view) or previous.get("run") != view["run"]
+        if changes:
+            self._suspend(mid, previous)
+        restore = None   # what the message's controls are once the edit's outcome is known (None: unbound)
+        try:
             if media:
                 spec, files = self._media(view["run"], record, caption, picture)
                 result = self._call("editMessageMedia", {"chat_id": self.bot.chat_id, "message_id": mid,
@@ -1054,19 +1111,24 @@ class ReviewPanel:
                         fields = ("run", "revision", "tab", "sub", "face", "prompt")
                         same_page = all(previous.get(k) == view.get(k) for k in fields)
                         digest = record["video_hash"] if picture is None else picture["sha256"]
-                        return (same_page and previous.get("media_hash") == digest) or self._replace_uncertain(mid, view)
+                        if same_page and previous.get("media_hash") == digest:
+                            restore = previous
+                            return True
+                        return self._replace_uncertain(mid, view)
                     self._replace_uncertain(mid, previous if previous.get("run") in pager else view)
                     return False
-                return self._ack_media(view, mid, record, picture, result)
+                return self._ack_media(view, mid, record, picture, result, sent=files)
             result = self.bot._api("editMessageCaption", data={
                 "chat_id": self.bot.chat_id, "message_id": mid, "caption": caption,
                 "parse_mode": "HTML", "reply_markup": markup})
             if not isinstance(result, dict) or not (result.get("message_id") == mid
                                                     or result.get("message_not_modified")):
+                self._replace_uncertain(mid, view)
                 return False
             self._save(view, mid)
+            restore = view
             return True
-        except TelegramMediaEditUncertain:
+        except TelegramEditUncertain:
             self._replace_uncertain(mid, previous if previous.get("run") in pager else view)
             return False
         except Exception as e:  # noqa: BLE001 - a failed draw keeps the panel as it was
@@ -1077,9 +1139,60 @@ class ReviewPanel:
                 log.warning("The review panel is gone (%s); posting it again in order.", e)
                 from .telegram_layout import drop_slot
                 drop_slot(self.db, SLOT)
+                self._settle(mid, None)
                 return bool(self._send(view))
+            # A definite refusal on every attempt: Telegram still shows what it showed, with its controls
             log.warning("Could not draw the review panel: %s", e)
+            restore = previous
             return False
+        except BaseException:
+            changes = False   # stopped mid-edit: the journal stays, and the next start delivers the panel afresh
+            raise
+        finally:
+            if changes:
+                self._settle(mid, restore)
+
+    # ---------------------------------------------------------- the edit journal
+    def _journaled(self, mid: int) -> bool:
+        from .telegram_state import get_record
+        return get_record(self.db, JOURNAL, mid) is not None
+
+    def _suspend(self, mid: int, previous: dict[str, Any]) -> None:
+        """Before an edit that changes what this message's controls mean: journal it and unbind its pending
+        review, in one transaction, so a crash or a lost answer leaves no saved button able to decide."""
+        from .telegram_state import put
+        with self.db._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            put(self.db, JOURNAL, mid, {"run": previous.get("run"), "revision": previous.get("revision"),
+                                        "at": time.time()}, conn=conn)
+            conn.execute("UPDATE approvals SET telegram_message_id=NULL WHERE telegram_message_id=? "
+                         "AND decision='pending'", (mid,))
+
+    def _settle(self, mid: int, restore: dict[str, Any] | None) -> None:
+        """The edit's outcome is known: the journal goes, and the controls of `restore` (the page Telegram shows
+        now, when it is known) are bound again, only while its review still matches the card proof at this ID."""
+        from .telegram_state import card_matches
+        run_id, revision = (restore or {}).get("run"), (restore or {}).get("revision")
+        proof = bool(run_id and revision is not None and card_matches(self.db, run_id, mid))
+        with self.db._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("DELETE FROM telegram_transport WHERE namespace=? AND key=?", (JOURNAL, str(mid)))
+            if proof and self.message() == mid:
+                self.db.bind_review_message(run_id, revision, mid, conn=conn)
+
+    def recover_interrupted(self) -> bool:
+        """At start-up and on the reaper's round: a panel whose edit was interrupted is delivered afresh."""
+        mid = self.message()
+        if not mid or not self._journaled(mid):
+            return False
+        view = self.view()
+        pager = self.pager(view)
+        if not pager:
+            self._settle(mid, None)
+            return False
+        if view.get("run") not in pager:
+            view = self._summary_view(view, pager[0])
+        return self._replace_uncertain(mid, view)
 
     def close(self) -> None:
         """No review left: the panel goes (design §6.5)."""
@@ -1288,8 +1401,8 @@ class ReviewPanel:
                 except (TypeError, ValueError):
                     return None
             from . import publishable
-            posting = (publishable.load_record(self.db, run_id) or {}).get("posting")
-            slot = (publishable.load_record(self.db, run_id) or {}).get("slot")
+            posting = publishable.shown_record(self.db, run_id).get("posting")
+            slot = publishable.shown_record(self.db, run_id).get("slot")
             if posting == "slot" and slot:
                 try:
                     return datetime.fromisoformat(str(slot)).timestamp() - lead
@@ -1312,7 +1425,7 @@ class ReviewPanel:
             if until and until > self.clock() and decision in ("approved", "rejected") else []
         then = f"Undo until {show(until, '%H:%M')}." if undo else ""
         if decision == "approved":
-            posted = publishable.load_record(self.db, run_id) or {}
+            posted = publishable.shown_record(self.db, run_id)
             body = "\n".join(x for x in (self._posting_line(posted), then) if x)
             notes.post(self.db, notes.INFO, f"posted:{run_id}", "Approved", body, emoji="✅", subject=label,
                        actions=undo, run=run_id, replace=True)
@@ -1390,7 +1503,7 @@ class ReviewPanel:
         until = self.undo_until(run_id)
         if until and until > self.clock() and (self.db.get_approval(run_id) or {}).get("decision") == "approved":
             from . import publishable
-            if (publishable.load_record(self.db, run_id) or {}).get("posting") == "slot":
+            if publishable.shown_record(self.db, run_id).get("posting") == "slot":
                 return
         self._drop_undo(run_id)
 
@@ -1417,6 +1530,8 @@ class ReviewPanel:
         note's time ends, an input expires, a decided item loses its Undo when its time is up, and the pager follows
         decisions made elsewhere."""
         now = self.clock() if now is None else now
+        if self.recover_interrupted():
+            return
         view = self.view()
         changed = False
         if view.get("face") in ("reject", "regen") and now >= float(view.get("face_until") or 0):

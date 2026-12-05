@@ -19,7 +19,9 @@ def initialize(db):
             PRIMARY KEY(namespace,key))""")
 
 
-KEPT = ("review-card", "review-files")   # never purged (QF-114)
+# Never purged: a post is checked against the card you approved, its files and the copy it showed, for as long as
+# it can post (QF-114; TG G1 review: the copy and the delivered bytes are part of that proof).
+KEPT = ("review-card", "review-files", "review-copy", "review-assets", "review-panel", "review-proxy")
 
 
 def put(db, namespace, key, value, *, files=None, conn=None):
@@ -37,8 +39,9 @@ def put(db, namespace, key, value, *, files=None, conn=None):
             conn.execute("INSERT OR REPLACE INTO telegram_transport VALUES (?,?,?,?)",
                          (companion, str(key), json.dumps(files), time.time()))
         # Review records are kept for good (QF-114): a post is checked against its card for as long as it can post.
-        conn.execute("DELETE FROM telegram_transport WHERE namespace NOT IN ('inbox', 'review-card', 'review-files') "
-                     "AND touched<?", (time.time()-90*86400,))
+        kept = ", ".join("?" * len(KEPT))
+        conn.execute(f"DELETE FROM telegram_transport WHERE namespace NOT IN ('inbox', {kept}) AND touched<?",
+                     (*KEPT, time.time()-90*86400))
         if namespace not in KEPT:
             conn.execute("DELETE FROM telegram_transport WHERE rowid IN (SELECT rowid FROM telegram_transport WHERE namespace=? ORDER BY touched DESC LIMIT -1 OFFSET 10000)", (namespace,))
 
@@ -48,6 +51,16 @@ def get(db, namespace, key, default=None, *, conn=None):
         row = conn.execute("SELECT value FROM telegram_transport WHERE namespace=? AND key=?",
                            (namespace, str(key))).fetchone()
     return json.loads(row[0]) if row else default
+
+
+def get_record(db, namespace, key, *, conn=None) -> dict | None:
+    """A stored record decoded once at the storage boundary: the dict, or None when it is missing, unreadable or of
+    another type (a damaged record is replaced by a fresh delivery, never read as one)."""
+    try:
+        value = get(db, namespace, key, conn=conn)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def admit(db, bot_id, update_id):
@@ -116,6 +129,71 @@ def review_matches(db, run_id, fingerprint, files):
         return False
 
 
+def reviewed_in_telegram(db, run_id) -> bool:
+    """True when a review of this run was delivered in Telegram (a card, its files or its pair were recorded)."""
+    try:
+        with db._conn() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM telegram_transport WHERE (namespace IN ('review-card', 'review-files') AND key LIKE ?) "
+                "OR (namespace IN ('review-assets', 'review-panel', 'review-messages') AND key=?) LIMIT 1",
+                (f"{run_id}:%", str(run_id))).fetchone()
+    except Exception:  # noqa: BLE001 - no transport table: this database never sent a card
+        return False
+    return row is not None
+
+
+CARD_GONE = "the record of the review card you approved is gone, so what posts cannot be checked against it"
+FILES_GONE = "the record of the files on the review card you approved is incomplete, so they cannot be checked"
+COPY_GONE = "the posting copy the review card showed is no longer recorded, so the post cannot be checked against it"
+NOT_APPROVED = "its review in Telegram is not approved"
+
+
+def publication_problem(db, run_id, *, require_approval: bool = False) -> str | None:
+    """Why this run may not post as the review you approved, or None: the one reader of the approval's proof for
+    every publisher boundary (the Reel, its Stories and carousel, their retries, Post now, the booking, the Short and
+    the Facebook finishing steps). Missing evidence is never permission: a run reviewed in Telegram needs its
+    approval, the card it was approved on, that card's complete file record and the copy the card showed, all
+    matching what is on disk now. Only an approval with an explicit origin and no card (the command line's
+    `review publish`, the auto-approve flag, on a run never delivered for review) is not bound."""
+    approval = db.get_approval(run_id) or {}
+    decision = approval.get("decision")
+    telegram = reviewed_in_telegram(db, run_id)
+    if decision != "approved":
+        # A manual action (the Short, the Facebook finishing, a retry) needs the approval itself; the scheduled
+        # paths are reached only from an approval, and a decision undone meanwhile is theirs to handle.
+        if require_approval and (telegram or decision):
+            return NOT_APPROVED + (f" ({decision})" if decision else "")
+        return None
+    origin = str(approval.get("decided_by") or "").partition(":")[0]
+    mid = approval.get("telegram_message_id")
+    if mid is None:
+        return CARD_GONE if origin == "telegram" else None
+    key = f"{run_id}:{mid}"
+    shown, files = get(db, "review-card", key), get(db, "review-files", key)
+    if not shown:
+        return CARD_GONE
+    if not isinstance(files, dict) or set(files) != set(REVIEW_FILES):
+        return FILES_GONE
+    try:
+        now = review_fingerprint(db, run_id)
+        current = review_files(db, run_id)
+    except Exception as e:  # noqa: BLE001 - a reviewed file missing or unreadable: held, with the reason
+        return f"a file of the review you approved can no longer be read ({e})"
+    if now != shown:
+        return "its video, cover, Stories, carousel or text changed after you approved the review"
+    changed = [name for name, digest in files.items() if current.get(name) != digest]
+    if changed:
+        return f"its {' and '.join(changed)} changed after you approved the review"
+    from .checkpoints import fingerprint
+    from .publishable import REVIEW_COPY
+    copy = get(db, REVIEW_COPY, run_id)
+    if (not isinstance(copy, dict) or copy.get("error") or not isinstance(copy.get("copy"), dict)
+            or copy.get("copy_digest") != fingerprint({k: v for k, v in copy.items()
+                                                       if k not in ("copy_digest", "release_digest")})):
+        return COPY_GONE
+    return None
+
+
 def card_matches(db, run_id, mid):
     key = f"{run_id}:{mid}"
     return review_matches(db, run_id, get(db, "review-card", key), get(db, "review-files", key))
@@ -141,11 +219,55 @@ class ReviewDelivery:
         assets = {}
         run_id = run["run_id"]
         fingerprint = review_fingerprint(db, run_id, assets=assets, run=run)
-        previous = get(db, "review-assets", run_id) or {}
-        if (video.resolve() == proxy and master != proxy and previous.get(proxy.name) == assets[proxy.name]
-                and previous.get(master.name) != assets[master.name]):
-            raise ValueError("The master changed. Rebuild its review video and resend it.")
+        if video.resolve() == proxy and master != proxy and not proxy_matches(master, proxy, assets):
+            raise ValueError("The review video was not made from this master. Rebuild it and resend the review.")
         return cls(fingerprint, review_files(db, run_id), assets)
+
+
+PROXY_RECORD = "review_proxy.provenance.json"   # beside the proxy: the master and proxy bytes it was made from
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024*1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def record_proxy(master: Path, proxy: Path) -> None:
+    """Written by the proxy's producer once it is made: the pair of digests a review checks before sending it."""
+    record = {"version": 1, "master": _sha256(master), "proxy": _sha256(proxy)}
+    (Path(proxy).parent / PROXY_RECORD).write_text(json.dumps(record), encoding="utf-8", newline=chr(10))
+
+
+def proxy_matches(master: Path, proxy: Path, assets: dict | None = None) -> bool:
+    """True only when the proxy's recorded pair names these exact master and proxy bytes."""
+    try:
+        record = json.loads((Path(proxy).parent / PROXY_RECORD).read_text(encoding="utf-8"))
+        hashes = assets or {}
+        return (isinstance(record, dict) and record.get("version") == 1
+                and record.get("master") == (hashes.get(Path(master).name) or _sha256(master))
+                and record.get("proxy") == (hashes.get(Path(proxy).name) or _sha256(proxy)))
+    except (OSError, ValueError):
+        return False
+
+
+def review_video(run: dict) -> Path:
+    """The video a review sends: the review proxy when its recorded pair proves it was made from this master, else
+    the proxy made again from the master, else the master itself (never a proxy of another cut)."""
+    master = Path(run["master_video_path"])
+    proxy = master.parent / "review_proxy.mp4"
+    if proxy.is_file() and proxy_matches(master, proxy):
+        return proxy
+    try:
+        from .video_composer import VideoComposer
+        VideoComposer.make_review_proxy(master, proxy)
+        if proxy_matches(master, proxy):
+            return proxy
+    except Exception:  # noqa: BLE001 - no encoder here: the master is sent, as it is the cut being reviewed
+        pass
+    return master
 
 
 def reviewed_upload(path: Path, expected: str):
@@ -180,11 +302,14 @@ def review_fingerprint(db, run_id, *, assets=None, run=None):
     if planned(root):
         paths.add(root / PLAN)
     else:
+        # Both copies the publisher sends (publisher: Facebook takes carousel_fb/<the same name>), by relative path.
         paths.update((root / "carousel").glob("carousel_slide_*.jpg"))
+        paths.update((root / "carousel_fb").glob("carousel_slide_*.jpg"))
     for path in sorted(paths):
         if not path.is_file() or not path.resolve().is_relative_to(root):
             raise ValueError("A review artifact is missing or outside the run folder")
-        digest.update(path.name.encode())
+        named = path.parent.name == "carousel_fb"
+        digest.update((path.resolve().relative_to(root).as_posix() if named else path.name).encode())
         asset = hashlib.sha256() if assets is not None else None
         with path.open("rb") as stream:
             for chunk in iter(lambda: stream.read(1024*1024), b""):

@@ -276,6 +276,9 @@ def test_an_edit_resends_the_review_copy_not_the_master(db, tmp_path, monkeypatc
     from main import PipelineCoordinator
     root = ready_review(db, tmp_path)
     (root / "review_proxy.mp4").write_bytes(b"small")
+    if (root / "master.mp4").is_file():   # the producer's record that this proxy is of the master
+        from src.telegram_state import record_proxy
+        record_proxy(root / "master.mp4", root / "review_proxy.mp4")
     sent = []
     coordinator = PipelineCoordinator.__new__(PipelineCoordinator)
     coordinator.db = db
@@ -295,6 +298,9 @@ def test_an_edited_caption_keeps_its_credits(db, tmp_path, monkeypatch):
     from src.credits import SHARE_ALIKE_NOTICE
     root = ready_review(db, tmp_path)
     (root / "review_proxy.mp4").write_bytes(b"small")
+    if (root / "master.mp4").is_file():   # the producer's record that this proxy is of the master
+        from src.telegram_state import record_proxy
+        record_proxy(root / "master.mp4", root / "review_proxy.mp4")
     credits = ["🎵 Music: “Theme” by Someone (CC BY 4.0)", SHARE_ALIKE_NOTICE, "📷 Someone | File:Room.jpg | CC BY 4.0"]
     run = db.get_run("review")
     db.update_run("review", run["status"], script_payload={**run["script_payload"],
@@ -429,6 +435,9 @@ def test_an_edited_caption_keeps_its_hashtags_and_ignores_spacing(db, tmp_path, 
     from main import PipelineCoordinator
     root = ready_review(db, tmp_path)
     (root / "review_proxy.mp4").write_bytes(b"small")
+    if (root / "master.mp4").is_file():   # the producer's record that this proxy is of the master
+        from src.telegram_state import record_proxy
+        record_proxy(root / "master.mp4", root / "review_proxy.mp4")
     run = db.get_run("review")
     original = "Old wording.\n\n#AmberRoom #LostTreasures\n\n📷 Someone | File:Room.jpg | CC BY 4.0"
     db.update_run("review", run["status"], script_payload={**run["script_payload"], "caption": original})

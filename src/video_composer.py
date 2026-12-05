@@ -9274,6 +9274,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(proxy_path),
         ])
         log.info("Review proxy: %s (%.1f MB)", proxy_path.name, os.path.getsize(proxy_path) / (1024 * 1024))
+        from .telegram_state import record_proxy
+        record_proxy(master_mp4, proxy_path)   # the master it was made from, so a review never shows another cut
         return proxy_path
 
 

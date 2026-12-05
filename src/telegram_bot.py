@@ -150,8 +150,20 @@ _POOL = requests.adapters.HTTPAdapter(pool_connections=2, pool_maxsize=16)
 CONNECT_TIMEOUT = 6  # a stalled connect fails fast (edits retry) instead of waiting out the OS timeout
 
 
-class TelegramMediaEditUncertain(RuntimeError):
+class TelegramEditUncertain(RuntimeError):
+    """Telegram may have applied an edit before its reply was lost: an attempt was interrupted after it was sent,
+    so a later refusal (a 429, a 400) or no answer at all does not say the message is as it was."""
+
+
+class TelegramMediaEditUncertain(TelegramEditUncertain):
     """Telegram may have changed the displayed media before its reply was lost."""
+
+
+CHANGED_REVIEW_TEXT = "This review changed. Open its current card."   # as review_panel.CHANGED_REVIEW
+
+
+class _Retry(Exception):
+    """_api: try the request again (flood control asked the bot to wait, and it did)."""
 
 
 class TelegramRateLimited(RuntimeError):
@@ -259,7 +271,7 @@ def _v2_review_keyboard(key: str, blocked: bool, revision: int) -> dict[str, Any
     cut = f"{key}:{revision:x}"
     return {"inline_keyboard": [
         ([] if blocked else [{"text": "🚀 Approve & post", "style": "success", "callback_data": f"approve:{cut}"}])
-        + [{"text": "✏️ Edit text", "style": "primary", "callback_data": f"edit:{key}"}],
+        + [{"text": "✏️ Edit text", "style": "primary", "callback_data": f"edit:{cut}"}],
         [{"text": "♻️ Redo with a note", "style": "primary", "callback_data": f"regen:{cut}"},
          {"text": "❌ Reject", "style": "danger", "callback_data": f"reject:{cut}"}],
     ]}
@@ -2035,57 +2047,80 @@ class TelegramApprovalBot:
                 streams.append((stream, stream.tell()))
             elif not isinstance(stream, (bytes, str)):
                 retry_edit = False
+        edit = method.startswith("editMessage")
+        uncertain = TelegramMediaEditUncertain if method == "editMessageMedia" else TelegramEditUncertain
+        ambiguous = False   # an earlier attempt of this edit may have been applied: no later answer undoes that
         for attempt in range(3):
             try:
                 resp = _post(f"{self.base_url}/{method}", timeout=timeout, **kwargs)
             except requests.RequestException as e:  # its message carries the URL, and so the token
-                if retry_edit and attempt < 2 and isinstance(e, (requests.ConnectionError, requests.Timeout)):
+                interrupted = isinstance(e, (requests.ConnectionError, requests.Timeout))
+                if retry_edit and attempt < 2 and interrupted:
+                    ambiguous = True
                     for stream, position in streams:
                         stream.seek(position)
                     log.info("Telegram %s connection interrupted; retrying the existing message edit.", method)
                     time.sleep(0.5 * (attempt + 1))
                     continue
-                error = TelegramMediaEditUncertain if method == "editMessageMedia" else RuntimeError
+                error = uncertain if edit and (interrupted or ambiguous) else RuntimeError
                 raise error(f"Telegram {method} failed: {_MASKER.mask(str(e))}") from None
-            data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
-            retry_after = (data.get("parameters") or {}).get("retry_after")
-            if method == "editMessageText" and resp.status_code == 429 and retry_after:
-                # A text edit is not waited for here: edit_message_text holds that message's edits for the time
-                # Telegram gave and then sends the latest content once. Waiting and retrying in place blocked the
-                # run for 16 s an edit and was refused again (production 2026-10-26: 25 refusals in 40 minutes).
-                raise TelegramRateLimited(method, retry_after, str(data.get("description", "")))
-            # Flood control (HTTP 429): wait as told, briefly, then retry. Uploads are not resent (their
-            # file handles are consumed), and a long wait is left to the caller.
-            if method != "answerCallbackQuery" and resp.status_code == 429 and retry_after and retry_after <= 30 and attempt < 2 and "files" not in kwargs:
-                log.info("Telegram %s rate-limited; retrying in %ss.", method, retry_after)
-                from . import slowdown
-                slowdown.note("Telegram is rate-limiting the bot, waiting")
-                time.sleep(float(retry_after))
+            try:
+                return self._api_answer(method, resp, kwargs, attempt)
+            except _Retry:
                 continue
-            if method.startswith("editMessage") and "message is not modified" in str(data.get("description", "")):
-                return data.get("result") or {"message_not_modified": True}
-            if not resp.ok or not data.get("ok"):
-                error = TelegramMediaEditUncertain if method == "editMessageMedia" and resp.status_code >= 500 else RuntimeError
-                raise error(f"Telegram {method} failed: HTTP {resp.status_code} {data.get('description', '')}")
-            result = data["result"]
-            if method in {"sendMessage", "sendPhoto", "sendAudio", "sendVideo", "sendMediaGroup"}:
-                from .telegram_state import put
-                payload = kwargs.get("data") or kwargs.get("json") or {}
-                caption = html.unescape(re.sub(r"<[^>]+>", "", str(payload.get("text") or payload.get("caption") or "")))
-                named = re.search(r"\brun_[\w]+", caption)
-                run_id = named[0] if named and self.db.get_run(named[0]) else None
-                for message in result if isinstance(result, list) else [result]:
-                    if isinstance(message, dict) and message.get("message_id"):
-                        put(self.db, "outbound", f"{self.chat_id}:{message['message_id']}", message['message_id'])
-                        if run_id:
-                            put(self.db, "message-run", f"{self.chat_id}:{message['message_id']}", run_id)
-            if method in {"sendMessage", "sendPhoto", "sendAudio", "sendVideo", "sendMediaGroup", "editMessageMedia"}:
-                # Each card's kind, so a later edit uses the method its message takes (_record_kind).
-                for message in result if isinstance(result, list) else [result]:
-                    if isinstance(message, dict) and type(message.get("message_id")) is int:
-                        self._record_kind(message["message_id"], media=method != "sendMessage")
-            return result
+            except TelegramRateLimited:
+                if ambiguous:
+                    raise uncertain(f"Telegram {method} failed after an interrupted attempt: rate-limited") from None
+                raise
+            except RuntimeError as e:
+                if ambiguous and edit and not isinstance(e, TelegramEditUncertain):
+                    raise uncertain(f"{e} (after an interrupted attempt)") from None
+                raise
+        if ambiguous:
+            raise uncertain(f"Telegram {method} failed after an interrupted attempt: still rate-limited")
         raise RuntimeError(f"Telegram {method} failed: still rate-limited")
+
+    def _api_answer(self, method: str, resp, kwargs: dict, attempt: int):
+        """One answer of _api's loop: the result, _Retry to try again, or the error."""
+        data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        retry_after = (data.get("parameters") or {}).get("retry_after")
+        if method == "editMessageText" and resp.status_code == 429 and retry_after:
+            # A text edit is not waited for here: edit_message_text holds that message's edits for the time
+            # Telegram gave and then sends the latest content once. Waiting and retrying in place blocked the
+            # run for 16 s an edit and was refused again (production 2026-10-26: 25 refusals in 40 minutes).
+            raise TelegramRateLimited(method, retry_after, str(data.get("description", "")))
+        # Flood control (HTTP 429): wait as told, briefly, then retry. Uploads are not resent (their
+        # file handles are consumed), and a long wait is left to the caller.
+        if method != "answerCallbackQuery" and resp.status_code == 429 and retry_after and retry_after <= 30 and attempt < 2 and "files" not in kwargs:
+            log.info("Telegram %s rate-limited; retrying in %ss.", method, retry_after)
+            from . import slowdown
+            slowdown.note("Telegram is rate-limiting the bot, waiting")
+            time.sleep(float(retry_after))
+            raise _Retry()
+        if method.startswith("editMessage") and "message is not modified" in str(data.get("description", "")):
+            return data.get("result") or {"message_not_modified": True}
+        if not resp.ok or not data.get("ok"):
+            uncertain = TelegramMediaEditUncertain if method == "editMessageMedia" else TelegramEditUncertain
+            error = uncertain if method.startswith("editMessage") and resp.status_code >= 500 else RuntimeError
+            raise error(f"Telegram {method} failed: HTTP {resp.status_code} {data.get('description', '')}")
+        result = data["result"]
+        if method in {"sendMessage", "sendPhoto", "sendAudio", "sendVideo", "sendMediaGroup"}:
+            from .telegram_state import put
+            payload = kwargs.get("data") or kwargs.get("json") or {}
+            caption = html.unescape(re.sub(r"<[^>]+>", "", str(payload.get("text") or payload.get("caption") or "")))
+            named = re.search(r"\brun_[\w]+", caption)
+            run_id = named[0] if named and self.db.get_run(named[0]) else None
+            for message in result if isinstance(result, list) else [result]:
+                if isinstance(message, dict) and message.get("message_id"):
+                    put(self.db, "outbound", f"{self.chat_id}:{message['message_id']}", message['message_id'])
+                    if run_id:
+                        put(self.db, "message-run", f"{self.chat_id}:{message['message_id']}", run_id)
+        if method in {"sendMessage", "sendPhoto", "sendAudio", "sendVideo", "sendMediaGroup", "editMessageMedia"}:
+            # Each card's kind, so a later edit uses the method its message takes (_record_kind).
+            for message in result if isinstance(result, list) else [result]:
+                if isinstance(message, dict) and type(message.get("message_id")) is int:
+                    self._record_kind(message["message_id"], media=method != "sendMessage")
+        return result
 
     @staticmethod
     def release_lines(report: Optional[Dict[str, Any]], cap: Optional[int] = None) -> str:
@@ -3601,7 +3636,7 @@ class TelegramApprovalBot:
             undo_kb = _v2_undo_keyboard(self.db.run_key(run_id), revision, decision, until)
             # What happens, and when: the worker acts only once the Undo window has passed (UI-02). Plain text.
             from . import publishable
-            posting = (publishable.load_record(self.db, run_id) or {}).get("posting")
+            posting = publishable.shown_record(self.db, run_id).get("posting")
             then = show_time(until, "%H:%M %Z") if until else ""   # with its zone, as the slot line and reminder
             stamp_caption = (f"✅ Approved by {name} · " + (
                 "release check and publishing under way" if not until else
@@ -3644,8 +3679,8 @@ class TelegramApprovalBot:
         run = self.db.get_run(run_id) if hasattr(self.db, "get_run") else None
         if run and run.get("script_payload"):
             # With the gate's report, as on the card that was tapped (it said "Release gate: not run yet")
-            from .publishable import load_record
-            shown = load_record(self.db, run_id)   # what the tapped card showed would be posted
+            from .publishable import shown_record
+            shown = shown_record(self.db, run_id)   # what the tapped card showed would be posted
             updated_text = self.format_card_text({**run["script_payload"], **({"_publish_copy": shown} if shown else {})},
                                                  run_id, release=self._release_report(run),
                                                  reserve=_tg_len(badge)) + badge   # the badge fits: never paged
@@ -3989,9 +4024,9 @@ class TelegramApprovalBot:
 
     def redeliver_review(self, run: dict[str, Any]) -> int | None:
         """The review copy sent again (as a Resend does), into the review panel."""
+        from .telegram_state import review_video
         root = Path(run["master_video_path"]).parent
-        proxy = root / "review_proxy.mp4"
-        video = proxy if proxy.is_file() else Path(run["master_video_path"])
+        video = review_video(run)   # the proxy only when it is proven to be of this master
         cover = Path(run.get("thumbnail_cover_path") or root / "thumbnail_cover.jpg")
         return self.send_approval_request(video, cover, run.get("script_payload") or {}, run["run_id"])
 
@@ -5938,6 +5973,17 @@ class TelegramApprovalBot:
                     self.send_chat_action("typing")  # the native "typing…" while the screen is built
                     panel = [self, msg_id, is_media, False]
                     token = _PANEL.set(panel) if msg_id and action in PANEL_ACTIONS else None
+                    if action == "edit" and ":" in target:
+                        # A V2 card's Edit names its own delivery: only that card, at that revision, opens the form
+                        # for it (an old card's Edit opened the replacement's form: TG G1 review, S1-9)
+                        ref, _, cut = target.partition(":")
+                        approval = self.db.get_approval(self.db.resolve_run(ref)) or {}
+                        if (approval.get("revision") is None or f"{approval['revision']:x}" != cut
+                                or approval.get("telegram_message_id") != msg_id
+                                or approval.get("decision") != "pending"):
+                            self._answer_callback(cq['id'], CHANGED_REVIEW_TEXT)
+                            return
+                        target = f"{ref}@{approval['revision']}"
                     try:
                         reply = command_handler(action, f"{target} {cq['from']['id']}" if action == "edit" else target)
                     finally:

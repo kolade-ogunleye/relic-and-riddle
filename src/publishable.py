@@ -369,16 +369,36 @@ def save_record(db: Any, run_id: str, record: dict[str, Any], *, release=None, c
 
 
 def load_record(db: Any, run_id: str) -> dict[str, Any] | None:
-    """The card's record, or None when no card was sent for the run (the command line, no Telegram)."""
+    """The card's record, or None when no card was sent for the run (the command line, no Telegram). A run that was
+    reviewed in Telegram always has one to be checked against: when it is gone or unreadable, this raises, so a
+    missing record is never read as "no card, nothing to match" (TG G1 review)."""
     if not hasattr(db, "_conn"):
         return None
-    from .telegram_state import get
+    from .telegram_state import get, reviewed_in_telegram
     try:
-        return get(db, REVIEW_COPY, run_id)
+        record = get(db, REVIEW_COPY, run_id)
     except sqlite3.OperationalError as e:  # no transport table: this database never sent a card
         if "no such table" in str(e):
             return None
         raise
+    except ValueError:
+        record = "unreadable"
+    if record is None and not reviewed_in_telegram(db, run_id):
+        return None
+    if not isinstance(record, dict):
+        raise ValueError("Not posted: the posting copy the review card showed is no longer recorded; resend the "
+                         "card and review it again.")
+    return record
+
+
+def shown_record(db: Any, run_id: str) -> dict[str, Any]:
+    """The card's record for display and timers (Undo, the posting line): {} when there is none or it cannot be read.
+    It never authorizes anything; a post is checked with load_record."""
+    try:
+        record = load_record(db, run_id)
+    except (ValueError, sqlite3.Error):
+        return {}
+    return record if isinstance(record, dict) else {}
 
 
 def checked_review_copy(db, run: dict, record: dict | None) -> dict:

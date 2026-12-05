@@ -451,6 +451,10 @@ def test_one_passing_place_word_does_not_take_the_map(tmp_path) -> None:
     placed = [*drones[:2], {"heading": "THE PAMPA", "body": "Located on a dry plateau near the coast of Peru."},
               *drones[3:]]
     assert carousel_diagram(tmp_path / "b", placed, [poster]) == (2, poster)
+    plural = [*drones[:2], {"heading": "TWO COUNTRIES", "body": "Lines run over the borders of the coasts."},
+              *drones[3:]]
+    assert carousel_diagram(tmp_path / "p", plural, [poster]) == (2, poster)     # plurals are their words
+    assert multi_format._singular("countries", multi_format._DIAGRAM_WORDS["map"]) == "country"
     # a record kept under the older rule is decided again
     import json
     rec = tmp_path / "a" / multi_format.CAROUSEL_DIAGRAM
@@ -577,22 +581,3 @@ def test_the_share_line_does_not_end_a_line_on_an_article(tmp_path) -> None:
     lines = [p.text for p in lay.plates["share"]]
     assert " ".join(lines) == share and not any(multi_format.dangles(x) for x in lines[:-1]), lines
     assert not lay.problems()
-
-
-def test_the_masthead_never_dims_the_maps_place_on_either_copy(tmp_path) -> None:
-    """FX-MAPPHOTO F09: on Instagram the masthead's top-edge scrim (300 design px) dimmed Richat slide 2's place plate
-    and pin ((194, 191, 185) ink against Facebook's (253, 250, 242)). A map slide's masthead stands on the ink header
-    band, which ends above the place; the place is cut and drawn the same on both copies."""
-    poster = _labelled_map(tmp_path / "graphics")
-    card = {"heading": "IMPACT THEORY DISPROVED",
-            "body": "Initially considered an impact crater, the theory was disproved in 1969."}
-    ig, lay_ig = M()._render_carousel_slide("diagram", poster, poster, card, 2, 7, {}, "", False, subject="S")
-    fb, lay_fb = M()._render_carousel_slide("diagram", poster, poster, card, 2, 7, {}, "", True, subject="S")
-    g = lay_ig.meta["masthead_ground"]
-    assert g["band"] and "locator map" in g["why"] and lay_ig.meta["masthead"]["shown"]   # forced on any ground
-    place = next(lb["box"] for lb in lay_ig.meta["diagram"]["labels"] if lb["place"])
-    assert g["band_bottom"] + M._px(CW)(M.MASTHEAD_BAND_FADE) <= place[1]
-    assert lay_ig.meta["diagram"]["top_px"] == lay_fb.meta["diagram"]["top_px"]        # one cut for both copies
-    x0, y0, x1, y1 = place
-    a, b = (np.asarray(im.convert("RGB"), np.int16)[y0:y1 + 60, x0:x1] for im in (ig, fb))
-    assert np.abs(a - b).max() <= 2                                                     # same ink, no scrim on it

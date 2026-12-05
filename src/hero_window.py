@@ -242,8 +242,11 @@ def photo_text(im: Image.Image, small: np.ndarray | None = None, scale: float = 
 # windows, roof tiles or a crowd inside the picture were the false hits without it). Not a mark: a run of glyphs all
 # one width (TEXT_WIDTH_CV), a corner holding more than MARK_RUNS_MAX runs (a page, an engraving's hatching), and any
 # text in a picture whose text reaches its middle (photo_text's rule: a document, a map or a panel, the text is its
-# subject). Measured on the 545 pool photographs (docs/reviews/FX-MAPPHOTO-2026-12-04/README.md). Generic: no provider
-# or topic list.
+# subject). Round 2 (review): a run nearer the picture's frame than MARK_FRAME_MIN of its glyph height is content
+# running off the frame (roof tiles, pickets, leaf litter, grass, a mirror frame), and a run whose glyph contrast is
+# under MARK_CONTRAST_MIN is texture (paper grain cut a trepan crown); only the file's own corners are examined (the
+# first clean() pass), so the mark cut per edge is at most MARK_CUT_MAX of the original. Measured on the 545 pool
+# photographs (docs/reviews/FX-MAPPHOTO-2026-12-04/README.md). Generic: no provider or topic list.
 MARK_BAND = 0.12           # of the height: the corner's depth
 MARK_SIDE = 0.40           # of the width: the corner's breadth
 MARK_ANALYSIS = 4000       # px: the corner's longer side analysed at most at this (glyph strokes stay apart)
@@ -254,6 +257,9 @@ MARK_CAP_MIN = 0.006       # of the picture's height
 MARK_CAP_MAX = 0.05
 MARK_CUT_MAX = 0.15        # beat_images.TEXT_CROP_MAX: the most of a side a band may take
 MARK_EDGE = 0.08           # of the side: a mark's run starts this near its corner's two edges, or it is no mark
+MARK_FRAME_MIN = 0.25     # x the run's median glyph height: a run nearer the frame than this is clipped content
+MARK_CONTRAST_MIN = 60     # levels: a mark is printed ink (measured: paper grain 45.5, an in-scene sign 73 but clipped,
+                           # the faintest true mark, Greek fire 01's manuscript line, 73.0; Richat 05's logo 126)
 MARK_RUNS_MAX = 3          # more baseline runs than this in one corner and polarity: a page or hatching, not a mark
 
 
@@ -285,6 +291,17 @@ def _baseline_runs(blobs: np.ndarray) -> list[list[int]]:
     return runs
 
 
+def _run_contrast(ink: np.ndarray, lab: np.ndarray, ids: np.ndarray, r: np.ndarray) -> float:
+    """The run's glyph contrast: the mean level of its box's other pixels minus its glyphs' (`ink`: glyphs dark)."""
+    bx0, by0 = int(r[:, 0].min()), int(r[:, 1].min())
+    bx1, by1 = int((r[:, 0] + r[:, 2]).max()), int((r[:, 1] + r[:, 3]).max())
+    sub, labs = ink[by0:by1, bx0:bx1].astype(np.float32), lab[by0:by1, bx0:bx1]
+    glyph = np.isin(labs, ids)
+    if not glyph.any() or glyph.all():
+        return 0.0
+    return float(sub[~glyph].mean() - sub[glyph].mean())
+
+
 def corner_marks(im: Image.Image, small: np.ndarray | None = None, scale: float = 1.0) -> list[Band]:
     """Burned-in marks (a provider's logotype, a credit line) in the picture's corners, one forbidden row band per
     edge that holds one (see the rule above)."""
@@ -308,7 +325,7 @@ def corner_marks(im: Image.Image, small: np.ndarray | None = None, scale: float 
             block = int(max(15, 8 * round(lo))) | 1
             for ink in (g, 255 - g):     # dark glyphs, then light ones (each at least 18 under/over its local mean)
                 bw = cv2.adaptiveThreshold(ink, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, block, 18)
-                _n, _lab, st, _c = cv2.connectedComponentsWithStats(bw, connectivity=8)
+                _n, lab, st, _c = cv2.connectedComponentsWithStats(bw, connectivity=8)
                 st = st[1:].astype(np.float64)
                 if not len(st):
                     continue
@@ -316,6 +333,7 @@ def corner_marks(im: Image.Image, small: np.ndarray | None = None, scale: float 
                 fill = area / np.maximum(1.0, bwid * bht)
                 keep = ((bht >= lo) & (bht <= hi) & (bwid <= 1.6 * bht) & (bwid >= 0.12 * bht)
                         & (fill >= 0.12) & (fill <= 0.85))
+                ids = np.flatnonzero(keep) + 1      # the kept blobs' labels in `lab`
                 blobs = st[keep][:, :4]
                 runs = [r for r in _baseline_runs(blobs)
                         if blobs[r, 2].std() / max(1e-9, blobs[r, 2].mean()) >= TEXT_WIDTH_CV]   # never all one width
@@ -327,8 +345,13 @@ def corner_marks(im: Image.Image, small: np.ndarray | None = None, scale: float 
                     y1 = box[1] + (r[:, 1] + r[:, 3]).max() / k
                     x0 = box[0] + r[:, 0].min() / k
                     x1 = box[0] + (r[:, 0] + r[:, 2]).max() / k
-                    if (x0 if left else w - x1) > MARK_EDGE * w or (y0 if top else h - y1) > MARK_EDGE * h:
+                    side_gap, edge_gap = (x0 if left else w - x1), (y0 if top else h - y1)
+                    if side_gap > MARK_EDGE * w or edge_gap > MARK_EDGE * h:
                         continue                # set into the picture, not over its corner
+                    if min(side_gap, edge_gap) < MARK_FRAME_MIN * float(np.median(r[:, 3])) / k:
+                        continue                # clipped by the frame: picture content running off it, no mark
+                    if _run_contrast(ink, lab, ids[run], r) < MARK_CONTRAST_MIN:
+                        continue                # not printed ink: texture or paper grain
                     pad = TEXT_MARGIN * (y1 - y0)
                     if top:
                         cut = int(np.ceil(y1 + pad))
@@ -397,14 +420,32 @@ def clean_box(im: Image.Image, bands: list[Band] | None = None) -> tuple[int, in
 CLEAN_PASSES = 3        # a region cut once is examined again (a framed picture: its foot first, then its top)
 
 
+CLEAN_MEMO_MAX = 32     # pictures whose clean region is kept (by their pixels): a run cleans one photo per surface
+_clean_memo: dict[tuple, tuple[tuple[int, int, int, int], list[Band]]] = {}
+
+
+def _clean_key(im: Image.Image) -> tuple:
+    """The memo key of `im`: a digest of its pixels, its size and mode, and the detectors in force."""
+    import hashlib
+    digest = hashlib.blake2b(im.tobytes(), digest_size=16).hexdigest()
+    return (digest, im.size, im.mode, tuple((getattr(d, "__name__", ""), id(d)) for d in DETECTORS))
+
+
 def clean(im: Image.Image) -> tuple[Image.Image, tuple[int, int, int, int], list[Band]]:
     """(`im` cropped to its clean region, that box in `im`'s px, the bands found). The region is examined again
     after each cut (at most CLEAN_PASSES times): a band that spans most of a framed picture's panel but not of the
-    whole file shows only once the frame around it is gone."""
+    whole file shows only once the frame around it is gone. corner_marks looks at the file's own corners only (the
+    first pass), so its cut per edge stays within MARK_CUT_MAX of the original. The result is kept per picture
+    (CLEAN_MEMO_MAX, keyed by its pixels and the detectors in force): every surface cleans the same hero."""
+    key = _clean_key(im)
+    hit = _clean_memo.get(key)
+    if hit is not None:
+        box, found = hit
+        return (im.crop(box) if box != (0, 0) + im.size else im), box, list(found)
     x, y = 0, 0
     cur, found = im, []
-    for _ in range(CLEAN_PASSES):
-        bands = forbidden(cur)
+    for n in range(CLEAN_PASSES):
+        bands = forbidden(cur, None if n == 0 else [d for d in DETECTORS if d is not corner_marks])
         box = clean_box(cur, bands)
         if box == (0, 0) + cur.size:
             break
@@ -414,6 +455,9 @@ def clean(im: Image.Image) -> tuple[Image.Image, tuple[int, int, int, int], list
     box = (x, y, x + cur.size[0], y + cur.size[1])
     if found:
         log.info("Hero window: %s cut away; the clean region is %s of %s.", found, box, im.size)
+    if len(_clean_memo) >= CLEAN_MEMO_MAX:
+        _clean_memo.pop(next(iter(_clean_memo)))
+    _clean_memo[key] = (box, list(found))
     return cur, box, found
 
 

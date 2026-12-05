@@ -24,13 +24,24 @@ Measured on the 545 pool photographs of the dev checkout (`assets/*/*_commons.jp
 | first cut (baseline runs anywhere in a corner) | 64 | most were text, many were documents and hatching |
 | + document guard, width CV, at most 3 runs per corner | 48 | rows of windows, roof tiles, crowds still hit |
 | + the run starts within 8 % of both corner edges | 15 | the Copernicus marks on Richat 01/02 still missed (light glyphs) |
-| + light glyphs thresholded on the inverted image (final) | 19 | |
+| + light glyphs thresholded on the inverted image (round 1) | 19 | |
+| round 2: + frame gap >= 0.25 x glyph height (M1), glyph contrast >= 60 (M2) | 11 | 0 content hits |
 
-Final 19: 14 are printed marks or captions over an edge (Richat 01, 02, 05 provider logos; Richat 17 USGS header;
-Trepanation 01, 02, 07, 12 page headers and captions; Greek fire 01 manuscript line; Hal Saflieni 11-13 plan titles;
-Tunguska 11 axis figures). 5 are false hits on picture content: Amber 15 (top 14.8 %), Wieliczka 20 (top 8.2 %),
-Aswan 14 (top 4.3 %), Gol Gumbaz 01 (bottom 2.3 %), Gorgan 17 (bottom 3.3 %): 0.9 % of the pool, each costing an edge
-band of at most MARK_CUT_MAX (15 %), the photograph kept.
+Round 1's 19 (corrected by the review, which looked at every triggering run): 12 printed marks or captions, 7 content
+hits: Amber 15 (mirror frame, top 14.8 %), Wieliczka 20 (roof tiles), Aswan 14 (fence pickets), Gol Gumbaz 01 (leaf
+litter), Gorgan 17 (grass), Odessa 19 (an in-scene sign, not a burned-in mark) and Trepanation 01's BOTTOM band (paper
+grain, light polarity; its cut ran through the trepan crown, the one subject loss). The cap was also per clean()
+pass, not per picture: Odessa 19 lost 0-199 then 199-448, Wieliczka 20 got a second band on its new foot.
+
+Round 2: a run nearer the frame than MARK_FRAME_MIN (0.25) of its median glyph height is content running off the
+frame (all six edge hits measured 0.00; true marks 0.70-5.77); a run whose glyph contrast is under MARK_CONTRAST_MIN
+(60 levels) is texture (paper grain 45.5; the faintest true mark, Greek fire 01, 73.0); corner_marks runs on the
+file's own corners only (clean()'s first pass), so the mark cut per edge stays within MARK_CUT_MAX of the original.
+Pool result, 11 photos, all printed marks or captions over an edge: Richat 01, 02, 05 (provider logos), Richat 17
+(USGS header), Greek fire 01 (manuscript line), Trepanation 01 (top page head only: the crown is kept), 07, 12, Hal
+Saflieni 11-13 (plan titles; 12 and 13's clean boxes equal base). 0 content hits.
+hero_window.clean() is now kept per picture (keyed by its pixels and the detectors in force, CLEAN_MEMO_MAX 32), so
+every surface cleaning the same hero pays the detectors once.
 
 Evidence: `S8_richat_reel_cover_before_after.jpg`, `S8_richat_grid_tile_before_after.jpg` (the logo gone; the clean
 region of 05 ends at row 4940 of 5190).
@@ -48,21 +59,21 @@ Measured (columns of the tile at least 70 % INK, left half / right half): Amber 
 0/0, Richat 48/48 -> 48/48 (its contained landscape photo; the cover's own layout, unchanged).
 Evidence: `S9_amber_grid_tile_before_after.jpg`, `S9_wieliczka_grid_tile_before_after.jpg`.
 
-## F09: the Instagram masthead dimmed the locator map's place
+## F09: reverted (round 2)
 
-Cause: the masthead's top-edge scrim (masthead.draw, reach baseline + 300 design px) ran over the map's place plate
-and pin on the Instagram copy only (Facebook interior slides draw no masthead).
+The first F09 build (masthead forced onto the INK band, larger head room, downward placement, a fallback that raised
+the foot over seam-crossing labels) was rejected in review: it cut the subject country at both ends and ghosted
+SENEGAL and MALI under the foot on both copies. It is reverted.
 
-Fix: a locator-map slide's masthead always stands on the INK header band (`MASTHEAD_BAND`), never on the scrim; the
-map slide's head room is that band's bottom plus its fade plus MAP_GAP for the post's masthead form, the same on both
-copies; when no lift clears it the map may sit lower (MAP_DROP_MAX); the fallback cut (no cut clears) still applies the
-foot's label rule, so no name is drawn half into the fade.
+Round 2 redo, to the review's spec (F1 names under the foot withheld from their glyph masks, never ghosted; F2 the
+foot fixed at the stack's clearance and the subject country whole above the fade where a cut allows; F3 Instagram's
+place clears the scrim's reach, else the masthead stands on the INK band; Facebook keeps its own head room), drawn on
+Richat slide 2 through the board runner (production's deck entry): no cut cleared the labels on either tree (both
+fall back). Against base: Instagram's plate ink 204 -> 255 (gain), but the band took the map's top (Mauritania's north
+cut) and SENEGAL, legible above the fade at base, was withheld; Facebook gained nothing and lost SENEGAL too. Not a
+clear improvement on both copies, so the redo was NOT landed; F09 stays at base. The attempt's diff and renders are
+kept in the builder's scratch (named in the hand-back), not in the tree.
 
-Measured on Richat slide 2 (run 1793272675, production's deck entry): brightest pixel of the place plate's ink,
-Instagram 204/203/199 -> 255/255/255, Facebook 255/255/255 both (the copies now match). SENEGAL no longer sits on the
-fade's seam: with the map at its resting cut, it and MALI lie under the full ink foot (0.94), where they still show as
-faint ghosts; the edge islets on the left are untouched (graphics-level, open). Evidence:
-`F09_richat_slide02_ig_before_after.jpg`, `F09_richat_slide02_fb_before_after.jpg`.
 
 ## S10: the locator map on a slide whose copy is not about place
 

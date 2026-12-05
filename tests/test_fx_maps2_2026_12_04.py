@@ -179,3 +179,12 @@ def test_the_clearance_move_never_changes_a_stop_names_size():
     # a qualifying place at the same size still wins, after a smaller one earlier in the order
     place = _place([34, 31, 34], [False, True, True])
     assert graphics.route_clearance_move(place, 0, np.asarray([True, True, True]), box) == 2
+
+
+def test_a_routes_names_take_the_next_size_step_together():
+    # round 6 (lander ruling: one size across a route's stops; a plate 2.2 px from the arc is a legibility fault):
+    # the step all the stops' names take is the one below the largest of their sizes, none at the ladder's foot
+    steps = [34, 32, 30, 28]
+    assert graphics.route_uniform_step(steps, [34, 34]) == 32
+    assert graphics.route_uniform_step(steps, [32, 34]) == 32
+    assert graphics.route_uniform_step(steps, [28, 28]) is None

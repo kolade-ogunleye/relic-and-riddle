@@ -15822,6 +15822,13 @@ def route_names_clear(cands, reach: Sequence[float], stops: list[Box], legs: lis
     return boxes_clear(cands, stops, margin) & boxes_clear(cands + grow, legs, margin)
 
 
+def route_uniform_step(steps: Sequence[int], sizes: Sequence[int]) -> int | None:
+    """FX-MAPS2 round 6 (lander ruling: a route's stop names share one size): the one size step below the largest
+    of the route's stop names' `sizes` that every stop's name takes together, or None at the ladder's foot."""
+    cur = max(sizes, default=0)
+    return next((px for px in steps if px < cur), None)
+
+
 def route_clearance_move(place: dict[str, Any], i: int, cand, boxes: list[Box]) -> int:
     """FX-MAPS2 round 4 (review F07) and round 5 (review R4-1, lander ruling): the place a stop's chosen name
     (`place`'s candidate `i`) moves to so its held plate clears the legs by its whole reach: the first candidate in
@@ -16122,7 +16129,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
                if min((math.dist(q, q2) for j, q2 in enumerate(pts) if j != k), default=1e9) < ROUTE_CLUSTER_PX}
 
     def name_places(k: int, x: float, y: float, label: str, further: bool = False,
-                    last: bool = False) -> dict[str, Any]:
+                    last: bool = False, only_px: int | None = None) -> dict[str, Any]:
         """A stop's name's places in order of preference, each inside the box and clear of the stops and legs,
         found on geometry alone (ink_box: round 4 review 5, 2026-11-02, every candidate was planned and its
         contrast solved, which doubled the render and crashed on a place off the frame's top): {"specs": per place
@@ -16148,7 +16155,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
         wide = [(label_w * f_, ml, 2) for f_ in (1.4, 1.8) for ml in (1, 2, 3)] if len(label.split()) > 1 else []
         fine = 2 if last else 1                   # review 9: the last pass steps half as far between places
         settings = []
-        for px in name_steps:
+        for px in name_steps if only_px is None else [only_px]:   # FX-MAPS2 round 6: one size for the route
             if settings and not last and (not portrait or px < settings[0][1].size - ROUTE_NAME_NEXT_STEP):
                 break
             f_px = field_font(shown_label, f_lab if px == f_lab.size else place_font(px))
@@ -16285,7 +16292,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
 
     deep = [False]                    # review 9: the last pass also tries a left stop's later places first
 
-    def place_names(furniture: list[tuple[float, float, float, float]]):
+    def arrange(places: list[dict[str, Any]], furniture: list[tuple[float, float, float, float]]):
         """Every stop's name at its first place clear of the furniture (the globe, the scale bar and its figures)
         and of the names placed before it: in the route's order, then the stops with the fewest places first, then
         those with the fewest clear ones (nearer their own stop than any other) first; the order that names the
@@ -16366,11 +16373,50 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
             others_u = [tuple(unions[m][j]) for m, j in got.items() if m != k]
             cand = free[k] & boxes_clear(places[k]["boxes"], others, ROUTE_NAME_AIR) & stacks_clear(unions[k], others_u)
             got[k] = route_clearance_move(places[k], i, cand, [(sx0, sy0, sx1, sy1), get_text_box(width, height)])
-        specs = [(f"stop{k}", sp) for k in sorted(got) for sp in places[k]["specs"][got[k]]]
-        leaders = [route_leader((x, y), places[k]["union"][got[k]], stop_r[k] + 3)
-                   if k in got and places[k]["lead"][got[k]] else None for k, (x, y) in enumerate(pts)]
+        return got, vague, stacked
+
+    uniform_places: dict[int, list[dict[str, Any]]] = {}
+
+    def places_at(px: int) -> list[dict[str, Any]]:
+        """Every stop's places with its name at `px` alone (FX-MAPS2 round 6: one size step for the whole route)."""
+        if px not in uniform_places:
+            pls = [name_places(k, x, y, p["label"], only_px=px)
+                   for k, ((x, y), p) in enumerate(zip(pts, located, strict=True))]
+            for k, ((x, y), p) in enumerate(zip(pts, located, strict=True)):
+                if k not in cluster and all(pls[k]["vague"]):
+                    pls[k] = name_places(k, x, y, p["label"], further=True, only_px=px)
+            uniform_places[px] = pls
+        return uniform_places[px]
+
+    def layout_cost(got: dict[int, int], vague: list[int], stacked: list[int]) -> tuple[bool, int, int, int]:
+        return len(pts) - 1 not in got, len(pts) - len(got), sum(k not in cluster for k in vague), len(stacked)
+
+    def place_names(furniture: list[tuple[float, float, float, float]]):
+        """The stops' names (arrange) as (name specs, leaders, the stops left unlabelled, the stops named vaguely,
+        the hero's last resorts, the stops stacked, the stops whose held plate still meets a leg). FX-MAPS2 round 6
+        (lander ruling; the Amber route 9:16's KHOLAT SYAKHL plate 2.2 px from the arc, and cap 22 px beside 24 px
+        when it moved alone): a route's stop names share ONE size. Where a name's held plate still meets a leg after
+        the cost-free clearance move, every stop's name takes the next size step together (route_uniform_step):
+        arranged again at that size alone with the same clearance move, kept only where every plate then clears the
+        legs at no cost; else the layout stays and its near-touch is returned to be recorded."""
+        pls = places
+        got, vague, stacked = arrange(pls, furniture)
+        near = [k for k, i in got.items() if not pls[k]["arc_clear"][i]]
+        if near:
+            step = route_uniform_step(name_steps, [pls[k]["size"][i] for k, i in got.items()])
+            if step is not None:
+                alt = places_at(step)
+                g2, v2, s2 = arrange(alt, furniture)
+                if (layout_cost(g2, v2, s2) <= layout_cost(got, vague, stacked) and set(g2) >= set(got)
+                        and all(alt[k]["arc_clear"][i] for k, i in g2.items())
+                        and {k for k, i in g2.items() if alt[k]["hero"][i]}
+                        == {k for k, i in got.items() if pls[k]["hero"][i]}):
+                    pls, got, vague, stacked, near = alt, g2, v2, s2, []
+        specs = [(f"stop{k}", sp) for k in sorted(got) for sp in pls[k]["specs"][got[k]]]
+        leaders = [route_leader((x, y), pls[k]["union"][got[k]], stop_r[k] + 3)
+                   if k in got and pls[k]["lead"][got[k]] else None for k, (x, y) in enumerate(pts)]
         return specs, leaders, [k for k in range(len(pts)) if k not in got], vague, \
-            [k for k, i in got.items() if places[k]["hero"][i]], stacked
+            [k for k, i in got.items() if pls[k]["hero"][i]], stacked, near
 
     def seg_dist(p: tuple[float, float], a: tuple[float, float], b: tuple[float, float]) -> float:
         (ax, ay), (bx, by) = a, b
@@ -16441,7 +16487,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
         best_ = None
         for rank_, (g, b) in enumerate(layouts):
             furniture = (g["boxes"] if g else []) + (b["boxes"] if b else [])
-            plates_, leaders_, unlabelled_, vague_, hero_, stacked_ = place_names(furniture)
+            plates_, leaders_, unlabelled_, vague_, hero_, stacked_, near_ = place_names(furniture)
             if g and not globe_clear(g["box"], leaders_):
                 continue
             if g and b and any(LayoutConstraintSolver.boxes_intersect(g["box"], bb, 12) for bb in b["boxes"]):
@@ -16451,7 +16497,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
             key = (len(pts) - 1 in unlabelled_, len(unlabelled_), sum(k not in cluster for k in vague_),
                    len(stacked_), rank_)
             if best_ is None or key < best_[0]:
-                best_ = (key, g, b, (plates_, leaders_), unlabelled_, vague_, hero_, stacked_)
+                best_ = (key, g, b, (plates_, leaders_), unlabelled_, vague_, hero_, stacked_, near_)
             if key[:4] == (False, 0, 0, 0):
                 break
         return best_
@@ -16468,7 +16514,10 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
         if again is not None and again[0][:4] < best[0][:4]:
             best = again
     assert best is not None
-    (rank_key, glay, blay, (plates, leaders), unlabelled, vague, hero, stacked) = best
+    (rank_key, glay, blay, (plates, leaders), unlabelled, vague, hero, stacked, near_touch) = best
+    for k in near_touch:          # FX-MAPS2 round 6: no place, nor the route's next size step, clears the legs
+        log.warning("Route: the held plate of stop %d's name (%s) keeps under its reach from a leg; no place at its "
+                    "size, nor every stop's name one size step down, clears it at no cost.", k, located[k]["label"])
     rank = rank_key[4]
     for k in stacked:
         log.info("Route: the name of stop %d (%s) is stacked on another stop's name; no layout keeps it %d px off "
@@ -16636,6 +16685,16 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
         far = (-1e5, -1e5, -1e5 + 1, -1e5 + 1)
         r_text = str(home["display"]).upper()
         spot_r = country_spot(r_text, rings_r, home_r, land_f, far[:2], far, taken_home, [], width, height, ids=ids_r)
+        # FX-MAPS2 round 6 (rr4 16:9 test: the plate's reach kept EGYPT out of its fill, so it was set on the sea
+        # beside it and the route drew where it is declined): the plate's reach is a preference only; it never moves
+        # the home's name off its own ground where the base keep-off (ROUTE_NAME_NB_AIR off a stop's ink) holds it
+        # in its fill
+        if spot_r is None or not spot_r.inside:
+            in_r = country_spot(r_text, rings_r, home_r, land_f, far[:2], far, taken_r, [], width, height, ids=ids_r)
+            if in_r is not None and in_r.inside:
+                spot_r, taken_home = in_r, taken_r
+                log.info("Route: the home's name %r in its fill off the stops' names' ink; their plates' reach left "
+                         "it no place there.", r_text)
         r_offground = False
         if spot_r is None:
             # freeze cycle 8 (maps16; c7 B5 and lander ruling R3 for routes): a home name with no place in its own

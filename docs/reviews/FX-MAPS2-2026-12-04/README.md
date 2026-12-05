@@ -130,3 +130,30 @@ against round 5).
 
 No place at 24 px clears the arc by the plate's whole reach for KHOLAT SYAKHL on this layout, so it keeps its base
 place and its plate sits 2.2 px from the arc, as in base. RUSSIA now sits below the arc, still kept off both plates.
+
+## Round 6 (revised lander ruling: legibility outranks one system, still one size per route)
+
+- **Uniform size step.** A route's stop names share one size. The cost-free clearance move keeps a name at its size
+  (`route_clearance_move`). Where a held plate still meets a leg, every stop's name takes the next size step
+  together (`route_uniform_step`; the stops arranged again at that size alone, then the same move). That layout is
+  kept only where every plate then clears the legs at no cost (no stop unnamed, vaguer or stacked; the hero's status
+  the same). Otherwise the layout stays and the near-touch is logged. Evidence: `R6_route_916_uniform_step_before_after.jpg`.
+
+| Amber route 9:16 | Round 5 | Round 6 |
+| --- | --- | --- |
+| KHOLAT SYAKHL cap / ink width | 24 / 324 px | 22 / 306 px |
+| CATHERINE PALACE cap / ink width | 24 / 390 px | 22 / 370 px |
+| KHOLAT SYAKHL plate to arc | 2.2 px | 33.0 px |
+| CATHERINE PALACE plate to arc | 36.0 px | 37.0 px |
+| RUSSIA ink to arc / nearest plate | 21.2 / 20.6 px | 29.0 / 30.0 px |
+
+The Amber route 16:9 (bare names) is pixel-identical to round 4 (0 changed px): ink to arc 83.7 px nearest piece.
+
+- **rr4 16:9 (test fixture).** Round 4's plate-reach keep-off for the home's name kept EGYPT out of its fill, so
+  `country_spot` set it on the sea beside it with a leader (`R6_rr4_16x9_egypt_on_sea_before.jpg`, the synthetic
+  fixture's rest frame) and the route drew where it must be declined.
+  - The bisection was one switch: home keep-off off (`taken_home = taken_r`) makes the test pass.
+  - Fix: the plate's reach is a preference only. Where it leaves the home's name no place in its fill, the base
+    keep-off is tried in the fill before any place off its ground.
+  - Result: EGYPT goes back to its fill; the name check refuses it (an island of the home without the site), and
+    the route is declined as on int6.

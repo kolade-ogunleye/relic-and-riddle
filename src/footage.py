@@ -173,14 +173,16 @@ UPLOAD_UNDO_MINUTES = 10
 
 
 def _upload_receipts(folder: Path) -> list[Path]:
-    """Live Undo receipts of uploads, newest first; expired ones and their saved pair are removed."""
+    """Live Undo receipts of uploads, newest first; expired ones and their saved pair are removed. A receipt whose
+    Undo was kept lives KEPT_UNDO_HOURS past its window (archive_film.undo_deadline)."""
+    from .archive_film import undo_lapsed
     live = []
     for receipt in (folder / UPLOADS).glob("*.receipt.json") if (folder / UPLOADS).is_dir() else []:
         deadline = receipt.name.partition("-")[0]
         if not deadline.isdecimal():
             continue
         token = receipt.name.partition(".")[0]
-        if int(deadline) <= time.time() * 1000 and not (receipt.parent / f"{token}.requested").is_file():
+        if undo_lapsed(token, (receipt.parent / f"{token}.requested").is_file()):
             for path in receipt.parent.glob(token + ".*"):
                 path.unlink(missing_ok=True)
         else:
@@ -257,6 +259,27 @@ def request_undo(folder: Path, token: str) -> bool:
         return True
 
 
+def kept_undos(folder: Path) -> list[str]:
+    """The tokens of this folder's kept upload Undos, still owed a run or an expiry message (bot start)."""
+    import re
+    saved = folder / UPLOADS
+    found = [m.name.partition(".")[0] for m in saved.glob("*.requested")] if saved.is_dir() else []
+    return sorted(t for t in found if re.fullmatch(r"[0-9]{13}-[0-9a-f]{12}", t))
+
+
+def settle_kept_undo(folder: Path, token: str) -> None:
+    """A kept Undo that expired or was refused for good is no longer owed: its request goes, so the receipt lapses
+    with its normal window, and one already past that window goes at once (TG-G3 review K3)."""
+    from .publication_lock import publication_lock
+    with publication_lock(folder / UPLOAD_RIGHTS, "curated-footage", wait=10):
+        _settle(folder, token)
+
+
+def _settle(folder: Path, token: str) -> None:
+    (folder / UPLOADS / f"{token}.requested").unlink(missing_ok=True)
+    _upload_receipts(folder)
+
+
 def undo_upload(folder: Path, token: str) -> str:
     """Put back the clip and rights record that upload `token` replaced (or remove a first clip), while its Undo
     lasts and the clip is still the one uploaded."""
@@ -268,6 +291,7 @@ def undo_upload(folder: Path, token: str) -> str:
             return "This Undo is no longer available."
         saved = json.loads(receipt.read_text(encoding="utf-8"))
         if sha256_file(folder / UPLOAD_MOVIE) != saved["sha256"]:
+            _settle(folder, token)   # refused for good: a kept Undo is no longer owed (K3)
             return "The clip changed after this upload; nothing was undone."
         _put_back(folder, token, saved["prior"])
         for path in receipt.parent.glob(token + ".*"):

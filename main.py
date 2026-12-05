@@ -7428,6 +7428,7 @@ def main(argv=None) -> int:
             start_post_ticker(coordinator, bot)
         bot.background_polling = True  # set before any review wait starts (see below)
         resume_reviews(coordinator, follow_review, review_waits)
+        handler.resume_kept_undos()  # Undos kept before a restart run now, their outcome said (TG-G3 K1)
 
         def sweep_reviews():
             """Every 2 minutes: decided reviews nothing is acting on (a command-line decision, say)."""
@@ -8024,6 +8025,7 @@ def main(argv=None) -> int:
             bot.background_polling = True  # this thread owns getUpdates; approval waits read the database
             threading.Thread(target=poll_telegram, name="telegram-poller", daemon=True).start()
         resume_reviews(coordinator, follow_review, review_waits)  # cards still in the chat keep working after a restart
+        handler.resume_kept_undos()  # Undos kept before a restart run now, their outcome said (TG-G3 K1)
 
         def sweep_reviews():  # decided reviews nothing is acting on (a command-line decision, say)
             if not run_lock.locked():  # a production worker may be the one waiting

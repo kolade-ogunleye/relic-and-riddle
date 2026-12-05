@@ -1439,6 +1439,9 @@ POOL_BUSY = ("A photo fetch or check for this topic is running (it can take a fe
              "When it finishes the sheet is renumbered: open the set again and copy a new command.")
 POOL_BUSY_APPROVE = ("A photo fetch or check for this topic is running (it can take a few minutes). Nothing was "
                      "approved. When it finishes, open the set again: it may hold new photos to look at first.")
+KEPT_UNDO_HOURS = 24   # a kept Undo (photo, film, clip) is honoured up to its window plus this, then expires
+UNDO_KEPT_EXPIRED = "This kept Undo expired: it could not run within a day after its window ended. The drop stands."
+UNDO_ALREADY_KEPT = "Already queued; you'll be told here when it runs."
 UNDO_QUEUED = ("A photo fetch or check for this topic is running. Your Undo is kept and runs as soon as it finishes; "
                "you are told here when it is done.")
 STALE_APPROVAL = "Images changed since this review. Open its photo set again (/photos N review); nothing was approved."
@@ -1446,6 +1449,11 @@ STALE_APPROVAL = "Images changed since this review. Open its photo set again (/p
 
 class PoolBusy(ValueError):
     """Another writer (a fetch, a screening) holds the photo pool: said to the operator as it is."""
+
+
+# The photo fetcher's exit code when another writer held the pool, so no search was made (EX_TEMPFAIL). Only this
+# exit leaves pool_fetched_at unrecorded; a short, held, failed or timed-out search is recorded (TG-G3 review K2).
+POOL_BUSY_EXIT = 75
 
 
 def pool_images(path) -> list[dict[str, Any]]:
@@ -1728,18 +1736,28 @@ def _pool_fingerprint(topic_dir, credits):
     return hashlib.sha256(json.dumps([credits.get("reviewed"), records], sort_keys=True).encode()).hexdigest()
 
 
-def _drop_receipt(topic_dir: Path, revision: str) -> dict | None:
-    """A Drop's recovery receipt: its archive (the files and the original credit rows), while its window lasts.
-    The archive alone is the receipt, never the replaceable rejection list (TG-G3 review)."""
+def _read_receipt(topic_dir: Path, revision: str) -> dict | None:
     if not re.fullmatch(r"[0-9a-f]{32}", revision or ""):
         return None
-    archive = Path(topic_dir) / f".photo-drop-{revision}.zip"
     try:
-        with zipfile.ZipFile(archive) as saved:
-            receipt = json.loads(saved.read("receipt.json"))
+        with zipfile.ZipFile(Path(topic_dir) / f".photo-drop-{revision}.zip") as saved:
+            return json.loads(saved.read("receipt.json"))
     except (OSError, KeyError, ValueError, zipfile.BadZipFile):
         return None
-    return receipt if time.time() < receipt.get("until", 0) or _undo_requested(topic_dir, revision) else None
+
+
+def _honoured_until(topic_dir: Path, revision: str, receipt: dict) -> float:
+    """When a Drop's Undo lapses: its window, or for an Undo kept inside the window, that window plus
+    KEPT_UNDO_HOURS (TG-G3 review K1: a kept Undo was otherwise honoured for ever)."""
+    until = float(receipt.get("until", 0))
+    return until + KEPT_UNDO_HOURS * 3600 if _undo_requested(topic_dir, revision) else until
+
+
+def _drop_receipt(topic_dir: Path, revision: str) -> dict | None:
+    """A Drop's recovery receipt: its archive (the files and the original credit rows), while its Undo lasts.
+    The archive alone is the receipt, never the replaceable rejection list (TG-G3 review)."""
+    receipt = _read_receipt(topic_dir, revision)
+    return receipt if receipt is not None and time.time() < _honoured_until(topic_dir, revision, receipt) else None
 
 
 def _undo_marker(topic_dir: Path, revision: str) -> Path:
@@ -1753,11 +1771,41 @@ def _undo_requested(topic_dir: Path, revision: str) -> bool:
 
 def request_photo_undo(topic_dir: Path, revision: str) -> bool:
     """Record an Undo tapped inside its window while another writer held the set (TG-G3 review R4: the Undo lapsed
-    behind a long fetch). The drop's archive is then kept past its window until the Undo runs. False when the
-    window had already ended."""
+    behind a long fetch). The drop's archive is then kept past its window until the Undo runs, at most
+    KEPT_UNDO_HOURS. False when the window had already ended."""
     if not _drop_receipt(topic_dir, revision):
         return False
     _undo_marker(topic_dir, revision).write_text(str(time.time()), encoding="utf-8")
+    return True
+
+
+def kept_photo_undos(topic_dir: Path) -> list[str]:
+    """The revisions of this set's kept Undos still owed a run or an expiry message (bot start, TG-G3 review K1).
+    A marker whose archive is gone owes nothing and is removed."""
+    owed = []
+    for marker in Path(topic_dir).glob(".photo-drop-*.undo"):
+        revision = marker.name[len(".photo-drop-"):-len(".undo")]
+        if re.fullmatch(r"[0-9a-f]{32}", revision) and marker.with_suffix(".zip").is_file():
+            owed.append(revision)
+        else:
+            marker.unlink(missing_ok=True)
+    return sorted(owed)
+
+
+def kept_photo_undo_deadline(topic_dir: Path, revision: str) -> float:
+    """The last moment a kept Undo of this Drop may run (0 when its receipt cannot be read)."""
+    receipt = _read_receipt(topic_dir, revision)
+    return float(receipt.get("until", 0)) + KEPT_UNDO_HOURS * 3600 if receipt else 0.0
+
+
+def _settle_kept_undo(topic_dir: Path, revision: str, until: float) -> bool:
+    """A kept Undo that is refused for good or has expired is no longer owed: its marker goes, so the receipt
+    lapses with its normal window, and past that window its archive goes too (TG-G3 review K3: both stayed for
+    ever behind a dead Undo button). Call under the pool lock. Returns whether the archive was removed."""
+    _undo_marker(topic_dir, revision).unlink(missing_ok=True)
+    if time.time() < until:
+        return False
+    (Path(topic_dir) / f".photo-drop-{revision}.zip").unlink(missing_ok=True)
     return True
 
 
@@ -1804,8 +1852,9 @@ def _drop_images(topic_dir: Path, numbers: list[int], revision: str) -> str:
     for old in topic_dir.glob(".photo-drop-*.zip"):
         if (re.fullmatch(r"\.photo-drop-[0-9a-f]{32}\.zip", old.name)
                 and old.stat().st_mtime <= now - PHOTO_UNDO_MINUTES * 60
-                and not old.with_suffix(".undo").is_file()):   # an Undo asked for in time is still owed
+                and not _drop_receipt(topic_dir, old.stem[len(".photo-drop-"):])):   # a kept Undo is still owed
             old.unlink()
+            old.with_suffix(".undo").unlink(missing_ok=True)
     archive = topic_dir / f".photo-drop-{revision}.zip"
     staged = archive.with_suffix(".tmp")
     files = [p for name in chosen for p in _photo_files(topic_dir, name) if p.name == name or p.is_file()]
@@ -1862,35 +1911,47 @@ def _undo_photo_drop(topic_dir: Path, revision: str) -> str:
     if not re.fullmatch(r"[0-9a-f]{32}", revision) or not archive.is_file():
         # The archive is the receipt (removed once undone or expired); the rejection list is only its record.
         return "This drop has already been undone or is unavailable."
+    refusal = ""
     with zipfile.ZipFile(archive) as saved, ExitStack() as rollback:
         receipt = json.loads(saved.read("receipt.json"))
-        if time.time() >= receipt["until"] and not _undo_requested(topic_dir, revision):
+        kept = _undo_requested(topic_dir, revision)
+        if time.time() >= receipt["until"] and not kept:
             return "The Undo window for this drop has ended."
         still_reviewed = receipt["reviewed"] and _pool_fingerprint(topic_dir, credits) == receipt["remaining"]
         active = {topic_dir / row["file"] for row in credits["images"] if row.get("file")}
         files = [p for _, row in receipt["removed"] for p in _photo_files(topic_dir, row["file"])]
         archived = set(saved.namelist())
-        for path in files:
-            if path in active or (path.exists() and
-                                  (path.name not in archived or path.read_bytes() != saved.read(path.name))):
-                return "A new photo uses the same filename. The current set and the dropped photo are preserved."
-        for path in files:
-            if path.name in archived and not path.exists():
-                # If an interrupted Undo already put a file back, the check above verifies its bytes.
-                staged = archive.with_suffix(".restore.tmp")
-                try:
-                    staged.write_bytes(saved.read(path.name))
-                    staged.replace(path)
-                    rollback.callback(path.unlink, missing_ok=True)
-                finally:
-                    staged.unlink(missing_ok=True)
-        for index, row in receipt["removed"]:
-            credits["images"].insert(_restored_place(credits["images"], receipt.get("order"), row, index), row)
-        credits["rejected_by_review"] = [row for row in rejected if row.get("operator_drop") != revision]
-        credits["reviewed"] = bool(still_reviewed)
-        credits["photo_edit"] = revision  # restoring the same bytes never re-arms the original copied Drop
-        save_credits(topic_dir, credits)
-        rollback.pop_all()
+        if time.time() >= _honoured_until(topic_dir, revision, receipt):
+            refusal = UNDO_KEPT_EXPIRED
+        elif any(path in active or (path.exists() and
+                                    (path.name not in archived or path.read_bytes() != saved.read(path.name)))
+                 for path in files):
+            refusal = "A new photo uses the same filename."
+        else:
+            for path in files:
+                if path.name in archived and not path.exists():
+                    # If an interrupted Undo already put a file back, the check above verifies its bytes.
+                    staged = archive.with_suffix(".restore.tmp")
+                    try:
+                        staged.write_bytes(saved.read(path.name))
+                        staged.replace(path)
+                        rollback.callback(path.unlink, missing_ok=True)
+                    finally:
+                        staged.unlink(missing_ok=True)
+            for index, row in receipt["removed"]:
+                credits["images"].insert(_restored_place(credits["images"], receipt.get("order"), row, index), row)
+            credits["rejected_by_review"] = [row for row in rejected if row.get("operator_drop") != revision]
+            credits["reviewed"] = bool(still_reviewed)
+            credits["photo_edit"] = revision  # restoring the same bytes never re-arms the original copied Drop
+            save_credits(topic_dir, credits)
+            rollback.pop_all()
+    if refusal == UNDO_KEPT_EXPIRED:
+        _settle_kept_undo(topic_dir, revision, receipt["until"])
+        return refusal
+    if refusal:   # refused for good: a kept Undo is no longer owed (K3); the photo stays only while its window lasts
+        if kept and _settle_kept_undo(topic_dir, revision, receipt["until"]):
+            return refusal + " The Undo cannot run, so the drop stands; the current set is unchanged."
+        return refusal + " The current set and the dropped photo are preserved."
     archive.unlink()
     _undo_marker(topic_dir, revision).unlink(missing_ok=True)
     count = len(receipt["removed"])

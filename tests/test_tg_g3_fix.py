@@ -740,7 +740,8 @@ def test_a_run_passes_over_a_topic_whose_photos_are_being_fetched(pictures, monk
     for f in directory.glob("tile-*"):
         f.unlink()
     credits.save_credits(directory, {"reviewed": False, "images": []})   # a short automatic pool
-    monkeypatch.setattr(ap.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=1, stderr="busy"))
+    monkeypatch.setattr(ap.subprocess, "run",
+                        lambda *a, **k: SimpleNamespace(returncode=credits.POOL_BUSY_EXIT, stderr="busy"))
     monkeypatch.setattr(image_review, "review_pool", lambda *a, **k: {"status": "held", "kept": 0})
     skipped = []
     proc = _hold(directory, tmp_path, 60)
@@ -917,12 +918,185 @@ def test_the_photo_undo_button_fits_telegram_at_the_longest_topic_reference(tmp_
 def test_an_undo_tapped_while_the_topic_is_producing_is_kept_and_runs_after(db, tmp_path, monkeypatch, kind):
     """R4 for film and footage: their Undo was refused while a video of the topic was made ("producing run"), and
     lapsed if the run outlasted its window. It is kept and runs when the run ends, with the outcome said."""
-    import subprocess
     import time as clock
 
-    from src import config, control
+    from src import control
     monkeypatch.setattr(control, "UNDO_POLL_SECONDS", 0.05)
     said = []
+    *_, before = _kept_while_producing(db, tmp_path, monkeypatch, kind, said)   # inside its window, while producing
+    assert not said
+    real = clock.time
+    monkeypatch.setattr(clock, "time", lambda: real() + 11 * 60)   # the run outlasts the Undo window
+    with db._conn() as conn:
+        conn.execute("UPDATE runs SET status='simulated' WHERE run_id='run_p'")
+    deadline = real() + 30
+    while not said and real() < deadline:
+        clock.sleep(0.05)
+    assert said, "the kept Undo never ran"
+    if kind == "film use":
+        assert "Back on the sheet: Film 01_A" in said[0]
+        assert _snapshot(tmp_path / "01_topic" / "footage" / "pending") == before
+    else:
+        assert "Removed the uploaded clip" in said[0]
+        assert not (tmp_path / "01_topic" / "footage" / "curated_footage.mp4").exists()
+
+
+# ---------------------------------------------------------------------------------------------------- round 4
+def _bot_stops_before_its_kept_undo_runs(monkeypatch):
+    """The kept Undo's waiter never runs in this process, as when the bot restarts first (its thread dies)."""
+    import threading
+
+    from src import control
+
+    class Never:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(control, "threading", SimpleNamespace(Thread=Never, Lock=threading.Lock))
+    return lambda: monkeypatch.setattr(control, "threading", threading)
+
+
+def _restart(db, tmp_path, said, **kwargs):
+    """A new bot process over the same folders: what main.py runs at its start (handler.resume_kept_undos)."""
+    handler = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path,
+                                   send_message=lambda text, b=None: said.append((text, b or [])), **kwargs)
+    getattr(handler, "resume_kept_undos", lambda: 0)()
+    return handler
+
+
+def _wait_for(said, count=1, seconds=60):
+    import time
+    deadline = time.time() + seconds
+    while len(said) < count and time.time() < deadline:
+        time.sleep(0.1)
+
+
+def _later(monkeypatch, seconds):
+    import time
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() + seconds)
+
+
+def _kept_photo_undo(pictures, db, monkeypatch, tmp_path, handler=None):
+    """Drop photo 2, then tap its Undo while a fetch holds the set: the Undo is kept."""
+    directory, fixture_handler, _ = pictures
+    handler = handler or fixture_handler
+    chat = Chat(db, monkeypatch)
+    undo = button(chat.type(handler, _copied(pictures) + "2"), "Undo drop")["callback_data"]
+    proc = _hold(directory, tmp_path, 60)
+    try:
+        assert "Your Undo is kept" in chat.tap(handler, undo)[0]
+    finally:
+        _release(proc)
+    return chat, undo
+
+
+def _sheet_undo_buttons(pictures):
+    _, handler, sent = pictures
+    handler("photos", "1 review")
+    return [b["text"] for row in sent[-1][2] for b in row if "Undo" in b["text"]]
+
+
+def test_a_kept_photo_undo_runs_after_a_restart_and_says_so(pictures, db, monkeypatch, tmp_path):
+    """K1: the kept Undo's waiter lived only in the bot process. After a restart nothing ran it and nothing said so,
+    though its receipt promised "you are told here when it is done"."""
+    directory = pictures[0]
+    back = _bot_stops_before_its_kept_undo_runs(monkeypatch)
+    _kept_photo_undo(pictures, db, monkeypatch, tmp_path)
+    back()
+    _later(monkeypatch, 2 * 3600)                  # the bot came back two hours later, past the Undo window
+    said = []
+    _restart(db, tmp_path, said)
+    _wait_for(said)
+    assert said, "the kept Undo was never run after the restart"
+    assert "Restored 1 photo" in said[0][0]
+    assert any(b.get("text") == "Open current set" for row in said[0][1] for b in row)
+    assert (directory / "tile-2.png").is_file()
+    assert [r["file"] for r in credits.load_credits(directory)["images"]].count("tile-2.png") == 1
+    assert not list(directory.glob(".photo-drop-*"))
+
+
+def test_a_kept_photo_undo_expires_a_day_after_its_window(pictures, db, monkeypatch, tmp_path):
+    """K1: the kept Undo never expired: five days later, after further decisions, the old "Undo drop" button was
+    still on the sheet and restored the photo."""
+    directory = pictures[0]
+    back = _bot_stops_before_its_kept_undo_runs(monkeypatch)
+    chat, undo = _kept_photo_undo(pictures, db, monkeypatch, tmp_path)
+    back()
+    _later(monkeypatch, 5 * 24 * 3600)
+    assert not _sheet_undo_buttons(pictures)        # the stale button is gone from the reopened sheet
+    said = []
+    handler = _restart(db, tmp_path, said)
+    _wait_for(said)
+    assert said and "expired" in said[0][0] and "The drop stands" in said[0][0]
+    assert not list(directory.glob(".photo-drop-*"))    # its marker and the photo's archive are gone
+    late = chat.tap(handler, undo)
+    assert "Restored" not in late[0] and not (directory / "tile-2.png").exists()
+
+
+def test_a_second_tap_on_a_kept_undo_says_it_is_queued_and_it_runs_once(pictures, db, monkeypatch, tmp_path):
+    """A second tap on an Undo already kept said "This drop has already been undone or is unavailable" once the
+    first ran, and started a second waiter."""
+    directory = pictures[0]
+    said = []
+    handler = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path, send_photo=lambda *a, **k: True,
+                                   send_message=lambda text, b=None: said.append(text))
+    chat = Chat(db, monkeypatch)
+    undo = button(chat.type(handler, _copied(pictures) + "2"), "Undo drop")["callback_data"]
+    proc = _hold(directory, tmp_path, 60)
+    try:
+        assert "Your Undo is kept" in chat.tap(handler, undo)[0]
+        again = chat.tap(handler, undo)
+    finally:
+        _release(proc)
+    assert "Already queued; you'll be told here when it runs." in again[0]
+    _wait_for(said)
+    import time
+    time.sleep(1.5)                                 # a second waiter would have said something by now
+    assert len(said) == 1 and "Restored 1 photo" in said[0]
+    assert [r["file"] for r in credits.load_credits(directory)["images"]].count("tile-2.png") == 1
+
+
+@pytest.mark.parametrize("when", ["inside its window", "after its window"])
+def test_a_kept_undo_refused_for_good_leaves_no_dead_button_or_leftovers(pictures, db, monkeypatch, tmp_path, when):
+    """K3: a kept Undo refused for good (another photo took the name) kept its marker and the dropped photo's
+    archive for ever, and the reopened sheet kept a dead "Undo drop" button that repeated the refusal."""
+    directory = pictures[0]
+    said = []
+    handler = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path, send_photo=lambda *a, **k: True,
+                                   send_message=lambda text, b=None: said.append(text))
+    chat = Chat(db, monkeypatch)
+    undo = button(chat.type(handler, _copied(pictures) + "2"), "Undo drop")["callback_data"]
+    proc = _hold(directory, tmp_path, 60)
+    try:
+        assert "Your Undo is kept" in chat.tap(handler, undo)[0]
+        Image.new("RGB", (48, 36), (1, 255, 1)).save(directory / "tile-2.png")   # another photo takes the name
+        if when == "after its window":
+            _later(monkeypatch, 11 * 60)
+    finally:
+        _release(proc)
+    _wait_for(said)
+    assert said and "A new photo uses the same filename" in said[0]
+    assert not list(directory.glob(".photo-drop-*.undo"))           # no longer owed
+    if when == "after its window":
+        assert "the drop stands" in said[0] and not list(directory.glob(".photo-drop-*"))
+    else:
+        assert "dropped photo are preserved" in said[0] and list(directory.glob(".photo-drop-*.zip"))
+        _later(monkeypatch, 11 * 60)                                # the receipt lapses with its normal window
+    assert not _sheet_undo_buttons(pictures)
+    assert "Restored" not in chat.tap(handler, undo)[0]
+    assert Image.open(directory / "tile-2.png").getpixel((0, 0)) == (1, 255, 1)   # the new photo is untouched
+
+
+def _kept_while_producing(db, tmp_path, monkeypatch, kind, said):
+    """A film Use or a clip upload, then its Undo tapped inside its window while a video of the topic is made.
+    Returns the chat, the handler, the Undo and (for film) the pending folder as it was before the Use."""
+    import subprocess
+
+    from src import config
     if kind == "film use":
         pending, chat, _ = _films(db, tmp_path, monkeypatch, "01_A")
         handler = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path,
@@ -942,22 +1116,129 @@ def test_an_undo_tapped_while_the_topic_is_producing_is_kept_and_runs_after(db, 
         caption = ("/footage 01_topic | source: https://example.org/c | licence: CC BY 4.0 | "
                    "licence_url: https://creativecommons.org/licenses/by/4.0/ | author: A")
         undo = button(chat.send_file(handler, caption), "Undo upload")["callback_data"]
+        before = None
     now = "2026-12-05T00:00:00Z"
     with db._conn() as conn:
         conn.execute("INSERT INTO runs (run_id, topic_id, status, created_at, updated_at) VALUES (?,?,?,?,?)",
                      ("run_p", "01_topic", "producing", now, now))
-    reply = chat.tap(handler, undo)                     # inside its window, while the run is making the video
-    assert "Your Undo is kept" in reply[0] and not said
-    real = clock.time
-    monkeypatch.setattr(clock, "time", lambda: real() + 11 * 60)   # the run outlasts the Undo window
+    reply = chat.tap(handler, undo)
+    assert "Your Undo is kept" in reply[0]
+    return chat, handler, undo, before
+
+
+def _run_ends(db):
     with db._conn() as conn:
         conn.execute("UPDATE runs SET status='simulated' WHERE run_id='run_p'")
-    deadline = real() + 30
-    while not said and real() < deadline:
-        clock.sleep(0.05)
-    assert said, "the kept Undo never ran"
-    if kind == "film use":
-        assert "Back on the sheet: Film 01_A" in said[0] and _snapshot(pending) == before
+
+
+def _kept_requests(tmp_path):
+    return list((tmp_path / "01_topic" / "footage").rglob("*.requested"))
+
+
+@pytest.mark.parametrize("kind", ["film use", "footage upload"])
+@pytest.mark.parametrize("outcome", ["runs", "expires"])
+def test_a_kept_film_or_clip_undo_is_resumed_after_a_restart(db, tmp_path, monkeypatch, kind, outcome):
+    """K1 for film and clips: a kept Undo whose waiter died with the bot was never run or reported, and its request
+    kept the receipt (and an Undo slot) for ever."""
+    from src import control
+    monkeypatch.setattr(control, "UNDO_POLL_SECONDS", 0.05)
+    back = _bot_stops_before_its_kept_undo_runs(monkeypatch)
+    _kept_while_producing(db, tmp_path, monkeypatch, kind, [])
+    back()
+    said = []
+    if outcome == "runs":
+        _later(monkeypatch, 2 * 3600)
+        _run_ends(db)
     else:
-        assert "Removed the uploaded clip" in said[0]
-        assert not (tmp_path / "01_topic" / "footage" / "curated_footage.mp4").exists()
+        _later(monkeypatch, 26 * 3600)              # the video is still being made a day after the window
+    _restart(db, tmp_path, said)
+    _wait_for(said, seconds=30)
+    assert said, "the kept Undo was never resumed after the restart"
+    if outcome == "runs":
+        assert ("Back on the sheet: Film 01_A" if kind == "film use" else "Removed the uploaded clip") in said[0][0]
+    else:
+        assert "expired" in said[0][0] and "The decision stands" in said[0][0]
+        if kind == "film use":
+            assert (tmp_path / "01_topic" / "footage" / "A.mp4").is_file()   # the Use stands
+            assert not list((tmp_path / "01_topic" / "footage" / "pending" / ".dropped").glob("*.receipt.json"))
+        else:
+            assert (tmp_path / "01_topic" / "footage" / "curated_footage.mp4").is_file()
+            assert not list((tmp_path / "01_topic" / "footage" / ".uploads").glob("*.receipt.json"))
+    assert not _kept_requests(tmp_path)
+
+
+def test_a_kept_clip_undo_refused_for_good_is_no_longer_owed(db, tmp_path, monkeypatch):
+    """K3 for clips: a kept Undo refused because the clip changed kept its request, so its receipt and the replaced
+    pair never lapsed. A second tap on the kept Undo says it is queued."""
+    from src import control
+    monkeypatch.setattr(control, "UNDO_POLL_SECONDS", 0.05)
+    said = []
+    chat, handler, undo, _ = _kept_while_producing(db, tmp_path, monkeypatch, "footage upload", said)
+    import html
+    assert "Already queued; you'll be told here when it runs." in html.unescape(chat.tap(handler, undo)[0])
+    (tmp_path / "01_topic" / "footage" / "curated_footage.mp4").write_bytes(b"another clip")   # changed meanwhile
+    _run_ends(db)
+    _wait_for(said, seconds=30)
+    assert len(said) == 1 and "The clip changed after this upload" in said[0]
+    assert not _kept_requests(tmp_path)
+    _later(monkeypatch, 11 * 60)
+    from src import footage
+    footage._upload_receipts(tmp_path / "01_topic" / "footage")                     # what the next upload does
+    assert not list((tmp_path / "01_topic" / "footage" / ".uploads").iterdir())
+
+
+def test_the_bot_resumes_kept_undos_at_each_start():
+    """K1: both bot starts in main.py (the supervisor and the scheduler mode) resume the kept Undos."""
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8")
+    assert source.count("handler.resume_kept_undos()") == 2
+
+
+@pytest.mark.parametrize("ended", ["short search", "failed request", "timed out", "pool busy"])
+def test_only_a_search_the_busy_pool_stopped_is_left_unrecorded(pictures, monkeypatch, ended):
+    """K2: pool_fetched_at was skipped for every non-zero fetch exit and for a timeout, so a completed short search
+    was repeated with PHOTO_POOL_FETCH_PASSES passes at each run start."""
+    import importlib
+    import subprocess
+
+    from src import asset_pipeline
+    ap = importlib.reload(asset_pipeline)   # the conftest stubs ensure_pool
+    directory = pictures[0]
+    for f in directory.glob("tile-*"):
+        f.unlink()
+    credits.save_credits(directory, {"reviewed": False, "images": []})
+
+    def fetch(*args, **kwargs):
+        if ended == "timed out":
+            raise subprocess.TimeoutExpired("fetch", 1)
+        code = credits.POOL_BUSY_EXIT if ended == "pool busy" else 2
+        return SimpleNamespace(returncode=code, stderr=ended)
+
+    monkeypatch.setattr(ap.subprocess, "run", fetch)
+    monkeypatch.setattr(image_review, "review_pool", lambda *a, **k: {"status": "held", "kept": 0})
+    ap.ensure_pool({"id": "01_topic", "title": "Topic 1"}, directory.parent)
+    stamped = bool(credits.load_credits(directory).get("pool_fetched_at"))
+    assert stamped is (ended != "pool busy")
+
+
+@pytest.mark.parametrize("raised, code", [("busy", 75), ("held", 2)])
+def test_the_fetcher_exits_with_its_own_code_only_when_the_pool_was_busy(db, monkeypatch, tmp_path, raised, code):
+    """K2: a busy pool (PoolBusy is a ValueError) exited 2 like a held topic, so the run could not tell them apart."""
+    import sys
+
+    from scripts import fetch_commons_images as fetch
+    from src import config
+    topics = tmp_path / "topics"
+    topics.mkdir()
+    (topics / "image_queries.json").write_text(json.dumps({"01_topic": {"keywords": ["t"], "queries": ["t"]}}))
+    monkeypatch.setattr(config, "TOPICS_DIR", topics)
+    monkeypatch.setattr(fetch, "TOPICS_DIR", topics)
+    monkeypatch.setattr(fetch, "PipelineDatabase", lambda: db)
+    monkeypatch.setattr(sys, "argv", ["fetch", "--topic-id", "01_topic", "--out-dir", str(tmp_path)])
+
+    def fetch_topic(*args, **kwargs):
+        raise credits.PoolBusy("being fetched") if raised == "busy" else ValueError("no verified subject")
+
+    monkeypatch.setattr(fetch, "fetch_topic", fetch_topic)
+    assert fetch.main() == code
+    assert credits.POOL_BUSY_EXIT == 75

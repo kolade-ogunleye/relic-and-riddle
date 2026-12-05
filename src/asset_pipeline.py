@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from .config import ASSETS_DIR, BASE_DIR
-from .credits import PoolBusy, load_credits, pool_lock, save_credits
+from .credits import POOL_BUSY_EXIT, PoolBusy, load_credits, pool_lock, save_credits
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +67,8 @@ def not_ready_reason(topic_id: str, assets_dir: Optional[Path] = None) -> str:
 
 
 def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None) -> bool:
+    """Run the photo search. False only when it was not made because another writer held the pool
+    (POOL_BUSY_EXIT); a completed short search, a held topic, a failed request and a timeout count as made."""
     cmd = [sys.executable, str(BASE_DIR / "scripts" / "fetch_commons_images.py"), "--topic-id", tid,
            "--out-dir", str(assets_dir)]
     if target:
@@ -76,10 +78,10 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None) -> bool:
         done = subprocess.run(cmd, cwd=str(BASE_DIR), timeout=FETCH_TIMEOUT, capture_output=True, text=True)
     except subprocess.TimeoutExpired:
         log.warning("Fetching photos for %s timed out.", tid)
-        return False
-    if done.returncode:   # e.g. another fetch held the pool: no search was made, so none is recorded
-        log.warning("Fetching photos for %s failed (exit %s): %s", tid, done.returncode, (done.stderr or "")[-300:])
-    return not done.returncode
+        return True
+    if done.returncode:
+        log.warning("Fetching photos for %s ended with exit %s: %s", tid, done.returncode, (done.stderr or "")[-300:])
+    return done.returncode != POOL_BUSY_EXIT
 
 
 def _fetched_at(credits: dict) -> datetime | None:
@@ -201,7 +203,7 @@ def _ensure_pool(topic: Dict[str, Any], assets_dir: Optional[Path] = None, beats
             # search is recorded whatever its result, so a failing or timed-out search is not repeated at every
             # run start for a pool that is ready.
             fetched = _fetch(tid, assets_dir, target if len(images) >= TARGET_POOL else None)
-            if fetched:   # a search that did not run is never recorded as made
+            if fetched:   # only a search that was not made (the pool was busy) is left unrecorded
                 with pool_lock(folder):
                     credits = _load_pool(folder)
                     credits["pool_fetched_at"] = datetime.now(UTC).isoformat()

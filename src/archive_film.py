@@ -33,7 +33,7 @@ import requests
 
 from . import config
 from .atomic_files import write_json
-from .credits import license_allowed, normalize, sha256_file
+from .credits import KEPT_UNDO_HOURS, license_allowed, normalize, sha256_file
 from .museum_sources import europeana_search, open_licence
 from .publication_lock import publication_lock
 
@@ -483,7 +483,7 @@ def _drop_receipts(folder: Path) -> list[tuple[str, dict]]:
         token = receipt.name.partition(".")[0]
         if not re.fullmatch(r"[0-9]{13}-[0-9a-f]{12}", token):
             continue
-        if int(token.partition("-")[0]) <= time.time() * 1000 and not (kept / f"{token}.requested").is_file():
+        if undo_lapsed(token, (kept / f"{token}.requested").is_file()):
             for path in kept.glob(token + ".*"):
                 path.unlink(missing_ok=True)
             continue
@@ -492,6 +492,37 @@ def _drop_receipts(folder: Path) -> list[tuple[str, dict]]:
         except (OSError, ValueError):
             continue
     return sorted(live, reverse=True)
+
+
+def undo_deadline(token: str, kept: bool) -> float:
+    """When an Undo receipt named `token` (its window's end in ms, then a nonce) lapses: its window, or for an Undo
+    kept inside it, the window plus KEPT_UNDO_HOURS (TG-G3 review K1). Shared by film and clip receipts."""
+    return int(token.partition("-")[0]) / 1000 + (KEPT_UNDO_HOURS * 3600 if kept else 0)
+
+
+def undo_lapsed(token: str, kept: bool) -> bool:
+    return undo_deadline(token, kept) <= time.time()
+
+
+def kept_undos(assets_dir: Path, topic_id: str) -> list[str]:
+    """The tokens of this topic's kept film Undos, still owed a run or an expiry message (bot start)."""
+    kept = Path(assets_dir) / topic_id / "footage" / PENDING / DROPPED
+    found = [m.name.partition(".")[0] for m in kept.glob("*.requested")] if kept.is_dir() else []
+    return sorted(t for t in found if re.fullmatch(r"[0-9]{13}-[0-9a-f]{12}", t))
+
+
+def settle_kept_undo(assets_dir: Path, topic_id: str, token: str) -> None:
+    """A kept Undo that expired is no longer owed: its request goes, and a lapsed receipt with it."""
+    folder = Path(assets_dir) / topic_id / "footage"
+    with _film_lock(folder):
+        _settle(folder / PENDING / DROPPED, token)
+
+
+def _settle(kept: Path, token: str) -> None:
+    """Call under the film lock. The request goes, so the receipt lapses with its normal window, and a receipt past
+    that window goes at once (TG-G3 review K3: a refused kept Undo kept its button and an Undo slot for ever)."""
+    (kept / f"{token}.requested").unlink(missing_ok=True)
+    _drop_receipts(kept.parent.parent)
 
 
 def decision_receipt(assets_dir: Path, topic_id: str, token: str) -> dict | None:
@@ -531,10 +562,14 @@ def undo_decision(assets_dir: Path, topic_id: str, token: str) -> tuple[bool, st
         still = source.with_suffix(".jpg") if use else kept / f"{token}.jpg"
         files = [(source, dest, "movie_sha"), (kept / f"{token}.rights.json", dest.with_suffix(".json"), "rights_sha"),
                  (still, dest.with_suffix(".jpg"), "still_sha")]
+        refusal = ""
         if any(d.exists() for _, d, _ in files):
-            return False, "Another film now uses this film's place; nothing was changed."
-        if any(sha256_file(saved) != found[key] for saved, _, key in files if found[key] or saved.exists()):
-            return False, "The film's files changed since the decision; nothing was changed."
+            refusal = "Another film now uses this film's place; nothing was changed."
+        elif any(sha256_file(saved) != found[key] for saved, _, key in files if found[key] or saved.exists()):
+            refusal = "The film's files changed since the decision; nothing was changed."
+        if refusal:   # refused for good: a kept Undo is no longer owed (K3)
+            _settle(kept, token)
+            return False, refusal
         for saved, target, _ in files:
             if saved.exists():
                 saved.replace(target)

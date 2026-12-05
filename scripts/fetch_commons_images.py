@@ -41,7 +41,9 @@ from src.commons import (  # noqa: E402
     find_categories,
     search,
 )
-from src.credits import license_allowed, load_credits, normalize, pool_lock, save_credits, write_contact_sheet  # noqa: E402
+from src.credits import (  # noqa: E402
+    POOL_BUSY_EXIT, PoolBusy, license_allowed, load_credits, normalize, pool_lock, save_credits, write_contact_sheet,
+)
 from src.db import PipelineDatabase  # noqa: E402
 from src.museum_sources import openverse_search as search_openverse  # noqa: E402
 
@@ -65,7 +67,10 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     videos should not need one. Returns the topic's image count."""
     count = _fetch_pass(topic, spec, False, target_images, assets_dir)
     if allow_sa and count < target_images:
-        count = _fetch_pass(topic, spec, True, target_images, assets_dir)
+        try:
+            count = _fetch_pass(topic, spec, True, target_images, assets_dir)
+        except PoolBusy:   # the first pass searched: a made search, never reported as one the busy pool stopped
+            print(f"  {topic['id']}: the CC BY-SA pass was skipped, the photo set was busy")
     return count
 
 
@@ -347,7 +352,7 @@ def main() -> int:
         print("Unknown topic")
         return 1
 
-    short = []
+    short, busy = [], []
     for t in topics:
         spec = specs.get(t["id"])
         if not spec:
@@ -360,11 +365,17 @@ def main() -> int:
         except requests.RequestException as e:
             print(f"  {t['id']}: Commons request failed: {e}")
             short.append(t["id"])
+        except PoolBusy as e:   # another writer held the pool: no search was made (exit POOL_BUSY_EXIT)
+            print(f"  {t['id']}: not searched: {e}")
+            busy.append(t["id"])
         except ValueError as e:  # a held topic (no verified subject) must not stop the topics after it
             print(f"  {t['id']}: held: {e}")
             short.append(t["id"])
     print(f"Done. Short of images ({len(short)}): {', '.join(short) or 'none'}")
     print("Review each contact_sheet.jpg, delete wrong images, then: python main.py assets approve <topic_id>")
+    if busy:
+        print(f"Not searched, the photo set was busy ({len(busy)}): {', '.join(busy)}")
+        return POOL_BUSY_EXIT
     return 0 if not short else 2
 
 

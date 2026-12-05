@@ -24,13 +24,24 @@ Measured on the 545 pool photographs of the dev checkout (`assets/*/*_commons.jp
 | first cut (baseline runs anywhere in a corner) | 64 | most were text, many were documents and hatching |
 | + document guard, width CV, at most 3 runs per corner | 48 | rows of windows, roof tiles, crowds still hit |
 | + the run starts within 8 % of both corner edges | 15 | the Copernicus marks on Richat 01/02 still missed (light glyphs) |
-| + light glyphs thresholded on the inverted image (final) | 19 | |
+| + light glyphs thresholded on the inverted image (round 1) | 19 | |
+| round 2: + frame gap >= 0.25 x glyph height (M1), glyph contrast >= 60 (M2) | 11 | 0 content hits |
 
-Final 19: 14 are printed marks or captions over an edge (Richat 01, 02, 05 provider logos; Richat 17 USGS header;
-Trepanation 01, 02, 07, 12 page headers and captions; Greek fire 01 manuscript line; Hal Saflieni 11-13 plan titles;
-Tunguska 11 axis figures). 5 are false hits on picture content: Amber 15 (top 14.8 %), Wieliczka 20 (top 8.2 %),
-Aswan 14 (top 4.3 %), Gol Gumbaz 01 (bottom 2.3 %), Gorgan 17 (bottom 3.3 %): 0.9 % of the pool, each costing an edge
-band of at most MARK_CUT_MAX (15 %), the photograph kept.
+Round 1's 19 (corrected by the review, which looked at every triggering run): 12 printed marks or captions, 7 content
+hits: Amber 15 (mirror frame, top 14.8 %), Wieliczka 20 (roof tiles), Aswan 14 (fence pickets), Gol Gumbaz 01 (leaf
+litter), Gorgan 17 (grass), Odessa 19 (an in-scene sign, not a burned-in mark) and Trepanation 01's BOTTOM band (paper
+grain, light polarity; its cut ran through the trepan crown, the one subject loss). The cap was also per clean()
+pass, not per picture: Odessa 19 lost 0-199 then 199-448, Wieliczka 20 got a second band on its new foot.
+
+Round 2: a run nearer the frame than MARK_FRAME_MIN (0.25) of its median glyph height is content running off the
+frame (all six edge hits measured 0.00; true marks 0.70-5.77); a run whose glyph contrast is under MARK_CONTRAST_MIN
+(60 levels) is texture (paper grain 45.5; the faintest true mark, Greek fire 01, 73.0); corner_marks runs on the
+file's own corners only (clean()'s first pass), so the mark cut per edge stays within MARK_CUT_MAX of the original.
+Pool result, 11 photos, all printed marks or captions over an edge: Richat 01, 02, 05 (provider logos), Richat 17
+(USGS header), Greek fire 01 (manuscript line), Trepanation 01 (top page head only: the crown is kept), 07, 12, Hal
+Saflieni 11-13 (plan titles; 12 and 13's clean boxes equal base). 0 content hits.
+hero_window.clean() is now kept per picture (keyed by its pixels and the detectors in force, CLEAN_MEMO_MAX 32), so
+every surface cleaning the same hero pays the detectors once.
 
 Evidence: `S8_richat_reel_cover_before_after.jpg`, `S8_richat_grid_tile_before_after.jpg` (the logo gone; the clean
 region of 05 ends at row 4940 of 5190).

@@ -57,21 +57,24 @@ def edit_prompt(payload: Dict[str, Any], run_key: str):
     fields = [(label, own(payload.get(key)) if "caption" in key else (payload.get(key) or "").strip())
               for label, key in EDIT_LABELS]
     template = "\n\n".join(f"{label}: {value}" for label, value in fields if value)  # a blank line between fields
+    marker = f"[edit run {run_key}]\n" if "@" in run_key else ""
+    paste = ("Paste it within 30 minutes with its [edit run] line." if marker
+             else "You can also paste it within 30 minutes.")
     # A heading and short lines, not one nine-sentence paragraph (operator, 2026-10-23 UI review).
     intro = ("✏️ <b>Edit text</b>\n\n"
-             "Copy the block below, change what you want and send it back: as a reply to this message, "
-             "or pasted into the chat within 30 minutes.\n\n"
+             f"Copy the block below, make your changes and reply to this message. {paste}\n\n"
              "• Unchanged fields are ignored: send the whole block or only the lines you change.\n"
              "• Each field starts with its label; a caption can run over several lines.\n"
              "• A blank field (<code>title:</code> alone) is ignored, never emptied.\n"
              "• Hashtags and credit lines are kept (add a hashtag line to replace the hashtags).\n"
              "• The fact check runs again before the card updates.\n"
              "• Narration and on-screen text are part of the video: use Regenerate for those.")
-    trailer = f"\n[edit run {html.escape(run_key)}]"
+    trailer = "" if marker else f"\n[edit run {html.escape(run_key)}]"
+    template = marker + template
     block = f"\n\n<pre><code class=\"language-text\">{html.escape(template)}</code></pre>" if template else ""
     if len(intro) + len(template) + len(trailer) > 3900:  # Telegram's 4,096-character message limit
         short = "\n".join(f"{label}: {value}" for label, value in fields if value and "caption" not in label)
-        block = (f"\n\n<pre><code class=\"language-text\">{html.escape(short)}</code></pre>"
+        block = (f"\n\n<pre><code class=\"language-text\">{html.escape(marker + short)}</code></pre>"
                  f"\n<b>Caption</b> (too long to copy here as a block):\n{collapsible(dict(fields).get('caption', ''), 0)}")
     buttons = [[{"text": f"📎 Copy {label}", "copy_text": {"text": value}}]
                for label, value in fields if value and label in ("title", "first comment") and len(value) <= COPY_BUTTON_LIMIT]
@@ -973,10 +976,12 @@ HISTORY_BUTTON = {"text": "📚 Review history", "callback_data": "chistory:"}
 
 
 def _read_run_json(run_id: str, name: str):
+    """A run's JSON record (an object), or None when it is missing, unreadable or of another shape."""
     try:
-        return json.loads((config.OUTPUT_DIR / run_id / name).read_text(encoding="utf-8"))
+        value = json.loads((config.OUTPUT_DIR / run_id / name).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    return value if isinstance(value, dict) else None
 
 
 def _run_findings(db: PipelineDatabase, r: Dict[str, Any]) -> List[str]:
@@ -1602,7 +1607,7 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
             problems = release_problems(report, dry_run=True, surface=FAILED)   # this screen offers no remedy (UI-01h)
             lines.append("• release gate: passed" if not problems else "• release gate: " + e("; ".join(problems[:3])))
         lines.append(f"• audience: {e(audience)}" if audience else "• audience: no numbers yet (collected after publishing)")
-        if _postable(r):
+        if _postable(r, db):
             # Not where its own release gate line failed: the page would contradict itself (QF-154 review, S3-2);
             # the same check as Reviews, the dashboard and Needs you (QF-155).
             # A finished dry run past the post-candidate window leaves Reviews; it is posted from here (QF-154).
@@ -1707,7 +1712,7 @@ def post_candidates(db: PipelineDatabase, hours: int = POST_CANDIDATE_HOURS, lim
     Newest by when they finished: a run re-rendered in place keeps its old created_at, and stopping at the first
     older row (the runs come in created_at order) hid it from Reviews and the dashboard (QF-154 review, S2-2)."""
     since = (datetime.now(UTC) - timedelta(hours=hours)).isoformat()
-    recent = [r for r in db.list_recent_runs(limit=80) if _stamp(r) >= since and _postable(r)]
+    recent = [r for r in db.list_recent_runs(limit=80) if _stamp(r) >= since and _postable(r, db)]
     return sorted(recent, key=_stamp, reverse=True)[:limit]
 
 
@@ -1739,16 +1744,98 @@ def _held_by_release_gate(r: dict[str, Any]) -> bool:
     return bool(_gate_problems(r))
 
 
-def _gate_line(r: dict[str, Any]) -> str:
-    """The gate line History's details page shows for a held run (its first three problems)."""
-    return "; ".join(_gate_problems(r)[:3])
+def _promotion_problem(r: dict[str, Any], db: PipelineDatabase | None = None) -> str | None:
+    """Why Post for real is not offered for this run, or None: read as the live gate reads it, from the master's
+    own folder: the master must be there, with its validated release report beside it, and no check that holds a
+    live post (needs_review included). A missing, unreadable or malformed report is never read as "no blockers".
+    With `db`, the run must also be the review you approved (telegram_state.publication_problem, the publishers'
+    own check): a held run is never offered Post for real (TG G1 round 3c)."""
+    from .hold_advice import FAILED
+    from .release import release_problems
+    from .review_evidence import read_gate
+    master = r.get("master_video_path")
+    if not master or not Path(master).is_file():
+        return "This run has no video to post."
+    report = read_gate(master)
+    if report is None:
+        return "Its release report is missing or cannot be read, so it cannot be checked for posting."
+    problems = release_problems(report, dry_run=False, surface=FAILED)
+    if problems:
+        return f"The release gate held this run: {'; '.join(problems[:3])}"
+    if db is not None and r.get("run_id"):
+        from .telegram_state import publication_problem
+        try:
+            broken = publication_problem(db, r["run_id"])
+        except Exception:  # noqa: BLE001 - its proof cannot be read: never offered
+            broken = "the record of the review you approved cannot be read"
+        if broken:
+            return f"It is held: {broken}."
+    return None
 
 
-def _postable(r: dict[str, Any]) -> bool:
-    """Whether Post for real is offered for this run: a finished dry run (simulated) with its video, whose own
-    release-gate line did not fail. One check for Reviews, the dashboard, Needs you and History, so no surface
-    offers what another withholds (QF-155). promote_run still runs the live gate itself."""
-    return bool(r.get("status") == "simulated" and r.get("master_video_path") and not _held_by_release_gate(r))
+def _postable(r: dict[str, Any], db: PipelineDatabase | None = None) -> bool:
+    """Whether Post for real? is offered for this run: a finished dry run (simulated) that the live gate's reading of
+    its own master and report does not hold (_promotion_problem). One check for Reviews, the dashboard, Needs you,
+    History, the Pin and the confirmation itself, so no surface offers what another withholds (QF-155; TG G1
+    review). promote_run still runs the live gate itself."""
+    return bool(r.get("status") == "simulated" and not _promotion_problem(r, db))
+
+
+PROMOTE_CONSENT = "promote-consent"   # telegram_state namespace: one Post for real confirmation, used once
+PROMOTE_CONSENT_SECONDS = 300         # a confirmation is good for this long
+
+
+def _promotion_binding(db: PipelineDatabase, run_id: str) -> dict[str, Any] | None:
+    """What a Post for real confirmation is for: the approval it confirms (its revision and card) and the bytes
+    and copy that would post (the review fingerprint), with the posting plan. None when it cannot be read."""
+    from .telegram_state import _sha256, review_fingerprint
+    approval = db.get_approval(run_id) or {}
+    try:
+        fingerprint = review_fingerprint(db, run_id)
+    except (OSError, ValueError):
+        # A run without its full review set (no cover or Stories): bound to its master's bytes
+        try:
+            fingerprint = "master:" + _sha256(Path((db.get_run(run_id) or {}).get("master_video_path") or ""))
+        except OSError:
+            return None
+    return {"run": run_id, "decision": approval.get("decision"), "revision": approval.get("revision"),
+            "card": approval.get("telegram_message_id"), "fingerprint": fingerprint,
+            "plan": "slots" if config.POST_SCHEDULING else "now"}
+
+
+def promotion_consent(db: PipelineDatabase, run_id: str) -> str | None:
+    """A one-use confirmation for this run as it is now (_promotion_binding), good for PROMOTE_CONSENT_SECONDS."""
+    import secrets
+    from .telegram_state import initialize, put
+    initialize(db)
+    binding = _promotion_binding(db, run_id)
+    if binding is None:
+        return None
+    token = secrets.token_urlsafe(6)
+    put(db, PROMOTE_CONSENT, token, {**binding, "until": clock.time() + PROMOTE_CONSENT_SECONDS})
+    return token
+
+
+def consume_promotion_consent(db: PipelineDatabase, run_id: str, token: str) -> str | None:
+    """Uses the confirmation up (one statement, so two taps never both post) and says why it no longer stands, or
+    None when it confirms this run exactly as it is now, within its time."""
+    from .telegram_state import initialize
+    initialize(db)
+    with db._conn() as conn:
+        row = conn.execute("DELETE FROM telegram_transport WHERE namespace=? AND key=? RETURNING value",
+                           (PROMOTE_CONSENT, token)).fetchone() if token else None
+    try:
+        held = json.loads(row[0]) if row else None
+    except ValueError:
+        held = None
+    if not isinstance(held, dict) or held.get("run") != run_id:
+        return "This confirmation was already used or is no longer valid."
+    if clock.time() >= float(held.get("until") or 0):
+        return "This confirmation expired."
+    current = _promotion_binding(db, run_id)
+    if current is None or any(held.get(k) != current.get(k) for k in current):
+        return "The run, its approval or its posting plan changed since you confirmed."
+    return None
 
 
 def earlier_dry_runs(db: PipelineDatabase, listed: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1829,15 +1916,15 @@ def reviews_pointers(
     if earlier:
         # "finished", not "earlier": a dry run of the last two days is listed here too when Reviews lists reviews
         # instead, or when its release gate held it (QF-155)
-        n, held = len(earlier), sum(1 for r in earlier if not _postable(r))
+        n, held = len(earlier), sum(1 for r in earlier if not _postable(r, db))
         where = ("Post for real is on each one's page" if not held else
                  f"Post for real is on each one's page, except the {held} held by the release gate" if held < n else
                  "the release gate held " + ("it: its page says why" if n == 1 else "them: their pages say why"))
         lines += ["", f"{n} finished dry run{'s' if n != 1 else ''} · in 📚 History",
                   f"<i>Not listed here as post candidates; {where}.</i>"]
-        lines += _capped(db, earlier, held=lambda r: not _postable(r))   # "· held" on each held one (QF-156)
+        lines += _capped(db, earlier, held=lambda r: not _postable(r, db))   # "· held" on each held one (QF-156)
         newest = earlier[0]
-        buttons.append([{"text": ("🚀" if _postable(newest) else "📄") + " Newest dry run",
+        buttons.append([{"text": ("🚀" if _postable(newest, db) else "📄") + " Newest dry run",
                          "callback_data": f"chist:{db.run_key(newest['run_id'])}"}])
     return lines, buttons
 
@@ -1911,7 +1998,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
                      + (f"\n  • and {len(pending) - 3} more" if len(pending) > 3 else ""))
     timed_out = db.timed_out_reviews() if hasattr(db, "timed_out_reviews") else []
     if timed_out:  # their topics wait for this decision instead of being made again
-        needs.append(f"⌛ <b>{len(timed_out)} review{'s' if len(timed_out) != 1 else ''} timed out</b> · Resend or Reject in Reviews\n"
+        needs.append(f"⌛ <b>{len(timed_out)} review{'s' if len(timed_out) != 1 else ''} timed out</b> · resend it from Reviews to decide it\n"
                      + "\n".join(f"  • {e(db.run_label(r['run_id']))}" for r in timed_out[:2]))
     if waiting_proposals:
         needs.append(f"🧭 <b>{len(waiting_proposals)} improvement proposal(s)</b> — /improve")
@@ -2869,7 +2956,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                             return f"{locked}. The review card is being sent again with it, below."
                         except Exception as e:
                             log.warning("Review card not re-sent after the cover lock for %s: %s", r_name, e)
-                    return f"{locked} for <code>{html.escape(r_name)}</code>. Resend this run for review before approving."
+                    return (f"{locked} for <code>{html.escape(r_name)}</code>. Its review card no longer matches it, so it cannot "
+                            "be approved until the review is sent again.")
             return "Cover was not changed: the requested variant is missing or invalid."
         if command == "audit":
             limit = 10
@@ -2999,11 +3087,19 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return ""
             return text
         if command == "edit":
-            run_id = db.resolve_run(args.strip())
+            ref, _, user = args.strip().partition(" ")
+            ref, _, wanted = ref.partition("@")   # a card's Edit names the revision it was delivered at
+            run_id = db.resolve_run(ref)
             payload = (db.get_run(run_id) or {}).get("script_payload") or {}
-            # A pasted template (not sent as a reply) goes to this review for a while: see EDIT_OPEN_KEY.
-            db.set_setting(EDIT_OPEN_KEY, json.dumps({"run": args.strip(), "at": clock.time()}))
-            return edit_prompt(payload, args.strip())
+            approval = db.get_approval(run_id) or {}
+            if wanted and str(approval.get("revision")) != wanted:
+                return "✏️ This review changed since that card was sent, so nothing was opened for editing."
+            key = db.run_key(run_id)
+            if approval.get("revision") is not None:
+                key += f"@{approval['revision']}"
+            setting = f"{EDIT_OPEN_KEY}:{user}" if user else EDIT_OPEN_KEY
+            db.set_setting(setting, json.dumps({"run": key, "at": clock.time()}))
+            return edit_prompt(payload, key)
         if command == "edittext":
             key, _, text = args.partition(" ")
             fields = {"title": "title", "first comment": "first_comment", "carousel caption": "carousel_caption",
@@ -3021,6 +3117,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             action = (run_actions or {}).get("edit")
             if action is None:
                 return "Editing works while the bot or daemon is running."
+            bound = re.fullmatch(r"([0-9]{1,19})@([0-9]{1,19})", key)
+            if bound:
+                return action(db.resolve_run(bound[1]), changes, expected_revision=int(bound[2]))
             return action(db.resolve_run(key), changes)
         if command == "cimprove":
             from . import improve
@@ -3043,24 +3142,32 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 more, more_buttons = reviews_pointers(db, candidates)   # the same trailing pointers (QF-154)
                 return "\n".join(lines + more), buttons + more_buttons + [[HISTORY_BUTTON], [HOME]]
             # One numbered list, five to a page, a number button each (operator, 2026-10-25: every review is
-            # listed; the list stopped at five and the buttons carried names cut to fit). Where the card is
-            # can't be promised (the chat may have been cleared), so a number sends it again at the bottom.
+            # listed; the list stopped at five and the buttons carried names cut to fit).
             items = [("waiting", p["run_id"]) for p in pending] + [("timed_out", r["run_id"]) for r in timed_out]
             pages = max(1, (len(items) + LIST_PAGE - 1) // LIST_PAGE)
             page = max(0, min(int(args) if args.strip().isdigit() else 0, pages - 1))
             shown = items[page * LIST_PAGE:(page + 1) * LIST_PAGE]
             lines = [f"🎬 <b>Reviews waiting</b> · {len(items)}" + (f" · page {page + 1} of {pages}" if pages > 1 else ""),
-                     "Tap a number to get that review card again at the bottom of the chat, with its video."]
+                     "Tap a number to open that video for review."]
             section = None
             for n, (kind, run_id) in enumerate(shown, page * LIST_PAGE + 1):
                 if kind != section:
                     section = kind
                     if kind == "timed_out":  # its topic waits for this decision (TIMEOUT_HOLD_DAYS)
-                        lines += ["", "⌛ <b>Timed out</b> · its topic waits for you; the card has Reject on it"]
+                        lines += ["", "⌛ <b>Timed out</b> · its topic waits for you: tap its number to resend it; "
+                                  "its card then has the decision buttons"]
                     else:
                         lines.append("")
                 lines.append(f"{n}. {html.escape(db.run_label(run_id))}")
-            buttons = number_buttons([f"resend:{db.run_key(run_id)}" for _, run_id in shown], page * LIST_PAGE + 1)
+            from .review_panel import STATE, has_delivery_manifest
+            from .telegram_state import get_record
+            panel = config.TELEGRAM_CLEAN_CHAT and db.get_telegram_card("layout:review")
+            actions = []
+            for kind, run_id in shown:
+                record = get_record(db, STATE, run_id) if panel and kind == "waiting" else None
+                action = "rvshow" if has_delivery_manifest(record) else "resend"
+                actions.append(f"{action}:{db.run_key(run_id)}")
+            buttons = number_buttons(actions, page * LIST_PAGE + 1)
             more, more_buttons = reviews_pointers(db, [])   # this page lists no candidates: History keeps them
             return ("\n".join(lines + more), buttons + pager("creviews:", page, pages) + more_buttons
                     + [[HISTORY_BUTTON], [HOME]])
@@ -3390,20 +3497,28 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return "🚀 Unknown run. Use the Run ID from its card or receipt."
             if run.get("status") not in ("simulated", "approved"):
                 return f"🚀 {html.escape(db.run_label(run_id))} is {html.escape(run['status'].replace('_', ' '))}; only a finished dry run (simulated) can be posted."
-            gate = _gate_line(run)
-            if gate or not run.get("master_video_path"):
+            why = _promotion_problem(run, db)
+            token = None if why else promotion_consent(db, run_id)
+            if why or not token:
                 # A typed /post or an old chat button: not offered where no list or page offers it (QF-156), read as
-                # History's gate line reads it. promote_run's live gate stays the last guard.
-                why = (
-                    f"The release gate held this run: {html.escape(gate)}" if gate else "This run has no video to post."
-                )
-                return (f"🚀 <b>Not offered for posting</b>\n\n{html.escape(db.run_label(run_id))}\n\n{why}",
-                        [[{"text": "📄 Details", "callback_data": f"chist:{db.run_key(run_id)}"}], [HOME]])
+                # the live gate reads it (_promotion_problem). promote_run's live gate stays the last guard.
+                why = why or "Its files cannot be read, so it cannot be checked for posting."
+                label = html.escape(db.run_label(run_id))
+                details = [{"text": "📄 Details", "callback_data": f"chist:{db.run_key(run_id)}"}]
+                from .posting_view import legacy_new_version, new_version_button
+                if legacy_new_version(db, run_id):   # what works for it, named and on this screen (TG G1 round 3c)
+                    from .telegram_state import NEW_VERSION_ADVICE
+                    return (f"🚀 <b>Not offered for posting</b>\n\n{label}\n\n{html.escape(why)} "
+                            f"{html.escape(NEW_VERSION_ADVICE)}",
+                            [[new_version_button(db, run_id)], details, [HOME]])
+                return (f"🚀 <b>Not offered for posting</b>\n\n{label}\n\n{html.escape(why)}", [details, [HOME]])
             from . import config as app_config
             where = "booked into the next free posting slot (Stories after it, the carousel in its next slot)" if app_config.POST_SCHEDULING else "posted now"
-            buttons = [[{"text": "✅ Yes, post it", "callback_data": f"promote:{db.run_key(run_id)}"}]]
+            # One confirmation, used once, for this run as it is now (its approval, bytes and plan), for 5 minutes
+            buttons = [[{"text": "✅ Yes, post it", "callback_data": f"promote:{db.run_key(run_id)}:{token}"}]]
             if app_config.POST_SCHEDULING:  # on demand (operator, 2026-10-24): the Reel at once, Stories and carousel after it
-                buttons.append([{"text": "⚡ Post now instead", "callback_data": f"postnow:{db.run_key(run_id)}"}])
+                buttons.append([{"text": "⚡ Post now instead",
+                                 "callback_data": f"postnow:{db.run_key(run_id)}:{token}"}])
             return (f"🚀 <b>Post this for real?</b>\n\n{html.escape(db.run_label(run_id))}\n\n"
                     f"It will be {where} on Facebook, Instagram and YouTube, after the release checks run in live mode. "
                     "This is the one action that publishes; the daily runs stay in dry-run mode.",
@@ -3497,7 +3612,20 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if action is None:   # not done: an item offering it stays open (UI-01a)
                 from .notifications import Outcome
                 return Outcome("That button only works while the daemon is running.", done=False)
-            run_id = db.resolve_run(args)
+            ref, _, token = args.partition(":") if command in ("promote", "postnow") else (args, "", "")
+            run_id = db.resolve_run(ref)
+            promotes = command == "promote" or (command == "postnow" and (db.get_run(run_id) or {}).get("status")
+                                                  != "scheduled")
+            if promotes:
+                # Post for real (and Post now of a run not yet booked) is the one action that publishes a dry run:
+                # only with the confirmation issued for this run as it is now, used once (TG G1 review, QF-163)
+                stale = consume_promotion_consent(db, run_id, token)
+                if stale:
+                    again = _postable(db.get_run(run_id) or {}, db)   # offered again only where it can post
+                    return (f"🚀 Not posted. {stale}" + (" Open Post for real again to confirm it as it is now."
+                                                        if again else ""),
+                            ([[{"text": "🚀 Post for real?", "callback_data": f"postreal:{db.run_key(run_id)}"}]]
+                             if again else []) + [[HOME]])
             result = action(run_id)
             blocked = command in ("postnow", "retryreel", "rebook") and any(
                 p["kind"] == "reel" for p in db.list_scheduled_posts(("blocked",), run_id=run_id))
@@ -3821,11 +3949,20 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 crit_part, _, ev_part = raw_input.partition("--evidence")
                 critique, evidence_path = crit_part.strip(), ev_part.strip()
             from .probe import resolve_run
-            named = re.search(r"\brun[ _#]?(\d+)\b|\b(run_\w+)", critique, re.IGNORECASE)
-            run = resolve_run(db, critique) if named else None
+            subject = critique.partition("\n\n[Replied card]:")[0]
+            named = re.search(r"\brun[ _#]?(\d+)\b|\b(run_\w+)", subject, re.IGNORECASE)
+            run = resolve_run(db, subject) if named else None
             run_id = run["run_id"] if run else None
-            issue_id = "iss_" + datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-            db.record_issue(issue_id, critique, run_id=run_id, evidence_path=evidence_path)
+            stamp = "iss_" + datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+            for n in range(1, 1000):   # a second report in the same second gets the next suffix (TG G1 round 3b)
+                issue_id = stamp if n == 1 else f"{stamp}_{n}"
+                try:
+                    db.record_issue(issue_id, critique, run_id=run_id, evidence_path=evidence_path)
+                    break
+                except sqlite3.IntegrityError:
+                    continue
+            else:
+                raise RuntimeError("Could not give the report an issue number; send it again.")
             from . import improve
             klass = improve.triage_issue(db, issue_id, critique, run_id)
             from . import config as _config

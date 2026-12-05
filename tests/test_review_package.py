@@ -4,6 +4,7 @@ reports what really blocks publishing; the dashboard leads with what needs you."
 
 import json
 import re
+from itertools import count
 
 import pytest
 from datetime import datetime, timezone
@@ -17,11 +18,14 @@ from src.telegram_bot import TelegramApprovalBot
 
 def _bot(db, monkeypatch):
     calls = []
+    messages = count(71)
     bot = TelegramApprovalBot(db=db, bot_token="123:abcdefghijklmnopqrstuvwxyz", chat_id="555", approver_ids={"555"})
 
     def api(method, **kw):
         calls.append((method, kw.get("data", {}), sorted((kw.get("files") or {}).keys())))
-        return {"message_id": 70 + len(calls)}
+        if method == "sendMediaGroup":
+            return [{"message_id": next(messages)} for _ in json.loads(kw["data"]["media"])]
+        return {"message_id": next(messages)}
     monkeypatch.setattr(bot, "_api", api)
     return bot, calls
 
@@ -39,9 +43,14 @@ def test_review_shows_cover_strip_video_and_every_story_and_slide(db, monkeypatc
     video.write_bytes(b"0" * 1000)
     monkeypatch.setattr("src.telegram_bot.scene_strip", lambda v, out: Image.new("RGB", (60, 40)).save(out) or out)
     db.create_run("run_x", "01_topic")
-    db.update_run("run_x", "pending_approval", master_video_path=video, thumbnail_cover_path=cover, script_payload={"title": "T", "topic_id": "01_topic"})
+    payload = {"title": "T", "caption": "Review caption", "topic_id": "01_topic"}
+    db.update_run("run_x", "pending_approval", master_video_path=video, thumbnail_cover_path=cover,
+                  script_payload=payload)
+    gate = {"status": "pass", "checks": [{"name": "duration", "status": "pass"}]}
+    (run_dir / "release_report.json").write_text(json.dumps(gate), encoding="utf-8")
+    monkeypatch.setattr("src.release.write_release_report", lambda run, dry_run: gate)
     bot, calls = _bot(db, monkeypatch)
-    bot.send_approval_request(video, cover, {"title": "T", "topic_id": "01_topic"}, "run_x")
+    bot.send_approval_request(video, cover, payload, "run_x")
     albums = [c for c in calls if c[0] == "sendMediaGroup"]
     assert len(albums) == 2
     first, second = (json.loads(c[1]["media"]) for c in albums)

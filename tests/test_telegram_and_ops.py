@@ -27,11 +27,11 @@ def test_unauthorized_click_is_ignored(db, monkeypatch, delivered_review):
     calls = []
     monkeypatch.setattr(bot, "_api", lambda method, **kw: calls.append(method) or {})
     cq = {"id": "q", "data": "approve:r1", "from": {"id": 999}, "message": {"chat": {"id": 555}, "message_id": 1}}
-    assert bot._handle_callback(cq, "r1") is None
+    assert bot._handle_callback(cq) is None
     assert db.get_approval("r1")["decision"] == "pending"
     delivered_review("r1", 1)
     cq["from"]["id"] = 555
-    assert bot._handle_callback(cq, "r1") == "approved"
+    assert bot._handle_callback(cq) == "approved"
 
 
 def test_card_escapes_html():

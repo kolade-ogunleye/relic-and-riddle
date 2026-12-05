@@ -28,6 +28,7 @@ import requests
 
 from .local_time import show as show_time
 from . import config
+from .review_evidence import ReviewEvidence, read_gate, valid_gate
 from .config import (
     APPROVAL_TIMEOUT_SECONDS,
     TELEGRAM_APPROVER_IDS,
@@ -149,6 +150,23 @@ _POOL = requests.adapters.HTTPAdapter(pool_connections=2, pool_maxsize=16)
 CONNECT_TIMEOUT = 6  # a stalled connect fails fast (edits retry) instead of waiting out the OS timeout
 
 
+class TelegramEditUncertain(RuntimeError):
+    """Telegram may have applied an edit before its reply was lost: an attempt was interrupted after it was sent,
+    so a later refusal (a 429, a 400) or no answer at all does not say the message is as it was."""
+
+
+class TelegramMediaEditUncertain(TelegramEditUncertain):
+    """Telegram may have changed the displayed media before its reply was lost."""
+
+
+# as review_panel.CHANGED_REVIEW
+CHANGED_REVIEW_TEXT = "This review changed since this card was drawn, so nothing was done."
+
+
+class _Retry(Exception):
+    """_api: try the request again (flood control asked the bot to wait, and it did)."""
+
+
 class TelegramRateLimited(RuntimeError):
     """Telegram's flood control on a message edit (HTTP 429), with the seconds it asked the bot to wait."""
 
@@ -182,6 +200,127 @@ def undo_until(approval: dict[str, Any]) -> float | None:
         return None
 
 
+def _review_pair(db, run_id, mid):
+    """Find the delivered pair, including an older sender interrupted before it saved the card kind."""
+    if not run_id or type(mid) is not int or not hasattr(db, "get_telegram_card"):
+        return None
+    card_id = f"review:{run_id}"
+    card = db.get_telegram_card(card_id) or {}
+    pair = card.get("payload") or {}
+    if card.get("card_kind") == "review_pair" and card.get("message_id") == mid and pair.get("video_mid") == mid:
+        return pair
+    if not hasattr(db, "_conn"):
+        return None
+    from .telegram_state import get, put
+    import sqlite3
+    try:
+        mids = get(db, "review-messages", run_id)
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc):   # no Telegram delivery in this database
+            return None
+        raise
+    # A rich pair put its buttons on the first message and bound BOTH IDs to the same fingerprint.
+    # A legacy album or rich-to-plain fallback put its buttons on the last message.
+    if not (isinstance(mids, list) and len(mids) == 2 and mids[0] == mid and type(mids[1]) is int and mids[1] != mid):
+        return None
+    with db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT a.decision, c.payload FROM approvals a LEFT JOIN telegram_cards c "
+                           "ON c.card_id=? AND c.card_kind='review_pair' AND c.message_id=a.telegram_message_id "
+                           "WHERE a.run_id=? AND a.telegram_message_id=?", (card_id, run_id, mid)).fetchone()
+        if not row or get(db, "review-messages", run_id, conn=conn) != mids:
+            return None
+        if row["payload"]:   # another process already recovered it
+            return json.loads(row["payload"])
+        shown = get(db, "review-card", f"{run_id}:{mid}", conn=conn)
+        if not isinstance(shown, str) or not re.fullmatch("[0-9a-f]{64}", shown):
+            return None
+        if get(db, "review-card", f"{run_id}:{mids[1]}", conn=conn) != shown:
+            return None
+        pending = row["decision"] == "pending"
+        pair = {"video_mid": mid, "card_mid": mids[1], "run_id": run_id,
+                "status": "waiting" if pending else row["decision"]}
+        db.put_telegram_card(card_id, config.TELEGRAM_TOPICS["reviews"], mid, "review_pair", pair, conn=conn)
+        if pending and get(db, "review-need-notice", run_id, conn=conn) is None:
+            put(db, "review-need-notice", run_id, {"pending": mid}, conn=conn)
+    return pair
+
+
+REVIEW_KIND = "review-kind"   # telegram_state: each decision message's layout ("pair" or "legacy"), written at delivery
+
+
+def _legacy_layout(db, run_id, msg: dict[str, Any]) -> bool:
+    """True only when this message is known to be a legacy decision card: its durable layout record says so, or (a
+    card delivered before that record) it is a text card, not a video (a V2 pair's buttons are on its video)."""
+    from .telegram_state import get
+    try:
+        kind = get(db, REVIEW_KIND, f"{run_id}:{msg.get('message_id')}")
+    except Exception:  # noqa: BLE001 - no transport table or a damaged row: decided by the message itself
+        kind = None
+    if kind in ("pair", "legacy"):
+        return kind == "legacy"
+    return not any(msg.get(k) for k in ("video", "animation", "photo"))
+
+
+def _legacy_keyboard(key: str, revision: int, evidence, payload: dict[str, Any], posted: dict[str, Any]) -> dict:
+    """The legacy decision card's buttons. Its decisions name the revision they were delivered at, so a card bound
+    again in place (a cover lock) answers only with the buttons drawn for its new revision (TG G1 review, S1-10)."""
+    cut = f"{key}:{revision:x}"
+    markup = {"inline_keyboard": format_responsive_keyboard([
+        ([] if evidence.hold else [{"text": "🚀 Approve & Post", "callback_data": f"approve:{cut}"}])
+        + [{"text": "✏️ Edit text", "callback_data": f"edit:{cut}"}],
+        [{"text": "♻️ Regenerate", "callback_data": f"regen:{cut}"},
+         {"text": "❌ Reject", "callback_data": f"reject:{cut}"}],
+    ] + ([] if payload.get("delivery_profile") == "deep_dive_16x9"  # 9:16 covers don't fit a documentary
+         else [[{"text": "🎨 Covers", "callback_data": f"ccov:{key}"}]])
+      + ([[{"text": "🖼 Preview carousel", "callback_data": f"ccar:{key}"}]]
+         if posted.get("carousel_at_slot") and not posted.get("carousel_held") else [])   # QF-65c: none to draw
+      + [[DONE_BUTTON]])}
+    if evidence.report is None:
+        markup["inline_keyboard"].insert(0, [gate_recheck_button(key)])
+    return markup
+
+
+PAIR_JOURNAL = "review-pair-journal"   # telegram_state: a V2 pair being sent, its acknowledged message IDs
+PAIR_JOURNAL_SECONDS = 300             # a journal older than this (of any process) was interrupted
+
+
+def review_video_notice(bot, db, run_id: str) -> Callable[[], None]:
+    """What a review being sent says while its review video is made again (TG G1 F6)."""
+    def notice() -> None:
+        label = html.escape(db.run_label(run_id))
+        bot.notify(f"🎞 Preparing the review video of {label}; the review card follows. The bot stays usable "
+                   "meanwhile.", record_alert=False, transient=True, group="reviews")
+    return notice
+
+
+def send_prepared_review(bot, db, run: dict[str, Any], cover: Path, payload: dict[str, Any]) -> None:
+    """A review sent once its review video is made again: run in a `review-video` thread, never on the thread that
+    answers the chat (Edit text, the clean chat's first-start move of the reviews). A failure is said, with Resend
+    for review: never a silent non-delivery (TG G1 F6, round 3b)."""
+    from . import notifications
+    from .telegram_state import review_video
+    run_id = run["run_id"]
+    try:
+        video = review_video(run, on_encode=review_video_notice(bot, db, run_id))
+        bot.send_approval_request(video, cover, payload, run_id)
+    except Exception as e:  # noqa: BLE001 - said, with a retry
+        log.warning("The review of %s was not sent: %s", run_id, e)
+        resend = [{"text": "Resend for review", "callback_data": f"resend:{db.run_key(run_id)}"}]
+        notifications.say(bot.notify, f"⚠️ Couldn't send the review of {html.escape(db.run_label(run_id))}: "
+                          f"{html.escape(str(e)[:400], quote=False)}",
+                          buttons=resend, group="needs", key=f"review-lost:{run_id}", run=run_id, actions=resend)
+
+
+def _journal_pair(db, run_id: str, revision: int, mids: list[int] | None) -> None:
+    from .telegram_state import put
+    if mids is None:
+        with db._conn() as conn:
+            conn.execute("DELETE FROM telegram_transport WHERE namespace=? AND key=?", (PAIR_JOURNAL, str(run_id)))
+        return
+    put(db, PAIR_JOURNAL, run_id, {"revision": revision, "mids": mids, "pid": os.getpid(), "at": time.time()})
+
+
 def v2_card_decision(db: Any, run_id: str, approval: dict[str, Any]) -> bool:
     """The decision was tapped on the run's delivered V2 review pair (its video message), so its Undo applies."""
     if not str(approval.get("decided_by") or "").startswith("telegram:") or not hasattr(db, "get_telegram_card"):
@@ -192,23 +331,33 @@ def v2_card_decision(db: Any, run_id: str, approval: dict[str, Any]) -> bool:
         from .telegram_state import get
         if get(db, STATE, run_id) and get(db, "review-card", f"{run_id}:{approval.get('telegram_message_id')}"):
             return True
-    card = db.get_telegram_card(f"review:{run_id}") or {}
-    return (card.get("card_kind") == "review_pair"
-            and (card.get("payload") or {}).get("video_mid") == approval.get("telegram_message_id"))
+    return _review_pair(db, run_id, approval.get("telegram_message_id")) is not None
 
 
 V2_ONLY_ACTIONS = {"keepit", "undoappr", "undorej", "rejres"}   # buttons only the V2 review card carries
 
 
-def _v2_review_keyboard(key: str, blocked: bool) -> dict[str, Any]:
+def gate_recheck_button(key: str) -> dict[str, str]:
+    return {"text": "Recheck release gate", "callback_data": f"resend:{key}"}
+
+
+def _v2_review_keyboard(key: str, blocked: bool, revision: int) -> dict[str, Any]:
     """The V2 review video's decision buttons; no Approve on a version the release gate blocks (the card's rule:
     "Keep it" and an Undo rebuilt it with Approve whatever the gate said)."""
+    cut = f"{key}:{revision:x}"
     return {"inline_keyboard": [
-        ([] if blocked else [{"text": "🚀 Approve & post", "style": "success", "callback_data": f"approve:{key}"}])
-        + [{"text": "✏️ Edit text", "style": "primary", "callback_data": f"edit:{key}"}],
-        [{"text": "♻️ Redo with a note", "style": "primary", "callback_data": f"regen:{key}"},
-         {"text": "❌ Reject", "style": "danger", "callback_data": f"reject:{key}"}],
+        ([] if blocked else [{"text": "🚀 Approve & post", "style": "success", "callback_data": f"approve:{cut}"}])
+        + [{"text": "✏️ Edit text", "style": "primary", "callback_data": f"edit:{cut}"}],
+        [{"text": "♻️ Redo with a note", "style": "primary", "callback_data": f"regen:{cut}"},
+         {"text": "❌ Reject", "style": "danger", "callback_data": f"reject:{cut}"}],
+        [DONE_BUTTON],
     ]}
+
+
+def _v2_undo_keyboard(key: str, revision: int, decision: str, until: float | None) -> dict[str, Any]:
+    action, label = ("undoappr", "↩️ Undo approval") if decision == "approved" else ("undorej", "↩️ Undo")
+    button = {"text": label, "style": "primary", "callback_data": f"{action}:{key}:{revision:x}"}
+    return {"inline_keyboard": [[button], [DONE_BUTTON]] if until else []}
 
 
 def _v2_reason_keyboard(target: str) -> dict[str, Any]:
@@ -217,7 +366,8 @@ def _v2_reason_keyboard(target: str) -> dict[str, Any]:
     from .improve import REASONS
     chips = [{"text": label, "callback_data": f"rejres:{target}:{code}"} for code, label in REASONS.items()]
     rows = [chips[i:i + 3] for i in range(0, len(chips), 3)]
-    return {"inline_keyboard": rows + [[{"text": "← Keep it", "style": "primary", "callback_data": f"keepit:{target}"}]]}
+    keep = {"text": "← Keep it", "style": "primary", "callback_data": f"keepit:{target}"}
+    return {"inline_keyboard": rows + [[keep], [DONE_BUTTON]]}
 
 
 def _age_anchor(run: dict[str, Any]) -> float:
@@ -1638,14 +1788,15 @@ class TelegramApprovalBot:
 
     @property
     def _awaiting(self):
-        """(command, deadline): a bare /ask or /issue takes the operator's next message. Kept in the
+        """(command, deadline[, source]): a bare /ask or /issue takes the operator's next message. Kept in the
         database with a wall-clock deadline, so a restart in between no longer drops it silently
-        (2026-10-23 audit)."""
+        (2026-10-23 audit). A bare /issue replied to a card keeps the run it was about as the third item, so the
+        source lives and expires with the prompt (TG-G1 F1): it is never left behind for a later report."""
         try:
             value = json.loads(self.db.get_setting("awaiting_reply") or "null") if hasattr(self.db, "get_setting") else None
         except ValueError:
             return None
-        return tuple(value) if isinstance(value, list) and len(value) == 2 else None
+        return tuple(value) if isinstance(value, list) and len(value) in (2, 3) else None
 
     @_awaiting.setter
     def _awaiting(self, value):
@@ -1653,20 +1804,28 @@ class TelegramApprovalBot:
             self.db.set_setting("awaiting_reply", json.dumps(list(value)) if value else "")
 
     _EDIT_START = re.compile(r"^\s*(?:title|first comment|carousel caption|caption)[ \t]*:", re.IGNORECASE)
+    _EDIT_MARKER = re.compile(r"\[edit run ([0-9]+(?:@[0-9]+)?)\]")
 
-    def _open_edit_for(self, text: str) -> Optional[str]:
-        """The review an Edit card was opened for in the last 30 minutes, when `text` starts with a field
-        label (a pasted template); otherwise None, and the message is handled as usual."""
-        if not text or not self._EDIT_START.match(text):
+    def _open_edit_for(self, text: str, user: str, reply: dict | None) -> Optional[str]:
+        """An edit response belongs to the operator's open form and its original delivery revision."""
+        marker = self._EDIT_MARKER.search(reply.get("text") or "") if reply else self._EDIT_MARKER.match(text)
+        if not marker and (reply or not self._EDIT_START.match(text)):
             return None
         from .control import EDIT_OPEN_KEY, EDIT_OPEN_SECONDS
         try:
-            opened = json.loads(self.db.get_setting(EDIT_OPEN_KEY) or "{}")
+            owned = self.db.get_setting(f"{EDIT_OPEN_KEY}:{user}")
+            opened = json.loads(owned or self.db.get_setting(EDIT_OPEN_KEY) or "{}")
         except ValueError:
             return None
-        if opened.get("run") and time.time() - float(opened.get("at") or 0) <= EDIT_OPEN_SECONDS:
-            return str(opened["run"])
-        return None
+        key = str(opened.get("run") or "")
+        if not key or time.time() - float(opened.get("at") or 0) > EDIT_OPEN_SECONDS:
+            return None
+        if marker and marker[1] != key:
+            return None
+        if "@" in key:
+            return key if owned and marker else None
+        # An old marker cannot prove which revision of an actual approval was shown.
+        return None if self.db.get_approval(self.db.resolve_run(key)) else key
 
     def clear_protected(self) -> Set[int]:
         """Messages a clear never removes: the live progress card, and every open review's card with its
@@ -1951,6 +2110,8 @@ class TelegramApprovalBot:
 
     def _api(self, method: str, timeout: float = 30, **kwargs) -> Dict[str, Any]:
         from .telegram_presentation import format_payload
+        if not kwargs.get("files"):
+            kwargs.pop("files", None)
         for field in ("data", "json"):
             if isinstance(kwargs.get(field), dict):
                 from .telegram_state import prepare
@@ -1965,61 +2126,86 @@ class TelegramApprovalBot:
                 streams.append((stream, stream.tell()))
             elif not isinstance(stream, (bytes, str)):
                 retry_edit = False
+        edit = method.startswith("editMessage")
+        uncertain = TelegramMediaEditUncertain if method == "editMessageMedia" else TelegramEditUncertain
+        ambiguous = False   # an earlier attempt of this edit may have been applied: no later answer undoes that
         for attempt in range(3):
             try:
                 resp = _post(f"{self.base_url}/{method}", timeout=timeout, **kwargs)
             except requests.RequestException as e:  # its message carries the URL, and so the token
-                if retry_edit and attempt < 2 and isinstance(e, (requests.ConnectionError, requests.Timeout)):
+                interrupted = isinstance(e, (requests.ConnectionError, requests.Timeout))
+                if retry_edit and attempt < 2 and interrupted:
+                    ambiguous = True
                     for stream, position in streams:
                         stream.seek(position)
                     log.info("Telegram %s connection interrupted; retrying the existing message edit.", method)
                     time.sleep(0.5 * (attempt + 1))
                     continue
-                raise RuntimeError(f"Telegram {method} failed: {_MASKER.mask(str(e))}") from None
-            data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
-            retry_after = (data.get("parameters") or {}).get("retry_after")
-            if method == "editMessageText" and resp.status_code == 429 and retry_after:
-                # A text edit is not waited for here: edit_message_text holds that message's edits for the time
-                # Telegram gave and then sends the latest content once. Waiting and retrying in place blocked the
-                # run for 16 s an edit and was refused again (production 2026-10-26: 25 refusals in 40 minutes).
-                raise TelegramRateLimited(method, retry_after, str(data.get("description", "")))
-            # Flood control (HTTP 429): wait as told, briefly, then retry. Uploads are not resent (their
-            # file handles are consumed), and a long wait is left to the caller.
-            if method != "answerCallbackQuery" and resp.status_code == 429 and retry_after and retry_after <= 30 and attempt < 2 and "files" not in kwargs:
-                log.info("Telegram %s rate-limited; retrying in %ss.", method, retry_after)
-                from . import slowdown
-                slowdown.note("Telegram is rate-limiting the bot, waiting")
-                time.sleep(float(retry_after))
+                error = uncertain if edit and (interrupted or ambiguous) else RuntimeError
+                raise error(f"Telegram {method} failed: {_MASKER.mask(str(e))}") from None
+            try:
+                return self._api_answer(method, resp, kwargs, attempt)
+            except _Retry:
                 continue
-            if method.startswith("editMessage") and "message is not modified" in str(data.get("description", "")):
-                return data.get("result") or {"message_not_modified": True}
-            if not resp.ok or not data.get("ok"):
-                raise RuntimeError(f"Telegram {method} failed: HTTP {resp.status_code} {data.get('description', '')}")
-            result = data["result"]
-            if method in {"sendMessage", "sendPhoto", "sendAudio", "sendVideo", "sendMediaGroup"}:
-                from .telegram_state import put
-                payload = kwargs.get("data") or kwargs.get("json") or {}
-                caption = html.unescape(re.sub(r"<[^>]+>", "", str(payload.get("text") or payload.get("caption") or "")))
-                named = re.search(r"\brun_[\w]+", caption)
-                run_id = named[0] if named and self.db.get_run(named[0]) else None
-                for message in result if isinstance(result, list) else [result]:
-                    if isinstance(message, dict) and message.get("message_id"):
-                        put(self.db, "outbound", f"{self.chat_id}:{message['message_id']}", message['message_id'])
-                        if run_id:
-                            put(self.db, "message-run", f"{self.chat_id}:{message['message_id']}", run_id)
-            if method in {"sendMessage", "sendPhoto", "sendAudio", "sendVideo", "sendMediaGroup", "editMessageMedia"}:
-                # Each card's kind, so a later edit uses the method its message takes (_record_kind).
-                for message in result if isinstance(result, list) else [result]:
-                    if isinstance(message, dict) and type(message.get("message_id")) is int:
-                        self._record_kind(message["message_id"], media=method != "sendMessage")
-            return result
+            except TelegramRateLimited:
+                if ambiguous:
+                    raise uncertain(f"Telegram {method} failed after an interrupted attempt: rate-limited") from None
+                raise
+            except RuntimeError as e:
+                if ambiguous and edit and not isinstance(e, TelegramEditUncertain):
+                    raise uncertain(f"{e} (after an interrupted attempt)") from None
+                raise
+        if ambiguous:
+            raise uncertain(f"Telegram {method} failed after an interrupted attempt: still rate-limited")
         raise RuntimeError(f"Telegram {method} failed: still rate-limited")
+
+    def _api_answer(self, method: str, resp, kwargs: dict, attempt: int):
+        """One answer of _api's loop: the result, _Retry to try again, or the error."""
+        data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        retry_after = (data.get("parameters") or {}).get("retry_after")
+        if method == "editMessageText" and resp.status_code == 429 and retry_after:
+            # A text edit is not waited for here: edit_message_text holds that message's edits for the time
+            # Telegram gave and then sends the latest content once. Waiting and retrying in place blocked the
+            # run for 16 s an edit and was refused again (production 2026-10-26: 25 refusals in 40 minutes).
+            raise TelegramRateLimited(method, retry_after, str(data.get("description", "")))
+        # Flood control (HTTP 429): wait as told, briefly, then retry. Uploads are not resent (their
+        # file handles are consumed), and a long wait is left to the caller.
+        if method != "answerCallbackQuery" and resp.status_code == 429 and retry_after and retry_after <= 30 and attempt < 2 and "files" not in kwargs:
+            log.info("Telegram %s rate-limited; retrying in %ss.", method, retry_after)
+            from . import slowdown
+            slowdown.note("Telegram is rate-limiting the bot, waiting")
+            time.sleep(float(retry_after))
+            raise _Retry()
+        if method.startswith("editMessage") and "message is not modified" in str(data.get("description", "")):
+            return data.get("result") or {"message_not_modified": True}
+        if not resp.ok or not data.get("ok"):
+            uncertain = TelegramMediaEditUncertain if method == "editMessageMedia" else TelegramEditUncertain
+            error = uncertain if method.startswith("editMessage") and resp.status_code >= 500 else RuntimeError
+            raise error(f"Telegram {method} failed: HTTP {resp.status_code} {data.get('description', '')}")
+        result = data["result"]
+        if method in {"sendMessage", "sendPhoto", "sendAudio", "sendVideo", "sendMediaGroup"}:
+            from .telegram_state import put
+            payload = kwargs.get("data") or kwargs.get("json") or {}
+            caption = html.unescape(re.sub(r"<[^>]+>", "", str(payload.get("text") or payload.get("caption") or "")))
+            named = re.search(r"\brun_[\w]+", caption)
+            run_id = named[0] if named and self.db.get_run(named[0]) else None
+            for message in result if isinstance(result, list) else [result]:
+                if isinstance(message, dict) and message.get("message_id"):
+                    put(self.db, "outbound", f"{self.chat_id}:{message['message_id']}", message['message_id'])
+                    if run_id:
+                        put(self.db, "message-run", f"{self.chat_id}:{message['message_id']}", run_id)
+        if method in {"sendMessage", "sendPhoto", "sendAudio", "sendVideo", "sendMediaGroup", "editMessageMedia"}:
+            # Each card's kind, so a later edit uses the method its message takes (_record_kind).
+            for message in result if isinstance(result, list) else [result]:
+                if isinstance(message, dict) and type(message.get("message_id")) is int:
+                    self._record_kind(message["message_id"], media=method != "sendMessage")
+        return result
 
     @staticmethod
     def release_lines(report: Optional[Dict[str, Any]], cap: Optional[int] = None) -> str:
         """The release gate's measured values and verdict, for the review card (nothing assumed)."""
         if not report or not report.get("checks"):
-            return "🚦 <b>Release gate:</b> <i>not run yet</i>\n"
+            return "🚦 <b>Release gate:</b> <i>unavailable</i>\n"
         e = html.escape
         checks = {c["name"]: c for c in report.get("checks", [])}
         measured = []
@@ -2474,12 +2660,31 @@ class TelegramApprovalBot:
             full = fill(full)[0]
         return _said_once(full)
 
+    def _review_undelivered(self, run_id, reason, *, revision=None) -> None:
+        from . import notifications as notes
+        if revision is not None:
+            current = self.db.get_approval(run_id) or {}
+            if current.get("revision") != revision or current.get("decision") != "pending" or current.get("telegram_message_id"):
+                return
+        notes.say(self.notify, f"⚠️ <b>Review not delivered</b> · {html.escape(self.db.run_label(run_id))}\n\n"
+                  "Approval is unavailable until the review is delivered.\n" + html.escape(plain_reason(reason, 300)),
+                  group="needs", key=f"undelivered:{run_id}", run=run_id, replace=True,
+                  subject=self.db.run_label(run_id),
+                  buttons=[{"text": "Resend for review", "callback_data": f"resend:{self.db.run_key(run_id)}"}])
+
     def send_approval_request(self, video_path: Path, thumbnail_path: Path, script_payload: Dict[str, Any], run_id: str) -> Optional[int]:
-        """Everything one Approve publishes, then the card: an album with the cover, a scene strip and
-        the review video; an album with the Story frames and carousel slides; the review card.
-        Review media is protected (no forwarding or saving of unreleased work)."""
+        """Delivers the review of what one Approve publishes, by the layout in use:
+        - the clean chat (TELEGRAM_CLEAN_CHAT): the review joins the one review panel (review_panel.deliver);
+        - V2 cards (TELEGRAM_CARDS_V2): one review video with its decision buttons, the rich details card under it
+          (no buttons), then one alert in Needs you; a rich card that cannot be used falls back to the legacy card
+          under the same video;
+        - otherwise the legacy layout: the media, then the decision card, whose decisions name their revision.
+        Each records the delivered bytes' proof with the message that decides. Review media may be saved by the
+        operator (it is not sent protected)."""
         previous = self.db.get_approval(run_id) if hasattr(self.db, "get_approval") else None
-        self.db.record_approval(run_id, script_payload.get("topic_id", ""), None)
+        delivery_revision = self.db.record_approval(run_id, script_payload.get("topic_id", ""), only_pending=True)
+        if delivery_revision is None:
+            return None
         from .telegram_state import put, get as get_state_early
         put(self.db, "review-media", run_id, None)
         if not self.is_configured():
@@ -2494,36 +2699,36 @@ class TelegramApprovalBot:
             # An edit or a cover lock clears the approval's card id first, so the card the chat still showed
             # kept its buttons while the new one was delivered: two live review cards (prod, 2026-10-29).
             self._strip_buttons(earlier_card)
-        release = None
+        run = self.db.get_run(run_id) if hasattr(self.db, "get_run") else None
+        from .telegram_state import ReviewDelivery, review_matches, put, get as get_state
         try:
-            report_file = Path(video_path).parent / "release_report.json"
-            release = json.loads(report_file.read_text(encoding="utf-8")) if report_file.exists() else None
-        except (OSError, ValueError) as e:
-            log.warning("Could not read the release report for the review card: %s", e)
-        if release is not None:
-            try:  # the gate as it stands now: a card reopened after a fix showed the old verdict (Amber Room,
-                # regenerated 26 Oct, blocked again on 28 Oct by its pre-rc66 rights record)
+            video_path, thumbnail_path = Path(video_path).resolve(), Path(thumbnail_path).resolve()
+            if not video_path.is_file() or not 0 < video_path.stat().st_size <= TELEGRAM_VIDEO_LIMIT_MB * 1024 * 1024:
+                raise ValueError("A deliverable review video is required")
+            delivery = ReviewDelivery.capture(self.db, run, video_path, thumbnail_path)
+        except (ValueError, OSError) as e:
+            self._review_undelivered(run_id, e, revision=delivery_revision)
+            return None
+        # The upload verifies the hashes captured before the gate ran, so a replacement cannot inherit its pass.
+        release = read_gate(run["master_video_path"])
+        if release or (previous or {}).get("telegram_message_id"):
+            try:  # A resend also recovers a missing report. A failed recheck cannot authorize an old pass.
                 from .release import write_release_report
-                run = self.db.get_run(run_id) if hasattr(self.db, "get_run") else None
-                if run and run.get("master_video_path"):
-                    release = write_release_report(run, dry_run=bool(release.get("dry_run")))
-            except Exception as e:  # never lose the card over it: the saved verdict stands
+                mode = self.db.get_setting("run_mode:" + run_id)
+                dry = mode == "dry_run" if mode else bool(release and release.get("dry_run"))
+                release = valid_gate(write_release_report(run, dry_run=dry))
+            except Exception as e:
+                release = None
                 log.warning("Could not re-check the release gate for the review card: %s", e)
-        from .telegram_state import review_fingerprint, put, get as get_state
+        script_payload = run.get("script_payload") or {}
         if clean_chat():
             # One paged review panel (UI-01e): the review joins it; no album, card or "In full" reply is sent.
             try:
-                return self.review.deliver(run_id, Path(video_path), Path(thumbnail_path), script_payload, release)
+                return self.review.deliver(run_id, video_path, thumbnail_path, script_payload, release,
+                                           revision=delivery_revision, delivery=delivery)
             except Exception as e:  # noqa: BLE001 - the review stays pending; Resend delivers it again
                 log.warning("Could not deliver the review of %s to the panel: %s", run_id, _MASKER.mask(str(e)))
-                # A sender's item (UI-01a): through notifications.say with its §10.2 action; delivery closes it.
-                from . import notifications as notes
-                notes.say(self.notify, f"⚠️ <b>Review not delivered</b> · {html.escape(self.db.run_label(run_id))}\n\n"
-                          "Approval is unavailable until it is delivered. Resend it once the cause is fixed.\n"
-                          + html.escape(plain_reason(e, 300)),
-                          group="needs", key=f"undelivered:{run_id}", run=run_id, replace=True,
-                          subject=self.db.run_label(run_id),
-                          actions=[{"text": "Resend for review", "callback_data": f"resend:{self.db.run_key(run_id)}"}])
+                self._review_undelivered(run_id, e, revision=delivery_revision)
                 return None
         if config.TELEGRAM_CARDS_V2:
             # Only when every value it shows comes from the run; otherwise the live card, and why (UI-02)
@@ -2532,27 +2737,32 @@ class TelegramApprovalBot:
             except V2CardUnavailable as e:
                 log.warning("V2 review card not used for %s: %s. Sending the live card instead.", run_id, e)
             else:
-                return self._send_review_pair_v2(Path(video_path), Path(thumbnail_path), script_payload, run_id,
-                                                 release, plan=plan)
+                card = self._send_review_pair_v2(video_path, thumbnail_path, script_payload, run_id,
+                                                 release, plan=plan, revision=delivery_revision, delivery=delivery)
+                if card is None:
+                    self._review_undelivered(run_id, "Telegram did not acknowledge the review pair.", revision=delivery_revision)
+                return card
         earlier = get_state(self.db, "review-messages", run_id) or []  # the previous delivery's card and albums
+        earlier_notice = get_state(self.db, "review-need-notice", run_id)
+        if isinstance(earlier_notice, int):
+            earlier.append(earlier_notice)
         media_ids: List[int] = []
         try:
-            fingerprint = review_fingerprint(self.db, run_id)
-            media_ids = self._send_review_media(Path(video_path), Path(thumbnail_path), script_payload) or []
-            if fingerprint != review_fingerprint(self.db, run_id):
+            fingerprint, files, assets = delivery.fingerprint, delivery.files, delivery.assets
+            media_ids = self._send_review_media(video_path, thumbnail_path, script_payload, assets)
+            if not media_ids or not review_matches(self.db, run_id, fingerprint, files):
                 raise ValueError("Review artifacts changed during delivery")
-            put(self.db, "review-media", run_id, fingerprint)
         except Exception as e:
             log.warning("Could not send the review media: %s", _MASKER.mask(str(e)))
             # A way out on the notice itself: it said "resend the review" but offered only the dashboard.
-            self.notify("⚠️ Review media was not delivered. Approval is unavailable. Resend the review after resolving delivery.",
-                        buttons=[{"text": "📨 Resend for review", "callback_data": f"resend:{self.db.run_key(run_id)}"}],
-                        record_alert=True, group="needs")
+            self._review_undelivered(run_id, e, revision=delivery_revision)
             return None
         try:
-            card = self.send_review_card(run_id, script_payload, release)
+            card = self.send_review_card(run_id, script_payload, release, revision=delivery_revision, delivery=delivery,
+                                         media_ids=media_ids, cover_id=media_ids[0] if Path(thumbnail_path).is_file() else None)
         except Exception as e:
             log.error("Failed to send Telegram approval request: %s. Use the CLI to review %s.", e, run_id)
+            self._review_undelivered(run_id, e, revision=delivery_revision)
             return None
         if card:
             # Only once the new card is in the chat: the previous card and its albums go, so a resend or an
@@ -2565,10 +2775,6 @@ class TelegramApprovalBot:
             if isinstance(notice, int):  # "No decision ... resend it": done now
                 old.append(notice)
                 put(self.db, "timeout-notice", run_id, None)
-            put(self.db, "review-messages", run_id, media_ids + [card])
-            # The first album opens with the cover (_send_review_media): a cover lock replaces that photo in
-            # place (refresh_review_cover) instead of delivering the whole review again.
-            put(self.db, "review-cover", run_id, media_ids[0] if media_ids and Path(thumbnail_path).is_file() else None)
             stale = sorted(set(old) - set(media_ids) - {card})
             if stale:
                 removed = self.delete_messages(stale)
@@ -2577,39 +2783,26 @@ class TelegramApprovalBot:
 
     def _send_review_pair_v2(self, video_path: Path, thumbnail_path: Path, script_payload: Dict[str, Any],
                              run_id: str, release: dict[str, Any] | None = None,
-                             plan: dict[str, Any] | None = None) -> int | None:
+                             *, plan: dict[str, Any], revision: int, delivery) -> int | None:
         """Telegram V2 Two-Card Review Pair in topic Reviews (4908):
         1. Plain sendVideo with cover and solid inline decision buttons.
         2. Rich card directly underneath with computed verdict lede, hook quote, facts table, and folded Details.
         3. Plain notification line in Needs you (4907): '🎬 Review waiting · {short_name}'.
         """
-        from .telegram_state import put, get as get_state, review_fingerprint
-        if not video_path.is_file() or not 0 < video_path.stat().st_size <= TELEGRAM_VIDEO_LIMIT_MB * 1024 * 1024:
-            raise ValueError("A deliverable review video is required")
-
-        # Honor test overrides/harnesses on _send_review_media if monkeypatched
-        if hasattr(self, "_send_review_media") and getattr(self, "_send_review_media") != type(self)._send_review_media:
-            try:
-                self._send_review_media(video_path, thumbnail_path, script_payload)
-            except Exception as e:
-                log.warning("Preview media failure hook triggered: %s", e)
-                return None
+        from .telegram_state import get, put, review_matches, reviewed_upload
 
         key = self.db.run_key(run_id)
-        plan = plan or self._v2_review_plan(run_id, script_payload, release, video_path.parent)
         blocked = plan["blocked"]
         title = script_payload.get("title", self.db.run_label(run_id))
 
-        previous = self.db.get_approval(run_id) if hasattr(self.db, "get_approval") else None
-        earlier = (get_state(self.db, "review-messages", run_id) or []) + self._superseded_review_messages(run_id)
-        notice_id = get_state(self.db, "review-need-notice", run_id)
+        earlier = get(self.db, "review-messages", run_id) or []
+        notice_id = get(self.db, "review-need-notice", run_id)
         if isinstance(notice_id, int):
             earlier.append(notice_id)
-            put(self.db, "review-need-notice", run_id, None)
 
         # 1. Message 1: sendVideo with cover and solid inline decision buttons
-        kb = _v2_review_keyboard(key, blocked)
-        fingerprint = review_fingerprint(self.db, run_id)
+        kb = _v2_review_keyboard(key, blocked, revision)
+        fingerprint, files = delivery.fingerprint, delivery.files
         vid_params = {
             "chat_id": self.chat_id,
             "message_thread_id": config.TELEGRAM_TOPICS["reviews"],
@@ -2618,11 +2811,11 @@ class TelegramApprovalBot:
             "reply_markup": json.dumps(kb),
             "disable_notification": True,
         }
-        vid_files = {"video": open(video_path, "rb")}
-        if thumbnail_path.is_file():
-            vid_files["cover"] = open(thumbnail_path, "rb")
-
+        vid_files = {}
         try:
+            vid_files["video"] = reviewed_upload(video_path, delivery.assets[video_path.name])
+            cover_key = thumbnail_path.relative_to(video_path.parent).as_posix()
+            vid_files["cover"] = reviewed_upload(thumbnail_path, delivery.assets[cover_key])
             vid_resp = self._api("sendVideo", timeout=300, data=vid_params, files=vid_files)
         except Exception as e:
             log.warning("Could not send review video: %s", e)
@@ -2635,14 +2828,9 @@ class TelegramApprovalBot:
         if not vid_mid:
             log.error("Failed to send review video for %s: %s", run_id, vid_resp)
             return None
-        if fingerprint != review_fingerprint(self.db, run_id):
-            log.warning("Review artifacts of %s changed during delivery; the review is not offered.", run_id)
-            self.delete_message(vid_mid)
-            return None
-        # The media is delivered for this copy: recorded now, so the live card can be the fallback (the rich
-        # card's failure deleted the video and sent nothing, since send_review_card refused without it: UI-02)
-        put(self.db, "review-media", run_id, fingerprint)
-
+        # Each acknowledged message is journaled before the next step: a stop before the pair is recorded leaves
+        # a journal that the next start (the reaper) clears, alerting with Resend (TG G1 review, S2)
+        _journal_pair(self.db, run_id, revision, [vid_mid])
         # 2. Message 2: Rich Details Card directly under Message 1
         card_blocks = plan["blocks"]
         rich_params = {
@@ -2658,9 +2846,29 @@ class TelegramApprovalBot:
         except Exception as e:
             log.warning("sendRichMessage failed: %s", e)
             rich_resp = None
+        if card_mid:
+            _journal_pair(self.db, run_id, revision, [vid_mid, card_mid])
 
+        if not review_matches(self.db, run_id, fingerprint, files):
+            log.warning("Review artifacts of %s changed during delivery.", run_id)
+            self.delete_messages([mid for mid in (vid_mid, card_mid) if mid])
+            return None
+        if card_mid:
+            current = ReviewEvidence.assess(self.db, self.db.get_run(run_id) or {}, release, plan["posted"])
+            if current.report is None or current.posted.get("error"):
+                # The rich summary was built before either upload. Withdraw it and show the current evidence
+                # on the live card under the same acknowledged video.
+                self.delete_messages([card_mid])
+                card_mid, rich_resp = None, current.hold
+                if current.report is None:
+                    release = None
         if not card_mid:
-            log.warning("Failed to send review rich card for %s: %s; sending the live card under the video", run_id, rich_resp)
+            log.warning("Could not use the rich review card for %s: %s; sending the live card under the video", run_id, rich_resp)
+            with self.db._conn() as conn:
+                current = self.db.bind_review_message(run_id, revision, None, conn=conn)
+            if not current:
+                self.delete_message(vid_mid)
+                return None
             # The live card decides: the video keeps no decision buttons of its own
             try:
                 self._api("editMessageReplyMarkup", data={"chat_id": self.chat_id, "message_id": vid_mid,
@@ -2668,7 +2876,8 @@ class TelegramApprovalBot:
             except Exception as e:  # noqa: BLE001 - the live card is sent either way
                 log.warning("Could not remove the review video's buttons: %s", e)
             try:
-                card_mid = self.send_review_card(run_id, script_payload, release)
+                card_mid = self.send_review_card(run_id, script_payload, release, revision=revision,
+                                                 delivery=delivery, media_ids=[vid_mid])
             except Exception as e:
                 log.error("Failed to send fallback review card: %s", e)
                 card_mid = None
@@ -2676,78 +2885,117 @@ class TelegramApprovalBot:
                 # Only once no card could be sent: no headless video sits in the chat
                 self.delete_message(vid_mid)
                 return None
-            put(self.db, "review-messages", run_id, [vid_mid, card_mid])
-            put(self.db, "review-cover", run_id, None)
+            earlier += self._superseded_review_messages(run_id)
             stale = sorted({m for m in earlier if isinstance(m, int)} - {vid_mid, card_mid})
             if stale:
                 self.delete_messages(stale)
             return card_mid
 
         from . import publishable
-        publishable.save_record(self.db, run_id, plan["posted"])   # before the card's buttons can decide (QF-43)
-        put(self.db, "review-messages", run_id, [vid_mid, card_mid])
-        put(self.db, "review-card", f"{run_id}:{vid_mid}", fingerprint)
-        put(self.db, "review-card", f"{run_id}:{card_mid}", fingerprint)
-        put(self.db, "message-run", f"{self.chat_id}:{card_mid}", run_id)
-        put(self.db, "message-run", f"{self.chat_id}:{vid_mid}", run_id)
-        self.db.record_approval(run_id, script_payload.get("topic_id", ""), vid_mid)
-
-        # 3. Message 3: Single audible alert line in 🔔 Needs you
-        from .control import clip_words
-        short_name = clip_words(self.db.run_label(run_id), 36)   # at a word, with an ellipsis (it cut mid-word)
-        need_notice = self._api("sendMessage", data={
-            "chat_id": self.chat_id,
-            "message_thread_id": config.TELEGRAM_TOPICS["needs"],
-            "text": f"🎬 Review waiting · {short_name}",
-            "link_preview_options": json.dumps({"is_disabled": True}),
-        })
-        if isinstance(need_notice, dict) and "message_id" in need_notice:
-            put(self.db, "review-need-notice", run_id, need_notice["message_id"])
-
-        self.db.put_telegram_card(
-            card_id=f"review:{run_id}",
-            topic_id=config.TELEGRAM_TOPICS["reviews"],
-            message_id=vid_mid,
-            card_kind="review_pair",
-            payload={"video_mid": vid_mid, "card_mid": card_mid, "run_id": run_id, "status": "waiting"},
-        )
+        with self.db._conn() as conn:
+            bound = self.db.bind_review_message(run_id, revision, vid_mid, conn=conn)
+            if bound:
+                self.db.put_telegram_card(f"review:{run_id}", config.TELEGRAM_TOPICS["reviews"], vid_mid, "review_pair",
+                                          {"video_mid": vid_mid, "card_mid": card_mid, "run_id": run_id,
+                                           "status": "waiting"}, conn=conn)
+                publishable.save_record(self.db, run_id, plan["posted"], release=release, conn=conn)
+                put(self.db, "review-media", run_id, fingerprint, files=files, conn=conn)
+                put(self.db, "review-assets", run_id, delivery.assets, conn=conn)
+                put(self.db, "review-messages", run_id, [vid_mid, card_mid], conn=conn)
+                put(self.db, REVIEW_KIND, f"{run_id}:{vid_mid}", "pair", conn=conn)   # its layout, durably
+                put(self.db, "review-cover", run_id, vid_mid if "cover" in vid_files else None, conn=conn)
+                for mid in (vid_mid, card_mid):
+                    put(self.db, "review-card", f"{run_id}:{mid}", fingerprint, files=files, conn=conn)
+                    put(self.db, "message-run", f"{self.chat_id}:{mid}", run_id, conn=conn)
+                put(self.db, "review-need-notice", run_id, {"pending": vid_mid}, conn=conn)
+        _journal_pair(self.db, run_id, revision, None)   # recorded (or withdrawn below): nothing left to recover
+        if not bound:
+            self.delete_messages([vid_mid, card_mid])
+            return None
 
         # 4. Clean up stale review messages only after successful delivery
-        old = [m for m in [*(earlier or []), (previous or {}).get("telegram_message_id")] if isinstance(m, int)]
-        old += self._superseded_review_messages(run_id)
-        from .telegram_state import get as state_get
-        notice = state_get(self.db, "timeout-notice", run_id)
+        old = [m for m in earlier if isinstance(m, int)] + self._superseded_review_messages(run_id)
+        notice = get(self.db, "timeout-notice", run_id)
         if isinstance(notice, int):
             old.append(notice)
             put(self.db, "timeout-notice", run_id, None)
-        put(self.db, "review-cover", run_id, vid_mid if Path(thumbnail_path).is_file() else None)
         stale = sorted(set(old) - {vid_mid, card_mid})
         if stale:
             self.delete_messages(stale)
 
+        self._send_review_need_notice(run_id, vid_mid)
         return vid_mid
 
+    def _send_review_need_notice(self, run_id: str, video_mid: int) -> None:
+        """Retry only the alert for this still-pending delivery, including after a restart."""
+        from .control import clip_words
+        from .publication_lock import exclusive
+        from .telegram_state import get
+        marker = {"pending": video_mid}
+        if not self.is_configured() or get(self.db, "review-need-notice", run_id) != marker:
+            return
+        with exclusive(self.db.db_path, f"review-notice:{run_id}") as mine:
+            if not mine or get(self.db, "review-need-notice", run_id) != marker:
+                return
+            approval = self.db.get_approval(run_id) or {}
+            if (approval.get("telegram_message_id") != video_mid or approval.get("decision") != "pending"
+                    or (approval.get("expires_at") or 0) <= time.time() or self.db.review_stale(run_id)):
+                return
+            try:
+                result = self._api("sendMessage", data={
+                    "chat_id": self.chat_id, "message_thread_id": config.TELEGRAM_TOPICS["needs"],
+                    "text": f"🎬 Review waiting · {clip_words(self.db.run_label(run_id), 36)}",
+                    "link_preview_options": json.dumps({"is_disabled": True}),
+                })
+            except Exception as e:
+                log.warning("Could not send the review alert for %s: %s", run_id, _MASKER.mask(str(e)))
+                return
+            mid = result.get("message_id") if isinstance(result, dict) else None
+            if isinstance(mid, int):
+                # A decision or resend can land while Telegram acknowledges the alert.
+                with self.db._conn() as conn:
+                    kept = conn.execute("UPDATE telegram_transport SET value=?, touched=? WHERE "
+                                        "namespace='review-need-notice' AND key=? AND value=? AND EXISTS "
+                                        "(SELECT 1 FROM approvals WHERE run_id=? AND decision='pending' "
+                                        "AND telegram_message_id=? AND expires_at>?)",
+                                        (json.dumps(mid), time.time(), run_id, json.dumps(marker), run_id, video_mid,
+                                         time.time()))
+                if not kept.rowcount:
+                    self.delete_message(mid)
+
+    def _close_review_need_notice(self, run_id: str, video_mid: int) -> None:
+        """Retire the pending alert or its delivered message for this decision."""
+        with self.db._conn() as conn:
+            row = conn.execute("DELETE FROM telegram_transport WHERE namespace='review-need-notice' AND key=? "
+                               "AND EXISTS (SELECT 1 FROM approvals WHERE run_id=? AND telegram_message_id=? "
+                               "AND decision!='pending') RETURNING value", (run_id, run_id, video_mid)).fetchone()
+        notice = json.loads(row["value"]) if row else None
+        if isinstance(notice, int):
+            self.delete_message(notice)
+
     def _is_v2_card(self, run_id: str | None, message_id: Any) -> bool:
-        """Whether `message_id` is the video of the run's delivered V2 review pair (a live card sent instead of it,
-        under the flag, is not: its taps take the live card's path)."""
-        if not run_id or not isinstance(message_id, int) or not hasattr(self.db, "get_telegram_card"):
-            return False
-        card = self.db.get_telegram_card(f"review:{run_id}") or {}
-        return card.get("card_kind") == "review_pair" and (card.get("payload") or {}).get("video_mid") == message_id
+        return _review_pair(self.db, run_id, message_id) is not None
 
-    def _v2_blocked(self, run_id: str) -> bool:
-        """The release gate blocks this version (its saved report): no Approve button is offered."""
-        from .release import blocking_checks
-        report = self._release_report(self.db.get_run(run_id) or {})
-        return bool(report) and bool(blocking_checks(report, dry_run=report.get("dry_run", False)))
+    def _current_v2_keyboard(self, run_id: str, key: str, revision: int) -> dict[str, Any]:
+        evidence = ReviewEvidence.load(self.db, run_id)
+        markup = _v2_review_keyboard(key, bool(evidence.hold), revision)
+        if evidence.report is None:
+            markup["inline_keyboard"].insert(0, [gate_recheck_button(key)])
+        return markup
 
-    def _v2_card_status(self, run_id: str, status: str, **extra: Any) -> None:
-        card = self.db.get_telegram_card(f"review:{run_id}")
-        if card:
-            p = {k: v for k, v in (card.get("payload") or {}).items() if k != "reason"}
-            p.update(status=status, **extra)
-            self.db.put_telegram_card(card["card_id"], card["topic_id"], card["message_id"], card["card_kind"], p,
-                                      revision=card["revision"] + 1)
+    def _v2_card_status(self, run_id: str, mid: int, status: str, **extra: Any) -> None:
+        patch = {"status": status, "reason": None, "prompt": None, **extra}
+        with self.db._conn() as conn:
+            conn.execute("UPDATE telegram_cards SET payload=json_patch(payload, ?), revision=revision+1, "
+                         "updated_at=? WHERE card_id=? AND card_kind='review_pair' AND message_id=?",
+                         (json.dumps(patch), datetime.now(UTC).isoformat(), f"review:{run_id}", mid))
+
+    def _restore_v2_controls(self, run_id, mid, key, revision):
+        self._v2_card_status(run_id, mid, "waiting")
+        self._api("editMessageReplyMarkup", data={
+            "chat_id": self.chat_id, "message_id": mid,
+            "reply_markup": json.dumps(self._current_v2_keyboard(run_id, key, revision)),
+        })
 
     def close_undo(self, run_id: str) -> bool:
         """The V2 review video loses its Undo button: called when the worker claims the decision (its Undo window
@@ -2770,6 +3018,24 @@ class TelegramApprovalBot:
         except Exception as e:  # noqa: BLE001 - a stale button is answered "too late"; acting goes on
             log.info("Could not remove the Undo button of %s: %s", run_id, e)
             return False
+
+    def _resend_row(self, run_id: str) -> list[dict[str, str]]:
+        return [{"text": "📨 Resend for review", "callback_data": f"resend:{self.db.run_key(run_id)}"}]
+
+    def _refuse_on_card(self, cq: dict[str, Any], run_id: str, text: str) -> None:
+        """A review card's refusal that names Resend for review: the toast, and the button it names on that card
+        (its other buttons kept), so the advice always names a button on the screen (TG G1 round 3d)."""
+        self._answer_callback(cq["id"], text)
+        msg = cq.get("message") or {}
+        if not msg.get("message_id") or not run_id:
+            return
+        rows = [row for row in ((msg.get("reply_markup") or {}).get("inline_keyboard") or [])
+                if not any(str(b.get("callback_data", "")).startswith("resend:") for b in row)]
+        try:
+            self._api("editMessageReplyMarkup", data={"chat_id": self.chat_id, "message_id": msg["message_id"],
+                      "reply_markup": json.dumps({"inline_keyboard": rows + [self._resend_row(run_id)]})})
+        except Exception as e:  # noqa: BLE001 - the toast was said; the review stays in Reviews with Resend
+            log.warning("Resend not offered on the card of %s: %s", run_id, _MASKER.mask(str(e)))
 
     def _undo_refusal(self, run_id: str, decision: str, fresh: bool) -> str:
         """Why an Undo did nothing, in plain words."""
@@ -2800,7 +3066,6 @@ class TelegramApprovalBot:
         Archivist", "Ancient Winds · licensed", "rc70", "made just now", a 52 s default length, a stock caption and
         first comment, and two findings lines that were never checked."""
         from . import publishable
-        from .release import blocking_checks
         run = self.db.get_run(run_id) if hasattr(self.db, "get_run") else None
         try:
             sizer = getattr(self, "approval_window", None)
@@ -2816,11 +3081,12 @@ class TelegramApprovalBot:
                                              cover=(run or {}).get("thumbnail_cover_path") or None, run_id=run_id)
         except Exception as e:  # noqa: BLE001 - the live card shows the reason; the V2 card is not sent without it
             raise V2CardUnavailable(f"what Approve posts could not be worked out ({type(e).__name__}: {e})") from None
-        if not release or not release.get("checks"):
+        evidence = ReviewEvidence.assess(self.db, run or {}, release, posted)
+        if not evidence.report:
             raise V2CardUnavailable("the run has no release gate report")
-        blocking = blocking_checks(release, dry_run=release.get("dry_run", False))
-        blocked = bool(blocking)
-        blocks = self._build_review_rich_blocks(run_id, payload, release, blocked, posted=posted, run_dir=run_dir)
+        blocked = bool(evidence.hold)
+        blocks = self._build_review_rich_blocks(run_id, payload, evidence.report, blocked,
+                                                 posted=evidence.posted, run_dir=run_dir)
         return {"blocks": blocks, "posted": posted, "blocked": blocked}
 
     def _build_review_rich_blocks(self, run_id: str, payload: dict[str, Any], release: dict[str, Any] | None,
@@ -2969,7 +3235,7 @@ class TelegramApprovalBot:
         Derinkuyu: cards 1744 and 1760). Returns False when the review cannot be refreshed in place (no
         recorded card or cover photo, the edit failed, the review closed); the caller then resends it,
         which replaces the earlier card."""
-        from .telegram_state import get, put, review_fingerprint
+        from .telegram_state import get, put, review_fingerprint, review_matches, reviewed_upload
         if not self.is_configured():
             return False
         run = self.db.get_run(run_id) or {}
@@ -2995,24 +3261,44 @@ class TelegramApprovalBot:
         media = {"type": "photo", "media": "attach://photo_file", "parse_mode": "HTML",
                  "caption": f"Cover · {html.escape(str(payload.get('title', '')))}"}
         try:
-            fingerprint = review_fingerprint(self.db, run_id)
-            with cover.open("rb") as f:
-                self._api("editMessageMedia", files={"photo_file": f},
-                          data={"chat_id": self.chat_id, "message_id": cover_id, "media": json.dumps(media)})
-        except Exception as e:
-            if "message is not modified" not in str(e).lower():
-                log.warning("Could not replace the cover on the review of %s: %s", run_id, _MASKER.mask(str(e)))
+            assets = {}
+            fingerprint = review_fingerprint(self.db, run_id, assets=assets)
+            previous = get(self.db, "review-card-assets", f"{run_id}:{card}") or {}
+            files = get(self.db, "review-files", f"{run_id}:{card}")
+            # Only the cover is being replaced. Every other byte must still be from the acknowledged album.
+            cover_key = cover.resolve().relative_to(root.resolve()).as_posix()
+            previous.pop(cover_key, None)
+            if previous != {k: v for k, v in assets.items() if k != cover_key}:
                 return False
-        if fingerprint != review_fingerprint(self.db, run_id):
-            return False  # changed again while the photo went up: a resend delivers the current copy
-        put(self.db, "review-media", run_id, fingerprint)
-        put(self.db, "review-card", f"{run_id}:{card}", fingerprint)
-        with self.db._conn() as conn:  # the lock cleared the card id (its old copy); the same card is current again
-            bound = conn.execute("UPDATE approvals SET telegram_message_id=? WHERE run_id=? AND decision='pending' "
-                                 "AND (telegram_message_id IS NULL OR telegram_message_id=?)",
-                                 (card, run_id, card)).rowcount
-        if not bound:
+            with reviewed_upload(cover, assets[cover_key]) as f:
+                result = self._api("editMessageMedia", files={"photo_file": f},
+                                   data={"chat_id": self.chat_id, "message_id": cover_id, "media": json.dumps(media)})
+        except Exception as e:
+            log.warning("Could not replace the cover on the review of %s: %s", run_id, _MASKER.mask(str(e)))
             return False
+        if (not isinstance(result, dict) or result.get("message_id") != cover_id
+                or not review_matches(self.db, run_id, fingerprint, files)):
+            return False
+        # The card is bound again at the review's new revision: its decisions are redrawn for that revision first,
+        # so a saved tap from before the lock names the old one and is refused (TG G1 review, S1-10)
+        from .review_evidence import ReviewEvidence
+        evidence = ReviewEvidence.load(self.db, run_id)
+        markup = _legacy_keyboard(self.db.run_key(run_id), approval["revision"], evidence, payload, evidence.posted)
+        try:
+            redrawn = self._api("editMessageReplyMarkup", data={"chat_id": self.chat_id, "message_id": card,
+                                                                 "reply_markup": json.dumps(markup)})
+        except Exception as e:  # noqa: BLE001 - not redrawn: the caller sends the review again instead
+            log.warning("Could not redraw the decisions of %s after its cover lock: %s", run_id, _MASKER.mask(str(e)))
+            redrawn = None
+        if not isinstance(redrawn, dict) or redrawn.get("message_id") != card:
+            return False
+        with self.db._conn() as conn:
+            if not self.db.bind_review_message(run_id, approval["revision"], card, conn=conn):
+                return False
+            put(self.db, "review-media", run_id, fingerprint, files=files, conn=conn)
+            put(self.db, "review-assets", run_id, assets, conn=conn)
+            put(self.db, "review-card-assets", f"{run_id}:{card}", assets, conn=conn)
+            put(self.db, "review-card", f"{run_id}:{card}", fingerprint, files=files, conn=conn)
         from .card_ledger import record as record_card
         record_card(run_id, "review-cover", f"Cover photo (message {cover_id}) replaced in place; card {card} bound to the new copy.",
                     None, card)
@@ -3049,13 +3335,14 @@ class TelegramApprovalBot:
         except Exception as e:
             log.debug("Could not remove buttons from %s: %s", message_id, e)
 
-    def _album(self, items: List[Dict[str, Any]]) -> None:
+    def _album(self, items: List[Dict[str, Any]]) -> list[int]:
         """sendMediaGroup (2-10 items, photos and videos mixed); a single item is sent on its own."""
         files, media = {}, []
+        from .telegram_state import reviewed_upload
         try:
             for k, it in enumerate(items):
                 name = f"f{k}"
-                files[name] = open(it["path"], "rb")
+                files[name] = reviewed_upload(it["path"], it["sha256"]) if it.get("sha256") else open(it["path"], "rb")
                 entry = {"type": it["type"], "media": f"attach://{name}"}
                 if it.get("caption"):
                     entry.update(caption=it["caption"][:1024], parse_mode="HTML")
@@ -3084,33 +3371,31 @@ class TelegramApprovalBot:
             for f in files.values():
                 f.close()
         messages = sent if isinstance(sent, list) else [sent]
-        return [m["message_id"] for m in messages if isinstance(m, dict) and isinstance(m.get("message_id"), int)]
+        ids = [m["message_id"] for m in messages if isinstance(m, dict) and type(m.get("message_id")) is int]
+        if len(ids) != len(items) or len(set(ids)) != len(items):
+            raise ValueError("Telegram did not acknowledge every item in the review album.")
+        return ids
 
-    def _send_review_media(self, video_path: Path, thumbnail_path: Path, payload: Dict[str, Any]) -> List[int]:
+    def _send_review_media(self, video_path: Path, thumbnail_path: Path, payload: Dict[str, Any], assets: dict) -> List[int]:
         """Sends the review's albums; returns their message ids (so a later delivery can remove them)."""
-        if not video_path.is_file() or not 0 < video_path.stat().st_size <= TELEGRAM_VIDEO_LIMIT_MB * 1024 * 1024:
-            raise ValueError("A deliverable review video is required")
         sent: List[int] = []
         run_dir = video_path.parent
         e = html.escape
         self.send_chat_action("upload_video")  # Telegram's own "sending a video…" indicator while the album goes
         first: List[Dict[str, Any]] = []
-        if thumbnail_path.is_file():
-            first.append({"type": "photo", "path": thumbnail_path, "caption": f"Cover · {e(payload.get('title', ''))}"})
+        first.append({"type": "photo", "path": thumbnail_path, "sha256": assets[thumbnail_path.relative_to(run_dir).as_posix()],
+                      "caption": f"Cover · {e(payload.get('title', ''))}"})
         strip = scene_strip(video_path, run_dir / "review_scene_strip.jpg")
         if strip:
             first.append({"type": "photo", "path": strip, "caption": "One frame every few seconds, in order"})
-        size_mb = os.path.getsize(video_path) / (1024 * 1024) if video_path.is_file() else 0
-        if 0 < size_mb <= TELEGRAM_VIDEO_LIMIT_MB:
-            first.append({"type": "video", "path": video_path, "caption": f"Review copy, 720p ({size_mb:.1f} MB)"})
-        elif size_mb:
-            log.warning("Video is %.1f MB, over Telegram's bot upload limit; review it locally: %s", size_mb, video_path)
-        if first:
-            sent += self._album(first) or []
+        size_mb = video_path.stat().st_size / (1024 * 1024)
+        first.append({"type": "video", "path": video_path, "sha256": assets[video_path.name],
+                      "caption": f"Review copy, 720p ({size_mb:.1f} MB)"})
+        sent += self._album(first)
         # Every illustrated beat beside its reference(s) and its narrated line (reliable depiction, 2026-11-02): the
         # operator approves each illustration on the review itself.
         for batch in illustration_review_items(payload, run_dir):
-            sent += self._album(batch) or []
+            sent += self._album(batch)
         from .multi_format import RETIRED_STORY_FRAMES
         story = [p for p in sorted((run_dir / "stories").glob("story_*.jpg"))
                  if p.name not in RETIRED_STORY_FRAMES]  # an older run's poll frame is not posted (QF-80)
@@ -3119,21 +3404,28 @@ class TelegramApprovalBot:
         from .carousel_lazy import planned
         for start in range(0, len(stills), 10):
             batch = stills[start:start + 10]
-            items = [{"type": "photo", "path": p} for p in batch]
+            items = [{"type": "photo", "path": p, "sha256": assets.get(p.relative_to(run_dir).as_posix())} for p in batch]
             if start == 0 and len(stills) == n_story and planned(run_dir):   # QF-81: drawn at its slot
                 items[0]["caption"] = (f"Also posted on approval: {n_story} Story frame(s); the carousel is drawn "
                                        "when it takes its carousel slot (🖼 Preview carousel on the card shows it now)")
             elif start == 0:
                 items[0]["caption"] = (f"Also posted on approval: {n_story} Story frame(s), then the "
                                        f"{len(stills) - n_story}-slide carousel")
-            sent += self._album(items) or []
+            sent += self._album(items)
         return sent
 
-    def send_review_card(self, run_id: str, script_payload: Dict[str, Any], release: Optional[Dict[str, Any]] = None) -> Optional[int]:
-        from .telegram_state import get, review_fingerprint, put
-        fingerprint = review_fingerprint(self.db, run_id)
-        if get(self.db, "review-media", run_id) != fingerprint:
+    def send_review_card(self, run_id: str, script_payload: Dict[str, Any], release: Optional[Dict[str, Any]] = None,
+                         *, revision: int | None = None, media_ids=(), cover_id: int | None = None,
+                         delivery=None) -> Optional[int]:
+        from .telegram_state import get, review_matches, put
+        fingerprint = delivery.fingerprint if delivery else get(self.db, "review-media", run_id)
+        files = delivery.files if delivery else get(self.db, "review-media-files", run_id)
+        if not review_matches(self.db, run_id, fingerprint, files):
             raise ValueError("Review media must be delivered for this exact copy before approval")
+        if revision is None:
+            revision = self.db.record_approval(run_id, script_payload.get("topic_id", ""), only_pending=True)
+            if revision is None:
+                return None
         key = self.db.run_key(run_id)  # short: Telegram limits button data to 64 bytes
         regen = self.db.get_setting("regenerating:" + run_id) if hasattr(self.db, "get_setting") else None
         # What Approve posts, word for word per platform, with the slot it books and when the review closes; kept
@@ -3155,23 +3447,12 @@ class TelegramApprovalBot:
         except Exception as e:  # noqa: BLE001  shown on the card; with no copy recorded, the envelope check refuses to post
             log.warning("Could not work out what Approve posts for %s: %s", run_id, e)
             posted = {"error": f"{type(e).__name__}: {e}"}
+        evidence = ReviewEvidence.assess(self.db, run or {}, release, posted)
+        posted = evidence.posted
         script_payload = {**script_payload, "_publish_copy": posted}
         card_text = self.format_card_text({**script_payload, "_regeneration_note": regen} if regen else script_payload,
-                                          run_id, release=release)
-        # A version the release gate blocks is not offered for approval: Approve could only end in
-        # "Release blocked" (2026-10-24). Edit, Regenerate and Reject stay; a corrected version gets a new card.
-        from .release import blocking_checks
-        blocked = bool(release) and bool(blocking_checks(release, dry_run=release.get("dry_run", False)))
-        markup = {"inline_keyboard": format_responsive_keyboard([
-            ([] if blocked else [{"text": "🚀 Approve & Post", "callback_data": f"approve:{key}"}])
-            + [{"text": "✏️ Edit text", "callback_data": f"edit:{key}"}],
-            [{"text": "♻️ Regenerate", "callback_data": f"regen:{key}"},
-             {"text": "❌ Reject", "callback_data": f"reject:{key}"}],
-        ] + ([] if script_payload.get("delivery_profile") == "deep_dive_16x9"  # 9:16 covers don't fit a documentary
-             else [[{"text": "🎨 Covers", "callback_data": f"ccov:{key}"}]])
-          + ([[{"text": "🖼 Preview carousel", "callback_data": f"ccar:{key}"}]]
-             if posted.get("carousel_at_slot") and not posted.get("carousel_held") else [])   # QF-65c: none to draw
-          + [[DONE_BUTTON]])}
+                                          run_id, release=evidence.report)
+        markup = _legacy_keyboard(key, revision, evidence, script_payload, posted)
         # One message, never paged: a paged card moved into a panel whose buttons failed (2026-10-25);
         # format_card_text keeps it inside the limit by shortening its folded lists.
         rev_tid = config.TELEGRAM_TOPICS.get("reviews") if (config.TELEGRAM_CARDS_V2 and hasattr(config, "TELEGRAM_TOPICS")) else None
@@ -3191,6 +3472,7 @@ class TelegramApprovalBot:
                 send_card_data["message_thread_id"] = rev_tid
             msg = self._api("sendMessage", data=send_card_data)
         message_id = msg["message_id"]
+        detail_ids = []
         # The lists the card had to shorten, whole, in the reply under it; and what else Approve posts, and the slot,
         # when the card had no room for them (QF-43: _with_publish_lines).
         if CARD_LIST_MORE in card_text or needs_publish_reply(card_text, posted):
@@ -3217,20 +3499,67 @@ class TelegramApprovalBot:
                     if rev_tid:
                         detail_data["message_thread_id"] = rev_tid
                     sent = self._api("sendMessage", data=detail_data)
-                    put(self.db, "message-run", f"{self.chat_id}:{sent.get('message_id')}", run_id)
+                    detail_ids.append(sent["message_id"])
             except Exception as e:  # the card stands without it
                 log.warning("Could not send the review card's lists in full: %s", e)
         from .card_ledger import record as record_card
         record_card(run_id, "review", card_text, markup["inline_keyboard"], message_id)
-        publishable.save_record(self.db, run_id, posted)   # before the card's buttons can decide
-        self.db.record_approval(run_id, script_payload.get("topic_id", ""), message_id)
-        put(self.db, "message-run", f"{self.chat_id}:{message_id}", run_id)
-        put(self.db, "review-card", f"{run_id}:{message_id}", fingerprint)
+        with self.db._conn() as conn:
+            bound = self.db.bind_review_message(run_id, revision, message_id, conn=conn)
+            if bound:
+                publishable.save_record(self.db, run_id, posted, release=release, conn=conn)
+                mids = [*media_ids, *detail_ids, message_id]
+                put(self.db, "review-messages", run_id, mids, conn=conn)
+                put(self.db, "review-cover", run_id, cover_id, conn=conn)
+                put(self.db, "review-need-notice", run_id, None, conn=conn)
+                for mid in mids:
+                    put(self.db, "message-run", f"{self.chat_id}:{mid}", run_id, conn=conn)
+                put(self.db, "review-card", f"{run_id}:{message_id}", fingerprint, files=files, conn=conn)
+                put(self.db, REVIEW_KIND, f"{run_id}:{message_id}", "legacy", conn=conn)
+                if delivery:
+                    put(self.db, "review-media", run_id, fingerprint, files=files, conn=conn)
+                    put(self.db, "review-assets", run_id, delivery.assets, conn=conn)
+                    put(self.db, "review-card-assets", f"{run_id}:{message_id}", delivery.assets, conn=conn)
+        if not bound:
+            self.delete_messages([message_id, *detail_ids])
+            return None
         log.info("Approval request sent to Telegram (message %s).", message_id)
         return message_id
 
     def _authorized(self, user_id: Any, chat_id: Any) -> bool:
         return str(user_id) in self.approver_ids and str(chat_id) == str(self.chat_id)
+
+    def _requalify_review_controls(self, run_id: str | None, msg_id: int) -> bool:
+        """Redraws a pending review card's decision buttons for its current revision (V2 pair or legacy card), only
+        when `msg_id` is the card the review is bound to. Returns whether it was redrawn."""
+        approval = (self.db.get_approval(run_id) or {}) if run_id else {}
+        revision = approval.get("revision")
+        if revision is None or approval.get("decision") != "pending" or approval.get("telegram_message_id") != msg_id:
+            return False
+        key = self.db.run_key(run_id)
+        try:
+            if _review_pair(self.db, run_id, msg_id):
+                self._restore_v2_controls(run_id, msg_id, key, revision)
+                return True
+            from .review_evidence import ReviewEvidence
+            evidence = ReviewEvidence.load(self.db, run_id)
+            payload = (self.db.get_run(run_id) or {}).get("script_payload") or {}
+            self._api("editMessageReplyMarkup", data={"chat_id": self.chat_id, "message_id": msg_id, "reply_markup":
+                      json.dumps(_legacy_keyboard(key, revision, evidence, payload, evidence.posted))})
+        except Exception as e:  # noqa: BLE001 - the old buttons stay; each still opens nothing
+            log.warning("Could not redraw the review buttons of %s: %s", run_id, _MASKER.mask(str(e)))
+            return False
+        return True
+
+    def _say_refusal(self, cq: dict[str, Any], text: str) -> None:
+        """A refusal the operator must see: the tap's answer when it is still free; once the generic "Working" or
+        "Request received" took the one answer a tap gets, a short message says it instead (TG G1 F5)."""
+        with self._answered_lock:
+            answered = cq.get("id") in self._answered
+        if not answered:
+            self._answer_callback(cq["id"], text)
+            return
+        self.notify(html.escape(text), record_alert=False, transient=True, group="reviews")
 
     def _answer_callback(self, cq_id: str, text: str = "") -> None:
         """Safely answers a Telegram callback query; suppresses expired query (400) errors."""
@@ -3250,36 +3579,33 @@ class TelegramApprovalBot:
         except Exception as e:
             log.debug("answerCallbackQuery suppressed (likely expired query): %s", e)
 
-    def _handle_callback(self, cq: Dict[str, Any], run_id: Optional[str] = None) -> Optional[str]:
+    def _handle_callback(self, cq: Dict[str, Any]) -> Optional[str]:
         from .telegram_state import decode
         from .publication_lock import publication_lock
-        action, _, target = decode(self.db, cq.get("data", "")).partition(":")
+        data = decode(self.db, cq.get("data", ""))
+        action, _, target = data.partition(":")
         from .review_panel import REVIEW_ACTIONS
         if clean_chat() and action in REVIEW_ACTIONS:
             msg = cq.get("message") or {}
             if not self._authorized(str(cq.get("from", {}).get("id", "")), msg.get("chat", {}).get("id", "")):
                 self._answer_callback(cq["id"], "Not authorized.")
                 return None
-            decided = self.review.tap({**cq, "data": decode(self.db, cq.get("data", ""))})
-            ref = target.partition(":")[0]
-            return decided if decided and (run_id is None or self.db.resolve_run(ref) == run_id) else None
-        run_target = target.partition(":")[0] if action == "rejres" else target
+            return self.review.tap({**cq, "data": data})
+        if action not in ACTIONS:
+            return None
+        run_target = target.partition(":")[0]
         resolved = self.db.resolve_run(run_target)
         try:
             with publication_lock(self.db.db_path, resolved or "unknown-review"):
-                return self._handle_callback_locked(cq, run_id)
+                return self._handle_callback_locked(cq, resolved, action, target)
         except ValueError:
             self._answer_callback(cq["id"], "Review is busy or incomplete. Refresh before deciding.")
             return None
 
-    def _handle_callback_locked(self, cq: Dict[str, Any], run_id: Optional[str] = None) -> Optional[str]:
-        """Applies an approval button press. With run_id, ignores presses for other runs."""
-        from .telegram_state import decode, get, put, review_fingerprint
-        action, _, target = decode(self.db, cq.get("data", "")).partition(":")
-        run_target = target.partition(":")[0] if action == "rejres" else target
-        if action not in ACTIONS or (run_id is not None and self.db.resolve_run(run_target) != run_id):
-            return None
-        run_id = self.db.resolve_run(run_target)
+    def _handle_callback_locked(self, cq, run_id, action, target) -> Optional[str]:
+        """Apply the button to its own run while holding that run's publication lock."""
+        from .review_panel import CHANGED_REVIEW, REASON_SECONDS
+        from .telegram_state import card_matches
         user_id = str(cq.get("from", {}).get("id", ""))
         msg = cq.get("message") or {}
         msg_id = msg.get("message_id")
@@ -3291,55 +3617,102 @@ class TelegramApprovalBot:
         # --- Telegram V2 Review Pair Interactive Flow ---
         # Only on a V2 card, and only while the flag is on: with it off, "← Keep it" was recorded as the decision
         # "keep" and failed the run and its topic; an Undo reset any decision (UI-02).
-        v2_card = config.TELEGRAM_CARDS_V2 and self._is_v2_card(run_id, msg_id)
-        if action in V2_ONLY_ACTIONS - {"rejres"} and not v2_card:
+        v2_card = _review_pair(self.db, run_id, msg_id)
+        key, _, qualifier = target.partition(":")
+        if not v2_card and not _legacy_layout(self.db, run_id, msg):
+            # A V2 pair whose record cannot be read (an ID or the list lost): its unqualified Reject must not fall
+            # back to the legacy card's immediate Reject (TG G1 review, S1-8). A fresh delivery restores the controls.
+            self._refuse_on_card(cq, run_id, "This review's card could not be verified. Resend it for review.")
+            return None
+        legacy_rev = None if v2_card or not qualifier or action in V2_ONLY_ACTIONS else qualifier
+        if (v2_card and not config.TELEGRAM_CARDS_V2) or (not v2_card and (action in V2_ONLY_ACTIONS
+                                                                           or (qualifier and not legacy_rev))):
             self._answer_callback(cq["id"], "This button belongs to a review layout that is switched off. Nothing changed.")
             return None
+        if not v2_card:
+            # A legacy card's decision names the revision it was drawn for; an unnamed one is from a card delivered
+            # before that (no layout record), and is refused on a card bound again since (TG G1 review, S1-10)
+            current = (self.db.get_approval(run_id) or {}).get("revision")
+            from .telegram_state import get as _get
+            drawn = _get(self.db, REVIEW_KIND, f"{run_id}:{msg_id}")
+            if (legacy_rev is not None and (current is None or legacy_rev != f"{current:x}")) or (
+                    legacy_rev is None and drawn is not None and action in {"approve", "reject", "regen"}):
+                from .review_panel import CHANGED_REVIEW as _changed
+                self._answer_callback(cq["id"], _changed)
+                return None
+
+        approval = self.db.get_approval(run_id) or {}
+        revision = approval.get("revision") if v2_card else None
+        if v2_card:
+            if revision is None or approval.get("telegram_message_id") != msg_id:
+                self._answer_callback(cq["id"], CHANGED_REVIEW)
+                return None
+            pending = approval.get("decision") == "pending"
+            if not pending and action not in {"undoappr", "undorej"}:
+                self._answer_callback(cq["id"], CHANGED_REVIEW)
+                return None   # a delayed decision must leave the current Undo button in place
+            prompt = v2_card.get("prompt") if pending else None
+            stamp, _, reason = qualifier.partition(":")
+            expected = prompt["stamp"] if prompt else f"{revision:x}"
+            expired = prompt and time.time() >= prompt["until"]
+            answers_prompt = action in {"keepit", "rejres"}
+            if (stamp != expected or stamp.partition(".")[0] != f"{revision:x}"
+                    or answers_prompt != bool(prompt) or expired):
+                if pending and (expired or (not prompt and (answers_prompt or not qualifier))):
+                    self._restore_v2_controls(run_id, msg_id, key, revision)
+                elif not qualifier and action in {"undoappr", "undorej"}:
+                    decision = "approved" if action == "undoappr" else "rejected"
+                    until = undo_until(approval)
+                    if approval.get("decision") == decision and until and time.time() < until:
+                        # A decision made before revisioned buttons can still be undone during its grace period.
+                        keyboard = _v2_undo_keyboard(key, revision, decision, until)
+                        self._api("editMessageReplyMarkup", data={"chat_id": self.chat_id, "message_id": msg_id,
+                                  "reply_markup": json.dumps(keyboard)})
+                self._answer_callback(cq["id"], CHANGED_REVIEW)
+                return None
 
         if v2_card and action == "reject":
-            self._answer_callback(cq["id"], "Pick a reason.")
+            import secrets
+            # Invalidate the old keyboard first. An interrupted edit leaves a recoverable, expired prompt.
+            self._v2_card_status(run_id, msg_id, "waiting", prompt={"stamp": "", "until": 0})
+            stamp = f"{revision:x}.{secrets.token_urlsafe(6)}"
             self._api("editMessageReplyMarkup", data={
                 "chat_id": self.chat_id, "message_id": msg_id,
-                "reply_markup": json.dumps(_v2_reason_keyboard(target)),
+                "reply_markup": json.dumps(_v2_reason_keyboard(f"{key}:{stamp}")),
             })
+            self._v2_card_status(run_id, msg_id, "waiting",
+                                 prompt={"stamp": stamp, "until": time.time() + REASON_SECONDS})
+            self._answer_callback(cq["id"], "Pick a reason within 5 minutes.")
             return "reject_prompt"
 
         if v2_card and action == "keepit":
+            self._restore_v2_controls(run_id, msg_id, key, revision)
             self._answer_callback(cq["id"], "Kept.")
-            self._api("editMessageReplyMarkup", data={
-                "chat_id": self.chat_id, "message_id": msg_id,
-                "reply_markup": json.dumps(_v2_review_keyboard(target, self._v2_blocked(run_id))),
-            })
             return "kept"
 
         if v2_card and action == "rejres":
             from . import improve
-            target_key, _, reason = target.partition(":")
             if reason not in improve.REASONS:   # a chip of the retired 7-reason set: not a decision
+                self._restore_v2_controls(run_id, msg_id, key, revision)
                 self._answer_callback(cq["id"], "That reason is no longer offered. Tap Reject again.")
-                self._api("editMessageReplyMarkup", data={
-                    "chat_id": self.chat_id, "message_id": msg_id,
-                    "reply_markup": json.dumps(_v2_review_keyboard(target_key, self._v2_blocked(run_id))),
-                })
                 return None
-            expected = get(self.db, "review-card", f"{run_id}:{msg_id}")
-            if not expected or expected != review_fingerprint(self.db, run_id):
-                self._answer_callback(cq["id"], "This copy is not verified or changed. Resend it for review.")
+            if not card_matches(self.db, run_id, msg_id):
+                self._refuse_on_card(cq, run_id, "This copy is not verified or changed. Resend it for review.")
                 return None
-            applied = self.db.decide_telegram_review(run_id, msg_id, "rejected", f"telegram:{user_id}")
+            applied = self.db.decide_telegram_review(run_id, msg_id, "rejected", f"telegram:{user_id}",
+                                                     revision=revision, until=prompt["until"])
             if not applied:
                 existing = (self.db.get_approval(run_id) or {}).get("decision", "unknown")
                 self._answer_callback(cq["id"], f"⚠️ Expired/Closed ({existing})")
                 return existing
             label = improve.REASONS[reason]
             improve.record_reason(self.db, run_id, reason, "rejected")   # the ledger the live card's chips feed
-            self._v2_card_status(run_id, "rejected", reason=reason)
+            self._v2_card_status(run_id, msg_id, "rejected", reason=reason)
             sender = cq.get("from") or {}
             name = next((n for n in (sender.get("first_name"), sender.get("username")) if n and re.search(r"\w", n)), "you")
             until = undo_until(self.db.get_approval(run_id) or {}) if undo_minutes() > 0 else None
             # The Undo works for its whole window: the worker sets the topic aside only once it has passed (UI-02)
-            undo_kb = {"inline_keyboard": [[{"text": "↩️ Undo", "style": "primary", "callback_data": f"undorej:{target_key}"}]]
-                       if until else []}
+            undo_kb = _v2_undo_keyboard(key, revision, "rejected", until)
             when = f" Undo until {show_time(until, '%H:%M %Z')}; then the" if until else " The"
             self._api("editMessageCaption", data={
                 "chat_id": self.chat_id, "message_id": msg_id,
@@ -3347,17 +3720,13 @@ class TelegramApprovalBot:
                             "(restore it from the queue's “Can be restored” list)."),
                 "reply_markup": json.dumps(undo_kb),
             })
-            notice_id = get(self.db, "review-need-notice", run_id)
-            if notice_id:
-                self.delete_message(notice_id)
-                put(self.db, "review-need-notice", run_id, None)
+            self._close_review_need_notice(run_id, msg_id)
             self._answer_callback(cq["id"], f"Rejected ({label}).")
             return "rejected"
 
         if v2_card and action in ("undorej", "undoappr"):
             decision = "rejected" if action == "undorej" else "approved"
-            expected = get(self.db, "review-card", f"{run_id}:{msg_id}")
-            fresh = bool(expected) and expected == review_fingerprint(self.db, run_id)
+            fresh = card_matches(self.db, run_id, msg_id)
             # Reopened only while the decision is untouched (db.undo_review_decision): it reset any decision,
             # days later, on a published or regenerated run, and redrew Approve buttons that could not decide.
             sizer = getattr(self, "approval_window", None)     # what it gives back: at most the review window
@@ -3366,35 +3735,42 @@ class TelegramApprovalBot:
             except Exception as e:  # noqa: BLE001 - sized as a review without the coordinator's slot rules
                 log.warning("Review window not sized for the Undo (%s); the configured timeout caps it.", e)
                 window = float(APPROVAL_TIMEOUT_SECONDS)
-            if not fresh or not self.db.undo_review_decision(run_id, decision, msg_id, undo_minutes() * 60, window):
-                self._answer_callback(cq["id"], self._undo_refusal(run_id, decision, fresh))
+            if not fresh or not self.db.undo_review_decision(run_id, decision, msg_id, undo_minutes() * 60, window,
+                                                             revision=revision):
+                refusal = self._undo_refusal(run_id, decision, fresh)
+                self._answer_callback(cq["id"], refusal)
+                rows = [self._resend_row(run_id)] if "resend" in refusal.lower() else []   # what it names is there
                 self._api("editMessageReplyMarkup", data={"chat_id": self.chat_id, "message_id": msg_id,
-                                                          "reply_markup": json.dumps({"inline_keyboard": []})})
+                                                          "reply_markup": json.dumps({"inline_keyboard": rows})})
                 return None
-            self._v2_card_status(run_id, "waiting")
+            self._v2_card_status(run_id, msg_id, "waiting")
+            reopened = self.db.get_approval(run_id)
             run = self.db.get_run(run_id) or {}
             title = run.get("script_payload", {}).get("title", self.db.run_label(run_id))
             self._api("editMessageCaption", data={
                 "chat_id": self.chat_id, "message_id": msg_id,
                 "caption": f"🎬 {title}",
-                "reply_markup": json.dumps(_v2_review_keyboard(target, self._v2_blocked(run_id))),
+                "reply_markup": json.dumps(self._current_v2_keyboard(run_id, key, reopened["revision"])),
             })
-            closes = (self.db.get_approval(run_id) or {}).get("expires_at")
+            closes = reopened.get("expires_at")
             self._answer_callback(cq["id"], ("Rejection" if decision == "rejected" else "Approval") + " undone. The review is open"
                                   + (f" until {show_time(float(closes), '%H:%M %Z')}." if closes else " again."))
             return "undone"
 
-        if not self.db.get_approval(run_id):
+        if not approval:
             self._answer_callback(cq["id"], "Unknown run.")
             return None
 
-        from .telegram_state import get, review_fingerprint
-        expected = get(self.db, "review-card", f"{run_id}:{msg.get('message_id')}")
-        if not expected or expected != review_fingerprint(self.db, run_id):
-            self._answer_callback(cq["id"], "This copy is not verified or changed. Resend it for review.")
+        if not card_matches(self.db, run_id, msg_id):
+            self._refuse_on_card(cq, run_id, "This copy is not verified or changed. Resend it for review.")
             return None
         decision = ACTIONS[action]
-        applied = self.db.decide_telegram_review(run_id, msg.get("message_id"), decision, f"telegram:{user_id}")
+        if decision == "approved":
+            hold = ReviewEvidence.load(self.db, run_id).hold
+            if hold:
+                self._refuse_on_card(cq, run_id, hold + ". Resend it for review.")
+                return None
+        applied = self.db.decide_telegram_review(run_id, msg_id, decision, f"telegram:{user_id}", revision=revision)
         if not applied:
             existing = (self.db.get_approval(run_id) or {}).get("decision", "unknown")
             self._answer_callback(cq["id"], f"⚠️ Expired/Closed ({existing})")
@@ -3402,13 +3778,13 @@ class TelegramApprovalBot:
             return existing
 
         if v2_card:
-            self._v2_card_status(run_id, decision)
+            self._v2_card_status(run_id, msg_id, decision)
 
         self._answer_callback(cq["id"], f"Decision: {decision.upper()}")
-        self._queue_navigation(lambda: self._render_decision(cq, run_id, decision, user_id))
+        self._queue_navigation(lambda: self._render_decision(cq, run_id, decision, user_id, revision=revision))
         return decision
 
-    def _render_decision(self, cq, run_id, decision, user_id):
+    def _render_decision(self, cq, run_id, decision, user_id, *, revision=None):
         msg = cq.get("message") or {}
         msg_id = msg.get("message_id")
         orig_text = msg.get("text") or ""
@@ -3417,12 +3793,14 @@ class TelegramApprovalBot:
         name = next((n for n in (sender.get("first_name"), sender.get("username")) if n and re.search(r"\w", n)), "you")
         who = html.escape(name)
         if decision == "approved" and config.TELEGRAM_CARDS_V2 and self._is_v2_card(run_id, msg_id):
-            until = undo_until(self.db.get_approval(run_id) or {}) if undo_minutes() > 0 else None
-            undo_kb = {"inline_keyboard": [[{"text": "↩️ Undo approval", "style": "primary",
-                                              "callback_data": f"undoappr:{self.db.run_key(run_id)}"}]] if until else []}
+            approval = self.db.get_approval(run_id) or {}
+            if approval.get("revision") != revision or approval.get("decision") != decision:
+                return
+            until = undo_until(approval) if undo_minutes() > 0 else None
+            undo_kb = _v2_undo_keyboard(self.db.run_key(run_id), revision, decision, until)
             # What happens, and when: the worker acts only once the Undo window has passed (UI-02). Plain text.
             from . import publishable
-            posting = (publishable.load_record(self.db, run_id) or {}).get("posting")
+            posting = publishable.shown_record(self.db, run_id).get("posting")
             then = show_time(until, "%H:%M %Z") if until else ""   # with its zone, as the slot line and reminder
             stamp_caption = (f"✅ Approved by {name} · " + (
                 "release check and publishing under way" if not until else
@@ -3434,11 +3812,7 @@ class TelegramApprovalBot:
                 "caption": stamp_caption,
                 "reply_markup": json.dumps(undo_kb),
             })
-            from .telegram_state import get as state_get, put as state_put
-            notice_id = state_get(self.db, "review-need-notice", run_id)
-            if notice_id:
-                self.delete_message(notice_id)
-                state_put(self.db, "review-need-notice", run_id, None)
+            self._close_review_need_notice(run_id, msg_id)
             return
         if decision in ("rejected", "regenerate") and msg_id:
             # One card for the whole decision (operator, 2026-10-23): the review becomes a short receipt
@@ -3469,8 +3843,8 @@ class TelegramApprovalBot:
         run = self.db.get_run(run_id) if hasattr(self.db, "get_run") else None
         if run and run.get("script_payload"):
             # With the gate's report, as on the card that was tapped (it said "Release gate: not run yet")
-            from .publishable import load_record
-            shown = load_record(self.db, run_id)   # what the tapped card showed would be posted
+            from .publishable import shown_record
+            shown = shown_record(self.db, run_id)   # what the tapped card showed would be posted
             updated_text = self.format_card_text({**run["script_payload"], **({"_publish_copy": shown} if shown else {})},
                                                  run_id, release=self._release_report(run),
                                                  reserve=_tg_len(badge)) + badge   # the badge fits: never paged
@@ -3496,12 +3870,7 @@ class TelegramApprovalBot:
 
     @staticmethod
     def _release_report(run: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        """The run's release report (next to its master), or None."""
-        try:
-            path = Path(run.get("master_video_path") or "").parent / "release_report.json"
-            return json.loads(path.read_text(encoding="utf-8")) if run.get("master_video_path") and path.exists() else None
-        except (OSError, ValueError):
-            return None
+        return read_gate(run.get("master_video_path"))
 
     def stamp_review_outcome(self, run_id: str, outcome: str) -> bool:
         """After the decision and its result, the review card becomes a short receipt (what was approved and
@@ -3803,7 +4172,7 @@ class TelegramApprovalBot:
                     self.db.set_setting("active_progress", json.dumps(record))
                 self._last_progress_edit[int(new)] = time.monotonic()
             elif name == "review":
-                self.review.rebind(int(new))
+                self.review._sync_input(self.review.view())
 
     def pending_legacy_reviews(self) -> list[dict[str, Any]]:
         """Reviews waiting on a card of the earlier layout (no review-panel record): moved into the review panel at
@@ -3818,12 +4187,20 @@ class TelegramApprovalBot:
         return out
 
     def redeliver_review(self, run: dict[str, Any]) -> int | None:
-        """The review copy sent again (as a Resend does), into the review panel."""
+        """The review copy sent again (as a Resend does), into the review panel. A review video that must be made
+        again first (a review from before proxies were recorded) is made and sent in a `review-video` thread
+        (send_prepared_review): this is called while the layout is rebuilt, which must not wait minutes on it.
+        Returns the message ID when it was sent at once, else None."""
+        from .telegram_state import proven_review_proxy
         root = Path(run["master_video_path"]).parent
-        proxy = root / "review_proxy.mp4"
-        video = proxy if proxy.is_file() else Path(run["master_video_path"])
         cover = Path(run.get("thumbnail_cover_path") or root / "thumbnail_cover.jpg")
-        return self.send_approval_request(video, cover, run.get("script_payload") or {}, run["run_id"])
+        payload = run.get("script_payload") or {}
+        video = proven_review_proxy(run)   # the proxy only when it is proven to be of this master
+        if video is not None:
+            return self.send_approval_request(video, cover, payload, run["run_id"])
+        threading.Thread(target=send_prepared_review, args=(self, self.db, run, cover, payload),
+                         name="review-video", daemon=True).start()
+        return None
 
     def legacy_message_ids(self) -> list[int]:
         """Every message id the earlier layout recorded (design §13): alerts, review cards and albums, the timeout
@@ -5071,14 +5448,14 @@ class TelegramApprovalBot:
             key = self.db.run_key(run_id)
             notes.say(self.notify, f"⏰ <b>Review timed out</b> · {html.escape(self.db.run_label(run_id))}\n\n"
                       "No decision came within the review window, so nothing was posted. The render is kept: "
-                      "resend it for review, or reject it later from 🎬 Reviews.",
+                      "Resend for review brings its card back, with its decision buttons.",
                       group="needs", key=f"fail:{run_id}", run=run_id, replace=True,
                       subject=self.db.run_label(run_id),
                       actions=[{"text": "Resend for review", "callback_data": f"resend:{key}"},
                                {"text": "Details", "callback_data": f"chist:{key}"}])
             return
         notice = self.notify(f"⌛ No decision on {html.escape(self.db.run_label(run_id))}; nothing was posted. "
-                             "The render is kept: resend it here, or later from Reviews on the dashboard.",
+                             "The render is kept: Resend for review brings its card back, with its decision buttons.",
                              buttons=[{"text": "📨 Resend for review", "callback_data": f"resend:{self.db.run_key(run_id)}"}],
                              group="needs")
         if type(notice) is int:  # removed when the review is sent again, from wherever
@@ -5140,44 +5517,109 @@ class TelegramApprovalBot:
 
         cutoff = now - (max_hours * 3600.0)
         reaped = 0
+        self._recover_pair_journals(now)
         try:
-            cards = self.db.list_telegram_cards(topic_id=config.TELEGRAM_TOPICS.get("reviews"))
-            for card in cards:
-                if card.get("card_kind") != "review_pair":
-                    continue
-                payload = card.get("payload") or {}
-                status = payload.get("status")
-                updated_at = card.get("updated_at")
-                ts = 0.0
-                if isinstance(updated_at, (int, float)):
-                    ts = float(updated_at)
-                elif isinstance(updated_at, str):
-                    try:
-                        ts = datetime.fromisoformat(updated_at).timestamp()
-                    except Exception:
-                        try:
-                            ts = float(updated_at)
-                        except Exception:
-                            ts = 0.0
-                if status in ("approved", "rejected") and ts < cutoff:   # an archived card is gone already
-                    mids = [m for m in (payload.get("video_mid"), payload.get("card_mid"), card.get("message_id")) if isinstance(m, int)]
-                    if mids:
-                        self.delete_messages(list(set(mids)))
-                    payload["status"] = "archived"
-                    self.db.put_telegram_card(
-                        card_id=card["card_id"],
-                        topic_id=card["topic_id"],
-                        message_id=card["message_id"],
-                        card_kind=card["card_kind"],
-                        payload=payload,
-                        expires_at=card.get("expires_at"),
-                    )
-                    reaped += 1
-            if reaped:
-                log.info("Reaped %d decided review card(s) older than %.1f hours.", reaped, max_hours)
-        except Exception as e:
-            log.warning("reap_decided_reviews encountered error: %s", e)
+            cards = self.db.list_telegram_cards(topic_id=config.TELEGRAM_TOPICS.get("reviews"), card_kind="review_pair")
+        except Exception as e:  # noqa: BLE001 - nothing to sweep this round
+            log.warning("reap_decided_reviews could not list the review cards: %s", e)
+            cards = []
+        for card in cards:
+            try:
+                reaped += self._reap_card(card, cutoff)
+            except Exception as e:  # noqa: BLE001 - one damaged card never stops the others' sweep
+                log.warning("reap_decided_reviews skipped card %s: %s", card.get("card_id"), e)
+        if reaped:
+            log.info("Reaped %d decided review card(s) older than %.1f hours.", reaped, max_hours)
         return reaped
+
+    def _recover_pair_journals(self, now: float, only: set | None = None) -> None:
+        """A V2 pair whose sender stopped after Telegram acknowledged it but before it was recorded: its messages
+        are withdrawn and the review is alerted with Resend (a startup with resend=False would otherwise leave
+        visible, undecidable messages and no alert)."""
+        from .telegram_state import get_record
+        try:
+            with self.db._conn() as conn:
+                keys = [r[0] for r in conn.execute("SELECT key FROM telegram_transport WHERE namespace=?",
+                                                   (PAIR_JOURNAL,)).fetchall()]
+        except Exception:  # noqa: BLE001 - no transport table
+            return
+        for run_id in keys:
+            entry = get_record(self.db, PAIR_JOURNAL, run_id) or {}
+            if not entry:
+                _journal_pair(self.db, run_id, 0, None)   # nothing recorded in it: nothing to recover
+                continue
+            if only is not None:
+                if run_id not in only:
+                    continue   # at startup: only runs no other live process owns
+            elif now - float(entry.get("at") or 0) < PAIR_JOURNAL_SECONDS:
+                # Being sent right now, by this process or another (the worker sends, the daemon's reaper sweeps):
+                # a fresh journal is never withdrawn from under its sender, whatever its process ID (TG G1 F3).
+                continue
+            mids = [m for m in entry.get("mids") or [] if type(m) is int]
+            approval = self.db.get_approval(run_id) or {}
+            _journal_pair(self.db, run_id, 0, None)
+            if approval.get("telegram_message_id") in mids:
+                continue   # recorded after all
+            if mids:
+                self.delete_messages(mids)
+            if approval.get("decision") == "pending":
+                self._review_undelivered(run_id, "The review was interrupted before it was recorded.")
+        # A pending review whose alert was never delivered and that has no pair row yet (a card sent before the
+        # pair was recorded, or a database from before it): recover the pair and retry its alert, each on its own
+        if not (config.TELEGRAM_CARDS_V2 and not clean_chat()):
+            return
+        try:
+            with self.db._conn() as conn:
+                waiting = conn.execute("SELECT key FROM telegram_transport WHERE namespace='review-need-notice'"
+                                       ).fetchall()
+        except Exception:  # noqa: BLE001
+            return
+        for (run_id,) in waiting:
+            try:
+                notice = get_record(self.db, "review-need-notice", run_id) or {}
+                mid = notice.get("pending")
+                if (type(mid) is int and not self.db.get_telegram_card(f"review:{run_id}")
+                        and _review_pair(self.db, run_id, mid)):
+                    self._send_review_need_notice(run_id, mid)
+            except Exception as e:  # noqa: BLE001 - one damaged record never stops the others
+                log.warning("Could not recover the review alert of %s: %s", run_id, e)
+
+    def _reap_card(self, card: dict[str, Any], cutoff: float) -> int:
+        """One review pair's sweep: its Needs-you notice while waiting, its messages once decided and old."""
+        payload = card.get("payload") or {}
+        if not isinstance(payload, dict):
+            return 0
+        status = payload.get("status")
+        if status == "waiting" and payload.get("run_id") and config.TELEGRAM_CARDS_V2 and not clean_chat():
+            self._send_review_need_notice(payload["run_id"], card["message_id"])
+        updated_at = card.get("updated_at")
+        ts = 0.0
+        if isinstance(updated_at, (int, float)):
+            ts = float(updated_at)
+        elif isinstance(updated_at, str):
+            try:
+                ts = datetime.fromisoformat(updated_at).timestamp()
+            except Exception:
+                try:
+                    ts = float(updated_at)
+                except Exception:
+                    ts = 0.0
+        if status in ("approved", "rejected") and ts < cutoff:   # an archived card is gone already
+            # A resend or an Undo can replace the snapshot read above.
+            with self.db._conn() as conn:
+                archived = conn.execute(
+                    "UPDATE telegram_cards SET payload=json_set(payload,'$.status','archived'), "
+                    "revision=revision+1, updated_at=? WHERE card_id=? AND message_id=? AND revision=?",
+                    (datetime.now(UTC).isoformat(), card["card_id"], card["message_id"],
+                     card["revision"])).rowcount
+            if not archived:
+                return 0
+            mids = [m for m in (payload.get("video_mid"), payload.get("card_mid"), card.get("message_id"))
+                    if isinstance(m, int)]
+            if mids:
+                self.delete_messages(list(set(mids)))
+            return 1
+        return 0
 
     def edit_message_caption(self, message_id: int, caption: str, buttons: Optional[list] = None) -> bool:
         """Edits the caption and optional buttons of a media message (photo/audio/video)."""
@@ -5433,11 +5875,33 @@ class TelegramApprovalBot:
     def _stale_tap(data: str) -> bool:
         """A tap that does something (starts work, posts, changes the queue) rather than show a screen or
         decide a review; such taps are not replayed after an outage."""
+        from .review_panel import DECISION_CONTROLS
         from .telegram_ui import replayable
         action = (data or "").partition(":")[0]
-        return not (action in ACTIONS or replayable(data) or action in {"done", "resend", "jobs", "rsn"})
+        return not (action in ACTIONS or action in DECISION_CONTROLS or replayable(data)
+                    or action in {"done", "resend", "jobs", "rsn"})
 
-    def poll_once(self, command_handler: Optional[Callable[[str, str], str]] = None, timeout: int = 25) -> None:
+    STANDALONE_RUN = ("This process is only waiting for a review, so it cannot start a run. Start runs from the bot "
+                      "while it is running.")
+
+    def standalone_handler(self) -> Callable[[str, str], Any]:
+        """The command handler of a process that waits on a review with no bot polling (the worker or a command-line
+        run): every command works as in the bot, with the run actions this process has (`standalone_actions`, set
+        by its coordinator: Edit text). A run is never started from here."""
+        handler = getattr(self, "_standalone_handler", None)
+        if handler is None:
+            from .control import make_command_handler
+            handler = make_command_handler(
+                self.db, lambda: None, lambda: self.STANDALONE_RUN, send_photo=self.send_photo,
+                send_audio=self.send_audio, delete_message=self.delete_message,
+                send_message=lambda text, buttons=None: self.notify(text, buttons=buttons, record_alert=False,
+                                                                    group="studio"),
+                run_actions=dict(getattr(self, "standalone_actions", None) or {}))
+            self._standalone_handler = handler
+        return handler
+
+    def poll_once(self, command_handler: Optional[Callable[[str, str], str]] = None, timeout: int = 25,
+                  *, review_wait: bool = False) -> None:
         """One long-poll: applies approval clicks for any run and answers authorized /commands."""
         if time.monotonic() - self._last_maintenance > 300:
             self._last_maintenance = time.monotonic()
@@ -5454,9 +5918,14 @@ class TelegramApprovalBot:
         from .review_panel import REVIEW_ACTIONS
         from .telegram_layout import NOTE_ACTIONS, PROGRESS_ACTIONS
         clean = config.TELEGRAM_CLEAN_CHAT and self.is_configured()
-        if clean:
+        if clean and not review_wait:
             self.layout.start()   # the long-running bot renders the layout (telegram_layout)
-        data = {"timeout": timeout, "allowed_updates": json.dumps(["callback_query", "message"])}
+        if review_wait and command_handler is None:
+            # A standalone waiter (no daemon polling) answers what is typed as the daemon would: the panel's typed
+            # words, and every command through the same dispatch (TG G1 F4), never deleted unprocessed.
+            command_handler = self.standalone_handler()
+        kinds = ["callback_query", "message"]
+        data = {"timeout": timeout, "allowed_updates": json.dumps(kinds)}
         if self._offset is not None:
             data["offset"] = self._offset
         updates = self._api("getUpdates", timeout=timeout + 10, data=data)
@@ -5507,11 +5976,15 @@ class TelegramApprovalBot:
                         self._answer_callback(cq["id"], "Not authorized.")
                     continue
                 if clean and cq and action in REVIEW_ACTIONS:
+                    # A standalone waiter owns this batch. Finish each review tap in update order
+                    # before polling again or handing the worker's run back.
                     message = cq.get("message") or {}
-                    if self._authorized(cq.get("from", {}).get("id"), message.get("chat", {}).get("id")):
-                        self._queue_navigation(lambda tap=cq: self.review.tap(tap, command_handler))
-                    else:
+                    if not self._authorized(cq.get("from", {}).get("id"), message.get("chat", {}).get("id")):
                         self._answer_callback(cq["id"], "Not authorized.")
+                    elif review_wait:
+                        self.review.tap(cq, command_handler)
+                    else:
+                        self._queue_navigation(lambda tap=cq: self.review.tap(tap, command_handler))
                     continue
                 if clean and cq and action in NOTE_ACTIONS:
                     message = cq.get("message") or {}
@@ -5753,14 +6226,33 @@ class TelegramApprovalBot:
                     return
                 if msg_id and action in DELETE_FIRST:
                     self.delete_message(msg_id)
-                elif msg_id and action in ONE_SHOT:
+                elif msg_id and action in ONE_SHOT and not (
+                        action == "resend" and clean_chat() and msg_id == self.review.message()):
                     self._strip_buttons(msg_id)
                 try:
                     self.send_chat_action("typing")  # the native "typing…" while the screen is built
                     panel = [self, msg_id, is_media, False]
                     token = _PANEL.set(panel) if msg_id and action in PANEL_ACTIONS else None
+                    if action == "edit" and ":" in target:
+                        # A V2 card's Edit names its own delivery: only that card, at that revision, opens the form
+                        # for it (an old card's Edit opened the replacement's form: TG G1 review, S1-9)
+                        ref, _, cut = target.partition(":")
+                        approval = self.db.get_approval(self.db.resolve_run(ref)) or {}
+                        if (approval.get("revision") is None or f"{approval['revision']:x}" != cut
+                                or approval.get("telegram_message_id") != msg_id
+                                or approval.get("decision") != "pending"):
+                            self._say_refusal(cq, CHANGED_REVIEW_TEXT)
+                            return
+                        target = f"{ref}@{approval['revision']}"
+                    elif action == "edit" and msg_id and not clean_chat():
+                        # An Edit drawn before cards named their revision (a card delivered before the upgrade): its
+                        # card's buttons are redrawn for the current revision and the tap opens nothing (TG G1 F7)
+                        self._requalify_review_controls(self.db.resolve_run(target), msg_id)
+                        self._say_refusal(cq, "This card's buttons were from before an update and are redrawn now. "
+                                              "Tap ✏️ Edit text again.")
+                        return
                     try:
-                        reply = command_handler(action, target)
+                        reply = command_handler(action, f"{target} {cq['from']['id']}" if action == "edit" else target)
                     finally:
                         if token is not None:
                             _PANEL.reset(token)
@@ -5832,14 +6324,14 @@ class TelegramApprovalBot:
             return
         msg = update.get('message') or {}
         typed = (msg.get('text') or '').strip()
-        if (clean_chat() and typed and not typed.startswith('/') and self.review.armed()
-                and self._authorized(msg.get('from', {}).get('id', ''), msg.get('chat', {}).get('id', ''))
-                and (msg.get('reply_to_message') or {}).get('message_id') in (None, self.review.message())):
+        user_id = str(msg.get('from', {}).get('id', ''))
+        if (clean_chat() and typed and not typed.startswith('/') and command_handler is not None
+                and self._authorized(user_id, msg.get('chat', {}).get('id', ''))
+                and (prompt := self.review.waiting_input(user_id))
+                and self.review.typed(typed, command_handler, prompt, msg.get('reply_to_message'))):
             # The review panel asked for words (UI-01e, design §6.6): the next plain text, or a reply to the panel,
             # answers it; the message leaves once read and the panel shows the answer.
             self._delete_soon(msg.get('message_id'))
-            if command_handler is not None:
-                self.review.typed(typed, command_handler)
             return
         if self._authorized(msg.get('from', {}).get('id', ''), msg.get('chat', {}).get('id', '')):
             chat, user = (msg['chat']['id'], msg['from']['id'])
@@ -5907,7 +6399,7 @@ class TelegramApprovalBot:
         photo_item = (msg.get('photo') or [None])[-1] or msg.get('document')
         photo_caption = (msg.get('caption') or '').strip()
         issue_waiting = bool(self._awaiting and self._awaiting[0] == 'issue' and self._awaiting[1] > time.time())
-        if (photo_item and clean_chat() and self.review.armed() and not photo_caption.startswith('/')
+        if (photo_item and clean_chat() and self.review.armed(user_id) and not photo_caption.startswith('/')
                 and self._authorized(msg.get('from', {}).get('id', ''), msg.get('chat', {}).get('id', ''))):
             # The review panel asked for text (UI-01e, design §6.6): the photo leaves and the panel says so.
             self._delete_soon(msg.get('message_id'))
@@ -6002,7 +6494,9 @@ class TelegramApprovalBot:
         waiting_issue = bool(media_item and self._awaiting and self._awaiting[0] == 'issue' and self._awaiting[1] > time.time()
                              and not caption.startswith('/')
                              and self._authorized(msg.get('from', {}).get('id', ''), msg.get('chat', {}).get('id', '')))
+        photo_source = None   # the run the bare /issue prompt was about, if it was replied to a card
         if waiting_issue:
+            photo_source = self._awaiting[2] if len(self._awaiting) > 2 else None
             self._awaiting = None
             caption = '/issue ' + (caption or 'See the attached screenshot.')
         if media_item and caption.split(' ',1)[0].split('@')[0].lower() == '/issue' and self._authorized(msg.get('from', {}).get('id', ''), msg.get('chat', {}).get('id', '')):
@@ -6026,7 +6520,9 @@ class TelegramApprovalBot:
                         staged.replace(dest)
                     finally:
                         staged.unlink(missing_ok=True)
-                    args_with_ev = f'{critique_text.strip()} --evidence {dest}'
+                    critique_text = self._issue_reply(critique_text, msg.get('reply_to_message'), msg.get('quote'),
+                                                      run=None if msg.get('reply_to_message') else photo_source)
+                    args_with_ev = f'{critique_text} --evidence {dest}'
                     if command_handler:
                         reply = command_handler(command, args_with_ev)
                         self.show_dashboard(reply if isinstance(reply, str) else reply[0], navigation_buttons(None), fresh=True)
@@ -6041,15 +6537,19 @@ class TelegramApprovalBot:
             if command_handler is not None:
                 self._leave_unanswered(msg)
             return
-        user_id = str(msg.get('from', {}).get('id', ''))
         chat_id = str(msg.get('chat', {}).get('id', ''))
         username = str(msg.get('from', {}).get('username', '') or msg.get('from', {}).get('first_name', ''))
         is_auth = self._authorized(user_id, chat_id)
+        remembered = None   # the run a bare /issue was about: only for the message that answers that prompt
         if is_auth and not text.startswith('/') and not reply_to:
+            from .review_panel import INPUT
             with self._panel_lock:
-                waiting, self._awaiting = self._awaiting, None
-            if waiting and waiting[1] > time.time():
-                text = f'/{waiting[0]} {text}'
+                waiting = self._awaiting
+                if waiting and waiting[0] != INPUT:
+                    self._awaiting = None
+                    if waiting[1] > time.time():
+                        text = f'/{waiting[0]} {text}'
+                        remembered = waiting[2] if waiting[0] == 'issue' and len(waiting) > 2 else None
         if text.startswith('/'):
             command, _, args = text[1:].partition(' ')
             command = command.split('@')[0].lower()
@@ -6057,25 +6557,36 @@ class TelegramApprovalBot:
                 # Help can only send the bare command: the next message is the question or report.
                 if clean_chat() and self.review.armed():
                     self.review.cancelled_by(command)   # one input at a time: the review panel says so
+                source = None
+                if command == 'issue' and (reply_to or msg.get('quote')):
+                    try:   # the run it was sent about, as it was then: the next message carries it
+                        source = self._issue_source(reply_to, msg.get('quote'))
+                    except self.IssueSourceConflict as conflict:
+                        self.notify(html.escape(str(conflict)), record_alert=False, transient=True, group="studio")
+                        return
                 with self._panel_lock:
-                    self._awaiting = (command, time.time() + 600)
-            if command == 'issue' and args.strip() and reply_to:
-                # A report made in reply to a card carries that card (and its run) as evidence.
-                from .telegram_state import get
-                run_ref = get(self.db, 'message-run', f"{self.chat_id}:{reply_to.get('message_id')}")
-                parent_text = (reply_to.get('text') or reply_to.get('caption') or '').strip()
-                args = (f'run {self.db.run_key(run_ref)} ' if run_ref else '') + args.strip() + (
-                    f'\n\n[Replied card]: {parent_text[:1200]}' if parent_text else '')
+                    deadline = time.time() + 600
+                    self._awaiting = (command, deadline, source) if source else (command, deadline)
+            elif command == 'issue' and args.strip() and (reply_to or msg.get('quote') or remembered):
+                # An explicit /issue <text> takes only its own reply or quote; the remembered source belongs to the
+                # message that answered the bare /issue prompt (remembered is set only then).
+                try:
+                    args = self._issue_reply(args, reply_to, msg.get('quote'),
+                                             run=None if (reply_to or msg.get('quote')) else remembered)
+                except self.IssueSourceConflict as conflict:
+                    self.notify(html.escape(str(conflict)), record_alert=False, transient=True, group="studio")
+                    return
             audit_payload = text
-        elif reply_to and re.search('\\[edit run (\\d+)\\]', reply_to.get('text') or ''):
+        elif (edit_key := self._open_edit_for(text, user_id, reply_to)):
             command = 'edittext'
-            args = re.search('\\[edit run (\\d+)\\]', reply_to['text']).group(1) + ' ' + text
+            marker = self._EDIT_MARKER.match(text)
+            body = text[marker.end():].lstrip() if marker else text
+            args = f'{edit_key} {body}'
             audit_payload = f'/edittext {text[:80]}'
-        elif not reply_to and self._open_edit_for(text):
-            # The edit template pasted into the chat rather than sent as a reply (operator, 2026-10-23).
-            command = 'edittext'
-            args = self._open_edit_for(text) + ' ' + text
-            audit_payload = f'/edittext {text[:80]}'
+        elif is_auth and self._EDIT_MARKER.search((reply_to or {}).get('text') or text):
+            self.notify("This edit prompt has closed, so nothing was changed.",
+                        group="studio", record_alert=False, transient=True)
+            return
         elif reply_to and re.search('\\[run (\\d+)\\]', reply_to.get('text') or '') and (
                 (reply_to.get('text') or '').startswith(('📝', '✅ Reason')) or
                 any(marker in (reply_to.get('text') or '') for marker in ('Why regenerate?', 'Why reject?', '✅ Reason:'))):
@@ -6085,16 +6596,7 @@ class TelegramApprovalBot:
             audit_payload = f'/whytext {text[:80]}'
         elif reply_to:
             parent_text = (reply_to.get('text') or reply_to.get('caption') or '').strip()
-            from .telegram_state import get, decode
-            run_ref = get(self.db, 'message-run', f"{self.chat_id}:{reply_to.get('message_id')}")
-            if run_ref:
-                run_ref = self.db.run_key(run_ref)
-            for row in (reply_to.get('reply_markup') or {}).get('inline_keyboard', []):
-                for button in row:
-                    action, _, target = decode(self.db, button.get('callback_data', '')).partition(':')
-                    if action in {'approve', 'reject', 'regen', 'cprog', 'resend'} and target:
-                        run_ref = target
-                        break
+            run_ref = self._replied_run_key(reply_to)
             command = 'ask'
             args = f'{text}\n\n[Context from replied message]: {parent_text[:1800]}'
             if run_ref:
@@ -6224,6 +6726,61 @@ class TelegramApprovalBot:
         if msg.get('message_id'):
             self._delete_soon(msg['message_id'])
 
+    def _replied_run_key(self, message: dict[str, Any]) -> str | None:
+        """Identify the quoted view even after the shared review message has been edited to show another run."""
+        from .notifications import plain
+        from .review_panel import DECISION_CONTROLS
+        from .telegram_state import decode, get
+        caption = plain(message.get('caption') or '')
+        panel = caption.startswith('🎬 Review ')
+        actions = {'approve', 'reject', 'regen', 'cprog', 'resend'} | V2_ONLY_ACTIONS
+        if panel:
+            named = re.search(r'^Run #([0-9]+) · ', caption, re.M)
+            if named:
+                return named[1]
+            # Older review captions only identify the run in their own controls. Pager arrows identify a neighbour.
+            actions |= DECISION_CONTROLS | {'rvb', 'rvt', 'rvi', 'rvx'}
+        targets = set()
+        for row in (message.get('reply_markup') or {}).get('inline_keyboard', []):
+            for button in row:
+                action, _, target = decode(self.db, button.get('callback_data', '')).partition(':')
+                if target and action in actions:
+                    targets.add(target.partition(':')[0])
+        if len(targets) == 1:
+            return targets.pop()
+        if panel:
+            view = self.review.view()
+            if self.review.message() != message.get('message_id') or caption != plain(self.review.face(view)[0]):
+                return None
+        run = get(self.db, 'message-run', f"{self.chat_id}:{message.get('message_id')}")
+        return self.db.run_key(run) if run else None
+
+    class IssueSourceConflict(ValueError):
+        """The replied message and the quoted words name different runs: the operator says which."""
+
+    def _issue_source(self, message: dict[str, Any] | None, quote: dict[str, Any] | None = None) -> str | None:
+        """The run an /issue is about: the one its selected quote names (Telegram keeps the words quoted even when
+        the shared review message now shows another run), else the replied message's. Raises IssueSourceConflict
+        when both name a run and they differ."""
+        from .notifications import plain
+        quoted = re.search(r'(?:^|\n)Run #([0-9]+) · ', plain((quote or {}).get('text') or ''))
+        replied = self._replied_run_key(message) if message else None
+        if quoted and replied and quoted[1] != str(replied):
+            raise self.IssueSourceConflict(
+                f"Your quote names run #{quoted[1]}, but that message now shows run #{replied}. Send "
+                f"/issue run {quoted[1]} (or run {replied}) and what you saw.")
+        return quoted[1] if quoted else replied
+
+    def _issue_reply(self, text: str, message: dict[str, Any] | None, quote: dict[str, Any] | None = None,
+                     run: str | None = None) -> str:
+        if not message and not quote and not run:
+            return text.strip()
+        run = run or self._issue_source(message, quote)
+        message = message or {}
+        quoted = ((quote or {}).get('text') or message.get('text') or message.get('caption') or '').strip()
+        body = (f'run {run} ' if run and not re.match(r'run\s+\S+', text.strip(), re.I) else '') + text.strip()
+        return body + (f'\n\n[Replied card]: {quoted[:1200]}' if quoted else '')
+
     def _leave_unanswered(self, msg: dict[str, Any], hint: bool = True, stale: bool = False) -> None:
         """The clean chat (UI-01d, design §6.6): the operator's messages are never permanent. A message the bot has no
         use for (plain text that answers nothing, a sticker, a photo nothing asked for, one sent while the bot was
@@ -6242,7 +6799,7 @@ class TelegramApprovalBot:
             return
         else:
             media = any(msg.get(k) for k in ('photo', 'document', 'video', 'audio', 'voice', 'sticker', 'animation'))
-            if media and self.review.armed():
+            if media and self.review.armed(str(msg.get('from', {}).get('id', ''))):
                 self.review.typed_photo()   # the review panel asked for text: it says so (design §6.6)
                 return
             waiting = self._awaiting
@@ -6339,7 +6896,7 @@ class TelegramApprovalBot:
         stale = getattr(self.db, "review_stale", None)
         if callable(stale) and stale(run_id):
             decided = (self.db.get_approval(run_id) or {}).get("decision")
-            return decided if decided and decided != "pending" else "timeout"
+            return decided if decided in DECISIONS else "timeout"
         with self.db._conn() as conn:
             # A review an Undo reopened keeps the time the Undo gave it (UI-02); any other is narrowed to this wait
             conn.execute("UPDATE approvals SET expires_at=CASE WHEN decided_by='undone' THEN MAX(COALESCE(expires_at,0),?) "
@@ -6365,7 +6922,6 @@ class TelegramApprovalBot:
                 reminded = True   # its time passed before this wait began: said then, never twice
         except (TypeError, ValueError):
             pass
-        offset: Optional[int] = None  # unconfirmed taps (e.g. made just before this wait) still count
         reminder: List[Any] = []  # the reminder's message, removed once the review is decided
         delivered: Optional[str] = None  # when the card was last sent: a resend restarts the window
         try:
@@ -6405,7 +6961,7 @@ class TelegramApprovalBot:
                         deadline = max(deadline, time.monotonic() + float(approval["expires_at"]) - time.time())
                     except (TypeError, ValueError):
                         pass
-                if approval and approval["decision"] != "pending":
+                if approval and (approval["decision"] in DECISIONS or approval["decision"] == "timeout"):
                     log.info("Decision for %s: %s (by %s)", run_id, approval["decision"], approval.get("decided_by"))
                     return approval["decision"]
                 if hand_off_at is not None and time.time() >= hand_off_at:
@@ -6418,17 +6974,9 @@ class TelegramApprovalBot:
 
                 try:
                     long_poll = int(max(1, min(25, deadline - time.monotonic())))
-                    req = {"timeout": long_poll, "allowed_updates": json.dumps(["callback_query"])}
-                    if offset is not None:
-                        req["offset"] = offset
-                    updates = self._api("getUpdates", timeout=long_poll + 10, data=req)
-                    for update in updates:
-                        offset = update["update_id"] + 1
-                        cq = update.get("callback_query")
-                        if cq:
-                            decision = self._handle_callback(cq, run_id)
-                            if decision:
-                                return decision
+                    # The shared dispatcher handles the whole batch, including other runs. Only the
+                    # persisted decision checked above can finish this wait.
+                    self.poll_once(timeout=long_poll, review_wait=True)
                 except Exception as e:
                     log.warning("Telegram polling error (will retry): %s", e)
                     time.sleep(poll_interval)
@@ -6439,7 +6987,7 @@ class TelegramApprovalBot:
                 self.timeout_notice(run_id)
                 return "timeout"
             decided = (self.db.get_approval(run_id) or {}).get("decision", "timeout")
-            return "timeout" if decided == "pending" else decided
+            return decided if decided in DECISIONS else "timeout"
         finally:
             for old in [m for m in reminder if type(m) is int]:
                 self._delete_soon(old)  # each stayed after the approval, offering a dead button

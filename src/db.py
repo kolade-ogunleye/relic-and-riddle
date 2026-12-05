@@ -16,7 +16,7 @@ import logging
 import os
 import re
 import sqlite3
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 import time
@@ -634,18 +634,29 @@ class PipelineDatabase:
         return run
 
     # --------------------------------------------------------------- approvals
-    def record_approval(self, run_id: str, topic_id: str, message_id: Optional[int] = None):
+    def record_approval(self, run_id: str, topic_id: str, message_id: Optional[int] = None,
+                        *, only_pending: bool = False) -> int | None:
         with self._conn() as conn:
-            conn.execute("""
+            row = conn.execute("""
             INSERT INTO approvals (run_id, topic_id, telegram_message_id, decision, created_at)
             VALUES (?, ?, ?, 'pending', ?)
             ON CONFLICT(run_id) DO UPDATE SET telegram_message_id = excluded.telegram_message_id, revision = revision + 1, expires_at = NULL,
                 created_at = excluded.created_at,  -- delivered now: the stale sweep counts from the newest card (2026-10-25)
                 decided_by = CASE WHEN decided_by = ? THEN NULL ELSE decided_by END
                 -- a new card ends what an Undo gave back: its wait narrows the 24 h placeholder again (UI-02 review 3)
-            """, (run_id, topic_id, message_id, _now(), UNDONE_BY))
+            WHERE NOT ? OR decision='pending'
+            RETURNING revision
+            """, (run_id, topic_id, message_id, _now(), UNDONE_BY, only_pending)).fetchone()
+            if row is None:
+                return None
             conn.execute("UPDATE approvals SET expires_at=? WHERE run_id=?", (time.time() + 86400, run_id))
             conn.execute("DELETE FROM settings WHERE key = ?", (REVIEW_STALE_PREFIX + run_id,))   # delivered again
+            return row[0]
+
+    def bind_review_message(self, run_id: str, revision: int, message_id: int | None, *, conn) -> bool:
+        """Activate a delivered message in the transaction that stores its binding and controls."""
+        return conn.execute("UPDATE approvals SET telegram_message_id=? WHERE run_id=? AND revision=? "
+                            "AND decision='pending'", (message_id, run_id, revision)).rowcount == 1
 
     def mark_review_stale(self, run_id: str) -> bool:
         """QF-70: the review's window passed with no decision. It stays pending and its render is kept; its topic goes
@@ -685,17 +696,22 @@ class PipelineDatabase:
             """, (decision, _now(), decided_by, run_id))
             return cur.rowcount == 1
 
-    def decide_telegram_review(self, run_id, message_id, decision, actor):
+    def decide_telegram_review(self, run_id, message_id, decision, actor, *, revision=None, until=None, conn=None):
         """Only the current delivered card may decide an unexpired review."""
-        with self._conn() as conn:
+        with (self._conn() if conn is None else nullcontext(conn)) as conn:
+            now = time.time()
+            if until is not None and now >= until:
+                return False
             cur = conn.execute("""UPDATE approvals SET decision=?, decision_timestamp=?, decided_by=?
                 WHERE run_id=? AND decision='pending' AND telegram_message_id=? AND expires_at>?
+                AND (? IS NULL OR revision=?)
                 AND EXISTS (SELECT 1 FROM runs WHERE runs.run_id=approvals.run_id
                             AND status IN ('pending_approval', 'producing'))""",
-                (decision, _now(), actor, run_id, message_id, time.time()))
+                (decision, _now(), actor, run_id, message_id, now, revision, revision))
             return cur.rowcount == 1
 
-    def undo_review_decision(self, run_id, decision, message_id, within_seconds, window_seconds=None):
+    def undo_review_decision(self, run_id, decision, message_id, within_seconds, window_seconds=None, *,
+                             revision=None, conn=None):
         """Reopens a review decided on its card (decision back to pending), only while nothing has been done with
         that decision: it is still `decision`, taken on this card (`message_id`) at most `within_seconds` ago,
         the run still waits on its review, the worker has not claimed it (REVIEW_CLAIM_PREFIX holds another time),
@@ -709,7 +725,7 @@ class PipelineDatabase:
         if decision not in UNDOABLE:
             return False
         cutoff = (datetime.now(UTC) - timedelta(seconds=within_seconds)).isoformat()
-        with self._conn() as conn:
+        with (self._conn() if conn is None else nullcontext(conn)) as conn:
             row = conn.execute("SELECT expires_at, decision_timestamp FROM approvals WHERE run_id=?", (run_id,)).fetchone()
             left = 0.0
             try:
@@ -721,15 +737,17 @@ class PipelineDatabase:
             kept = min(float((row["expires_at"] if row else None) or 0), now + cap)
             expires = max(kept, now + max(min(left, cap), within_seconds))
             cur = conn.execute("""UPDATE approvals SET decision='pending', decision_timestamp=NULL, decided_by=?,
-                expires_at=?
+                expires_at=?, revision=revision+1
                 WHERE run_id=? AND decision=? AND telegram_message_id=? AND decision_timestamp>=?
+                AND (? IS NULL OR revision=?)
                 AND EXISTS (SELECT 1 FROM runs WHERE runs.run_id=approvals.run_id AND status='pending_approval')
                 AND NOT EXISTS (SELECT 1 FROM settings WHERE key=? AND value=approvals.decision_timestamp)
                 AND NOT EXISTS (SELECT 1 FROM scheduled_posts WHERE scheduled_posts.run_id=approvals.run_id
                                 AND status IN ('pending', 'waiting', 'blocked', 'posting', 'published', 'unknown'))
                 AND NOT EXISTS (SELECT 1 FROM publications WHERE publications.run_id=approvals.run_id
                                 AND status IN ('published', 'unknown'))""",
-                (UNDONE_BY, expires, run_id, decision, message_id, cutoff, REVIEW_CLAIM_PREFIX + run_id))
+                (UNDONE_BY, expires, run_id, decision, message_id, cutoff, revision, revision,
+                 REVIEW_CLAIM_PREFIX + run_id))
             return cur.rowcount == 1
 
     def commit_review_copy(self, run_id, revision, payload):
@@ -1308,12 +1326,12 @@ class PipelineDatabase:
     # ------------------------------------------------------------ Telegram v2 Card Store & CAS
     def put_telegram_card(self, card_id: str, topic_id: int, message_id: int, card_kind: str,
                           payload: Dict[str, Any], expires_at: Optional[str] = None,
-                          revision: int = 1) -> Dict[str, Any]:
+                          revision: int = 1, *, conn=None) -> Dict[str, Any]:
         """Stores or replaces a live card representation in SQLite."""
         now = _now()
         payload_json = json.dumps(payload, ensure_ascii=False)
-        with self._conn() as conn:
-            conn.execute("""
+        with (self._conn() if conn is None else nullcontext(conn)) as conn:
+            row = conn.execute("""
                 INSERT INTO telegram_cards (card_id, topic_id, message_id, revision, card_kind, payload, expires_at, updated_at, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(card_id) DO UPDATE SET
@@ -1324,8 +1342,9 @@ class PipelineDatabase:
                     payload = excluded.payload,
                     expires_at = excluded.expires_at,
                     updated_at = excluded.updated_at
-            """, (card_id, int(topic_id), int(message_id), int(revision), card_kind, payload_json, expires_at, now, now))
-        return self.get_telegram_card(card_id)
+                RETURNING *
+            """, (card_id, int(topic_id), int(message_id), int(revision), card_kind, payload_json, expires_at, now, now)).fetchone()
+        return {**dict(row), "payload": json.loads(row["payload"])}
 
     def get_telegram_card(self, card_id: str) -> Optional[Dict[str, Any]]:
         """Fetches a card record with deserialized payload."""
@@ -1370,7 +1389,7 @@ class PipelineDatabase:
             return cur.rowcount > 0
 
     def sweep_expired_telegram_cards(self, max_age_hours: float = 40.0) -> List[Dict[str, Any]]:
-        """Returns cards that have passed their expires_at OR exceed max_age_hours since created_at."""
+        """Remove expired cards. A review pair ages from its latest delivery or decision."""
         from datetime import timedelta
         now_dt = datetime.now(timezone.utc)
         now_str = now_dt.isoformat()
@@ -1379,10 +1398,12 @@ class PipelineDatabase:
             # The clean chat's layout rows (kind "layout", UI-01) are never swept: their panels are re-posted
             # in order before 48 h instead, and a swept row would leave its message in the chat.
             rows = conn.execute("""
-                SELECT * FROM telegram_cards
+                DELETE FROM telegram_cards
                 WHERE card_kind <> 'layout'
                   AND ((expires_at IS NOT NULL AND expires_at <= ?)
-                   OR (created_at <= ?))
+                   OR julianday(CASE WHEN card_kind = 'review_pair' THEN updated_at ELSE created_at END, 'auto')
+                      <= julianday(?))
+                RETURNING *
             """, (now_str, cutoff_str)).fetchall()
             expired = []
             for r in rows:
@@ -1392,8 +1413,4 @@ class PipelineDatabase:
                 except Exception:
                     pass
                 expired.append(d)
-            if expired:
-                ids = [d["card_id"] for d in expired]
-                placeholders = ",".join("?" * len(ids))
-                conn.execute(f"DELETE FROM telegram_cards WHERE card_id IN ({placeholders})", ids)
             return expired

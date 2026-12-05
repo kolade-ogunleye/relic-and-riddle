@@ -365,6 +365,9 @@ class PipelineCoordinator:
         self.telegram_bot = TelegramApprovalBot(db=self.db)
         self.telegram_bot.approval_window = self._approval_window  # the review card says when it closes (QF-43)
         self.telegram_bot.approve_posting = self._approve_posting  # ...and whether Approve books a slot
+        # A review this process waits on itself (no bot polling) applies Edit text here (TG G1 F4)
+        self.telegram_bot.standalone_actions = {"edit": self.edit_copy,
+                                                "cover": getattr(self.telegram_bot, "refresh_review_cover", None)}
         self.publisher = MetaPublisher(db=self.db)
 
     def run_cycle(
@@ -1604,7 +1607,7 @@ class PipelineCoordinator:
 
     EDITABLE_FIELDS = ("caption", "title", "first_comment", "carousel_caption")
 
-    def edit_copy(self, run_id: str, field, text: str = "") -> str:
+    def edit_copy(self, run_id: str, field, text: str = "", *, expected_revision: int | None = None) -> str:
         """✏️ Edit text on a review card: the new wording is fact-checked like the rest of the public copy;
         if it passes, the payload, metadata and release report are updated and a fresh card replaces the old
         one. Credit lines the caption must carry (music, CC BY images) are kept by the release gate check.
@@ -1614,6 +1617,9 @@ class PipelineCoordinator:
         appr = self.db.get_approval(run_id) or {}
         if not run or appr.get("decision") != "pending":
             return "That run is no longer waiting for review."
+        if expected_revision is not None and appr.get("revision") != expected_revision:
+            from src.review_panel import CHANGED_REVIEW
+            return CHANGED_REVIEW
         changes = {f: v.strip() for f, v in changes.items() if f in self.EDITABLE_FIELDS and (v or "").strip()}
         if not changes:
             return "Nothing to change."
@@ -1668,14 +1674,22 @@ class PipelineCoordinator:
             self.telegram_bot._strip_buttons(appr["telegram_message_id"])
         # The review copy, as every re-send uses: the master (78 MB) was over Telegram's upload limit, so the
         # edited card failed with "A deliverable review video is required" (dev, 2026-10-23).
-        proxy = run_dir / "review_proxy.mp4"
-        video = proxy if proxy.is_file() else Path(run["master_video_path"])
-        self.telegram_bot.send_approval_request(video, Path(run["thumbnail_cover_path"] or run_dir / "thumbnail_cover.jpg"), payload, run_id)
+        from src.telegram_state import proven_review_proxy
+        cover = Path(run["thumbnail_cover_path"] or run_dir / "thumbnail_cover.jpg")
+        video = proven_review_proxy(run)   # the proxy only when it is proven to be of this master
+        if video is not None:
+            self.telegram_bot.send_approval_request(video, cover, payload, run_id)
+            where = "the updated review card is just above"
+        else:   # made again first (minutes): never on the thread that answers the chat (TG G1 F6)
+            from src.telegram_bot import send_prepared_review
+            threading.Thread(target=send_prepared_review, args=(self.telegram_bot, self.db, run, cover, payload),
+                             name="review-video", daemon=True).start()
+            where = "its review video is being prepared, and the updated review card follows"
         for f in changes:
             log.info("Edited %s of %s: %r -> %r", f, run_id, old[f][:60], changes[f][:60])
         open_checks = [c["name"] for c in report.get("checks", []) if c.get("status") != "pass"]
         # The card is sent first, so it sits above this confirmation (it said "below": operator, 2026-10-23).
-        return (f"✅ {names[:1].upper() + names[1:]} updated and fact-checked; the updated review card is just above."
+        return (f"✅ {names[:1].upper() + names[1:]} updated and fact-checked; {where}."
                 + (f" Release gate still open: {', '.join(open_checks)}." if open_checks else ""))
 
     def request_approval(self, run_id: str, dry_run: bool = False, resend: bool = True) -> Dict[str, Any]:
@@ -1695,9 +1709,13 @@ class PipelineCoordinator:
             self.db.record_approval(run_id, run["topic_id"])
         self.db.update_run(run_id, "pending_approval")
         if resend:
-            run_dir = OUTPUT_DIR / run_id
-            proxy = run_dir / "review_proxy.mp4"
-            video = proxy if proxy.exists() else Path(run["master_video_path"])
+            from src.telegram_bot import review_video_notice
+            from src.telegram_state import review_video
+            run_dir = Path(run["master_video_path"]).parent
+            # The proxy only when it is proven to be of this master, else made again first: this runs in the review
+            # wait's own thread (follow_review), never the bot's; the operator is told while it is made, and a video
+            # that cannot be delivered raises ReviewVideoUnavailable, said with Resend (TG G1 F6)
+            video = review_video(run, on_encode=review_video_notice(self.telegram_bot, self.db, run_id))
             # QF-126: the card shows, and Approve posts, the copy with its credits
             run = PipelineCoordinator._recredited(self, run)
             self.telegram_bot.send_approval_request(video, Path(run["thumbnail_cover_path"] or run_dir / "thumbnail_cover.jpg"),
@@ -1916,10 +1934,15 @@ class PipelineCoordinator:
                 mark(run_id)
             log.info("Not publishing %s: no decision within its window; the review stays pending.", run_id)
             return
-        run_status, topic_status = {
+        outcomes = {
             "rejected": ("rejected", "rejected"),
             "regenerate": ("regenerate", None),   # the regeneration run takes the topic on
-        }.get(decision, ("failed", "failed"))
+            "cancelled": ("failed", "failed"),
+        }
+        if decision not in outcomes or (self.db.get_approval(run_id) or {}).get("decision") != decision:
+            log.warning("Ignoring review outcome %r for %s without a matching terminal decision.", decision, run_id)
+            return
+        run_status, topic_status = outcomes[decision]
         self.db.update_run(run_id, run_status)
         if topic_status:
             self.topic_engine.record_status(topic_id, topic_status, run_id=run_id)
@@ -2110,7 +2133,9 @@ class PipelineCoordinator:
                 + ("\n\n" + BLOCKED_NEXT if isinstance(exc, ReleaseBlocked) else ""))
 
     def prepare_new_version(self, run_id: str) -> str | None:
-        """For "Make a new version" on a blocked booking (QF-110): its bookings are cancelled and the run is sent
+        """For "Make a new version" on a blocked booking (QF-110), or on a finished run that is not booked and is held
+        only because it was approved before the review proof existed (posting_view.legacy_new_version, TG G1 round
+        3c): its bookings are cancelled and the run is sent
         back for a new version (status regenerate: Re-render makes it from this one, reusing what was paid for, and
         it comes to review). Returns why not, or None. Every refusal comes before anything is changed: never for a
         run whose Reel may be live (being uploaded, posted, or its outcome unknown: It posted / It didn't post
@@ -2118,7 +2143,9 @@ class PipelineCoordinator:
         run = self.db.get_run(run_id) or {}
         posts = self.db.list_scheduled_posts(("pending", "waiting", "blocked"), run_id=run_id)
         blocked = [p for p in posts if p["kind"] == "reel" and p["status"] == "blocked"]
-        if not blocked:
+        from src.posting_view import legacy_new_version
+        held_unbooked = not blocked and legacy_new_version(self.db, run_id)   # TG G1 round 3c
+        if not blocked and not held_unbooked:
             return "That episode has no blocked booking."
         if run.get("status") not in ("scheduled", "approved", "simulated") or any(
                 x.get("status") in ("published", "unknown") for x in self.db.list_publications(run_id)):
@@ -2131,11 +2158,13 @@ class PipelineCoordinator:
                     "made: check the platforms first.")
         self.db.set_setting(PROMOTED_PREFIX + run_id, "")
         # The reason the regeneration acts on, recorded now, so it never waits for a reason chip that is not coming
-        reasons = (blocked[0].get("detail") or {}).get("reasons") or []
+        reasons = ((blocked[0].get("detail") or {}).get("reasons") or [] if blocked
+                   else ["Approved before the review proof existed; made again for a fresh review"])
         facts = any(str(r).startswith("Fact check") for r in reasons)
         self.db.set_setting(f"decision_reason:{run_id}", json.dumps({
             "reason": "facts" if facts else "other", "decision": "regenerate",
-            "text": "" if facts else "Blocked at its posting slot: " + "; ".join(map(str, reasons))[:500]}))
+            "text": "" if facts else ("Blocked at its posting slot: " if blocked else "Held before posting: ")
+            + "; ".join(map(str, reasons))[:500]}))
         self.db.update_run(run_id, "regenerate")
         return None
 
@@ -2368,9 +2397,9 @@ class PipelineCoordinator:
         srt = master.with_suffix(".srt")
         if not srt.is_file():
             return f"💬 The run's caption file ({html.escape(srt.name)}) is no longer kept."
-        broken = self._binding_problem(run_id)
+        broken = self._binding_problem(run_id, require_approval=True)
         if broken:   # QF-114: only the review you approved goes up
-            return f"💬 Captions not added: {html.escape(broken)}."
+            return f"💬 Captions not added: {_held_words(broken, live=True, any_reason=True)}"
         try:
             res = FacebookPageReelsPublisher().upload_captions(video_id, srt)
         except NotConfigured:
@@ -2420,9 +2449,9 @@ class PipelineCoordinator:
         cover = Path(run.get("thumbnail_cover_path") or Path(run.get("master_video_path") or "").parent / "thumbnail_cover.jpg")
         if not cover.is_file():
             return f"🖼 The run's cover ({html.escape(cover.name)}) is no longer kept."
-        broken = self._binding_problem(run_id)
+        broken = self._binding_problem(run_id, require_approval=True)
         if broken:   # QF-114: only the review you approved goes up
-            return f"🖼 Cover not set: {html.escape(broken)}."
+            return f"🖼 Cover not set: {_held_words(broken, live=True, any_reason=True)}"
         try:
             res = FacebookPageReelsPublisher().set_cover(video_id, cover)
         except NotConfigured:
@@ -2461,9 +2490,9 @@ class PipelineCoordinator:
         cover = Path(run.get("thumbnail_cover_path") or Path(run.get("master_video_path") or "").parent / "thumbnail_cover.jpg")
         if not cover.is_file():
             return f"▶️ The run's cover ({html.escape(cover.name)}) is no longer kept."
-        broken = self._binding_problem(run_id)
+        broken = self._binding_problem(run_id, require_approval=True)
         if broken:   # QF-114: only the review you approved goes up
-            return f"▶️ Thumbnail not set: {html.escape(broken)}."
+            return f"▶️ Thumbnail not set: {_held_words(broken, live=True, any_reason=True)}"
         res = UploadPostPublisher().set_youtube_thumbnail(video_id, cover)
         self.db.record_publication(run["topic_id"], run_id, "youtube:thumbnail", "published" if res.get("set") else "failed",
                                    {k: v for k, v in res.items() if k != "thumbnails"})
@@ -2503,9 +2532,9 @@ class PipelineCoordinator:
             return "▶️ The last YouTube Short's outcome is unknown: check YouTube Studio first, so it never goes up twice."
         if not config.YOUTUBE_SHORTS:
             return "▶️ YouTube Shorts are turned off (YOUTUBE_SHORTS)."
-        broken = self._binding_problem(run_id)
+        broken = self._binding_problem(run_id, require_approval=True)
         if broken:   # QF-114: the Short uploads the master you approved, or nothing
-            return f"▶️ Not posted: {html.escape(broken)}."
+            return f"▶️ Not posted: {_held_words(broken, live=True, any_reason=True)}"
         envelope = self.publisher.build_envelope(run_id, Path(run["master_video_path"]), Path(run["thumbnail_cover_path"]),
                                                  Path(run["thumbnail_grid_path"]), run["script_payload"])
         short = self.publisher.publish_short(envelope, dry_run=False)   # behind the voice licence gate (QF-127)
@@ -2588,7 +2617,7 @@ class PipelineCoordinator:
         try:
             require_release(run, dry_run=False)
         except ValueError as e:
-            return f"🚀 Not posted: {html.escape(str(e))}"
+            return f"🚀 Not posted: {html.escape(_unprefixed(e))}"
         self.db.set_setting(PROMOTED_PREFIX + run_id, datetime.now(timezone.utc).isoformat())
         label = html.escape(self.db.run_label(run_id))
         try:
@@ -2600,7 +2629,7 @@ class PipelineCoordinator:
             res = self.publish_run(run_id, dry_run=False, previous_status="published" if run.get("times_published") else "queued")
         except ValueError as e:
             self.db.set_setting(PROMOTED_PREFIX + run_id, "")
-            return f"🚀 Not posted: {html.escape(str(e))}"
+            return f"🚀 Not posted: {html.escape(_unprefixed(e))}"
         if res.get("status") == "published":
             followers = []
             if POST_SCHEDULING and run.get("content_format") != "deep_dive" and run.get("master_video_path"):
@@ -4881,8 +4910,9 @@ class PipelineCoordinator:
                                   detail={"error": f"not the review you approved: {broken}", "binding": True}):
                 return "failed"   # cancelled (or changed) since this pass read it: nothing written or said
             name = {"story": "Stories", "carousel": "Carousel"}.get(kind, kind)
+            # after its Reel posted (they follow it): nothing here can make them match the review (TG G1 3d)
             _notice(self, f"❌ <b>{name} not posted</b> for {html.escape(self.db.run_label(post['run_id']))}: "
-                    f"{html.escape(broken)}. Nothing was posted. Make a new version: it comes to you for review first.",
+                    + _held_words(broken, live=True, any_reason=True, nothing_posted=True),
                     section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True,
                     buttons=[[{"text": "📋 Details", "callback_data": f"cpost:{self.db.run_key(post['run_id'])}"}]])
             return "failed"
@@ -5412,74 +5442,31 @@ class PipelineCoordinator:
         return now if shown and shown == now else None
 
     def _approval_broken(self, run_id: str) -> str | None:
-        """Why the run no longer matches the review card you approved (QF-81b), or None. Only a Telegram approval
-        whose card fingerprint was recorded binds (as _approved_fingerprint): an approval with no card record (the
-        command line, the auto-approve flag) is not bound, as before."""
-        from src.telegram_state import get, review_fingerprint
-        approval = self.db.get_approval(run_id) or {}
-        if approval.get("decision") != "approved" or approval.get("telegram_message_id") is None:
-            return None
-        shown = get(self.db, "review-card", f"{run_id}:{approval['telegram_message_id']}")
-        if not shown:   # QF-114: held before the carousel takes its slot, as every other post is
-            return CARD_RECORD_GONE + ", so it is not posted as the carousel you approved"
-        try:
-            now = review_fingerprint(self.db, run_id)
-        except Exception as e:  # noqa: BLE001 - a reviewed file missing or unreadable: held, with the reason
-            return f"a file of the review you approved can no longer be read ({e})"
-        if now != shown:
-            return "its plan or files changed after you approved the review, so it is not the carousel you approved"
-        changed = self._files_changed(run_id, approval)
-        if changed:   # QF-114: checked here too, before the carousel takes its slot
-            return f"its {changed} changed after you approved the review, so it is not the carousel you approved"
-        return None
+        """Why the carousel no longer matches the review card you approved (QF-81b), or None: the one proof reader
+        (telegram_state.publication_problem), worded for the carousel."""
+        broken = self._binding_problem(run_id)
+        from src.telegram_state import NAMES_ITS_ACTION
+        if broken in NAMES_ITS_ACTION:
+            return broken
+        return f"{broken}, so it is not the carousel you approved" if broken else None
 
-    def _files_changed(self, run_id: str, approval: dict) -> str | None:
-        """The files recorded with the approved card (telegram_state.review_files: composition record, provenance
-        ledger, captions) that differ now, named; None when none does or the card has no file record (QF-114)."""
-        from src.telegram_state import get, review_files
-        recorded = get(self.db, "review-files", f"{run_id}:{approval['telegram_message_id']}")
-        if not isinstance(recorded, dict) or not recorded:
-            return None
-        current = review_files(self.db, run_id)
-        changed = [name for name, digest in recorded.items() if current.get(name) != digest]
-        return " and ".join(changed) if changed else None
-
-    def _binding_problem(self, run_id: str) -> str | None:
+    def _binding_problem(self, run_id: str, require_approval: bool = False) -> str | None:
         """Why this run is no longer the review you approved (QF-114), or None. Checked before every real post (the
-        Reel, its Stories and carousel, their retries, Post now and the booking): the review fingerprint (the copy,
-        video, cover, Stories and carousel) against the approved card's, and the master's composition record and
-        provenance ledger and captions against those recorded with that card. An approval with no card (the
-        auto-approve flag: no message) is not bound, as before. A Telegram approval whose card record is gone (purged
-        before review records were kept for good, telegram_state.put) cannot be checked, so it is held. A card
-        recorded before QF-114 has no file record: only its fingerprint is checked."""
-        from src.telegram_state import get, review_fingerprint
-        approval = self.db.get_approval(run_id) or {}
-        if approval.get("decision") != "approved" or approval.get("telegram_message_id") is None:
-            return None
-        key = f"{run_id}:{approval['telegram_message_id']}"
+        Reel, its Stories and carousel, their retries, Post now, the booking, the Short and the Facebook finishing):
+        one reader for all of them (telegram_state.publication_problem). A record that is missing is never taken
+        as permission; only an explicit command-line or auto-approve origin with no card is unbound."""
+        from src.telegram_state import publication_problem
         try:
-            shown = get(self.db, "review-card", key)
-        except sqlite3.OperationalError:   # no Telegram records in this database: no card was ever recorded
-            return None
-        if not shown:
+            return publication_problem(self.db, run_id, require_approval=require_approval)
+        except sqlite3.Error:
             return CARD_RECORD_GONE
-        try:
-            now = review_fingerprint(self.db, run_id)
-        except Exception as e:  # noqa: BLE001 - a reviewed file missing or unreadable: held, with the reason
-            return f"a file of the review you approved can no longer be read ({e})"
-        if now != shown:
-            return "its video, cover, Stories, carousel or text changed after you approved the review"
-        changed = self._files_changed(run_id, approval)
-        if changed:
-            return f"its {changed} changed after you approved the review"
-        return None
 
     def _require_binding(self, run_id: str) -> None:
         """Raises ReleaseBlocked when the run is not the review you approved (QF-114)."""
         broken = self._binding_problem(run_id)
         if broken:
             from src.release import ReleaseBlocked
-            raise ReleaseBlocked(f"Not posted: {broken}. Make a new version: it comes to you for review first.")
+            raise ReleaseBlocked(f"Not posted: {broken}.")   # each surface says what works there (TG G1 3d)
 
     RECHECK_WAIT_PREFIX = "fact_recheck_wait:"
     RECHECK_MAX_TRIES = 6            # then it waits for Post now (which tries once more)
@@ -6333,6 +6320,45 @@ def revises_script(fb: Dict[str, Any]) -> bool:
     return any(w in words for w in _WORDS_ABOUT_SCRIPT) or "voice over" in str(fb["text"]).lower()
 
 
+def _panel_shows(db) -> str | None:
+    """The run the clean chat's review panel shows now, or None (no panel, or not the clean chat)."""
+    if not config.TELEGRAM_CLEAN_CHAT:
+        return None
+    try:
+        from src.review_panel import SLOT
+        from src.telegram_layout import slot
+        return ((slot(db, SLOT) or {}).get("payload") or {}).get("run")
+    except Exception:  # noqa: BLE001 - nothing readable on screen: the generic refusal
+        return None
+
+
+def cli_review_problem(db, run_id: str, approval: dict) -> str | None:
+    """Why a command-line Approve may not decide this run's review in Telegram, or None. A review delivered in
+    Telegram is decided on what that card showed: its current delivery (the bound card, its files and copy as on
+    disk now), its posting checks, before its deadline. A run never delivered for review has no card to match."""
+    from src.review_evidence import ReviewEvidence
+    from src.telegram_state import card_matches, reviewed_in_telegram
+    if approval.get("decision") != "pending" or not reviewed_in_telegram(db, run_id):
+        return None
+    mid = approval.get("telegram_message_id")
+    if mid is None or not card_matches(db, run_id, mid):
+        shown = _panel_shows(db)
+        if shown and shown != run_id:
+            # The clean chat's review panel binds only the review on screen (TG G1 F7): name it, and how to approve
+            # this one instead
+            return (f"is not the review on screen in Telegram (the review panel shows run #{db.run_key(shown)}). "
+                    f"Open run #{db.run_key(run_id)} in the review panel (Reviews) and approve it there, or resend it "
+                    f"(`review send {run_id}`) and approve it here once it is on screen")
+        return "has no current review card in Telegram that matches its files"
+    try:
+        if float(approval.get("expires_at") or 0) <= time.time():
+            return "has a review whose window has closed"
+    except (TypeError, ValueError):
+        return "has a review whose window cannot be read"
+    hold = ReviewEvidence.load(db, run_id).hold
+    return f"is held on its review card ({hold})" if hold else None
+
+
 def gate_problems(db, run_id: str, dry_run: Optional[bool] = None) -> List[str]:
     """What the release gate blocks in this run as it stands, one line per finding ([] when it passes): the
     check the Telegram card applies (no Approve on a blocked version), for approvals made elsewhere."""
@@ -6855,6 +6881,15 @@ def resume_reviews(coordinator, follow, waiting: Optional[set] = None, decided_o
     restart a tapped Regenerate was recorded and nothing acted on it (dev, 2026-10-23). Runs this process
     already waits on (`waiting`) are skipped; callers never sweep while a production worker is alive,
     since that worker may be the one waiting."""
+    if not decided_only:   # at startup: approvals recorded before the posting copy's digest (TG G1 F2), once
+        try:
+            from src.publishable import stamp_legacy_review_copies
+            migrated = stamp_legacy_review_copies(coordinator.db)
+            if migrated["stamped"] or migrated["held"]:
+                log.info("Posting copies recorded before their digest: %d proven and stamped, %d held for a resend.",
+                         len(migrated["stamped"]), len(migrated["held"]))
+        except Exception as e:  # noqa: BLE001 - never stops startup; an unstamped approval stays held, with its reason
+            log.warning("Could not check posting copies recorded before their digest: %s", e)
     query = ("SELECT r.run_id FROM runs r JOIN approvals a ON a.run_id = r.run_id WHERE r.status = 'pending_approval'"
              + (" AND a.decision NOT IN ('pending', 'timeout')" if decided_only else ""))
     try:
@@ -6871,6 +6906,13 @@ def resume_reviews(coordinator, follow, waiting: Optional[set] = None, decided_o
         if pid:
             log.info("Not resuming the review wait for %s: process %s owns it.", run_id, pid)
     runs = [r for r in runs if not owned[r]]
+    bot = getattr(coordinator, "telegram_bot", None)
+    if not decided_only and hasattr(bot, "_recover_pair_journals"):
+        # A review pair interrupted by the stop before it was recorded: withdrawn and alerted with Resend
+        try:
+            bot._recover_pair_journals(time.time(), only=set(runs))
+        except Exception as e:  # noqa: BLE001 - the waits resume either way
+            log.warning("Could not recover interrupted review deliveries: %s", e)
     for run_id in runs:
         log.info("Resuming the review wait for %s.", run_id)
         follow(run_id, resend=False)
@@ -6949,6 +6991,26 @@ def new_version(coordinator: "PipelineCoordinator", run_id: str, rerender, busy=
         return "♻️ A run is in progress; make the new version when it has finished (nothing was changed)."
     refusal = coordinator.prepare_new_version(run_id)
     return f"♻️ {html.escape(refusal)}" if refusal else rerender(run_id)
+
+
+def _resend_row(db, run_id: str) -> list[dict[str, str]]:
+    return [{"text": "Resend for review", "callback_data": f"resend:{db.run_key(run_id)}"}]
+
+
+def _unprefixed(error: Exception) -> str:
+    """An error's words without its own "Not posted: " (the reply already says it: TG G1 round 3c)."""
+    return re.sub(r"^\s*Not posted:\s*", "", str(error))
+
+
+def _held_words(broken: str, live: bool = False, any_reason: bool = False, nothing_posted: bool = False) -> str:
+    """A held step's reason in HTML, with advice that names only what works on that screen (TG G1 rounds 3c, 3d):
+    where its Reel is live, the plain words that it is not done here, for an approval from before the proof existed
+    (and, with `any_reason`, for every reason: Stories and carousel follow a live Reel)."""
+    from src.telegram_state import LIVE_REEL_ADVICE, NAMES_ITS_ACTION
+    said = " Nothing was posted." if nothing_posted else ""
+    if live and (any_reason or broken in NAMES_ITS_ACTION):
+        return f"{html.escape(broken)}.{said} {html.escape(LIVE_REEL_ADVICE)}"
+    return f"{html.escape(broken)}.{said}"
 
 
 def _error_words(error: Exception) -> str:
@@ -7274,8 +7336,8 @@ def main(argv=None) -> int:
                     result = coordinator.request_approval(run_id, resend=resend)
                 except Exception as e:
                     notifications.say(bot.notify, f"⚠️ Couldn't {'re-send' if resend else 'resume'} the review: {html.escape(str(e)[:300])}",
-                        group="needs", key=f"review-lost:{run_id}", run=run_id,
-                        actions=[{"text": "Resend for review", "callback_data": f"resend:{coordinator.db.run_key(run_id)}"}])
+                        group="needs", key=f"review-lost:{run_id}", run=run_id, buttons=_resend_row(coordinator.db, run_id),
+                        actions=_resend_row(coordinator.db, run_id))   # the earlier chat gets the button too (TG G1 3d)
                     return
                 finally:
                     if owner:
@@ -7799,8 +7861,8 @@ def main(argv=None) -> int:
                     result = coordinator.request_approval(run_id, dry_run=args.dry_run, resend=resend)
                 except Exception as e:
                     notifications.say(bot.notify, f"⚠️ Couldn't {'re-send' if resend else 'resume'} the review: {html.escape(str(e)[:300])}",
-                        group="needs", key=f"review-lost:{run_id}", run=run_id,
-                        actions=[{"text": "Resend for review", "callback_data": f"resend:{coordinator.db.run_key(run_id)}"}])
+                        group="needs", key=f"review-lost:{run_id}", run=run_id, buttons=_resend_row(coordinator.db, run_id),
+                        actions=_resend_row(coordinator.db, run_id))   # the earlier chat gets the button too (TG G1 3d)
                     return
                 finally:
                     if owner:
@@ -8068,6 +8130,12 @@ def main(argv=None) -> int:
             decision = {"approve": "approved", "reject": "rejected", "regenerate": "regenerate"}[args.review_action]
             appr = db.get_approval(args.run_id) or {}
             blocked = gate_problems(db, args.run_id) if decision == "approved" and appr.get("decision") == "pending" else []
+            stale = cli_review_problem(db, args.run_id, appr) if decision == "approved" and not blocked else None
+            if stale:
+                print(f"Refusing: {args.run_id} {stale}." + ("" if "review send" in stale else
+                      f" The review stays open: resend it (`review send {args.run_id}`), then decide on the current "
+                      "card."))
+                return 1
             if blocked:
                 # As on the card, which offers no Approve here: the review stays open for Edit, Regenerate or
                 # Reject (dev, 2026-10-27: approved seven times, refused at release each time).

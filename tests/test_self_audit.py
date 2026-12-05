@@ -76,7 +76,9 @@ def test_the_bot_keeps_each_card_it_sends_with_the_run(db, tmp_path, monkeypatch
     put(db, "review-media", "review", review_fingerprint(db, "review"))
     bot = TelegramApprovalBot(db=db, bot_token="123:offline", chat_id="555", approver_ids={"555"})
     monkeypatch.setattr(bot, "_api", lambda method, **kw: {"message_id": 300})
-    bot.send_review_card("review", {"title": "T", "caption": "c"}, {"dry_run": True, "checks": [{"name": "duration", "status": "pass", "detail": "ok"}]})
+    gate = {"dry_run": True, "checks": [{"name": "duration", "status": "pass", "detail": "ok"}]}
+    (d / "release_report.json").write_text(json.dumps(gate), encoding="utf-8")
+    bot.send_review_card("review", {"title": "T", "caption": "c"}, gate)
     bot._render_decision({"from": {"id": 555, "first_name": "Kolade"}, "message": {"message_id": 300}}, "review", "approved", 555)
     db.update_run("review", "producing")
     bot.send_progress_card("review", "T")

@@ -309,6 +309,10 @@ def test_the_first_start_cleans_the_earlier_layout_and_moves_reviews_into_the_pa
     db.record_approval("waiting", payload["topic_id"], legacy[2])           # a review on a card of the earlier chat
     chat.too_old.add(legacy[0])
     result = bot.layout.repost.migrate()
+    import threading
+    for t in threading.enumerate():   # a review video made again is sent from its own thread (TG G1 round 3b)
+        if t.name == "review-video":
+            t.join(10)
     assert result["posted"] >= 2 and bot.review.pager() == ["waiting"]
     assert set(legacy[1:]) <= chat.deleted
     item = [i for i in notifications.open_items(db) if i["dedupe_key"] == "old-messages"]

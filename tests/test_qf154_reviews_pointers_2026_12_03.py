@@ -20,10 +20,15 @@ def _age(db, run_id, hours):
         conn.execute("UPDATE runs SET created_at = ?, updated_at = ? WHERE run_id = ?", (stamp, stamp, run_id))
 
 
+PASS = {"status": "pass", "dry_run": True, "checks": [{"name": "visual_checks", "status": "pass"}]}   # a passing gate
+
+
 def _run(db, tmp_path, run_id, status, hours, n=0, **kw):
     topic = db.list_all_topics()[n % 3]["id"]
     db.create_run(run_id, topic)
     (tmp_path / run_id).mkdir(exist_ok=True)
+    (tmp_path / run_id / "m.mp4").write_bytes(b"master")      # Post for real reads the master and its own report
+    (tmp_path / run_id / "release_report.json").write_text(json.dumps(PASS), encoding="utf-8")
     db.update_run(run_id, status, master_video_path=str(tmp_path / run_id / "m.mp4"), **kw)
     _age(db, run_id, hours)
     return run_id
@@ -155,7 +160,7 @@ def test_history_offers_post_for_real_with_its_confirmation_for_an_old_dry_run(d
     assert buttons == [[{"text": "🚀 Post for real", "callback_data": f"postreal:{key}"}], [HOME]]
     # the button asks first: Yes, post it is a second tap; nothing is posted by the first one
     confirm, cbuttons = h("postreal", key)
-    assert "Post this for real?" in confirm and cbuttons[0][0]["callback_data"] == f"promote:{key}"
+    assert "Post this for real?" in confirm and cbuttons[0][0]["callback_data"].startswith(f"promote:{key}:")
     # an approved or published run's page has no Post for real (only a finished dry run is posted this way)
     _run(db, tmp_path, "run_pub", "published", 80, n=1)
     _, pbuttons = h("chist", db.run_key("run_pub"))

@@ -31,18 +31,24 @@ import html
 import json
 import logging
 import re
+import secrets
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
 from . import config
+from .credits import sha256_file
 from .hold_advice import REVIEW
+from .review_evidence import ReviewEvidence
 
 log = logging.getLogger(__name__)
 
 SLOT = "review"
 STATE = "review-panel"              # telegram_state namespace: each delivered review's record (files, file ids)
+HANDLES = "review-media-handle"     # telegram_state namespace: a Telegram file handle -> its uploaded bytes' digest
+JOURNAL = "review-edit-journal"     # telegram_state namespace: a panel edit in flight, by message ID (its controls are
+                                    # suspended until Telegram's answer is known)
 CAPTION_LIMIT = 1024                # Telegram's caption, after entities (F9)
 ROOM = 1000                         # what a face's text may use: a margin for the head line's digits
 SENSITIVE_CHIP = "Sensitive topic · "   # topic_policy.sensitivity_note's chip (QF-73), in the topic's origin note
@@ -54,6 +60,8 @@ TABS = {"sum": "Summary", "scr": "Script", "pst": "Posts", "chk": "Checks", "pic
 REDRAW_KEY = "review-panel-redraw"   # set by a process that is not the renderer: the renderer draws the panel
 REVIEW_ACTIONS = {"rvp", "rvt", "rvi", "rva", "rvb", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc",
                   "rvshow", "rvua", "rvx"}
+DECISION_CONTROLS = {"rva", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc"}
+CHANGED_REVIEW = "This review changed since this card was drawn, so nothing was done."
 TITLE_ROOM = 160                    # a title longer than this is cut at a word on every face (UI-01g)
 HOOK_FLOOR = 60                     # ... and a hook or a typed note is never cut below this to make a face fit
 PREVIEW_SECONDS = 20 * 60           # a carousel preview still being drawn after this is given up (UI-01g)
@@ -61,6 +69,21 @@ PREVIEW_SECONDS = 20 * 60           # a carousel preview still being drawn after
 
 def enabled() -> bool:
     return bool(getattr(config, "TELEGRAM_CLEAN_CHAT", False))
+
+
+def has_delivery_manifest(record: dict[str, Any] | None) -> bool:
+    return bool(isinstance(record, dict) and record.get("revision") is not None and record.get("fingerprint")
+                and record.get("files") and record.get("video_hash"))
+
+
+def _control_revision(view: dict[str, Any]) -> str:
+    """The delivered cut, plus the particular question when a button answers a prompt."""
+    revision = view.get("revision")
+    if revision is None:
+        return ""
+    if view.get("face"):
+        return f"{revision:x}.{view['face'][:3]}.{view.get('prompt', '')}"
+    return f"{revision:x}"
 
 
 def reason_labels() -> dict[str, str]:
@@ -154,20 +177,6 @@ def _run_dir(db, run_id: str) -> Path | None:
     return Path(run["master_video_path"]).parent if run.get("master_video_path") else None
 
 
-def release_of(db, run_id: str) -> dict[str, Any] | None:
-    root = _run_dir(db, run_id)
-    try:
-        path = root / "release_report.json" if root else None
-        return json.loads(path.read_text(encoding="utf-8")) if path and path.is_file() else None
-    except (OSError, ValueError):
-        return None
-
-
-def blocked(release: dict[str, Any] | None) -> list[dict[str, Any]]:
-    from .release import blocking_checks
-    return blocking_checks(release, dry_run=bool((release or {}).get("dry_run"))) if release else []
-
-
 def measured_length(release: dict[str, Any] | None) -> float | None:
     for c in (release or {}).get("checks") or []:
         if c.get("name") == "duration":
@@ -236,14 +245,6 @@ def pictures_of(payload: dict[str, Any], run_dir: Path) -> list[dict[str, Any]]:
     out += [{"path": str(p), "caption": f"Story frame {n} of {len(story)} · posted on approval"} for n, p in enumerate(story, 1)]
     out += [{"path": str(p), "caption": f"Carousel slide {n} of {len(slides)} · posted on approval"} for n, p in enumerate(slides, 1)]
     return out
-
-
-def _stamp(path: Path) -> list:
-    try:
-        st = path.stat()
-        return [st.st_size, int(st.st_mtime)]
-    except OSError:
-        return []
 
 
 # ------------------------------------------------------------------ the panel
@@ -321,12 +322,15 @@ class ReviewPanel:
         else:
             layout.kick()
 
-    def _not_here(self) -> bool:
+    def _not_here(self, focus: str | None = None) -> bool:
         """Only the renderer sends, edits or deletes the panel (design §5.4, UI-01b's lease rule): another process
         asks the renderer to draw it (REDRAW_KEY) and returns True."""
         if self._may_draw():
             return False
-        self.db.set_setting(REDRAW_KEY, str(self.clock()))
+        with self.db._conn() as conn:
+            conn.execute("INSERT INTO settings(key,value,updated_at) VALUES(?,?,datetime('now')) "
+                         "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at "
+                         "WHERE settings.value='' OR ?", (REDRAW_KEY, "show:" + focus if focus else "draw", bool(focus)))
         self._kick()
         return True
 
@@ -340,9 +344,8 @@ class ReviewPanel:
 
     # ---------------------------------------------------------- state
     def record(self, run_id: str) -> dict[str, Any] | None:
-        from .telegram_state import get
-        value = get(self.db, STATE, run_id)
-        return value if isinstance(value, dict) else None
+        from .telegram_state import get_record
+        return get_record(self.db, STATE, run_id)
 
     def _put_record(self, run_id: str, value: dict[str, Any]) -> None:
         from .telegram_state import put
@@ -357,11 +360,13 @@ class ReviewPanel:
         card = slot(self.db, SLOT) or {}
         return dict(card.get("payload") or {})
 
-    def _save(self, view: dict[str, Any], message_id: int | None = None) -> None:
-        from .telegram_layout import put_slot
+    def _save(self, view: dict[str, Any], message_id: int | None = None, *, conn=None) -> None:
+        from .telegram_layout import SLOT_PREFIX
         mid = message_id or self.message()
         if mid:
-            put_slot(self.db, SLOT, mid, view.get("sent_at"), **{k: v for k, v in view.items() if k != "sent_at"})
+            self.db.put_telegram_card(SLOT_PREFIX + SLOT, 0, mid, "layout", view, conn=conn)
+            if conn is None:
+                self._sync_input(view)
 
     def pager(self, view: dict[str, Any] | None = None) -> list[str]:
         """The reviews in the panel, soonest-closing window first: every review waiting for a decision that was
@@ -387,17 +392,16 @@ class ReviewPanel:
     # ---------------------------------------------------------- delivery
     @_serial_record
     def deliver(self, run_id: str, video_path: Path, thumbnail_path: Path, payload: dict[str, Any],
-                release: dict[str, Any] | None) -> int | None:
+                release: dict[str, Any] | None, *, revision: int, delivery) -> int | None:
         """The review joins the panel: the panel is sent (silently) when it is the first, otherwise only its count
         goes up (or, when it is the review shown, its face is drawn again). Records what Approve posts first."""
         from . import publishable
-        from .telegram_bot import TELEGRAM_VIDEO_LIMIT_MB
-        from .telegram_state import put, review_fingerprint
-        video_path, thumbnail_path = Path(video_path), Path(thumbnail_path)
-        if not video_path.is_file() or not 0 < video_path.stat().st_size <= TELEGRAM_VIDEO_LIMIT_MB * 1024 * 1024:
-            raise ValueError("A deliverable review video is required")
-        fingerprint = review_fingerprint(self.db, run_id)
+        from .telegram_state import put
         run = self.db.get_run(run_id) or {}
+        root = video_path.resolve().parent
+        assets = delivery.assets
+        video_hash = assets[video_path.name]
+        cover_hash = assets[thumbnail_path.resolve().relative_to(root).as_posix()]
         try:
             sizer = getattr(self.bot, "approval_window", None)
             decider = getattr(self.bot, "approve_posting", None)
@@ -415,89 +419,90 @@ class ReviewPanel:
         except Exception as e:  # noqa: BLE001 - shown on Posts; with no copy recorded the envelope refuses to post
             log.warning("Could not work out what Approve posts for %s: %s", run_id, e)
             posted = {"error": f"{type(e).__name__}: {e}"}
-        publishable.save_record(self.db, run_id, posted)   # before any button can decide (QF-43)
         old = self.record(run_id) or {}
-        same_video = old.get("video") == str(video_path) and old.get("video_stamp") == _stamp(video_path)
-        same_cover = old.get("cover") == str(thumbnail_path) and old.get("cover_stamp") == _stamp(thumbnail_path)
-        known = {p["path"]: p.get("id") for p in old.get("pictures") or [] if p.get("path")}
-        pictures = [{**p, "id": known.get(p["path"]) if p["path"] in known else None}
-                    for p in pictures_of(payload, video_path.parent)]
-        self._put_record(run_id, {
-            "video": str(video_path), "video_stamp": _stamp(video_path),
+        same_video = video_hash == old.get("video_hash")
+        known = {p.get("sha256"): p.get("id") for p in old.get("pictures") or [] if p.get("sha256")}
+        pictures = pictures_of(payload, root)
+        for picture in pictures:
+            path = Path(picture["path"])
+            relative = path.resolve().relative_to(root).as_posix() if path.resolve().is_relative_to(root) else None
+            digest = assets.get(relative) or sha256_file(path)
+            picture.update(sha256=digest, id=known.get(digest))
+        record = {
+            "revision": revision, "files": delivery.files, "assets": assets,
+            "video": str(video_path), "video_hash": video_hash,
             "video_id": old.get("video_id") if same_video else None,
-            "cover": str(thumbnail_path) if thumbnail_path.is_file() else None, "cover_stamp": _stamp(thumbnail_path),
-            "cover_id": old.get("cover_id") if same_cover and same_video else None,
-            "pictures": pictures, "fingerprint": fingerprint, "width_height": _dims(video_path)})
-        put(self.db, "review-media", run_id, fingerprint)
-        from . import notifications as notes
-        notes.close_key(self.db, f"undelivered:{run_id}", notes.RESOLVED)   # delivered now
-        if not self._may_draw():
-            # Another process renders the chat: the review is recorded and bound to the panel there is; the renderer
-            # draws it on its next tick (REDRAW_KEY) and binds every review to the panel it draws.
-            mid = self.message()
-            self.db.record_approval(run_id, payload.get("topic_id", "") or run.get("topic_id", ""), mid)
-            if mid:
-                self._bind(run_id, mid)
-            self.db.set_setting(REDRAW_KEY, str(self.clock()))
-            self._kick()
-            return mid
-        mid = self.message()
-        view = self.view()
-        if not mid:
-            view = {"run": run_id, "tab": "sum", "sub": 1}
-            mid = self._send(view)
-            if not mid:
+            "cover": str(thumbnail_path), "cover_hash": cover_hash,
+            "cover_id": old.get("cover_id") if same_video and cover_hash == old.get("cover_hash") else None,
+            "pictures": pictures, "fingerprint": delivery.fingerprint, "width_height": _dims(video_path)}
+        with self.db._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            pending = conn.execute("SELECT 1 FROM approvals WHERE run_id=? AND revision=? AND decision='pending'",
+                                   (run_id, revision)).fetchone()
+            if not pending:
                 return None
-        else:
-            if view.get("run") == run_id and view.get("face") in ("got", None):
-                view.update(tab="sum", sub=1, face=None, notice=None)   # its new copy (an edit, a cover) on Summary
-                self._save(view)
-                self.draw(media=True)
-            else:
-                self.draw()
-        self._bind(run_id, mid)
-        self.db.record_approval(run_id, payload.get("topic_id", "") or run.get("topic_id", ""), mid)
-        self._bind(run_id, mid)
+            publishable.save_record(self.db, run_id, posted, release=release, conn=conn)
+            put(self.db, STATE, run_id, record, conn=conn)
+        if self._not_here(focus=run_id if old else None):
+            return self.message()   # the renderer will acknowledge the media when this page is displayed
+        view = self.view()
+        if not view or view.get("run") == run_id or old:
+            view = self._summary_view(view, run_id)
+        if not self.draw(view=view):
+            raise RuntimeError("Telegram did not acknowledge the review panel.")
         self._kick()
-        return mid
+        return self.message()
 
-    def _bind(self, run_id: str, mid: int) -> None:
-        """The panel's message is the review's card: its taps decide it (db.decide_telegram_review)."""
-        from .telegram_state import put, review_fingerprint
-        try:
-            fingerprint = review_fingerprint(self.db, run_id)
-        except ValueError:
-            return
-        put(self.db, "review-card", f"{run_id}:{mid}", fingerprint)
-        put(self.db, "message-run", f"{self.bot.chat_id}:{mid}", run_id)
+    @staticmethod
+    def _summary_view(view: dict[str, Any], run_id: str) -> dict[str, Any]:
+        # a refused decision's Resend belongs to that review only (TG G1 round 3e, R3D-1)
+        return {**view, "run": run_id, "tab": "sum", "sub": 1, "face": None, "input": None, "notice": None,
+                "resend": None}
 
     @_serial
     def redraw_if_asked(self) -> bool:
-        """The renderer's side of a delivery made by another process: the panel is drawn (sent when it is the
-        first review) and every review in the pager is bound to it."""
-        if not self.db.get_setting(REDRAW_KEY):
+        """Show a worker's pending delivery. Only the page actually displayed acquires a media binding."""
+        with self.db._conn() as conn:
+            request = conn.execute("DELETE FROM settings WHERE key=? RETURNING value", (REDRAW_KEY,)).fetchone()
+        if not request or not request[0]:
             return False
-        self.db.set_setting(REDRAW_KEY, "")
         pager = self.pager()
         if not pager:
             return False
-        mid = self.message()
-        if not mid:
-            mid = self._send({"run": pager[0], "tab": "sum", "sub": 1})
-        else:
-            self.draw()
-            mid = self.message()
-        if mid:
-            self.rebind(mid)
-        return bool(mid)
+        view = self.view()
+        requested = request[0][5:] if request[0].startswith("show:") else None
+        if requested in pager or view.get("run") not in pager:
+            view = self._summary_view(view, requested if requested in pager else pager[0])
+        if self.draw(view=view):
+            return True
+        self.bot._review_undelivered(view["run"], "Telegram did not acknowledge the review panel.")
+        return False
 
-    def rebind(self, mid: int) -> None:
-        """Every review in the pager decides through the panel's new message (a re-post)."""
-        with self.db._conn() as conn:
-            for run_id in self.pager():
-                conn.execute("UPDATE approvals SET telegram_message_id=? WHERE run_id=? AND decision='pending'", (mid, run_id))
-        for run_id in self.pager():
-            self._bind(run_id, mid)
+    def bind_copy(self, mid: int, old: int | None, *, conn) -> dict[str, Any] | None:
+        """Activate the acknowledged review within the layout's message-ID swap."""
+        from .telegram_state import get
+        view = get(self.db, "review-layout-copy", mid, conn=conn) or {}
+        if not view:
+            return None
+        run_id, revision = view["run"], view["revision"]
+        approval = conn.execute("SELECT decision, telegram_message_id FROM approvals WHERE run_id=? AND revision=?",
+                                (run_id, revision)).fetchone()
+        if not approval:
+            return None
+        if view.get("face") == "noted":
+            prompt = view.get("input") or {}
+            if (approval["decision"] != view.get("decision") or not isinstance(prompt, dict)
+                    or approval["telegram_message_id"] != prompt.get("decided_on", old)):
+                return None
+            # A note follows its decided card through reposts. The original decision keeps its publication proof.
+            prompt["decided_on"] = approval["telegram_message_id"]
+        elif (approval["telegram_message_id"] not in (None, old)
+              or not get(self.db, "review-card", f"{run_id}:{mid}", conn=conn)
+              or not self.db.bind_review_message(run_id, revision, mid, conn=conn)):
+            return None
+        conn.execute("UPDATE approvals SET telegram_message_id=NULL WHERE telegram_message_id=? AND decision='pending'",
+                     (old,))
+        return view
 
     # ---------------------------------------------------------- faces
     def _head(self, index: int, total: int, tab: str, extra: str = "") -> str:
@@ -510,6 +515,11 @@ class ReviewPanel:
         """(caption, keyboard rows, picture) for the face in view; picture is None for the video. The caption
         always fits Telegram's 1,024 characters (fit_caption)."""
         caption, rows, picture = self._face(view)
+        for row in rows:
+            for button in row:
+                data = button.get("callback_data", "")
+                if data.partition(":")[0] in DECISION_CONTROLS:
+                    button["callback_data"] = f"{data}:{_control_revision(view)}"
         return fit_caption(caption), rows, picture
 
     def _face(self, view: dict[str, Any]) -> tuple[str, list[list[dict[str, Any]]], dict[str, Any] | None]:
@@ -521,11 +531,12 @@ class ReviewPanel:
         key = self.db.run_key(run_id)
         run = self.db.get_run(run_id) or {}
         payload = run.get("script_payload") or {}
-        title = _e(cut(payload.get("title") or self.db.run_label(run_id), TITLE_ROOM))
-        from . import publishable
-        posted = publishable.load_record(self.db, run_id) or {}
-        release = release_of(self.db, run_id)
+        title = f"Run #{key} · " + _e(cut(payload.get("title") or self.db.run_label(run_id), TITLE_ROOM))
+        evidence = ReviewEvidence.load(self.db, run_id, run)
+        posted = evidence.posted
         face, tab = view.get("face"), view.get("tab") or "sum"
+        if face in ("edit", "words", "noted") and view.get("revision") is not None:
+            title += f" · revision {view['revision'] + 1}"
         record = self.record(run_id) or {}
         notice = f"\n<i>{_e(view['notice'])}</i>" if view.get("notice") else ""
         if face in ("reject", "regen"):
@@ -575,17 +586,18 @@ class ReviewPanel:
                 n = max(1, min(int(view.get("sub") or 1), len(pictures)))
                 pic = pictures[n - 1]
                 head = self._head(index, total, "pic", f" {n} of {len(pictures)}")
-                caption = f"{head}\n{pic.get('caption') or ''}{notice}"
+                head += f"\nRun #{key} · "
+                caption = f"{head}{pic.get('caption') or ''}{notice}"
                 if visible_len(caption) > CAPTION_LIMIT:
-                    caption = f"{head}\n{_e(_split_words(re.sub('<[^>]+>', '', pic.get('caption') or ''), ROOM - 80)[0])}…"
+                    caption = f"{head}{_e(_split_words(re.sub('<[^>]+>', '', pic.get('caption') or ''), ROOM - 80)[0])}…"
                 from .notifications import pager_row as arrows
                 rows = [arrows(n, len(pictures), lambda p: f"rvi:{key}:{p}")]
                 rows.append([{"text": "• Pictures", "callback_data": f"rvt:{key}:pic"},
                              {"text": "Summary", "callback_data": f"rvt:{key}:sum"}])
                 return caption, [r for r in rows if r], {**pic, "n": n}
         if tab == "sum":
-            return self._summary(view, index, total, key, title, payload, posted, release, record, pager_row, notice)
-        pages = self._text_pages(tab, index, total, title, payload, posted, release)
+            return self._summary(view, index, total, key, title, payload, evidence, record, pager_row, notice)
+        pages = self._text_pages(tab, index, total, title, payload, evidence)
         n = max(1, min(int(view.get("sub") or 1), len(pages)))
         head = self._head(index, total, tab, f" {n}/{len(pages)}" if len(pages) > 1 else "")
         caption = f"{head}\n{title}\n\n{pages[n - 1]}{notice}"
@@ -593,6 +605,8 @@ class ReviewPanel:
         rows = [arrows(n, len(pages), lambda p: f"rvi:{key}:{p}")] if len(pages) > 1 else []
         rows.append([{"text": f"• {TABS[tab]}", "callback_data": f"rvt:{key}:{tab}"},
                      {"text": "Summary", "callback_data": f"rvt:{key}:sum"}])
+        if tab == "pst" and posted.get("error"):
+            rows.append([{"text": "Resend for review", "callback_data": f"resend:{key}"}])
         if (tab == "pst" and isinstance(posted, dict) and posted.get("carousel_at_slot")
                 and not posted.get("carousel_held")):   # QF-65c: a held plan has nothing to preview
             # QF-81: a carousel drawn at its slot is previewed on demand (both copies, audited as at its slot); the
@@ -629,9 +643,9 @@ class ReviewPanel:
         names = {"◀": "◀ Prev", "▶": "Next ▶"}
         return [{**b, "text": names.get(b["text"], b["text"])} for b in row]
 
-    def _summary(self, view, index, total, key, title, payload, posted, release, record, pager_row, notice):
-        from .telegram_bot import _plain, _schedule_line
-        stop = blocked(release)
+    def _summary(self, view, index, total, key, title, payload, evidence, record, pager_row, notice):
+        from .telegram_bot import _plain, _schedule_line, gate_recheck_button
+        posted, release, stop = evidence.posted, evidence.report, evidence.blockers
         open_checks = [c for c in (release or {}).get("checks") or [] if c.get("status") != "pass"]
         length = measured_length(release)
         from .release import check_problems
@@ -651,8 +665,8 @@ class ReviewPanel:
         change = voice_change_line(payload.get("voice_provider_review"))   # QF-77: own line, never cut for room
         notes = ([voice_flag] if voice_flag else []) + ([change] if change else []) + chip + found + [
             n for n in kept if n not in chip]
-        if not release or not release.get("checks"):
-            lede = "⚠️ <b>Release gate not run yet</b>"
+        if posted.get("error") or release is None:
+            lede = f"⚠️ <b>{evidence.hold}</b>"
         elif stop:
             lede = f"⛔ <b>Can't be approved yet</b> · {len(stop)} check{'s block' if len(stop) != 1 else ' blocks'} it"
         elif open_checks:
@@ -715,7 +729,13 @@ class ReviewPanel:
             if shown and visible_len("\n".join(shown)) <= room:
                 text += f"\n<blockquote expandable>{head}\n" + "\n".join(shown) + "</blockquote>"
         rows: list[list[dict[str, Any]]] = []
-        if stop:
+        if view.get("resend") == [view.get("run"), view.get("revision")]:   # its own refused decision only (3d, 3e)
+            rows.append([{"text": "Resend for review", "callback_data": f"resend:{key}"}])
+        if posted.get("error"):
+            rows.append([{"text": "Open Posts", "callback_data": f"rvt:{key}:pst"}])
+        elif release is None:
+            rows.append([gate_recheck_button(key)])
+        elif stop:
             rows.append([{"text": "Blocked by a check", "callback_data": f"rvb:{key}", "disabled": True}])
         else:
             rows.append([{"text": "Approve & post", "style": "success", "callback_data": f"rva:{key}"}])
@@ -723,14 +743,16 @@ class ReviewPanel:
                      {"text": "Regenerate", "callback_data": f"rvg:{key}"}])
         covers = [] if payload.get("delivery_profile") == "deep_dive_16x9" else [{"text": "🎨 Covers", "callback_data": f"ccov:{key}"}]
         rows.append(covers + [{"text": "Reject", "style": "danger", "callback_data": f"rvr:{key}"}])
-        rows.append([{"text": "Script", "callback_data": f"rvt:{key}:scr"}, {"text": "Posts", "callback_data": f"rvt:{key}:pst"}])
+        rows.append([{"text": "Script", "callback_data": f"rvt:{key}:scr"}]
+                    + ([] if posted.get("error") else [{"text": "Posts", "callback_data": f"rvt:{key}:pst"}]))
         rows.append([{"text": "Checks", "callback_data": f"rvt:{key}:chk"}]
                     + ([{"text": f"Pictures · {pictures}", "callback_data": f"rvt:{key}:pic"}] if pictures else []))
         if pager_row:
             rows.append(pager_row)
         return text, rows, None
 
-    def _text_pages(self, tab, index, total, title, payload, posted, release) -> list[str]:
+    def _text_pages(self, tab, index, total, title, payload, evidence) -> list[str]:
+        posted, release = evidence.posted, evidence.report
         room = ROOM - visible_len(f"{self._head(index, total, tab, ' 9/9')}\n{title}\n\n")
         blocks: list[str] = []
         if tab == "scr":
@@ -746,9 +768,10 @@ class ReviewPanel:
                 _posted_hashtags_line,
                 _schedule_line,
             )
-            if not isinstance(posted, dict) or not posted or posted.get("error"):
-                why = (posted or {}).get("error") if isinstance(posted, dict) else ""
-                return [f"⚠️ What Approve posts could not be worked out{': ' + _e(why) if why else ''}. Approve will not post."]
+            if posted.get("error"):
+                return [f"⚠️ <b>{evidence.hold}</b>\n{_e(posted['error'])}"]
+            if evidence.hold:
+                blocks.append(f"⚠️ <b>{evidence.hold}</b>")
             copy = posted.get("copy") or {}
             from .telegram_bot import _ai_label_line
             ai = _ai_label_line(posted)   # QF-65a: the whole AI-label line, as the live card's reply has it
@@ -772,8 +795,8 @@ class ReviewPanel:
         from .release import check_problems
         checks = (release or {}).get("checks") or []
         if not checks:
-            return ["⚠️ The release gate has not run for this version."]
-        stop = blocked(release)
+            return ["⚠️ Release checks unavailable for this version. Recheck the release gate from Summary."]
+        stop = evidence.blockers
         if stop:
             blocks.append(f"⛔ <b>Blocked</b> · {len(stop)} check{'s' if len(stop) != 1 else ''}\n"
                           + "\n".join(f"• {_e(c['name'])}: {_e(p)}" for c in stop for p in check_problems(c, surface=REVIEW)))
@@ -809,60 +832,170 @@ class ReviewPanel:
         return text, rows, None
 
     # ---------------------------------------------------------- Telegram
-    def _media(self, run_id: str, caption: str, picture: dict[str, Any] | None) -> tuple[dict[str, Any], dict[str, Any]]:
+    def _media(self, run_id, record, caption, picture) -> tuple[dict[str, Any], dict[str, Any]]:
         """(InputMedia, files): from the file_id when the file was uploaded before, else attached once."""
-        record = self.record(run_id) or {}
+        from .telegram_state import review_matches
+        if not review_matches(self.db, run_id, record.get("fingerprint"), record.get("files")):
+            raise ValueError("The review files changed. Resend this review.")
         files: dict[str, Any] = {}
         if picture is not None:
+            if not picture.get("sha256") or sha256_file(Path(picture["path"])) != picture["sha256"]:
+                raise ValueError("The review picture changed. Resend this review.")
             media = {"type": "photo", "caption": caption, "parse_mode": "HTML"}
-            if picture.get("id"):
+            if self._handle_of(picture.get("id"), picture["sha256"]):
                 media["media"] = picture["id"]
             else:
                 media["media"] = "attach://photo"
-                files["photo"] = Path(picture["path"])
+                files["photo"] = (Path(picture["path"]), picture["sha256"])
             return media, files
         media = {"type": "video", "caption": caption, "parse_mode": "HTML", "supports_streaming": True,
                  **(record.get("width_height") or {})}
-        if record.get("video_id"):
+        # A cached handle is used only when it is bound to the very bytes it stands for (the digest of the upload
+        # that returned it): a damaged or swapped handle uploads the verified file again (TG G1 review, S1-11).
+        if self._handle_of(record.get("video_id"), record["video_hash"]):
             media["media"] = record["video_id"]
         else:
             media["media"] = "attach://video"
-            files["video"] = Path(record["video"])
-        if record.get("cover_id"):
+            files["video"] = (Path(record["video"]), record["video_hash"])
+        if self._handle_of(record.get("cover_id"), record.get("cover_hash")):
             media["cover"] = record["cover_id"]
-        elif record.get("cover") and Path(record["cover"]).is_file():
+        elif record.get("cover"):
             media["cover"] = "attach://cover"
-            files["cover"] = Path(record["cover"])
+            files["cover"] = (Path(record["cover"]), record["cover_hash"])
         return media, files
 
-    def _remember(self, run_id: str, result: Any, picture: dict[str, Any] | None) -> None:
-        """The file ids Telegram gave the upload: every later page is drawn from them, with no upload."""
-        if not isinstance(result, dict):
-            return
-        record = self.record(run_id) or {}
+    def _handle_of(self, handle: str | None, digest: str | None) -> bool:
+        """True when this Telegram file handle was returned for an upload of exactly these bytes."""
+        from .telegram_state import get
+        if not handle or not digest:
+            return False
+        try:
+            return get(self.db, HANDLES, handle) == digest
+        except ValueError:
+            return False
+
+    def _returned_matches(self, result, picture, record, sent: dict) -> bool:
+        """Telegram's returned media is the media meant: a handle it returns that is bound to other bytes is not."""
+        from .telegram_state import get
+        if picture is not None:
+            items, digest = (result.get("photo") or [])[-1:], picture["sha256"]
+        else:
+            items, digest = [result.get("video") or {}], record["video_hash"]
+        for item in items:
+            for handle in (item.get("file_unique_id"), item.get("file_id")):
+                try:
+                    known = get(self.db, HANDLES, handle) if handle else None
+                except ValueError:
+                    known = None
+                if known is not None and known != digest:
+                    return False
+        return True
+
+    @staticmethod
+    def _remember(record, result, picture, sent: dict) -> list[tuple[str, str]]:
+        """Save Telegram file IDs against the specific bytes used for this request; returns the handles to bind to
+        their digests (only for bytes this request uploaded: `sent`, by attachment name)."""
+        bound: list[tuple[str, str]] = []
         if picture is not None:
             sizes = result.get("photo") or []
-            if sizes and not picture.get("id"):
+            if sizes and "photo" in sent:
                 for p in (record.get("pictures") or []) + ((record.get("carousel") or {}).get("pages") or []):
-                    if p.get("path") == picture.get("path") and p.get("stamp") == picture.get("stamp"):
+                    if p.get("sha256") == picture["sha256"]:
                         p["id"] = sizes[-1].get("file_id")
-                self._put_record(run_id, record)
-            return
+                handles = (sizes[-1].get("file_id"), sizes[-1].get("file_unique_id"))
+                bound += [(h, picture["sha256"]) for h in handles if h]
+            return bound
         video = result.get("video") or {}
-        changed = False
-        if video.get("file_id") and not record.get("video_id"):
-            record["video_id"], changed = video["file_id"], True
+        if video.get("file_id") and "video" in sent:
+            record["video_id"] = video["file_id"]
+            bound += [(h, record["video_hash"]) for h in (video.get("file_id"), video.get("file_unique_id")) if h]
         covers = video.get("cover") or []
-        if covers and not record.get("cover_id"):
-            record["cover_id"], changed = covers[-1].get("file_id"), True
-        if changed:
-            self._put_record(run_id, record)
+        if covers and "cover" in sent and record.get("cover_hash"):
+            record["cover_id"] = covers[-1].get("file_id")
+            handles = (covers[-1].get("file_id"), covers[-1].get("file_unique_id"))
+            bound += [(h, record["cover_hash"]) for h in handles if h]
+        return bound
 
-    def _call(self, method: str, data: dict[str, Any], files: dict[str, Path]) -> Any:
+    def _ack_media(self, view, mid, record, picture, result, *, keep=True, sent=None) -> bool:
+        """Associate this message with the media Telegram accepted. Never bind a caption edit or an off-page run."""
+        from . import notifications as notes
+        from .telegram_state import get, put, review_matches
+        run_id, revision = view["run"], view["revision"]
+        fingerprint, files = record["fingerprint"], record["files"]
+        view["media_hash"] = record["video_hash"] if picture is None else picture["sha256"]
+        sent = sent or {}
+        verified = (review_matches(self.db, run_id, fingerprint, files)
+                    and (picture is None or sha256_file(Path(picture["path"])) == picture["sha256"])
+                    and self._returned_matches(result, picture, record, sent))
+        # A photo page can carry forward a video already acknowledged for this revision (e.g. an ordered re-post).
+        # It cannot establish the video binding for a new delivery.
+        prior_key = f"{run_id}:{self.message()}"
+        video_seen = picture is None or (self.view().get("revision") == revision
+                                         and get(self.db, "review-card", prior_key) == fingerprint
+                                         and get(self.db, "review-files", prior_key) == files)
+        with self.db._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            pending = conn.execute("SELECT 1 FROM approvals WHERE run_id=? AND revision=? AND decision='pending'",
+                                   (run_id, revision)).fetchone()
+            if pending and verified:
+                for handle, digest in self._remember(record, result, picture, sent):
+                    put(self.db, HANDLES, handle, digest, conn=conn)
+                put(self.db, STATE, run_id, record, conn=conn)
+                if video_seen:
+                    put(self.db, "review-card", f"{run_id}:{mid}", fingerprint, files=files, conn=conn)
+                    put(self.db, "review-assets", run_id, record["assets"], conn=conn)
+                    if keep:
+                        self.db.bind_review_message(run_id, revision, mid, conn=conn)
+            if pending and keep and not (verified and video_seen):
+                # The message was edited, but the uploaded bytes could not be verified. Old proof at this ID
+                # must not become usable again if someone restores the original files on disk.
+                conn.execute("UPDATE approvals SET telegram_message_id=NULL WHERE run_id=? AND telegram_message_id=?",
+                             (run_id, mid))
+                put(self.db, "review-card", f"{run_id}:{mid}", None, conn=conn)
+            put(self.db, "message-run", f"{self.bot.chat_id}:{mid}", run_id, conn=conn)
+            if keep:
+                # The old run is still in the pager. It can decide again when its own media is on screen.
+                conn.execute("UPDATE approvals SET telegram_message_id=NULL WHERE telegram_message_id=? "
+                             "AND run_id<>? AND decision='pending'", (mid, run_id))
+                self._save(view, mid, conn=conn)
+            else:
+                put(self.db, "review-layout-copy", mid, view, conn=conn)
+        if keep:
+            self._sync_input(view)
+        if pending and verified and video_seen and keep:
+            notes.close_key(self.db, f"undelivered:{run_id}", notes.RESOLVED)
+        return verified
+
+    def _call(self, method: str, data: dict[str, Any], files: dict[str, tuple[Path, str]]) -> Any:
         from contextlib import ExitStack
+        from .telegram_state import reviewed_upload
         with ExitStack() as stack:
-            handles = {name: stack.enter_context(open(path, "rb")) for name, path in files.items()}
-            return self.bot._api(method, timeout=300 if files else 30, data=data, files=handles or None)
+            handles = {name: stack.enter_context(reviewed_upload(path, digest))
+                       for name, (path, digest) in files.items()}
+            return self.bot._api(method, timeout=300 if files else 30, data=data,
+                                 **({"files": handles} if handles else {}))
+
+    def _replace_uncertain(self, mid: int, view: dict[str, Any]) -> bool:
+        """An edit may have reached Telegram. Retire the ambiguous controls and obtain a positive video receipt."""
+        from .telegram_state import put
+        with self.db._conn() as conn:
+            conn.execute("UPDATE approvals SET telegram_message_id=NULL "
+                         "WHERE telegram_message_id=? AND decision='pending'", (mid,))
+            conn.execute("DELETE FROM telegram_transport WHERE namespace=? AND key=?", (JOURNAL, str(mid)))
+            self._save({**self.view(), "revision": None, "input": None}, mid, conn=conn)
+            put(self.db, "message-run", f"{self.bot.chat_id}:{mid}", None, conn=conn)
+        self._disarm()
+        run_id = view["run"]
+        try:
+            new = self._send(self._summary_view(view, run_id))
+        except (ValueError, OSError) as error:
+            log.warning("Could not verify the replacement review video: %s", error)
+            new = None
+        if new:
+            self.bot.delete_message(mid)
+        else:
+            self._later(lambda: self.bot._review_undelivered(run_id, "The displayed video could not be verified."))
+        return bool(new)
 
     @_serial
     def copy_send(self) -> int | None:
@@ -873,7 +1006,7 @@ class ReviewPanel:
         if not pager:
             return None
         if view.get("run") not in pager:
-            view.update(run=pager[0], tab="sum", sub=1, face=None)
+            view = self._summary_view(view, pager[0])
         return self._send(view, keep=False)
 
     def _send(self, view: dict[str, Any], keep: bool = True) -> int | None:
@@ -881,11 +1014,13 @@ class ReviewPanel:
         rings for it)."""
         if self._not_here():
             return None
+        run_id = view["run"]
+        record = self.record(run_id) or {}
+        view = {**view, "revision": record.get("revision")}
         caption, rows, picture = self.face(view)
         if not caption:
             return None
-        run_id = view["run"]
-        media, files = self._media(run_id, caption, picture)
+        media, files = self._media(run_id, record, caption, picture)
         kind = media["type"]
         data = {"chat_id": self.bot.chat_id, "caption": caption, "parse_mode": "HTML", "disable_notification": "true",
                 "reply_markup": json.dumps({"inline_keyboard": rows})}
@@ -905,22 +1040,24 @@ class ReviewPanel:
         mid = result.get("message_id") if isinstance(result, dict) else None
         if not mid:
             return None
-        self._remember(run_id, result, picture)
         self.bot._record_kind(mid, media=True)
-        if keep:
-            view = {**view, "sent_at": self.clock(), "media": kind}
-            self._save(view, mid)
+        view.update(sent_at=self.clock(), media=kind)
+        verified = self._ack_media(view, mid, record, picture, result, keep=keep, sent=files)
         from .layout_repost import seen
         seen(self.db, mid)
-        return int(mid)
+        if not verified and not keep:
+            self.bot.delete_message(mid)
+        return int(mid) if verified else None
 
-    def draw(self, media: bool = False) -> bool:
+    def draw(self, media: bool = False, *, view: dict[str, Any] | None = None) -> bool:
         """Draws the face in view: its caption and keyboard in place, or its media too (paging, Pictures) with
         editMessageMedia from the file id. With no review left the panel is deleted. Renderer only."""
+        from .telegram_bot import TelegramEditUncertain
         if self._not_here():
             return False
         mid = self.message()
-        view = self.view()
+        previous = self.view()
+        view = dict(previous if view is None else view)
         pager = self.pager(view)
         if not pager:
             if mid:
@@ -929,43 +1066,140 @@ class ReviewPanel:
         if view.get("run") not in pager:
             # The review shown left (decided, timed out): the next one in the same place, or the last.
             old = view.get("index") or 1
-            view.update(run=pager[min(len(pager), max(1, int(old))) - 1], tab="sum", sub=1, face=None, notice=None)
+            view = self._summary_view(view, pager[min(len(pager), max(1, int(old))) - 1])
+        record = self.record(view["run"]) or {}
+        if not has_delivery_manifest(record):
+            # Older panels did not bind the displayed bytes. They can recover through an explicit new delivery.
+            reason = "This review needs a fresh delivery to verify its video."
+            run_id = view["run"]
+            self._later(lambda: self.bot._review_undelivered(run_id, reason))
+            if mid and previous.get("run") == run_id:
+                key = self.db.run_key(run_id)
+                self.bot._api("editMessageCaption", data={"chat_id": self.bot.chat_id, "message_id": mid,
+                              "caption": reason, "reply_markup": json.dumps({"inline_keyboard": [
+                                  [{"text": "Resend for review", "callback_data": f"resend:{key}"}]]})})
+            return False
+        if previous.get("run") != view["run"] or previous.get("revision") != record.get("revision"):
+            view = self._summary_view(view, view["run"])
             media = True
+        view["revision"] = record.get("revision")
         view["index"] = pager.index(view["run"]) + 1
-        if not mid:
-            return bool(self._send(view))
         caption, rows, picture = self.face(view)
         kind = "photo" if picture is not None else "video"
-        media = media or kind != view.get("media")
-        self._save({**view, "media": kind})
+        media = media or kind != previous.get("media")
+        view["media"] = kind
         markup = json.dumps({"inline_keyboard": rows})
+        if not mid:
+            try:
+                return bool(self._send(view))
+            except Exception as e:  # noqa: BLE001 - a failed draw keeps the panel as it was
+                log.warning("Could not draw the review panel: %s", e)
+                return False
+        if self._journaled(mid):
+            # An earlier edit of this message was interrupted (a restart while it was in flight): what it shows is
+            # not known, so it is replaced by a fresh, acknowledged delivery before anything is drawn on it.
+            return self._replace_uncertain(mid, view)
+        # An edit that changes what the message's controls mean (another video, another question) first suspends
+        # them, durably: until Telegram's answer is known, no saved button decides anything (TG G1 review, S1-1).
+        changes = media or _control_revision(previous) != _control_revision(view) or previous.get("run") != view["run"]
+        if changes:
+            self._suspend(mid, previous)
+        restore = None   # what the message's controls are once the edit's outcome is known (None: unbound)
         try:
             if media:
-                spec, files = self._media(view["run"], caption, picture)
+                spec, files = self._media(view["run"], record, caption, picture)
                 result = self._call("editMessageMedia", {"chat_id": self.bot.chat_id, "message_id": mid,
                                                          "media": json.dumps(spec), "reply_markup": markup}, files)
-                self._remember(view["run"], result, picture)
-            else:
-                self.bot._api("editMessageCaption", data={"chat_id": self.bot.chat_id, "message_id": mid,
-                                                          "caption": caption, "parse_mode": "HTML",
-                                                          "reply_markup": markup})
+                if not isinstance(result, dict) or result.get("message_id") != mid:
+                    if isinstance(result, dict) and result.get("message_not_modified"):
+                        fields = ("run", "revision", "tab", "sub", "face", "prompt")
+                        same_page = all(previous.get(k) == view.get(k) for k in fields)
+                        digest = record["video_hash"] if picture is None else picture["sha256"]
+                        if same_page and previous.get("media_hash") == digest:
+                            restore = previous
+                            return True
+                        return self._replace_uncertain(mid, view)
+                    self._replace_uncertain(mid, previous if previous.get("run") in pager else view)
+                    return False
+                return self._ack_media(view, mid, record, picture, result, sent=files)
+            result = self.bot._api("editMessageCaption", data={
+                "chat_id": self.bot.chat_id, "message_id": mid, "caption": caption,
+                "parse_mode": "HTML", "reply_markup": markup})
+            if not isinstance(result, dict) or not (result.get("message_id") == mid
+                                                    or result.get("message_not_modified")):
+                self._replace_uncertain(mid, view)
+                return False
+            self._save(view, mid)
+            restore = view
             return True
+        except TelegramEditUncertain:
+            self._replace_uncertain(mid, previous if previous.get("run") in pager else view)
+            return False
         except Exception as e:  # noqa: BLE001 - a failed draw keeps the panel as it was
             reason = str(e).lower()
-            if "message is not modified" in reason:
-                return True
             if "message to edit not found" in reason or "message_id_invalid" in reason:
                 # Missing (deleted by hand, a Clear history): the layout is posted again from this panel down
                 # (design §5.3), or, outside the renderer, sent again at the bottom where it belongs.
                 log.warning("The review panel is gone (%s); posting it again in order.", e)
                 from .telegram_layout import drop_slot
                 drop_slot(self.db, SLOT)
-                new = self._send(view)
-                if new:
-                    self.rebind(new)
-                return bool(new)
+                self._settle(mid, None)
+                return bool(self._send(view))
+            # A definite refusal on every attempt: Telegram still shows what it showed, with its controls
             log.warning("Could not draw the review panel: %s", e)
+            restore = previous
             return False
+        except BaseException:
+            changes = False   # stopped mid-edit: the journal stays, and the next start delivers the panel afresh
+            raise
+        finally:
+            if changes:
+                self._settle(mid, restore)
+
+    # ---------------------------------------------------------- the edit journal
+    def _journaled(self, mid: int) -> bool:
+        from .telegram_state import get_record
+        return get_record(self.db, JOURNAL, mid) is not None
+
+    def _suspend(self, mid: int, previous: dict[str, Any]) -> None:
+        """Before an edit that changes what this message's controls mean: journal it and unbind its pending
+        review, in one transaction, so a crash or a lost answer leaves no saved button able to decide."""
+        from .telegram_state import put
+        with self.db._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            put(self.db, JOURNAL, mid, {"run": previous.get("run"), "revision": previous.get("revision"),
+                                        "at": time.time()}, conn=conn)
+            conn.execute("UPDATE approvals SET telegram_message_id=NULL WHERE telegram_message_id=? "
+                         "AND decision='pending'", (mid,))
+
+    def _settle(self, mid: int, restore: dict[str, Any] | None) -> None:
+        """The edit's outcome is known: the journal goes, and the controls of `restore` (the page Telegram shows
+        now, when it is known) are bound again, only while its review still matches the card proof at this ID."""
+        from .telegram_state import get
+        run_id, revision = (restore or {}).get("run"), (restore or {}).get("revision")
+        record = self.record(run_id) if run_id else None
+        # The stored proof, not a fresh hash of every file on each redraw: a decision hashes the files itself (_decide)
+        proof = bool(record and revision is not None and record.get("revision") == revision
+                     and get(self.db, "review-card", f"{run_id}:{mid}") == record.get("fingerprint"))
+        with self.db._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("DELETE FROM telegram_transport WHERE namespace=? AND key=?", (JOURNAL, str(mid)))
+            if proof and self.message() == mid:
+                self.db.bind_review_message(run_id, revision, mid, conn=conn)
+
+    def recover_interrupted(self) -> bool:
+        """At start-up and on the reaper's round: a panel whose edit was interrupted is delivered afresh."""
+        mid = self.message()
+        if not mid or not self._journaled(mid):
+            return False
+        view = self.view()
+        pager = self.pager(view)
+        if not pager:
+            self._settle(mid, None)
+            return False
+        if view.get("run") not in pager:
+            view = self._summary_view(view, pager[0])
+        return self._replace_uncertain(mid, view)
 
     def close(self) -> None:
         """No review left: the panel goes (design §6.5)."""
@@ -984,27 +1218,48 @@ class ReviewPanel:
         return self.draw()
 
     # ---------------------------------------------------------- typed input
-    def _arm(self, purpose: str, seconds: float) -> None:
-        """The one armed input is this panel's (design §6.6): one that was waiting elsewhere is cancelled, and the
-        dashboard says so."""
+    def _arm(self, view: dict[str, Any], user: str, seconds: float) -> None:
+        view["input"] = {k: view[k] for k in ("run", "revision", "face", "prompt")}
+        view["input"]["user"] = user
+        view["input_until"] = self.clock() + seconds
+
+    def _sync_input(self, view: dict[str, Any]) -> None:
+        """Only an acknowledged input prompt takes ownership of the next message."""
+        prompt = self._input_prompt(view)
+        if not prompt:
+            self._disarm()
+            return
+        deadline = view["input_until"]
         waiting = self.bot._awaiting
+        if waiting == (INPUT, deadline):
+            return
         if waiting and waiting[0] != INPUT and float(waiting[1]) > self.clock():
             text = (f"⌨️ /{_e(waiting[0])} is no longer waiting for your text: the review panel asked for it "
                     "instead.")
             self._later(lambda: self.bot.show_dashboard(text, None))
-        self.bot._awaiting = (INPUT, self.clock() + seconds)
-        view = self.view()
-        view.update(input=purpose, input_until=self.clock() + seconds)
-        self._save(view)
+        self.bot._awaiting = (INPUT, deadline)
+
+    def _input_prompt(self, view: dict[str, Any], user: str | None = None) -> dict[str, Any] | None:
+        prompt = view.get("input")
+        if (isinstance(prompt, dict) and prompt.get("user") and (user is None or prompt["user"] == user)
+                and self.clock() < float(view.get("input_until") or 0)
+                and all(prompt.get(k) == view.get(k) for k in ("run", "revision", "face", "prompt"))):
+            return prompt
+        return None
 
     def _disarm(self) -> None:
         waiting = self.bot._awaiting
         if waiting and waiting[0] == INPUT:
             self.bot._awaiting = None
 
-    def armed(self) -> bool:
+    def waiting_input(self, user: str | None = None) -> dict[str, Any] | None:
         waiting = self.bot._awaiting
-        return bool(waiting and waiting[0] == INPUT and float(waiting[1]) > self.clock() and self.message())
+        if waiting and waiting[0] == INPUT and float(waiting[1]) > self.clock():
+            return self._input_prompt(self.view(), user)
+        return None
+
+    def armed(self, user: str | None = None) -> bool:
+        return self.waiting_input(user) is not None
 
     @_serial
     def cancelled_by(self, command: str) -> None:
@@ -1015,8 +1270,7 @@ class ReviewPanel:
             view.update(face=None, input=None, notice=f"Your text is now for /{command}, not this review.")
             if view.get("tab") == "pst" and leaving:
                 view["tab"] = "sum"
-            self._save(view)
-            self.draw()
+            self.draw(view=view)
 
     @_serial
     def say(self, words: str) -> None:
@@ -1025,83 +1279,139 @@ class ReviewPanel:
             return
         view = self.view()
         view["notice"] = words
-        self._save(view)
-        self.draw()
+        self.draw(view=view)
 
     @_serial
     def typed_photo(self) -> None:
         view = self.view()
         view["notice"] = "That was a photo; type the text instead."
-        self._save(view)
-        self.draw()
+        self.draw(view=view)
 
     @_serial
-    def typed(self, text: str, command_handler) -> bool:
+    def typed(self, text: str, command_handler, prompt: dict[str, Any], reply: dict[str, Any] | None = None) -> bool:
         """The operator's text answers the panel's armed input. Returns True when it was taken."""
         view = self.view()
-        purpose, run_id = view.get("input"), view.get("run")
-        self._disarm()
-        if not run_id or not purpose:
+        if prompt != self.waiting_input(prompt["user"]):
             return False
+        purpose, run_id, revision = prompt["face"], prompt["run"], prompt["revision"]
+        message_id = self.message()
+        if reply:
+            from .notifications import plain
+            from .telegram_state import decode
+            caption = plain(reply.get("caption") or "")
+            if reply.get("message_id") != message_id and not caption.startswith("🎬 Review "):
+                return False
+            expected = f"{self.db.run_key(run_id)}:{_control_revision(view)}"
+            keyboard = (reply.get("reply_markup") or {}).get("inline_keyboard")
+            same_prompt = (any(decode(self.db, b.get("callback_data", "")) in {f"rvc:{expected}", f"rvd:{expected}"}
+                               for row in keyboard for b in row) if keyboard else caption == self._delivered(view))
+            if reply.get("message_id") != message_id or not same_prompt:
+                self.say("That reply was for an earlier review. Send your text on the current prompt.")
+                return True
+        approval = self.db.get_approval(run_id) or {}
+        self._disarm()
+        expected_decision = view.get("decision") if purpose == "noted" else "pending"
+        decision_mid = prompt.get("decided_on", message_id) if purpose == "noted" else message_id
+        if (not message_id or approval.get("revision") != revision or approval.get("decision") != expected_decision
+                or approval.get("telegram_message_id") != decision_mid):
+            self._toast_into(view, CHANGED_REVIEW)
+            return True
         key = self.db.run_key(run_id)
         from .improve import record_reason
         said = text if len(text) <= 60 else text[:59].rsplit(" ", 1)[0] + "…"
         if purpose == "edit":
+            if command_handler is None:   # nothing here can apply it: said, never consumed in silence (TG G1 F4)
+                self._toast_into(view, "Edit text works while the bot is running; your text was not applied.")
+                return True
             view.update(face="got", said=said, input=None, notice=None)
-            self._save(view)
-            self.draw()
+            self.draw(view=view)
 
             def check() -> None:   # the fact check of the new text can take a while: not under the panel's lock
-                reply = command_handler("edittext", f"{key} {text}") if command_handler else ""
-                self._edit_result(reply[0] if isinstance(reply, tuple) else reply)
+                reply = command_handler("edittext", f"{key}@{revision} {text}") if command_handler else ""
+                self._edit_result(run_id, revision, reply[0] if isinstance(reply, tuple) else reply)
             self._later(check)
             return True
         if purpose == "words":
             decision = view.get("decision") or "rejected"
-            if not self._decide(run_id, decision, view.get("by") or "telegram:operator"):
+            if not self._decide(view, message_id, decision, f"telegram:{prompt['user']}"):
                 self._toast_into(view, "This review is no longer waiting for a decision.")
                 return True
             record_reason(self.db, run_id, "other", decision, text)
             self._after_decision(run_id, decision, "other")
             view.update(face=None, input=None, notice=None)
-            self._save(view)
-            self.draw(media=True)
+            self.draw(view=view, media=True)
             return True
-        if purpose == "note":
+        if purpose == "noted":
             feedback = json.loads(self.db.get_setting(f"decision_reason:{run_id}") or "{}")
             record_reason(self.db, run_id, feedback.get("reason") or view.get("reason") or "other",
                           feedback.get("decision") or view.get("decision") or "", text)
             view.update(face=None, input=None, notice=None)
-            self._save(view)
-            self.draw(media=True)
+            self.draw(view=view, media=True)
             return True
         return False
 
+    def _delivered(self, view: dict[str, Any]) -> str:
+        """The face's caption as Telegram shows it (after the bot's formatter), in plain text."""
+        from .notifications import plain
+        from .telegram_presentation import format_payload
+        shown = format_payload("editMessageCaption", {"caption": self.face(view)[0], "parse_mode": "HTML"})
+        return plain(shown["caption"])
+
     @_serial
-    def _edit_result(self, reply: str) -> None:
+    def _edit_result(self, run_id: str, revision: int, reply: str) -> None:
         """After Edit text: a copy delivered again shows its Summary (deliver did it); one that was not (refused, or
         the same words) says why on Posts."""
         after = self.view()
-        if after.get("face") == "got":
+        if after.get("run") == run_id and after.get("revision") == revision and after.get("face") == "got":
             from .notifications import clip, plain
             after.update(face=None, tab="pst", sub=1, notice=clip(plain(reply or ""), 300) or None)
-            self._save(after)
-            self.draw()
+            self.draw(view=after)
+
+    REFUSED = "This copy is not verified or changed, or the review has closed. Resend it for review."
+
+    def _refused_decision(self, view: dict[str, Any]) -> str:
+        """A decision the review refused: the toast, and the panel redrawn with the Resend for review it names. The
+        view is read again first: one that changed meanwhile (a prompt replaced) is kept as it is now, never drawn
+        over with the one this tap read."""
+        current = self.view()
+        if current.get("run") == view.get("run") and current.get("revision") == view.get("revision"):
+            current.update(notice=self.REFUSED, resend=[current.get("run"), current.get("revision")])
+            self.draw(view=current)
+        return self.REFUSED
 
     def _toast_into(self, view: dict[str, Any], words: str) -> None:
         view.update(face=None, input=None, notice=words)
-        self._save(view)
-        self.draw()
+        self.draw(view=view)
 
     # ---------------------------------------------------------- decisions
-    def _decide(self, run_id: str, decision: str, by: str) -> bool:
-        mid = self.message()
-        from .telegram_state import get, review_fingerprint
-        try:
-            fresh = get(self.db, "review-card", f"{run_id}:{mid}") == review_fingerprint(self.db, run_id)
-        except ValueError:
-            fresh = False
-        return bool(mid and fresh and self.db.decide_telegram_review(run_id, mid, decision, by))
+    class _ApprovalHeld(Exception):
+        """The operator needs current release checks and posting copy to approve."""
+
+    def _decide(self, view: dict[str, Any], mid: int, decision: str, by: str) -> bool:
+        from .telegram_layout import SLOT_PREFIX
+        from .telegram_state import card_matches
+        run_id = view["run"]
+        if not mid or not card_matches(self.db, run_id, mid):
+            return False
+        # A different renderer can change the prompt while the video is being hashed. Compare the acknowledged
+        # view again in the transaction that decides, including the deadline at the point of consumption.
+        with self.db._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT payload FROM telegram_cards WHERE card_id=? AND message_id=?",
+                               (SLOT_PREFIX + SLOT, mid)).fetchone()
+            shown = json.loads(row[0]) if row else {}
+            if shown.get("run") != run_id or _control_revision(shown) != _control_revision(view):
+                return False
+            until = (shown.get("input_until") if shown.get("face") == "words" else
+                     shown.get("face_until") if shown.get("face") in {"reject", "regen"} else None)
+            if until is not None and self.clock() >= until:
+                return False
+            if decision == "approved":
+                evidence = ReviewEvidence.load(self.db, run_id)
+                if evidence.hold:
+                    tab = "Posts" if evidence.posted.get("error") else "Checks"
+                    raise self._ApprovalHeld(f"{evidence.hold}. Open {tab} for details.")
+            return self.db.decide_telegram_review(run_id, mid, decision, by, revision=view["revision"], conn=conn)
 
     def undo_until(self, run_id: str) -> float | None:
         """When the decided item's Undo ends: for an Approve whose slot is booked, 15 minutes before the slot
@@ -1120,8 +1430,8 @@ class ReviewPanel:
                 except (TypeError, ValueError):
                     return None
             from . import publishable
-            posting = (publishable.load_record(self.db, run_id) or {}).get("posting")
-            slot = (publishable.load_record(self.db, run_id) or {}).get("slot")
+            posting = publishable.shown_record(self.db, run_id).get("posting")
+            slot = publishable.shown_record(self.db, run_id).get("slot")
             if posting == "slot" and slot:
                 try:
                     return datetime.fromisoformat(str(slot)).timestamp() - lead
@@ -1144,7 +1454,7 @@ class ReviewPanel:
             if until and until > self.clock() and decision in ("approved", "rejected") else []
         then = f"Undo until {show(until, '%H:%M')}." if undo else ""
         if decision == "approved":
-            posted = publishable.load_record(self.db, run_id) or {}
+            posted = publishable.shown_record(self.db, run_id)
             body = "\n".join(x for x in (self._posting_line(posted), then) if x)
             notes.post(self.db, notes.INFO, f"posted:{run_id}", "Approved", body, emoji="✅", subject=label,
                        actions=undo, run=run_id, replace=True)
@@ -1222,7 +1532,7 @@ class ReviewPanel:
         until = self.undo_until(run_id)
         if until and until > self.clock() and (self.db.get_approval(run_id) or {}).get("decision") == "approved":
             from . import publishable
-            if (publishable.load_record(self.db, run_id) or {}).get("posting") == "slot":
+            if publishable.shown_record(self.db, run_id).get("posting") == "slot":
                 return
         self._drop_undo(run_id)
 
@@ -1249,6 +1559,8 @@ class ReviewPanel:
         note's time ends, an input expires, a decided item loses its Undo when its time is up, and the pager follows
         decisions made elsewhere."""
         now = self.clock() if now is None else now
+        if self.recover_interrupted():
+            return
         view = self.view()
         changed = False
         if view.get("face") in ("reject", "regen") and now >= float(view.get("face_until") or 0):
@@ -1274,10 +1586,8 @@ class ReviewPanel:
             view["input"] = None
             self._disarm()
             changed = True
-        if changed:
-            self._save(view)
         if self.message() and (changed or view.get("run") not in self.pager(view)):
-            self.draw(media=view.get("run") not in self.pager(view))
+            self.draw(view=view)
         from . import notifications as notes
         for item in notes.open_items(self.db):
             key = str(item.get("dedupe_key") or "")
@@ -1294,11 +1604,17 @@ class ReviewPanel:
         """A tap on the panel (or a review action from an item). Answers with a toast and draws in place; returns
         the decision it recorded, if any."""
         action, _, rest = str(cq.get("data", "")).partition(":")
+        stamp = None
+        if action in DECISION_CONTROLS:
+            rest, _, stamp = rest.rpartition(":")
         ref, _, arg = rest.partition(":")
         bot = self.bot
         sender = cq.get("from") or {}
         by = f"telegram:{sender.get('id', '')}"
         view = self.view()
+        message_id = (cq.get("message") or {}).get("message_id")
+        if action in {"rvt", "rvi", "rvp"}:  # browsing can follow an ordered re-post to the current message
+            message_id = bot._current_panel(message_id)
         run_id = self.db.resolve_run(ref) if ref else None
         answer: Any = ""
         decision = None
@@ -1306,80 +1622,75 @@ class ReviewPanel:
         try:
             if action == "rvshow":
                 pager = self.pager(view)
-                if not pager:
-                    answer = "No review is waiting."
+                if not pager or (ref and run_id not in pager):
+                    answer = "That review is no longer waiting." if ref else "No review is waiting."
                 else:
-                    view.update(run=pager[0], tab="sum", sub=1, face=None, notice=None, opened=self.clock())
-                    self._save(view)
-                    if self.message():
-                        self.draw(media=True)
+                    selected = run_id if ref else pager[0]
+                    target = self._summary_view(view, selected)
+                    target["opened"] = self.clock()
+                    if self.draw(media=True, view=target):
+                        answer = "Review opened" if ref else "The soonest-closing review"
                     else:
-                        self._send(view)
-                    answer = "The soonest-closing review"
+                        answer = "Could not open the video. Try again."
             elif action == "rvua":
                 answer = self._undo_item(run_id, command_handler)
+            elif (message_id != self.message() or (action != "rvp" and run_id != view.get("run"))
+                  or (stamp is not None and (not stamp or stamp != _control_revision(view)))
+                  or (action in {"rvs", "rvn", "rvk"} and self.clock() >= float(view.get("face_until") or 0))):
+                answer = CHANGED_REVIEW
+                if message_id == self.message() and view.get("run") and view.get("revision") is None:
+                    self.draw(view=view)   # show Resend on a panel delivered before revisioned controls
             elif not self.message() or not run_id or run_id not in self.pager(view):
                 answer = "That review is no longer waiting."
                 if self.message():
                     self.draw()
             elif action == "rvp":
-                view.update(run=run_id, tab="sum", sub=1, face=None, notice=None, opened=self.clock())
-                self._save(view)
-                self.draw(media=True)
+                target = self._summary_view(view, run_id)
+                target["opened"] = self.clock()
+                if not self.draw(media=True, view=target):
+                    answer = "Could not open the video. Try again."
             elif action == "rvt":
                 tab = arg if arg in TABS else "sum"
-                if view.get("run") != run_id:
-                    view.update(run=run_id)
-                if view.get("face") in ("edit", "words"):
-                    self._disarm()
                 view.update(tab=tab, sub=1, face=None, notice=None, input=None, opened=self.clock())
-                self._save(view)
-                self.draw()
+                self.draw(view=view)
             elif action == "rvi":
                 view.update(sub=int(arg) if arg.isdigit() else 1, opened=self.clock(), notice=None)
-                self._save(view)
-                self.draw(media=view.get("tab") == "pic")
+                self.draw(view=view, media=view.get("tab") == "pic")
             elif action == "rvx":
                 if arg.isdigit() and view.get("face") == "car" and view.get("run") == run_id:
                     view.update(sub=int(arg), opened=self.clock(), notice=None)   # a page of the preview shown
-                    self._save(view)
-                    self.draw(media=True)
+                    self.draw(view=view, media=True)
                 else:
-                    if view.get("face") in ("edit", "words"):
-                        self._disarm()
                     view.update(run=run_id, tab="pst", sub=1, face="carwait", input=None, notice=None,
                                 drawn_by=self._process(), face_until=self.clock() + PREVIEW_SECONDS,
                                 opened=self.clock())
-                    self._save(view)
-                    self.draw(media=view.get("media") == "photo")
+                    self.draw(view=view, media=view.get("media") == "photo")
                     self._later(lambda: self._start_preview(run_id, command_handler))   # outside the panel's lock
                     answer = "Drawing the carousel preview"
             elif action == "rvb":
                 answer = "A check blocks this version: Checks says which. Edit, Regenerate or Reject it."
             elif action == "rva":
-                if blocked(release_of(self.db, run_id)):
-                    answer = "A check blocks this version: Checks says which."
-                elif self._decide(run_id, "approved", by):
+                if self._decide(view, message_id, "approved", by):
                     decision = "approved"
                     self._after_decision(run_id, "approved")
                     until = self.undo_until(run_id)
                     from .local_time import show
                     answer = "Approved" + (f". Undo from the notifications panel until {show(until, '%H:%M')}." if until else ".")
                     view.update(face=None, notice=None)
-                    self._save(view)
-                    self.draw(media=True)
+                    self.draw(view=view, media=True)
                 else:
-                    answer = "This copy is not verified or changed, or the review has closed. Resend it for review."
+                    answer = self._refused_decision(view)
             elif action in ("rvr", "rvg"):
                 view.update(run=run_id, tab="sum", face="reject" if action == "rvr" else "regen",
-                            face_until=self.clock() + REASON_SECONDS, notice=None, opened=self.clock())
-                self._save(view)
-                self.draw(media=view.get("media") == "photo")
-                answer = "Pick a reason" if action == "rvr" else "Pick what to change"
+                            face_until=self.clock() + REASON_SECONDS, prompt=secrets.token_urlsafe(6),
+                            input=None, notice=None, opened=self.clock())
+                if self.draw(view=view, media=view.get("media") == "photo"):
+                    answer = "Pick a reason" if action == "rvr" else "Pick what to change"
+                else:
+                    answer = "Could not open that prompt. Try again."
             elif action == "rvk":
                 view.update(face=None, notice=None)
-                self._save(view)
-                self.draw()
+                self.draw(view=view)
                 answer = "Kept"
             elif action == "rvs":
                 regen = view.get("face") == "regen"
@@ -1389,12 +1700,10 @@ class ReviewPanel:
                 elif arg not in reason_labels():
                     answer = "That reason is no longer offered."
                 elif arg == "other":
-                    view.update(face="words", decision=wanted, by=by, notice=None)
-                    self._save(view)
-                    self._arm("words", INPUT_SECONDS)
-                    self.draw()
-                    answer = "Type it below and send"
-                elif self._decide(run_id, wanted, by):
+                    view.update(face="words", decision=wanted, notice=None)
+                    self._arm(view, str(sender["id"]), INPUT_SECONDS)
+                    answer = "Type it below and send" if self.draw(view=view) else "Could not open the text prompt."
+                elif self._decide(view, message_id, wanted, by):
                     decision = wanted
                     from .improve import record_reason
                     record_reason(self.db, run_id, arg, wanted)
@@ -1402,44 +1711,42 @@ class ReviewPanel:
                     from .telegram_bot import REGEN_DETAIL_SECONDS
                     seconds = REGEN_DETAIL_SECONDS if regen else REJECT_NOTE_SECONDS
                     view.update(face="noted", decision=wanted, reason=arg, notice=None)
-                    self._save(view)
-                    self._arm("note", seconds)
-                    self.draw()
+                    self._arm(view, str(sender["id"]), seconds)
+                    self.draw(view=view)
                     answer = ("New version started" if regen else "Rejected") + f" ({reason_labels()[arg]})"
                 else:
-                    answer = "This copy is not verified or changed, or the review has closed. Resend it for review."
+                    answer = self._refused_decision(view)
             elif action == "rvn":
                 if view.get("face") != "regen":
                     answer = "Tap Regenerate first."
-                elif self._decide(run_id, "regenerate", by):
+                elif self._decide(view, message_id, "regenerate", by):
                     decision = "regenerate"
                     self._after_decision(run_id, "regenerate")
                     view.update(face=None, notice=None)
-                    self._save(view)
-                    self.draw(media=True)
+                    self.draw(view=view, media=True)
                     answer = "New version started"
                 else:
-                    answer = "This copy is not verified or changed, or the review has closed. Resend it for review."
+                    answer = self._refused_decision(view)
             elif action == "rvd":
-                self._disarm()
                 view.update(face=None, input=None, notice=None)
-                self._save(view)
-                self.draw(media=True)
+                self.draw(view=view, media=True)
                 answer = "Done"
             elif action == "rvu":
-                answer = self._undo_item(run_id, command_handler, on_panel=True)
+                answer = self._undo_item(run_id, command_handler)
             elif action == "rve":
-                view.update(run=run_id, tab="pst", sub=1, face="edit", notice=None, opened=self.clock())
-                self._save(view)
-                self._arm("edit", INPUT_SECONDS)
-                self.draw(media=view.get("media") == "photo")
-                answer = "Type the new caption below and send it"
+                view.update(tab="pst", sub=1, face="edit", prompt=secrets.token_urlsafe(6), notice=None,
+                            opened=self.clock())
+                self._arm(view, str(sender["id"]), INPUT_SECONDS)
+                if self.draw(view=view, media=view.get("media") == "photo"):
+                    answer = "Type the new caption below and send it"
+                else:
+                    answer = "Could not open the text prompt."
             elif action == "rvc":
-                self._disarm()
                 view.update(face=None, input=None, notice=None)
-                self._save(view)
-                self.draw()
+                self.draw(view=view)
                 answer = "Cancelled"
+        except self._ApprovalHeld as held:
+            answer = str(held)
         except Exception as e:  # noqa: BLE001 - a tap always gets its answer
             log.warning("Review panel tap %s failed: %s", action, e)
             answer = "That did not work; try again."
@@ -1505,22 +1812,21 @@ class ReviewPanel:
         record = self.record(run_id)
         if record is None:
             return
-        known = {(p.get("path"), tuple(p.get("stamp") or ())): p.get("id")
-                 for p in (record.get("carousel") or {}).get("pages") or []}
+        known = {p["sha256"]: p.get("id") for p in (record.get("carousel") or {}).get("pages") or []
+                 if p.get("sha256")}
         pages = []
         for p in result.get("pages") or []:
-            stamp = _stamp(Path(p["path"]))
-            pages.append({"path": p["path"], "caption": p.get("caption") or "", "stamp": stamp,
-                          "id": known.get((p["path"], tuple(stamp)))})
+            digest = sha256_file(Path(p["path"]))
+            pages.append({"path": p["path"], "caption": p.get("caption") or "", "sha256": digest,
+                          "id": known.get(digest)})
         record["carousel"] = {"pages": pages, "note": str(result.get("note") or "")}
         self._put_record(run_id, record)
         view = self.view()
         if view.get("run") == run_id and view.get("face") == "carwait" and self.message():
             view.update(face="car", sub=1, notice=None)
-            self._save(view)
-            self.draw(media=bool(pages))
+            self.draw(media=bool(pages), view=view)
 
-    def _undo_item(self, run_id: str | None, command_handler, on_panel: bool = False) -> Any:
+    def _undo_item(self, run_id: str | None, command_handler) -> Any:
         """Undo from a decided item (or the rejected face): within the Undo window the review is reopened in the
         pager (db.undo_review_decision, UI-02's rules); an Approve whose slot is booked has the booking cancelled
         (Posting's cancel) until 15 minutes before its slot. Returns the answer, or for a booking's cancel a call
@@ -1528,6 +1834,7 @@ class ReviewPanel:
         from . import notifications as notes
         from .local_time import show
         from .telegram_bot import APPROVAL_TIMEOUT_SECONDS, undo_minutes
+        from .telegram_state import get, put
         if not run_id:
             return "That review is not known."
         approval = self.db.get_approval(run_id) or {}
@@ -1537,22 +1844,20 @@ class ReviewPanel:
             window = float(sizer()) if callable(sizer) else float(APPROVAL_TIMEOUT_SECONDS)
         except Exception:  # noqa: BLE001 - sized as a review without the coordinator's slot rules
             window = float(APPROVAL_TIMEOUT_SECONDS)
-        if decision in ("approved", "rejected") and undo_minutes() > 0 and self.db.undo_review_decision(
-                run_id, decision, approval.get("telegram_message_id"), undo_minutes() * 60, window):
+        with self.db._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            reopened = decision in ("approved", "rejected") and undo_minutes() > 0 and self.db.undo_review_decision(
+                run_id, decision, approval.get("telegram_message_id"), undo_minutes() * 60, window,
+                revision=approval["revision"], conn=conn)
+            if reopened:
+                record = get(self.db, STATE, run_id, {}, conn=conn)
+                if record.get("revision") == approval["revision"]:
+                    put(self.db, STATE, run_id, {**record, "revision": approval["revision"] + 1}, conn=conn)
+        if reopened:
             notes.close_key(self.db, f"{'posted' if decision == 'approved' else 'rejected'}:{run_id}", notes.HANDLED)
-            view = self.view()
-            view.update(run=run_id, tab="sum", sub=1, face=None, input=None, notice=None)
             self._disarm()
-            if self.message():
-                self._save(view)
-                self.draw(media=True)
-            else:
-                self._send({**view})
-            mid = self.message()
-            if mid:
-                with self.db._conn() as conn:
-                    conn.execute("UPDATE approvals SET telegram_message_id=? WHERE run_id=? AND decision='pending'", (mid, run_id))
-                self._bind(run_id, mid)
+            if not self.draw(media=True, view=self._summary_view(self.view(), run_id)):
+                self._later(lambda: self.bot._review_undelivered(run_id, "The reopened video needs to be resent."))
             closes = (self.db.get_approval(run_id) or {}).get("expires_at")
             self._kick()
             return (("Rejection" if decision == "rejected" else "Approval") + " undone. The review is open"

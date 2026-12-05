@@ -25,9 +25,16 @@ CARD = 77
 
 def _approve_on_card(c, run_id):
     """What the review card does (telegram_bot): the fingerprint it showed, then the approval on that message."""
+    from src import publishable
     from src.telegram_state import put, review_fingerprint
     shown = review_fingerprint(c.db, run_id)
     put(c.db, "review-card", f"{run_id}:{CARD}", shown)
+    # ... and the posting copy that card showed (a card is never recorded without it: TG G1 review, S1-3)
+    run = c.db.get_run(run_id)
+    master = Path(run["master_video_path"])
+    publishable.save_record(c.db, run_id, publishable.card_record(run["script_payload"], c.db, run_dir=master.parent,
+                                                                  topic_id=run["topic_id"], master=master,
+                                                                  run_id=run_id))
     c.db.record_approval(run_id, "01_topic", CARD)
     c.db.update_approval_decision(run_id, "approved", decided_by="telegram")
     return shown

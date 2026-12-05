@@ -664,7 +664,8 @@ def test_a_locked_cover_resends_the_review_card(db, tmp_path, monkeypatch, daemo
         assert reply == ("✅ Cover locked: <b>Variant B (Discovery Intrigue)</b>. The review card is being sent again "
                          "with it, below.")
     else:
-        assert sent == [] and "Resend this run for review before approving" in reply
+        # names no button the reply does not carry (TG G1 round 3d)
+        assert sent == [] and "cannot be approved until the review is sent again" in reply
 
 
 def test_progress_card_lifecycle(db, monkeypatch):

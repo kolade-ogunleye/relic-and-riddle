@@ -107,6 +107,14 @@ def test_stated_quantities_take_the_one_figure_rule(records):
     for r in records:
         if r["kind"] == "scale" and r["input"]["dimension"] == "depth" and r.get("drawn"):
             names = {e["name"] for e in r["elements"]}
+            if r["format"] in fm.COMPACT_FORMATS:
+                # FX-MOTION rounds 4/5b (lander ruling): the Reel's compact form states the depth once, in its
+                # heading, never again at the floor; the heading's figure is the fact (its value, in the figure face)
+                heads = [e for e in r["elements"] if e["name"] == "figure"]
+                value = f"{r['input']['value']:,.0f}"
+                assert "floor_figure" not in names, (r["run"], r["format"])
+                assert any(value in e["text"] for e in heads), (r["run"], [e["text"] for e in heads], value)
+                continue
             dropped = [o for o in r["omissions"] if "floor figure" in str(o.get("omitted"))]
             assert "floor_figure" in names or dropped, (r["run"], r["format"])
 
@@ -333,7 +341,10 @@ def test_the_answer_is_one_step_above_the_drawings_other_figures_and_no_bracket_
             lay = r["layout"]
             if r["format"] != "slide":      # the video drawings: never withheld for these inputs (review D4)
                 assert lay["derived"] is not None, (r["run"], r["format"], r["omissions"])
-                assert "ref_label" not in names and "reference" in lay["labelled"]
+                # the Reel's compact form (no line of meaning) names its landmark in its legend row (its name, then
+                # its figure), never beside the depth ruler (FX-MOTION round 4, lander ruling)
+                legend = r["format"] in fm.COMPACT_FORMATS and any(n.startswith("ref_name") for n in names)
+                assert ("ref_label" not in names or legend) and "reference" in lay["labelled"], (r["run"], names)
             elif lay["derived"] is None:     # the slide room (open, hand-back): withheld only on the record, and then
                 assert any("derived figure" in str(o.get("omitted")) for o in r["omissions"])   # no orphan figure
                 assert "bracket" not in names

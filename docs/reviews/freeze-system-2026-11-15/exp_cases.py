@@ -90,6 +90,9 @@ def beat_rows() -> list[dict]:
         for kind in ("curves", "timing", "rest"):
             rows.append({"surface": f"row12_motion_{k}", "case": f"*__916_{kind}", "format": "default",
                          "refused_as": f"beat_{k}"})
+    # FX-BOARD S6 round 2: the caption-over-graphic probe at a real t inside a run's graphic scene (board_extras.
+    # over_graphic_ground); clips/captions__<topic>__over_graphic__encoded.mp4 -> case = the stem, format default
+    rows.append({"surface": "clips", "case": "captions__*__over_graphic__encoded", "format": "default"})
     return rows
 
 

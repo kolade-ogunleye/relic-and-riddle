@@ -19,6 +19,10 @@ drawn as graphics.make_all draws it: signed figures and the narration), `exp_cas
   number card 19, timeline 11, scale 1, route 0. Each kind's case is its SHORTEST shipped beat that this tree draws
   (up to 3 tries; a try the renderer refuses or leaves empty is recorded). The route never shipped: its case is the
   route board case's stand-in stops at the shortest shipped beat of any kind, labelled STAND-IN.
+- Wording (round 2): each beat is a REAL PLANNED beat, cut by THIS tree's composer rule. Only a beat read from the
+  run's beat record (beat_coverage.json) is called shipped: the review matched the Richat number beat frame-exact to
+  its master, while the three segment_beats runs' October masters were cut with the retired 0.40 s crossfade (the
+  graphic started 6 frames earlier there).
 - The cut is compose_video's: clip lengths on the frame grid, the clip read for its beat, its last frame held, trimmed
   (composer_cut). `composer_rule` reads compose_video's source at the board's tree and refuses the beat cases with the
   reason when that rule changes (FX-MOTION is changing how graphics fit short beats: the board then says so instead
@@ -28,7 +32,8 @@ drawn as graphics.make_all draws it: signed figures and the narration), `exp_cas
   the last shown frame, when the drawing completes) and _rest (the renderer's last frame, labelled shown or NOT
   shown). board.json clips[...]["beat"] records the beat for the gate.
 
-Measured on single renders of this branch (scratch, not committed):
+Measured on single renders of this branch (scratch, not committed; pre-FX-MOTION: void once FX-MOTION retimes the
+graphics):
 
 | kind | run, beat | planned beat (s) | shipped cut (s, frames) | share of the 6.0 s choreography shown | drawing complete at (s) | complete inside the beat | pixels unfinished on the last shown frame (half res) | refused tries | draw+encode (s) |
 |---|---|---|---|---|---|---|---|---|---|
@@ -41,28 +46,37 @@ Measured on single renders of this branch (scratch, not committed):
 Evidence: `f02_map_beat_before_after.jpg` (before: the only map evidence on board A, the renderer's last frame at
 6.0 s as a still; after: the map beat clip's frames and its curves).
 
-## S6 / F05: the forced-badge caption case shows the badge
+## S6 / F05: caption cases on the run's real scene; the forced badge shows
 
-`board_extras.badge_ground`, called from caption_frames for the badge variant; board.json "badge_cases".
+`board_extras.caption_case_ground` / `_scene_ground` / `over_graphic_ground` / `_caption_case`, `badge_ground` (now a
+record only); `fixtures.background_at` (the collapse fixed); board.json "badge_cases" and "caption_grounds";
+`exp_cases.beat_rows` (the probe's row).
 
-- Root cause: the Amber caption case's ground is the run's number graphic (fixtures.background_at estimates the
-  graphic at 0 s), and the badge is forced on over it. Production (clear_badge_intervals / badge_plan,
-  RECON_BADGE_RULE) yields the badge wherever a graphic's corner is taken, so the badge yielded over the whole clip:
-  clips/captions__amber_room_heist__badge__encoded.mp4 = the plain clip (sha256 89dfbaf8 both, board A).
-- Fix: when the forced badge would yield over the whole clip, the badge case takes the run's REAL scene at t (the
-  master's scene order on the planner's beats): Amber at t = 2.09 s is scene 1 (0.00-4.63 s), the photo
-  07_commons.jpg, not the graphic (which starts at 4.63 s). Production draws the badge on a picture beat, never a
-  graphic. With no such scene the yield stays and the tile says "RECORDED OMISSION ... equal to the plain case by
-  design"; either way board.json "badge_cases" records the ground and why.
-- Measured (single render, this branch): the plain clip is unchanged (sha256 89dfbaf8, = board A); the badge clip is
-  0d8e56ae, its badge plan one stretch 0.00-48.87 s at top_left (shown). The Richat 16:9 case is not on a graphic
-  ground and keeps its ground (the rule only acts when the badge would yield whole).
+- Root cause: fixtures.background_at let a known start with no recorded length end at its own start, so every later
+  scene "started" there and t landed on the next scene. The Amber caption cases (plain and badge) stood on the number
+  graphic at t = 2.09 s, where the master shows scene 1 (the photo 07_commons.jpg, 0.00-4.63 s); the forced badge
+  yielded over the whole graphic (RECON_BADGE_RULE), so badge = plain byte for byte (sha256 89dfbaf8, board A).
+- Round 1 moved only the badge case. Round 2 (review): BOTH cases stand on the run's REAL scene at t (the master's
+  scene order on its planned beats, cut by this tree's composer rule; a scene clip's frame when the clip is on disk,
+  else its photo; a graphic re-drawn by this tree at its frame, its clip passed for that scene's span only). With no
+  composition record that lines up, the fixed estimate is used and labelled "ESTIMATED ground".
+- The caption-over-graphic probe (panel 7 C4) is its own case, captions__<topic>__over_graphic__encoded, at a real t
+  inside the run's first graphic scene (its first word from 0.05 s in), encoded from the scene's start, labelled
+  "CAPTION OVER GRAPHIC (real scene N)".
+- The forced badge's label: production draws it only on a reconstruction (AI illustration) beat; the run has none, so
+  its real scene at t (a real photograph) stands in; judge the badge element only.
 
-Evidence: `s6_amber_badge_before_after.jpg`.
+Measured (round 2, single renders of this branch, scratch):
 
-Open (reported, not changed): the plain Amber caption case is also drawn on the number graphic at t = 2.09 s, where
-production shows scene 1's photo (fixtures.background_at's start estimate). That case is the board's caption-over-
-graphic probe (cycle 6, panel 7 C4); changing its ground is a lander decision.
+| case | ground | clip sha256 (12) |
+|---|---|---|
+| captions__amber_room_heist__encoded | real scene 1, 07_commons.jpg, 0.00-4.63 s (was the number graphic) | b70d7d522f12 (was 89dfbaf8ccbb) |
+| captions__amber_room_heist__badge__encoded | same scene; badge drawn 0-48.87 s top_left | 0d8e56ae7ccf (= round 1) |
+| captions__amber_room_heist__over_graphic__encoded | real scene 2, graphic_numbers re-drawn, t = 5.06 s (frame 13 of its scene) | 292ea46691ef |
+| captions__richat_structure_sahara_eye__encoded (16:9) | ESTIMATED: 01_commons.jpg (was 02_commons.jpg by the collapse); the 16:9 composition has 19 scenes against 21 documentary cuts, so no real scene order | 20ad683067b6 |
+| captions__richat_structure_sahara_eye__badge__encoded | same ESTIMATED ground, badge drawn | 23e5525935b3 |
+
+Evidence: `s6_amber_badge_before_after.jpg` (round 1: the badge case before/after), `s6r2_amber_plain_and_probe_before_after.jpg` (round 2: the plain case before/after and the new probe).
 
 ## F11: row-12 supporting sheets are evidence of their parent case
 

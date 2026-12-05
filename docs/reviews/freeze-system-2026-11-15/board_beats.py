@@ -1,11 +1,14 @@
 """Row 12's graphic beats (FX-BOARD F02, 2026-12-04): the in-video graphics (locator map, route, timeline, number
-card, scale) as the composer ships them, so the motion lens judges what a viewer sees on a beat.
+card, scale) on a real planned beat, cut by THIS tree's composer rule, so the motion lens judges what a viewer sees
+on a beat as production cuts it now. Only a beat read from the run's beat record (beat_coverage.json) is called
+"shipped": older masters (segment_beats re-derived) were cut with the retired 0.40 s crossfade, so their delivered
+cut differs from this tree's by a few frames (FX-BOARD review, 2026-12-04).
 
 A graphic renderer draws a fixed choreography (graphics.CLIP_SECONDS); the composer shows only the first `clip_dur`
 seconds of it, its beat's length on the frame grid (video_composer.compose_video: the clip read with `-t clip_dur`,
 `tpad=stop_mode=clone`, then `trim=duration=clip_dur`). Each case here is one graphic kind:
 
-  - its beat: a REAL shipped beat of that kind, read from the dev checkout's runs (the 9:16 master's composition
+  - its beat: a REAL planned beat of that kind, read from the dev checkout's runs (the 9:16 master's composition
     record names the scenes in order; beat_coverage.json records each beat's seconds, else scene_planner.segment_beats
     re-derives them from words.json, as the planner cut them; a run whose beat count is not its scene count is
     skipped). The case takes the SHORTEST such beat of the kind (the worst case: the least of the choreography shown),
@@ -18,7 +21,7 @@ seconds of it, its beat's length on the frame grid (video_composer.compose_video
     strip, the curves (the renderer's whole choreography against the cut) and a timing table.
 
 No dev run ever shipped a route graphic: the route case is the route board case's stand-in stops (render_surfaces.py's
-route job) cut at the shortest shipped graphic beat of any kind, labelled STAND-IN (its stem says new_stops).
+route job) cut at the shortest planned graphic beat of any kind, labelled STAND-IN (its stem says new_stops).
 """
 from __future__ import annotations
 
@@ -298,6 +301,16 @@ def beat_sequences(clips: Path, work: Path, dev: Path) -> dict[str, Any]:
     return out
 
 
+def shipped(r: dict[str, Any]) -> bool:
+    """True only when the beat comes from the run's own beat record (beat_coverage.json): the master that run
+    delivered was cut on it by today's rule. A re-derived beat is a real planned beat, not a shipped cut."""
+    return str(r.get("source", "")).startswith("beat_coverage.json")
+
+
+def beat_word(r: dict[str, Any]) -> str:
+    return "real shipped beat" if shipped(r) else "real planned beat"
+
+
 def beat_label(seq) -> str:
     r = seq.record
     head = f"STAND-IN: {r['stand_in']}; " if r.get("stand_in") else ""
@@ -305,8 +318,9 @@ def beat_label(seq) -> str:
     rest_txt = (f"the drawing completes at {rest / FPS:.2f} s, " + ("inside the beat" if r.get("rest_shown")
                 else f"AFTER the cut: never seen ({r.get('unfinished_at_cut')} px unfinished at the cut)")
                 if rest is not None else "the drawing moves to its last frame")
-    return (f"{head}{r['kind']} on {r['run']} beat {r['index'] + 1} ({r['clip_dur']:.3f} s shown of the renderer's "
-            f"{r['renderer_seconds']:.2f} s; {rest_txt}); this tree's renderer, the composer's cut, production encode")
+    return (f"{head}{r['kind']} on {r['run']}'s {beat_word(r)} {r['index'] + 1} ({r['clip_dur']:.3f} s shown of the "
+            f"renderer's {r['renderer_seconds']:.2f} s; {rest_txt}); this tree's renderer, cut by this tree's composer "
+            "rule, production encode")
 
 
 def beat_timing(seq) -> list[tuple]:
@@ -314,7 +328,9 @@ def beat_timing(seq) -> list[tuple]:
     rows: list[tuple] = [("what", "frame", "time (s)", "source")]
     rows.append(("beat (planned)", "-", f"{r['beat_s']:.3f}", f"{r['run']} beat {r['index'] + 1}: {r['source']}"))
     rows.append(("beat line", "-", "-", r["line"][:120]))
-    rows.append(("shipped cut", r["shown_frames"], f"{r['clip_dur']:.3f}",
+    rows.append(("beat kind", "-", "-", beat_word(r) + (" (its master was cut on it)" if shipped(r) else
+                 " (re-derived; the run's master was cut by the retired crossfade rule)")))
+    rows.append(("cut by this tree's composer", r["shown_frames"], f"{r['clip_dur']:.3f}",
                  "compose_video clip_durs (frame grid), -t / tpad clone / trim (board_beats.composer_cut)"))
     rows.append(("renderer clip", r["renderer_frames"], f"{r['renderer_seconds']:.3f}",
                  f"graphics.CLIP_SECONDS {r['clip_seconds_constant']}"))
@@ -324,8 +340,9 @@ def beat_timing(seq) -> list[tuple]:
                  f"{r.get('unfinished_at_cut')} px (half res) differ from the renderer's last frame by > {DONE_STEP}"))
     rows.append(("drawing complete (it and every later frame = the last)", "-" if rest is None else rest,
                  "-" if rest is None else f"{rest / FPS:.3f}",
-                 "inside the beat" if r.get("rest_shown") else "after the cut (not shipped)"))
-    rows.append(("shipped beats of this kind", r["shipped"], "-", "dev runs (the case: the shortest this tree draws)"))
+                 "inside the beat" if r.get("rest_shown") else "after the cut (not shown)"))
+    rows.append(("graphic beats of this kind in the dev masters", r["shipped"], "-",
+                 "the case: the shortest this tree draws"))
     for tried in r.get("refused_tries") or []:
         rows.append(("shorter beat not drawn by this tree", "-", "-", tried))
     if r.get("stand_in"):
@@ -335,7 +352,7 @@ def beat_timing(seq) -> list[tuple]:
 
 
 def beat_curves(seq):
-    """The renderer's whole choreography (frame-to-frame MAD of its drawn frames) against the shipped clip's decoded
+    """The renderer's whole choreography (frame-to-frame MAD of its drawn frames) against the cut clip's decoded
     MAD, the cut and the frame the drawing comes to rest on, on real time."""
     import board_motion as bm
     r = seq.record
@@ -343,9 +360,11 @@ def beat_curves(seq):
     top = max([*full, *seq.mad, 1.0])
     series = {"renderer MAD (whole clip)": ([i / FPS for i in range(len(full))],
                                                                    [v / top for v in full]),
-              "shipped MAD (decoded)": ([i / FPS for i in range(seq.n)], [v / top for v in seq.mad])}
+              "cut clip MAD (decoded)": ([i / FPS for i in range(seq.n)], [v / top for v in seq.mad])}
     marks = {"beat cut": r["clip_dur"]}
     if r.get("renderer_at_rest") is not None:
         marks["drawing complete"] = r["renderer_at_rest"] / FPS
-    return bm.plot(series, f"{r['kind']} beat ({r['run']} beat {r['index'] + 1}): the choreography against the cut",
+    stand = "STAND-IN route: " if r.get("stand_in") else ""
+    return bm.plot(series, f"{stand}{r['kind']} beat ({r['run']} beat {r['index'] + 1}): the choreography against "
+                   "the cut",
                    f"MAD / {top:.1f}", (0, 1.05), marks=marks)

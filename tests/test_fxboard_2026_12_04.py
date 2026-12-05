@@ -187,32 +187,115 @@ def test_board_writes_the_beat_sheets_and_records_each_beat(mods):
     assert 'sname = f"row12_motion_{stem}"' in src and '["beat"] = {' in src
 
 
+# ------------------------------------------------------------------------------------------------ F02 round 2
+def _seq(record, n=89):
+    class S:
+        pass
+    s = S()
+    s.record, s.n, s.mad, s.clip = record, n, [0.0] * n, {"encoder": "x"}
+    return s
+
+
+def _rec(**kw):
+    r = {"kind": "route", "run": "run_r_1", "index": 1, "beat_s": 2.985, "clip_dur": 2.966667, "line": "l",
+         "source": "scene_planner.segment_beats over the run's words.json (no beat record kept)", "shipped": 0,
+         "stand_in": None, "renderer_frames": 180, "renderer_seconds": 6.0, "clip_seconds_constant": 6.0,
+         "shown_frames": 89, "shown_share": 0.494, "renderer_mad": [0.0] * 180, "renderer_at_rest": 141,
+         "rest_shown": False, "unfinished_at_cut": 10, "refused_tries": []}
+    r.update(kw)
+    return r
+
+
+def test_only_a_beat_from_the_runs_beat_record_is_called_shipped(mods):
+    bb = mods["board_beats"]
+    derived = bb.beat_label(_seq(_rec()))
+    assert "real planned beat" in derived and "shipped" not in derived and "this tree's composer rule" in derived
+    rows = bb.beat_timing(_seq(_rec()))
+    assert not any("shipped" in str(r[0]) for r in rows)
+    recorded = bb.beat_label(_seq(_rec(source="beat_coverage.json (the run's beat record)")))
+    assert "real shipped beat" in recorded
+
+
+def test_the_route_stand_in_is_labelled_on_its_curves_and_rest_sheet(mods, monkeypatch):
+    bb = mods["board_beats"]
+    import board_motion as bm
+    titles = []
+    monkeypatch.setattr(bm, "plot", lambda series, title, *a, **k: titles.append(title))
+    bb.beat_curves(_seq(_rec(stand_in="no dev run shipped a route graphic")))
+    assert titles[-1].startswith("STAND-IN")
+    src = (BOARD / "board.py").read_text(encoding="utf-8")
+    assert 'stand = "STAND-IN (route stops not the run' in src and 'if seq.record.get("stand_in")' in src
+
+
+def test_the_slow_beat_draws_are_estimated_before_the_generic_key(mods):
+    import board
+    assert board.compose_estimate("graphic beat route", {}) == 700
+    assert board.compose_estimate("graphic beat map", {}) == 260
+    assert board.compose_estimate("graphic beat number", {}) == 90
+
+
 # ------------------------------------------------------------------------------------------------ S6
-def test_a_badge_that_would_yield_whole_moves_to_the_runs_real_picture_scene(mods, tmp_path, monkeypatch):
+def test_background_at_no_longer_collapses_after_a_start_with_no_length(mods, tmp_path):
+    import fixtures as fx
+    stills = []
+    for i in range(4):
+        p = tmp_path / f"s{i}.png"
+        p.write_bytes(b"x")
+        stills.append({"clip": str(p), "photo": str(p), "start_s_est": 0.0 if i == 0 else None, "duration_s": None})
+    case = {"run": "r", "duration_s": 40.0, "timeline": stills}
+    assert Path(fx.background_at(case, 2.0)).name == "s0.png"     # was s1.png: every scene "started" at 0 s
+    assert Path(fx.background_at(case, 25.0)).name == "s2.png"
+
+
+def _amber_like(tmp_path, monkeypatch, mods):
     bx, bb = mods["board_extras"], mods["board_beats"]
     from PIL import Image
-
-    from src import video_composer as vc
     photo = tmp_path / "scene1.png"
     Image.new("RGB", (400, 300), (120, 60, 30)).save(photo)
     case = {"run": str(tmp_path / "run_x_1792000001"), "topic": "x",
-            "timeline": [{"photo": str(photo)}, {"photo": None}, {"photo": str(photo)}]}
+            "timeline": [{"photo": str(photo), "clip": "missing.mp4"}, {"photo": None, "clip": "g.mp4"},
+                         {"photo": str(photo), "clip": "missing.mp4"}]}
     rb = {"scenes": ["scene_01.mp4", "graphic_numbers.mp4", "scene_03.mp4"], "clip_durs": [4.6, 3.8, 4.0],
           "source": "test"}
     monkeypatch.setattr(bb, "run_beats", lambda run: rb)
-    ground = Image.new("RGB", (1080, 1920), (0, 0, 0))
-    gclips = [(0.0, 7.0, tmp_path / "graphic_numbers_x_board.mp4")]
-    # the badge yields over the whole clip on the graphic ground
-    monkeypatch.setattr(vc, "badge_plan", lambda iv, gc, w, h: [{"start": 0, "end": 6, "corner": None,
-                                                                 "graphic": "g", "why": []}])
-    g, gc, note, rec = bx.badge_ground(case, 2.09, (1080, 1920), [(0.0, 6.0)], ground, gclips, "graphic_numbers")
-    assert gc is None and g.size == (1080, 1920) and g.getpixel((540, 960)) == (120, 60, 30)
-    assert rec["scene"] == 1 and "yields for the whole clip" in rec["why"] and "scene 1" in note
-    # at a time the real scene is itself a graphic: the yield stays, recorded
-    g, gc, note, rec = bx.badge_ground(case, 5.0, (1080, 1920), [(0.0, 6.0)], ground, gclips, "graphic_numbers")
-    assert g is ground and gc == gclips and "is a graphic" in rec["why"]
-    # where the badge stands somewhere on the graphic, the case keeps its ground
-    monkeypatch.setattr(vc, "badge_plan", lambda iv, gc, w, h: [{"start": 0, "end": 6, "corner": "top_left",
-                                                                 "graphic": "g", "why": []}])
-    g, gc, note, rec = bx.badge_ground(case, 2.09, (1080, 1920), [(0.0, 6.0)], ground, gclips, "graphic_numbers")
-    assert g is ground and gc == gclips and "why" not in rec
+    import board_evidence as be
+    monkeypatch.setattr(be, "current_graphic", lambda run, kind, size, work: [Image.new("RGB", size, (0, 0, i))
+                                                                           for i in range(180)])
+    return bx, case
+
+
+def test_plain_and_badge_cases_stand_on_the_runs_real_scene_at_t(mods, tmp_path, monkeypatch):
+    bx, case = _amber_like(tmp_path, monkeypatch, mods)
+    g, gclips, note, scene = bx.caption_case_ground(case, 2.09, (1080, 1920), tmp_path, 40.0)
+    assert gclips is None and g.getpixel((540, 960)) == (120, 60, 30) and scene["scene"] == 1
+    assert "scene 1 (0.00-4.60 s" in note and not scene["estimated"]
+    # inside the graphic scene: the graphic re-drawn at its own frame, its clip passed for the scene's span only
+    g, gclips, note, scene = bx.caption_case_ground(case, 5.1, (1080, 1920), tmp_path, 40.0)
+    assert g.getpixel((0, 0)) == (0, 0, 15) and [(round(a, 6), round(b, 6)) for a, b, _ in gclips] == [(4.6, 8.4)]
+    # the badge record says the real photo stands in for a reconstruction beat
+    rec = bx.badge_ground((1080, 1920), [(0.0, 6.0)], None, note, scene)
+    assert "stands in" in rec["why"] and "reconstruction" in rec["why"]
+
+
+def test_a_run_with_no_usable_composition_is_labelled_estimated(mods, tmp_path, monkeypatch):
+    bx, bb = mods["board_extras"], mods["board_beats"]
+    import board_evidence as be
+    from PIL import Image
+    monkeypatch.setattr(bb, "run_beats", lambda run: None)
+    monkeypatch.setattr(be, "caption_ground",
+                        lambda case, t, size, work: (Image.new("RGB", size), "the run's ground a.jpg"))
+    case = {"run": "r", "topic": "x", "timeline": [{}]}
+    _g, gclips, note, scene = bx.caption_case_ground(case, 1.2, (1920, 1080), tmp_path, 10.0)
+    assert note.startswith("ESTIMATED ground") and scene["estimated"] and gclips is None
+
+
+def test_the_caption_over_graphic_probe_is_a_real_t_inside_the_graphic_scene(mods, tmp_path, monkeypatch):
+    bx, case = _amber_like(tmp_path, monkeypatch, mods)
+    words = [{"word": w, "start": s, "dur": 0.3} for w, s in (("a", 4.0), ("b", 4.62), ("c", 4.70), ("d", 9.0))]
+    t, g, gclips, note, scene = bx.over_graphic_ground(case, words, (1080, 1920), tmp_path)
+    assert abs(t - 4.75) < 1e-9 and scene["scene"] == 2 and scene["file"] == "graphic_numbers.mp4"
+    assert [(round(a, 6), round(b, 6)) for a, b, _ in gclips] == [(4.6, 8.4)] and "graphic_numbers re-drawn" in note
+    src = (BOARD / "board_extras.py").read_text(encoding="utf-8")
+    assert "__over_graphic__encoded" in src and "CAPTION OVER GRAPHIC (real scene" in src
+    ec = mods["exp_cases"]
+    assert {"surface": "clips", "case": "captions__*__over_graphic__encoded", "format": "default"} in ec.beat_rows()

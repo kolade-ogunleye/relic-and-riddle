@@ -160,8 +160,9 @@ def test_legacy_paste_and_reply_are_bound_to_the_opened_form(db, monkeypatch):
         db.create_run(run, topic)
         db.update_run(run, "pending_approval", script_payload={"caption": "Original", "title": run})
         db.record_approval(run, topic, n)
+        drawn = f"edit:{db.run_key(run)}:{db.get_approval(run)['revision']:x}"   # as cards draw it (TG G1 F7)
         callback = {"id": f"edit-{n}", "from": {"id": 555}, "message": {"message_id": n, "chat": {"id": 555}},
-                    "data": f"edit:{db.run_key(run)}"}
+                    "data": drawn}
         bot._process_update({"callback_query": callback}, handler)
     first, second = [re.search(r"\[edit run [^\]]+\]", form)[0] for form in forms]
 

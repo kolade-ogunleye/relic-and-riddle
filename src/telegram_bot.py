@@ -281,7 +281,7 @@ def _legacy_keyboard(key: str, revision: int, evidence, payload: dict[str, Any],
 
 
 PAIR_JOURNAL = "review-pair-journal"   # telegram_state: a V2 pair being sent, its acknowledged message IDs
-PAIR_JOURNAL_SECONDS = 300             # a journal of this process older than this was interrupted too
+PAIR_JOURNAL_SECONDS = 300             # a journal older than this (of any process) was interrupted
 
 
 def _journal_pair(db, run_id: str, revision: int, mids: list[int] | None) -> None:
@@ -1760,14 +1760,15 @@ class TelegramApprovalBot:
 
     @property
     def _awaiting(self):
-        """(command, deadline): a bare /ask or /issue takes the operator's next message. Kept in the
+        """(command, deadline[, source]): a bare /ask or /issue takes the operator's next message. Kept in the
         database with a wall-clock deadline, so a restart in between no longer drops it silently
-        (2026-10-23 audit)."""
+        (2026-10-23 audit). A bare /issue replied to a card keeps the run it was about as the third item, so the
+        source lives and expires with the prompt (TG-G1 F1): it is never left behind for a later report."""
         try:
             value = json.loads(self.db.get_setting("awaiting_reply") or "null") if hasattr(self.db, "get_setting") else None
         except ValueError:
             return None
-        return tuple(value) if isinstance(value, list) and len(value) == 2 else None
+        return tuple(value) if isinstance(value, list) and len(value) in (2, 3) else None
 
     @_awaiting.setter
     def _awaiting(self, value):
@@ -3481,6 +3482,38 @@ class TelegramApprovalBot:
 
     def _authorized(self, user_id: Any, chat_id: Any) -> bool:
         return str(user_id) in self.approver_ids and str(chat_id) == str(self.chat_id)
+
+    def _requalify_review_controls(self, run_id: str | None, msg_id: int) -> bool:
+        """Redraws a pending review card's decision buttons for its current revision (V2 pair or legacy card), only
+        when `msg_id` is the card the review is bound to. Returns whether it was redrawn."""
+        approval = (self.db.get_approval(run_id) or {}) if run_id else {}
+        revision = approval.get("revision")
+        if revision is None or approval.get("decision") != "pending" or approval.get("telegram_message_id") != msg_id:
+            return False
+        key = self.db.run_key(run_id)
+        try:
+            if _review_pair(self.db, run_id, msg_id):
+                self._restore_v2_controls(run_id, msg_id, key, revision)
+                return True
+            from .review_evidence import ReviewEvidence
+            evidence = ReviewEvidence.load(self.db, run_id)
+            payload = (self.db.get_run(run_id) or {}).get("script_payload") or {}
+            self._api("editMessageReplyMarkup", data={"chat_id": self.chat_id, "message_id": msg_id, "reply_markup":
+                      json.dumps(_legacy_keyboard(key, revision, evidence, payload, evidence.posted))})
+        except Exception as e:  # noqa: BLE001 - the old buttons stay; each still opens nothing
+            log.warning("Could not redraw the review buttons of %s: %s", run_id, _MASKER.mask(str(e)))
+            return False
+        return True
+
+    def _say_refusal(self, cq: dict[str, Any], text: str) -> None:
+        """A refusal the operator must see: the tap's answer when it is still free; once the generic "Working" or
+        "Request received" took the one answer a tap gets, a short message says it instead (TG G1 F5)."""
+        with self._answered_lock:
+            answered = cq.get("id") in self._answered
+        if not answered:
+            self._answer_callback(cq["id"], text)
+            return
+        self.notify(html.escape(text), record_alert=False, transient=True, group="reviews")
 
     def _answer_callback(self, cq_id: str, text: str = "") -> None:
         """Safely answers a Telegram callback query; suppresses expired query (400) errors."""
@@ -5462,8 +5495,10 @@ class TelegramApprovalBot:
             if only is not None:
                 if run_id not in only:
                     continue   # at startup: only runs no other live process owns
-            elif entry and entry.get("pid") == os.getpid() and now - float(entry.get("at") or 0) < PAIR_JOURNAL_SECONDS:
-                continue   # being sent by this process right now
+            elif now - float(entry.get("at") or 0) < PAIR_JOURNAL_SECONDS:
+                # Being sent right now, by this process or another (the worker sends, the daemon's reaper sweeps):
+                # a fresh journal is never withdrawn from under its sender, whatever its process ID (TG G1 F3).
+                continue
             mids = [m for m in entry.get("mids") or [] if type(m) is int]
             approval = self.db.get_approval(run_id) or {}
             _journal_pair(self.db, run_id, 0, None)
@@ -5790,6 +5825,25 @@ class TelegramApprovalBot:
         return not (action in ACTIONS or action in DECISION_CONTROLS or replayable(data)
                     or action in {"done", "resend", "jobs", "rsn"})
 
+    STANDALONE_RUN = ("This process is only waiting for a review, so it cannot start a run. Start runs from the bot "
+                      "while it is running.")
+
+    def standalone_handler(self) -> Callable[[str, str], Any]:
+        """The command handler of a process that waits on a review with no bot polling (the worker or a command-line
+        run): every command works as in the bot, with the run actions this process has (`standalone_actions`, set
+        by its coordinator: Edit text). A run is never started from here."""
+        handler = getattr(self, "_standalone_handler", None)
+        if handler is None:
+            from .control import make_command_handler
+            handler = make_command_handler(
+                self.db, lambda: None, lambda: self.STANDALONE_RUN, send_photo=self.send_photo,
+                send_audio=self.send_audio, delete_message=self.delete_message,
+                send_message=lambda text, buttons=None: self.notify(text, buttons=buttons, record_alert=False,
+                                                                    group="studio"),
+                run_actions=dict(getattr(self, "standalone_actions", None) or {}))
+            self._standalone_handler = handler
+        return handler
+
     def poll_once(self, command_handler: Optional[Callable[[str, str], str]] = None, timeout: int = 25,
                   *, review_wait: bool = False) -> None:
         """One long-poll: applies approval clicks for any run and answers authorized /commands."""
@@ -5810,10 +5864,11 @@ class TelegramApprovalBot:
         clean = config.TELEGRAM_CLEAN_CHAT and self.is_configured()
         if clean and not review_wait:
             self.layout.start()   # the long-running bot renders the layout (telegram_layout)
-        # A standalone waiter reads messages only while the panel asks for typed words (In my words, a note, Edit
-        # text): its prompt is then answered by this process, as the daemon would (TG G1 review, S2)
-        typing = bool(review_wait and clean and self.review.armed())
-        kinds = ["callback_query", "message"] if (typing or not review_wait) else ["callback_query"]
+        if review_wait and command_handler is None:
+            # A standalone waiter (no daemon polling) answers what is typed as the daemon would: the panel's typed
+            # words, and every command through the same dispatch (TG G1 F4), never deleted unprocessed.
+            command_handler = self.standalone_handler()
+        kinds = ["callback_query", "message"]
         data = {"timeout": timeout, "allowed_updates": json.dumps(kinds)}
         if self._offset is not None:
             data["offset"] = self._offset
@@ -5863,17 +5918,6 @@ class TelegramApprovalBot:
                         self._queue_navigation(lambda tap=cq: self._progress_tap(tap))
                     else:
                         self._answer_callback(cq["id"], "Not authorized.")
-                    continue
-                if review_wait and msg and not cq:
-                    typed = (msg.get("text") or "").strip()
-                    user = str((msg.get("from") or {}).get("id", ""))
-                    if (clean and typed and not typed.startswith("/")
-                            and self._authorized(user, (msg.get("chat") or {}).get("id", ""))
-                            and (prompt := self.review.waiting_input(user))
-                            and self.review.typed(typed, command_handler, prompt, msg.get("reply_to_message"))):
-                        self._delete_soon(msg.get("message_id"))
-                    else:   # nothing here acts on it: said in the dashboard, never silently lost
-                        self._leave_unanswered(msg)
                     continue
                 if clean and cq and action in REVIEW_ACTIONS:
                     # A standalone waiter owns this batch. Finish each review tap in update order
@@ -6141,9 +6185,16 @@ class TelegramApprovalBot:
                         if (approval.get("revision") is None or f"{approval['revision']:x}" != cut
                                 or approval.get("telegram_message_id") != msg_id
                                 or approval.get("decision") != "pending"):
-                            self._answer_callback(cq['id'], CHANGED_REVIEW_TEXT)
+                            self._say_refusal(cq, CHANGED_REVIEW_TEXT)
                             return
                         target = f"{ref}@{approval['revision']}"
+                    elif action == "edit" and msg_id and not clean_chat():
+                        # An Edit drawn before cards named their revision (a card delivered before the upgrade): its
+                        # card's buttons are redrawn for the current revision and the tap opens nothing (TG G1 F7)
+                        self._requalify_review_controls(self.db.resolve_run(target), msg_id)
+                        self._say_refusal(cq, "This card's buttons were from before an update and are redrawn now. "
+                                              "Tap ✏️ Edit text again.")
+                        return
                     try:
                         reply = command_handler(action, f"{target} {cq['from']['id']}" if action == "edit" else target)
                     finally:
@@ -6387,7 +6438,9 @@ class TelegramApprovalBot:
         waiting_issue = bool(media_item and self._awaiting and self._awaiting[0] == 'issue' and self._awaiting[1] > time.time()
                              and not caption.startswith('/')
                              and self._authorized(msg.get('from', {}).get('id', ''), msg.get('chat', {}).get('id', '')))
+        photo_source = None   # the run the bare /issue prompt was about, if it was replied to a card
         if waiting_issue:
+            photo_source = self._awaiting[2] if len(self._awaiting) > 2 else None
             self._awaiting = None
             caption = '/issue ' + (caption or 'See the attached screenshot.')
         if media_item and caption.split(' ',1)[0].split('@')[0].lower() == '/issue' and self._authorized(msg.get('from', {}).get('id', ''), msg.get('chat', {}).get('id', '')):
@@ -6411,7 +6464,8 @@ class TelegramApprovalBot:
                         staged.replace(dest)
                     finally:
                         staged.unlink(missing_ok=True)
-                    critique_text = self._issue_reply(critique_text, msg.get('reply_to_message'))
+                    critique_text = self._issue_reply(critique_text, msg.get('reply_to_message'), msg.get('quote'),
+                                                      run=None if msg.get('reply_to_message') else photo_source)
                     args_with_ev = f'{critique_text} --evidence {dest}'
                     if command_handler:
                         reply = command_handler(command, args_with_ev)
@@ -6430,6 +6484,7 @@ class TelegramApprovalBot:
         chat_id = str(msg.get('chat', {}).get('id', ''))
         username = str(msg.get('from', {}).get('username', '') or msg.get('from', {}).get('first_name', ''))
         is_auth = self._authorized(user_id, chat_id)
+        remembered = None   # the run a bare /issue was about: only for the message that answers that prompt
         if is_auth and not text.startswith('/') and not reply_to:
             from .review_panel import INPUT
             with self._panel_lock:
@@ -6438,6 +6493,7 @@ class TelegramApprovalBot:
                     self._awaiting = None
                     if waiting[1] > time.time():
                         text = f'/{waiting[0]} {text}'
+                        remembered = waiting[2] if waiting[0] == 'issue' and len(waiting) > 2 else None
         if text.startswith('/'):
             command, _, args = text[1:].partition(' ')
             command = command.split('@')[0].lower()
@@ -6453,19 +6509,17 @@ class TelegramApprovalBot:
                         self.notify(html.escape(str(conflict)), record_alert=False, transient=True, group="studio")
                         return
                 with self._panel_lock:
-                    self._awaiting = (command, time.time() + 600)
-                    self._issue_about = source
-            elif command == 'issue' and args.strip() and (reply_to or msg.get('quote')
-                                                           or getattr(self, '_issue_about', None)):
+                    deadline = time.time() + 600
+                    self._awaiting = (command, deadline, source) if source else (command, deadline)
+            elif command == 'issue' and args.strip() and (reply_to or msg.get('quote') or remembered):
+                # An explicit /issue <text> takes only its own reply or quote; the remembered source belongs to the
+                # message that answered the bare /issue prompt (remembered is set only then).
                 try:
                     args = self._issue_reply(args, reply_to, msg.get('quote'),
-                                             run=None if (reply_to or msg.get('quote'))
-                                             else getattr(self, '_issue_about', None))
+                                             run=None if (reply_to or msg.get('quote')) else remembered)
                 except self.IssueSourceConflict as conflict:
                     self.notify(html.escape(str(conflict)), record_alert=False, transient=True, group="studio")
                     return
-                finally:
-                    self._issue_about = None
             audit_payload = text
         elif (edit_key := self._open_edit_for(text, user_id, reply_to)):
             command = 'edittext'

@@ -365,6 +365,9 @@ class PipelineCoordinator:
         self.telegram_bot = TelegramApprovalBot(db=self.db)
         self.telegram_bot.approval_window = self._approval_window  # the review card says when it closes (QF-43)
         self.telegram_bot.approve_posting = self._approve_posting  # ...and whether Approve books a slot
+        # A review this process waits on itself (no bot polling) applies Edit text here (TG G1 F4)
+        self.telegram_bot.standalone_actions = {"edit": self.edit_copy,
+                                                "cover": getattr(self.telegram_bot, "refresh_review_cover", None)}
         self.publisher = MetaPublisher(db=self.db)
 
     def run_cycle(
@@ -1670,15 +1673,45 @@ class PipelineCoordinator:
             self.telegram_bot._strip_buttons(appr["telegram_message_id"])
         # The review copy, as every re-send uses: the master (78 MB) was over Telegram's upload limit, so the
         # edited card failed with "A deliverable review video is required" (dev, 2026-10-23).
-        from src.telegram_state import review_video
-        video = review_video(run)   # the proxy only when it is proven to be of this master
-        self.telegram_bot.send_approval_request(video, Path(run["thumbnail_cover_path"] or run_dir / "thumbnail_cover.jpg"), payload, run_id)
+        from src.telegram_state import proven_review_proxy
+        cover = Path(run["thumbnail_cover_path"] or run_dir / "thumbnail_cover.jpg")
+        video = proven_review_proxy(run)   # the proxy only when it is proven to be of this master
+        if video is not None:
+            self.telegram_bot.send_approval_request(video, cover, payload, run_id)
+            where = "the updated review card is just above"
+        else:   # made again first (minutes): never on the thread that answers the chat (TG G1 F6)
+            threading.Thread(target=self._send_review_prepared, args=(run, cover, payload),
+                             name="review-video", daemon=True).start()
+            where = "its review video is being prepared, and the updated review card follows"
         for f in changes:
             log.info("Edited %s of %s: %r -> %r", f, run_id, old[f][:60], changes[f][:60])
         open_checks = [c["name"] for c in report.get("checks", []) if c.get("status") != "pass"]
         # The card is sent first, so it sits above this confirmation (it said "below": operator, 2026-10-23).
-        return (f"✅ {names[:1].upper() + names[1:]} updated and fact-checked; the updated review card is just above."
+        return (f"✅ {names[:1].upper() + names[1:]} updated and fact-checked; {where}."
                 + (f" Release gate still open: {', '.join(open_checks)}." if open_checks else ""))
+
+    def _review_video_notice(self, run_id: str):
+        """What a review being sent says while its review video is made again (TG G1 F6)."""
+        def notice() -> None:
+            label = html.escape(self.db.run_label(run_id))
+            self.telegram_bot.notify(f"🎞 Preparing the review video of {label}; the review card follows. The bot "
+                                     "stays usable meanwhile.",
+                                     record_alert=False, transient=True, group="reviews")
+        return notice
+
+    def _send_review_prepared(self, run: dict[str, Any], cover: Path, payload: dict[str, Any]) -> None:
+        """A review sent once its review video is made again, in the background; a failure is said, with Resend."""
+        from src.telegram_state import review_video
+        run_id = run["run_id"]
+        try:
+            video = review_video(run, on_encode=self._review_video_notice(run_id))
+            self.telegram_bot.send_approval_request(video, cover, payload, run_id)
+        except Exception as e:  # noqa: BLE001 - said, with a retry: never a silent non-delivery
+            log.warning("The review of %s was not sent: %s", run_id, e)
+            resend = [{"text": "Resend for review", "callback_data": f"resend:{self.db.run_key(run_id)}"}]
+            notifications.say(self.telegram_bot.notify, f"⚠️ Couldn't send the review of "
+                              f"{html.escape(self.db.run_label(run_id))}: {html.escape(str(e)[:400], quote=False)}",
+                              buttons=resend, group="needs", key=f"review-lost:{run_id}", run=run_id, actions=resend)
 
     def request_approval(self, run_id: str, dry_run: bool = False, resend: bool = True) -> Dict[str, Any]:
         """Re-sends the review card for a rendered run (resend=False: the card is already in the chat, as
@@ -1699,7 +1732,10 @@ class PipelineCoordinator:
         if resend:
             from src.telegram_state import review_video
             run_dir = Path(run["master_video_path"]).parent
-            video = review_video(run)   # the proxy only when it is proven to be of this master
+            # The proxy only when it is proven to be of this master, else made again first: this runs in the review
+            # wait's own thread (follow_review), never the bot's; the operator is told while it is made, and a video
+            # that cannot be delivered raises ReviewVideoUnavailable, said with Resend (TG G1 F6)
+            video = review_video(run, on_encode=self._review_video_notice(run_id))
             # QF-126: the card shows, and Approve posts, the copy with its credits
             run = PipelineCoordinator._recredited(self, run)
             self.telegram_bot.send_approval_request(video, Path(run["thumbnail_cover_path"] or run_dir / "thumbnail_cover.jpg"),
@@ -6294,6 +6330,18 @@ def revises_script(fb: Dict[str, Any]) -> bool:
     return any(w in words for w in _WORDS_ABOUT_SCRIPT) or "voice over" in str(fb["text"]).lower()
 
 
+def _panel_shows(db) -> str | None:
+    """The run the clean chat's review panel shows now, or None (no panel, or not the clean chat)."""
+    if not config.TELEGRAM_CLEAN_CHAT:
+        return None
+    try:
+        from src.review_panel import SLOT
+        from src.telegram_layout import slot
+        return ((slot(db, SLOT) or {}).get("payload") or {}).get("run")
+    except Exception:  # noqa: BLE001 - nothing readable on screen: the generic refusal
+        return None
+
+
 def cli_review_problem(db, run_id: str, approval: dict) -> str | None:
     """Why a command-line Approve may not decide this run's review in Telegram, or None. A review delivered in
     Telegram is decided on what that card showed: its current delivery (the bound card, its files and copy as on
@@ -6304,6 +6352,13 @@ def cli_review_problem(db, run_id: str, approval: dict) -> str | None:
         return None
     mid = approval.get("telegram_message_id")
     if mid is None or not card_matches(db, run_id, mid):
+        shown = _panel_shows(db)
+        if shown and shown != run_id:
+            # The clean chat's review panel binds only the review on screen (TG G1 F7): name it, and how to approve
+            # this one instead
+            return (f"is not the review on screen in Telegram (the review panel shows run #{db.run_key(shown)}). "
+                    f"Open run #{db.run_key(run_id)} in the review panel (Reviews) and approve it there, or resend it "
+                    f"(`review send {run_id}`) and approve it here once it is on screen")
         return "has no current review card in Telegram that matches its files"
     try:
         if float(approval.get("expires_at") or 0) <= time.time():
@@ -6836,6 +6891,15 @@ def resume_reviews(coordinator, follow, waiting: Optional[set] = None, decided_o
     restart a tapped Regenerate was recorded and nothing acted on it (dev, 2026-10-23). Runs this process
     already waits on (`waiting`) are skipped; callers never sweep while a production worker is alive,
     since that worker may be the one waiting."""
+    if not decided_only:   # at startup: approvals recorded before the posting copy's digest (TG G1 F2), once
+        try:
+            from src.publishable import stamp_legacy_review_copies
+            migrated = stamp_legacy_review_copies(coordinator.db)
+            if migrated["stamped"] or migrated["held"]:
+                log.info("Posting copies recorded before their digest: %d proven and stamped, %d held for a resend.",
+                         len(migrated["stamped"]), len(migrated["held"]))
+        except Exception as e:  # noqa: BLE001 - never stops startup; an unstamped approval stays held, with its reason
+            log.warning("Could not check posting copies recorded before their digest: %s", e)
     query = ("SELECT r.run_id FROM runs r JOIN approvals a ON a.run_id = r.run_id WHERE r.status = 'pending_approval'"
              + (" AND a.decision NOT IN ('pending', 'timeout')" if decided_only else ""))
     try:
@@ -8058,8 +8122,9 @@ def main(argv=None) -> int:
             blocked = gate_problems(db, args.run_id) if decision == "approved" and appr.get("decision") == "pending" else []
             stale = cli_review_problem(db, args.run_id, appr) if decision == "approved" and not blocked else None
             if stale:
-                print(f"Refusing: {args.run_id} {stale}. The review stays open: resend it (`review send "
-                      f"{args.run_id}`), then decide on the current card.")
+                print(f"Refusing: {args.run_id} {stale}." + ("" if "review send" in stale else
+                      f" The review stays open: resend it (`review send {args.run_id}`), then decide on the current "
+                      "card."))
                 return 1
             if blocked:
                 # As on the card, which offers no Approve here: the review stays open for Edit, Regenerate or

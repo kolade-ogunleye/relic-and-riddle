@@ -210,6 +210,7 @@ def test_post_now_names_only_what_will_be_attempted(db, monkeypatch, shorts, con
         monkeypatch.setattr(cls, "configured", lambda self, on=name in configured: on)
     topic = db.list_all_topics()[0]["id"]
     db.create_run("pn", topic)
+    db.update_run("pn", "scheduled")   # booked: a run that is not cannot be posted here unless postable (TG G1 F8)
     text, buttons = posting_view.confirm_post_now(db, "pn")
     assert f"The Reel goes out now {expected}" in text
     assert ("YouTube" in text) == ("YouTube Short" in expected)

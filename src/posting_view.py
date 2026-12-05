@@ -654,17 +654,28 @@ def confirm_post_now(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
         what = (f"The Reel goes out now on {' and '.join(names)}"
                 + (", then as a YouTube Short" if "youtube-short" in targets else "")
                 + (f"; {' and '.join(then)}." if then else "."))
+    data, why = _post_now_data(db, run_id, run)
+    if data is None:   # nothing is offered (and no confirmation written) that could not post (TG G1 F8)
+        return (f"⚡ <b>Not offered for posting</b>\n{label}\n\n{html.escape(why)}", [no])
     return (f"⚡ <b>Post now?</b>\n{label}\n\n{what} This can't be undone.",
-            [[{"text": "✅ Yes, post it now", "callback_data": _post_now_data(db, run_id, run)}], no])
+            [[{"text": "✅ Yes, post it now", "callback_data": data}], no])
 
 
-def _post_now_data(db, run_id: str, run: dict) -> str:
-    """Post now of a booked Reel posts its booking; of a run not yet booked it promotes it, which takes a one-use
-    confirmation of the run as it is now (control.promotion_consent)."""
+def _post_now_data(db, run_id: str, run: dict) -> tuple[str | None, str]:
+    """(the Yes button's data, or None, why not). Post now of a booked Reel posts its booking; of a run not yet booked
+    it promotes it, which takes a one-use confirmation of the run as it is now (control.promotion_consent), written
+    only when the run can be posted (the live gate's reading, as Post for real)."""
     if run.get("status") == "scheduled":
-        return f"postnow:{db.run_key(run_id)}"
-    from .control import promotion_consent
-    return f"postnow:{db.run_key(run_id)}:{promotion_consent(db, run_id) or ''}"
+        return f"postnow:{db.run_key(run_id)}", ""
+    from .control import _promotion_problem, promotion_consent
+    if run.get("status") not in ("simulated", "approved"):
+        status = str(run.get("status") or "unknown").replace("_", " ")
+        return None, f"It is {status}; only a finished run can be posted."
+    why = _promotion_problem(run)
+    token = None if why else promotion_consent(db, run_id)
+    if not token:
+        return None, why or "Its files cannot be read, so it cannot be checked for posting."
+    return f"postnow:{db.run_key(run_id)}:{token}", ""
 
 
 def confirm_new_version(db, run_id: str) -> tuple[str, list[list[dict[str, str]]]]:

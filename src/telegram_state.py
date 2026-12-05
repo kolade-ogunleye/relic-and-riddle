@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import io
 import json
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -145,6 +146,11 @@ def reviewed_in_telegram(db, run_id) -> bool:
 CARD_GONE = "the record of the review card you approved is gone, so what posts cannot be checked against it"
 FILES_GONE = "the record of the files on the review card you approved is incomplete, so they cannot be checked"
 COPY_GONE = "the posting copy the review card showed is no longer recorded, so the post cannot be checked against it"
+COPY_ALTERED = "the posting copy recorded with the review card was altered after it was recorded"
+# An approval recorded before the check that fails it existed (the posting copy's digest, the Facebook carousel in the
+# fingerprint): its record is there, it only predates the proof (TG G1 F2). publishable.stamp_legacy_review_copies
+# stamps the copy's digest where the record proves the copy is the one approved; the rest are held with this.
+LEGACY_APPROVAL = "it was approved before this check existed; resend it to review"
 NOT_APPROVED = "its review in Telegram is not approved"
 
 
@@ -157,18 +163,21 @@ def publication_problem(db, run_id, *, require_approval: bool = False) -> str | 
     `review publish`, the auto-approve flag, on a run never delivered for review) is not bound."""
     approval = db.get_approval(run_id) or {}
     decision = approval.get("decision")
-    telegram = reviewed_in_telegram(db, run_id)
     if decision != "approved":
         # A manual action (the Short, the Facebook finishing, a retry) needs the approval itself; the scheduled
         # paths are reached only from an approval, and a decision undone meanwhile is theirs to handle.
-        if require_approval and (telegram or decision):
+        if require_approval and (reviewed_in_telegram(db, run_id) or decision):
             return NOT_APPROVED + (f" ({decision})" if decision else "")
         return None
     origin = str(approval.get("decided_by") or "").partition(":")[0]
-    mid = approval.get("telegram_message_id")
-    if mid is None:
+    if approval.get("telegram_message_id") is None:
         return CARD_GONE if origin == "telegram" else None
-    key = f"{run_id}:{mid}"
+    return approved_card_problem(db, run_id, approval) or copy_problem(db, run_id)
+
+
+def approved_card_problem(db, run_id, approval) -> str | None:
+    """Why the files on disk are not those on the card the run was approved on, or None (the copy aside)."""
+    key = f"{run_id}:{approval.get('telegram_message_id')}"
     shown, files = get(db, "review-card", key), get(db, "review-files", key)
     if not shown:
         return CARD_GONE
@@ -177,6 +186,8 @@ def publication_problem(db, run_id, *, require_approval: bool = False) -> str | 
     try:
         now = review_fingerprint(db, run_id)
         current = review_files(db, run_id)
+        if now != shown and review_fingerprint(db, run_id, legacy=True) == shown:
+            return LEGACY_APPROVAL   # bound before the Facebook carousel was: those slides were never proven
     except Exception as e:  # noqa: BLE001 - a reviewed file missing or unreadable: held, with the reason
         return f"a file of the review you approved can no longer be read ({e})"
     if now != shown:
@@ -184,13 +195,21 @@ def publication_problem(db, run_id, *, require_approval: bool = False) -> str | 
     changed = [name for name, digest in files.items() if current.get(name) != digest]
     if changed:
         return f"its {' and '.join(changed)} changed after you approved the review"
+    return None
+
+
+def copy_problem(db, run_id) -> str | None:
+    """Why the recorded posting copy is not provably the one the card showed, or None."""
     from .checkpoints import fingerprint
     from .publishable import REVIEW_COPY
     copy = get(db, REVIEW_COPY, run_id)
-    if (not isinstance(copy, dict) or copy.get("error") or not isinstance(copy.get("copy"), dict)
-            or copy.get("copy_digest") != fingerprint({k: v for k, v in copy.items()
-                                                       if k not in ("copy_digest", "release_digest")})):
+    if not isinstance(copy, dict) or copy.get("error") or not isinstance(copy.get("copy"), dict):
         return COPY_GONE
+    if "copy_digest" not in copy:
+        return LEGACY_APPROVAL
+    recorded = {k: v for k, v in copy.items() if k not in ("copy_digest", "release_digest")}
+    if copy["copy_digest"] != fingerprint(recorded):
+        return COPY_ALTERED
     return None
 
 
@@ -253,21 +272,61 @@ def proxy_matches(master: Path, proxy: Path, assets: dict | None = None) -> bool
         return False
 
 
-def review_video(run: dict) -> Path:
-    """The video a review sends: the review proxy when its recorded pair proves it was made from this master, else
-    the proxy made again from the master, else the master itself (never a proxy of another cut)."""
+TELEGRAM_VIDEO_LIMIT = 50 * 1024 * 1024   # a bot's upload limit: a larger master cannot be the review video
+
+
+class ReviewVideoUnavailable(ValueError):
+    """No review video can be delivered: the proxy could not be made and the master is over Telegram's limit."""
+
+
+_PROXY_LOCKS: dict[str, threading.Lock] = {}
+_PROXY_GUARD = threading.Lock()
+
+
+def proven_review_proxy(run: dict) -> Path | None:
+    """The review proxy when its recorded pair proves it was made from this master, else None (it must be made)."""
     master = Path(run["master_video_path"])
     proxy = master.parent / "review_proxy.mp4"
-    if proxy.is_file() and proxy_matches(master, proxy):
-        return proxy
-    try:
-        from .video_composer import VideoComposer
-        VideoComposer.make_review_proxy(master, proxy)
-        if proxy_matches(master, proxy):
+    return proxy if proxy.is_file() and proxy_matches(master, proxy) else None
+
+
+def review_video(run: dict, on_encode=None) -> Path:
+    """The video a review sends: the review proxy when its recorded pair proves it was made from this master, else
+    the proxy made again from the master, else the master itself (never a proxy of another cut). Making it again
+    (a review delivered before proxies were recorded) can take minutes: callers run this off the bot's polling and
+    navigation threads, and `on_encode()` is called first so the operator is told it is being prepared. One encode
+    per master at a time (a second resend waits for it). Raises ReviewVideoUnavailable when it cannot be made and the
+    master is over Telegram's upload limit: said, with a retry, never a silent non-delivery (TG G1 F6)."""
+    master = Path(run["master_video_path"])
+    proxy = master.parent / "review_proxy.mp4"
+    with _PROXY_GUARD:
+        lock = _PROXY_LOCKS.setdefault(str(master.resolve()), threading.Lock())
+    with lock:
+        if proxy.is_file() and proxy_matches(master, proxy):
             return proxy
-    except Exception:  # noqa: BLE001 - no encoder here: the master is sent, as it is the cut being reviewed
-        pass
-    return master
+        if on_encode is not None:
+            try:
+                on_encode()
+            except Exception:  # noqa: BLE001 - the notice is best effort; the video is still prepared
+                pass
+        try:
+            from .video_composer import VideoComposer
+            VideoComposer.make_review_proxy(master, proxy)
+            if proxy_matches(master, proxy):
+                return proxy
+            reason = "the remade copy did not match its master"
+        except Exception as e:  # noqa: BLE001 - no encoder here: the master is sent when Telegram takes it
+            reason = str(e).strip().splitlines()[-1][:200] if str(e).strip() else type(e).__name__
+        try:
+            size = master.stat().st_size
+        except OSError:
+            size = 0
+        if size > TELEGRAM_VIDEO_LIMIT:
+            raise ReviewVideoUnavailable(
+                f"its review video could not be prepared ({reason}), and the master ({size / 1048576:.0f} MB) is "
+                f"over Telegram's {TELEGRAM_VIDEO_LIMIT // 1048576} MB upload limit, so nothing was sent. Resend it "
+                "to try again; if it fails again, render the run again.")
+        return master
 
 
 def reviewed_upload(path: Path, expected: str):
@@ -280,8 +339,9 @@ def reviewed_upload(path: Path, expected: str):
     return stream
 
 
-def review_fingerprint(db, run_id, *, assets=None, run=None):
-    """Bind review to the recorded public copy and actual deliverable bytes."""
+def review_fingerprint(db, run_id, *, assets=None, run=None, legacy=False):
+    """Bind review to the recorded public copy and actual deliverable bytes. `legacy`: as cards were bound before the
+    Facebook carousel copy was (TG G1 S1-4), only to name an approval made before that check existed."""
     run = db.get_run(run_id) if run is None else run
     if not run or not run.get("master_video_path"):
         raise ValueError("This run has no review video")
@@ -304,7 +364,8 @@ def review_fingerprint(db, run_id, *, assets=None, run=None):
     else:
         # Both copies the publisher sends (publisher: Facebook takes carousel_fb/<the same name>), by relative path.
         paths.update((root / "carousel").glob("carousel_slide_*.jpg"))
-        paths.update((root / "carousel_fb").glob("carousel_slide_*.jpg"))
+        if not legacy:
+            paths.update((root / "carousel_fb").glob("carousel_slide_*.jpg"))
     for path in sorted(paths):
         if not path.is_file() or not path.resolve().is_relative_to(root):
             raise ValueError("A review artifact is missing or outside the run folder")

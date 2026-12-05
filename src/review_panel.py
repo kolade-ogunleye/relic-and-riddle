@@ -1316,6 +1316,9 @@ class ReviewPanel:
         from .improve import record_reason
         said = text if len(text) <= 60 else text[:59].rsplit(" ", 1)[0] + "…"
         if purpose == "edit":
+            if command_handler is None:   # nothing here can apply it: said, never consumed in silence (TG G1 F4)
+                self._toast_into(view, "Edit text works while the bot is running; your text was not applied.")
+                return True
             view.update(face="got", said=said, input=None, notice=None)
             self.draw(view=view)
 

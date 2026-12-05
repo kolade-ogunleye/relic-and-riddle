@@ -20,6 +20,7 @@ Topic-agnostic: the hashtag candidates come from the topic's own record (its has
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from collections.abc import Iterable
@@ -366,6 +367,47 @@ def save_record(db: Any, run_id: str, record: dict[str, Any], *, release=None, c
     posted = {k: v for k, v in record.items() if k not in ("copy_digest", "release_digest")}
     put(db, REVIEW_COPY, run_id, {**posted, "copy_digest": fingerprint(posted),
                                   "release_digest": fingerprint(release) if release else None}, conn=conn)
+
+
+LEGACY_COPY_MIGRATION = "migration:review-copy-digest"   # settings key: when the one-time stamping below ran
+
+
+def stamp_legacy_review_copies(db: Any) -> dict[str, list[str]]:
+    """One-time migration (TG G1 F2): posting copies recorded before save_record stamped their digest. A run approved
+    on such a card is stamped only where the record proves its copy is the one approved: the card the run was approved
+    on still matches every file and the payload on disk (the card's fingerprint binds the payload the copy was made
+    from), and the copy recomputed from that payload is the stored copy word for word (checked_review_copy). Any
+    other is left as it is, and publication_problem holds it with the true reason (telegram_state.LEGACY_APPROVAL).
+    Returns {"stamped": [...], "held": [...]}; runs once per database (the settings key records it)."""
+    from .telegram_state import approved_card_problem, get
+    out: dict[str, list[str]] = {"stamped": [], "held": []}
+    if not hasattr(db, "_conn") or db.get_setting(LEGACY_COPY_MIGRATION):
+        return out
+    try:
+        with db._conn() as conn:
+            keys = [r[0] for r in conn.execute("SELECT key FROM telegram_transport WHERE namespace=?", (REVIEW_COPY,))]
+    except sqlite3.OperationalError:   # no transport table: no card was ever sent
+        keys = []
+    for run_id in keys:
+        try:
+            record = get(db, REVIEW_COPY, run_id)
+        except ValueError:
+            continue
+        approval = db.get_approval(run_id) or {}
+        if (not isinstance(record, dict) or "copy_digest" in record or record.get("error")
+                or not isinstance(record.get("copy"), dict) or approval.get("decision") != "approved"
+                or approval.get("telegram_message_id") is None):
+            continue
+        run = db.get_run(run_id) or {}
+        proven = (approved_card_problem(db, run_id, approval) is None
+                  and not checked_review_copy(db, run, record).get("error"))
+        if proven:
+            save_record(db, run_id, record)   # release_digest None: the gate report at delivery cannot be proven
+            out["stamped"].append(run_id)
+        else:
+            out["held"].append(run_id)
+    db.set_setting(LEGACY_COPY_MIGRATION, json.dumps({"at": datetime.now(UTC).isoformat(), **out}))
+    return out
 
 
 def load_record(db: Any, run_id: str) -> dict[str, Any] | None:

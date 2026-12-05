@@ -87,6 +87,22 @@ production voices with ElevenLabs itself. Rules:
   run of the same topic made and passed. In Telegram: `/render fresh script`,
   `/render reuse 12`.
 
+## Release notes
+
+- **Telegram review safety (TG G1).** A post is now checked against the posting
+  copy its review card showed, by a digest recorded with that copy. At the first
+  start after the upgrade, a one-time migration stamps the digest on approvals
+  recorded before it existed, but only where the record proves the copy is the
+  one approved: the approved card still matches every file and the payload, and
+  the copy recomputed from that payload is the stored copy word for word. Any
+  other approved or booked run (and one whose Facebook carousel was never on its
+  card's proof) is held at posting with "it was approved before this check
+  existed; resend it to review". Resend it for review and approve it again. The
+  settings key `migration:review-copy-digest` records the runs stamped and held.
+- Resending a review made before the upgrade re-encodes its review video once (it
+  has no proxy record yet). This runs in the background while the bot stays
+  usable; a failure says so, with Resend for review.
+
 ## Recovery and rollback
 
 Before promotion, preserve the prior app artifact and take a verified backup.

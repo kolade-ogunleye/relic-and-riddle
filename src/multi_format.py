@@ -479,12 +479,20 @@ def story_title_rebreak(rows: list, l1: str, l2: str, font, width: float, d) -> 
     re-break (line_policy.lone_last_rebreak, lander ruling R3: no more rows, no higher line rule broken, the evenest),
     each word keeping its field's colour (field_runs: the payoff gold, its opening function words bone). `rows`:
     title_plan's (name, y, run, font, fill, dx) rows of the two fields. Returns (rows with y the drawn line's index,
-    record) or None where no lone last row stands or no legal re-break exists (the stacked form stays)."""
+    record) or None where no lone last row stands or no legal re-break exists (the stacked form stays).
+    Review round 2 (Odessa A HIDDEN LABYRINTH / CARVED / UNDERGROUND): only a stacked plan that already fits (at most
+    STORY_TITLE_LINES rows, each within `width`) is re-broken, into the same number of rows, so the re-break never
+    changes which size or measure the ladder takes; and only where the lone last row is the SHORT one (its ink under
+    the row above's), as R3 ("a single short word") and the panel instrument read it."""
     from . import line_policy
     ys = sorted({r[1] for r in rows})
     drawn = [" ".join(r[2] for r in sorted((r for r in rows if r[1] == y), key=lambda r: r[5])) for y in ys]
+    ink = [d.textlength(t, font=font) for t in drawn]
+    if (len(drawn) < 2 or len(drawn) > STORY_TITLE_LINES or max(ink) > width
+            or len(drawn[-1].split()) != 1 or ink[-1] >= ink[-2]):
+        return None
     again = line_policy.lone_last_rebreak(drawn, lambda t: d.textlength(t, font=font), width)
-    if again is None:
+    if again is None or len(again) != len(drawn):
         return None
     words = []   # (word, gold, field name) in reading order, each field coloured as field_rows draws it
     for name, text, gold in (("title_1", l1, False), ("title_2", l2, True)):
@@ -2193,6 +2201,7 @@ class MultiFormatGenerator:
         t_rows, t_height = title_plan(size, wrap, fig_from)
         s1 = s2 = False
         if not fits((t_rows, t_height)):   # even the floor does not fit: one line each, whole or refused (QF-23)
+            title_rebreak.clear()   # drawn one line a field: no re-break stands on the record
             l1, font_t, s1 = fit_line(d, l1, brand.DISPLAY_FONT, t_min, title_w[0], t_min, role='display_xl')
             l2, _, s2 = fit_line(d, l2, brand.DISPLAY_FONT, t_min, title_w[0], t_min, role='display_xl')
             hero = None

@@ -93,9 +93,109 @@ def test_s7_titles_with_a_legal_form_pass():
     assert dc.chapter_fit_problems(RICHAT_ACTS[:3] + ["Archaeological Evidence", RICHAT_ACTS[4]]) == []
 
 
-def test_s7_deep_dive_retry_asks_for_the_retitle():
-    import inspect
+class _Stop(Exception):
+    pass
+
+
+GOOD_ACTS = RICHAT_ACTS[:3] + ["Archaeological Evidence", RICHAT_ACTS[4]]
+
+
+def _deep_dive(db, tmp_path, monkeypatch, drafts):
+    """main.produce_deep_dive's draft loop with the writer, verifier and cover stubbed (no LLM, no network). `drafts`:
+    (passed, act titles) per draft. Returns (feedback per draft, the verified package written or None, result):
+    result "STOP" when the run went on past the loop (it reached the next cover call), else "FAILED"."""
+    import json
 
     import main
-    src = inspect.getsource(main)
-    assert "chapter_fit_problems([a.act_title for a in deep_dive_pkg.acts])" in src
+    from src import cover_fit
+    monkeypatch.setattr("src.config.VIDEO_FORMATS", ["reel", "documentary"])
+    feedbacks, state, it = [], {"passed": 0, "cover": 0}, iter(drafts)
+
+    class Act:
+        def __init__(self, t):
+            self.act_title, self.narration_text = t, "x."
+
+    class Visuals:
+        def get_scene_sequence(self, topic):
+            return []
+
+        def hero_image(self, media):
+            return None
+
+    class Writer:
+        def generate_deep_dive(self, topic, feedback=""):
+            feedbacks.append(feedback)
+            ok, titles = next(it)
+            state["cur"] = ok
+            def dump(self, **_k):
+                return json.dumps([a.act_title for a in self.acts])
+            return type("Pkg", (), {"full_narration": "x", "acts": [Act(t) for t in titles], "title": "T",
+                                    "model_dump_json": dump})()
+
+        def verify_deep_dive_act_by_act(self, pkg, topic):
+            if state["cur"]:
+                state["passed"] += 1
+                return True, []
+            return False, ["'X.' (Act 1; untraced)"]
+
+    def cover(title, payload=None, hero=None):
+        state["cover"] += 1
+        if state["cover"] > state["passed"]:
+            state["went_on"] = True   # the first cover call after the draft loop: the run went on
+            raise _Stop
+        return {}
+    coordinator = object.__new__(main.PipelineCoordinator)
+    coordinator.db = db
+    coordinator.visual_engine, coordinator.script_engine = Visuals(), Writer()
+    monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(main, "documentary_cover", cover)
+    monkeypatch.setattr(main, "signed_youtube_headline", lambda h, thumb, ctx, hero, sheet: (thumb, []))
+    monkeypatch.setattr(cover_fit, "fit_problems", lambda *a, **k: [])
+    monkeypatch.setattr(cover_fit, "youtube_chain_problems", lambda *a, **k: [])
+    try:
+        coordinator.produce_deep_dive({"id": "01_topic", "title": "Topic 1"}, dry_run=True)
+    except _Stop:
+        pass
+    result = "STOP" if state.get("went_on") else "FAILED"
+    written = sorted(tmp_path.rglob("verified_deep_dive.json"))
+    return feedbacks, (json.loads(written[0].read_text(encoding="utf-8")) if written else None), result
+
+
+def test_s7_a_last_resort_chapter_is_retitled_and_the_clean_draft_kept(db, tmp_path, monkeypatch):
+    fb, kept, result = _deep_dive(db, tmp_path, monkeypatch, [(True, RICHAT_ACTS), (True, GOOD_ACTS)])
+    assert len(fb) == 2 and fb[0] == "" and "Chapter fit: chapter 4" in fb[1]
+    assert result == "STOP" and kept == GOOD_ACTS
+
+
+def test_s7_the_retitle_is_bounded_at_three_drafts(db, tmp_path, monkeypatch):
+    fb, kept, result = _deep_dive(db, tmp_path, monkeypatch, [(True, RICHAT_ACTS)] * 3 + [(True, GOOD_ACTS)])
+    assert len(fb) == 3 and result == "STOP" and kept == RICHAT_ACTS   # the third draws its recorded last resort
+
+
+def test_s7_a_verified_draft_is_never_lost_to_a_chapter_retitle(db, tmp_path, monkeypatch):
+    # draft 1 passes with only a chapter last resort; the retitled drafts 2 and 3 fail the fact check: the run goes
+    # on with draft 1 (on d48ff78d it failed "Deep-dive fact verification failed")
+    fb, kept, result = _deep_dive(db, tmp_path, monkeypatch, [(True, RICHAT_ACTS), (False, GOOD_ACTS),
+                                                              (False, GOOD_ACTS)])
+    assert len(fb) == 3
+    assert result == "STOP" and kept == RICHAT_ACTS
+
+
+# review round 2: the real Odessa Story (run 1792970549, verified_script.json story_slides), hook frame
+ODESSA = [{"kicker": "SUBTERRANEAN ODESSA", "line1": "A HIDDEN LABYRINTH", "line2": "CARVED UNDERGROUND",
+           "body": "Beneath Odesa lies an extensive and complicated labyrinth of subterranean tunnels."},
+          {"kicker": "WARTIME SHELTER", "line1": "BOMBING DEFENSE", "line2": "SUBTERRANEAN HAVEN",
+           "body": "The catacombs served as a natural underground shelter for civilians escaping aerial bombing."},
+          {"kicker": "UNDERGROUND FRONT", "line1": "PARTISAN WARFARE", "line2": "TACTICAL CHOICES",
+           "body": "Soviet partisan fighters waged combat operations while hiding inside the subterranean network."}]
+
+
+def test_s2_a_long_last_row_and_an_unfitting_stack_are_never_rebroken(tmp_path):
+    from src import multi_format
+    photo = tmp_path / "p.jpg"
+    Image.new("RGB", (1620, 2880), (120, 112, 100)).save(photo, quality=90)
+    px = multi_format.story_title_px(ODESSA, poll={})
+    lay = multi_format.MultiFormatGenerator()._render_story_frame(photo, ODESSA[0], 0, 3, {}, title_px=px)[1]
+    title = next(b for b in lay.meta["line_records"] if b["role"] == "title")
+    assert title["lines"] == ["A HIDDEN LABYRINTH", "CARVED", "UNDERGROUND"]
+    assert "title_rebreak" not in lay.meta

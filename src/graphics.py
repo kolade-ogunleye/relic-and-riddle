@@ -13241,8 +13241,11 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         # lane A cycle 1: centred over the subject, its ink kept right of the ruler's tick column
         lab_cx = max((shaft[0] + shaft[1]) / 2, rule_x + 16 + tracked_width(blk_text, f_subj, 2) / 2)
         lab_cx = min(lab_cx, label_x1 - tracked_width(blk_text, f_subj, 2) / 2)
-        plates.append(("block_label", quantity_plate(ground, (lab_cx, base_y - blk_h - 16),
-                                                     blk_text, f_subj, "ms", track=2)))
+        if not compact or _lead_values(blk_text) != _lead_values(figure):
+            # lander ruling (round 5): never two copies of one figure on the compact drawing; the block's figure
+            # repeats the heading's there (Aswan: ABOUT 138 FEET under ABOUT 138 FEET LONG), so the heading states it
+            plates.append(("block_label", quantity_plate(ground, (lab_cx, base_y - blk_h - 16),
+                                                         blk_text, f_subj, "ms", track=2)))
         labelled.add("subject")
         # and the landmark's figure at its top, on a hairline tick (round 3), with its referent note ("GROUND TO TORCH
         # TIP", what the figure measures) as ONE block (referent_block; lander, cycle 2): the text face (BC-3) at its

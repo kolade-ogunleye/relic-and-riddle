@@ -41,5 +41,8 @@ def test_nothing_is_drawn_just_above_the_line_of_meaning(fact, tmp_path) -> None
 @pytest.mark.skipif(not FFMPEG, reason="FFmpeg renders the clip")
 def test_the_height_block_carries_its_hedged_figure(tmp_path) -> None:
     record, _ = _render(HEIGHT, tmp_path)
-    label = next(e for e in record["elements"] if e["name"] == "block_label")
-    assert label["text"] == "ABOUT 105 FT" and label["drawn"] >= 4.5
+    # lander ruling (FX-MOTION round 5): never two copies of one figure on the 9:16 Reel's compact drawing: the
+    # heading states the hedged figure and the block carries none
+    head = next(e for e in record["elements"] if e["name"] == "figure")
+    assert head["text"].startswith("ABOUT 105 FT") and head["drawn"] >= 4.5
+    assert not any(e["name"] == "block_label" for e in record["elements"])

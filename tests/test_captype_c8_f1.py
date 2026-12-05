@@ -92,7 +92,8 @@ def test_f1_the_landmark_figure_steps_down_before_the_comparison_is_withheld(tmp
     # FX-MOTION round 4 (lander ruling) / FX-INTEG R4-1: the Reel's compact drawing names its landmark with its figure
     # on the drawing (no line of meaning): "Mount Rushmore head" and "60 feet" are still found there
     assert any("MOUNT RUSHMORE HEAD" in t.upper() for t in texts), texts
-    assert texts.count("60 FEET") >= 2, texts   # the subject's block label and the landmark's figure
+    # the landmark's figure (the block's own "60 FEET" repeated the heading's and is not drawn twice: round 5 ruling)
+    assert "60 FEET" in texts and "60 FEET TALL" in texts, texts
 
 
 def test_f1_the_carousel_drawing_takes_the_form(tmp_path, poster):

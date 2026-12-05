@@ -40,10 +40,32 @@ BLOCKED_NEXT = ("Trying again won't change this. Make a new version (it comes to
                 "the booking. Its slot is free for other episodes.")
 
 
+def legacy_new_version(db, run_id: str) -> bool:
+    """Whether ♻️ Make a new version is the remedy for a run that is not booked: held only because it was approved
+    before the review proof existed (telegram_state.LEGACY_APPROVAL), finished (simulated or approved), with no
+    booking and nothing of its Reel live (TG G1 round 3c). main.prepare_new_version accepts exactly these."""
+    from .telegram_state import LEGACY_APPROVAL, publication_problem
+    run = db.get_run(run_id) or {}
+    if run.get("status") not in ("simulated", "approved"):
+        return False
+    if db.list_scheduled_posts(("pending", "waiting", "blocked", "posting"), run_id=run_id):
+        return False
+    if any(p.get("status") in ("published", "unknown") for p in db.list_publications(run_id)):
+        return False
+    try:
+        return publication_problem(db, run_id) == LEGACY_APPROVAL
+    except Exception:  # noqa: BLE001 - its proof cannot be read: no remedy is offered on a guess
+        return False
+
+
+def new_version_button(db, run_id: str) -> dict[str, str]:
+    return {"text": "♻️ Make a new version", "callback_data": f"newversionask:{db.run_key(run_id)}"}
+
+
 def blocked_buttons(db, post: dict[str, Any]) -> list[list[dict[str, str]]]:
     """What can work on a blocked booking: a new version (it asks first), cancelling it (asks first), the details."""
     key = db.run_key(post["run_id"])
-    return [[{"text": "♻️ Make a new version", "callback_data": f"newversionask:{key}"}],
+    return [[new_version_button(db, post["run_id"])],
             [{"text": "⏹ Cancel booking", "callback_data": f"cancelask:{post['id']}"},
              {"text": "📋 Details", "callback_data": f"cpost:{key}"}]]
 
@@ -656,6 +678,11 @@ def confirm_post_now(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                 + (f"; {' and '.join(then)}." if then else "."))
     data, why = _post_now_data(db, run_id, run)
     if data is None:   # nothing is offered (and no confirmation written) that could not post (TG G1 F8)
+        if legacy_new_version(db, run_id):   # what works for it, named and on this screen (TG G1 round 3c)
+            from .telegram_state import NEW_VERSION_ADVICE
+            advice = html.escape(NEW_VERSION_ADVICE)
+            return (f"⚡ <b>Not offered for posting</b>\n{label}\n\n{html.escape(why)} {advice}",
+                    [[new_version_button(db, run_id)], no])
         return (f"⚡ <b>Not offered for posting</b>\n{label}\n\n{html.escape(why)}", [no])
     return (f"⚡ <b>Post now?</b>\n{label}\n\n{what} This can't be undone.",
             [[{"text": "✅ Yes, post it now", "callback_data": data}], no])
@@ -671,7 +698,7 @@ def _post_now_data(db, run_id: str, run: dict) -> tuple[str | None, str]:
     if run.get("status") not in ("simulated", "approved"):
         status = str(run.get("status") or "unknown").replace("_", " ")
         return None, f"It is {status}; only a finished run can be posted."
-    why = _promotion_problem(run)
+    why = _promotion_problem(run, db)
     token = None if why else promotion_consent(db, run_id)
     if not token:
         return None, why or "Its files cannot be read, so it cannot be checked for posting."
@@ -681,8 +708,12 @@ def _post_now_data(db, run_id: str, run: dict) -> tuple[str | None, str]:
 def confirm_new_version(db, run_id: str) -> tuple[str, list[list[dict[str, str]]]]:
     """♻️ Make a new version of an episode whose booking was blocked: it asks first (QF-110)."""
     label = html.escape(db.run_label(run_id))
-    text = (f"♻️ <b>Make a new version?</b>\n{label}\n\nIts bookings are cancelled and a new version is made from "
-            "this one, reusing what it can; it comes to you for review, and is booked again only once you approve it.")
+    booked = bool(db.list_scheduled_posts(("pending", "waiting", "blocked"), run_id=run_id))
+    text = (f"♻️ <b>Make a new version?</b>\n{label}\n\n"
+            + ("Its bookings are cancelled and a new version is made from " if booked else
+               "A new version is made from ")   # a run held before its booking (TG G1 round 3c)
+            + "this one, reusing what it can; it comes to you for review, and is booked again only once you approve "
+              "it.")
     return (text,
             [[{"text": "✅ Yes, make it", "callback_data": f"newversion:{db.run_key(run_id)}"}],
              [{"text": "✖ Not now", "callback_data": f"cpost:{db.run_key(run_id)}"}]])

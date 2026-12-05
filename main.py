@@ -2132,7 +2132,9 @@ class PipelineCoordinator:
                 + ("\n\n" + BLOCKED_NEXT if isinstance(exc, ReleaseBlocked) else ""))
 
     def prepare_new_version(self, run_id: str) -> str | None:
-        """For "Make a new version" on a blocked booking (QF-110): its bookings are cancelled and the run is sent
+        """For "Make a new version" on a blocked booking (QF-110), or on a finished run that is not booked and is held
+        only because it was approved before the review proof existed (posting_view.legacy_new_version, TG G1 round
+        3c): its bookings are cancelled and the run is sent
         back for a new version (status regenerate: Re-render makes it from this one, reusing what was paid for, and
         it comes to review). Returns why not, or None. Every refusal comes before anything is changed: never for a
         run whose Reel may be live (being uploaded, posted, or its outcome unknown: It posted / It didn't post
@@ -2140,7 +2142,9 @@ class PipelineCoordinator:
         run = self.db.get_run(run_id) or {}
         posts = self.db.list_scheduled_posts(("pending", "waiting", "blocked"), run_id=run_id)
         blocked = [p for p in posts if p["kind"] == "reel" and p["status"] == "blocked"]
-        if not blocked:
+        from src.posting_view import legacy_new_version
+        held_unbooked = not blocked and legacy_new_version(self.db, run_id)   # TG G1 round 3c
+        if not blocked and not held_unbooked:
             return "That episode has no blocked booking."
         if run.get("status") not in ("scheduled", "approved", "simulated") or any(
                 x.get("status") in ("published", "unknown") for x in self.db.list_publications(run_id)):
@@ -2153,11 +2157,13 @@ class PipelineCoordinator:
                     "made: check the platforms first.")
         self.db.set_setting(PROMOTED_PREFIX + run_id, "")
         # The reason the regeneration acts on, recorded now, so it never waits for a reason chip that is not coming
-        reasons = (blocked[0].get("detail") or {}).get("reasons") or []
+        reasons = ((blocked[0].get("detail") or {}).get("reasons") or [] if blocked
+                   else ["Approved before the review proof existed; made again for a fresh review"])
         facts = any(str(r).startswith("Fact check") for r in reasons)
         self.db.set_setting(f"decision_reason:{run_id}", json.dumps({
             "reason": "facts" if facts else "other", "decision": "regenerate",
-            "text": "" if facts else "Blocked at its posting slot: " + "; ".join(map(str, reasons))[:500]}))
+            "text": "" if facts else ("Blocked at its posting slot: " if blocked else "Held before posting: ")
+            + "; ".join(map(str, reasons))[:500]}))
         self.db.update_run(run_id, "regenerate")
         return None
 
@@ -2392,7 +2398,7 @@ class PipelineCoordinator:
             return f"💬 The run's caption file ({html.escape(srt.name)}) is no longer kept."
         broken = self._binding_problem(run_id, require_approval=True)
         if broken:   # QF-114: only the review you approved goes up
-            return f"💬 Captions not added: {html.escape(broken)}."
+            return f"💬 Captions not added: {_held_words(broken, live=True)}"
         try:
             res = FacebookPageReelsPublisher().upload_captions(video_id, srt)
         except NotConfigured:
@@ -2444,7 +2450,7 @@ class PipelineCoordinator:
             return f"🖼 The run's cover ({html.escape(cover.name)}) is no longer kept."
         broken = self._binding_problem(run_id, require_approval=True)
         if broken:   # QF-114: only the review you approved goes up
-            return f"🖼 Cover not set: {html.escape(broken)}."
+            return f"🖼 Cover not set: {_held_words(broken, live=True)}"
         try:
             res = FacebookPageReelsPublisher().set_cover(video_id, cover)
         except NotConfigured:
@@ -2485,7 +2491,7 @@ class PipelineCoordinator:
             return f"▶️ The run's cover ({html.escape(cover.name)}) is no longer kept."
         broken = self._binding_problem(run_id, require_approval=True)
         if broken:   # QF-114: only the review you approved goes up
-            return f"▶️ Thumbnail not set: {html.escape(broken)}."
+            return f"▶️ Thumbnail not set: {_held_words(broken, live=True)}"
         res = UploadPostPublisher().set_youtube_thumbnail(video_id, cover)
         self.db.record_publication(run["topic_id"], run_id, "youtube:thumbnail", "published" if res.get("set") else "failed",
                                    {k: v for k, v in res.items() if k != "thumbnails"})
@@ -2527,7 +2533,7 @@ class PipelineCoordinator:
             return "▶️ YouTube Shorts are turned off (YOUTUBE_SHORTS)."
         broken = self._binding_problem(run_id, require_approval=True)
         if broken:   # QF-114: the Short uploads the master you approved, or nothing
-            return f"▶️ Not posted: {html.escape(broken)}."
+            return f"▶️ Not posted: {_held_words(broken, live=True)}"
         envelope = self.publisher.build_envelope(run_id, Path(run["master_video_path"]), Path(run["thumbnail_cover_path"]),
                                                  Path(run["thumbnail_grid_path"]), run["script_payload"])
         short = self.publisher.publish_short(envelope, dry_run=False)   # behind the voice licence gate (QF-127)
@@ -2610,7 +2616,7 @@ class PipelineCoordinator:
         try:
             require_release(run, dry_run=False)
         except ValueError as e:
-            return f"🚀 Not posted: {html.escape(str(e))}"
+            return f"🚀 Not posted: {html.escape(_unprefixed(e))}"
         self.db.set_setting(PROMOTED_PREFIX + run_id, datetime.now(timezone.utc).isoformat())
         label = html.escape(self.db.run_label(run_id))
         try:
@@ -2622,7 +2628,7 @@ class PipelineCoordinator:
             res = self.publish_run(run_id, dry_run=False, previous_status="published" if run.get("times_published") else "queued")
         except ValueError as e:
             self.db.set_setting(PROMOTED_PREFIX + run_id, "")
-            return f"🚀 Not posted: {html.escape(str(e))}"
+            return f"🚀 Not posted: {html.escape(_unprefixed(e))}"
         if res.get("status") == "published":
             followers = []
             if POST_SCHEDULING and run.get("content_format") != "deep_dive" and run.get("master_video_path"):
@@ -4899,14 +4905,13 @@ class PipelineCoordinator:
             return "failed"
         broken = self._binding_problem(post["run_id"])
         if broken:   # QF-114: only the review you approved posts; a retry would find the same change
-            from src.telegram_state import NAMES_ITS_ACTION
             if not _write_booking(self.db, post["id"], "failed", expect=post.get("status"),   # QF-69: compare-and-set
                                   detail={"error": f"not the review you approved: {broken}", "binding": True}):
                 return "failed"   # cancelled (or changed) since this pass read it: nothing written or said
             name = {"story": "Stories", "carousel": "Carousel"}.get(kind, kind)
+            generic = " Nothing was posted. Make a new version: it comes to you for review first."
             _notice(self, f"❌ <b>{name} not posted</b> for {html.escape(self.db.run_label(post['run_id']))}: "
-                    f"{html.escape(broken)}. Nothing was posted."
-                    + ("" if broken in NAMES_ITS_ACTION else " Make a new version: it comes to you for review first."),
+                    + _held_words(broken, live=True, generic=generic),
                     section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True,
                     buttons=[[{"text": "📋 Details", "callback_data": f"cpost:{self.db.run_key(post['run_id'])}"}]])
             return "failed"
@@ -6987,6 +6992,21 @@ def new_version(coordinator: "PipelineCoordinator", run_id: str, rerender, busy=
         return "♻️ A run is in progress; make the new version when it has finished (nothing was changed)."
     refusal = coordinator.prepare_new_version(run_id)
     return f"♻️ {html.escape(refusal)}" if refusal else rerender(run_id)
+
+
+def _unprefixed(error: Exception) -> str:
+    """An error's words without its own "Not posted: " (the reply already says it: TG G1 round 3c)."""
+    return re.sub(r"^\s*Not posted:\s*", "", str(error))
+
+
+def _held_words(broken: str, live: bool = False, generic: str = "") -> str:
+    """A held step's reason in HTML, with advice that names only what works on that screen (TG G1 round 3c): an
+    approval from before the proof existed gets, where its Reel is live, the plain reason it is not done here; any
+    other reason keeps the surface's `generic` advice."""
+    from src.telegram_state import LIVE_REEL_ADVICE, NAMES_ITS_ACTION
+    if broken in NAMES_ITS_ACTION:
+        return f"{html.escape(broken)}." + (f" {html.escape(LIVE_REEL_ADVICE)}" if live else "")
+    return f"{html.escape(broken)}." + generic
 
 
 def _error_words(error: Exception) -> str:

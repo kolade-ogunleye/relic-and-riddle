@@ -1607,7 +1607,7 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
             problems = release_problems(report, dry_run=True, surface=FAILED)   # this screen offers no remedy (UI-01h)
             lines.append("• release gate: passed" if not problems else "• release gate: " + e("; ".join(problems[:3])))
         lines.append(f"• audience: {e(audience)}" if audience else "• audience: no numbers yet (collected after publishing)")
-        if _postable(r):
+        if _postable(r, db):
             # Not where its own release gate line failed: the page would contradict itself (QF-154 review, S3-2);
             # the same check as Reviews, the dashboard and Needs you (QF-155).
             # A finished dry run past the post-candidate window leaves Reviews; it is posted from here (QF-154).
@@ -1712,7 +1712,7 @@ def post_candidates(db: PipelineDatabase, hours: int = POST_CANDIDATE_HOURS, lim
     Newest by when they finished: a run re-rendered in place keeps its old created_at, and stopping at the first
     older row (the runs come in created_at order) hid it from Reviews and the dashboard (QF-154 review, S2-2)."""
     since = (datetime.now(UTC) - timedelta(hours=hours)).isoformat()
-    recent = [r for r in db.list_recent_runs(limit=80) if _stamp(r) >= since and _postable(r)]
+    recent = [r for r in db.list_recent_runs(limit=80) if _stamp(r) >= since and _postable(r, db)]
     return sorted(recent, key=_stamp, reverse=True)[:limit]
 
 
@@ -1744,10 +1744,12 @@ def _held_by_release_gate(r: dict[str, Any]) -> bool:
     return bool(_gate_problems(r))
 
 
-def _promotion_problem(r: dict[str, Any]) -> str | None:
+def _promotion_problem(r: dict[str, Any], db: PipelineDatabase | None = None) -> str | None:
     """Why Post for real is not offered for this run, or None: read as the live gate reads it, from the master's
     own folder: the master must be there, with its validated release report beside it, and no check that holds a
-    live post (needs_review included). A missing, unreadable or malformed report is never read as "no blockers"."""
+    live post (needs_review included). A missing, unreadable or malformed report is never read as "no blockers".
+    With `db`, the run must also be the review you approved (telegram_state.publication_problem, the publishers'
+    own check): a held run is never offered Post for real (TG G1 round 3c)."""
     from .hold_advice import FAILED
     from .release import release_problems
     from .review_evidence import read_gate
@@ -1758,15 +1760,25 @@ def _promotion_problem(r: dict[str, Any]) -> str | None:
     if report is None:
         return "Its release report is missing or cannot be read, so it cannot be checked for posting."
     problems = release_problems(report, dry_run=False, surface=FAILED)
-    return f"The release gate held this run: {'; '.join(problems[:3])}" if problems else None
+    if problems:
+        return f"The release gate held this run: {'; '.join(problems[:3])}"
+    if db is not None and r.get("run_id"):
+        from .telegram_state import publication_problem
+        try:
+            broken = publication_problem(db, r["run_id"])
+        except Exception:  # noqa: BLE001 - its proof cannot be read: never offered
+            broken = "the record of the review you approved cannot be read"
+        if broken:
+            return f"It is held: {broken}."
+    return None
 
 
-def _postable(r: dict[str, Any]) -> bool:
+def _postable(r: dict[str, Any], db: PipelineDatabase | None = None) -> bool:
     """Whether Post for real? is offered for this run: a finished dry run (simulated) that the live gate's reading of
     its own master and report does not hold (_promotion_problem). One check for Reviews, the dashboard, Needs you,
     History, the Pin and the confirmation itself, so no surface offers what another withholds (QF-155; TG G1
     review). promote_run still runs the live gate itself."""
-    return bool(r.get("status") == "simulated" and not _promotion_problem(r))
+    return bool(r.get("status") == "simulated" and not _promotion_problem(r, db))
 
 
 PROMOTE_CONSENT = "promote-consent"   # telegram_state namespace: one Post for real confirmation, used once
@@ -1904,15 +1916,15 @@ def reviews_pointers(
     if earlier:
         # "finished", not "earlier": a dry run of the last two days is listed here too when Reviews lists reviews
         # instead, or when its release gate held it (QF-155)
-        n, held = len(earlier), sum(1 for r in earlier if not _postable(r))
+        n, held = len(earlier), sum(1 for r in earlier if not _postable(r, db))
         where = ("Post for real is on each one's page" if not held else
                  f"Post for real is on each one's page, except the {held} held by the release gate" if held < n else
                  "the release gate held " + ("it: its page says why" if n == 1 else "them: their pages say why"))
         lines += ["", f"{n} finished dry run{'s' if n != 1 else ''} · in 📚 History",
                   f"<i>Not listed here as post candidates; {where}.</i>"]
-        lines += _capped(db, earlier, held=lambda r: not _postable(r))   # "· held" on each held one (QF-156)
+        lines += _capped(db, earlier, held=lambda r: not _postable(r, db))   # "· held" on each held one (QF-156)
         newest = earlier[0]
-        buttons.append([{"text": ("🚀" if _postable(newest) else "📄") + " Newest dry run",
+        buttons.append([{"text": ("🚀" if _postable(newest, db) else "📄") + " Newest dry run",
                          "callback_data": f"chist:{db.run_key(newest['run_id'])}"}])
     return lines, buttons
 
@@ -3483,15 +3495,21 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return "🚀 Unknown run. Use the Run ID from its card or receipt."
             if run.get("status") not in ("simulated", "approved"):
                 return f"🚀 {html.escape(db.run_label(run_id))} is {html.escape(run['status'].replace('_', ' '))}; only a finished dry run (simulated) can be posted."
-            why = _promotion_problem(run)
+            why = _promotion_problem(run, db)
             token = None if why else promotion_consent(db, run_id)
             if why or not token:
                 # A typed /post or an old chat button: not offered where no list or page offers it (QF-156), read as
                 # the live gate reads it (_promotion_problem). promote_run's live gate stays the last guard.
                 why = why or "Its files cannot be read, so it cannot be checked for posting."
                 label = html.escape(db.run_label(run_id))
-                return (f"🚀 <b>Not offered for posting</b>\n\n{label}\n\n{html.escape(why)}",
-                        [[{"text": "📄 Details", "callback_data": f"chist:{db.run_key(run_id)}"}], [HOME]])
+                details = [{"text": "📄 Details", "callback_data": f"chist:{db.run_key(run_id)}"}]
+                from .posting_view import legacy_new_version, new_version_button
+                if legacy_new_version(db, run_id):   # what works for it, named and on this screen (TG G1 round 3c)
+                    from .telegram_state import NEW_VERSION_ADVICE
+                    return (f"🚀 <b>Not offered for posting</b>\n\n{label}\n\n{html.escape(why)} "
+                            f"{html.escape(NEW_VERSION_ADVICE)}",
+                            [[new_version_button(db, run_id)], details, [HOME]])
+                return (f"🚀 <b>Not offered for posting</b>\n\n{label}\n\n{html.escape(why)}", [details, [HOME]])
             from . import config as app_config
             where = "booked into the next free posting slot (Stories after it, the carousel in its next slot)" if app_config.POST_SCHEDULING else "posted now"
             # One confirmation, used once, for this run as it is now (its approval, bytes and plan), for 5 minutes
@@ -3601,7 +3619,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 # only with the confirmation issued for this run as it is now, used once (TG G1 review, QF-163)
                 stale = consume_promotion_consent(db, run_id, token)
                 if stale:
-                    again = _postable(db.get_run(run_id) or {})   # offered again only where it can post
+                    again = _postable(db.get_run(run_id) or {}, db)   # offered again only where it can post
                     return (f"🚀 Not posted. {stale}" + (" Open Post for real again to confirm it as it is now."
                                                         if again else ""),
                             ([[{"text": "🚀 Post for real?", "callback_data": f"postreal:{db.run_key(run_id)}"}]]

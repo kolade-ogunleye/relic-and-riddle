@@ -150,11 +150,14 @@ COPY_ALTERED = "the posting copy recorded with the review card was altered after
 # An approval recorded before the check that fails it existed (the posting copy's digest, the Facebook carousel in the
 # fingerprint): its record is there, it only predates the proof (TG G1 F2). publishable.stamp_legacy_review_copies
 # stamps the copy's digest where the record proves the copy is the one approved; the rest are held with this.
-# It names what works on an approved run (a resend refuses one): the held booking's ♻️ Make a new version, or the
-# approval's Undo while it is offered (lander ruling, TG G1 round 3b)
-LEGACY_APPROVAL = ("it was approved before this check existed: tap ♻️ Make a new version (or Undo while it is still "
-                   "offered)")
-NAMES_ITS_ACTION = (LEGACY_APPROVAL,)   # reasons that already say what to do: no generic advice is added to them
+# The reason alone: what works depends on where it is shown (TG G1 round 3c), so each surface adds advice naming
+# only a button on its own screen (held_advice)
+LEGACY_APPROVAL = "it was approved before this check existed"
+NAMES_ITS_ACTION = (LEGACY_APPROVAL,)   # reasons whose advice is the surface's own: no generic advice is added to them
+# What each surface says after LEGACY_APPROVAL; each names only a button on that screen, or none
+LIVE_REEL_ADVICE = ("Its Reel is already live, so this cannot be checked against the review you approved and is not "
+                    "done here: do it on the platform, or leave it.")
+NEW_VERSION_ADVICE = "Tap ♻️ Make a new version: it comes to you for review first."
 NOT_APPROVED = "its review in Telegram is not approved"
 
 

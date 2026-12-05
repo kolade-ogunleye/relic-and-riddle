@@ -119,8 +119,8 @@ def test_f2_a_pre_deploy_card_without_the_facebook_carousel_is_held_as_pre_deplo
 
 
 def test_f2_a_held_pre_deploy_booking_names_the_button_that_works_on_its_screen(chat, monkeypatch):
-    """Round 3b: the reason names ♻️ Make a new version (a resend refuses an approved run), and that button is on the
-    blocked booking's notice and on its episode screen."""
+    """Round 3b/3c: the blocked Reel booking's notice and episode screen advise ♻️ Make a new version, which is on
+    both (a resend refuses an approved run)."""
     from datetime import UTC, datetime, timedelta
     from types import SimpleNamespace
 
@@ -137,13 +137,14 @@ def test_f2_a_held_pre_deploy_booking_names_the_button_that_works_on_its_screen(
     co.publish_run = lambda rid, **k: co._require_binding(rid)   # the live boundary's own proof check
     co.post_due(now=slot + timedelta(minutes=1))
     blocked = chat.db.list_scheduled_posts(("blocked",), run_id="rev_a")
-    assert blocked and "tap ♻️ Make a new version" in blocked[0]["detail"]["reason"]
+    assert blocked and "approved before this check existed" in blocked[0]["detail"]["reason"]
     assert "resend" not in blocked[0]["detail"]["reason"].lower()
     text, buttons = co.alerts[-1]
-    assert "Make a new version" in text
-    assert "♻️ Make a new version" in [b["text"] for row in buttons for b in row]
+    assert "approved before this check existed" in text and "Make a new version" in text
+    _advice_names_its_buttons(text, buttons)
     page, rows = posting_episode(chat.db, "rev_a")
-    assert "tap ♻️ Make a new version" in page
+    assert "approved before this check existed" in page
+    _advice_names_its_buttons(page, rows)
     assert any(b["callback_data"].startswith("newversionask:") for row in rows for b in row)
 
 # ------------------------------------------------------------------------------------------------ F3
@@ -454,3 +455,112 @@ def test_f6_moving_a_review_into_the_panel_never_waits_on_its_video(chat, monkey
     _join_review_video_threads()
     assert returned_after < 2 and encoded == ["review-video"]
     assert chat.wire.shows(chat.bot.review.message()) == ts._sha256(root / "review_proxy.mp4")
+
+
+
+# ------------------------------------------------------------------------------------------------ round 3c (F2-R)
+ACTIONS_NAMED = ("Make a new version", "Undo", "Resend", "Cancel booking", "Retry", "Post for real", "Edit text")
+
+
+def _advice_names_its_buttons(text, buttons):
+    """Every action the screen's words name is a button on that screen."""
+    labels = " | ".join(b.get("text", "") for row in (buttons or []) for b in row)
+    for action in ACTIONS_NAMED:
+        if action.lower() in text.lower():
+            assert action.lower() in labels.lower(), f"{action!r} is advised but not on the screen: {labels}"
+
+
+def _held_dry_run(chat):
+    _pre_deploy(chat, **{"reel.caption": "Words the card never derived from this payload"})
+    _startup(chat)
+    chat.db.update_run("rev_a", "simulated")
+
+
+def test_f2r_a_held_dry_run_is_not_offered_post_for_real_and_its_screen_has_a_working_new_version(chat):
+    import main
+    _held_dry_run(chat)
+    key = chat.db.run_key("rev_a")
+    assert "rev_a" not in [r["run_id"] for r in control.post_candidates(chat.db)]       # Reviews, dashboard, Pin
+    history, rows = control.history_details(chat.db, key)
+    assert not any(b["callback_data"].startswith("postreal:") for row in rows for b in row)
+    co = _coordinator(chat)
+    rerendered = []
+    def rerender(run_id):
+        rerendered.append(run_id)
+        return "♻️ Re-render started"
+    handler = control.make_command_handler(chat.db, lambda: None, lambda: "", run_actions={
+        "newversion": lambda run_id: main.new_version(co, run_id, rerender)})
+    text, rows = handler("postreal", key)                                                  # a typed /post or old button
+    assert "Not offered for posting" in text and "approved before this check existed" in text
+    assert not any(b["callback_data"].startswith(("promote:", "postnow:")) for row in rows for b in row)
+    _advice_names_its_buttons(text, rows)
+    ask = next(b["callback_data"] for row in rows for b in row if b["text"] == "♻️ Make a new version")
+    asked, rows = handler(*ask.split(":", 1))
+    assert "A new version is made from this one" in asked
+    yes = next(b["callback_data"] for row in rows for b in row if b["callback_data"].startswith("newversion:"))
+    handler(*yes.split(":", 1))
+    assert rerendered == ["rev_a"] and chat.db.get_run("rev_a")["status"] == "regenerate"
+
+
+def test_f2r_post_now_of_a_held_dry_run_names_only_what_is_on_its_screen(chat, monkeypatch):
+    from src import publisher
+    for cls in (publisher.InstagramGraphPublisher, publisher.FacebookPageReelsPublisher):
+        monkeypatch.setattr(cls, "configured", lambda self: True)
+    _held_dry_run(chat)
+    text, rows = control.make_command_handler(chat.db, lambda: None, lambda: "")("postnowask", chat.db.run_key("rev_a"))
+    assert "Not offered for posting" in text and "Make a new version" in text
+    _advice_names_its_buttons(text, rows)
+
+
+@pytest.mark.parametrize("step", ["fbcaptions", "fbcover", "ytthumb", "ytshort"])
+def test_f2r_a_finishing_step_on_a_live_reel_never_advises_a_new_version(chat, monkeypatch, step):
+    _pre_deploy(chat, **{"reel.caption": "Words the card never derived from this payload"})
+    _startup(chat)
+    chat.db.update_run("rev_a", "published")
+    topic = chat.db.get_run("rev_a")["topic_id"]
+    chat.db.record_publication(topic, "rev_a", "facebook", "published",
+                               {"post_urls": {"facebook": "https://example.invalid/reel/123"}})
+    if step == "ytthumb":   # the Short is live too: its thumbnail is the step
+        chat.db.record_publication(topic, "rev_a", "youtube-shorts", "published",
+                                   {"post_urls": {"youtube": "https://youtube.com/shorts/abcdefgh"}})
+    monkeypatch.setattr(config, "YOUTUBE_SHORTS", True, raising=False)
+    co = _coordinator(chat)
+    actions = {"fbcaptions": co.add_facebook_captions, "fbcover": co.set_facebook_cover,
+               "ytthumb": co.set_youtube_thumbnail, "ytshort": co.post_youtube_short}
+    handler = control.make_command_handler(chat.db, lambda: None, lambda: "", run_actions=actions)
+    reply = handler(step, chat.db.run_key("rev_a"))
+    text, rows = reply if isinstance(reply, tuple) else (str(reply), [])
+    assert "approved before this check existed" in text, text[:200]
+    assert "Make a new version" not in text and "already live" in text
+    _advice_names_its_buttons(text, rows)
+
+
+def test_f2r_a_stories_booking_after_the_live_reel_never_advises_a_new_version(chat):
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+    root = _pre_deploy(chat, **{"reel.caption": "Words the card never derived from this payload"})
+    _startup(chat)
+    chat.db.update_run("rev_a", "published")
+    slot = datetime.now(UTC) - timedelta(minutes=1)
+    frames = sorted(str(p) for p in (root / "stories").glob("story_*.jpg"))
+    chat.db.add_scheduled_post("rev_a", "story", slot.isoformat(), frames)
+    co = _coordinator(chat)
+    co.schedule_posts, co.only_promoted, co.alerts = True, False, []
+    co.topic_engine = SimpleNamespace(record_status=lambda *a, **k: None)
+    co._alert = lambda text, buttons=None, **kw: co.alerts.append((text, buttons))
+    co.post_due(now=slot + timedelta(minutes=1))
+    said = [(t, b) for t, b in co.alerts if "approved before this check existed" in t]
+    assert said, co.alerts
+    text, buttons = said[-1]
+    assert "Make a new version" not in text and "already live" in text
+    _advice_names_its_buttons(text, buttons)
+
+
+def test_f2r_the_promote_reply_says_not_posted_once(chat, monkeypatch):
+    _held_dry_run(chat)
+    monkeypatch.setattr("src.release.require_release", lambda *a, **k: {"status": "pass"})
+    co = _coordinator(chat)
+    co.schedule_posts = False
+    co.publish_run = lambda rid, **k: co._require_binding(rid)   # the live boundary's own proof check
+    reply = co.promote_run("rev_a", now=True)
+    assert reply.count("Not posted") == 1 and "approved before this check existed" in reply

@@ -184,6 +184,22 @@ def omit(surface: str, element: str, rule: str, reason: str) -> dict:
     return row
 
 
+def withdraw(surface: str, element: str) -> bool:
+    """Takes `surface`'s row for `element` back off the open ledger, for a part a fit fallback first recorded as left
+    out and a later pass of the same surface then drew (FX-INTEG G1: the compact scale's foot-band legend draws the
+    landmark's figure the first layout dropped). The ledger states only what the delivered surface omits. True when a
+    row was withdrawn; False with no ledger open or no such row."""
+    rows = _LEDGER.get()
+    if rows is None:
+        return False
+    gone = [r for r in rows if r.get("surface") == surface and r.get("omitted") == element]
+    for r in gone:
+        rows.remove(r)
+    if gone:
+        log.info("%s: %r is drawn after all; its omission row is withdrawn", surface, element)
+    return bool(gone)
+
+
 def ledger_open() -> bool:
     """Whether an omission ledger is open (collecting): an omit() here would be recorded, not refused."""
     return _LEDGER.get() is not None

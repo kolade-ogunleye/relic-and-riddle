@@ -305,9 +305,13 @@ def _planner(monkeypatch, reply=None):
 
 
 def _captions(run_dir):
+    # QF-65e: a credits.json entry with no licence fails closed at posting (withdrawn_credit), as a real entry would;
+    # the fixture carries the licence and source its run ledger records (tests/run_ledgers.py), like real photos do.
     (run_dir / "photos" / "credits.json").write_text(json.dumps({"images": [
-        {"file": "p1.jpg", "title": "File:Derinkuyu ventilation shaft.jpg", "description": "a deep air shaft"},
-        {"file": "p2.jpg", "title": "File:Derinkuyu rolling stone door.jpg", "description": "a round stone door"}]}),
+        {"file": "p1.jpg", "title": "File:Derinkuyu ventilation shaft.jpg", "description": "a deep air shaft",
+         "license": "Public domain", "source_url": "https://example.org/p1.jpg"},
+        {"file": "p2.jpg", "title": "File:Derinkuyu rolling stone door.jpg", "description": "a round stone door",
+         "license": "Public domain", "source_url": "https://example.org/p2.jpg"}]}),
         encoding="utf-8")
 
 

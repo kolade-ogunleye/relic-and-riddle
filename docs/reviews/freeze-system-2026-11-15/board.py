@@ -630,7 +630,10 @@ def prefetched(key):
 # then the rank 1 draws) is unchanged.
 ROW2_RANK = -1
 COMPOSE_SECONDS = {"row 2 end screen": 470, "row 2 end card": 100, "end sequence": 400, "caption run": 120,
-                   "then-and-now": 90, "callout": 60}   # s, a compose draw's default estimate (board.json has each's)
+                   "then-and-now": 90, "callout": 60,
+                   # FX-BOARD round 2: measured route 674 s, map 227-260 s; before the generic key (first match wins)
+                   "graphic beat route": 700, "graphic beat map": 260, "graphic beat": 90}
+# s, a compose draw's default estimate (board.json has each's)
 
 
 def compose_prior(timings: Path | None) -> dict[str, float]:
@@ -903,6 +906,11 @@ def prefetch_compose(pool, rows: set[int], dev: Path, work: Path, clips: Path,
             PREFETCH[("caption run", topic, tag)] = submit(f"caption run {topic} {tag}", bx.caption_run, str(TREE[0]),
                                                            work, clips, topic, tag)
             done.append(f"caption run {topic} {tag}")
+    if 12 in rows:   # FX-BOARD F02: the graphic beat cases (row 12)
+        import board_beats as bb
+        for name in bb.beat_cases(dev):
+            bb.PREFETCH[name] = submit(f"graphic beat {name}", bb.draw_beat, clips, work, dev, name)
+            done.append(f"graphic beat {name}")
     if 12 in rows:   # cycle 4: the then-and-now clips (row 12)
         for topic, tag, _size, _case in bm.thennow_cases():
             bm.MOTION_PREFETCH[("thennow", topic, tag)] = submit(f"then-and-now clip {topic} {tag}", bm.draw_thennow,
@@ -1066,6 +1074,7 @@ def row12_motion(out: Path, dev: Path, work: Path, manifest: dict) -> list[str]:
         manifest["labels"][f"card__hook__{g}__916 (row 12)"] = f"REFUSED: {why}"
     made += thennow_motion(out, clips, work, clip_rec)   # cycle 4 (panel 5 MO): then-and-now and callout clips
     made += callout_motion(out, clips, work, clip_rec)
+    made += beat_motion(out, clips, work, dev, clip_rec, manifest)   # FX-BOARD F02: the graphics on their beats
     # the act dissolve
     diss = bm.act_dissolve(dev, clips, bx.ASWAN_DECK_RUN) or {"missing": "act dissolve not drawn"}
     if "missing" in diss:
@@ -1144,6 +1153,44 @@ def callout_motion(out: Path, clips: Path, work: Path, clip_rec) -> list[str]:
     clip_rec(seq, "12", label)
     return motion_case(out, "row12_motion_callouts__reference_pair__916", seq, label, bm.callout_timing(seq),
                        bm.callout_curves(seq), 576)
+
+
+def beat_motion(out: Path, clips: Path, work: Path, dev: Path, clip_rec, manifest: dict) -> list[str]:
+    """Row 12, FX-BOARD F02 (the motion lens could not judge the in-video graphics): per graphic kind (map, route,
+    timeline, number card, scale) the run's graphic re-drawn by this tree on a real planned beat, re-planned and cut
+    as this tree's planner and composer do (board_beats.py: fit_graphic_beats, fit_holds, graphic_timing.fit), decoded
+    once: strip (with the renderer's last frame, which the cut may never
+    show), curves (the whole choreography against the cut) and timing table. A refused case is a refusal row."""
+    import board_beats as bb
+    import board_evidence as be
+    made = []
+    try:
+        seqs = bb.beat_sequences(clips, work, dev)
+    except bb.ComposerRuleChanged as e:   # a board ERROR (never a refusal row): every palette's gate then misses them
+        manifest["errors"]["graphic beats (row 12)"] = str(e)
+        print(f"board: graphic beats: {e}", file=sys.stderr)
+        return made
+    for name, seq in seqs.items():
+        if isinstance(seq, dict):
+            be.REFUSED.append((f"beat_{name} (row 12)", "refused (board beat case)", str(seq["refused"])[:400]))
+            continue
+        stem = seq.record["stem"]
+        label = bb.beat_label(seq)
+        clip_rec(seq, "12", label)
+        manifest["clips"][seq.clip["path"].name]["beat"] = {
+            k: seq.record[k] for k in ("kind", "run", "index", "beat_s", "clip_dur", "shown_frames", "renderer_frames",
+                                       "renderer_at_rest", "rest_shown", "rest_shown_s", "unfinished_at_cut",
+                                       "stand_in", "planned_beat_s", "moves", "timing", "has_timing_record")}
+        sname = f"row12_motion_{stem}"
+        made += motion_case(out, sname, seq, label, bb.beat_timing(seq), bb.beat_curves(seq), 576)
+        # the renderer's last frame beside the strip: what the drawing ends on, shown or not
+        rest = seq.rest.resize((round(seq.rest.width * 576 / seq.rest.height), 576))
+        stand = "STAND-IN (route stops not the run's own): " if seq.record.get("stand_in") else ""
+        sheet([(f"{stand}{sname.split('__', 1)[-1]} renderer's last frame (t={seq.record['renderer_seconds']:.2f}s, "
+                + ("shown" if seq.record.get("rest_shown") else "NOT shown: after the cut") + ")", rest)],
+              out / f"{sname}_rest", tile_h=576, cols=1)
+        made.append(f"{sname}_rest")
+    return made
 
 
 def frame_no(n: str) -> int:
@@ -1721,6 +1768,7 @@ JOB_SECONDS = {"endcard": 410, "cards": 406, "route": 291, "map": 155, "callouts
                "thennow": 55, "numbers": 47, "cross-section": 47, "timeline_dense": 21, "captions": 19, "timeline": 15,
                "cover": 8}
 SHARD_ONLY_KEYS = ("surfaces", "errors", "seconds", "story_title_px",   # merged by union (a job's own records)
+                   "badge_plans",   # FX-BOARD round 3: render_surfaces' forced-badge plans (badge_cases)
                    "retired", "rerouted", "bridge_ladder",   # cycle 3: retired frames not drawn, slides re-routed
                    # cycle 4: the omission ledger per job (SYS batch 3, lane A) and per surface (render_surfaces.py
                    # attributes each row to the surface it was drawn into), and each frame's masthead record
@@ -2203,6 +2251,12 @@ def main() -> None:
     from PIL import Image
     sj = out / "surfaces.json"
     surfaces_rec = json.loads(sj.read_text(encoding="utf-8")) if sj.is_file() else None
+    for stem, plan in ((surfaces_rec or {}).get("badge_plans") or {}).items():
+        # FX-BOARD round 3 (review F13 b): render_surfaces' forced-badge frames, recorded like the board's own encodes
+        # (freeze_gate accepts a badge case equal to its plain sibling only where shown is false)
+        manifest.setdefault("badge_cases", {})[stem] = {
+            "plan": plan, "shown": any(r.get("corner") is not None for r in plan),
+            "ground": "QF-35a libass frame (flat grey)", "source": "render_surfaces.py captions job"}
     if surfaces_rec is not None:   # round 3: a Facebook slide the post never carries is tier 4 (never seen)
         unposted = extra("facebook pick for the tiers", lambda: fb_unposted(
             [q.stem for q in (out / "surfaces").glob("*__fb_carousel_slide_*.png")], surfaces_rec, dev), {})
@@ -2328,6 +2382,10 @@ def main() -> None:
                         "row": str(r), "what": be.label(item["name"], item["label"]), "frames": item["seq"].n,
                         "seconds": round(item["seq"].n / bm.FPS, 3), "sha256": item["clip"]["sha256"],
                         "encoder": item["clip"]["encoder"]}
+                    if item.get("badge_record") is not None:   # FX-BOARD S6: where the forced badge stands, or why not
+                        manifest.setdefault("badge_cases", {})[item["name"]] = item["badge_record"]
+                    if item.get("scene") is not None:   # S6 round 2: the run's real scene each caption case is on
+                        manifest.setdefault("caption_grounds", {})[item["name"]] = item["scene"]
             if r == 7:   # the burst changes, frame by frame (word ease, plate fade), and the reading record
                 strips = []
                 for item in items:

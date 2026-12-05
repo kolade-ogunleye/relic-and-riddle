@@ -138,7 +138,15 @@ def background_at(case: dict[str, Any], t: float) -> Path:
     known = [s for s in tl if s.get("start_s_est") is not None]
     rest = tl[len(known):]
     starts = [float(s["start_s_est"]) for s in known]
-    if rest:
+    if rest and known and not known[-1].get("duration_s"):
+        # FX-BOARD S6 (2026-12-04): a known start with no recorded length used to end at its own start, so every
+        # later scene "started" there too and t landed on the next scene (Amber: graphic_numbers from 0 s). That
+        # scene shares the rest of the narration with the unknown ones instead.
+        rest, starts = tl[len(known) - 1:], starts[:-1]
+        t0 = float(known[-1]["start_s_est"])
+        step = max(dur - t0, 0.0) / len(rest)
+        starts += [t0 + i * step for i in range(len(rest))]
+    elif rest:
         t0 = starts[-1] + float(known[-1].get("duration_s") or 0) if known else 0.0
         step = max(dur - t0, 0.0) / len(rest)
         starts += [t0 + i * step for i in range(len(rest))]

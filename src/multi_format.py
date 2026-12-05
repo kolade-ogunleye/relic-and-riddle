@@ -14,6 +14,7 @@ import json
 import logging
 import re
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -1317,6 +1318,21 @@ def figure_set_floors(*decks) -> dict[int, int]:
             if meta.get("stat") and "figure" in st:
                 tiers.setdefault(i, set()).add(int(st["figure"]))
     return {i: max(t) for i, t in tiers.items() if len(t) > 1}
+
+
+def plan_figure_floors(key: str, draw_both: Callable[[], tuple[dict, dict]]) -> tuple[dict, dict]:
+    """FX-TYPE2 S3: both copies drawn (`draw_both`: (this copy, the other copy), draw_deck's dicts); where a stat
+    slide's copies took different figure tiers (figure_set_floors), both are drawn again on the deeper one
+    (_render_state.figure_floors, read by _render_colossal_stat) and the floors are kept for the other copy's call
+    (keep_deck_set_figures; deck_set_figures) and each slide's redraw recipe ("figure_floor")."""
+    _render_state.figure_floors = {}
+    drawn, sibling = draw_both()
+    floors = figure_set_floors(drawn, sibling)
+    if floors:
+        _render_state.figure_floors = floors
+        drawn, sibling = draw_both()
+    keep_deck_set_figures(key, floors)
+    return drawn, sibling
 
 
 def stack_failures(*decks_and_copy) -> list[str]:
@@ -3261,14 +3277,9 @@ class MultiFormatGenerator:
             rows.append({"name": "stat", "text": num, "font": fs, "fill": gold, "y": y, "part": "number",
                          **({"declared": declared} if declared else {})})
 
-            # FX-TYPE2 S3 (Fable pre-read: AGO bone inside the gold MILLION / YEARS lockup): the unit is one colour,
-            # its dimension word (AGO, TALL, ACROSS: the figure's own tail) gold with it; only the body's referent,
-            # what the figure measures, is bone
-            gold_words = len(unit_g.split()) + len((tail or "").split())
-
             def unit_rows(line: str, x: int, yy: int, offset: int) -> None:
-                """One unit line in its runs: the unit (with its dimension word) gold, a referent bone."""
-                for text_, is_gold in unit_runs(line, gold_words, offset):
+                """One unit line in its runs: the unit gold, the dimension word bone (ruling 8)."""
+                for text_, is_gold in unit_runs(line, len(unit_g.split()), offset):
                     rows.append({"name": "stat", "text": text_, "font": fu, "y": yy, "x": x,
                                  "fill": gold if is_gold else brand.BONE, "part": "unit" if is_gold else "tail"})
                     x += int(d.textlength(text_ + " ", font=fu))
@@ -4603,16 +4614,12 @@ class MultiFormatGenerator:
                 _render_state.masthead_form = self._deck_masthead_form(cards, archetypes, photos, total, poll, share,
                                                                        subject, lead)
             planned, step = deck_set_step(key)
-            _render_state.figure_floors = deck_set_figures(key) or {}
+            _render_state.figure_floors = deck_set_figures(key) or {}   # FX-TYPE2 S3: the other copy's floors
             if planned:
                 return draw_deck(step), step
-            drawn = draw_deck(None)
-            sibling = draw_deck(None, not facebook)
-            floors = figure_set_floors(drawn, sibling)
-            if floors:   # FX-TYPE2 S3: a stat slide's figure is one size on both copies
-                _render_state.figure_floors = floors
-                drawn = draw_deck(None)
-                sibling = draw_deck(None, not facebook)
+            # FX-TYPE2 S3: a stat slide's figure is one size on both copies (plan_figure_floors)
+            drawn, sibling = plan_figure_floors(
+                key, lambda: (draw_deck(None), draw_deck(None, not facebook)))
             if _render_state.masthead_form == "stacked":
                 # lander ruling 2026-11-27 (2c): any slide of either copy whose stacked mark fails its check makes the
                 # WHOLE post fall back to the one-line form, recorded with the slide and the measured values
@@ -4625,7 +4632,6 @@ class MultiFormatGenerator:
             keep_deck_set_form(key, (_render_state.masthead_form, getattr(_render_state, "masthead_form_note", None)))
             step = deck_kicker_step([drawn[i][1] for i in order] + [entry[1] for entry in sibling.values()])
             keep_deck_set_step(key, step)
-            keep_deck_set_figures(key, _render_state.figure_floors)
             if step is not None and not kickers_on([drawn[i][1] for i in order], step):
                 drawn = draw_deck(step)
             return drawn, step
@@ -6390,19 +6396,18 @@ def redraw_carousel_slide(path: Path, recipe: dict[str, Any], tight: bool = True
     gen = MultiFormatGenerator()
     _render_state.figure_floors = ({int(recipe["index"]): int(recipe["figure_floor"])}
                                    if recipe.get("figure_floor") else {})   # FX-TYPE2 S3: the deck's figure size
-    with kicker_set(recipe.get("kicker_step")):   # the deck's one kicker step (round 8 R1)
-        im, lay = gen._render_carousel_slide(recipe["archetype"], Path(recipe["photo"]), Path(recipe["photo_next"]),
-                                             recipe["card"], int(recipe["index"]), int(recipe["total"]),
-                                             recipe.get("poll") or {}, recipe.get("share") or "",
-                                             bool(recipe.get("facebook")),
-                                             tight=tight, subject=recipe.get("subject") or "",
-                                             heading_frame=int(recipe.get("heading_frame") or 2), lead=recipe.get("lead"),
-                                             heading_tier=int(recipe.get("heading_tier") or 0),
-                                             strip=_redraw_strip(recipe.get("strip"), path),
-                                             window=int(recipe.get("window") or 0),
-                                             heading_px=recipe.get("heading_px"),
-                                             masthead_form=recipe.get("masthead_form") or "line")
-        _render_state.tile_px = None
+    try:
+        with kicker_set(recipe.get("kicker_step")):   # the deck's one kicker step (round 8 R1)
+            im, lay = gen._render_carousel_slide(
+                recipe["archetype"], Path(recipe["photo"]), Path(recipe["photo_next"]), recipe["card"],
+                int(recipe["index"]), int(recipe["total"]), recipe.get("poll") or {}, recipe.get("share") or "",
+                bool(recipe.get("facebook")), tight=tight, subject=recipe.get("subject") or "",
+                heading_frame=int(recipe.get("heading_frame") or 2), lead=recipe.get("lead"),
+                heading_tier=int(recipe.get("heading_tier") or 0), strip=_redraw_strip(recipe.get("strip"), path),
+                window=int(recipe.get("window") or 0), heading_px=recipe.get("heading_px"),
+                masthead_form=recipe.get("masthead_form") or "line")
+            _render_state.tile_px = None
+    finally:
         _render_state.figure_floors = {}   # never left set for the next slide drawn on this thread
     gen._save_slide(im, path)
     _delivered_contrast(lay, path)

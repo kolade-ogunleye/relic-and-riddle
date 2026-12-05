@@ -29,64 +29,76 @@ def test_s1_a_name_split_across_rows_is_named_and_a_clean_sentence_is_not():
 
 
 @pytest.mark.caption_fit_checked
-def test_s1_a_closed_word_burst_end_is_named():
-    # tunguska_event_1908 1792930600's sentence as the board's caption fixture sets it ("TIME, NEAR |")
+def test_s1_a_closed_word_burst_end_is_not_flagged():
+    # tunguska_event_1908 1792930600 as the board's caption fixture sets it: "TIME, NEAR |" is a closed-word burst
+    # end (lander round 2: not an 8.0 anchor, not flagged); its one-word rows and the name across rows are
     words = __import__("json").loads(open(
         "docs/reviews/freeze-panel-2026-11-04/fixtures/runs/run_tunguska_event_1908_1792930600/words.json",
         encoding="utf-8").read())
     narration = " ".join(w["word"] for w in words)
     found = script_engine.caption_fit_findings(narration, ["Podkamennaya Tunguska River", "meteor air burst"])
-    assert {"kind": "closed_end", "shown": "time, near | the Podkamennaya Tunguska"} in [
-        {k: f[k] for k in ("kind", "shown")} for f in found]
+    assert {f["kind"] for f in found} == {"lone_row", "name_rows"}
+    assert not any("near |" in f["shown"] for f in found)
 
 
 def _draft(curated_payload, narration):
     return ScriptPackage.model_validate(dict(curated_payload, narration_script=narration))
 
 
-def _engine(monkeypatch, curated_payload, flagged):
-    """The writer's loop with every other check passing; `flagged`: the narrations the caption-fit check names."""
+def _engine(monkeypatch, curated_payload, flagged, writes):
+    """The writer's loop with every other check passing; `flagged`: the sentences the caption-fit check names per
+    narration; `writes`: the narrations the writer returns, in order."""
     engine = ScriptEngine()
     monkeypatch.setattr(script_engine, "_ready", lambda: True)
-    monkeypatch.setattr(engine, "_sheet", lambda topic: None)
+    monkeypatch.setattr(engine, "_sheet", lambda topic: {"facts": []})
     monkeypatch.setattr(engine, "_finalize", lambda pkg, topic, **k: {"narration_script": pkg.narration_script, **k})
     monkeypatch.setattr(engine, "_narrow_edits", lambda pkg, problems, sheet: (pkg, problems))
     monkeypatch.setattr(script_engine.improve, "note_problems", lambda problems, source: None)
-    monkeypatch.setattr(script_engine, "draft_problems",
-                        lambda pkg: ["Narration is 3 words; must be 100"] if "FAILS" in pkg.narration_script else [])
+    monkeypatch.setattr(script_engine, "draft_problems", lambda pkg: [])
     monkeypatch.setattr(script_engine, "caption_fit_problems", lambda narration, emphasis=None: [
-        f"{CAPTION_FIT_PROBLEM}the on-screen captions of “{s}” ..." for s in flagged.get(narration, [])])
-    return engine
+        f"{CAPTION_FIT_PROBLEM}the captions of “{s}” must break at ..." for s in flagged.get(narration, [])])
+    calls = {"writer": 0}
+
+    def write(topic, feedback):
+        calls["writer"] += 1
+        return _draft(curated_payload, writes.pop(0))
+    monkeypatch.setattr(engine, "_generate_with_claude", write)
+    return engine, calls
 
 
-def test_s1_a_passing_draft_with_a_caption_fault_goes_back_once_and_the_clean_rewrite_ships(monkeypatch,
-                                                                                            curated_payload):
-    drafts, feedbacks = ["A one. A two.", "B clean."], []
-    engine = _engine(monkeypatch, curated_payload, {"A one. A two.": ["A one."]})
-    monkeypatch.setattr(engine, "_generate_with_claude",
-                        lambda topic, feedback: feedbacks.append(feedback) or _draft(curated_payload, drafts.pop(0)))
+def test_s1_a_passed_draft_gets_one_targeted_edit_kept_whatever_its_flag_count(monkeypatch, curated_payload):
+    flagged = {"Alpha beta gamma. Delta epsilon zeta.": ["Alpha beta gamma."],
+               "Alfa beta gamma. Delta epsilon zeta.": ["Alfa beta gamma."]}
+    engine, calls = _engine(monkeypatch, curated_payload, flagged, ["Alpha beta gamma. Delta epsilon zeta."])
+    asked = []
+    monkeypatch.setattr(engine, "_revise_surgically", lambda previous, findings, sheet: asked.append(findings) or
+                        _draft(curated_payload, "Alfa beta gamma. Delta epsilon zeta."))
     out = engine.generate_script({"id": "t1", "title": "T"})
-    assert out["narration_script"] == "B clean." and len(feedbacks) == 2
-    assert CAPTION_FIT_PROBLEM in feedbacks[1] and "<previous_narration>\nA one. A two.\n" in feedbacks[1]
-    assert engine.last_draft_problems == ["draft 1: caption fit (1 sentence(s))"]
+    assert calls["writer"] == 1 and len(asked) == 1 and asked[0].startswith("CAPTION: " + CAPTION_FIT_PROBLEM)
+    assert out["narration_script"] == "Alfa beta gamma. Delta epsilon zeta."          # kept though still flagged
+    assert out["caption_fit"] == {"before": 1, "asked": True, "kept": True, "after": 1}
 
 
-def test_s1_a_rewrite_that_fails_its_checks_never_costs_the_passing_draft(monkeypatch, curated_payload):
-    drafts = ["A one. A two.", "FAILS b.", "FAILS c."]
-    engine = _engine(monkeypatch, curated_payload, {"A one. A two.": ["A one."]})
-    monkeypatch.setattr(engine, "_generate_with_claude", lambda topic, feedback: _draft(curated_payload, drafts.pop(0)))
+@pytest.mark.parametrize("edit", ["Alpha beta gamma. Delta EPSILON zeta.", "Alpha beta gamma.", None, "raise"])
+def test_s1_an_edit_that_breaks_a_guard_or_fails_never_costs_the_passed_draft(monkeypatch, curated_payload, edit):
+    draft = "Alpha beta gamma. Delta epsilon zeta."
+    engine, calls = _engine(monkeypatch, curated_payload, {draft: ["Alpha beta gamma."]}, [draft])
+
+    def revise(previous, findings, sheet):
+        if edit == "raise":
+            raise script_engine.LLMError("down")
+        return None if edit is None else _draft(curated_payload, edit)
+    monkeypatch.setattr(engine, "_revise_surgically", revise)
     out = engine.generate_script({"id": "t1", "title": "T"})
-    assert out["narration_script"] == "A one. A two." and not drafts and out["origin"] != "curated"
+    assert calls["writer"] == 1 and out["narration_script"] == "Alpha beta gamma. Delta epsilon zeta."
+    assert out["caption_fit"]["kept"] is False and out["caption_fit"]["before"] == 1
 
 
-def test_s1_no_extra_draft_the_last_one_ships_with_the_fewest_flagged_sentences(monkeypatch, curated_payload):
-    drafts, calls = ["A.", "B.", "C."], []
-    flagged = {"A.": ["1", "2"], "B.": ["1"], "C.": ["1", "2", "3"]}
-    engine = _engine(monkeypatch, curated_payload, flagged)
-    monkeypatch.setattr(engine, "_generate_with_claude",
-                        lambda topic, feedback: calls.append(1) or _draft(curated_payload, drafts.pop(0)))
-    out = engine.generate_script({"id": "t1", "title": "T"}, max_attempts=3)
-    assert len(calls) == 3 and out["narration_script"] == "B."
+def test_s1_a_clean_draft_asks_no_edit(monkeypatch, curated_payload):
+    engine, calls = _engine(monkeypatch, curated_payload, {}, ["Alpha beta gamma. Delta epsilon zeta."])
+    monkeypatch.setattr(engine, "_revise_surgically", lambda *a: pytest.fail("no edit for a clean draft"))
+    out = engine.generate_script({"id": "t1", "title": "T"})
+    assert calls["writer"] == 1 and out["caption_fit"] == {"before": 0, "asked": False, "kept": False, "after": 0}
 
 
 # ---------------------------------------------------------------------------------------------------------- S3
@@ -125,6 +137,47 @@ def test_s3_a_figure_floor_keeps_the_stack_off_every_larger_figure_tier(monkeypa
     assert seen and min(seen) >= 3
 
 
+def test_s3_the_deck_path_draws_both_copies_again_on_the_floor_and_keeps_it_for_the_other_copy():
+    from types import SimpleNamespace
+
+    from src import multi_format as mf
+
+    def deck(fb):   # a stat slide 1 whose copies set different tiers unless a floor holds them (slide 0 has none)
+        floor = (mf._render_state.figure_floors or {}).get(1)
+        tier = max(floor or 0, 4 if not fb else 2)
+        return {0: (None, SimpleNamespace(meta={"stack_tiers": {"figure": 0}})),
+                1: (None, SimpleNamespace(meta={"stat": "ESTIMATED 144 FT", "stack_tiers": {"figure": tier}}))}
+    draws = []
+
+    def draw_both():
+        draws.append(dict(mf._render_state.figure_floors))
+        return deck(False), deck(True)
+    drawn, sibling = mf.plan_figure_floors("fx-type2-deck", draw_both)
+    assert draws == [{}, {1: 4}]
+    assert drawn[1][1].meta["stack_tiers"]["figure"] == sibling[1][1].meta["stack_tiers"]["figure"] == 4
+    assert mf.deck_set_figures("fx-type2-deck") == {1: 4}     # the other copy's call reads it (plan_deck)
+    mf.plan_figure_floors("fx-type2-even", lambda: (deck(False), deck(False)))
+    assert mf.deck_set_figures("fx-type2-even") == {}
+
+
+def test_s3_a_redraw_from_its_recipe_keeps_the_decks_figure_floor(monkeypatch, tmp_path):
+    from src import multi_format as mf
+    seen = []
+
+    class Stop(Exception):
+        pass
+
+    def render(self, *a, **k):
+        seen.append(dict(mf._render_state.figure_floors))
+        raise Stop
+    monkeypatch.setattr(mf.MultiFormatGenerator, "_render_carousel_slide", render)
+    recipe = {"archetype": "colossal_stat", "photo": "p.jpg", "photo_next": "p.jpg", "card": {}, "index": 1,
+              "total": 7, "figure_floor": 4}
+    with pytest.raises(Stop):
+        mf.redraw_carousel_slide(tmp_path / "carousel_slide_02.jpg", recipe)
+    assert seen == [{1: 4}]
+
+
 def _unit_rows(stat, referent="", figure=0):
     from PIL import Image, ImageDraw
 
@@ -137,12 +190,12 @@ def _unit_rows(stat, referent="", figure=0):
     return [r for r in rows if r["name"] == "stat" and r.get("part") in ("unit", "tail")]
 
 
-def test_s3_the_unit_is_one_colour_its_dimension_word_with_it():
+def test_s3_ruling_8_the_dimension_word_stays_bone_beside_the_gold_unit():
+    # lander round 2: the unit colour change was reverted (a ruling's reversal needs a blind A/B/C first)
     from src import brand
     from src.multi_format import figure_colour
-    unit = _unit_rows("94–104 MILLION YEARS AGO")
-    assert " ".join(r["text"] for r in unit).split() == ["MILLION", "YEARS", "AGO"]
-    assert {r["fill"] for r in unit} == {figure_colour()} and brand.BONE not in {r["fill"] for r in unit}
+    unit = {r["text"]: r["fill"] for r in _unit_rows("94–104 MILLION YEARS AGO")}
+    assert unit["AGO"] == brand.BONE and figure_colour() in unit.values()
 
 
 def test_s3_a_two_word_referent_is_always_its_own_bone_lockup_never_inline():
@@ -181,3 +234,16 @@ def test_s11_no_cover_style_draws_the_retired_hairline_rule():
     im = VisualEngine.__new__(VisualEngine)._cover_lower_third(Image.new("RGB", (1080, 1920), (90, 70, 50)), copy,
                                                                lay=lay)
     assert im.size == (1080, 1920) and "rule" not in [e["name"] for e in lay.elements]
+
+
+@pytest.mark.parametrize("window", [[84, 560, 996, 1100], [610, 560, 1058, 1100]])   # wide, and the Aswan-narrow 448
+def test_s11_the_cover_disclosure_is_the_two_line_form_on_every_window(window):
+    from PIL import Image
+
+    from src import still_layout
+    from src.cover_design import _provenance
+    from src.video_composer import badge_lines
+    lay = still_layout.Layout("cover", (1080, 1920), (0, 0, 1080, 1920))
+    lay.meta["composition"] = {"image_box": window}
+    _provenance(Image.new("RGBA", (1080, 1920), (90, 70, 50, 255)), lay)
+    assert lay.meta["provenance"]["lines"] == badge_lines() == ["AI ILLUSTRATION", "NOT A PHOTO"]

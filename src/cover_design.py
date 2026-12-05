@@ -2031,9 +2031,10 @@ def _provenance(im, lay):
 
     Freeze lane F cycle 4 (panel 5 TY r1, the Aswan Reel cover: the plate ran ~70 px past its photo window onto the
     INK field; on real heroes 29 of 49 cover cases, up to 242 px): the plate stands INSIDE the window it labels,
-    PROVENANCE_INSET from its left and right edges. The label whole on one line at the largest PROVENANCE_SIZES size
-    that fits; else broken at its own separator into two lines (cycle 6: the break replaces the separator) at the largest size that fits; LayoutError when neither fits at the floor (the cover is
-    refused and recorded, never drawn with the disclosure off its window or missing)."""
+    PROVENANCE_INSET from its left and right edges. The label on two lines, broken at its own separator (cycle 6: the
+    break replaces the separator; FX-TYPE2 S11: the one form on every cover), at the largest PROVENANCE_SIZES size that
+    fits; LayoutError when it does not fit at the floor (the cover is refused and recorded, never drawn with the
+    disclosure off its window or missing)."""
     from .refusal import LayoutError
     from .typography import tracked_width
     from .video_composer import BADGE_TRACK, BADGE_WEIGHT, RECON_BADGE_LABEL, badge_lines, badge_plate
@@ -2043,16 +2044,16 @@ def _provenance(im, lay):
     room = int(box[2]) - PROVENANCE_INSET - x0
     fit = None
     # freeze cycle 6 (panel 7 TY / BC): on two lines the label breaks at its separator, which the break replaces
-    # (badge_lines: never "AI ILLUSTRATION · /"), in the badge's tokens (face, weight, tracking, plate)
-    two = badge_lines(RECON_BADGE_LABEL)
-    for lines in [[RECON_BADGE_LABEL]] + ([two] if len(two) == 2 else []):
-        for px in PROVENANCE_SIZES:
-            font = get_font(brand.BADGE_FONT, px, weight=BADGE_WEIGHT, role='credit')
-            w = max(tracked_width(ln, font, BADGE_TRACK) for ln in lines) + 2 * PROVENANCE_PAD[0]
-            if w <= room:
-                fit = (px, lines, font, round(w))
-                break
-        if fit:
+    # (badge_lines: never "AI ILLUSTRATION · /"), in the badge's tokens (face, weight, tracking, plate).
+    # FX-TYPE2 S11 (lander ruling 2026-12-04): the two-line form on EVERY cover, one form that fits the narrowest
+    # window (the one-line label needs 488 px at 24 px; the Aswan window holds 448), never one line on a wide window
+    # and two on a narrow one
+    lines = badge_lines(RECON_BADGE_LABEL)
+    for px in PROVENANCE_SIZES:
+        font = get_font(brand.BADGE_FONT, px, weight=BADGE_WEIGHT, role='credit')
+        w = max(tracked_width(ln, font, BADGE_TRACK) for ln in lines) + 2 * PROVENANCE_PAD[0]
+        if w <= room:
+            fit = (px, lines, font, round(w))
             break
     if fit is None:
         raise LayoutError(f"the AI disclosure does not fit its {int(box[2]) - int(box[0])} px photo window at "

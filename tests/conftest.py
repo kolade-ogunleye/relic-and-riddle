@@ -42,9 +42,10 @@ def scale_evidence_unchecked(request):
 
 @pytest.fixture(autouse=True)
 def caption_fit_unchecked(request, monkeypatch):
-    """TEST ONLY (FX-TYPE2 S1): the writer's draft loop sees no caption-fit finding (script_engine.caption_fit_problems,
-    a 9:16 caption construction of the whole narration, about 3 s a draft) unless the test is marked
-    `caption_fit_checked`: the draft-count tests pin their own reasons for a rewrite. Production always checks."""
+    """TEST ONLY (FX-TYPE2 S1): the writer's loop sees no caption-fit finding (script_engine.caption_fit_problems,
+    a 9:16 caption construction of the whole narration, about 3-5 s a draft) unless the test is marked
+    `caption_fit_checked`: the writer tests count their surgical edits (_revise_surgically) and the caption-fit edit
+    would add one wherever the shared test narration is flagged. Production always checks."""
     if request.node.get_closest_marker("caption_fit_checked"):
         yield
         return
@@ -389,7 +390,7 @@ def fresh_render_state():
 def pytest_configure(config):
     config.addinivalue_line("markers", "scale_evidence_checked: render_scale without evidence withholds the derived "
                             "figure, as in production (freeze c7 M4)")
-    config.addinivalue_line("markers", "caption_fit_checked: the writer's draft loop runs the caption-fit check "
+    config.addinivalue_line("markers", "caption_fit_checked: the writer's loop runs the caption-fit check "
                             "(script_engine.caption_fit_problems), as in production (FX-TYPE2 S1)")
     config.addinivalue_line("markers", "real_unesco: the test reads the real downloaded UNESCO site list (read only)")
     config.addinivalue_line("markers", "cycle7_captions: the test pins the cycle 1-7 caption builder (cycle7_captions)")

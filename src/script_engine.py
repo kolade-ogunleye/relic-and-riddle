@@ -2141,6 +2141,22 @@ def caption_break_problems(narration: str, emphasis: Optional[List[str]] = None)
             for sentence, shown in by_sentence.items()]
 
 
+def _caption_edit_fault(before: str, after: str, named: set[str]) -> str:
+    """Why a caption edit of the narration `before` into `after` is not kept ("" when it is): the sentence count, a
+    sentence it was not asked to change (`named`: the asked sentences as their caption tokens), or a figure (digits and
+    spelled numbers) changed. The guards both caption edits share (QF-150 _fix_caption_breaks, FX-TYPE2
+    _fix_caption_fit)."""
+    old_s, new_s = _split_sentences(before), _split_sentences(after)
+    if len(old_s) != len(new_s):
+        return "the sentence count changed"
+    if any(a != b and " ".join(caption_tokens(a)) not in named for a, b in zip(old_s, new_s, strict=True)):
+        return "a sentence it was not asked to change changed"
+    if (sorted(re.findall(r"\d[\d,.]*\d|\d", after)) != sorted(re.findall(r"\d[\d,.]*\d|\d", before))
+            or sorted(spelled_numbers(after)) != sorted(spelled_numbers(before))):
+        return "a figure changed"
+    return ""
+
+
 def _caption_break_sentences(problems: List[str]) -> List[str]:
     """The sentences caption_break_problems names."""
     return [m.group(1) for p in problems
@@ -2156,6 +2172,68 @@ def caption_break_record(narration: str, emphasis: Optional[List[str]] = None) -
     return {"checked": True, "bursts": [f["shown"] for f in found if f["kind"] == "burst"],
             "lines": [f["shown"] for f in found if f["kind"] == "line"],
             "sentences": len({f["sentence"] for f in found})}
+
+
+# FX-TYPE2 S1 (lander ruling 2026-12-04, option c): a sentence whose 9:16 captions, as the clip's own construction
+# builds them (caption_construct.construct, the renderer's tiers, sizes and dwell, unchanged), can be set only with a
+# one-word row or a proper name split across rows or bursts (lander round 2: the 8.0 anchors; a closed-word burst end
+# is not flagged) gets ONE targeted edit of the passed draft at authoring (ScriptEngine._fix_caption_fit, the QF-150
+# edit's guards), never a redraft; the draft ships as the construction then sets it, recorded at render as before.
+# The dwell, the caption sync, the tier order and the voice are never changed for it.
+CAPTION_FIT_PROBLEM = "Caption fit: "
+# lander round 2: the 8.0 anchors only (a one-word row, a name split); a closed-word burst end is not flagged
+_CAPTION_FIT_KINDS = {"lone_row": "a row of one word", "name_rows": "a name split across two rows",
+                      "name_parted": "a name split across two captions"}
+
+
+def caption_fit_findings(narration: str, emphasis: list[str] | None = None,
+                         words: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Each such form the 9:16 construction keeps on this narration: {"kind": a _CAPTION_FIT_KINDS key, "sentence": its
+    sentence (as the captions say it), "shown": the caption as drawn (" / " a row break, " | " the next caption)}.
+    `words` defaults to the nominal timing (nominal_caption_words), as the script stage plans before the voice."""
+    from .caption_construct import construct, sentence_spans
+    words = [dict(w) for w in (words if words is not None else nominal_caption_words(narration))]
+    if not words:
+        return []
+    _bursts, _forms, rec = construct(words, emphasis)
+    spans = sentence_spans(words)
+    at_index: dict[float, int] = {}
+    for k, w in enumerate(words):
+        at_index.setdefault(round(float(w.get("start", 0.0)), 2), k)
+
+    def sentence(at: float) -> str:
+        k = at_index.get(round(float(at), 2), 0)
+        lo, hi = next(((a, b) for a, b in spans if a <= k < b), (0, len(words)))
+        return " ".join(str(w["word"]) for w in words[lo:hi])
+
+    out = []
+    for kind in ("lone_row", "name_rows"):
+        for r in rec.get(kind) or []:
+            shown = r["text"] + (" | " + r["next"] if r.get("next") else "")
+            out.append({"kind": kind, "sentence": sentence(r["at"]), "shown": shown})
+    for r in rec.get("parted") or []:
+        if r.get("bond") in ("name", "key_term"):
+            out.append({"kind": "name_parted", "sentence": sentence(r["at"]), "shown": r["text"] + " | " + r["next"]})
+    return out
+
+
+def caption_fit_problems(narration: str, emphasis: list[str] | None = None) -> list[str]:
+    """One problem per sentence caption_fit_findings names, CAPTION_FIT_PROBLEM first: the one targeted edit's findings
+    (ScriptEngine._fix_caption_fit). Advice only: a planning failure never stops a draft."""
+    try:
+        found = caption_fit_findings(narration, emphasis)
+    except Exception as e:   # noqa: BLE001  advice only: the render records what it sets
+        log.warning("Caption fit check could not plan the narration (%s).", e)
+        return []
+    by_sentence: dict[str, list[str]] = {}
+    for f in found:
+        by_sentence.setdefault(f["sentence"], []).append(f"“{f['shown']}” ({_CAPTION_FIT_KINDS[f['kind']]})")
+    return [f"{CAPTION_FIT_PROBLEM}the captions of “{sentence}” must break at "
+            + "; ".join(dict.fromkeys(shown))
+            + ". Rewrite that sentence so its words group into short phrases of two words or more, each name kept "
+            "whole beside the words around it (for example a shorter clause, or the long word next to its noun), "
+            "keeping every fact, figure, name and hedge, and the sentence's length"
+            for sentence, shown in by_sentence.items()]
 
 
 # ---------------------------------------------------------------- engagement bait
@@ -2947,10 +3025,13 @@ class ScriptEngine:
         if previous is not None:
             previous, held = hold_attribution(previous)
         self.last_caption_edit = None   # QF-150: this call's caption break edit, if one was asked
+        self.last_caption_fit = None    # FX-TYPE2 S1: this call's caption fit edit (counts before / after)
         try:
             payload = restore_attribution(self._generate_script(topic, max_attempts, revision_notes, previous), held)
             if isinstance(payload.get("caption_lint"), dict):   # QF-150: _finalize's record, with this call's edit
                 payload["caption_lint"]["edit"] = self.last_caption_edit
+            if self.last_caption_fit is not None:   # FX-TYPE2 S1: the fit edit's record, flagged counts before / after
+                payload["caption_fit"] = self.last_caption_fit
             return payload
         finally:
             _length_history["on"] = False
@@ -3044,6 +3125,9 @@ class ScriptEngine:
                 pkg, problems = self._narrow_edits(pkg, problems, self._sheet(topic))
                 blocking = blocking_problems(problems)
                 if not blocking:
+                    # FX-TYPE2 S1 (lander round 2): the captions' fit gets ONE targeted edit of the passed draft
+                    # (_fix_caption_fit), never a redraft; the passed draft ships when the edit is not kept
+                    pkg, problems = self._fix_caption_fit(pkg, problems, self._sheet(topic))
                     _note_kept_hook(problems)
                     return self._finalize(pkg, topic, origin=writer_origin(), fact_sheet_used=self._sheet(topic) is not None)
                 log.warning("Attempt %d failed structural checks: %s", attempt, problems)
@@ -3447,6 +3531,59 @@ class ScriptEngine:
                 pkg, problems = fixed, draft_problems(fixed)
         return self._fix_caption_breaks(pkg, problems, sheet)
 
+    def _fix_caption_fit(self, pkg: ScriptPackage, problems: list[str], sheet: dict[str, Any] | None
+                         ) -> tuple[ScriptPackage, list[str]]:
+        """FX-TYPE2 S1 (lander round 2): a passed draft whose captions set a sentence only with a one-word row or a
+        name split (caption_fit_problems) gets ONE surgical edit of the sentences named, as the QF-150 edit is asked
+        (_revise_surgically, "CAPTION: "), never a redraft. The edit is kept, whatever its flag count, when the QF-150
+        guards hold: the sentence count, every other sentence word for word, every figure, and no new blocking
+        problem; else the passed draft goes on as it was. The counts before and after are recorded
+        (last_caption_fit, payload["caption_fit"]). The result is fact-checked in full like any draft."""
+        fit = caption_fit_problems(pkg.narration_script, pkg.emphasis_words)
+        self.last_caption_fit = {"before": len(fit), "asked": False, "kept": False, "after": len(fit)}
+        if not fit or sheet is None:
+            return pkg, problems
+        self.last_caption_fit["asked"] = True
+        try:
+            edited = self._revise_surgically(pkg.model_dump(), "CAPTION: " + " ".join(fit), sheet)
+        except LLMError as e:
+            log.warning("Caption fit edit failed (%s); the draft goes on as it was.", e)
+            return pkg, problems
+        if edited is None:
+            return pkg, problems
+        edited = prune_graphics(edited)
+
+        def said(sentence: str) -> str:
+            return " ".join(caption_tokens(sentence))
+        asked = re.compile(re.escape(CAPTION_FIT_PROBLEM) + r"the captions of “(.+?)” must break at ")
+        named = {said(m.group(1)) for p in fit for m in [asked.match(p)] if m}
+        old_s, new_s = _split_sentences(pkg.narration_script), _split_sentences(edited.narration_script)
+        after = draft_problems(edited)
+        why = _caption_edit_fault(pkg.narration_script, edited.narration_script, named)
+        if not why and blocking_problems(after):
+            why = "it brought " + " ".join(blocking_problems(after))[:160]
+        if not why:
+            # lander round 3 (review should-fix 1): as QF-150's "fresh" check, the edit may not bring a caption
+            # never-end break (a fault ranked above the one-word row it removes) into a sentence that had none
+            before = {said(s) for s in _caption_break_sentences(problems)}
+            was = {said(b): said(a) for a, b in zip(old_s, new_s, strict=True) if a != b}
+            fresh = [s for s in _caption_break_sentences([p for p in after if p.startswith(CAPTION_BREAK_PROBLEM)])
+                     if said(s) not in before and was.get(said(s)) not in before]
+            if fresh:
+                why = "it brought a caption break in " + "; ".join(fresh)[:160]
+        if why:
+            log.warning("Caption fit edit not kept (%s); the draft goes on as it was.", why)
+            return pkg, problems
+        if edited.sentence_trace:   # the writer's sentence trace follows the reworded sentence
+            changed = {a: b for a, b in zip(old_s, new_s, strict=True) if a != b}
+            edited = edited.model_copy(update={"sentence_trace": [
+                row.model_copy(update={"sentence": changed[row.sentence]}) if row.sentence in changed else row
+                for row in edited.sentence_trace]})
+        left = len(caption_fit_problems(edited.narration_script, edited.emphasis_words))
+        self.last_caption_fit.update(kept=True, after=left)
+        log.info("Caption fit edit kept: %d flagged sentence(s) before, %d after.", len(fit), left)
+        return edited, after
+
     def _fix_caption_breaks(self, pkg: ScriptPackage, problems: List[str], sheet: Optional[Dict[str, Any]]
                             ) -> Tuple[ScriptPackage, List[str]]:
         """QF-150: a draft whose captions would keep a never-end break (caption_break_problems) gets one surgical edit
@@ -3474,15 +3611,7 @@ class ScriptEngine:
             return " ".join(caption_tokens(sentence))
         named = {said(s) for s in _caption_break_sentences(faults)}
         old_s, new_s = _split_sentences(pkg.narration_script), _split_sentences(edited.narration_script)
-        why = ""
-        if len(old_s) != len(new_s):
-            why = "the sentence count changed"
-        elif any(a != b and said(a) not in named for a, b in zip(old_s, new_s)):
-            why = "a sentence it was not asked to change changed"
-        elif (sorted(re.findall(r"\d[\d,.]*\d|\d", edited.narration_script))
-              != sorted(re.findall(r"\d[\d,.]*\d|\d", pkg.narration_script))
-              or sorted(spelled_numbers(edited.narration_script)) != sorted(spelled_numbers(pkg.narration_script))):
-            why = "a figure changed"
+        why = _caption_edit_fault(pkg.narration_script, edited.narration_script, named)
         after = draft_problems(edited)
         new = [p for p in blocking_problems(after) if p not in blocking_problems(problems)]
         left = [p for p in after if p.startswith(CAPTION_BREAK_PROBLEM)]

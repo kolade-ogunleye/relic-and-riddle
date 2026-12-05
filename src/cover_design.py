@@ -277,7 +277,7 @@ def _rows(im, copy, width, style, tight, figure=None, lay_record=None):
     specs = [
         ("eyebrow", "eyebrow", brand.TEXT_FONT, EYEBROW_PX, EYEBROW_MIN, brand.GOLD, 22),
         ("title_1", "line1", brand.DISPLAY_FONT, sizes[0], 64, brand.BONE, 10),
-        ("title_2", "line2", brand.DISPLAY_FONT, sizes[0], 64, brand.GOLD, 26),
+        ("title_2", "line2", brand.DISPLAY_FONT, sizes[0], 64, brand.GOLD, TITLE_BLOCK_GAP),
         ("tagline", "tagline", brand.TEXT_FONT, TAGLINE_PX, TAGLINE_MIN, brand.STONE_LT, 0),
     ]
     rows, shortened = [], []
@@ -324,6 +324,15 @@ def _rows(im, copy, width, style, tight, figure=None, lay_record=None):
                              "height": text_size(measure, line, font)[1], "gap": gap if i == len(line_runs_) - 1 else 10,
                              "dx": dx, "same_line": j > 0, "line_w": line_w, "keep_size": True})
                 dx += measure.textlength(run + " ", font=font)
+    # FX-TYPE S4 (Fable pre-read, 2026-12-04: a two-row lockup returned as ONE heading under line1 set the tagline
+    # 10 px under it, the within-lockup leading): the last drawn row of the lockup, whichever field holds it, keeps
+    # the title block's gap to what follows
+    title_at = [i for i, r in enumerate(rows) if r["name"] in ("title_1", "title_2")]
+    if title_at:
+        last = title_at[-1]
+        first = max(i for i in title_at if i <= last and not rows[i].get("same_line"))
+        for row in rows[first:last + 1]:
+            row["gap"] = TITLE_BLOCK_GAP
     shortened += lockup_rec.get("off_ladder", [])
     if lay_record is not None:
         lay_record["lockup"] = lockup_rec
@@ -334,6 +343,7 @@ def _rows(im, copy, width, style, tight, figure=None, lay_record=None):
     return rows, shortened
 
 
+TITLE_BLOCK_GAP = 26   # the lockup's last row to the tagline (the block gap, whichever field holds that row)
 HEDGE_GAP = 16   # the hedge line's foot to the headline line it qualifies
 LOCKUP_FALLBACK = 0.8   # the lockup's one recorded fallback tier (TYPE tall display_xl 150 -> 120)
 
@@ -1787,7 +1797,7 @@ def render_cover(im, copy, style, center_y=960, lay=None, tight=False, source=No
     A: a bone-paper archival print, inset image over a compact caption.
     B: immersive discovery photograph, with a dominant gold headline below.
     C: centred cinema title above the photograph.
-    Editorial: a wider, quieter photo-first stack with a fine separating rule.
+    Editorial: a wider, quieter photo-first stack.
 
     A/C preserve the full source. B/editorial can frame a manually reviewed
     feature; absent such a record, they also retain the complete photograph.
@@ -1912,12 +1922,9 @@ def _render(im, copy, style, lay, tight, source, focus, figure):
         im = _photograph(im, source, aperture, lay, bottom=paper)
     if paper and lay is not None:
         lay.meta["sandwich"] = {"aperture": list(aperture), "card": list(_sandwich_card())}
-    if style == "lower_third":
-        y = top - 21
-        right = 1080 - margin
-        ImageDraw.Draw(im).line((margin, y, right, y), fill=brand.GOLD_DIM + (255,), width=1)
-        if lay is not None:
-            lay.add("rule", (margin, y, right, y + 1))
+    # FX-TYPE2 S11 (Fable pre-read: the hairline rule on the Richat cover only): the gold hairline over the stack was
+    # the retired lower_third style's alone (out of the rotation since 2026-11-01, drawn only when a kept recipe is
+    # redrawn), so one board cover carried a rule no current cover has. One system: no cover draws it.
     return _paint(im, rows, 540 if centered else margin, top, centered, lay)
 
 
@@ -2024,9 +2031,10 @@ def _provenance(im, lay):
 
     Freeze lane F cycle 4 (panel 5 TY r1, the Aswan Reel cover: the plate ran ~70 px past its photo window onto the
     INK field; on real heroes 29 of 49 cover cases, up to 242 px): the plate stands INSIDE the window it labels,
-    PROVENANCE_INSET from its left and right edges. The label whole on one line at the largest PROVENANCE_SIZES size
-    that fits; else broken at its own separator into two lines (cycle 6: the break replaces the separator) at the largest size that fits; LayoutError when neither fits at the floor (the cover is
-    refused and recorded, never drawn with the disclosure off its window or missing)."""
+    PROVENANCE_INSET from its left and right edges. The label on two lines, broken at its own separator (cycle 6: the
+    break replaces the separator; FX-TYPE2 S11: the one form on every cover), at the largest PROVENANCE_SIZES size that
+    fits; LayoutError when it does not fit at the floor (the cover is refused and recorded, never drawn with the
+    disclosure off its window or missing)."""
     from .refusal import LayoutError
     from .typography import tracked_width
     from .video_composer import BADGE_TRACK, BADGE_WEIGHT, RECON_BADGE_LABEL, badge_lines, badge_plate
@@ -2036,16 +2044,16 @@ def _provenance(im, lay):
     room = int(box[2]) - PROVENANCE_INSET - x0
     fit = None
     # freeze cycle 6 (panel 7 TY / BC): on two lines the label breaks at its separator, which the break replaces
-    # (badge_lines: never "AI ILLUSTRATION · /"), in the badge's tokens (face, weight, tracking, plate)
-    two = badge_lines(RECON_BADGE_LABEL)
-    for lines in [[RECON_BADGE_LABEL]] + ([two] if len(two) == 2 else []):
-        for px in PROVENANCE_SIZES:
-            font = get_font(brand.BADGE_FONT, px, weight=BADGE_WEIGHT, role='credit')
-            w = max(tracked_width(ln, font, BADGE_TRACK) for ln in lines) + 2 * PROVENANCE_PAD[0]
-            if w <= room:
-                fit = (px, lines, font, round(w))
-                break
-        if fit:
+    # (badge_lines: never "AI ILLUSTRATION · /"), in the badge's tokens (face, weight, tracking, plate).
+    # FX-TYPE2 S11 (lander ruling 2026-12-04): the two-line form on EVERY cover, one form that fits the narrowest
+    # window (the one-line label needs 488 px at 24 px; the Aswan window holds 448), never one line on a wide window
+    # and two on a narrow one
+    lines = badge_lines(RECON_BADGE_LABEL)
+    for px in PROVENANCE_SIZES:
+        font = get_font(brand.BADGE_FONT, px, weight=BADGE_WEIGHT, role='credit')
+        w = max(tracked_width(ln, font, BADGE_TRACK) for ln in lines) + 2 * PROVENANCE_PAD[0]
+        if w <= room:
+            fit = (px, lines, font, round(w))
             break
     if fit is None:
         raise LayoutError(f"the AI disclosure does not fit its {int(box[2]) - int(box[0])} px photo window at "

@@ -502,6 +502,14 @@ CAROUSEL_DAYS = [d.strip().lower()[:3] for d in os.getenv("CAROUSEL_DAYS", "tue,
 # every carousel gets its slot (operator, 2026-11-03).
 CAROUSEL_GAP_HOURS = float(os.getenv("CAROUSEL_GAP_HOURS", "48"))
 CAROUSEL_MAX_AGE_DAYS = float(os.getenv("CAROUSEL_MAX_AGE_DAYS", "7"))
+# The content ledger's gate (src/content_ledger.py, REL-LEDGER): a text or photo post never states a fact another post
+# on the same platform stated within CONTENT_FACT_REUSE_DAYS (0 = ever; Reels own their facts); no caption repeats
+# another post's at CAPTION_NEAR_DUPLICATE word 3-gram containment or more, within CONTENT_CAPTION_REUSE_DAYS (0 =
+# ever); a hero, cover or card photo is not shown by another post within PHOTO_REUSE_DAYS.
+CONTENT_FACT_REUSE_DAYS = float(os.getenv("CONTENT_FACT_REUSE_DAYS", "0"))
+CONTENT_CAPTION_REUSE_DAYS = float(os.getenv("CONTENT_CAPTION_REUSE_DAYS", "0"))
+CAPTION_NEAR_DUPLICATE = float(os.getenv("CAPTION_NEAR_DUPLICATE", "0.6"))
+PHOTO_REUSE_DAYS = float(os.getenv("PHOTO_REUSE_DAYS", "90"))
 # Prepared-image cache entries (cache/upscaled, privacy, text_crop, colour_balance) that no run folder's provenance or
 # lineage names are freed by `python -m src.retention --apply --caches` once unchanged this many days (QF-110/QF-100).
 CACHE_RETENTION_DAYS = float(os.getenv("CACHE_RETENTION_DAYS", "30"))

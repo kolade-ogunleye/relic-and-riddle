@@ -876,6 +876,10 @@ class MetaPublisher:
             merged = {"status": "published", "channel": "+".join(r["channel"] for r in done),
                       "post_urls": {}, "post_ids": {}, "results": done}
             self.voice_posted(run_id, "Reel", gate, channel=merged["channel"])   # QF-127: only now is it "posted"
+            from . import content_ledger   # REL-LEDGER: what it said and showed, on the platforms it went to
+            content_ledger.record_published(self.db, run_id, "reel",
+                                            [p for p in envelope["platforms"] if p not in remaining],
+                                            caption=(envelope.get("metadata") or {}).get("caption"))
             for r in done:
                 merged["post_urls"].update(r.get("post_urls") or {})
                 merged["post_ids"].update(r.get("post_ids") or {})
@@ -918,6 +922,11 @@ class MetaPublisher:
         # app can change; the standard thumbnail stays a manual button (main.set_youtube_thumbnail).
         self.db.record_publication(tid, run_id, "youtube-shorts", "published", res)
         self.voice_posted(run_id, "YouTube Short", gate)   # QF-127: only now is it "posted"
+        from . import content_ledger
+        meta = envelope.get("metadata")
+        content_ledger.record_published(self.db, run_id, "reel", ["youtube-short"],
+                                        caption=youtube_short_fields(meta)["description"]
+                                        if isinstance(meta, dict) and meta.get("caption") else None)
         return {"status": "published", "post_urls": res.get("post_urls") or {}}
 
     def publish_photos(self, run_id: str, topic_id: str, kind: str, photos: List[str], caption: str = "",
@@ -1040,5 +1049,8 @@ class MetaPublisher:
         urls: Dict[str, Any] = {}
         for r in done:
             urls.update(r.get("post_urls") or {})
+        from . import content_ledger   # REL-LEDGER
+        content_ledger.record_published(self.db, run_id, kind, sorted({x for _, ps, _ in batches for x in ps}),
+                                        caption=caption)
         return {"status": "published", "post_urls": urls, "posted_parts": len(done),
                 **({"held_platforms": held} if held else {}), **rights}

@@ -119,7 +119,7 @@ def _deep_dive(db, tmp_path, monkeypatch, drafts):
         def get_scene_sequence(self, topic):
             return []
 
-        def hero_image(self, media):
+        def hero_image(self, media, **_):
             return None
 
     class Writer:

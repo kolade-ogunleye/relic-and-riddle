@@ -289,7 +289,7 @@ def test_the_documentary_plans_first_and_a_resumed_one_keeps_its_held_music_line
     monkeypatch.setattr(main, "ensure_all", lambda media: (_ for _ in ()).throw(Stop()))   # stop after the bed
     coordinator = object.__new__(main.PipelineCoordinator)
     coordinator.db, coordinator.telegram_bot = db, None
-    coordinator.visual_engine = SimpleNamespace(get_scene_sequence=lambda t: [], hero_image=lambda m: None)
+    coordinator.visual_engine = SimpleNamespace(get_scene_sequence=lambda t: [], hero_image=lambda m, **_: None)
     coordinator.script_engine = SimpleNamespace(generate_deep_dive=lambda t, feedback="": pkg,
                                                 verify_deep_dive_act_by_act=lambda p, t: (True, []))
     coordinator.audio_engine = SimpleNamespace(

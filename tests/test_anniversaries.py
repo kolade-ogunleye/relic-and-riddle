@@ -101,8 +101,9 @@ def test_verification_rule_unverified_and_conflicting_dates_are_never_used():
     # Wikidata alone: unverified, never used.
     alone = an.reconcile(wd, [])
     assert [r["verified"] for r in alone] == [False] and not any(map(an.usable, alone))
-    assert alone[0]["how"] == "one source only: Wikidata P585"
-    # Wikidata and the item's article agreeing: verified, the topic's own event (a Reel anniversary).
+    assert alone[0]["how"].startswith("one source only: Wikidata P585")
+    # Wikidata with a reference outside Wikimedia and the item's article agreeing: verified, the topic's own event.
+    wd = [dict(wd[0], refs=[{"url": "https://archive.example/report"}])]
     agreed = an.reconcile(wd, [], "It happened on 30 June 1908.", "https://en.wikipedia.org/wiki/Sample")
     assert an.usable(agreed[0]) and agreed[0]["use"] == "reel"
     assert "https://en.wikipedia.org/wiki/Sample" in agreed[0]["checked"]
@@ -322,7 +323,8 @@ def test_designation_events_and_a_parks_founding_are_excluded_and_inception_is_n
     park = dict(entity, labels={"en": {"value": "Sample National Park"}})
     labels = {"Q222384": "list of World Heritage in Danger"}
     assert [c["property"] for c in an.wikidata_candidates(park, labels)["heritage"]] == ["P793>P580", "P571"]
-    agreed = an.reconcile(found["candidates"], [], "It was founded on 1 May 1900.", "https://en.wikipedia.org/wiki/S")
+    referenced = [dict(c, refs=[{"url": "https://archive.example/a"}]) for c in found["candidates"]]
+    agreed = an.reconcile(referenced, [], "It was founded on 1 May 1900.", "https://en.wikipedia.org/wiki/S")
     assert an.usable(agreed[0]) and agreed[0]["use"] == "text"   # inception: a side date, never the Reel's
 
 
@@ -395,3 +397,68 @@ def test_approving_an_anniversary_reel_books_its_day_without_a_missed_slot_notic
     assert day == date(2026, 6, 30)
     assert not [a for a in alerts if "Missed" in a]
     assert "(the anniversary: 30 Jun 1908)" in stamped[0]
+
+
+# ------------------------------------------------------------------ round 3 (R2-1, lander ruling N1)
+
+@pytest.mark.parametrize("text", ["1 или 2 июля 1941 года", "1 и 2 июля 1941", "с 1 по 2 июля 1941",
+                                  "1 либо 2 июля 1941"])
+def test_a_russian_one_of_two_days_is_uncertain(text):
+    assert an.dates_in(text) == [] and an.dates_in(text, uncertain=True) == [(1941, 7, 2)]
+
+
+@pytest.mark.parametrize("text", ["3 июля 480 до н. э.", "3 июля 480 г. до н. э.", "3 июля 480 года до н.э."])
+def test_a_russian_bc_year_is_not_a_date(text):
+    assert an.dates_in(text) == [] and an.dates_in(text, uncertain=True) == []
+
+
+@pytest.mark.parametrize("text", ["17 июня [ст. ст.] 1908", "17 июня [по ст. ст.] 1908",
+                                  "17 июня 1908 года (по старому стилю)", "17 June 1908 (O.S.)",
+                                  "17 June [Old Style] 1908"])
+def test_an_old_style_day_is_skipped(text):
+    assert an.dates_in(text) == [] and an.dates_in(text, uncertain=True) == []
+
+
+def test_a_new_style_day_with_its_old_style_twin_in_brackets_is_read():
+    assert an.dates_in("on 30 June [O.S. 17 June] 1908") == [(1908, 6, 30)]
+    assert an.dates_in("3 июля 1941 г. в речи") == [(1941, 7, 3)]
+
+
+def _wd(refs=None):
+    return [{"source": "wikidata", "property": "P585", "year": 1908, "month": 6, "day": 30,
+             "url": "https://www.wikidata.org/wiki/Q1#P585", "event": "Sample: the event", "refs": refs or []}]
+
+
+ENWIKI = {"facts": [{"id": "f", "statement": "It struck on 30 June 1908.", "disputed": False,
+                     "evidence": [{"url": "https://en.wikipedia.org/wiki/Sample", "quote": "on 30 June 1908"}]}]}
+
+
+@pytest.mark.parametrize("refs", [[], [{"url": "https://en.wikipedia.org/wiki/Sample"}],
+                                  [{"stated_in": "Q328", "label": "English Wikipedia"}],
+                                  [{"stated_in": "Q999", "label": ""}]])
+def test_wikidata_without_a_reference_outside_wikimedia_is_one_source_with_wikipedia(refs):
+    # N1: an unreferenced, Wikipedia-imported (P143 is not read) or Wikimedia-referenced statement adds no provenance.
+    with_sheet = an.reconcile(_wd(refs), an.fact_sheet_candidates(ENWIKI))[0]
+    assert not an.usable(with_sheet) and "the same source" in with_sheet["how"]
+    with_article = an.reconcile(_wd(refs), [], "on 30 June 1908", "https://en.wikipedia.org/wiki/Sample")[0]
+    assert not an.usable(with_article)
+
+
+@pytest.mark.parametrize("refs, key", [([{"url": "https://archive.example/report"}], "archive.example"),
+                                       ([{"stated_in": "Q5", "label": "Encyclopaedia Sample"}],
+                                        "stated in Encyclopaedia Sample")])
+def test_wikidata_with_a_reference_outside_wikimedia_is_a_second_source(refs, key):
+    record = an.reconcile(_wd(refs), an.fact_sheet_candidates(ENWIKI))[0]
+    assert an.usable(record) and f"(reference: {key})" in record["how"]
+
+
+def test_statement_references_read_reference_urls_and_stated_in_and_skip_imported_from():
+    statement = {"references": [{"snaks": {"P143": [{"datavalue": {"value": {"id": "Q328"}}}]}},
+                                {"snaks": {"P854": [{"datavalue": {"value": "https://archive.example/r"}}],
+                                           "P248": [{"datavalue": {"value": {"id": "Q5"}}}]}}]}
+    refs = an.statement_refs(statement, {"Q5": "Encyclopaedia Sample"})
+    assert refs == [{"url": "https://archive.example/r"}, {"stated_in": "Q5", "label": "Encyclopaedia Sample"}]
+    assert an.independent_references(refs) == ["archive.example", "stated in Encyclopaedia Sample"]
+    entity = {"id": "Q1", "labels": {"en": {"value": "Sample"}},
+              "claims": {"P585": [dict(statement, rank="normal", mainsnak=_time("+1908-06-30T00:00:00Z"))]}}
+    assert an.wikidata_candidates(entity, {"Q5": "Encyclopaedia Sample"})["candidates"][0]["refs"] == refs

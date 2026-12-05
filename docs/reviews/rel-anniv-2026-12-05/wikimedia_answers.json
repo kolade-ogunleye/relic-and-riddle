@@ -70,7 +70,29 @@
        "property": "P575",
        "snaktype": "value"
       },
-      "rank": "normal"
+      "rank": "normal",
+      "references": [
+       {
+        "snaks": {
+         "P143": [
+          {
+           "datatype": "wikibase-item",
+           "datavalue": {
+            "type": "wikibase-entityid",
+            "value": {
+             "entity-type": "item",
+             "id": "Q206855",
+             "numeric-id": 206855
+            }
+           },
+           "hash": "6a164248fc96bfa583bbb495cb63ae6401ec203c",
+           "property": "P143",
+           "snaktype": "value"
+          }
+         ]
+        }
+       }
+      ]
      }
     ],
     "P585": [
@@ -315,7 +337,29 @@
         }
        ]
       },
-      "rank": "normal"
+      "rank": "normal",
+      "references": [
+       {
+        "snaks": {
+         "P248": [
+          {
+           "datatype": "wikibase-item",
+           "datavalue": {
+            "type": "wikibase-entityid",
+            "value": {
+             "entity-type": "item",
+             "id": "Q19842847",
+             "numeric-id": 19842847
+            }
+           },
+           "hash": "ed3e61d36a1cf6dd2f07992a4f4ca0471e28305c",
+           "property": "P248",
+           "snaktype": "value"
+          }
+         ]
+        }
+       }
+      ]
      }
     ],
     "P571": [
@@ -337,7 +381,25 @@
        "property": "P571",
        "snaktype": "value"
       },
-      "rank": "normal"
+      "rank": "normal",
+      "references": [
+       {
+        "snaks": {
+         "P854": [
+          {
+           "datatype": "url",
+           "datavalue": {
+            "type": "string",
+            "value": "https://www.nlb.org.uk/LighthouseLibrary/Lighthouse/Flannan-Islands/"
+           },
+           "hash": "f1f8a029dffbff104c04d1ebc9fd52060e9f61d6",
+           "property": "P854",
+           "snaktype": "value"
+          }
+         ]
+        }
+       }
+      ]
      }
     ],
     "P793": [
@@ -377,7 +439,29 @@
         }
        ]
       },
-      "rank": "normal"
+      "rank": "normal",
+      "references": [
+       {
+        "snaks": {
+         "P143": [
+          {
+           "datatype": "wikibase-item",
+           "datavalue": {
+            "type": "wikibase-entityid",
+            "value": {
+             "entity-type": "item",
+             "id": "Q8447",
+             "numeric-id": 8447
+            }
+           },
+           "hash": "f30cbd35620c4ea6d0633aaf0210a8916130469b",
+           "property": "P143",
+           "snaktype": "value"
+          }
+         ]
+        }
+       }
+      ]
      }
     ]
    },
@@ -885,7 +969,61 @@
        "property": "P571",
        "snaktype": "value"
       },
-      "rank": "normal"
+      "rank": "normal",
+      "references": [
+       {
+        "snaks": {
+         "P143": [
+          {
+           "datatype": "wikibase-item",
+           "datavalue": {
+            "type": "wikibase-entityid",
+            "value": {
+             "entity-type": "item",
+             "id": "Q8449",
+             "numeric-id": 8449
+            }
+           },
+           "hash": "e17507043402fe54ae6c4d65cc51f46cec987de9",
+           "property": "P143",
+           "snaktype": "value"
+          }
+         ]
+        }
+       },
+       {
+        "snaks": {
+         "P248": [
+          {
+           "datatype": "wikibase-item",
+           "datavalue": {
+            "type": "wikibase-entityid",
+            "value": {
+             "entity-type": "item",
+             "id": "Q1134658",
+             "numeric-id": 1134658
+            }
+           },
+           "hash": "2a3701bf4c58ad1acd263c96fb1955f9f7eb39fa",
+           "property": "P248",
+           "snaktype": "value"
+          }
+         ],
+         "P854": [
+          {
+           "datatype": "url",
+           "datavalue": {
+            "type": "string",
+            "value": "https://www.conaf.cl/parque_nacionales/parque-nacional-rapa-nui"
+           },
+           "hash": "a0465f09520abb07151a088d8af7e26caae5b565",
+           "property": "P854",
+           "snaktype": "value"
+          }
+         ]
+        }
+       }
+      ]
      }
     ]
    },
@@ -981,7 +1119,41 @@
         }
        ]
       },
-      "rank": "normal"
+      "rank": "normal",
+      "references": [
+       {
+        "snaks": {
+         "P854": [
+          {
+           "datatype": "url",
+           "datavalue": {
+            "type": "string",
+            "value": "http://uanews.org/story/ua-experts-determine-age-book-nobody-can-read"
+           },
+           "hash": "22cc3b0a887f56a0b7997668ef2da9bb6d1ff488",
+           "property": "P854",
+           "snaktype": "value"
+          }
+         ]
+        }
+       },
+       {
+        "snaks": {
+         "P854": [
+          {
+           "datatype": "url",
+           "datavalue": {
+            "type": "string",
+            "value": "https://phys.org/news/2011-02-experts-age.html"
+           },
+           "hash": "973fbdca5a67caf257a379952fe9bb21a81ffbd3",
+           "property": "P854",
+           "snaktype": "value"
+          }
+         ]
+        }
+       }
+      ]
      }
     ],
     "P577": [
@@ -1160,7 +1332,25 @@
         }
        ]
       },
-      "rank": "normal"
+      "rank": "normal",
+      "references": [
+       {
+        "snaks": {
+         "P854": [
+          {
+           "datatype": "url",
+           "datavalue": {
+            "type": "string",
+            "value": "https://www.google.com/books/edition/Bulletin_of_the_Art_Institute_of_Chicago/REt-47eIOR8C?gbpv=1&pg=PA97"
+           },
+           "hash": "c7f679c1224ded60ff4e1791fbddc49ce9a22b60",
+           "property": "P854",
+           "snaktype": "value"
+          }
+         ]
+        }
+       }
+      ]
      }
     ]
    },
@@ -1984,7 +2174,25 @@
         }
        ]
       },
-      "rank": "preferred"
+      "rank": "preferred",
+      "references": [
+       {
+        "snaks": {
+         "P854": [
+          {
+           "datatype": "url",
+           "datavalue": {
+            "type": "string",
+            "value": "https://whc.unesco.org/en/list/1572/"
+           },
+           "hash": "4174c94684b3b143e69d4cba8652864de937543c",
+           "property": "P854",
+           "snaktype": "value"
+          }
+         ]
+        }
+       }
+      ]
      },
      {
       "mainsnak": {
@@ -2725,7 +2933,28 @@
         }
        ]
       },
-      "rank": "normal"
+      "rank": "normal",
+      "references": [
+       {
+        "snaks": {
+         "P854": [
+          {
+           "datatype": "url",
+           "datavalue": {
+            "type": "string",
+            "value": "https://www.nid.pl/pl/Informacje_ogolne/Zabytki_w_Polsce/Pomniki_historii/Lista_miejsc/miejsce.php?ID=319"
+           },
+           "hash": "b77452efb25593aa08795afcce5b95ae55d77867",
+           "property": "P854",
+           "snaktype": "value"
+          }
+         ]
+        }
+       },
+       {
+        "snaks": {}
+       }
+      ]
      },
      {
       "mainsnak": {
@@ -2776,7 +3005,29 @@
        "property": "P1435",
        "snaktype": "value"
       },
-      "rank": "normal"
+      "rank": "normal",
+      "references": [
+       {
+        "snaks": {
+         "P248": [
+          {
+           "datatype": "wikibase-item",
+           "datavalue": {
+            "type": "wikibase-entityid",
+            "value": {
+             "entity-type": "item",
+             "id": "Q15983881",
+             "numeric-id": 15983881
+            }
+           },
+           "hash": "1fa2cc83eb19b02bc4205ddc669913872ed19fcc",
+           "property": "P248",
+           "snaktype": "value"
+          }
+         ]
+        }
+       }
+      ]
      }
     ],
     "P571": [
@@ -2798,7 +3049,29 @@
        "property": "P571",
        "snaktype": "value"
       },
-      "rank": "normal"
+      "rank": "normal",
+      "references": [
+       {
+        "snaks": {
+         "P143": [
+          {
+           "datatype": "wikibase-item",
+           "datavalue": {
+            "type": "wikibase-entityid",
+            "value": {
+             "entity-type": "item",
+             "id": "Q328",
+             "numeric-id": 328
+            }
+           },
+           "hash": "e4f6d9441d0600513c4533c672b5ab472dc73694",
+           "property": "P143",
+           "snaktype": "value"
+          }
+         ]
+        }
+       }
+      ]
      }
     ]
    },
@@ -3426,7 +3699,25 @@
        "property": "P1619",
        "snaktype": "value"
       },
-      "rank": "normal"
+      "rank": "normal",
+      "references": [
+       {
+        "snaks": {
+         "P854": [
+          {
+           "datatype": "url",
+           "datavalue": {
+            "type": "string",
+            "value": "https://whc.unesco.org/en/tentativelists/6199/"
+           },
+           "hash": "89e8baacc4e6d5b444dca49aa2a063d7c21009b1",
+           "property": "P854",
+           "snaktype": "value"
+          }
+         ]
+        }
+       }
+      ]
      }
     ],
     "P571": [
@@ -3807,7 +4098,49 @@
         }
        ]
       },
-      "rank": "normal"
+      "rank": "normal",
+      "references": [
+       {
+        "snaks": {
+         "P248": [
+          {
+           "datatype": "wikibase-item",
+           "datavalue": {
+            "type": "wikibase-entityid",
+            "value": {
+             "entity-type": "item",
+             "id": "Q3719",
+             "numeric-id": 3719
+            }
+           },
+           "hash": "6dfc3059ccf88c0bcef10de810ed37f896bc12c4",
+           "property": "P248",
+           "snaktype": "value"
+          }
+         ]
+        }
+       },
+       {
+        "snaks": {
+         "P248": [
+          {
+           "datatype": "wikibase-item",
+           "datavalue": {
+            "type": "wikibase-entityid",
+            "value": {
+             "entity-type": "item",
+             "id": "Q113508718",
+             "numeric-id": 113508718
+            }
+           },
+           "hash": "6a66d1c5cedf87cf79e6cfd6118879f159aa28c4",
+           "property": "P248",
+           "snaktype": "value"
+          }
+         ]
+        }
+       }
+      ]
      },
      {
       "mainsnak": {
@@ -4047,7 +4380,25 @@
         }
        ]
       },
-      "rank": "normal"
+      "rank": "normal",
+      "references": [
+       {
+        "snaks": {
+         "P854": [
+          {
+           "datatype": "url",
+           "datavalue": {
+            "type": "string",
+            "value": "http://whc.unesco.org/fr/list/1503"
+           },
+           "hash": "dc685b5536057171be476f71351b469c47c98839",
+           "property": "P854",
+           "snaktype": "value"
+          }
+         ]
+        }
+       }
+      ]
      },
      {
       "mainsnak": {
@@ -4064,7 +4415,25 @@
        "property": "P1435",
        "snaktype": "value"
       },
-      "rank": "normal"
+      "rank": "normal",
+      "references": [
+       {
+        "snaks": {
+         "P854": [
+          {
+           "datatype": "url",
+           "datavalue": {
+            "type": "string",
+            "value": "https://whc.unesco.org/en/danger/"
+           },
+           "hash": "c067144a4915be836cd2fd5ec4b82323154cfd15",
+           "property": "P854",
+           "snaktype": "value"
+          }
+         ]
+        }
+       }
+      ]
      }
     ],
     "P793": [
@@ -4104,7 +4473,29 @@
         }
        ]
       },
-      "rank": "normal"
+      "rank": "normal",
+      "references": [
+       {
+        "snaks": {
+         "P143": [
+          {
+           "datatype": "wikibase-item",
+           "datavalue": {
+            "type": "wikibase-entityid",
+            "value": {
+             "entity-type": "item",
+             "id": "Q8447",
+             "numeric-id": 8447
+            }
+           },
+           "hash": "f30cbd35620c4ea6d0633aaf0210a8916130469b",
+           "property": "P143",
+           "snaktype": "value"
+          }
+         ]
+        }
+       }
+      ]
      }
     ]
    },
@@ -4125,9 +4516,35 @@
   }
  },
  "event_labels": {
+  "Q106509962": "National Library of Israel Names and Subjects Authority File",
+  "Q1134658": "National Forest Corporation",
+  "Q113508718": "National Archives Catalog",
+  "Q131454": "Library of Congress",
+  "Q13550863": "Czech National Authority Database",
+  "Q1360745": "museum-digital",
+  "Q13872896": "NGA List of Lights, Radio Aids and Fog Signals",
+  "Q15241312": "Freebase Data Dumps",
+  "Q15983881": "Registry of Cultural Property",
+  "Q18336371": "BBC Things",
+  "Q188915": "National Library of Israel",
+  "Q19842847": "Historic Environment Scotland ID",
+  "Q19938912": "BnF authorities",
   "Q222384": "list of World Heritage in Danger",
   "Q24410992": "automatization",
   "Q24945556": "Siege of Angkor",
-  "Q667276": "art exhibition"
- }
+  "Q25198336": "Reeds PBO Small Craft Almanac 2014",
+  "Q2597810": "SUDOC",
+  "Q265049": "archINFORM",
+  "Q3294867": "Faceted Application of Subject Terminology",
+  "Q36578": "Integrated Authority File",
+  "Q3719": "National Register of Historic Places",
+  "Q5032525": "Canmore",
+  "Q51711": "Quora",
+  "Q54919": "Virtual International Authority File",
+  "Q667276": "art exhibition",
+  "Q750403": "Biblioteca Nacional de España",
+  "Q830106": "GeoNames",
+  "Q936": "OpenStreetMap"
+ },
+ "references_read": true
 }

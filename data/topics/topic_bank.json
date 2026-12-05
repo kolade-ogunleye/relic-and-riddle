@@ -178,7 +178,7 @@
           "year": 1901,
           "source": "https://www.wikidata.org/wiki/Q182324#P575",
           "verified": false,
-          "how": "one source only: Wikidata P575",
+          "how": "one source only: Wikidata P575 (no reference outside Wikimedia: one source with Wikipedia)",
           "conflict": "another source gives 17 May 1902: wikidata 1901 (https://www.wikidata.org/wiki/Q182324#P575); fact sheet 1902 (https://en.wikipedia.org/wiki/Antikythera_mechanism) | the Wikipedia article gives 17 May with another year (https://en.wikipedia.org/wiki/Antikythera_mechanism)",
           "use": "reel",
           "checked": [
@@ -766,7 +766,7 @@
           "year": 1915,
           "source": "https://www.wikidata.org/wiki/Q179492#P793>P580",
           "verified": false,
-          "how": "one source only: Wikidata P793>P580",
+          "how": "one source only: Wikidata P793>P580 (reference: google.com)",
           "conflict": "",
           "use": "text",
           "checked": [
@@ -829,7 +829,7 @@
           "checked": [
             "https://en.wikipedia.org/wiki/Soviet_partisans"
           ],
-          "note": "Soviet-wide partisan history: the post says how the catacombs' partisans fit, from the fact sheet"
+          "note": "Soviet-wide partisan history: the post says how the catacombs' partisans fit, from the fact sheet; enwiki only; needs a second source of independent provenance giving the same day: a non-Wikimedia page (encyclopaedia, archive, academic or official) in the fact sheet's evidence, or a reference outside Wikimedia on the Wikidata statement (round 3, lander ruling N1)"
         },
         {
           "event": "A radio speech calls for partisan war behind enemy lines",
@@ -955,7 +955,8 @@
           "use": "text",
           "checked": [
             "https://en.wikipedia.org/wiki/Amber_Room"
-          ]
+          ],
+          "note": "enwiki only; needs a second source of independent provenance giving the same day: a non-Wikimedia page (encyclopaedia, archive, academic or official) in the fact sheet's evidence, or a reference outside Wikimedia on the Wikidata statement (round 3, lander ruling N1)"
         }
       ]
     },
@@ -1048,15 +1049,16 @@
           "month_day": "06-30",
           "year": 1908,
           "source": "https://en.wikipedia.org/wiki/Tunguska_event",
-          "verified": true,
-          "how": "2 independent sources agree: fact sheet statement (tunguska-date-02) cites https://en.wikipedia.org/wiki/Tunguska_event; Wikidata P585",
+          "verified": false,
+          "how": "one source only: fact sheet statement (tunguska-date-02) cites https://en.wikipedia.org/wiki/Tunguska_event; Wikidata P585 agrees but has no reference outside Wikimedia (the same source)",
           "conflict": "",
           "use": "reel",
           "checked": [
             "https://en.wikipedia.org/wiki/Tunguska_event",
             "https://www.wikidata.org/wiki/Q125953#P575",
             "https://www.wikidata.org/wiki/Q125953#P585"
-          ]
+          ],
+          "note": "enwiki only: Wikidata P585 is unreferenced and P575 is imported from Wikipedia; needs a second source of independent provenance giving the same day: a non-Wikimedia page (encyclopaedia, archive, academic or official) in the fact sheet's evidence, or a reference outside Wikimedia on the Wikidata statement (round 3, lander ruling N1)"
         }
       ]
     },
@@ -1150,7 +1152,7 @@
           "year": 1959,
           "source": "https://www.wikidata.org/wiki/Q814484#P585",
           "verified": false,
-          "how": "one source only: Wikidata P585",
+          "how": "one source only: Wikidata P585 (no reference outside Wikimedia: one source with Wikipedia)",
           "conflict": "the Wikipedia article gives the day as one of two (https://en.wikipedia.org/wiki/Dyatlov_Pass_incident)",
           "use": "reel",
           "checked": [

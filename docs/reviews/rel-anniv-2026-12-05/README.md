@@ -8,6 +8,63 @@ sheet says 1902, so every date is checked against its sources before it is used.
 Round 2 (after review REL-ANNIV) applied the lander's ruling, truth first: **every date, Reel and text, needs two
 independent agreeing sources**. A date with one source is unverified and never used.
 
+## Round 3 (lander ruling N1 and review R2-1): the current state
+
+**Ruling N1 (truth first): "independent" means independent provenance.**
+- A Wikidata date counts as a second source only when its statement carries a reference outside Wikimedia: a
+  reference URL (P854) on a non-Wikimedia site, or a stated-in work (P248) that is not a Wikimedia project. Work
+  labels are read; an unknown label fails closed.
+- An unreferenced Wikidata statement, or one imported from Wikipedia (P143), counts as one source together with the
+  Wikipedia article.
+- The seeding record now keeps each date statement's reference snaks (P854, P248, P143) and the labels of the cited
+  works. `--fetch-references` added them to the stored record: 1 `wbgetentities` call for the 12 dated items, plus
+  1 call for the labels of the cited works, through `commons._get` with the existing Wikimedia header. An
+  `--offline` build refuses a record that has no references.
+
+**What the stored references show:**
+
+| Item | Statement | References |
+|---|---|---|
+| Tunguska event | P585 30 Jun 1908 | none |
+| Tunguska event | P575 30 Jun 1908 | P143 (imported from Wikipedia) only |
+| Dyatlov Pass incident | P585 | none |
+| Antikythera mechanism | P575 | none |
+| Voynich manuscript | P793 1915 exhibition | a Google Books URL (the Bulletin of the Art Institute of Chicago). This date is still single-source: no article or fact sheet gives it |
+
+**R2-1: Russian date forms.**
+- "One of two" forms are now uncertain: или, и, либо, по, and "с N по M".
+- "до н. э." (with or without "г."/"года") is a BC year.
+- Old Style markers are skipped, the same way Wikidata's Julian days are: "[ст. ст.]", "[по ст. ст.]",
+  "(по старому стилю)", "(O.S.)" and "[Old Style]".
+- "30 June [O.S. 17 June] 1908" is still read as 30 June, because the bracket names the other day.
+
+**Counts after round 3** (offline re-seed with references, then curation, then an idempotent re-seed;
+`lint_topic_bank` passes):
+
+| Measure | Round 2 | **Round 3** |
+|---|---|---|
+| Records | 10 | 10 |
+| Usable | 2 | **1** |
+| Usable Reel dates | 1 (Tunguska) | **0** |
+| Usable text dates | 1 (Odesa 3 Jul) | 1 (Odesa 3 Jul 1941: enwiki + histrf.ru) |
+| Conflicts | 3 | 3 |
+| Unverified | 5 | 6 |
+| **Usable dates per year** | 2 | **1** |
+
+**Dates that fell out, and the second source each needs.** Each needs one source of independent provenance that
+gives the same day, month and year. That means a non-Wikimedia page (an encyclopaedia, archive, academic or official
+page) in the fact sheet's evidence, or a reference outside Wikimedia added to the Wikidata statement. The record's
+`note` says this for each date.
+
+| Date | Now | Second source needed |
+|---|---|---|
+| **Tunguska, 30 Jun 1908 (Reel)** | enwiki only (Wikidata P585 is unreferenced; P575 is imported from Wikipedia) | A non-Wikimedia page giving 30 June 1908 in tunguska-date-02's evidence, or a reference on Wikidata P585 |
+| Amber Room, 14 Oct 1941 | enwiki only | A non-Wikimedia page giving 14 October 1941 for the room's arrival in Königsberg |
+| Odesa, 30 May 1942 | enwiki only | A non-Wikimedia page giving 30 May 1942 for the Central Headquarters of the Partisan Movement |
+| Odesa, 29 Jul 1941 | enwiki only, and probably 29 **June** | First settle the month, then a second source for the corrected day |
+| Antikythera, 17 May 1901/1902 | conflict | A reviewed fix of the Wikidata year, plus a source outside Wikimedia giving 17 May 1902 |
+| Dyatlov, 2 Feb 1959 | conflict (the day is "1 or 2 February") | None can fix it: the day itself is uncertain |
+
 ## What was built
 
 - **Records** (`data/topics/topic_bank.json`, `anniversaries` per topic). Each record has `event`, `month_day`,
@@ -78,7 +135,7 @@ independent agreeing sources**. A date with one source is unverified and never u
 - **Telegram** (the Queue's topic lines and the dashboard's "Next up"). A flagged topic shows
   `📅 <b>Anniversary in N days:</b> 30 Jun 1908 (119 years)` (style rule 3). There are no new screens or buttons.
 
-## Counts (the real bank, re-seeded offline 2026-12-05, round 2)
+## Counts in round 2 (superseded by the round 3 counts above)
 
 `counts.json` has the full breakdown.
 
@@ -119,7 +176,7 @@ same day, which is a fact-sheet evidence pass, not a code change. Antikythera (2
 operator ruling or a reviewed Wikidata correction. The other ways to raise the yield are fact sheets for the 19
 topics that have none, and new topics with known event dates.
 
-## Before and after (the real bank in a scratch database, audience day 21 Jun 2027)
+## Before and after (round 2 bank, audience day 21 Jun 2027; in round 3 the real bank has no Reel anniversary, so the card shows no line until Tunguska gets a second source)
 
 The text is produced by `make_command_handler(...)("qrefresh")` and `dashboard_text_and_buttons`. The "before"
 state is the same bank with the records removed, which is the behaviour before this change.

@@ -7,11 +7,15 @@ maxlag with a waiting retry, Retry-After honoured). It reads the topic's fact sh
 date becomes a record by anniversaries.reconcile: verified only against its source, a conflict recorded and never
 used, heritage listings excluded.
 
-The answers it read are written to --record; `--offline` rebuilds from that record without any network call. A
-record's `event`, `use` and `note` are curation: a re-run keeps them for the same date.
+The answers it read are written to --record, with each date statement's references (reference URL, stated in,
+imported from) and the labels of the works they cite: Wikidata counts as a second source only through a reference
+outside Wikimedia (lander ruling N1). `--offline` rebuilds from that record without any network call;
+`--fetch-references` adds the references to a record made before they were kept (one wbgetentities call for the
+items with a date, one for the cited works' labels, same etiquette) and rebuilds. A record's `event`, `use` and
+`note` are curation: a re-run keeps them for the same date.
 
     python scripts/seed_anniversaries.py --record docs/reviews/rel-anniv-2026-12-05/wikimedia_answers.json \
-        --report docs/reviews/rel-anniv-2026-12-05/counts.json [--offline] [--dry-run]
+        --report docs/reviews/rel-anniv-2026-12-05/counts.json [--offline | --fetch-references] [--dry-run]
 """
 import argparse
 import json
@@ -69,12 +73,7 @@ def fetch(bank: dict) -> dict:
         entities.update(answer.get("entities") or {})
     targets = sorted({((s.get("mainsnak") or {}).get("datavalue") or {}).get("value", {}).get("id", "")
                       for e in entities.values() for s in (e.get("claims") or {}).get("P793") or []} - {""})
-    labels = {}
-    for start in range(0, len(targets), 50):
-        answer = _api(WIKIDATA_API, {"action": "wbgetentities", "ids": "|".join(targets[start:start + 50]),
-                                     "props": "labels", "languages": "en"})
-        labels.update({q: ((e.get("labels") or {}).get("en") or {}).get("value", q)
-                       for q, e in (answer.get("entities") or {}).items()})
+    labels = _labels(targets + _cited_works(entities))
     articles = {}
     for _qid, entity in sorted(entities.items()):
         title = ((entity.get("sitelinks") or {}).get("enwiki") or {}).get("title")
@@ -86,21 +85,71 @@ def fetch(bank: dict) -> dict:
     return {"entities": entities, "event_labels": labels, "articles": articles}
 
 
+def _labels(qids_: list) -> dict:
+    labels = {}
+    targets = sorted(set(qids_))
+    for start in range(0, len(targets), 50):
+        answer = _api(WIKIDATA_API, {"action": "wbgetentities", "ids": "|".join(targets[start:start + 50]),
+                                     "props": "labels", "languages": "en"})
+        labels.update({q: ((e.get("labels") or {}).get("en") or {}).get("value", q)
+                       for q, e in (answer.get("entities") or {}).items()})
+    return labels
+
+
+def _cited_works(entities: dict) -> list:
+    """The stated-in (P248) items the date statements' references cite."""
+    from src.anniversaries import STATED_IN
+    return sorted({((snak.get("datavalue") or {}).get("value") or {}).get("id", "")
+                   for e in entities.values() for statements in (e.get("claims") or {}).values()
+                   for st in statements for ref in st.get("references") or []
+                   for snak in (ref.get("snaks") or {}).get(STATED_IN) or []} - {""})
+
+
+def fetch_references(answers: dict) -> dict:
+    """The record with the references of every item that has a date (re-read: the record before round 3 kept none)."""
+    from src.anniversaries import wikidata_candidates
+    dated = sorted(q for q, e in answers["entities"].items()
+                   if any(wikidata_candidates(e, answers.get("event_labels")).values()))
+    fresh = {}
+    for start in range(0, len(dated), 50):
+        answer = _api(WIKIDATA_API, {"action": "wbgetentities", "ids": "|".join(dated[start:start + 50]),
+                                     "props": "claims"})
+        fresh.update(answer.get("entities") or {})
+    entities = dict(answers["entities"])
+    for q, e in fresh.items():
+        entities[q] = dict(entities.get(q) or {}, claims=e.get("claims") or {})
+    labels = dict(answers.get("event_labels") or {})
+    labels.update(_labels([q for q in _cited_works(entities) if q not in labels]))
+    return _trim(dict(answers, entities=entities, event_labels=labels))
+
+
 def _trim(answers: dict) -> dict:
     """The record keeps what the seeding used: labels, sitelinks and the statements it reads (event dates, heritage
-    designations, significant events) without their references, and of each article only the paragraphs that write
-    out a full date (all the verification reads)."""
+    designations, significant events) with only the reference snaks that name a source (reference URL, stated in,
+    imported from), and of each article only the paragraphs that write out a full date (all the verification reads)."""
     import re
-    from src.anniversaries import EVENT_PROPERTIES, HERITAGE_PROPERTY, SIGNIFICANT_EVENT, dates_in
+    from src.anniversaries import EVENT_PROPERTIES, HERITAGE_PROPERTY, REFERENCE_URL, SIGNIFICANT_EVENT, STATED_IN, \
+        dates_in
     read = {*EVENT_PROPERTIES, HERITAGE_PROPERTY, SIGNIFICANT_EVENT}
+    cite = (REFERENCE_URL, STATED_IN, "P143")
+
+    def statement(st):
+        kept = {k: v for k, v in st.items() if k in ("mainsnak", "qualifiers", "rank")}
+        if "references" in st:
+            kept["references"] = [{"snaks": {p: v for p, v in (r.get("snaks") or {}).items() if p in cite}}
+                                  for r in st["references"]]
+        return kept
     keep = {}
     for qid, e in answers["entities"].items():
-        claims = {p: [{k: v for k, v in st.items() if k in ("mainsnak", "qualifiers", "rank")} for st in s]
+        claims = {p: [statement(st) for st in s]
                   for p, s in (e.get("claims") or {}).items() if p in read and '"time"' in json.dumps(s)}
         keep[qid] = {"id": e.get("id"), "labels": e.get("labels"), "sitelinks": e.get("sitelinks"), "claims": claims}
     articles = {title: "\n".join(s for s in re.split(r"\n+", text) if dates_in(s) or dates_in(s, uncertain=True))
                 for title, text in answers["articles"].items()}
-    return dict(answers, entities=keep, articles=articles)
+    out = dict(answers, entities=keep, articles=articles)
+    if any("references" in st for e in keep.values() for s in e["claims"].values() for st in s):
+        out["references_read"] = True
+    return out
 
 
 def build(bank: dict, answers: dict) -> tuple[dict, dict]:
@@ -157,11 +206,19 @@ def main(argv=None) -> int:
                                                                    "with --offline)")
     parser.add_argument("--report", type=Path, help="write the counts here")
     parser.add_argument("--offline", action="store_true", help="rebuild from --record, no network")
+    parser.add_argument("--fetch-references", action="store_true",
+                        help="add the date statements' references to --record (network), then rebuild")
     parser.add_argument("--dry-run", action="store_true", help="do not write the bank")
     args = parser.parse_args(argv)
     bank = json.loads(BANK.read_text(encoding="utf-8"))
-    if args.offline:
+    if args.offline or args.fetch_references:
         answers = json.loads(args.record.read_text(encoding="utf-8"))
+        if args.fetch_references:
+            answers = fetch_references(answers)
+            args.record.write_text(json.dumps(answers, indent=1, ensure_ascii=False, sort_keys=True) + "\n",
+                                   encoding="utf-8", newline="\n")
+        elif not answers.get("references_read"):
+            raise SystemExit("The record has no statement references (made before round 3): run --fetch-references.")
     else:
         answers = _trim(fetch(bank))
         args.record.parent.mkdir(parents=True, exist_ok=True)

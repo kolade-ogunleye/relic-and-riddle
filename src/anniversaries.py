@@ -50,6 +50,10 @@ OWN_EVENT_PROPERTIES = ("P585", "P575", "P580", "P1619")
 # (a park, a reserve). Their dates join the heritage listings, excluded by rule.
 DESIGNATION = re.compile(r"heritage|national park|nature reserve|protected area|biosphere|ramsar|inscri|designat"
                          r"|\blisted\b|\bin danger\b", re.I)
+WIKIMEDIA_SITES = ("wikipedia.org", "wikidata.org", "wikimedia.org", "wikisource.org", "wikivoyage.org",
+                   "wiktionary.org", "wikiquote.org", "wikibooks.org", "wikinews.org", "wikiversity.org",
+                   "mediawiki.org")
+REFERENCE_URL, STATED_IN = "P854", "P248"
 NEARBY_DAYS = 7   # Wikidata and a fact sheet giving days this close in the same year disagree on one event
 # A source may be in another language: Russian month names (genitive, as a date writes them) are read day-first too.
 _RUSSIAN = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
@@ -58,10 +62,15 @@ MONTH_INDEX = {name: i + 1 for names in (MONTHS, _RUSSIAN) for i, name in enumer
 _MONTH = "|".join(MONTHS)
 _ANY_MONTH = "|".join(MONTH_INDEX)
 _DATE = re.compile(
-    rf"\b(?:(?P<d1>\d{{1,2}})\s+(?P<m1>{_ANY_MONTH})(?:\s*\[[^\]]{{0,40}}\])?,?\s+(?P<y1>\d{{3,4}})"
-    rf"|(?P<m2>{_MONTH})\s+(?P<d2>\d{{1,2}})(?:\s*\[[^\]]{{0,40}}\])?,?\s+(?P<y2>\d{{3,4}}))"
-    r"(?!\s*(?:BC|BCE|B\.C\.)\b)(?!\d)")
-_EITHER = re.compile(r"\b\d{1,2}(?:st|nd|rd|th)?\s*(?:or|and|to|-|\u2013|\u2014|/)\s*$")
+    rf"\b(?:(?P<d1>\d{{1,2}})\s+(?P<m1>{_ANY_MONTH})(?:\s*(?P<b1>\[[^\]]{{0,40}}\]))?,?\s+(?P<y1>\d{{3,4}})"
+    rf"|(?P<m2>{_MONTH})\s+(?P<d2>\d{{1,2}})(?:\s*(?P<b2>\[[^\]]{{0,40}}\]))?,?\s+(?P<y2>\d{{3,4}}))"
+    r"(?!\s*(?:(?:г\.|года)\s*)?(?:BC\b|BCE\b|B\.C\.|до\s*н\.\s*э\.))(?!\d)")
+# "1 or 2 February", "1-2 March", "1 или 2 июля", "1 и 2 июля", "с 1 по 2 июля", "1 либо 2 июля": one of two days
+_EITHER = re.compile(r"\b\d{1,2}(?:st|nd|rd|th)?\s*(?:or|and|to|или|либо|и|по|-|\u2013|\u2014|/)\s*$")
+# An Old Style (Julian) marker: "17 июня [ст. ст.] 1908", "17 June 1908 (O.S.)", "по старому стилю"
+_JULIAN = re.compile(r"(?:по\s+)?ст\.\s*ст\.|по\s+старому\s+стилю|\bO\.\s*S\.|\bold\s+style\b", re.I)
+_JULIAN_AFTER = re.compile(r"\s*(?:г\.|года)?\s*[(\[,]?\s*(?:(?:по\s+)?ст\.\s*ст\.|по\s+старому\s+стилю|O\.\s*S\.|"
+                           r"old\s+style)", re.I)
 
 
 # ------------------------------------------------------------------ reading dates from text
@@ -69,11 +78,16 @@ _EITHER = re.compile(r"\b\d{1,2}(?:st|nd|rd|th)?\s*(?:or|and|to|-|\u2013|\u2014|
 def dates_in(text: str, uncertain: bool = False) -> list[tuple[int, int, int]]:
     """Every full Gregorian-style date (year, month, day) written out in `text` ("30 June 1908", "June 30, 1908",
     "30 June [O.S. 17 June] 1908"); a BC year is not one, and an impossible day is skipped. A day given as one of
-    two ("1 or 2 February 1959", "1-2 February 1959") is uncertain: left out, or the only ones with `uncertain`."""
+    two ("1 or 2 February 1959", "1-2 February 1959", "1 или 2 июля", "с 1 по 2 июля") is uncertain: left out, or
+    the only ones with `uncertain`. A day marked Old Style (Julian: "17 июня [ст. ст.] 1908", "(O.S.)" after it) is
+    never read, as Wikidata's Julian days are skipped: no conversion is guessed."""
     text = str(text or "")
     found = []
     for m in _DATE.finditer(text):
         day, month, year = (m["d1"], m["m1"], m["y1"]) if m["d1"] else (m["d2"], m["m2"], m["y2"])
+        bracket = m["b1"] or m["b2"] or ""
+        if (bracket and _JULIAN.search(bracket) and not day_months_in(bracket)) or _JULIAN_AFTER.match(text, m.end()):
+            continue   # the bracket marks this day Old Style ("[O.S. 17 June]" instead names the other day)
         y, mo, d = int(year), MONTH_INDEX[month], int(day)
         either = bool(m["d1"]) and bool(_EITHER.search(text[max(0, m.start() - 16):m.start()]))
         if _valid(y, mo, d) and either == uncertain:
@@ -111,7 +125,7 @@ def wikidata_candidates(entity: dict[str, Any], event_labels: dict[str, str] | N
     label = ((entity.get("labels") or {}).get("en") or {}).get("value") or qid
     out: dict[str, list] = {"candidates": [], "heritage": [], "skipped": []}
 
-    def add(snak, prop, event, bucket=None):
+    def add(snak, prop, event, bucket=None, refs=()):
         value = ((snak or {}).get("datavalue") or {}).get("value")
         if not isinstance(value, dict) or value.get("precision") != DAY_PRECISION:
             return
@@ -119,7 +133,8 @@ def wikidata_candidates(entity: dict[str, Any], event_labels: dict[str, str] | N
         if not m or not _valid(int(m[1]), int(m[2]), int(m[3])):
             return
         item = {"source": "wikidata", "property": prop, "year": int(m[1]), "month": int(m[2]), "day": int(m[3]),
-                "url": f"https://www.wikidata.org/wiki/{qid}#{prop}", "event": event, "item": label}
+                "url": f"https://www.wikidata.org/wiki/{qid}#{prop}", "event": event, "item": label,
+                "refs": list(refs)}
         if bucket is not None:
             bucket.append(item)
         elif value.get("calendarmodel") != GREGORIAN:
@@ -138,15 +153,50 @@ def wikidata_candidates(entity: dict[str, Any], event_labels: dict[str, str] | N
             elif prop in EVENT_PROPERTIES:
                 designation = prop == "P571" and DESIGNATION.search(label)
                 add(st.get("mainsnak"), prop, f"{label}: {EVENT_PROPERTIES[prop]}",
-                    out["heritage"] if designation else None)
+                    out["heritage"] if designation else None, statement_refs(st, event_labels))
             elif prop == SIGNIFICANT_EVENT:
                 target = (((st.get("mainsnak") or {}).get("datavalue") or {}).get("value") or {}).get("id", "")
                 name = (event_labels or {}).get(target) or target
                 for q in ("P585", "P580"):
                     for snak in (st.get("qualifiers") or {}).get(q) or []:
                         add(snak, f"{prop}>{q}", f"{label}: {name}",
-                            out["heritage"] if DESIGNATION.search(name) else None)
+                            out["heritage"] if DESIGNATION.search(name) else None, statement_refs(st, event_labels))
     return out
+
+
+def statement_refs(statement: dict[str, Any], labels: dict[str, str] | None = None) -> list[dict[str, str]]:
+    """The references of a Wikidata statement: each reference URL (P854) and each stated-in item (P248, with its
+    English label from `labels`). An "imported from Wikimedia project" (P143) reference names no source: left out."""
+    out: list[dict[str, str]] = []
+    for ref in statement.get("references") or []:
+        snaks = ref.get("snaks") or {}
+        for snak in snaks.get(REFERENCE_URL) or []:
+            value = (snak.get("datavalue") or {}).get("value")
+            if isinstance(value, str):
+                out.append({"url": value})
+        for snak in snaks.get(STATED_IN) or []:
+            target = ((snak.get("datavalue") or {}).get("value") or {}).get("id", "")
+            if target:
+                out.append({"stated_in": target, "label": (labels or {}).get(target, "")})
+    return out
+
+
+def independent_references(refs: Iterable[dict[str, str]]) -> list[str]:
+    """The provenance keys of the references outside Wikimedia (lander ruling N1, 2026-12-05): a reference URL's site
+    unless it is a Wikimedia project, or "stated in <label>" unless the work is a Wikimedia project or has no known
+    label (fails closed). An unreferenced or Wikipedia-imported statement has none: it and the Wikipedia article are
+    one source."""
+    keys: list[str] = []
+    for ref in refs:
+        if ref.get("url"):
+            key = site(ref["url"])
+            if key and key not in WIKIMEDIA_SITES and key not in keys:
+                keys.append(key)
+        elif ref.get("stated_in"):
+            name = str(ref.get("label") or "")
+            if name and not re.search(r"wiki", name, re.I) and f"stated in {name}" not in keys:
+                keys.append(f"stated in {name}")
+    return keys
 
 
 def fact_sheet_candidates(sheet: dict[str, Any]) -> list[dict[str, Any]]:
@@ -210,11 +260,12 @@ def reconcile(wikidata: Iterable[dict], fact_sheet: Iterable[dict], article: str
               article_url: str = "") -> list[dict[str, Any]]:
     """The anniversary records of one topic from its candidates (and the text of its item's Wikipedia article).
 
-    The rule: a date is verified when at least two independent sources (distinct sites, `site`) give the same day,
-    month and year: the fact sheet's evidence URLs (a fact not disputed), Wikidata, the article. It is a conflict,
-    recorded on every date involved and never used, when another source gives the same day and month in another
-    year, when Wikidata and the fact sheet give days within NEARBY_DAYS of each other in the same year (one event,
-    two days), or when the article gives the day as one of two. One source alone stays unverified."""
+    The rule: a date is verified when at least two independent sources (distinct provenance: `site`) give the same
+    day, month and year: the fact sheet's evidence URLs (a fact not disputed), the article, and Wikidata only through
+    a reference outside Wikimedia (independent_references; unreferenced, it is one source with Wikipedia). It is a
+    conflict, recorded on every date involved and never used, when another source gives the same day and month in
+    another year, when Wikidata and the fact sheet give days within NEARBY_DAYS of each other in the same year (one
+    event, two days), or when the article gives the day as one of two. One source alone stays unverified."""
     wikidata, fact_sheet = list(wikidata), list(fact_sheet)
     every = wikidata + fact_sheet
     by_date: dict[tuple[int, int, int], dict[str, list]] = {}
@@ -248,8 +299,16 @@ def reconcile(wikidata: Iterable[dict], fact_sheet: Iterable[dict], article: str
         for c in clean:
             for u in c.get("urls") or [c["url"]]:
                 sources.setdefault(site(u), f"fact sheet {c['where']} ({c['fact']}) cites {u}")
-        if wd:
-            sources.setdefault(site(wd[0]["url"]), f"Wikidata {wd[0]['property']}")
+        if wd:   # N1: Wikidata is its own source only through a reference outside Wikimedia
+            outside = independent_references(r for c in wd for r in c.get("refs") or [])
+            if outside:
+                sources.setdefault(outside[0], f"Wikidata {wd[0]['property']} (reference: {outside[0]})")
+            elif "wikipedia.org" in sources:   # it agrees, but adds no provenance of its own: say so, count it once
+                sources["wikipedia.org"] += (f"; Wikidata {wd[0]['property']} agrees but has no reference outside "
+                                             "Wikimedia (the same source)")
+            else:
+                sources["wikipedia.org"] = (f"Wikidata {wd[0]['property']} (no reference outside Wikimedia: one "
+                                            "source with Wikipedia)")
         if said == "agrees" and article_url:
             sources.setdefault(site(article_url), f"the Wikipedia article ({article_url})")
         if len(sources) >= 2:

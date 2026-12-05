@@ -140,3 +140,25 @@ The zero-MAD frames left in both are holds in the design itself (the timeline be
   (`FRAME_TOLERANCE_S`). On Richat the map's cut moves 0.944 s onto "rings", so the rings photo meets its word. No
   graphic is recorded short: map 4.50 s at x1.91, timeline 5.167 s at x1.63, number card 3.333 s at x1.53.
 - A2: the opening name's truth and contrast are measured on every travel frame.
+
+## Round 4: the Reel's compact scale (lander ruling)
+- The 9:16 video scale keeps the figure heading, the rulers and the landmark's labels. A depth's landmark is
+  labelled in the slide's legend row: beside the shaft, in it, or in a band at the box's foot. The legend is a label,
+  so it drops the sentence's article ("GREAT PYRAMID").
+- It drops the line of meaning, the conversion, the subject's name line and a depth's floor figure. The heading
+  states the depth once; the narration says the rest.
+- The same roles, faces, colours and rulers as the full form. The 16:9 deep dive is unchanged (_render_scale_wide).
+- Measured on Wieliczka, the board beat 4.533 s (`r4_scale_holds.json`):
+
+| | characters | reading ends | composer decision |
+|---|---|---|---|
+| full form | 132 | 7.815 s at 2x | short by 3.25 s |
+| compact | 58 | 4.35 s | as designed |
+
+- The last word (the legend) lands at 3.15 s, so it holds 1.38 s against the required 1.2 s.
+- With a signed derived note drawn as well ("ABOUT 181 M", the unit test's case) it is retimed, never short.
+- Evidence:
+  - `r4_scale_wieliczka_before_after_half.jpg`: top is the board's full-form beat, bottom is compact; one tile
+    every 12 frames on the 4.533 s cut.
+  - `r4_scale_wieliczka_last_frame_before_after_half.jpg`: the last frame of each.
+- The authoring check (`scale_fit_problems`) now measures the compact form and stays as the safety net.

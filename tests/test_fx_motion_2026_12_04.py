@@ -291,6 +291,21 @@ def test_scale_fit_is_checked_at_authoring_on_the_longest_reel_beat(monkeypatch)
     assert se.scale_fit_problems(SimpleNamespace(scale_fact=None, narration_script="")) == []
 
 
+def test_the_reel_scale_is_compact_and_reads_on_its_beat():
+    """Round 4 (lander ruling): the 9:16 video scale keeps the figure, the rulers and the landmark's labels and drops
+    the line of meaning, the conversion and the subject's name line, so the Wieliczka comparison (132 characters, 3.3 s
+    short at 2x in its full form) reads on its 4.53 s board beat, with or without its derived note (the evidence decides
+    it; this test's gate draws it), never short (reading model unchanged)."""
+    fact = {"value": 327.0, "unit": "m", "dimension": "depth", "subject": "Wieliczka Salt Mine", "approximate": True}
+    got = graphics.scale_fit_need(fact, "The mine runs about 327 meters deep.", None)
+    names = {i["name"] for i in got["record"]["items"]}
+    assert not {n for n in names if n.startswith(("meaning", "figure_metric", "subject"))}
+    assert "figure" in names and any(n.startswith("ruler") for n in names)
+    fit = gt.fit(got["record"], 4.533 + gt.FRAME_TOLERANCE_S)
+    assert fit["decision"] in ("as designed", "retimed") and fit["short_s"] == 0, (got["record"]["items"], fit)
+    assert 4.533 - got["record"]["settle_s"] / fit["speed"] >= gt.HOLD_MIN_S     # the rest after the last landing
+
+
 # ------------------------------------------------------------------ F15: the video check knows islets are land
 def test_video_qa_prompt_says_islets_are_land():
     from src import video_qa

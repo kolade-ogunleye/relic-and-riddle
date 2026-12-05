@@ -46,8 +46,12 @@ def test_f1_the_scale_graphic_draws_the_runs_feet(tmp_path, poster, size):
     texts = _texts(tmp_path, OBELISK, size, ASWAN)
     joined = " | ".join(texts)
     assert any("ABOUT 138 FEET" in t for t in texts), joined            # the heading's figure (9:16 one row, 16:9 rows)
-    assert "Unfinished obelisk: about 138 feet long." in texts or any("about 138 feet" in t for t in texts), joined
-    assert "42 M" in texts, joined                                       # the narration writes "42 m": its form is M
+    if size[0] > size[1]:   # FX-MOTION round 4: the Reel's compact scale leaves the line of meaning to the narration
+        assert "Unfinished obelisk: about 138 feet long." in texts or any("about 138 feet" in t for t in texts), joined
+    else:
+        assert not any("about 138 feet" in t for t in texts), joined
+    if size[0] > size[1]:   # the conversion line (round 4: not on the Reel's compact form)
+        assert "42 M" in texts, joined                                   # the narration writes "42 m": its form is M
     assert not [t for t in texts if " FT" in f" {t} " or t.endswith(" FT") or " ft" in f" {t} "], joined
 
 

@@ -12842,6 +12842,14 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
     from scale_meaning at 34-36 px."""
     kind = subject_kind(fact)            # landmark prototype: an obelisk drawn as itself
     drawing = drawing_floor is not None
+    # FX-MOTION round 4 (lander ruling 2026-12-04): the Reel's COMPACT form. A 9:16 video drawing keeps the subject's
+    # figure, the rulers and the landmark's labels on the drawing (as the slide's drawing labels them: a depth's in
+    # its legend row, beside the shaft or in the band at the foot) and drops the line of meaning, the conversion, the
+    # subject's name line (the narration says them on the beat) and a depth's floor figure (its heading states the
+    # depth once), so its words read on a Reel beat by
+    # construction (graphic_timing; the reading model unchanged). One system with the full form: the same roles,
+    # faces, colours and rulers. The 16:9 deep dive keeps the full form (_render_scale_wide).
+    compact = not drawing
     if drawing:            # the drawing alone on its canvas (a carousel diagram's art box)
         pad = round(DIAGRAM_PAD * max(width, height) / 1440)
         top, bottom, box_x1 = pad, height - pad, width - pad
@@ -12892,7 +12900,8 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
     _px, f_mean, mean_lines, mean_src, _named = min(tried_mean, key=lambda t: (t[4], len(t[2]), -t[0]))
     mean_step = int(cap_height(f_mean) * 1.75)
     y_sub = top + 10 + cap_height(f_sub)
-    y_fig = y_sub + 24 + cap_height(f_fig)
+    # round 4: the compact form's heading is the figure alone (the narration names the subject on its beat)
+    y_fig = top + 10 + cap_height(f_fig) if compact else y_sub + 24 + cap_height(f_fig)
     y_met = y_fig + 16 + cap_height(f_met) if metric else y_fig
     # The meaning's last baseline on the box's foot (it sat a whole line step, ~15 px, above it), so the drawing
     # keeps its height (round 5 review, 2026-11-02); 4 px for a comma or Q tail.
@@ -12906,17 +12915,27 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
     # cycle 0 round 7 (F11): a height's "0 FT" is centred on its ground line, so half its cap hangs under the line and
     # counts as drawing too (the air to the meaning is kept from it)
     foot = SECTION_FOOT if depth else 3 + math.ceil(cap_height(data_font(rule_px)) / 2)
-    draw_bottom = bottom - foot if drawing else mean_top - SCALE_TEXT_GAP - foot
+    # round 4: the compact depth keeps a legend band at the box's foot (where the full form's meaning stood) for the
+    # landmark's legend row (its name, then its figure: the slide's legend), used where no place beside the shaft holds
+    legend_band = 0
+    if compact and depth:
+        f_lb_name = get_font(brand.TEXT_FONT, max(28, floor), weight=700, role='label')
+        legend_band = 18 + cap_height(f_lb_name) + 14 + cap_height(figure_font(max(28, floor))) + 8 + SCALE_TEXT_GAP
+    draw_bottom = (bottom - foot if drawing else bottom - legend_band - foot if compact
+                   else mean_top - SCALE_TEXT_GAP - foot)
     ground = Image.new("RGB", (width, height), brand.SEA)
     xt = x0                                                # on the inset edge, well inside the box
     plates = [("subject", plan_text(ground, (xt, y_sub), subject, f_sub, brand.STONE_LT, "ls", track=3)),
               ("figure", quantity_plate(ground, (xt, y_fig), figure, f_fig, "ls"))]   # ruling 8: ABOUT, LONG bone
-    if metric:
+    if compact:
+        plates = plates[1:]
+    if metric and not compact:
         plates.append(("figure_metric", quantity_plate(ground, (xt, y_met), metric, f_met, "ls")))
-    plates += [(f"meaning{k}", meaning_plate(      # review 2/3c: every row carries the record and its own role
-        plan_text(ground, (xt, y_mean0 + k * mean_step), t, f_mean, brand.BONE, "ls"),
-        statement, mean_src[k], fact, ref_label))
-               for k, t in enumerate(mean_lines)]
+    if not compact:
+        plates += [(f"meaning{k}", meaning_plate(      # review 2/3c: every row carries the record and its own role
+            plan_text(ground, (xt, y_mean0 + k * mean_step), t, f_mean, brand.BONE, "ls"),
+            statement, mean_src[k], fact, ref_label))
+                   for k, t in enumerate(mean_lines)]
     if drawing:            # the slide's own copy says these (render_scale drawing_floor)
         plates = []
     heads = [pl.box for name, pl in plates if name in ("subject", "figure", "figure_metric")]
@@ -13031,7 +13050,9 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         # centred on its own tick. It is placed FIRST: an axis figure that would stand within RULER_LABEL_AIR of it is
         # not drawn (the axis thins; the fact never yields to a tick). One with no room at its least size is recorded.
         floor_fig = None
-        for px in [subj_px] * (subj_px > f_note.size) + list(range(f_note.size, max(26, floor) - 1, -2)):
+        # round 4: the compact form states the depth once, in its heading (its figure), never again at the floor
+        for px in ([] if compact else [subj_px] * (subj_px > f_note.size)
+                   + list(range(f_note.size, max(26, floor) - 1, -2))):
             f_floor = figure_font(px)
             fx = rx - tracked_width(floor_txt, f_floor, 2)
             if fx >= x0:
@@ -13042,7 +13063,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
             plates.append(("floor_figure", floor_fig))
             floor_tick = floor_y
             labelled.add("subject")
-        else:
+        elif not compact:
             floor_fig = None
             record_drop(surface_of("scale", out), f"the floor figure {floor_txt}", SCALE_DROP_RULE,
                         "no room left of the shaft at its least size")
@@ -13095,17 +13116,26 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         # A slide's drawing has no line of meaning: there the figure is set with what it measures (reference_note:
         # "BASE TO APEX"), so it reads as the landmark's height, never a depth.
         ref_note = ""
-        if drawing and landmark:
-            # review 2 (N3, ruling R2): on the slide's drawing the landmark is named in a LEGEND row on the ground right
+        if (drawing or compact) and landmark:
+            # review 2 (N3, ruling R2; round 4: and the Reel's compact form): on the slide's drawing the landmark is
+            # named in a LEGEND row on the ground right
             # of the shaft, else in the shaft's own air clear of the landmark and the bracket (its name, then its signed
             # figure), never at its apex beside the depth ruler
             fig_pl, rows_n, tick_d = None, [], None
             leg = None
             f_leg_name = get_font(brand.TEXT_FONT, max(28, floor), weight=700, role='label')   # the legend's name and figure
             f_leg_fig = figure_font(max(28, floor))
-            for lx0, lx1 in ((shaft[1] + 24, label_x1), (shaft[0] + 18, shaft[1] - 18)):   # right of it, else in it
-                leg = slide_legend(ground, _landmark_name(ref_label), landmark_text(ref_label, ref_feet, unit),
-                                   f_leg_name, f_leg_fig, lx0, line_y, floor_y, lx1, [*taken, *hard], lm)
+            places = [(shaft[1] + 24, line_y, floor_y, label_x1), (shaft[0] + 18, line_y, floor_y, shaft[1] - 18)]
+            if legend_band:   # round 4: the compact form's legend band at the foot (y: slide_legend's own offsets)
+                band_top = floor_y + foot + SCALE_TEXT_GAP
+                places.append((x0, band_top - 18, bottom + 8, label_x1))
+            # round 4: the compact form's legend is a label, set without the sentence's article ("GREAT PYRAMID")
+            leg_name = _landmark_name(ref_label)
+            if compact:
+                leg_name = re.sub(r"^the\s+", "", leg_name, flags=re.I)
+            for lx0, ly, fy, lx1 in places:   # right of it, else in it, else (compact) in the band under it
+                leg = slide_legend(ground, leg_name, landmark_text(ref_label, ref_feet, unit),
+                                   f_leg_name, f_leg_fig, lx0, ly, fy, lx1, [*taken, *hard], lm)
                 if leg:
                     break
             rec_n = {"form": "legend"} if leg else {"reason": "no clear place for the landmark's legend row right of "
@@ -13113,14 +13143,14 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
             if leg:
                 plates += leg
                 labelled.update(("reference", SCALE_NAMED))   # its legend row: the name, then the figure
-        elif drawing:
+        elif drawing or compact:
             fig_pl, rows_n, tick_d, rec_n = None, [], None, {"reason": "the slide draws the depth alone"}
         else:
             fig_pl, rows_n, tick_d, rec_n = None, [], None, {"form": "meaning",
                                                               "reason": "stated by the line of meaning"}
             labelled.update(("reference", SCALE_NAMED))   # c7 M4: the line of meaning names it with its figure
         LAST_REFERENT_NOTE.update(rec_n)
-        if fig_pl is None and (not drawing or "reference" in labelled or not landmark):
+        if fig_pl is None and (not (drawing or compact) or "reference" in labelled or not landmark):
             pass
         elif fig_pl is not None:
             plates.append(("ref_label", fig_pl))
@@ -13256,7 +13286,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
                         SCALE_DROP_RULE, "the landmark's name has no place beside it on the drawing ("
                         + str(rec_n.get("reason") or "no form holds the named note") + ")")
             fig_pl = None
-            if not drawing:
+            if not drawing and not compact:
                 labelled.add("reference")
         if fig_pl is not None:
             plates.append(("ref_label", fig_pl))
@@ -13270,7 +13300,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
             record_drop(surface_of("scale", out), f"the landmark's figure {landmark_text(ref_label, ref_feet, unit)}",
                         SCALE_DROP_RULE, f"no clear place in any form from {f_blk.size} px down to the label floor "
                         f"{floor} px (" + str(rec_n.get("reason") or "no form holds it") + ")")
-            if not drawing:
+            if not drawing and not compact:
                 labelled.add("reference")
         if note and not rows_n:
             log.warning("Scale: the referent note %r is refused: %s.", note, rec_n.get("reason"))
@@ -13286,7 +13316,7 @@ def _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, h
         withhold_derived(surface_of("scale", out), statement["derivation"], m4)
         return _render_scale_vertical(fact, feet, ref_label, ref_feet, depth, out, width, height, drawing_floor,
                                       derive=False, landmark=landmark)
-    if derive and statement["derivation"] is not None and (not drawing or not depth):
+    if derive and statement["derivation"] is not None and (not (drawing or compact) or not depth):
         from .figures import derivation_faults
         d_faults = derivation_faults(statement["derivation"], labelled)
         if d_faults:

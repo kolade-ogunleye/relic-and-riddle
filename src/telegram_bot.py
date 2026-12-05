@@ -284,6 +284,33 @@ PAIR_JOURNAL = "review-pair-journal"   # telegram_state: a V2 pair being sent, i
 PAIR_JOURNAL_SECONDS = 300             # a journal older than this (of any process) was interrupted
 
 
+def review_video_notice(bot, db, run_id: str) -> Callable[[], None]:
+    """What a review being sent says while its review video is made again (TG G1 F6)."""
+    def notice() -> None:
+        label = html.escape(db.run_label(run_id))
+        bot.notify(f"🎞 Preparing the review video of {label}; the review card follows. The bot stays usable "
+                   "meanwhile.", record_alert=False, transient=True, group="reviews")
+    return notice
+
+
+def send_prepared_review(bot, db, run: dict[str, Any], cover: Path, payload: dict[str, Any]) -> None:
+    """A review sent once its review video is made again: run in a `review-video` thread, never on the thread that
+    answers the chat (Edit text, the clean chat's first-start move of the reviews). A failure is said, with Resend
+    for review: never a silent non-delivery (TG G1 F6, round 3b)."""
+    from . import notifications
+    from .telegram_state import review_video
+    run_id = run["run_id"]
+    try:
+        video = review_video(run, on_encode=review_video_notice(bot, db, run_id))
+        bot.send_approval_request(video, cover, payload, run_id)
+    except Exception as e:  # noqa: BLE001 - said, with a retry
+        log.warning("The review of %s was not sent: %s", run_id, e)
+        resend = [{"text": "Resend for review", "callback_data": f"resend:{db.run_key(run_id)}"}]
+        notifications.say(bot.notify, f"⚠️ Couldn't send the review of {html.escape(db.run_label(run_id))}: "
+                          f"{html.escape(str(e)[:400], quote=False)}",
+                          buttons=resend, group="needs", key=f"review-lost:{run_id}", run=run_id, actions=resend)
+
+
 def _journal_pair(db, run_id: str, revision: int, mids: list[int] | None) -> None:
     from .telegram_state import put
     if mids is None:
@@ -4139,12 +4166,20 @@ class TelegramApprovalBot:
         return out
 
     def redeliver_review(self, run: dict[str, Any]) -> int | None:
-        """The review copy sent again (as a Resend does), into the review panel."""
-        from .telegram_state import review_video
+        """The review copy sent again (as a Resend does), into the review panel. A review video that must be made
+        again first (a review from before proxies were recorded) is made and sent in a `review-video` thread
+        (send_prepared_review): this is called while the layout is rebuilt, which must not wait minutes on it.
+        Returns the message ID when it was sent at once, else None."""
+        from .telegram_state import proven_review_proxy
         root = Path(run["master_video_path"]).parent
-        video = review_video(run)   # the proxy only when it is proven to be of this master
         cover = Path(run.get("thumbnail_cover_path") or root / "thumbnail_cover.jpg")
-        return self.send_approval_request(video, cover, run.get("script_payload") or {}, run["run_id"])
+        payload = run.get("script_payload") or {}
+        video = proven_review_proxy(run)   # the proxy only when it is proven to be of this master
+        if video is not None:
+            return self.send_approval_request(video, cover, payload, run["run_id"])
+        threading.Thread(target=send_prepared_review, args=(self, self.db, run, cover, payload),
+                         name="review-video", daemon=True).start()
+        return None
 
     def legacy_message_ids(self) -> list[int]:
         """Every message id the earlier layout recorded (design §13): alerts, review cards and albums, the timeout

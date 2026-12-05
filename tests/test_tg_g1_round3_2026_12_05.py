@@ -17,17 +17,6 @@ chat, cards, two_reviews = base.chat, base.cards, base.two_reviews   # the round
 
 
 # ------------------------------------------------------------------------------------------------ F1
-def _distinct_issue_ids(monkeypatch):
-    """Issue IDs are stamped to the second; a second report in the same test gets the next second."""
-    from datetime import UTC, datetime, timedelta
-
-    class Later(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return datetime.now(tz or UTC) + timedelta(seconds=2)
-    monkeypatch.setattr(control, "datetime", Later)
-
-
 def _later(monkeypatch, seconds):
     later = time.time() + seconds
     monkeypatch.setattr(telegram_bot.time, "time", lambda: later)
@@ -41,12 +30,11 @@ def test_f1_a_stale_bare_issue_source_never_attaches_to_a_later_report(chat, two
     assert _issues(chat) == [None]
 
 
-def test_f1_an_explicit_issue_never_takes_the_remembered_source(chat, two_reviews, monkeypatch):
+def test_f1_an_explicit_issue_never_takes_the_remembered_source(chat, two_reviews):
     mid = two_reviews
     _typed(chat, "/issue", reply=_quoted(chat, mid, keyboard=False))    # about A, prompt still open
     _typed(chat, "/issue the dashboard takes long to load")              # an explicit report: its own words only
     assert _issues(chat) == [None]
-    _distinct_issue_ids(monkeypatch)
     _typed(chat, "Check this crop")                                      # the prompt's answer: still about A
     assert sorted(_issues(chat), key=str) == [None, "rev_a"]
 
@@ -60,6 +48,22 @@ def test_f1_the_source_expires_with_its_prompt(chat, two_reviews, monkeypatch):
     _typed(chat, "/issue the dashboard is slow")                         # nor on a later report
     assert _issues(chat) == [None]
 
+
+
+def test_two_issues_in_the_same_second_are_both_filed(chat, two_reviews, monkeypatch):
+    """Round 3b: issue IDs were stamped to the second, so a second report that second crashed (IntegrityError)."""
+    from datetime import UTC, datetime
+
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 5, 12, 0, 0, tzinfo=tz or UTC)
+    monkeypatch.setattr(control, "datetime", Frozen)
+    _typed(chat, "/issue the crop cuts the dome")
+    _typed(chat, "/issue the music is too loud")
+    filed = chat.db.list_open_issues()
+    assert sorted(i["critique"] for i in filed) == ["the crop cuts the dome", "the music is too loud"]
+    assert len({i["id"] for i in filed}) == 2
 
 # ------------------------------------------------------------------------------------------------ F2
 def _pre_deploy(chat, run="rev_a", **change):
@@ -112,6 +116,35 @@ def test_f2_a_pre_deploy_card_without_the_facebook_carousel_is_held_as_pre_deplo
     problem = _coordinator(chat)._binding_problem("rev_a")
     assert "approved before this check existed" in problem and "changed after you approved" not in problem
 
+
+
+def test_f2_a_held_pre_deploy_booking_names_the_button_that_works_on_its_screen(chat, monkeypatch):
+    """Round 3b: the reason names ♻️ Make a new version (a resend refuses an approved run), and that button is on the
+    blocked booking's notice and on its episode screen."""
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from src.posting_view import posting_episode
+    _pre_deploy(chat, **{"reel.caption": "Words the card never derived from this payload"})
+    _startup(chat)
+    slot = datetime.now(UTC) - timedelta(minutes=1)
+    chat.db.update_run("rev_a", "scheduled")
+    chat.db.add_scheduled_post("rev_a", "reel", slot.isoformat(), [])
+    co = _coordinator(chat)
+    co.schedule_posts, co.only_promoted, co.alerts = True, False, []
+    co.topic_engine = SimpleNamespace(record_status=lambda *a, **k: None)
+    co._alert = lambda text, buttons=None: co.alerts.append((text, buttons))
+    co.publish_run = lambda rid, **k: co._require_binding(rid)   # the live boundary's own proof check
+    co.post_due(now=slot + timedelta(minutes=1))
+    blocked = chat.db.list_scheduled_posts(("blocked",), run_id="rev_a")
+    assert blocked and "tap ♻️ Make a new version" in blocked[0]["detail"]["reason"]
+    assert "resend" not in blocked[0]["detail"]["reason"].lower()
+    text, buttons = co.alerts[-1]
+    assert "Make a new version" in text
+    assert "♻️ Make a new version" in [b["text"] for row in buttons for b in row]
+    page, rows = posting_episode(chat.db, "rev_a")
+    assert "tap ♻️ Make a new version" in page
+    assert any(b["callback_data"].startswith("newversionask:") for row in rows for b in row)
 
 # ------------------------------------------------------------------------------------------------ F3
 @pytest.mark.parametrize("age, withdrawn", [(5, False), (telegram_bot.PAIR_JOURNAL_SECONDS + 60, True)],
@@ -397,3 +430,27 @@ def test_f6_a_resend_whose_video_cannot_be_prepared_is_refused_not_lost(db, tmp_
     assert sent == []                                        # the 50 MB+ master was never handed to Telegram
     assert "over Telegram's 50 MB upload limit" in refused and "Resend it" in refused
     assert any("Preparing the review video" in text for text, _ in notes)
+
+
+def test_f6_moving_a_review_into_the_panel_never_waits_on_its_video(chat, monkeypatch):
+    """Round 3b: redeliver_review (the clean chat's first-start move of the waiting reviews, run while the layout is
+    rebuilt) makes a pre-deploy review video in a `review-video` thread, not on the caller's."""
+    import threading
+
+    from src.video_composer import VideoComposer
+    root, _ = chat.review("rev_a")
+    release, encoded = threading.Event(), []
+
+    def encode(master, proxy):
+        encoded.append(threading.current_thread().name)
+        release.wait(3)                                      # a slow encode: the caller must not be waiting on it
+        proxy.write_bytes(b"small")
+        ts.record_proxy(master, proxy)
+    monkeypatch.setattr(VideoComposer, "make_review_proxy", staticmethod(encode))
+    started = time.monotonic()
+    chat.bot.redeliver_review(chat.db.get_run("rev_a"))
+    returned_after = time.monotonic() - started
+    release.set()
+    _join_review_video_threads()
+    assert returned_after < 2 and encoded == ["review-video"]
+    assert chat.wire.shows(chat.bot.review.message()) == ts._sha256(root / "review_proxy.mp4")

@@ -150,7 +150,11 @@ COPY_ALTERED = "the posting copy recorded with the review card was altered after
 # An approval recorded before the check that fails it existed (the posting copy's digest, the Facebook carousel in the
 # fingerprint): its record is there, it only predates the proof (TG G1 F2). publishable.stamp_legacy_review_copies
 # stamps the copy's digest where the record proves the copy is the one approved; the rest are held with this.
-LEGACY_APPROVAL = "it was approved before this check existed; resend it to review"
+# It names what works on an approved run (a resend refuses one): the held booking's ♻️ Make a new version, or the
+# approval's Undo while it is offered (lander ruling, TG G1 round 3b)
+LEGACY_APPROVAL = ("it was approved before this check existed: tap ♻️ Make a new version (or Undo while it is still "
+                   "offered)")
+NAMES_ITS_ACTION = (LEGACY_APPROVAL,)   # reasons that already say what to do: no generic advice is added to them
 NOT_APPROVED = "its review in Telegram is not approved"
 
 

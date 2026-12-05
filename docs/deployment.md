@@ -97,10 +97,13 @@ production voices with ElevenLabs itself. Rules:
   the copy recomputed from that payload is the stored copy word for word. Any
   other approved or booked run (and one whose Facebook carousel was never on its
   card's proof) is held at posting with "it was approved before this check
-  existed; resend it to review". Resend it for review and approve it again. The
-  settings key `migration:review-copy-digest` records the runs stamped and held.
-- Resending a review made before the upgrade re-encodes its review video once (it
-  has no proxy record yet). This runs in the background while the bot stays
+  existed: tap ♻️ Make a new version (or Undo while it is still offered)". The
+  held booking offers ♻️ Make a new version; the new version comes back for
+  review. The settings key `migration:review-copy-digest` records the runs
+  stamped and held.
+- Sending a review made before the upgrade again (Resend, Edit text, or the clean
+  chat's first-start move of the waiting reviews) re-encodes its review video once
+  (it has no proxy record yet). This runs in the background while the bot stays
   usable; a failure says so, with Resend for review.
 
 ## Recovery and rollback

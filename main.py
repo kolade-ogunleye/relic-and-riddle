@@ -1680,7 +1680,8 @@ class PipelineCoordinator:
             self.telegram_bot.send_approval_request(video, cover, payload, run_id)
             where = "the updated review card is just above"
         else:   # made again first (minutes): never on the thread that answers the chat (TG G1 F6)
-            threading.Thread(target=self._send_review_prepared, args=(run, cover, payload),
+            from src.telegram_bot import send_prepared_review
+            threading.Thread(target=send_prepared_review, args=(self.telegram_bot, self.db, run, cover, payload),
                              name="review-video", daemon=True).start()
             where = "its review video is being prepared, and the updated review card follows"
         for f in changes:
@@ -1689,29 +1690,6 @@ class PipelineCoordinator:
         # The card is sent first, so it sits above this confirmation (it said "below": operator, 2026-10-23).
         return (f"✅ {names[:1].upper() + names[1:]} updated and fact-checked; {where}."
                 + (f" Release gate still open: {', '.join(open_checks)}." if open_checks else ""))
-
-    def _review_video_notice(self, run_id: str):
-        """What a review being sent says while its review video is made again (TG G1 F6)."""
-        def notice() -> None:
-            label = html.escape(self.db.run_label(run_id))
-            self.telegram_bot.notify(f"🎞 Preparing the review video of {label}; the review card follows. The bot "
-                                     "stays usable meanwhile.",
-                                     record_alert=False, transient=True, group="reviews")
-        return notice
-
-    def _send_review_prepared(self, run: dict[str, Any], cover: Path, payload: dict[str, Any]) -> None:
-        """A review sent once its review video is made again, in the background; a failure is said, with Resend."""
-        from src.telegram_state import review_video
-        run_id = run["run_id"]
-        try:
-            video = review_video(run, on_encode=self._review_video_notice(run_id))
-            self.telegram_bot.send_approval_request(video, cover, payload, run_id)
-        except Exception as e:  # noqa: BLE001 - said, with a retry: never a silent non-delivery
-            log.warning("The review of %s was not sent: %s", run_id, e)
-            resend = [{"text": "Resend for review", "callback_data": f"resend:{self.db.run_key(run_id)}"}]
-            notifications.say(self.telegram_bot.notify, f"⚠️ Couldn't send the review of "
-                              f"{html.escape(self.db.run_label(run_id))}: {html.escape(str(e)[:400], quote=False)}",
-                              buttons=resend, group="needs", key=f"review-lost:{run_id}", run=run_id, actions=resend)
 
     def request_approval(self, run_id: str, dry_run: bool = False, resend: bool = True) -> Dict[str, Any]:
         """Re-sends the review card for a rendered run (resend=False: the card is already in the chat, as
@@ -1730,12 +1708,13 @@ class PipelineCoordinator:
             self.db.record_approval(run_id, run["topic_id"])
         self.db.update_run(run_id, "pending_approval")
         if resend:
+            from src.telegram_bot import review_video_notice
             from src.telegram_state import review_video
             run_dir = Path(run["master_video_path"]).parent
             # The proxy only when it is proven to be of this master, else made again first: this runs in the review
             # wait's own thread (follow_review), never the bot's; the operator is told while it is made, and a video
             # that cannot be delivered raises ReviewVideoUnavailable, said with Resend (TG G1 F6)
-            video = review_video(run, on_encode=self._review_video_notice(run_id))
+            video = review_video(run, on_encode=review_video_notice(self.telegram_bot, self.db, run_id))
             # QF-126: the card shows, and Approve posts, the copy with its credits
             run = PipelineCoordinator._recredited(self, run)
             self.telegram_bot.send_approval_request(video, Path(run["thumbnail_cover_path"] or run_dir / "thumbnail_cover.jpg"),
@@ -4920,12 +4899,14 @@ class PipelineCoordinator:
             return "failed"
         broken = self._binding_problem(post["run_id"])
         if broken:   # QF-114: only the review you approved posts; a retry would find the same change
+            from src.telegram_state import NAMES_ITS_ACTION
             if not _write_booking(self.db, post["id"], "failed", expect=post.get("status"),   # QF-69: compare-and-set
                                   detail={"error": f"not the review you approved: {broken}", "binding": True}):
                 return "failed"   # cancelled (or changed) since this pass read it: nothing written or said
             name = {"story": "Stories", "carousel": "Carousel"}.get(kind, kind)
             _notice(self, f"❌ <b>{name} not posted</b> for {html.escape(self.db.run_label(post['run_id']))}: "
-                    f"{html.escape(broken)}. Nothing was posted. Make a new version: it comes to you for review first.",
+                    f"{html.escape(broken)}. Nothing was posted."
+                    + ("" if broken in NAMES_ITS_ACTION else " Make a new version: it comes to you for review first."),
                     section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True,
                     buttons=[[{"text": "📋 Details", "callback_data": f"cpost:{self.db.run_key(post['run_id'])}"}]])
             return "failed"
@@ -5458,6 +5439,9 @@ class PipelineCoordinator:
         """Why the carousel no longer matches the review card you approved (QF-81b), or None: the one proof reader
         (telegram_state.publication_problem), worded for the carousel."""
         broken = self._binding_problem(run_id)
+        from src.telegram_state import NAMES_ITS_ACTION
+        if broken in NAMES_ITS_ACTION:
+            return broken
         return f"{broken}, so it is not the carousel you approved" if broken else None
 
     def _binding_problem(self, run_id: str, require_approval: bool = False) -> str | None:
@@ -5476,7 +5460,9 @@ class PipelineCoordinator:
         broken = self._binding_problem(run_id)
         if broken:
             from src.release import ReleaseBlocked
-            raise ReleaseBlocked(f"Not posted: {broken}. Make a new version: it comes to you for review first.")
+            from src.telegram_state import NAMES_ITS_ACTION
+            advice = "" if broken in NAMES_ITS_ACTION else " Make a new version: it comes to you for review first."
+            raise ReleaseBlocked(f"Not posted: {broken}.{advice}")
 
     RECHECK_WAIT_PREFIX = "fact_recheck_wait:"
     RECHECK_MAX_TRIES = 6            # then it waits for Post now (which tries once more)

@@ -253,7 +253,12 @@ def test_s1_2_a_proxy_of_another_master_is_never_the_review_video(chat, monkeypa
     def no_encoder(master, proxy):
         raise OSError("no encoder offline")
     monkeypatch.setattr(VideoComposer, "make_review_proxy", staticmethod(no_encoder))
-    mid = chat.bot.redeliver_review(chat.db.get_run("rev_a"))
+    chat.bot.redeliver_review(chat.db.get_run("rev_a"))   # an unproven proxy: sent from its review-video thread
+    import threading
+    for t in threading.enumerate():
+        if t.name == "review-video":
+            t.join(10)
+    mid = chat.bot.review.message()
     assert mid and chat.wire.shows(mid) != _digest(other)
     assert chat.wire.shows(mid) == _digest((root / "master.mp4").read_bytes())
     # A proxy whose recorded pair names this master is used, as before

@@ -3933,8 +3933,16 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             named = re.search(r"\brun[ _#]?(\d+)\b|\b(run_\w+)", subject, re.IGNORECASE)
             run = resolve_run(db, subject) if named else None
             run_id = run["run_id"] if run else None
-            issue_id = "iss_" + datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-            db.record_issue(issue_id, critique, run_id=run_id, evidence_path=evidence_path)
+            stamp = "iss_" + datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+            for n in range(1, 1000):   # a second report in the same second gets the next suffix (TG G1 round 3b)
+                issue_id = stamp if n == 1 else f"{stamp}_{n}"
+                try:
+                    db.record_issue(issue_id, critique, run_id=run_id, evidence_path=evidence_path)
+                    break
+                except sqlite3.IntegrityError:
+                    continue
+            else:
+                raise RuntimeError("Could not give the report an issue number; send it again.")
             from . import improve
             klass = improve.triage_issue(db, issue_id, critique, run_id)
             from . import config as _config

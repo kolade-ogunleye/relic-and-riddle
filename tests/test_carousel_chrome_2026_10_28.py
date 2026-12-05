@@ -88,7 +88,9 @@ def test_normalize_copy_clears_every_public_text(curated_payload):
     for t in texts:
         assert not _DIRECTION_MARKS.search(t) and not any(c in t.lower() for c in DIRECTIONAL), t
     assert out["carousel_caption"] == "Swipe through 18 stories.\n\n#Derinkuyu"   # "right ➡️ through": one "through"
-    assert out["first_comment"] == "Which level would you hide in? Comment"
+    # release bait check (2026-12-05): the bare "Comment" ask left by the cue clean-up is removed; a body that is only
+    # an ask is never emptied (the copy edit rewrites it: validate_structure flags it)
+    assert out["first_comment"] == "Which level would you hide in?"
     assert out["carousel_slides"][-1]["body"] == "Tell us in the comments"
     assert out["narration_script"] == p["narration_script"]                 # the voice is never touched
 

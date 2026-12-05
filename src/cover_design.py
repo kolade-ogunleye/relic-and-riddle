@@ -1797,7 +1797,7 @@ def render_cover(im, copy, style, center_y=960, lay=None, tight=False, source=No
     A: a bone-paper archival print, inset image over a compact caption.
     B: immersive discovery photograph, with a dominant gold headline below.
     C: centred cinema title above the photograph.
-    Editorial: a wider, quieter photo-first stack with a fine separating rule.
+    Editorial: a wider, quieter photo-first stack.
 
     A/C preserve the full source. B/editorial can frame a manually reviewed
     feature; absent such a record, they also retain the complete photograph.
@@ -1922,12 +1922,9 @@ def _render(im, copy, style, lay, tight, source, focus, figure):
         im = _photograph(im, source, aperture, lay, bottom=paper)
     if paper and lay is not None:
         lay.meta["sandwich"] = {"aperture": list(aperture), "card": list(_sandwich_card())}
-    if style == "lower_third":
-        y = top - 21
-        right = 1080 - margin
-        ImageDraw.Draw(im).line((margin, y, right, y), fill=brand.GOLD_DIM + (255,), width=1)
-        if lay is not None:
-            lay.add("rule", (margin, y, right, y + 1))
+    # FX-TYPE2 S11 (Fable pre-read: the hairline rule on the Richat cover only): the gold hairline over the stack was
+    # the retired lower_third style's alone (out of the rotation since 2026-11-01, drawn only when a kept recipe is
+    # redrawn), so one board cover carried a rule no current cover has. One system: no cover draws it.
     return _paint(im, rows, 540 if centered else margin, top, centered, lay)
 
 

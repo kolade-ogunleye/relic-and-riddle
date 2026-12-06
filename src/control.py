@@ -1343,28 +1343,40 @@ def analytics_overview(db: PipelineDatabase, now: Optional[datetime] = None, not
         return [found[1] for v in group for ch, snaps in v["channels"].items()
                 if (channel is None or ch == channel) and (found := audience.latest(snaps))]
 
+    published = audience.published_at(db)
     period = []
     for days in (7, 28):
         group = window(days)
-        period.append(f"<b>{days} days</b> ({_plural(len(group), 'video')}): " +
-                      (_totals_line(cells(group)) if group else "nothing posted"))
+        # QF-223: a post published in the window counts whether or not its figures came back
+        posts = {v["run_id"] for v in group} | {rid for rid, t in published.items() if t >= now - timedelta(days=days)}
+        figures = cells(group)
+        period.append(f"<b>{days} days</b> ({_plural(len(posts), 'video')}): " +
+                      (_totals_line(figures) if figures else "figures unavailable" if posts else "nothing posted"))
     month = window(28)
+    month_posts = {v["run_id"] for v in month} | {rid for rid, t in published.items() if t >= now - timedelta(days=28)}
     rows = []
     for key, name, icon in audience.CHANNELS:
         ever = [v for v in videos if key in v["channels"]]
         recent = [v for v in month if audience.latest(v["channels"].get(key, {}))]
+        checked = [v for v in month if key in v["channels"]]   # QF-223: posted recently, figures or not
+        unmeasured = len(checked) - len(recent)
         arrow = audience.trend(videos, key) or "—"
         if not ever:
             rows.append(f"{icon} <b>{name}</b>: no data yet")
+        elif not recent and checked:   # a recent post whose figures are missing is a recent post
+            rows.append(f"{icon} <b>{name}</b>: {_plural(len(checked), 'recent post')} · figures unavailable")
         elif not recent:
             measured = [v for v in ever if audience.latest(v["channels"][key])]
             if measured:
-                rows.append(f"{icon} <b>{name}</b> {arrow} nothing posted in 28 days")
+                # QF-223: "nothing posted" only when nothing was published; a post without figures is not none
+                rows.append(f"{icon} <b>{name}</b> {arrow} " + ("no figures in 28 days" if month_posts else
+                                                                "nothing posted in 28 days"))
             else:
                 why = (audience.latest(ever[0]["channels"][key], measured=False) or ("", {}))[1]
                 rows.append(f"{icon} <b>{name}</b>: no data yet, {html.escape(_measured_text(why))}")
         else:
-            rows.append(f"{icon} <b>{name}</b> {arrow} {_plural(len(recent), 'video')}: {_totals_line(cells(recent, key))}")
+            rows.append(f"{icon} <b>{name}</b> {arrow} {_plural(len(recent), 'video')}: {_totals_line(cells(recent, key))}"
+                        + (f" · {unmeasured} without figures" if unmeasured else ""))
     extras = [m for v in month for snaps in v["extras"].values() if (found := audience.latest(snaps)) for m in [found[1]]]
     tried = sum(len(v["extras"]) for v in month)
     _, story_name, story_icon = audience.EXTRAS
@@ -1421,7 +1433,14 @@ def analytics_platform(db: PipelineDatabase, channel: str, page: int = 0, now: O
     page = min(max(0, page), pages - 1)
     shown = videos[page * ANALYTICS_PAGE:(page + 1) * ANALYTICS_PAGE]
     trend = None if stories else audience.trend(videos, channel)
-    summary = (f"{_plural(len(videos), 'video')} measured, newest first" +
+    def has_figures(v: dict[str, Any]) -> bool:
+        groups = v["extras"].values() if stories else [v["channels"][channel]]
+        return any(audience.latest(s) for s in groups)
+    measured = sum(1 for v in videos if has_figures(v))
+    # QF-223: a post checked without figures is not a measured one
+    counted = (f"{_plural(len(videos), 'video')} measured" if measured == len(videos)
+               else f"{len(videos)} checked · {measured} measured")
+    summary = (f"{counted}, newest first" +
                (f"; page {page + 1} of {pages}" if pages > 1 else "") +
                ("" if stories else f"\nTrend of the newest: {trend or '—'}" +
                 ("" if trend else f" (from {audience.MIN_FOR_TREND} videos at one snapshot)")))

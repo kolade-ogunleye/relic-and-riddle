@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import ast
 import base64
 import concurrent.futures
+import inspect
 import json
 import sqlite3
-from datetime import UTC, datetime
+from contextvars import ContextVar
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from PIL import Image
@@ -288,7 +292,9 @@ def test_run_context_and_thread_pool_propagation(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "release_run", lambda *a, **k: None)
     monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path / "out")
 
-    def fake_inner(topic, run_id, run_dir, auto_approve, dry_run, previous_status):
+    real_produce = coord._produce_and_publish
+
+    def fake_produce(topic, run_id, run_dir, auto_approve, dry_run, previous_status):
         seen_contexts.append((run_cost.current_run_id(), run_cost.current_stage()))
         with run_cost.stage_context("media"):
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
@@ -303,7 +309,7 @@ def test_run_context_and_thread_pool_propagation(tmp_path, monkeypatch):
                 run_cost.submit_with_context(pool, worker).result()
         return {"status": "pending_approval", "run_id": run_id}
 
-    monkeypatch.setattr(coord, "_produce_and_publish_in_context", fake_inner)
+    monkeypatch.setattr(coord, "_produce_and_publish", fake_produce)
     out = coord.run_cycle(topic_id=topic_id, dry_run=True, run_id="run_ctx_1")
 
     assert out["status"] == "pending_approval"
@@ -319,12 +325,22 @@ def test_run_context_and_thread_pool_propagation(tmp_path, monkeypatch):
     assert media_row == {"run_id": "run_ctx_1", "provider": "ai-images", "stage": "media"}
 
     # Calling _produce_and_publish directly also binds run_context cleanly without run_cycle.
-    seen_contexts.clear()
-    out_direct = coord._produce_and_publish(
-        {"id": topic_id, "title": "Direct"}, "run_ctx_direct", tmp_path / "out", False, True, "queued"
-    )
-    assert out_direct["run_id"] == "run_ctx_direct"
-    assert seen_contexts[0] == ("run_ctx_direct", None)
+    direct_seen: list[str | None] = []
+
+    class _StopDirect(RuntimeError):
+        pass
+
+    def stop_on_cancel(_run_id: str) -> None:
+        direct_seen.append(run_cost.current_run_id())
+        raise _StopDirect
+
+    monkeypatch.setattr(coord, "_produce_and_publish", real_produce)
+    monkeypatch.setattr(coord, "_check_cancel", stop_on_cancel)
+    with pytest.raises(_StopDirect):
+        coord._produce_and_publish(
+            {"id": topic_id, "title": "Direct"}, "run_ctx_direct", tmp_path / "out", False, True, "queued"
+        )
+    assert direct_seen == ["run_ctx_direct"]
     assert run_cost.current_run_id() is None
 
 
@@ -467,6 +483,10 @@ def test_all_usage_paths_write_run_id_stage_and_tts_characters_offline(tmp_path,
     assert summary["by_stage"]["media"] == pytest.approx(0.14 + expected_music_cost)
     assert summary["by_stage"]["motion"] == pytest.approx(0.24)
     assert summary["total_usd"] == pytest.approx(sum(summary["by_stage"].values()))
+    assert summary["list_estimated_stages"] == ["voice", "media"]
+    e2e_cost_line = run_cost.format_run_cost_line(summary)
+    assert "voice $" in e2e_cost_line and " list est." in e2e_cost_line
+    assert "media $" in e2e_cost_line
 
     # Voice and ElevenLabs music MUST NOT consume MEDIA_MONTHLY_BUDGET_USD or inflate AI motion spend.
     assert media_budget.spent(db) == pytest.approx(0.14 + 0.24)
@@ -598,17 +618,36 @@ def test_telegram_review_card_v2_panel_receipt_and_history_show_cost_line(db, tm
         db.record_media_usage("kling-3.0", "motion_00.mp4", 0.11, stage="motion")
 
     expected_cost = run_cost.format_run_cost_line(db, run_id)
-    assert expected_cost == "💳 <b>This run:</b> $0.42 (writer $0.18, checks $0.05, voice $0.08, motion $0.11)"
+    expected_plain = "$0.42 (writer $0.18, checks $0.05, voice $0.08 list est., motion $0.11)"
+    assert expected_cost == f"💳 <b>This run:</b> {expected_plain}"
     assert not telegram_ui.too_packed(expected_cost)
     screens_before = set(telegram_ui.SCREENS)
 
-    # 1. Live Review Card
-    live_card = TelegramApprovalBot.format_card_text(payload, run_id, release=release, db=db)
+    # 1. Live Review Card (no test-only db= parameter on format_card_text; send_review_card injects cost line)
+    assert "db" not in inspect.signature(TelegramApprovalBot.format_card_text).parameters
+    live_card = TelegramApprovalBot.format_card_text(
+        {**payload, "_run_cost_line": expected_cost}, run_id, release=release
+    )
     assert expected_cost in live_card
     assert len(live_card) <= 4096
 
-    # 2. V2 Rich Review Card
+    from src.telegram_state import put as put_tg_state
+    from src.telegram_state import review_fingerprint
+
     bot = TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="100", approver_ids={"7"})
+    sent_live_cards: list[str] = []
+
+    def fake_api(method, **kwargs):
+        if method == "sendMessage":
+            sent_live_cards.append(str((kwargs.get("data") or {}).get("text") or ""))
+        return {"message_id": 41}
+
+    monkeypatch.setattr(bot, "_api", fake_api)
+    put_tg_state(db, "review-media", run_id, review_fingerprint(db, run_id))
+    assert bot.send_review_card(run_id, payload, release=release) == 41
+    assert sent_live_cards and expected_cost in sent_live_cards[0]
+
+    # 2. V2 Rich Review Card (shown once in Run details "Cost" row, not duplicated in body)
     monkeypatch.setattr(bot, "_api", lambda *a, **k: {"message_id": 1})
     blocks = bot._build_review_rich_blocks(
         run_id,
@@ -626,10 +665,11 @@ def test_telegram_review_card_v2_panel_receipt_and_history_show_cost_line(db, tm
         run_dir=run_dir,
     )
     v2_json = json.dumps(blocks, ensure_ascii=False)
-    assert "💳 This run: $0.42 (writer $0.18, checks $0.05, voice $0.08, motion $0.11)" in v2_json
+    assert v2_json.count(expected_plain) == 1
+    assert "💳 This run:" not in v2_json
     details_table = next(b for b in blocks if b.get("summary") == "Run details")["blocks"][0]["cells"]
     details_map = {r[0]["text"]["text"]: r[1]["text"] for r in details_table}
-    assert details_map["Cost"] == "$0.42 (writer $0.18, checks $0.05, voice $0.08, motion $0.11)"
+    assert details_map["Cost"] == expected_plain
     for b in blocks:
         if b.get("type") == "buttons":
             for btn in b["buttons"]:
@@ -715,8 +755,17 @@ def test_telegram_review_card_v2_panel_receipt_and_history_show_cost_line(db, tm
 
 
 def test_reconciliation_match_mismatch_and_null_run_ids_separate(tmp_path):
-    """reconcile_month compares per-run sums vs monthly ledger (>1% flagged) and never hides NULL run_ids."""
+    """reconcile_month splits NULL run_ids into in-run leaks vs outside-run spend and bases ok on leaks."""
     db = PipelineDatabase(tmp_path / "pipeline.db")
+    topics = db.list_all_topics()
+    if not topics:
+        with db._conn() as conn:
+            conn.execute(
+                "INSERT INTO topics (id, title, status, updated_at) VALUES (?, ?, 'queued', ?)",
+                ("recon_topic", "Recon Topic", "2026-12-01T00:00:00+00:00"),
+            )
+        topics = db.list_all_topics()
+    topic_id = topics[0]["id"]
     month = "2026-12"
     llm_sql = (
         "INSERT INTO llm_usage "
@@ -728,11 +777,20 @@ def test_reconciliation_match_mismatch_and_null_run_ids_separate(tmp_path):
         "VALUES (?, ?, ?, ?, ?, ?, ?)"
     )
 
-    # Case 1: clean attributed runs ($0.31 + $0.19 = $0.50)
     with db._conn() as conn:
+        run_sql = "INSERT INTO runs (run_id, topic_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)"
+        conn.execute(
+            run_sql,
+            ("run_a", topic_id, "published", f"{month}-03T10:00:00+00:00", f"{month}-03T10:05:00+00:00"),
+        )
+        conn.execute(
+            run_sql,
+            ("run_b", topic_id, "published", f"{month}-04T10:00:00+00:00", f"{month}-04T10:05:00+00:00"),
+        )
+        # Case 1: clean attributed runs ($0.31 + $0.19 = $0.50)
         conn.execute(
             llm_sql,
-            ("m", 10, 10, 0, 0.21, f"{month}-03T10:00:00+00:00", "script_writing", "run_a", "writer"),
+            ("m", 10, 10, 0, 0.21, f"{month}-03T10:00:30+00:00", "script_writing", "run_a", "writer"),
         )
         conn.execute(
             media_sql,
@@ -740,7 +798,7 @@ def test_reconciliation_match_mismatch_and_null_run_ids_separate(tmp_path):
         )
         conn.execute(
             llm_sql,
-            ("m", 10, 10, 0, 0.05, f"{month}-04T10:00:00+00:00", "fact_check", "run_b", "checks"),
+            ("m", 10, 10, 0, 0.05, f"{month}-04T10:00:30+00:00", "fact_check", "run_b", "checks"),
         )
         conn.execute(
             media_sql,
@@ -755,34 +813,68 @@ def test_reconciliation_match_mismatch_and_null_run_ids_separate(tmp_path):
     clean = run_cost.reconcile_month(db, month)
     assert clean["runs_total_usd"] == pytest.approx(0.50)
     assert clean["ledger_total_usd"] == pytest.approx(0.50)
+    assert clean["leak_usd"] == 0.0
+    assert clean["leak_rows"] == 0
+    assert clean["outside_run_usd"] == 0.0
+    assert clean["outside_run_rows"] == 0
     assert clean["unattributed_usd"] == 0.0
-    assert clean["unattributed_rows"] == 0
     assert clean["diff_pct"] == 0.0
+    assert clean["leak_over_1pct"] is False
     assert clean["mismatch_over_1pct"] is False
     assert clean["attributed_mismatch_over_1pct"] is False
     assert clean["ok"] is True
 
-    # Case 2: pre-migration NULL run_id rows ($0.25) reported separately, never silently folded into runs_total.
+    # Case 2a: NULL run_id rows outside any run window (interactive / pre-migration) are reported separately;
+    # they must not fail ok.
     with db._conn() as conn:
-        conn.execute(llm_sql, ("m", 10, 10, 0, 0.15, f"{month}-01T08:00:00+00:00", "script_writing", None, None))
+        conn.execute(llm_sql, ("m", 10, 10, 0, 0.15, f"{month}-01T08:00:00+00:00", "ask", None, None))
         conn.execute(media_sql, ("kling-3.0", "old.mp4", 0.10, f"{month}-01T08:05:00+00:00", None, None, None))
 
-    with_null = run_cost.reconcile_month(db, month)
-    assert with_null["runs_total_usd"] == pytest.approx(0.50)
-    assert with_null["ledger_total_usd"] == pytest.approx(0.75)
-    assert with_null["unattributed_usd"] == pytest.approx(0.25)
-    assert with_null["unattributed_rows"] == 2
-    assert with_null["mismatch_over_1pct"] is True
-    assert with_null["attributed_diff_usd"] == 0.0
-    assert with_null["attributed_mismatch_over_1pct"] is False
+    outside_only = run_cost.reconcile_month(db, month)
+    assert outside_only["runs_total_usd"] == pytest.approx(0.50)
+    assert outside_only["ledger_total_usd"] == pytest.approx(0.75)
+    assert outside_only["outside_run_usd"] == pytest.approx(0.25)
+    assert outside_only["outside_run_rows"] == 2
+    assert outside_only["leak_usd"] == 0.0
+    assert outside_only["leak_rows"] == 0
+    assert outside_only["unattributed_usd"] == pytest.approx(0.25)
+    assert outside_only["unattributed_rows"] == 2
+    assert outside_only["leak_over_1pct"] is False
+    assert outside_only["mismatch_over_1pct"] is False
+    assert outside_only["ok"] is True
 
-    # Case 3: discrepancy over 1% flags mismatch cleanly.
-    orig_llm_spend = db.llm_spend
-    db.llm_spend = lambda m: orig_llm_spend(m) + 0.20
+    # Case 2b: NULL run_id row written INSIDE a run window is flagged as a leak and fails ok (>1%).
+    with db._conn() as conn:
+        conn.execute(
+            media_sql,
+            ("ai-images", "leak.png", 0.04, f"{month}-03T10:03:00+00:00", None, None, None),
+        )
+
+    with_leak = run_cost.reconcile_month(db, month)
+    assert with_leak["runs_total_usd"] == pytest.approx(0.50)
+    assert with_leak["ledger_total_usd"] == pytest.approx(0.79)
+    assert with_leak["outside_run_usd"] == pytest.approx(0.25)
+    assert with_leak["outside_run_rows"] == 2
+    assert with_leak["leak_usd"] == pytest.approx(0.04)
+    assert with_leak["leak_rows"] == 1
+    assert with_leak["leak_pct"] == pytest.approx(8.0)
+    assert with_leak["leak_over_1pct"] is True
+    assert with_leak["mismatch_over_1pct"] is True
+    assert with_leak["ok"] is False
+
+    # Case 3: discrepancy over 1% flags mismatch cleanly even with zero leaks.
+    db_corrupt = PipelineDatabase(tmp_path / "corrupt.db")
+    with db_corrupt._conn() as conn:
+        conn.execute(
+            llm_sql,
+            ("m", 10, 10, 0, 1.00, f"{month}-05T10:00:00+00:00", "script_writing", "r_corr", "writer"),
+        )
+    orig_llm_spend = db_corrupt.llm_spend
+    db_corrupt.llm_spend = lambda m: orig_llm_spend(m) + 0.20
     try:
-        corrupt = run_cost.reconcile_month(db, month)
+        corrupt = run_cost.reconcile_month(db_corrupt, month)
     finally:
-        db.llm_spend = orig_llm_spend
+        db_corrupt.llm_spend = orig_llm_spend
     assert corrupt["mismatch_over_1pct"] is True
     assert corrupt["attributed_mismatch_over_1pct"] is True
     assert corrupt["ok"] is False
@@ -798,3 +890,242 @@ def test_reconciliation_match_mismatch_and_null_run_ids_separate(tmp_path):
     within = run_cost.reconcile_month(db2, month)
     assert within["diff_pct"] <= 1.0
     assert within["mismatch_over_1pct"] is False
+    assert within["ok"] is True
+
+
+def test_anonymize_all_propagates_run_id_across_worker_pool(db, tmp_path, monkeypatch):
+    """privacy.anonymize_all carries active run_id and stage='checks' into its ThreadPoolExecutor workers."""
+    monkeypatch.setattr("src.db.PipelineDatabase", lambda *a, **k: db)
+    monkeypatch.setattr(privacy, "FACE_PRIVACY_ENABLED", True)
+    monkeypatch.setattr(privacy, "MAX_PARALLEL_IMAGES", 3)
+    monkeypatch.setattr(privacy, "is_artwork", lambda p: False)
+    monkeypatch.setattr(privacy, "looks_like_art", lambda p: True)
+    monkeypatch.setattr(privacy, "cloud_verify", lambda: False)
+    monkeypatch.setattr(privacy, "ambiguous_cloud", lambda: True)
+    monkeypatch.setattr(privacy, "_cache_path", lambda p: tmp_path / "cache" / f"{Path(p).stem}_blur.png")
+    monkeypatch.setattr(
+        privacy,
+        "_get_yunet",
+        lambda w, h: SimpleNamespace(detect=lambda img: (1, [[30.0, 30.0, 50.0, 60.0, 0.91]])),
+    )
+    monkeypatch.setattr(privacy, "_face_geometry", lambda box, w, h: box)
+    monkeypatch.setattr(privacy, "_local_verdict", lambda img, box, score: True)
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "test-gemini-billed", raising=False)
+    monkeypatch.setattr(config, "GEMINI_MODEL", "gemini-3.8-flash", raising=False)
+
+    seen_worker_ctxs: list[tuple[str | None, str | None]] = []
+
+    def fake_post_vision(url, body, timeout=15, key=""):
+        seen_worker_ctxs.append((run_cost.current_run_id(), run_cost.current_stage()))
+        return SimpleNamespace(
+            status_code=200,
+            json=lambda: {
+                "usageMetadata": {"promptTokenCount": 400, "candidatesTokenCount": 20},
+                "candidates": [{"content": {"parts": [{"text": '{"is_living_human": false}'}]}}],
+            },
+        )
+
+    monkeypatch.setattr(privacy, "_post_vision", fake_post_vision)
+
+    paths = []
+    for idx in range(3):
+        p = tmp_path / f"scene_{idx}.jpg"
+        Image.new("RGB", (240, 180), (40 + idx * 30, 90, 140)).save(p)
+        paths.append(p)
+
+    with run_cost.run_context("run_priv_pool"):
+        out = privacy.anonymize_all(paths)
+
+    assert len(out) == 3
+    assert len(seen_worker_ctxs) == 3
+    assert set(seen_worker_ctxs) == {("run_priv_pool", "checks")}
+
+    with db._conn() as conn:
+        rows = [dict(r) for r in conn.execute("SELECT task, run_id, stage, cost_usd FROM llm_usage").fetchall()]
+    assert len(rows) == 3
+    assert all(r["task"] == privacy.AMBIGUOUS_TASK for r in rows)
+    assert all(r["run_id"] == "run_priv_pool" for r in rows)
+    assert all(r["stage"] == "checks" for r in rows)
+    assert all(r["cost_usd"] > 0.0 for r in rows)
+
+
+def test_submit_with_context_does_not_leak_unrelated_contextvars():
+    """submit_with_context forwards only run_id and stage into workers, never unrelated ContextVars."""
+    unrelated: ContextVar[str] = ContextVar("qf68_unrelated_ctx", default="clean")
+    token = unrelated.set("caller-only-palette")
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            with run_cost.run_context("run_iso_1"), run_cost.stage_context("media"):
+                fut = run_cost.submit_with_context(
+                    pool,
+                    lambda: (run_cost.current_run_id(), run_cost.current_stage(), unrelated.get()),
+                )
+                assert fut.result() == ("run_iso_1", "media", "clean")
+            fut_outer = run_cost.submit_with_context(
+                pool,
+                lambda: (run_cost.current_run_id(), run_cost.current_stage(), unrelated.get()),
+            )
+            assert fut_outer.result() == (None, None, "clean")
+    finally:
+        unrelated.reset(token)
+
+
+def _collect_llm_task_decorators(tree: ast.AST) -> list[tuple[int, str]]:
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for dec in node.decorator_list:
+                if not isinstance(dec, ast.Call):
+                    continue
+                func = dec.func
+                is_llm_task = (
+                    (isinstance(func, ast.Name) and func.id == "llm_task")
+                    or (isinstance(func, ast.Attribute) and func.attr == "llm_task")
+                )
+                if not is_llm_task:
+                    continue
+                if dec.args and isinstance(dec.args[0], ast.Constant) and isinstance(dec.args[0].value, str):
+                    found.append((dec.lineno, dec.args[0].value))
+                else:
+                    for kw in dec.keywords:
+                        if (
+                            kw.arg in {"task", "name", "label"}
+                            and isinstance(kw.value, ast.Constant)
+                            and isinstance(kw.value.value, str)
+                        ):
+                            found.append((dec.lineno, kw.value.value))
+    return found
+
+
+def test_every_llm_task_literal_in_src_is_in_stage_map():
+    """Every @llm_task label declared under src/ maps cleanly in run_cost.STAGE_MAP."""
+    sample = ast.parse('@llm_task("unmapped_sentinel")\ndef _probe():\n    return None\n')
+    assert _collect_llm_task_decorators(sample) == [(1, "unmapped_sentinel")]
+
+    src_dir = Path(__file__).resolve().parent.parent / "src"
+    discovered: list[tuple[str, int, str]] = []
+    for py_file in sorted(src_dir.rglob("*.py")):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for lineno, label in _collect_llm_task_decorators(tree):
+            discovered.append((py_file.name, lineno, label))
+
+    assert discovered
+    labels = {label for _, _, label in discovered}
+    for needed in ("then_now_check", "then_now_viewpoint", "photo_callout_verify"):
+        assert needed in labels
+        assert run_cost.STAGE_MAP[needed] == "checks"
+
+    unmapped = [(fname, ln, lbl) for fname, ln, lbl in discovered if lbl not in run_cost.STAGE_MAP]
+    assert not unmapped, f"Unmapped @llm_task label(s): {unmapped}"
+    assert all(run_cost.STAGE_MAP[lbl] in run_cost.STAGES for lbl in labels)
+
+
+def test_carousel_draws_bind_run_id(db, tmp_path, monkeypatch):
+    """Run-owned carousel draws (review, preview, redraw and due slot) bind run_context and stage='media'."""
+    import main
+    from src import carousel_lazy
+
+    topic_id = db.list_all_topics()[0]["id"]
+    run_dir = tmp_path / "out" / "r_car"
+    run_dir.mkdir(parents=True)
+    master = run_dir / "master.mp4"
+    master.write_bytes(b"mp4")
+    slide = run_dir / "slide_0.jpg"
+    slide.write_bytes(b"jpg")
+
+    for rid, status in (("r_car", "pending_approval"), ("r_car_redraw", "scheduled"), ("r_car_slot", "published")):
+        db.create_run(rid, topic_id)
+        db.update_run(
+            rid,
+            status,
+            master_video_path=str(master),
+            script_payload={"title": f"Episode {rid}", "topic_id": topic_id},
+        )
+
+    coord = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    coord.db = db
+    coord.multiformat_gen = SimpleNamespace()
+    monkeypatch.setattr(main, "QualityAuditor", lambda: SimpleNamespace())
+
+    seen: list[tuple[str, str | None, str | None]] = []
+
+    def _record_call(action: str, ret: Any):
+        def _fn(*args, **kwargs):
+            seen.append((action, run_cost.current_run_id(), run_cost.current_stage()))
+            db.record_media_usage("ai-images", f"carousel_{action}", 0.02)
+            return ret
+
+        return _fn
+
+    monkeypatch.setattr(carousel_lazy, "draw_for_review", _record_call("draw_for_review", {"slides": []}))
+    monkeypatch.setattr(carousel_lazy, "planned", lambda d: True)
+    monkeypatch.setattr(carousel_lazy, "draw", _record_call("draw", {"slides": []}))
+    monkeypatch.setattr(carousel_lazy, "plan_problem", lambda d: None)
+    monkeypatch.setattr(carousel_lazy, "discard", _record_call("discard", True))
+    monkeypatch.setattr(carousel_lazy, "render", _record_call("render", [str(slide)]))
+
+    coord._draw_carousel_for_review("r_car", run_dir, {"title": "Episode r_car"})
+    coord.preview_carousel("r_car")
+
+    now = datetime.now(UTC)
+    with db._conn() as conn:
+        failed_post_id = conn.execute(
+            "INSERT INTO scheduled_posts "
+            "(run_id, kind, due_at, status, files_json, detail_json, created_at, updated_at) "
+            "VALUES (?, 'carousel', NULL, 'failed', '[]', ?, ?, ?)",
+            ("r_car_redraw", json.dumps({"held": True, "error": "layout"}), now.isoformat(), now.isoformat()),
+        ).lastrowid
+        slot_post_id = conn.execute(
+            "INSERT INTO scheduled_posts "
+            "(run_id, kind, due_at, status, files_json, detail_json, created_at, updated_at) "
+            "VALUES (?, 'carousel', NULL, 'waiting', '[]', '{}', ?, ?)",
+            ("r_car_slot", now.isoformat(), now.isoformat()),
+        ).lastrowid
+
+    coord._approval_broken = lambda rid: None
+    coord._may_post = lambda rid: True
+    coord._watch_carousel_spacing = lambda _now: None
+    coord._expire_held_carousels = lambda _now: None
+    coord._spacing_holds = lambda post, run, slot: False
+    coord._post_photos = lambda post, run, kind: "ok"
+    monkeypatch.setattr(main.post_schedule, "carousel_reel", lambda d_, p: (None, now - timedelta(hours=50)))
+    monkeypatch.setattr(main.post_schedule, "first_carousel_slot", lambda reel_at, now=None: now)
+    monkeypatch.setattr(main.post_schedule, "carousel_time", lambda _d: now)
+    monkeypatch.setattr(main.post_schedule, "carousel_expired", lambda _s, _r: False)
+    monkeypatch.setattr(main.post_schedule, "fmt", lambda dt: "today")
+
+    monkeypatch.setattr(
+        "src.posting_view.carousel_outlook",
+        lambda *a, **k: {"plan": {failed_post_id: now}, "refused": {}},
+    )
+    outcome = coord.redraw_carousel(failed_post_id)
+    assert outcome.done is True
+
+    monkeypatch.setattr(
+        "src.posting_view.carousel_outlook",
+        lambda *a, **k: {"plan": {slot_post_id: now}, "refused": {}},
+    )
+    coord._post_carousel_if_due(now)
+
+    assert seen == [
+        ("draw_for_review", "r_car", "media"),
+        ("draw", "r_car", "media"),
+        ("discard", "r_car_redraw", "media"),
+        ("render", "r_car_slot", "media"),
+    ]
+    assert run_cost.current_run_id() is None
+    assert run_cost.current_stage() is None
+
+    with db._conn() as conn:
+        car_rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT run_id, item, stage FROM media_usage WHERE item LIKE 'carousel_%' ORDER BY id"
+            ).fetchall()
+        ]
+    assert car_rows == [
+        {"run_id": "r_car", "item": "carousel_draw_for_review", "stage": "media"},
+        {"run_id": "r_car", "item": "carousel_draw", "stage": "media"},
+        {"run_id": "r_car_redraw", "item": "carousel_discard", "stage": "media"},
+        {"run_id": "r_car_slot", "item": "carousel_render", "stage": "media"},
+    ]

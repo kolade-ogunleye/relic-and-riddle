@@ -772,11 +772,15 @@ def anonymize_all(paths: List[Path]) -> List[Path]:
     """Applies human face de-identification across a list of media paths, in order.
     Each distinct file is checked once (a repeated path gets the same verdict), and
     separate files are checked in parallel; every file gets exactly the check it would alone."""
+    from .run_cost import stage_context, submit_with_context
+
     paths = [Path(p) for p in paths]
     unique = list(dict.fromkeys(paths))
-    if len(unique) <= 1:
-        done = {p: anonymize_media(p) for p in unique}
-    else:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_IMAGES, len(unique))) as pool:
-            done = dict(zip(unique, pool.map(anonymize_media, unique)))
+    with stage_context("checks"):
+        if len(unique) <= 1:
+            done = {p: anonymize_media(p) for p in unique}
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_IMAGES, len(unique))) as pool:
+                futs = [submit_with_context(pool, anonymize_media, p) for p in unique]
+                done = dict(zip(unique, [f.result() for f in futs]))
     return [done[p] for p in paths]

@@ -13,7 +13,6 @@ reporting ``NULL`` ``run_id`` rows separately.
 
 from __future__ import annotations
 
-import contextvars
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Executor, Future
 from contextlib import contextmanager
@@ -36,6 +35,7 @@ AZURE_S0_USD_PER_CHAR: float = 16.0 / 1_000_000.0
 # Media channels whose spend must NOT consume the monthly AI motion + image budget cap (MEDIA_MONTHLY_BUDGET_USD).
 MEDIA_CAP_EXCLUDED_STAGES: frozenset[str] = frozenset({"voice"})
 MEDIA_CAP_EXCLUDED_PROVIDERS: frozenset[str] = frozenset({"elevenlabs", "azure", "edge-tts", "elevenlabs-music"})
+_LIST_ESTIMATE_PROVIDERS: frozenset[str] = frozenset({"elevenlabs-music"})
 
 # Generic fallback tags used by src/free_llm.py whose true stage comes from
 # the caller's @llm_task or active stage_context.
@@ -79,6 +79,9 @@ STAGE_MAP: dict[str, str] = {
     "illustration_reference": "checks",
     "vision_rubric": "checks",
     "reference_check": "checks",
+    "then_now_check": "checks",
+    "then_now_viewpoint": "checks",
+    "photo_callout_verify": "checks",
     "privacy:ambiguous-face": "checks",
     "paid-fallback:light": "checks",
     "checks": "checks",
@@ -161,9 +164,15 @@ def submit_with_context(
     *args: Any,
     **kwargs: Any,
 ) -> Future[_T]:
-    """Submit fn to executor carrying the caller's contextvars (run_id, stage, llm task)."""
-    ctx = contextvars.copy_context()
-    return executor.submit(ctx.run, fn, *args, **kwargs)
+    """Submit fn to executor propagating only the caller's active run_id and stage."""
+    run_id = current_run_id()
+    stage = current_stage()
+
+    def _run() -> _T:
+        with run_context(run_id), stage_context(stage):
+            return fn(*args, **kwargs)
+
+    return executor.submit(_run)
 
 
 def _lookup_stage(name: str | None) -> str | None:
@@ -246,6 +255,7 @@ def _empty_summary(run_id: str) -> dict[str, Any]:
         "run_id": run_id,
         "total_usd": 0.0,
         "by_stage": {stage: 0.0 for stage in STAGES},
+        "list_estimated_stages": [],
         "tts_characters": 0,
         "llm_rows": 0,
         "media_rows": 0,
@@ -258,6 +268,12 @@ def _add_row(summary: dict[str, Any], *, kind: str, name: str | None, stored_sta
     stage = stage_for_row(kind=kind, name=name, stored_stage=stored_stage)
     cost = float(cost_usd or 0.0)
     summary["by_stage"][stage] += cost
+    if cost > 0.0 and (
+        stage == "voice" or (isinstance(name, str) and name.strip().lower() in _LIST_ESTIMATE_PROVIDERS)
+    ):
+        est_stages = summary.setdefault("list_estimated_stages", [])
+        if stage not in est_stages:
+            est_stages.append(stage)
     if kind == "llm":
         summary["llm_rows"] += 1
     else:
@@ -271,6 +287,10 @@ def _finalize_summary(summary: dict[str, Any]) -> dict[str, Any]:
     by_stage = {stage: round(float(summary["by_stage"][stage]), 6) for stage in STAGES}
     summary["by_stage"] = by_stage
     summary["total_usd"] = round(sum(by_stage.values()), 6)
+    summary["list_estimated_stages"] = sorted(
+        summary.get("list_estimated_stages") or [],
+        key=lambda s: STAGES.index(s) if s in STAGES else len(STAGES),
+    )
     return summary
 
 
@@ -354,8 +374,16 @@ def format_run_cost_line(
 
     total = float(summary.get("total_usd") or 0.0)
     by_stage = summary.get("by_stage") or {}
-    parts = [f"{stage} {_fmt_usd(float(by_stage.get(stage) or 0.0))}"
-             for stage in STAGES if float(by_stage.get(stage) or 0.0) > 0.0]
+    if "list_estimated_stages" in summary:
+        estimated = set(summary.get("list_estimated_stages") or ())
+    else:
+        estimated = {"voice"} if float(by_stage.get("voice") or 0.0) > 0.0 else set()
+    parts = []
+    for stage in STAGES:
+        amount = float(by_stage.get(stage) or 0.0)
+        if amount > 0.0:
+            suffix = " list est." if stage in estimated else ""
+            parts.append(f"{stage} {_fmt_usd(amount)}{suffix}")
     breakdown = ", ".join(parts) if parts else "free tiers"
     body = f"{_fmt_usd(total)} ({breakdown})"
     if not include_prefix:
@@ -372,11 +400,63 @@ def _pct_diff(value: float, baseline: float) -> float:
     return round(abs(value - baseline) / denom * 100.0, 4)
 
 
-def reconcile_month(db: Any, month: str | None = None) -> dict[str, Any]:
-    """Compare monthly per-run cost sums against the monthly ledger total.
+def _parse_utc(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    raw = value.strip()
+    if not raw:
+        return None
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
 
-    Rows with ``run_id IS NULL`` (for example, pre-migration historical rows) are totalled and reported separately
-    and are never silently folded into per-run sums or stripped from the ledger total.
+
+def _load_run_windows(conn: Any) -> list[tuple[datetime, datetime]]:
+    try:
+        rows = conn.execute("SELECT created_at, updated_at FROM runs").fetchall()
+    except Exception:
+        return []
+    raw: list[tuple[datetime, datetime]] = []
+    for r in rows:
+        start = _parse_utc(r["created_at"])
+        if start is None:
+            continue
+        end = _parse_utc(r["updated_at"]) or start
+        raw.append((start, end if end >= start else start))
+    if not raw:
+        return []
+    raw.sort(key=lambda w: w[0])
+    merged: list[tuple[datetime, datetime]] = [raw[0]]
+    for start, end in raw[1:]:
+        prev_start, prev_end = merged[-1]
+        if start <= prev_end:
+            if end > prev_end:
+                merged[-1] = (prev_start, end)
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _in_windows(created_at: Any, windows: list[tuple[datetime, datetime]]) -> bool:
+    if not windows:
+        return False
+    ts = _parse_utc(created_at)
+    if ts is None:
+        return False
+    return any(start <= ts <= end for start, end in windows)
+
+
+def reconcile_month(db: Any, month: str | None = None) -> dict[str, Any]:
+    """Compare monthly per-run cost sums against the monthly ledger and check for in-run NULL leaks.
+
+    Rows with ``run_id IS NULL`` are split into **leaks** (written while some run was active in its
+    ``runs.created_at .. runs.updated_at`` window) and **outside-run** spend (non-run interactive commands or
+    pre-migration historical rows). Both are reported separately; ``ok`` fails only on leaks (or attributed ledger
+    discrepancy) over 1%.
     """
     target_month = (month or datetime.now(UTC).strftime("%Y-%m")).strip()[:7]
 
@@ -385,36 +465,52 @@ def reconcile_month(db: Any, month: str | None = None) -> dict[str, Any]:
     ledger_total_usd = round(ledger_llm_usd + ledger_media_usd, 6)
 
     per_run_summaries: dict[str, dict[str, Any]] = {}
-    unattributed_llm_usd = 0.0
-    unattributed_media_usd = 0.0
-    unattributed_llm_rows = 0
-    unattributed_media_rows = 0
+    leak_llm_usd = 0.0
+    leak_media_usd = 0.0
+    leak_llm_rows = 0
+    leak_media_rows = 0
+    outside_run_llm_usd = 0.0
+    outside_run_media_usd = 0.0
+    outside_run_llm_rows = 0
+    outside_run_media_rows = 0
     month_stages: dict[str, float] = {stage: 0.0 for stage in STAGES}
 
     with db._conn() as conn:
+        run_windows = _load_run_windows(conn)
         llm_rows = conn.execute(
-            "SELECT run_id, task, stage, cost_usd FROM llm_usage WHERE substr(created_at, 1, 7) = ?",
+            "SELECT run_id, task, stage, cost_usd, created_at FROM llm_usage WHERE substr(created_at, 1, 7) = ?",
             (target_month,),
         ).fetchall()
         for r in llm_rows:
             rid = r["run_id"]
             if rid is None or (isinstance(rid, str) and not rid.strip()):
-                unattributed_llm_usd += float(r["cost_usd"] or 0.0)
-                unattributed_llm_rows += 1
+                cost = float(r["cost_usd"] or 0.0)
+                if _in_windows(r["created_at"], run_windows):
+                    leak_llm_usd += cost
+                    leak_llm_rows += 1
+                else:
+                    outside_run_llm_usd += cost
+                    outside_run_llm_rows += 1
                 continue
             rid_str = str(rid)
             summary = per_run_summaries.setdefault(rid_str, _empty_summary(rid_str))
             _add_row(summary, kind="llm", name=r["task"], stored_stage=r["stage"], cost_usd=r["cost_usd"])
 
         media_rows = conn.execute(
-            "SELECT run_id, provider, stage, units, cost_usd FROM media_usage WHERE substr(created_at, 1, 7) = ?",
+            "SELECT run_id, provider, stage, units, cost_usd, created_at "
+            "FROM media_usage WHERE substr(created_at, 1, 7) = ?",
             (target_month,),
         ).fetchall()
         for r in media_rows:
             rid = r["run_id"]
             if rid is None or (isinstance(rid, str) and not rid.strip()):
-                unattributed_media_usd += float(r["cost_usd"] or 0.0)
-                unattributed_media_rows += 1
+                cost = float(r["cost_usd"] or 0.0)
+                if _in_windows(r["created_at"], run_windows):
+                    leak_media_usd += cost
+                    leak_media_rows += 1
+                else:
+                    outside_run_media_usd += cost
+                    outside_run_media_rows += 1
                 continue
             rid_str = str(rid)
             summary = per_run_summaries.setdefault(rid_str, _empty_summary(rid_str))
@@ -434,19 +530,38 @@ def reconcile_month(db: Any, month: str | None = None) -> dict[str, Any]:
 
     month_stages = {stage: round(val, 6) for stage, val in month_stages.items()}
     runs_total_usd = round(sum(float(s["total_usd"]) for s in per_run_summaries.values()), 6)
-    unattributed_llm_usd = round(unattributed_llm_usd, 6)
-    unattributed_media_usd = round(unattributed_media_usd, 6)
-    unattributed_usd = round(unattributed_llm_usd + unattributed_media_usd, 6)
-    unattributed_rows = unattributed_llm_rows + unattributed_media_rows
+    leak_llm_usd = round(leak_llm_usd, 6)
+    leak_media_usd = round(leak_media_usd, 6)
+    leak_usd = round(leak_llm_usd + leak_media_usd, 6)
+    leak_rows = leak_llm_rows + leak_media_rows
+    outside_run_llm_usd = round(outside_run_llm_usd, 6)
+    outside_run_media_usd = round(outside_run_media_usd, 6)
+    outside_run_usd = round(outside_run_llm_usd + outside_run_media_usd, 6)
+    outside_run_rows = outside_run_llm_rows + outside_run_media_rows
+
+    unattributed_llm_usd = round(leak_llm_usd + outside_run_llm_usd, 6)
+    unattributed_media_usd = round(leak_media_usd + outside_run_media_usd, 6)
+    unattributed_usd = round(leak_usd + outside_run_usd, 6)
+    unattributed_llm_rows = leak_llm_rows + outside_run_llm_rows
+    unattributed_media_rows = leak_media_rows + outside_run_media_rows
+    unattributed_rows = leak_rows + outside_run_rows
 
     attributed_ledger_usd = round(ledger_total_usd - unattributed_usd, 6)
+    if runs_total_usd > 0.0:
+        leak_pct = round(leak_usd / runs_total_usd * 100.0, 4)
+    else:
+        leak_pct = 100.0 if leak_usd > 0.0 else 0.0
+    leak_over_1pct = leak_pct > 1.0
+
     diff_usd = round(runs_total_usd - ledger_total_usd, 6)
     diff_pct = _pct_diff(runs_total_usd, ledger_total_usd)
-    mismatch_over_1pct = diff_pct > 1.0
 
     attributed_diff_usd = round(runs_total_usd - attributed_ledger_usd, 6)
     attributed_diff_pct = _pct_diff(runs_total_usd, attributed_ledger_usd)
     attributed_mismatch_over_1pct = attributed_diff_pct > 1.0
+
+    mismatch_over_1pct = leak_over_1pct or attributed_mismatch_over_1pct
+    ok = not leak_over_1pct and not attributed_mismatch_over_1pct
 
     return {
         "month": target_month,
@@ -456,6 +571,20 @@ def reconcile_month(db: Any, month: str | None = None) -> dict[str, Any]:
         "ledger_llm_usd": ledger_llm_usd,
         "ledger_media_usd": ledger_media_usd,
         "ledger_total_usd": ledger_total_usd,
+        "leak_llm_usd": leak_llm_usd,
+        "leak_media_usd": leak_media_usd,
+        "leak_usd": leak_usd,
+        "leak_llm_rows": leak_llm_rows,
+        "leak_media_rows": leak_media_rows,
+        "leak_rows": leak_rows,
+        "leak_pct": leak_pct,
+        "leak_over_1pct": leak_over_1pct,
+        "outside_run_llm_usd": outside_run_llm_usd,
+        "outside_run_media_usd": outside_run_media_usd,
+        "outside_run_usd": outside_run_usd,
+        "outside_run_llm_rows": outside_run_llm_rows,
+        "outside_run_media_rows": outside_run_media_rows,
+        "outside_run_rows": outside_run_rows,
         "unattributed_llm_usd": unattributed_llm_usd,
         "unattributed_media_usd": unattributed_media_usd,
         "unattributed_usd": unattributed_usd,
@@ -469,5 +598,5 @@ def reconcile_month(db: Any, month: str | None = None) -> dict[str, Any]:
         "attributed_diff_usd": attributed_diff_usd,
         "attributed_diff_pct": attributed_diff_pct,
         "attributed_mismatch_over_1pct": attributed_mismatch_over_1pct,
-        "ok": not mismatch_over_1pct and not attributed_mismatch_over_1pct,
+        "ok": ok,
     }

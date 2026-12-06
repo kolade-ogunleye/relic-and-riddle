@@ -6,18 +6,22 @@ Row: `docs/reviews/project-quality-review-2026-11-05.md` (`QF-68`), raised bar i
 
 - `src/run_cost.py` (indexed in `PROJECT.md`):
   - `run_context`, `current_run_id`, `stage_context`, `current_stage` (`contextvars`, shared cleanly for future
-    log correlation) and `submit_with_context` to propagate active run/stage context into `ThreadPoolExecutor` workers.
+    log correlation) and `submit_with_context` to propagate only active `run_id` and `stage` into
+    `ThreadPoolExecutor` workers (never copying unrelated context variables).
   - Single stage lookup table `STAGE_MAP` mapping all LLM tasks (including paid fallback tasks, vision/pre-voice checks,
-    privacy checks, deep-dive script generation, sound planning) and media/voice/motion providers to the five stages:
-    `writer`, `checks`, `voice`, `media`, `motion`.
-  - `voice_cost_usd` and `music_cost_usd` pricing helpers grounded in documented ElevenLabs / Azure rates.
+    privacy checks, then/now viewpoint & continuity checks, callout verification, deep-dive script generation, sound
+    planning) and media/voice/motion providers to the five stages: `writer`, `checks`, `voice`, `media`, `motion`.
+  - `voice_cost_usd` and `music_cost_usd` pricing helpers using **list-price estimates** ($0.08/1k chars or credits for
+    ElevenLabs voice/music, $16/1M chars for Azure S0; `list est.` shown on surfaces for estimated stages).
   - `summarize_run_cost` / `summarize_runs_cost`: single summation path across `llm_usage` and `media_usage` returning
-    per-stage USD totals, overall run total, row counts and `tts_characters`.
-  - `format_run_cost_line`: one short Telegram house-style line (`💳 <b>This run:</b> ...`, comma-separated stages so
-    `telegram_ui.too_packed` stays within limit; omitted when zero usage rows exist).
+    per-stage USD totals, overall run total, row counts, `tts_characters`, and `list_estimated_stages`.
+  - `format_run_cost_line`: one short Telegram house-style line (`💳 <b>This run:</b> ...`, comma-separated stages with
+    `list est.` where voice/music list prices apply so `telegram_ui.too_packed` stays within limit; omitted when zero
+    usage rows exist).
   - `reconcile_month`: compares monthly attributed per-run totals (`run_id IS NOT NULL`) against full monthly ledger
-    (`llm_spend(month) + media_spend(month)`), flags discrepancies over 1%, and reports `run_id IS NULL` rows
-    separately without silently folding or hiding them.
+    (`llm_spend(month) + media_spend(month)`), and splits `run_id IS NULL` rows into in-run **leaks** (`created_at`
+    inside some run's `runs.[created_at, updated_at]` window) vs **outside-run** spend (`/ask`, `policy_watch`,
+    pre-migration historical rows). `ok` fails only on leaks or attributed discrepancies over 1%.
 - `src/db.py`:
   - Additive, idempotent schema extensions on `PipelineDatabase` init via `_add_column`: nullable `run_id` and `stage`
     on `llm_usage`; nullable `run_id`, `stage`, and `units` on `media_usage`; plus indexes `idx_llm_usage_run` and
@@ -37,15 +41,18 @@ Row: `docs/reviews/project-quality-review-2026-11-05.md` (`QF-68`), raised bar i
   `src/image_quarantine.py`, `src/script_engine.py`: `@llm_task` annotations ensure paid-fallback calls preserve true
   semantic stage attribution (`checks` vs `writer`) while retaining `paid-fallback:light` / `paid-fallback:heavy` task
   labels for monthly cap tracking.
-- `main.py`: binds `run_context(run_id)` across `run_cycle`, `produce_deep_dive`, `resume_run`, and `_produce_and_publish`,
-  adds `stage_context` around voice, media, motion, and QA boundaries, and routes worker pool submissions through
+- `src/privacy.py`: `anonymize_all` carries run context and `stage="checks"` into its worker pool via
   `submit_with_context`.
+- `main.py`: binds `run_context(run_id)` across `run_cycle`, `produce_deep_dive`, `resume_run`, `_produce_and_publish`,
+  and run-owned carousel draws (`redraw_carousel`, `preview_carousel`, `_draw_carousel_for_review`, and slot
+  `carousel_lazy.render`); adds `stage_context` around voice, media, motion, and QA boundaries; and routes worker pool
+  submissions through `submit_with_context`.
 - Telegram surfaces:
   - `src/telegram_bot.py`: live review card (`_card_text`, `format_card_text`, `send_review_card`, `_render_decision`),
-    V2 rich card (`_build_review_rich_blocks` paragraph + `"Cost"` row in `Run details`), `PublishReceipt._render_text`,
-    and `stamp_review_outcome`.
+    V2 rich card (single `"Cost"` row inside `Run details`), `PublishReceipt._render_text`, and `stamp_review_outcome`
+    (which populates the dashboard `"🧾 Last review"` cost line rendered by `control.last_review_outcome`).
   - `src/review_panel.py`: clean-chat `ReviewPanel._summary` (caption-limit safe).
-  - `src/control.py`: `review_history` and `history_details`.
+  - `src/control.py`: `review_history`, `history_details`, and dashboard `last_review_outcome`.
 
 ## Measurement & offline verification
 
@@ -55,4 +62,5 @@ Run on the dev database copy (never mutates `<repo root>`):
 python docs/reviews/quality-fixes-2026-11/QF-68/measure.py <repo root>
 ```
 
-Tests (offline, no network, no API keys): `tests/test_qf68_run_cost.py`.
+Tests (offline, no network, no API keys): `tests/test_qf68_run_cost.py` (plus source-compatibility checks
+`tests/test_prevoice_lines_2026_10_28.py` and `tests/test_qf33_content_id_music.py`).

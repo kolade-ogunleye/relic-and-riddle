@@ -2102,16 +2102,11 @@ class TelegramApprovalBot:
         run_id: str,
         release: Optional[Dict[str, Any]] = None,
         reserve: int = 0,
-        db: Any = None,
     ) -> str:
         """HTML review card (Telegram message limit is 4,096 characters), always one message: the narration
         and the captions come first; when the findings leave them no room, each folded list is shortened
         to its first items and "…and N more" (a long Wieliczka card lost its narration and both captions,
         then was paged as plain text with buttons that failed: review of 2026-10-25)."""
-        if db is not None and isinstance(script_payload, dict) and "_run_cost_line" not in script_payload:
-            cost_line = _payload_cost_line(db, run_id, script_payload)
-            if cost_line:
-                script_payload = {**script_payload, "_run_cost_line": cost_line}
         card, _ = TelegramApprovalBot._ai_layout(script_payload, run_id, release, reserve)
         return card
 
@@ -2911,17 +2906,6 @@ class TelegramApprovalBot:
         blocks.append({"type": "table", "is_bordered": True, "is_striped": True, "is_compact": True,
                        "cells": [row("Length", f"{length:.1f} s"), row("Release gate", gate)]})
 
-        cost_summary = None
-        if getattr(self, "db", None) is not None:
-            try:
-                from .run_cost import format_run_cost_line, summarize_run_cost
-
-                cost_summary = summarize_run_cost(self.db, run_id)
-            except Exception:
-                cost_summary = None
-        if cost_summary and cost_summary.get("row_count"):
-            blocks.append({"type": "paragraph", "text": format_run_cost_line(cost_summary, html_mode=False)})
-
         illustrated = [g for g in (payload.get("picture_fit") or {}).get("generated") or [] if isinstance(g, dict)]
         if illustrated:
             from .image_gen import review_note
@@ -2992,10 +2976,15 @@ class TelegramApprovalBot:
         music = re.sub(r"^\W*Music:\s*", "", music).strip()
         if music:
             details.append(row("Music", music))
-        if cost_summary and cost_summary.get("row_count"):
-            from .run_cost import format_run_cost_line
+        if getattr(self, "db", None) is not None:
+            try:
+                from .run_cost import format_run_cost_line, summarize_run_cost
 
-            details.append(row("Cost", format_run_cost_line(cost_summary, html_mode=False, include_prefix=False)))
+                cost_summary = summarize_run_cost(self.db, run_id)
+            except Exception:
+                cost_summary = None
+            if cost_summary and cost_summary.get("row_count"):
+                details.append(row("Cost", format_run_cost_line(cost_summary, html_mode=False, include_prefix=False)))
         if details:
             blocks.append({"type": "details", "summary": "Run details", "blocks": [
                 {"type": "table", "is_bordered": True, "is_striped": True, "is_compact": True, "cells": details}]})

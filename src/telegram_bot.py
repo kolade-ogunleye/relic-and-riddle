@@ -1107,63 +1107,11 @@ def _clip_copy(text: str, limit: int) -> str:
 
 
 def safe_html_truncate(html_str: str, max_chars: int = 4000) -> str:
-    """Safely truncates HTML text without breaking open tags or HTML entities.
-    Automatically closes any unclosed tags in reverse nesting order.
-    """
-    if len(html_str) <= max_chars:
-        return html_str
-
-    token_pattern = re.compile(r"(<[^>]+>|&[a-zA-Z0-9#]+;)")
-    tokens = token_pattern.split(html_str)
-
-    stack = []
-    result = []
-    current_len = 0
-
-    for token in tokens:
-        if not token:
-            continue
-        closing_cost = sum(len(t) + 3 for t in stack) + 1  # +1 for ellipsis
-        if token.startswith("<") and token.endswith(">"):
-            tag_content = token[1:-1].strip()
-            if tag_content.startswith("/"):
-                tag_name = tag_content[1:].split()[0].lower()
-                if stack and stack[-1] == tag_name:
-                    stack.pop()
-                result.append(token)
-                current_len += len(token)
-            elif not tag_content.endswith("/"):
-                tag_name = tag_content.split()[0].lower()
-                new_closing_cost = closing_cost + len(tag_name) + 3
-                if current_len + len(token) + new_closing_cost > max_chars:
-                    break
-                stack.append(tag_name)
-                result.append(token)
-                current_len += len(token)
-            else:
-                if current_len + len(token) + closing_cost > max_chars:
-                    break
-                result.append(token)
-                current_len += len(token)
-        else:
-            if current_len + len(token) + closing_cost > max_chars:
-                remaining = max(0, max_chars - current_len - closing_cost - 1)
-                if remaining > 0:
-                    sub = token[:remaining]
-                    if "&" in sub and ";" not in sub[sub.rfind("&"):]:
-                        sub = sub[:sub.rfind("&")]
-                    result.append(sub + "…")
-                elif not result or not result[-1].endswith("…"):
-                    result.append("…")
-                break
-            else:
-                result.append(token)
-                current_len += len(token)
-
-    for tag in reversed(stack):
-        result.append(f"</{tag}>")
-
-    return "".join(result)
+    """`html_str` cut to `max_chars` characters as Telegram counts them (after its tags are parsed, in UTF-16
+    units), between tags and entities, with its open tags closed (QF-216: counting the raw HTML cut a 1,088-character
+    caption that Telegram would have shown whole, and a raw slice broke its markup)."""
+    from .telegram_pages import truncate
+    return truncate(html_str, max_chars)
 
 
 def format_responsive_keyboard(buttons: Optional[Any], max_per_row: int = 2, max_btn_len: int = 16) -> List[List[Dict[str, str]]]:
@@ -3439,7 +3387,7 @@ class TelegramApprovalBot:
                 files[name] = reviewed_upload(it["path"], it["sha256"]) if it.get("sha256") else open(it["path"], "rb")
                 entry = {"type": it["type"], "media": f"attach://{name}"}
                 if it.get("caption"):
-                    entry.update(caption=it["caption"][:1024], parse_mode="HTML")
+                    entry.update(caption=it["caption"], parse_mode="HTML")   # fitted by format_payload (QF-216)
                 if it["type"] == "video":
                     entry["supports_streaming"] = True
                     entry.update(_video_dimensions(it["path"]))  # without them Telegram can show 16:9 as a square
@@ -4478,6 +4426,8 @@ class TelegramApprovalBot:
                 notes.close(self.db, item["id"], notes.DISMISSED)
                 notes.set_view(self.db, home)
                 answer = "Dismissed"
+            elif notes.part_of(verb):   # another part of a long body (QF-216), in place
+                notes.set_view(self.db, came_from, item["id"], came_from, part=notes.part_of(verb))
             elif notes.find_action(item, verb):
                 dispatch = notes.find_action(item, verb)["callback_data"]
                 if notes.opens_a_screen(dispatch):   # a screen: drawn in the dashboard, the item page stays
@@ -5250,8 +5200,10 @@ class TelegramApprovalBot:
 
     def _edit_caption_instead(self, message_id: int, text: str, buttons: Optional[list]) -> bool:
         """A text edit meant for a media message: its caption takes the text when it fits Telegram's 1,024
-        characters; otherwise False, and the caller sends a fresh card, as after any failed edit."""
-        if len(_MASKER.mask(text)) > 1024:
+        characters (as Telegram counts them: after the tags are parsed); otherwise False, and the caller sends a
+        fresh card, as after any failed edit."""
+        from .telegram_pages import shown_len
+        if shown_len(_MASKER.mask(text)) > 1024:
             log.info("Message %s is media and the new text is longer than a caption; a fresh card replaces it.", message_id)
             return False
         return self.edit_message_caption(message_id, text, buttons)
@@ -5812,7 +5764,7 @@ class TelegramApprovalBot:
             return True
         if not self.is_configured():
             return False
-        data = {"chat_id": self.chat_id, "caption": caption[:1024], "parse_mode": "HTML"}
+        data = {"chat_id": self.chat_id, "caption": caption, "parse_mode": "HTML"}   # fitted by format_payload
         if config.TELEGRAM_CARDS_V2 and hasattr(config, "TELEGRAM_TOPICS"):
             data["message_thread_id"] = config.TELEGRAM_TOPICS.get(group, config.TELEGRAM_TOPICS["studio"])
         if buttons:
@@ -5897,7 +5849,7 @@ class TelegramApprovalBot:
         if not self.is_configured():
             return False
         cached_id = self.db.get_cached_telegram_media(cache_key) if cache_key else None
-        data = {"chat_id": self.chat_id, "caption": caption[:1024], "parse_mode": "HTML"}
+        data = {"chat_id": self.chat_id, "caption": caption, "parse_mode": "HTML"}   # fitted by format_payload
         if config.TELEGRAM_CARDS_V2 and hasattr(config, "TELEGRAM_TOPICS"):
             data["message_thread_id"] = config.TELEGRAM_TOPICS.get(group, config.TELEGRAM_TOPICS["studio"])
         if buttons:

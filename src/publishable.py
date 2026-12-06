@@ -361,7 +361,8 @@ def card_record(payload: dict[str, Any], db: Any, run_dir: Path | None = None,
         sources.append(("carousel caption", (payload.get("carousel_caption") or "").strip()))
     removed = [dict(r, field=field) for field, text in sources if isinstance(text, str) and text
                for r in removed_sentences(text)]
-    return {"copy": copy, "hashtags": final, "dropped": dropped, "candidates": candidates,
+    return {PER_PLATFORM: PER_PLATFORM_VERSION,   # review REL-BAIT H1: written with the per-platform texts
+            "copy": copy, "hashtags": final, "dropped": dropped, "candidates": candidates,
             "documentary": documentary, "shorts": bool(config.YOUTUBE_SHORTS),
             **({"carousel_at_slot": True} if at_slot and not documentary else {}),
             **({"carousel_held": held} if held else {}),
@@ -421,14 +422,27 @@ _PROSE = ("reel.title", "reel.caption", "reel.facebook_caption", "reel.first_com
           "short.first_comment", "youtube.title", "youtube.description")
 
 
-# What fixes a hold, on the screen that shows it (review REL-BAIT F2): the review card has ✏️ Edit text (the Reel
-# caption) and ♻️ Regenerate; a blocked booking names Make a new version (posting_view.BLOCKED_NEXT follows it).
-_FIX = {
-    ("card", "caption"): "Tap ✏️ Edit text and change the caption",
-    ("card", "other"): "Tap ♻️ Regenerate for a new version (this text cannot be edited on the card)",
-    ("booking", "caption"): "Make a new version and change the caption at its review",
-    ("booking", "other"): "Make a new version",
-}
+def review_button_names() -> tuple[str, str]:
+    """(edit, redo): the two review buttons as the review the operator sees labels them (review REL-BAIT H3): the
+    clean chat's panel (review_panel: "Edit text", "Regenerate"), else the V2 card (telegram_bot._v2_review_keyboard:
+    "✏️ Edit text", "♻️ Redo with a note"), else the live card ("✏️ Edit text", "♻️ Regenerate"); the same order of
+    precedence as send_review_card."""
+    from . import config
+    if getattr(config, "TELEGRAM_CLEAN_CHAT", False):
+        return "Edit text", "Regenerate"
+    if getattr(config, "TELEGRAM_CARDS_V2", False):
+        return "✏️ Edit text", "♻️ Redo with a note"
+    return "✏️ Edit text", "♻️ Regenerate"
+
+
+def _fix(screen: str, kind: str) -> str:
+    """What fixes a hold, on the screen that shows it (review REL-BAIT F2, H3): the review's own buttons; a blocked
+    booking names Make a new version (posting_view.BLOCKED_NEXT follows it)."""
+    if screen == "booking":
+        return "Make a new version and change the caption at its review" if kind == "caption" else "Make a new version"
+    edit, redo = review_button_names()
+    return (f"Tap {edit} and change the caption" if kind == "caption"
+            else f"Tap {redo} for a new version (this text cannot be edited on the review)")
 _PLATFORM_LABELS = {"instagram": "Instagram", "facebook": "Facebook", "youtube_short": "the YouTube Short"}
 
 
@@ -457,7 +471,7 @@ def post_problems(copy: dict[str, str], metadata: dict[str, Any] | None = None, 
             found = [f for f in bait_findings(text, shouting=not label.endswith("title"), platform=platform)
                      if label.endswith("title") is False or f.kind in (ASK, CLICKBAIT)]
             if found:
-                fix = _FIX[(screen, "caption" if label in ("reel.caption", "reel.facebook_caption") else "other")]
+                fix = _fix(screen, "caption" if label in ("reel.caption", "reel.facebook_caption") else "other")
                 out.append(f"Not posted: the {label} still has engagement bait ("
                            + "; ".join(dict.fromkeys(f"'{f.phrase}' ({f.kind})" for f in found))
                            + f"). {fix}, keeping a genuine question with no ask to comment, share or follow.")
@@ -474,7 +488,7 @@ def post_problems(copy: dict[str, str], metadata: dict[str, Any] | None = None, 
         pairs = identical_pairs(texts)
         if pairs:
             said = ", ".join(f"{_PLATFORM_LABELS[a]} and {_PLATFORM_LABELS[b]}" for a, b in pairs)
-            fix = _FIX[(screen, kind)]
+            fix = _fix(screen, kind)
             out.append(f"Not posted: {said} would receive the same {what} word for word, and duplicates are demoted. "
                        + (f"{fix} so it has more than one sentence." if kind == "caption" else f"{fix}."))
     return out
@@ -486,16 +500,24 @@ def post_problems(copy: dict[str, str], metadata: dict[str, Any] | None = None, 
 _DERIVED = ("reel.facebook_caption", "short.description", "short.first_comment")
 
 
+# The version stamp every card record written since the per-platform texts carries (review REL-BAIT H1): a record
+# without it was written before them (a legacy card); a stamped record missing one of their fields is damaged and is
+# held to every field (a missing one never matches: blocked, never posted unchecked).
+PER_PLATFORM = "per_platform"
+PER_PLATFORM_VERSION = 1
+
+
 def is_legacy_card(record: dict[str, Any] | None) -> bool:
-    """Whether a review card record was sent before the per-platform texts (it lacks reel.facebook_caption)."""
+    """Whether a review card record was written before the per-platform texts: it carries no PER_PLATFORM stamp."""
     shown = (record or {}).get("copy") or {}
-    return bool(shown) and "reel.caption" in shown and "reel.facebook_caption" not in shown
+    return bool(shown) and PER_PLATFORM not in (record or {})
 
 
 def _approved(shown: str | None, text: str) -> bool:
-    """Whether `text` is what a legacy card showed, or that with only its bait removed (bait_check.strip_bait)."""
+    """Whether `text` is what a legacy card showed, or that with only its bait removed (bait_check.strip_bait),
+    trailing whitespace aside (review REL-BAIT H2: the strip trims a trailing newline the envelope may keep)."""
     from .bait_check import strip_bait
-    return shown is not None and (shown == text or strip_bait(shown)[0] == text)
+    return shown is not None and (shown.rstrip() == text.rstrip() or strip_bait(shown)[0].rstrip() == text.rstrip())
 
 
 def check_envelope(metadata: dict[str, Any], record: dict[str, Any] | None, youtube: bool) -> None:

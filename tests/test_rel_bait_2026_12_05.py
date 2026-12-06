@@ -343,7 +343,8 @@ def _legacy(db, run_id="run_stone"):
     record = publishable.load_record(db, run_id)
     copy = {k: v for k, v in record["copy"].items() if k not in ("reel.facebook_caption", "short.first_comment")}
     copy["short.description"] = copy["reel.caption"]
-    put_state(db, publishable.REVIEW_COPY, run_id, dict(record, copy=copy))
+    old = {k: v for k, v in record.items() if k != publishable.PER_PLATFORM}   # written before the stamp
+    put_state(db, publishable.REVIEW_COPY, run_id, dict(old, copy=copy))
 
 
 def test_a_pre_deploy_card_booking_posts(review, monkeypatch):
@@ -378,7 +379,8 @@ def test_a_pre_deploy_card_with_a_share_line_posts_without_it(review, monkeypatc
     copy = {k: v for k, v in record["copy"].items() if k not in ("reel.facebook_caption", "short.first_comment")}
     copy["reel.caption"] = copy["reel.caption"].replace("Would you go down?", "Would you go down? " + SHARE)
     from src.telegram_state import put as put_state
-    put_state(db, publishable.REVIEW_COPY, "run_stone", dict(record, copy=copy))       # the legacy card showed it
+    old = {k: v for k, v in record.items() if k != publishable.PER_PLATFORM}
+    put_state(db, publishable.REVIEW_COPY, "run_stone", dict(old, copy=copy))          # the legacy card showed it
     video = run_dir / "master.mp4"
     env = publisher.MetaPublisher(db=db, publishers=[]).build_envelope("run_stone", video, video, video, shared)
     assert SHARE not in env["metadata"]["caption"]
@@ -457,3 +459,53 @@ def test_an_unknown_platform_name_is_warned_at_start_up(monkeypatch, caplog):
     finally:
         monkeypatch.delenv("ENGAGEMENT_ASK_PLATFORMS")
         importlib.reload(config)
+
+
+# ------------------------------------------------------------------ round 4 (review REL-BAIT H1-H3)
+def test_new_records_are_stamped_and_a_damaged_stamped_record_is_blocked(review, monkeypatch):
+    """H1: only an unstamped record is a legacy card; a stamped record missing a per-platform field is damaged and is
+    blocked (never posted with that field unchecked)."""
+    from src import publisher
+    from src.release import ReleaseBlocked
+    from src.telegram_state import put as put_state
+    from tests.test_qf43_publishable_card import PAYLOAD, _send
+    db, run_dir = review
+    _send(db, monkeypatch)
+    record = publishable.load_record(db, "run_stone")
+    assert record[publishable.PER_PLATFORM] == publishable.PER_PLATFORM_VERSION
+    assert not publishable.is_legacy_card(record)
+    damaged = dict(record["copy"])
+    del damaged["reel.facebook_caption"]
+    damaged["short.description"] = "Something the card never showed."
+    put_state(db, publishable.REVIEW_COPY, "run_stone", dict(record, copy=damaged))
+    video = run_dir / "master.mp4"
+    with pytest.raises(ReleaseBlocked, match="not what the review card showed"):
+        publisher.MetaPublisher(db=db, publishers=[]).build_envelope("run_stone", video, video, video, PAYLOAD)
+    _legacy(db)   # the same record unstamped: a legacy card, derived from its approved caption, posts
+    publisher.MetaPublisher(db=db, publishers=[]).build_envelope("run_stone", video, video, video, PAYLOAD)
+
+
+def test_legacy_comparison_ignores_trailing_whitespace():
+    """H2: the strip trims a trailing newline the envelope may keep (no hashtag line left): not a mismatch."""
+    shown = "A hill city.\n\nWould you go? " + SHARE + "\n"
+    assert publishable._approved(shown, "A hill city.\n\nWould you go?\n")
+    assert publishable._approved("Same text.", "Same text.\n")
+    assert not publishable._approved("Same text.", "Other text.")
+
+
+@pytest.mark.parametrize("clean, v2, edit, redo", [
+    (False, False, "✏️ Edit text", "♻️ Regenerate"),
+    (False, True, "✏️ Edit text", "♻️ Redo with a note"),
+    (True, True, "Edit text", "Regenerate"),
+])
+def test_hold_wording_names_the_buttons_the_review_shows(monkeypatch, clean, v2, edit, redo):
+    """H3: the live card, the V2 card and the clean chat's panel label their buttons differently."""
+    from src import config
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", clean)
+    monkeypatch.setattr(config, "TELEGRAM_CARDS_V2", v2)
+    monkeypatch.setattr(config, "YOUTUBE_SHORTS", True)   # the Short's first comment is compared only while it posts
+    assert publishable.review_button_names() == (edit, redo)
+    meta = {"title": "", "caption": "One line only.", "hashtags": [], "first_comment": "One line only."}
+    held = publishable.post_problems(publishable.card_copy(meta), meta)
+    assert any(f"Tap {edit} and change the caption" in h for h in held)
+    assert any(f"Tap {redo} for a new version" in h for h in held)

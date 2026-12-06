@@ -3,6 +3,7 @@ Telegram dispatch (typed messages through `_process_update`, taps through `poll_
 standalone waiter through `wait_for_decision`), asserting what is persisted."""
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -234,8 +235,11 @@ def _wait(chat, mid, script):
     # A typed slow command (/issue: SLOW_COMMANDS) runs as an operator job on the bot's command workers; join them,
     # so the assertions read what the commands did, never a race with their thread (CI 47688372337: 0 == 1)
     workers = chat.bot._workers
-    if workers is not None:
-        workers.shutdown(wait=True)
+    if workers is not None:   # bounded (review CAND12-HARNESS b): a command that never ends fails, never hangs
+        joiner = threading.Thread(target=workers.shutdown, kwargs={"wait": True}, daemon=True)
+        joiner.start()
+        joiner.join(30)
+        assert not joiner.is_alive(), "a typed command never finished: its worker still runs after 30 s"
         chat.bot._workers = None
     assert not chat.bot.jobs.active
     return out, dash

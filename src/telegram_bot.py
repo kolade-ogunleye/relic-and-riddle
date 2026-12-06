@@ -2723,17 +2723,25 @@ class TelegramApprovalBot:
             full = fill(full)[0]
         return _said_once(full)
 
-    def review_undelivered(self, run_id: str) -> bool:
+    def review_undelivered(self, run_id: str, approval: dict | None = None) -> bool:
         """Whether the run's pending review has no card in the chat because its delivery failed: the delivery's own
         "Review not delivered" item (or a failed Resend's) is open, and nothing delivered it since (review_delivered
         closes those)."""
-        from . import notifications as notes
         try:
-            if (self.db.get_approval(run_id) or {}).get("decision") != "pending":
-                return False
-            return any(notes.has_open(self.db, f"{key}:{run_id}") for key in ("undelivered", "review-lost"))
+            if approval is None:
+                approval = self.db.get_approval(run_id) or {}
+            return approval.get("decision") == "pending" and self._delivery_failed(run_id)
         except Exception as e:  # noqa: BLE001 - not known: the wait goes on as before
             log.debug("Could not tell whether the review of %s was delivered: %s", run_id, e)
+            return False
+
+    def _delivery_failed(self, run_id: str) -> bool:
+        """The run's "Review not delivered" (or failed Resend) item is open: nothing delivered its review since."""
+        from . import notifications as notes
+        try:
+            return any(notes.has_open(self.db, f"{key}:{run_id}") for key in ("undelivered", "review-lost"))
+        except Exception as e:  # noqa: BLE001 - not known: treated as delivered, as before
+            log.debug("Could not read the delivery items of %s: %s", run_id, e)
             return False
 
     def review_delivered(self, run_id: str) -> None:
@@ -7194,11 +7202,6 @@ class TelegramApprovalBot:
         observed: int | None = None   # the delivery (approvals.revision) this wait follows: only it can expire
         try:
             while True:
-                if self.review_undelivered(run_id):
-                    # No card in the chat: nothing to remind about, nothing to time out. The "Review not delivered"
-                    # item with Resend stands; a Resend that delivers starts a new wait (lander F4).
-                    log.warning("The review of %s was not delivered; not waiting on it.", run_id)
-                    return UNDELIVERED
                 if time.monotonic() >= deadline:
                     # A resend that landed during the last sleep is followed, never expired (QF-191: an old wait
                     # expired a resent card with 23 hours left); its window starts in the branch below.
@@ -7207,6 +7210,8 @@ class TelegramApprovalBot:
                             or latest.get("decision") != "pending"):
                         break
                 self.cleanup_transient_messages()
+                if not reminded and time.monotonic() - started >= reminder_after and self._delivery_failed(run_id):
+                    reminded = True   # no card in the chat to be reminded of (F4); the loop ends below
                 if not reminded and time.monotonic() - started >= reminder_after and clean_chat():
                     reminded = True   # the clean chat (UI-01e): the reviews item rings once more, no message
                     self.review.remind(run_id, time.time() + deadline - time.monotonic())
@@ -7246,6 +7251,11 @@ class TelegramApprovalBot:
                 if approval and (approval["decision"] in DECISIONS or approval["decision"] == "timeout"):
                     log.info("Decision for %s: %s (by %s)", run_id, approval["decision"], approval.get("decided_by"))
                     return approval["decision"]
+                if approval and self.review_undelivered(run_id, approval):
+                    # No card in the chat: nothing to remind about, nothing to time out. The "Review not delivered"
+                    # item with Resend stands; a Resend that delivers starts a new wait (lander F4).
+                    log.warning("The review of %s was not delivered; not waiting on it.", run_id)
+                    return UNDELIVERED
                 if hand_off_at is not None and time.time() >= hand_off_at:
                     log.info("The wait on %s's review goes to the daemon before the daily run.", run_id)
                     return HANDED_OFF

@@ -1933,8 +1933,10 @@ class PipelineCoordinator:
         queued (db.mark_review_stale, done by the wait); it had failed the run and the topic."""
         if decision == "timeout":
             mark = getattr(self.db, "mark_review_stale", None)
+            # Only the delivery the wait saw expire (QF-191): a card resent since keeps its own window
+            waited = (getattr(getattr(self, "telegram_bot", None), "waited_revision", None) or {}).get(run_id)
             if callable(mark):
-                mark(run_id)
+                mark(run_id, waited) if waited is not None else mark(run_id)
             log.info("Not publishing %s: no decision within its window; the review stays pending.", run_id)
             return
         outcomes = {

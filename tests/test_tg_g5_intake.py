@@ -442,3 +442,122 @@ def test_qf190_manual_entry_points_run_only_as_their_environments_bot(monkeypatc
 def test_qf190_no_token_is_not_an_identity_mismatch():
     from src.bot_identity import identity_problem
     assert identity_problem("", "development") is None and identity_problem("your_token", "production") is None
+
+
+# ------------------------------------------------------------------------------------------------ QF-191
+
+def _pending_review(db, run_id="rv"):
+    topic = db.list_all_topics()[0]["id"]
+    db.create_run(run_id, topic)
+    db.record_topic_status(topic, "in_production", run_id=run_id)
+    db.update_run(run_id, "pending_approval")
+    db.record_approval(run_id, topic, 700)
+    return topic
+
+
+def test_qf191_a_wait_never_expires_a_card_resent_during_its_last_sleep(db, monkeypatch):
+    from src import telegram_bot as tb
+    topic = _pending_review(db)
+    bot = tb.TelegramApprovalBot(db=db, bot_token="", chat_id="")
+    notices, first = [], db.get_approval("rv")["revision"]
+    monkeypatch.setattr(bot, "timeout_notice", lambda run_id: notices.append(run_id))
+    real_sleep, started, steps = tb.time.sleep, tb.time.monotonic(), []
+
+    def sleep(seconds):
+        real_sleep(seconds)
+        elapsed = tb.time.monotonic() - started
+        if not steps and elapsed > 0.3:                   # the old card's window ended during this sleep ...
+            steps.append("resent")
+            db.record_approval("rv", topic, 701)          # ... and Resend delivered a new card meanwhile
+        elif steps == ["resent"] and elapsed > 0.45:
+            steps.append("decided")
+            assert not db.review_stale("rv")              # the new card is open while its own window runs
+            db.update_approval_decision("rv", "approved", decided_by="7")
+    monkeypatch.setattr(tb.time, "sleep", sleep)
+    outcome = bot.wait_for_decision("rv", timeout_seconds=0.3, poll_interval=0.05)
+    assert steps == ["resent", "decided"] and outcome == "approved" and notices == []
+    assert db.get_approval("rv")["revision"] == first + 1
+
+
+def test_qf191_only_the_observed_revision_can_be_marked_stale(db):
+    _pending_review(db)
+    revision = db.get_approval("rv")["revision"]
+    db.record_approval("rv", db.get_run("rv")["topic_id"], 701)        # resent: a newer revision
+    assert db.mark_review_stale("rv", revision) is False and not db.review_stale("rv")
+    assert db.mark_review_stale("rv", revision + 1) is True and db.review_stale("rv")
+
+
+def test_qf191_before_booking_the_undo_deadline_shown_is_the_one_enforced(db, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from src import publishable
+    from src import telegram_bot as tb
+    from tests.test_ui01e_review_panel import a_review, deliver as deliver_review, items, make_bot as review_bot, tap \
+        as review_tap
+    monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 10.0, raising=False)
+    bot, _ = review_bot(db, monkeypatch)
+    import tempfile
+    from pathlib import Path
+    root, payload = a_review(db, Path(tempfile.mkdtemp()), monkeypatch, "ap")
+    mid = deliver_review(bot, db, root, payload, "ap")
+    slot = datetime.now(UTC) + timedelta(minutes=240)   # the review offered a slot 4 hours away, not booked yet
+    real = publishable.shown_record
+    monkeypatch.setattr(publishable, "shown_record", lambda db_, run_id: {**real(db_, run_id), "posting": "slot",
+                                                                          "slot": slot.isoformat()})
+    review_tap(bot, f"rva:{db.run_key('ap')}", mid)
+    decided = datetime.fromisoformat(db.get_approval("ap")["decision_timestamp"]).timestamp()
+    until = bot.review.undo_until("ap")
+    assert abs(until - (decided + 10 * 60)) < 1                       # the enforceable window, not slot - 15 min
+    assert abs(until - tb.undo_until(db.get_approval("ap"))) < 1
+    from src.local_time import show
+    assert f"Undo until {show(until, '%H:%M')}." in items(db, "posted:ap")[0]["body"]
+    db.add_scheduled_post("ap", "reel", slot.isoformat(), [])         # booked: now the booking's own deadline
+    assert abs(bot.review.undo_until("ap") - (slot.timestamp() - 15 * 60)) < 1
+
+
+# ------------------------------------------------------------------------------------------------ QF-192
+
+def _resend_item(db, bot, run_id):
+    from src import notifications as notes
+    resend = [{"text": "Resend for review", "callback_data": f"resend:{db.run_key(run_id)}"}]
+    notes.say(bot.notify, f"⚠️ Couldn't send the review of {run_id}: upload failed", group="needs",
+              key=f"review-lost:{run_id}", run=run_id, actions=resend)
+    item = next(i for i in notes.open_items(db) if i["dedupe_key"] == f"review-lost:{run_id}")
+    return item, notes.action_ref(resend[0])
+
+
+def test_qf192_with_the_dashboard_unavailable_the_resend_item_stays_open_with_zero_resends(db, monkeypatch):
+    from src import notifications as notes
+    bot, fake = make_bot(db, monkeypatch)
+    run = a_run(db, "rl", status="pending_approval")
+    item, ref = _resend_item(db, bot, run)
+    monkeypatch.setattr(bot, "show_dashboard", lambda *a, **k: None)   # the dashboard cannot be drawn
+    resends = []
+    fake.inbox.append([tap(f"n:{item['id']}:{ref}", 101)])
+    bot.poll_once(lambda command, args: resends.append((command, args)) or "📨 Sending it for review again…",
+                  timeout=0)
+    now = notes.get(db, item["id"])
+    assert resends == [] and now["state"] == notes.OPEN
+    assert "dashboard is not available" in (now.get("note") or "")
+    assert fake.answers() and "dashboard is not available" in fake.answers()[-1]
+
+
+def test_qf192_a_resend_item_closes_only_once_the_resend_is_acknowledged(db, tmp_path, monkeypatch):
+    from src import notifications as notes
+    from tests.test_ui01e_review_panel import a_review, deliver as deliver_review, make_bot as review_bot
+    bot, fake = review_bot(db, monkeypatch)
+    root, payload = a_review(db, tmp_path, monkeypatch, "rl")
+    item, ref = _resend_item(db, bot, "rl")
+    db.set_setting("telegram_dashboard_id", str(fake("sendMessage", data={"chat_id": "100", "text": "home"})[
+        "message_id"]))
+    resends = []
+
+    def handler(command, args):
+        resends.append((command, args))
+        return "📨 Sending it for review again…"   # queued: the review wait sends the card later
+    bot._notifications_tap({"id": "cq-resend", "from": {"id": 7}, "message": {"message_id": 101, "chat": {"id": 100}},
+                            "data": f"n:{item['id']}:{ref}"}, handler)
+    assert resends == [("resend", db.run_key("rl"))]
+    assert notes.get(db, item["id"])["state"] == notes.OPEN            # dispatched, not yet delivered: still open
+    deliver_review(bot, db, root, payload, "rl")                       # the new card is in the chat and verified
+    assert notes.get(db, item["id"])["state"] != notes.OPEN

@@ -918,7 +918,6 @@ class ReviewPanel:
 
     def _ack_media(self, view, mid, record, picture, result, *, keep=True, sent=None) -> bool:
         """Associate this message with the media Telegram accepted. Never bind a caption edit or an off-page run."""
-        from . import notifications as notes
         from .telegram_state import get, put, review_matches
         run_id, revision = view["run"], view["revision"]
         fingerprint, files = record["fingerprint"], record["files"]
@@ -963,7 +962,7 @@ class ReviewPanel:
         if keep:
             self._sync_input(view)
         if pending and verified and video_seen and keep:
-            notes.close_key(self.db, f"undelivered:{run_id}", notes.RESOLVED)
+            self.bot.review_delivered(run_id)
         return verified
 
     def _call(self, method: str, data: dict[str, Any], files: dict[str, tuple[Path, str]]) -> Any:
@@ -1414,9 +1413,11 @@ class ReviewPanel:
             return self.db.decide_telegram_review(run_id, mid, decision, by, revision=view["revision"], conn=conn)
 
     def undo_until(self, run_id: str) -> float | None:
-        """When the decided item's Undo ends: for an Approve whose slot is booked, 15 minutes before the slot
-        (Posting's cancel then takes the booking back); otherwise the end of the UI-02 Undo window, before the
-        worker acts on the decision."""
+        """When the decided item's Undo ends, as it is enforced: for an Approve whose slot is booked, 15 minutes
+        before the slot (Posting's cancel then takes the booking back); until the booking exists, the end of the
+        UI-02 Undo window (db.undo_review_decision's limit), before the worker acts on the decision. The slot the
+        review showed is not booked yet, so its time is no Undo deadline (QF-191: 225 minutes were shown and the
+        Undo was refused at minute 12)."""
         from datetime import datetime
 
         from .telegram_bot import undo_until
@@ -1429,14 +1430,6 @@ class ReviewPanel:
                     return datetime.fromisoformat(booked[0]["due_at"]).timestamp() - lead
                 except (TypeError, ValueError):
                     return None
-            from . import publishable
-            posting = publishable.shown_record(self.db, run_id).get("posting")
-            slot = publishable.shown_record(self.db, run_id).get("slot")
-            if posting == "slot" and slot:
-                try:
-                    return datetime.fromisoformat(str(slot)).timestamp() - lead
-                except (TypeError, ValueError):
-                    pass
         if float(config.REVIEW_UNDO_MINUTES) <= 0:
             return None
         return undo_until(approval)

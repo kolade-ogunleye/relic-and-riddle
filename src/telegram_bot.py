@@ -69,6 +69,9 @@ _ITEM_ACTION = ContextVar("notifications_item_action", default=None)
 # Toasts that only say a tap arrived: an item action's own toast says what was done instead.
 # Item actions whose handler closes the item itself when it is done (the review panel's Undo approval).
 CLOSE_THEIR_ITEM = {"rvua"}
+# Items closed by what their action leads to, not by the tap (QF-192): a Resend only queues the delivery, so its item
+# stays open until the new review is in the chat (TelegramApprovalBot.review_delivered).
+DONE_ON_DELIVERY = {"resend"}
 LEGACY_ACTIONS_NS = "alert-actions"   # an earlier-chat notice's buttons by "<chat>:<message>" (UI-01f, §13)
 # Item actions whose handler says whether it was done (notifications.Outcome); a reply that does not say is not done.
 SAY_THEIR_OUTCOME = {"upd", "rerender", "carredraw", "carspace", "carexpire"}
@@ -2707,6 +2710,13 @@ class TelegramApprovalBot:
             full = fill(full)[0]
         return _said_once(full)
 
+    def review_delivered(self, run_id: str) -> None:
+        """The run's review is in the chat again: the items that asked for its Resend are done (QF-192: closed by the
+        acknowledged delivery, never by the tap)."""
+        from . import notifications as notes
+        for key in (f"undelivered:{run_id}", f"review-lost:{run_id}"):
+            notes.close_key(self.db, key, notes.RESOLVED)
+
     def _review_undelivered(self, run_id, reason, *, revision=None) -> None:
         from . import notifications as notes
         if revision is not None:
@@ -2788,6 +2798,8 @@ class TelegramApprovalBot:
                                                  release, plan=plan, revision=delivery_revision, delivery=delivery)
                 if card is None:
                     self._review_undelivered(run_id, "Telegram did not acknowledge the review pair.", revision=delivery_revision)
+                else:
+                    self.review_delivered(run_id)
                 return card
         earlier = get_state(self.db, "review-messages", run_id) or []  # the previous delivery's card and albums
         earlier_notice = get_state(self.db, "review-need-notice", run_id)
@@ -2812,6 +2824,7 @@ class TelegramApprovalBot:
             self._review_undelivered(run_id, e, revision=delivery_revision)
             return None
         if card:
+            self.review_delivered(run_id)
             # Only once the new card is in the chat: the previous card and its albums go, so a resend or an
             # edit replaces the review instead of stacking another copy (dev, 2026-10-23). Removing them
             # first would leave no review if this delivery had failed.
@@ -4516,7 +4529,7 @@ class TelegramApprovalBot:
         topic back in the queue, a booking posted); any other action that ran without an error is done."""
         if kind in CLOSE_THEIR_ITEM:   # done means its item was closed by it (handled above)
             return False
-        if kind in SAY_THEIR_OUTCOME:   # done only when its handler says so (notifications.Outcome)
+        if kind in SAY_THEIR_OUTCOME or kind in DONE_ON_DELIVERY:   # its handler or its delivery says so
             return False
         try:
             if kind == "requeue":
@@ -4595,6 +4608,9 @@ class TelegramApprovalBot:
             self.show_dashboard()
             stored = self.db.get_setting("telegram_dashboard_id")
         if not (stored and stored.isdigit()):
+            # Nothing ran: an item's action is not done (QF-192: a Resend item closed with zero calls)
+            self._item_outcome(False, "the dashboard is not available, so nothing was done; open it with /dashboard "
+                                      "and tap again")
             self._answer_callback(cq["id"], "The dashboard is not available; open it with /dashboard")
             return
         from .telegram_ui import step
@@ -5553,12 +5569,13 @@ class TelegramApprovalBot:
             from .telegram_state import put
             put(self.db, "timeout-notice", run_id, notice)
 
-    def _went_stale(self, run_id: str) -> bool:
-        """The review's window passed undecided: marked stale, still pending (QF-70: db.mark_review_stale); a database
-        without stale reviews records "timeout" as before. True when this call marked it."""
+    def _went_stale(self, run_id: str, revision: int | None = None) -> bool:
+        """The review's window passed undecided: marked stale, still pending (QF-70: db.mark_review_stale), only the
+        delivery `revision` that was seen expiring (QF-191); a database without stale reviews records "timeout" as
+        before. True when this call marked it."""
         mark = getattr(self.db, "mark_review_stale", None)
         if callable(mark):
-            return bool(mark(run_id))
+            return bool(mark(run_id, revision) if revision is not None else mark(run_id))
         return self.db.update_approval_decision(run_id, "timeout", decided_by="system")
 
     def cleanup_stale_approvals(self, max_age_hours: int = 26) -> int:  # past the longest review window (24 h)
@@ -5580,7 +5597,7 @@ class TelegramApprovalBot:
                 age_hours = (now - created).total_seconds() / 3600.0
                 if age_hours >= max_age_hours:
                     r_id = item["run_id"]
-                    if self._went_stale(r_id):
+                    if self._went_stale(r_id, item.get("revision")):
                         self.dismiss_approval_buttons(r_id)
                         cleaned += 1
                         try:  # one notice failing must not stop the sweep of the others
@@ -7141,8 +7158,16 @@ class TelegramApprovalBot:
             pass
         reminder: List[Any] = []  # the reminder's message, removed once the review is decided
         delivered: Optional[str] = None  # when the card was last sent: a resend restarts the window
+        observed: int | None = None   # the delivery (approvals.revision) this wait follows: only it can expire
         try:
-            while time.monotonic() < deadline:
+            while True:
+                if time.monotonic() >= deadline:
+                    # A resend that landed during the last sleep is followed, never expired (QF-191: an old wait
+                    # expired a resent card with 23 hours left); its window starts in the branch below.
+                    latest = self.db.get_approval(run_id) or {}
+                    if (delivered is None or latest.get("created_at") == delivered
+                            or latest.get("decision") != "pending"):
+                        break
                 self.cleanup_transient_messages()
                 if not reminded and time.monotonic() - started >= reminder_after and clean_chat():
                     reminded = True   # the clean chat (UI-01e): the reviews item rings once more, no message
@@ -7170,6 +7195,8 @@ class TelegramApprovalBot:
                             self._delete_soon(old)
                         reminder.clear()
                     delivered = approval.get("created_at")
+                if approval:
+                    observed = approval.get("revision")
                 if approval and approval.get("expires_at") and approval.get("decided_by") == "undone":
                     # A V2 Undo gives the review back its time (db.undo_review_decision, at most the review window):
                     # the wait follows. Only then: a delivery (record_approval) sets a 24 h placeholder that the wait
@@ -7198,7 +7225,8 @@ class TelegramApprovalBot:
                     log.warning("Telegram polling error (will retry): %s", e)
                     time.sleep(poll_interval)
 
-            if self._went_stale(run_id):
+            self.__dict__.setdefault("waited_revision", {})[run_id] = observed   # its caller settles only this one
+            if self._went_stale(run_id, observed):
                 log.warning("No decision for %s within %ss; the review stays pending, marked stale.", run_id, timeout_seconds)
                 self.dismiss_approval_buttons(run_id)
                 self.timeout_notice(run_id)

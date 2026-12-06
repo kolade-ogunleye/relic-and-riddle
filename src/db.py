@@ -658,17 +658,19 @@ class PipelineDatabase:
         return conn.execute("UPDATE approvals SET telegram_message_id=? WHERE run_id=? AND revision=? "
                             "AND decision='pending'", (message_id, run_id, revision)).rowcount == 1
 
-    def mark_review_stale(self, run_id: str) -> bool:
+    def mark_review_stale(self, run_id: str, revision: int | None = None) -> bool:
         """QF-70: the review's window passed with no decision. It stays pending and its render is kept; its topic goes
         back to the queue ("queued", held there by get_next_topic while the review waits), never "failed": a missed
         window had failed the topic for TIMEOUT_HOLD_DAYS and then let it be made again. One transaction with the check
-        that the review is still undecided (a decision tapped at the last moment wins). True when it was marked now."""
+        that the review is still undecided (a decision tapped at the last moment wins). True when it was marked now.
+        `revision`: only that delivery of the review goes stale; a card delivered since (a Resend) is left open (QF-191:
+        an old wait expired a resent card with 23 hours left)."""
         with self._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             # 'timeout': one the sweep recorded before QF-70 on a run still awaiting review, which is pending again
             row = conn.execute("SELECT r.topic_id FROM runs r JOIN approvals a ON a.run_id = r.run_id WHERE r.run_id = ? "
-                               "AND r.status = 'pending_approval' AND a.decision IN ('pending', 'timeout')",
-                               (run_id,)).fetchone()
+                               "AND r.status = 'pending_approval' AND a.decision IN ('pending', 'timeout') "
+                               "AND (? IS NULL OR a.revision = ?)", (run_id, revision, revision)).fetchone()
             if row is None or conn.execute("SELECT 1 FROM settings WHERE key = ?",
                                            (REVIEW_STALE_PREFIX + run_id,)).fetchone():
                 return False
@@ -991,7 +993,7 @@ class PipelineDatabase:
     def list_pending_approvals(self) -> List[Dict[str, Any]]:
         with self._conn() as conn:
             rows = conn.execute("""
-            SELECT a.run_id, a.topic_id, a.created_at, a.telegram_message_id, r.script_payload_json
+            SELECT a.run_id, a.topic_id, a.created_at, a.telegram_message_id, a.revision, r.script_payload_json
             FROM approvals a LEFT JOIN runs r ON a.run_id = r.run_id
             WHERE a.decision = 'pending'
               AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key = ? || a.run_id)   -- a stale one: timed_out_reviews

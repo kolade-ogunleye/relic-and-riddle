@@ -91,6 +91,7 @@ REASON_CARD_MINUTES = 30
 # before deciding what to keep (production 2026-10-26: the words came 20 s after the tap, 7 s after the run
 # began, and the script was kept unread). At least 10 s after the reason is seen.
 REGEN_DETAIL_SECONDS = 90
+CALLBACK_ANSWER_SECONDS = 8.0   # a tap's answer is retried this long (Telegram drops an unanswered query after ~15 s)
 STOP_CONFIRM_SECONDS = 300  # the progress panel's Cancel run confirmation stands this long (UI-01c)
 REAP_GRACE_SECONDS = 30     # a run that has just ended is left to its own process's finisher this long (UI-01c)
 INTERRUPTED_ERROR = "Interrupted: the process making it ended (crash or stop) before it finished."
@@ -162,6 +163,31 @@ class TelegramMediaEditUncertain(TelegramEditUncertain):
 
 # as review_panel.CHANGED_REVIEW
 CHANGED_REVIEW_TEXT = "This review changed since this card was drawn, so nothing was done."
+
+
+# A numeric field of a button (a run key, an item id, a page) is at most this many digits: SQLite's integers stop at
+# 2**63 - 1, so a longer one overflowed before the tap was answered (QF-220).
+MAX_CALLBACK_DIGITS = 18
+_LONG_NUMBER = re.compile(rf"(?<![0-9A-Za-z])[0-9]{{{MAX_CALLBACK_DIGITS + 1},}}(?![0-9A-Za-z])")
+EXPIRED_BUTTON = ("This button has expired: what it pointed to is no longer kept, so nothing was done. "
+                  "Send /start for the current screen.")
+UNKNOWN_BUTTON = "This button points to nothing that exists, so nothing was done. Send /start for the current screen."
+
+
+def unusable_callback(data: str) -> str | None:
+    """Why a tap's data cannot address anything, said as its answer, or None (QF-220): a reference whose record is
+    gone (telegram_state.decode gives "expired:"), or a number longer than any key or id."""
+    if data.startswith("expired:"):
+        return EXPIRED_BUTTON
+    # a field of digits other than 0-9 ("²", "٣"): str.isdigit() accepts it and int() then fails or misreads it
+    if _LONG_NUMBER.search(data) or any(f.isdigit() and not f.isascii() for f in re.split(r"[:,|]", data)):
+        return UNKNOWN_BUTTON
+    return None
+
+
+class TelegramTransient(RuntimeError):
+    """A request Telegram did not settle and may settle if asked again: the connection broke or timed out, a 5xx,
+    or flood control (QF-220). Its answer is unknown, never a success."""
 
 
 class _Retry(Exception):
@@ -2159,7 +2185,8 @@ class TelegramApprovalBot:
                     log.info("Telegram %s connection interrupted; retrying the existing message edit.", method)
                     time.sleep(0.5 * (attempt + 1))
                     continue
-                error = uncertain if edit and (interrupted or ambiguous) else RuntimeError
+                error = (uncertain if edit and (interrupted or ambiguous)
+                         else TelegramTransient if interrupted else RuntimeError)
                 raise error(f"Telegram {method} failed: {_MASKER.mask(str(e))}") from None
             try:
                 return self._api_answer(method, resp, kwargs, attempt)
@@ -2198,7 +2225,8 @@ class TelegramApprovalBot:
             return data.get("result") or {"message_not_modified": True}
         if not resp.ok or not data.get("ok"):
             uncertain = TelegramMediaEditUncertain if method == "editMessageMedia" else TelegramEditUncertain
-            error = uncertain if method.startswith("editMessage") and resp.status_code >= 500 else RuntimeError
+            error = (uncertain if method.startswith("editMessage") and resp.status_code >= 500
+                     else TelegramTransient if resp.status_code >= 500 or resp.status_code == 429 else RuntimeError)
             raise error(f"Telegram {method} failed: HTTP {resp.status_code} {data.get('description', '')}")
         result = data["result"]
         if method in {"sendMessage", "sendPhoto", "sendAudio", "sendVideo", "sendMediaGroup"}:
@@ -3574,28 +3602,44 @@ class TelegramApprovalBot:
         "Request received" took the one answer a tap gets, a short message says it instead (TG G1 F5)."""
         with self._answered_lock:
             answered = cq.get("id") in self._answered
-        if not answered:
-            self._answer_callback(cq["id"], text)
+        if not answered and self._answer_callback(cq["id"], text):
             return
         self.notify(html.escape(text), record_alert=False, transient=True, group="reviews")
 
-    def _answer_callback(self, cq_id: str, text: str = "") -> None:
-        """Safely answers a Telegram callback query; suppresses expired query (400) errors."""
+    def _answer_callback(self, cq_id: str, text: str = "") -> bool:
+        """Answers a Telegram callback query once. A transient failure (a broken connection, a 5xx, flood control) is
+        retried within the answer's lifetime (CALLBACK_ANSWER_SECONDS); the answer is remembered as sent only once
+        Telegram acknowledged it (QF-220: a 503 was remembered as sent, and the refusal it carried was lost).
+        Returns whether Telegram acknowledged this answer."""
         # Telegram shows only the first answer and rejects the rest; each rejected call still costs a round trip.
         acting = _ITEM_ACTION.get()
         if acting is not None and acting["cq"] == cq_id:   # an item's action: one toast once its outcome is known
             acting["toasts"].append(str(text or ""))
-            return
+            return True
         with self._answered_lock:
             if cq_id in self._answered:
-                return
-            self._answered[cq_id] = None
+                return False
+            self._answered[cq_id] = None   # being answered: a concurrent second answer is not sent
             while len(self._answered) > 512:
                 self._answered.pop(next(iter(self._answered)))
-        try:
-            self._api("answerCallbackQuery", timeout=5, data={"callback_query_id": cq_id, "text": text})
-        except Exception as e:
-            log.debug("answerCallbackQuery suppressed (likely expired query): %s", e)
+        deadline, delay = time.monotonic() + CALLBACK_ANSWER_SECONDS, 0.5
+        while True:
+            try:
+                self._api("answerCallbackQuery", timeout=5, data={"callback_query_id": cq_id, "text": text})
+                return True
+            except TelegramTransient as e:
+                if time.monotonic() + delay < deadline:
+                    log.info("answerCallbackQuery not settled (%s); answering again.", _MASKER.mask(str(e)))
+                    time.sleep(delay)
+                    delay *= 2
+                    continue
+                failure = e
+            except Exception as e:  # noqa: BLE001 - an expired query (400) cannot be answered at all
+                failure = e
+            log.debug("answerCallbackQuery not acknowledged: %s", _MASKER.mask(str(failure)))
+            with self._answered_lock:
+                self._answered.pop(cq_id, None)   # not sent: a later answer (or _say_refusal's message) may follow
+            return False
 
     def _handle_callback(self, cq: Dict[str, Any]) -> Optional[str]:
         from .telegram_state import decode
@@ -5986,6 +6030,10 @@ class TelegramApprovalBot:
                     self._note_update(update)
                 if cq:
                     cq["data"] = decode(self.db, cq.get("data", ""))
+                    unusable = unusable_callback(cq["data"])
+                    if unusable:   # QF-220: answered truthfully, before any lookup
+                        self._answer_callback(cq["id"], unusable)
+                        continue
                     if offline and self._stale_tap(cq["data"]):
                         # A Render, Fetch or Research tap made while the bot was down for a day must not fire
                         # when it comes back (review of 2026-10-25); a decision (first wins) or a screen still does.

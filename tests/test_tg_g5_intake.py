@@ -152,3 +152,105 @@ def test_qf168_confirmation_survives_another_process_redraw_and_sets_one_request
     assert calls == [run] and db.get_setting("cancel_run:" + run) == "requested"
     assert fake.answers()[-2].startswith("Cancel requested")
     assert fake.answers()[-1].startswith("That question has closed")
+
+
+# ------------------------------------------------------------------------------------------------ QF-220
+
+def test_qf220_an_overlong_numeric_target_is_answered_before_any_lookup(db, monkeypatch):
+    from src.telegram_bot import UNKNOWN_BUTTON
+    bot, fake = make_bot(db, monkeypatch)
+    a_run(db)
+    lookups = []
+    real = db.resolve_run
+    monkeypatch.setattr(db, "resolve_run", lambda ref: lookups.append(ref) or real(ref))
+    for data in ("rva:" + "9" * 24, "pstop:" + "9" * 19, "nopen:" + "9" * 30, "page:dash:" + "9" * 40, "rva:²"):
+        fake.calls.clear()
+        deliver(bot, fake, tap(data, 101))
+        assert [m for m, _ in fake.calls] == ["getUpdates", "answerCallbackQuery"], data
+        assert fake.answers() == [UNKNOWN_BUTTON]
+    assert lookups == []
+    assert db.resolve_run("9" * 24) == "9" * 24 and db.resolve_run("²") == "²"   # never handed to SQLite
+    assert db.resolve_run("1") == "pr1"
+
+
+def test_qf220_a_missing_reference_says_it_expired_and_how_to_recover(db, monkeypatch):
+    from src.telegram_bot import EXPIRED_BUTTON
+    bot, fake = make_bot(db, monkeypatch)
+    deliver(bot, fake, tap("ref:" + "0" * 40, 101))
+    assert [m for m, _ in fake.calls] == ["getUpdates", "answerCallbackQuery"]
+    assert fake.answers() == [EXPIRED_BUTTON] and "/start" in EXPIRED_BUTTON
+
+
+class _Resp:
+    def __init__(self, status, body):
+        self.status_code, self.ok, self._body = status, status < 400, body
+        self.headers = {"content-type": "application/json"}
+
+    def json(self):
+        return self._body
+
+
+def _wire(monkeypatch, statuses):
+    """telegram_bot._post answering each answerCallbackQuery with the next status (the real _api runs)."""
+    from src import telegram_bot as tb
+    sent = []
+
+    def post(url, timeout=30, **kw):
+        method = url.rsplit("/", 1)[1]
+        sent.append(method)
+        if method == "answerCallbackQuery":
+            status = statuses.pop(0) if statuses else 200
+            return _Resp(status, {"ok": True, "result": True} if status == 200 else
+                         {"ok": False, "description": "Service Unavailable"})
+        return _Resp(200, {"ok": True, "result": {"message_id": 900}})
+    monkeypatch.setattr(tb, "_post", post)
+    monkeypatch.setattr(tb.time, "sleep", lambda s: None)
+    return sent
+
+
+def test_qf220_a_503_answer_is_retried_and_remembered_only_once_acknowledged(db, monkeypatch):
+    from src.telegram_bot import TelegramApprovalBot
+    bot = TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="100", approver_ids={"7"})
+    sent = _wire(monkeypatch, [503, 503])
+    assert bot._answer_callback("q1", "Decision saved") is True
+    assert sent == ["answerCallbackQuery"] * 3 and "q1" in bot._answered
+    assert bot._answer_callback("q1", "again") is False and len(sent) == 3   # answered: never a second call
+
+
+def test_qf220_an_answer_never_acknowledged_is_not_remembered_and_a_refusal_still_reaches_the_chat(db, monkeypatch):
+    from src import telegram_bot as tb
+    bot = tb.TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="100", approver_ids={"7"})
+    sent = _wire(monkeypatch, [503] * 50)
+    clock = iter(range(0, 1000))
+    monkeypatch.setattr(tb.time, "monotonic", lambda: float(next(clock)))
+    assert bot._answer_callback("q2", "Decision saved") is False
+    assert "q2" not in bot._answered and 1 < sent.count("answerCallbackQuery") < 10
+    notes = []
+    monkeypatch.setattr(bot, "notify", lambda text, **kw: notes.append(text) or 1)
+    bot._say_refusal({"id": "q2"}, "This review changed since this card was drawn, so nothing was done.")
+    assert notes == ["This review changed since this card was drawn, so nothing was done."]
+
+
+def test_qf220_a_permanent_refusal_is_not_retried(db, monkeypatch):
+    from src.telegram_bot import TelegramApprovalBot
+    bot = TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="100", approver_ids={"7"})
+    sent = _wire(monkeypatch, [400])
+    assert bot._answer_callback("q3", "x") is False and sent == ["answerCallbackQuery"] and "q3" not in bot._answered
+
+
+# ------------------------------------------------------------------------------------------------ QF-232
+
+def test_qf232_packing_a_keyboard_twice_leaves_the_caller_intact_and_the_wire_identical(db):
+    from src import telegram_state as ts
+    ts.initialize(db)
+    values = ["a" * 64, "b" * 65, "風" * 21, "風" * 22]
+    payload = {"reply_markup": {"inline_keyboard": [[{"text": "t", "callback_data": v}] for v in values]}}
+    original = json.loads(json.dumps(payload))
+    first, second = ts.prepare(db, payload), ts.prepare(db, payload)
+    assert payload == original and first == second
+
+    def wire(p):
+        return [b["callback_data"] for row in json.loads(p["reply_markup"])["inline_keyboard"] for b in row]
+    assert all(len(d.encode("utf-8")) <= 64 for d in wire(first))
+    assert [ts.decode(db, d) for d in wire(second)] == values
+

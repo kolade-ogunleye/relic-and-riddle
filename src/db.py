@@ -598,7 +598,7 @@ class PipelineDatabase:
 
     def resolve_run(self, ref: str) -> str:
         """Accepts a run key (row number) or a full run ID; returns the run ID."""
-        if ref.isdigit():
+        if ref.isascii() and ref.isdigit() and len(ref) <= 18:   # a key, never a number SQLite cannot hold (QF-220)
             with self._conn() as conn:
                 row = conn.execute("SELECT run_id FROM runs WHERE rowid = ?", (int(ref),)).fetchone()
             if row:

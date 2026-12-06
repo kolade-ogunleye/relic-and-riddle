@@ -112,7 +112,9 @@ def prepare(db, payload):
     result = dict(payload)
     markup = result.get("reply_markup")
     if markup:
-        markup = json.loads(markup) if isinstance(markup, str) else dict(markup)
+        # A copy all the way down: the caller's keyboard keeps its own callbacks, so packing it again sends the same
+        # wire data (QF-232: a shallow copy rewrote the caller's long callback to its reference, then re-encoded that).
+        markup = json.loads(markup if isinstance(markup, str) else json.dumps(markup))
         for row in markup.get("inline_keyboard", []):
             for button in row:
                 if "callback_data" in button:

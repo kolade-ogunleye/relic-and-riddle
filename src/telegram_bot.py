@@ -1730,11 +1730,16 @@ class TelegramApprovalBot:
                     self.db.set_setting("telegram_dashboard_id", str(current))
                     if anchor not in protected:
                         self._delete_soon(anchor)
-            if edited or not self._is_media(current):
+            # QF-206: a panel Telegram said is gone ("message to edit not found") is replaced, once, as a media
+            # panel is: it was left as the anchor, and every later screen made no request and showed nothing.
+            gone = not edited and current in self._missing_messages
+            if edited or not (self._is_media(current) or gone):
                 return edited
             # The edit found a photo/audio/video panel this process had no record of (a restart, a worker
             # process): it is replaced by a text message below, as a known media panel is.
-        if clean_chat() and media and self.is_configured():
+        else:
+            gone = False
+        if clean_chat() and (media or gone) and self.is_configured():
             stored = self.db.get_setting("telegram_dashboard_id")
             if stored == str(current) and not self.layout.renders_here():
                 # Not the renderer (a run's worker ending its run): only the renderer sends a dashboard (design
@@ -1753,6 +1758,8 @@ class TelegramApprovalBot:
                 self._record_kind(current, media=False)   # its copy is text
                 if self.layout.rebuild("dashboard") is not None and self.db.get_setting("telegram_dashboard_id") != stored:
                     return True
+                if gone:
+                    return False   # nothing is shown: the next screen asks for the re-post again
                 self._record_kind(current, media=True)
                 # The re-post could not run (its back-off, a refused copy): the media panel stays as it is, never a
                 # new dashboard at the bottom (that broke the order); the content is kept for the next re-post.
@@ -2097,7 +2104,10 @@ class TelegramApprovalBot:
                 new_file_id = res["photo"][-1].get("file_id")
                 if new_file_id and cache_key:
                     self.db.set_cached_telegram_media(cache_key, new_file_id, "photo")
-            return new_file_id
+            # QF-206: an acknowledged edit is a success even with no photo in the answer: Telegram's "message is not
+            # modified" (the same cover chosen again, answered by _api as {"message_not_modified": True}) was taken
+            # for a failure, and the Covers fallback then drew a reply without its Lock and Back buttons.
+            return new_file_id or str(media_path_or_file_id)
         except Exception as e:
             if "message is not modified" in str(e).lower():
                 return str(media_path_or_file_id)
@@ -5218,11 +5228,12 @@ class TelegramApprovalBot:
         if not self.is_configured() or not message_id:
             return False
         content = (text, copy.deepcopy(buttons))  # a caller may change its list after a queued edit returns
-        self.__dict__.setdefault("_content", {})[message_id] = content   # a re-post sends this copy (UI-01f)
         self._mark_counting(message_id, text)
         with self._edit_lock:  # the order edits were asked for: the latest content wins a hold
             self._edit_seq += 1
             seq = self._edit_seq
+            # a re-post sends this copy (UI-01f); kept with its order, so the copy is the latest asked for (QF-206)
+            self.__dict__.setdefault("_content", {})[message_id] = content
         if message_id in self._missing_messages:
             # Known to be gone (deleted by a clear, a redraw or an install): no request, no log line; the
             # caller posts a fresh one as it would after a failed edit (six attempts on one cleared panel in
@@ -5238,9 +5249,20 @@ class TelegramApprovalBot:
         # (a panel) or sends a fresh card, and a later edit of it goes to its caption.
         return self._deliver_edit(message_id, seq, content)
 
+    def _message_lock(self, message_id: int):
+        """The lock that serializes the edits of one message (QF-206)."""
+        with self._edit_lock:
+            return self.__dict__.setdefault("_edit_message_locks", {}).setdefault(message_id, threading.RLock())
+
     def _deliver_edit(self, message_id: int, seq: int, content: tuple, hold_on_limit: bool = True) -> bool:
-        """One editMessageText request for `content`. A 429 holds the edits (hold_on_limit) and counts as queued;
-        on shutdown (drain) it is only logged."""
+        """One editMessageText request for `content`, one at a time per message (QF-206): two edits asked for at
+        once were both sent and Telegram applied the older last ("Older" shown after "Newer"); now an edit waits
+        for the one in flight, and one older than the edit shown by then is not sent. A 429 holds the edits
+        (hold_on_limit) and counts as queued; on shutdown (drain) it is only logged."""
+        with self._message_lock(message_id):
+            return self._deliver_edit_now(message_id, seq, content, hold_on_limit)
+
+    def _deliver_edit_now(self, message_id: int, seq: int, content: tuple, hold_on_limit: bool) -> bool:
         with self._edit_lock:
             if seq < self._edit_delivered.get(message_id, -1):
                 return True  # a newer content is already shown: this older one is not sent after it
@@ -5843,6 +5865,7 @@ class TelegramApprovalBot:
                 return False
             panel[3] = True
             if not self.edit_message_media(panel[1], path, caption, navigation_buttons(buttons), cache_key):
+                panel[3] = False   # nothing was drawn: the caller replaces "Working…" with what failed (QF-206)
                 raise RuntimeError("Could not update the media panel")
             self._record_kind(panel[1], media=True)
             return True
@@ -6262,7 +6285,8 @@ class TelegramApprovalBot:
             if action == 'ccov' and target:
                 # From a review card: the cover studio opens in the one panel, never over the review card.
                 self._answer_callback(cq['id'], 'Opening covers')
-                self._run_command(command_handler, 'covers', target, self._typed_panel())
+                self._run_command(command_handler, 'covers', target, self._typed_panel(),
+                                  retry=('Covers', f'ccov:{target}'))
                 return
             if action in RETIRED_ACTIONS:
                 # Buttons on cards sent by earlier releases: answer explicitly, never run old behaviour.
@@ -6318,18 +6342,28 @@ class TelegramApprovalBot:
             elif action == 'cov':
                 msg = cq.get('message') or {}
                 msg_id = msg.get('message_id')
+                rows = (msg.get('reply_markup') or {}).get('inline_keyboard') or []
+                back = next((b for row in rows for b in row if b.get('callback_data') in ('close:', 'cdash:')), None)
                 if msg_id and ':' in target:
                     r_name, var_letter = target.split(':', 1)
-                    rows = (msg.get('reply_markup') or {}).get('inline_keyboard') or []
-                    back = next((b for row in rows for b in row if b.get('callback_data') in ('close:', 'cdash:')), None)
                     if self.flip_cover(msg_id, r_name, var_letter, back):
                         self._answer_callback(cq['id'], f'Flipped to Variant {var_letter.upper()}')
                         return
                 if command_handler is not None:
                     reply = command_handler(action, target)
-                    self._answer_callback(cq['id'], 'Cover Selected')
-                    if msg_id:
-                        self.edit_message_any(msg_id, reply, is_media=bool(msg.get('photo')))
+                    run = self.db.resolve_run(target.partition(':')[0]) if target else ''
+                    open_ = ((self.db.get_run(run) or {}).get('status') == 'pending_approval'
+                             and (self.db.get_approval(run) or {}).get('decision') == 'pending')
+                    if open_:
+                        # QF-206: the flip was refused while the review waits: the studio stays as drawn, with its
+                        # Lock and its way back (its reply used to replace them, while telling the operator to Lock).
+                        self._answer_callback(cq['id'], f"Couldn't show Variant {target.rpartition(':')[2].upper()}."
+                                                        " Tap it again, or Lock the one shown.")
+                    else:
+                        self._answer_callback(cq['id'], 'Cover not changed')
+                        if msg_id:
+                            self.edit_message_any(msg_id, reply, is_media=bool(msg.get('photo')),
+                                                  buttons=[[back or DONE_BUTTON]])
             elif action == 'covlock':
                 msg = cq.get('message') or {}
                 msg_id = msg.get('message_id')
@@ -7048,7 +7082,10 @@ class TelegramApprovalBot:
                 self._workers = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="tg-command")
             return self._workers
 
-    def _run_command(self, command_handler: Callable[[str, str], str], command: str, args: str, target=None) -> None:
+    def _run_command(self, command_handler: Callable[[str, str], str], command: str, args: str, target=None,
+                     retry: tuple | None = None) -> None:
+        """Runs a command in the panel `target` (or as a notice). `retry` (label, callback): a screen that failed in
+        the panel says "Could not open <label>. Try again." with Try again, never leaving "Working…" (QF-206)."""
         if command in {"fetchimages", "mfetch", "filmfind"}:
             if command == "fetchimages":   # typed or tapped, one topic is one job (TG-G4 review S2-2)
                 from .telegram_images import canonical_ref
@@ -7066,6 +7103,9 @@ class TelegramApprovalBot:
         except Exception as e:
             log.warning("Command /%s failed: %s", command, _MASKER.mask(str(e)))
             reply = f"⚠️ /{html.escape(command)} failed: {html.escape(str(e)[:300])}"
+            if target and retry:
+                reply = (f"⚠️ Could not open {html.escape(retry[0])}. Try again.",
+                         [[{"text": "Try again", "callback_data": retry[1]}]])
         finally:
             if token is not None:
                 _PANEL.reset(token)

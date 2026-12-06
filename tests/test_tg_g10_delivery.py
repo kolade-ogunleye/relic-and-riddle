@@ -392,3 +392,164 @@ def test_edit_text_offers_the_whole_caption_and_a_long_caption_round_trips_witho
     assert changed == {"caption": current}              # the ending, thanks and credit all reach edit_copy
     assert not wire.refused
 
+
+
+# ------------------------------------------------------------------------------------------------ QF-206
+def test_two_edits_of_one_message_at_once_never_show_the_older_last(plain_bot, monkeypatch):
+    import threading
+    import time as clock
+    bot, fake, wire = plain_bot
+    mid = bot._api("sendMessage", data={"chat_id": "100", "text": "start"})["message_id"]
+    entered, release = threading.Event(), threading.Event()
+    post = wire.post
+
+    def slow(url, **kwargs):   # the first edit's request is in flight while the second is asked for
+        if url.endswith("/editMessageText") and "Older" in kwargs["data"]["text"]:
+            entered.set()
+            release.wait(5)
+        return post(url, **kwargs)
+    monkeypatch.setattr(telegram_bot, "_post", slow)
+    older = threading.Thread(target=bot.edit_message_text, args=(mid, "Older"))
+    older.start()
+    assert entered.wait(5)
+    newer = threading.Thread(target=bot.edit_message_text, args=(mid, "Newer"))
+    newer.start()
+    clock.sleep(0.3)           # without serialization the newer edit lands now, and the older one after it
+    release.set()
+    older.join(5)
+    newer.join(5)
+    edits = [telegram_parse(d["text"])[0] for m, d in wire.delivered if m == "editMessageText"]
+    assert telegram_parse(fake.messages[mid]["text"])[0] == "Newer" and edits[-1] == "Newer"
+    assert bot._content[mid][0] == "Newer"   # a re-post sends what is shown
+
+
+def test_a_deleted_text_dashboard_is_replaced_once_and_the_next_screen_is_drawn_in_the_new_one(db, monkeypatch):
+    bot, fake = make_bot(db, monkeypatch)
+    wire = wired(bot, fake, monkeypatch)
+    bot.show_dashboard()
+    old = int(db.get_setting("telegram_dashboard_id"))
+    fake.deleted.add(old)                                     # the operator deleted it
+    from src.telegram_pages import panel
+    _, first = panel(db, "<b>Long list</b>\n" + "\n".join(f"entry {k} " + "w" * 70 for k in range(150)), None)
+    key = next(b["callback_data"] for row in first for b in row if b["callback_data"].startswith("page:")).split(":")[1]
+
+    def tap(data):
+        n = next(_ids)
+        wire.inbox.append([{"update_id": n, "callback_query": {
+            "id": f"cq{n}", "data": data, "from": {"id": 7, "first_name": "Op"},
+            "message": {"message_id": int(db.get_setting("telegram_dashboard_id")), "chat": {"id": 100}}}}])
+        bot.poll_once(lambda c, a: "", timeout=0)
+        settle(bot)
+    tap(f"page:{key}:1")
+    new = int(db.get_setting("telegram_dashboard_id"))
+    assert new != old and new not in fake.deleted           # replaced once
+    assert "Page 2 of" in telegram_parse(fake.messages[new]["text"])[0]
+    sent = len(wire.delivered)
+    tap(f"page:{key}:2")                                      # the next screen: drawn in the new dashboard
+    assert [int(d["message_id"]) for m, d in wire.delivered[sent:] if m == "editMessageText"][-1] == new
+    assert "Page 3 of" in telegram_parse(fake.messages[new]["text"])[0]
+    assert int(db.get_setting("telegram_dashboard_id")) == new
+
+
+def settle(bot):
+    """Waits for the work a tap handed to the bot's command workers."""
+    for name in ("_navigation_pool", "_workers", "_cleanup"):
+        pool = getattr(bot, name, None)
+        if pool is not None:
+            pool.shutdown(wait=True)
+            setattr(bot, name, None)
+
+
+def covers_run(db, tmp_path, monkeypatch, bot):
+    root, payload = a_review(db, tmp_path, monkeypatch, "cov")
+    monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path)
+    for name in ("a_blueprint", "b_intrigue", "c_minimal"):
+        Image.new("RGB", (9, 16), "green").save(root / f"thumbnail_variant_{name}.jpg")
+    deliver(bot, db, root, payload, "cov")
+    return db.run_key("cov")
+
+
+def test_choosing_the_cover_already_shown_keeps_lock_and_back(db, tmp_path, monkeypatch):
+    bot, fake = make_bot(db, monkeypatch)
+    wire = wired(bot, fake, monkeypatch)
+    key = covers_run(db, tmp_path, monkeypatch, bot)
+    keyboard = [[{"text": "👁 A: Blueprint", "callback_data": f"cov:{key}:a"}],
+                [{"text": "🔒 Lock A", "callback_data": f"covlock:{key}:a"}],
+                [{"text": "🏠", "callback_data": "cdash:"}]]
+    mid = fake("sendPhoto", data={"chat_id": "100", "caption": "Cover Studio",
+                                  "reply_markup": json.dumps({"inline_keyboard": keyboard})})["message_id"]
+    post = wire.post
+
+    def same(url, **kwargs):   # Telegram: the very cover, caption and buttons shown already
+        if url.endswith("/editMessageMedia"):
+            body = {"ok": False, "description": "Bad Request: message is not modified: specified new message "
+                                                "content and reply markup are exactly the same"}
+            return SimpleNamespace(ok=False, status_code=400, headers={"content-type": "application/json"},
+                                   json=lambda: body)
+        return post(url, **kwargs)
+    monkeypatch.setattr(telegram_bot, "_post", same)
+    from src import control
+    handler = control.make_command_handler(db, lambda: None, lambda: "", send_photo=bot.send_photo)
+    sent = len(wire.delivered)
+    bot._process_update({"update_id": next(_ids), "callback_query": {
+        "id": "cq-cov", "data": f"cov:{key}:a", "from": {"id": 7, "first_name": "Op"},
+        "message": {"message_id": mid, "chat": {"id": 100}, "photo": [{"file_id": "x"}],
+                    "reply_markup": {"inline_keyboard": keyboard}}}}, handler)
+    settle(bot)
+    labels = [b["text"] for row in json.loads(fake.messages[mid]["reply_markup"])["inline_keyboard"] for b in row]
+    assert "🔒 Lock A" in labels and "🏠" in labels
+    assert not [m for m, _ in wire.delivered[sent:] if m in ("editMessageCaption", "editMessageText")]
+
+
+def test_a_refused_covers_screen_ends_working_with_try_again(db, tmp_path, monkeypatch):
+    bot, fake = make_bot(db, monkeypatch)
+    wire = wired(bot, fake, monkeypatch)
+    key = covers_run(db, tmp_path, monkeypatch, bot)
+    bot.show_dashboard()
+    post = wire.post
+
+    def refuse(url, **kwargs):
+        if url.endswith("/editMessageMedia"):
+            body = {"ok": False, "description": "Bad Request: wrong type of the web page content"}
+            return SimpleNamespace(ok=False, status_code=400, headers={"content-type": "application/json"},
+                                   json=lambda: body)
+        return post(url, **kwargs)
+    monkeypatch.setattr(telegram_bot, "_post", refuse)
+    from src import control
+    handler = control.make_command_handler(db, lambda: None, lambda: "", send_photo=bot.send_photo)
+    review = bot.review.message()
+    bot._process_update({"update_id": next(_ids), "callback_query": {
+        "id": "cq-ccov", "data": f"ccov:{key}", "from": {"id": 7, "first_name": "Op"},
+        "message": {"message_id": review, "chat": {"id": 100}}}}, handler)
+    settle(bot)
+    dash = int(db.get_setting("telegram_dashboard_id"))
+    shown = telegram_parse(fake.messages[dash]["text"])[0]
+    assert "Working" not in shown and "Could not open Covers. Try again." in shown
+    buttons = [b for row in json.loads(fake.messages[dash]["reply_markup"])["inline_keyboard"] for b in row]
+    assert {"text": "Try again", "callback_data": f"ccov:{key}"} in buttons
+    assert any(b.get("callback_data") == "cdash:" for b in buttons)
+
+
+
+def test_a_deleted_dashboard_of_the_earlier_chat_is_replaced_once_not_left_dead(plain_bot, db):
+    """The earlier chat (no clean chat): the first page tap on a deleted dashboard sent nothing, and every later one
+    made no request at all (its id was only remembered as missing)."""
+    bot, fake, wire = plain_bot
+    bot.show_dashboard()
+    old = int(db.get_setting("telegram_dashboard_id"))
+    fake.deleted.add(old)
+    from src.telegram_pages import panel
+    _, first = panel(db, "<b>Long list</b>\n" + "\n".join(f"entry {k} " + "w" * 70 for k in range(150)), None)
+    key = next(b["callback_data"] for row in first for b in row if b["callback_data"].startswith("page:")).split(":")[1]
+    for k in (1, 2):
+        n = next(_ids)
+        wire.inbox.append([{"update_id": n, "callback_query": {
+            "id": f"cq{n}", "data": f"page:{key}:{k}", "from": {"id": 7, "first_name": "Op"},
+            "message": {"message_id": int(db.get_setting("telegram_dashboard_id")), "chat": {"id": 100}}}}])
+        sent = len(wire.delivered)
+        bot.poll_once(lambda c, a: "", timeout=0)
+        settle(bot)
+        new = int(db.get_setting("telegram_dashboard_id"))
+        shown = [d for m, d in wire.delivered[sent:] if m in ("sendMessage", "editMessageText")]
+        assert new != old and f"Page {k + 1} of" in telegram_parse(shown[-1]["text"])[0]
+        assert [m for m, _ in wire.delivered[sent:] if m == "sendMessage"] == (["sendMessage"] if k == 1 else [])

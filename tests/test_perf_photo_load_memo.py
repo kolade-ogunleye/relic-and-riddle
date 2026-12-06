@@ -197,4 +197,6 @@ def test_the_run_drops_the_kept_pictures_after_its_deck_renders():
                 body = ast.unparse(node)
                 if "generate_story_sequence" in body:
                     found.append(names)
-    assert found == [["loads_cleared", "ThreadPoolExecutor"]]
+    # QF-68 (cost per run) binds the media stage on the same with-statement, innermost: it exits first, the pool then
+    # joins its workers, and loads_cleared drops the kept pictures last, after every deck render, as before
+    assert found == [["loads_cleared", "ThreadPoolExecutor", "stage_context"]]

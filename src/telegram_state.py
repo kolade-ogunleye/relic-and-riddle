@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import threading
 import time
 from dataclasses import dataclass
@@ -85,13 +86,56 @@ def get_record(db, namespace, key, *, conn=None) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
-def admit(db, bot_id, update_id):
+# An admitted update stays "admitted" until its dispatch ends ("done", "failed") or it is refused ("refused": every
+# dispatch slot was busy, and the tap was told so). One still "admitted" this long after an earlier process took it
+# was left unfinished by that process (QF-178).
+UNFINISHED_SECONDS = 600
+
+
+def admit(db, bot_id, update_id, label=""):
+    """Records the update as taken, once: True for the first admission, False for a repeat. An error here admits
+    nothing (the caller keeps its offset, so Telegram hands the update out again)."""
+    record = json.dumps({"state": "admitted", "pid": os.getpid(), "label": str(label or "")[:32]})
     with db._conn() as conn:
         cur = conn.execute("INSERT OR IGNORE INTO telegram_transport VALUES ('inbox',?,?,?)",
-                           (f"{bot_id}:{update_id}", '"admitted"', time.time()))
+                           (f"{bot_id}:{update_id}", record, time.time()))
         # Telegram retains updates for at most 24 hours; keep a generous window.
         conn.execute("DELETE FROM telegram_transport WHERE namespace='inbox' AND touched<?", (time.time()-7*86400,))
         return cur.rowcount == 1
+
+
+def settle(db, bot_id, update_id, state):
+    """The admitted update's outcome: "done", "failed" or "refused" (its touched time is kept: the 7-day window)."""
+    key = f"{bot_id}:{update_id}"
+    with db._conn() as conn:
+        row = conn.execute("SELECT value FROM telegram_transport WHERE namespace='inbox' AND key=?", (key,)).fetchone()
+        try:
+            record = json.loads(row[0]) if row else None
+        except ValueError:
+            record = None
+        if isinstance(record, dict):
+            conn.execute("UPDATE telegram_transport SET value=? WHERE namespace='inbox' AND key=?",
+                         (json.dumps({**record, "state": state}), key))
+
+
+def interrupted(db, bot_id) -> list[str]:
+    """Updates an earlier process admitted and never settled: each is marked "interrupted" (never replayed) and its
+    button's name returned, so the restart can say so once."""
+    found = []
+    with db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        rows = conn.execute("SELECT key, value FROM telegram_transport WHERE namespace='inbox' AND key LIKE ? "
+                            "AND touched<?", (f"{bot_id}:%", time.time() - UNFINISHED_SECONDS)).fetchall()
+        for key, value in rows:
+            try:
+                record = json.loads(value)
+            except ValueError:
+                continue
+            if isinstance(record, dict) and record.get("state") == "admitted" and record.get("pid") != os.getpid():
+                conn.execute("UPDATE telegram_transport SET value=? WHERE namespace='inbox' AND key=?",
+                             (json.dumps({**record, "state": "interrupted"}), key))
+                found.append(str(record.get("label") or ""))
+    return found
 
 
 def encode(db, data):

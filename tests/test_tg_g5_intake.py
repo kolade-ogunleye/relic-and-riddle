@@ -287,3 +287,73 @@ def test_qf177_a_foreign_chat_moves_no_cursor_and_deletes_nothing_and_the_next_u
     assert bot.layout.repost.sweep(force=True) == 2                    # 47 and 46 in this chat; 48 is being read
     deleted = [json.loads(d["message_ids"]) for m, d in fake.calls if m == "deleteMessages"]
     assert deleted == [[47, 46]]
+
+
+# ------------------------------------------------------------------------------------------------ QF-178
+
+def _inbox(db, update_id):
+    from src import telegram_state as ts
+    return ts.get(db, "inbox", f"123:{update_id}")
+
+
+def test_qf178_a_failed_admission_keeps_the_offset_and_the_update_is_processed_next_poll(db, monkeypatch):
+    import sqlite3
+
+    from src import telegram_state as ts
+    bot, fake = make_bot(db, monkeypatch)
+    run = a_run(db)
+    mid = bot.send_progress_card(run, "Petra")
+    first, second = tap(f"pstop:{db.run_key(run)}", mid), tap(f"pkeep:{db.run_key(run)}", mid)
+    real = ts.admit
+    fails = iter([True])
+    monkeypatch.setattr(ts, "admit", lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError(
+        "database is locked")) if next(fails, False) else real(*a, **k))
+    fake.inbox += [[first, second], [first, second]]
+    bot.poll_once(timeout=0)
+    assert bot._offset in (None, first["update_id"])                 # not past the update that was not admitted
+    assert _inbox(db, first["update_id"]) is None and _inbox(db, second["update_id"]) is None
+    assert ts.get(db, "cancel-ask", run) is None and fake.answers() == []
+    bot.poll_once(timeout=0)
+    offsets = [d.get("offset") for m, d in fake.calls if m == "getUpdates"]
+    assert offsets[1] in (None, first["update_id"]) and bot._offset == second["update_id"] + 1
+    assert _inbox(db, first["update_id"])["state"] == "done" and _inbox(db, second["update_id"])["state"] == "done"
+    assert fake.answers() == [fake.answers()[0], "Still making it"] and fake.answers()[0].startswith("Cancel this run?")
+
+
+def test_qf178_at_saturation_every_tap_is_answered_and_none_is_left_pending(db, monkeypatch):
+    from src import telegram_state as ts
+    from src.telegram_bot import TelegramApprovalBot
+    bot, fake = make_bot(db, monkeypatch)
+    monkeypatch.setattr(bot, "_queue_navigation", TelegramApprovalBot._queue_navigation.__get__(bot))
+    run = a_run(db)
+    mid = bot.send_progress_card(run, "Petra")
+    for _ in range(16):
+        assert bot._dispatch_slots.acquire(False)
+    taps = [tap(f"pstop:{db.run_key(run)}", mid), tap("rva:1", 300), tap("n:1", 301), tap("cstat:", 302)]
+    deliver(bot, fake, *taps)
+    for _ in range(16):
+        bot._dispatch_slots.release()
+    assert fake.answers() == [TelegramApprovalBot.BUSY_TAP] * 4
+    assert [_inbox(db, t["update_id"])["state"] for t in taps] == ["refused"] * 4
+    assert ts.get(db, "cancel-ask", run) is None and db.get_setting("cancel_run:" + run) is None
+
+
+def test_qf178_a_restart_says_taps_an_earlier_process_left_unfinished_and_never_replays_them(db, monkeypatch):
+    import os
+
+    from src import notifications as notes
+    from src import telegram_state as ts
+    bot, fake = make_bot(db, monkeypatch)
+    ts.initialize(db)
+    with db._conn() as conn:   # an approve admitted 20 minutes ago by a process that then stopped
+        conn.execute("INSERT INTO telegram_transport VALUES ('inbox', '123:55', ?, ?)",
+                     (json.dumps({"state": "admitted", "pid": os.getpid() + 1, "label": "approve"}),
+                      time.time() - 1200))
+        conn.execute("INSERT INTO telegram_transport VALUES ('inbox', '123:56', ?, ?)",
+                     (json.dumps({"state": "done", "pid": os.getpid() + 1, "label": "approve"}), time.time() - 1200))
+    deliver(bot, fake)
+    assert _inbox(db, 55)["state"] == "interrupted" and _inbox(db, 56)["state"] == "done"
+    item = [i for i in notes.open_items(db) if i["dedupe_key"] == "taps-interrupted"]
+    assert len(item) == 1 and "Approve" in item[0]["body"] and "not run again" in item[0]["body"]
+    deliver(bot, fake)                                                   # said once a process
+    assert len([i for i in notes.open_items(db) if i["dedupe_key"] == "taps-interrupted"]) == 1

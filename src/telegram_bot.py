@@ -5930,6 +5930,66 @@ class TelegramApprovalBot:
                 for thread in list(getattr(pool, "_threads", ())):
                     thread.join(left())
 
+    BUSY_TAP = "The bot is busy, so nothing was done. Tap it again in a moment."
+    BUSY_COMMAND = "The bot is busy, so that command was not run. Send it again in a moment."
+
+    def _slot_free(self) -> bool:
+        """Whether a navigation slot is free now (taken and given back): a tap is not acknowledged as received
+        when nothing can run it."""
+        if self._dispatch_slots.acquire(blocking=False):
+            self._dispatch_slots.release()
+            return True
+        log.warning("Telegram navigation queue is full; the tap is answered as not done")
+        return False
+
+    def _settling(self, settled, work):
+        """The work, then its admitted update recorded as done (telegram_state.settle)."""
+        from .telegram_state import settle
+
+        def run():
+            try:
+                work()
+            finally:
+                settle(self.db, *settled, "done")
+        return run
+
+    def _busy(self, cq, settled, msg=None) -> None:
+        """An admitted update that could not be queued (every slot busy): its tap is answered that nothing was done,
+        a typed command is told the same, and the inbox records it as refused, never pending (QF-178)."""
+        from .telegram_state import settle
+        settle(self.db, *settled, "refused")
+        if cq is not None:
+            self._say_refusal(cq, self.BUSY_TAP)
+        elif msg and self._authorized((msg.get("from") or {}).get("id"), (msg.get("chat") or {}).get("id")):
+            self.notify(html.escape(self.BUSY_COMMAND), record_alert=False, transient=True)
+
+    def _dispatch_tap(self, cq, settled, work) -> bool:
+        """A tap's work on the navigation pool; when every slot is busy, the tap is answered so (QF-178). True: the
+        update is settled by the work or the refusal."""
+        if self._queue_navigation(self._settling(settled, work)) is False:
+            self._busy(cq, settled)
+        return True
+
+    def _say_interrupted_taps(self) -> None:
+        """Taps an earlier process admitted and never finished (it stopped or crashed meanwhile): never replayed
+        (admission is at most once), recorded as interrupted, and said once as a Needs-you item, so a restart
+        leaves no admitted tap silently pending (QF-178)."""
+        from .telegram_state import interrupted
+        try:
+            taps = interrupted(self.db, self.bot_token.split(":")[0])
+        except Exception as e:  # noqa: BLE001 - the next process start looks again
+            log.warning("Could not check for taps left unfinished: %s", _MASKER.mask(str(e)))
+            return
+        if not taps:
+            return
+        from . import notifications as notes
+        from .control import AUDIT_NAMES
+        names = ", ".join(sorted({AUDIT_NAMES.get(t, "") for t in taps} - {""}))
+        notes.say(self.notify, f"⚠️ <b>{len(taps)} tap(s) not finished before the restart</b>\n\n"
+                  + (f"Their buttons: {html.escape(names)}. " if names else "")
+                  + "They were not run again. Check the screen they were on, and tap again if it did not happen.",
+                  group="needs", key="taps-interrupted", replace=True)
+
     def _queue_navigation(self, work):
         if not self._dispatch_slots.acquire(blocking=False):
             log.warning("Telegram navigation queue is full; reopen the current command")
@@ -6021,14 +6081,27 @@ class TelegramApprovalBot:
         if self._offset is not None:
             data["offset"] = self._offset
         updates = self._api("getUpdates", timeout=timeout + 10, data=data)
-        from .telegram_state import admit, decode
+        from .telegram_state import admit, decode, settle
+        bot_id = self.bot_token.split(":")[0]
+        if not getattr(self, "_inbox_checked", False):   # once a process: taps an earlier process never finished
+            self._inbox_checked = True
+            self._say_interrupted_taps()
         offline = self._offline_gap()  # taps queued while the bot was down: decisions and screens only
         for update in updates:
+            settled, outcome, handed = None, "done", False   # one not handed to queued work is settled below
             try:
+                try:
+                    label = str((update.get("callback_query") or {}).get("data", "")).partition(":")[0]
+                    fresh = admit(self.db, bot_id, update["update_id"],
+                                  "" if label == "ref" else label or ("message" if update.get("message") else ""))
+                except Exception as exc:  # noqa: BLE001 - not admitted: it and what follows come again (QF-178)
+                    log.error("Telegram update %s not admitted (%s); it is fetched again.", update.get("update_id"),
+                              _MASKER.mask(str(exc)))
+                    break   # the offset stays at this update: Telegram hands it, and the rest, out again
                 self._offset = max(self._offset or 0, update["update_id"] + 1)
-                if not admit(self.db, self.bot_token.split(":")[0], update["update_id"]):
+                if not fresh:
                     continue
-                self._offset = max(self._offset or 0, update["update_id"] + 1)
+                settled = (bot_id, update["update_id"])
                 cq = update.get("callback_query")
                 if clean:   # UI-01f: idle moments, the gap sweep's bound and the messages being read
                     self._note_update(update)
@@ -6067,7 +6140,7 @@ class TelegramApprovalBot:
                 if clean and cq and action in PROGRESS_ACTIONS:
                     message = cq.get("message") or {}
                     if self._authorized(cq.get("from", {}).get("id"), message.get("chat", {}).get("id")):
-                        self._queue_navigation(lambda tap=cq: self._progress_tap(tap))
+                        handed = self._dispatch_tap(cq, settled, lambda tap=cq: self._progress_tap(tap))
                     else:
                         self._answer_callback(cq["id"], "Not authorized.")
                     continue
@@ -6080,12 +6153,13 @@ class TelegramApprovalBot:
                     elif review_wait:
                         self.review.tap(cq, command_handler)
                     else:
-                        self._queue_navigation(lambda tap=cq: self.review.tap(tap, command_handler))
+                        handed = self._dispatch_tap(cq, settled, lambda tap=cq: self.review.tap(tap, command_handler))
                     continue
                 if clean and cq and action in NOTE_ACTIONS:
                     message = cq.get("message") or {}
                     if self._authorized(cq.get("from", {}).get("id"), message.get("chat", {}).get("id")):
-                        self._queue_navigation(lambda tap=cq: self._notifications_tap(tap, command_handler))
+                        handed = self._dispatch_tap(cq, settled,
+                                                    lambda tap=cq: self._notifications_tap(tap, command_handler))
                     else:
                         self._answer_callback(cq["id"], "Not authorized.")
                     continue
@@ -6096,20 +6170,38 @@ class TelegramApprovalBot:
                     self._submit_update(update, command_handler)
                 elif cq and action not in ACTIONS:
                     message = cq.get("message") or {}
+                    if not self._slot_free():   # nothing can run: said so, never a silent drop (QF-178)
+                        handed = True
+                        self._busy(cq, settled)
+                        continue
                     if self._authorized(cq.get("from",{}).get("id"), message.get("chat",{}).get("id")):
                         if action == "jobcancel":  # cancelled here, at once; the Jobs screen then says so
                             cq["_cancelled"] = self.jobs.cancel(cq["data"].partition(":")[2])
                             cq["data"] = "jobs:"
                         if action not in RETIRED_ACTIONS:  # those answer with their own explanation
                             self._answer_callback(cq["id"], "Request received")
-                    self._queue_navigation(lambda item=update: self._process_update(item, command_handler))
+                    handed = True
+                    if self._queue_navigation(self._settling(settled, lambda item=update: self._process_update(
+                            item, command_handler))) is False:
+                        self._busy(cq, settled)   # taken meanwhile: "Request received" was said, so a message says it
                 elif (msg.get("text") or "").split(" ",1)[0].split("@")[0].lower() in {"/start","/dashboard","/clear","/jobs"}:
-                    self._queue_navigation(lambda item=update: self._process_update(item, command_handler))
+                    handed = True
+                    if self._queue_navigation(self._settling(settled, lambda item=update: self._process_update(
+                            item, command_handler))) is False:
+                        self._busy(None, settled, msg)
                 else:
                     self._process_update(update, command_handler)
             except Exception as exc:
+                outcome = "failed"
                 log.error("Telegram update %s interrupted: %s", update.get("update_id"), _MASKER.mask(str(exc)))
                 # Keep processing the rest of the batch; admitted actions are never replayed.
+            finally:
+                if settled is not None and not (outcome == "done" and handed):
+                    try:
+                        settle(self.db, *settled, outcome)
+                    except Exception as exc:  # noqa: BLE001 - its next process start says it was left unfinished
+                        log.warning("Telegram update %s not settled: %s", update.get("update_id"),
+                                    _MASKER.mask(str(exc)))
 
     def _process_update(self, update, command_handler):
         sent = (update.get('message') or {}).get('date')

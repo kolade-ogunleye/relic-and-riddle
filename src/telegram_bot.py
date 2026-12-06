@@ -5979,7 +5979,7 @@ class TelegramApprovalBot:
         if cq is not None:
             self._say_refusal(cq, self.BUSY_TAP)
         elif msg and self._authorized((msg.get("from") or {}).get("id"), (msg.get("chat") or {}).get("id")):
-            self.notify(html.escape(self.BUSY_COMMAND), record_alert=False, transient=True)
+            self.notify(html.escape(self.BUSY_COMMAND), record_alert=False, transient=True, group="info")
 
     def _dispatch_tap(self, cq, settled, work) -> bool:
         """A tap's work on the navigation pool; when every slot is busy, the tap is answered so (QF-178). True: the

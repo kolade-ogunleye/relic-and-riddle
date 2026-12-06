@@ -4298,9 +4298,16 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             named = re.search(r"\brun[ _#]?(\d+)\b|\b(run_\w+)", subject, re.IGNORECASE)
             run = resolve_run(db, subject) if named else None
             run_id = run["run_id"] if run else None
+            from . import config as _config
+            _config.ISSUES_DIR.mkdir(parents=True, exist_ok=True)
             stamp = "iss_" + datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-            for n in range(1, 1000):   # a second report in the same second gets the next suffix (TG G1 round 3b)
+            # The database row reserves the ID (its primary key, safe across processes): a report in the same second
+            # takes the next suffix, and an ID whose report file already exists (a reset database) is never reused,
+            # so each report keeps its own row and its own file (QF-176).
+            for n in range(1, 1000):
                 issue_id = stamp if n == 1 else f"{stamp}_{n}"
+                if (_config.ISSUES_DIR / f"{issue_id}.md").exists():
+                    continue
                 try:
                     db.record_issue(issue_id, critique, run_id=run_id, evidence_path=evidence_path)
                     break
@@ -4310,16 +4317,17 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 raise RuntimeError("Could not give the report an issue number; send it again.")
             from . import improve
             klass = improve.triage_issue(db, issue_id, critique, run_id)
-            from . import config as _config
-            _config.ISSUES_DIR.mkdir(parents=True, exist_ok=True)
-            (_config.ISSUES_DIR / f"{issue_id}.md").write_text(
-                f"# {issue_id}\n\n- Created: {datetime.now(timezone.utc).isoformat()}\n- Run: {run_id or 'not named'}\n"
-                f"- Class: {klass}\n- Evidence: {evidence_path or 'none'}\n- Status: open\n\n## Report\n{critique}\n",
-                encoding="utf-8")
+            with open(_config.ISSUES_DIR / f"{issue_id}.md", "x", encoding="utf-8", newline="\n") as report_file:
+                report_file.write(
+                    f"# {issue_id}\n\n- Created: {datetime.now(timezone.utc).isoformat()}\n- Run: {run_id or 'not named'}\n"
+                    f"- Class: {klass}\n- Evidence: {evidence_path or 'none'}\n- Status: open\n\n## Report\n{critique}\n")
             recurring = next((r for r in improve.recurring(db, min_count=1) if r["klass"] == klass), None)
             similar = recurring["count"] - 1 if recurring else 0
             area = klass.partition(".")[2] or "other"
-            return (f"✅ <b>Report saved</b> under <i>{html.escape(improve.AREA_NAMES.get(area, area))}</i>"
+            said = subject.strip()
+            said = said if len(said) <= 80 else said[:80].rsplit(" ", 1)[0] + "…"
+            return (f"✅ <b>Report saved</b> as <code>{html.escape(issue_id)}</code>: “{html.escape(said)}”, "
+                    f"under <i>{html.escape(improve.AREA_NAMES.get(area, area))}</i>"
                     + (f" for {html.escape(db.run_label(run_id))}" if run_id else "")
                     + (" with your screenshot" if evidence_path else "") + ".\n\n"
                     + (f"{similar} similar report{'s' if similar != 1 else ''} in the last {improve.RECURRENCE_DAYS} days. " if similar else "")

@@ -12,7 +12,7 @@ import pytest
 from PIL import Image
 
 from src import config, telegram_bot
-from tests.test_ui01e_review_panel import FakeTelegram, make_bot
+from tests.test_ui01e_review_panel import FakeTelegram, a_review, deliver, make_bot, typed
 from tests.test_ui01e_review_panel import clean_chat as clean_chat
 
 _SUPPORTED = {"b", "strong", "i", "em", "u", "ins", "s", "strike", "del", "a", "code", "pre", "blockquote",
@@ -302,4 +302,93 @@ def test_the_reason_an_action_was_not_done_comes_first_on_a_long_item(clean_bot,
     _, text, _ = panel_text(bot, fake)
     shown, _ = telegram_parse(text)
     assert shown.index("Not done: the worker is busy") < shown.index("line 0 of")
+
+
+def rtap(bot, fake, data, mid):
+    """A tap on the review panel's delivered keyboard (its cut and prompt as drawn), through the panel's tap."""
+    from tests.test_ui01e_review_panel import rows
+    data = next((b["callback_data"] for row in rows(fake, mid) for b in row
+                 if b.get("callback_data", "").rpartition(":")[0] == data), data)
+    return bot.review.tap({"id": f"q{next(_ids)}", "data": data, "from": {"id": 7, "first_name": "Op"},
+                           "message": {"message_id": mid, "chat": {"id": 100}}}, None)
+
+
+# ------------------------------------------------------------------------------------------------ QF-219
+def test_the_summarys_omitted_notes_are_each_in_checks_and_their_count_is_true(db, tmp_path, monkeypatch):
+    bot, fake = make_bot(db, monkeypatch)
+    wire = wired(bot, fake, monkeypatch)
+    root, payload = a_review(db, tmp_path, monkeypatch, "notes")
+    keys = ("scene_plan_note", "topic_origin_note", "fact_sheet_note", "hook_signal_note", "payoff_note",
+            "picture_lines_note", "voice_note", "music_note", "motion_note", "graphics_note")
+    notes = {k: f"{k.replace('_', ' ')}: " + f"detail of the {k} that the operator has to read " * 3 for k in keys}
+    payload.update(notes)
+    db.update_run("notes", "pending_approval", script_payload=payload)
+    mid = deliver(bot, db, root, payload, "notes")
+    summary = telegram_parse(fake.messages[mid]["caption"])[0]
+    more = int(re.search(r"…and (\d+) more: Checks lists them all", summary)[1])
+    from src.review_panel import ReviewEvidence
+    run = db.get_run("notes")
+    every = bot.review._notes(bot.review.view(), run["script_payload"], ReviewEvidence.load(db, "notes", run).report)[0]
+    flat = " ".join(summary.split())
+    omitted = [n for n in every if " ".join(n.split()) not in flat]
+    assert more == len(omitted) >= 2
+    key = db.run_key("notes")
+    rtap(bot, fake, f"rvt:{key}:chk", mid)
+    checks = [telegram_parse(fake.messages[mid]["caption"])[0]]
+    pages = re.search(r"Checks (\d+)/(\d+)", checks[0])
+    for n in range(2, int(pages[2]) + 1 if pages else 1):
+        rtap(bot, fake, f"rvi:{key}:{n}", mid)
+        checks.append(telegram_parse(fake.messages[mid]["caption"])[0])
+    whole = " ".join(" ".join(c.split()) for c in checks)
+    for note in omitted:
+        assert " ".join(note.split()) in whole           # every note left off the Summary is in Checks
+    assert not wire.refused
+
+
+# ------------------------------------------------------------------------------------------------ QF-175
+def test_edit_text_offers_the_whole_caption_and_a_long_caption_round_trips_without_loss(db, tmp_path, monkeypatch):
+    bot, fake = make_bot(db, monkeypatch)
+    wire = wired(bot, fake, monkeypatch)
+    root, payload = a_review(db, tmp_path, monkeypatch, "cap")
+    long = ("Under the dome of Gol Gumbaz a whisper crosses 38 metres of air & arrives whole on the far side. "
+            "Ordinary text the editor must keep, sentence after sentence, " * 5
+            + "With thanks to the Archaeological Survey of India for access. "
+            + "Photo: Jane Doe, CC BY 4.0 <https://creativecommons.org/licenses/by/4.0/>")
+    assert len(long) > 565
+    payload["caption"] = long
+    db.update_run("cap", "pending_approval", script_payload=payload)
+    mid = deliver(bot, db, root, payload, "cap")
+    key = db.run_key("cap")
+    rtap(bot, fake, f"rve:{key}", mid)
+    keyboard = json.loads(fake.messages[mid]["reply_markup"])["inline_keyboard"]
+    copies = [b["copy_text"]["text"] for row in keyboard for b in row if "copy_text" in b]
+    assert copies == []                                 # a copy button would hold 256 of its characters
+    full = next(b["callback_data"] for row in keyboard for b in row if b.get("text") == "📄 Full caption")
+    sent = len(wire.delivered)
+    rtap(bot, fake, full.rpartition(":")[0], mid)
+    message = [d for m, d in wire.delivered[sent:] if m == "sendMessage"]
+    assert len(message) == 1
+    from src.review_panel import ReviewEvidence
+    current = ReviewEvidence.load(db, "cap", db.get_run("cap")).posted["copy"]["reel.caption"]
+    assert len(current) > 565 and "With thanks to the Archaeological Survey" in current and "CC BY 4.0" in current
+    pre = re.search(r"<pre>(.*)</pre>", message[0]["text"], re.S)[1]
+    assert html.unescape(pre) == current                # the whole value, every character
+    from src.telegram_layout import ALERTS_KEY
+    kept = json.loads(db.get_setting(ALERTS_KEY))
+    shown_id = max(k for k, v in fake.messages.items() if "<pre>" in str(v.get("text", "")))
+    assert any(a["id"] == shown_id for a in kept)       # kept from the sweep, and leaves with the prompt
+    rtap(bot, fake, full.rpartition(":")[0], mid)               # a replay sends nothing again
+    assert len([m for m, _ in wire.delivered[sent:] if m == "sendMessage"]) == 1
+    seen = []
+    typed(bot, html.unescape(pre), 903, lambda c, a: seen.append((c, a)) or "✅ Caption updated")
+    assert seen and seen[0][0] == "edittext" and seen[0][1].split(" ", 1)[1] == current
+    from src import control
+    got = {}
+    handler = control.make_command_handler(db, lambda: None, lambda: "",
+                                           run_actions={"edit": lambda run, field, text="", **kw: got.update(
+                                               {"run": run, "field": field, "text": text}) or "ok"})
+    handler(*seen[0])
+    changed = got["field"] if isinstance(got["field"], dict) else {got["field"]: got["text"]}
+    assert changed == {"caption": current}              # the ending, thanks and credit all reach edit_copy
+    assert not wire.refused
 

@@ -509,6 +509,13 @@ class Layout:
         except Exception as e:  # noqa: BLE001 - the next tick deletes it
             log.debug("Alert deletion deferred: %s", e)
 
+    def keep_until(self, message_id: int, until: float) -> None:
+        """A short-lived message of the bot's own (Edit text's full caption, QF-175): kept from the gap sweep and
+        deleted at `until` by the tick, as a push alert is."""
+        with self._lock:
+            due = self._due_alerts() + [{"id": int(message_id), "until": float(until)}]
+            self.db.set_setting(ALERTS_KEY, json.dumps(due))
+
     def _due_alerts(self) -> list[dict[str, Any]]:
         try:
             value = json.loads(self.db.get_setting(ALERTS_KEY) or "[]")

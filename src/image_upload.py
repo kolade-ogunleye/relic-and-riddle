@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 from uuid import uuid4
 
 from .credits import license_allowed
-from .telegram_images import MAX_BYTES, add_image, topic_for
+from .telegram_images import MAX_BYTES, add_image, topic_for, topic_ref
 
 STEPS = ("file", "source", "licence", "licence_url", "author")
 PROMPTS = {
@@ -128,7 +128,7 @@ class ImageUpload:
             self.save(chat, user, state)
             return state
         content = (self.root / (state["id"] + ".image")).read_bytes()
-        topic_id = add_image(self.db, self.assets, state["topic"], state["rights"], content, user)
+        topic_id = add_image(self.db, self.assets, topic_ref(state["topic"]), state["rights"], content, user)
         self.cancel(chat, user)
         return {"stage": "complete", "topic": topic_id, "message_id": state["message_id"]}
 

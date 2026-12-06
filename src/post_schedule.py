@@ -82,14 +82,84 @@ def carousel_max_age() -> timedelta:
     return timedelta(days=config.CAROUSEL_MAX_AGE_DAYS)
 
 
-def _parse(iso: Optional[str]) -> Optional[datetime]:
-    if not iso:
+# Room around a time for the day and slot arithmetic done on it (a week's slots, a carousel's window).
+_PLACEABLE = timedelta(days=400)
+
+
+def booking_time(value: object) -> Optional[datetime]:
+    """A stored booking time (an ISO string; one without an offset is UTC): None when none is stored, ValueError when
+    one is stored but cannot be read or placed in the schedule's days (the one parser for bookings: Posting, Slots,
+    Status, the release gate's forecast, the booked days; TG-G4 review S3). A caller tells an unknown time from a
+    usable one by the exception."""
+    if value is None or value == "":
         return None
+    if not isinstance(value, str):
+        raise ValueError(f"booking time {value!r} is not a time")
+    moment = datetime.fromisoformat(value)
+    moment = moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
     try:
-        moment = datetime.fromisoformat(str(iso))
+        (moment - _PLACEABLE).astimezone(tz())
+        (moment + _PLACEABLE).astimezone(tz())
+    except OverflowError as exc:
+        raise ValueError(f"booking time {value} is outside the schedule's days") from exc
+    return moment
+
+
+UNREADABLE_BOOKING = ("This Reel's booked time is unreadable, so it is held: fix it on Posting with Next free slot "
+                      "or Cancel booking")
+
+
+class UnreadableBooking(ValueError):
+    """A booking held because its time cannot be read; its message is said to the operator as it is."""
+
+
+def unreadable_reels(posts: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The booked Reels among `posts` whose time is missing, unreadable or outside the schedule's days."""
+    out = []
+    for p in posts:
+        if p.get("kind") == "reel":
+            try:
+                if booking_time(p.get("due_at")) is not None:
+                    continue
+            except ValueError:
+                pass
+            out.append(p)
+    return out
+
+
+def unreadable_note(posts: Iterable[dict[str, Any]]) -> str:
+    """The card's note (never a hold) beside a booking made while other Reels' times are unreadable (Q3)."""
+    count = len(unreadable_reels(posts))
+    if not count:
+        return ""
+    return (f"{count} booked Reel{' has' if count == 1 else 's have'} an unreadable time and "
+            f"{'is' if count == 1 else 'are'} held: fix {'it' if count == 1 else 'them'} on Posting")
+
+
+def booked_reel_days(posts: Iterable[dict[str, Any]]) -> set:
+    """The audience's days of the booked Reels among `posts` whose time can be read. A Reel whose time cannot be read
+    holds no day: it never posts while unreadable (main._post_one_due holds it), and each way back (Next free slot,
+    Cancel) places it against these days, so other Reels book normally beside it (TG-G4 integration Q3; the lander's
+    ruling replacing S1-5's hold on every booking). unreadable_reels names them."""
+    days = set()
+    for p in posts:
+        if p.get("kind") != "reel":
+            continue
+        try:
+            moment = booking_time(p.get("due_at"))
+        except ValueError:
+            continue
+        if moment is not None:
+            days.add(moment.astimezone(tz()).date())
+    return days
+
+
+def _parse(iso: object) -> Optional[datetime]:
+    """booking_time, with an unreadable time read as none (where a fallback follows)."""
+    try:
+        return booking_time(iso)
     except ValueError:
         return None
-    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
 
 def carousel_reel(db, post: Dict[str, Any]) -> Tuple[str, datetime]:

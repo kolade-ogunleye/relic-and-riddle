@@ -11,6 +11,14 @@ import pytest
 import main
 
 
+def _stand_in_handler():
+    """A command handler stand-in with the real one's start-up hook (TG-G3 K1: main calls it at each bot start)."""
+    def handler(command, args):
+        return ""
+    handler.resume_kept_undos = lambda: 0
+    return handler
+
+
 class FakeScheduler:
     instances = []
 
@@ -40,7 +48,7 @@ def daemon_env(monkeypatch):
                                   post_due=lambda: posted.append(1),
                                   confirm_posted=None, confirm_not_posted=None, simulate_publish=None)
     monkeypatch.setattr(main, "PipelineCoordinator", lambda **kw: coordinator)
-    monkeypatch.setattr(main, "make_command_handler", lambda *a, **k: (lambda c, a: ""))
+    monkeypatch.setattr(main, "make_command_handler", lambda *a, **k: _stand_in_handler())
     monkeypatch.setattr(main, "is_paused", lambda db: False)
     monkeypatch.setattr("src.control.startup_dashboard_card", lambda *a, **k: ("", []))
     return posted
@@ -105,7 +113,7 @@ def _bot_mode(monkeypatch, daemon_env, scheduling):
 
     def handler(db, schedule_text, trigger_run, **kwargs):
         captured["trigger"] = trigger_run
-        return lambda c, a: ""
+        return _stand_in_handler()
 
     def stop(handler):
         raise KeyboardInterrupt
@@ -282,7 +290,7 @@ def test_bot_mode_owns_polling_so_its_review_waits_read_the_database(daemon_env,
         seen["background_polling"] = getattr(coordinator.telegram_bot, "background_polling", False)
         raise KeyboardInterrupt
     coordinator.telegram_bot.poll_once = stop
-    monkeypatch.setattr(main, "make_command_handler", lambda *a, **k: (lambda c, a: ""))
+    monkeypatch.setattr(main, "make_command_handler", lambda *a, **k: _stand_in_handler())
     monkeypatch.setattr(main, "PipelineDatabase", lambda: SimpleNamespace())
     assert main.main(["bot"]) == 0
     assert seen["background_polling"] is True

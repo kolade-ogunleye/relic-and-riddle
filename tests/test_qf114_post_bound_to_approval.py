@@ -138,15 +138,13 @@ def test_an_approval_without_a_card_record_is_not_bound(db, tmp_path):
     assert _coordinator(db, [])._binding_problem(RUN) is None
 
 
-def test_a_card_recorded_before_qf114_binds_its_fingerprint_only(db, approved):
-    folder = approved()
-    with db._conn() as conn:   # no file record, as a card delivered before this change
+def test_a_card_without_its_file_record_is_held(db, approved):
+    """TG G1 review (S1-3): a missing file record is never permission; it was read as "fingerprint only"."""
+    from src.telegram_state import FILES_GONE
+    approved()
+    with db._conn() as conn:   # no file record, as a card delivered before QF-114 or one whose record was lost
         conn.execute("DELETE FROM telegram_transport WHERE namespace='review-files'")
-    c = _coordinator(db, [])
-    SWAPS["composition record"](folder)
-    assert c._binding_problem(RUN) is None
-    SWAPS["master"](folder)
-    assert "after you approved" in c._binding_problem(RUN)
+    assert _coordinator(db, [])._binding_problem(RUN) == FILES_GONE
 
 
 def _uploaders():

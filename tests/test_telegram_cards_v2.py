@@ -24,7 +24,7 @@ from src.telegram_state import initialize, put, get, review_fingerprint
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "ui02_review_v2" / "run_gol_gumbaz_whispering_gallery_1793278143"
 
 
-def ready_v2_review(db, root, run_id="v2_run", mid=500, monkeypatch=None):
+def ready_v2_review(db, root, run_id="v2_run", mid=500, monkeypatch=None, passing=False):
     """A real development run's records (UI-02: the V2 card shows only values the run records, so an invented
     payload now gets the live card), with a stand-in video and cover."""
     import shutil
@@ -41,6 +41,11 @@ def ready_v2_review(db, root, run_id="v2_run", mid=500, monkeypatch=None):
     if monkeypatch is not None:   # the review's gate re-check returns the run's own report (a stand-in video)
         from src import release
         saved = json.loads((directory / "release_report.json").read_text(encoding="utf-8"))
+        if passing:
+            saved["status"] = "pass"
+            for check in saved["checks"]:
+                check["status"] = "pass"
+            (directory / "release_report.json").write_text(json.dumps(saved), encoding="utf-8")
         monkeypatch.setattr(release, "write_release_report", lambda run, dry_run=False: saved)
     return directory
 
@@ -57,6 +62,11 @@ def offline_v2_bot(db, monkeypatch):
             return True
         if method == "deleteMessage":
             return True
+        if method == "sendMediaGroup":
+            count = len(json.loads(data["media"]))
+            first = mid_counter[0] + 1
+            mid_counter[0] += count
+            return [{"message_id": mid} for mid in range(first, first + count)]
         if method in ("sendVideo", "sendRichMessage", "sendMessage"):
             mid_counter[0] += 1
             return {"message_id": mid_counter[0]}
@@ -66,6 +76,13 @@ def offline_v2_bot(db, monkeypatch):
 
     monkeypatch.setattr(bot, "_api", mock_api)
     return bot, calls
+
+
+def v2_callback(calls, label):
+    markup = next(kw["data"]["reply_markup"] for method, kw in reversed(calls)
+                  if method in ("sendVideo", "editMessageReplyMarkup", "editMessageCaption") and
+                  (kw.get("data") or {}).get("reply_markup"))
+    return next(b["callback_data"] for row in json.loads(markup)["inline_keyboard"] for b in row if b["text"] == label)
 
 
 def test_telegram_card_store(tmp_path):
@@ -140,7 +157,7 @@ def test_send_review_pair_v2(db, tmp_path, monkeypatch):
 def test_v2_one_tap_approve_and_undo(db, tmp_path, monkeypatch):
     monkeypatch.setattr(config, "TELEGRAM_CARDS_V2", True)
     bot, calls = offline_v2_bot(db, monkeypatch)
-    root = ready_v2_review(db, tmp_path, monkeypatch=monkeypatch)
+    root = ready_v2_review(db, tmp_path, monkeypatch=monkeypatch, passing=True)
     run = db.get_run("v2_run")
 
     vid_mid = bot.send_approval_request(root / "master.mp4", root / "thumbnail_cover.jpg", run["script_payload"], "v2_run")
@@ -148,26 +165,27 @@ def test_v2_one_tap_approve_and_undo(db, tmp_path, monkeypatch):
     # 1. Tap Approve
     cq = {
         "id": "q1",
-        "data": f"approve:{db.run_key('v2_run')}",
+        "data": v2_callback(calls, "🚀 Approve & post"),
         "from": {"id": 555, "first_name": "Kolade"},
         "message": {"message_id": vid_mid, "chat": {"id": 555}},
     }
-    decision = bot._handle_callback(cq, "v2_run")
+    decision = bot._handle_callback(cq)
     assert decision == "approved"
     assert db.get_approval("v2_run")["decision"] == "approved"
 
     # Card record in SQLite updated to approved
     card = db.get_telegram_card("review:v2_run")
     assert card["payload"]["status"] == "approved"
+    bot.drain()
 
     # 2. Tap Undo approval
     undo_cq = {
         "id": "q2",
-        "data": f"undoappr:{db.run_key('v2_run')}",
+        "data": v2_callback(calls, "↩️ Undo approval"),
         "from": {"id": 555, "first_name": "Kolade"},
         "message": {"message_id": vid_mid, "chat": {"id": 555}},
     }
-    bot._handle_callback(undo_cq, "v2_run")
+    bot._handle_callback(undo_cq)
     assert db.get_approval("v2_run")["decision"] == "pending"
 
     card = db.get_telegram_card("review:v2_run")
@@ -185,32 +203,32 @@ def test_v2_two_tap_reject_with_reasons_and_undo(db, tmp_path, monkeypatch):
     # 1. Tap Reject (first tap)
     reject_cq = {
         "id": "q1",
-        "data": f"reject:{db.run_key('v2_run')}",
+        "data": v2_callback(calls, "❌ Reject"),
         "from": {"id": 555, "first_name": "Kolade"},
         "message": {"message_id": vid_mid, "chat": {"id": 555}},
     }
-    bot._handle_callback(reject_cq, "v2_run")
+    bot._handle_callback(reject_cq)
     assert db.get_approval("v2_run")["decision"] == "pending"
 
     # 2. Tap Keep it (cancels rejection flow and restores original buttons)
     keep_cq = {
         "id": "q2",
-        "data": f"keepit:{db.run_key('v2_run')}",
+        "data": v2_callback(calls, "← Keep it"),
         "from": {"id": 555, "first_name": "Kolade"},
         "message": {"message_id": vid_mid, "chat": {"id": 555}},
     }
-    bot._handle_callback(keep_cq, "v2_run")
+    bot._handle_callback(keep_cq)
     assert db.get_approval("v2_run")["decision"] == "pending"
 
     # 3. Tap Reject again, then pick reason "facts" (improve.REASONS: UI-02)
-    bot._handle_callback(reject_cq, "v2_run")
+    bot._handle_callback(reject_cq)
     reason_cq = {
         "id": "q3",
-        "data": f"rejres:{db.run_key('v2_run')}:facts",
+        "data": v2_callback(calls, "Facts or wording"),
         "from": {"id": 555, "first_name": "Kolade"},
         "message": {"message_id": vid_mid, "chat": {"id": 555}},
     }
-    decision = bot._handle_callback(reason_cq, "v2_run")
+    decision = bot._handle_callback(reason_cq)
     assert decision == "rejected"
     assert db.get_approval("v2_run")["decision"] == "rejected"
 
@@ -221,11 +239,11 @@ def test_v2_two_tap_reject_with_reasons_and_undo(db, tmp_path, monkeypatch):
     # 4. Undo rejection
     undo_rej_cq = {
         "id": "q4",
-        "data": f"undorej:{db.run_key('v2_run')}",
+        "data": v2_callback(calls, "↩️ Undo"),
         "from": {"id": 555, "first_name": "Kolade"},
         "message": {"message_id": vid_mid, "chat": {"id": 555}},
     }
-    bot._handle_callback(undo_rej_cq, "v2_run")
+    bot._handle_callback(undo_rej_cq)
     assert db.get_approval("v2_run")["decision"] == "pending"
 
 

@@ -13,7 +13,7 @@ import html
 import json
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -77,25 +77,29 @@ def _read_json(path: Path):
         return None
 
 
-def run_seconds(timings: Optional[list]) -> Optional[float]:
-    """A finished run's length from its stage timings (first start to last finish), None if it did not
-    reach its review package."""
-    if not timings or not any(r.get("stage") == "review_proxy" for r in timings):
-        return None
-    try:
-        stamps = [datetime.fromisoformat(r["at"].replace("Z", "+00:00")).timestamp() for r in timings]
-        # A re-rendered run's timings carry every session; the length is the last one's (the dashboard
-        # showed "median 89 min" for a 20-minute re-render whose stamps spanned the morning, 2026-10-24).
-        start = 0
-        for i in range(1, len(timings)):
-            if stamps[i] - float(timings[i]["seconds"]) - stamps[i - 1] > SESSION_GAP_SECONDS:
-                start = i
-        session = timings[start:]
-        if not any(r.get("stage") == "review_proxy" for r in session):
-            return None
-        return (max(stamps[start:]) - min(stamps[start:])) + float(session[0]["seconds"])
-    except (KeyError, ValueError, TypeError):
-        return None
+def run_timing(timings: object) -> tuple[float | None, bool]:
+    """Seconds measured in the latest review session and whether any timing data was unreadable (the rows as
+    stage_timer.stage_rows reads them for every reader; a row with no time cannot place its session)."""
+    from .stage_timer import stage_rows
+    rows, damaged = stage_rows(timings)
+    session: list[tuple[float, float, str]] = []
+    for row in rows:
+        if "at" not in row:
+            damaged += 1
+            continue
+        when = datetime.fromisoformat(row["at"])
+        stamp = (when if when.tzinfo else when.replace(tzinfo=UTC)).timestamp()
+        if session and stamp - row["seconds"] - session[-1][0] > SESSION_GAP_SECONDS:
+            session.clear()
+        session.append((stamp, row["seconds"], row["stage"]))
+    if not any(stage == "review_proxy" for _, _, stage in session):
+        return None, bool(damaged)
+    stamps = [stamp for stamp, _, _ in session]
+    return max(stamps) - min(stamps) + session[0][1], bool(damaged)
+
+
+def run_seconds(timings: object) -> Optional[float]:
+    return run_timing(timings)[0]
 
 
 def estimate_minutes(text: str) -> Optional[float]:

@@ -8,6 +8,7 @@ from PIL import Image
 from src import image_review
 from src.credits import drop_images, load_credits, sheet_order, write_contact_sheet
 from src.llm import LLMError
+from src.telegram_images import review_digest
 
 TOPIC = {"id": "kailasa", "title": "Kailasa Temple", "location": {"name": "Ellora", "country": "India"}}
 
@@ -68,14 +69,14 @@ def test_drop_numbers_match_the_contact_sheet(tmp_path):
     (tmp_path / "credits.json").write_text(json.dumps({"reviewed": False, "images": imgs}), encoding="utf-8")
     assert [i["file"] for i in sheet_order(tmp_path, imgs)][0] == "03_commons.jpg"
     write_contact_sheet(tmp_path, imgs)
-    drop_images(tmp_path, [1])
+    drop_images(tmp_path, [1], review_digest(tmp_path))
     assert not (tmp_path / "03_commons.jpg").exists() and (tmp_path / "01_commons.jpg").exists()
 
 
 def test_dropped_photos_are_never_fetched_again(tmp_path):
     imgs = _pool(tmp_path, 3)
     write_contact_sheet(tmp_path, imgs)
-    drop_images(tmp_path, [2])
+    drop_images(tmp_path, [2], review_digest(tmp_path))
     rejected = [r["title"] for r in load_credits(tmp_path).get("rejected_by_review", [])]
     assert rejected == ["File:Kailasa 2.jpg"]  # the fetcher skips these titles
 
@@ -143,7 +144,7 @@ def test_a_kept_photo_is_used_and_stories_use_only_strong_ones(tmp_path):
     imgs[0]["vision_review"] = {"shows_topic": "yes", "usable": True, "safe": True}
     imgs[1]["vision_review"] = {"shows_topic": "partly", "usable": True, "safe": True}
     (tmp_path / "credits.json").write_text(json.dumps({"reviewed": True, "images": imgs}), encoding="utf-8")
-    keep_images(tmp_path, [3])                                                    # the unchecked one, kept by you
+    keep_images(tmp_path, [3], review_digest(tmp_path))                            # the unchecked one, kept by you
     cr = load_credits(tmp_path)
     assert [image_review.tier(i) for i in cr["images"]] == ["topic", "context", "kept"]
     stems = image_review.strong_stems(tmp_path)
@@ -156,7 +157,7 @@ def test_removing_photos_keeps_an_approved_set_approved(tmp_path):
     imgs = _pool(tmp_path, 11)
     (tmp_path / "credits.json").write_text(json.dumps({"reviewed": True, "images": imgs}), encoding="utf-8")
     write_contact_sheet(tmp_path, imgs)
-    assert "stays approved" in drop_images(tmp_path, [1])
+    assert "stays approved" in drop_images(tmp_path, [1], review_digest(tmp_path))
     assert load_credits(tmp_path)["reviewed"] is True
-    drop_images(tmp_path, [1, 2])                                                 # too few left: a fresh decision
+    drop_images(tmp_path, [1, 2], review_digest(tmp_path))                          # too few left: a fresh decision
     assert load_credits(tmp_path)["reviewed"] is False

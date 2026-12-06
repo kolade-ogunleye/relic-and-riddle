@@ -61,7 +61,9 @@ def test_require_release_names_what_was_found(monkeypatch):
 def test_blocked_version_has_no_approve_and_says_why(db, tmp_path, monkeypatch):
     _review(db, tmp_path)
     bot, calls = _bot(db, monkeypatch)
-    bot.send_review_card("review", {"title": "T", "caption": "Original"}, _report())
+    gate = _report()
+    (tmp_path / "release_report.json").write_text(json.dumps(gate), encoding="utf-8")
+    bot.send_review_card("review", {"title": "T", "caption": "Original"}, gate)
     text, buttons = _card(calls)
     assert not any(b.startswith("approve:") for b in buttons)
     assert any(b.startswith(p) for b in buttons for p in ("edit:",)) and any(b.startswith("reject:") for b in buttons)
@@ -72,7 +74,9 @@ def test_blocked_version_has_no_approve_and_says_why(db, tmp_path, monkeypatch):
 def test_passing_version_keeps_approve(db, tmp_path, monkeypatch):
     _review(db, tmp_path)
     bot, calls = _bot(db, monkeypatch)
-    bot.send_review_card("review", {"title": "T", "caption": "Original"}, _report("pass"))
+    gate = _report("pass")
+    (tmp_path / "release_report.json").write_text(json.dumps(gate), encoding="utf-8")
+    bot.send_review_card("review", {"title": "T", "caption": "Original"}, gate)
     text, buttons = _card(calls)
     assert any(b.startswith("approve:") for b in buttons) and "✅ all checks pass" in text
 

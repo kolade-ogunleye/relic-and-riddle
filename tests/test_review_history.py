@@ -24,6 +24,9 @@ def _three_runs(db, tmp_path, monkeypatch):
         {"name": "visual_checks", "status": "fail", "detail": [{"issue": "beat 2: caption clipped at the edge", "severity": "major"}]}]}),
         encoding="utf-8")
     db.update_run("run_c", "simulated", master_video_path=str(tmp_path / "run_c" / "m.mp4"))
+    (tmp_path / "run_c" / "m.mp4").write_bytes(b"master")   # Post for real reads the master and its own report
+    (tmp_path / "run_c" / "release_report.json").write_text(json.dumps({"checks": [
+        {"name": "visual_checks", "status": "pass"}]}), encoding="utf-8")
     return topics
 
 

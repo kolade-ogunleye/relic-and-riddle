@@ -15,6 +15,9 @@ def _simulated(db, tmp_path, run_id="run_s"):
     topic = db.list_all_topics()[0]["id"]
     db.create_run(run_id, topic)
     (tmp_path / run_id).mkdir(exist_ok=True)
+    (tmp_path / run_id / "m.mp4").write_bytes(b"master")      # Post for real reads the master and its own report
+    (tmp_path / run_id / "release_report.json").write_text(json.dumps(
+        {"status": "pass", "dry_run": True, "checks": [{"name": "visual_checks", "status": "pass"}]}), encoding="utf-8")
     db.update_run(run_id, "simulated", master_video_path=tmp_path / run_id / "m.mp4",
                   script_payload={"title": "T", "origin": "gemini-free"})
     return run_id
@@ -37,8 +40,8 @@ def test_post_for_real_asks_first_then_books_the_run(db, tmp_path, monkeypatch):
     seen = []
     h = make_command_handler(db, lambda: None, lambda: "", run_actions={"promote": lambda r: seen.append(r) or c.promote_run(r)})
     text, buttons = h("postreal", db.run_key(run_id))
-    assert "Post this for real?" in text and buttons[0][0]["callback_data"] == f"promote:{db.run_key(run_id)}"
-    reply = h("promote", db.run_key(run_id))
+    assert "Post this for real?" in text and buttons[0][0]["callback_data"].startswith(f"promote:{db.run_key(run_id)}:")
+    reply = h(*buttons[0][0]["callback_data"].split(":", 1))   # the confirmation's own one-use button
     assert seen == [run_id] and "booked for real posting" in reply and c.calls == [("schedule", run_id)]
     assert db.get_setting(main.PROMOTED_PREFIX + run_id)
 

@@ -4,6 +4,7 @@ import pytest
 from src import control
 from src.control import is_paused, make_command_handler, status_text
 from src.telegram_bot import TelegramApprovalBot
+from src.telegram_images import review_digest
 
 
 @pytest.fixture
@@ -131,16 +132,16 @@ def test_images_review_drop_approve_flow(db, tmp_path):
     h = make_command_handler(db, lambda: None, lambda: "", send_photo=lambda p, cap, btns: sent.append((p.name, cap, btns)) or True,
                              assets_dir=tmp_path)
     listing = h("images", "")
-    assert "1 to review" in listing and "1 short" in listing and "03 — kailasa temple (10)" in listing
+    assert "1 to review" in listing and "1 short" in listing and "Unlisted set · <code>03_kailasa_temple</code> · 10 photos" in listing
 
     assert h("review", "03_kailasa_temple") == ""
     name, caption, buttons = sent[-1]
     assert name == "contact_sheet.jpg" or name.endswith(".jpg")
-    assert "A video can use" in caption and "/photos 03_kailasa_temple keep" in caption  # which photos a video may use (2026-10-25)
+    assert "A video can use" in caption and "add the tile numbers" in caption
     assert buttons[0][0]["callback_data"].startswith("imgok:03_kailasa_temple@")
     assert not (d / "storyboard.json").exists()  # no keyword-picked pre-script storyboard (2026-10-25)
 
-    assert "Removed 1; 9 images remain" in h("drop", "03_kailasa_temple 2")
+    assert "Removed 1 photo. 9 remain." in h("drop", f"03_kailasa_temple @{review_digest(d)} 2")[0]
     assert len(load_credits(d)["images"]) == 9
     text, back = h("imgok", "03_kailasa_temple@" + __import__("src.telegram_images", fromlist=["review_digest"]).review_digest(d))
     assert "Approved 9 images" in text and back[0][0]["callback_data"] == "imagehelp:03_kailasa_temple"
@@ -150,7 +151,7 @@ def test_images_review_drop_approve_flow(db, tmp_path):
 def test_drop_below_minimum_then_approve_refused(db, tmp_path):
     d = _image_set(tmp_path, n=9)
     h = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)
-    h("drop", "03_kailasa_temple 1")
+    h("drop", f"03_kailasa_temple @{review_digest(d)} 1")
     with pytest.raises(ValueError, match="need 9"):
         h("imgok", "03_kailasa_temple@" + __import__("src.telegram_images", fromlist=["review_digest"]).review_digest(d))
 
@@ -160,7 +161,7 @@ def test_unknown_topic_and_bad_drop_usage(db, tmp_path):
     h = make_command_handler(db, lambda: None, lambda: "", assets_dir=tmp_path)
     with pytest.raises(ValueError, match="Unknown topic number"):
         h("review", "99")
-    assert "<code>/photos 1 drop" in h("drop", "3 two")[0]
+    assert "Open the numbered sheet" in h("drop", "3 two")[0]
 
 
 def test_approve_button_routes_through_poller(db, monkeypatch, tmp_path):
@@ -299,19 +300,20 @@ def test_dual_resolution_serial_and_slug(tmp_path, monkeypatch):
 
     # 1. /images labels topics with serial rank and slug
     img_list = h('images', '')
-    assert '1. Gobekli Tepe Enclosure D · 6 photos' in img_list and '<code>gobekli' not in img_list   # its name
+    assert '#1 · Gobekli Tepe Enclosure D · 6 photos' in img_list and '<code>gobekli' not in img_list
 
     # 2. /review by serial number '1' and by slug 'gobekli_tepe_enclosure_d'
     assert h('review', '1') == ''
-    assert sent[-1][2][0][0]['callback_data'].startswith('imgok:gobekli_tepe_enclosure_d@')
+    approval = sent[-1][2][0][0]['callback_data']
+    assert approval.startswith('imgok:') and len(approval.encode()) <= 64
 
     assert h('review', 'gobekli_tepe_enclosure_d') == ''
-    assert sent[-1][2][0][0]['callback_data'].startswith('imgok:gobekli_tepe_enclosure_d@')
+    assert sent[-1][2][0][0]['callback_data'] == approval
 
     # 3. /drop by serial number '1' and by slug
-    assert 'Removed 1; 5 images remain' in h('drop', '1 2')
+    assert 'Removed 1 photo. 5 remain.' in h('drop', f'1 @{review_digest(d1)} 2')[0]
     assert len(load_credits(d1)['images']) == 5
-    assert 'Removed 1; 4 images remain' in h('drop', 'gobekli_tepe_enclosure_d 1')
+    assert 'Removed 1 photo. 4 remain.' in h('drop', f'gobekli_tepe_enclosure_d @{review_digest(d1)} 1')[0]
     assert len(load_credits(d1)['images']) == 4
 
     # 4. /queue displays serial 1. and 2.
@@ -371,14 +373,16 @@ def test_review_cancel_and_swap_visual_reorder(tmp_path):
     # 1. /review offers Approve, the way back to this topic's images, and another topic
     res = h('review', '1')
     assert res == ''
-    (approve, back), (drop, swap), (others,) = sent[-1][2]
+    (approve, back), (drop, keep), (others,), (home,) = sent[-1][2]
     assert approve['text'] == '✅ Approve' and approve['callback_data'].startswith('imgok:derinkuyu@')
     assert back['text'] == '← Topic pictures' and back['callback_data'].startswith('imgcancel:derinkuyu@')
-    assert drop['copy_text']['text'].endswith(' drop ') and swap['copy_text']['text'].endswith(' keep ')  # topic filled in (swap retired 2026-10-25)
-    assert others['callback_data'] == 'reviewpick:0'
+    revision = review_digest(d1)
+    assert drop['copy_text']['text'] == f'/photos derinkuyu drop @{revision} '
+    assert keep['copy_text']['text'] == f'/photos derinkuyu keep @{revision} '
+    assert others['callback_data'] == 'reviewpick:0' and home['callback_data'] == 'cdash:'
 
     # 2. imgcancel callback leaves topic unreviewed
-    cancel_res, back = h('imgcancel', 'derinkuyu')
+    cancel_res, back = h('imgcancel', 't:derinkuyu')   # the explicit bank-ID form is still read (TG-G4 S1-1)
     assert 'Photo set review closed' in cancel_res and back[0][0]['callback_data'] == 'imagehelp:derinkuyu'
     assert load_credits(d1)['reviewed'] is False
 
@@ -455,11 +459,11 @@ def test_music_mnext_and_duplicate_imgok(tmp_path):
     h = make_command_handler(db, lambda: None, lambda: "", assets_dir=assets_dir)
 
     # First approve
-    appr1 = h("imgok", "t1@" + __import__("src.telegram_images", fromlist=["review_digest"]).review_digest(d1))
+    appr1 = h("imgok", "t:t1@" + __import__("src.telegram_images", fromlist=["review_digest"]).review_digest(d1))
     assert "✅" in appr1[0]
 
     # Second approve click should report already approved
-    appr2 = h("imgok", "t1@" + __import__("src.telegram_images", fromlist=["review_digest"]).review_digest(d1))
+    appr2 = h("imgok", "t:t1@" + __import__("src.telegram_images", fromlist=["review_digest"]).review_digest(d1))
     assert "was already approved" in appr2[0]
 
 
@@ -664,7 +668,8 @@ def test_a_locked_cover_resends_the_review_card(db, tmp_path, monkeypatch, daemo
         assert reply == ("✅ Cover locked: <b>Variant B (Discovery Intrigue)</b>. The review card is being sent again "
                          "with it, below.")
     else:
-        assert sent == [] and "Resend this run for review before approving" in reply
+        # names no button the reply does not carry (TG G1 round 3d)
+        assert sent == [] and "cannot be approved until the review is sent again" in reply
 
 
 def test_progress_card_lifecycle(db, monkeypatch):
@@ -912,10 +917,10 @@ def test_autocomplete_commands_empty_args_interactive_templates(db):
         assert "Bump a topic" in b_txt and b_btns[-1][0]["callback_data"] == "cdash:"
         assert len(b_btns) > 0
 
-    # 2. /drop with empty args provides tap-to-copy template
+    # 2. /drop with empty args opens the picker for a bound command
     res_drop = h("drop", "")
     assert "Remove photos" in res_drop[0]
-    assert "<code>/photos 1 drop" in res_drop[0]
+    assert "Open the numbered sheet" in res_drop[0] and res_drop[1][0][0]["callback_data"] == "imagepick:0"
 
     # 3. /swap with empty args provides tap-to-copy template
     res_swap = h("swap", "")

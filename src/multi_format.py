@@ -5628,13 +5628,8 @@ def photo_credit(photo: Path) -> dict[str, Any]:
     beside it; its lineage leads back to the original."""
     photo = Path(photo)
     for _ in range(4):
-        try:
-            from .credits import pool_record
-            data = pool_record(photo.parent / "credits.json")
-            images = data if isinstance(data, list) else data.get("images", [])
-            entry = next((e for e in images if e.get("file") == photo.name), None)
-        except (OSError, ValueError, AttributeError):
-            entry = None
+        from .credits import pool_images
+        entry = next((e for e in pool_images(photo.parent / "credits.json") if e.get("file") == photo.name), None)
         if entry:
             return entry
         try:

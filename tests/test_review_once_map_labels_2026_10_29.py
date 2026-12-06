@@ -28,9 +28,14 @@ def _review(db, root, card=1744, cover_msg=1741):
     db.update_run("review", "pending_approval", script_payload={"caption": "Original", "title": "Derinkuyu"},
                   master_video_path=directory / "master.mp4")
     db.record_approval("review", topic, card)
-    fingerprint = review_fingerprint(db, "review")
+    from tests.conftest import bind_passing_review_evidence
+    bind_passing_review_evidence(db, "review")
+    assets = {}
+    fingerprint = review_fingerprint(db, "review", assets=assets)
     put(db, "review-card", f"review:{card}", fingerprint)
     put(db, "review-media", "review", fingerprint)
+    put(db, "review-assets", "review", assets)
+    put(db, "review-card-assets", f"review:{card}", assets)
     put(db, "review-messages", "review", [cover_msg, cover_msg + 1, cover_msg + 2, card])
     put(db, "review-cover", "review", cover_msg)
     return directory
@@ -39,7 +44,10 @@ def _review(db, root, card=1744, cover_msg=1741):
 def _bot(db, monkeypatch):
     bot = TelegramApprovalBot(db=db, bot_token="123:offline", chat_id="555", approver_ids={"555"})
     calls = []
-    monkeypatch.setattr(bot, "_api", lambda method, **kw: calls.append((method, kw)) or {"message_id": 1760})
+    def api(method, **kwargs):
+        calls.append((method, kwargs))
+        return {"message_id": kwargs["data"].get("message_id", 1760)}
+    monkeypatch.setattr(bot, "_api", api)
     return bot, calls
 
 

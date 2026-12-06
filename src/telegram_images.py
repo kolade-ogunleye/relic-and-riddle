@@ -1,28 +1,77 @@
 """Topic-specific image ingestion; rights and human review remain mandatory."""
+import hashlib
 import io
+import json
 import logging
+import re
 from pathlib import Path
 from uuid import uuid4
 from urllib.parse import urlparse
 
 from PIL import Image, ImageOps
 
-from .credits import load_credits, save_credits, license_allowed, write_contact_sheet
+from .credits import (PHOTO_SIDECARS, PoolBusy, license_allowed, load_credits, pool_lock, save_credits, sheet_order,
+                      write_contact_sheet)
 from .publication_lock import exclusive
+from .telegram_commands import PHOTO_VERBS
 
 log = logging.getLogger(__name__)
 MAX_BYTES = 20 * 1024 * 1024
 
 
-def topic_for(db, ref):
-    topics = db.list_all_topics()
-    topic = topics[int(ref) - 1] if ref.isdigit() and 1 <= int(ref) <= len(topics) else db.get_topic_by_id(ref)
+def topic_ref(topic_id):
+    """A stable topic ID with room for the sheet digest in a 64-byte Telegram callback."""
+    if (re.fullmatch(r"[a-zA-Z0-9_-]{1,21}", topic_id)
+            and not topic_id.isdecimal() and topic_id.lower() not in PHOTO_VERBS):
+        return topic_id
+    return "~" + hashlib.sha256(topic_id.encode()).hexdigest()[:20]
+
+
+def topic_callback(action, topic_id, tail=""):
+    """A button's callback_data about one topic: the action, the topic's compact token and a tail (a sheet digest or
+    an Undo token). With topic_ref at most 21 characters, every such button fits Telegram's 64 bytes for any topic ID
+    (TG-G4 integration N1; tests/test_tg_g4_integ.py enumerates them over the shipped bank)."""
+    return f"{action}:{topic_ref(topic_id)}{tail}"
+
+
+def numbered_topic(topics, ref):
+    """Resolve the database insertion serial or a stable ID, returning the displayed serial and row. A typed number
+    is a row; "t:<bank ID>" names a bank ID explicitly, even a numeric one (TG-G4 review S1-1)."""
+    if ref.startswith("t:"):
+        return next(((n, t) for n, t in enumerate(topics, 1) if t["id"] == ref[2:]), (None, None))
+    if ref.isdecimal():
+        n = int(ref)
+        if not 1 <= n <= len(topics):
+            raise ValueError("Unknown topic number")
+        return n, topics[n - 1]
+    matches = [(n, t) for n, t in enumerate(topics, 1)
+               if ref == (topic_ref(t["id"]) if ref.startswith("~") else t["id"])]
+    if len(matches) > 1:
+        raise ValueError("Ambiguous topic ID")
+    return matches[0] if matches else (None, None)
+
+
+def topic_id_of(db, ref):
+    """The bank ID a button's topic token names (topic_ref, "t:<ID>" or the ID itself), so every callback that
+    carries a topic stays within Telegram's 64 bytes (TG-G4 integration N1). A token that names no topic is returned
+    unchanged, for the handler to refuse; one naming two topics raises ValueError."""
+    ref = ref.strip()
+    if ref.startswith(("~", "t:")):
+        _, topic = numbered_topic(db.list_all_topics(), ref)
+        return topic["id"] if topic else ref
+    return ref
+
+
+def topic_for(db, ref, check_producing=True):
+    serial, topic = numbered_topic(db.list_all_topics(), ref)
     if not topic or Path(topic["id"]).name != topic["id"] or topic["id"] in (".", ".."):
         raise ValueError("Unknown topic; use its number or ID from /queue")
+    if not check_producing:
+        return {**topic, "serial": serial}
     with db._conn() as conn:
         if conn.execute("SELECT 1 FROM runs WHERE topic_id=? AND status='producing'", (topic["id"],)).fetchone():
             raise ValueError("This topic has a producing run; inspect/finish it before changing images")
-    return topic
+    return {**topic, "serial": serial}
 
 
 def parse_caption(args):
@@ -51,7 +100,7 @@ def add_image(db, assets_dir, ref, rights, content, uploaded_by):
     with exclusive(db.db_path, "topic-images:" + topic["id"]) as acquired:
         if not acquired:
             raise ValueError("An image job is already running for this topic")
-        topic_for(db, topic["id"])
+        topic_for(db, topic_ref(topic["id"]))
         from .commons import kept_jpeg
         with Image.open(io.BytesIO(content)) as original:
             original.load()
@@ -60,19 +109,58 @@ def add_image(db, assets_dir, ref, rights, content, uploaded_by):
         directory = Path(assets_dir) / topic["id"]
         directory.mkdir(parents=True, exist_ok=True)
         name = "telegram_" + uuid4().hex + (".jpg" if kept is not None else ".png")
-        if kept is not None:
-            (directory / name).write_bytes(kept)
-        else:
-            image.save(directory / name, "PNG")   # decoded once (rotated, CMYK, not a JPEG): lossless (QF-13)
-        credits = load_credits(directory)
-        credits["reviewed"] = False
-        credits["images"].append({"file": name, "title": "Operator-supplied image", "artist": rights["author"],
-            "license": rights["licence"], "license_url": rights["licence_url"], "source_url": rights["source"],
-            "attribution_required": rights["licence"].upper().startswith("CC BY"), "uploaded_by": str(uploaded_by),
-            **({"own_work": True} if rights.get("own_work") else {})})
-        save_credits(directory, credits)
-        write_contact_sheet(directory, credits["images"])
+        lock = pool_lock(directory)   # the same writer lock as Drop, Undo, Keep and the background screening
+        try:
+            lock.__enter__()
+        except PoolBusy:   # nothing is written: no file is left without its record (TG-G3 review R6)
+            raise PoolBusy("A photo fetch or check for this topic is running (it can take a few minutes). "
+                           "Nothing was saved. Send the image again when it finishes.") from None
+        try:
+            if kept is not None:
+                (directory / name).write_bytes(kept)
+            else:
+                image.save(directory / name, "PNG")   # decoded once (rotated, CMYK, not a JPEG): lossless (QF-13)
+            credits = load_credits(directory)
+            credits["reviewed"] = False
+            credits["images"].append({"file": name, "title": "Operator-supplied image", "artist": rights["author"],
+                "license": rights["licence"], "license_url": rights["licence_url"], "source_url": rights["source"],
+                "attribution_required": rights["licence"].upper().startswith("CC BY"), "uploaded_by": str(uploaded_by),
+                **({"own_work": True} if rights.get("own_work") else {})})
+            save_credits(directory, credits)
+            write_contact_sheet(directory, credits["images"])
+        except BaseException:
+            if not any(r.get("file") == name for r in load_credits(directory, include_missing=True)["images"]):
+                (directory / name).unlink(missing_ok=True)
+            raise
+        finally:
+            lock.__exit__(None, None, None)
         return topic["id"]
+
+
+def canonical_ref(db, ref):
+    """The stable topic_ref for whatever a typed or tapped reference names, so one topic is one job however it was
+    asked for (TG-G4 review S2-2); the reference unchanged when it names no topic (the handler then says why)."""
+    try:
+        return topic_ref(topic_for(db, ref, check_producing=False)["id"])
+    except ValueError:
+        return ref
+
+
+def _image_queries():
+    from . import config
+    from .topic_store import read_queries
+    return read_queries(config.TOPICS_DIR / "image_queries.json")   # with this host's own (QF-111)
+
+
+FETCH_HOLD = "No curated photo search for this topic yet: upload your own photos."
+
+
+def fetch_hold(topic_id):
+    """Why Fetch cannot run for this topic ("" when it can): the screens and the fetch read the same searches."""
+    try:
+        return "" if _image_queries().get(topic_id) else FETCH_HOLD
+    except (OSError, ValueError) as exc:
+        return f"Photo searches unreadable ({exc}): upload your own photos."
 
 
 def fetch_images(db, assets_dir, ref):
@@ -80,14 +168,12 @@ def fetch_images(db, assets_dir, ref):
     with exclusive(db.db_path, "topic-images:" + topic["id"]) as acquired:
         if not acquired:
             raise ValueError("An image job is already running for this topic")
-        topic_for(db, topic["id"])
+        topic_for(db, topic_ref(topic["id"]))
         from . import config
         from scripts.fetch_commons_images import fetch_topic
-        from .topic_store import read_queries
-        specs = read_queries(config.TOPICS_DIR / "image_queries.json")   # with this host's own (QF-111)
-        spec = specs.get(topic["id"])
+        spec = _image_queries().get(topic["id"])
         if not spec:
-            raise ValueError("No curated image search for this topic yet; use /photos N upload to supply photos")
+            raise ValueError(FETCH_HOLD)
         count = fetch_topic(topic, spec, config.IMAGES_ALLOW_SHARE_ALIKE, assets_dir=Path(assets_dir))
         try:  # the new photos get their verdicts now, so the sheet you review shows them (2026-10-25)
             from .image_review import screen_unchecked
@@ -97,22 +183,25 @@ def fetch_images(db, assets_dir, ref):
         return topic["id"], count
 
 
-def review_digest(directory):
-    """Identity of the displayed image set, rights and storyboard, not just filenames."""
-    import hashlib
+def review_digest(directory, shown=None):
+    """Bind the topic and ordered tile identities to the file bytes, effective rights and storyboard."""
     directory = Path(directory).resolve()
-    digest = hashlib.sha256()
+    if shown is None:
+        shown = sheet_order(directory, load_credits(directory)["images"])
+    manifest = [directory.name, shown]
     from . import host_state
     records = {"credits.json", "storyboard.json"}
     names = sorted({p.name for p in directory.iterdir()} | {n for n in records if host_state.exists(directory / n)})
     for name in names:
         path = directory / name
-        if name in records or path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}:
+        if (name in records or name.endswith(PHOTO_SIDECARS)
+                or path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}):
             if path.name in {"contact_sheet.jpg", "contact_sheet.png"}:
                 continue
             if path.resolve().parent != directory:
                 raise ValueError("Image set contains a path outside its topic folder")
-            digest.update(path.name.encode())
             # the rights and storyboard records as this host has them (QF-111: data/host/'s copy when it has one)
-            digest.update(host_state.current(path).read_bytes() if name in records else path.read_bytes())
-    return digest.hexdigest()[:32]
+            source = host_state.current(path) if name in records else path
+            with source.open("rb") as stream:
+                manifest.append((name, hashlib.file_digest(stream, "sha256").hexdigest()))
+    return hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()[:32]

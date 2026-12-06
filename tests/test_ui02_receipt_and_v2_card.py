@@ -210,6 +210,7 @@ def test_post_now_names_only_what_will_be_attempted(db, monkeypatch, shorts, con
         monkeypatch.setattr(cls, "configured", lambda self, on=name in configured: on)
     topic = db.list_all_topics()[0]["id"]
     db.create_run("pn", topic)
+    db.update_run("pn", "scheduled")   # booked: a run that is not cannot be posted here unless postable (TG G1 F8)
     text, buttons = posting_view.confirm_post_now(db, "pn")
     assert f"The Reel goes out now {expected}" in text
     assert ("YouTube" in text) == ("YouTube Short" in expected)
@@ -264,6 +265,11 @@ def offline_bot(db, monkeypatch, fail=None):
         calls.append((method, kw))
         if method in (fail or ()):
             raise RuntimeError(f"Telegram {method} failed: HTTP 400 Bad Request")
+        if method == "sendMediaGroup":
+            size = len(json.loads(kw["data"]["media"]))
+            first = counter[0] + 1
+            counter[0] += size
+            return [{"message_id": mid} for mid in range(first, first + size)]
         if method.startswith("send"):
             counter[0] += 1
             return {"message_id": counter[0]}
@@ -431,12 +437,14 @@ def v2_review(db, tmp_path, monkeypatch, run_id="v2u"):
     db.update_run(run_id, "pending_approval", script_payload={"title": "T & U", "topic_id": topic, "caption": "c"},
                   master_video_path=d / "master.mp4", thumbnail_cover_path=d / "thumbnail_cover.jpg")
     db.record_approval(run_id, topic, 700)
+    from tests.conftest import bind_passing_review_evidence
+    bind_passing_review_evidence(db, run_id)
     fp = review_fingerprint(db, run_id)
     put(db, "review-card", f"{run_id}:700", fp)
     put(db, "review-media", run_id, fp)
     db.put_telegram_card(f"review:{run_id}", config.TELEGRAM_TOPICS["reviews"], 700, "review_pair",
                          {"video_mid": 700, "card_mid": 701, "run_id": run_id, "status": "waiting"})
-    return bot, calls, db.run_key(run_id)
+    return bot, calls, f"{db.run_key(run_id)}:{db.get_approval(run_id)['revision']:x}"
 
 
 def tap(data, mid=700, qid="q"):
@@ -508,9 +516,10 @@ def test_undo_rejection_never_reopens_a_regenerated_run(db, tmp_path, monkeypatc
 
 
 def test_undo_rejection_after_it_was_settled_is_refused(db, tmp_path, monkeypatch):
+    from tests.test_telegram_cards_v2 import v2_callback
     bot, calls, key = v2_review(db, tmp_path, monkeypatch)
     bot._handle_callback(tap(f"reject:{key}"))
-    assert bot._handle_callback(tap(f"rejres:{key}:pictures", qid="r")) == "rejected"
+    assert bot._handle_callback(tap(v2_callback(calls, "Pictures"), qid="r")) == "rejected"
     db.update_run("v2u", "rejected")                     # _settle_decision ran
     calls.clear()
     assert bot._handle_callback(tap(f"undorej:{key}", qid="u")) is None
@@ -520,12 +529,13 @@ def test_undo_rejection_after_it_was_settled_is_refused(db, tmp_path, monkeypatc
 
 def test_reject_reasons_are_improve_reasons_and_are_recorded(db, tmp_path, monkeypatch):
     from src import improve
+    from tests.test_telegram_cards_v2 import v2_callback
     bot, calls, key = v2_review(db, tmp_path, monkeypatch)
     assert bot._handle_callback(tap(f"reject:{key}")) == "reject_prompt"
     kb = json.loads(next(kw["data"]["reply_markup"] for m, kw in calls if m == "editMessageReplyMarkup"))
     chips = [b for row in kb["inline_keyboard"] for b in row if b["callback_data"].startswith("rejres:")]
     assert [(b["callback_data"].rsplit(":", 1)[1], b["text"]) for b in chips] == list(improve.REASONS.items())
-    assert bot._handle_callback(tap(f"rejres:{key}:pacing", qid="r")) == "rejected"
+    assert bot._handle_callback(tap(v2_callback(calls, "Pacing / length"), qid="r")) == "rejected"
     assert improve.operator_feedback(db, "v2u")["reason"] == "pacing"
     caption = next(kw["data"]["caption"] for m, kw in calls if m == "editMessageCaption")
     assert "reason: Pacing / length" in caption and "&amp;" not in caption
@@ -536,12 +546,17 @@ def test_reject_reasons_are_improve_reasons_and_are_recorded(db, tmp_path, monke
 
 
 def test_keep_it_offers_no_approve_on_a_blocked_version(db, tmp_path, monkeypatch):
+    from src import publishable
+    from tests.test_telegram_cards_v2 import v2_callback
     bot, calls, key = v2_review(db, tmp_path, monkeypatch)
-    monkeypatch.setattr(TelegramApprovalBot, "_v2_blocked", lambda self, run_id: True)
+    gate = {"status": "fail", "checks": [{"name": "duration", "status": "fail"}]}
+    (tmp_path / "v2u" / "release_report.json").write_text(json.dumps(gate), encoding="utf-8")
+    publishable.save_record(db, "v2u", publishable.load_record(db, "v2u"), release=gate)
     bot._handle_callback(tap(f"reject:{key}"))
-    assert bot._handle_callback(tap(f"keepit:{key}", qid="k")) == "kept"
+    assert bot._handle_callback(tap(v2_callback(calls, "← Keep it"), qid="k")) == "kept"
     kb = json.loads([kw["data"]["reply_markup"] for m, kw in calls if m == "editMessageReplyMarkup"][-1])
     assert not any(b["callback_data"].startswith("approve:") for row in kb["inline_keyboard"] for b in row)
+    assert not any(b["callback_data"].startswith("resend:") for row in kb["inline_keyboard"] for b in row)
 
 
 @pytest.mark.parametrize("action", ["keepit", "undoappr", "undorej"])
@@ -676,7 +691,7 @@ def test_the_approval_stamp_says_when_it_posts(db, tmp_path, monkeypatch):
 
 def test_v2_buttons_are_sentence_case():
     from src.telegram_bot import _v2_review_keyboard
-    labels = [b["text"] for row in _v2_review_keyboard("k", False)["inline_keyboard"] for b in row]
+    labels = [b["text"] for row in _v2_review_keyboard("k", False, 0)["inline_keyboard"] for b in row]
     assert labels[0] == "🚀 Approve & post"
 
 
@@ -687,6 +702,7 @@ def test_an_undo_after_the_review_window_closed_reopens_it_with_time_to_decide(d
     import time
 
     import main
+    from tests.test_telegram_cards_v2 import v2_callback
     monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 10)
     bot, calls, key = v2_review(db, tmp_path, monkeypatch)
     with db._conn() as conn:
@@ -700,7 +716,7 @@ def test_an_undo_after_the_review_window_closed_reopens_it_with_time_to_decide(d
     expires = db.get_approval("v2u")["expires_at"]
     assert expires >= time.time() + 600 - 5                       # at least REVIEW_UNDO_MINUTES to decide again
     assert re.fullmatch(r"Approval undone\. The review is open until [0-9]{2}:[0-9]{2} \S+\.", answers(calls)[0])
-    assert bot._handle_callback(tap(f"approve:{key}", qid="a2")) == "approved"   # the restored Approve decides
+    assert bot._handle_callback(tap(v2_callback(calls, "🚀 Approve & post"), qid="a2")) == "approved"
     decided = datetime.fromisoformat(db.get_approval("v2u")["decision_timestamp"]).timestamp()
     clock = [decided]
     monkeypatch.setattr(main, "_undo_clock", lambda: clock[0])
@@ -737,7 +753,7 @@ def test_the_wait_follows_the_time_an_undo_gave_back(db, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("undo", [10, 20])
-def test_an_approval_in_the_last_minute_of_the_window_keeps_its_slot(db, tmp_path, monkeypatch, undo):
+def test_an_approval_in_the_last_minute_of_the_window_keeps_its_slot(db, delivered_review, monkeypatch, undo):
     """Review 2: the slot was picked at the claim, REVIEW_UNDO_MINUTES after the tap and after the run-folder backup,
     so an approval in the card's last minutes (it closes 20 min before the slot; a booking needs LEAD) took the next
     free day. It is picked from the decision's time now, whatever the wait and the backup take."""
@@ -748,13 +764,9 @@ def test_an_approval_in_the_last_minute_of_the_window_keeps_its_slot(db, tmp_pat
     monkeypatch.setattr(config, "BACKUP_ENABLED", True, raising=False)
     monkeypatch.setattr(release, "require_release", lambda run, dry_run=False: None)
     topic = db.list_all_topics()[0]["id"]
-    run_dir = tmp_path / "slot_run"
-    run_dir.mkdir()
-    (run_dir / "master.mp4").write_bytes(b"x")
     db.create_run("slot_run", topic)
-    db.update_run("slot_run", "pending_approval", master_video_path=run_dir / "master.mp4",
-                  script_payload={"title": "T", "topic_id": topic, "caption": "c"})
-    db.record_approval("slot_run", topic, 900)
+    db.update_run("slot_run", "pending_approval", script_payload={"title": "T", "topic_id": topic, "caption": "c"})
+    delivered_review("slot_run", 900)
     slot = post_schedule.next_reel_slot(datetime(2026, 11, 20, 12, 0, tzinfo=UTC), set())
     decided = slot - timedelta(minutes=21)                       # the window's final minute (it closes at slot - 20)
     assert post_schedule.next_reel_slot(decided, set()) == slot

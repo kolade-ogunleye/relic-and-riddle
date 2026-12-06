@@ -41,7 +41,9 @@ from src.commons import (  # noqa: E402
     find_categories,
     search,
 )
-from src.credits import license_allowed, load_credits, normalize, save_credits, write_contact_sheet  # noqa: E402
+from src.credits import (  # noqa: E402
+    POOL_BUSY_EXIT, PoolBusy, license_allowed, load_credits, normalize, pool_lock, save_credits, write_contact_sheet,
+)
 from src.db import PipelineDatabase  # noqa: E402
 from src.museum_sources import openverse_search as search_openverse  # noqa: E402
 
@@ -65,7 +67,10 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     videos should not need one. Returns the topic's image count."""
     count = _fetch_pass(topic, spec, False, target_images, assets_dir)
     if allow_sa and count < target_images:
-        count = _fetch_pass(topic, spec, True, target_images, assets_dir)
+        try:
+            count = _fetch_pass(topic, spec, True, target_images, assets_dir)
+        except PoolBusy:   # the first pass searched: a made search, never reported as one the busy pool stopped
+            print(f"  {topic['id']}: the CC BY-SA pass was skipped, the photo set was busy")
     return count
 
 
@@ -75,6 +80,15 @@ def _fetch_pass(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
     checkpoint()
     topic_dir = (assets_dir or ASSETS_DIR) / topic["id"]  # resolved per call, never frozen at import
     topic_dir.mkdir(parents=True, exist_ok=True)
+    # The whole pass is one writer of the pool's record (src/credits.py pool_lock): it reads the record once and
+    # saves it as it goes, so a Drop, Undo, Keep or Approve made meanwhile was saved over (TG-G3 review). An edit
+    # tapped during a fetch is refused with what is happening; the fetch waits for an edit in progress.
+    with pool_lock(topic_dir, wait=120):
+        return _fetch_pass_locked(topic, spec, allow_sa, target_images, topic_dir, checkpoint)
+
+
+def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: int, topic_dir: Path,
+                       checkpoint) -> int:
     credits = load_credits(topic_dir)
     images = credits["images"]
     essential_titles = spec.get("essential_images") or {}
@@ -338,7 +352,7 @@ def main() -> int:
         print("Unknown topic")
         return 1
 
-    short = []
+    short, busy = [], []
     for t in topics:
         spec = specs.get(t["id"])
         if not spec:
@@ -351,11 +365,17 @@ def main() -> int:
         except requests.RequestException as e:
             print(f"  {t['id']}: Commons request failed: {e}")
             short.append(t["id"])
+        except PoolBusy as e:   # another writer held the pool: no search was made (exit POOL_BUSY_EXIT)
+            print(f"  {t['id']}: not searched: {e}")
+            busy.append(t["id"])
         except ValueError as e:  # a held topic (no verified subject) must not stop the topics after it
             print(f"  {t['id']}: held: {e}")
             short.append(t["id"])
     print(f"Done. Short of images ({len(short)}): {', '.join(short) or 'none'}")
     print("Review each contact_sheet.jpg, delete wrong images, then: python main.py assets approve <topic_id>")
+    if busy:
+        print(f"Not searched, the photo set was busy ({len(busy)}): {', '.join(busy)}")
+        return POOL_BUSY_EXIT
     return 0 if not short else 2
 
 

@@ -20,6 +20,7 @@ Topic-agnostic: the hashtag candidates come from the topic's own record (its has
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from collections.abc import Iterable
@@ -272,6 +273,15 @@ def carousel_copy(payload: dict[str, Any], final: list[str], run_dir: Path | Non
     return out
 
 
+def _review_carousel(payload: dict[str, Any], final: list[str], run_dir: Path | None) -> tuple[dict[str, str], bool]:
+    """The carousel text this run will post and whether the slides are drawn at its slot."""
+    from .carousel_lazy import planned
+    slides = run_dir is not None and any((Path(run_dir) / "carousel").glob("carousel_slide_*.jpg"))
+    at_slot = run_dir is not None and not slides and planned(run_dir)
+    copy = carousel_copy(payload, final, run_dir) if slides or at_slot or payload.get("carousel_caption") else {}
+    return copy, at_slot
+
+
 POSTINGS = ("slot", "now", "dry_run")   # what Approve does: books a slot, posts at once, or simulates (posts nothing)
 
 
@@ -286,22 +296,24 @@ def schedule(db: Any, now: datetime | None = None, window_seconds: int | None = 
     now = now or datetime.now(UTC)
     posting = posting if posting in POSTINGS else "now"
     slot, hold = None, ""
+    note = ""
     if posting == "slot" and config.POST_SCHEDULING:
+        booked = db.list_scheduled_posts(("pending",))
+        taken = post_schedule.booked_reel_days(booked)   # an unreadable Reel holds only itself (Q3): a note, not a hold
+        note = post_schedule.unreadable_note(booked)
         try:
-            taken = {datetime.fromisoformat(p["due_at"]).astimezone(post_schedule.tz()).date()
-                     for p in db.list_scheduled_posts(("pending",)) if p.get("kind") == "reel" and p.get("due_at")}
             slot = (next_safe_slot(db, topic_id, now, taken, run_id=run_id) if hasattr(db, "topic_problem")
                     else post_schedule.next_reel_slot(now, taken)).isoformat()
         except SensitiveSpacingError as exc:   # no day is safe yet: the card says so, never "posted at once"
             hold = str(exc)
-        except (KeyError, ValueError, TypeError, AttributeError):  # a schedule misconfiguration never costs the card
+        except (KeyError, ValueError, TypeError, AttributeError):  # a misconfigured schedule never costs the card
             slot = None
     elif posting == "now" and topic_id and hasattr(db, "topic_problem"):
         hold = db.topic_problem(topic_id, now, run_id=run_id, spacing_only=True)
     seconds = window_seconds if window_seconds is not None else config.APPROVAL_TIMEOUT_SECONDS
     return {"posting": "slot" if slot or (hold and posting == "slot") else ("now" if posting == "slot" else posting),
             "slot": slot, "closes": (now + timedelta(seconds=int(seconds))).isoformat(),
-            **({"scheduling_hold": hold} if hold else {})}
+            **({"scheduling_hold": hold} if hold else {}), **({"booking_note": note} if note else {})}
 
 
 def photo_posts(run_dir: Path | None) -> list[Path]:
@@ -333,17 +345,15 @@ def card_record(payload: dict[str, Any], db: Any, run_dir: Path | None = None,
     documentary = is_documentary(payload)
     photos = [] if documentary else photo_posts(run_dir)
     copy = card_copy(meta, youtube=documentary)
-    slides = run_dir is not None and any((Path(run_dir) / "carousel").glob("carousel_slide_*.jpg"))
-    from .carousel_lazy import no_real_photo, planned
-    at_slot = run_dir is not None and not slides and planned(run_dir)   # drawn when it takes its slot (QF-81)
+    carousel, at_slot = ({}, False) if documentary else _review_carousel(payload, final, run_dir)
+    copy.update(carousel)
+    from .carousel_lazy import no_real_photo
     # QF-65c: a plan with no real photo to draw on (its every picture AI-made) is held when Approve books it
     # (PipelineCoordinator._book_followers): the card says so instead of promising slides
-    held = no_real_photo(run_dir) if at_slot and not documentary else None
-    if not documentary and (slides or at_slot or payload.get("carousel_caption")):  # a run with a carousel to post
-        copy.update(carousel_copy(payload, final, run_dir))
+    held = no_real_photo(run_dir) if at_slot else None
     return {"copy": copy, "hashtags": final, "dropped": dropped, "candidates": candidates,
             "documentary": documentary, "shorts": bool(config.YOUTUBE_SHORTS),
-            **({"carousel_at_slot": True} if at_slot and not documentary else {}),
+            **({"carousel_at_slot": True} if at_slot else {}),
             **({"carousel_held": held} if held else {}),
             "carousel_own": bool((payload.get("carousel_caption") or "").strip()),
             "ai_label": label, "ai_label_photos": ai_label.assess_photos(photos) if photos else None,
@@ -353,22 +363,114 @@ def card_record(payload: dict[str, Any], db: Any, run_dir: Path | None = None,
                        run_id=run_id or payload.get("run_id") or "")}
 
 
-def save_record(db: Any, run_id: str, record: dict[str, Any]) -> None:
+def save_record(db: Any, run_id: str, record: dict[str, Any], *, release=None, conn=None) -> None:
+    from .checkpoints import fingerprint
     from .telegram_state import put
-    put(db, REVIEW_COPY, run_id, record)
+    posted = {k: v for k, v in record.items() if k not in ("copy_digest", "release_digest")}
+    put(db, REVIEW_COPY, run_id, {**posted, "copy_digest": fingerprint(posted),
+                                  "release_digest": fingerprint(release) if release else None}, conn=conn)
+
+
+LEGACY_COPY_MIGRATION = "migration:review-copy-digest"   # settings key: when the one-time stamping below ran
+
+
+def stamp_legacy_review_copies(db: Any) -> dict[str, list[str]]:
+    """One-time migration (TG G1 F2): posting copies recorded before save_record stamped their digest. A run approved
+    on such a card is stamped only where the record proves its copy is the one approved: the card the run was approved
+    on still matches every file and the payload on disk (the card's fingerprint binds the payload the copy was made
+    from), and the copy recomputed from that payload is the stored copy word for word (checked_review_copy). Any
+    other is left as it is, and publication_problem holds it with the true reason (telegram_state.LEGACY_APPROVAL).
+    Returns {"stamped": [...], "held": [...]}; runs once per database (the settings key records it)."""
+    from .telegram_state import approved_card_problem, get
+    out: dict[str, list[str]] = {"stamped": [], "held": []}
+    if not hasattr(db, "_conn") or db.get_setting(LEGACY_COPY_MIGRATION):
+        return out
+    try:
+        with db._conn() as conn:
+            keys = [r[0] for r in conn.execute("SELECT key FROM telegram_transport WHERE namespace=?", (REVIEW_COPY,))]
+    except sqlite3.OperationalError:   # no transport table: no card was ever sent
+        keys = []
+    for run_id in keys:
+        try:
+            record = get(db, REVIEW_COPY, run_id)
+        except ValueError:
+            continue
+        approval = db.get_approval(run_id) or {}
+        if (not isinstance(record, dict) or "copy_digest" in record or record.get("error")
+                or not isinstance(record.get("copy"), dict) or approval.get("decision") != "approved"
+                or approval.get("telegram_message_id") is None):
+            continue
+        run = db.get_run(run_id) or {}
+        proven = (approved_card_problem(db, run_id, approval) is None
+                  and not checked_review_copy(db, run, record).get("error"))
+        if proven:
+            save_record(db, run_id, record)   # release_digest None: the gate report at delivery cannot be proven
+            out["stamped"].append(run_id)
+        else:
+            out["held"].append(run_id)
+    db.set_setting(LEGACY_COPY_MIGRATION, json.dumps({"at": datetime.now(UTC).isoformat(), **out}))
+    return out
 
 
 def load_record(db: Any, run_id: str) -> dict[str, Any] | None:
-    """The card's record, or None when no card was sent for the run (the command line, no Telegram)."""
+    """The card's record, or None when no card was sent for the run (the command line, no Telegram). A run that was
+    reviewed in Telegram always has one to be checked against: when it is gone or unreadable, this raises, so a
+    missing record is never read as "no card, nothing to match" (TG G1 review)."""
     if not hasattr(db, "_conn"):
         return None
-    from .telegram_state import get
+    from .telegram_state import get, reviewed_in_telegram
     try:
-        return get(db, REVIEW_COPY, run_id)
+        record = get(db, REVIEW_COPY, run_id)
     except sqlite3.OperationalError as e:  # no transport table: this database never sent a card
         if "no such table" in str(e):
             return None
         raise
+    except ValueError:
+        record = "unreadable"
+    if record is None and not reviewed_in_telegram(db, run_id):
+        return None
+    if not isinstance(record, dict):
+        raise ValueError("Not posted: the posting copy the review card showed is no longer recorded, so the post "
+                         "cannot be checked against it.")
+    return record
+
+
+def shown_record(db: Any, run_id: str) -> dict[str, Any]:
+    """The card's record for display and timers (Undo, the posting line): {} when there is none or it cannot be read.
+    It never authorizes anything; a post is checked with load_record."""
+    try:
+        record = load_record(db, run_id)
+    except (ValueError, sqlite3.Error):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def checked_review_copy(db, run: dict, record: dict | None) -> dict:
+    """Check the saved card against the current platform strings before offering or accepting approval."""
+    if not isinstance(record, dict):
+        return {"error": "The posting copy is unavailable."}
+    if record.get("error"):
+        return {"error": str(record["error"])}
+    if not isinstance(record.get("copy"), dict) or record.get("posting") not in POSTINGS:
+        return {"error": "The saved posting copy is incomplete."}
+    payload = run.get("script_payload") or {}
+    try:
+        mode = db.get_setting("run_mode:" + run["run_id"]) if run.get("run_id") else None
+        if mode in ("live", "dry_run") and (record["posting"] == "dry_run") != (mode == "dry_run"):
+            return {"error": "The posting mode changed. Resend this review to see what approval does."}
+        topic = topic_for(db, payload.get("topic_id") or run.get("topic_id"))
+        meta = envelope_metadata(payload, topic, ai_label=record.get("ai_label"))
+        youtube = is_documentary(payload)
+        check_envelope(meta, record, youtube)
+        if not youtube:
+            root = Path(run["master_video_path"]).parent if run.get("master_video_path") else None
+            carousel, _ = _review_carousel(payload, meta["hashtags"], root)
+            shown = {k: v for k, v in record["copy"].items() if k.startswith(("carousel.", "alt."))}
+            if shown != carousel:
+                return {"error": "The saved carousel text differs from the current post. Resend this review."}
+    except (AttributeError, KeyError, TypeError, ValueError, OSError) as exc:
+        return {"error": str(exc) or "The posting copy could not be verified."}
+    return record
 
 
 def carousel_post_base(payload: dict[str, Any], db: Any, run_id: str, topic_id: str = "") -> tuple[str, list[str]]:
@@ -380,10 +482,7 @@ def carousel_post_base(payload: dict[str, Any], db: Any, run_id: str, topic_id: 
     base = carousel_base(payload, final)
     record = load_record(db, run_id)
     if record is not None:
-        shown = record.get("copy") or {}
-        for label, text in carousel_captions(base).items():
-            if shown.get(label) != text:
-                raise ValueError(f"Not posted: the {label} to be posted is not what the review card showed.")
+        _check_shown_copy(record, carousel_captions(base))
     return base, final
 
 
@@ -393,12 +492,18 @@ def check_envelope(metadata: dict[str, Any], record: dict[str, Any] | None, yout
     outside = sorted(set(metadata) - set(ENVELOPE_FIELDS) - set(RECORDED_ONLY))
     if outside:
         raise ValueError(f"Not posted: {', '.join(outside)} is not a publishable field (not on the review card).")
-    if record is None:
-        return
+    if record is not None:
+        expected = card_copy(metadata, youtube=youtube)
+        if youtube:   # the documentary's upload carries no hashtags (publisher.youtube_fields)
+            expected.pop("hashtags")
+        _check_shown_copy(record, expected)
+
+
+def _check_shown_copy(record: dict, expected: dict[str, str]) -> None:
+    if record.get("error"):
+        raise ValueError(f"Not posted: {record['error']}")
     shown = record.get("copy") or {}
-    for label, text in card_copy(metadata, youtube=youtube).items():
-        if youtube and label == "hashtags":   # the documentary's upload carries no hashtags (publisher.youtube_fields)
-            continue
+    for label, text in expected.items():
         if shown.get(label) != text:
-            raise ValueError(f"Not posted: the {label} to be posted is not what the review card showed; "
-                             "resend the card and review it again.")
+            raise ValueError(f"Not posted: the {label} to be posted is not what the review card showed, "
+                             "so it is not posted.")

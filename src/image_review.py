@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import commons, free_llm, host_state, photo_pool, photo_quality, prompt_fence
 from .config import MIN_SCENE_IMAGES
-from .credits import load_credits, save_credits
+from .credits import PHOTO_RECORD_ERRORS, PoolBusy, load_credits, photo_identity, pool_lock, save_credits
 from .llm import LLMError, image_block, verdict_reason
 
 log = logging.getLogger(__name__)
@@ -160,12 +160,13 @@ def tier(img: Dict[str, Any]) -> str:
     from .image_rights import rights_held
     if rights_held(img):
         return "weak"
-    if img.get("operator_keep"):
+    if img.get("operator_keep") is True:
         return "kept"
-    v = img.get("vision_review") or {}
-    if "shows_topic" not in v:
+    v = img.get("vision_review")
+    if not isinstance(v, dict) or "shows_topic" not in v:
         return "unchecked"
-    if not (v.get("usable") and v.get("safe")) or v.get("duplicate_of"):
+    # Only a real true clears a photo: a damaged "false" is never read by its truthiness (credits.record_problem).
+    if v.get("usable") is not True or v.get("safe") is not True or v.get("duplicate_of") is not None:
         return "weak"
     return {"yes": "topic", "partly": "context"}.get(v.get("shows_topic"), "weak")
 
@@ -237,9 +238,10 @@ def readiness(images: List[Dict[str, Any]], reviewed: bool = True, need: int = M
     for im in images:
         counts[tier(im)] += 1
     usable = len(usable_photos(images, context_max))
-    ready = bool(reviewed) and usable >= need
+    reviewed = reviewed is True   # an approval is a real true, never a damaged value's truthiness
+    ready = reviewed and usable >= need
     return {**counts, "usable": usable, "need": need, "context_max": context_max, "short": max(0, need - usable),
-            "ready": ready, "pending": bool(reviewed) and not ready and usable + counts["unchecked"] >= need}
+            "ready": ready, "pending": reviewed and not ready and usable + counts["unchecked"] >= need}
 
 
 def video_ready(images: List[Dict[str, Any]], reviewed: bool = True) -> bool:
@@ -287,27 +289,49 @@ def only_strong(paths: List[Path], stems: Optional[set]) -> List[Path]:
 def screen_unchecked(topic: Dict[str, Any], topic_dir: Path) -> int:
     """Gives every photo without a vision verdict one, whatever was decided about the set: photos added after
     an approval were never looked at (production 2026-10-25). Only those photos are sent; nothing is dropped
-    and the approval is not changed (the tier decides use). Returns how many were screened."""
+    and the approval is not changed (the tier decides use). Returns how many were screened.
+    The model is asked outside the pool's lock; its verdicts are applied under it (credits.pool_lock) to the record as
+    it is then, and only to a photo still in the set with the bytes that were screened: a Drop, Undo or Keep made
+    meanwhile stands (TG-G3 review: a screening saved a dropped photo's row back and its Undo was lost)."""
     credits = load_credits(topic_dir)
     pending = [im for im in credits.get("images", []) if tier(im) == "unchecked"]
     if not pending:
         return 0
+    seen = {(f, digest) for f, digest, _ in photo_identity(topic_dir, pending)}
     by_index = _verdicts(topic, topic_dir, pending)
     if by_index is None:
         log.warning("Photos of %s not screened: no vision model answered; they stay unused.", topic["id"])
         return 0
-    for i, img in enumerate(pending, 1):
-        v = by_index.get(i)
-        img["vision_review"] = (v.model_dump() if v else {"reason": "no verdict returned"}) | {"kept": tier({"vision_review": v.model_dump()}) in ("topic", "context") if v else False}
-    save_credits(topic_dir, credits)
-    try:  # the sheet's numbers follow the tiers: redrawn, so /photos drop and keep N mean the photo shown as N
-        from .credits import write_contact_sheet
-        write_contact_sheet(topic_dir, credits["images"])
-    except Exception as e:
-        log.debug("Contact sheet of %s not redrawn: %s", topic["id"], e)
-    log.info("Screened %d new photo(s) of %s: %s.", len(pending), topic["id"],
-             ", ".join(f"{im['file']}={tier(im)}" for im in pending))
-    return len(pending)
+    try:
+        return _apply_screening(topic, topic_dir, pending, seen, by_index)
+    except PoolBusy:   # a fetch holds the set: these photos stay unchecked and are screened next time
+        log.info("Photos of %s not screened now: the set is being changed.", topic["id"])
+        return 0
+
+
+def _apply_screening(topic, topic_dir, pending, seen, by_index) -> int:
+    with pool_lock(topic_dir, wait=60):
+        current = load_credits(topic_dir, include_missing=True)   # offline rows are written back as they are
+        rows = {row.get("file"): row for row in current["images"]}
+        screened = []
+        for i, img in enumerate(pending, 1):
+            row = rows.get(img["file"])
+            if row is None or tier(row) != "unchecked" or photo_identity(topic_dir, [row])[0][:2] not in seen:
+                continue   # dropped, changed or screened meanwhile
+            v = by_index.get(i)
+            row["vision_review"] = (v.model_dump() if v else {"reason": "no verdict returned"}) | {"kept": tier({"vision_review": v.model_dump()}) in ("topic", "context") if v else False}
+            screened.append(row)
+        if not screened:
+            return 0
+        save_credits(topic_dir, current)
+        try:  # the sheet's numbers follow the tiers: redrawn, so /photos drop and keep N mean the photo shown as N
+            from .credits import write_contact_sheet
+            write_contact_sheet(topic_dir, load_credits(topic_dir)["images"])
+        except Exception as e:
+            log.debug("Contact sheet of %s not redrawn: %s", topic["id"], e)
+    log.info("Screened %d new photo(s) of %s: %s.", len(screened), topic["id"],
+             ", ".join(f"{im['file']}={tier(im)}" for im in screened))
+    return len(screened)
 
 
 def legacy_fingerprint(images: list[dict[str, Any]]) -> str:
@@ -334,7 +358,10 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
     (files stay on disk) and approves the pool on merit. Returns a summary. A pool unchanged since its
     last review (no photo added or removed) is not sent again unless forced: the verdict would repeat,
     and each review spends free vision quota on every photo."""
-    credits = load_credits(topic_dir)
+    try:
+        credits = load_credits(topic_dir)
+    except PHOTO_RECORD_ERRORS as exc:   # a damaged record: said, and no vision quota spent on it (TG-G4 N3b)
+        return {"topic": topic["id"], "status": f"photo credits unreadable ({exc})", "kept": 0}
     if _human_decided(credits):
         return {"topic": topic["id"], "status": "operator decision stands", "kept": len(credits["images"])}
     photo_pool.refresh(topic_dir, credits["images"])
@@ -349,12 +376,18 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
     images = credits["images"]
     if not images:
         return {"topic": topic["id"], "status": "no photos", "kept": 0}
+    reviewed_set = photo_identity(topic_dir, images)
     by_index = _verdicts(topic, topic_dir, images, cross_batch=False)
+    changed = {"topic": topic["id"], "status": "photo set changed during the review; not applied", "kept": 0}
     if by_index is None:
         log.warning("Photo review for %s could not run; pool stays unapproved.", topic["id"])
         if apply:
-            credits.update(reviewed=False, review_note="Photo review incomplete or unavailable; all photos retained for review")
-            save_credits(topic_dir, credits)
+            with pool_lock(topic_dir):
+                current = load_credits(topic_dir, include_missing=True)
+                if _human_decided(current):
+                    return {"topic": topic["id"], "status": "operator decision stands", "kept": len(images)}
+                current.update(reviewed=False, review_note="Photo review incomplete or unavailable; all photos retained for review")
+                save_credits(topic_dir, current)
         return {"topic": topic["id"], "status": "review unavailable", "kept": 0}
     kept, dropped = [], []
     for i, img in enumerate(images, 1):
@@ -382,16 +415,35 @@ def review_pool(topic: Dict[str, Any], topic_dir: Path, apply: bool = True, forc
                "readiness": usable_note,
                "diversity": diversity,
                "dropped": [(d["file"], d["vision_review"].get("reason", "")) for d in dropped]}
-    if apply:
-        credits.update(images=kept, reviewed=approved, reviewed_by="vision" if approved else None,
-                       pool_diversity=diversity,
-                       diversity_reserve=credits.get("diversity_reserve", []) + reserve,
-                       review_fingerprint=pool_fingerprint(kept),
-                       review_note=(f"Vision review {datetime.now(timezone.utc):%Y-%m-%d}: kept {len(kept)} of "
-                                    f"{len(images)} ({usable_note})"
-                                    + ("" if approved else "; held: " + "; ".join(
-                                        diversity["holds"] + ([] if video_ready(kept) else [f"fewer than {MIN_SCENE_IMAGES} usable for the video"])))
-                                    + ("; diversity notice: " + "; ".join(notices) if notices else "")),
-                       rejected_by_review=credits.get("rejected_by_review", []) + dropped)
-        save_credits(topic_dir, credits)
+    if not apply:
+        return summary
+    # Applied under the pool's lock (credits.pool_lock) only to the set that was reviewed: a Drop, Undo, Keep or
+    # approval made while the model was asked stands, and this review is not applied (TG-G3 review). A row whose
+    # file is not on this host is written back as it was.
+    def apply_review() -> bool:
+        with pool_lock(topic_dir, wait=60):
+            current = load_credits(topic_dir, include_missing=True)
+            present = load_credits(topic_dir)["images"]
+            if _human_decided(current) or photo_identity(topic_dir, present) != reviewed_set:
+                return False
+            offline = [row for row in current["images"] if row not in present]
+            current.update(images=kept + offline, reviewed=approved, reviewed_by="vision" if approved else None,
+                           pool_diversity=diversity,
+                           diversity_reserve=current.get("diversity_reserve", []) + reserve,
+                           review_fingerprint=pool_fingerprint(kept),
+                           review_note=(f"Vision review {datetime.now(timezone.utc):%Y-%m-%d}: kept {len(kept)} of "
+                                        f"{len(images)} ({usable_note})"
+                                        + ("" if approved else "; held: " + "; ".join(
+                                            diversity["holds"] + ([] if video_ready(kept) else [f"fewer than {MIN_SCENE_IMAGES} usable for the video"])))
+                                        + ("; diversity notice: " + "; ".join(notices) if notices else "")),
+                           rejected_by_review=current.get("rejected_by_review", []) + dropped)
+            save_credits(topic_dir, current)
+            return True
+
+    try:
+        applied = apply_review()
+    except PoolBusy:   # a fetch holds the set: reviewed again next time
+        applied = False
+    if not applied:
+        return changed
     return summary

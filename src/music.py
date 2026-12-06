@@ -25,19 +25,23 @@ own copy of the library (src/host_state.py, data/host/data/music/library.json), 
 
 import json
 import logging
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
+from uuid import uuid4
 
 import requests
 from pydantic import BaseModel
 
 from .config import DATA_DIR, ELEVENLABS_API_KEY, LIGHT_TASK_MODELS, MUSIC_PREFER, is_configured
 from .llm import LLMError, task as llm_task
+from .publication_lock import publication_lock
 
 log = logging.getLogger(__name__)
 
 MUSIC_DIR = DATA_DIR / "music"
 LIBRARY = MUSIC_DIR / "library.json"
+REMOVE_UNDO_MINUTES = 10
 MOODS = ("mysterious", "epic", "melancholic", "tense")
 
 MOOD_PROMPTS = {
@@ -258,7 +262,6 @@ def save_library(tracks: List[Dict[str, Any]]) -> None:
 
 def register_download(track, content):
     """Merge a download without replacing intervening operator decisions."""
-    from .publication_lock import publication_lock
     from .source_policy import refuse_blocked
     refuse_blocked(track)   # an excluded source (BBC Sound Effects/RemArc, ...) never enters the library (QF-126)
     if generated_music(track):
@@ -267,16 +270,27 @@ def register_download(track, content):
         raise ValueError("Not accepted: generated music is made per video and is never stored as a library track.")
     with publication_lock(LIBRARY, "music-library"):
         tracks = load_library(available_only=False)
-        if any(t.get("source_url") == track["source_url"] for t in tracks):
+        # Reserve a removed track's place until its Undo expires.
+        removed = (json.loads(r.read_text(encoding="utf-8"))["track"] for r in _removals())
+        if any(_same_track(t, track) for t in tracks) or any(_same_track(t, track) for t in removed):
             return False
-        path = MUSIC_DIR / track["file"]
-        if MUSIC_DIR.resolve() not in path.resolve().parents:
-            raise ValueError("Invalid music destination")
+        path = _track_path(track)
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("xb") as stream:
-            stream.write(content)
-        tracks.append(track)
-        save_library(tracks)
+            try:
+                stream.write(content)
+            except BaseException:
+                stream.close()
+                path.unlink(missing_ok=True)
+                raise
+        tracks.append(dict(track, review_key=uuid4().hex[:24]))
+        try:
+            save_library(tracks)
+        except BaseException:
+            # The audio and its row are admitted together: the file this call created goes, so a retry of the same
+            # download is admitted (TG-G3 review: a failed library write left the file, and every retry failed).
+            path.unlink(missing_ok=True)
+            raise
         return True
 
 
@@ -617,41 +631,178 @@ def music_for(payload: Dict[str, Any], seconds: float, work_dir: Path, voice_quo
 
 # ------------------------------------------------------------------ review
 def track_key(track: Dict[str, Any]) -> str:
-    """Short stable key for Telegram buttons: the 8-character id at the end of the file name."""
+    """A review key belongs to one admission to the library. Old rows have path-derived keys."""
     import hashlib
-    return hashlib.sha256(track["file"].encode("utf-8")).hexdigest()[:24]
+    return track.get("review_key") or hashlib.sha256(track["file"].encode("utf-8")).hexdigest()[:24]
 
 
 def pending_tracks() -> List[Dict[str, Any]]:
     return [t for t in load_library() if not t.get("reviewed")]
 
 
-def _find(key: str) -> Dict[str, Any]:
-    for t in load_library():
-        if track_key(t) == key:
-            return t
-    raise ValueError("That track is no longer in the library.")
+def review_queue() -> list[dict[str, Any]]:
+    """The tracks waiting for review, each with its own persisted review key: a row from before review keys gets
+    one here, under the library lock, before its card is shown (TG-G3 review: two rows with the same file had one
+    path-derived key, and Keep on the second card approved the first)."""
+    if not any(not t.get("reviewed") and not t.get("review_key") for t in load_library()):
+        return pending_tracks()
+    with publication_lock(LIBRARY, "music-library", wait=3):
+        tracks = load_library(available_only=False)
+        for track in tracks:
+            if not track.get("reviewed") and not track.get("review_key"):
+                track["review_key"] = uuid4().hex[:24]
+        save_library(tracks)
+    return pending_tracks()
+
+
+def card_digest(track: dict[str, Any]) -> str:
+    """What a review card shows and plays: the audio's bytes and the rights and facts on the card. A decision names
+    it, and is refused when the track differs now (TG-G3 review: Keep approved a different file put at the same
+    path, and a file that was gone)."""
+    import hashlib
+    from .credits import sha256_file
+    audio = sha256_file(_track_path(track))
+    if not audio:
+        return ""
+    shown = [audio, track.get("title"), track.get("creator"), license_name(track), track.get("source_url"),
+             track.get("mood"), track.get("duration_ms"), content_id_status(track)["content_id_safe"]]
+    return hashlib.sha256(json.dumps(shown, sort_keys=True, default=str).encode()).hexdigest()[:12]
+
+
+def decision_key(track: dict[str, Any]) -> str:
+    """The Keep and Remove buttons' key: the admission's review key and the card's digest (under 64 bytes)."""
+    return f"{track_key(track)}.{card_digest(track)}"
+
+
+def _track_path(track: dict) -> Path:
+    path = MUSIC_DIR / track["file"]
+    if MUSIC_DIR.resolve() not in path.resolve().parents:
+        raise ValueError("Invalid music destination")
+    return path
+
+
+def _same_track(left: dict, right: dict) -> bool:
+    return ((MUSIC_DIR / left["file"]).resolve() == (MUSIC_DIR / right["file"]).resolve() or
+            bool(right.get("source_url") and left.get("source_url") == right["source_url"]))
+
+
+def _removals() -> list[Path]:
+    """Live Undo receipts, newest first. Call under the library lock to prune expired audio."""
+    live = []
+    for receipt in (MUSIC_DIR / ".removed").glob("*.json"):
+        deadline, _, _ = receipt.stem.partition("-")
+        if not deadline.isdecimal():
+            continue
+        if int(deadline) <= time.time() * 1000:
+            receipt.with_suffix(".audio").unlink(missing_ok=True)
+            receipt.unlink(missing_ok=True)
+        else:
+            live.append(receipt)
+    return sorted(live, key=lambda r: r.stat().st_mtime_ns, reverse=True)
+
+
+def latest_track_removal() -> tuple[str, str] | None:
+    if (MUSIC_DIR / ".removed").is_dir():
+        with publication_lock(LIBRARY, "music-library", wait=3):
+            receipts = _removals()
+            if receipts:
+                receipt = receipts[0]
+                return receipt.stem, json.loads(receipt.read_text(encoding="utf-8"))["track"]["title"]
+    return None
+
+
+def review_track(key: str, *, keep: bool) -> tuple[str, str | None]:
+    """Apply a decision only to a pending row under the same lock as downloads and Undo, and only to the track its
+    card showed and played: `key` is decision_key() (review key, then the card's digest)."""
+    from .atomic_files import write_json
+    from .credits import sha256_file
+    key, _, shown = key.partition(".")
+    with publication_lock(LIBRARY, "music-library", wait=3):
+        tracks = load_library(available_only=False)
+        matches = [t for t in tracks if track_key(t) == key]
+        if not matches:
+            return "That track is no longer waiting for review.", None
+        if len(matches) > 1:
+            return ("Two library entries share this card; nothing was decided. "
+                    "Each has its own card now: decide it below."), None
+        track = matches[0]
+        if track.get("reviewed"):
+            return f"Already kept “{track['title']}”.", None
+        current = card_digest(track)
+        if not current:
+            return f"The audio of “{track['title']}” is unavailable; nothing was decided.", None
+        if not shown or shown != current:
+            return (f"“{track['title']}” changed since its card was shown; nothing was decided. "
+                    "Its current card is below."), None
+        if keep:
+            track["reviewed"] = True
+            save_library(tracks)
+            return f"Kept “{track['title']}” ({track['mood']}).", None
+
+        if any(t is not track and _same_track(t, track) for t in tracks):
+            return "Two library entries share this track. Its audio was kept.", None
+        _removals()
+        source = _track_path(track)
+        digest = sha256_file(source)
+        if not digest:
+            return "This track’s audio is unavailable.", None
+        token = f"{round((time.time() + REMOVE_UNDO_MINUTES * 60) * 1000)}-{uuid4().hex[:16]}"
+        receipt = MUSIC_DIR / ".removed" / f"{token}.json"
+        index = tracks.index(track)
+        write_json(receipt, {"track": track, "index": index, "sha256": digest})
+        try:
+            save_library(tracks[:index] + tracks[index + 1:])
+        except Exception:
+            receipt.unlink()
+            raise
+        try:
+            source.rename(receipt.with_suffix(".audio"))
+        except OSError:
+            save_library(tracks)
+            receipt.unlink()
+            raise
+        return f"Removed “{track['title']}”.", token
 
 
 def approve_track(key: str) -> str:
-    from .publication_lock import publication_lock
-    with publication_lock(LIBRARY, "music-library"):
-        tracks = load_library(available_only=False)
-        for t in tracks:
-            if track_key(t) == key:
-                t["reviewed"] = True
-                save_library(tracks)
-                return f"Kept “{t['title']}” ({t['mood']})."
-    raise ValueError("That track is no longer in the library.")
+    return review_track(key, keep=True)[0]
 
 
 def remove_track(key: str) -> str:
-    from .publication_lock import publication_lock
-    with publication_lock(LIBRARY, "music-library"):
-        track = _find(key)
-        (MUSIC_DIR / track["file"]).unlink(missing_ok=True)
-        save_library([t for t in load_library(available_only=False) if t["file"] != track["file"]])
-        return f"Removed “{track['title']}”."
+    return review_track(key, keep=False)[0]
+
+
+def undo_track_removal(token: str) -> str:
+    from .credits import sha256_file
+    with publication_lock(LIBRARY, "music-library", wait=3):
+        receipt = next((r for r in _removals() if r.stem == token), None)
+        if receipt is None:
+            return "This Undo is no longer available."
+        saved = json.loads(receipt.read_text(encoding="utf-8"))
+        track = saved["track"]
+        path = _track_path(track)
+        tracks = load_library(available_only=False)
+        if any(_same_track(t, track) for t in tracks):
+            return "A track already occupies this place in the library."
+        audio = receipt.with_suffix(".audio")
+        archived = audio.is_file()
+        # A restart between moving the audio and writing the library can leave it at the restore path.
+        if sha256_file(audio if archived else path) != saved["sha256"]:
+            return "The saved audio changed or is unavailable."
+        if archived:
+            if path.exists():
+                return "A different file occupies this track’s place."
+            path.parent.mkdir(parents=True, exist_ok=True)
+            audio.rename(path)
+        tracks.insert(saved["index"], dict(track, review_key=uuid4().hex[:24]))
+        try:
+            save_library(tracks)
+        except Exception:
+            if archived:
+                path.rename(audio)
+            raise
+        receipt.unlink()
+        return f"Restored “{track['title']}” to review."
 
 
 def review_caption(track: Dict[str, Any], remaining: int) -> str:

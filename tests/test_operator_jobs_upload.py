@@ -183,7 +183,7 @@ def test_music_download_merges_intervening_approval_and_filters_rights(tmp_path,
                  "foreign_landing_url": "https://example.org/new", "url": "https://example.org/new.mp3"}
     def search(_):
         # Operator approval happens after the fetcher's initial library snapshot.
-        music.approve_track(music.track_key(old))
+        music.approve_track(music.decision_key(old))   # the card's key: its review key and digest
         return [dict(candidate, license="by-nc"), candidate]
     monkeypatch.setattr(fetch_music, "search", search)
     class Audio:

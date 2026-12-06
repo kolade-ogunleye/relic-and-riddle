@@ -11,6 +11,7 @@ from src import accounts, control
 from src.credits import load_credits, save_credits
 from src.telegram_bot import TelegramApprovalBot
 from src.telegram_state import decode, encode, get, put, review_fingerprint
+from tests.conftest import bind_passing_review_evidence
 
 
 def ready_review(db, root, run_id="review", mid=202):
@@ -22,9 +23,10 @@ def ready_review(db, root, run_id="review", mid=202):
     (directory / "master.mp4").write_bytes(b"offline review video")
     Image.new("RGB", (20, 20)).save(directory / "thumbnail_cover.jpg")
     db.create_run(run_id, topic)
-    db.update_run(run_id, "pending_approval", script_payload={"caption": "Original"},
+    db.update_run(run_id, "pending_approval", script_payload={"title": "Review copy", "caption": "Original"},
                   master_video_path=directory / "master.mp4")
     db.record_approval(run_id, topic, mid)
+    bind_passing_review_evidence(db, run_id)
     fingerprint = review_fingerprint(db, run_id)
     put(db, "review-card", f"{run_id}:{mid}", fingerprint)
     put(db, "review-media", run_id, fingerprint)
@@ -87,7 +89,14 @@ def test_copy_verification_racing_decision_does_not_commit(db, tmp_path):
 def test_preview_failure_never_offers_approval(db, tmp_path, monkeypatch):
     bot, calls = offline_bot(db, monkeypatch)
     root = ready_review(db, tmp_path)
-    monkeypatch.setattr(bot, "_send_review_media", lambda *args: (_ for _ in ()).throw(RuntimeError("upload failed")))
+    api = bot._api
+
+    def refuse_media(method, **kw):
+        if method in {"sendVideo", "sendMediaGroup", "sendPhoto"}:
+            raise RuntimeError("upload failed")
+        return api(method, **kw)
+
+    monkeypatch.setattr(bot, "_api", refuse_media)
     assert bot.send_approval_request(root / "master.mp4", root / "thumbnail_cover.jpg", {}, "review") is None
     assert db.get_approval("review")["telegram_message_id"] is None
     assert not any("approve:" in str(kw) for _, kw in calls)
@@ -267,6 +276,9 @@ def test_an_edit_resends_the_review_copy_not_the_master(db, tmp_path, monkeypatc
     from main import PipelineCoordinator
     root = ready_review(db, tmp_path)
     (root / "review_proxy.mp4").write_bytes(b"small")
+    if (root / "master.mp4").is_file():   # the producer's record that this proxy is of the master
+        from src.telegram_state import record_proxy
+        record_proxy(root / "master.mp4", root / "review_proxy.mp4")
     sent = []
     coordinator = PipelineCoordinator.__new__(PipelineCoordinator)
     coordinator.db = db
@@ -286,6 +298,9 @@ def test_an_edited_caption_keeps_its_credits(db, tmp_path, monkeypatch):
     from src.credits import SHARE_ALIKE_NOTICE
     root = ready_review(db, tmp_path)
     (root / "review_proxy.mp4").write_bytes(b"small")
+    if (root / "master.mp4").is_file():   # the producer's record that this proxy is of the master
+        from src.telegram_state import record_proxy
+        record_proxy(root / "master.mp4", root / "review_proxy.mp4")
     credits = ["🎵 Music: “Theme” by Someone (CC BY 4.0)", SHARE_ALIKE_NOTICE, "📷 Someone | File:Room.jpg | CC BY 4.0"]
     run = db.get_run("review")
     db.update_run("review", run["status"], script_payload={**run["script_payload"],
@@ -420,6 +435,9 @@ def test_an_edited_caption_keeps_its_hashtags_and_ignores_spacing(db, tmp_path, 
     from main import PipelineCoordinator
     root = ready_review(db, tmp_path)
     (root / "review_proxy.mp4").write_bytes(b"small")
+    if (root / "master.mp4").is_file():   # the producer's record that this proxy is of the master
+        from src.telegram_state import record_proxy
+        record_proxy(root / "master.mp4", root / "review_proxy.mp4")
     run = db.get_run("review")
     original = "Old wording.\n\n#AmberRoom #LostTreasures\n\n📷 Someone | File:Room.jpg | CC BY 4.0"
     db.update_run("review", run["status"], script_payload={**run["script_payload"], "caption": original})

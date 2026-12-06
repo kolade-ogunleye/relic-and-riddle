@@ -6,6 +6,8 @@ and each album and detail message around the review card. In either layout a coo
 that says it needs you never reached notify (say() leaves it out with the clean chat off).
 """
 
+import json
+from itertools import count
 from types import SimpleNamespace
 
 import pytest
@@ -29,10 +31,13 @@ def layout(request, monkeypatch):
 def _bot(db, monkeypatch):
     bot = TelegramApprovalBot(db=db, bot_token="123:offline_qf71", chat_id="555", approver_ids={"555"})
     calls = []
+    messages = count(101)
 
     def api(method, **kw):
         calls.append((method, dict(kw.get("data") or {})))
-        return {"message_id": 100 + len(calls)}
+        if method == "sendMediaGroup":
+            return [{"message_id": next(messages)} for _ in json.loads(kw["data"]["media"])]
+        return {"message_id": next(messages)}
     monkeypatch.setattr(bot, "_api", api)
     return bot, calls
 

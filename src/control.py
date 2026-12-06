@@ -622,7 +622,7 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "resend": "Resend review", "requeue": "Back to the queue", "rerender": "Re-render", "postreal": "Post for real?", "promote": "Post for real",
                "cdigest": "Weekly digest", "chistory": "Review history", "chist": "Review details", "postnow": "Post now", "produce": "Produce a batch",
                "cposts": "Posting", "cpost": "Posting: one episode", "posts": "Posting", "cancelpost": "Cancel a booking", "movepost": "Move a booking",
-               "retrypost": "Retry the failed platform", "retryreel": "Retry the Reel's failed platform", "fbcaptions": "Add captions on Facebook", "fbcover": "Set the Facebook cover", "ytshort": "Post the YouTube Short", "ytshortask": "Post Short now?", "retryreelask": "Retry Reel?", "retrypostask": "Retry?", "rebookask": "Book again?", "carspaceask": "Post anyway?", "carredrawask": "Redraw carousel?", "rebook": "Book Stories and carousel again", "ytthumb": "Set the YouTube thumbnail",
+               "retrypost": "Retry the failed platform", "retryreel": "Retry the Reel's failed platform", "fbcaptions": "Add captions on Facebook", "fbcover": "Set the Facebook cover", "ytshort": "Post the YouTube Short", "ytshortask": "Post Short now?", "retryreelask": "Retry Reel?", "retrypostask": "Retry?", "rebookask": "Book again?", "carspaceask": "Post anyway?", "carredrawask": "Redraw carousel?", "npqueueask": "Back to queue?", "npqueue": "Back to queue (not posted)", "rebook": "Book Stories and carousel again", "ytthumb": "Set the YouTube thumbnail",
                "newversionask": "Make a new version?", "newversion": "Make a new version",
                "edit": "Edit text", "runstop": "Cancel run", "runstopok": "Confirm cancel",
                "simpub": "Simulated publish", "pubok": "It posted", "pubno": "It didn't post", "creviews": "Reviews",
@@ -717,7 +717,8 @@ def rerenderable(db: PipelineDatabase) -> Optional[Dict[str, Any]]:
                 (r.get("status") == "rejected" and r.get("master_video_path"))
                 # sent back with Regenerate and no new version followed (production 2026-10-25)
                 or (r.get("status") == "regenerate" and r.get("master_video_path") and r.get("topic_id") not in tried_since)
-                or (r.get("status") in STOPPED and _worth_resuming(r))):  # src/resume_points.py
+                or (r.get("status") in STOPPED and _worth_resuming(r)
+                    and db.not_posted_choice(r["run_id"]) is None)):   # a not-posted run has its own choice
             return r
         if r.get("status") in REACHED_REVIEW:
             made_since.add(r.get("topic_id"))
@@ -1870,7 +1871,7 @@ def consume_promotion_consent(db: PipelineDatabase, run_id: str, token: str) -> 
     return take_consent(db, PROMOTE_CONSENT, run_id, token, lambda: _promotion_binding(db, run_id))
 
 
-ASKED_ACTIONS = ("retryreel", "retrypost", "rebook", "carspace", "carredraw")   # posting_view.ASKED_ACTIONS
+ASKED_ACTIONS = ("retryreel", "retrypost", "rebook", "carspace", "carredraw", "npqueue")   # posting_view.ASKED_ACTIONS
 SHORT_CONSENT = "short-consent"   # QF-159: one Post Short now confirmation, used once
 
 
@@ -3896,6 +3897,20 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 if item:
                     notes.note(db, item["id"], " ".join(notes.plain(text.rsplit("\n\n", 1)[-1]).split()))
             return text, buttons + [[HOME]]
+        if command == "npqueue":   # after "It didn't post": Back to queue, chosen once (QF-166 ruling)
+            run_id = db.resolve_run(args.strip())
+            already = db.choose_not_posted(run_id, db.CHOICE_REQUEUED)
+            text, buttons = posting_episode(db, run_id)
+            if already:
+                from .posting_view import CHOICE_WORDS
+                said = CHOICE_WORDS.get(already, "That run is not waiting for this choice.")
+                return f"Nothing was changed. {said}\n\n{text}", buttons + [[HOME]]
+            from . import notifications as notes
+            for key in (f"cond:notposted:{run_id}", notes.UNCONFIRMED_PREFIX + run_id,
+                        notes.FAIL_PREFIX + run_id):
+                notes.close_key(db, key, notes.HANDLED)
+            return (f"↩️ Not posted: {html.escape(db.run_label(run_id))} is closed and its topic is back in the queue."
+                    f"\n\n{text}", buttons + [[HOME]])
         if command == "ytshortask":  # Post Short now publishes at once: it asks first (QF-159)
             from .posting_view import confirm_short
             text, buttons = confirm_short(db, db.resolve_run(args.strip()))
@@ -3992,6 +4007,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return Outcome("That button only works while the daemon is running.", done=False)
             ref, _, token = args.partition(":") if command in ("promote", "postnow", "ytshort") else (args, "", "")
             run_id = db.resolve_run(ref)
+            if command == "rerender" and db.not_posted_choice(run_id) in db.CHOICE_HOLDS:
+                from .notifications import Outcome   # QF-166 ruling: its own choice, never a paid re-production
+                return Outcome("Not re-rendered: this run did not post and waits for your choice, Retry Reel or Back "
+                               "to queue (Posting shows both).", done=False)
             if command == "ytshort" and not token:   # an older card's bare button, or typed: it asks (QF-159)
                 return handle("ytshortask", ref)
             if command == "ytshort":
@@ -4240,6 +4259,14 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 return f"⚠️ Topic '{html.escape(ref)}' not found in database. Send /queue for list."
             if not db.requeue_topic(match["id"], stale=match["id"] in stale_topics(db)):
                 unanswered = db.unanswered_upload(match["id"])
+                if unanswered and db.not_posted_choice(unanswered) in db.CHOICE_HOLDS:   # QF-166 ruling
+                    from .posting_view import not_posted_buttons
+                    return (f"🔄 Not back in the queue yet: {html.escape(db.run_label(unanswered))} did not post and "
+                            "waits for your choice. Back to queue closes it and requeues the topic; Retry Reel "
+                            "re-sends "
+                            "the video you approved.",
+                            [not_posted_buttons(db, unanswered) or [{"text": "📚 Details", "callback_data":
+                                                                    f"chist:{db.run_key(unanswered)}"}], [HOME]])
                 if unanswered and (db.get_run(unanswered) or {}).get("status") == "publishing":
                     return (f"🔄 Not back in the queue: {html.escape(db.run_label(unanswered))} is being uploaded "
                             "now.", [[HOME]])

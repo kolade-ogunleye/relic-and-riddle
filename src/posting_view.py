@@ -759,6 +759,9 @@ def reel_failed_platforms(db, run_id: str) -> tuple[list[str], int]:
         channel = str(pub.get("channel") or "")
         if ":" in channel or channel == "dry-run":  # Stories, carousel, captions: not the Reel's own receipts
             continue
+        if channel == db.UPLOAD_ANSWER_CHANNEL and pub.get("status") == db.NOT_POSTED:
+            platforms |= {"facebook", "instagram"}   # you said it did not post: no platform has it (QF-166 ruling)
+            continue
         if pub.get("status") in ("unknown", "failed"):
             failed = set((payload.get("failed") or {}).keys())
             if not failed and not payload.get("post_urls") and pub.get("status") == "failed":
@@ -794,6 +797,24 @@ def photo_failed_platforms(detail: dict[str, Any]) -> dict[str, str]:
 ACTION_CONSENT = "posting-action-consent"
 
 
+CHOICE_WORDS = {   # what was already chosen after "It didn't post" (QF-166 ruling)
+    "retrying": "A retry of this Reel is under way, or its outcome is unknown: check the platforms first.",
+    "posted": "Retry Reel already posted it.",
+    "requeued": "You already sent its topic back to the queue; this run is closed and not re-sent.",
+}
+
+
+def not_posted_buttons(db, run_id: str) -> list[dict[str, str]]:
+    """The two choices after "It didn't post" while the choice is open: 🔁 Retry Reel (while retries are left and the
+    last one is not of unknown outcome) and ↩️ Back to queue; each opens its consequence-stating question."""
+    if not hasattr(db, "not_posted_choice") or db.not_posted_choice(run_id) != db.CHOICE_OPEN:
+        return []
+    key = db.run_key(run_id)
+    _, _, why = _ask_consequence(db, "retryreel", key)
+    retry = [] if why else [{"text": "🔁 Retry Reel", "callback_data": f"retryreelask:{key}"}]
+    return retry + [{"text": "↩️ Back to queue", "callback_data": f"npqueueask:{key}"}]
+
+
 def _booking(db, post_id: str) -> dict[str, Any] | None:
     try:
         wanted = int(str(post_id).strip())
@@ -821,7 +842,8 @@ def action_binding(db, verb: str, ref: str) -> dict[str, Any] | None:
     posts = [[p["id"], p["kind"], p["status"]] for p in db.list_scheduled_posts(
         ("pending", "waiting", "published", "failed", "unknown", "cancelled", "expired", "blocked", "posting"),
         run_id=run_id)]
-    return {"verb": verb, "status": run.get("status"), "receipts": pubs, "bookings": posts}
+    return {"verb": verb, "status": run.get("status"), "receipts": pubs, "bookings": posts,
+            "choice": db.not_posted_choice(run_id) if hasattr(db, "not_posted_choice") else None}
 
 
 def _short_follows(db, run_id: str) -> bool:
@@ -839,8 +861,11 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
         run_id = db.resolve_run(ref)
         platforms, retries = reel_failed_platforms(db, run_id)
         answered = db.upload_answer(run_id) if hasattr(db, "upload_answer") else None
-        if answered:
-            return "Retry Reel", "", "You already answered whether this Reel posted, so it is not re-sent."
+        choice = db.not_posted_choice(run_id) if answered == db.NOT_POSTED else None
+        if answered == "published":
+            return "Retry Reel", "", "You confirmed this Reel posted, so it is not re-sent."
+        if answered and choice != db.CHOICE_OPEN:
+            return "Retry Reel", "", CHOICE_WORDS.get(choice, "You already answered whether this Reel posted.")
         if not platforms:
             return "Retry Reel", "", "Every platform has this Reel; nothing to retry."
         if retries >= 2:
@@ -852,8 +877,22 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
                 ("pending", "waiting", "published", "posting"), run_id=run_id)):
             then.append("its Stories and carousel are booked again after it")
         names = " and ".join(PLATFORM_WORDS.get(p, p) for p in platforms)
+        if choice == db.CHOICE_OPEN:   # after "It didn't post": the approved video, and the queue it closes
+            return ("Retry Reel", f"The approved Reel is sent again now to {names} (retry {retries + 1} of 2), after "
+                    "its release checks run again" + (f"; {', and '.join(then)}." if then else ".")
+                    + " Back to queue is no longer offered while it is retried; its topic stays out of the queue.",
+                    None)
         return ("Retry Reel", f"The Reel is sent again now to {names} only (retry {retries + 1} of 2), after its "
                 f"release checks run again" + (f"; {', and '.join(then)}." if then else "."), None)
+    if verb == "npqueue":
+        run_id = db.resolve_run(ref)
+        choice = db.not_posted_choice(run_id)
+        if choice != db.CHOICE_OPEN:
+            return "Back to queue", "", CHOICE_WORDS.get(choice, "That run is not waiting for this choice.")
+        return ("Back to queue", "This run is closed as not posted and its topic goes back to the queue: a new run "
+                "makes "
+                "it again, with its own review (paid production again). Retry Reel is no longer offered for this run.",
+                None)
     if verb == "rebook":
         run_id = db.resolve_run(ref)
         run = db.get_run(run_id) or {}

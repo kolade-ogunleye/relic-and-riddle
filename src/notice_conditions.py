@@ -165,6 +165,28 @@ def unanswered_uploads(db) -> list[dict[str, Any]]:
                             "its topic stays held until you answer. Check Facebook and Instagram, then tap It posted "
                             "or It didn't post.",
                     "actions": notes.upload_question(key) + [{"text": "Details", "callback_data": f"chist:{key}"}]})
+    # Lander ruling on QF-166: after "It didn't post" the choice stays one item until made (Retry Reel or Back to
+    # queue), its topic held out of the queue meanwhile; a retry under way or of unknown outcome says so
+    from .posting_view import not_posted_buttons
+    with db._conn() as conn:
+        waiting = [(r[0][len(db.NOT_POSTED_PREFIX):], r[1]) for r in conn.execute(
+            "SELECT key, value FROM settings WHERE key LIKE 'not_posted:%' ORDER BY updated_at")]
+    for run_id, state in waiting:
+        if state not in db.CHOICE_HOLDS or not db.get_run(run_id):
+            continue
+        key = db.run_key(run_id)
+        details = [{"text": "Details", "callback_data": f"chist:{key}"}]
+        if state == db.CHOICE_OPEN:
+            body = ("You said it did not post; its booking is cancelled. Retry Reel re-sends the video you approved; "
+                    "Back to queue closes this run and makes the topic again. Nothing happens until you choose.")
+            actions = not_posted_buttons(db, run_id) + details
+        else:
+            body = ("A retry of its Reel is under way, or its outcome is unknown: check Facebook and Instagram. Its "
+                    "topic stays out of the queue meanwhile.")
+            actions = details
+        out.append({"key": PREFIX + "notposted:" + run_id, "section": notes.NEEDS, "emoji": "🔁",
+                    "title": "Not posted: choose", "subject": db.run_label(run_id), "run": run_id, "count": 1,
+                    "body": body, "actions": actions})
     return out
 
 

@@ -31,6 +31,7 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "ytshortask": ("▶️", "Post Short now", "cposts:"), "retryreelask": ("🔁", "Retry Reel", "cposts:"),
     "retrypostask": ("🔁", "Retry", "cposts:"), "rebookask": ("📱", "Book again", "cposts:"),
     "carspaceask": ("📤", "Post anyway", "cposts:"), "carredrawask": ("🎨", "Redraw carousel", "cposts:"),
+    "npqueueask": ("↩️", "Back to queue", "cposts:"),
     "cimages": ("🖼", "Pictures", HOME_CB), "imagepick": ("🖼", "Photo sets", "cimages:"),
     "imagehelp": ("🖼", "Topic pictures", "imagepick:0"), "review": ("🖼", "Photo set", "imagepick:0"),
     "reviewpick": ("🖼", "Photo sets", "cimages:"), "upload": ("📎", "Upload", "cimages:"),

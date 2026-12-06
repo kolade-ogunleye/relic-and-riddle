@@ -538,6 +538,9 @@ def failure_actions(db, run_id: str) -> list[dict[str, str]]:
         # QF-187: an upload of unknown outcome (stopped at its deadline mid-upload) asks the one question that
         # settles it; Back to the queue or Re-render could post the topic twice
         return upload_question(key) + [{"text": "Details", "callback_data": f"chist:{key}"}]
+    if run and db.not_posted_choice(run_id) in db.CHOICE_HOLDS:   # after "It didn't post" (QF-166 ruling)
+        from .posting_view import not_posted_buttons
+        return not_posted_buttons(db, run_id) + [{"text": "Details", "callback_data": f"chist:{key}"}]
     if late:
         out.append({"text": "Re-render", "callback_data": f"rerender:{key}"})
     elif run.get("topic_id"):

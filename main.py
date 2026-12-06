@@ -1585,8 +1585,13 @@ class PipelineCoordinator:
                 notifications.close_key(self.db, key, notifications.HANDLED)
             except Exception as e:  # noqa: BLE001 - the answer is recorded; the panel catches up at its next sync
                 log.debug("Could not close %s: %s", key, e)
-        if not posted:
-            return f"🔁 Not posted, so the topic is back in the queue: {label}"
+        if not posted:   # lander ruling: nothing is retried or requeued until you choose; each choice asks first
+            from src.posting_view import not_posted_buttons
+            return (f"🔁 <b>Not posted</b>: {label}\n\nIts booking is cancelled. Nothing is retried or requeued "
+                    "until you choose: 🔁 Retry Reel re-sends the video you approved; ↩️ Back to queue closes this run "
+                    "and makes the topic again (a new run and review). Its topic stays out of the queue until then.",
+                    [not_posted_buttons(self.db, run_id),
+                     [{"text": "🗓️ Posting", "callback_data": f"cpost:{self.db.run_key(run_id)}"}]])
         # QF-127: an upload the licence gate let through while switched off is on the record as posted only now
         confirm = getattr(getattr(self, "publisher", None), "voice_posted_confirmed", None)
         said = confirm(run_id, "Reel") if callable(confirm) else ""
@@ -2560,9 +2565,10 @@ class PipelineCoordinator:
         answered = self.db.upload_answer(run_id)   # QF-166: your answer settled the upload; never sent again
         if answered == "published":
             return "🔁 You confirmed this Reel posted, so nothing is re-sent."
-        if answered == self.db.NOT_POSTED:
-            return ("🔁 You said this Reel did not post, so its topic went back to the queue for a new run; this one "
-                    "is not re-sent.")
+        choice = self.db.not_posted_choice(run_id) if answered == self.db.NOT_POSTED else None
+        if answered == self.db.NOT_POSTED and choice != self.db.CHOICE_OPEN:
+            from src.posting_view import CHOICE_WORDS
+            return "🔁 " + CHOICE_WORDS.get(choice, "You already answered whether this Reel posted.")
         platforms, retries = self._reel_failed_platforms(run_id)
         if not platforms:
             return "🔁 Every platform has this Reel; nothing to retry."
@@ -2583,7 +2589,21 @@ class PipelineCoordinator:
                                                  Path(run["thumbnail_grid_path"]), payload, platforms=platforms)
         tag = f"retry{retries + 1}-{'-'.join(platforms)}"
         envelope["request_id"] = f"{run_id}-{tag}"
-        res = self.publisher.publish_reel(envelope, dry_run=False)
+        if choice is not None:   # QF-166 ruling: the retry claims the choice, so Back to queue is refused meanwhile
+            already = self.db.choose_not_posted(run_id, self.db.CHOICE_RETRYING)
+            if already:
+                from src.posting_view import CHOICE_WORDS
+                return "🔁 " + CHOICE_WORDS.get(already, "That run is not waiting for this choice.")
+        try:
+            res = self.publisher.publish_reel(envelope, dry_run=False)
+        except Exception:
+            if choice is None:
+                raise
+            res = {"status": "unknown", "error": "the upload raised before an answer"}   # held: check first
+        if choice is not None:   # posted: closed; a definite failure: the choice is open again; unknown: held
+            outcome = {"published": self.db.CHOICE_POSTED, "unknown": None}.get(res.get("status"), self.db.CHOICE_OPEN)
+            if outcome:
+                self.db.choose_not_posted(run_id, outcome, expect=(self.db.CHOICE_RETRYING,))
         self.db.record_publication(run["topic_id"], run_id, "reel-retry", res.get("status", "unknown"),
                                    {"retry": tag, "platforms": platforms, **{k: res.get(k) for k in ("post_urls", "error", "failed", "ok")}})
         label = html.escape(self.db.run_label(run_id))

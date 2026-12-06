@@ -2460,7 +2460,6 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                          send_message: Optional[Callable[[str, Optional[list]], Any]] = None,
                          delete_message: Optional[Callable[[int], bool]] = None) -> Callable[[str, str], str]:
     active_proposal_msg_ids: List[int] = []
-    undo_stack: List[Dict[str, Any]] = []
 
     def busy_topic(starting: Optional[str] = None) -> Optional[str]:
         """The topic being made now: the live run's, one marked in production, or the one just started (its
@@ -2832,11 +2831,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 found.append(t)
         done, refused = [], []
         if command == "drop_topic":
+            archived = db.archive_topics([t["id"] for t in found], f"Drop of {len(found)} topics")
             for t in found:
-                (done if db.drop_topic(t["id"]) else refused).append(t)
-            if done:
-                undo_stack.append({"type": "qdrop_batch", "topic_ids": [t["id"] for t in done],
-                                   "desc": f"Drop of {len(done)} topics"})
+                (done if t["id"] in archived else refused).append(t)
             head = f"🗑 Archived {len(done)} topic(s) from the queue"
         elif command == "requeue":
             stale = stale_topics(db)
@@ -2909,9 +2906,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return f"🚀 Bumped topic to #1 in queue!\n\n{q_text}", q_buttons
         if command == "qdrop":
             t_obj = db.get_topic_by_id(args)
-            if not db.drop_topic(args):
+            if not db.archive_topics([args], f"Drop of {t_obj['title'] if t_obj else args}"):
                 return "Queue changed; this item cannot be dropped.", [[HOME]]
-            undo_stack.append({"type": "qdrop", "topic_id": args, "desc": f"Drop of {t_obj['title'] if t_obj else args}"})
             q_text, q_buttons = render_queue_text_and_buttons()
             return f"🗑 Dropped topic from queue (<code>/queue undo</code> restores it).\n\n{q_text}", q_buttons
         if command in ("qrefresh", "qpage"):
@@ -2988,27 +2984,22 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                         break
             if not match:
                 return f"⚠️ Topic '{html.escape(ref)}' not found."
-            if not db.drop_topic(match["id"]):
+            if not db.archive_topics([match["id"]], f"Drop of {match['title']}"):
                 return "Queue changed; topic cannot be archived."
-            undo_stack.append({"type": "qdrop", "topic_id": match["id"], "desc": f"Drop of {match['title']}"})
             return f"🗑 Archived <b>{html.escape(match['title'])}</b> from the queue. <code>/queue undo</code> restores it."
         if command == "undo":
-            if not undo_stack:
+            # The newest drop, as recorded in the database (it survives a restart), undone once; a topic requeued,
+            # published or changed since keeps that state (QF-193)
+            last = db.undo_queue_archive()
+            if last is None:
                 return "ℹ️ Nothing to undo."
-            last = undo_stack.pop()
-            if last["type"] == "qdrop_batch":
-                back = [t for t in last["topic_ids"] if db.requeue_topic(t)]
-                return (f"↩️ <b>Undone:</b> {len(back)} of {len(last['topic_ids'])} topic(s) back in the queue"
-                        + ("" if len(back) == len(last["topic_ids"]) else " (the rest changed state since)") + ".")
-            if last["type"] == "qdrop":
-                if not db.requeue_topic(last["topic_id"]):
-                    return "Topic state changed; the old action cannot be undone."
-                return f"↩️ <b>Undone:</b> Restored {html.escape(last['desc'])} back to queue!"
-            if last["type"] == "uskip":
-                return f"↩️ <b>Undone:</b> Restored skipped wonder {html.escape(last.get('site_id', ''))}."
-            if last["type"] == "tskip":
-                return f"↩️ <b>Undone:</b> Restored skipped proposal {html.escape(last.get('slug', ''))}."
-            return f"↩️ <b>Undone:</b> Restored {html.escape(last.get('desc', 'action'))}."
+            back, changed = last["restored"], last["changed"]
+            if not back:
+                return (f"Nothing restored: {html.escape(last['description'])} cannot be undone, as the topic changed "
+                        "since (requeued, made or published). Its current state is kept; /queue shows it.")
+            names = ", ".join(html.escape((db.get_topic_by_id(t) or {}).get("title") or t) for t in back)
+            return (f"↩️ <b>Undone:</b> {html.escape(last['description'])}. Back in the queue: {names}"
+                    + (f" ({len(changed)} changed since and kept their state)" if changed else "") + ".")
         if command == "covers":
             # A video awaiting review is what this opens; otherwise the newest run that has covers, as a
             # preview. A run folder without covers (cancelled, failed, still producing) is never chosen.

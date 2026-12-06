@@ -21,6 +21,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -164,7 +165,7 @@ def _trim(answers: dict) -> dict:
         keep[qid] = {"id": e.get("id"), "labels": e.get("labels"), "sitelinks": e.get("sitelinks"), "claims": claims}
     articles = {title: "\n".join(s for s in re.split(r"\n+", text) if dates_in(s) or dates_in(s, uncertain=True))
                 for title, text in answers["articles"].items()}
-    out = dict(answers, entities=keep, articles=articles)
+    out: dict[str, Any] = dict(answers, entities=keep, articles=articles)
     if any("references" in st for e in keep.values() for s in e["claims"].values() for st in s):
         out["references_read"] = True
     return out
@@ -221,7 +222,7 @@ def build(bank: dict, answers: dict) -> tuple[dict, dict]:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--record", type=Path, required=True, help="the Wikimedia answers read (written, or read "
                                                                    "with --offline)")
     parser.add_argument("--report", type=Path, help="write the counts here")

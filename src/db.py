@@ -16,6 +16,7 @@ import logging
 import os
 import re
 import sqlite3
+from collections.abc import Iterable
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -176,6 +177,8 @@ class PipelineDatabase:
                 created_at TEXT NOT NULL
             )""")
             self._add_column(conn, "llm_usage", "task", "TEXT")
+            self._add_column(conn, "llm_usage", "run_id", "TEXT")
+            self._add_column(conn, "llm_usage", "stage", "TEXT")
             conn.execute("""
             CREATE TABLE IF NOT EXISTS media_usage (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -184,6 +187,9 @@ class PipelineDatabase:
                 cost_usd REAL NOT NULL,
                 created_at TEXT NOT NULL
             )""")
+            self._add_column(conn, "media_usage", "run_id", "TEXT")
+            self._add_column(conn, "media_usage", "stage", "TEXT")
+            self._add_column(conn, "media_usage", "units", "INTEGER")
             # Reel / Story / carousel posts waiting for their slot (due_at in UTC; NULL = next carousel slot).
             conn.execute("""
             CREATE TABLE IF NOT EXISTS scheduled_posts (
@@ -282,6 +288,8 @@ class PipelineDatabase:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_content_ledger_topic ON content_ledger(topic_id, item)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_telegram_cards_topic ON telegram_cards(topic_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_telegram_cards_expires ON telegram_cards(expires_at)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_llm_usage_run ON llm_usage(run_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_media_usage_run ON media_usage(run_id)")
         self._seed_topics_from_json()
 
     @staticmethod
@@ -937,13 +945,38 @@ class PipelineDatabase:
             conn.execute("DELETE FROM settings WHERE key = 'active_progress' AND (? IS NULL OR json_extract(value, '$.run_id')=?)", (run_id,run_id))
 
     # ------------------------------------------------------------- llm usage
-    def record_llm_usage(self, model: str, input_tokens: int, output_tokens: int, web_searches: int, cost_usd: float,
-                         task: Optional[str] = None):
+    def record_llm_usage(
+        self,
+        model: str,
+        input_tokens: int,
+        output_tokens: int,
+        web_searches: int,
+        cost_usd: float,
+        task: str | None = None,
+        run_id: str | None = None,
+        stage: str | None = None,
+    ):
+        from .llm import current_task as current_llm_task
+        from .run_cost import current_run_id, resolve_write_stage
+
+        resolved_run_id = (run_id if run_id is not None else current_run_id()) or None
+        resolved_stage = resolve_write_stage(
+            kind="llm",
+            name=task,
+            explicit_stage=stage,
+            task_hint=current_llm_task(),
+        )
         with self._conn() as conn:
-            conn.execute("""
-            INSERT INTO llm_usage (model, input_tokens, output_tokens, web_searches, cost_usd, created_at, task)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """, (model, input_tokens, output_tokens, web_searches, cost_usd, _now(), task))
+            conn.execute(
+                """
+                INSERT INTO llm_usage (
+                    model, input_tokens, output_tokens, web_searches, cost_usd, created_at, task, run_id, stage
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (model, input_tokens, output_tokens, web_searches, cost_usd, _now(), task,
+                 resolved_run_id, resolved_stage),
+            )
 
     def llm_spend(self, month: str) -> float:
         """Total estimated Claude spend (USD) for a month given as 'YYYY-MM' (UTC)."""
@@ -952,19 +985,54 @@ class PipelineDatabase:
                                (month,)).fetchone()
         return float(row["s"])
 
-    def record_media_usage(self, provider: str, item: str, cost_usd: float):
-        with self._conn() as conn:
-            conn.execute("INSERT INTO media_usage (provider, item, cost_usd, created_at) VALUES (?, ?, ?, ?)",
-                         (provider, item, cost_usd, _now()))
+    def record_media_usage(
+        self,
+        provider: str,
+        item: str,
+        cost_usd: float,
+        run_id: str | None = None,
+        stage: str | None = None,
+        units: int | None = None,
+    ):
+        from .run_cost import current_run_id, resolve_write_stage
 
-    def media_spend(self, month: str, provider: str | None = None) -> float:
-        """The month's media spend, all providers or one."""
-        sql = "SELECT COALESCE(SUM(cost_usd), 0) AS s FROM media_usage WHERE substr(created_at, 1, 7) = ?"
-        args: tuple[Any, ...] = (month,)
-        if provider is not None:
-            sql, args = sql + " AND provider = ?", (month, provider)
+        resolved_run_id = (run_id if run_id is not None else current_run_id()) or None
+        resolved_stage = resolve_write_stage(kind="media", name=provider, explicit_stage=stage)
+        norm_units = int(units) if units is not None else None
         with self._conn() as conn:
-            row = conn.execute(sql, args).fetchone()
+            conn.execute(
+                "INSERT INTO media_usage (provider, item, cost_usd, created_at, run_id, stage, units) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (provider, item, cost_usd, _now(), resolved_run_id, resolved_stage, norm_units),
+            )
+
+    def media_spend(
+        self,
+        month: str,
+        provider: str | None = None,
+        *,
+        exclude_providers: Iterable[str] = (),
+        exclude_stages: Iterable[str] = (),
+    ) -> float:
+        """The month's media spend, all providers or one, optionally excluding given providers or stages."""
+        clauses = ["substr(created_at, 1, 7) = ?"]
+        args: list[Any] = [month]
+        if provider is not None:
+            clauses.append("provider = ?")
+            args.append(provider)
+        excl_provs = [p for p in exclude_providers if p]
+        if excl_provs:
+            marks = ",".join("?" * len(excl_provs))
+            clauses.append(f"provider NOT IN ({marks})")
+            args.extend(excl_provs)
+        excl_stages = [s for s in exclude_stages if s]
+        if excl_stages:
+            marks = ",".join("?" * len(excl_stages))
+            clauses.append(f"(stage IS NULL OR stage NOT IN ({marks}))")
+            args.extend(excl_stages)
+        sql = f"SELECT COALESCE(SUM(cost_usd), 0) AS s FROM media_usage WHERE {' AND '.join(clauses)}"
+        with self._conn() as conn:
+            row = conn.execute(sql, tuple(args)).fetchone()
         return float(row["s"])
 
     def llm_spend_by_task(self, month: str) -> List[Dict[str, Any]]:

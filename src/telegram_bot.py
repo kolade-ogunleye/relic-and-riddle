@@ -500,6 +500,9 @@ class PublishReceipt:
                 lines.append(f"⚠️ {p['name']}: not confirmed ({why}); check the account before posting it again")
             elif p["status"] == "skipped":
                 lines.append(f"◽ {p['name']}: not attempted ({why})")
+        cost_line = _payload_cost_line(getattr(self.bot, "db", None), self.run_id, None)
+        if cost_line:
+            lines.append(f"\n{cost_line}")
         if self.follow_up:
             lines.append(f"\n{self.follow_up}")
         return "\n".join(lines)
@@ -976,6 +979,20 @@ def _under_title(card: str, line: str) -> str:
     if not line or at < 0:
         return card
     return card[:at + 1] + line + "\n" + card[at + 1:]
+
+
+def _payload_cost_line(db: Any, run_id: str, script_payload: dict[str, Any] | None) -> str:
+    """Resolve the run's one-line cost summary once, preferring a precomputed payload field."""
+    if isinstance(script_payload, dict) and "_run_cost_line" in script_payload:
+        return str(script_payload.get("_run_cost_line") or "").strip()
+    if db is None or not run_id:
+        return ""
+    try:
+        from .run_cost import format_run_cost_line
+
+        return format_run_cost_line(db, run_id)
+    except Exception:
+        return ""
 
 
 def _publish_lines_shown(card: str) -> tuple[str, str]:
@@ -2286,8 +2303,12 @@ class TelegramApprovalBot:
         return line
 
     @staticmethod
-    def format_card_text(script_payload: Dict[str, Any], run_id: str, release: Optional[Dict[str, Any]] = None,
-                         reserve: int = 0) -> str:
+    def format_card_text(
+        script_payload: Dict[str, Any],
+        run_id: str,
+        release: Optional[Dict[str, Any]] = None,
+        reserve: int = 0,
+    ) -> str:
         """HTML review card (Telegram message limit is 4,096 characters), always one message: the narration
         and the captions come first; when the findings leave them no room, each folded list is shortened
         to its first items and "…and N more" (a long Wieliczka card lost its narration and both captions,
@@ -2589,6 +2610,9 @@ class TelegramApprovalBot:
             text += "\n" + listed(f"🔤 Lettering: {len(type_notes)} note(s)", [e(x) for x in type_notes], cap) + "\n"
         if sources:
             text += "\n📚 " + "\n📚 ".join(e(s.get("url", "")) for s in sources) + "\n"
+        cost_line = str(script_payload.get("_run_cost_line") or "").strip()
+        if cost_line:
+            text += f"\n{cost_line}"
         full = text + f"\n<i>Run ID (for the command line):</i> <code>{e(run_id)}</code>"  # code: Telegram linked the digits
         # A card over the page limit is paged as plain text and loses its collapsible script, so a long
         # (documentary) narration is shortened inside it instead; the full script is in the run folder.
@@ -3238,6 +3262,15 @@ class TelegramApprovalBot:
         music = re.sub(r"^\W*Music:\s*", "", music).strip()
         if music:
             details.append(row("Music", music))
+        if getattr(self, "db", None) is not None:
+            try:
+                from .run_cost import format_run_cost_line, summarize_run_cost
+
+                cost_summary = summarize_run_cost(self.db, run_id)
+            except Exception:
+                cost_summary = None
+            if cost_summary and cost_summary.get("row_count"):
+                details.append(row("Cost", format_run_cost_line(cost_summary, html_mode=False, include_prefix=False)))
         if details:
             blocks.append({"type": "details", "summary": "Run details", "blocks": [
                 {"type": "table", "is_bordered": True, "is_striped": True, "is_compact": True, "cells": details}]})
@@ -3469,7 +3502,12 @@ class TelegramApprovalBot:
             posted = {"error": f"{type(e).__name__}: {e}"}
         evidence = ReviewEvidence.assess(self.db, run or {}, release, posted)
         posted = evidence.posted
-        script_payload = {**script_payload, "_publish_copy": posted}
+        cost_line = _payload_cost_line(self.db, run_id, script_payload)
+        script_payload = {
+            **script_payload,
+            "_publish_copy": posted,
+            **({"_run_cost_line": cost_line} if cost_line else {}),
+        }
         card_text = self.format_card_text({**script_payload, "_regeneration_note": regen} if regen else script_payload,
                                           run_id, release=evidence.report)
         markup = _legacy_keyboard(key, revision, evidence, script_payload, posted)
@@ -3865,9 +3903,18 @@ class TelegramApprovalBot:
             # With the gate's report, as on the card that was tapped (it said "Release gate: not run yet")
             from .publishable import shown_record
             shown = shown_record(self.db, run_id)   # what the tapped card showed would be posted
-            updated_text = self.format_card_text({**run["script_payload"], **({"_publish_copy": shown} if shown else {})},
-                                                 run_id, release=self._release_report(run),
-                                                 reserve=_tg_len(badge)) + badge   # the badge fits: never paged
+            cost_line = _payload_cost_line(self.db, run_id, run["script_payload"])
+            rebuilt = {
+                **run["script_payload"],
+                **({"_publish_copy": shown} if shown else {}),
+                **({"_run_cost_line": cost_line} if cost_line else {}),
+            }
+            updated_text = self.format_card_text(
+                rebuilt,
+                run_id,
+                release=self._release_report(run),
+                reserve=_tg_len(badge),
+            ) + badge   # the badge fits: never paged
         elif orig_text:
             updated_text = html.escape(orig_text) + badge
         else:
@@ -3913,8 +3960,10 @@ class TelegramApprovalBot:
             return True
         from .control import LAST_REVIEW_KEY
         from .telegram_state import get, put
+        cost_line = _payload_cost_line(getattr(self, "db", None), run_id, None)
         receipt = (f"<b>{html.escape(self.db.run_label(run_id))}</b>: {outcome}\n"
-                   f"<i>Run ID:</i> <code>{html.escape(run_id)}</code>")
+                   + (f"{cost_line}\n" if cost_line else "")
+                   + f"<i>Run ID:</i> <code>{html.escape(run_id)}</code>")
         from .card_ledger import record as record_card
         record_card(run_id, "receipt", receipt)
         self.db.set_setting(LAST_REVIEW_KEY, json.dumps({"text": receipt, "at": time.time(), "run_id": run_id}))

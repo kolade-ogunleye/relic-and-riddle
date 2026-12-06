@@ -43,6 +43,7 @@ from src.credits import caption_credit_line, generate_provenance_ledger, load_cr
 from src.db import REVIEW_CLAIM_PREFIX, UNDONE_BY, UNDOABLE, PipelineDatabase, QueueEmpty
 from src.telegram_bot import HANDED_OFF
 from src.control import clip_words, heartbeat_text, is_paused, make_command_handler, ping_healthcheck, record_run_mode
+from src.run_cost import run_context, stage_context, submit_with_context
 from src import beat_images, callouts, colour_balance, config, footage, graphics, motion, notifications, post_schedule, privacy, then_now, worker_deadline
 from src.llm import claude_available as llm_available
 from src.scene_planner import degraded_note, documentary_cuts, fit_findings, fit_note, fit_to_lines, plan_scenes, segment_beats
@@ -482,9 +483,10 @@ class PipelineCoordinator:
         from src.ops import RunLog
         sink = RunLog(run_dir).start()  # the run's own DEBUG log and model-call record (output/<run>/)
         try:
-            result = self._produce_and_publish(topic, run_id, run_dir, auto_approve, dry_run, previous_status)
-            self._finish_progress(topic.get("title", tid), run_id, success=True)
-            self._collect_findings(run_id, run_dir, tid)
+            with run_context(run_id):
+                result = self._produce_and_publish(topic, run_id, run_dir, auto_approve, dry_run, previous_status)
+                self._finish_progress(topic.get("title", tid), run_id, success=True)
+                self._collect_findings(run_id, run_dir, tid)
         except worker_deadline.RunDeadlineExceeded as e:  # stopped at its deadline (_stop_at_deadline), files kept
             self._collect_findings(run_id, run_dir, tid, error=f"RunDeadlineExceeded: {e}")
             return {"status": "timed_out", "run_id": run_id, "topic_id": tid}
@@ -1032,364 +1034,397 @@ class PipelineCoordinator:
                 except Exception:
                     pass
 
-        try:
-            self._check_cancel(run_id)
-            # 1. Visual assets
-            self._screen_photos(topic)
-            scene_media = self.visual_engine.get_scene_sequence(topic)
-            hero_img = self.visual_engine.hero_image(scene_media, avoid=self._photo_in_use(run_id))
-            log.info("Deep-Dive scene media: %d items.", len(scene_media))
-
-            from src.checkpoints import Checkpoints, file_inputs, topic_inputs, cached_artifacts
-            from src.models import DeepDivePackage
-            checkpoints = Checkpoints(run_dir)
-            script_inputs = {"topic": topic_inputs(topic), "research_and_rules": file_inputs([
-                fact_sheet_path(tid), Path("src/script_engine.py"), Path("src/trace_check.py")])}
-            package_path = run_dir / "verified_deep_dive.json"
-            if checkpoints.reusable("deep_script", script_inputs):
-                deep_dive_pkg = DeepDivePackage.model_validate_json(package_path.read_text(encoding="utf-8"))
-                passed, act_issues = True, []
-            else:
-                # Like the Reel, a rejected draft is rewritten with the checker's findings (up to 3 drafts);
-                # one shot failed Richat on a single untraced place name after 10 minutes of writing.
-                feedback = ""
-                kept = None   # FX-TYPE S7: the last passed draft whose only problem is a chapter last resort
-                for draft in range(1, 4):
-                    self._check_cancel(run_id)
-                    deep_dive_pkg = self.script_engine.generate_deep_dive(topic, feedback=feedback)
-                    passed, act_issues = self.script_engine.verify_deep_dive_act_by_act(deep_dive_pkg, topic)
-                    log.info("Deep-dive draft %d: %s", draft, "all acts trace to the fact sheet" if passed
-                             else f"REJECTED ({len(act_issues)} finding(s))")
-                    # Cycle 0 round 8 (lander ruling): the title is the documentary's cover copy (documentary_cover);
-                    # one the YouTube thumbnail or the Reel cover cannot set at its floors (the renderers' own rule,
-                    # src/cover_fit.py) goes back in this retry for a shorter title, never refused after the render;
-                    # past the last draft it renders and a refusal holds the run on the review card
-                    # SYS-R8-3: the copy the thumbnail render sets (visual_engine.youtube_cover_copy: each figure in the
-                    # narration's unit), so the check and the render never read different words
-                    # Lane B cycle 1: and with the render's own inputs (the graphics data the badge is read from, the
-                    # hero), so the check never passes a title the thumbnail render refuses
-                    from src import cover_fit
-                    from src.visual_engine import youtube_cover_copy
-                    fit = []
-                    if passed:
-                        fit_ctx = {"topic_id": tid, "title": deep_dive_pkg.title,
-                                   "youtube_title": getattr(deep_dive_pkg, "youtube_title", "") or "",
-                                   "narration_script": " ".join(a.narration_text for a in deep_dive_pkg.acts)}
-                        self._inherit_graphics_data(tid, parent_run_id, fit_ctx)
-                        fit_ctx["thumbnail"] = documentary_cover(deep_dive_pkg.title, payload=fit_ctx, hero=hero_img)
-                        # lane B cycle 3 follow-up: the signed short YouTube headline, gated as the cover's lines; it
-                        # sets the thumbnail first, so a title that only the thumbnail refuses is no longer sent back
-                        fit_ctx["thumbnail"], yt_problems = signed_youtube_headline(
-                            getattr(deep_dive_pkg, "youtube_headline", None), fit_ctx["thumbnail"], fit_ctx, hero_img,
-                            getattr(self.script_engine, "_sheet", lambda _t: None)(topic))
-                        # lane B cycle 3: the Reel cover on the title's lines, the YouTube thumbnail on its ranked
-                        # headline chain (any signed line that sets), so only a chain that fails whole costs a retry
-                        fit = (cover_fit.fit_problems(youtube_cover_copy(fit_ctx), fit_ctx["youtube_title"],
-                                                      youtube=False, payload=fit_ctx, hero=hero_img)
-                               + cover_fit.youtube_chain_problems(fit_ctx, hero_img))
-                        if yt_problems and fit:
-                            fit += yt_problems
-                    # FX-TYPE S7: a chapter title whose card sets it only with its recorded last resort (a row
-                    # ending on a conjunction) goes back in the same retry for a retitle (design_cards' own rule);
-                    # past the last draft the card draws the recorded last resort as before
-                    from src.design_cards import chapter_fit_problems
-                    chapters = chapter_fit_problems([a.act_title for a in deep_dive_pkg.acts]) if passed else []
-                    if (fit or chapters) and draft < 3:
-                        if chapters and not fit:
-                            kept = (deep_dive_pkg, act_issues)
-                        feedback = ""
-                        if fit:
-                            log.warning("Deep-dive draft %d: the title does not set on its covers (%s)", draft, fit)
-                            feedback = ("The title is the cover's headline and does not set on the YouTube thumbnail "
-                                        "or the Reel cover at its size floor; write a shorter title (fewer, shorter "
-                                        "words, each half a whole phrase), stating only what the fact sheet says:\n"
-                                        + "\n".join(f"- {p}" for p in fit))
-                        if chapters:
-                            log.warning("Deep-dive draft %d: a chapter title sets only with a last resort (%s)",
-                                        draft, chapters)
-                            feedback += ("\n\n" if feedback else "") + (
-                                "A chapter title is drawn on its chapter card and sets there only with a row ending "
-                                "on a conjunction; retitle each act named below (fewer or shorter words), stating "
-                                "only what the fact sheet says:\n" + "\n".join(f"- {p}" for p in chapters))
-                        continue
-                    if passed:
-                        break
-                    feedback = ("The fact checker rejected these sentences; remove or reword each so it states only "
-                                "what the fact sheet says:\n" + "\n".join(f"- {i}" for i in act_issues))
-                if not passed and kept is not None:
-                    # a chapter's recorded last resort is drawable: it never costs a run that had a verified script
-                    log.warning("Deep-dive: no later draft passed; using the verified draft whose chapter title "
-                                "sets only with its recorded last resort")
-                    (deep_dive_pkg, act_issues), passed = kept, True
-                if passed:
-                    package_path.write_text(deep_dive_pkg.model_dump_json(indent=2), encoding="utf-8")
-                    checkpoints.complete("deep_script", script_inputs, [package_path])
-            if act_issues:
-                log.warning("Act-by-act verification notes: %s", act_issues)
-
-            full_script_text = deep_dive_pkg.full_narration
-            raw_narration = " ".join([act.narration_text for act in deep_dive_pkg.acts])
-
-            if not passed:
-                raise ValueError("Deep-dive fact verification failed: " + "; ".join(act_issues or []))
-            step(1, f"Documentary script verified ({len(deep_dive_pkg.acts)} acts)")
-            # Cover copy is the fact-checked title only; the eyebrow and tagline assert nothing.
-            fit_ctx = {"topic_id": tid, "title": deep_dive_pkg.title,
-                       "youtube_title": getattr(deep_dive_pkg, "youtube_title", "") or "", "narration_script": raw_narration}
-            self._inherit_graphics_data(tid, parent_run_id, fit_ctx)
-            thumbnail_copy = documentary_cover(deep_dive_pkg.title, payload=fit_ctx, hero=hero_img)
-            thumbnail_copy, yt_problems = signed_youtube_headline(
-                getattr(deep_dive_pkg, "youtube_headline", None), thumbnail_copy, fit_ctx, hero_img,
-                getattr(self.script_engine, "_sheet", lambda _t: None)(topic))
-            if yt_problems:
-                log.warning("Deep dive: the YouTube headline is left out (the title's lines set the thumbnail): %s",
-                            "; ".join(yt_problems))
-
-            payload = {
-                "topic_id": tid,
-                "topic_origin_note": topic_origin_note(topic),
-                "title": deep_dive_pkg.title,
-                "youtube_title": deep_dive_pkg.youtube_title,
-                "hook": deep_dive_pkg.acts[0].narration_text[:120],
-                "narration_script": raw_narration,
-                "full_act_script": full_script_text,
-                "caption": f"{deep_dive_pkg.title}\n\n" + deep_dive_pkg.description,
-                "description": deep_dive_pkg.description,
-                "tags": deep_dive_pkg.tags,
-                "closing_debate_question": deep_dive_pkg.closing_debate_question,
-                # The closing question only: a fixed tail ("ancient megastructures") was wrong for most topics.
-                "first_comment": deep_dive_pkg.closing_debate_question,
-                "location": topic.get("location") or {},
-                "acts": [act.model_dump() for act in deep_dive_pkg.acts],
-                "thumbnail": thumbnail_copy,
-                "guardrail_passed": bool(passed),
-                "verification_issues": act_issues or [],
-                "origin": "deep_dive_engine",
-                "delivery_profile": "deep_dive_16x9",
-            }
-            from src.atomic_files import write_json
-            write_json(run_dir / "script_metadata.json", payload)
-            self.db.update_run(run_id, "producing", script_payload=payload)
-
-            # Each authored chapter title receives its own signed fact gate before voice spending, against the
-            # sheet the acts were verified on (fact_sheet.path_for, where script_engine._sheet keeps it). No acts,
-            # or no sheet: no chapter cards, as before QF-25.
-            from src import card_composition
-            from src.fact_sheet import current_path
-            chapter_sheet = card_composition.check_chapter_fields(
-                payload, current_path(tid), run_dir / "card-fact-sheet.json")
-            if chapter_sheet is not None:
-                payload["design_card_sheet"] = str(chapter_sheet)
-
-            # 3. Audio generation
-            from src.audio_engine import VOICEOVER_FILE, rights_file, voiceover_file
-            vo_path = voiceover_file(run_dir)
-            words_path = run_dir / "words.json"
-            voice_inputs = self.voice_inputs(raw_narration, dry_run)
-            licensed_req, allow_paid = voice_inputs["licensed_only"], voice_inputs["allow_paid"]
-            kept_take = checkpoints.reusable("deep_voice", voice_inputs)
-            if kept_take and licensed_req:   # QF-127: a real run keeps a take only if the licence table licenses it
-                try:
-                    kept_rights = json.loads(rights_file(vo_path).read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    kept_rights = {}
-                kept_take = voice_licence.record_licensed(kept_rights)
-            if kept_take:
-                words = json.loads(words_path.read_text(encoding="utf-8"))
-                vo_dur = self.audio_engine.get_duration(vo_path)
-                log.info("Deep-Dive Voiceover: reusing existing audio (%.2fs, %d words timed)", vo_dur, len(words))
-            else:
+        with run_context(run_id):
+            try:
                 self._check_cancel(run_id)
-                vo_path = run_dir / VOICEOVER_FILE  # a new take is always the WAV (QF-08)
-                words = self.audio_engine.generate_narration(raw_narration, vo_path, licensed_only=licensed_req,
-                                                             allow_paid=allow_paid)
-                words_path.write_text(json.dumps(words), encoding="utf-8")
-                vo_dur = self.audio_engine.get_duration(vo_path)
-                log.info("Deep-Dive Voiceover: %.2fs (%d words timed)", vo_dur, len(words))
-                from src.audio_provenance import record_voice
-                record_voice(vo_path, self.audio_engine.last_provider, self.audio_engine.last_licensed, raw_narration,
-                             tier=getattr(self.audio_engine, "last_tier", None),
-                             plan_status=getattr(self.audio_engine, "last_plan_status", None))
-                checkpoints.complete("deep_voice", voice_inputs,
-                                     [vo_path, words_path, rights_file(vo_path)])
+                # 1. Visual assets
+                self._screen_photos(topic)
+                scene_media = self.visual_engine.get_scene_sequence(topic)
+                hero_img = self.visual_engine.hero_image(scene_media, avoid=self._photo_in_use(run_id))
+                log.info("Deep-Dive scene media: %d items.", len(scene_media))
 
-            step(2, f"Voiceover mastered ({vo_dur:.0f}s)")
-            # Compute precise chapter timestamps for description, metadata, and cinematic act-transition cues
-            chapters, chapter_text, cue_timestamps = compute_act_chapters(deep_dive_pkg.acts, words, vo_dur)
-            payload["chapters"] = chapters
-            payload["description"] = f"{deep_dive_pkg.description}\n\n{chapter_text}"
-            payload["caption"] = f"{deep_dive_pkg.title}\n\n{deep_dive_pkg.description}\n\n{chapter_text}"
-            (run_dir / "script_metadata.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-            self.db.update_run(run_id, "producing", script_payload=payload)
+                from src.checkpoints import Checkpoints, file_inputs, topic_inputs, cached_artifacts
+                from src.models import DeepDivePackage
+                checkpoints = Checkpoints(run_dir)
+                script_inputs = {"topic": topic_inputs(topic), "research_and_rules": file_inputs([
+                    fact_sheet_path(tid), Path("src/script_engine.py"), Path("src/trace_check.py")])}
+                package_path = run_dir / "verified_deep_dive.json"
+                if checkpoints.reusable("deep_script", script_inputs):
+                    deep_dive_pkg = DeepDivePackage.model_validate_json(package_path.read_text(encoding="utf-8"))
+                    passed, act_issues = True, []
+                else:
+                    # Like the Reel, a rejected draft is rewritten with the checker's findings (up to 3 drafts);
+                    # one shot failed Richat on a single untraced place name after 10 minutes of writing.
+                    feedback = ""
+                    kept = None   # FX-TYPE S7: the last passed draft whose only problem is a chapter last resort
+                    for draft in range(1, 4):
+                        self._check_cancel(run_id)
+                        deep_dive_pkg = self.script_engine.generate_deep_dive(topic, feedback=feedback)
+                        passed, act_issues = self.script_engine.verify_deep_dive_act_by_act(deep_dive_pkg, topic)
+                        log.info("Deep-dive draft %d: %s", draft, "all acts trace to the fact sheet" if passed
+                                 else f"REJECTED ({len(act_issues)} finding(s))")
+                        # Cycle 0 round 8 (lander ruling): the title is the documentary's cover copy
+                        # (documentary_cover); one the YouTube thumbnail or the Reel cover cannot set at its floors
+                        # (the renderers' own rule, src/cover_fit.py) goes back in this retry for a shorter title,
+                        # never refused after the render; past the last draft it renders and a refusal holds the run
+                        # on the review card
+                        # SYS-R8-3: the copy the thumbnail render sets (visual_engine.youtube_cover_copy: each
+                        # figure in the narration's unit), so the check and the render never read different words
+                        # Lane B cycle 1: and with the render's own inputs (the graphics data the badge is read
+                        # from, the hero), so the check never passes a title the thumbnail render refuses
+                        from src import cover_fit
+                        from src.visual_engine import youtube_cover_copy
+                        fit = []
+                        if passed:
+                            fit_ctx = {"topic_id": tid, "title": deep_dive_pkg.title,
+                                       "youtube_title": getattr(deep_dive_pkg, "youtube_title", "") or "",
+                                       "narration_script": " ".join(a.narration_text for a in deep_dive_pkg.acts)}
+                            self._inherit_graphics_data(tid, parent_run_id, fit_ctx)
+                            fit_ctx["thumbnail"] = documentary_cover(
+                                deep_dive_pkg.title, payload=fit_ctx, hero=hero_img)
+                            # lane B cycle 3 follow-up: the signed short YouTube headline, gated as the cover's
+                            # lines; it sets the thumbnail first, so a title that only the thumbnail refuses is no
+                            # longer sent back
+                            fit_ctx["thumbnail"], yt_problems = signed_youtube_headline(
+                                getattr(deep_dive_pkg, "youtube_headline", None), fit_ctx["thumbnail"],
+                                fit_ctx, hero_img, getattr(self.script_engine, "_sheet", lambda _t: None)(topic))
+                            # lane B cycle 3: the Reel cover on the title's lines, the YouTube thumbnail on its
+                            # ranked headline chain (any signed line that sets), so only a chain that fails whole
+                            # costs a retry
+                            fit = (cover_fit.fit_problems(youtube_cover_copy(fit_ctx), fit_ctx["youtube_title"],
+                                                          youtube=False, payload=fit_ctx, hero=hero_img)
+                                   + cover_fit.youtube_chain_problems(fit_ctx, hero_img))
+                            if yt_problems and fit:
+                                fit += yt_problems
+                        # FX-TYPE S7: a chapter title whose card sets it only with its recorded last resort
+                        # (a row ending on a conjunction) goes back in the same retry for a retitle
+                        # (design_cards' own rule); past the last draft the card draws the recorded last resort
+                        # as before
+                        from src.design_cards import chapter_fit_problems
+                        chapters = chapter_fit_problems([a.act_title for a in deep_dive_pkg.acts]) if passed else []
+                        if (fit or chapters) and draft < 3:
+                            if chapters and not fit:
+                                kept = (deep_dive_pkg, act_issues)
+                            feedback = ""
+                            if fit:
+                                log.warning(
+                                    "Deep-dive draft %d: the title does not set on its covers (%s)", draft, fit)
+                                feedback = (
+                                    "The title is the cover's headline and does not set on the YouTube thumbnail "
+                                    "or the Reel cover at its size floor; write a shorter title (fewer, shorter "
+                                    "words, each half a whole phrase), stating only what the fact sheet says:\n"
+                                    + "\n".join(f"- {p}" for p in fit))
+                            if chapters:
+                                log.warning("Deep-dive draft %d: a chapter title sets only with a last resort (%s)",
+                                            draft, chapters)
+                                feedback += ("\n\n" if feedback else "") + (
+                                    "A chapter title is drawn on its chapter card and sets there only with a row "
+                                    "ending on a conjunction; retitle each act named below (fewer or shorter words), "
+                                    "stating only what the fact sheet says:\n" + "\n".join(f"- {p}" for p in chapters))
+                            continue
+                        if passed:
+                            break
+                        feedback = ("The fact checker rejected these sentences; remove or reword each so it states only "
+                                    "what the fact sheet says:\n" + "\n".join(f"- {i}" for i in act_issues))
+                    if not passed and kept is not None:
+                        # a chapter's recorded last resort is drawable: it never costs a run that had a
+                        # verified script
+                        log.warning("Deep-dive: no later draft passed; using the verified draft whose chapter title "
+                                    "sets only with its recorded last resort")
+                        (deep_dive_pkg, act_issues), passed = kept, True
+                    if passed:
+                        package_path.write_text(deep_dive_pkg.model_dump_json(indent=2), encoding="utf-8")
+                        checkpoints.complete("deep_script", script_inputs, [package_path])
+                if act_issues:
+                    log.warning("Act-by-act verification notes: %s", act_issues)
 
-            self._check_cancel(run_id)
-            bed_path = run_dir / "ambient_bed.wav"
-            from src.music import load_library, MUSIC_DIR
-            from src.config import MUSIC_PREFER
-            library_tracks = load_library()
-            from src.audio_provenance import audio_source_inputs
-            # The same complete chapter intervals drive picture cuts and their sound cues.
-            card_chapters = chapters if chapter_sheet is not None else []
-            cuts = card_composition.chapter_cuts(documentary_cuts(words, vo_dur), card_chapters, words, vo_dur)
-            doc_scene_cuts = caption_cut_times([c["end"] - c["start"] for c in cuts])
-            bed_inputs = {"voice_and_rules": file_inputs([vo_path, words_path, Path("src/audio_engine.py"),
-                                                          Path("src/sound_plan.py"), Path("src/music.py")]),
-                          "cues": cue_timestamps, "scene_cuts": doc_scene_cuts, "music_preference": MUSIC_PREFER,
-                          "selected_sources": audio_source_inputs(bed_path),
-                          "library": [{k: v for k, v in t.items() if k != "uses"} for t in library_tracks],
-                          "library_files": file_inputs([MUSIC_DIR / t["file"] for t in library_tracks])}
-            doc_music_path = run_dir / "music_selection.json"
-            if not checkpoints.reusable("deep_bed", bed_inputs):
-                # Background score with broadcast sidechain ducking and act-boundary risers. The sound plan comes
-                # first: its dominant mood chooses the music (QF-84; never a default mood).
-                from src import sound_plan as sound_plan_mod
-                plan, mood_record = sound_plan_mod.plan_and_mood(words, topic.get("title", ""))
-                (run_dir / "sound_plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
-                music = music_for(dict(payload, topic_id=topic.get("id")), vo_dur + 0.5, run_dir,
-                                  self.audio_engine.voice_quota(), is_documentary=True,
-                                  mood_record=mood_record, published=self.db.music_published_uses(),
-                                  dry_run=dry_run, previous=self._previous_music(self._feedback()))
-                payload["music_note"] = music_note(music)
-                self.db.record_music_selection(run_id, music_selection_rows(music))
-                if music.get("credit"):
-                    payload["music_credit"] = music["credit"]
-                    payload["description"] += f"\n\n{music['credit']}"
-                    payload["caption"] += f"\n\n{music['credit']}"
-                    (run_dir / "script_metadata.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-                self.audio_engine.generate_ambient_bed(
-                    vo_dur + 0.5, bed_path, words=words,
-                    music_path=music.get("path"), music_paths=music.get("paths"),
-                    cue_timestamps=cue_timestamps, sound_plan=plan, scene_cuts=doc_scene_cuts
-                )
-                from src.audio_provenance import record_bed
-                record_bed(bed_path, music, sfx=self.audio_engine.last_sfx_sources)
-                # Kept with the bed, so a resumed documentary restores its music line (a held one too) (QF-84)
-                doc_music_path.write_text(json.dumps(music, default=str, indent=2), encoding="utf-8")
-                bed_inputs["selected_sources"] = audio_source_inputs(bed_path)
-                checkpoints.complete("deep_bed", bed_inputs, [bed_path, bed_path.with_suffix(".wav.rights.json"),
-                                                              doc_music_path])
-            else:
-                try:
-                    music = json.loads(doc_music_path.read_text(encoding="utf-8"))
+                full_script_text = deep_dive_pkg.full_narration
+                raw_narration = " ".join([act.narration_text for act in deep_dive_pkg.acts])
+
+                if not passed:
+                    raise ValueError("Deep-dive fact verification failed: " + "; ".join(act_issues or []))
+                step(1, f"Documentary script verified ({len(deep_dive_pkg.acts)} acts)")
+                # Cover copy is the fact-checked title only; the eyebrow and tagline assert nothing.
+                fit_ctx = {"topic_id": tid, "title": deep_dive_pkg.title,
+                           "youtube_title": getattr(deep_dive_pkg, "youtube_title", "") or "", "narration_script": raw_narration}
+                self._inherit_graphics_data(tid, parent_run_id, fit_ctx)
+                thumbnail_copy = documentary_cover(deep_dive_pkg.title, payload=fit_ctx, hero=hero_img)
+                thumbnail_copy, yt_problems = signed_youtube_headline(
+                    getattr(deep_dive_pkg, "youtube_headline", None), thumbnail_copy, fit_ctx, hero_img,
+                    getattr(self.script_engine, "_sheet", lambda _t: None)(topic))
+                if yt_problems:
+                    log.warning("Deep dive: the YouTube headline is left out (the title's lines set the thumbnail): %s",
+                                "; ".join(yt_problems))
+
+                payload = {
+                    "topic_id": tid,
+                    "topic_origin_note": topic_origin_note(topic),
+                    "title": deep_dive_pkg.title,
+                    "youtube_title": deep_dive_pkg.youtube_title,
+                    "hook": deep_dive_pkg.acts[0].narration_text[:120],
+                    "narration_script": raw_narration,
+                    "full_act_script": full_script_text,
+                    "caption": f"{deep_dive_pkg.title}\n\n" + deep_dive_pkg.description,
+                    "description": deep_dive_pkg.description,
+                    "tags": deep_dive_pkg.tags,
+                    "closing_debate_question": deep_dive_pkg.closing_debate_question,
+                    # The closing question only: a fixed tail ("ancient megastructures") was wrong for most topics.
+                    "first_comment": deep_dive_pkg.closing_debate_question,
+                    "location": topic.get("location") or {},
+                    "acts": [act.model_dump() for act in deep_dive_pkg.acts],
+                    "thumbnail": thumbnail_copy,
+                    "guardrail_passed": bool(passed),
+                    "verification_issues": act_issues or [],
+                    "origin": "deep_dive_engine",
+                    "delivery_profile": "deep_dive_16x9",
+                }
+                from src.atomic_files import write_json
+                write_json(run_dir / "script_metadata.json", payload)
+                self.db.update_run(run_id, "producing", script_payload=payload)
+
+                # Each authored chapter title receives its own signed fact gate before voice spending, against the
+                # sheet the acts were verified on (fact_sheet.path_for, where script_engine._sheet keeps it). No acts,
+                # or no sheet: no chapter cards, as before QF-25.
+                from src import card_composition
+                from src.fact_sheet import current_path
+                chapter_sheet = card_composition.check_chapter_fields(
+                    payload, current_path(tid), run_dir / "card-fact-sheet.json")
+                if chapter_sheet is not None:
+                    payload["design_card_sheet"] = str(chapter_sheet)
+
+                # 3. Audio generation
+                from src.audio_engine import VOICEOVER_FILE, rights_file, voiceover_file
+                vo_path = voiceover_file(run_dir)
+                words_path = run_dir / "words.json"
+                voice_inputs = self.voice_inputs(raw_narration, dry_run)
+                licensed_req, allow_paid = voice_inputs["licensed_only"], voice_inputs["allow_paid"]
+                kept_take = checkpoints.reusable("deep_voice", voice_inputs)
+                if kept_take and licensed_req:
+                    # QF-127: a real run keeps a take only if the licence table licenses it
+                    try:
+                        kept_rights = json.loads(rights_file(vo_path).read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        kept_rights = {}
+                    kept_take = voice_licence.record_licensed(kept_rights)
+                if kept_take:
+                    words = json.loads(words_path.read_text(encoding="utf-8"))
+                    vo_dur = self.audio_engine.get_duration(vo_path)
+                    log.info(
+                        "Deep-Dive Voiceover: reusing existing audio (%.2fs, %d words timed)", vo_dur, len(words))
+                else:
+                    self._check_cancel(run_id)
+                    vo_path = run_dir / VOICEOVER_FILE  # a new take is always the WAV (QF-08)
+                    with stage_context("voice"):
+                        words = self.audio_engine.generate_narration(
+                            raw_narration, vo_path, licensed_only=licensed_req, allow_paid=allow_paid
+                        )
+                    words_path.write_text(json.dumps(words), encoding="utf-8")
+                    vo_dur = self.audio_engine.get_duration(vo_path)
+                    log.info("Deep-Dive Voiceover: %.2fs (%d words timed)", vo_dur, len(words))
+                    from src.audio_provenance import record_voice
+                    record_voice(
+                        vo_path, self.audio_engine.last_provider, self.audio_engine.last_licensed,
+                        raw_narration, tier=getattr(self.audio_engine, "last_tier", None),
+                        plan_status=getattr(self.audio_engine, "last_plan_status", None))
+                    checkpoints.complete("deep_voice", voice_inputs,
+                                         [vo_path, words_path, rights_file(vo_path)])
+
+                step(2, f"Voiceover mastered ({vo_dur:.0f}s)")
+                # Compute precise chapter timestamps for description, metadata, and cinematic act-transition cues
+                chapters, chapter_text, cue_timestamps = compute_act_chapters(deep_dive_pkg.acts, words, vo_dur)
+                payload["chapters"] = chapters
+                payload["description"] = f"{deep_dive_pkg.description}\n\n{chapter_text}"
+                payload["caption"] = f"{deep_dive_pkg.title}\n\n{deep_dive_pkg.description}\n\n{chapter_text}"
+                (run_dir / "script_metadata.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+                self.db.update_run(run_id, "producing", script_payload=payload)
+
+                self._check_cancel(run_id)
+                bed_path = run_dir / "ambient_bed.wav"
+                from src.music import load_library, MUSIC_DIR
+                from src.config import MUSIC_PREFER
+                library_tracks = load_library()
+                from src.audio_provenance import audio_source_inputs
+                # The same complete chapter intervals drive picture cuts and their sound cues.
+                card_chapters = chapters if chapter_sheet is not None else []
+                cuts = card_composition.chapter_cuts(documentary_cuts(words, vo_dur), card_chapters, words, vo_dur)
+                doc_scene_cuts = caption_cut_times([c["end"] - c["start"] for c in cuts])
+                bed_inputs = {"voice_and_rules": file_inputs([vo_path, words_path, Path("src/audio_engine.py"),
+                                                              Path("src/sound_plan.py"), Path("src/music.py")]),
+                              "cues": cue_timestamps, "scene_cuts": doc_scene_cuts, "music_preference": MUSIC_PREFER,
+                              "selected_sources": audio_source_inputs(bed_path),
+                              "library": [{k: v for k, v in t.items() if k != "uses"} for t in library_tracks],
+                              "library_files": file_inputs([MUSIC_DIR / t["file"] for t in library_tracks])}
+                doc_music_path = run_dir / "music_selection.json"
+                if not checkpoints.reusable("deep_bed", bed_inputs):
+                    # Background score with broadcast sidechain ducking and act-boundary risers. The sound plan comes
+                    # first: its dominant mood chooses the music (QF-84; never a default mood).
+                    from src import sound_plan as sound_plan_mod
+                    with stage_context("media"):
+                        plan, mood_record = sound_plan_mod.plan_and_mood(words, topic.get("title", ""))
+                        (run_dir / "sound_plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
+                        music = music_for(
+                            dict(payload, topic_id=topic.get("id")),
+                            vo_dur + 0.5,
+                            run_dir,
+                            self.audio_engine.voice_quota(),
+                            is_documentary=True,
+                            mood_record=mood_record,
+                            published=self.db.music_published_uses(),
+                            dry_run=dry_run, previous=self._previous_music(self._feedback()))
                     payload["music_note"] = music_note(music)
                     self.db.record_music_selection(run_id, music_selection_rows(music))
-                except (OSError, ValueError) as e:   # a bed made before QF-84 kept no selection
-                    log.warning("Documentary music selection unreadable (%s); its music line is not shown.", e)
-                rights = json.loads(bed_path.with_suffix(".wav.rights.json").read_text(encoding="utf-8"))
-                attribution = rights.get("required_attribution", "")
-                if attribution and attribution not in payload["caption"]:
-                    payload["caption"] += "\n\n" + attribution
-                    payload["description"] += "\n\n" + attribution
+                    if music.get("credit"):
+                        payload["music_credit"] = music["credit"]
+                        payload["description"] += f"\n\n{music['credit']}"
+                        payload["caption"] += f"\n\n{music['credit']}"
+                        (run_dir / "script_metadata.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+                    self.audio_engine.generate_ambient_bed(
+                        vo_dur + 0.5, bed_path, words=words,
+                        music_path=music.get("path"), music_paths=music.get("paths"),
+                        cue_timestamps=cue_timestamps, sound_plan=plan, scene_cuts=doc_scene_cuts
+                    )
+                    from src.audio_provenance import record_bed
+                    record_bed(bed_path, music, sfx=self.audio_engine.last_sfx_sources)
+                    # Kept with the bed, so a resumed documentary restores its music line (a held one too) (QF-84)
+                    doc_music_path.write_text(json.dumps(music, default=str, indent=2), encoding="utf-8")
+                    bed_inputs["selected_sources"] = audio_source_inputs(bed_path)
+                    checkpoints.complete(
+                        "deep_bed", bed_inputs,
+                        [bed_path, bed_path.with_suffix(".wav.rights.json"), doc_music_path])
+                else:
+                    try:
+                        music = json.loads(doc_music_path.read_text(encoding="utf-8"))
+                        payload["music_note"] = music_note(music)
+                        self.db.record_music_selection(run_id, music_selection_rows(music))
+                    except (OSError, ValueError) as e:   # a bed made before QF-84 kept no selection
+                        log.warning("Documentary music selection unreadable (%s); its music line is not shown.", e)
+                    rights = json.loads(bed_path.with_suffix(".wav.rights.json").read_text(encoding="utf-8"))
+                    attribution = rights.get("required_attribution", "")
+                    if attribution and attribution not in payload["caption"]:
+                        payload["caption"] += "\n\n" + attribution
+                        payload["description"] += "\n\n" + attribution
 
-            self._check_cancel(run_id)
-            step(3, "Preparing 16:9 scenes, graphics & music")
-            # 4. Visual preparation & compositing
-            scene_media, _ = ensure_all(scene_media)
-            scene_media = colour_balance.balance_all(scene_media)   # a gentle cast and exposure balance
-            hero_img = prepared_still(hero_img)
-            *scene_media, hero_img = privacy.anonymize_all([*scene_media, hero_img])
+                self._check_cancel(run_id)
+                step(3, "Preparing 16:9 scenes, graphics & music")
+                # 4. Visual preparation & compositing
+                scene_media, _ = ensure_all(scene_media)
+                scene_media = colour_balance.balance_all(scene_media)   # a gentle cast and exposure balance
+                hero_img = prepared_still(hero_img)
+                *scene_media, hero_img = privacy.anonymize_all([*scene_media, hero_img])
 
-            # Inherit or load verified graphics data into payload
-            self._inherit_graphics_data(tid, parent_run_id, payload)
+                # Inherit or load verified graphics data into payload
+                self._inherit_graphics_data(tid, parent_run_id, payload)
 
-            # Generate original channel graphics concurrently (map, cross-section, numbers, callouts, then/now)
-            graphics_dir = run_dir / "graphics"
-            graphics_dir.mkdir(parents=True, exist_ok=True)
-            t_graphics = time.perf_counter()
-            payload.pop("layout_holds", None)   # QF-23: this render's holds only (a resumed run's old payload had some)
-            payload.pop("figure_hedges", None)  # lane B c3c: likewise, the figures drawn with their hedge
-            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-                from src import art_direction
-                doc_art = art_direction.record(run_dir, hero_img)
-                payload["art_direction"] = doc_art
-                # the documentary master grades its photos at bias 0 (compose_deep_dive), so do the graphics' photos
-                fut_graphics = pool.submit(graphics.make_all, payload, topic, graphics_dir, photo=hero_img, width=1920, height=1080, palette=doc_art,
-                                           grade_bias=0.0, words=words)
-                # each glyph event names what it was drawn on (QF-94)
+                # Generate original channel graphics concurrently (map, cross-section, numbers, callouts, then/now)
+                graphics_dir = run_dir / "graphics"
+                graphics_dir.mkdir(parents=True, exist_ok=True)
+                t_graphics = time.perf_counter()
+                # QF-23: this render's holds only (a resumed run's old payload had some)
+                payload.pop("layout_holds", None)
+                payload.pop("figure_hedges", None)  # lane B c3c: likewise, the figures drawn with their hedge
+                with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                    from src import art_direction
+                    doc_art = art_direction.record(run_dir, hero_img)
+                    payload["art_direction"] = doc_art
+                    # the documentary master grades its photos at bias 0 (compose_deep_dive), so do the
+                    # graphics' photos
+                    from src.font_engine import on_surface
+                    with stage_context("media"):
+                        fut_graphics = submit_with_context(
+                            pool, graphics.make_all, payload, topic, graphics_dir, photo=hero_img,
+                            width=1920, height=1080, palette=doc_art, grade_bias=0.0, words=words,
+                        )
+                        # each glyph event names what it was drawn on (QF-94)
+                        fut_callouts = submit_with_context(
+                            pool, on_surface, "photo callouts", callouts.make, payload, topic, scene_media,
+                            graphics_dir, width=1920, height=1080, words=words,
+                            auto_approve=auto_approve, grade_bias=0.0,
+                        )
+                        fut_then_now = submit_with_context(
+                            pool, on_surface, "graphic then/now", then_now.make, topic, graphics_dir,
+                            width=1920, height=1080, grade_bias=0.0,
+                        )
+
+                    own_graphics = fut_graphics.result()
+                    labelled = fut_callouts.result()
+                    then_clip, _ = fut_then_now.result()
+                StageTimer(run_dir).record("deep_graphics", time.perf_counter() - t_graphics)
+
+                if labelled:
+                    own_graphics.append(labelled)
+                if then_clip:
+                    own_graphics.append(then_clip)
+
+                # Pictures: the topic's reviewed images (each distinct file once) and the channel's own
+                # graphics, matched to the narration by the scene planner, exactly as for Reels.
+                import hashlib
+                unique_media: List[Path] = []
+                seen_hashes = set()
+                for p in scene_media:
+                    if p.is_file():
+                        h = hashlib.sha256(p.read_bytes()).hexdigest()
+                        if h not in seen_hashes:
+                            seen_hashes.add(h)
+                            unique_media.append(p)
+
+                extended_scenes, durations, plan_notes = plan_scenes(
+                    cuts, unique_media + own_graphics, use_storyboard=False, documentary_chapters=True)
+                if card_chapters:
+                    card_composition.require_chapters(extended_scenes, card_chapters)
+                payload["scene_plan_note"] = degraded_note(plan_notes)
+                self._audit_documentary(vo_dur, len(deep_dive_pkg.acts), extended_scenes, durations)
+                log.info("Documentary timeline: %d cuts, sum=%.2fs (target=%.2fs); %s",
+                         len(extended_scenes), sum(durations), vo_dur, plan_notes[:120])
+
+                master_mp4 = run_dir / f"{tid}_documentary_16x9.mp4"
+                # Thumbnails need only the hero photo and the cover copy, which nothing below changes,
+                # so they are drawn while the documentary renders (one worker: the engine keeps per-call state).
+                thumb_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="deep-thumbs")
                 from src.font_engine import on_surface
-                fut_callouts = pool.submit(on_surface, "photo callouts", callouts.make, payload, topic, scene_media,
-                                           graphics_dir, width=1920, height=1080, words=words,
-                                           auto_approve=auto_approve, grade_bias=0.0)
-                fut_then_now = pool.submit(on_surface, "graphic then/now", then_now.make, topic, graphics_dir,
-                                           width=1920, height=1080, grade_bias=0.0)
+                # Cycle 0 round 8 (ruling 6, panel MG-3): each surface is drawn and refused on its own
+                # (refusal.LayoutError recorded per surface, cover_job_results), so a YouTube refusal never
+                # discards a drawn Reel cover and grid
+                with stage_context("media"):
+                    fut_thumbs = submit_with_context(thumb_pool, cover_job, (
+                        ("cover", lambda: on_surface(
+                            "cover", self.visual_engine.generate_thumbnails, hero_img, payload, run_dir,
+                            variants=False)),
+                        ("YouTube thumbnail", lambda: on_surface(
+                            "YouTube thumbnail", self.visual_engine.generate_youtube_thumbnail, hero_img, payload,
+                            run_dir / "thumbnail_youtube_16x9.jpg"))))
+                thumb_pool.shutdown(wait=False)
+                step(4, "Rendering the documentary, preparing review")
+                try:
+                    result = self._render_and_certify_deep_dive(
+                        topic, tid, run_id, run_dir, parent_run_id, payload, words, vo_dur, vo_path, bed_path, words_path,
+                        extended_scenes, durations, cuts, master_mp4, checkpoints, file_inputs, cached_artifacts,
+                        fut_thumbs, auto_approve, dry_run, act_cuts=cue_timestamps)
+                finally:
+                    concurrent.futures.wait([fut_thumbs])  # never leave a writer running past the run
+                finish(result.get("status") not in ("failed", "blocked"), result.get("error", ""))  # blocked at the gate is no success
+                return result
 
-                own_graphics = fut_graphics.result()
-                labelled = fut_callouts.result()
-                then_clip, _ = fut_then_now.result()
-            StageTimer(run_dir).record("deep_graphics", time.perf_counter() - t_graphics)
-
-            if labelled:
-                own_graphics.append(labelled)
-            if then_clip:
-                own_graphics.append(then_clip)
-
-            # Pictures: the topic's reviewed images (each distinct file once) and the channel's own
-            # graphics, matched to the narration by the scene planner, exactly as for Reels.
-            import hashlib
-            unique_media: List[Path] = []
-            seen_hashes = set()
-            for p in scene_media:
-                if p.is_file():
-                    h = hashlib.sha256(p.read_bytes()).hexdigest()
-                    if h not in seen_hashes:
-                        seen_hashes.add(h)
-                        unique_media.append(p)
-
-            extended_scenes, durations, plan_notes = plan_scenes(
-                cuts, unique_media + own_graphics, use_storyboard=False, documentary_chapters=True)
-            if card_chapters:
-                card_composition.require_chapters(extended_scenes, card_chapters)
-            payload["scene_plan_note"] = degraded_note(plan_notes)
-            self._audit_documentary(vo_dur, len(deep_dive_pkg.acts), extended_scenes, durations)
-            log.info("Documentary timeline: %d cuts, sum=%.2fs (target=%.2fs); %s",
-                     len(extended_scenes), sum(durations), vo_dur, plan_notes[:120])
-
-            master_mp4 = run_dir / f"{tid}_documentary_16x9.mp4"
-            # Thumbnails need only the hero photo and the cover copy, which nothing below changes,
-            # so they are drawn while the documentary renders (one worker: the engine keeps per-call state).
-            thumb_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="deep-thumbs")
-            from src.font_engine import on_surface
-            # Cycle 0 round 8 (ruling 6, panel MG-3): each surface is drawn and refused on its own (refusal.LayoutError
-            # recorded per surface, cover_job_results), so a YouTube refusal never discards a drawn Reel cover and grid
-            fut_thumbs = thumb_pool.submit(cover_job, (
-                ("cover", lambda: on_surface("cover", self.visual_engine.generate_thumbnails, hero_img, payload,
-                                             run_dir, variants=False)),
-                ("YouTube thumbnail", lambda: on_surface(
-                    "YouTube thumbnail", self.visual_engine.generate_youtube_thumbnail, hero_img, payload,
-                    run_dir / "thumbnail_youtube_16x9.jpg"))))
-            thumb_pool.shutdown(wait=False)
-            step(4, "Rendering the documentary, preparing review")
-            try:
-                result = self._render_and_certify_deep_dive(
-                    topic, tid, run_id, run_dir, parent_run_id, payload, words, vo_dur, vo_path, bed_path, words_path,
-                    extended_scenes, durations, cuts, master_mp4, checkpoints, file_inputs, cached_artifacts,
-                    fut_thumbs, auto_approve, dry_run, act_cuts=cue_timestamps)
-            finally:
-                concurrent.futures.wait([fut_thumbs])  # never leave a writer running past the run
-            finish(result.get("status") not in ("failed", "blocked"), result.get("error", ""))  # blocked at the gate is no success
-            return result
-
-        except worker_deadline.RunDeadlineExceeded as e:  # stopped at its deadline (_stop_at_deadline), files kept
-            finish(False, str(e), alert=False)  # the deadline notice already said so: one message
-            return {"status": "timed_out", "run_id": run_id, "parent_run_id": parent_run_id, "topic_id": tid}
-        except JobCancelled:
-            finish(False, "Cancelled by operator")
-            return {"status": "cancelled", "run_id": run_id, "topic_id": tid}
-        except NoLicensedVoice as e:   # held, never voiced by an unlicensed provider (QF-127)
-            held = self._hold_for_voice(run_id, tid, card_title, e, card=card, set_topic_aside=False)
-            self._collect_findings(run_id, run_dir, tid, error=f"NoLicensedVoice: {e}")
-            return {**held, "parent_run_id": parent_run_id}
-        except Exception as e:
-            log.error("Deep-dive production failed for run %s: %s", run_id, e, exc_info=True)
-            self.db.update_run(run_id, "failed", error=f"{type(e).__name__}: {e}")
-            finish(False, str(e))  # the card becomes the documentary's failure card
-            return {
-                "run_id": run_id,
-                "parent_run_id": parent_run_id,
-                "topic_id": tid,
-                "status": "failed",
-                "error": str(e),
-            }
+            except worker_deadline.RunDeadlineExceeded as e:  # stopped at its deadline (_stop_at_deadline), files kept
+                finish(False, str(e), alert=False)  # the deadline notice already said so: one message
+                return {"status": "timed_out", "run_id": run_id, "parent_run_id": parent_run_id, "topic_id": tid}
+            except JobCancelled:
+                finish(False, "Cancelled by operator")
+                return {"status": "cancelled", "run_id": run_id, "topic_id": tid}
+            except NoLicensedVoice as e:   # held, never voiced by an unlicensed provider (QF-127)
+                held = self._hold_for_voice(run_id, tid, card_title, e, card=card, set_topic_aside=False)
+                self._collect_findings(run_id, run_dir, tid, error=f"NoLicensedVoice: {e}")
+                return {**held, "parent_run_id": parent_run_id}
+            except Exception as e:
+                log.error("Deep-dive production failed for run %s: %s", run_id, e, exc_info=True)
+                self.db.update_run(run_id, "failed", error=f"{type(e).__name__}: {e}")
+                finish(False, str(e))  # the card becomes the documentary's failure card
+                return {
+                    "run_id": run_id,
+                    "parent_run_id": parent_run_id,
+                    "topic_id": tid,
+                    "status": "failed",
+                    "error": str(e),
+                }
 
     def _render_and_certify_deep_dive(self, topic, tid, run_id, run_dir, parent_run_id, payload, words, vo_dur,
                                       vo_path, bed_path, words_path, extended_scenes, durations, cuts, master_mp4,
@@ -1979,11 +2014,12 @@ class PipelineCoordinator:
         from src.ops import RunLog
         sink = RunLog(run_dir).start()
         try:
-            result = self._produce_and_publish(topic, run_id, run_dir, auto_approve, dry_run, previous_status)
-            # As run_cycle does: the progress card ends and the run's findings (the self-audit among them) are
-            # filed. A resumed run skipped both, so its cards were never checked (2026-10-24).
-            self._finish_progress(topic.get("title", run_id), run_id, success=True)
-            self._collect_findings(run_id, run_dir, topic["id"])
+            with run_context(run_id):
+                result = self._produce_and_publish(topic, run_id, run_dir, auto_approve, dry_run, previous_status)
+                # As run_cycle does: the progress card ends and the run's findings (the self-audit among them) are
+                # filed. A resumed run skipped both, so its cards were never checked (2026-10-24).
+                self._finish_progress(topic.get("title", run_id), run_id, success=True)
+                self._collect_findings(run_id, run_dir, topic["id"])
         except worker_deadline.RunDeadlineExceeded as e:  # stopped at its deadline (_stop_at_deadline), files kept
             self._collect_findings(run_id, run_dir, topic["id"], error=f"RunDeadlineExceeded: {e}")
             return {"status": "timed_out", "run_id": run_id, "topic_id": topic["id"]}
@@ -2679,244 +2715,254 @@ class PipelineCoordinator:
         return False
 
     def _produce_and_publish(self, topic, run_id, run_dir, auto_approve, dry_run, previous_status) -> Dict[str, Any]:
-        self._check_cancel(run_id)
-        self.progress_msg_id = None
-        feedback = self._feedback()
-        if feedback.get("reason"):  # the progress card says this is a regeneration, and why
-            from src.improve import REASONS
-            self.db.set_setting("regenerating:" + run_id,
-                                REASONS.get(feedback["reason"], feedback["reason"])
-                                + (f": {clip_words(feedback['text'], 160)}" if feedback.get("text") else ""))  # at a word, with "…"
-        try:
-            self.progress_msg_id = self.telegram_bot.send_progress_card(run_id, topic["title"])
-        except Exception:
-            pass
-
-        self._check_cancel(run_id)
-        # 1. Visual assets first: fail before spending on LLM/TTS calls. Any photo never looked at (added after
-        # an approval) is screened first, so the video uses only photos with a verdict (2026-10-25).
-        still_turned = self._upright_photos(topic)  # before screening: a photo fetched again is screened as it is now
-        self._screen_photos(topic)
-        scene_media = self.visual_engine.get_scene_sequence(topic)
-        if still_turned:  # never used turned over
-            scene_media = [m for m in scene_media if Path(str(m)).name not in still_turned]
-        self._still_turned = set(still_turned or ())  # the reserve photos (_reserve_stills) skip these too
-        # Photos with text printed into them (a placard, a caption strip) are set aside, looked at once each.
-        scene_media = beat_images.without_burned_in_text(scene_media, topic.get("title", ""), config.MIN_SCENE_IMAGES)
-        from src.image_review import strong_stems
-        self._strong_stems = strong_stems(self.visual_engine.assets_dir / topic["id"])  # Stories, carousel: no context
-        hero_img = self.visual_engine.hero_image(scene_media, avoid=self._photo_in_use(run_id))
-        log.info("Scene media: %d items.", len(scene_media))
-
-        from src.checkpoints import Checkpoints, file_inputs, topic_inputs
-        from src import config as pipeline_config
-        checkpoints = Checkpoints(run_dir)
-        timer, t0 = StageTimer(run_dir), time.perf_counter()
-        script_inputs = {"topic": topic_inputs(topic), "engine": pipeline_config.SCRIPT_ENGINE,
-                         "fact_sheet": file_inputs([fact_sheet_path(topic["id"])])}
-        saved_script = run_dir / "verified_script.json"
-        saved = json.loads(saved_script.read_text(encoding="utf-8")) if saved_script.exists() else {}
-        too_long_now = (saved.get("guardrail_passed") and checkpoints.reusable("script", script_inputs)
-                        and self._spoken_length_now(saved))
-        kept_words = False  # a script carried over word for word: its voiceover carries over too
-        if too_long_now:
-            # A re-render of a run whose take ran over: the saved script is shortened for the voice's measured
-            # pace (ElevenLabs is never stretched), then fact-checked again as any revision is.
-            log.info("The saved script runs long for this voice; revising it: %s", too_long_now[:160])
-            payload = self._write_and_check_script(topic, run_id, run_dir, dry_run,
-                                                   initial_payload=saved, initial_notes=too_long_now)
-            saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-            checkpoints.complete("script", script_inputs, [saved_script])
-        elif saved.get("guardrail_passed") and checkpoints.reusable("script", script_inputs):
-            payload = saved
-            log.info("Resuming with verified script inputs and intact metadata.")
-        else:
-            fb = self._feedback()
-            if (fb.get("reason") in SCRIPT_REASONS or revises_script(fb)) and fb.get("previous"):
-                # Regenerate after your review: the previous script is revised for what you said,
-                # instead of being rewritten blind.
-                note = (f"The human reviewer sent the previous version back. Reason: {REASONS.get(fb['reason'], fb['reason'])}."
-                        + (f" Their words: {fb['text']}" if fb.get("text") else "")
-                        + " Revise the script to fix this, using only the verified facts.")
-                payload = self._write_and_check_script(topic, run_id, run_dir, dry_run,
-                                                       initial_payload=fb["previous"], initial_notes=note)
-            else:
-                kept = self._script_from_previous(fb)
-                library = None if kept is not None or fb.get("from_run") else self._script_from_library(topic)
-                if kept is not None:
-                    # The review was about pictures, sound or the cover: the script it passed stays word for
-                    # word, so its voiceover carries over too (a regeneration rewrote it, 2026-10-24).
-                    payload, kept_words = kept, True
-                    log.info("Script kept from %s: %s.", fb.get("from_run") or self.reuse_from,
-                             f"the review was about {fb.get('reason')}, not the words" if fb.get("from_run") else "reused as asked")
-                elif library is not None:
-                    payload = self._library_payload(topic, run_id, run_dir, dry_run, library)
-                else:
-                    payload = self._write_and_check_script(topic, run_id, run_dir, dry_run)
-            saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-            checkpoints.complete("script", script_inputs, [saved_script])
-
-        from src.fact_evidence import current_fact_review
-        if not current_fact_review(payload):
+        with run_context(run_id):
+            self._check_cancel(run_id)
+            self.progress_msg_id = None
+            feedback = self._feedback()
+            if feedback.get("reason"):  # the progress card says this is a regeneration, and why
+                from src.improve import REASONS
+                self.db.set_setting("regenerating:" + run_id,
+                                    REASONS.get(feedback["reason"], feedback["reason"])
+                                    + (f": {clip_words(feedback['text'], 160)}" if feedback.get("text") else ""))  # at a word, with "…"
             try:
-                self._verify_final_copy(payload, topic)
-            except ValueError as exc:
-                payload = self._write_and_check_script(topic, run_id, run_dir, dry_run,
-                                                       initial_payload=payload, initial_notes=str(exc))
-            saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-            checkpoints.complete("script", script_inputs, [saved_script])
-
-        # Before the paid voice, each sentence against the photos the video can show (audit 2026-10-28): a
-        # concrete line no photo shows goes back to the writer once, while it is still only words.
-        checked = self._lines_against_pictures(topic, run_id, run_dir, dry_run, payload, scene_media,
-                                               checkpoints, kept_words)
-        # QF-14 (operator ruling 2026-11-10): an opening that ships without an early signal is flagged on the review
-        # card for the operator to judge; the flag follows the words the run will voice.
-        # QF-15 (operator ruling 2026-11-10): likewise a payoff that names none of the opening's nouns.
-        # QF-16 (ruling 2026-11-11): likewise an opening, payoff or loop that keeps a qualifier.
-        from src import fact_sheet
-        from src.script_engine import hedge_note, hook_signal_note, payoff_note
-        hedge_sheet = (fact_sheet.load(checked.get("topic_id") or topic.get("id") or "", max_age_days=3650)
-                       if checked.get("fact_sheet") else None)
-        for key, flag in (("hook_signal_note", hook_signal_note(checked.get("narration_script") or "")),
-                          ("payoff_note", payoff_note(checked.get("narration_script") or "",
-                                                      checked.get("payoff_sentence") or "")),
-                          ("hedge_note", hedge_note(checked.get("narration_script") or "", hedge_sheet))):
-            if flag != (checked.get(key) or ""):
-                checked = {k: v for k, v in checked.items() if k != key} | ({key: flag} if flag else {})
-        if checked is not payload:
-            payload = checked
-            saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-            checkpoints.complete("script", script_inputs, [saved_script])
-
-        timer.record("script_and_fact_check", time.perf_counter() - t0)
-        if getattr(self, "progress_msg_id", None):
-            try:
-                self.telegram_bot.update_progress_card(self.progress_msg_id, 1, 5, topic["title"], run_id, "Fact check & script verified")
+                self.progress_msg_id = self.telegram_bot.send_progress_card(run_id, topic["title"])
             except Exception:
                 pass
 
-        # Before the paid voice (decisions/QF-58-gate.md, Option A): the pool is refilled for the photo beats the
-        # checked script will have (scene_planner.estimated_photo_beats; one bounded search, not repeated within
-        # the refresh period), and a Reel whose pool is no longer ready at the floor (photos removed or replaced
-        # since the run started) stops here, with its checked script saved, before any voice is paid for.
-        tid = topic["id"]
-        if config.VIDEO_HEIGHT > config.VIDEO_WIDTH and host_state.exists(ASSETS_DIR / tid / "credits.json"):
-            from src.asset_pipeline import ensure_pool, not_ready_reason, pool_ready
-            from src.scene_planner import (
-                estimated_photo_beats,
-                script_asks_for_graphics,
+            self._check_cancel(run_id)
+            # 1. Visual assets first: fail before spending on LLM/TTS calls. Any photo never looked at (added after
+            # an approval) is screened first, so the video uses only photos with a verdict (2026-10-25).
+            # before screening: a photo fetched again is screened as it is now
+            still_turned = self._upright_photos(topic)
+            self._screen_photos(topic)
+            scene_media = self.visual_engine.get_scene_sequence(topic)
+            if still_turned:  # never used turned over
+                scene_media = [m for m in scene_media if Path(str(m)).name not in still_turned]
+            self._still_turned = set(still_turned or ())  # the reserve photos (_reserve_stills) skip these too
+            # Photos with text printed into them (a placard, a caption strip) are set aside, looked at once each.
+            scene_media = beat_images.without_burned_in_text(
+                scene_media, topic.get("title", ""), config.MIN_SCENE_IMAGES
             )
-            from src.visual_engine import MissingAssetsError
-            expected = estimated_photo_beats(payload.get("narration_script") or "", script_asks_for_graphics(payload))
-            if not ensure_pool(topic, ASSETS_DIR, beats=[{}] * expected) and not pool_ready(tid, ASSETS_DIR):
-                self.db.update_run(run_id, "producing", script_payload=payload)
-                raise MissingAssetsError(f"Photo pool for {tid} not ready before the voice: {not_ready_reason(tid, ASSETS_DIR)}")
+            from src.image_review import strong_stems
+            # Stories, carousel: no context
+            self._strong_stems = strong_stems(self.visual_engine.assets_dir / topic["id"])
+            hero_img = self.visual_engine.hero_image(scene_media, avoid=self._photo_in_use(run_id))
+            log.info("Scene media: %d items.", len(scene_media))
 
-        # 4-5. Audio (reused when resuming)
-        self._check_cancel(run_id)
-        from src.audio_engine import VOICEOVER_FILE, voiceover_file
-        words_path = run_dir / "words.json"
-        voice_path = run_dir / "voice.json"  # which provider made it, and whether it's licensed
-        voice_inputs = self.voice_inputs(payload["narration_script"], dry_run)
-        # A regeneration keeps its paid voice, unless this run would be voiced by another provider now.
-        self._seed_voice_from_previous(run_dir, payload["narration_script"],
-                                       wanted=self.audio_engine.preferred_provider(voice_inputs["allow_paid"]))
-        vo_path = voiceover_file(run_dir)  # after the carry-over: the WAV, or a take made before QF-08
-        saved_voice = json.loads(voice_path.read_text(encoding="utf-8")) if voice_path.exists() else {}
-        # A real run never reuses an unlicensed (test) voiceover. Older runs without voice.json
-        # predate this record, so they are re-voiced too.
-        # A narration a little over the limit is spoken slightly faster (the script stage accepted it so).
-        from src.script_engine import fit_speed
-        speech_speed = fit_speed(payload["narration_script"]) or 1.0
-        if speech_speed != 1.0 and self.audio_engine.preferred_provider(voice_inputs["allow_paid"]) == "elevenlabs":
-            # Production's ElevenLabs model ignores its speed setting (a take asked to be 5% faster read 1%
-            # slower), so it is never asked (the script stage already plans its narration to fit as written).
-            speech_speed = 1.0
-        if speech_speed != 1.0:  # a voiceover made at another speed is not reused (normal ones keep their inputs)
-            voice_inputs["speed"] = speech_speed
-        licensed_req, allow_paid = voice_inputs["licensed_only"], voice_inputs["allow_paid"]
-        t0 = time.perf_counter()
-        reusable = self.voice_reusable(checkpoints, voice_inputs, saved_voice, dry_run)
-        if reusable and vo_path.exists():
-            from src.script_engine import duration_problem as _too_long
-            if _too_long(self.audio_engine.get_duration(vo_path)):  # a saved take that failed the limit: made again
-                log.info("The saved voiceover does not fit the length limit; making it again.")
-                reusable = False
-        if reusable:
-            words = json.loads(words_path.read_text(encoding="utf-8"))
-            log.info("Resuming with the existing voiceover.")
-        else:
-            from src.audio_engine import calibrate_pace
-            from src.script_engine import refit_speed
-            vo_path = run_dir / VOICEOVER_FILE  # a new take is always the WAV (QF-08)
+            from src.checkpoints import Checkpoints, file_inputs, topic_inputs
+            from src import config as pipeline_config
+            checkpoints = Checkpoints(run_dir)
+            timer, t0 = StageTimer(run_dir), time.perf_counter()
+            script_inputs = {"topic": topic_inputs(topic), "engine": pipeline_config.SCRIPT_ENGINE,
+                             "fact_sheet": file_inputs([fact_sheet_path(topic["id"])])}
+            saved_script = run_dir / "verified_script.json"
+            saved = json.loads(saved_script.read_text(encoding="utf-8")) if saved_script.exists() else {}
+            too_long_now = (saved.get("guardrail_passed") and checkpoints.reusable("script", script_inputs)
+                            and self._spoken_length_now(saved))
+            kept_words = False  # a script carried over word for word: its voiceover carries over too
+            if too_long_now:
+                # A re-render of a run whose take ran over: the saved script is shortened for the voice's measured
+                # pace (ElevenLabs is never stretched), then fact-checked again as any revision is.
+                log.info("The saved script runs long for this voice; revising it: %s", too_long_now[:160])
+                payload = self._write_and_check_script(topic, run_id, run_dir, dry_run,
+                                                       initial_payload=saved, initial_notes=too_long_now)
+                saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+                checkpoints.complete("script", script_inputs, [saved_script])
+            elif saved.get("guardrail_passed") and checkpoints.reusable("script", script_inputs):
+                payload = saved
+                log.info("Resuming with verified script inputs and intact metadata.")
+            else:
+                fb = self._feedback()
+                if (fb.get("reason") in SCRIPT_REASONS or revises_script(fb)) and fb.get("previous"):
+                    # Regenerate after your review: the previous script is revised for what you said,
+                    # instead of being rewritten blind.
+                    note = (f"The human reviewer sent the previous version back. Reason: {REASONS.get(fb['reason'], fb['reason'])}."
+                            + (f" Their words: {fb['text']}" if fb.get("text") else "")
+                            + " Revise the script to fix this, using only the verified facts.")
+                    payload = self._write_and_check_script(topic, run_id, run_dir, dry_run,
+                                                           initial_payload=fb["previous"], initial_notes=note)
+                else:
+                    kept = self._script_from_previous(fb)
+                    library = None if kept is not None or fb.get("from_run") else self._script_from_library(topic)
+                    if kept is not None:
+                        # The review was about pictures, sound or the cover: the script it passed stays word for
+                        # word, so its voiceover carries over too (a regeneration rewrote it, 2026-10-24).
+                        payload, kept_words = kept, True
+                        log.info("Script kept from %s: %s.", fb.get("from_run") or self.reuse_from,
+                                 f"the review was about {fb.get('reason')}, not the words" if fb.get("from_run") else "reused as asked")
+                    elif library is not None:
+                        payload = self._library_payload(topic, run_id, run_dir, dry_run, library)
+                    else:
+                        payload = self._write_and_check_script(topic, run_id, run_dir, dry_run)
+                saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+                checkpoints.complete("script", script_inputs, [saved_script])
 
-            def voice_at(speed):
-                made = self.audio_engine.generate_narration(payload["narration_script"], vo_path, licensed_only=licensed_req,
-                                                            allow_paid=allow_paid, speed=speed)
-                calibrate_pace(self.audio_engine.last_provider,
-                               self.audio_engine.eleven_voice if self.audio_engine.last_provider == "elevenlabs" else self.audio_engine.voice,
-                               payload["narration_script"], self.audio_engine.get_duration(vo_path), speed=speed)
-                return made
-            words = voice_at(speech_speed)
-            # A read that came out over the ceiling (ElevenLabs varies about 5% between takes: production's
-            # 2026-10-25 run read 114 words in 53.7 s against 52). A voice that honours its rate setting (Azure,
-            # Edge) is made once more at the rate the overrun needs; ElevenLabs once more as it is. A take is
-            # never time-stretched (the operator heard a 4% stretch as awkward, 2026-10-25).
-            words, speech_speed = self._fit_take(vo_path, words, speech_speed, voice_at, voice_inputs)
-            words_path.write_text(json.dumps(words), encoding="utf-8")
-            v_tier = getattr(self.audio_engine, "last_tier", None)   # QF-127: the tier and the basis of the status
-            v_plan = None if v_tier is None else getattr(self.audio_engine, "last_plan_status", None)
-            voice_path.write_text(json.dumps({"provider": self.audio_engine.last_provider,
-                                              **voice_identity(self.audio_engine),
-                                              **({} if v_tier is None else {"tier": v_tier}),
-                                              **({} if v_plan is None else {"plan_status": v_plan}),
-                                              "licensed": self.audio_engine.last_licensed,
-                                              "licence_basis": getattr(self.audio_engine, "last_licence_basis", ""),
-                                              **({"first_take": self.last_take_band}
-                                                 if getattr(self, "last_take_band", None) else {})}), encoding="utf-8")
-            from src.audio_provenance import record_voice
-            record_voice(vo_path, self.audio_engine.last_provider, self.audio_engine.last_licensed,
-                         payload["narration_script"], tier=v_tier, plan_status=v_plan)
-            checkpoints.complete("voice", voice_inputs, [vo_path, words_path, voice_path])
-            if self.audio_engine.fallback_reason:
-                r_label = html.escape(self.db.run_label(run_id))
-                _notice(self, f"🔁 <b>Voice fallback</b>\n\n<b>{r_label}</b>\n\n{html.escape(self.audio_engine.fallback_reason)}\n\nVoiced by: <b>{html.escape(self.audio_engine.last_provider)}</b>.", section="info")
-        v_prov = (saved_voice.get("provider") if reusable else self.audio_engine.last_provider) or "unknown"
-        v_lic = voice_licence.record_licensed(saved_voice) if reusable else self.audio_engine.last_licensed
-        lic_badge = "🟢 Commercially Licensed" if v_lic else "🟡 Unlicensed (Review / Test Only)"
-        payload["voice_note"] = (f"🎙️ Voice: {v_prov.title()} ({lic_badge})"
-                                 + (f", read {round((speech_speed - 1) * 100)}% faster to fit the time limit"
-                                    if speech_speed > 1 else ""))
-        self._note_voice_provider(run_id, payload, v_prov)
-        vo_dur = self.audio_engine.get_duration(vo_path)
-        timer.record("voiceover", time.perf_counter() - t0)
-        log.info("Voiceover: %.2fs, %d words timed.", vo_dur, len(words))
-        if getattr(self, "progress_msg_id", None):
+            from src.fact_evidence import current_fact_review
+            if not current_fact_review(payload):
+                try:
+                    self._verify_final_copy(payload, topic)
+                except ValueError as exc:
+                    payload = self._write_and_check_script(topic, run_id, run_dir, dry_run,
+                                                           initial_payload=payload, initial_notes=str(exc))
+                saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+                checkpoints.complete("script", script_inputs, [saved_script])
+
+            # Before the paid voice, each sentence against the photos the video can show (audit 2026-10-28): a
+            # concrete line no photo shows goes back to the writer once, while it is still only words.
+            checked = self._lines_against_pictures(topic, run_id, run_dir, dry_run, payload, scene_media,
+                                                   checkpoints, kept_words)
+            # QF-14 (operator ruling 2026-11-10): an opening that ships without an early signal is flagged on the review
+            # card for the operator to judge; the flag follows the words the run will voice.
+            # QF-15 (operator ruling 2026-11-10): likewise a payoff that names none of the opening's nouns.
+            # QF-16 (ruling 2026-11-11): likewise an opening, payoff or loop that keeps a qualifier.
+            from src import fact_sheet
+            from src.script_engine import hedge_note, hook_signal_note, payoff_note
+            hedge_sheet = (fact_sheet.load(checked.get("topic_id") or topic.get("id") or "", max_age_days=3650)
+                           if checked.get("fact_sheet") else None)
+            for key, flag in (("hook_signal_note", hook_signal_note(checked.get("narration_script") or "")),
+                              ("payoff_note", payoff_note(checked.get("narration_script") or "",
+                                                          checked.get("payoff_sentence") or "")),
+                              ("hedge_note", hedge_note(checked.get("narration_script") or "", hedge_sheet))):
+                if flag != (checked.get(key) or ""):
+                    checked = {k: v for k, v in checked.items() if k != key} | ({key: flag} if flag else {})
+            if checked is not payload:
+                payload = checked
+                saved_script.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+                checkpoints.complete("script", script_inputs, [saved_script])
+
+            timer.record("script_and_fact_check", time.perf_counter() - t0)
+            if getattr(self, "progress_msg_id", None):
+                try:
+                    self.telegram_bot.update_progress_card(self.progress_msg_id, 1, 5, topic["title"], run_id, "Fact check & script verified")
+                except Exception:
+                    pass
+
+            # Before the paid voice (decisions/QF-58-gate.md, Option A): the pool is refilled for the photo beats the
+            # checked script will have (scene_planner.estimated_photo_beats; one bounded search, not repeated within
+            # the refresh period), and a Reel whose pool is no longer ready at the floor (photos removed or replaced
+            # since the run started) stops here, with its checked script saved, before any voice is paid for.
+            tid = topic["id"]
+            if config.VIDEO_HEIGHT > config.VIDEO_WIDTH and host_state.exists(ASSETS_DIR / tid / "credits.json"):
+                from src.asset_pipeline import ensure_pool, not_ready_reason, pool_ready
+                from src.scene_planner import (
+                    estimated_photo_beats,
+                    script_asks_for_graphics,
+                )
+                from src.visual_engine import MissingAssetsError
+                expected = estimated_photo_beats(
+                    payload.get("narration_script") or "", script_asks_for_graphics(payload)
+                )
+                if not ensure_pool(topic, ASSETS_DIR, beats=[{}] * expected) and not pool_ready(tid, ASSETS_DIR):
+                    self.db.update_run(run_id, "producing", script_payload=payload)
+                    raise MissingAssetsError(f"Photo pool for {tid} not ready before the voice: {not_ready_reason(tid, ASSETS_DIR)}")
+
+            # 4-5. Audio (reused when resuming)
+            self._check_cancel(run_id)
+            from src.audio_engine import VOICEOVER_FILE, voiceover_file
+            words_path = run_dir / "words.json"
+            voice_path = run_dir / "voice.json"  # which provider made it, and whether it's licensed
+            voice_inputs = self.voice_inputs(payload["narration_script"], dry_run)
+            # A regeneration keeps its paid voice, unless this run would be voiced by another provider now.
+            self._seed_voice_from_previous(run_dir, payload["narration_script"],
+                                           wanted=self.audio_engine.preferred_provider(voice_inputs["allow_paid"]))
+            vo_path = voiceover_file(run_dir)  # after the carry-over: the WAV, or a take made before QF-08
+            saved_voice = json.loads(voice_path.read_text(encoding="utf-8")) if voice_path.exists() else {}
+            # A real run never reuses an unlicensed (test) voiceover. Older runs without voice.json
+            # predate this record, so they are re-voiced too.
+            # A narration a little over the limit is spoken slightly faster (the script stage accepted it so).
+            from src.script_engine import fit_speed
+            speech_speed = fit_speed(payload["narration_script"]) or 1.0
+            if (speech_speed != 1.0
+                    and self.audio_engine.preferred_provider(voice_inputs["allow_paid"]) == "elevenlabs"):
+                # Production's ElevenLabs model ignores its speed setting (a take asked to be 5% faster read 1%
+                # slower), so it is never asked (the script stage already plans its narration to fit as written).
+                speech_speed = 1.0
+            if speech_speed != 1.0:  # a voiceover made at another speed is not reused (normal ones keep their inputs)
+                voice_inputs["speed"] = speech_speed
+            licensed_req, allow_paid = voice_inputs["licensed_only"], voice_inputs["allow_paid"]
+            t0 = time.perf_counter()
+            reusable = self.voice_reusable(checkpoints, voice_inputs, saved_voice, dry_run)
+            if reusable and vo_path.exists():
+                from src.script_engine import duration_problem as _too_long
+                if _too_long(self.audio_engine.get_duration(vo_path)):  # a saved take that failed the limit: made again
+                    log.info("The saved voiceover does not fit the length limit; making it again.")
+                    reusable = False
+            if reusable:
+                words = json.loads(words_path.read_text(encoding="utf-8"))
+                log.info("Resuming with the existing voiceover.")
+            else:
+                from src.audio_engine import calibrate_pace
+                from src.script_engine import refit_speed
+                vo_path = run_dir / VOICEOVER_FILE  # a new take is always the WAV (QF-08)
+
+                def voice_at(speed):
+                    made = self.audio_engine.generate_narration(payload["narration_script"], vo_path, licensed_only=licensed_req,
+                                                                allow_paid=allow_paid, speed=speed)
+                    calibrate_pace(self.audio_engine.last_provider,
+                                   self.audio_engine.eleven_voice if self.audio_engine.last_provider == "elevenlabs" else self.audio_engine.voice,
+                                   payload["narration_script"], self.audio_engine.get_duration(vo_path), speed=speed)
+                    return made
+                with stage_context("voice"):
+                    words = voice_at(speech_speed)
+                    # A read that came out over the ceiling (ElevenLabs varies about 5% between takes: production's
+                    # 2026-10-25 run read 114 words in 53.7 s against 52). A voice that honours its rate setting (Azure,
+                    # Edge) is made once more at the rate the overrun needs; ElevenLabs once more as it is. A take is
+                    # never time-stretched (the operator heard a 4% stretch as awkward, 2026-10-25).
+                    words, speech_speed = self._fit_take(vo_path, words, speech_speed, voice_at, voice_inputs)
+                words_path.write_text(json.dumps(words), encoding="utf-8")
+                v_tier = getattr(self.audio_engine, "last_tier", None)   # QF-127: the tier and the basis of the status
+                v_plan = None if v_tier is None else getattr(self.audio_engine, "last_plan_status", None)
+                voice_path.write_text(json.dumps({"provider": self.audio_engine.last_provider,
+                                                  **voice_identity(self.audio_engine),
+                                                  **({} if v_tier is None else {"tier": v_tier}),
+                                                  **({} if v_plan is None else {"plan_status": v_plan}),
+                                                  "licensed": self.audio_engine.last_licensed,
+                                                  "licence_basis": getattr(self.audio_engine, "last_licence_basis", ""),
+                                                  **({"first_take": self.last_take_band}
+                                                     if getattr(self, "last_take_band", None) else {})}), encoding="utf-8")
+                from src.audio_provenance import record_voice
+                record_voice(vo_path, self.audio_engine.last_provider, self.audio_engine.last_licensed,
+                             payload["narration_script"], tier=v_tier, plan_status=v_plan)
+                checkpoints.complete("voice", voice_inputs, [vo_path, words_path, voice_path])
+                if self.audio_engine.fallback_reason:
+                    r_label = html.escape(self.db.run_label(run_id))
+                    _notice(self, f"🔁 <b>Voice fallback</b>\n\n<b>{r_label}</b>\n\n{html.escape(self.audio_engine.fallback_reason)}\n\nVoiced by: <b>{html.escape(self.audio_engine.last_provider)}</b>.", section="info")
+            v_prov = (saved_voice.get("provider") if reusable else self.audio_engine.last_provider) or "unknown"
+            v_lic = voice_licence.record_licensed(saved_voice) if reusable else self.audio_engine.last_licensed
+            lic_badge = "🟢 Commercially Licensed" if v_lic else "🟡 Unlicensed (Review / Test Only)"
+            payload["voice_note"] = (f"🎙️ Voice: {v_prov.title()} ({lic_badge})"
+                                     + (f", read {round((speech_speed - 1) * 100)}% faster to fit the time limit"
+                                        if speech_speed > 1 else ""))
+            self._note_voice_provider(run_id, payload, v_prov)
+            vo_dur = self.audio_engine.get_duration(vo_path)
+            timer.record("voiceover", time.perf_counter() - t0)
+            log.info("Voiceover: %.2fs, %d words timed.", vo_dur, len(words))
+            if getattr(self, "progress_msg_id", None):
+                try:
+                    self.telegram_bot.update_progress_card(self.progress_msg_id, 2, 5, topic["title"], run_id,
+                                                           f"voiceover {'reused' if reusable else 'made'}, {vo_dur:.1f} s long")
+                except Exception:
+                    pass
+            # Checked before any rendering: the master is exactly as long as the voiceover.
+            from src.script_engine import duration_problem
+            too_long_or_short = duration_problem(vo_dur)
+            if too_long_or_short:
+                raise RuntimeError(too_long_or_short)
+            # Image preparation (upscaling, face privacy) needs neither music nor the bed, so it runs
+            # while they are made. It starts only once the voiceover has passed, as before.
+            prep_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="image-prep")
+            with stage_context("media"):
+                prepared = submit_with_context(prep_pool, self._prepare_images, scene_media, hero_img, run_dir)
+            prep_pool.shutdown(wait=False)  # the worker finishes its one job; the caller collects it
             try:
-                self.telegram_bot.update_progress_card(self.progress_msg_id, 2, 5, topic["title"], run_id,
-                                                       f"voiceover {'reused' if reusable else 'made'}, {vo_dur:.1f} s long")
-            except Exception:
-                pass
-        # Checked before any rendering: the master is exactly as long as the voiceover.
-        from src.script_engine import duration_problem
-        too_long_or_short = duration_problem(vo_dur)
-        if too_long_or_short:
-            raise RuntimeError(too_long_or_short)
-        # Image preparation (upscaling, face privacy) needs neither music nor the bed, so it runs
-        # while they are made. It starts only once the voiceover has passed, as before.
-        prep_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="image-prep")
-        prepared = prep_pool.submit(self._prepare_images, scene_media, hero_img, run_dir)
-        prep_pool.shutdown(wait=False)  # the worker finishes its one job; the caller collects it
-        try:
-            return self._produce_bed_and_render(topic, run_id, run_dir, payload, scene_media, hero_img,
-                                                vo_path, words_path, vo_dur, words, checkpoints, file_inputs,
-                                                auto_approve, dry_run, previous_status, prepared)
-        except BaseException:
-            if not prepared.done():
-                log.info("Run stopped; waiting for image preparation to finish before cleaning up.")
-            concurrent.futures.wait([prepared])
-            raise
+                return self._produce_bed_and_render(topic, run_id, run_dir, payload, scene_media, hero_img,
+                                                    vo_path, words_path, vo_dur, words, checkpoints, file_inputs,
+                                                    auto_approve, dry_run, previous_status, prepared)
+            except BaseException:
+                if not prepared.done():
+                    log.info("Run stopped; waiting for image preparation to finish before cleaning up.")
+                concurrent.futures.wait([prepared])
+                raise
 
     def _fit_take(self, vo_path, words, speech_speed: float, voice_at, voice_inputs) -> Tuple[List[Dict[str, Any]], float]:
         """One more take when the first ran over the ceiling, never a time-stretch (the operator heard a 4%
@@ -3024,14 +3070,16 @@ class PipelineCoordinator:
                     pass
             # The sound plan first: its dominant mood chooses the music (QF-84; never a default mood).
             from src import sound_plan as sound_plan_mod
-            plan, mood_record = sound_plan_mod.plan_and_mood(words, topic.get("title", ""))  # plan None: word cues
-            plan_path = run_dir / "sound_plan.json"
-            plan_path.write_text(json.dumps(plan, indent=1), encoding="utf-8")
-            music = music_for(dict(payload, topic_id=topic.get("id")), bed_seconds, run_dir,
-                              self.audio_engine.voice_quota(),
-                              exclude=self._previous_tracks(self._feedback()),  # "Music / sound": not the same track
-                              mood_record=mood_record, published=self.db.music_published_uses(),
-                              dry_run=dry_run, previous=self._previous_music(self._feedback()))
+            with stage_context("media"):
+                plan, mood_record = sound_plan_mod.plan_and_mood(words, topic.get("title", ""))  # plan None: word cues
+                plan_path = run_dir / "sound_plan.json"
+                plan_path.write_text(json.dumps(plan, indent=1), encoding="utf-8")
+                # "Music / sound": not the same track
+                music = music_for(dict(payload, topic_id=topic.get("id")), bed_seconds, run_dir,
+                                  self.audio_engine.voice_quota(),
+                                  exclude=self._previous_tracks(self._feedback()),
+                                  mood_record=mood_record, published=self.db.music_published_uses(),
+                                  dry_run=dry_run, previous=self._previous_music(self._feedback()))
             self.audio_engine.generate_ambient_bed(bed_seconds, bed_path, words=words,
                                                   music_path=music["path"], sr=profile.audio_sample_rate,
                                                   loop_seamless=profile.loop_seamless, sound_plan=plan,
@@ -3836,25 +3884,32 @@ class PipelineCoordinator:
         from src.photo_fitness import loads_cleared
         # perf2 F5: the pictures the Story frames' and covers' loads kept (PHOTO_LOAD_MEMO_MB; off unless set) are
         # dropped when these renders end, so the rest of the run never holds them
-        with loads_cleared(), concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        with loads_cleared(), concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool, stage_context("media"):
             # each glyph event names what it was drawn on (QF-94)
             from src.font_engine import on_surface
-            fut_thumb = pool.submit(cached_artifacts, run_dir, "thumbnails", packaging_inputs,
-                                    lambda: on_surface("cover", self.visual_engine.generate_thumbnails, hero_img,
-                                                       payload, run_dir, style=style))
             from src.credits import short_link_lookup
-            fut_story = pool.submit(cached_artifacts, run_dir, "stories", packaging_inputs,
-                                    lambda: self.multiformat_gen.generate_story_sequence(
-                                        hero_img, payload, run_dir, scene_images=strong_media + ai_left_out,
-                                        lookup=short_link_lookup()))   # QF-126c: the photo page's shortest address
-            from src import art_direction
+            from src import art_direction, carousel_lazy
+
+            fut_thumb = submit_with_context(
+                pool, cached_artifacts, run_dir, "thumbnails", packaging_inputs,
+                lambda: on_surface("cover", self.visual_engine.generate_thumbnails, hero_img, payload,
+                                   run_dir, style=style),
+            )
+            fut_story = submit_with_context(
+                pool, cached_artifacts, run_dir, "stories", packaging_inputs,
+                lambda: self.multiformat_gen.generate_story_sequence(
+                    hero_img, payload, run_dir, scene_images=strong_media + ai_left_out,
+                    lookup=short_link_lookup(),
+                ),  # QF-126c: the photo page's shortest address
+            )
             art = art_direction.record(run_dir, hero_img)  # the topic's accent and grade bias, recorded in palette.json
             payload["art_direction"] = art
-            fut_graphics = pool.submit(graphics.make_all, payload, topic, run_dir / "graphics", photo=hero_img, palette=art,
-                                       words=words)
+            fut_graphics = submit_with_context(
+                pool, graphics.make_all, payload, topic, run_dir / "graphics",
+                photo=hero_img, palette=art, words=words,
+            )
             # The carousel is not drawn here: only the episode that takes a carousel slot draws it, then (QF-81:
             # seven a week were drawn for three slots). The run records the photos it will be drawn from.
-            from src import carousel_lazy
             carousel_plan = carousel_lazy.plan(run_dir, strong_media + ai_left_out, payload)
             # QF-65c: a carousel whose plan left out AI pictures and cannot make a deck without them is known to be
             # held now: the review card says so (✋ Held, its "Also posted" list) and Approve books it held, not at
@@ -3864,13 +3919,20 @@ class PipelineCoordinator:
                 payload.setdefault("photo_holds", []).append({"deck": "carousel", "error": carousel_problem,
                                                               "moved": []})
 
-            fut_beats = pool.submit(beat_images.source, beats, topic, run_dir / "beat_images", plan=query_plan) if query_plan else None
-            fut_footage = pool.submit(footage.source, beats, topic, run_dir / "footage", plan=query_plan) if query_plan else None
-            fut_callouts = pool.submit(on_surface, "photo callouts",
-                                       callouts.make, payload, topic, scene_media, run_dir / "graphics", words=words,
-                                       auto_approve=auto_approve)
-            fut_then_now = pool.submit(on_surface, "graphic then/now", then_now.make, topic, run_dir / "graphics",
-                                       grade_bias=float(art.get("grade_bias") or 0.0))   # the master's bias (QF-86)
+            fut_beats = (submit_with_context(pool, beat_images.source, beats, topic, run_dir / "beat_images",
+                                             plan=query_plan)
+                         if query_plan else None)
+            fut_footage = (submit_with_context(pool, footage.source, beats, topic, run_dir / "footage",
+                                               plan=query_plan)
+                           if query_plan else None)
+            fut_callouts = submit_with_context(
+                pool, on_surface, "photo callouts", callouts.make, payload, topic, scene_media,
+                run_dir / "graphics", words=words, auto_approve=auto_approve,
+            )
+            fut_then_now = submit_with_context(
+                pool, on_surface, "graphic then/now", then_now.make, topic, run_dir / "graphics",
+                grade_bias=float(art.get("grade_bias") or 0.0),  # the master's bias (QF-86)
+            )
 
             thumb_916, thumb_1x1 = fut_thumb.result()
             # A deck whose checked copy cannot be set whole (typography.LayoutError, QF-23) is held on its own, its
@@ -4058,10 +4120,13 @@ class PipelineCoordinator:
             # AI motion for the opening photo (only with a media budget; real footage and our graphics come first).
             self._check_cancel(run_id)
             paid_motion = (not dry_run) or self.paid_motion_in_dry_run or config.MOTION_IN_DRY_RUNS
-            scenes, motion_used = motion.apply(self.db, scenes, run_dir / "motion", memo=motion_memo, topic=topic,
-                                               allow_paid=paid_motion,
-                                               seed_dirs=self._previous_motion_dirs(),  # a regeneration keeps its paid clips
-                                               durations=durations)
+            with stage_context("motion"):
+                scenes, motion_used = motion.apply(
+                    self.db, scenes, run_dir / "motion", memo=motion_memo, topic=topic,
+                    allow_paid=paid_motion,
+                    seed_dirs=self._previous_motion_dirs(),  # a regeneration keeps its paid clips
+                    durations=durations,
+                )
             payload["motion_note"] = (f"🤖 AI motion ({', '.join(motion_used)}) animates {len(motion_used)} real photo(s); "
                                       "the Reel carries the AI label") if motion_used else ""
             from src import hook_learning
@@ -4158,7 +4223,8 @@ class PipelineCoordinator:
             # master and cover, so the LLM review runs while the audit measures.
             t0 = time.perf_counter()
             qa_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-            fut_qa = qa_pool.submit(review_render, master_mp4, render_beats, thumb_916, run_dir, scenes)
+            with stage_context("checks"):
+                fut_qa = submit_with_context(qa_pool, review_render, master_mp4, render_beats, thumb_916, run_dir, scenes)
             # Deterministic quality audit (payload key "self_healing" kept for existing runs)
             try:
                 timeline_cuts = []
@@ -5456,8 +5522,9 @@ class PipelineCoordinator:
                     missing = carousel_lazy.plan_problem(run_dir)
                     broken = None if missing else self._approval_broken(post["run_id"])
                     if not (missing or broken):
-                        files = carousel_lazy.render(run_dir, run["script_payload"], self.multiformat_gen,
-                                                     QualityAuditor())
+                        with run_context(post["run_id"]), stage_context("media"):
+                            files = carousel_lazy.render(run_dir, run["script_payload"], self.multiformat_gen,
+                                                         QualityAuditor())
                 except (carousel_lazy.CarouselHeld, ValueError) as e:
                     self._hold_carousel(post, e)
                     return
@@ -5707,47 +5774,62 @@ class PipelineCoordinator:
         post = next((p for p in self.db.list_scheduled_posts(("failed",)) if str(p["id"]) == str(post_id)), None)
         if post is None or post["kind"] != "carousel" or not (post.get("detail") or {}).get("held"):
             return Outcome("🖼 That carousel is not held any more: see Posting.", done=False)
-        run = self.db.get_run(post["run_id"]) or {}
-        if not run.get("master_video_path"):
-            return Outcome("🖼 That episode has no run folder to draw from.", done=False)
-        if post["files"] and post["detail"].get("final"):   # QF-81d: a redraw makes a new deck, not the one booked
-            return Outcome(f"🖼 The carousel of {html.escape(self.db.run_label(post['run_id']))} can't be redrawn: "
-                           "its booked slides are gone, and a new drawing would not be the carousel you approved. It "
-                           "will not post, and nothing was changed.", done=False)
-        broken = self._approval_broken(post["run_id"])
-        if broken:   # QF-81b: it would only be held again at its slot, and take that slot from a newer episode
-            return Outcome(f"🖼 The carousel of {html.escape(self.db.run_label(post['run_id']))} can't be redrawn: "
-                           f"{html.escape(broken)}. It will not post, and nothing was changed.", done=False)
-        missing = carousel_lazy.plan_problem(Path(run["master_video_path"]).parent)
-        if missing:  # QF-81c: a redraw draws from this plan, so it would only be held again
-            return Outcome(f"🖼 The carousel of {html.escape(self.db.run_label(post['run_id']))} can't be redrawn: "
-                           f"{html.escape(missing)}. It will not post, and nothing was changed.", done=False)
-        carousel_lazy.discard(Path(run["master_video_path"]).parent)
-        now = datetime.now().astimezone()
-        again = {"redraw": True, "priority": True, "priority_at": now.isoformat(),
-                 "held_before": post["detail"].get("error")}
-        if not _write_booking(self.db, post["id"], "waiting", files=[], detail=again, expect=post.get("status")):
-            return Outcome("🖼 That carousel is not held any more: see Posting.", done=False)   # changed meanwhile
-        reel_at = post_schedule.carousel_reel(self.db, post)[1]
-        car = post_schedule.first_carousel_slot(reel_at, now=now)
-        if car:   # QF-73b: the slot the carousel plan gives it (a carousel chosen first keeps its own), when it has one
-            from src.posting_view import carousel_outlook
-            car = carousel_outlook(self.db, now, may_post=self._may_post)["plan"].get(post["id"]) or car
-        label = html.escape(self.db.run_label(post["run_id"]))
-        if not car:
-            # UI-01g round 3: the expiry records why, so Posting says so ("expired: ..."), not "it waited over 7
-            # days" (a carousel held at its slot can be past its window well before 7 days after its Reel)
-            _write_booking(self.db, post["id"], "expired", detail={
-                **again, "reason": "held at its slot, and a Redraw found no carousel slot left in its window",
-                "window_end": post_schedule.carousel_deadline(reel_at).isoformat(), "expired_at": now.isoformat()}, expect="waiting")
-            # UI-01g: the booking has expired, so its hold item goes with it (as a carousel's notice does when it
-            # posts or expires: QF-73b). It is never left open offering a Redraw that can no longer work; this
-            # reply says why, and Posting shows the booking as expired.
-            self._close_booking_item(post)
-            return Outcome(f"🖼 The carousel of {label} has no carousel slot left in its window, so it won't post.",
-                           done=False)
-        return Outcome(f"🔁 The carousel of {label} is drawn again and posts {html.escape(post_schedule.fmt(car))}, if "
-                       "its checks pass.", done=True)
+        with run_context(post["run_id"]), stage_context("media"):
+            run = self.db.get_run(post["run_id"]) or {}
+            if not run.get("master_video_path"):
+                return Outcome("🖼 That episode has no run folder to draw from.", done=False)
+            # QF-81d: a redraw makes a new deck, not the one booked
+            if post["files"] and post["detail"].get("final"):
+                return Outcome(
+                    f"🖼 The carousel of {html.escape(self.db.run_label(post['run_id']))} can't be redrawn: "
+                    "its booked slides are gone, and a new drawing would not be the carousel you approved. "
+                    "It will not post, and nothing was changed.",
+                    done=False,
+                )
+            broken = self._approval_broken(post["run_id"])
+            if broken:   # QF-81b: it would only be held again at its slot, and take that slot from a newer episode
+                return Outcome(
+                    f"🖼 The carousel of {html.escape(self.db.run_label(post['run_id']))} can't be redrawn: "
+                    f"{html.escape(broken)}. It will not post, and nothing was changed.",
+                    done=False,
+                )
+            missing = carousel_lazy.plan_problem(Path(run["master_video_path"]).parent)
+            if missing:  # QF-81c: a redraw draws from this plan, so it would only be held again
+                return Outcome(
+                    f"🖼 The carousel of {html.escape(self.db.run_label(post['run_id']))} can't be redrawn: "
+                    f"{html.escape(missing)}. It will not post, and nothing was changed.",
+                    done=False,
+                )
+            carousel_lazy.discard(Path(run["master_video_path"]).parent)
+            now = datetime.now().astimezone()
+            again = {"redraw": True, "priority": True, "priority_at": now.isoformat(),
+                     "held_before": post["detail"].get("error")}
+            if not _write_booking(self.db, post["id"], "waiting", files=[], detail=again, expect=post.get("status")):
+                return Outcome("🖼 That carousel is not held any more: see Posting.", done=False)   # changed meanwhile
+            reel_at = post_schedule.carousel_reel(self.db, post)[1]
+            car = post_schedule.first_carousel_slot(reel_at, now=now)
+            # QF-73b: the slot the carousel plan gives it (a carousel chosen first keeps its own), when it has one
+            if car:
+                from src.posting_view import carousel_outlook
+                car = carousel_outlook(self.db, now, may_post=self._may_post)["plan"].get(post["id"]) or car
+            label = html.escape(self.db.run_label(post["run_id"]))
+            if not car:
+                # UI-01g round 3: the expiry records why, so Posting says so ("expired: ..."), not "it waited over 7
+                # days" (a carousel held at its slot can be past its window well before 7 days after its Reel)
+                _write_booking(self.db, post["id"], "expired", detail={
+                    **again, "reason": "held at its slot, and a Redraw found no carousel slot left in its window",
+                    "window_end": post_schedule.carousel_deadline(reel_at).isoformat(), "expired_at": now.isoformat()}, expect="waiting")
+                # UI-01g: the booking has expired, so its hold item goes with it (as a carousel's notice does when it
+                # posts or expires: QF-73b). It is never left open offering a Redraw that can no longer work; this
+                # reply says why, and Posting shows the booking as expired.
+                self._close_booking_item(post)
+                return Outcome(f"🖼 The carousel of {label} has no carousel slot left in its window, so it won't post.",
+                               done=False)
+            return Outcome(
+                f"🔁 The carousel of {label} is drawn again and posts {html.escape(post_schedule.fmt(car))}, "
+                "if its checks pass.",
+                done=True,
+            )
 
     def _draw_carousel_for_review(self, run_id: str, run_dir: Path, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """A dry run's carousel drawn for review (freeze c6 opfb, F2): carousel_lazy.draw_for_review under the
@@ -5756,8 +5838,11 @@ class PipelineCoordinator:
         from src import carousel_lazy
         from src.publication_lock import publication_lock
         try:
-            with publication_lock(self.db.db_path, "carousel:" + run_id, wait=900):
-                record = carousel_lazy.draw_for_review(run_dir, payload, self.multiformat_gen, QualityAuditor())
+            with publication_lock(self.db.db_path, "carousel:" + run_id, wait=900), run_context(run_id):
+                with stage_context("media"):
+                    record = carousel_lazy.draw_for_review(
+                        run_dir, payload, self.multiformat_gen, QualityAuditor()
+                    )
         except Exception as e:  # noqa: BLE001 - a review drawing never costs the run
             log.warning("Carousel not drawn for review (%s).", e)
             return None
@@ -5777,8 +5862,11 @@ class PipelineCoordinator:
         run_dir = Path(run["master_video_path"]).parent
         if not carousel_lazy.planned(run_dir):
             raise ValueError("This run has no carousel to preview.")
-        with publication_lock(self.db.db_path, "carousel:" + run_id, wait=900):
-            record = carousel_lazy.draw(run_dir, run.get("script_payload") or {}, self.multiformat_gen, QualityAuditor())
+        with publication_lock(self.db.db_path, "carousel:" + run_id, wait=900), run_context(run_id):
+            with stage_context("media"):
+                record = carousel_lazy.draw(
+                    run_dir, run.get("script_payload") or {}, self.multiformat_gen, QualityAuditor()
+                )
         return {**record, "run_dir": str(run_dir)}
 
     def publish_run(self, run_id: str, dry_run: bool = False, previous_status: str = "queued") -> Dict[str, Any]:

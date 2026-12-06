@@ -676,8 +676,18 @@ def spend_lines(db: PipelineDatabase) -> List[str]:
     if claude or config.SCRIPT_ENGINE == "claude":
         lines.append(f"Claude this month: ${claude:.2f}" + (f" of ${CLAUDE_MONTHLY_BUDGET_USD:.2f}" if CLAUDE_MONTHLY_BUDGET_USD > 0 else ""))
     from .media_budget import AI_IMAGES
+    from .run_cost import MEDIA_CAP_EXCLUDED_PROVIDERS, MEDIA_CAP_EXCLUDED_STAGES
+
     images = db.media_spend(month, AI_IMAGES)
-    media = db.media_spend(month) - images
+    try:
+        capped_media = db.media_spend(
+            month,
+            exclude_providers=MEDIA_CAP_EXCLUDED_PROVIDERS,
+            exclude_stages=MEDIA_CAP_EXCLUDED_STAGES,
+        )
+    except TypeError:
+        capped_media = db.media_spend(month)
+    media = capped_media - images
     lines.append(f"AI motion this month: ${media:.2f} of ${MEDIA_MONTHLY_BUDGET_USD:.2f}")
     # Illustrations share the media cap with motion (QF-46): their own line, so the bill is legible.
     lines.append(f"AI images this month: ${images:.2f} (same ${MEDIA_MONTHLY_BUDGET_USD:.2f} media cap)")
@@ -1569,6 +1579,9 @@ def review_history(db: PipelineDatabase, page: int = 0, limit: int = 20) -> Tupl
     heads = {"blocked": "⛔ <b>Not posted</b> · rejected by you, stopped by a check, or cancelled",
              "held": "⛔ <b>Held by the release gate</b> · finished, not posted: its own checks failed",
              "approved": "✅ <b>Approved</b> · passed, with its self-audit"}
+    from .run_cost import format_run_cost_line, summarize_runs_cost
+
+    cost_summaries = summarize_runs_cost(db, [r["run_id"] for _, r in shown])
     section = None
     for n, (kind, r) in enumerate(shown, page * LIST_PAGE + 1):
         if kind != section:
@@ -1584,7 +1597,11 @@ def review_history(db: PipelineDatabase, page: int = 0, limit: int = 20) -> Tupl
             audience = _audience_line(db, r["run_id"])
             note = ("self-audit clean" if audit == 0 else f"{audit} self-audit finding(s)") + (f" · {e(audience)}" if audience else "")
         word = STATUS_WORDS.get(r["status"], r["status"])
-        lines.append(f"{n}. {e(db.run_label(r['run_id']))} · {e(word)}\n    <i>{note}</i>")   # the label carries the date
+        cost_line = format_run_cost_line(cost_summaries.get(r["run_id"]))
+        entry = f"{n}. {e(db.run_label(r['run_id']))} · {e(word)}\n    <i>{note}</i>"   # the label carries the date
+        if cost_line:
+            entry += f"\n    {cost_line}"
+        lines.append(entry)
     if not items:
         lines += ["", "Nothing among the recent runs yet."]
     buttons = number_buttons([f"chist:{db.run_key(r['run_id'])}" for _, r in shown], page * LIST_PAGE + 1)
@@ -1598,8 +1615,14 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
     run_id = db.resolve_run(key)
     r = db.get_run(run_id) or {}
     word = STATUS_WORDS.get(r.get("status"), r.get("status") or "unknown")
+    from .run_cost import format_run_cost_line
+
+    cost_line = format_run_cost_line(db, run_id)
     lines = [f"📄 <b>{e(db.run_label(run_id))}</b>",        # the label carries the time, in your zone
-             f"{e(word[:1].upper() + word[1:])} · Run ID: <code>{e(run_id)}</code>", ""]
+             f"{e(word[:1].upper() + word[1:])} · Run ID: <code>{e(run_id)}</code>"]
+    if cost_line:
+        lines.append(cost_line)
+    lines.append("")
     if r.get("status") in HISTORY_BLOCKED:
         lines.append("<b>Why it was blocked</b>")
         lines += [f"• {e(x)}" for x in _run_findings(db, r)[:8]]

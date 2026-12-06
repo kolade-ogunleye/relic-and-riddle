@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Literal, Tuple
 from pydantic import BaseModel
 
 from . import config, still_layout
-from .llm import structured_call
+from .llm import structured_call, task as llm_task
 
 log = logging.getLogger(__name__)
 
@@ -53,6 +53,7 @@ SYSTEM = ("You check a finished social-media still from a history documentary (a
           "wrong, answer none.")
 
 
+@llm_task("still_vision")
 def look(path: Path, kind: str, copy: str = "") -> Tuple[List[str], str]:
     """(problems, reason) for one still; ([], "not checked" / "check unavailable") when it could not be looked at."""
     if not config.STILL_VISION_CHECK:

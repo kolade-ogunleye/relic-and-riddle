@@ -2829,6 +2829,21 @@ class _CopyEdit(BaseModel):
     thumbnail: Optional[ThumbnailCopy] = None   # the cover's words, for a headline figure the sheet does not support
 
 
+def normalize_saved(payload: dict[str, Any]) -> dict[str, Any]:
+    """A saved script payload (a kept run's, the script library's, a curated or cached one) with today's
+    normalize_copy applied to its copy, the payload's other keys kept: a script written before a copy rule (the
+    share/follow ruling of 2026-12-05) loses what that rule removes instead of failing today's checks and being
+    written again (review REL-BAIT F3). The payload itself when it does not read as a script package (the caller's
+    check reports that)."""
+    try:
+        pkg = ScriptPackage.model_validate({k: v for k, v in payload.items() if not str(k).startswith("_")})
+    except ValidationError:
+        return payload
+    before, after = pkg.model_dump(), normalize_copy(pkg).model_dump()
+    changed = {k: v for k, v in after.items() if v != before.get(k)}
+    return {**payload, **changed} if changed else payload
+
+
 def normalize_copy(pkg: ScriptPackage) -> ScriptPackage:
     """Bookkeeping a draft gets wrong without being wrong, fixed without a rewrite (each was a full
     model call; dev, 2026-10-23): closing_sentence is set to the narration's actual last sentence, and a
@@ -3926,7 +3941,7 @@ class ScriptEngine:
             data = json.load(f)
         try:
             pkg = ScriptPackage.model_validate({k: v for k, v in data.items() if not k.startswith("_")})
-            return pkg, data.get("_reviewed_by_human") is True
+            return normalize_copy(pkg), data.get("_reviewed_by_human") is True   # today's copy rules (REL-BAIT F3)
         except ValidationError as e:
             raise ScriptUnavailableError(f"Curated script {path.name} is invalid: {e}") from e
 
@@ -3967,9 +3982,14 @@ class ScriptEngine:
         a human has attached sources).
         """
         try:
-            pkg = ScriptPackage.model_validate(script_payload)
+            ScriptPackage.model_validate(script_payload)
         except ValidationError as e:
             return False, script_payload, f"REJECTED: payload does not match schema: {e.error_count()} errors."
+        # A saved or cached script meets today's copy rules by what they remove first (review REL-BAIT F3)
+        normalized = normalize_saved(script_payload)
+        if normalized is not script_payload:
+            script_payload.update(normalized)
+        pkg = ScriptPackage.model_validate(script_payload)
 
         sheet = fact_sheet.load(script_payload.get("topic_id", ""), max_age_days=3650) if script_payload.get("fact_sheet") else None
         problems = (validate_structure(pkg) or spoken_length_problems(pkg)

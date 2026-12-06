@@ -53,6 +53,13 @@ _COMMENT_ASKS = [
     # a tag ask joined to another clause ("... below and tag a friend who loves Rome")
     re.compile(r"\b(?i:and|or)\s+(?i:tag)\s+(?i:a|an|the|your|some|any|every|friends?|someone|somebody|anyone"
                r"|everyone)\b"),
+    # review REL-BAIT S3: "Smash that like button", "Don't forget to like and share", "Let us know below", "Let me
+    # know your thoughts below 👇" (once neutral_cues took the arrow, "below" alone is the cue), "Sound off below!"
+    re.compile(r"(?i:\bsmash\s+(?:that|the|this)\s+(?:like|follow|subscribe|share)\b)"),
+    re.compile(_START + r"(?i:(?:(?:don[’']?t|do\s+not|dont)\s+forget\s+to|remember\s+to|make\s+sure\s+(?:you|to))\s+"
+               r"(?:like|share|follow|subscribe|comment)\b)"),
+    re.compile(_START + r"(?i:(?:let\s+(?:us|me)\s+know|sound\s+off|tell\s+(?:us|me)|chime\s+in|weigh\s+in"
+               r"|drop\s+(?:it|yours|your\s+\w+))\b[^.!?\n]{0,40}?\bbelow\b)"),
 ]
 _CLICKBAIT = [
     re.compile(r"\byou\s*(?:won[’']?t|will\s+not|wouldn[’']?t|will\s+never|[’']ll\s+never|would\s+never)\s+"
@@ -247,3 +254,23 @@ def _tidy_cut(text: str) -> str:
                 continue
         lines.append(tidy)
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip("\n")
+
+
+def removed_sentences(text: str, platform: str | None = None) -> list[dict[str, str]]:
+    """[{"text": a sentence strip_bait removes from `text`, "why": what it was}] (review REL-BAIT S1: the card says
+    what was removed before posting)."""
+    out_text = strip_bait(text or "", platform=platform)[0]
+    if out_text == (text or ""):
+        return []
+    gone = []
+    for a, b in _sentences(text):
+        sentence = text[a:b].strip()
+        if not sentence or sentence in out_text:
+            continue
+        found = bait_findings(sentence, platform=platform)
+        share = not ask_allowed(platform) and (_SHARE_ASK.search(sentence) or _FOLLOW_ASK.search(sentence))
+        why = ("share/follow ask, operator ruling 2026-12-05" if share
+               else "ask to comment, tag, vote or react" if any(f.kind == ASK for f in found)
+               else "clickbait" if any(f.kind == CLICKBAIT for f in found) else "engagement bait")
+        gone.append({"text": sentence, "why": why})
+    return gone

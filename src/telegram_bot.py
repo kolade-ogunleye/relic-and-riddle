@@ -685,8 +685,17 @@ def _also_posted(posted: dict[str, Any], copy: dict[str, str]) -> list[str]:
              else f"Facebook Reel: the title above, and the caption above {e(fb_changes)}" if fb_changes
              else f"Facebook Reel: the title above, and the text {_one_line(fb)}"]
     items.insert(0 if posted.get("shorts") else 1, f"YouTube Short{off}: " + ", ".join(short))
+    # review REL-BAIT S1: a sentence the safe removal took out before posting is named, never removed silently
+    for gone in reversed(posted.get("copy_removed") or []):
+        items.insert(0, f"Removed before posting from the {e(str(gone.get('field', 'text')))}: "
+                        f"“{e(str(gone.get('text', '')))}” ({e(str(gone.get('why', '')))})")
     for held in posted.get("copy_held") or []:   # release bait check and caption variation (2026-12-05)
         items.insert(0, "⚠️ " + e(str(held)))
+    # review REL-BAIT S2 (QF-43: every posted string word for word): each platform's own text whole, after the summary
+    if fb != caption:
+        items.append(f"Facebook Reel text, word for word: {_one_line(fb)}")
+    if description and description != caption and posted.get("shorts"):
+        items.append(f"YouTube Short description, word for word: {_one_line(description)}")
     if posted.get("carousel_held"):   # QF-65c: its plan cannot make a deck; Approve books it held, never posted
         items.append("Carousel (Instagram and Facebook), its caption and slides: not posted, held when you approve: "
                      + e(str(posted["carousel_held"])))

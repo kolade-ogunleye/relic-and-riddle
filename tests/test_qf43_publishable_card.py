@@ -176,7 +176,12 @@ def test_what_else_is_posted_costs_the_card_nothing(narration_words):
     assert "🗓 <b>Slot:</b> posted as soon as you approve" in card and _tg_len(card) <= PAGE_ABOVE
     assert needs_publish_reply(card, posted)                         # the reply under the card has the list whole
     # Its count where the room under PAGE_ABOVE takes it (the 250-word card has too little of that room left)
-    assert ("📤 <b>Also posted:</b> <i>14 items in the reply</i>" in card) == (narration_words == 900)
+    # the whole list's count (14 before the per-platform texts; review REL-BAIT S2 adds the Facebook text, and the Short
+    # description while Shorts are on, word for word)
+    from src.telegram_bot import _also_posted
+    count = len(_also_posted(posted, posted["copy"]))
+    assert count in (15, 16)
+    assert (f"📤 <b>Also posted:</b> <i>{count} items in the reply</i>" in card) == (narration_words == 900)
     decided = TelegramApprovalBot.format_card_text({**payload, "_publish_copy": posted}, "run_alt", reserve=60)
     assert _tg_len(decided) <= CARD_PAGE_LIMIT - 60 and "Slot:" not in decided
     full = TelegramApprovalBot._card_text({**payload, "_publish_copy": posted}, "run_alt", None, None, 10 ** 6,

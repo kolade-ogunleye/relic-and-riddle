@@ -354,11 +354,19 @@ def card_record(payload: dict[str, Any], db: Any, run_dir: Path | None = None,
     if not documentary and (slides or at_slot or payload.get("carousel_caption")):  # a run with a carousel to post
         copy.update(carousel_copy(payload, final, run_dir))
     held_copy = post_problems(copy, metadata=None if documentary else meta)
+    # review REL-BAIT S1: what the safe removal took out before posting, said on the card (never removed silently)
+    from .bait_check import removed_sentences
+    sources = [("caption", payload.get("caption")), ("first comment", payload.get("first_comment"))]
+    if not documentary and "carousel.instagram" in copy:
+        sources.append(("carousel caption", (payload.get("carousel_caption") or "").strip()))
+    removed = [dict(r, field=field) for field, text in sources if isinstance(text, str) and text
+               for r in removed_sentences(text)]
     return {"copy": copy, "hashtags": final, "dropped": dropped, "candidates": candidates,
             "documentary": documentary, "shorts": bool(config.YOUTUBE_SHORTS),
             **({"carousel_at_slot": True} if at_slot and not documentary else {}),
             **({"carousel_held": held} if held else {}),
             **({"copy_held": held_copy} if held_copy else {}),
+            **({"copy_removed": removed} if removed else {}),
             "carousel_own": bool((payload.get("carousel_caption") or "").strip()),
             "ai_label": label, "ai_label_photos": ai_label.assess_photos(photos) if photos else None,
             **schedule(db, now=now, window_seconds=window_seconds,
@@ -392,15 +400,19 @@ def carousel_post_base(payload: dict[str, Any], db: Any, run_id: str, topic_id: 
     topic = topic_for(db, payload.get("topic_id") or topic_id)
     final, _ = publishable_hashtags(payload.get("hashtags") or [], hashtag_candidates(topic))
     base = carousel_base(payload, final)
+    from .release import ReleaseBlocked
     record = load_record(db, run_id)
     if record is not None:
         shown = record.get("copy") or {}
+        legacy = is_legacy_card(record)
         for label, text in carousel_captions(base).items():
-            if shown.get(label) != text:
-                raise ValueError(f"Not posted: the {label} to be posted is not what the review card showed.")
-    held = post_problems(carousel_captions(base))
-    if held:
-        raise ValueError(" ".join(held))
+            if legacy and label == "carousel.facebook":
+                continue   # derived from the approved Instagram caption with the same function (lander ruling, F1)
+            if shown.get(label) != text and not (legacy and _approved(shown.get(label), text)):
+                raise ReleaseBlocked(f"Not posted: the {label} to be posted is not what the review card showed.")
+    held = post_problems(carousel_captions(base), screen="booking")
+    if held:   # no retry changes it (review REL-BAIT F1)
+        raise ReleaseBlocked(" ".join(held))
     return base, final
 
 
@@ -409,40 +421,81 @@ _PROSE = ("reel.title", "reel.caption", "reel.facebook_caption", "reel.first_com
           "short.first_comment", "youtube.title", "youtube.description")
 
 
-def post_problems(copy: dict[str, str], metadata: dict[str, Any] | None = None) -> list[str]:
+# What fixes a hold, on the screen that shows it (review REL-BAIT F2): the review card has ✏️ Edit text (the Reel
+# caption) and ♻️ Regenerate; a blocked booking names Make a new version (posting_view.BLOCKED_NEXT follows it).
+_FIX = {
+    ("card", "caption"): "Tap ✏️ Edit text and change the caption",
+    ("card", "other"): "Tap ♻️ Regenerate for a new version (this text cannot be edited on the card)",
+    ("booking", "caption"): "Make a new version and change the caption at its review",
+    ("booking", "other"): "Make a new version",
+}
+_PLATFORM_LABELS = {"instagram": "Instagram", "facebook": "Facebook", "youtube_short": "the YouTube Short"}
+
+
+def _posted_platforms(copy: dict[str, str]) -> set[str]:
+    """The Reel platforms that post: Instagram and Facebook, and the YouTube Short while Shorts are on (TikTok only
+    once QF-152 posts it)."""
+    from . import config
+    return {"instagram", "facebook"} | ({"youtube_short"} if config.YOUTUBE_SHORTS and "short.description" in copy
+                                        else set())
+
+
+def post_problems(copy: dict[str, str], metadata: dict[str, Any] | None = None, screen: str = "card") -> list[str]:
     """Why Approve must not post this copy ({card label: exact string}), or []: engagement bait or clickbait still in
-    a text after the safe removal (bait_check; it needs the one edit), or two platforms receiving identical text for
-    one post (platform_copy; `metadata`: the Reel's, whose TikTok cross-post is compared too)."""
+    a text after the safe removal (bait_check; it needs the one edit), or two platforms that post receiving identical
+    text for one post (platform_copy; review REL-BAIT F2: only the platforms that post). Each reason says what fixes
+    it on `screen` ("card": the review card; "booking": a blocked booking)."""
     from .bait_check import ASK, CLICKBAIT, bait_findings
-    from .platform_copy import check_distinct
+    from .platform_copy import identical_pairs
     out = []
+    posted = _posted_platforms(copy)
     for label, text in copy.items():
-        if label in _PROSE or label.startswith("carousel."):
+        if (label in _PROSE or label.startswith("carousel.")) and not (label.startswith("short.")
+                                                                         and "youtube_short" not in posted):
             # capitals in a title are a headline's (the cover's lines are drawn so); asks and clickbait are read
             platform = "youtube" if label.startswith(("short.", "youtube.")) else None
             found = [f for f in bait_findings(text, shouting=not label.endswith("title"), platform=platform)
                      if label.endswith("title") is False or f.kind in (ASK, CLICKBAIT)]
             if found:
-                out.append(f"Not posted: engagement bait in the {label} ("
+                fix = _FIX[(screen, "caption" if label in ("reel.caption", "reel.facebook_caption") else "other")]
+                out.append(f"Not posted: the {label} still has engagement bait ("
                            + "; ".join(dict.fromkeys(f"'{f.phrase}' ({f.kind})" for f in found))
-                           + "): edit the text, keeping a genuine question with no ask to comment.")
+                           + f"). {fix}, keeping a genuine question with no ask to comment, share or follow.")
     sets = [({"instagram": copy.get("carousel.instagram", ""), "facebook": copy.get("carousel.facebook", "")},
-             "carousel")]
+             "carousel caption", "other")]
     if "reel.caption" in copy:
-        from .publisher import tiktok_fields
-        tiktok = tiktok_fields(metadata) if metadata else {}
         sets.append(({"instagram": copy["reel.caption"], "facebook": copy.get("reel.facebook_caption", ""),
-                      "youtube_short": copy.get("short.description", ""), "tiktok": tiktok.get("caption", "")}, "Reel"))
-        # the first comment (round 2): Instagram's and Facebook's are one Upload-Post request (one first_comment)
+                      "youtube_short": copy.get("short.description", "")}, "Reel caption", "caption"))
+        # the first comment: Instagram's and Facebook's are one Upload-Post request (one first_comment)
         sets.append(({"instagram": copy.get("reel.first_comment", ""),
-                      "youtube_short": copy.get("short.first_comment", ""),
-                      "tiktok": tiktok.get("first_comment", "")}, "Reel's first comment"))
-    for texts, what in sets:
-        try:
-            check_distinct(texts, what)
-        except ValueError as e:
-            out.append(str(e))
+                      "youtube_short": copy.get("short.first_comment", "")}, "Reel's first comment", "other"))
+    for texts, what, kind in sets:
+        texts = {p: t for p, t in texts.items() if p in posted}
+        pairs = identical_pairs(texts)
+        if pairs:
+            said = ", ".join(f"{_PLATFORM_LABELS[a]} and {_PLATFORM_LABELS[b]}" for a, b in pairs)
+            fix = _FIX[(screen, kind)]
+            out.append(f"Not posted: {said} would receive the same {what} word for word, and duplicates are demoted. "
+                       + (f"{fix} so it has more than one sentence." if kind == "caption" else f"{fix}."))
     return out
+
+
+# Labels a review card sent before the per-platform texts (release 2026-12-05) did not carry, and the ones whose text
+# changed with them: such a legacy card's approval covers them through its approved caption (lander ruling, review
+# REL-BAIT F1): they are derived from it with the same functions, never refused for being new.
+_DERIVED = ("reel.facebook_caption", "short.description", "short.first_comment")
+
+
+def is_legacy_card(record: dict[str, Any] | None) -> bool:
+    """Whether a review card record was sent before the per-platform texts (it lacks reel.facebook_caption)."""
+    shown = (record or {}).get("copy") or {}
+    return bool(shown) and "reel.caption" in shown and "reel.facebook_caption" not in shown
+
+
+def _approved(shown: str | None, text: str) -> bool:
+    """Whether `text` is what a legacy card showed, or that with only its bait removed (bait_check.strip_bait)."""
+    from .bait_check import strip_bait
+    return shown is not None and (shown == text or strip_bait(shown)[0] == text)
 
 
 def check_envelope(metadata: dict[str, Any], record: dict[str, Any] | None, youtube: bool) -> None:
@@ -451,15 +504,20 @@ def check_envelope(metadata: dict[str, Any], record: dict[str, Any] | None, yout
     outside = sorted(set(metadata) - set(ENVELOPE_FIELDS) - set(RECORDED_ONLY))
     if outside:
         raise ValueError(f"Not posted: {', '.join(outside)} is not a publishable field (not on the review card).")
-    held = post_problems(card_copy(metadata, youtube=youtube), metadata=None if youtube else metadata)
-    if held:
-        raise ValueError(" ".join(held))
+    from .release import ReleaseBlocked
+    held = post_problems(card_copy(metadata, youtube=youtube), metadata=None if youtube else metadata,
+                         screen="booking")
+    if held:   # no retry changes it (review REL-BAIT F1): blocked, with Make a new version and Cancel
+        raise ReleaseBlocked(" ".join(held))
     if record is None:
         return
     shown = record.get("copy") or {}
+    legacy = not youtube and is_legacy_card(record)
     for label, text in card_copy(metadata, youtube=youtube).items():
         if youtube and label == "hashtags":   # the documentary's upload carries no hashtags (publisher.youtube_fields)
             continue
-        if shown.get(label) != text:
-            raise ValueError(f"Not posted: the {label} to be posted is not what the review card showed; "
-                             "resend the card and review it again.")
+        if legacy and label in _DERIVED:   # derived from the approved caption below (lander ruling, F1)
+            continue
+        if shown.get(label) != text and not (legacy and _approved(shown.get(label), text)):
+            raise ReleaseBlocked(f"Not posted: the {label} to be posted is not what the review card showed. "
+                                 "Make a new version: it comes to you for review first.")

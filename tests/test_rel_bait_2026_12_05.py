@@ -216,8 +216,8 @@ def test_publishers_send_each_platform_its_own_text():
 def test_envelope_with_identical_platform_text_is_not_sent():
     meta = {"title": "", "caption": "One line only.", "hashtags": [], "first_comment": ""}
     problems = publishable.post_problems(publishable.card_copy(meta), meta)
-    assert any("identical text" in p for p in problems)
-    with pytest.raises(ValueError, match="identical text"):
+    assert any("word for word" in p for p in problems)
+    with pytest.raises(ValueError, match="word for word"):
         publishable.check_envelope(meta, None, youtube=False)
 
 
@@ -239,7 +239,9 @@ def test_card_says_facebook_text_and_held_copy():
     assert any("first comment Would you go down into the lowest chamber?" in i for i in items)
 
 
-def test_first_comment_varies_per_platform_with_the_copys_own_questions():
+def test_first_comment_varies_per_platform_with_the_copys_own_questions(monkeypatch):
+    from src import config
+    monkeypatch.setattr(config, "YOUTUBE_SHORTS", True)
     from src.platform_copy import platform_first_comments
     q = "Which chamber would you open first?"
     got = platform_first_comments(q, CAPTION, TITLE)
@@ -255,7 +257,7 @@ def test_first_comment_varies_per_platform_with_the_copys_own_questions():
     assert copy["short.first_comment"] == youtube_short_fields(meta)["first_comment"] == got[YOUTUBE_SHORT]
     assert tiktok_fields(meta)["first_comment"] == got[TIKTOK]
     same = dict(copy, **{"short.first_comment": q})
-    assert any("first comment" in p and "identical" in p for p in publishable.post_problems(same, meta))
+    assert any("first comment" in p and "word for word" in p for p in publishable.post_problems(same, meta))
 
 
 @pytest.mark.parametrize("line", ["Send this to the caver you know, and follow for the next relic.",
@@ -288,3 +290,170 @@ def test_youtube_texts_may_keep_a_subscribe_ask():
     problems = publishable.post_problems(copy, meta)
     assert not [p for p in problems if "short.description" in p]
     assert [p for p in problems if "reel.caption" in p]        # the Instagram caption still carries the share ask
+
+
+# ------------------------------------------------------------------ round 3 (review REL-BAIT)
+SHARE = "Send this to the caver you know, and follow for the next relic."
+
+
+def test_saved_scripts_meet_todays_copy_rules_by_removal_not_rewrite(curated_payload):
+    """F3: a kept, library or cached script written before the share/follow ruling is normalised, not refused."""
+    from main import PipelineCoordinator
+    saved = dict(curated_payload, share_line=SHARE, guardrail_passed=True,
+                 caption=curated_payload["caption"].rstrip() + "\n\n" + SHARE)
+    assert script_engine.validate_structure(ScriptPackage.model_validate(
+        {k: v for k, v in saved.items() if k != "guardrail_passed"}))   # as stored: refused today
+    normal = script_engine.normalize_saved(saved)
+    assert normal["share_line"] is None and SHARE not in normal["caption"] and normal["guardrail_passed"] is True
+    assert not script_engine.validate_structure(ScriptPackage.model_validate(
+        {k: v for k, v in normal.items() if k != "guardrail_passed"}))
+    kept = dict(saved)
+    PipelineCoordinator._passes_today(kept, "run_x")
+    assert kept["share_line"] is None and SHARE not in kept["caption"]
+
+
+@pytest.fixture
+def review(tmp_path):
+    """QF-43's review fixture (tests/test_qf43_publishable_card.py): its topic bank, run and delivered review media."""
+    import json
+
+    from PIL import Image
+
+    from src.db import PipelineDatabase
+    from src.telegram_state import initialize, put, review_fingerprint
+    from tests.test_qf43_publishable_card import PAYLOAD as Q43, TOPIC as Q43_TOPIC
+    bank = tmp_path / "topic_bank.json"
+    bank.write_text(json.dumps({"topics": [Q43_TOPIC]}), encoding="utf-8")
+    db = PipelineDatabase(db_path=tmp_path / "test.db", topic_bank_file=bank)
+    initialize(db)
+    run_dir = tmp_path / "run_stone"
+    run_dir.mkdir()
+    (run_dir / "master.mp4").write_bytes(b"offline review video")
+    Image.new("RGB", (20, 20)).save(run_dir / "thumbnail_cover.jpg")
+    db.create_run("run_stone", "stone_city")
+    db.update_run("run_stone", "pending_approval", script_payload=Q43, master_video_path=run_dir / "master.mp4")
+    db.record_approval("run_stone", "stone_city", None)
+    put(db, "review-media", "run_stone", review_fingerprint(db, "run_stone"))
+    return db, run_dir
+
+
+def _legacy(db, run_id="run_stone"):
+    """The run's card record as a card sent before the per-platform texts recorded it."""
+    from src.telegram_state import put as put_state
+    record = publishable.load_record(db, run_id)
+    copy = {k: v for k, v in record["copy"].items() if k not in ("reel.facebook_caption", "short.first_comment")}
+    copy["short.description"] = copy["reel.caption"]
+    put_state(db, publishable.REVIEW_COPY, run_id, dict(record, copy=copy))
+
+
+def test_a_pre_deploy_card_booking_posts(review, monkeypatch):
+    """F1 (lander ruling): a card record without the per-platform fields is a legacy card: its per-platform texts are
+    derived from its approved caption and it posts; a card that carries them is still held to them (blocked)."""
+    from src import publisher
+    from src.release import ReleaseBlocked
+    from tests.test_qf43_publishable_card import PAYLOAD, _send
+    db, run_dir = review
+    _send(db, monkeypatch)
+    _legacy(db)
+    video = run_dir / "master.mp4"
+    env = publisher.MetaPublisher(db=db, publishers=[]).build_envelope("run_stone", video, video, video, PAYLOAD)
+    assert env["metadata"]["caption"].startswith("A city carved into one hill")
+    _send(db, monkeypatch)   # a card with the fields: a changed title is a blocked booking, not a daily retry
+    with pytest.raises(ReleaseBlocked, match="not what the review card showed"):
+        publisher.MetaPublisher(db=db, publishers=[]).build_envelope("run_stone", video, video, video,
+                                                                     dict(PAYLOAD, title="Another title"))
+
+
+def test_a_pre_deploy_card_with_a_share_line_posts_without_it(review, monkeypatch):
+    from src import publisher
+    from tests.test_qf43_publishable_card import PAYLOAD, _send
+    db, run_dir = review
+    shared = dict(PAYLOAD, caption=PAYLOAD["caption"].replace("Would you go down?", "Would you go down? " + SHARE))
+    db.update_run("run_stone", "pending_approval", script_payload=shared)
+    from src.telegram_state import put, review_fingerprint
+    put(db, "review-media", "run_stone", review_fingerprint(db, "run_stone"))
+    _send(db, monkeypatch, shared)
+    record = publishable.load_record(db, "run_stone")
+    assert any("share/follow ask" in r["why"] for r in record["copy_removed"])        # S1: said on the card
+    copy = {k: v for k, v in record["copy"].items() if k not in ("reel.facebook_caption", "short.first_comment")}
+    copy["reel.caption"] = copy["reel.caption"].replace("Would you go down?", "Would you go down? " + SHARE)
+    from src.telegram_state import put as put_state
+    put_state(db, publishable.REVIEW_COPY, "run_stone", dict(record, copy=copy))       # the legacy card showed it
+    video = run_dir / "master.mp4"
+    env = publisher.MetaPublisher(db=db, publishers=[]).build_envelope("run_stone", video, video, video, shared)
+    assert SHARE not in env["metadata"]["caption"]
+
+
+def test_a_pre_deploy_carousel_card_posts(review, monkeypatch):
+    from tests.test_qf43_publishable_card import CAROUSEL, _carousel_coordinator, _send
+    db, run_dir = review
+    _, sent, post = _carousel_coordinator(db, run_dir, monkeypatch)
+    _send(db, monkeypatch, CAROUSEL)
+    _legacy(db)
+    assert post() == "published"
+
+
+def test_a_deterministic_carousel_refusal_is_held_without_retry(review, monkeypatch):
+    from tests.test_qf43_publishable_card import CAROUSEL, _carousel_coordinator, _send
+    db, run_dir = review
+    coordinator, sent, post = _carousel_coordinator(db, run_dir, monkeypatch)
+    _send(db, monkeypatch, CAROUSEL)
+    db.update_run("run_stone", "approved", script_payload=dict(CAROUSEL, carousel_caption="Changed after the card."))
+    assert post() == "failed" and sent == []
+    assert "not what the review card showed" in coordinator.alerts[-1] and "Retry" not in str(coordinator.alerts[-1])
+
+
+def test_only_posted_platforms_are_compared(monkeypatch):
+    """F2: TikTok is not compared until QF-152 posts it; the Short only while Shorts are on."""
+    from src import config
+    meta = {"title": "", "caption": "One line only.", "hashtags": [], "first_comment": "Photo credits are below."}
+    copy = publishable.card_copy(meta)
+    monkeypatch.setattr(config, "YOUTUBE_SHORTS", False)
+    held = publishable.post_problems(copy, meta)
+    assert held and all("TikTok" not in p and "YouTube" not in p for p in held)
+    assert "✏️ Edit text" in held[0]                                       # named on the card's own screen
+    assert "Make a new version" in publishable.post_problems(copy, meta, screen="booking")[0]
+
+
+def test_first_comment_fallbacks_need_no_question_mark():
+    from src.platform_copy import platform_first_comments
+    got = platform_first_comments("Photo credits are in the caption.", "Hook line.\n\nBody. Would you go?", "T")
+    assert len({got[INSTAGRAM], got[YOUTUBE_SHORT], got[TIKTOK]}) == 3
+
+
+@pytest.mark.parametrize("text", ["Smash that like button!", "Smash that follow button.",
+                                  "Don't forget to like and share!", "Let us know below.",
+                                  "Let me know your thoughts below 👇", "Sound off below!"])
+def test_cheap_english_misses_are_caught(text):
+    assert ASK in _kinds(text) and ASK in [f.kind for f in bait_findings(text, platform="youtube")]
+
+
+@pytest.mark.parametrize("text", ["They don't like the cold.", "Remember the lost legion.",
+                                  "The crypt lies far below the nave."])
+def test_cheap_misses_patterns_leave_facts(text):
+    assert bait_findings(text) == []
+
+
+def test_card_names_removed_sentences_and_shows_each_text_word_for_word():
+    from src.telegram_bot import _also_posted
+    caption = strip_bait(CAPTION)[0]
+    meta = {"title": TITLE, "caption": caption, "hashtags": ["#StoneCity"], "first_comment": "q?"}
+    copy = publishable.card_copy(meta)
+    items = _also_posted({"shorts": True, "hashtags": ["#StoneCity"], "copy_removed": [
+        {"field": "caption", "text": SHARE, "why": "share/follow ask, operator ruling 2026-12-05"}]}, copy)
+    assert items[0].startswith("Removed before posting from the caption: “Send this to the caver you know")
+    assert any(i.startswith("Facebook Reel text, word for word: ") for i in items)
+    assert any(i.startswith("YouTube Short description, word for word: ") for i in items)
+
+
+def test_an_unknown_platform_name_is_warned_at_start_up(monkeypatch, caplog):
+    import importlib
+    from src import config
+    monkeypatch.setenv("ENGAGEMENT_ASK_PLATFORMS", "youtub")
+    with caplog.at_level("WARNING"):
+        importlib.reload(config)
+    try:
+        assert "youtub" in caplog.text and config.ENGAGEMENT_ASK_PLATFORMS == frozenset({"youtub"})
+    finally:
+        monkeypatch.delenv("ENGAGEMENT_ASK_PLATFORMS")
+        importlib.reload(config)

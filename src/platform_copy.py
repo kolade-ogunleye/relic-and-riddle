@@ -242,7 +242,8 @@ def platform_first_comments(first_comment: str, caption: str, title: str = "") -
     trailed = f"{first} ({label})" if label else ""
     out = {INSTAGRAM: first, FACEBOOK: first}
     for platform in (YOUTUBE_SHORT, TIKTOK):
-        out[platform] = next((c for c in (asked, led, trailed) if c and "?" in c and c not in out.values()), first)
+        # the caption's question must be one; the title forms need not (a first comment may be a fact; review F2)
+        out[platform] = next((c for c in (asked, led, trailed) if c and c not in out.values()), first)
     return out
 
 

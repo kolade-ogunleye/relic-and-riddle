@@ -54,6 +54,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | --- | --- |
 | `src/accounts.py` | Are the publishing accounts actually usable? A key being present is not enough: the Upload-Post profile can have no Instagram connected, and a Meta token... |
 | `src/ai_label.py` | Whether a post carries the platforms' AI label, derived from the media it actually publishes (QF-65a). |
+| `src/anniversaries.py` | Verified anniversary dates per topic (two independent sources by provenance), flagged ahead for a Reel slot or an on-this-day text post. |
 | `src/archive_film.py` | Real archive film for a topic, found where its rights are stated, held for the operator's approval (operator, 2026-10-28: Archive.org and Europeana as...) |
 | `src/art_direction.py` | Art direction for the graphics (quality step 2, operator 2026-10-24): one look per topic, derived rather than hand-picked, and one grammar for every graphic... |
 | `src/asset_pipeline.py` | Gets a topic's photo pool ready without waiting for a person: fill it from the licensed sources if it is short, then have the vision review approve it on... |
@@ -84,6 +85,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/colour_balance.py` | A gentle, automatic colour and brightness balance when a photo is prepared for the video (operator, 2026-10-29). |
 | `src/colour_vision.py` | Colour-vision-deficiency (CVD) legibility of the published graphics (QF-88). |
 | `src/commons.py` | Wikimedia Commons search and download with licence, relevance and resolution filters. |
+| `src/content_ledger.py` | What has been posted or booked (caption, facts, photos) across runs and platforms, so a repeat is refused before it posts; fails open on its own errors. |
 | `src/config.py` | Centralized configuration for the Autonomous Meta Content Creation Pipeline. |
 | `src/control.py` | Operations over Telegram: slash commands, the daily heartbeat, and the dead-man's-switch ping. |
 | `src/cover_design.py` | Photograph-first art direction for the existing Reel cover variants. |

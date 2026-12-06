@@ -438,7 +438,7 @@ def test_skip_is_undone_while_its_slot_is_ahead_and_a_second_skip_is_a_no_op(set
 
 def test_the_screens_are_registered_with_one_home():
     from src.telegram_ui import SCREENS, with_nav
-    for key in ("fbt", "fbtask", "fbtedit", "fbtgo", "fbtskip", "fbtundo"):
+    for key in ("fbt", "fbtask", "fbtedit", "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno"):
         assert key in SCREENS and SCREENS[key][2] == "cposts:"
     rows = with_nav([[{"text": "x", "callback_data": "fbt:1"}], [control.HOME]], "cposts:")
     assert sum(b["callback_data"] == "cdash:" for row in rows for b in row) == 1

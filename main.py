@@ -4685,13 +4685,15 @@ class PipelineCoordinator:
         if post.get("status") != "pending":   # only an open booking posts; a settled one is never sent again
             return str(post.get("status"))
         label = html.escape(self.db.run_label(post["run_id"]))
+        open_post = [[{"text": "📝 Open text post", "callback_data": f"fbt:{post['id']}"}]]
         if now - due > MISSED_SLOT_GRACE:
             if _write_booking(self.db, post["id"], "expired", expect=post.get("status"),
                               detail=dict(post.get("detail") or {}, reason="its slot passed while the daemon was off "
                                                                            "or paused")):
                 _notice(self, f"⏰ <b>Facebook text post not posted</b> for {label}: its "
                               f"{html.escape(post_schedule.fmt(due))} slot passed (the daemon was off or paused).",
-                        section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True)
+                        section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True,
+                        buttons=open_post)
             return "expired"
         dry_run = bool(self.only_promoted)
         with self._photo_claim(post) as claimed:
@@ -4701,7 +4703,6 @@ class PipelineCoordinator:
             result = {k: v for k, v in res.items() if k != "envelope"}
             _write_booking(self.db, post["id"], res["status"], expect=PHOTO_POSTING,
                            detail=dict(post.get("detail") or {}, result=result, posted_at=now.isoformat()))
-        open_post = [[{"text": "📝 Open text post", "callback_data": f"fbt:{post['id']}"}]]
         if res["status"] == "published":
             _notice(self, f"✅ Facebook text post posted for {label}", section="info", buttons=open_post)
         elif res["status"] == "simulated":

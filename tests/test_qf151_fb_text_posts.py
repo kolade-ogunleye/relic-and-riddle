@@ -503,3 +503,17 @@ def test_a_text_post_stands_when_its_runs_reel_booking_is_cancelled(setup, monke
         conn.execute("UPDATE scheduled_posts SET status = 'pending' WHERE kind = 'reel'")
     assert db.cancel_reel_bookings(post["run_id"]) == 1
     assert ft.get(db, post["id"])["status"] == "pending"
+
+
+def test_a_writer_that_cannot_run_leaves_the_slot_to_the_next_pass(setup, monkeypatch):
+    db = setup
+    _run(db)
+    _checkers(monkeypatch)
+
+    def down(*a, **k):
+        raise RuntimeError("quota reached")
+    made, said = _plan(db, monkeypatch, down)
+    assert made == [] and "not drafted" in said[0][0] and "quota reached" in said[0][0]
+    assert not db.list_scheduled_posts((ft.DRAFT, ft.SKIPPED))
+    made, _ = _plan(db, monkeypatch, Writer(F1_COPY))        # the next pass drafts it
+    assert ft.get(db, made[0])["status"] == ft.DRAFT

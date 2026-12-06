@@ -565,7 +565,14 @@ def make_draft(db: Any, slot: datetime, run_id: str, sheet: dict[str, Any] | Non
         return get(db, post_id)
     detail["facts"] = [{k: f.get(k) for k in ("id", "statement", "hedge", "disputed", "evidence")} for f in sel.facts]
     detail["sources"] = sel.sources(sheet)
-    text, trace, problems = write_copy(db, sel, sheet, run, f"fbtext:{post_id}")
+    try:
+        text, trace, problems = write_copy(db, sel, sheet, run, f"fbtext:{post_id}")
+    except Exception:
+        # the writer or a checker could not run (a quota, the network): the slot is not drafted, so the next
+        # planning pass tries it again
+        with db._conn() as conn:
+            conn.execute("DELETE FROM scheduled_posts WHERE id = ? AND status = ?", (post_id, DRAFT))
+        raise
     if text is None:
         detail.update(reason="the writer's drafts failed the checks", problems=problems[:8])
         db.update_scheduled_post(post_id, SKIPPED, detail=detail)

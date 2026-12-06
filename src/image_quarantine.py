@@ -42,6 +42,7 @@ from PIL import Image
 from pydantic import BaseModel, Field, StrictBool, StrictInt
 
 from . import config
+from .llm import task as llm_task
 
 log = logging.getLogger(__name__)
 
@@ -240,6 +241,7 @@ class IllustrationVerdict(BaseModel):
     reason: str = ""
 
 
+@llm_task("illustration_rubric")
 def vision_rubric(image_path: Path, spec: dict[str, Any]) -> tuple[bool, str]:
     """One structured vision call over the composited frame. FAILS CLOSED when unavailable or failing."""
     from . import free_llm
@@ -364,6 +366,7 @@ def _nothing_added_rule(spec: dict[str, Any]) -> str:
             "list every such addition under 'added'. Anything added beyond that description fails.\n")
 
 
+@llm_task("illustration_reference")
 def reference_check(image_path: Path, references: Sequence[Path], spec: dict[str, Any]) -> tuple[bool, str]:
     """Check 7: the candidate beside its reference image(s), one structured call (REFERENCE_ROLE's model). Passes
     only on a confident yes to every question and nothing added. FAILS CLOSED: no reference, an unreadable one, the

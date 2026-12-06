@@ -469,6 +469,19 @@ HEARTBEAT_TIME = os.getenv("HEARTBEAT_TIME", "08:00")
 HEALTHCHECK_PING_URL = os.getenv("HEALTHCHECK_PING_URL", "")
 
 # Publishing defaults
+# Where an explicit share / follow / subscribe ask may appear in our copy (operator ruling 2026-12-05, overriding the
+# 2026-10-25 share-line approval): YouTube only ("It's okay to ask viewers to like, comment, or subscribe",
+# support.google.com/youtube/answer/2801973). Facebook demotes engagement bait, Instagram does not recommend it to
+# non-followers, TikTok's For You feed excludes content that inflates follows (decisions/POSTING-STRATEGY-2026-12-05,
+# "Engagement asks by platform"). Comma-separated platform names: facebook, instagram, tiktok, youtube.
+ENGAGEMENT_ASK_PLATFORMS = frozenset(p.strip().lower() for p in
+                                     os.getenv("ENGAGEMENT_ASK_PLATFORMS", "youtube").split(",") if p.strip())
+ENGAGEMENT_ASK_KNOWN = frozenset({"facebook", "instagram", "tiktok", "youtube"})
+if ENGAGEMENT_ASK_PLATFORMS - ENGAGEMENT_ASK_KNOWN:   # review REL-BAIT N1: a typo only removes an allowance; say so
+    import logging as _logging
+    _logging.getLogger(__name__).warning(
+        "ENGAGEMENT_ASK_PLATFORMS names %s, which is not a platform (known: %s); it allows nothing.",
+        ", ".join(sorted(ENGAGEMENT_ASK_PLATFORMS - ENGAGEMENT_ASK_KNOWN)), ", ".join(sorted(ENGAGEMENT_ASK_KNOWN)))
 META_IS_AI_GENERATED = os.getenv("META_IS_AI_GENERATED", "true").lower() in ("true", "1", "yes")
 DAILY_RUN_TIME = os.getenv("SCHEDULE_DAILY_RUN_TIME", "09:00")
 TIMEZONE = os.getenv("DEFAULT_TIMEZONE", "America/New_York")
@@ -495,6 +508,10 @@ TOPIC_PROPOSAL_TIME = os.getenv("TOPIC_PROPOSAL_TIME", "03:30")
 # Raising it raises spend: the operator's decision. 0 turns the nightly research off.
 TOPIC_RESEARCH_RUNS_PER_WEEK = max(0, int(os.getenv("TOPIC_RESEARCH_RUNS_PER_WEEK") or 1))
 TOPIC_REGION_MAX_SHARE = 0.4   # fixed (QF-73 acceptance), not a setting
+# Anniversary calendar (src/anniversaries.py): a topic whose verified anniversary falls this many audience-calendar
+# days ahead (POST_TIMEZONE) is made first, so its Reel is reviewed and booked for the day itself.
+ANNIVERSARY_LEAD_MIN_DAYS = 7
+ANNIVERSARY_LEAD_MAX_DAYS = 14
 CAROUSEL_DAYS = [d.strip().lower()[:3] for d in os.getenv("CAROUSEL_DAYS", "tue,wed,thu").split(",") if d.strip()]
 # A carousel goes out CAROUSEL_GAP_HOURS after its Reel at the soonest (Upload-Post flags similar content within
 # 48 h, docs/sources.md: don't go lower) and expires CAROUSEL_MAX_AGE_DAYS after its Reel posts (or, while the Reel
@@ -502,6 +519,14 @@ CAROUSEL_DAYS = [d.strip().lower()[:3] for d in os.getenv("CAROUSEL_DAYS", "tue,
 # every carousel gets its slot (operator, 2026-11-03).
 CAROUSEL_GAP_HOURS = float(os.getenv("CAROUSEL_GAP_HOURS", "48"))
 CAROUSEL_MAX_AGE_DAYS = float(os.getenv("CAROUSEL_MAX_AGE_DAYS", "7"))
+# The content ledger's gate (src/content_ledger.py, REL-LEDGER): a text or photo post never states a fact another post
+# on the same platform stated within CONTENT_FACT_REUSE_DAYS (0 = ever; Reels own their facts); no caption repeats
+# another post's at CAPTION_NEAR_DUPLICATE word 3-gram containment or more, within CONTENT_CAPTION_REUSE_DAYS (0 =
+# ever); a hero, cover or card photo is not shown by another post within PHOTO_REUSE_DAYS.
+CONTENT_FACT_REUSE_DAYS = float(os.getenv("CONTENT_FACT_REUSE_DAYS", "0"))
+CONTENT_CAPTION_REUSE_DAYS = float(os.getenv("CONTENT_CAPTION_REUSE_DAYS", "0"))
+CAPTION_NEAR_DUPLICATE = float(os.getenv("CAPTION_NEAR_DUPLICATE", "0.6"))
+PHOTO_REUSE_DAYS = float(os.getenv("PHOTO_REUSE_DAYS", "90"))
 # Prepared-image cache entries (cache/upscaled, privacy, text_crop, colour_balance) that no run folder's provenance or
 # lineage names are freed by `python -m src.retention --apply --caches` once unchanged this many days (QF-110/QF-100).
 CACHE_RETENTION_DAYS = float(os.getenv("CACHE_RETENTION_DAYS", "30"))

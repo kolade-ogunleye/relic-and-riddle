@@ -500,6 +500,9 @@ class PublishReceipt:
                 lines.append(f"⚠️ {p['name']}: not confirmed ({why}); check the account before posting it again")
             elif p["status"] == "skipped":
                 lines.append(f"◽ {p['name']}: not attempted ({why})")
+        cost_line = _payload_cost_line(getattr(self.bot, "db", None), self.run_id, None)
+        if cost_line:
+            lines.append(f"\n{cost_line}")
         if self.follow_up:
             lines.append(f"\n{self.follow_up}")
         return "\n".join(lines)
@@ -756,6 +759,8 @@ def _schedule_line(posted: dict[str, Any]) -> str:
         closes = closes[11:]
     line = "🗓 <b>Slot:</b> " + (html.escape(slot) if slot else "none, a dry run posts nothing"
                                  if posted.get("posting") == "dry_run" else "posted as soon as you approve")
+    if slot and posted.get("slot_reason"):   # a slot days out: its anniversary (src/anniversaries.slot_reason)
+        line += f" ({html.escape(str(posted['slot_reason']))})"
     # Q3: other Reels with an unreadable time are a note, never a hold on this booking
     note = f"\n⚠️ {html.escape(str(posted['booking_note']))}" if posted.get("booking_note") else ""
     return line + (f" · <b>review closes</b> {html.escape(closes)}" if closes else "") + note + "\n"
@@ -783,6 +788,23 @@ def _changed_lines(shown: str, posted: str) -> str:
     return said if parts and len(said) < len(posted) else ""
 
 
+def _as_changes(caption: str, text: str) -> str:
+    """How a platform's own text (platform_copy) differs from the caption the card shows: "reordered to open with
+    “...”" when it holds the same lines (or sentences) in another order, else its changed lines (_changed_lines),
+    else ""."""
+    from collections import Counter
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if lines and Counter(lines) == Counter(ln.strip() for ln in caption.splitlines() if ln.strip()):
+        return f"reordered to open with “{lines[0]}”"
+    def sentences(t: str) -> Counter:
+        return Counter(s for s in re.split(r"(?<=[.!?])\s+|\n", t) if s.strip())
+    if lines and sentences(text) == sentences(caption):
+        first = re.split(r"(?<=[.!?])\s+", lines[0])[0]
+        return f"reordered to open with “{first}”"
+    changes = _changed_lines(caption, text)
+    return f"with {changes}" if changes else ""
+
+
 def _also_posted(posted: dict[str, Any], copy: dict[str, str]) -> list[str]:
     """Every other string Approve posts, word for word, as card list items (QF-43): the Facebook Reel title, the
     YouTube Short's title, description and tags (a documentary: its YouTube title, description and tags), the
@@ -801,15 +823,37 @@ def _also_posted(posted: dict[str, Any], copy: dict[str, str]) -> list[str]:
     short = []
     short.append("the title above" if copy.get("short.title") == title else f"title {_one_line(copy.get('short.title'))}")
     description = copy.get("short.description", "")
-    short.append("the caption above" if description == caption
+    changes = _as_changes(caption, description) if description != caption else ""
+    short.append("the caption above" if description == caption else f"the caption above {e(changes)}" if changes
                  else f"description {_one_line(description)}")
     short.append("the hashtags as tags" if copy.get("short.tags", "") == tags
                  else f"tags {_one_line(copy.get('short.tags') or 'none')}")
+    pinned = copy.get("short.first_comment", "")   # its own first comment (platform_copy, round 2)
+    if pinned:
+        short.append("the first comment above" if pinned == copy.get("reel.first_comment")
+                     else f"first comment {_one_line(pinned)}")
     off = "" if posted.get("shorts") else " (not posted: YouTube Shorts are turned off)"
     # The first item is the one the card keeps when its room is short (_card_text): the YouTube Short when it is
     # posted; while YOUTUBE_SHORTS is off it is not, and goes last.
-    items = ["Facebook Reel: the title and the caption above"]   # the card's title and caption are these (_card_text)
+    # Facebook's text is its own (platform_copy: no two platforms receive identical text), said as its changes
+    fb = copy.get("reel.facebook_caption", caption)
+    fb_changes = _as_changes(caption, fb) if fb != caption else ""
+    # the card's title and caption are the Facebook Reel's when its text is the caption (_card_text)
+    items = ["Facebook Reel: the title and the caption above" if fb == caption
+             else f"Facebook Reel: the title above, and the caption above {e(fb_changes)}" if fb_changes
+             else f"Facebook Reel: the title above, and the text {_one_line(fb)}"]
     items.insert(0 if posted.get("shorts") else 1, f"YouTube Short{off}: " + ", ".join(short))
+    # review REL-BAIT S1: a sentence the safe removal took out before posting is named, never removed silently
+    for gone in reversed(posted.get("copy_removed") or []):
+        items.insert(0, f"Removed before posting from the {e(str(gone.get('field', 'text')))}: "
+                        f"“{e(str(gone.get('text', '')))}” ({e(str(gone.get('why', '')))})")
+    for held in posted.get("copy_held") or []:   # release bait check and caption variation (2026-12-05)
+        items.insert(0, "⚠️ " + e(str(held)))
+    # review REL-BAIT S2 (QF-43: every posted string word for word): each platform's own text whole, after the summary
+    if fb != caption:
+        items.append(f"Facebook Reel text, word for word: {_one_line(fb)}")
+    if description and description != caption and posted.get("shorts"):
+        items.append(f"YouTube Short description, word for word: {_one_line(description)}")
     if posted.get("carousel_held"):   # QF-65c: its plan cannot make a deck; Approve books it held, never posted
         items.append("Carousel (Instagram and Facebook), its caption and slides: not posted, held when you approve: "
                      + e(str(posted["carousel_held"])))
@@ -974,6 +1018,20 @@ def _under_title(card: str, line: str) -> str:
     if not line or at < 0:
         return card
     return card[:at + 1] + line + "\n" + card[at + 1:]
+
+
+def _payload_cost_line(db: Any, run_id: str, script_payload: dict[str, Any] | None) -> str:
+    """Resolve the run's one-line cost summary once, preferring a precomputed payload field."""
+    if isinstance(script_payload, dict) and "_run_cost_line" in script_payload:
+        return str(script_payload.get("_run_cost_line") or "").strip()
+    if db is None or not run_id:
+        return ""
+    try:
+        from .run_cost import format_run_cost_line
+
+        return format_run_cost_line(db, run_id)
+    except Exception:
+        return ""
 
 
 def _publish_lines_shown(card: str) -> tuple[str, str]:
@@ -2284,8 +2342,12 @@ class TelegramApprovalBot:
         return line
 
     @staticmethod
-    def format_card_text(script_payload: Dict[str, Any], run_id: str, release: Optional[Dict[str, Any]] = None,
-                         reserve: int = 0) -> str:
+    def format_card_text(
+        script_payload: Dict[str, Any],
+        run_id: str,
+        release: Optional[Dict[str, Any]] = None,
+        reserve: int = 0,
+    ) -> str:
         """HTML review card (Telegram message limit is 4,096 characters), always one message: the narration
         and the captions come first; when the findings leave them no room, each folded list is shortened
         to its first items and "…and N more" (a long Wieliczka card lost its narration and both captions,
@@ -2587,6 +2649,9 @@ class TelegramApprovalBot:
             text += "\n" + listed(f"🔤 Lettering: {len(type_notes)} note(s)", [e(x) for x in type_notes], cap) + "\n"
         if sources:
             text += "\n📚 " + "\n📚 ".join(e(s.get("url", "")) for s in sources) + "\n"
+        cost_line = str(script_payload.get("_run_cost_line") or "").strip()
+        if cost_line:
+            text += f"\n{cost_line}"
         full = text + f"\n<i>Run ID (for the command line):</i> <code>{e(run_id)}</code>"  # code: Telegram linked the digits
         # A card over the page limit is paged as plain text and loses its collapsible script, so a long
         # (documentary) narration is shortened inside it instead; the full script is in the run folder.
@@ -3236,6 +3301,15 @@ class TelegramApprovalBot:
         music = re.sub(r"^\W*Music:\s*", "", music).strip()
         if music:
             details.append(row("Music", music))
+        if getattr(self, "db", None) is not None:
+            try:
+                from .run_cost import format_run_cost_line, summarize_run_cost
+
+                cost_summary = summarize_run_cost(self.db, run_id)
+            except Exception:
+                cost_summary = None
+            if cost_summary and cost_summary.get("row_count"):
+                details.append(row("Cost", format_run_cost_line(cost_summary, html_mode=False, include_prefix=False)))
         if details:
             blocks.append({"type": "details", "summary": "Run details", "blocks": [
                 {"type": "table", "is_bordered": True, "is_striped": True, "is_compact": True, "cells": details}]})
@@ -3467,7 +3541,12 @@ class TelegramApprovalBot:
             posted = {"error": f"{type(e).__name__}: {e}"}
         evidence = ReviewEvidence.assess(self.db, run or {}, release, posted)
         posted = evidence.posted
-        script_payload = {**script_payload, "_publish_copy": posted}
+        cost_line = _payload_cost_line(self.db, run_id, script_payload)
+        script_payload = {
+            **script_payload,
+            "_publish_copy": posted,
+            **({"_run_cost_line": cost_line} if cost_line else {}),
+        }
         card_text = self.format_card_text({**script_payload, "_regeneration_note": regen} if regen else script_payload,
                                           run_id, release=evidence.report)
         markup = _legacy_keyboard(key, revision, evidence, script_payload, posted)
@@ -3863,9 +3942,18 @@ class TelegramApprovalBot:
             # With the gate's report, as on the card that was tapped (it said "Release gate: not run yet")
             from .publishable import shown_record
             shown = shown_record(self.db, run_id)   # what the tapped card showed would be posted
-            updated_text = self.format_card_text({**run["script_payload"], **({"_publish_copy": shown} if shown else {})},
-                                                 run_id, release=self._release_report(run),
-                                                 reserve=_tg_len(badge)) + badge   # the badge fits: never paged
+            cost_line = _payload_cost_line(self.db, run_id, run["script_payload"])
+            rebuilt = {
+                **run["script_payload"],
+                **({"_publish_copy": shown} if shown else {}),
+                **({"_run_cost_line": cost_line} if cost_line else {}),
+            }
+            updated_text = self.format_card_text(
+                rebuilt,
+                run_id,
+                release=self._release_report(run),
+                reserve=_tg_len(badge),
+            ) + badge   # the badge fits: never paged
         elif orig_text:
             updated_text = html.escape(orig_text) + badge
         else:
@@ -3911,8 +3999,10 @@ class TelegramApprovalBot:
             return True
         from .control import LAST_REVIEW_KEY
         from .telegram_state import get, put
+        cost_line = _payload_cost_line(getattr(self, "db", None), run_id, None)
         receipt = (f"<b>{html.escape(self.db.run_label(run_id))}</b>: {outcome}\n"
-                   f"<i>Run ID:</i> <code>{html.escape(run_id)}</code>")
+                   + (f"{cost_line}\n" if cost_line else "")
+                   + f"<i>Run ID:</i> <code>{html.escape(run_id)}</code>")
         from .card_ledger import record as record_card
         record_card(run_id, "receipt", receipt)
         self.db.set_setting(LAST_REVIEW_KEY, json.dumps({"text": receipt, "at": time.time(), "run_id": run_id}))

@@ -25,7 +25,7 @@ from .credits import (CONTACT_SHEET, CREDITS_FILE, PHOTO_RECORD_ERRORS, PHOTO_UN
                       StalePhotoSelection, approve_set, available_photo_drops, drop_images, keep_images, load_credits,
                       save_credits, undo_photo_drop, write_contact_sheet)
 from .db import PipelineDatabase
-from . import config
+from . import anniversaries, config
 from .telegram_images import numbered_topic, topic_ref
 from .topic_store import serialized
 
@@ -676,8 +676,18 @@ def spend_lines(db: PipelineDatabase) -> List[str]:
     if claude or config.SCRIPT_ENGINE == "claude":
         lines.append(f"Claude this month: ${claude:.2f}" + (f" of ${CLAUDE_MONTHLY_BUDGET_USD:.2f}" if CLAUDE_MONTHLY_BUDGET_USD > 0 else ""))
     from .media_budget import AI_IMAGES
+    from .run_cost import MEDIA_CAP_EXCLUDED_PROVIDERS, MEDIA_CAP_EXCLUDED_STAGES
+
     images = db.media_spend(month, AI_IMAGES)
-    media = db.media_spend(month) - images
+    try:
+        capped_media = db.media_spend(
+            month,
+            exclude_providers=MEDIA_CAP_EXCLUDED_PROVIDERS,
+            exclude_stages=MEDIA_CAP_EXCLUDED_STAGES,
+        )
+    except TypeError:
+        capped_media = db.media_spend(month)
+    media = capped_media - images
     lines.append(f"AI motion this month: ${media:.2f} of ${MEDIA_MONTHLY_BUDGET_USD:.2f}")
     # Illustrations share the media cap with motion (QF-46): their own line, so the bill is legible.
     lines.append(f"AI images this month: ${images:.2f} (same ${MEDIA_MONTHLY_BUDGET_USD:.2f} media cap)")
@@ -1569,6 +1579,9 @@ def review_history(db: PipelineDatabase, page: int = 0, limit: int = 20) -> Tupl
     heads = {"blocked": "⛔ <b>Not posted</b> · rejected by you, stopped by a check, or cancelled",
              "held": "⛔ <b>Held by the release gate</b> · finished, not posted: its own checks failed",
              "approved": "✅ <b>Approved</b> · passed, with its self-audit"}
+    from .run_cost import format_run_cost_line, summarize_runs_cost
+
+    cost_summaries = summarize_runs_cost(db, [r["run_id"] for _, r in shown])
     section = None
     for n, (kind, r) in enumerate(shown, page * LIST_PAGE + 1):
         if kind != section:
@@ -1584,7 +1597,11 @@ def review_history(db: PipelineDatabase, page: int = 0, limit: int = 20) -> Tupl
             audience = _audience_line(db, r["run_id"])
             note = ("self-audit clean" if audit == 0 else f"{audit} self-audit finding(s)") + (f" · {e(audience)}" if audience else "")
         word = STATUS_WORDS.get(r["status"], r["status"])
-        lines.append(f"{n}. {e(db.run_label(r['run_id']))} · {e(word)}\n    <i>{note}</i>")   # the label carries the date
+        cost_line = format_run_cost_line(cost_summaries.get(r["run_id"]))
+        entry = f"{n}. {e(db.run_label(r['run_id']))} · {e(word)}\n    <i>{note}</i>"   # the label carries the date
+        if cost_line:
+            entry += f"\n    {cost_line}"
+        lines.append(entry)
     if not items:
         lines += ["", "Nothing among the recent runs yet."]
     buttons = number_buttons([f"chist:{db.run_key(r['run_id'])}" for _, r in shown], page * LIST_PAGE + 1)
@@ -1598,8 +1615,14 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
     run_id = db.resolve_run(key)
     r = db.get_run(run_id) or {}
     word = STATUS_WORDS.get(r.get("status"), r.get("status") or "unknown")
+    from .run_cost import format_run_cost_line
+
+    cost_line = format_run_cost_line(db, run_id)
     lines = [f"📄 <b>{e(db.run_label(run_id))}</b>",        # the label carries the time, in your zone
-             f"{e(word[:1].upper() + word[1:])} · Run ID: <code>{e(run_id)}</code>", ""]
+             f"{e(word[:1].upper() + word[1:])} · Run ID: <code>{e(run_id)}</code>"]
+    if cost_line:
+        lines.append(cost_line)
+    lines.append("")
     if r.get("status") in HISTORY_BLOCKED:
         lines.append("<b>Why it was blocked</b>")
         lines += [f"• {e(x)}" for x in _run_findings(db, r)[:8]]
@@ -2081,6 +2104,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     lines.append(queue_line(len(queued), ready))
     if next_t:
         lines.append(f"➡️ Next up: <b>{e(next_t['title'])}</b>")
+        lines += [line for line in (anniversaries.card_line(next_t),) if line]   # the anniversary calendar
     booked = db.list_scheduled_posts(("pending", "waiting", "posting"))   # QF-69b: an upload in flight still waits
     lines.append("🗓 Posting: " + e(next_slot_line(db, booked)))
     lines += ["", "<b>This month</b>", spend_summary(db).replace("💳 This month · ", "💳 ")]
@@ -2528,6 +2552,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         except Exception:
             pass
         topic_serial = {t["id"]: i for i, t in enumerate(topics, 1)}
+        day = anniversaries.today()
+
+        def _anniversary(topic: dict[str, Any]) -> str:   # the anniversary calendar's line, under the readiness
+            line = anniversaries.card_line(topic, day)
+            return f"\n    {line}" if line else ""
+
         lines = [f"📋 <b>Queue</b> · {len(queued)} queued", ""]
         limit = max(5, len(queued)) if show_all else 5  # /queue all: every topic on one page
         page = max(0, min(page, max(0, (len(queued)-2)//limit)))
@@ -2538,7 +2568,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             sn = topic_serial.get(next_t['id'], 1)
             p_badge = " [🚀 Priority #1]" if next_t.get("priority", 0) > 0 else ""
             r_badge = _readiness(next_t['id'])
-            lines.append(f"🎯 <b>Next:</b> {sn}. {html.escape(next_t['title'])}{p_badge}\n    <b>{r_badge}</b>\n")
+            lines.append(f"🎯 <b>Next:</b> {sn}. {html.escape(next_t['title'])}{p_badge}\n    <b>{r_badge}</b>"
+                         f"{_anniversary(next_t)}\n")
             if busy:  # Telegram has no disabled button: it says what is happening and opens the progress instead
                 buttons.append({"text": f"⏳ Rendering #{topic_serial.get(busy, sn)} · progress", "callback_data": "cprog:"})
             else:
@@ -2550,7 +2581,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     s = topic_serial.get(t['id'], '')
                     p_badge = " [🚀 Priority]" if t.get("priority", 0) > 0 else ""
                     rb = _readiness(t['id'])
-                    lines.append(f"  {s}. {html.escape(t['title'])}{p_badge}\n    <i>{rb}</i>")
+                    lines.append(f"  {s}. {html.escape(t['title'])}{p_badge}\n    <i>{rb}</i>{_anniversary(t)}")
                 if len(remaining) > limit:
                     lines.append(f"  <i>{len(remaining)} other topics · use the page buttons below</i>")
                 # Add bump button for the second item
@@ -2565,7 +2596,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             for t in queued[page*limit:(page+1)*limit]:
                 s = topic_serial.get(t['id'], '')
                 rb = _readiness(t['id'])
-                lines.append(f"  {s}. {html.escape(t['title'])}\n    <i>{rb}</i>")
+                lines.append(f"  {s}. {html.escape(t['title'])}\n    <i>{rb}</i>{_anniversary(t)}")
             if len(queued) > limit + 1:
                 lines.append(f"  <i>…and {len(queued) - (limit + 1)} more · <code>/queue all</code></i>")
         else:

@@ -481,6 +481,23 @@ def score_headroom(voice_quota: Optional[dict], seconds: float) -> tuple[bool, s
                    f"and {reserve:,} are kept for the voice")
 
 
+def _record_music_usage(item: str, credits_est: int) -> None:
+    """Record ElevenLabs Music credits and cost into media_usage (outside the media monthly cap)."""
+    try:
+        from .db import PipelineDatabase
+        from .run_cost import music_cost_usd
+
+        PipelineDatabase().record_media_usage(
+            "elevenlabs-music",
+            item,
+            music_cost_usd(credits_est),
+            stage="media",
+            units=int(credits_est),
+        )
+    except Exception as e:
+        log.warning("Could not record music usage: %s", e)
+
+
 def generate_elevenlabs(mood: str, seconds: float, out_path: Path) -> Path:
     resp = requests.post(
         "https://api.elevenlabs.io/v1/music",
@@ -601,9 +618,11 @@ def music_for(payload: Dict[str, Any], seconds: float, work_dir: Path, voice_quo
         try:
             path = generate_elevenlabs(mood, seconds + 1, work_dir / GENERATED_FILE)
             log.info("Music: ElevenLabs score (%s).", mood)
+            credits_est = music_credit_estimate(seconds + 1)
+            _record_music_usage(Path(path).name, credits_est)
             return {"path": path, "paths": [path], "source": "elevenlabs", "mood": mood, "mood_record": mood_record,
                     "credit": "", "file": "", "plan_proof": plan_proof(voice_quota),
-                    "credits_estimate": music_credit_estimate(seconds + 1)}
+                    "credits_estimate": credits_est}
         except (requests.RequestException, OSError) as e:
             log.warning("ElevenLabs Music failed (%s).", e)
             return None

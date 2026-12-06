@@ -328,3 +328,54 @@ def test_every_figure_colouring_renderer_reads_the_one_gold_source():
         assert needle in inspect.getsource(fn), fn.__qualname__
     story = inspect.getsource(multi_format.MultiFormatGenerator._render_story_frame)
     assert "gold_word_indices" in story and "DIMENSION_WORDS" not in story
+
+
+def _derive_never_end_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("derive_never_end", ROOT / "scripts" / "derive_never_end.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_never_end_corpus_reads_only_the_topic_banks_copy_fields(tmp_path, monkeypatch):
+    """Operator metadata on a topic record (anniversary notes and outside_sources, hold notes, sensitivity flags)
+    never enters the never-end corpus: caption line-breaking must not depend on provenance notes."""
+    import subprocess
+    mod = _derive_never_end_module()
+    copy = {"title": "The stone ring that nobody can explain today",
+            "hook": "Who carried the stones across the frozen river at night?",
+            "key_facts": ["The builders moved each stone along a ramp of packed snow."]}
+    meta = {"hold": "Photo searches pending until a reviewer records every answer here",
+            "sensitivity": ["Human remains and funerary heritage on the site"],
+            "anniversaries": [{"event": "The ring is surveyed for the first time ever",
+                               "how": "one source only: a reference outside the usual registry",
+                               "note": "the curator checked a reference outside Wikimedia on that day",
+                               "outside_sources": [{"publisher": "A publisher name with six words here",
+                                                    "quote": "a quoted date sentence from outside the registry"}]}]}
+    bank = tmp_path / "data" / "topics" / "topic_bank.json"
+    bank.parent.mkdir(parents=True)
+    bank.write_text(json.dumps({"total": 1, "topics": [{**copy, **meta}]}), encoding="utf-8", newline="\n")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    monkeypatch.setattr(mod, "ROOT", tmp_path)
+    got = mod.corpus_texts()
+    assert sorted(got) == sorted([copy["title"], copy["hook"], *copy["key_facts"]])
+
+    def strings(o):
+        if isinstance(o, str):
+            yield o
+        elif isinstance(o, dict):
+            for v in o.values():
+                yield from strings(v)
+        elif isinstance(o, list):
+            for v in o:
+                yield from strings(v)
+    assert not set(strings(meta)) & set(got)
+    # the committed bank: no anniversary text (notes, outside_sources quotes and publishers) reaches the corpus
+    real = json.loads((ROOT / "data" / "topics" / "topic_bank.json").read_text(encoding="utf-8"))
+    monkeypatch.setattr(mod, "ROOT", ROOT)
+    corpus = set(mod.corpus_texts())
+    provenance = {s for t in real["topics"] for s in strings(t.get("anniversaries", [])) if len(s.split()) >= 6}
+    assert provenance, "the committed bank carries anniversary provenance text this test guards"
+    assert not provenance & corpus

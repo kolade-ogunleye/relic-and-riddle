@@ -4,7 +4,7 @@
   "spacy": "3.8.18",
   "model": "en_core_web_sm 3.8.0",
   "stop_words": 332,
-  "corpus_words": 23818,
+  "corpus_words": 23793,
   "min_uses": 2,
   "majority": 0.5
  },

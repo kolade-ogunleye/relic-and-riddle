@@ -315,7 +315,12 @@ def test_a_full_card_shows_the_ai_line_and_the_also_posted_count_together(tmp_pa
     posted["copy"].update({f"alt.instagram.{n}": "A carved stone stair winds down into a dark hall. " * 4
                            for n in range(1, 11)})
     card = TelegramApprovalBot.format_card_text({**payload, "_publish_copy": posted}, "run_alt")
-    assert "📤 <b>Also posted:</b> <i>14 items in the reply</i>" in card and _tg_len(card) <= PAGE_ABOVE
+    # the whole list's count (14 before the per-platform texts; review REL-BAIT S2 adds each platform's text word for
+    # word: the Facebook text, and the Short description while Shorts are on)
+    from src.telegram_bot import _also_posted
+    count = len(_also_posted(posted, posted["copy"]))
+    assert count in (15, 16)
+    assert f"📤 <b>Also posted:</b> <i>{count} items in the reply</i>" in card and _tg_len(card) <= PAGE_ABOVE
     line = next(ln for ln in card.splitlines() if ln.startswith("🤖 <b>AI transparency:</b>"))
     assert "AI label on" in line and "AI illustration (beat 3)" in line
     assert needs_publish_reply(card, posted)

@@ -30,6 +30,7 @@ from pydantic import BaseModel
 
 from . import commons, config
 from .checkpoints import fingerprint
+from .llm import task as llm_task
 from .reconstruction import ReconstructionAssessment, prompt_fields
 
 log = logging.getLogger(__name__)
@@ -191,6 +192,7 @@ def refresh_reconstruction(old: list[dict[str, Any]], new: list[dict[str, Any]])
     return out
 
 
+@llm_task("prevoice_lines")
 def judge(narration: str, photos: List[Dict[str, str]], subject: str) -> Optional[List[Dict[str, Any]]]:
     """[{"sentence", "kind", "photo", "reason"}] per sentence (one light, text-only call), or None when the model
     could not run. A sentence the answer skips is "abstract": never sent back on no evidence."""

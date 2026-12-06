@@ -121,13 +121,13 @@ Requirements:
 - caption: written like a magazine editor, not a template. First line: a curiosity-driven line of at most 110 characters (a hard limit of 125 is shown before "more"; stay well under it) that is NOT the narration's hook sentence. Then 2-3 short sentences that add context the video doesn't say (a detail, a consequence, a name), with the place worked naturally into the prose. Then one genuine question to the audience. Then the hashtags on the last line. Use 1-3 relevant emoji where they add warmth or meaning (for example one at the end of the first line and one on the question), never as labels or bullet markers, and no "📍" lines. Under 1,600 characters.
 - carousel_caption: a separate caption for the 7-slide carousel of the same topic, different wording from the Reel caption (not a rephrase of its first line): a short invitation to look through the slides ("Swipe through ..." is fine; never say which way), one fresh detail, one question, then the same hashtags. Use 1-3 relevant emoji where they add warmth or meaning, as in the caption (never a pointing hand or an arrow). Under 800 characters. It is posted as Instagram's carousel and as Facebook's photo grid, which place the caption and the photos differently.
 - No direction cues in any text (captions, title, first comment, share line, slides, stories): no pointing-hand or arrow emoji or symbols (such as 👉 👇 👆 ☝️ ➡️ ⬇️ → ↓), no "swipe right/left/up/down", and no "below" or "above" for the comments, caption or photos (write "in the comments", not "in the comments below"). Each platform places these differently and may change it.
-- No engagement bait in any text (Meta demotes it): never ask for likes or reactions ("like this if", "react with", "double tap if"), votes by reaction, shares to a number of people ("share with 5 friends"), tags ("tag someone who") or set replies ("comment YES", "type 1 if"). Ask a genuine question instead.
+- No engagement bait or clickbait in any text (Meta demotes both, and TikTok and YouTube do not recommend spam): never ask for comments ("let us know in the comments", "weigh in with your thoughts in the comments", "comment below", "share your thoughts in the comments"), likes or reactions ("like this if", "react with", "double tap if"), votes by reaction, shares to a number of people or on a condition ("share with 5 friends", "share if"), tags ("tag a friend who") or set replies ("comment YES", "type 1 if"); no sensational or withholding phrasing ("you won't believe", "what happened next will shock you", "wait for the end", "find out why in the video", a sentence that stops on "this..."); no words in all capitals for emphasis and no "!!". Ask a genuine question instead, and let it stand on its own: the question invites the answer without telling anyone to comment.
 - hashtags: 3-5 (Instagram allows at most 5), each starting with "#": specific to the place, era or subject (e.g. "#<Place>", "#<Era>History"); no generic engagement tags like "#viral", "#fyp", "#ReelsViral", "#explore".
 - story_slides: exactly 3 (hook, revelation, question). Slide 3 asks the poll's question; its body gives context and asks nothing else. Each body is one complete sentence of at most {story_words} words ({poll_words} on slide 3): it must fit three lines at the Story's text size, and long words and names take more room. A figure in a frame is one the narration or the verified facts state, drawn as they state it: with their hedge ("about", "over", "nearly", "an estimated"), both ends of a span, never a figure only the on-screen copy gives; a line that cannot carry the figure whole says another verified detail instead.
 - poll: an either/or question (at most 60 characters) and exactly 2 options (each at most 24 characters) that are its two answers, e.g. "Planned or lucky?" with "Careful planning" / "Lucky accident". Never a yes/no question with options that are not yes/no.
-- carousel_slides: exactly 7 (title slide, five fact slides, closing call-to-comment slide). Slide 7 MUST ask a humane, universally resonant, thought-provoking question that appeals to all demographics (e.g. human ingenuity, civilizational survival, what modern humans have forgotten, or enduring mysteries) rather than narrow academic trivia, compelling viewers to debate in the comments. A figure in a heading or body is one the narration or the verified facts state, drawn as they state it: with their hedge ("about", "over", "nearly", "an estimated"), both ends of a span, never a figure only the slides give; a heading that cannot carry the figure whole says another verified detail instead. Bodies are plain, spoken English read at a glance ("used", not "utilized"; "from about X to Y", not "spanning from around X to Y").
-- first_comment: a debate-starting question, with no hashtags (Instagram's 5-hashtag cap covers the whole post).
-- share_line: one warm sentence of at most 90 characters, no hashtags, at most one emoji, that asks the viewer to share this with someone (say who, for this topic: "a friend who loves ancient engineering") and to follow for the next story. Worded for this topic, never a stock slogan ("share this with a friend", "someone who loves history" are rejected). Put the share ask first and the follow invitation after it ("Send this to the codebreaker you know, and follow for the next relic."): the video's end card shows the share ask on its own, under the channel name, with its own FOLLOW line. It closes both captions and the carousel too.
+- carousel_slides: exactly 7 (title slide, five fact slides, closing question slide). Slide 7 MUST ask a humane, universally resonant, thought-provoking question that appeals to all demographics (e.g. human ingenuity, civilizational survival, what modern humans have forgotten, or enduring mysteries) rather than narrow academic trivia: a genuine question worth answering, with no ask to comment (never "share your thoughts in the comments", "comment below" or "tell us"). A figure in a heading or body is one the narration or the verified facts state, drawn as they state it: with their hedge ("about", "over", "nearly", "an estimated"), both ends of a span, never a figure only the slides give; a heading that cannot carry the figure whole says another verified detail instead. Bodies are plain, spoken English read at a glance ("used", not "utilized"; "from about X to Y", not "spanning from around X to Y").
+- first_comment: a debate-starting genuine question; no hashtags (Instagram's 5 cover the post), no ask to comment.
+- share_line: null. No text asks the viewer to share, send, tag, follow or subscribe (operator ruling 2026-12-05: Facebook demotes it, Instagram does not recommend it, TikTok's For You feed excludes it); the captions, the first comment and the slides end on the genuine question or a fact.
 - sources: the pages you used, with real URLs."""
 
 VERIFIED_USER_PROMPT_TEMPLATE = """Write the complete script package for this topic from the verified fact sheet.
@@ -144,13 +144,13 @@ Requirements:
 - caption: written like a magazine editor, not a template. First line: a curiosity-driven line of at most 110 characters (a hard limit of 125 is shown before "more"; stay well under it) that is NOT the narration's hook sentence. Then 2-3 short sentences that add context the video doesn't say (a detail, a consequence, a name), with the place worked naturally into the prose. Then one genuine question to the audience. Then the hashtags on the last line. Use 1-3 relevant emoji where they add warmth or meaning (for example one at the end of the first line and one on the question), never as labels or bullet markers, and no "📍" lines. Under 1,600 characters.
 - carousel_caption: a separate caption for the 7-slide carousel of the same topic, different wording from the Reel caption (not a rephrase of its first line): a short invitation to look through the slides ("Swipe through ..." is fine; never say which way), one fresh detail, one question, then the same hashtags. Use 1-3 relevant emoji where they add warmth or meaning, as in the caption (never a pointing hand or an arrow). Under 800 characters. It is posted as Instagram's carousel and as Facebook's photo grid, which place the caption and the photos differently.
 - No direction cues in any text (captions, title, first comment, share line, slides, stories): no pointing-hand or arrow emoji or symbols (such as 👉 👇 👆 ☝️ ➡️ ⬇️ → ↓), no "swipe right/left/up/down", and no "below" or "above" for the comments, caption or photos (write "in the comments", not "in the comments below"). Each platform places these differently and may change it.
-- No engagement bait in any text (Meta demotes it): never ask for likes or reactions ("like this if", "react with", "double tap if"), votes by reaction, shares to a number of people ("share with 5 friends"), tags ("tag someone who") or set replies ("comment YES", "type 1 if"). Ask a genuine question instead.
+- No engagement bait or clickbait in any text (Meta demotes both, and TikTok and YouTube do not recommend spam): never ask for comments ("let us know in the comments", "weigh in with your thoughts in the comments", "comment below", "share your thoughts in the comments"), likes or reactions ("like this if", "react with", "double tap if"), votes by reaction, shares to a number of people or on a condition ("share with 5 friends", "share if"), tags ("tag a friend who") or set replies ("comment YES", "type 1 if"); no sensational or withholding phrasing ("you won't believe", "what happened next will shock you", "wait for the end", "find out why in the video", a sentence that stops on "this..."); no words in all capitals for emphasis and no "!!". Ask a genuine question instead, and let it stand on its own: the question invites the answer without telling anyone to comment.
 - hashtags: 3-5 (Instagram allows at most 5), each starting with "#": specific to the place, era or subject (e.g. "#<Place>", "#<Era>History"); no generic engagement tags like "#viral", "#fyp", "#ReelsViral", "#explore".
 - story_slides: exactly 3 (hook, revelation, question). Slide 3 asks the poll's question; its body gives context and asks nothing else. Each body is one complete sentence of at most {story_words} words ({poll_words} on slide 3): it must fit three lines at the Story's text size, and long words and names take more room. A figure in a frame is one the narration or the verified facts state, drawn as they state it: with their hedge ("about", "over", "nearly", "an estimated"), both ends of a span, never a figure only the on-screen copy gives; a line that cannot carry the figure whole says another verified detail instead.
 - poll: an either/or question (at most 60 characters) and exactly 2 options (each at most 24 characters) that are its two answers, e.g. "Planned or lucky?" with "Careful planning" / "Lucky accident". Never a yes/no question with options that are not yes/no.
-- carousel_slides: exactly 7 (title slide, five fact slides, closing call-to-comment slide). Slide 7 MUST ask a humane, universally resonant, thought-provoking question that appeals to all demographics (e.g. human ingenuity, civilizational survival, what modern humans have forgotten, or enduring mysteries) rather than narrow academic trivia, compelling viewers to debate in the comments. A figure in a heading or body is one the narration or the verified facts state, drawn as they state it: with their hedge ("about", "over", "nearly", "an estimated"), both ends of a span, never a figure only the slides give; a heading that cannot carry the figure whole says another verified detail instead. Bodies are plain, spoken English read at a glance ("used", not "utilized"; "from about X to Y", not "spanning from around X to Y").
-- first_comment: a debate-starting question, with no hashtags (Instagram's 5-hashtag cap covers the whole post).
-- share_line: one warm sentence of at most 90 characters, no hashtags, at most one emoji, that asks the viewer to share this with someone (say who, for this topic: "a friend who loves ancient engineering") and to follow for the next story. Worded for this topic, never a stock slogan ("share this with a friend", "someone who loves history" are rejected). Put the share ask first and the follow invitation after it ("Send this to the codebreaker you know, and follow for the next relic."): the video's end card shows the share ask on its own, under the channel name, with its own FOLLOW line. It closes both captions and the carousel too.
+- carousel_slides: exactly 7 (title slide, five fact slides, closing question slide). Slide 7 MUST ask a humane, universally resonant, thought-provoking question that appeals to all demographics (e.g. human ingenuity, civilizational survival, what modern humans have forgotten, or enduring mysteries) rather than narrow academic trivia: a genuine question worth answering, with no ask to comment (never "share your thoughts in the comments", "comment below" or "tell us"). A figure in a heading or body is one the narration or the verified facts state, drawn as they state it: with their hedge ("about", "over", "nearly", "an estimated"), both ends of a span, never a figure only the slides give; a heading that cannot carry the figure whole says another verified detail instead. Bodies are plain, spoken English read at a glance ("used", not "utilized"; "from about X to Y", not "spanning from around X to Y").
+- first_comment: a debate-starting genuine question; no hashtags (Instagram's 5 cover the post), no ask to comment.
+- share_line: null. No text asks the viewer to share, send, tag, follow or subscribe (operator ruling 2026-12-05: Facebook demotes it, Instagram does not recommend it, TikTok's For You feed excludes it); the captions, the first comment and the slides end on the genuine question or a fact.
 - sources: the pages you used, with real URLs."""
 
 AI_ORIGINS = ("claude", "gemini-free")  # scripts written by a model (vs curated by hand)
@@ -2359,6 +2359,22 @@ def _bait_fields(pkg: ScriptPackage) -> List[Tuple[str, str]]:
     return fields
 
 
+def _bait_problem(field: str, text: str, display: str = "") -> str:
+    """The structural problem for the bait in one public text (bait_check: asks, clickbait and shouting), or "".
+    `display`: the field's lines drawn in capitals by design (slide headings, Story title lines), read for asks and
+    clickbait only. The narration's closing sentence is speech: its capitals are not read."""
+    from .bait_check import bait_findings
+    spoken = field.startswith("narration")
+    found = [f for f in bait_findings(display, shouting=False)] if display else []
+    found += bait_findings(text, shouting=not spoken)
+    if not found:
+        return ""
+    said = "; ".join(dict.fromkeys(f"{f.phrase!r} ({f.kind})" for f in found))
+    return (f"Engagement bait in the {field} ({said}): Meta demotes explicit asks for comments, likes, reactions, "
+            "votes, shares or tags, set replies, clickbait (\"you won't believe\", withheld information) and "
+            "shouting in capitals or '!!'; keep a genuine question, with no ask to comment.")
+
+
 # A ruler for the Story body's word budget: a sentence of the long words (about 7 letters on average) that names,
 # places and measurements make; an average sentence fits a word or two more.
 _STORY_RULER = "Engineers recorded twelve separate chambers beneath the plateau during careful modern surveys".split()
@@ -2398,11 +2414,18 @@ def validate_structure(pkg: ScriptPackage) -> List[str]:
     is separate: a new draft's (draft_problems) and verify_claims's, for a curated or cached script."""
     problems = []
     for field, text in _bait_fields(pkg):
-        bait = engagement_bait(text)
-        if bait:
-            problems.append(f"Engagement bait in the {field} ({'; '.join(repr(b) for b in bait)}): Meta demotes asks for "
-                            "likes, reactions, votes, shares to a number of people, tags or set replies; ask a "
-                            "genuine question instead.")
+        # Slides and Story frames: the heading and title lines are drawn in capitals by design (their asks and
+        # clickbait are read; their capitals are not), the body is read whole (release bait check, 2026-12-05)
+        slide = re.match(r"(story|carousel) slide (\d+)$", field)
+        if slide:
+            item = (pkg.story_slides if slide.group(1) == "story" else pkg.carousel_slides)[int(slide.group(2)) - 1]
+            display = (f"{item.kicker}. {item.line1} {item.line2}." if slide.group(1) == "story"
+                       else f"{item.heading}.")
+            problem = _bait_problem(field, item.body, display)
+        else:
+            problem = _bait_problem(field, text)
+        if problem:
+            problems.append(problem)
     words = pkg.narration_script.split()
     # Sanity bounds; the precise length is the measured spoken one (spoken_length_problems), so a draft
     # shortened to fit a slow voice is not then rejected for having too few words.
@@ -2806,6 +2829,21 @@ class _CopyEdit(BaseModel):
     thumbnail: Optional[ThumbnailCopy] = None   # the cover's words, for a headline figure the sheet does not support
 
 
+def normalize_saved(payload: dict[str, Any]) -> dict[str, Any]:
+    """A saved script payload (a kept run's, the script library's, a curated or cached one) with today's
+    normalize_copy applied to its copy, the payload's other keys kept: a script written before a copy rule (the
+    share/follow ruling of 2026-12-05) loses what that rule removes instead of failing today's checks and being
+    written again (review REL-BAIT F3). The payload itself when it does not read as a script package (the caller's
+    check reports that)."""
+    try:
+        pkg = ScriptPackage.model_validate({k: v for k, v in payload.items() if not str(k).startswith("_")})
+    except ValidationError:
+        return payload
+    before, after = pkg.model_dump(), normalize_copy(pkg).model_dump()
+    changed = {k: v for k, v in after.items() if v != before.get(k)}
+    return {**payload, **changed} if changed else payload
+
+
 def normalize_copy(pkg: ScriptPackage) -> ScriptPackage:
     """Bookkeeping a draft gets wrong without being wrong, fixed without a rewrite (each was a full
     model call; dev, 2026-10-23): closing_sentence is set to the narration's actual last sentence, and a
@@ -2814,7 +2852,12 @@ def normalize_copy(pkg: ScriptPackage) -> ScriptPackage:
     yes/no poll question over two choices is asked as the either/or they answer (repair_poll). No public
     copy keeps a direction-dependent cue (neutral_cues; operator, 2026-10-28)."""
     update = {}
-    if pkg.share_line and engagement_bait(pkg.share_line):
+    from .bait_check import ask_allowed
+    if pkg.share_line and not all(ask_allowed(p) for p in ("facebook", "instagram", "tiktok")):
+        # operator ruling 2026-12-05 (config.ENGAGEMENT_ASK_PLATFORMS): no share or follow ask on Facebook, Instagram
+        # or TikTok, where the captions and slides are posted: the writer's share line is not used
+        update["share_line"] = None
+    elif pkg.share_line and engagement_bait(pkg.share_line):
         # The share line closes both captions and the end card: a baiting one gives way to the plain line
         # (share_prompt) rather than costing a rewrite; the review card says the fallback was used.
         log.info("Share line dropped as engagement bait (%s): %r", "; ".join(engagement_bait(pkg.share_line)), pkg.share_line)
@@ -2841,6 +2884,26 @@ def normalize_copy(pkg: ScriptPackage) -> ScriptPackage:
     cued = [k for k in update if k != "closing_sentence"]
     if cued:
         log.info("Direction cues (pointing hands, arrows, swipe right, below/above) removed from: %s.", ", ".join(cued))
+    # Release bait check (2026-12-05): an ask to comment, set reply or clickbait sentence is removed where that is
+    # safe (bait_check.strip_bait: the sentence is the ask itself and the field keeps its other words); what
+    # remains is validate_structure's, for the copy edit.
+    from .bait_check import strip_bait
+    unbaited = []
+    for key in ("caption", "carousel_caption", "first_comment"):
+        value = update.get(key, getattr(pkg, key))
+        if value and strip_bait(value)[0] != value:
+            update[key] = strip_bait(value)[0]
+            unbaited.append(key)
+    for key in ("story_slides", "carousel_slides"):
+        items = update.get(key, getattr(pkg, key))
+        fixed = [it.model_copy(update={"body": strip_bait(it.body)[0]}) for it in items]
+        if any(a.body != b.body for a, b in zip(fixed, items, strict=True)):
+            update[key] = fixed
+            unbaited.append(key)
+    if unbaited:
+        log.info("Engagement bait removed from: %s.", ", ".join(unbaited))
+        improve.note("script.bait_removed", f"engagement bait removed from {', '.join(unbaited)}", "repair")
+    caption = update.get("caption", caption)
     split = split_caption_first_line(caption)
     if split != caption:
         log.info("Caption's first line (%d characters) broken after the sentences that fit.",
@@ -3878,7 +3941,7 @@ class ScriptEngine:
             data = json.load(f)
         try:
             pkg = ScriptPackage.model_validate({k: v for k, v in data.items() if not k.startswith("_")})
-            return pkg, data.get("_reviewed_by_human") is True
+            return normalize_copy(pkg), data.get("_reviewed_by_human") is True   # today's copy rules (REL-BAIT F3)
         except ValidationError as e:
             raise ScriptUnavailableError(f"Curated script {path.name} is invalid: {e}") from e
 
@@ -3919,9 +3982,14 @@ class ScriptEngine:
         a human has attached sources).
         """
         try:
-            pkg = ScriptPackage.model_validate(script_payload)
+            ScriptPackage.model_validate(script_payload)
         except ValidationError as e:
             return False, script_payload, f"REJECTED: payload does not match schema: {e.error_count()} errors."
+        # A saved or cached script meets today's copy rules by what they remove first (review REL-BAIT F3)
+        normalized = normalize_saved(script_payload)
+        if normalized is not script_payload:
+            script_payload.update(normalized)
+        pkg = ScriptPackage.model_validate(script_payload)
 
         sheet = fact_sheet.load(script_payload.get("topic_id", ""), max_age_days=3650) if script_payload.get("fact_sheet") else None
         problems = (validate_structure(pkg) or spoken_length_problems(pkg)
@@ -4014,6 +4082,7 @@ class ScriptEngine:
             return self.fact_checker.second_opinion(payload)
         return result
 
+    @llm_task("script_writing")
     def generate_deep_dive(self, topic: Dict[str, Any], feedback: str = "") -> DeepDivePackage:
         """Generates a complete 5-act long-form documentary script package (~3:30 to 5:00 min)."""
         sheet = self._sheet(topic)

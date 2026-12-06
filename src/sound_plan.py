@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 from . import free_llm, sfx_palette
-from .llm import LLMError
+from .llm import LLMError, task as llm_task
 
 log = logging.getLogger(__name__)
 
@@ -76,6 +76,7 @@ def plan(words: List[Dict[str, Any]], topic_title: str = "") -> Optional[Dict[st
     return plan_and_mood(words, topic_title)[0]
 
 
+@llm_task("sound_plan")
 def plan_and_mood(words: list[dict[str, Any]], topic_title: str = "") -> tuple[dict[str, Any] | None, dict[str, Any]]:
     """The plan (None: the bed's word-cue fallback) and the music's mood record (dominant_mood): the mood, or None
     with the reason there is none. The music is chosen from this record, so a failed plan is never a silent default."""

@@ -393,18 +393,20 @@ class VisualEngine:
         return [topic_dir / c["file"] for c in reserve_photos(credits["images"]) if (topic_dir / c["file"]).is_file()]
 
     @staticmethod
-    def hero_image(scene_media: List[Path]) -> Path:
+    def hero_image(scene_media: List[Path], avoid=None) -> Path:
         """The cover's photograph: the sequence's first still (a motion hook clip can't be a cover), unless another
         strong still of the same topic scores clearly higher (hero_photo, 2026-11-01). The strong photos are the
-        ones the topic folder's credits mark as showing the topic or kept (image_review.strong_stems)."""
+        ones the topic folder's credits mark as showing the topic or kept (image_review.strong_stems). `avoid`: a
+        photo another post showed recently is passed over (hero_photo.pick, REL-LEDGER)."""
         first = next(p for p in scene_media if not is_video(p))
         from .hero_photo import pick
         from .image_review import strong_stems
         try:
             stems = strong_stems(_topic_folder(Path(first)))
         except (OSError, ValueError, KeyError):  # an unreadable credits file: compare nothing, keep the first
-            return first
-        return pick(scene_media, stems)
+            return first if avoid is None else next(
+                (p for p in scene_media if not is_video(p) and not avoid(p)), first)   # (or the first not in use)
+        return pick(scene_media, stems, avoid=avoid)
 
     def generate_thumbnails(self, hero_image_path: Path, script_payload: Dict[str, Any], output_dir: Path,
                             style: str = "badge", variants: bool = False) -> Tuple[Path, Path]:

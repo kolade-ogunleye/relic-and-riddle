@@ -277,14 +277,21 @@ def finalize_stopped_worker(db, attempt: str, notify: Callable[..., Any], minute
 
 # ------------------------------------------------------------ the slot a late run missed
 def missed_slot_notice(db, run: dict[str, Any], booked, now: datetime, taken_days, notify: Callable[..., Any]) -> bool:
-    """Says so when an approved Reel is booked later than the slot it was made for: the first free slot after its
-    production started (run_started, else the run's creation). Never moves anything; True when it said so."""
+    """Says so when an approved Reel is booked later than the slot it was made for: the slot the booking rule
+    (topic_policy.next_safe_slot: its anniversary day, the sensitive-topic spacing) gives from when its production
+    started (run_started, else the run's creation). A Reel booked on its anniversary, or pushed by the spacing, did
+    not miss anything. Never moves anything; True when it said so."""
     from . import post_schedule
+    from .topic_policy import SensitiveSpacingError, next_safe_slot
     try:  # a notice never fails the booking it describes
         raw = db.get_setting(STARTED_PREFIX + run["run_id"]) or run.get("created_at")
         started = datetime.fromisoformat(str(raw))
         started = started if started.tzinfo else started.replace(tzinfo=UTC)
-        intended = post_schedule.next_reel_slot(started, taken_days)
+        try:   # a store without the topic rules (no topic_problem) has only the plain next free slot
+            intended = (next_safe_slot(db, run.get("topic_id") or "", started, set(taken_days), run_id=run["run_id"])
+                        if hasattr(db, "topic_problem") else post_schedule.next_reel_slot(started, taken_days))
+        except SensitiveSpacingError:   # no safe day could be told from its start: no claim that it missed one
+            return False
         if booked <= intended:
             return False
         today = intended.astimezone(post_schedule.tz()).date() == now.astimezone(post_schedule.tz()).date()

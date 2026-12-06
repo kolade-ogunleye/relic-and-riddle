@@ -54,6 +54,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | --- | --- |
 | `src/accounts.py` | Are the publishing accounts actually usable? A key being present is not enough: the Upload-Post profile can have no Instagram connected, and a Meta token... |
 | `src/ai_label.py` | Whether a post carries the platforms' AI label, derived from the media it actually publishes (QF-65a). |
+| `src/anniversaries.py` | Verified anniversary dates per topic (two independent sources by provenance), flagged ahead for a Reel slot or an on-this-day text post. |
 | `src/archive_film.py` | Real archive film for a topic, found where its rights are stated, held for the operator's approval (operator, 2026-10-28: Archive.org and Europeana as...) |
 | `src/art_direction.py` | Art direction for the graphics (quality step 2, operator 2026-10-24): one look per topic, derived rather than hand-picked, and one grammar for every graphic... |
 | `src/asset_pipeline.py` | Gets a topic's photo pool ready without waiting for a person: fill it from the licensed sources if it is short, then have the vision review approve it on... |
@@ -69,6 +70,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/backup_health.py` | Recovery freshness as the pipeline sees it: the backup worker's redacted status receipt, never its spool or keys. |
 | `src/backup_runtime.py` | Durable backup jobs: staging is local, cloud completion requires read-back proof. |
 | `src/backup_snapshot.py` | Portable, encrypted application snapshots and isolated, authenticated restores. |
+| `src/bait_check.py` | Engagement bait and clickbait in the copy we post: one detector for every text, safe removal, the rest to the copy edit (release, 2026-12-05). |
 | `src/band_edge.py` | The one band / plate edge (design-freeze cycle 0 round 7, panel F8 and F17). |
 | `src/beat_images.py` | Per-beat image sourcing, so the picture matches what the narrator is saying. |
 | `src/brand.py` | The channel's colour tokens, in one place (visual overhaul, 2026-10-29). |
@@ -84,6 +86,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/colour_balance.py` | A gentle, automatic colour and brightness balance when a photo is prepared for the video (operator, 2026-10-29). |
 | `src/colour_vision.py` | Colour-vision-deficiency (CVD) legibility of the published graphics (QF-88). |
 | `src/commons.py` | Wikimedia Commons search and download with licence, relevance and resolution filters. |
+| `src/content_ledger.py` | What has been posted or booked (caption, facts, photos) across runs and platforms, so a repeat is refused before it posts; fails open on its own errors. |
 | `src/config.py` | Centralized configuration for the Autonomous Meta Content Creation Pipeline. |
 | `src/control.py` | Operations over Telegram: slash commands, the daily heartbeat, and the dead-man's-switch ping. |
 | `src/cover_design.py` | Photograph-first art direction for the existing Reel cover variants. |
@@ -170,6 +173,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/photo_subject.py` | Where is a photograph's subject? A derived subject box, kept as data beside the photograph (design-freeze cycle 6, SUBJECT stream). |
 | `src/picture_coverage.py` | Every narrated line has a planned, honest visual (2026-11-02). |
 | `src/picture_qa.py` | Objective picture checks on a delivered master, for the release gate (QF-10). |
+| `src/platform_copy.py` | Each platform's own caption for one post, derived from the reviewed one; identical texts across platforms are not sent (release, 2026-12-05). |
 | `src/plate_form.py` | The ground text stands on over a photograph: the shipped bands ("base") or the block family ("block"). |
 | `src/policy_watch.py` | Weekly watch for Meta policy changes that affect this channel. |
 | `src/post_schedule.py` | When each kind of post goes out (POST_TIMEZONE, US Eastern by default). |
@@ -194,6 +198,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/retention.py` | What may be freed from disk, and the supported clean-up command (QF-110, with QF-100's prepared-image caches). |
 | `src/review_evidence.py` | Validates the release gate and posting copy for Telegram review cards and decisions. |
 | `src/review_panel.py` | The clean chat's review panel (UI-01e, design docs/design/telegram-clean-chat-2026-11-11.md §6.5, §6.5.1, §6.6) |
+| `src/run_cost.py` | Per-run context propagation, stage cost accounting and monthly ledger reconciliation. |
 | `src/safe_zones.py` | Where each platform draws its own interface over our pictures, and the box our text and figures must stay inside for every deliverable (operator,...) |
 | `src/scene_planner.py` | Matches pictures to what is being said. |
 | `src/script_engine.py` | Produces the complete script package for one Reel: the 5-beat narration, all on-screen copy and Meta metadata, and the Stage 2.5 guardrail, from the configured writer or a curated script (no template fallback). |

@@ -171,13 +171,25 @@ def toneless(path: Path) -> bool:
         return False
 
 
-def pick(scene_media: list[Path], strong_stems: set | None = None) -> Path:
-    """The hero for a run: the sequence's first still, unless another strong still scores SWITCH_MARGIN higher."""
+def pick(scene_media: list[Path], strong_stems: set | None = None, avoid=None) -> Path:
+    """The hero for a run: the sequence's first still, unless another strong still scores SWITCH_MARGIN higher.
+
+    avoid(path) -> reason | None (REL-LEDGER, content_ledger.photo_in_use): a still another post showed as its hero,
+    cover or card within PHOTO_REUSE_DAYS is passed over, and the next still of the sequence leads in its place. When
+    every still is in use they all stay candidates (the booking's gate then says why it is not posted)."""
     from .image_review import only_strong
     from .typography import is_video
     stills = [Path(p) for p in scene_media if not is_video(p)]
     if not stills:
         raise StopIteration("no still image in the scene sequence")
+    if avoid is not None:
+        used = {p: why for p in stills if (why := avoid(p))}
+        if used and len(used) < len(stills):
+            for p, why in used.items():
+                log.info("Hero photo: %s passed over (%s).", p.name, why)
+            stills = [p for p in stills if p not in used]
+        elif used:
+            log.warning("Hero photo: every still was shown by another post recently; none passed over.")
     first = stills[0]
     candidates = only_strong(stills, strong_stems)
     pool = list(dict.fromkeys([first, *candidates]))

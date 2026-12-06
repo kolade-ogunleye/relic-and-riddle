@@ -65,7 +65,10 @@ def test_a_short_uses_its_own_idempotency_key_and_no_thumbnail(tmp_path, monkeyp
     assert res["status"] == "published"
     assert sent["headers"]["Idempotency-Key"] == "run_t_1:youtube-short"  # never the Reel's key
     assert sent["data"]["platform[]"] == "youtube" and set(sent["files"]) == {"video"}
-    assert sent["data"]["youtube_first_comment"] == "Which source do you trust?"
+    # The Short's pinned comment is its own (REL-BAIT round 2, reviewed MERGE-OK): never the Instagram/Facebook first
+    # comment word for word; with no question in the caption it is "<title>: <first comment>".
+    assert sent["data"]["youtube_first_comment"] == "Greek Fire: Which source do you trust?"
+    assert sent["data"]["youtube_first_comment"] != "Which source do you trust?"
 
 
 def test_a_failed_short_is_recorded_and_never_raises(db, tmp_path):

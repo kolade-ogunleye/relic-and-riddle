@@ -105,7 +105,7 @@ class UploadPostPublisher:
             ("title", reel_fields(meta)["title"]),
             ("instagram_title", reel_fields(meta)["caption"]),
             ("facebook_title", reel_fields(meta)["title"]),
-            ("facebook_description", reel_fields(meta)["caption"]),
+            ("facebook_description", reel_fields(meta)["facebook_caption"]),   # its own text (platform_copy)
             ("first_comment", reel_fields(meta)["first_comment"]),
             ("media_type", "REELS"),
             ("share_to_feed", "true"),
@@ -224,8 +224,8 @@ class UploadPostPublisher:
             ("defaultLanguage", "en"), ("defaultAudioLanguage", "en"),
             ("async_upload", "true"), ("request_id", key),
         ]
-        if meta.get("first_comment"):
-            data.append(("youtube_first_comment", meta["first_comment"]))
+        if short["first_comment"]:   # its own (platform_copy.platform_first_comments)
+            data.append(("youtube_first_comment", short["first_comment"]))
         # Our own captions, word for word (YouTube's automatic ones misspell names): Upload-Post attaches the file
         # through the YouTube Captions API once the video is processed (docs.upload-post.com/api/upload-video,
         # youtube_subtitle_file; operator, 2026-10-27).
@@ -579,7 +579,7 @@ class FacebookPageReelsPublisher:
         try:
             self._call("POST", reels, data={
                 "upload_phase": "finish", "video_id": video_id, "video_state": "PUBLISHED",
-                "description": meta["caption"], "access_token": self.token,
+                "description": facebook_text(meta), "access_token": self.token,
                 # The AI label (Reels publishing guide, is_ai_generated on the finish call; QF-65a)
                 "is_ai_generated": "true" if meta.get("is_ai_generated", True) else "false",
             })
@@ -608,9 +608,17 @@ class FacebookPageReelsPublisher:
 
 
 def reel_fields(meta: dict[str, Any]) -> dict[str, str]:
-    """The Reel's text as it is sent (Facebook's title at most 255 characters; the caption is Instagram's and
-    Facebook's text). The review card shows these strings (publishable.card_copy)."""
-    return {"title": meta["title"][:255], "caption": meta["caption"], "first_comment": meta.get("first_comment", "")}
+    """The Reel's text as it is sent (Facebook's title at most 255 characters; the caption is Instagram's, and
+    Facebook's text is its own, derived from it by platform_copy: no two platforms receive identical text). The
+    review card shows these strings (publishable.card_copy)."""
+    return {"title": meta["title"][:255], "caption": meta["caption"], "facebook_caption": facebook_text(meta),
+            "first_comment": meta.get("first_comment", "")}
+
+
+def facebook_text(meta: dict[str, Any]) -> str:
+    """The Reel's Facebook text: its own, derived from the reviewed caption (platform_copy)."""
+    from .platform_copy import FACEBOOK, platform_captions
+    return platform_captions(meta["caption"], meta.get("title", ""))[FACEBOOK]
 
 
 def youtube_fields(meta: dict[str, Any]) -> dict[str, Any]:
@@ -621,11 +629,29 @@ def youtube_fields(meta: dict[str, Any]) -> dict[str, Any]:
 
 
 def youtube_short_fields(meta: dict[str, Any]) -> dict[str, Any]:
-    """The Short's title, description (the caption, with the hashtags when it does not carry them) and tags."""
+    """The Short's title, description (the caption in the Short's own order, platform_copy, with the hashtags when
+    it does not carry them) and tags."""
+    from .platform_copy import YOUTUBE_SHORT, platform_captions
     tags = " ".join(meta.get("hashtags") or [])
+    text = platform_captions(meta["caption"], meta.get("title", ""))[YOUTUBE_SHORT]
     return {"title": meta["title"][:100],
-            "description": (meta["caption"] + ("\n\n" + tags if tags and tags not in meta["caption"] else ""))[:5000],
-            "tags": [t.lstrip("#") for t in (meta.get("hashtags") or [])[:30]]}
+            "description": (text + ("\n\n" + tags if tags and tags not in text else ""))[:5000],
+            "tags": [t.lstrip("#") for t in (meta.get("hashtags") or [])[:30]],
+            "first_comment": _first_comments(meta)[YOUTUBE_SHORT]}
+
+
+def _first_comments(meta: dict[str, Any]) -> dict[str, str]:
+    """Each platform's first comment (platform_copy.platform_first_comments)."""
+    from .platform_copy import platform_first_comments
+    return platform_first_comments(meta.get("first_comment", ""), meta.get("caption", ""), meta.get("title", ""))
+
+
+def tiktok_fields(meta: dict[str, Any]) -> dict[str, str]:
+    """The Reel's TikTok cross-post text (QF-152 posts it): its own caption, derived from the reviewed one
+    (platform_copy: the genuine question first), within the caption limit."""
+    from .platform_copy import TIKTOK, platform_captions
+    return {"caption": platform_captions(meta["caption"], meta.get("title", ""))[TIKTOK],
+            "first_comment": _first_comments(meta)[TIKTOK]}
 
 
 def _caption_for(kind: str, caption: str, platforms: List[str]) -> str:
@@ -635,9 +661,21 @@ def _caption_for(kind: str, caption: str, platforms: List[str]) -> str:
     a multi-photo post shown as a grid, also says nothing about swiping (facebook_photo_caption)."""
     if kind == "story" or not caption:
         return caption
-    from .credits import is_attribution_line
     from .script_engine import facebook_photo_caption, neutral_cues
-    clean = facebook_photo_caption if platforms == ["facebook"] else neutral_cues
+    if platforms != ["facebook"]:
+        return _cleaned(caption, neutral_cues)
+    out = _cleaned(caption, facebook_photo_caption)
+    if out.strip() == _cleaned(caption, neutral_cues).strip():
+        # Release addition (2026-12-05): Facebook's grid never receives Instagram's carousel text word for word
+        # (duplicates are demoted on every platform): the same sentences in Facebook's own order (platform_copy)
+        from .platform_copy import facebook_grid_caption
+        out = facebook_grid_caption(out)
+    return out
+
+
+def _cleaned(caption: str, clean) -> str:
+    """`caption` through `clean` (a direction-cue clean-up), its credit lines kept as they are."""
+    from .credits import is_attribution_line
     # Credit lines go as they are: a photo's own title is quoted in its credit, whatever words it has.
     lines = caption.splitlines()
     credits = [ln for ln in lines if is_attribution_line(ln)]
@@ -876,6 +914,10 @@ class MetaPublisher:
             merged = {"status": "published", "channel": "+".join(r["channel"] for r in done),
                       "post_urls": {}, "post_ids": {}, "results": done}
             self.voice_posted(run_id, "Reel", gate, channel=merged["channel"])   # QF-127: only now is it "posted"
+            from . import content_ledger   # REL-LEDGER: what it said and showed, on the platforms it went to
+            content_ledger.record_published(self.db, run_id, "reel",
+                                            [p for p in envelope["platforms"] if p not in remaining],
+                                            caption=(envelope.get("metadata") or {}).get("caption"))
             for r in done:
                 merged["post_urls"].update(r.get("post_urls") or {})
                 merged["post_ids"].update(r.get("post_ids") or {})
@@ -918,6 +960,11 @@ class MetaPublisher:
         # app can change; the standard thumbnail stays a manual button (main.set_youtube_thumbnail).
         self.db.record_publication(tid, run_id, "youtube-shorts", "published", res)
         self.voice_posted(run_id, "YouTube Short", gate)   # QF-127: only now is it "posted"
+        from . import content_ledger
+        meta = envelope.get("metadata")
+        content_ledger.record_published(self.db, run_id, "reel", ["youtube-short"],
+                                        caption=youtube_short_fields(meta)["description"]
+                                        if isinstance(meta, dict) and meta.get("caption") else None)
         return {"status": "published", "post_urls": res.get("post_urls") or {}}
 
     def publish_photos(self, run_id: str, topic_id: str, kind: str, photos: List[str], caption: str = "",
@@ -1040,5 +1087,8 @@ class MetaPublisher:
         urls: Dict[str, Any] = {}
         for r in done:
             urls.update(r.get("post_urls") or {})
+        from . import content_ledger   # REL-LEDGER
+        content_ledger.record_published(self.db, run_id, kind, sorted({x for _, ps, _ in batches for x in ps}),
+                                        caption=caption)
         return {"status": "published", "post_urls": urls, "posted_parts": len(done),
                 **({"held_platforms": held} if held else {}), **rights}

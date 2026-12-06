@@ -31,12 +31,18 @@ MODEL = ROOT / "data" / "nlp" / "en_core_web_sm"
 GLASGOW = ROOT / "data" / "nlp" / "glasgow_stop_words.txt"
 DET_FRAME = "They carried {} the stones."
 CORPUS_DIRS = ("data/fact_sheets", "data/script_library", "storyboard", "data/topics")
+TOPIC_BANK = "data/topics/topic_bank.json"
+# the topic bank's published copy, an allowlist: a record's operator metadata (anniversaries with their provenance
+# notes and outside_sources, hold notes, sensitivity flags, ids, hashtags, locations, source lists) never enters the
+# corpus, so caption line-breaking never depends on curation notes
+TOPIC_COPY_FIELDS = ("title", "sub_theme", "hook", "key_facts")
 MIN_USES, MAJORITY = 2, 0.5
 
 
 def corpus_texts() -> list[str]:
     """The repository's own committed prose (fact sheets, the script library, storyboards, topics): real English the
-    pinned tagger reads in context, where its tags are reliable (a word alone, it tags a mastodon IN)."""
+    pinned tagger reads in context, where its tags are reliable (a word alone, it tags a mastodon IN). The topic bank
+    contributes only its records' TOPIC_COPY_FIELDS."""
     import subprocess
     files = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
     files = [f for f in files if f.endswith(".json") and any(k in f for k in CORPUS_DIRS)]
@@ -54,7 +60,10 @@ def corpus_texts() -> list[str]:
                 walk(v)
     for f in sorted(files):
         try:
-            walk(json.loads((ROOT / f).read_text(encoding="utf-8")))
+            data = json.loads((ROOT / f).read_text(encoding="utf-8"))
+            if f == TOPIC_BANK:
+                data = [{k: t[k] for k in TOPIC_COPY_FIELDS if k in t} for t in data["topics"]]
+            walk(data)
         except (OSError, ValueError):
             continue
     return list(dict.fromkeys(texts))

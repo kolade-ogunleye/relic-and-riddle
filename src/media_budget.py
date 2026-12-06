@@ -24,8 +24,20 @@ def _month() -> str:
 
 
 def spent(db: PipelineDatabase, provider: str | None = None) -> float:
-    """This month's media spend; all providers (what the cap counts) unless one is named."""
-    return db.media_spend(_month(), provider) if provider else db.media_spend(_month())
+    """This month's capped media spend (AI motion and AI illustrations), excluding voice and generated music."""
+    if provider:
+        return db.media_spend(_month(), provider)
+    from .run_cost import MEDIA_CAP_EXCLUDED_PROVIDERS, MEDIA_CAP_EXCLUDED_STAGES
+
+    month = _month()
+    try:
+        return db.media_spend(
+            month,
+            exclude_providers=MEDIA_CAP_EXCLUDED_PROVIDERS,
+            exclude_stages=MEDIA_CAP_EXCLUDED_STAGES,
+        )
+    except TypeError:
+        return db.media_spend(month)
 
 
 def allow(db: PipelineDatabase, estimated_cost: float) -> bool:
@@ -39,8 +51,21 @@ def allow(db: PipelineDatabase, estimated_cost: float) -> bool:
     return True
 
 
-def record(db: PipelineDatabase, provider: str, item: str, cost: float) -> None:
+def record(
+    db: PipelineDatabase,
+    provider: str,
+    item: str,
+    cost: float,
+    *,
+    stage: str | None = None,
+    units: int | None = None,
+) -> None:
     try:
-        db.record_media_usage(provider, item, cost)
+        kwargs = {}
+        if stage is not None:
+            kwargs["stage"] = stage
+        if units is not None:
+            kwargs["units"] = units
+        db.record_media_usage(provider, item, cost, **kwargs)
     except Exception as e:  # accounting must never break a run
         log.warning("Could not record media usage: %s", e)

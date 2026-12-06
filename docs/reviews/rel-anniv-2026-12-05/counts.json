@@ -1,0 +1,151 @@
+{
+ "topics": 39,
+ "with_qid": 39,
+ "wikidata_day_dates": 5,
+ "heritage_excluded": 9,
+ "julian_skipped": 0,
+ "per_topic": {
+  "antikythera_mechanism": {
+   "records": 2,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [
+    "05-17 1901: another source gives 17 May 1902: wikidata 1901 (https://www.wikidata.org/wiki/Q182324#P575); fact sheet 1902 (https://en.wikipedia.org/wiki/Antikythera_mechanism) | the Wikipedia article gives 17 May with another year (https://en.wikipedia.org/wiki/Antikythera_mechanism)",
+    "05-17 1902: another source gives 17 May 1901: wikidata 1901 (https://www.wikidata.org/wiki/Q182324#P575); fact sheet 1902 (https://en.wikipedia.org/wiki/Antikythera_mechanism)"
+   ],
+   "unverified": [],
+   "heritage_excluded": 0
+  },
+  "gobekli_tepe_enclosure_d": {
+   "records": 0,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [],
+   "heritage_excluded": 1
+  },
+  "damascus_steel_nanotubes": {
+   "records": 1,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [
+    "11-04 1894: one source only: fact sheet statement (damascus-13) cites https://en.wikipedia.org/wiki/Damascus_steel"
+   ],
+   "heritage_excluded": 0
+  },
+  "flannan_isle_lighthouse_disappearance": {
+   "records": 0,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [],
+   "heritage_excluded": 1
+  },
+  "voynich_manuscript": {
+   "records": 1,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [
+    "10-07 1915: one source only: Wikidata P793>P580 (reference: google.com)"
+   ],
+   "heritage_excluded": 0
+  },
+  "odessa_catacombs": {
+   "records": 3,
+   "verified": 1,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [
+    "05-30 1942: one source only: fact sheet statement (fact_11) cites https://en.wikipedia.org/wiki/Soviet_partisans",
+    "07-29 1941: one source only: fact sheet statement (fact_9) cites https://en.wikipedia.org/wiki/Soviet_partisans"
+   ],
+   "heritage_excluded": 0
+  },
+  "amber_room_heist": {
+   "records": 1,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [
+    "10-14 1941: Atlas Obscura gives 17 October 1941 (https://www.atlasobscura.com/articles/amber-room-mystery-russia-nazis)"
+   ],
+   "unverified": [],
+   "heritage_excluded": 0
+  },
+  "tunguska_event_1908": {
+   "records": 1,
+   "verified": 1,
+   "reel": 1,
+   "conflicts": [],
+   "unverified": [],
+   "heritage_excluded": 0
+  },
+  "dyatlov_pass_incident": {
+   "records": 1,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [
+    "02-02 1959: the Wikipedia article gives the day as one of two (https://en.wikipedia.org/wiki/Dyatlov_Pass_incident)"
+   ],
+   "unverified": [],
+   "heritage_excluded": 0
+  },
+  "wieliczka_salt_mine": {
+   "records": 0,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [],
+   "heritage_excluded": 1
+  },
+  "great_wall_of_gorgan": {
+   "records": 0,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [],
+   "heritage_excluded": 1
+  },
+  "monte_alban": {
+   "records": 0,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [],
+   "heritage_excluded": 1
+  },
+  "palenque": {
+   "records": 0,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [],
+   "heritage_excluded": 1
+  },
+  "nan_madol": {
+   "records": 0,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [],
+   "heritage_excluded": 2
+  },
+  "rapa_nui": {
+   "records": 0,
+   "verified": 0,
+   "reel": 0,
+   "conflicts": [],
+   "unverified": [],
+   "heritage_excluded": 1
+  }
+ },
+ "records": 10,
+ "usable": 2,
+ "usable_reel": 1,
+ "usable_text_only": 1,
+ "conflicts": 4,
+ "unverified": 4,
+ "topics_with_usable": 2,
+ "usable_per_year_non_leap": 2
+}

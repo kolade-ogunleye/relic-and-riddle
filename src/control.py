@@ -1052,6 +1052,34 @@ def render_options(db, args: str) -> Tuple[List[str], str]:
     return extra, ""
 
 
+def _next_topic_or_none(db) -> dict[str, Any] | None:
+    """The topic production would make next, or None for an empty queue (ranked_topics()[0] raises then)."""
+    from .db import QueueEmpty
+    try:
+        return db.get_next_topic()
+    except (QueueEmpty, IndexError):
+        return None
+
+
+def render_blocker(db, topic: dict[str, Any], assets_dir: Path | None = None) -> str:
+    """Why a named Render of `topic` would start a worker that cannot make it, or "" (QF-173). A worker is never
+    launched for it: an editorial hold or a sensitive topic's spacing (QF-73, db.topic_problem), or a photo set
+    whose last word was yours and is not ready (asset_pipeline.ensure_pool keeps that decision, so the run could
+    not get photos)."""
+    problem = db.topic_problem(topic["id"])
+    if problem:
+        return problem[:1].lower() + problem[1:]
+    from .asset_pipeline import not_ready_reason, pool_ready
+    folder = Path(assets_dir or ASSETS_DIR) / topic["id"]
+    try:
+        decided = load_credits(folder).get("reviewed_by") == "operator"
+        if decided and not pool_ready(topic["id"], folder.parent):
+            return "its photo set is not ready: " + not_ready_reason(topic["id"], folder.parent)
+    except PHOTO_RECORD_ERRORS as e:
+        return f"its photo credits are unreadable ({e})"
+    return ""
+
+
 def current_names(text: str) -> str:
     """A stored message with any retired command named in its current form."""
     for old, new in _RETIRED_NAMES:
@@ -2005,6 +2033,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
         next_t = db.get_next_topic()
     except Exception:
         pass
+    next_serial = next((i for i, t in enumerate(topics, 1) if next_t and t["id"] == next_t["id"]), None)
 
     needs = []
     if pending:  # one run a line (two titles shared a line: 2026-10-25 overhaul)
@@ -2080,7 +2109,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
         lines.append(f"⏳ {label}: {e(db.run_label(active['run_id']))} · step {active.get('step', 1)} of {active.get('total_steps', 5)}")
     lines.append(queue_line(len(queued), ready))
     if next_t:
-        lines.append(f"➡️ Next up: <b>{e(next_t['title'])}</b>")
+        lines.append(f"➡️ Next up: <b>{f'{next_serial}. ' if next_serial else ''}{e(next_t['title'])}</b>")
     booked = db.list_scheduled_posts(("pending", "waiting", "posting"))   # QF-69b: an upload in flight still waits
     lines.append("🗓 Posting: " + e(next_slot_line(db, booked)))
     lines += ["", "<b>This month</b>", spend_summary(db).replace("💳 This month · ", "💳 ")]
@@ -2122,8 +2151,10 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     if digest or digest_error:
         row1.append({"text": "📰 Weekly digest", "callback_data": "cdigest:"})
     buttons = [row1] if row1 else []
-    render_btn = {"text": "⚡ Progress" if active else (f"⚡ Render #{next((i for i,t in enumerate(topics,1) if next_t and t['id']==next_t['id']),1)} now"),
-                  "callback_data": "cprog:" if active else (f"qrender:{topic_ref(next_t['id'])}" if next_t else "qrender:1")}
+    # The button names the topic "Next up" names, by the same number; an empty queue has no Render (QF-173)
+    render_btn = ({"text": "⚡ Progress", "callback_data": "cprog:"} if active else
+                  {"text": f"⚡ Render #{next_serial} now" if next_serial else "⚡ Render now", "callback_data": f"qrender:{topic_ref(next_t['id'])}"}
+                  if next_t else None)
     # One action per topic: when the next topic is the one Re-render / Make again above is for, Render now
     # would make it a second way (operator, 2026-10-25). The Queue still starts it afresh.
     same_topic = bool(late and next_t and not active and late.get("topic_id") == next_t.get("id"))
@@ -2135,7 +2166,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     if waiting_reviews:  # what needs you leads: Reviews heads the first row while any wait
         row1.insert(0, reviews_btn)
         buttons = [row1]
-    sections = ([] if same_topic else [render_btn]) + [{"text": "📋 Queue", "callback_data": "qrefresh:"}]
+    sections = ([] if same_topic or render_btn is None else [render_btn]) + [{"text": "📋 Queue", "callback_data": "qrefresh:"}]
     sections += [] if waiting_reviews else [reviews_btn]
     sections += [{"text": counted("🗓 Posting", len({p["run_id"] for p in booked})), "callback_data": "cposts:"},
                  {"text": "🖼 Pictures", "callback_data": "cimages:"}, {"text": "🎵 Music", "callback_data": "cmusic:"},
@@ -2870,27 +2901,55 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 q_text, q_buttons = render_queue_text_and_buttons()
                 return ("⏸ The 16:9 documentary is paused while it is rebuilt; nothing was started. "
                         "Use Render for the Reel.\n\n" + q_text), q_buttons
-            current = db.get_next_topic()
+            # QF-173: the topic a Render names is the one the worker makes (--topic-id), with its options; a
+            # Render that names nothing current (an empty queue, an earlier queue's button, a blocked topic) starts
+            # nothing and says why, with the Queue as it is now.
+            ref, _, options = args.strip().partition(" ")
+            typed = ref.startswith("#")             # typed /render N (telegram_commands.normalise_command)
+            ref = ref.lstrip("#")
+            current = _next_topic_or_none(db)
             topics = db.list_all_topics()
-            serials = {str(i): t["id"] for i, t in enumerate(topics, 1)}
+
+            def refused(why: str):
+                text, buttons = render_queue_text_and_buttons()
+                return f"⚠️ {why}\n\n" + text, buttons
+            if current is None and not typed:
+                return refused("Nothing was started: the queue is empty. Add a topic or restore one below.")
+            if ref.isdigit() and not typed:
+                # A number from a button made before Render named its topic (an empty queue's "Render #1")
+                return refused("That button was for an earlier queue; nothing was started. Check the queue below.")
             from .telegram_images import topic_id_of
-            requested = serials.get(args.strip()) or topic_id_of(db, args)   # a typed row or a button's token
-            if args.strip().isdigit() and (not current or current["id"] != requested):
+            requested = ({str(i): t["id"] for i, t in enumerate(topics, 1)}.get(ref) if typed and ref.isdigit()
+                         else topic_id_of(db, ref))
+            extra, problem = render_options(db, options) if options.strip() else ([], "")
+            if problem:
+                return refused(problem.removeprefix("⚠️ ") + " Nothing was started.")
+            if typed and (not current or current["id"] != requested):
                 # Typed /render N: that topic, now (it refused any topic but the next, saying "the queue
                 # changed" when it had not: review, 2026-10-25). It moves to the front, then starts.
                 wanted = next((t for t in topics if t["id"] == requested), None)
                 if not wanted or wanted.get("status") != "queued":
-                    text, buttons = render_queue_text_and_buttons()
                     why = "there is no such topic" if not wanted else f"it is {STATUS_WORDS.get(wanted.get('status'), wanted.get('status'))}, not queued"
-                    return f"⚠️ Topic {html.escape(args.strip())} can't be rendered: {html.escape(why)}.\n\n" + text, buttons
+                    return refused(f"Topic {html.escape(ref)} can't be rendered: {html.escape(why)}.")
+                blocked = render_blocker(db, wanted, assets_dir)
+                if blocked:
+                    return refused(f"Topic {html.escape(ref)} can't be rendered: {html.escape(blocked)}. Nothing was started.")
                 db.bump_topic(requested)
-                current = db.get_next_topic()
+                current = _next_topic_or_none(db)
             if not current or current["id"] != requested:
                 # A Render button made for an earlier queue: the topic it names is no longer next
-                text, buttons = render_queue_text_and_buttons()
-                return "⚠️ That button was for an earlier queue; the next topic is now different. Check it below.\n\n" + text, buttons
+                return refused("That button was for an earlier queue; the next topic is now different. Check it below.")
+            blocked = render_blocker(db, current, assets_dir)
+            if blocked:
+                return refused(f"{html.escape(current['title'])} can't be rendered: {html.escape(blocked)}. Nothing was started.")
+            if "--reuse-from" in extra:
+                reused = extra[extra.index("--reuse-from") + 1]
+                if (db.get_run(reused) or {}).get("topic_id") != current["id"]:
+                    return refused(f"Run {html.escape(db.run_label(reused))} was made for another topic: only the same "
+                                   "topic's work is reused. Nothing was started.")
+            extra = ["--topic-id", current["id"]] + extra
             # The documentary is made after the Reel and reviewed separately; approving it uploads it to YouTube.
-            res = trigger_run("dual") if command == "qdoc" else trigger_run()
+            res = trigger_run("dual", extra=extra) if command == "qdoc" else trigger_run(extra=extra)
             started = "already" not in res.lower()  # else another run is busy: the panel shows that one
             if started:
                 db.set_setting(RUN_STARTING_KEY, json.dumps({"topic": current["id"], "at": clock.time()}))
@@ -3870,15 +3929,19 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if produce_batch is None:
                 return "Batch production works while the bot is running."
             try:
-                n = max(1, min(int(args.strip() or "1"), 14))
+                n = int(args.strip() or "1")
             except ValueError:
-                return "Usage: /produce <episodes, 1-14> — renders that many queued topics back to back, each to review."
+                n = None
+            if n is None or not 1 <= n <= 14:   # 0, negative or past 14 starts nothing (it became one, or 14: QF-174)
+                return ("⚠️ /produce takes a number of episodes from 1 to 14, for example <code>/produce 3</code>: that "
+                        "many queued topics back to back, each to review. Nothing was started.")
             try:
                 current = db.get_next_topic()
             except Exception:
                 current = None
             res = produce_batch(n)
-            started = "already" not in res.lower()                       # else another run is busy: the panel shows it
+            # A refusal (a run or batch in progress) leaves the batch as it was: the panel shows the one running
+            started = getattr(res, "done", "already" not in res.lower())
             if started and current:
                 db.set_setting(RUN_STARTING_KEY, json.dumps({"topic": current["id"], "at": clock.time()}))
             q_text, q_buttons = render_queue_text_and_buttons(starting=current["id"] if started and current else None)

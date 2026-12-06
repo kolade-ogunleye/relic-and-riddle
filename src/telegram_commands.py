@@ -107,7 +107,9 @@ def normalise_command(command, args):
     elif command == "render":
         if first in ("fresh", "reuse"):
             return "runopt", args
-        return ("qrender", args) if args else ("run", "")
+        # A typed number is marked "#N": a tapped Render names its topic, so a bare number reaching the handler is
+        # an earlier queue's button, never a topic to move to the front (QF-173)
+        return ("qrender", "#" + args.lstrip("#")) if args else ("run", "")
     elif command == "reviews" and first == "history":
         return "history", rest
     elif command == "posts" and first == "slots":

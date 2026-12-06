@@ -4162,12 +4162,16 @@ class TelegramApprovalBot:
     # ------------------------------------------------------------ the ordered re-post (UI-01f)
     def _note_update(self, update: dict[str, Any]) -> None:
         """An update from the chat: the operator was active now (the re-post waits for an idle moment), its message
-        id is the newest seen (the gap sweep's bound), and a message just received is not swept while it is read."""
-        from .layout_repost import seen
+        id is the newest seen (the gap sweep's bound), and a message just received is not swept while it is read.
+        Only an update from this bot's own chat counts: another chat's message ids are no bound here, and its sender
+        is not the operator at work (QF-177: a foreign chat's update advanced the cleanup cursor)."""
+        from .layout_repost import chat_scope, seen
         msg = update.get("message") or (update.get("callback_query") or {}).get("message") or {}
+        if str((msg.get("chat") or {}).get("id", "")) != str(self.chat_id):
+            return
         mid = msg.get("message_id")
         if mid:
-            seen(self.db, mid)
+            seen(self.db, mid, chat_scope(self))
         if update.get("message") and mid:
             recent = self.__dict__.setdefault("_recent_ids", {})
             recent[int(mid)] = time.time()

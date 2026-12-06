@@ -1043,8 +1043,8 @@ class ReviewPanel:
         self.bot._record_kind(mid, media=True)
         view.update(sent_at=self.clock(), media=kind)
         verified = self._ack_media(view, mid, record, picture, result, keep=keep, sent=files)
-        from .layout_repost import seen
-        seen(self.db, mid)
+        from .layout_repost import chat_scope, seen
+        seen(self.db, mid, chat_scope(self.bot))
         if not verified and not keep:
             self.bot.delete_message(mid)
         return int(mid) if verified else None

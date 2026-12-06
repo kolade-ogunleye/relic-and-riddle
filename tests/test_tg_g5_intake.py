@@ -254,3 +254,36 @@ def test_qf232_packing_a_keyboard_twice_leaves_the_caller_intact_and_the_wire_id
     assert all(len(d.encode("utf-8")) <= 64 for d in wire(first))
     assert [ts.decode(db, d) for d in wire(second)] == values
 
+
+# ------------------------------------------------------------------------------------------------ QF-177
+
+def _layout_settings(db):
+    with db._conn() as conn:
+        return dict(conn.execute("SELECT key, value FROM settings WHERE key LIKE 'layout-%'").fetchall())
+
+
+def test_qf177_a_foreign_chat_moves_no_cursor_and_deletes_nothing_and_the_next_update_is_processed(db, monkeypatch):
+    from src.layout_repost import NEWEST_KEY, SWEPT_UPTO_KEY, chat_scope, cursor_key
+    from src.telegram_layout import put_slot
+    bot, fake = make_bot(db, monkeypatch)
+    put_slot(db, "dashboard", 40)
+    scope = chat_scope(bot)
+    assert scope == "123:100"
+    db.set_setting(cursor_key(NEWEST_KEY, scope), "46")
+    db.set_setting(cursor_key(SWEPT_UPTO_KEY, scope), "46")
+    before = _layout_settings(db)
+    deliver(bot, fake, tap("n:1", 9000, user=999, chat=999),
+            {"update_id": next(_ids), "message": {"message_id": 9500, "chat": {"id": 999}, "from": {"id": 999},
+                                                  "date": int(time.time()), "text": "hi"}})
+    assert _layout_settings(db) == before
+    assert getattr(bot, "_recent_ids", {}) == {}
+    fake.calls.clear()
+    assert bot.layout.repost.sweep(force=True) == 0
+    assert not [m for m, _ in fake.calls if m.startswith("delete")]
+    deliver(bot, fake, {"update_id": next(_ids), "message": {"message_id": 48, "chat": {"id": 100}, "from": {"id": 7},
+                                                             "date": int(time.time()), "text": "hello"}})
+    assert db.get_setting(cursor_key(NEWEST_KEY, scope)) == "48"
+    fake.calls.clear()
+    assert bot.layout.repost.sweep(force=True) == 2                    # 47 and 46 in this chat; 48 is being read
+    deleted = [json.loads(d["message_ids"]) for m, d in fake.calls if m == "deleteMessages"]
+    assert deleted == [[47, 46]]

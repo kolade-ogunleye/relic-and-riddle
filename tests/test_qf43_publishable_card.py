@@ -69,8 +69,10 @@ def test_card_shows_disclosure_youtube_copy_and_the_booked_slot(review, monkeypa
     monkeypatch.setattr(config, "YOUTUBE_SHORTS", True)
     text = _send(db, monkeypatch, coordinator=_coordinator(db, monkeypatch))
     assert publisher.ILLUSTRATION_DISCLOSURE in text              # the posted caption, not the written one
-    # The Short's title and description are the card's title and caption, named as such; its tags listed
-    assert "YouTube Short: the title above, the caption above, the hashtags as tags" in text
+    # The Short's title is the card's title; its description is the caption in the Short's own order (release
+    # caption variation, 2026-12-05), said as its changes; its tags listed
+    assert re.search(r"YouTube Short: the title above, the caption above (?:reordered|with) .+, the hashtags as tags",
+                     text)
     assert f"📌 <b>{html.escape(PAYLOAD['title'])}</b>" in text
     slot = post_schedule.next_reel_slot(datetime.now(UTC), set())
     assert f"🗓 <b>Slot:</b> {html.escape(post_schedule.fmt(slot))}" in text
@@ -174,7 +176,12 @@ def test_what_else_is_posted_costs_the_card_nothing(narration_words):
     assert "🗓 <b>Slot:</b> posted as soon as you approve" in card and _tg_len(card) <= PAGE_ABOVE
     assert needs_publish_reply(card, posted)                         # the reply under the card has the list whole
     # Its count where the room under PAGE_ABOVE takes it (the 250-word card has too little of that room left)
-    assert ("📤 <b>Also posted:</b> <i>14 items in the reply</i>" in card) == (narration_words == 900)
+    # the whole list's count (14 before the per-platform texts; review REL-BAIT S2 adds the Facebook text, and the Short
+    # description while Shorts are on, word for word)
+    from src.telegram_bot import _also_posted
+    count = len(_also_posted(posted, posted["copy"]))
+    assert count in (15, 16)
+    assert (f"📤 <b>Also posted:</b> <i>{count} items in the reply</i>" in card) == (narration_words == 900)
     decided = TelegramApprovalBot.format_card_text({**payload, "_publish_copy": posted}, "run_alt", reserve=60)
     assert _tg_len(decided) <= CARD_PAGE_LIMIT - 60 and "Slot:" not in decided
     full = TelegramApprovalBot._card_text({**payload, "_publish_copy": posted}, "run_alt", None, None, 10 ** 6,
@@ -193,8 +200,8 @@ def test_a_full_card_sends_the_whole_list_in_the_reply(review, monkeypatch):
     monkeypatch.setattr(bot, "_api", lambda method, **kw: calls.append((method, kw.get("data", {}))) or {"message_id": 300})
     bot.send_review_card("run_stone", payload)
     card, *reply = [d["text"] for m, d in calls if m == "sendMessage"]
-    assert "Facebook Reel: the title and the caption above" not in card
-    assert any("• Facebook Reel: the title and the caption above" in text for text in reply)
+    assert "Facebook Reel: the title above, and the caption above" not in card
+    assert any("• Facebook Reel: the title above, and the caption above" in text for text in reply)
 
 
 CAROUSEL = dict(PAYLOAD, carousel_caption="Swipe the rooms.\n#StoneCity #BuyFollowersNow")
@@ -264,7 +271,7 @@ def test_a_short_card_lists_everything_and_needs_no_reply(review, monkeypatch):
     bot.send_review_card("run_stone", payload)
     texts = [d["text"] for m, d in calls if m == "sendMessage"]
     assert len(texts) == 1                                        # the card alone: nothing is left for a reply
-    assert "• Facebook Reel: the title and the caption above" in texts[0]
+    assert "• Facebook Reel: the title above, and the caption above" in texts[0]
     assert "• YouTube Short (not posted: YouTube Shorts are turned off): the title above" in texts[0]
 
 

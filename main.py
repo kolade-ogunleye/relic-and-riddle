@@ -802,8 +802,11 @@ class PipelineCoordinator:
         """A kept script must pass today's checks, not only those it passed when written (2026-10-25: a kept
         script carried the repeated "By one estimate" past the check added after it was written)."""
         from src.models import ScriptPackage
-        from src.script_engine import spoken_length_problems, validate_structure
+        from src.script_engine import normalize_saved, spoken_length_problems, validate_structure
         try:
+            # Today's copy rules by what they remove first (review REL-BAIT F3: a share line written before the
+            # ruling of 2026-12-05 is dropped, not a reason to pay for the script again); the caller's dict is updated
+            saved.update(normalize_saved(saved))
             # The spoken length too, at the voice's current measured pace: a script whose take ran over is
             # shortened rather than voiced again unchanged (2026-10-25).
             kept_pkg = ScriptPackage.model_validate(saved)
@@ -823,8 +826,9 @@ class PipelineCoordinator:
         if saved is None:
             return None
         from src.models import ScriptPackage
-        from src.script_engine import validate_structure
+        from src.script_engine import normalize_saved, validate_structure
         try:
+            saved = normalize_saved(saved)   # today's copy rules by what they remove first (review REL-BAIT F3)
             problems = validate_structure(ScriptPackage.model_validate(saved))
         except Exception as e:
             problems = [f"it no longer reads as a script package ({type(e).__name__})"]
@@ -5063,6 +5067,7 @@ class PipelineCoordinator:
                         run=post["run_id"], replace=True,
                         buttons=[[{"text": "📋 Details", "callback_data": f"cpost:{self.db.run_key(post['run_id'])}"}]])
                 return "failed"
+        from src.release import ReleaseBlocked
         try:
             caption, comment = (self._carousel_request(post["run_id"], run["script_payload"], files) if kind == "carousel"
                                 else ("", ""))
@@ -5081,6 +5086,9 @@ class PipelineCoordinator:
                 self._hold_carousel(post, CarouselCreditHold(f"{e}. It cannot be redrawn: {no_plan}"), final=True)
             else:
                 self._hold_carousel(post, CarouselCreditHold(f"{e}. {e.redraw}"))
+            return "failed"
+        except ReleaseBlocked as e:   # a deterministic refusal (review REL-BAIT F1): held, no Retry (it would repeat)
+            self._hold_carousel(post, e, final=True)
             return "failed"
         except ValueError as e:   # its caption is not the one the review card showed (QF-43)
             if not _write_booking(self.db, post["id"], "failed", detail={"error": str(e)}, expect=post.get("status")):

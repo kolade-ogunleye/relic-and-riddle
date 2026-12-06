@@ -469,6 +469,19 @@ HEARTBEAT_TIME = os.getenv("HEARTBEAT_TIME", "08:00")
 HEALTHCHECK_PING_URL = os.getenv("HEALTHCHECK_PING_URL", "")
 
 # Publishing defaults
+# Where an explicit share / follow / subscribe ask may appear in our copy (operator ruling 2026-12-05, overriding the
+# 2026-10-25 share-line approval): YouTube only ("It's okay to ask viewers to like, comment, or subscribe",
+# support.google.com/youtube/answer/2801973). Facebook demotes engagement bait, Instagram does not recommend it to
+# non-followers, TikTok's For You feed excludes content that inflates follows (decisions/POSTING-STRATEGY-2026-12-05,
+# "Engagement asks by platform"). Comma-separated platform names: facebook, instagram, tiktok, youtube.
+ENGAGEMENT_ASK_PLATFORMS = frozenset(p.strip().lower() for p in
+                                     os.getenv("ENGAGEMENT_ASK_PLATFORMS", "youtube").split(",") if p.strip())
+ENGAGEMENT_ASK_KNOWN = frozenset({"facebook", "instagram", "tiktok", "youtube"})
+if ENGAGEMENT_ASK_PLATFORMS - ENGAGEMENT_ASK_KNOWN:   # review REL-BAIT N1: a typo only removes an allowance; say so
+    import logging as _logging
+    _logging.getLogger(__name__).warning(
+        "ENGAGEMENT_ASK_PLATFORMS names %s, which is not a platform (known: %s); it allows nothing.",
+        ", ".join(sorted(ENGAGEMENT_ASK_PLATFORMS - ENGAGEMENT_ASK_KNOWN)), ", ".join(sorted(ENGAGEMENT_ASK_KNOWN)))
 META_IS_AI_GENERATED = os.getenv("META_IS_AI_GENERATED", "true").lower() in ("true", "1", "yes")
 DAILY_RUN_TIME = os.getenv("SCHEDULE_DAILY_RUN_TIME", "09:00")
 TIMEZONE = os.getenv("DEFAULT_TIMEZONE", "America/New_York")

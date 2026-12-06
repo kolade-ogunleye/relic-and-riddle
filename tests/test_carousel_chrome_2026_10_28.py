@@ -81,14 +81,17 @@ def test_normalize_copy_clears_every_public_text(curated_payload):
     p["story_slides"] = [dict(s) for s in p["story_slides"]]
     p["story_slides"][0]["body"] = "Swipe up 👆 for the full story."
     out = normalize_copy(ScriptPackage.model_validate(p)).model_dump()
-    texts = [out["title"], out["caption"], out["carousel_caption"], out["first_comment"], out["share_line"],
+    assert out["share_line"] is None   # operator ruling 2026-12-05: no share/follow ask on Facebook/Instagram/TikTok
+    texts = [out["title"], out["caption"], out["carousel_caption"], out["first_comment"],
              *(s["heading"] + " " + s["body"] for s in out["carousel_slides"]),
              *(" ".join(s[k] for k in ("kicker", "line1", "line2", "body")) for s in out["story_slides"]),
              *out["thumbnail"].values()]
     for t in texts:
         assert not _DIRECTION_MARKS.search(t) and not any(c in t.lower() for c in DIRECTIONAL), t
     assert out["carousel_caption"] == "Swipe through 18 stories.\n\n#Derinkuyu"   # "right ➡️ through": one "through"
-    assert out["first_comment"] == "Which level would you hide in? Comment"
+    # release bait check (2026-12-05): the bare "Comment" ask left by the cue clean-up is removed; a body that is only
+    # an ask is never emptied (the copy edit rewrites it: validate_structure flags it)
+    assert out["first_comment"] == "Which level would you hide in?"
     assert out["carousel_slides"][-1]["body"] == "Tell us in the comments"
     assert out["narration_script"] == p["narration_script"]                 # the voice is never touched
 

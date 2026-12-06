@@ -203,7 +203,7 @@ def test_a_reel_carries_every_credit_whole_on_each_platform_or_is_held(name, tmp
     run = _run(tmp_path / "whole", credit_set, dict(payload, caption=BODY + "\n" + "A long caption. " * 70))
     held, why = _held(run)
     assert held, "the longest real set cannot fit beside a 1,300-character caption: the Reel must be held"
-    assert "Reel caption (Instagram and Facebook) and YouTube Short description: " in why
+    assert "Reel caption (Instagram) and Facebook Reel text and YouTube Short description: " in why
     assert "required credit(s) are not in it" in why and "characters over the platform's 2,200" in why
     with pytest.raises(ValueError, match="Not posted: a licence credit is missing") as refused:
         _envelope(db, monkeypatch, run)
@@ -225,9 +225,10 @@ def test_a_reel_carries_every_credit_whole_on_each_platform_or_is_held(name, tmp
     assert len(fitting["images"]) >= 3, "at least three real photo credits fit beside a caption"
     meta = _envelope(db, monkeypatch, run)["metadata"]
     texts, limits = publishable.credit_texts(meta)
-    assert set(texts) == {"Reel caption (Instagram and Facebook)", "YouTube Short description"}
+    assert set(texts) == {"Reel caption (Instagram)", "Facebook Reel text", "YouTube Short description"}
     from src.publisher import reel_fields, youtube_short_fields
-    assert texts["Reel caption (Instagram and Facebook)"] == reel_fields(meta)["caption"]
+    assert texts["Reel caption (Instagram)"] == reel_fields(meta)["caption"]
+    assert texts["Facebook Reel text"] == reel_fields(meta)["facebook_caption"]
     assert texts["YouTube Short description"] == youtube_short_fields(meta)["description"]
     for label, text in texts.items():
         assert len(text) <= limits[label], (label, len(text))

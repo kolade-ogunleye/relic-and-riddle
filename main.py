@@ -3930,8 +3930,9 @@ class PipelineCoordinator:
                                                plan=query_plan)
                            if query_plan else None)
             fut_callouts = submit_with_context(
-                pool, on_surface, "photo callouts", callouts.make, payload, topic, scene_media,
-                run_dir / "graphics", words=words, auto_approve=auto_approve,
+                pool, on_surface, "photo callouts",
+                callouts.make, payload, topic, scene_media, run_dir / "graphics", words=words,
+                auto_approve=auto_approve,
             )
             fut_then_now = submit_with_context(
                 pool, on_surface, "graphic then/now", then_now.make, topic, run_dir / "graphics",

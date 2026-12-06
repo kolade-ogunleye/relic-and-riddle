@@ -7334,6 +7334,16 @@ def main(argv=None) -> int:
                   f"{len(sheet['dropped'])} dropped")
         return 0
 
+    if args.command in ("bot", "daemon"):
+        # Both manual entry points run as this environment's own bot, checked before any Telegram request (QF-190;
+        # the managed launchers check it too: scripts/windows_runtime.ps1, src/service_runtime.py).
+        from src.bot_identity import identity_problem
+        refused = identity_problem(config.TELEGRAM_BOT_TOKEN, config.RELIC_ENVIRONMENT)
+        if refused:
+            log.error(refused)
+            print(refused, file=sys.stderr)
+            return 2
+
     if args.command == "bot":
         db = PipelineDatabase()
         coordinator = PipelineCoordinator(db=db, schedule_posts=POST_SCHEDULING)

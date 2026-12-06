@@ -2050,8 +2050,9 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
                      + (f"\n<blockquote expandable>{e(reason)}</blockquote>" if reason else ""))
 
     from . import config
-    bot_id = config.TELEGRAM_BOT_TOKEN.split(":", 1)[0]
-    environment = {"8701645452": "DEV", "8837268021": "PRODUCTION"}.get(bot_id, "IDENTITY UNVERIFIED")
+    from .bot_identity import DEVELOPMENT_BOT_ID, PRODUCTION_BOT_ID, bot_id
+    environment = {DEVELOPMENT_BOT_ID: "DEV", PRODUCTION_BOT_ID: "PRODUCTION"}.get(bot_id(config.TELEGRAM_BOT_TOKEN),
+                                                                                  "IDENTITY UNVERIFIED")
     try:
         from .release_info import release_label
         release = release_label()

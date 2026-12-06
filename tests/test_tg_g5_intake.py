@@ -404,3 +404,41 @@ def test_qf189_a_short_batch_ends_the_policy_and_an_admission_failure_keeps_it(d
     assert dispatched == [] and len(fake.answers()) == 2
     deliver(bot, fake, tap("postnow:3", 101))
     assert dispatched == ["postnow:3"]
+
+
+# ------------------------------------------------------------------------------------------------ QF-190
+
+class _Reached(Exception):
+    """The entry point went past its identity check (its coordinator would now talk to Telegram)."""
+
+
+@pytest.mark.parametrize("command", [["bot"], ["daemon", "--time", "07:00"]])
+@pytest.mark.parametrize("environment, token, allowed", [
+    ("development", "8837268021:x", False), ("production", "8701645452:x", False),
+    ("staging", "8701645452:x", False),
+    ("development", "8701645452:x", True), ("production", "8837268021:x", True)])
+def test_qf190_manual_entry_points_run_only_as_their_environments_bot(monkeypatch, capsys, command, environment,
+                                                                         token, allowed):
+    import main
+    from src import telegram_bot as tb
+    requests_made = []
+    monkeypatch.setattr(tb, "_post", lambda url, **kw: requests_made.append(url))
+    monkeypatch.setattr(config, "TELEGRAM_BOT_TOKEN", token)
+    monkeypatch.setattr(config, "RELIC_ENVIRONMENT", environment)
+
+    def coordinator(**kw):
+        raise _Reached()
+    monkeypatch.setattr(main, "PipelineCoordinator", coordinator)
+    monkeypatch.setattr(main, "PipelineDatabase", lambda *a, **k: None)
+    if allowed:
+        with pytest.raises(_Reached):
+            main.main(command)
+    else:
+        assert main.main(command) == 2
+        assert "Nothing was started" in capsys.readouterr().err
+    assert requests_made == []
+
+
+def test_qf190_no_token_is_not_an_identity_mismatch():
+    from src.bot_identity import identity_problem
+    assert identity_problem("", "development") is None and identity_problem("your_token", "production") is None

@@ -8,6 +8,7 @@ the live upload_text request with its idempotency key, the receipt, the episode 
 both checkers are stubbed; nothing reaches a network.
 """
 import json
+from pathlib import Path
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -39,13 +40,14 @@ SHEET = {
          "disputed": False, "hedge": "", "evidence": _wiki("Lower_gallery")},
         {"id": "fact-3", "statement": "The tiles kept the gallery walls dry through seasonal floods.", "kind": "other",
          "disputed": False, "hedge": "", "evidence": _wiki("Lower_gallery")},
-        {"id": "fact-4", "statement": "About 300 people sheltered in the gallery during sieges.", "kind": "count",
-         "disputed": True, "hedge": "by one estimate, about 300 people sheltered there",
+        {"id": "fact-4", "statement": "Local legend says about 300 people sheltered in the gallery during sieges.",
+         "kind": "count", "disputed": True, "hedge": "by one estimate, about 300 people sheltered there",
          "evidence": _wiki("Sieges")},
-        {"id": "fact-5", "statement": "Excavators found grain jars along the gallery's north wall.", "kind": "other",
-         "disputed": False, "hedge": "", "evidence": _wiki("Excavations")},
-        {"id": "fact-6", "statement": "Surveyors mapped 40 rooms in the gallery complex in 1998.", "kind": "count",
-         "disputed": False, "hedge": "", "evidence": _wiki("Survey")},
+        {"id": "fact-5", "statement": "Excavators found grain jars and sleeping niches where people sheltered during "
+                                      "sieges.", "kind": "other", "disputed": False, "hedge": "",
+         "evidence": _wiki("Excavations")},
+        {"id": "fact-6", "statement": "Surveyors mapped 40 rooms where people could have sheltered, in 1998.",
+         "kind": "count", "disputed": False, "hedge": "", "evidence": _wiki("Survey")},
     ],
 }
 
@@ -53,17 +55,18 @@ F1_COPY = [  # (sentence, fact ids)
     [("In 1412, workers lined a buried gallery with fired clay tiles.", ["fact-2"])],
     [("The tiles were more than a finish: they kept the gallery walls dry through seasonal floods.", ["fact-3"]),
      ("Every flood season the water came, and the walls behind that fired clay skin stayed dry.", ["fact-3"])],
-    [("Which matters more to a builder, the look of a wall or how long it lasts?", [])],
+    [("Which surprises you more, the fired clay tiles or the walls that kept dry?", [])],
 ]
 F2_COPY = [
-    [("It is often said that crowds sheltered in the lower gallery during sieges.", ["fact-4"]),
-     ("By one estimate, about 300 people sheltered there.", ["fact-4"])],
-    [("What the sources actually record is more ordinary.", []),
-     ("Excavators found grain jars along the north wall of the lower gallery.", ["fact-5"]),
-     ("In 1998, surveyors mapped 40 rooms in the gallery complex.", ["fact-6"]),
-     ("Whether those 40 rooms ever held crowds under siege, as the story goes, is still unknown.",
-      ["fact-4", "fact-6"])],
-    [("Which would you trust more, a famous story or a row of grain jars?", [])],
+    [("By one estimate, about 300 people sheltered in the lower gallery during sieges, local legend says.",
+      ["fact-4"])],
+    [("The record says otherwise.", []),
+     ("In the lower gallery, excavators found grain jars and sleeping niches used during sieges.", ["fact-5"]),
+     ("The jars sat beside the sleeping niches, close to where people sheltered.", ["fact-5"]),
+     ("In 1998, surveyors mapped 40 rooms in that part of the gallery, rooms where people could have sheltered.",
+      ["fact-6"]),
+     ("Whether those 40 rooms ever held crowds under siege is still unknown.", ["fact-4", "fact-6"])],
+    [("Which would you trust more, the legend or the grain jars?", [])],
 ]
 
 
@@ -146,11 +149,15 @@ def test_f2_takes_a_hedged_fact_with_spare_evidence_and_skips_a_sheet_without_on
     run_id, _ = _run(db, used=("fact-1", "fact-2", "fact-3"))
     sel = ft.select(db, db.get_run(run_id), SHEET, ft.FORMATS["F2"])
     assert sel.lead["id"] == "fact-4" and [f["id"] for f in sel.support] == ["fact-5", "fact-6"]
-    plain = dict(SHEET, facts=[f for f in SHEET["facts"] if not f["disputed"]])
+    plain = dict(SHEET, facts=[f for f in SHEET["facts"] if f["id"] != "fact-4"])
     assert ft.select(db, db.get_run(run_id), plain, ft.FORMATS["F2"]) is None
-    revision = dict(plain, facts=plain["facts"] + [dict(SHEET["facts"][4], id="fact-9", statement=(
-        "The survey overturned the long-held view that the gallery was a tomb."))])
-    assert ft.select(db, db.get_run(run_id), revision, ft.FORMATS["F2"]).lead["id"] == "fact-9"
+    # review T1: a disputed measurement is not a myth, and unrelated evidence never supports one
+    measured = dict(SHEET, facts=[dict(f, statement="About 300 people sheltered in the gallery during sieges.")
+                                  if f["id"] == "fact-4" else f for f in SHEET["facts"]])
+    assert ft.select(db, db.get_run(run_id), measured, ft.FORMATS["F2"]) is None
+    unrelated = dict(SHEET, facts=[f for f in SHEET["facts"] if f["id"] not in ("fact-5", "fact-6")] + [
+        dict(SHEET["facts"][4], id="fact-7", statement="Masons quarried the plaza stone from a nearby hill.")])
+    assert ft.select(db, db.get_run(run_id), unrelated, ft.FORMATS["F2"]) is None
 
 
 def test_a_fact_the_reel_said_without_a_trace_is_counted_as_used_by_its_words(setup):
@@ -182,21 +189,28 @@ def test_both_formats_pass_the_rules_as_written():
 
 
 @pytest.mark.parametrize("code,old,new,found", [
-    ("F1", "Which matters more to a builder, the look of a wall or how long it lasts?",
-     "Which matters more to a builder? Let us know in the comments.", "engagement bait"),
-    ("F1", "Which matters more", "You won't believe which matters more", "engagement bait"),
+    ("F1", "Which surprises you more, the fired clay tiles or the walls that kept dry?",
+     "Which surprises you more? Let us know in the comments.", "engagement bait"),
+    ("F1", "Which surprises you more", "You won't believe which surprises you more", "engagement bait"),
+    ("F1", "workers lined", "three hundred workers lined", "300 (in words) is not in the chosen facts"),
+    ("F1", "In 1412,", "In the twelfth century,", "the 12th century is not in the chosen facts"),
+    ("F1", "Which surprises you more, the fired clay tiles or the walls that kept dry?",
+     "Why did the Romans abandon it after the plague?", "cannot be the question"),
+    ("F1", "Which surprises you more, the fired clay tiles or the walls that kept dry?",
+     "Did the builders abandon the walls after a plague?", "are not in the chosen facts"),
     ("F1", "fired clay tiles.", "fired clay tiles. #History", "hashtag"),
     ("F1", "fired clay tiles.", "fired clay tiles, see en.wikipedia.org.", "link"),
     ("F1", "In 1412,", "In 1312,", "1312 is not in the chosen facts"),
     ("F1", "THE TILES WERE MORE", "THE TILES WERE MORE", None),   # control row: unchanged copy passes
     ("F2", "By one estimate, about 300 people", "Exactly 300 people", "the signed figure is hedged"),
-    ("F2", "It is often said that crowds sheltered", "Crowds sheltered", "without its hedge"),
+    ("F2", "By one estimate, about 300 people", "About 300 people", "without its hedge"),   # T2: not a hedge
     ("F2", "is still unknown", "is now settled", "calls a contested question settled"),
     ("F2", "is still unknown", "was proven false", "settled"),
-    ("F2", "What the sources actually record is more ordinary.", "What the sources record in 1998 is ordinary.",
-     "it has a number or date"),
-    ("F2", "What the sources actually record is more ordinary.", "What Rome's sources record is more ordinary.",
-     "it has a name"),
+    ("F2", "is still unknown", "has been cracked", "settled"),
+    ("F2", "is still unknown", "is clear: we now know", "settled"),
+    ("F2", "is still unknown", "is established", "settled"),
+    ("F2", "The record says otherwise.", "The builders never finished the work.", "not one of the allowed framing"),
+    ("F2", "The record says otherwise.", "It was a hoax.", "not one of the allowed framing"),
 ])
 def test_a_rule_breaking_draft_is_refused_with_the_reason(code, old, new, found):
     body, trace = _body(F1_COPY if code == "F1" else F2_COPY)
@@ -260,7 +274,7 @@ def test_a_writer_that_keeps_baiting_gets_one_revision_then_the_slot_is_skipped_
     db = setup
     _run(db)
     _checkers(monkeypatch)
-    bait = [[(s.replace("how long it lasts?", "how long it lasts? Let us know in the comments."), i) for s, i in p]
+    bait = [[(s.replace("kept dry?", "kept dry? Let us know in the comments."), i) for s, i in p]
             for p in F1_COPY]
     writer = Writer(bait)
     made, said = _plan(db, monkeypatch, writer)
@@ -386,8 +400,8 @@ def test_a_confirmation_stands_only_for_the_text_it_showed(setup, monkeypatch, t
     assert "Reply to this message" in text
     new = ("In 1412, workers lined the lower gallery with fired clay tiles, and it mattered. The tiles kept the "
            "gallery walls dry through seasonal floods, season after season, while the water rose and fell outside. "
-           "A finish that also guards the structure is rare. Which would you value more in a wall, its look or its "
-           "life?")
+           "A finish that also guards the structure is rare. Which surprises you more, the tiles or the walls that "
+           "kept dry?")
     _reply(bot, handle, wire, new)
     post = ft.get(db, pid)
     assert post["status"] == ft.DRAFT and post["detail"]["revision"] == 2 and post["detail"]["edited"]
@@ -460,7 +474,8 @@ def test_a_dry_run_daemon_records_the_envelope_and_sends_nothing(setup, monkeypa
     pub = [p for p in db.list_publications(post["run_id"]) if p["channel"] == "upload-post:fb_text"]
     envelope = json.loads(pub[0]["response_payload_json"])["envelope"]
     assert pub[0]["status"] == "simulated" and envelope["endpoint"] == "upload_text"
-    assert envelope["text"] == post["detail"]["text"] and envelope["request_id"] == f"fbtext-{post['id']}-r1"
+    assert envelope["text"] == post["detail"]["text"] and envelope["request_id"] == ft.idempotency_key(post)
+    assert ft.idempotency_key(post) == f"fbtext-{post['id']}-r1-{ft.text_sha(post['detail']['text'])[:8]}"
     assert ["title", post["detail"]["text"]] in envelope["fields"] and ["facebook_page_id", "123"] in envelope["fields"]
     assert any("dry run" in n for n in c.notices)
     assert {r["state"] for r in _ledger(db, post["id"])} == {"booked"}   # released: the booking did not post
@@ -481,7 +496,7 @@ def test_a_live_post_goes_to_upload_text_once_with_its_key_and_is_recorded(setup
     c = _coordinator(db, MetaPublisher(db, publishers=[up]), only_promoted=False)
     c._post_one_due(post, MONDAY.astimezone(UTC) + timedelta(minutes=1))
     assert len(sent) == 1 and sent[0]["url"].endswith("/upload_text")
-    assert sent[0]["headers"]["Idempotency-Key"] == f"fbtext-{post['id']}-r1"
+    assert sent[0]["headers"]["Idempotency-Key"] == ft.idempotency_key(post)
     assert ("title", post["detail"]["text"]) in sent[0]["data"] and ("platform[]", "facebook") in sent[0]["data"]
     assert ("facebook_page_id", "123") in sent[0]["data"]
     assert ft.get(db, post["id"])["status"] == "published"
@@ -543,8 +558,8 @@ def test_only_a_reply_to_the_edit_prompt_is_taken_as_the_new_text(setup, monkeyp
     assert f"[text post {pid}@1]" in text and "Reply to this message" in text
     new = ("In 1412, workers lined the lower gallery with fired clay tiles, and it mattered. The tiles kept the "
            "gallery walls dry through seasonal floods, season after season, while the water rose and fell outside. "
-           "A finish that also guards the structure is rare. Which would you value more in a wall, its look or its "
-           "life?")
+           "A finish that also guards the structure is rare. Which surprises you more, the tiles or the walls that "
+           "kept dry?")
     from tests.test_tg_g4_fix import _type
     _type(bot, handle, new)                                     # not a reply: not taken
     wire.messages[77] = {"text": "another card"}
@@ -558,16 +573,25 @@ def test_only_a_reply_to_the_edit_prompt_is_taken_as_the_new_text(setup, monkeyp
     assert ft.get(db, pid)["detail"]["revision"] == 2
 
 
-def test_only_one_short_uncited_framing_line_without_names_or_numbers():
+def test_the_one_framing_line_comes_from_the_approved_list_and_the_question_from_the_facts():
+    """Lander ruling 2026-12-06 (review T3): no free framing text; the question asks, it never claims."""
     body, trace = _body(F2_COPY)
-    extra = [("None of it answers the question.", [])]
+    extra = [("Here is what the sources show.", [])]
     body2, trace2 = _body(F2_COPY[:1] + [F2_COPY[1] + extra] + F2_COPY[2:])
     assert ft.copy_problems(body, trace, _sel("F2"), SHEET, {}) == []
-    assert any("cite no fact; at most 1" in p for p in ft.copy_problems(body2, trace2, _sel("F2"), SHEET, {}))
-    assert ft.framing_problem("What the sources actually record is more ordinary.") == ""
-    assert ft.framing_problem("What the records from the third century show is ordinary.") == ""
-    assert ft.framing_problem("The Romans built it.") == "it has a name"
-    assert ft.framing_problem("It was built in 1412.") == "it has a number or date"
+    assert any("at most 1 framing line" in p for p in ft.copy_problems(body2, trace2, _sel("F2"), SHEET, {}))
+    f1, f2 = ft.FORMATS["F1"], ft.FORMATS["F2"]
+    assert ft.framing_problem("Here is what the record shows.", f1) == ""
+    assert ft.framing_problem("The record says otherwise.", f1)          # F2's line only
+    assert ft.framing_problem("the builders never finished the work.", f2)
+    sel = _sel("F1")
+    assert ft.question_problem("Which surprises you more, the fired clay tiles or the walls that kept dry?", sel) == ""
+    assert "name" in ft.question_problem("Did Napoleon really order the tiles sealed?", sel)
+    assert "number" in ft.question_problem("Were three hundred tiles laid?", sel)
+    assert "not in the chosen facts" in ft.question_problem("Why did the workers abandon the walls after the plague?",
+                                                            sel)
+    assert "over 20 words" in ft.question_problem("Which " + "tiles " * 25 + "?", sel)
+    assert ft.FRAMING_LINES["F2"][0] in ft._prompt(_sel("F2"), "t")      # the writer is given the list
 
 
 def test_a_draft_approved_after_its_slot_waits_for_the_next_day_of_its_own_format(setup, monkeypatch):
@@ -593,3 +617,208 @@ def test_the_upload_text_request_names_the_vendor_s_fields():
     assert ("title", "The text.") in fields and ("platform[]", "facebook") in fields
     assert ("facebook_page_id", "123") in fields and ("request_id", "fbtext-1-r1") in fields
     assert not {"description", "facebook_title", "link", "photos[]"} & set(names)
+
+
+# ------------------------------------------------------------------ round 2: real fact sheets (review T1, T2, T6)
+SHEETS = Path(__file__).resolve().parents[1] / "data" / "fact_sheets"
+REAL = ("richat_structure_sahara_eye", "voynich_manuscript", "antikythera_mechanism", "hal_saflieni_hypogeum",
+        "gol_gumbaz_whispering_gallery", "tunguska_event_1908", "wieliczka_salt_mine", "singing_colossi_of_memnon",
+        "greek_fire_siphon", "odessa_catacombs", "derinkuyu_underground_city", "nazca_lines_runway_paradox")
+
+
+def _real(topic):
+    return json.loads((SHEETS / f"{topic}.json").read_text(encoding="utf-8"))
+
+
+def _fact(sheet, fid):
+    return next(f for f in sheet["facts"] if f["id"] == fid)
+
+
+def test_f2_on_the_real_sheets_leads_only_with_a_belief_and_related_evidence(setup):
+    db = setup
+    topic = db.list_all_topics()[0]["id"]
+    db.create_run("r_real", topic)
+    db.update_run("r_real", "published", script_payload={"topic_id": topic, "title": "t"})
+    richat = _real("richat_structure_sahara_eye")
+    assert ft.is_contested(_fact(richat, "fact-13"))        # Plato's Atlantis, "refuted": a recorded belief
+    assert not ft.is_contested(_fact(richat, "fact-2"))     # a disputed diameter is not a myth
+    assert not ft.is_contested(_fact(_real("hal_saflieni_hypogeum"), "daily_visitor_limit"))
+    leads = {}
+    for topic_id in REAL:
+        sheet = _real(topic_id)
+        sel = ft.select(db, {"run_id": "r_real", "topic_id": topic, "script_payload": {}}, sheet, ft.FORMATS["F2"])
+        if sel is None:
+            continue
+        leads[topic_id] = sel.lead["id"]
+        assert ft.is_contested(sel.lead), (topic_id, sel.lead["statement"])
+        assert sel.support and all(ft.related(sel.lead, f, sheet) and not f.get("disputed") for f in sel.support)
+    assert leads.get("richat_structure_sahara_eye") == "fact-13"
+    assert "hal_saflieni_hypogeum" not in leads and "gol_gumbaz_whispering_gallery" not in leads
+    assert "F2" in ft.skip_reason(ft.FORMATS["F2"]) or "belief" in ft.skip_reason(ft.FORMATS["F2"])
+
+
+def test_a_disputed_fact_needs_its_own_hedge_or_a_dispute_marker_never_a_bare_approximator():
+    richat, voynich, anti = _real("richat_structure_sahara_eye"), _real("voynich_manuscript"), \
+        _real("antikythera_mechanism")
+    # the three sheets' own hedge wordings pass (review T2's false refusals)
+    assert ft.hedged("Field surveys record it at 40 kilometres across, though satellite observations describe it as "
+                     "spanning almost 50 km.", _fact(richat, "fact-2"))
+    assert ft.hedged("Lexical analyses vary, with counts of unique words ranging from 8,114 to 9,000.",
+                     _fact(voynich, "fact-12"))
+    assert ft.hedged("Proposals include 204 BC and 23 December 178 BC.", _fact(anti, "calibration-date-debate"))
+    # a statement that already carries "approximately" / "up to" / "about" is not hedged by it
+    for topic_id in ("gol_gumbaz_whispering_gallery", "tunguska_event_1908", "wieliczka_salt_mine"):
+        for f in (f for f in _real(topic_id)["facts"] if f.get("disputed")):
+            if not ft.DISPUTE_MARKERS.search(f["statement"]):
+                assert not ft.hedged(f["statement"], f), (topic_id, f["id"])
+                assert not ft.hedged("Talk about a striking record: " + f["statement"], f)
+    assert ft.hedged("By one estimate, the dome is wide.", {"statement": "x", "hedge": ""})
+
+
+def test_decimal_points_do_not_split_a_sentence_and_the_voynich_hedge_passes():
+    voynich = _real("voynich_manuscript")
+    f5 = _fact(voynich, "fact-5")
+    sentences = [m.group(0).strip() for m in ft._SENTENCE.finditer(f5["hedge"][0].upper() + f5["hedge"][1:])]
+    assert len(sentences) == 1
+    sel = ft.Selection(ft.FORMATS["F1"], "r", "voynich_manuscript", f5, [])
+    body = f5["hedge"][0].upper() + f5["hedge"][1:]
+    assert not [p for p in ft.copy_problems(body, None, sel, voynich, {}) if "hedge" in p]
+
+
+def test_a_fact_the_run_showed_on_screen_or_said_in_its_hedge_words_is_not_spare():
+    sheet = _real("voynich_manuscript")
+    f12 = _fact(sheet, "fact-12")
+    run = {"run_id": "r", "topic_id": "voynich_manuscript", "created_at": None,
+           "script_payload": {"stat_cards": [{"value": "9,000", "label": "lexical analyses unique words counts"}]}}
+    assert "fact-12" in ft.run_used(run, sheet)
+    hedge_only = {"run_id": "r", "topic_id": "v", "created_at": None,
+                  "script_payload": {"narration_script": f12["hedge"]}}
+    assert "fact-12" in ft.run_used(hedge_only, sheet)
+    assert "fact-12" not in ft.run_used({"run_id": "r", "topic_id": "v", "script_payload": {}}, sheet)
+
+
+# ------------------------------------------------------------------ round 2: cancel, reconcile, undo (C1-C4)
+def test_a_booked_text_post_is_cancelled_from_its_card_once_and_its_facts_are_free(setup, monkeypatch, tmp_path):
+    db = setup
+    post = _booked(db, monkeypatch, tmp_path)
+    text, rows = ft.card(db, post)
+    assert f"cancelask:{post['id']}" in [b["callback_data"] for row in rows for b in row]
+    episode, buttons = control.posting_episode(db, post["run_id"])
+    assert f"cancelask:{post['id']}" in [b["callback_data"] for row in buttons for b in row]
+    from src.posting_view import confirm_cancel
+    ask, keys = confirm_cancel(db, post["id"])
+    assert "Only this Facebook text post booking is cancelled" in ask
+    c = _coordinator(db, None, False)
+    assert "Facebook text post booking cancelled" in c.cancel_post(post["id"])
+    assert ft.get(db, post["id"])["status"] == "cancelled"
+    assert "no longer pending" in c.cancel_post(post["id"])          # a replayed tap does nothing
+    assert ft.select(db, db.get_run(post["run_id"]), SHEET, ft.FORMATS["F1"]).lead["id"] == "fact-2"
+
+
+def test_cancelling_the_reel_or_remaking_it_says_the_text_post_stays_and_offers_its_cancel(setup, monkeypatch,
+                                                                                           tmp_path):
+    db = setup
+    post = _booked(db, monkeypatch, tmp_path)
+    reel = db.add_scheduled_post(post["run_id"], "reel", (MONDAY + timedelta(days=2)).astimezone(UTC).isoformat(), [])
+    from src.posting_view import confirm_cancel, confirm_new_version
+    for text, rows in (confirm_cancel(db, reel), confirm_new_version(db, post["run_id"])):
+        assert "Facebook text post" in text and "stays booked" in text
+        assert f"cancelask:{post['id']}" in [b["callback_data"] for row in rows for b in row]
+    # C2 (b): its booked ledger rows hold even when its run is superseded
+    with db._conn() as conn:
+        conn.execute("UPDATE runs SET status = 'rejected' WHERE run_id = ?", (post["run_id"],))
+    assert ft.select(db, db.get_run(post["run_id"]), SHEET, ft.FORMATS["F1"]).lead["id"] == "fact-5"
+
+
+def test_an_unknown_text_post_is_settled_once_by_the_operator(setup, monkeypatch, tmp_path):
+    db = setup
+    post = _booked(db, monkeypatch, tmp_path)
+    db.update_scheduled_post(post["id"], "unknown", detail=post["detail"])
+    text, rows = ft.card(db, ft.get(db, post["id"]))
+    keys = [b["callback_data"] for row in rows for b in row]
+    assert f"fbtok:{post['id']}" in keys and f"fbtno:{post['id']}" in keys
+    ft.handle(db, "fbtok", str(post["id"]), dry_run=False)
+    assert ft.get(db, post["id"])["status"] == "published"
+    assert {r["state"] for r in _ledger(db, post["id"])} == {"published"}
+    text, _ = ft.handle(db, "fbtno", str(post["id"]), dry_run=False)   # the other old button: nothing changes
+    assert "Nothing changed" in text and ft.get(db, post["id"])["status"] == "published"
+
+
+def test_undo_skip_puts_the_draft_back_in_needs_you(setup, monkeypatch, tmp_path):
+    db = setup
+    pid = _draft_post(db, monkeypatch)
+    monkeypatch.setattr(ft, "slot_for", _fixed_slot(ft.slot_for))
+    ft.handle(db, "fbtskip", str(pid), dry_run=False)
+    assert not notifications.has_open(db, ft.item_key(pid))
+    ft.handle(db, "fbtundo", str(pid), dry_run=False)
+    item = notifications.open_item(db, ft.item_key(pid))
+    assert item is not None and item["section"] == "needs" and f"fbtask:{pid}" in json.dumps(item, default=str)
+
+
+# ------------------------------------------------------------------ round 2: the guards the mutations survived (X1)
+def test_a_reel_that_fails_or_goes_unknown_never_cancels_the_runs_text_post(setup, monkeypatch, tmp_path):
+    db = setup
+    post = _booked(db, monkeypatch, tmp_path)
+    due = MONDAY.astimezone(UTC) + timedelta(days=2)
+    reel = db.add_scheduled_post(post["run_id"], "reel", due.isoformat(), [])
+    story = db.add_scheduled_post(post["run_id"], "story", (due + timedelta(minutes=45)).isoformat(), ["s.jpg"])
+    c = _coordinator(db, None, False)
+    c._publish_booking = lambda pid, rid: {"status": "failed", "publish_result": {"error": "x"}}
+    c._post_one_due(next(p for p in db.list_scheduled_posts(("pending",)) if p["id"] == reel), due)
+    assert ft.get(db, post["id"])["status"] == "pending" and ft.get(db, story) is None
+    assert next(p for p in db.list_scheduled_posts(("cancelled",)) if p["id"] == story)
+    reel2 = db.add_scheduled_post(post["run_id"], "reel", (due + timedelta(days=1)).isoformat(), [])
+    c._unknown_booking(next(p for p in db.list_scheduled_posts(("pending",)) if p["id"] == reel2),
+                       RuntimeError("timed out"))
+    assert ft.get(db, post["id"])["status"] == "pending"
+
+
+def test_a_confirmation_token_is_used_up_by_its_first_use(setup, monkeypatch):
+    db = setup
+    pid = _draft_post(db, monkeypatch)
+    monkeypatch.setattr(ft, "slot_for", _fixed_slot(ft.slot_for))
+    token = ft.consent(db, ft.get(db, pid))
+    stale, held = ft.consume(db, pid, token)
+    assert stale is None and held["post"] == pid
+    stale, held = ft.consume(db, pid, token)
+    assert held is None and "already used" in stale
+
+
+def test_with_text_posts_off_the_planner_never_calls_the_writer(setup, monkeypatch):
+    db = setup
+    _run(db)
+    monkeypatch.setattr(config, "FB_TEXT_POSTS", False)
+    writer = Writer(F1_COPY)
+    made, said = _plan(db, monkeypatch, writer)
+    assert made == [] and said == [] and writer.prompts == [] and not db.list_scheduled_posts((ft.DRAFT, ft.SKIPPED))
+
+
+def test_set_text_refuses_an_edit_for_an_older_revision(setup, monkeypatch):
+    db = setup
+    pid = _draft_post(db, monkeypatch)
+    text, _ = ft.set_text(db, ft.get(db, pid), "0", "Anything at all.")
+    assert "changed since you opened Edit text" in text and ft.get(db, pid)["detail"]["revision"] == 1
+
+
+# ------------------------------------------------------------------ round 2: schedule (S1)
+def test_a_carousel_on_the_day_holds_it_and_a_bad_time_plans_nothing(setup, monkeypatch, tmp_path):
+    db = setup
+    run_id, _ = _run(db)
+    db.add_scheduled_post(run_id, "carousel", MONDAY.replace(hour=19).astimezone(UTC).isoformat(), ["c.jpg"])
+    assert "carousel" in ft.feed_day_taken(db, MONDAY.date())
+    monkeypatch.setattr(config, "FB_TEXT_POST_TIME", "9:xx")
+    assert ft.slot_days() == {} and ft.plan_drafts(db, NOW) == []
+    monkeypatch.setattr(config, "FB_TEXT_POST_TIME", "25:00")
+    assert ft.slot_days() == {}
+
+
+def test_a_text_post_whose_day_was_taken_since_is_not_posted(setup, monkeypatch, tmp_path):
+    db = setup
+    post = _booked(db, monkeypatch, tmp_path)
+    db.add_scheduled_post(post["run_id"], "carousel", MONDAY.replace(hour=19).astimezone(UTC).isoformat(),
+                          ["c.jpg"], status="published")
+    monkeypatch.setattr("src.publisher.requests.post", lambda *a, **k: 1 / 0)
+    c = _coordinator(db, MetaPublisher(db, publishers=[UploadPostPublisher(api_key="k", user="u",
+                                                                           facebook_page_id="1")]), False)
+    c._post_one_due(post, MONDAY.astimezone(UTC) + timedelta(minutes=1))
+    assert ft.get(db, post["id"])["status"] == "expired" and any("one non-Reel feed post" in n for n in c.notices)

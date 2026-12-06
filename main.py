@@ -2242,7 +2242,8 @@ class PipelineCoordinator:
                 return NOT_CANCELLED_PHOTOS.format(name=PHOTO_UPLOAD_NAME.get(post["kind"], post["kind"]))
             if not cancelled:   # settled between the read and the cancel
                 return "⏹ That booking is no longer pending."
-            return f"⏹ {post['kind'].capitalize()} booking cancelled for {html.escape(self.db.run_label(run_id))}."
+            name = PHOTO_UPLOAD_NAME.get(post["kind"], post["kind"])
+            return f"⏹ {name[:1].upper() + name[1:]} booking cancelled for {html.escape(self.db.run_label(run_id))}."
         was = (self.db.get_run(run_id) or {}).get("status")
         cancelled = self._cancel_bookings(run_id, "cancelled by the operator")
         if cancelled is None:
@@ -2254,7 +2255,10 @@ class PipelineCoordinator:
         run = self.db.get_run(run_id) or {}
         if was == "scheduled" and run.get("status") == "simulated":
             self.topic_engine.record_status(run.get("topic_id"), "queued", run_id=run_id)
-        return f"⏹ Booking cancelled: {html.escape(self.db.run_label(run_id))} is a post candidate again."
+        from src.fb_text_post import stays
+        text_post, _ = stays(self.db, run_id)   # review C2: said on the receipt; its card and Posting have its Cancel
+        return (f"⏹ Booking cancelled: {html.escape(self.db.run_label(run_id))} is a post candidate again."
+                + (f" {html.escape(text_post)}" if text_post else ""))
 
     def move_post(self, post_id: int) -> str:
         """Moves a Reel booking to the next free slot after its own; its Stories move with it."""
@@ -4695,6 +4699,14 @@ class PipelineCoordinator:
                         section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True,
                         buttons=open_post)
             return "expired"
+        taken = fb_text_post.feed_day_taken(self.db, due.astimezone(post_schedule.tz()).date(), exclude_id=post["id"])
+        if taken:   # S1: another Facebook feed post took its day since it was booked (a carousel retry, a setting)
+            if _write_booking(self.db, post["id"], "expired", expect=post.get("status"),
+                              detail=dict(post.get("detail") or {}, reason=f"not posted: {taken}")):
+                _notice(self, f"⏹ <b>Facebook text post not posted</b> for {label}: {html.escape(taken)}, and "
+                              "Facebook gets one non-Reel feed post a day.", section="needs",
+                        key=f"post-failed:{post['id']}", run=post["run_id"], replace=True, buttons=open_post)
+            return "expired"
         dry_run = bool(self.only_promoted)
         with self._photo_claim(post) as claimed:
             if not claimed:
@@ -4710,10 +4722,11 @@ class PipelineCoordinator:
                     section="info", buttons=open_post)
         elif res["status"] == "unknown":
             _notice(self, f"⚠️ <b>Not sure the Facebook text post posted</b> for {label} "
-                          f"({html.escape(str(res.get('error', ''))[:200])}). Not retried, to avoid a duplicate; check "
-                          "the Facebook Page.", section="needs", key=f"post-failed:{post['id']}", buttons=open_post)
+                          f"({html.escape(clip_words(str(res.get('error', '')), 200))}). Not retried, to avoid a "
+                          "duplicate: check the Facebook Page, then open the text post and say whether it posted.",
+                    section="needs", key=f"post-failed:{post['id']}", buttons=open_post)
         else:
-            why = html.escape(str(res.get("error", ""))[:300])
+            why = html.escape(clip_words(str(res.get("error", "")), 300))
             _notice(self, f"❌ Facebook text post not posted for {label}: {why}", section="needs",
                     key=f"post-failed:{post['id']}", buttons=open_post)
         return res["status"]

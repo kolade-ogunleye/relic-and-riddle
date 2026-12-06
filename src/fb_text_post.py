@@ -66,10 +66,9 @@ CONSENT_NS = "fbtext-consent"                # telegram_state namespace: one App
 CONSENT_SECONDS = 300
 FIRST_LINE_MAX = 110                         # spec 4: the first line sits above any plausible fold
 MAX_ATTEMPTS = 2                             # the writer's draft, then one revision with the problems found
-# A sentence that cites no fact is a framing line ("What the sources record is more ordinary."): at most one in a post,
-# 12 words or fewer, with no digit, no figure and no capitalised name after its first word (lander ruling 2026-12-06:
-# a name, date or number is a factual claim, which must cite its fact). The fact checks judge it as framing.
-FRAMING_WORDS, FRAMING_MAX = 12, 1
+# A sentence that cites no fact is a framing line: at most one in a post, chosen word for word from FRAMING_LINES
+# (lander ruling 2026-12-06, review T3); the question follows question_problem's rules.
+FRAMING_MAX = 1
 EDIT_MARKER = re.compile(r"\[text post (\d+)@(\d+)\]")   # on the Edit text prompt; the new text replies to it
 
 
@@ -87,8 +86,13 @@ FORMATS = {"F1": Format("F1", "The Detail", 50, 110), "F2": Format("F2", "Myth v
 # ------------------------------------------------------------------ slots
 def slot_days() -> dict[str, str]:
     """{weekday ("mon"): format code} from FB_TEXT_POST_DAYS, without the carousel's days (one non-Reel Facebook
-    feed post a day by construction) and without an unknown day or format (logged)."""
+    feed post a day by construction) and without an unknown day or format (logged). No day at all while
+    FB_TEXT_POST_TIME cannot be read (logged): a bad time never raises in every planning pass."""
     out: dict[str, str] = {}
+    if _time() is None:
+        log.warning("FB_TEXT_POST_TIME %r is not a time (HH:MM); no Facebook text post is planned.",
+                    config.FB_TEXT_POST_TIME)
+        return out
     for item in config.FB_TEXT_POST_DAYS:
         day, _, code = item.partition(":")
         day, code = day.strip()[:3], (code.strip().upper() or "F1")
@@ -104,15 +108,17 @@ def slot_days() -> dict[str, str]:
     return out
 
 
-def _time() -> tuple[int, int]:
-    hour, _, minute = config.FB_TEXT_POST_TIME.partition(":")
-    return int(hour), int(minute or 0)
+def _time() -> tuple[int, int] | None:
+    found = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*", str(config.FB_TEXT_POST_TIME or ""))
+    if not found or int(found[1]) > 23 or int(found[2]) > 59:
+        return None
+    return int(found[1]), int(found[2])
 
 
 def slot_on(day: date) -> datetime | None:
     if post_schedule.WEEKDAYS[day.weekday()] not in slot_days():
         return None
-    hour, minute = _time()
+    hour, minute = _time() or (0, 0)
     return datetime(day.year, day.month, day.day, hour, minute, tzinfo=post_schedule.tz())
 
 
@@ -146,8 +152,9 @@ def feed_day_taken(db: Any, day: date, exclude_id: int | None = None) -> str | N
     """Why `day` already has its one non-Reel Facebook feed post (a booked or posted text post or photo card), or
     None."""
     for p in db.list_scheduled_posts(LIVE):
-        if p["kind"] in FEED_KINDS and p["id"] != exclude_id and _day(p.get("due_at")) == day:
-            return f"{db.run_label(p['run_id'])} has a Facebook feed post booked that day"
+        if p["kind"] in FEED_KINDS + ("carousel",) and p["id"] != exclude_id and _day(p.get("due_at")) == day:
+            what = "carousel" if p["kind"] == "carousel" else "Facebook feed post"
+            return f"{db.run_label(p['run_id'])} has a {what} booked or posted that day"
     return None
 
 
@@ -160,11 +167,16 @@ def source_run(db: Any, slot: datetime) -> str | None:
 
 
 # ------------------------------------------------------------------ selection
-_REVISION = re.compile(r"\b(?:overturn(?:ed|s)?|long(?:-|\s)?(?:held|standing)"
-                       r"|previously\s+(?:thought|believed|assumed)|once\s+(?:thought|believed)|long\s+(?:thought|believed|assumed)|contrary\s+to|disproved?"
-                       r"|revis(?:ed|ion)|myths?|legends?|popular(?:ly)?\s+(?:belief|believed|said)|traditionally\s+"
-                       r"(?:said|believed|held)|is\s+said\s+to|was\s+said\s+to|according\s+to\s+(?:legend|tradition))\b",
-                       re.IGNORECASE)
+# A fact that records a belief, a legend or an earlier view the evidence revised: F2's only possible lead (review T1:
+# a disputed measurement is not a myth). Topic-agnostic phrasing only.
+_REVISION = re.compile(
+    r"\b(?:overturn(?:ed|s|ing)?|long(?:-|\s)?(?:held|standing)|previously\s+(?:thought|believed|assumed|considered)"
+    r"|(?:once|initially|originally|formerly|first)\s+(?:thought|believed|considered|assumed|identified|interpreted)"
+    r"|long\s+(?:thought|believed|assumed)|contrary\s+to|disprov(?:ed|en|es)?|refut(?:ed|es|ation)|debunked"
+    r"|fringe|theor(?:y|ies)|assum(?:ed|ption)|misconceptions?|misidentified|mistaken(?:ly)?|revis(?:ed|ion)"
+    r"|myths?|mythical|legends?|legendary|folklore|popular(?:ly)?\s+(?:belief|believed|said|thought)"
+    r"|traditionally\s+(?:said|believed|held)|(?:is|was|were|are)\s+said\s+to|according\s+to\s+(?:legend|tradition)"
+    r"|speculat(?:ed|ion|ions))\b", re.IGNORECASE)
 _WORD = re.compile(r"[a-z0-9]+")
 _STOP = {"the", "and", "that", "with", "from", "this", "were", "was", "which", "into", "their", "have", "had", "been",
          "its", "for", "are", "about", "than", "they", "them", "over", "more", "some", "when", "where", "there", "also"}
@@ -179,10 +191,28 @@ def _content_words(text: str) -> set[str]:
     return {w for w in _WORD.findall((text or "").lower()) if len(w) > 3 and w not in _STOP}
 
 
+def _strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [x for v in value.values() for x in _strings(v)]
+    if isinstance(value, (list, tuple)):
+        return [x for v in value for x in _strings(v)]
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return [f"{value:g}"]
+    return []
+
+
+ON_SCREEN_KEYS = ("stat_cards", "photo_labels", "scale_fact", "timeline", "poll", "picture_lines", "share_line",
+                  "hook_sentence", "payoff_sentence", "closing_sentence", "thumbnail", "route", "cross_section")
+
+
 def run_texts(payload: dict[str, Any]) -> list[str]:
-    """What the run's Reel, Stories and carousel say: the narration, the captions, the first comment, the slides."""
+    """What the run's Reel, Stories and carousel say: the narration, the captions, the first comment, the slides and
+    what its graphics draw on screen (stat cards, photo labels, the scale fact, the timeline, the poll...)."""
     out = [str(payload.get(k) or "") for k in ("narration_script", "caption", "carousel_caption", "first_comment",
                                                "title")]
+    out += [" ".join(_strings(payload.get(k))) for k in ON_SCREEN_KEYS if payload.get(k)]
     for s in payload.get("story_slides") or []:
         if isinstance(s, dict):
             out.append(" ".join(str(s.get(k) or "") for k in ("kicker", "line1", "line2", "body")))
@@ -202,9 +232,10 @@ def run_used(run: dict[str, Any], sheet: dict[str, Any]) -> set[str]:
     ids = {f.get("id") for f in sheet.get("facts") or [] if str(f.get("statement") or "") in stated}
     words = _content_words(" ".join(run_texts(payload)))
     for f in sheet.get("facts") or []:
-        mine = _content_words(str(f.get("statement") or ""))
-        if mine and len(mine & words) >= 2 / 3 * len(mine):
-            ids.add(f.get("id"))
+        for said in (f.get("statement"), f.get("hedge")):   # a fact said in its hedge's words is said too (T6)
+            mine = _content_words(str(said or ""))
+            if mine and len(mine & words) >= 2 / 3 * len(mine):
+                ids.add(f.get("id"))
     return {i for i in ids if i}
 
 
@@ -251,8 +282,25 @@ class Selection:
 
 
 def is_contested(fact: dict[str, Any]) -> bool:
-    """A fact usable as F2's belief: disputed (posted only with its hedge) or one that records a revision."""
-    return bool(fact.get("disputed")) or bool(_REVISION.search(str(fact.get("statement") or "")))
+    """A fact usable as F2's lead: one that records a belief, legend, theory or earlier view the evidence revised. A
+    fact that is only disputed (a measurement the sources give differently) is not a myth (review T1)."""
+    return bool(_REVISION.search(str(fact.get("statement") or "")))
+
+
+RELATED_WORDS = 2   # content words an F2 evidence fact shares with its lead, beyond the words every fact shares
+
+
+def related(lead: dict[str, Any], fact: dict[str, Any], sheet: dict[str, Any]) -> bool:
+    """Whether `fact` is about what `lead` is about: they share RELATED_WORDS content words that are not common to
+    most of the sheet's facts (the topic's own name is in every fact and relates nothing)."""
+    facts = [f for f in sheet.get("facts") or [] if isinstance(f, dict)]
+    counts: dict[str, int] = {}
+    for f in facts:
+        for w in _content_words(str(f.get("statement") or "")):
+            counts[w] = counts.get(w, 0) + 1
+    common = {w for w, n in counts.items() if n > max(2, len(facts) // 2)}
+    shared = (_content_words(lead["statement"]) & _content_words(fact["statement"])) - common
+    return len(shared) >= RELATED_WORDS
 
 
 def select(db: Any, run: dict[str, Any], sheet: dict[str, Any], fmt: Format) -> Selection | None:
@@ -268,12 +316,18 @@ def select(db: Any, run: dict[str, Any], sheet: dict[str, Any], fmt: Format) -> 
         if not spare:
             return None
         return Selection(fmt, run["run_id"], topic_id, spare[0], spare[1:2])
-    contested = [f for f in fresh if is_contested(f)]
-    for lead in contested:
-        evidence = [f for f in spare if f is not lead][:2]
+    for lead in (f for f in fresh if is_contested(f)):
+        evidence = [f for f in spare if f is not lead and not is_contested(f) and related(lead, f, sheet)][:2]
         if evidence:
             return Selection(fmt, run["run_id"], topic_id, lead, evidence)
     return None
+
+
+def skip_reason(fmt: Format) -> str:
+    if fmt.code == "F2":
+        return ("its run's fact sheet records no belief, legend or revised view (with a related spare fact as its "
+                "evidence) not yet stated on Facebook")
+    return "its run's fact sheet has no spare verified fact not yet stated on Facebook"
 
 
 # ------------------------------------------------------------------ the copy
@@ -298,18 +352,20 @@ the video's script: write fresh from the facts. The first line states the concre
 at most 110 characters and gives the fact away (never a teaser). Never write "you won't believe", "wait for it", "read
 to the end" or any clickbait. Never ask readers to comment, like, react, share, tag, follow or vote, and never end with
 "let us know" or "in the comments": at most one genuine question with no set answer, which stands on its own. Each
-sentence lists the fact ids it states; only a question, or at most one short framing line (12 words or fewer, no
-number, date or name) that states nothing, list none. Do not write a source line: it is added after your text."""
+sentence lists the fact ids it states. Only two sentences may list none: the question, built only from words of the
+facts (no name, no number, at most 20 words), and at most one framing line, which must be copied exactly from the
+allowed framing lines given. Do not write a source line: it is added after your text."""
 
 FORMAT_BRIEFS = {
     "F1": ("Format F1 \"The Detail\", {lo}-{hi} words: line 1 the claim (a specific, checkable claim from the LEAD "
            "fact); then 1-2 sentences of context (where and when) from the facts given; then the payoff (why it "
            "matters or what it changed) ONLY if a fact states it, else leave it out; optionally one genuine question."),
-    "F2": ("Format F2 \"Myth vs evidence\", {lo}-{hi} words: line 1 names the popular belief or the claim the LEAD "
-           "fact records and says the evidence differs (e.g. \"The X story is famous. The evidence points "
-           "elsewhere.\"); then what the sources show (the EVIDENCE facts); then what is still unknown, keeping every "
-           "hedge; optionally one genuine question. Never state the belief as fact. Never call a contested question "
-           "settled, proven, solved or debunked."),
+    "F2": ("Format F2 \"Myth vs evidence\", {lo}-{hi} words: line 1 says the belief, theory or earlier view the LEAD "
+           "fact records, in the LEAD fact's own terms and as a belief (\"was once thought\", \"theories proposed\"), "
+           "never as fact; claim no popular story, legend or myth the LEAD fact does not record; then what the "
+           "sources show, from the EVIDENCE facts only, without saying they contradict anything the facts do not say "
+           "they contradict; keep every hedge; optionally one genuine question. Never call a contested question "
+           "settled, proven, solved, cracked or debunked yourself."),
 }
 
 
@@ -325,7 +381,9 @@ def _fact_lines(sel: Selection) -> str:
 
 def _prompt(sel: Selection, title: str, problems: list[str] | None = None) -> str:
     brief = FORMAT_BRIEFS[sel.format.code].format(lo=sel.format.min_words, hi=sel.format.max_words)
-    out = f"Subject: {title}\n{brief}\n\n<verified_facts>\n{_fact_lines(sel)}\n</verified_facts>"
+    lines = "\n".join(f"- {line}" for line in FRAMING_LINES[sel.format.code])
+    out = (f"Subject: {title}\n{brief}\n\n<verified_facts>\n{_fact_lines(sel)}\n</verified_facts>\n\n"
+           f"Allowed framing lines (at most one, word for word, or none):\n{lines}")
     if problems:
         out += ("\n\nYour last draft was refused for these reasons; write it again without them:\n- "
                 + "\n- ".join(problems))
@@ -376,19 +434,117 @@ def words(text: str) -> int:
     return len(re.findall(r"[^\W_]+(?:['’-][^\W_]+)*", text))
 
 
-_SENTENCE = re.compile(r"[^.!?]+(?:[.!?]+[\"'”’)]*|$)")
-HEDGES = re.compile(r"\b(?:by\s+one\s+(?:estimate|account)|estimated?|about|around|roughly|nearly|approximately|up\s+to"
-                    r"|some|may|might|could|possibly|perhaps|probably|likely|thought|believed|said|claimed|reportedly"
-                    r"|according\s+to|suggests?|uncertain|unknown|debated|disputed|unclear|between)\b", re.IGNORECASE)
-SETTLED = re.compile(r"\b(?:prov(?:ed|en|es)|proof|settled|definitive(?:ly)?|conclusive(?:ly)?|debunk(?:ed|s)?|solved"
-                     r"|once\s+and\s+for\s+all|beyond\s+(?:doubt|question)|no\s+doubt|certainly|undeniabl[ey]"
-                     r"|myth\s+busted|the\s+truth\s+is|in\s+fact,?\s+it\s+was)\b", re.IGNORECASE)
+# A sentence ends at . ! ? (not a decimal point: "23.5 by 16.2" is one sentence; review T6)
+_SENTENCE = re.compile(r"(?:[^.!?]|\.(?=\d))+(?:[.!?]+[\"'”’)]*|$)")
+# What makes a disputed fact's sentence hedged (review T2): that fact's own hedge words, or a real dispute marker. A
+# plain approximator ("about", "approximately", "up to") is not a hedge: many disputed statements already carry one.
+DISPUTE_MARKERS = re.compile(
+    r"\b(?:by\s+one\s+(?:estimate|account|count|measure)|by\s+some\s+(?:estimates|accounts)|according\s+to"
+    r"|some\s+(?:sources|accounts|estimates|scholars|researchers|historians)|other\s+(?:sources|accounts|estimates)"
+    r"|sources\s+(?:differ|vary|disagree)|estimates\s+(?:differ|vary|range)|accounts\s+(?:differ|vary)"
+    r"|estimated|disputed|debated|contested|uncertain|unclear|not\s+(?:known|certain|agreed)|unknown"
+    r"|(?:is|are|was|were)\s+(?:thought|believed|said|reported|claimed)|reportedly|propos(?:ed|al|als|e)"
+    r"|range[sd]?\s+from|ranging\s+from|var(?:y|ies|ied)|though\s+other|while\s+other)\b", re.IGNORECASE)
+APPROXIMATORS = {"about", "around", "approximately", "roughly", "nearly", "almost", "some", "over", "more", "less",
+                 "least", "than", "under", "upto", "between", "estimate", "estimated", "fact", "facts"}
+SETTLED = re.compile(
+    r"\b(?:prov(?:ed|en|es)|proof|settled|settles|definitive(?:ly)?|conclusive(?:ly)?|debunk(?:ed|s)?|solved"
+    r"|once\s+and\s+for\s+all|beyond\s+(?:doubt|question)|no\s+doubt|certainly|undeniabl[ey]|myth\s+busted"
+    r"|the\s+truth\s+is|in\s+fact,?\s+it\s+was|we\s+(?:now\s+)?know|now\s+we\s+know|case\s+closed|established"
+    r"|cracked|confirmed|it\s+is\s+clear|it'?s\s+clear|clearly|the\s+answer\s+is|finally\s+(?:explained|answered)"
+    r"|refut(?:ed|es)|no\s+longer\s+a\s+mystery|mystery\s+(?:is\s+)?(?:over|solved))\b", re.IGNORECASE)
 _EMOJI = re.compile("[☀-➿\U0001F300-\U0001FAFF]")
 _LINK = re.compile(r"https?://|www\.|\b[a-z0-9-]+\.(?:com|org|net|gov|edu|io|co)\b", re.IGNORECASE)
 
 
 def _norm(text: str) -> str:
     return " ".join(_WORD.findall((text or "").lower()))
+
+
+def hedge_words(fact: dict[str, Any]) -> set[str]:
+    """A disputed fact's own hedge, as content words its statement does not have (approximators left out)."""
+    return _content_words(fact.get("hedge") or "") - _content_words(fact.get("statement") or "") - APPROXIMATORS
+
+
+def states(sentence: str, fact: dict[str, Any], sel: Selection) -> bool:
+    """Whether `sentence` states `fact` whatever it cites: two of the fact's own content words (none of the other chosen
+    facts has them), or a number only this fact gives."""
+    from . import fact_sheet
+    others = [f for f in sel.facts if f is not fact]
+    theirs = {w for f in others for w in _content_words(f"{f['statement']} {f.get('hedge') or ''}")}
+    own = _content_words(fact["statement"]) - theirs
+    numbers = set(fact_sheet.numbers_in(fact["statement"])) - {
+        n for f in others for n in fact_sheet.numbers_in(f"{f['statement']} {f.get('hedge') or ''}")}
+    return len(own & _content_words(sentence)) >= 2 or bool(numbers & set(fact_sheet.numbers_in(sentence)))
+
+
+def hedged(sentence: str, fact: dict[str, Any]) -> bool:
+    """Whether `sentence` says the disputed `fact` with its hedge: a word of the fact's own hedge, or a dispute marker
+    (review T2)."""
+    return bool(DISPUTE_MARKERS.search(sentence)) or bool(hedge_words(fact) & _content_words(sentence))
+
+
+# The one framing line a post may carry is chosen from these, word for word (lander ruling 2026-12-06, review T3):
+# free framing text could assert a claim no fact records.
+FRAMING_LINES = {
+    "F1": ("Here is what the record shows.", "Here is what the sources show."),
+    "F2": ("Here is what the record shows.", "Here is what the sources show.", "The record says otherwise.",
+           "The sources tell a different story."),
+}
+QUESTION_WORDS = 20
+# Words a question may use beyond the chosen facts' own words: how a question is asked, never what it claims.
+QUESTION_FRAME = {"what", "which", "would", "could", "should", "will", "your", "yours", "yourself", "think", "trust",
+                  "believe", "matter", "matters", "more", "most", "rather", "choose", "want", "know", "make", "does",
+                  "ever", "still", "whose", "feel", "like", "visit", "first", "today", "stand", "there", "these",
+                  "those", "this", "that", "have", "been", "being", "they", "their", "them", "were", "when", "where",
+                  "why", "how", "story", "stories", "record", "records", "sources", "evidence", "side", "find",
+                  "hardest", "harder", "easier", "surprising", "surprises", "surprise", "questions", "question",
+                  "answer", "answers", "explain", "explains", "imagine", "seeing", "people", "anyone", "someone"}
+
+
+def framing_problem(sentence: str, fmt: Format | None = None) -> str:
+    """Why an uncited statement is not an allowed framing line, or "": only FRAMING_LINES' lines, word for word."""
+    lines = FRAMING_LINES[fmt.code if fmt else "F2"]
+    return "" if _norm(sentence) in {_norm(x) for x in lines} else "not one of the allowed framing lines"
+
+
+def question_problem(sentence: str, sel: Selection) -> str:
+    """Why the uncited question cannot stand, or "" (review T3): at most QUESTION_WORDS words, no digit, figure or
+    name after its first word, and every content word taken from the chosen facts (or QUESTION_FRAME)."""
+    from . import figures
+    if words(sentence) > QUESTION_WORDS:
+        return f"over {QUESTION_WORDS} words"
+    if re.search(r"\d", sentence) or figures.parse(sentence) or _spelled(sentence):
+        return "it has a number or date"
+    tokens = re.findall(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", sentence)
+    if any(t[0].isupper() for t in tokens[1:]):
+        return "it has a name"
+    allowed = {w for f in sel.facts for w in _content_words(f"{f['statement']} {f.get('hedge') or ''}")}
+    stems = {w[:5] for w in allowed}
+    foreign = sorted(w for w in _content_words(sentence) - allowed - QUESTION_FRAME if w[:5] not in stems)
+    return f"its words {', '.join(foreign[:4])} are not in the chosen facts" if foreign else ""
+
+
+_CENTURY = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)\s+century\b|\b([a-z]+(?:-[a-z]+)?)\s+century\b", re.IGNORECASE)
+
+
+def _spelled(text: str) -> list[float]:
+    """Numbers written in words above ten (small counts like "one" or "two" read as prose), and centuries."""
+    from .script_engine import spelled_numbers
+    return [n for n in spelled_numbers(text) if n > 10] + [float(c) for c in _centuries(text)]
+
+
+def _centuries(text: str) -> list[int]:
+    from .script_engine import spelled_numbers
+    out = []
+    for m in _CENTURY.finditer(text or ""):
+        if m[1]:
+            out.append(int(m[1]))
+        else:
+            got = spelled_numbers(m[2].replace("-", " "))
+            if got:
+                out.append(int(sum(got)) if len(got) > 1 else int(got[0]))
+    return out
 
 
 def copy_problems(body: str, trace: list[dict[str, Any]] | None, sel: Selection, sheet: dict[str, Any],
@@ -420,54 +576,54 @@ def copy_problems(body: str, trace: list[dict[str, Any]] | None, sel: Selection,
     if bait:
         problems.append("engagement bait or clickbait: " + ", ".join(bait))
     chosen = {f["id"]: f for f in sel.facts}
-    supported = [x for f in sel.facts for x in fact_sheet.numbers_in(f"{f['statement']} {f.get('hedge') or ''}")]
+    signed_text = " ".join(f"{f['statement']} {f.get('hedge') or ''}" for f in sel.facts)
+    supported = fact_sheet.numbers_in(signed_text) + _spelled(signed_text)
     for number in fact_sheet.numbers_in(body):
         if not fact_sheet._number_supported(number, supported):
             problems.append(f"{number:g} is not in the chosen facts")
+    from .script_engine import spelled_numbers
+    for number in (n for n in spelled_numbers(body) if n > 10):   # numbers in words (review T4)
+        if not fact_sheet._number_supported(number, supported):
+            problems.append(f"{number:g} (in words) is not in the chosen facts")
+    years = [y for y in fact_sheet.numbers_in(signed_text) if 100 <= y <= 2100]
+    for century in _centuries(body):
+        if century not in _centuries(signed_text) and not any(int((y - 1) // 100) + 1 == century for y in years):
+            problems.append(f"the {century}th century is not in the chosen facts")
     signed = [g for f in sel.facts for t in (f["statement"], f.get("hedge") or "") for g in figures.parse(t) if t]
     problems += [f"figure: {x}" for x in figure_faults(body, signed)]
-    disputed_words = {w for f in sel.facts if f.get("disputed") for w in _content_words(f["statement"])}
+    disputed = [f for f in sel.facts if f.get("disputed")]
     for sentence in (s.group(0).strip() for s in _SENTENCE.finditer(body.replace("\n", " "))):
         if not sentence:
             continue
-        cites_disputed = disputed_words and len(_content_words(sentence) & disputed_words) >= 3
-        if cites_disputed and not HEDGES.search(sentence):
-            problems.append(f"\"{sentence}\" states a disputed fact without its hedge")
-        if (fmt.code == "F2" or cites_disputed) and SETTLED.search(sentence):
+        said = [f for f in disputed if states(sentence, f, sel)]
+        for f in said:
+            if not hedged(sentence, f):
+                problems.append(f"\"{sentence}\" states disputed {f['id']} without its hedge")
+        if (fmt.code == "F2" or said) and SETTLED.search(sentence):
             problems.append(f"\"{sentence}\" calls a contested question settled")
     if trace is not None:
         framing = [t for t in trace if not t.get("fact_ids") and not t["sentence"].endswith("?")]
         if len(framing) > FRAMING_MAX:
-            problems.append(f"{len(framing)} sentences cite no fact; at most {FRAMING_MAX} short framing lines may")
+            problems.append(f"{len(framing)} sentences cite no fact; at most {FRAMING_MAX} framing line may")
         for t in trace:
             ids = set(t.get("fact_ids") or [])
-            if not ids and not t["sentence"].endswith("?") and framing_problem(t["sentence"]):
-                problems.append(f"\"{t['sentence']}\" cites no fact ({framing_problem(t['sentence'])})")
+            if not ids and not t["sentence"].endswith("?") and framing_problem(t["sentence"], fmt):
+                problems.append(f"\"{t['sentence']}\" cites no fact ({framing_problem(t['sentence'], fmt)})")
             elif ids - set(chosen):
                 problems.append(f"\"{t['sentence']}\" cites {', '.join(sorted(ids - set(chosen)))}, not a chosen fact")
             for fid in ids & set(chosen):
                 f = chosen[fid]
-                if f.get("disputed") and not HEDGES.search(t["sentence"]):
+                if f.get("disputed") and not hedged(t["sentence"], f):
                     problems.append(f"\"{t['sentence']}\" states disputed {fid} without its hedge")
+    for sentence in (s.group(0).strip() for s in _SENTENCE.finditer(body.replace("\n", " "))):
+        if sentence.endswith("?") and question_problem(sentence, sel):   # cited or not, a question asks, never claims
+            problems.append(f"\"{sentence}\" cannot be the question ({question_problem(sentence, sel)})")
     reused = {_norm(s.group(0)) for t in run_texts(run_payload) for s in _SENTENCE.finditer(t.replace("\n", " "))}
     reused = {s for s in reused if len(s.split()) >= 6}
     for sentence in (s.group(0) for s in _SENTENCE.finditer(body.replace("\n", " "))):
         if _norm(sentence) in reused:
             problems.append(f"\"{sentence.strip()}\" repeats the run's own copy word for word")
     return list(dict.fromkeys(problems))
-
-
-def framing_problem(sentence: str) -> str:
-    """Why an uncited sentence is not a framing line, or "" (FRAMING_WORDS; no digit, figure or capitalised name)."""
-    from . import figures
-    if words(sentence) > FRAMING_WORDS:
-        return f"over {FRAMING_WORDS} words"
-    if re.search(r"\d", sentence) or figures.parse(sentence):
-        return "it has a number or date"
-    tokens = re.findall(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", sentence)
-    if any(t[0].isupper() for t in tokens[1:]):
-        return "it has a name"
-    return ""
 
 
 def fact_check(body: str, trace: list[dict[str, Any]] | None, sheet: dict[str, Any]) -> list[str]:
@@ -572,9 +728,7 @@ def make_draft(db: Any, slot: datetime, run_id: str, sheet: dict[str, Any] | Non
     sel = select(db, run, sheet, fmt) if run and sheet.get("facts") else None
     post_id = db.add_scheduled_post(run_id, KIND, detail["slot"], [], status=DRAFT if sel else SKIPPED)
     if sel is None:
-        wanted = "hedged, disputed or revision fact with spare evidence" if fmt.code == "F2" else "spare verified fact"
-        detail["reason"] = (f"its run's fact sheet has no {wanted} not yet stated on Facebook" if sheet.get("facts")
-                            else "its run's fact sheet cannot be read")
+        detail["reason"] = skip_reason(fmt) if sheet.get("facts") else "its run's fact sheet cannot be read"
         db.update_scheduled_post(post_id, SKIPPED, detail=detail)
         return get(db, post_id)
     detail["facts"] = [{k: f.get(k) for k in ("id", "statement", "hedge", "disputed", "evidence")} for f in sel.facts]
@@ -614,9 +768,11 @@ def plan_drafts(db: Any, now: datetime | None = None, say: Callable[..., Any] | 
         except Exception as e:   # noqa: BLE001 - one slot's failure never stops the daemon; tried again next pass
             log.exception("Facebook text post for %s could not be drafted.", slot.isoformat())
             if say:
+                from .control import clip_words
                 _say(say, f"⚠️ <b>Facebook text post not drafted</b> for {html.escape(post_schedule.fmt(slot))}: "
-                          f"{html.escape(str(e)[:200])}. It is tried again.", section="needs",
-                     key=f"fbtext-slot:{slot.date().isoformat()}", replace=True)
+                          f"{html.escape(clip_words(str(e), 200))}. It is tried again at the next pass; Slots shows "
+                          "the week.", section="needs", key=f"fbtext-slot:{slot.date().isoformat()}", replace=True,
+                     buttons=[[{"text": "🗓 Slots", "callback_data": "cslots:"}]])
             continue
         if post is None:
             continue
@@ -638,14 +794,26 @@ def item_key(post_id: int) -> str:
     return f"fbtext:{post_id}"
 
 
+def stays(db: Any, run_id: str) -> tuple[str, list[dict[str, str]]]:
+    """(a sentence, its Cancel buttons) for a run's booked Facebook text posts, said wherever the run's Reel is
+    cancelled or remade (review C2): a text post is its own approved post and stays booked unless you cancel it too."""
+    booked = [p for p in db.list_scheduled_posts(("pending",), run_id=run_id) if p["kind"] == KIND]
+    if not booked:
+        return "", []
+    when = ", ".join(post_schedule.fmt(t) for t in (post_schedule._parse(p["due_at"]) for p in booked) if t)
+    return (f"Its Facebook text post ({when}) stays booked: it is its own approved post. ⏹ Cancel text post "
+            "cancels it too.",
+            [{"text": "⏹ Cancel text post", "callback_data": f"cancelask:{p['id']}"} for p in booked])
+
+
 # ------------------------------------------------------------------ the card
 STATUS_WORDS = {DRAFT: "waiting for your review", SKIPPED: "skipped", "pending": "booked", "posting": "posting now",
                 "published": "posted", "unknown": "outcome unknown: check the Page", "failed": "not posted",
                 "cancelled": "cancelled", "simulated": "dry run: recorded, not sent"}
 
 
-def _block(text: str) -> str:
-    return "<blockquote>" + html.escape(text) + "</blockquote>"
+def _block(text: str, expandable: bool = False) -> str:
+    return ("<blockquote expandable>" if expandable else "<blockquote>") + html.escape(text) + "</blockquote>"
 
 
 def slot_for(db: Any, post: dict[str, Any], now: datetime | None = None) -> datetime | None:
@@ -675,10 +843,10 @@ def card(db: Any, post: dict[str, Any], note: str = "") -> tuple[str, list[list[
     if note:
         lines += ["", note]
     slot = slot_for(db, post) if status == DRAFT else post_schedule.booking_time(post.get("due_at"))
-    lines.append(f"🗓 Slot: {html.escape(post_schedule.fmt(slot)) if slot else 'no free slot ahead'}"
+    lines.append(f"🗓 <b>Slot:</b> {html.escape(post_schedule.fmt(slot)) if slot else 'no free slot ahead'}"
                  + (f" · {STATUS_WORDS.get(status, status)}" if status != DRAFT else ""))
     if d.get("text"):
-        lines += ["", "<b>The post, word for word</b>", _block(d["text"]),
+        lines += ["", "<b>The post, word for word</b>", _block(d["text"], expandable=True),
                   f"{words(body_of(d['text']))} words ({fmt.min_words}-{fmt.max_words}) · bait check passed · "
                   "fact checks passed"]
     for f in d.get("facts") or []:
@@ -701,6 +869,11 @@ def card(db: Any, post: dict[str, Any], note: str = "") -> tuple[str, list[list[
         rows.append([button("✏️ Edit text", f"fbtedit:{pid}"), button("⏭ Skip", f"fbtskip:{pid}")])
     elif status == SKIPPED and d.get("text") and d.get("skipped_by") == "operator" and slot_for(db, post):
         rows.append([button("↩️ Undo skip", f"fbtundo:{pid}")])
+    elif status == "pending":   # an approved post can still be withdrawn before its slot (review C1)
+        rows.append([button("⏹ Cancel text post", f"cancelask:{pid}")])
+    elif status == "unknown":   # its upload never answered: you say whether it is on the Page (review C4)
+        lines += ["", "Its upload never answered. Check the Facebook Page, then say whether it is there."]
+        rows.append([button("✅ It posted", f"fbtok:{pid}"), button("🔁 It didn't post", f"fbtno:{pid}")])
     return "\n".join(lines), rows
 
 
@@ -750,7 +923,17 @@ def consume(db: Any, post_id: int, token: str) -> tuple[str | None, dict[str, An
 
 
 # ------------------------------------------------------------------ the operator's actions
-COMMANDS = ("fbt", "fbtask", "fbtgo", "fbtedit", "fbtskip", "fbtundo", "fbtextset")
+COMMANDS = ("fbt", "fbtask", "fbtgo", "fbtedit", "fbtskip", "fbtundo", "fbtextset", "fbtok", "fbtno")
+
+
+def reopen_item(db: Any, post: dict[str, Any]) -> None:
+    """Puts the draft's Needs-you item back (review C3: drafts are listed nowhere else)."""
+    from . import notifications
+    from .notifications import actions_from
+    text, rows = card(db, post)
+    notifications.post(db, notifications.NEEDS, item_key(post["id"]), "📝 Facebook text post to review",
+                       html.escape(db.run_label(post["run_id"])), actions=actions_from(rows), run=post["run_id"],
+                       replace=True)
 
 
 def _back(db: Any, post: dict[str, Any] | None) -> list[list[dict[str, str]]]:
@@ -832,8 +1015,12 @@ def handle(db: Any, command: str, args: str, dry_run: bool | None = None) -> tup
                                              "ahead, can be brought back.")
             return text, rows + _back(db, post)
         detail = {k: v for k, v in post["detail"].items() if k not in ("skipped_by", "reason")}
-        db.update_scheduled_post(pid, DRAFT, detail=detail, expect=SKIPPED)
+        if not db.update_scheduled_post(pid, DRAFT, detail=detail, expect=SKIPPED):
+            fresh = get(db, pid) or post
+            text, rows = card(db, fresh, note="Nothing changed: it was decided meanwhile.")
+            return text, rows + _back(db, fresh)
         fresh = get(db, pid)
+        reopen_item(db, fresh)
         text, rows = card(db, fresh, note="↩️ Back for your review.")
         return text, rows + _back(db, fresh)
     if command == "fbtedit":
@@ -847,7 +1034,32 @@ def handle(db: Any, command: str, args: str, dry_run: bool | None = None) -> tup
                 [[button("← Back to the post", f"fbt:{pid}")], [HOME]])
     if command == "fbtextset":
         return set_text(db, post, rev, rest)
+    if command in ("fbtok", "fbtno"):
+        return reconcile(db, post, posted=command == "fbtok")
     return "📝 Unknown text post action.", _back(db, post)
+
+
+def reconcile(db: Any, post: dict[str, Any], posted: bool) -> tuple[str, list]:
+    """The operator's answer for a text post whose upload never answered (review C4): it posted (published, its facts
+    and caption held for good) or it did not (failed, its facts free again). Once only: a second tap changes nothing."""
+    if post["status"] != "unknown":
+        state = STATUS_WORDS.get(post["status"], post["status"])
+        text, rows = card(db, post, note=f"Nothing changed: this text post is {state}.")
+        return text, rows + _back(db, post)
+    detail = dict(post["detail"], confirmed_by="operator", confirmed_at=datetime.now(UTC).isoformat())
+    if not db.update_scheduled_post(post["id"], "published" if posted else "failed", detail=detail, expect="unknown"):
+        fresh = get(db, post["id"]) or post
+        text, rows = card(db, fresh, note="Nothing changed: it was settled meanwhile.")
+        return text, rows + _back(db, fresh)
+    if posted:
+        from .content_ledger import record
+        record(db, ledger_plan(_selection(detail), detail["text"], f"fbtext:{post['id']}"), "published")
+    from . import notifications
+    notifications.close_key(db, f"post-failed:{post['id']}")
+    fresh = get(db, post["id"])
+    text, rows = card(db, fresh, note="✅ Recorded as posted." if posted else "Recorded as not posted; its facts "
+                                                                            "are free for another post.")
+    return text, rows + _back(db, fresh)
 
 
 def open_edit(db: Any, reply: dict[str, Any] | None = None) -> str | None:
@@ -902,11 +1114,17 @@ def set_text(db: Any, post: dict[str, Any], rev: str, new_body: str) -> tuple[st
 
 
 # ------------------------------------------------------------------ posting
+def idempotency_key(post: dict[str, Any]) -> str:
+    """fbtext-<id>-r<revision>-<sha8 of the text>: a database reset that reuses row ids never reuses a key (C5)."""
+    d = post["detail"]
+    return f"fbtext-{post['id']}-r{d.get('revision') or 1}-{text_sha(d.get('text') or '')[:8]}"
+
+
 def publish(db: Any, publisher: Any, post: dict[str, Any], dry_run: bool) -> dict[str, Any]:
     """Posts a booked text post (its slot has come) through `publisher` (MetaPublisher.publish_text) and records the
     receipt and, once published, the content ledger. Returns the publisher's result."""
     d = post["detail"]
-    key = f"fbtext-{post['id']}-r{d.get('revision') or 1}"
+    key = idempotency_key(post)
     res = publisher.publish_text(post["run_id"], d.get("topic_id") or "", d["text"], key, dry_run=dry_run)
     if res.get("status") == "published":
         from .content_ledger import record

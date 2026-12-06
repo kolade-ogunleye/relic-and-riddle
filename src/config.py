@@ -523,7 +523,8 @@ CAROUSEL_MAX_AGE_DAYS = float(os.getenv("CAROUSEL_MAX_AGE_DAYS", "7"))
 # FB_TEXT_POSTS on drafts one text post per slot from the run whose Reel posts the day before, for your review (one
 # writer call and the two fact-check calls per draft). FB_TEXT_POST_DAYS names each slot's weekday and format (F1 "The
 # Detail", F2 "Myth vs evidence"), at FB_TEXT_POST_TIME (POST_TIMEZONE). A day that is also a CAROUSEL_DAYS day is not
-# used: Facebook gets at most one non-Reel feed post a day.
+# used: Facebook gets at most one non-Reel feed post a day. A post you already approved still posts if FB_TEXT_POSTS is
+# turned off later: ⏹ Cancel text post on its card withdraws it.
 FB_TEXT_POSTS = os.getenv("FB_TEXT_POSTS", "false").lower() in ("true", "1", "yes")
 FB_TEXT_POST_DAYS = [d.strip().lower() for d in os.getenv("FB_TEXT_POST_DAYS", "mon:F1,fri:F2").split(",") if d.strip()]
 FB_TEXT_POST_TIME = os.getenv("FB_TEXT_POST_TIME", "09:00")

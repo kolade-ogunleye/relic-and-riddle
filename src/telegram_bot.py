@@ -99,10 +99,10 @@ REGEN_DETAIL_SECONDS = 90
 OFFLINE_TAP = "This tap came in with the backlog from while the bot was offline: tap it again if you still want it"
 UPDATES_PER_BATCH = 100   # getUpdates' default (and largest) batch: a full one means more are waiting
 CALLBACK_ANSWER_SECONDS = 8.0   # a tap's answer is retried this long (Telegram drops an unanswered query after ~15 s)
-STOP_CONFIRM_SECONDS = 300
+STOP_CONFIRM_SECONDS = 300  # the progress panel's Cancel run confirmation stands this long (UI-01c)
 # A review whose delivery failed (the "Review not delivered" Needs-you item with Resend is open): no wait follows a card
 # that is not in the chat, so there is no reminder and no "timed out" for it (QF-191/192 round 2, lander F4)
-UNDELIVERED = "undelivered"  # the progress panel's Cancel run confirmation stands this long (UI-01c)
+UNDELIVERED = "undelivered"
 REAP_GRACE_SECONDS = 30     # a run that has just ended is left to its own process's finisher this long (UI-01c)
 INTERRUPTED_ERROR = "Interrupted: the process making it ended (crash or stop) before it finished."
 # Replies that replace the card they came from (text only).

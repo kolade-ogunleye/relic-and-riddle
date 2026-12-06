@@ -476,7 +476,7 @@ def _coordinator_stub(db, alerts):
     import main
     fake = SimpleNamespace(db=db, _alert=lambda text, **kw: alerts.append((text, kw)),
                            _ledger_platforms=lambda: ["facebook", "instagram"])
-    for name in ("_ledger_gate", "_ledger_check", "_ledger_error"):
+    for name in ("_ledger_gate", "_ledger_check", "_ledger_error", "_episode_action"):
         setattr(fake, name, getattr(main.PipelineCoordinator, name).__get__(fake))
     return fake
 
@@ -498,6 +498,8 @@ def test_the_gate_fails_open_on_an_internal_error_with_one_notice(db, tmp_path, 
     needs = [t for t, kw in alerts if kw.get("key") == "ledger-error:r1"]
     assert needs and "Repeat check skipped" in needs[0] and "goes on without it" in needs[0]
     assert all(kw.get("replace") for t, kw in alerts)             # one item per run, replaced, never piled up
+    assert all(kw.get("actions") == [{"text": "🗓️ Posting", "callback_data": f"cpost:{db.run_key('r1')}"}]
+               for t, kw in alerts)                               # what can be done: its Posting page
 
 
 def test_a_real_refusal_still_holds_and_reads_once(db, tmp_path):

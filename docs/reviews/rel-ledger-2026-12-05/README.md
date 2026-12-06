@@ -122,3 +122,16 @@ publisher recording the caption as sent.
   with failed or timed-out runs; the last 2 with a simulated run, released since round 2). A version is refused only
   by a run that was published (in production a published topic is not re-run) or by another live, unsuperseded
   booking of the same content, which is a real duplicate.
+
+## Round 3 (independent review F1-F4, lander ruling on errors)
+
+- F1: a run's carousel and Stories captions are its own Reel's family and are never refused as a repeat of it (dev
+  damascus pair: 0.67 Reel vs carousel). A separate request of the same kind (a TikTok cross-post) still is.
+- F2: the ledger is a duplicate-content gate, not a truth or rights gate. On an internal error the post goes on
+  unchecked and one Needs-you notice per run names the error (with its Posting page); an unreadable row is skipped.
+- F3: the refusal reads once ("Not posted:" comes from the blocked reply), names platforms as the operator sees them,
+  carries one date, and says what works: Make a new version for a caption; for a photo, the date it can be shown
+  again, or cancelling the other booking.
+- F4: `check` with 10 photos and 2 captions against 40,000 ledger rows (20,000 captions, 20,000 photos): 1.8 s
+  (the review measured 14 s before the hashes and shingles were computed once per check). A backfill run that raised
+  is tried again at the next start.

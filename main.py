@@ -5638,7 +5638,8 @@ class PipelineCoordinator:
             _notice(self, f"⚠️ <b>Repeat check skipped</b> for {html.escape(self.db.run_label(run_id))}: the check "
                           f"for a repeated caption or photo could not run ({html.escape(_error_words(exc))}), so its "
                           f"{what} goes on without it. Nothing else changes.",
-                    section="needs", key=f"ledger-error:{run_id}", run=run_id, replace=True)
+                    section="needs", key=f"ledger-error:{run_id}", run=run_id, replace=True,
+                    actions=self._episode_action(run_id))
         except Exception:   # noqa: BLE001 - the notice is best effort; the post goes on
             log.exception("Content ledger: the notice about %s could not be sent.", run_id)
 

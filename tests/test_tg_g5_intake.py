@@ -357,3 +357,50 @@ def test_qf178_a_restart_says_taps_an_earlier_process_left_unfinished_and_never_
     assert len(item) == 1 and "Approve" in item[0]["body"] and "not run again" in item[0]["body"]
     deliver(bot, fake)                                                   # said once a process
     assert len([i for i in notes.open_items(db) if i["dedupe_key"] == "taps-interrupted"]) == 1
+
+
+# ------------------------------------------------------------------------------------------------ QF-189
+
+def test_qf189_the_outage_policy_holds_across_a_backlog_of_more_than_200_updates(db, monkeypatch):
+    bot, fake = make_bot(db, monkeypatch)
+    db.set_setting(bot.LAST_POLL_KEY, str(time.time() - 3600))      # down for an hour
+    dispatched = []
+    monkeypatch.setattr(bot, "_process_update", lambda update, handler: dispatched.append(
+        (update.get("callback_query") or {}).get("data")))
+    old = [tap("qrender:01_topic" if i % 2 else "postnow:1", 101) for i in range(205)]
+    fake.inbox += [old[:100], old[100:200], old[200:]]
+    for _ in range(3):
+        bot.poll_once(timeout=0)
+    offline = "Made while the bot was offline: tap it again if you still want it"
+    assert dispatched == [] and fake.answers() == [offline] * 205
+    assert [d["callback_query_id"] for m, d in fake.calls if m == "answerCallbackQuery"][100] == old[100][
+        "callback_query"]["id"]                                         # the 101st, a posting tap, refused too
+    fresh = tap("postnow:1", 101)
+    deliver(bot, fake, fresh)                                            # the backlog is drained: taps work again
+    assert dispatched == ["postnow:1"]
+
+
+def test_qf189_a_short_batch_ends_the_policy_and_an_admission_failure_keeps_it(db, monkeypatch):
+    import sqlite3
+
+    from src import telegram_state as ts
+    bot, fake = make_bot(db, monkeypatch)
+    db.set_setting(bot.LAST_POLL_KEY, str(time.time() - 3600))
+    dispatched = []
+    monkeypatch.setattr(bot, "_process_update", lambda update, handler: dispatched.append(
+        (update.get("callback_query") or {}).get("data")))
+    first, second = tap("postnow:1", 101), tap("postnow:2", 101)
+    real, failures = ts.admit, [second["update_id"]]
+
+    def admit(db_, bot_id, update_id, *a):
+        if update_id in failures:   # the second update's first admission fails
+            failures.remove(update_id)
+            raise sqlite3.OperationalError("database is locked")
+        return real(db_, bot_id, update_id, *a)
+    monkeypatch.setattr(ts, "admit", admit)
+    fake.inbox += [[first, second], [second]]                           # a short batch, cut by the failure
+    bot.poll_once(timeout=0)
+    bot.poll_once(timeout=0)                                             # the rest fetched again: still the outage
+    assert dispatched == [] and len(fake.answers()) == 2
+    deliver(bot, fake, tap("postnow:3", 101))
+    assert dispatched == ["postnow:3"]

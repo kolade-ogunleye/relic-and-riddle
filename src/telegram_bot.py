@@ -91,6 +91,7 @@ REASON_CARD_MINUTES = 30
 # before deciding what to keep (production 2026-10-26: the words came 20 s after the tap, 7 s after the run
 # began, and the script was kept unread). At least 10 s after the reason is seen.
 REGEN_DETAIL_SECONDS = 90
+UPDATES_PER_BATCH = 100   # getUpdates' default (and largest) batch: a full one means more are waiting
 CALLBACK_ANSWER_SECONDS = 8.0   # a tap's answer is retried this long (Telegram drops an unanswered query after ~15 s)
 STOP_CONFIRM_SECONDS = 300  # the progress panel's Cancel run confirmation stands this long (UI-01c)
 REAP_GRACE_SECONDS = 30     # a run that has just ended is left to its own process's finisher this long (UI-01c)
@@ -6086,7 +6087,12 @@ class TelegramApprovalBot:
         if not getattr(self, "_inbox_checked", False):   # once a process: taps an earlier process never finished
             self._inbox_checked = True
             self._say_interrupted_taps()
-        offline = self._offline_gap()  # taps queued while the bot was down: decisions and screens only
+        # Taps queued while the bot was down: decisions and screens only. One outage's backlog can take several
+        # batches (Telegram hands out at most UPDATES_PER_BATCH at a time), so the policy holds until a batch comes
+        # back short: the 101st old posting tap reached ordinary dispatch when only the first batch was checked
+        # (QF-189).
+        offline = self._offline_gap() or getattr(self, "_draining", False)
+        self._draining = offline and len(updates) >= UPDATES_PER_BATCH
         for update in updates:
             settled, outcome, handed = None, "done", False   # one not handed to queued work is settled below
             try:
@@ -6097,6 +6103,7 @@ class TelegramApprovalBot:
                 except Exception as exc:  # noqa: BLE001 - not admitted: it and what follows come again (QF-178)
                     log.error("Telegram update %s not admitted (%s); it is fetched again.", update.get("update_id"),
                               _MASKER.mask(str(exc)))
+                    self._draining = self._draining or offline   # they come again under the same outage policy
                     break   # the offset stays at this update: Telegram hands it, and the rest, out again
                 self._offset = max(self._offset or 0, update["update_id"] + 1)
                 if not fresh:

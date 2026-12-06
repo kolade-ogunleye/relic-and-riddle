@@ -74,7 +74,7 @@ def test_history_does_not_call_a_held_run_approved(db, tmp_path, monkeypatch):
     lines = text.split("\n")
     assert lines[0] == "📚 <b>Review history</b> · 0 blocked · 2 held · 2 approved"
     heading = "⛔ <b>Held by the release gate</b> · finished, not posted: its own checks failed"
-    approved = "✅ <b>Approved</b> · passed, with its self-audit"
+    approved = "✅ <b>Approved</b> · passed, with its card checks"
     assert heading in lines and approved in lines
     held_part = lines[lines.index(heading):lines.index(approved)]
     approved_part = lines[lines.index(approved):]
@@ -82,7 +82,7 @@ def test_history_does_not_call_a_held_run_approved(db, tmp_path, monkeypatch):
         label = db.run_label(run_id).replace('"', "&quot;")
         assert any(label in ln for ln in held_part) and not any(label in ln for ln in approved_part), run_id
     assert held_part.count(f"    <i>release gate: {GATE}</i>") == 2
-    assert "self-audit clean" not in "\n".join(held_part)
+    assert "card checks" not in "\n".join(held_part)
     assert sum(ln.startswith(("1.", "2.", "3.", "4.")) for ln in approved_part) == 2
     assert _callbacks(buttons)[:2] == [f"chist:{db.run_key(held)}", f"chist:{db.run_key(appr)}"]
     # the details page keeps its gate line, and offers nothing

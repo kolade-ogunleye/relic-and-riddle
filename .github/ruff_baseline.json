@@ -295,7 +295,7 @@
   },
   "src/card_ledger.py": {
    "E501": 3,
-   "UP006": 8,
+   "UP006": 6,
    "UP017": 1,
    "UP035": 3,
    "UP045": 4
@@ -332,7 +332,7 @@
    "B007": 1,
    "B905": 1,
    "E402": 5,
-   "E501": 170,
+   "E501": 168,
    "E731": 3,
    "E741": 1,
    "F401": 1,
@@ -523,7 +523,7 @@
    "UP006": 43,
    "UP017": 5,
    "UP035": 3,
-   "UP045": 13
+   "UP045": 11
   },
   "src/layout_repost.py": {
    "E501": 5
@@ -1736,9 +1736,6 @@
   },
   "tests/test_progress_notes.py": {
    "E501": 4
-  },
-  "tests/test_provider_status_and_health.py": {
-   "E501": 1
   },
   "tests/test_public_commands.py": {
    "E501": 4,

@@ -175,6 +175,22 @@ SUPERSEDED_FILE = "findings_superseded.json"
 
 
 # ------------------------------------------------------------------ storage
+SELF_AUDIT = "self_audit"   # the source of the card checks' findings (src/card_ledger.py)
+_schema_ready: set[str] = set()   # databases whose additive columns this process has checked (QF-208)
+
+
+def _add_column(conn, table: str, column: str, decl: str) -> None:
+    """An additive column, idempotent: another process adding it at the same moment is not an error."""
+    import sqlite3
+    if column in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+        return
+    try:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+    except sqlite3.OperationalError as e:
+        if "duplicate column" not in str(e).lower():
+            raise
+
+
 def ensure_schema(db) -> None:
     with db._conn() as conn:
         conn.execute("""CREATE TABLE IF NOT EXISTS findings (
@@ -190,6 +206,23 @@ def ensure_schema(db) -> None:
         conn.execute("""CREATE TABLE IF NOT EXISTS audit_runs (
             run_id TEXT NOT NULL, attempt INTEGER NOT NULL, started_at TEXT, finalized_at TEXT, outcome TEXT,
             late_at TEXT, PRIMARY KEY (run_id, attempt))""")
+        key = str(getattr(db, "db_path", id(db)))
+        if key in _schema_ready:
+            return
+        # QF-208: what each attempt's card checks covered, stored when it was finalized (the dashboard and History read
+        # this, never the run's files again): the rules' version, checked / no_cards / unavailable, the cards read,
+        # each rule's coverage and the findings it filed. Old databases gain the columns; old rows stay NULL
+        # ("not recorded", never "clean").
+        for column, decl in (("rule_version", "TEXT"), ("audit_status", "TEXT"), ("cards", "INTEGER"),
+                             ("coverage_json", "TEXT"), ("audit_findings", "INTEGER"), ("audit_error", "TEXT")):
+            _add_column(conn, "audit_runs", column, decl)
+        # One observation per key: two processes filing the same finding at once add one row (the unique index), and
+        # a card check files one finding per rule per attempt. Rows filed before the key are NULL (never conflict).
+        _add_column(conn, "findings", "attempt", "INTEGER")
+        _add_column(conn, "findings", "obs_key", "TEXT")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS findings_obs ON findings (obs_key)")
+        conn.execute("CREATE INDEX IF NOT EXISTS findings_run ON findings (run_id, source)")
+    _schema_ready.add(key)
 
 
 def _now() -> str:
@@ -251,15 +284,22 @@ def current_attempt(db, run_id: str) -> int:
     return int(row[0]) if row and row[0] else 1
 
 
-def _finalize_attempt(db, run_id: str, outcome: str | None) -> int:
-    """Marks the run's latest attempt finalized (the first time, with how it ended) or finalized late (a later
-    collection of the same attempt: a review settled after the run's own end). Returns the attempt."""
+def _finalize_attempt(db, run_id: str, outcome: str | None, attempt: int, assessment: dict[str, Any]) -> int:
+    """Marks the run's attempt finalized (the first time, with how it ended) or finalized late (a later collection
+    of the same attempt: a review settled after the run's own end), with its card checks' assessment as it stands
+    now (QF-208). Returns the attempt."""
     global _active_run
-    attempt = current_attempt(db, run_id)
     now = _now()
     with db._conn() as conn:
+        filed = conn.execute("SELECT COUNT(*) FROM findings WHERE run_id = ? AND source = ? AND attempt = ? "
+                             f"AND klass NOT LIKE '{RETIRED}%'", (run_id, SELF_AUDIT, attempt)).fetchone()[0]
         conn.execute("INSERT OR IGNORE INTO audit_runs (run_id, attempt, started_at) VALUES (?, ?, NULL)",
                      (run_id, attempt))
+        conn.execute("UPDATE audit_runs SET rule_version = ?, audit_status = ?, cards = ?, coverage_json = ?, "
+                     "audit_findings = ?, audit_error = ? WHERE run_id = ? AND attempt = ?",
+                     (assessment.get("rule_version"), assessment.get("status"), assessment.get("cards"),
+                      json.dumps(assessment.get("rules") or {}), filed, assessment.get("error") or None,
+                      run_id, attempt))
         row = conn.execute("SELECT finalized_at FROM audit_runs WHERE run_id = ? AND attempt = ?",
                            (run_id, attempt)).fetchone()
         if row["finalized_at"]:
@@ -277,20 +317,29 @@ def note_problems(problems: List[str], source: str, area: str = "script") -> Non
         note(classify(p, area), p, source)
 
 
-def record(db, klass: str, detail: str, source: str, run_id: Optional[str] = None, topic_id: Optional[str] = None) -> bool:
+def record(db, klass: str, detail: str, source: str, run_id: str | None = None, topic_id: str | None = None,
+           attempt: int | None = None) -> bool:
     """Files one finding; the same (run, class, detail) again is not a second occurrence (one run's video
-    check said the same face-blur sentence twice and counted 2: dev, ledger audit 2026-10-28). Findings
-    without a run (reports) are always filed. Returns whether a row was added."""
+    check said the same face-blur sentence twice and counted 2: dev, ledger audit 2026-10-28). A card check's
+    finding is one per rule per attempt (QF-208: a late collection that measured the run again is the same
+    observation). Two filers at once add one row (the observation key's unique index). Findings without a run
+    (reports) are always filed. Returns whether a row was added."""
+    import hashlib
     ensure_schema(db)
     detail = str(detail)[:500]
+    key = None
+    if run_id is not None:
+        key = (f"{run_id}\x1f{attempt}\x1f{klass}" if source == SELF_AUDIT and attempt else
+               f"{run_id}\x1f{klass}\x1f" + hashlib.sha1(detail.encode("utf-8")).hexdigest())
     with db._conn() as conn:
         if run_id is not None and conn.execute(
-                "SELECT 1 FROM findings WHERE run_id = ? AND klass = ? AND detail = ? LIMIT 1",
-                (run_id, klass, detail)).fetchone():
+                "SELECT 1 FROM findings WHERE (run_id = ? AND klass = ? AND detail = ?) OR obs_key = ? LIMIT 1",
+                (run_id, klass, detail, key)).fetchone():
             return False
-        conn.execute("INSERT INTO findings (run_id, topic_id, source, klass, detail, created_at) VALUES (?,?,?,?,?,?)",
-                     (run_id, topic_id, source, klass, detail, _now()))
-    return True
+        cur = conn.execute("INSERT OR IGNORE INTO findings (run_id, topic_id, source, klass, detail, created_at, attempt, "
+                           "obs_key) VALUES (?,?,?,?,?,?,?,?)",
+                           (run_id, topic_id, source, klass, detail, _now(), attempt, key))
+    return cur.rowcount == 1
 
 
 def collect_run(db, run_id: str, run_dir: Path | None, payload: dict[str, Any] | None = None,
@@ -306,6 +355,7 @@ def collect_run(db, run_id: str, run_dir: Path | None, payload: dict[str, Any] |
         closed = [n for n in _superseded if n.get("run") == run_id]
         _superseded[:] = [n for n in _superseded if n.get("run") != run_id]
     filed = sum(record(db, it["klass"], it["detail"], it["source"]) for it in unbound)
+    attempt = current_attempt(db, run_id)
     if closed and run_dir:   # F6a: what a later plan replaced, on the run's record, not in the ledger
         try:
             (Path(run_dir) / SUPERSEDED_FILE).write_text(json.dumps(closed, indent=1, ensure_ascii=False),
@@ -348,18 +398,90 @@ def collect_run(db, run_id: str, run_dir: Path | None, payload: dict[str, Any] |
     if rounds > 2:  # each round is a minute or more; what sent the drafts back is what to fix
         reasons = " | ".join(_clip(r, 120) for r in payload.get("script_round_reasons") or [])
         items.append({"klass": "script.rounds", "detail": f"{rounds} drafts: {reasons}", "source": "script"})
-    if run_dir:  # every card this run sent, checked against its records (src/card_ledger.py)
-        from . import card_ledger
-        try:
-            for klass, detail in card_ledger.audit(Path(run_dir)):
-                items.append({"klass": klass, "detail": detail, "source": "self_audit"})
-        except Exception as e:  # the audit never costs the run its other findings
-            log.warning("Self-audit of %s failed: %s", run_id, e)
+    # Every card this run sent, checked against its records (src/card_ledger.py); the assessment is stored with the
+    # attempt (QF-208), so a missing ledger or a failed check is never read later as a clean run.
+    from . import card_ledger
+    assessment = card_ledger.assess(Path(run_dir) if run_dir else None)
+    if assessment["status"] == card_ledger.UNAVAILABLE:
+        log.warning("Self-audit of %s unavailable: %s", run_id, assessment["error"])
+    items += [{"klass": klass, "detail": detail, "source": SELF_AUDIT} for klass, detail in assessment["findings"]]
     if error:
         items.append({"klass": classify_failure(error), "detail": error, "source": "run"})
-    filed += sum(record(db, it["klass"], it["detail"], it["source"], run_id=run_id, topic_id=topic_id) for it in items)
-    _finalize_attempt(db, run_id, outcome or ("failed" if error else None))
+    filed += sum(record(db, it["klass"], it["detail"], it["source"], run_id=run_id, topic_id=topic_id,
+                        attempt=attempt if it["source"] == SELF_AUDIT else None) for it in items)
+    _finalize_attempt(db, run_id, outcome or ("failed" if error else None), attempt, assessment)
     return filed
+
+
+# ------------------------------------------------------------------ stored audit (QF-208)
+# What a run's card checks say, read from what was stored when its attempt was finalized (never by checking the run's
+# files again, which change after the run). Five states, each said as itself: not recorded, no card evidence,
+# unavailable, checked with no finding, checked with findings.
+NOT_RECORDED, CLEAN, FOUND = "not_recorded", "clean", "found"
+
+
+def audit_assessment(db, run_id: str) -> dict[str, Any]:
+    """The run's latest finalized attempt's card checks: {"state": not_recorded | no_cards | unavailable | clean |
+    found, "findings" (current, retired ones left out), "attempt", "rule_version", "cards", "rules", "error"}."""
+    out: dict[str, Any] = {"state": NOT_RECORDED, "findings": 0, "attempt": None, "rule_version": None, "cards": 0,
+                           "rules": {}, "error": ""}
+    try:
+        ensure_schema(db)
+        with db._conn() as conn:
+            row = conn.execute("SELECT * FROM audit_runs WHERE run_id = ? AND finalized_at IS NOT NULL "
+                               "AND audit_status IS NOT NULL ORDER BY attempt DESC LIMIT 1", (run_id,)).fetchone()
+            if row is None:
+                return out
+            found = conn.execute(f"SELECT COUNT(*) FROM findings WHERE run_id = ? AND source = ? AND attempt = ? "
+                                 f"AND klass NOT LIKE '{RETIRED}%'", (run_id, SELF_AUDIT, row["attempt"])).fetchone()[0]
+    except Exception as e:  # noqa: BLE001 - a read that fails is said as unavailable, never as clean
+        return {**out, "state": "unavailable", "error": f"{type(e).__name__}: {e}"[:200]}
+    from .card_ledger import CHECKED
+    state = row["audit_status"] if row["audit_status"] != CHECKED else (FOUND if found else CLEAN)
+    try:
+        rules = json.loads(row["coverage_json"] or "{}")
+    except ValueError:
+        rules = {}
+    return {**out, "state": state, "findings": found, "attempt": row["attempt"], "rule_version": row["rule_version"],
+            "cards": row["cards"] or 0, "rules": rules, "error": row["audit_error"] or ""}
+
+
+def assessment_text(a: dict[str, Any]) -> str:
+    """One assessment in words, the same on every screen."""
+    state = a.get("state")
+    if state == FOUND:
+        return f"card checks: {a['findings']} finding{'s' if a['findings'] != 1 else ''}"
+    if state == CLEAN:
+        skipped = sum(1 for v in (a.get("rules") or {}).values() if str(v).startswith("skipped"))
+        return (f"card checks: 0 findings ({a.get('cards', 0)} cards"
+                + (f", {skipped} rule(s) skipped" if skipped else "") + ")")
+    if state == "no_cards":
+        return "card checks: no card evidence"
+    if state == "unavailable":
+        return "card checks unavailable"
+    return "card checks: not recorded"
+
+
+def audit_totals(db, run_ids: list[str], since: str) -> dict[str, Any] | None:
+    """The card checks over `run_ids` (the window's runs), from the stored records: {"findings" (filed since `since`,
+    retired ones left out), "checked", "no_cards", "unavailable", "not_recorded", "latest" (the newest run with a
+    current finding)}. None when the records cannot be read (said as unavailable, never as clean)."""
+    try:
+        ensure_schema(db)
+        states = {rid: audit_assessment(db, rid)["state"] for rid in run_ids}
+        with db._conn() as conn:
+            rows = conn.execute(f"SELECT run_id, COUNT(*) AS n, MAX(id) AS last FROM findings WHERE source = ? AND "
+                                f"created_at >= ? AND klass NOT LIKE '{RETIRED}%' GROUP BY run_id ORDER BY last DESC",
+                                (SELF_AUDIT, since)).fetchall()
+    except Exception as e:  # noqa: BLE001
+        log.warning("Card-check totals unavailable: %s", e)
+        return None
+    return {"findings": sum(r["n"] for r in rows),
+            "checked": sum(1 for s in states.values() if s in (CLEAN, FOUND)),
+            "no_cards": sum(1 for s in states.values() if s == "no_cards"),
+            "unavailable": sum(1 for s in states.values() if s == "unavailable"),
+            "not_recorded": sum(1 for s in states.values() if s == NOT_RECORDED),
+            "latest": rows[0]["run_id"] if rows else None}
 
 
 def _beats_still_reported(qa, payload: Dict[str, Any]) -> Optional[set]:

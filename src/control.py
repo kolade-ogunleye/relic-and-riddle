@@ -759,20 +759,41 @@ def health_line(db: PipelineDatabase, days: int = 7) -> str:
         unreadable += damaged
         if seconds is not None:
             lengths.append(seconds / 60)
-    try:
-        improve.ensure_schema(db)
-        with db._conn() as conn:
-            audit = conn.execute("SELECT COUNT(*) FROM findings WHERE source = 'self_audit' AND created_at >= ?",
-                                 (since,)).fetchone()[0]
-    except Exception:
-        audit = 0
     text = f"🩺 Last {days} days · {len(runs)} run(s) · {reached} reached review · {failed} failed"
     if lengths:
         text += f" · median {statistics.median(lengths):.0f} min"
     if unreadable:
         text += f" · Timing data unreadable in {unreadable} run{'s' if unreadable != 1 else ''}"
-    text += f" · self-audit: {audit} finding(s)" if audit else " · self-audit clean"
-    return text
+    ended = [r["run_id"] for r in runs if r.get("status") not in ("producing", "queued")]
+    return text + " · " + card_checks_line(improve.audit_totals(db, ended, since))
+
+
+def card_checks_line(totals: dict[str, Any] | None) -> str:
+    """QF-208: the window's card checks from their stored records, each state said as itself: findings filed,
+    runs checked, runs with no card evidence, checks unavailable, runs ended before checks were recorded. Never
+    "clean" for missing or unreadable evidence."""
+    if totals is None:
+        return "card checks unavailable"
+    n, checked = totals["findings"], totals["checked"]
+    if n:
+        parts = [f"card checks: {n} finding{'s' if n != 1 else ''} filed"]
+        if checked:
+            parts.append(f"{checked} run{'s' if checked != 1 else ''} checked")
+    elif checked:
+        parts = [f"card checks: 0 findings in {checked} checked run{'s' if checked != 1 else ''}"]
+    else:   # nothing checked: the first state there is, never "clean"
+        parts = ["card checks"]
+    if totals["unavailable"]:
+        parts.append(f"unavailable in {totals['unavailable']}")
+    if totals["no_cards"]:
+        parts.append(f"{totals['no_cards']} without cards")
+    if totals["not_recorded"]:
+        parts.append(f"{totals['not_recorded']} not recorded")
+    if parts == ["card checks"]:
+        return "card checks: no runs ended"
+    if len(parts) == 1:
+        return parts[0]
+    return parts[0] + (": " if parts[0] == "card checks" else " · ") + " · ".join(parts[1:])
 
 
 _READY_CACHE: Dict[str, Tuple[float, bool]] = {}  # credits.json path -> (mtime, ready)
@@ -1069,12 +1090,11 @@ def current_names(text: str) -> str:
     return text
 
 
-def _self_audit_count(run_id: str) -> int:
-    from . import card_ledger
-    try:
-        return len(card_ledger.audit(config.OUTPUT_DIR / run_id))
-    except Exception:
-        return 0
+def _audit_text(db: PipelineDatabase, run_id: str) -> str:
+    """QF-208: the run's card checks as stored when its attempt was finalized (src/improve.audit_assessment): a run's
+    files change after it, and a missing ledger or a failed check is never read as clean."""
+    from . import improve
+    return improve.assessment_text(improve.audit_assessment(db, run_id))
 
 
 def _audience_line(db: PipelineDatabase, run_id: str) -> str:
@@ -1578,7 +1598,7 @@ def review_history(db: PipelineDatabase, page: int = 0, limit: int = 20) -> Tupl
              "Tap a number for its reasons, its checks and, once posted, its audience."]
     heads = {"blocked": "⛔ <b>Not posted</b> · rejected by you, stopped by a check, or cancelled",
              "held": "⛔ <b>Held by the release gate</b> · finished, not posted: its own checks failed",
-             "approved": "✅ <b>Approved</b> · passed, with its self-audit"}
+             "approved": "✅ <b>Approved</b> · passed, with its card checks"}
     from .run_cost import format_run_cost_line, summarize_runs_cost
 
     cost_summaries = summarize_runs_cost(db, [r["run_id"] for _, r in shown])
@@ -1593,9 +1613,8 @@ def review_history(db: PipelineDatabase, page: int = 0, limit: int = 20) -> Tupl
         elif kind == "held":
             note = "release gate: " + e(_gate_problems(r)[0])   # its details page lists up to three
         else:
-            audit = _self_audit_count(r["run_id"])
             audience = _audience_line(db, r["run_id"])
-            note = ("self-audit clean" if audit == 0 else f"{audit} self-audit finding(s)") + (f" · {e(audience)}" if audience else "")
+            note = e(_audit_text(db, r["run_id"])) + (f" · {e(audience)}" if audience else "")
         word = STATUS_WORDS.get(r["status"], r["status"])
         cost_line = format_run_cost_line(cost_summaries.get(r["run_id"]))
         entry = f"{n}. {e(db.run_label(r['run_id']))} · {e(word)}\n    <i>{note}</i>"   # the label carries the date
@@ -1635,11 +1654,10 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
                                       [HOME]]
         lines += ["", "It can't be made again from here: render the topic again from the queue."]
     else:
-        n = _self_audit_count(run_id)
         audience = _audience_line(db, run_id)
         report = _read_run_json(run_id, "release_report.json")
         lines.append("<b>How it did</b>")
-        lines.append("• self-audit: clean" if n == 0 else f"• self-audit: {n} finding(s) (cards against the run's records)")
+        lines.append(f"• {e(_audit_text(db, run_id))} (its cards against its records)")
         if report:
             from .hold_advice import FAILED
             problems = release_problems(report, dry_run=True, surface=FAILED)   # this screen offers no remedy (UI-01h)

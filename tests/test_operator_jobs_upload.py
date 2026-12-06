@@ -154,6 +154,21 @@ def test_interrupted_media_edit_rewinds_upload_and_retries_same_message(db, monk
     assert attempts == [(42, b"image payload"), (42, b"image payload")]
 
 
+def test_a_send_with_files_none_is_sent_not_crashed(db, monkeypatch):
+    # The dev bot's resend (2026-12-05): a review card re-sent from its Telegram file id passes files=None; the
+    # attachment scan read None.values(), so every such send raised and the card never arrived.
+    from src import telegram_bot
+    bot = telegram_bot.TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="555", approver_ids={"555"})
+    sent = []
+    def post(url, **kwargs):
+        sent.append(url.rsplit("/", 1)[-1])
+        return SimpleNamespace(headers={"content-type": "application/json"}, status_code=200, ok=True,
+                               json=lambda: {"ok": True, "result": {"message_id": 7}})
+    monkeypatch.setattr(telegram_bot, "_post", post)
+    assert bot._api("sendVideo", data={"video": "file-id"}, files=None)["message_id"] == 7
+    assert sent == ["sendVideo"]
+
+
 def test_new_message_send_is_not_retried_after_ambiguous_timeout(db, monkeypatch):
     import requests
     from src import telegram_bot

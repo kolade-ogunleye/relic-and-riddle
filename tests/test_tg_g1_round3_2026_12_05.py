@@ -231,6 +231,13 @@ def _wait(chat, mid, script):
     except _Stop:
         out = "still waiting"
     chat.wire.intercept = None
+    # A typed slow command (/issue: SLOW_COMMANDS) runs as an operator job on the bot's command workers; join them,
+    # so the assertions read what the commands did, never a race with their thread (CI 47688372337: 0 == 1)
+    workers = chat.bot._workers
+    if workers is not None:
+        workers.shutdown(wait=True)
+        chat.bot._workers = None
+    assert not chat.bot.jobs.active
     return out, dash
 
 

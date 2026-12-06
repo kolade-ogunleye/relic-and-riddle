@@ -310,10 +310,15 @@ def schedule(db: Any, now: datetime | None = None, window_seconds: int | None = 
             slot = None
     elif posting == "now" and topic_id and hasattr(db, "topic_problem"):
         hold = db.topic_problem(topic_id, now, run_id=run_id, spacing_only=True)
+    reason = ""
+    if slot and topic_id and hasattr(db, "get_topic_by_id"):   # why a slot days out (its anniversary): the card says so
+        from .anniversaries import slot_reason
+        reason = slot_reason(db.get_topic_by_id(topic_id), datetime.fromisoformat(slot))
     seconds = window_seconds if window_seconds is not None else config.APPROVAL_TIMEOUT_SECONDS
     return {"posting": "slot" if slot or (hold and posting == "slot") else ("now" if posting == "slot" else posting),
             "slot": slot, "closes": (now + timedelta(seconds=int(seconds))).isoformat(),
-            **({"scheduling_hold": hold} if hold else {}), **({"booking_note": note} if note else {})}
+            **({"scheduling_hold": hold} if hold else {}), **({"booking_note": note} if note else {}),
+            **({"slot_reason": reason} if reason else {})}
 
 
 def photo_posts(run_dir: Path | None) -> list[Path]:

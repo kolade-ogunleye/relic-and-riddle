@@ -495,6 +495,10 @@ TOPIC_PROPOSAL_TIME = os.getenv("TOPIC_PROPOSAL_TIME", "03:30")
 # Raising it raises spend: the operator's decision. 0 turns the nightly research off.
 TOPIC_RESEARCH_RUNS_PER_WEEK = max(0, int(os.getenv("TOPIC_RESEARCH_RUNS_PER_WEEK") or 1))
 TOPIC_REGION_MAX_SHARE = 0.4   # fixed (QF-73 acceptance), not a setting
+# Anniversary calendar (src/anniversaries.py): a topic whose verified anniversary falls this many audience-calendar
+# days ahead (POST_TIMEZONE) is made first, so its Reel is reviewed and booked for the day itself.
+ANNIVERSARY_LEAD_MIN_DAYS = 7
+ANNIVERSARY_LEAD_MAX_DAYS = 14
 CAROUSEL_DAYS = [d.strip().lower()[:3] for d in os.getenv("CAROUSEL_DAYS", "tue,wed,thu").split(",") if d.strip()]
 # A carousel goes out CAROUSEL_GAP_HOURS after its Reel at the soonest (Upload-Post flags similar content within
 # 48 h, docs/sources.md: don't go lower) and expires CAROUSEL_MAX_AGE_DAYS after its Reel posts (or, while the Reel

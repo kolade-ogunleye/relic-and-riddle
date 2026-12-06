@@ -346,6 +346,7 @@ class PipelineDatabase:
         4. Interleaves diverse themes: prioritizes candidates from a DIFFERENT sub_theme
            to avoid viewer fatigue from consecutive similar topics.
         5. Within eligible candidates, ranks by:
+           - An operator's Bump (priority), then a verified anniversary 7-14 days ahead (src/anniversaries.py)
            - Status ('queued' over stale 'in_production')
            - Virality Potential Score (highest VPS first)
            - Times published (least published first)
@@ -399,6 +400,11 @@ class PipelineDatabase:
             raise QueueEmpty("No unpublished topics left. Add new ones with /ideas research (or `python main.py topic propose`).")
 
         candidates = [self._topic_from_row(r) for r in rows]
+        # The anniversary calendar: a topic whose own verified anniversary is 7-14 days ahead comes first (sooner
+        # first), so its Reel is reviewed and booked for the day; only an operator's Bump goes before it.
+        from .anniversaries import selection_rank, today as audience_day
+        day = audience_day()
+        anniversary = {t["id"]: selection_rank(t, day) for t in candidates}
         last_theme = (last_topic["sub_theme"] or "").lower().strip() if last_topic else ""
 
         # Score and rank candidates
@@ -410,8 +416,10 @@ class PipelineDatabase:
             vps = calculate_vps(t)
             times_pub = t.get("times_published", 0)
             priority = t.get("priority", 0)
-            # An operator's Bump (priority) still comes first; then topics not yet rehearsed in a dry run.
-            return (-priority, rehearsed.get(t["id"], 0), theme_clash, status_prio, -vps, times_pub)
+            # An operator's Bump (priority) still comes first; then a flagged anniversary; then topics not yet
+            # rehearsed in a dry run.
+            return (-priority, anniversary[t["id"]], rehearsed.get(t["id"], 0), theme_clash, status_prio, -vps,
+                    times_pub)
 
         return sorted(candidates, key=candidate_sort_key)
 

@@ -476,6 +476,7 @@ class PipelineCoordinator:
             self.db.set_setting("run_mode:" + run_id, "dry_run" if dry_run else "live")
             claim_run(self.db, run_id)  # this process makes it, reviews it and acts on it (resume_reviews)
             self.topic_engine.record_status(tid, "in_production", run_id=run_id)
+        _begin_audit(self.db, run_id)   # QF-186: its findings are finalized by run and attempt on every exit
         log.info("Run %s: topic '%s'", run_id, topic["title"])
         if _regenerations:  # its place in a chain of regenerations (read by run --regenerate-from)
             self.db.set_setting("regenerations:" + run_id, str(_regenerations))
@@ -488,12 +489,14 @@ class PipelineCoordinator:
                 self._finish_progress(topic.get("title", tid), run_id, success=True)
                 self._collect_findings(run_id, run_dir, tid)
         except worker_deadline.RunDeadlineExceeded as e:  # stopped at its deadline (_stop_at_deadline), files kept
-            self._collect_findings(run_id, run_dir, tid, error=f"RunDeadlineExceeded: {e}")
+            self._collect_findings(run_id, run_dir, tid, error=f"RunDeadlineExceeded: {e}", outcome="timed_out")
             return {"status": "timed_out", "run_id": run_id, "topic_id": tid}
         except JobCancelled:
+            # QF-186: a cancelled run's notes and cards are its own; left buffered they were filed under the next run
+            self._collect_findings(run_id, run_dir, tid, outcome="cancelled")
             return {"status": "cancelled", "run_id": run_id, "topic_id": tid}
         except FactStarvedTopicError as e:
-            self._collect_findings(run_id, run_dir, tid, error=f"FactStarvedTopicError: {e}")
+            self._collect_findings(run_id, run_dir, tid, error=f"FactStarvedTopicError: {e}", outcome="fact_starved")
             if getattr(self, "progress_msg_id", None):
                 try:
                     self.telegram_bot.finish_progress_card(self.progress_msg_id, topic["title"], run_id, success=False, error="Fact-starved (insufficient evidence)")
@@ -512,7 +515,7 @@ class PipelineCoordinator:
         except NoLicensedVoice as e:   # held, never voiced by an unlicensed provider (QF-127)
             card, self.progress_msg_id = getattr(self, "progress_msg_id", None), None
             held = self._hold_for_voice(run_id, tid, topic["title"], e, card=card)
-            self._collect_findings(run_id, run_dir, tid, error=f"NoLicensedVoice: {e}")
+            self._collect_findings(run_id, run_dir, tid, error=f"NoLicensedVoice: {e}", outcome="held")
             return held
         except Exception as e:
             self.db.update_run(run_id, "failed", error=f"{type(e).__name__}: {e}")
@@ -688,12 +691,15 @@ class PipelineCoordinator:
         except Exception as e:
             log.debug("Could not finish the progress card: %s", e)
 
-    def _collect_findings(self, run_id: str, run_dir: Path, topic_id: str, error: Optional[str] = None) -> None:
-        """Files what this run found into the improvement ledger (never fails the run)."""
+    def _collect_findings(self, run_id: str, run_dir: Path, topic_id: str, error: str | None = None,
+                          outcome: str | None = None) -> None:
+        """Files what this run found into the improvement ledger and finalizes its attempt, `outcome` saying how it
+        ended (QF-186); never fails the run."""
         try:
             from src import improve
             run = self.db.get_run(run_id) or {}
-            n = improve.collect_run(self.db, run_id, run_dir, run.get("script_payload"), topic_id=topic_id, error=error)
+            n = improve.collect_run(self.db, run_id, run_dir, run.get("script_payload"), topic_id=topic_id, error=error,
+                                    outcome=outcome)
             from src.stage_timer import file_findings
             n += file_findings(self.db, run_id, run_dir) if run_dir else 0  # a stage over 150% of its budget
             log.info("Improvement ledger: %d finding(s) recorded for %s.", n, run_id)
@@ -1004,6 +1010,7 @@ class PipelineCoordinator:
                 self.db.create_run(run_id, tid, parent_run_id=parent_run_id, content_format="deep_dive")
                 self.db.set_setting("run_mode:" + run_id, "dry_run" if dry_run else "live")
             claim_run(self.db, run_id)  # released once its review is settled (_review_documentary)
+        _begin_audit(self.db, run_id)   # QF-186: finalized by run and attempt (finish(), and again once reviewed)
         log.info("Starting Deep-Dive Documentary run %s for topic '%s'", run_id, topic["title"])
         # The documentary has its own progress card, like the Reel: without one it ran (and failed) unseen.
         card_title = f"{topic['title']} · 16:9 documentary"
@@ -1020,9 +1027,10 @@ class PipelineCoordinator:
                 except Exception:
                     pass
 
-        def finish(success: bool, error: str = "", alert: bool = True) -> None:
+        def finish(success: bool, error: str = "", alert: bool = True, outcome: str | None = None) -> None:
             # The documentary files its findings like a Reel (it never did, so the audit never saw it).
-            self._collect_findings(run_id, run_dir, tid, error=None if success else error)
+            self._collect_findings(run_id, run_dir, tid, error=None if success else error,
+                                   outcome=outcome or ("finished" if success else "failed"))
             shown = False
             if card:
                 try:
@@ -1408,14 +1416,14 @@ class PipelineCoordinator:
                 return result
 
             except worker_deadline.RunDeadlineExceeded as e:  # stopped at its deadline (_stop_at_deadline), files kept
-                finish(False, str(e), alert=False)  # the deadline notice already said so: one message
+                finish(False, str(e), alert=False, outcome="timed_out")  # the deadline notice already said so
                 return {"status": "timed_out", "run_id": run_id, "parent_run_id": parent_run_id, "topic_id": tid}
             except JobCancelled:
-                finish(False, "Cancelled by operator")
+                finish(False, "Cancelled by operator", outcome="cancelled")
                 return {"status": "cancelled", "run_id": run_id, "topic_id": tid}
             except NoLicensedVoice as e:   # held, never voiced by an unlicensed provider (QF-127)
                 held = self._hold_for_voice(run_id, tid, card_title, e, card=card, set_topic_aside=False)
-                self._collect_findings(run_id, run_dir, tid, error=f"NoLicensedVoice: {e}")
+                self._collect_findings(run_id, run_dir, tid, error=f"NoLicensedVoice: {e}", outcome="held")
                 return {**held, "parent_run_id": parent_run_id}
             except Exception as e:
                 log.error("Deep-dive production failed for run %s: %s", run_id, e, exc_info=True)
@@ -1736,7 +1744,18 @@ class PipelineCoordinator:
     def request_approval(self, run_id: str, dry_run: bool = False, resend: bool = True) -> Dict[str, Any]:
         """Re-sends the review card for a rendered run (resend=False: the card is already in the chat, as
         after a restart), then acts on the decision. A Regenerate is returned with the run's topic: the
-        caller starts the regeneration run in its own worker (start_regeneration)."""
+        caller starts the regeneration run in its own worker (start_regeneration).
+        QF-186: the wait and its acting run in the run's context, and once the decision is acted on the run's attempt
+        is finalized again: the documentary's review and a review the worker handed to the daemon both end after the
+        run's own collection, so their cards and notes (a receipt, a decision) were never audited."""
+        with run_context(run_id):
+            result = PipelineCoordinator._request_approval(self, run_id, dry_run, resend)
+        if result.get("decision") not in (None, "pending") and callable(getattr(self, "_collect_findings", None)):
+            run = self.db.get_run(run_id) or {}
+            self._collect_findings(run_id, OUTPUT_DIR / run_id, run.get("topic_id"))
+        return result
+
+    def _request_approval(self, run_id: str, dry_run: bool, resend: bool) -> dict[str, Any]:
         run = self.db.get_run(run_id)
         if not run or run["status"] not in ("timeout", "pending_approval"):
             raise ValueError(f"Run status '{run and run['status']}' has no approval to re-send.")
@@ -2013,6 +2032,7 @@ class PipelineCoordinator:
         claim_run(self.db, run_id)
         self.db.reset_approval(run_id)  # the new version waits for its own decision
         self.topic_engine.record_status(topic["id"], "in_production", run_id=run_id)
+        _begin_audit(self.db, run_id)   # QF-186: a resume is the run's next attempt
         log.info("Resuming run %s", run_id)
         from src.ops import RunLog
         sink = RunLog(run_dir).start()
@@ -2024,12 +2044,12 @@ class PipelineCoordinator:
                 self._finish_progress(topic.get("title", run_id), run_id, success=True)
                 self._collect_findings(run_id, run_dir, topic["id"])
         except worker_deadline.RunDeadlineExceeded as e:  # stopped at its deadline (_stop_at_deadline), files kept
-            self._collect_findings(run_id, run_dir, topic["id"], error=f"RunDeadlineExceeded: {e}")
+            self._collect_findings(run_id, run_dir, topic["id"], error=f"RunDeadlineExceeded: {e}", outcome="timed_out")
             return {"status": "timed_out", "run_id": run_id, "topic_id": topic["id"]}
         except NoLicensedVoice as e:   # held, never voiced by an unlicensed provider (QF-127)
             card, self.progress_msg_id = getattr(self, "progress_msg_id", None), None
             held = self._hold_for_voice(run_id, topic["id"], topic["title"], e, card=card)
-            self._collect_findings(run_id, run_dir, topic["id"], error=f"NoLicensedVoice: {e}")
+            self._collect_findings(run_id, run_dir, topic["id"], error=f"NoLicensedVoice: {e}", outcome="held")
             return held
         except Exception as e:
             self.db.update_run(run_id, "failed", error=f"{type(e).__name__}: {e}")
@@ -2043,6 +2063,8 @@ class PipelineCoordinator:
                 except Exception:
                     pass
                 self.progress_msg_id = None
+            # QF-186: a failed resume files its findings (the failure card's self-audit among them), as run_cycle does
+            self._collect_findings(run_id, run_dir, topic["id"], error=f"{type(e).__name__}: {e}", outcome="failed")
             if not card_shown:
                 _notice(self, f"❌ <b>{failed_heading(self.db, run_id)}</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n<blockquote expandable>{html.escape(str(e)[:600])}</blockquote>\nNothing was posted. The topic is set aside: restore it from the queue (/queue requeue N).", section="needs", key=f"fail:{run_id}", run=run_id,
                              actions=notifications.failure_actions(self.db, run_id))
@@ -7161,6 +7183,15 @@ def _report_interrupted(coordinator, bot) -> None:
         bot.notify("⚠️ <b>Interrupted run(s) cleared</b>: the process making them ended before they finished. "
                    "Nothing was posted; the topics are back in the queue.\n"
                    + "\n".join(f"• {html.escape(coordinator.db.run_label(r))}" for r in stale), group="needs")
+
+
+def _begin_audit(db, run_id: str) -> None:
+    """QF-186: a production attempt of `run_id` begins (never fails the run)."""
+    try:
+        from src import improve
+        improve.begin_attempt(db, run_id)
+    except Exception as e:  # noqa: BLE001 - the audit never costs a run
+        log.warning("Audit attempt of %s not recorded: %s", run_id, e)
 
 
 def _notice(owner, text: str, **item: Any) -> None:

@@ -17,7 +17,7 @@
    "UP006": 106,
    "UP017": 29,
    "UP035": 3,
-   "UP045": 49
+   "UP045": 48
   },
   "scripts/archive_validation_runs.py": {
    "B007": 1,
@@ -520,10 +520,10 @@
   },
   "src/improve.py": {
    "E501": 23,
-   "UP006": 48,
+   "UP006": 43,
    "UP017": 5,
    "UP035": 3,
-   "UP045": 17
+   "UP045": 13
   },
   "src/layout_repost.py": {
    "E501": 5

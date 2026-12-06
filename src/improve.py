@@ -163,9 +163,14 @@ def classify_beat_line(line: str) -> Tuple[Optional[int], str]:
     return (int(m.group(1)), classify_qa(m.group(2))) if m else (None, classify_qa(line))
 
 
-_buffer: List[Dict[str, str]] = []
-_superseded: List[Dict[str, str]] = []   # freeze c6 opfb (F6a): notes a later plan replaced; never filed
+# QF-186: every buffered note carries "run", the run it was made in (run_cost.current_run_id, else the run this
+# process began last and has not finalized): collect_run files only its own run's notes, so a note left behind by a
+# cancelled or failed run is never filed against the next one; a note made after its run was collected waits for
+# that run's next finalization (a review settled later). A note made outside any run is filed without a run.
+_buffer: list[dict[str, Any]] = []
+_superseded: list[dict[str, Any]] = []   # freeze c6 opfb (F6a): notes a later plan replaced; never filed
 _lock = threading.Lock()
+_active_run: str | None = None   # the run begin_attempt opened in this process (threads without a run context)
 SUPERSEDED_FILE = "findings_superseded.json"
 
 
@@ -180,6 +185,11 @@ def ensure_schema(db) -> None:
             id TEXT PRIMARY KEY, klass TEXT NOT NULL, tier TEXT NOT NULL, title TEXT NOT NULL,
             evidence_json TEXT, change_json TEXT, status TEXT NOT NULL, eval_json TEXT,
             created_at TEXT NOT NULL, decided_by TEXT, decided_at TEXT)""")
+        # QF-186: each production attempt of a run (the first render, each resume) and when its findings were
+        # finalized, with how it ended; late_at is a later finalization of the same attempt (its review settled).
+        conn.execute("""CREATE TABLE IF NOT EXISTS audit_runs (
+            run_id TEXT NOT NULL, attempt INTEGER NOT NULL, started_at TEXT, finalized_at TEXT, outcome TEXT,
+            late_at TEXT, PRIMARY KEY (run_id, attempt))""")
 
 
 def _now() -> str:
@@ -193,22 +203,73 @@ def classify(text: str, area: str = "script") -> str:
     return f"{area}.other"
 
 
+def _owner() -> str | None:
+    """The run a note made now belongs to: the run context's, else the run this process began (QF-186)."""
+    from .run_cost import current_run_id
+    return current_run_id() or _active_run
+
+
 def note(klass: str, detail: str, source: str = "pipeline") -> None:
-    """Buffers a finding made inside a stage; collect_run() files it under the run."""
+    """Buffers a finding made inside a stage; collect_run() files it under the run it was made in."""
+    run = _owner()
     with _lock:
-        _buffer.append({"klass": klass, "detail": str(detail)[:500], "source": source})
+        _buffer.append({"klass": klass, "detail": str(detail)[:500], "source": source, "run": run})
 
 
 def supersede(source: str, reason: str) -> int:
     """Freeze c6 opfb (F6a, dev run c6 findings 178/179): the buffered notes of `source` describe a plan that a later
     one replaced (a re-plan of the pictures): they are closed, never filed, so the ledger describes the SHIPPED
     attempt's pictures; the plan that replaces them files its own. Kept for the run's record (collect_run writes them
-    to SUPERSEDED_FILE). Returns how many were superseded."""
+    to SUPERSEDED_FILE). Only the current run's notes (QF-186). Returns how many were superseded."""
+    run = _owner()
     with _lock:
-        gone = [n for n in _buffer if n.get("source") == source]
-        _buffer[:] = [n for n in _buffer if n.get("source") != source]
+        gone = [n for n in _buffer if n.get("source") == source and n.get("run") == run]
+        _buffer[:] = [n for n in _buffer if not (n.get("source") == source and n.get("run") == run)]
         _superseded.extend({**n, "superseded": reason} for n in gone)
     return len(gone)
+
+
+def begin_attempt(db, run_id: str) -> int:
+    """QF-186: a run's production attempt starts (a first render, or a resume of the same run): numbered, stored, and
+    this process's notes made outside a run context belong to it until it is finalized. Returns the attempt."""
+    global _active_run
+    _active_run = run_id
+    ensure_schema(db)
+    with db._conn() as conn:
+        attempt = int(conn.execute("SELECT COALESCE(MAX(attempt), 0) FROM audit_runs WHERE run_id = ?",
+                                   (run_id,)).fetchone()[0]) + 1
+        conn.execute("INSERT OR IGNORE INTO audit_runs (run_id, attempt, started_at) VALUES (?, ?, ?)",
+                     (run_id, attempt, _now()))
+    return attempt
+
+
+def current_attempt(db, run_id: str) -> int:
+    """The run's latest attempt; a run begun before attempts were kept (or never begun here) is attempt 1."""
+    ensure_schema(db)
+    with db._conn() as conn:
+        row = conn.execute("SELECT MAX(attempt) FROM audit_runs WHERE run_id = ?", (run_id,)).fetchone()
+    return int(row[0]) if row and row[0] else 1
+
+
+def _finalize_attempt(db, run_id: str, outcome: str | None) -> int:
+    """Marks the run's latest attempt finalized (the first time, with how it ended) or finalized late (a later
+    collection of the same attempt: a review settled after the run's own end). Returns the attempt."""
+    global _active_run
+    attempt = current_attempt(db, run_id)
+    now = _now()
+    with db._conn() as conn:
+        conn.execute("INSERT OR IGNORE INTO audit_runs (run_id, attempt, started_at) VALUES (?, ?, NULL)",
+                     (run_id, attempt))
+        row = conn.execute("SELECT finalized_at FROM audit_runs WHERE run_id = ? AND attempt = ?",
+                           (run_id, attempt)).fetchone()
+        if row["finalized_at"]:
+            conn.execute("UPDATE audit_runs SET late_at = ? WHERE run_id = ? AND attempt = ?", (now, run_id, attempt))
+        else:
+            conn.execute("UPDATE audit_runs SET finalized_at = ?, outcome = ? WHERE run_id = ? AND attempt = ?",
+                         (now, outcome or "finished", run_id, attempt))
+    if _active_run == run_id:
+        _active_run = None
+    return attempt
 
 
 def note_problems(problems: List[str], source: str, area: str = "script") -> None:
@@ -232,12 +293,19 @@ def record(db, klass: str, detail: str, source: str, run_id: Optional[str] = Non
     return True
 
 
-def collect_run(db, run_id: str, run_dir: Optional[Path], payload: Optional[Dict[str, Any]] = None,
-                topic_id: Optional[str] = None, error: Optional[str] = None) -> int:
-    """Files everything a run found: the buffered stage notes plus what its records say."""
+def collect_run(db, run_id: str, run_dir: Path | None, payload: dict[str, Any] | None = None,
+                topic_id: str | None = None, error: str | None = None, outcome: str | None = None) -> int:
+    """Files everything a run found: its own buffered stage notes plus what its records say, and finalizes its
+    attempt (QF-186: on every exit, a cancellation and a failed resume too; collected again once its review settles,
+    each observation once). Notes of another run stay buffered for that run; notes made outside any run are filed
+    without one."""
     with _lock:
-        items, _buffer[:] = list(_buffer), []
-        closed, _superseded[:] = list(_superseded), []
+        items = [n for n in _buffer if n.get("run") == run_id]
+        unbound = [n for n in _buffer if n.get("run") is None]
+        _buffer[:] = [n for n in _buffer if n.get("run") not in (run_id, None)]
+        closed = [n for n in _superseded if n.get("run") == run_id]
+        _superseded[:] = [n for n in _superseded if n.get("run") != run_id]
+    filed = sum(record(db, it["klass"], it["detail"], it["source"]) for it in unbound)
     if closed and run_dir:   # F6a: what a later plan replaced, on the run's record, not in the ledger
         try:
             (Path(run_dir) / SUPERSEDED_FILE).write_text(json.dumps(closed, indent=1, ensure_ascii=False),
@@ -289,7 +357,9 @@ def collect_run(db, run_id: str, run_dir: Optional[Path], payload: Optional[Dict
             log.warning("Self-audit of %s failed: %s", run_id, e)
     if error:
         items.append({"klass": classify_failure(error), "detail": error, "source": "run"})
-    return sum(record(db, it["klass"], it["detail"], it["source"], run_id=run_id, topic_id=topic_id) for it in items)
+    filed += sum(record(db, it["klass"], it["detail"], it["source"], run_id=run_id, topic_id=topic_id) for it in items)
+    _finalize_attempt(db, run_id, outcome or ("failed" if error else None))
+    return filed
 
 
 def _beats_still_reported(qa, payload: Dict[str, Any]) -> Optional[set]:

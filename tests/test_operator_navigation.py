@@ -440,7 +440,7 @@ def test_documentary_button_starts_a_reel_plus_documentary_run(db, monkeypatch):
     monkeypatch.setattr(config, "VIDEO_FORMATS", ["reel", "documentary"])
     started = []
     monkeypatch.setattr(db, "get_next_topic", lambda: {"id": "01_topic", "title": "T", "status": "queued"})
-    h = make_command_handler(db, lambda: None, lambda content_format="reel": started.append(content_format) or "started")
+    h = make_command_handler(db, lambda: None, lambda content_format="reel", **_: started.append(content_format) or "started")
     h("qdoc", "01_topic")
     h("qrender", "01_topic")
     assert started == ["dual", "reel"]
@@ -513,8 +513,8 @@ def test_a_started_render_shows_progress_not_render_again(db, monkeypatch):
     topics = [{"id": f"t{i}", "title": f"Topic {i}", "status": "queued", "priority": 0} for i in range(1, 4)]
     monkeypatch.setattr(db, "list_all_topics", lambda: topics)
     monkeypatch.setattr(db, "get_next_topic", lambda: topics[1])
-    h = make_command_handler(db, lambda: None, lambda content_format="reel": "🎬 Starting a run now.")
-    text, rows = h("qrender", "2")
+    h = make_command_handler(db, lambda: None, lambda content_format="reel", **_: "🎬 Starting a run now.")
+    text, rows = h("qrender", "#2")
     data = [b["callback_data"] for row in rows for b in row]
     assert "cprog:" in data and not any(d.startswith("qrender:") for d in data)
     assert "qdrop:t2" not in data                     # never the topic being made
@@ -528,8 +528,8 @@ def test_another_busy_run_is_not_mistaken_for_the_tapped_topic(db, monkeypatch):
     topics[0]["status"] = "in_production"
     monkeypatch.setattr(db, "list_all_topics", lambda: topics)
     monkeypatch.setattr(db, "get_next_topic", lambda: topics[1])
-    h = make_command_handler(db, lambda: None, lambda content_format="reel": "A run is already in progress.")
-    text, rows = h("qrender", "2")
+    h = make_command_handler(db, lambda: None, lambda content_format="reel", **_: "A run is already in progress.")
+    text, rows = h("qrender", "#2")
     assert "⏳ Rendering #1 · progress" in [b["text"] for row in rows for b in row]
 
 
@@ -540,8 +540,8 @@ def test_a_second_render_tap_on_another_page_still_shows_the_run_in_progress(db,
     monkeypatch.setattr(db, "list_all_topics", lambda: topics)
     monkeypatch.setattr(db, "get_next_topic", lambda: topics[1])
     replies = iter(["🎬 Starting a run now.", "A production run is already in progress (PID 1)."])
-    h = make_command_handler(db, lambda: None, lambda content_format="reel": next(replies))
-    h("qrender", "2")
-    text, rows = h("qrender", "2")  # the second tap
+    h = make_command_handler(db, lambda: None, lambda content_format="reel", **_: next(replies))
+    h("qrender", "#2")
+    text, rows = h("qrender", "#2")  # the second tap
     labels = [b["text"] for row in rows for b in row]
     assert "⏳ Rendering #2 · progress" in labels and not any(l.startswith("⚡ Render") for l in labels)

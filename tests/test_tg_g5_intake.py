@@ -309,7 +309,10 @@ def test_qf178_a_failed_admission_keeps_the_offset_and_the_update_is_processed_n
     monkeypatch.setattr(ts, "admit", lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError(
         "database is locked")) if next(fails, False) else real(*a, **k))
     fake.inbox += [[first, second], [first, second]]
-    bot.poll_once(timeout=0)
+    from src.telegram_bot import TelegramAdmissionFailed, transport_error
+    with pytest.raises(TelegramAdmissionFailed) as failed:   # raised: the poll loop backs off (review F2)
+        bot.poll_once(timeout=0)
+    assert transport_error(failed.value)                     # poll_loop's quiet, growing wait
     assert bot._offset in (None, first["update_id"])                 # not past the update that was not admitted
     assert _inbox(db, first["update_id"]) is None and _inbox(db, second["update_id"]) is None
     assert ts.get(db, "cancel-ask", run) is None and fake.answers() == []
@@ -338,19 +341,20 @@ def test_qf178_at_saturation_every_tap_is_answered_and_none_is_left_pending(db, 
     assert ts.get(db, "cancel-ask", run) is None and db.get_setting("cancel_run:" + run) is None
 
 
-def test_qf178_a_restart_says_taps_an_earlier_process_left_unfinished_and_never_replays_them(db, monkeypatch):
-    import os
+DEAD_PID = 4_000_001   # odd: never a Windows process id; far above Linux's default pid_max
 
+
+def test_qf178_a_restart_says_taps_an_earlier_process_left_unfinished_and_never_replays_them(db, monkeypatch):
     from src import notifications as notes
     from src import telegram_state as ts
     bot, fake = make_bot(db, monkeypatch)
     ts.initialize(db)
     with db._conn() as conn:   # an approve admitted 20 minutes ago by a process that then stopped
         conn.execute("INSERT INTO telegram_transport VALUES ('inbox', '123:55', ?, ?)",
-                     (json.dumps({"state": "admitted", "pid": os.getpid() + 1, "label": "approve"}),
+                     (json.dumps({"state": "admitted", "pid": DEAD_PID, "label": "approve"}),
                       time.time() - 1200))
         conn.execute("INSERT INTO telegram_transport VALUES ('inbox', '123:56', ?, ?)",
-                     (json.dumps({"state": "done", "pid": os.getpid() + 1, "label": "approve"}), time.time() - 1200))
+                     (json.dumps({"state": "done", "pid": DEAD_PID, "label": "approve"}), time.time() - 1200))
     deliver(bot, fake)
     assert _inbox(db, 55)["state"] == "interrupted" and _inbox(db, 56)["state"] == "done"
     item = [i for i in notes.open_items(db) if i["dedupe_key"] == "taps-interrupted"]
@@ -371,7 +375,7 @@ def test_qf189_the_outage_policy_holds_across_a_backlog_of_more_than_200_updates
     fake.inbox += [old[:100], old[100:200], old[200:]]
     for _ in range(3):
         bot.poll_once(timeout=0)
-    offline = "Made while the bot was offline: tap it again if you still want it"
+    from src.telegram_bot import OFFLINE_TAP as offline
     assert dispatched == [] and fake.answers() == [offline] * 205
     assert [d["callback_query_id"] for m, d in fake.calls if m == "answerCallbackQuery"][100] == old[100][
         "callback_query"]["id"]                                         # the 101st, a posting tap, refused too
@@ -399,7 +403,8 @@ def test_qf189_a_short_batch_ends_the_policy_and_an_admission_failure_keeps_it(d
         return real(db_, bot_id, update_id, *a)
     monkeypatch.setattr(ts, "admit", admit)
     fake.inbox += [[first, second], [second]]                           # a short batch, cut by the failure
-    bot.poll_once(timeout=0)
+    with pytest.raises(Exception, match="not admitted"):
+        bot.poll_once(timeout=0)
     bot.poll_once(timeout=0)                                             # the rest fetched again: still the outage
     assert dispatched == [] and len(fake.answers()) == 2
     deliver(bot, fake, tap("postnow:3", 101))
@@ -461,20 +466,22 @@ def test_qf191_a_wait_never_expires_a_card_resent_during_its_last_sleep(db, monk
     bot = tb.TelegramApprovalBot(db=db, bot_token="", chat_id="")
     notices, first = [], db.get_approval("rv")["revision"]
     monkeypatch.setattr(bot, "timeout_notice", lambda run_id: notices.append(run_id))
-    real_sleep, started, steps = tb.time.sleep, tb.time.monotonic(), []
+    clock, steps = [1000.0], []   # the wait's clock moves only when it sleeps: no timing race under load
+    started = clock[0]
+    monkeypatch.setattr(tb.time, "monotonic", lambda: clock[0])
 
     def sleep(seconds):
-        real_sleep(seconds)
-        elapsed = tb.time.monotonic() - started
-        if not steps and elapsed > 0.3:                   # the old card's window ended during this sleep ...
+        clock[0] += seconds
+        elapsed = clock[0] - started
+        if not steps and elapsed >= 30:                   # the old card's window ended during this sleep ...
             steps.append("resent")
             db.record_approval("rv", topic, 701)          # ... and Resend delivered a new card meanwhile
-        elif steps == ["resent"] and elapsed > 0.45:
+        elif steps == ["resent"] and elapsed >= 45:
             steps.append("decided")
             assert not db.review_stale("rv")              # the new card is open while its own window runs
             db.update_approval_decision("rv", "approved", decided_by="7")
     monkeypatch.setattr(tb.time, "sleep", sleep)
-    outcome = bot.wait_for_decision("rv", timeout_seconds=0.3, poll_interval=0.05)
+    outcome = bot.wait_for_decision("rv", timeout_seconds=30, poll_interval=5)
     assert steps == ["resent", "decided"] and outcome == "approved" and notices == []
     assert db.get_approval("rv")["revision"] == first + 1
 
@@ -561,3 +568,116 @@ def test_qf192_a_resend_item_closes_only_once_the_resend_is_acknowledged(db, tmp
     assert notes.get(db, item["id"])["state"] == notes.OPEN            # dispatched, not yet delivered: still open
     deliver_review(bot, db, root, payload, "rl")                       # the new card is in the chat and verified
     assert notes.get(db, item["id"])["state"] != notes.OPEN
+
+
+# ------------------------------------------------------------------------------------------------ round 2 (review)
+
+def test_qf178_r2_a_restart_seconds_after_a_crash_reports_its_taps_and_a_live_process_keeps_its_own(db, monkeypatch):
+    import os
+
+    from src import notifications as notes
+    from src import telegram_state as ts
+    from src.process_state import identity
+    bot, fake = make_bot(db, monkeypatch)
+    ts.initialize(db)
+    parent = os.getppid()
+    with db._conn() as conn:   # taken 60 s ago by a process that crashed; and one by a process still running
+        conn.execute("INSERT INTO telegram_transport VALUES ('inbox', '123:61', ?, ?)",
+                     (json.dumps({"state": "admitted", "pid": DEAD_PID, "started": "1", "label": "postnow"}),
+                      time.time() - 60))
+        conn.execute("INSERT INTO telegram_transport VALUES ('inbox', '123:62', ?, ?)",
+                     (json.dumps({"state": "admitted", "pid": parent, "started": str(identity(parent)),
+                                  "label": "approve"}), time.time() - 3600))
+    deliver(bot, fake)
+    assert _inbox(db, 61)["state"] == "interrupted" and _inbox(db, 62)["state"] == "admitted"
+    item = [i for i in notes.open_items(db) if i["dedupe_key"] == "taps-interrupted"]
+    assert len(item) == 1 and "Post now" in item[0]["body"] and "Approve" not in item[0]["body"]
+
+
+def test_qf178_r2_an_admission_record_names_its_process(db):
+    import os
+
+    from src import telegram_state as ts
+    from src.process_state import identity
+    ts.initialize(db)
+    assert ts.admit(db, "123", 70, "cstat")
+    record = ts.get(db, "inbox", "123:70")
+    assert record["pid"] == os.getpid() and record["started"] == str(identity(os.getpid()))
+    assert ts.interrupted(db, "123") == [] and ts.get(db, "inbox", "123:70")["state"] == "admitted"
+
+
+def test_qf191_r2_the_26h_sweep_marks_only_the_revision_it_read(db, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from src import telegram_bot as tb
+    _pending_review(db)
+    with db._conn() as conn:   # delivered 30 hours ago (the dev database's shape: approvals.revision set)
+        conn.execute("UPDATE approvals SET created_at=?, revision=4 WHERE run_id='rv'",
+                     ((datetime.now(UTC) - timedelta(hours=30)).isoformat(),))
+    listed = db.list_pending_approvals()
+    assert [(p["run_id"], p["revision"]) for p in listed] == [("rv", 4)]
+    bot = tb.TelegramApprovalBot(db=db, bot_token="", chat_id="")
+    monkeypatch.setattr(bot, "timeout_notice", lambda run_id: None)
+    monkeypatch.setattr(bot, "dismiss_approval_buttons", lambda run_id: None)
+    real = db.list_pending_approvals
+
+    def read_then_resent():   # a Resend lands between the sweep's read and its mark
+        rows = real()
+        db.record_approval("rv", db.get_run("rv")["topic_id"], 702)
+        return rows
+    monkeypatch.setattr(db, "list_pending_approvals", read_then_resent)
+    assert bot.cleanup_stale_approvals() == 0
+    assert not db.review_stale("rv") and db.get_approval("rv")["revision"] == 5
+
+
+def _request_approval(db, bot, root, monkeypatch):
+    """main.PipelineCoordinator.request_approval (real) with the wait recorded instead of run."""
+    from types import SimpleNamespace
+
+    import main
+    from src import telegram_state
+    monkeypatch.setattr(telegram_state, "review_video", lambda run, on_encode=None: root / "master.mp4")
+    waited = []
+    coordinator = SimpleNamespace(db=db, telegram_bot=bot, _after_approval=lambda *a, **k: None,
+                                  _settle_decision=lambda *a, **k: None,
+                                  _decide_review=lambda run_id, act: (waited.append(run_id), ("pending", None))[1])
+    monkeypatch.setattr(main.PipelineCoordinator, "_recredited", lambda self, run: run)
+    return main.PipelineCoordinator.request_approval(coordinator, "rs", resend=True), waited
+
+
+@pytest.mark.parametrize("failure", ["raises", "no message id"])
+def test_f4_an_undelivered_resend_starts_no_wait_and_a_delivered_one_does(db, tmp_path, monkeypatch, failure):
+    from src import notifications as notes
+    from tests.test_ui01e_review_panel import a_review, make_bot as review_bot
+    bot, _fake = review_bot(db, monkeypatch)
+    root, _payload = a_review(db, tmp_path, monkeypatch, "rs")
+    reminders = []
+    monkeypatch.setattr(bot.review, "remind", lambda *a, **k: reminders.append(a))
+    real_call = bot.review._call
+    if failure == "raises":
+        monkeypatch.setattr(bot.review, "_call", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("files=None")))
+    else:
+        monkeypatch.setattr(bot.review, "_call", lambda *a, **k: {"ok": True})
+    result, waited = _request_approval(db, bot, root, monkeypatch)
+    assert waited == [] and result.get("undelivered") and reminders == []
+    lost = [i for i in notes.open_items(db) if i["dedupe_key"].endswith(":rs")]
+    assert [i["dedupe_key"] for i in lost] == ["undelivered:rs"]
+    assert [a["callback_data"] for a in lost[0]["actions"]] == [f"resend:{db.run_key('rs')}"]
+    assert not [i for i in notes.open_items(db) if "timed out" in (i.get("title") or "").lower()]
+    monkeypatch.setattr(bot.review, "_call", real_call)               # the next Resend gets through
+    result, waited = _request_approval(db, bot, root, monkeypatch)
+    assert waited == ["rs"] and not notes.has_open(db, "undelivered:rs")
+
+
+def test_f4_a_wait_on_an_undelivered_review_ends_without_reminder_or_timeout(db, monkeypatch):
+    from src import notifications as notes
+    from src import telegram_bot as tb
+    _pending_review(db)
+    bot = tb.TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="100", approver_ids={"7"})
+    monkeypatch.setattr(bot, "_api", FakeTelegram())
+    bot._review_undelivered("rv", "the panel send failed")
+    said = []
+    monkeypatch.setattr(bot, "timeout_notice", lambda run_id: said.append("timeout"))
+    monkeypatch.setattr(bot.review, "remind", lambda *a, **k: said.append("remind"))
+    assert bot.wait_for_decision("rv", timeout_seconds=0.2, poll_interval=0.01, reminder_after=0) == tb.UNDELIVERED
+    assert said == [] and not db.review_stale("rv") and notes.has_open(db, "undelivered:rv")

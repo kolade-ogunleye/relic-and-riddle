@@ -1005,6 +1005,7 @@ class PipelineDatabase:
                 "topic_id": r["topic_id"],
                 "created_at": r["created_at"],
                 "telegram_message_id": r["telegram_message_id"],
+                "revision": r["revision"],   # the delivery the 26 h sweep may mark stale, and only it (QF-191)
                 "script_payload": json.loads(r["script_payload_json"] or "{}"),
             }
             for r in rows

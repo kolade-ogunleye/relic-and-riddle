@@ -94,9 +94,15 @@ REASON_CARD_MINUTES = 30
 # before deciding what to keep (production 2026-10-26: the words came 20 s after the tap, 7 s after the run
 # began, and the script was kept unread). At least 10 s after the reason is seen.
 REGEN_DETAIL_SECONDS = 90
+# A tap that starts work or posts, delivered with an outage's backlog (QF-189). Telegram gives a callback no time, so
+# a tap made just after the restart can arrive in the same batch: the words hold for both.
+OFFLINE_TAP = "This tap came in with the backlog from while the bot was offline: tap it again if you still want it"
 UPDATES_PER_BATCH = 100   # getUpdates' default (and largest) batch: a full one means more are waiting
 CALLBACK_ANSWER_SECONDS = 8.0   # a tap's answer is retried this long (Telegram drops an unanswered query after ~15 s)
-STOP_CONFIRM_SECONDS = 300  # the progress panel's Cancel run confirmation stands this long (UI-01c)
+STOP_CONFIRM_SECONDS = 300
+# A review whose delivery failed (the "Review not delivered" Needs-you item with Resend is open): no wait follows a card
+# that is not in the chat, so there is no reminder and no "timed out" for it (QF-191/192 round 2, lander F4)
+UNDELIVERED = "undelivered"  # the progress panel's Cancel run confirmation stands this long (UI-01c)
 REAP_GRACE_SECONDS = 30     # a run that has just ended is left to its own process's finisher this long (UI-01c)
 INTERRUPTED_ERROR = "Interrupted: the process making it ended (crash or stop) before it finished."
 # Replies that replace the card they came from (text only).
@@ -187,6 +193,11 @@ def unusable_callback(data: str) -> str | None:
     if _LONG_NUMBER.search(data) or any(f.isdigit() and not f.isascii() for f in re.split(r"[:,|]", data)):
         return UNKNOWN_BUTTON
     return None
+
+
+class TelegramAdmissionFailed(RuntimeError):
+    """poll_once could not record an update as taken (the database refused): the offset stays at that update, and
+    the poll loop waits before fetching it again (QF-178)."""
 
 
 class TelegramTransient(RuntimeError):
@@ -1294,6 +1305,8 @@ TRANSPORT_SIGNS = ("timed out", "timeout", "502", "503", "504", "bad gateway", "
 def transport_error(error: BaseException) -> bool:
     """A failure of the connection to Telegram rather than of our request: a long poll that timed out, a
     gateway error, a dropped connection. Expected now and then; retried quietly."""
+    if isinstance(error, TelegramAdmissionFailed):   # retried quietly, with the same growing wait
+        return True
     text = str(error).lower()
     return any(sign in text for sign in TRANSPORT_SIGNS)
 
@@ -2709,6 +2722,19 @@ class TelegramApprovalBot:
         else:
             full = fill(full)[0]
         return _said_once(full)
+
+    def review_undelivered(self, run_id: str) -> bool:
+        """Whether the run's pending review has no card in the chat because its delivery failed: the delivery's own
+        "Review not delivered" item (or a failed Resend's) is open, and nothing delivered it since (review_delivered
+        closes those)."""
+        from . import notifications as notes
+        try:
+            if (self.db.get_approval(run_id) or {}).get("decision") != "pending":
+                return False
+            return any(notes.has_open(self.db, f"{key}:{run_id}") for key in ("undelivered", "review-lost"))
+        except Exception as e:  # noqa: BLE001 - not known: the wait goes on as before
+            log.debug("Could not tell whether the review of %s was delivered: %s", run_id, e)
+            return False
 
     def review_delivered(self, run_id: str) -> None:
         """The run's review is in the chat again: the items that asked for its Resend are done (QF-192: closed by the
@@ -6110,6 +6136,7 @@ class TelegramApprovalBot:
         # (QF-189).
         offline = self._offline_gap() or getattr(self, "_draining", False)
         self._draining = offline and len(updates) >= UPDATES_PER_BATCH
+        not_admitted = None   # an update whose admission failed: the batch stops there and the poll backs off
         for update in updates:
             settled, outcome, handed = None, "done", False   # one not handed to queued work is settled below
             try:
@@ -6121,6 +6148,7 @@ class TelegramApprovalBot:
                     log.error("Telegram update %s not admitted (%s); it is fetched again.", update.get("update_id"),
                               _MASKER.mask(str(exc)))
                     self._draining = self._draining or offline   # they come again under the same outage policy
+                    not_admitted = update.get("update_id")
                     break   # the offset stays at this update: Telegram hands it, and the rest, out again
                 self._offset = max(self._offset or 0, update["update_id"] + 1)
                 if not fresh:
@@ -6139,7 +6167,7 @@ class TelegramApprovalBot:
                         # A Render, Fetch or Research tap made while the bot was down for a day must not fire
                         # when it comes back (review of 2026-10-25); a decision (first wins) or a screen still does.
                         log.info("Skipping a %s tap made while the bot was offline.", cq["data"].partition(":")[0])
-                        self._answer_callback(cq["id"], "Made while the bot was offline: tap it again if you still want it")
+                        self._answer_callback(cq["id"], OFFLINE_TAP)
                         continue
                     message = cq.get("message") or {}
                     if self._authorized(cq.get("from",{}).get("id"), message.get("chat",{}).get("id")) and message.get("message_id"):
@@ -6226,6 +6254,11 @@ class TelegramApprovalBot:
                     except Exception as exc:  # noqa: BLE001 - its next process start says it was left unfinished
                         log.warning("Telegram update %s not settled: %s", update.get("update_id"),
                                     _MASKER.mask(str(exc)))
+        if not_admitted is not None:
+            # Raised, so the caller's poll loop waits before asking again (QF-178 review F2): returning would re-poll
+            # at once and Telegram would hand the same update straight back, again and again.
+            raise TelegramAdmissionFailed(f"Telegram update {not_admitted} was not admitted; it is fetched again "
+                                          "after a wait")
 
     def _process_update(self, update, command_handler):
         sent = (update.get('message') or {}).get('date')
@@ -7161,6 +7194,11 @@ class TelegramApprovalBot:
         observed: int | None = None   # the delivery (approvals.revision) this wait follows: only it can expire
         try:
             while True:
+                if self.review_undelivered(run_id):
+                    # No card in the chat: nothing to remind about, nothing to time out. The "Review not delivered"
+                    # item with Resend stands; a Resend that delivers starts a new wait (lander F4).
+                    log.warning("The review of %s was not delivered; not waiting on it.", run_id)
+                    return UNDELIVERED
                 if time.monotonic() >= deadline:
                     # A resend that landed during the last sleep is followed, never expired (QF-191: an old wait
                     # expired a resent card with 23 hours left); its window starts in the branch below.

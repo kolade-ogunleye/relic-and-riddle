@@ -87,15 +87,25 @@ def get_record(db, namespace, key, *, conn=None) -> dict | None:
 
 
 # An admitted update stays "admitted" until its dispatch ends ("done", "failed") or it is refused ("refused": every
-# dispatch slot was busy, and the tap was told so). One still "admitted" this long after an earlier process took it
-# was left unfinished by that process (QF-178).
+# dispatch slot was busy, and the tap was told so). One still "admitted" by a process that is no longer running was
+# left unfinished by it (QF-178). Only when that cannot be told (the process's state is unreadable) does age decide:
+# one still "admitted" this long after it was taken.
 UNFINISHED_SECONDS = 600
+_STARTED = []   # this process's creation identity (process_state.identity), read once
+
+
+def _process_started() -> str:
+    if not _STARTED:
+        from .process_state import identity
+        _STARTED.append(str(identity(os.getpid()) or ""))
+    return _STARTED[0]
 
 
 def admit(db, bot_id, update_id, label=""):
     """Records the update as taken, once: True for the first admission, False for a repeat. An error here admits
     nothing (the caller keeps its offset, so Telegram hands the update out again)."""
-    record = json.dumps({"state": "admitted", "pid": os.getpid(), "label": str(label or "")[:32]})
+    record = json.dumps({"state": "admitted", "pid": os.getpid(), "started": _process_started(),
+                         "label": str(label or "")[:32]})
     with db._conn() as conn:
         cur = conn.execute("INSERT OR IGNORE INTO telegram_transport VALUES ('inbox',?,?,?)",
                            (f"{bot_id}:{update_id}", record, time.time()))
@@ -120,18 +130,30 @@ def settle(db, bot_id, update_id, state):
 
 def interrupted(db, bot_id) -> list[str]:
     """Updates an earlier process admitted and never settled: each is marked "interrupted" (never replayed) and its
-    button's name returned, so the restart can say so once."""
+    button's name returned, so the restart can say so once. Decided by whether the process that took it is still
+    running (its pid and creation identity), so a restart seconds after a crash reports that crash's taps, never a
+    later restart's (QF-178 review F1); a process still running (a standalone waiter) keeps its taps."""
+    from .process_state import identity
     found = []
     with db._conn() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        rows = conn.execute("SELECT key, value FROM telegram_transport WHERE namespace='inbox' AND key LIKE ? "
-                            "AND touched<?", (f"{bot_id}:%", time.time() - UNFINISHED_SECONDS)).fetchall()
-        for key, value in rows:
+        rows = conn.execute("SELECT key, value, touched FROM telegram_transport WHERE namespace='inbox' AND key LIKE ?",
+                            (f"{bot_id}:%",)).fetchall()
+        for key, value, touched in rows:
             try:
                 record = json.loads(value)
             except ValueError:
                 continue
-            if isinstance(record, dict) and record.get("state") == "admitted" and record.get("pid") != os.getpid():
+            if not (isinstance(record, dict) and record.get("state") == "admitted") or record.get("pid") == os.getpid():
+                continue
+            now_running = identity(record.get("pid")) if isinstance(record.get("pid"), int) else None
+            if now_running == "unknown":
+                ended = touched < time.time() - UNFINISHED_SECONDS   # not readable: only age can tell
+            elif now_running is None:
+                ended = True
+            else:   # running: the same process unless its creation identity differs (the pid was reused)
+                ended = bool(record.get("started")) and record["started"] != now_running
+            if ended:
                 conn.execute("UPDATE telegram_transport SET value=? WHERE namespace='inbox' AND key=?",
                              (json.dumps({**record, "state": "interrupted"}), key))
                 found.append(str(record.get("label") or ""))

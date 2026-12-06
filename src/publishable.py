@@ -494,6 +494,11 @@ def checked_review_copy(db, run: dict, record: dict | None) -> dict:
             root = Path(run["master_video_path"]).parent if run.get("master_video_path") else None
             carousel, _ = _review_carousel(payload, meta["hashtags"], root)
             shown = {k: v for k, v in record["copy"].items() if k.startswith(("carousel.", "alt."))}
+            if is_legacy_card(record):   # as carousel_post_base holds a legacy card (lander ruling, REL-BAIT F1)
+                shown.pop("carousel.facebook", None)
+                carousel = {k: v for k, v in carousel.items() if k != "carousel.facebook"}
+                if _approved(shown.get("carousel.instagram"), carousel.get("carousel.instagram", "")):
+                    shown["carousel.instagram"] = carousel.get("carousel.instagram")
             if shown != carousel:
                 return {"error": "The saved carousel text differs from the current post. Resend this review."}
     except (AttributeError, KeyError, TypeError, ValueError, OSError) as exc:

@@ -147,6 +147,48 @@ def test_f2_a_held_pre_deploy_booking_names_the_button_that_works_on_its_screen(
     _advice_names_its_buttons(page, rows)
     assert any(b["callback_data"].startswith("newversionask:") for row in rows for b in row)
 
+
+def _released_card(chat, facebook_as_instagram):
+    """A card approved on the release before the per-platform texts (review REVIEW-CAND12-BAIT-MERGE): no version
+    stamp, none of the labels derived since, and (an older _caption_for had no Facebook order of its own) the
+    Facebook carousel caption equal to the Instagram one."""
+    _pre_deploy(chat)
+    record = ts.get(chat.db, publishable.REVIEW_COPY, "rev_a")
+    record.pop(publishable.PER_PLATFORM, None)
+    copy = {k: v for k, v in record["copy"].items() if k not in publishable._DERIVED}
+    if facebook_as_instagram:
+        assert "carousel.instagram" in copy and "carousel.facebook" in copy   # the case needs a carousel
+        copy["carousel.facebook"] = copy["carousel.instagram"]
+    record["copy"] = copy
+    ts.put(chat.db, publishable.REVIEW_COPY, "rev_a", record)
+    assert publishable.is_legacy_card(record)
+    return record
+
+
+@pytest.mark.parametrize("facebook_as_instagram", [False, True], ids=["current-carousel-texts", "released-carousel"])
+def test_a_released_legacy_card_is_stamped_at_startup_and_nothing_holds_it(chat, facebook_as_instagram):
+    """REVIEW-CAND12-BAIT-MERGE (2): G1's checked_review_copy compared the carousel exactly, so a run approved on the
+    released card with a carousel (Facebook caption = Instagram's) was held at startup as "approved before this check
+    existed", against the lander's ruling that legacy cards post (REL-BAIT F1). Alt texts and the key set stay
+    strict."""
+    record = _released_card(chat, facebook_as_instagram)
+    assert publishable.checked_review_copy(chat.db, chat.db.get_run("rev_a"), record).get("error") is None
+    _startup(chat)
+    assert json.loads(chat.db.get_setting("migration:review-copy-digest"))["stamped"] == ["rev_a"]
+    assert ts.get(chat.db, publishable.REVIEW_COPY, "rev_a").get("copy_digest")
+    assert _coordinator(chat)._binding_problem("rev_a") is None
+
+
+def test_a_released_legacy_card_with_another_alt_text_or_caption_is_still_refused(chat):
+    """The legacy allowance covers the Facebook caption and a bait-stripped Instagram one only: an alt text the
+    current post does not carry, or another Instagram caption, is refused."""
+    record = _released_card(chat, True)
+    run = chat.db.get_run("rev_a")
+    extra = {**record, "copy": {**record["copy"], "alt.slide_99": "A picture the post does not carry"}}
+    assert "carousel text differs" in publishable.checked_review_copy(chat.db, run, extra)["error"]
+    other = {**record, "copy": {**record["copy"], "carousel.instagram": "Another caption the card never derived"}}
+    assert "carousel text differs" in publishable.checked_review_copy(chat.db, run, other)["error"]
+
 # ------------------------------------------------------------------------------------------------ F3
 @pytest.mark.parametrize("age, withdrawn", [(5, False), (telegram_bot.PAIR_JOURNAL_SECONDS + 60, True)],
                          ids=["fresh-of-another-process", "stale-of-another-process"])

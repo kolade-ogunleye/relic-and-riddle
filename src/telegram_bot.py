@@ -5913,8 +5913,11 @@ class TelegramApprovalBot:
         handler = getattr(self, "_standalone_handler", None)
         if handler is None:
             from .control import make_command_handler
+            from .notifications import Outcome
+            # Takes a Render's topic and options like a launcher does; never starts a run (QF-173 review F1)
             handler = make_command_handler(
-                self.db, lambda: None, lambda: self.STANDALONE_RUN, send_photo=self.send_photo,
+                self.db, lambda: None, lambda *a, **k: Outcome(self.STANDALONE_RUN, done=False),
+                send_photo=self.send_photo,
                 send_audio=self.send_audio, delete_message=self.delete_message,
                 send_message=lambda text, buttons=None: self.notify(text, buttons=buttons, record_alert=False,
                                                                     group="studio"),

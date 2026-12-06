@@ -2492,6 +2492,16 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                          delete_message: Optional[Callable[[int], bool]] = None) -> Callable[[str, str], str]:
     active_proposal_msg_ids: List[int] = []
 
+    start_lock = threading.Lock()   # a Render's or a batch's start: busy check, launch and record as one step
+
+    def already_making() -> str:
+        """The refusal of a Render or a batch while a topic is starting or being made, naming it."""
+        making = busy_topic()
+        serial = next((i for i, t in enumerate(db.list_all_topics(), 1) if t["id"] == making), None)
+        title = (db.get_topic_by_id(making) or {}).get("title") if making else None
+        name = f"#{serial} {title}" if serial and title else "Another topic"
+        return f"{html.escape(name)} is already starting or being made; nothing new was started. Its progress is below."
+
     def busy_topic(starting: Optional[str] = None) -> Optional[str]:
         """The topic being made now: the live run's, one marked in production, or the one just started (its
         job may not have begun yet, so its status still says queued)."""
@@ -2913,6 +2923,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             def refused(why: str):
                 text, buttons = render_queue_text_and_buttons()
                 return f"⚠️ {why}\n\n" + text, buttons
+            if busy_topic():   # a second tap (or a typed Render) while one is starting or being made (QF-173 F4)
+                return refused(already_making())
             if current is None and not typed:
                 return refused("Nothing was started: the queue is empty. Add a topic or restore one below.")
             if ref.isdigit() and not typed:
@@ -2949,10 +2961,14 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                                    "topic's work is reused. Nothing was started.")
             extra = ["--topic-id", current["id"]] + extra
             # The documentary is made after the Reel and reviewed separately; approving it uploads it to YouTube.
-            res = trigger_run("dual", extra=extra) if command == "qdoc" else trigger_run(extra=extra)
-            started = "already" not in res.lower()  # else another run is busy: the panel shows that one
-            if started:
-                db.set_setting(RUN_STARTING_KEY, json.dumps({"topic": current["id"], "at": clock.time()}))
+            with start_lock:   # two taps handled at once start one run: the second finds the first starting
+                if busy_topic():
+                    return refused(already_making())
+                res = trigger_run("dual", extra=extra) if command == "qdoc" else trigger_run(extra=extra)
+                # Not started: another run is busy (the panel shows it), or this process cannot start runs
+                started = getattr(res, "done", "already" not in res.lower())
+                if started:
+                    db.set_setting(RUN_STARTING_KEY, json.dumps({"topic": current["id"], "at": clock.time()}))
             q_text, q_buttons = render_queue_text_and_buttons(starting=current["id"] if started else None)
             return f"⚡ <b>Run:</b> {html.escape(res)}\n\n{q_text}", q_buttons
         if command in ("qbump", "qdrop"):
@@ -3939,11 +3955,15 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 current = db.get_next_topic()
             except Exception:
                 current = None
-            res = produce_batch(n)
-            # A refusal (a run or batch in progress) leaves the batch as it was: the panel shows the one running
-            started = getattr(res, "done", "already" not in res.lower())
-            if started and current:
-                db.set_setting(RUN_STARTING_KEY, json.dumps({"topic": current["id"], "at": clock.time()}))
+            with start_lock:   # never a batch's first episode on top of a Render that is starting (QF-173 F4)
+                if busy_topic():
+                    q_text, q_buttons = render_queue_text_and_buttons()
+                    return f"⚠️ {already_making()}\n\n{q_text}", q_buttons
+                res = produce_batch(n)
+                # A refusal (a run or batch in progress) leaves the batch as it was: the panel shows the one running
+                started = getattr(res, "done", "already" not in res.lower())
+                if started and current:
+                    db.set_setting(RUN_STARTING_KEY, json.dumps({"topic": current["id"], "at": clock.time()}))
             q_text, q_buttons = render_queue_text_and_buttons(starting=current["id"] if started and current else None)
             return f"{res}\n\n{q_text}", q_buttons                       # the Queue panel, now showing the batch
         if command in ("pubok", "pubno", "resend", "simpub", "rerender", "promote", "postnow", "retryreel", "fbcaptions",

@@ -1895,13 +1895,13 @@ class TelegramApprovalBot:
         # An old marker cannot prove which revision of an actual approval was shown.
         return None if self.db.get_approval(self.db.resolve_run(key)) else key
 
-    def _fb_text_edit(self) -> str | None:
-        """The "<post>@<revision>" of the Facebook text post whose Edit text is open (fb_text_post.open_edit), or
-        None."""
-        if not hasattr(self.db, "get_setting"):
+    def _fb_text_edit(self, reply: dict | None) -> str | None:
+        """The "<post>@<revision>" of the Facebook text post whose open Edit text prompt `reply` answers
+        (fb_text_post.open_edit), or None: only a reply to that prompt is taken as the new text."""
+        if not reply or not hasattr(self.db, "get_setting"):
             return None
         from .fb_text_post import open_edit
-        return open_edit(self.db)
+        return open_edit(self.db, reply)
 
     def clear_protected(self) -> Set[int]:
         """Messages a clear never removes: the live progress card, and every open review's card with its
@@ -6713,7 +6713,7 @@ class TelegramApprovalBot:
                     self.notify(html.escape(str(conflict)), record_alert=False, transient=True, group="studio")
                     return
             audit_payload = text
-        elif is_auth and not reply_to and (fb_edit := self._fb_text_edit()):
+        elif is_auth and (fb_edit := self._fb_text_edit(reply_to)):
             # QF-151: the new text of the Facebook text post whose ✏️ Edit text is open (src/fb_text_post.py)
             command = 'fbtextset'
             args = f'{fb_edit} {text}'

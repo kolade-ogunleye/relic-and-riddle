@@ -66,9 +66,11 @@ CONSENT_NS = "fbtext-consent"                # telegram_state namespace: one App
 CONSENT_SECONDS = 300
 FIRST_LINE_MAX = 110                         # spec 4: the first line sits above any plausible fold
 MAX_ATTEMPTS = 2                             # the writer's draft, then one revision with the problems found
-# A sentence that cites no fact is a framing line ("What the sources record is more ordinary."): short, no number, and
-# at most two in a post; the fact checks judge it as framing. Anything longer must cite the facts it states.
-FRAMING_WORDS, FRAMING_MAX = 12, 2
+# A sentence that cites no fact is a framing line ("What the sources record is more ordinary."): at most one in a post,
+# 12 words or fewer, with no digit, no figure and no capitalised name after its first word (lander ruling 2026-12-06:
+# a name, date or number is a factual claim, which must cite its fact). The fact checks judge it as framing.
+FRAMING_WORDS, FRAMING_MAX = 12, 1
+EDIT_MARKER = re.compile(r"\[text post (\d+)@(\d+)\]")   # on the Edit text prompt; the new text replies to it
 
 
 @dataclass(frozen=True)
@@ -296,8 +298,8 @@ the video's script: write fresh from the facts. The first line states the concre
 at most 110 characters and gives the fact away (never a teaser). Never write "you won't believe", "wait for it", "read
 to the end" or any clickbait. Never ask readers to comment, like, react, share, tag, follow or vote, and never end with
 "let us know" or "in the comments": at most one genuine question with no set answer, which stands on its own. Each
-sentence lists the fact ids it states; only a question, or at most two short framing lines (12 words or fewer, no
-number) that state nothing, list none. Do not write a source line: it is added after your text."""
+sentence lists the fact ids it states; only a question, or at most one short framing line (12 words or fewer, no
+number, date or name) that states nothing, list none. Do not write a source line: it is added after your text."""
 
 FORMAT_BRIEFS = {
     "F1": ("Format F1 \"The Detail\", {lo}-{hi} words: line 1 the claim (a specific, checkable claim from the LEAD "
@@ -439,9 +441,8 @@ def copy_problems(body: str, trace: list[dict[str, Any]] | None, sel: Selection,
             problems.append(f"{len(framing)} sentences cite no fact; at most {FRAMING_MAX} short framing lines may")
         for t in trace:
             ids = set(t.get("fact_ids") or [])
-            if not ids and not t["sentence"].endswith("?") and (
-                    words(t["sentence"]) > FRAMING_WORDS or fact_sheet.numbers_in(t["sentence"])):
-                problems.append(f"\"{t['sentence']}\" cites no fact")
+            if not ids and not t["sentence"].endswith("?") and framing_problem(t["sentence"]):
+                problems.append(f"\"{t['sentence']}\" cites no fact ({framing_problem(t['sentence'])})")
             elif ids - set(chosen):
                 problems.append(f"\"{t['sentence']}\" cites {', '.join(sorted(ids - set(chosen)))}, not a chosen fact")
             for fid in ids & set(chosen):
@@ -454,6 +455,19 @@ def copy_problems(body: str, trace: list[dict[str, Any]] | None, sel: Selection,
         if _norm(sentence) in reused:
             problems.append(f"\"{sentence.strip()}\" repeats the run's own copy word for word")
     return list(dict.fromkeys(problems))
+
+
+def framing_problem(sentence: str) -> str:
+    """Why an uncited sentence is not a framing line, or "" (FRAMING_WORDS; no digit, figure or capitalised name)."""
+    from . import figures
+    if words(sentence) > FRAMING_WORDS:
+        return f"over {FRAMING_WORDS} words"
+    if re.search(r"\d", sentence) or figures.parse(sentence):
+        return "it has a number or date"
+    tokens = re.findall(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", sentence)
+    if any(t[0].isupper() for t in tokens[1:]):
+        return "it has a name"
+    return ""
 
 
 def fact_check(body: str, trace: list[dict[str, Any]] | None, sheet: dict[str, Any]) -> list[str]:
@@ -635,10 +649,14 @@ def _block(text: str) -> str:
 
 
 def slot_for(db: Any, post: dict[str, Any], now: datetime | None = None) -> datetime | None:
-    """The slot a draft books: its own while it is ahead and its day is free, else the next free text post slot."""
+    """The slot a draft books: its own while it is ahead and its day is free, else the next free slot of the same
+    format (an F2 waits for the next F2 day: a different format's day would break the A/B design; lander ruling
+    2026-12-06). The card and the confirmation name it."""
     now = now or datetime.now(UTC)
     own = post_schedule.booking_time(post["detail"].get("slot") or post.get("due_at"))
-    candidates = ([own] if own else []) + slots_between(now + post_schedule.LEAD, now + timedelta(days=21))
+    code = post["detail"].get("format")
+    later = [s for s in slots_between(now + post_schedule.LEAD, now + timedelta(days=28)) if format_for(s).code == code]
+    candidates = ([own] if own else []) + later
     for slot in candidates:
         if slot >= now + post_schedule.LEAD and not feed_day_taken(db, slot.astimezone(post_schedule.tz()).date(),
                                                                    exclude_id=post["id"]):
@@ -822,7 +840,8 @@ def handle(db: Any, command: str, args: str, dry_run: bool | None = None) -> tup
         db.set_setting(EDIT_OPEN_KEY, json.dumps({"post": pid, "rev": post["detail"].get("revision"),
                                                   "at": _clock.time()}))
         return (f"✏️ <b>Edit text</b> · {html.escape(db.run_label(post['run_id']))}\n\n"
-                "Send the new text of the post as your next message, within 10 minutes. The source line is added "
+                f"Reply to this message with the new text of the post, within 10 minutes [text post {pid}@"
+                f"{post['detail'].get('revision')}]. The source line is added "
                 "for you. It is checked again (length, bait, figures and both fact checks) before it can be posted. "
                 "The current text:\n" + _block(body_of(post["detail"]["text"])),
                 [[button("← Back to the post", f"fbt:{pid}")], [HOME]])
@@ -831,15 +850,21 @@ def handle(db: Any, command: str, args: str, dry_run: bool | None = None) -> tup
     return "📝 Unknown text post action.", _back(db, post)
 
 
-def open_edit(db: Any) -> str | None:
-    """The "<post>@<revision>" the next plain message edits, while an Edit text is open (EDIT_OPEN_SECONDS)."""
+def open_edit(db: Any, reply: dict[str, Any] | None = None) -> str | None:
+    """The "<post>@<revision>" a message edits: only a reply to the Edit text prompt of that post and revision (its
+    EDIT_MARKER), while that prompt is open (EDIT_OPEN_SECONDS); never any other message (lander ruling 2026-12-06, as
+    QF-165's typed-reply binding). Without `reply`: the open prompt's, for its own screens."""
     try:
         opened = json.loads(db.get_setting(EDIT_OPEN_KEY) or "{}")
     except ValueError:
         return None
     if not opened.get("post") or _clock.time() - float(opened.get("at") or 0) > EDIT_OPEN_SECONDS:
         return None
-    return f"{opened['post']}@{opened.get('rev')}"
+    key = f"{opened['post']}@{opened.get('rev')}"
+    if reply is None:
+        return key
+    marker = EDIT_MARKER.search(str(reply.get("text") or reply.get("caption") or ""))
+    return key if marker and f"{marker[1]}@{marker[2]}" == key else None
 
 
 def set_text(db: Any, post: dict[str, Any], rev: str, new_body: str) -> tuple[str, list]:

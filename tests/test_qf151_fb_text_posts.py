@@ -18,6 +18,8 @@ from src import config, content_ledger, control, fb_text_post as ft, free_llm, n
 from src import script_engine, trace_check
 from src.publisher import MetaPublisher, UploadPostPublisher
 
+slot_for_real = ft.slot_for
+
 NOW = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)               # a Saturday
 MONDAY = datetime(2026, 12, 7, 9, 0, tzinfo=post_schedule.tz())   # the F1 slot
 FRIDAY = datetime(2026, 12, 11, 9, 0, tzinfo=post_schedule.tz())  # the F2 slot
@@ -59,8 +61,8 @@ F2_COPY = [
     [("What the sources actually record is more ordinary.", []),
      ("Excavators found grain jars along the north wall of the lower gallery.", ["fact-5"]),
      ("In 1998, surveyors mapped 40 rooms in the gallery complex.", ["fact-6"]),
-     ("None of it answers the question.", []),
-     ("Whether those rooms ever held crowds under siege is still unknown.", ["fact-4"])],
+     ("Whether those 40 rooms ever held crowds under siege, as the story goes, is still unknown.",
+      ["fact-4", "fact-6"])],
     [("Which would you trust more, a famous story or a row of grain jars?", [])],
 ]
 
@@ -190,7 +192,11 @@ def test_both_formats_pass_the_rules_as_written():
     ("F2", "By one estimate, about 300 people", "Exactly 300 people", "the signed figure is hedged"),
     ("F2", "It is often said that crowds sheltered", "Crowds sheltered", "without its hedge"),
     ("F2", "is still unknown", "is now settled", "calls a contested question settled"),
-    ("F2", "None of it answers the question.", "It was proven: none of it answers the question.", "settled"),
+    ("F2", "is still unknown", "was proven false", "settled"),
+    ("F2", "What the sources actually record is more ordinary.", "What the sources record in 1998 is ordinary.",
+     "it has a number or date"),
+    ("F2", "What the sources actually record is more ordinary.", "What Rome's sources record is more ordinary.",
+     "it has a name"),
 ])
 def test_a_rule_breaking_draft_is_refused_with_the_reason(code, old, new, found):
     body, trace = _body(F1_COPY if code == "F1" else F2_COPY)
@@ -330,6 +336,16 @@ def _tap(bot, handle, wire, data):
     return wire.messages[42].get("text") or wire.messages[42].get("caption") or "", _keyboard(wire, 42)
 
 
+_REPLIES = iter(range(9000, 9500))
+
+
+def _reply(bot, handle, wire, text, to=42):
+    """A message answering the panel message `to` (Telegram's reply_to_message carries its text)."""
+    bot._process_update({"message": {"message_id": next(_REPLIES), "text": text, "chat": {"id": 100}, "from": {"id": 7},
+                                     "reply_to_message": {"message_id": to,
+                                                          "text": wire.messages[to].get("text") or ""}}}, handle)
+
+
 def _ledger(db, post_id):
     with db._conn() as conn:
         return [dict(r) for r in conn.execute("SELECT item, state, platform, booking_id FROM content_ledger "
@@ -367,13 +383,12 @@ def test_a_confirmation_stands_only_for_the_text_it_showed(setup, monkeypatch, t
     _, keys = _tap(bot, handle, wire, f"fbtask:{pid}")
     go = next(k for k in keys if k.startswith("fbtgo:"))
     text, _ = _tap(bot, handle, wire, f"fbtedit:{pid}")
-    assert "Send the new text" in text
+    assert "Reply to this message" in text
     new = ("In 1412, workers lined the lower gallery with fired clay tiles, and it mattered. The tiles kept the "
            "gallery walls dry through seasonal floods, season after season, while the water rose and fell outside. "
            "A finish that also guards the structure is rare. Which would you value more in a wall, its look or its "
            "life?")
-    from tests.test_tg_g4_fix import _type
-    _type(bot, handle, new)
+    _reply(bot, handle, wire, new)
     post = ft.get(db, pid)
     assert post["status"] == ft.DRAFT and post["detail"]["revision"] == 2 and post["detail"]["edited"]
     assert post["detail"]["text"] == new + "\n\nSource: Wikipedia"
@@ -388,8 +403,7 @@ def test_an_edit_that_breaks_a_rule_is_not_taken(setup, monkeypatch, tmp_path):
     bot, wire, handle = _wired(db, monkeypatch, tmp_path)
     old = ft.get(db, pid)["detail"]["text"]
     _tap(bot, handle, wire, f"fbtedit:{pid}")
-    from tests.test_tg_g4_fix import _type
-    _type(bot, handle, "Tiles from 1412! Share this with a friend who loves history!!")
+    _reply(bot, handle, wire, "Tiles from 1412! Share this with a friend who loves history!!")
     post = ft.get(db, pid)
     assert post["detail"]["text"] == old and post["detail"]["revision"] == 1
     assert any("was not taken" in (m.get("text") or "") for m in wire.messages.values())
@@ -517,3 +531,65 @@ def test_a_writer_that_cannot_run_leaves_the_slot_to_the_next_pass(setup, monkey
     assert not db.list_scheduled_posts((ft.DRAFT, ft.SKIPPED))
     made, _ = _plan(db, monkeypatch, Writer(F1_COPY))        # the next pass drafts it
     assert ft.get(db, made[0])["status"] == ft.DRAFT
+
+
+def test_only_a_reply_to_the_edit_prompt_is_taken_as_the_new_text(setup, monkeypatch, tmp_path):
+    """Lander ruling 2026-12-06 (as QF-165): never any message in the window; only a reply to that post's prompt."""
+    db = setup
+    pid = _draft_post(db, monkeypatch)
+    bot, wire, handle = _wired(db, monkeypatch, tmp_path)
+    old = ft.get(db, pid)["detail"]["text"]
+    text, _ = _tap(bot, handle, wire, f"fbtedit:{pid}")
+    assert f"[text post {pid}@1]" in text and "Reply to this message" in text
+    new = ("In 1412, workers lined the lower gallery with fired clay tiles, and it mattered. The tiles kept the "
+           "gallery walls dry through seasonal floods, season after season, while the water rose and fell outside. "
+           "A finish that also guards the structure is rare. Which would you value more in a wall, its look or its "
+           "life?")
+    from tests.test_tg_g4_fix import _type
+    _type(bot, handle, new)                                     # not a reply: not taken
+    wire.messages[77] = {"text": "another card"}
+    _reply(bot, handle, wire, new, to=77)                       # a reply to another message: not taken
+    stale = f"[text post {pid}@0]"
+    wire.messages[78] = {"text": f"an older prompt {stale}"}
+    _reply(bot, handle, wire, new, to=78)                       # an older revision's prompt: not taken
+    assert ft.get(db, pid)["detail"]["text"] == old and ft.get(db, pid)["detail"]["revision"] == 1
+    _tap(bot, handle, wire, f"fbtedit:{pid}")
+    _reply(bot, handle, wire, new)                              # the prompt itself: taken
+    assert ft.get(db, pid)["detail"]["revision"] == 2
+
+
+def test_only_one_short_uncited_framing_line_without_names_or_numbers():
+    body, trace = _body(F2_COPY)
+    extra = [("None of it answers the question.", [])]
+    body2, trace2 = _body(F2_COPY[:1] + [F2_COPY[1] + extra] + F2_COPY[2:])
+    assert ft.copy_problems(body, trace, _sel("F2"), SHEET, {}) == []
+    assert any("cite no fact; at most 1" in p for p in ft.copy_problems(body2, trace2, _sel("F2"), SHEET, {}))
+    assert ft.framing_problem("What the sources actually record is more ordinary.") == ""
+    assert ft.framing_problem("What the records from the third century show is ordinary.") == ""
+    assert ft.framing_problem("The Romans built it.") == "it has a name"
+    assert ft.framing_problem("It was built in 1412.") == "it has a number or date"
+
+
+def test_a_draft_approved_after_its_slot_waits_for_the_next_day_of_its_own_format(setup, monkeypatch):
+    db = setup
+    pid = _draft_post(db, monkeypatch)                          # F1, written for Monday 7 Dec
+    post = ft.get(db, pid)
+    tuesday = MONDAY.astimezone(UTC) + timedelta(days=1)
+    slot = ft.slot_for(db, post, now=tuesday)
+    assert slot == MONDAY + timedelta(days=7)                   # the next Monday, never Friday's F2 slot
+    assert ft.format_for(slot).code == "F1"
+    monkeypatch.setattr(ft, "slot_for", lambda db, post, now=None: slot_for_real(db, post, tuesday))
+    text, _ = ft.card(db, post)
+    assert "Mon 14 Dec 09:00" in text
+
+
+def test_the_upload_text_request_names_the_vendor_s_fields():
+    """docs.upload-post.com/api/upload-text (lander-verified 2026-12-06): title carries the Facebook text; user,
+    platform[], title and facebook_page_id are required; the idempotency key also goes as the request id."""
+    from src.publisher import text_request
+    fields = text_request("u", "123", "The text.", "fbtext-1-r1")
+    names = [k for k, _ in fields]
+    assert {"user", "platform[]", "title", "facebook_page_id"} <= set(names)
+    assert ("title", "The text.") in fields and ("platform[]", "facebook") in fields
+    assert ("facebook_page_id", "123") in fields and ("request_id", "fbtext-1-r1") in fields
+    assert not {"description", "facebook_title", "link", "photos[]"} & set(names)

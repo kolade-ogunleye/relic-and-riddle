@@ -53,7 +53,7 @@ STALE_COMMAND_SECONDS = 600  # commands queued while the bot was down longer tha
 # Typed commands run as a job. Not /propose: it only starts the research job, and wrapping that in a
 # second job showed an empty "Completed." over the research panel.
 SLOW_COMMANDS = {"status", "add", "issue", "music", "discover", "ask", "review", "covers", "edittext", "fetchimages", "accounts",
-                 "filmfind"}
+                 "filmfind", "fbtextset"}
 # Buttons on cards from earlier releases. They get an explicit answer and never run old behaviour.
 RETIRED_ACTIONS = {"done": "Closed",
                    "umore": "This card is from an earlier version. Open /ideas for UNESCO marvels.",
@@ -104,7 +104,8 @@ JOB_TITLES = {"ccar": "Carousel preview", "fetchimages": "Fetching images", "fil
               "mdel": "Removing a track", "mnext": "Next track", "review": "Image review", "uadd": "Adding a marvel",
               "tadd": "Adding an idea", "edittext": "Editing text", "ask": "Ask", "issue": "Logging an issue",
               "status": "Status", "accounts": "Checking accounts", "discover": "UNESCO marvels",
-              "propose": "Researching topic ideas", "covers": "Covers", "music": "Music", "add": "Adding a topic"}
+              "propose": "Researching topic ideas", "covers": "Covers", "music": "Music", "add": "Adding a topic",
+              "fbtextset": "Checking your text post"}
 
 # The screen a background job was started from, by its resource (the part before ":"): its card
 # offers a way back one level, not only to the dashboard (topic research had only ← Dashboard).
@@ -1893,6 +1894,14 @@ class TelegramApprovalBot:
             return key if owned and marker else None
         # An old marker cannot prove which revision of an actual approval was shown.
         return None if self.db.get_approval(self.db.resolve_run(key)) else key
+
+    def _fb_text_edit(self) -> str | None:
+        """The "<post>@<revision>" of the Facebook text post whose Edit text is open (fb_text_post.open_edit), or
+        None."""
+        if not hasattr(self.db, "get_setting"):
+            return None
+        from .fb_text_post import open_edit
+        return open_edit(self.db)
 
     def clear_protected(self) -> Set[int]:
         """Messages a clear never removes: the live progress card, and every open review's card with its
@@ -6704,6 +6713,11 @@ class TelegramApprovalBot:
                     self.notify(html.escape(str(conflict)), record_alert=False, transient=True, group="studio")
                     return
             audit_payload = text
+        elif is_auth and not reply_to and (fb_edit := self._fb_text_edit()):
+            # QF-151: the new text of the Facebook text post whose ✏️ Edit text is open (src/fb_text_post.py)
+            command = 'fbtextset'
+            args = f'{fb_edit} {text}'
+            audit_payload = f'/fbtextset {text[:80]}'
         elif (edit_key := self._open_edit_for(text, user_id, reply_to)):
             command = 'edittext'
             marker = self._EDIT_MARKER.match(text)

@@ -24,7 +24,7 @@ STATUS = {"pending": "booked", "waiting": "waits for its slot", "published": "po
           "expired": "expired (it waited over 7 days)", "blocked": "held: it can't post as it is"}
 SPACING = "sensitive-topic spacing"   # QF-73: why a sensitive topic's carousel waits, and why it expired
 HELD_NOTE = QUOTE_LIMIT   # a held carousel's reason on Details: whole up to an item's folded text (LAND-32 port 2)
-KIND_ICON = {"reel": "🎬", "story": "📱", "carousel": "🖼"}
+KIND_ICON = {"reel": "🎬", "story": "📱", "carousel": "🖼", "fb_text": "📝"}
 # Why a booking was cancelled, in the operator's words (a bare "cancelled" gave no idea what had happened or
 # whether anything was needed: operator, 2026-10-27, Göbekli Tepe's Stories)
 CANCEL_WHY = {"the Reel did not post": "its Reel's slot failed, so it was not posted",

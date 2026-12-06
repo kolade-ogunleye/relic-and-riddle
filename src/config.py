@@ -519,6 +519,14 @@ CAROUSEL_DAYS = [d.strip().lower()[:3] for d in os.getenv("CAROUSEL_DAYS", "tue,
 # every carousel gets its slot (operator, 2026-11-03).
 CAROUSEL_GAP_HOURS = float(os.getenv("CAROUSEL_GAP_HOURS", "48"))
 CAROUSEL_MAX_AGE_DAYS = float(os.getenv("CAROUSEL_MAX_AGE_DAYS", "7"))
+# Facebook text posts (QF-151, src/fb_text_post.py; decisions FB-TEXT-POSTS-SPEC and POSTING-STRATEGY 2026-12-05):
+# FB_TEXT_POSTS on drafts one text post per slot from the run whose Reel posts the day before, for your review (one
+# writer call and the two fact-check calls per draft). FB_TEXT_POST_DAYS names each slot's weekday and format (F1 "The
+# Detail", F2 "Myth vs evidence"), at FB_TEXT_POST_TIME (POST_TIMEZONE). A day that is also a CAROUSEL_DAYS day is not
+# used: Facebook gets at most one non-Reel feed post a day.
+FB_TEXT_POSTS = os.getenv("FB_TEXT_POSTS", "false").lower() in ("true", "1", "yes")
+FB_TEXT_POST_DAYS = [d.strip().lower() for d in os.getenv("FB_TEXT_POST_DAYS", "mon:F1,fri:F2").split(",") if d.strip()]
+FB_TEXT_POST_TIME = os.getenv("FB_TEXT_POST_TIME", "09:00")
 # The content ledger's gate (src/content_ledger.py, REL-LEDGER): a text or photo post never states a fact another post
 # on the same platform stated within CONTENT_FACT_REUSE_DAYS (0 = ever; Reels own their facts); no caption repeats
 # another post's at CAPTION_NEAR_DUPLICATE word 3-gram containment or more, within CONTENT_CAPTION_REUSE_DAYS (0 =

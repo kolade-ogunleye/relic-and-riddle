@@ -338,6 +338,39 @@ class UploadPostPublisher:
             return self._summarize(body["results"], body)
         return self._poll(body.get("request_id") or key)
 
+    def publish_text(self, text: str, key: str) -> dict[str, Any]:
+        """A text post on the Facebook Page (QF-151): Upload-Post's upload_text, facebook_page_id required (the
+        verified vendor facts of FIRST-RELEASE-2026-12-05). The text goes as "title", the field upload_text posts;
+        no link, no image, no AI flag (text takes none). Same outcome rules and idempotency key as the photo posts."""
+        _assert_recovery_unlocked()
+        if not self.configured():
+            raise NotConfigured("UPLOAD_POST_API_KEY / UPLOAD_POST_USER not set")
+        if not self.facebook_page_id:
+            raise NotConfigured("UPLOAD_POST_FACEBOOK_PAGE_ID not set (a Facebook text post needs the Page)")
+        data = text_request(self.user, self.facebook_page_id, text, key)
+        response = None
+        for attempt in (1, 2):
+            try:
+                response = requests.post(f"{self.base_url}/upload_text", headers=self._headers(key), data=data,
+                                         timeout=120)
+                break
+            except requests.ConnectionError as e:
+                if attempt == 2:
+                    raise PublishFailed(f"Could not connect to Upload-Post: {e}") from e
+            except requests.Timeout as e:
+                if attempt == 2:
+                    raise PublishUnknown(f"Upload-Post timed out after the text post was sent: {e}") from e
+            log.warning("Upload-Post text request failed (attempt %d); retrying with the same key.", attempt)
+        body = self._json(response)
+        if response.status_code >= 500:
+            raise PublishUnknown(f"Upload-Post server error {response.status_code}: {body}")
+        if response.status_code >= 400 or not body.get("success"):
+            why = body.get("message") or body
+            raise PublishFailed(f"Upload-Post rejected the text post ({response.status_code}): {why}")
+        if "results" in body:
+            return self._summarize(body["results"], body)
+        return self._poll(body.get("request_id") or key)
+
     @staticmethod
     def _json(resp: requests.Response) -> Dict[str, Any]:
         try:
@@ -605,6 +638,12 @@ class FacebookPageReelsPublisher:
                 raise PublishFailed(f"Facebook processing failed: {status}")
             time.sleep(self.poll_interval)
         raise PublishFailed("Facebook video not ready in time; nothing was published.")
+
+
+def text_request(user: str, facebook_page_id: str, text: str, key: str) -> list[tuple[str, str]]:
+    """The fields of a Facebook text post's upload_text request, as sent and as a dry run records them."""
+    return [("user", user), ("platform[]", "facebook"), ("title", text), ("facebook_page_id", facebook_page_id),
+            ("async_upload", "true"), ("request_id", key)]
 
 
 def reel_fields(meta: dict[str, Any]) -> dict[str, str]:
@@ -965,6 +1004,39 @@ class MetaPublisher:
         content_ledger.record_published(self.db, run_id, "reel", ["youtube-short"],
                                         caption=youtube_short_fields(meta)["description"]
                                         if isinstance(meta, dict) and meta.get("caption") else None)
+        return {"status": "published", "post_urls": res.get("post_urls") or {}}
+
+    def publish_text(self, run_id: str, topic_id: str, text: str, key: str, dry_run: bool = False) -> dict[str, Any]:
+        """A Facebook text post (QF-151, src/fb_text_post.py) via Upload-Post's upload_text, recorded as channel
+        "upload-post:fb_text" (its receipt). A dry run records the request as it would be sent ("simulated") and sends
+        nothing. The text is posted as reviewed and approved, word for word."""
+        channel = "upload-post:fb_text"
+        up = next((p for p in self.publishers if isinstance(p, UploadPostPublisher)), None)
+        page = getattr(up, "facebook_page_id", "") or ""
+        fields = [list(f) for f in text_request("", page, text, key) if f[0] != "user"]
+        envelope = {"endpoint": "upload_text", "platforms": ["facebook"], "request_id": key, "text": text,
+                    "fields": fields}
+        if dry_run:
+            self.db.record_publication(topic_id, run_id, channel, "simulated", {"envelope": envelope})
+            log.info("Dry run: the Facebook text post %s was not sent.", key)
+            return {"status": "simulated", "envelope": envelope}
+        _assert_recovery_unlocked()
+        if up is None:
+            return {"status": "failed", "error": "Upload-Post is not configured (needed for Facebook text posts)"}
+        try:
+            res = up.publish_text(text, key)
+        except NotConfigured as e:
+            self.db.record_publication(topic_id, run_id, channel, "failed", {"error": str(e), "request_id": key})
+            return {"status": "failed", "error": str(e)}
+        except PublishFailed as e:
+            self.db.record_publication(topic_id, run_id, channel, "failed", {"error": str(e), "request_id": key})
+            return {"status": "failed", "error": str(e)}
+        except PublishUnknown as e:
+            self.db.record_publication(topic_id, run_id, channel, "unknown",
+                                       {"error": str(e), "request_id": key, "platforms": ["facebook"]})
+            return {"status": "unknown", "error": str(e)}
+        self.db.record_publication(topic_id, run_id, channel, "published",
+                                   dict(res, request_id=key, platforms=["facebook"], text=text))
         return {"status": "published", "post_urls": res.get("post_urls") or {}}
 
     def publish_photos(self, run_id: str, topic_id: str, kind: str, photos: List[str], caption: str = "",

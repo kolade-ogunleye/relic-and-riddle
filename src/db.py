@@ -1239,8 +1239,9 @@ class PipelineDatabase:
             if conn.execute("SELECT 1 FROM scheduled_posts WHERE run_id = ? AND kind = 'reel' AND status IN "
                             "('published', 'unknown')", (run_id,)).fetchone():
                 return None
+            # a Facebook text post booked from the run's facts (QF-151) is a post of its own: it stands
             cur = conn.execute(f"""UPDATE scheduled_posts SET status = 'cancelled', detail_json = ?, updated_at = ?
-                WHERE run_id = ? AND status IN ({open_marks})""",
+                WHERE run_id = ? AND status IN ({open_marks}) AND kind IN ('reel', 'story', 'carousel')""",
                                (json.dumps({"reason": reason}), _now(), run_id, *self.OPEN_BOOKING_STATUSES))
             if run is not None and run["status"] == "scheduled":
                 conn.execute(f"UPDATE runs SET status = 'simulated', updated_at = ? WHERE run_id = ? "

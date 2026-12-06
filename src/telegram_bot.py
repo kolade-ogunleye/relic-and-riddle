@@ -630,6 +630,23 @@ def _changed_lines(shown: str, posted: str) -> str:
     return said if parts and len(said) < len(posted) else ""
 
 
+def _as_changes(caption: str, text: str) -> str:
+    """How a platform's own text (platform_copy) differs from the caption the card shows: "reordered to open with
+    “...”" when it holds the same lines (or sentences) in another order, else its changed lines (_changed_lines),
+    else ""."""
+    from collections import Counter
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if lines and Counter(lines) == Counter(ln.strip() for ln in caption.splitlines() if ln.strip()):
+        return f"reordered to open with “{lines[0]}”"
+    def sentences(t: str) -> Counter:
+        return Counter(s for s in re.split(r"(?<=[.!?])\s+|\n", t) if s.strip())
+    if lines and sentences(text) == sentences(caption):
+        first = re.split(r"(?<=[.!?])\s+", lines[0])[0]
+        return f"reordered to open with “{first}”"
+    changes = _changed_lines(caption, text)
+    return f"with {changes}" if changes else ""
+
+
 def _also_posted(posted: dict[str, Any], copy: dict[str, str]) -> list[str]:
     """Every other string Approve posts, word for word, as card list items (QF-43): the Facebook Reel title, the
     YouTube Short's title, description and tags (a documentary: its YouTube title, description and tags), the
@@ -648,22 +665,24 @@ def _also_posted(posted: dict[str, Any], copy: dict[str, str]) -> list[str]:
     short = []
     short.append("the title above" if copy.get("short.title") == title else f"title {_one_line(copy.get('short.title'))}")
     description = copy.get("short.description", "")
-    changes = _changed_lines(caption, description) if description != caption else ""
-    short.append("the caption above" if description == caption else f"the caption above with {e(changes)}" if changes
+    changes = _as_changes(caption, description) if description != caption else ""
+    short.append("the caption above" if description == caption else f"the caption above {e(changes)}" if changes
                  else f"description {_one_line(description)}")
     short.append("the hashtags as tags" if copy.get("short.tags", "") == tags
                  else f"tags {_one_line(copy.get('short.tags') or 'none')}")
+    pinned = copy.get("short.first_comment", "")   # its own first comment (platform_copy, round 2)
+    if pinned:
+        short.append("the first comment above" if pinned == copy.get("reel.first_comment")
+                     else f"first comment {_one_line(pinned)}")
     off = "" if posted.get("shorts") else " (not posted: YouTube Shorts are turned off)"
     # The first item is the one the card keeps when its room is short (_card_text): the YouTube Short when it is
     # posted; while YOUTUBE_SHORTS is off it is not, and goes last.
     # Facebook's text is its own (platform_copy: no two platforms receive identical text), said as its changes
     fb = copy.get("reel.facebook_caption", caption)
-    label = fb[:-len(caption)].strip() if caption and fb != caption and fb.endswith(caption) else ""
-    fb_changes = (f"“{label}” as its first line" if label and "\n" not in label
-                  else _changed_lines(caption, fb) if fb != caption else "")
+    fb_changes = _as_changes(caption, fb) if fb != caption else ""
     # the card's title and caption are the Facebook Reel's when its text is the caption (_card_text)
     items = ["Facebook Reel: the title and the caption above" if fb == caption
-             else f"Facebook Reel: the title above, and the caption above with {e(fb_changes)}" if fb_changes
+             else f"Facebook Reel: the title above, and the caption above {e(fb_changes)}" if fb_changes
              else f"Facebook Reel: the title above, and the text {_one_line(fb)}"]
     items.insert(0 if posted.get("shorts") else 1, f"YouTube Short{off}: " + ", ".join(short))
     for held in posted.get("copy_held") or []:   # release bait check and caption variation (2026-12-05)

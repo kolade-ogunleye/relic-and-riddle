@@ -1,7 +1,7 @@
 """Bait phrases in every dev run's copy (read-only): before (as stored) and after (strip_bait)."""
 import json, sys, glob, os
 sys.path.insert(0, sys.argv[2])
-from src.bait_check import bait_findings, strip_bait
+from src.bait_check import ask_allowed, bait_findings, strip_bait
 out = sys.argv[1]
 DISPLAY = {"heading", "kicker", "line1", "line2", "eyebrow", "tagline"}
 def fields(s, comp):
@@ -37,6 +37,10 @@ for d in sorted(glob.glob(os.path.join(out, "run_*"))):
         f = bait_findings(text, shout)
         if f:
             stripped, left = strip_bait(text, shout)
+            if name == "share_line" and not ask_allowed("instagram"):
+                left = []   # normalize_copy drops the writer's share line (operator ruling 2026-12-05)
+            if name.startswith("companion youtube"):
+                left = strip_bait(text, shout, "youtube")[1]
             before += len(f); after += len(left)
             rows.append((os.path.basename(d), name, [x.phrase + " (" + x.kind + ")" for x in f], [x.phrase for x in left]))
 print(f"runs {runs}  bait findings before {before}  after strip {after}")

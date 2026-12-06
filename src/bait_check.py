@@ -81,6 +81,26 @@ _CLICKBAIT = [
     re.compile(r"\b(?:this|what|why|how|who|then|until|next)\s*(?:\.\.\.|…)(?=\s*$|\s*[" + _EMOJI + r"\n])", re.I),
     re.compile(r"\b(?:saw|found|discovered|uncovered|revealed)\s+THIS\b"),
 ]
+# Share and follow asks: bait on every platform not in config.ENGAGEMENT_ASK_PLATFORMS (operator ruling 2026-12-05:
+# Facebook, Instagram and TikTok; YouTube may carry one plain subscribe ask). "Share this with ...", "Send this to
+# ...", "Pass it on to ...", "Forward this ...", "follow for ...", "Follow us", "subscribe", "hit follow",
+# "turn on notifications". A fact ("pilgrims follow the river", "Follow the river north to the gate") is not one.
+_SHARE_ASK = re.compile(_START + r"(?i:(?:share|send|pass|forward)\s+(?:this|it)\b(?:\s+on)?(?:\s+(?:with|to)\b)?)")
+_FOLLOW_ASK = re.compile(
+    r"(?:" + _START + r"|\b(?i:and|to)\s+)"
+    r"(?i:(?:follow|subscribe)(?:\s+(?:us|me|for|along|now|today|to\s+(?:us|the\s+channel"
+    r"|our)|the\s+(?:page|channel|account))\b|(?=\s*[.!" + _EMOJI + r"]|\s*$))"
+    r"|hit\s+(?:the\s+)?(?:follow|subscribe)\b|turn\s+on\s+(?:post\s+)?notifications\b)")
+YOUTUBE = "youtube"
+
+
+def ask_allowed(platform: str | None) -> bool:
+    """Whether a plain share / follow / subscribe ask may stand on `platform` (config.ENGAGEMENT_ASK_PLATFORMS). None:
+    a text posted to more than one platform, or one not known yet: the strictest rule."""
+    from . import config
+    return bool(platform) and str(platform).lower() in config.ENGAGEMENT_ASK_PLATFORMS
+
+
 # A sensational word shouted on its own ("This is INSANE"); acronyms (UNESCO, NASA) are not in it.
 _SHOUTED_WORD = re.compile(r"\b(?:INSANE|INCREDIBLE|SHOCKING|UNBELIEVABLE|AMAZING|HUGE|MASSIVE|NEVER|MUST|WOW|OMG"
                            r"|SECRET|TRUTH|BANNED|EXPOSED|CRAZY|EPIC|STUNNING|MIND-BLOWING|WAIT)\b")
@@ -111,16 +131,18 @@ def _read_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def bait_findings(text: str, shouting: bool = True) -> list[Bait]:
+def bait_findings(text: str, shouting: bool = True, platform: str | None = None) -> list[Bait]:
     """Every bait phrase in `text`, in order (see the module docstring). `shouting`: False for display lines drawn in
-    capitals by design."""
+    capitals by design. `platform`: the one platform the text is posted to; a share or follow ask is bait unless that
+    platform allows it (ask_allowed)."""
     from .script_engine import _BAIT_PATTERNS
     text = text or ""
     found: list[Bait] = []
     for a, b in _read_spans(text):
         line = text[a:b]
         hits: list[tuple[str, re.Match]] = []
-        hits += [(ASK, m) for p in _BAIT_PATTERNS + _COMMENT_ASKS for m in p.finditer(line)]
+        asks = _BAIT_PATTERNS + _COMMENT_ASKS + ([] if ask_allowed(platform) else [_SHARE_ASK, _FOLLOW_ASK])
+        hits += [(ASK, m) for p in asks for m in p.finditer(line)]
         hits += [(CLICKBAIT, m) for p in _CLICKBAIT for m in p.finditer(line)]
         if shouting:
             hits += [(SHOUTING, m) for p in (_CAPS_RUN, _SHOUTED_WORD, _EXCLAIM) for m in p.finditer(line)]
@@ -135,9 +157,9 @@ def bait_findings(text: str, shouting: bool = True) -> list[Bait]:
     return sorted(found, key=lambda f: f.start)
 
 
-def bait_phrases(text: str, shouting: bool = True) -> list[str]:
+def bait_phrases(text: str, shouting: bool = True, platform: str | None = None) -> list[str]:
     """bait_findings as "'phrase' (kind)" strings."""
-    return [f"'{f.phrase}' ({f.kind})" for f in bait_findings(text, shouting)]
+    return [f"'{f.phrase}' ({f.kind})" for f in bait_findings(text, shouting, platform)]
 
 
 # A sentence ends after . ! ? or an ellipsis, any closing quote or bracket and any emoji that decorates it, or at a
@@ -162,7 +184,7 @@ def _starts_sentence(text: str, s: tuple[int, int], f: Bait) -> bool:
     return f.start <= s[0] + (lead.end() if lead else 0)
 
 
-def strip_bait(text: str, shouting: bool = True) -> tuple[str, list[Bait]]:
+def strip_bait(text: str, shouting: bool = True, platform: str | None = None) -> tuple[str, list[Bait]]:
     """(`text` with its bait removed where that is safe, the bait still in it). Safe: an ask or clickbait sentence
     that starts with the bait is dropped whole ("Tell us in the comments!", "You won't believe what they found.");
     one whose ask is a lead-in to a question keeps the question ("Tell us in the comments: who built it?" -> "Who
@@ -180,7 +202,7 @@ def strip_bait(text: str, shouting: bool = True) -> tuple[str, list[Bait]]:
                       for i, (a, b) in enumerate(spans))
         out = text[:spans[0][0]] + out if spans else text
     for _ in range(8):   # one sentence per pass: positions move after each cut
-        findings = [f for f in bait_findings(out, shouting) if f.kind in (ASK, CLICKBAIT)]
+        findings = [f for f in bait_findings(out, shouting, platform) if f.kind in (ASK, CLICKBAIT)]
         cut = None
         for f in findings:
             sentence = next((s for s in _sentences(out) if s[0] <= f.start < s[1]), None)
@@ -189,7 +211,7 @@ def strip_bait(text: str, shouting: bool = True) -> tuple[str, list[Bait]]:
             body = out[sentence[0]:sentence[1]]
             colon = body.find(":", f.end - sentence[0])
             rest = body[colon + 1:].strip() if colon >= 0 else ""
-            if rest and "?" in rest and not bait_findings(rest, False):
+            if rest and "?" in rest and not bait_findings(rest, False, platform):
                 cut = (sentence, rest[0].upper() + rest[1:])
             else:
                 cut = (sentence, "")
@@ -202,8 +224,8 @@ def strip_bait(text: str, shouting: bool = True) -> tuple[str, list[Bait]]:
             break
         out = candidate
     if out == original:
-        return original, bait_findings(original, shouting)
-    return out, bait_findings(out, shouting)
+        return original, bait_findings(original, shouting, platform)
+    return out, bait_findings(out, shouting, platform)
 
 
 def _has_words(text: str) -> bool:

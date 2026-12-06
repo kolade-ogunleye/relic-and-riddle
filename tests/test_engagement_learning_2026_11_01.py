@@ -41,7 +41,15 @@ def test_the_stronger_question_form_is_asked_for_more_often() -> None:
     assert picks["either_or"] > 150
 
 
-def test_the_steer_names_both_asks() -> None:
+def test_no_share_line_steer_while_share_asks_are_not_allowed() -> None:
+    """Operator ruling 2026-12-05 (default setting): the writer writes no share line, so none is steered."""
+    note = el.steer_note(("identity", "either_or"))
+    assert "share_line" not in note and "choice between two" in note
+
+
+def test_the_steer_names_both_asks(monkeypatch) -> None:
+    from src import config
+    monkeypatch.setattr(config, "ENGAGEMENT_ASK_PLATFORMS", frozenset({"facebook", "instagram", "tiktok", "youtube"}))
     note = el.steer_note(("identity", "either_or"))
     assert note.startswith("\n\nENGAGEMENT FORM") and "share_line" in note and "choice between two" in note
     assert el.steer_note(None) == ""

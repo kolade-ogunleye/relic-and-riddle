@@ -185,8 +185,8 @@ def test_facebook_page_reels_flow(monkeypatch, envelope):
     phases = [c[2].get("upload_phase") for c in calls if isinstance(c[2], dict) and "upload_phase" in c[2]]
     assert phases == ["start", "finish"]
     finish = [c for c in calls if isinstance(c[2], dict) and c[2].get("upload_phase") == "finish"][0]
-    # Facebook's own text (release caption variation, 2026-12-05): the title as a label line, then the caption
-    assert finish[2]["video_state"] == "PUBLISHED" and finish[2]["description"] == "T\n\nCap"
+    # Facebook's own text (release caption variation, 2026-12-05; round 2): the caption, then the title
+    assert finish[2]["video_state"] == "PUBLISHED" and finish[2]["description"] == "Cap\n\nT"
 
 
 def test_facebook_finish_timeout_is_unknown(monkeypatch, envelope):
@@ -279,8 +279,9 @@ def test_reel_fields_map_to_each_platform(monkeypatch, envelope):
     envelope["metadata"]["caption"] = "C" * 2000
     UploadPostPublisher(api_key="k" * 20, user="u").publish(envelope)
     d = captured["data"]
-    # Facebook's text is its own (release caption variation, 2026-12-05): the title as a label line, then the caption
-    assert d["instagram_title"] == "C" * 2000 and d["facebook_description"] == "T\n\n" + "C" * 2000
+    # Facebook's text is its own (release caption variation, 2026-12-05; round 2: no title line above it): a caption
+    # with nothing to reorder closes with the title
+    assert d["instagram_title"] == "C" * 2000 and d["facebook_description"] == "C" * 2000 + "\n\nT"
     assert d["facebook_title"] == "T" and len(d["title"]) <= 255  # not the 2,000-char caption
     assert d["is_ai_generated"] == "true" and d["facebook_is_ai_generated"] == "true"
 

@@ -4442,8 +4442,11 @@ class MultiFormatGenerator:
             poll = script_payload.get("poll") or {}
             total = len(cards)
             photos = self._carousel_photos(cards, stills, output_dir, strict=strict_match)
+            from .bait_check import ask_allowed
             from .script_engine import share_prompt
-            share = share_prompt(script_payload)  # the closing slide asks for a share and a follow (2026-10-25)
+            # The closing slide asked for a share and a follow (2026-10-25); the operator's ruling of 2026-12-05 drops
+            # it where the platform does not allow it (config.ENGAGEMENT_ASK_PLATFORMS): the slide ends on its question
+            share = share_prompt(script_payload) if ask_allowed("facebook" if facebook else "instagram") else ""
             narration = script_payload.get("narration_script") or ""
             # round 3 (F6): a stat figure's referent may come from the run's signed copy (the narration and the post's
             # caption, both verified with the run: Wieliczka's "a maximum depth of 327 meters" is the caption's)

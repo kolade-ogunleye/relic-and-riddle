@@ -127,7 +127,7 @@ Requirements:
 - poll: an either/or question (at most 60 characters) and exactly 2 options (each at most 24 characters) that are its two answers, e.g. "Planned or lucky?" with "Careful planning" / "Lucky accident". Never a yes/no question with options that are not yes/no.
 - carousel_slides: exactly 7 (title slide, five fact slides, closing question slide). Slide 7 MUST ask a humane, universally resonant, thought-provoking question that appeals to all demographics (e.g. human ingenuity, civilizational survival, what modern humans have forgotten, or enduring mysteries) rather than narrow academic trivia: a genuine question worth answering, with no ask to comment (never "share your thoughts in the comments", "comment below" or "tell us"). A figure in a heading or body is one the narration or the verified facts state, drawn as they state it: with their hedge ("about", "over", "nearly", "an estimated"), both ends of a span, never a figure only the slides give; a heading that cannot carry the figure whole says another verified detail instead. Bodies are plain, spoken English read at a glance ("used", not "utilized"; "from about X to Y", not "spanning from around X to Y").
 - first_comment: a debate-starting genuine question; no hashtags (Instagram's 5 cover the post), no ask to comment.
-- share_line: one warm sentence of at most 90 characters, no hashtags, at most one emoji, that asks the viewer to share this with someone (say who, for this topic: "a friend who loves ancient engineering") and to follow for the next story. Worded for this topic, never a stock slogan ("share this with a friend", "someone who loves history" are rejected). Put the share ask first and the follow invitation after it ("Send this to the codebreaker you know, and follow for the next relic."): the video's end card shows the share ask on its own, under the channel name, with its own FOLLOW line. It closes both captions and the carousel too.
+- share_line: null. No text asks the viewer to share, send, tag, follow or subscribe (operator ruling 2026-12-05: Facebook demotes it, Instagram does not recommend it, TikTok's For You feed excludes it); the captions, the first comment and the slides end on the genuine question or a fact.
 - sources: the pages you used, with real URLs."""
 
 VERIFIED_USER_PROMPT_TEMPLATE = """Write the complete script package for this topic from the verified fact sheet.
@@ -150,7 +150,7 @@ Requirements:
 - poll: an either/or question (at most 60 characters) and exactly 2 options (each at most 24 characters) that are its two answers, e.g. "Planned or lucky?" with "Careful planning" / "Lucky accident". Never a yes/no question with options that are not yes/no.
 - carousel_slides: exactly 7 (title slide, five fact slides, closing question slide). Slide 7 MUST ask a humane, universally resonant, thought-provoking question that appeals to all demographics (e.g. human ingenuity, civilizational survival, what modern humans have forgotten, or enduring mysteries) rather than narrow academic trivia: a genuine question worth answering, with no ask to comment (never "share your thoughts in the comments", "comment below" or "tell us"). A figure in a heading or body is one the narration or the verified facts state, drawn as they state it: with their hedge ("about", "over", "nearly", "an estimated"), both ends of a span, never a figure only the slides give; a heading that cannot carry the figure whole says another verified detail instead. Bodies are plain, spoken English read at a glance ("used", not "utilized"; "from about X to Y", not "spanning from around X to Y").
 - first_comment: a debate-starting genuine question; no hashtags (Instagram's 5 cover the post), no ask to comment.
-- share_line: one warm sentence of at most 90 characters, no hashtags, at most one emoji, that asks the viewer to share this with someone (say who, for this topic: "a friend who loves ancient engineering") and to follow for the next story. Worded for this topic, never a stock slogan ("share this with a friend", "someone who loves history" are rejected). Put the share ask first and the follow invitation after it ("Send this to the codebreaker you know, and follow for the next relic."): the video's end card shows the share ask on its own, under the channel name, with its own FOLLOW line. It closes both captions and the carousel too.
+- share_line: null. No text asks the viewer to share, send, tag, follow or subscribe (operator ruling 2026-12-05: Facebook demotes it, Instagram does not recommend it, TikTok's For You feed excludes it); the captions, the first comment and the slides end on the genuine question or a fact.
 - sources: the pages you used, with real URLs."""
 
 AI_ORIGINS = ("claude", "gemini-free")  # scripts written by a model (vs curated by hand)
@@ -2837,7 +2837,12 @@ def normalize_copy(pkg: ScriptPackage) -> ScriptPackage:
     yes/no poll question over two choices is asked as the either/or they answer (repair_poll). No public
     copy keeps a direction-dependent cue (neutral_cues; operator, 2026-10-28)."""
     update = {}
-    if pkg.share_line and engagement_bait(pkg.share_line):
+    from .bait_check import ask_allowed
+    if pkg.share_line and not all(ask_allowed(p) for p in ("facebook", "instagram", "tiktok")):
+        # operator ruling 2026-12-05 (config.ENGAGEMENT_ASK_PLATFORMS): no share or follow ask on Facebook, Instagram
+        # or TikTok, where the captions and slides are posted: the writer's share line is not used
+        update["share_line"] = None
+    elif pkg.share_line and engagement_bait(pkg.share_line):
         # The share line closes both captions and the end card: a baiting one gives way to the plain line
         # (share_prompt) rather than costing a rewrite; the review card says the fallback was used.
         log.info("Share line dropped as engagement bait (%s): %r", "; ".join(engagement_bait(pkg.share_line)), pkg.share_line)

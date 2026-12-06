@@ -224,8 +224,8 @@ class UploadPostPublisher:
             ("defaultLanguage", "en"), ("defaultAudioLanguage", "en"),
             ("async_upload", "true"), ("request_id", key),
         ]
-        if meta.get("first_comment"):
-            data.append(("youtube_first_comment", meta["first_comment"]))
+        if short["first_comment"]:   # its own (platform_copy.platform_first_comments)
+            data.append(("youtube_first_comment", short["first_comment"]))
         # Our own captions, word for word (YouTube's automatic ones misspell names): Upload-Post attaches the file
         # through the YouTube Captions API once the video is processed (docs.upload-post.com/api/upload-video,
         # youtube_subtitle_file; operator, 2026-10-27).
@@ -636,14 +636,22 @@ def youtube_short_fields(meta: dict[str, Any]) -> dict[str, Any]:
     text = platform_captions(meta["caption"], meta.get("title", ""))[YOUTUBE_SHORT]
     return {"title": meta["title"][:100],
             "description": (text + ("\n\n" + tags if tags and tags not in text else ""))[:5000],
-            "tags": [t.lstrip("#") for t in (meta.get("hashtags") or [])[:30]]}
+            "tags": [t.lstrip("#") for t in (meta.get("hashtags") or [])[:30]],
+            "first_comment": _first_comments(meta)[YOUTUBE_SHORT]}
+
+
+def _first_comments(meta: dict[str, Any]) -> dict[str, str]:
+    """Each platform's first comment (platform_copy.platform_first_comments)."""
+    from .platform_copy import platform_first_comments
+    return platform_first_comments(meta.get("first_comment", ""), meta.get("caption", ""), meta.get("title", ""))
 
 
 def tiktok_fields(meta: dict[str, Any]) -> dict[str, str]:
     """The Reel's TikTok cross-post text (QF-152 posts it): its own caption, derived from the reviewed one
     (platform_copy: the genuine question first), within the caption limit."""
     from .platform_copy import TIKTOK, platform_captions
-    return {"caption": platform_captions(meta["caption"], meta.get("title", ""))[TIKTOK]}
+    return {"caption": platform_captions(meta["caption"], meta.get("title", ""))[TIKTOK],
+            "first_comment": _first_comments(meta)[TIKTOK]}
 
 
 def _caption_for(kind: str, caption: str, platforms: List[str]) -> str:

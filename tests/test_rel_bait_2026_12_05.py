@@ -69,9 +69,9 @@ def test_shouting(text):
     "The Romans would vote with stones.",
     "NASA JPL mapped it in WORLD WAR II era surveys.",
     "UNESCO listed it in 1979.",
-    "Send this to the caver you know, and follow for the next relic.",
     "What happened next reshaped the city.",
-    CAPTION,
+    "Pilgrims follow the river north to the gate.",
+    CAPTION.replace("Send this to the caver you know, and follow for the next relic.\n\n", ""),
 ])
 def test_genuine_questions_and_facts_pass(text):
     assert bait_findings(text) == []
@@ -169,13 +169,14 @@ def test_each_platform_gets_its_own_text_with_the_same_sentences_tail_and_limit(
     texts = platform_captions(CAPTION, TITLE)
     assert set(texts) == {INSTAGRAM, FACEBOOK, YOUTUBE_SHORT, TIKTOK}
     assert texts[INSTAGRAM] == CAPTION and identical_pairs(texts) == []
-    assert texts[FACEBOOK].startswith("The City Inside the Hill\n\n")       # its label line, no emoji
-    assert texts[YOUTUBE_SHORT].startswith("Its builders cut twelve chambers")
+    # round 2: Facebook opens on the body, no title line (Upload-Post sends facebook_title); the Short leads with it
+    assert texts[FACEBOOK].startswith("Its builders cut twelve chambers") and TITLE[:10] not in texts[FACEBOOK]
+    assert texts[YOUTUBE_SHORT].startswith("The City Inside the Hill: A city carved into one hill")
     assert texts[TIKTOK].startswith("Would you go down into the lowest chamber? 🤔")
     tail = split_caption(CAPTION)[1]
     for platform, text in texts.items():
         assert text.endswith(tail), platform                                # hashtags, credits as written, last
-        body = _sentences(text.replace("The City Inside the Hill\n", "")) if platform == FACEBOOK else _sentences(text)
+        body = _sentences(text.replace("The City Inside the Hill: ", ""))
         assert body == _sentences(CAPTION), platform                        # no sentence added or lost
     assert platform_captions(CAPTION, TITLE) == texts                       # deterministic
 
@@ -190,8 +191,8 @@ def test_inline_question_and_single_paragraph_captions_still_vary():
 
 def test_a_one_sentence_caption_with_a_title_still_varies_and_a_short_title_is_not_read_as_its_opening():
     texts = platform_captions("A caption.\n\nContains AI-generated illustrations where no photograph exists.", "T")
-    assert identical_pairs(texts) == [] and texts[FACEBOOK].startswith("T\n\nA caption.")
-    assert texts[YOUTUBE_SHORT].startswith("T: A caption.")
+    assert identical_pairs(texts) == [] and texts[FACEBOOK].startswith("A caption.\n\nT")
+    assert texts[YOUTUBE_SHORT].startswith("T: A caption.") and texts[TIKTOK].startswith("T\n\nA caption.")
 
 
 def test_check_distinct_refuses_identical_texts():
@@ -201,7 +202,8 @@ def test_check_distinct_refuses_identical_texts():
 
 
 def test_publishers_send_each_platform_its_own_text():
-    meta = {"title": TITLE, "caption": CAPTION, "hashtags": ["#StoneCity", "#Archaeology"], "first_comment": "q?"}
+    caption = strip_bait(CAPTION)[0]   # as envelope_metadata gives it: no share ask (operator ruling 2026-12-05)
+    meta = {"title": TITLE, "caption": caption, "hashtags": ["#StoneCity", "#Archaeology"], "first_comment": "q?"}
     reel = reel_fields(meta)
     short = youtube_short_fields(meta)["description"]
     tiktok = tiktok_fields(meta)["caption"]
@@ -232,4 +234,57 @@ def test_card_says_facebook_text_and_held_copy():
     copy = publishable.card_copy(meta)
     items = _also_posted({"shorts": True, "hashtags": ["#StoneCity"], "copy_held": ["Not posted: x"]}, copy)
     assert items[0] == "⚠️ Not posted: x"
-    assert any(i.startswith("Facebook Reel: the title above, and the caption above with") for i in items)
+    assert ("Facebook Reel: the title above, and the caption above reordered to open with “Its builders cut twelve "
+            "chambers into the rock near the river. Surveys traced the tunnels in 1963.”") in items
+    assert any("first comment Would you go down into the lowest chamber?" in i for i in items)
+
+
+def test_first_comment_varies_per_platform_with_the_copys_own_questions():
+    from src.platform_copy import platform_first_comments
+    q = "Which chamber would you open first?"
+    got = platform_first_comments(q, CAPTION, TITLE)
+    assert got[INSTAGRAM] == got[FACEBOOK] == q                 # one Upload-Post request carries both
+    assert got[YOUTUBE_SHORT] == "Would you go down into the lowest chamber? 🤔"   # the caption's own question
+    assert got[TIKTOK] == "The City Inside the Hill: " + q
+    plain = platform_first_comments(q, "One line only.", TITLE)
+    assert len({plain[INSTAGRAM], plain[YOUTUBE_SHORT], plain[TIKTOK]}) == 3
+    asked = platform_first_comments("Which level first? Let us know in the comments!", CAPTION, TITLE)
+    assert asked[INSTAGRAM] == "Which level first?"
+    meta = {"title": TITLE, "caption": CAPTION, "hashtags": ["#StoneCity"], "first_comment": q}
+    copy = publishable.card_copy(meta)
+    assert copy["short.first_comment"] == youtube_short_fields(meta)["first_comment"] == got[YOUTUBE_SHORT]
+    assert tiktok_fields(meta)["first_comment"] == got[TIKTOK]
+    same = dict(copy, **{"short.first_comment": q})
+    assert any("first comment" in p and "identical" in p for p in publishable.post_problems(same, meta))
+
+
+@pytest.mark.parametrize("line", ["Send this to the caver you know, and follow for the next relic.",
+                                  "Follow for more history!", "Subscribe for the next relic.", "Hit follow."])
+def test_share_and_follow_asks_are_bait_except_on_youtube(line):
+    """Operator ruling 2026-12-05: no share/follow asks on Facebook, Instagram or TikTok; YouTube may ask."""
+    assert ASK in _kinds(line) and ASK in [f.kind for f in bait_findings(line, platform="instagram")]
+    assert bait_findings(line, platform="youtube") == []
+
+
+def test_the_setting_is_per_platform(monkeypatch):
+    from src import config
+    line = "Send this to the caver you know, and follow for the next relic."
+    assert strip_bait(CAPTION)[0] == CAPTION.replace(line + "\n\n", "")     # removed from posted captions
+    monkeypatch.setattr(config, "ENGAGEMENT_ASK_PLATFORMS", frozenset({"youtube", "tiktok"}))
+    assert bait_findings(line, platform="tiktok") == [] and bait_findings(line, platform="facebook")
+
+
+def test_the_writer_is_told_no_share_line_and_one_is_dropped(pkg):
+    for template in (script_engine.USER_PROMPT_TEMPLATE, script_engine.VERIFIED_USER_PROMPT_TEMPLATE):
+        assert "- share_line: null." in template and "Send this to the codebreaker" not in template
+    fixed = script_engine.normalize_copy(pkg.model_copy(update={"share_line": "Send this to the caver you know."}))
+    assert fixed.share_line is None
+
+
+def test_youtube_texts_may_keep_a_subscribe_ask():
+    meta = {"title": TITLE, "caption": CAPTION, "hashtags": ["#StoneCity"], "first_comment": "q?"}
+    copy = publishable.card_copy(meta)
+    copy["short.description"] += "\n\nSubscribe for the next relic."
+    problems = publishable.post_problems(copy, meta)
+    assert not [p for p in problems if "short.description" in p]
+    assert [p for p in problems if "reel.caption" in p]        # the Instagram caption still carries the share ask

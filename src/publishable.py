@@ -33,7 +33,7 @@ ENVELOPE_FIELDS: dict[str, tuple[str, ...]] = {
     "title": ("reel.title", "short.title"),
     "caption": ("reel.caption", "reel.facebook_caption", "short.description"),
     "hashtags": ("hashtags", "short.tags"),
-    "first_comment": ("reel.first_comment",),
+    "first_comment": ("reel.first_comment", "short.first_comment"),
     "youtube_title": ("youtube.title",),
     "description": ("youtube.description",),
     "tags": ("youtube.tags",),
@@ -212,7 +212,7 @@ def card_copy(meta: dict[str, Any], youtube: bool = False) -> dict[str, str]:
     out.update({"reel.title": reel["title"], "reel.caption": reel["caption"],
                 "reel.facebook_caption": reel["facebook_caption"], "reel.first_comment": reel["first_comment"],
                 "short.title": short["title"], "short.description": short["description"],
-                "short.tags": ", ".join(short["tags"])})
+                "short.tags": ", ".join(short["tags"]), "short.first_comment": short["first_comment"]})
     return out
 
 
@@ -406,7 +406,7 @@ def carousel_post_base(payload: dict[str, Any], db: Any, run_id: str, topic_id: 
 
 # The card labels of the texts a viewer reads (hashtags, tags and alt texts are not prose)
 _PROSE = ("reel.title", "reel.caption", "reel.facebook_caption", "reel.first_comment", "short.title", "short.description",
-          "youtube.title", "youtube.description")
+          "short.first_comment", "youtube.title", "youtube.description")
 
 
 def post_problems(copy: dict[str, str], metadata: dict[str, Any] | None = None) -> list[str]:
@@ -419,19 +419,25 @@ def post_problems(copy: dict[str, str], metadata: dict[str, Any] | None = None) 
     for label, text in copy.items():
         if label in _PROSE or label.startswith("carousel."):
             # capitals in a title are a headline's (the cover's lines are drawn so); asks and clickbait are read
-            found = [f for f in bait_findings(text, shouting=not label.endswith("title"))
+            platform = "youtube" if label.startswith(("short.", "youtube.")) else None
+            found = [f for f in bait_findings(text, shouting=not label.endswith("title"), platform=platform)
                      if label.endswith("title") is False or f.kind in (ASK, CLICKBAIT)]
             if found:
                 out.append(f"Not posted: engagement bait in the {label} ("
                            + "; ".join(dict.fromkeys(f"'{f.phrase}' ({f.kind})" for f in found))
                            + "): edit the text, keeping a genuine question with no ask to comment.")
-    sets = [{"instagram": copy.get("carousel.instagram", ""), "facebook": copy.get("carousel.facebook", "")}]
+    sets = [({"instagram": copy.get("carousel.instagram", ""), "facebook": copy.get("carousel.facebook", "")},
+             "carousel")]
     if "reel.caption" in copy:
         from .publisher import tiktok_fields
-        sets.append({"instagram": copy["reel.caption"], "facebook": copy.get("reel.facebook_caption", ""),
-                     "youtube_short": copy.get("short.description", ""),
-                     **({"tiktok": tiktok_fields(metadata)["caption"]} if metadata else {})})
-    for texts, what in zip(sets, ("carousel", "Reel")[:len(sets)], strict=True):
+        tiktok = tiktok_fields(metadata) if metadata else {}
+        sets.append(({"instagram": copy["reel.caption"], "facebook": copy.get("reel.facebook_caption", ""),
+                      "youtube_short": copy.get("short.description", ""), "tiktok": tiktok.get("caption", "")}, "Reel"))
+        # the first comment (round 2): Instagram's and Facebook's are one Upload-Post request (one first_comment)
+        sets.append(({"instagram": copy.get("reel.first_comment", ""),
+                      "youtube_short": copy.get("short.first_comment", ""),
+                      "tiktok": tiktok.get("first_comment", "")}, "Reel's first comment"))
+    for texts, what in sets:
         try:
             check_distinct(texts, what)
         except ValueError as e:

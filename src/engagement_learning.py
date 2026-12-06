@@ -118,6 +118,9 @@ def steer_note(forms: tuple[str, str] | None) -> str:
     if not forms:
         return ""
     share, question = forms
+    from .bait_check import ask_allowed
+    if not all(ask_allowed(p) for p in ("facebook", "instagram", "tiktok")):
+        share = None   # operator ruling 2026-12-05: the writer writes no share line (script_engine prompt)
     lines = [x for x in (SHARE_STEERS.get(share), QUESTION_STEERS.get(question)) if x]
     return ("\n\nENGAGEMENT FORM for this Reel (within every rule above): " + " ".join(lines)) if lines else ""
 

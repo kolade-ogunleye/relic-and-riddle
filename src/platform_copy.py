@@ -12,11 +12,13 @@ written here: no sentence is added that the writer, the fact check or the operat
 can be invented.
 
   Instagram       the caption as written: its curiosity line first, shown before "more"
-  Facebook        a label line first (the post's title), then the caption: the peer pattern on Facebook is a label
-                  line, then the backstory (FB-TEXT-POSTS-SPEC-2026-12-05, section 2)
-  YouTube Short   the first body paragraph first (the place and the context, which search reads), then the
-                  curiosity line, then the rest
+  Facebook        the first body paragraph first (the place and the backstory), then the curiosity line, then the
+                  rest; no title line (Upload-Post sends the title as facebook_title; lander, round 2)
+  YouTube Short   the title leading the curiosity line ("<title>: <curiosity line>"), as YouTube descriptions do
   TikTok          the genuine question first, then the curiosity line and the rest (the future cross-post, QF-152)
+
+The first comment varies the same way (platform_first_comments): the same genuine questions the reviewed copy
+already asks, a different one per platform where the copy has one, else the title leading the question.
 
 When a rule does not apply (no title, a one-paragraph caption, no question) or would repeat a text another platform
 already receives, the next rule in that platform's order is used; the caption's limit (credits.CAPTION_MAX) is
@@ -106,17 +108,6 @@ def _hook_split(body: list[str]) -> tuple[str, list[list[str]]] | None:
 _FIRST_SENTENCE = re.compile(r"(.+?[.!?][\"'”’)]*(?:\s*" + _EMOJI.pattern + r")*)\s+(?=\S)")
 
 
-def _label_line(body: list[str], tail: str, title: str, caption: str = "") -> str | None:
-    """The title (emoji removed) as a line of its own above the caption, which follows exactly as written."""
-    label = " ".join(_EMOJI.sub("", title or "").split()).strip()
-    if not label or not body:
-        return None
-    first = next((ln for ln in body if ln.strip()), "")
-    if first.strip().casefold().startswith(label.casefold()):
-        return None   # the caption already opens on it
-    return label + "\n\n" + caption.strip("\n") if caption else _join([label, ""] + body, tail)
-
-
 def _body_first(body: list[str], tail: str, title: str) -> str | None:
     split = _hook_split(body)
     if split is None:
@@ -184,10 +175,20 @@ def _label_last(body: list[str], tail: str, title: str) -> str | None:
     return _join(body + ["", label], tail)
 
 
+# Round 2 (lander): Facebook opens on the body, never a title line (Upload-Post also sends facebook_title)
+def _label_first(body: list[str], tail: str, title: str) -> str | None:
+    """The title as a line of its own above the body: TikTok's last resort (never Facebook's: Upload-Post sends
+    Facebook the title as facebook_title)."""
+    label = " ".join(_EMOJI.sub("", title or "").split()).strip()
+    if not label or not any(ln.strip() for ln in body):
+        return None
+    return _join([label, ""] + body, tail)
+
+
 _RULES = {
-    FACEBOOK: (_label_line, _body_first, _question_first, _hook_last),
-    YOUTUBE_SHORT: (_body_first, _question_first, _hook_last, _title_lead, _label_last, _label_line),
-    TIKTOK: (_question_first, _hook_last, _body_first, _title_lead, _label_last, _label_line),
+    FACEBOOK: (_body_first, _hook_last, _question_first, _label_last, _title_lead),
+    YOUTUBE_SHORT: (_title_lead, _hook_last, _question_first, _body_first, _label_last),
+    TIKTOK: (_question_first, _hook_last, _label_last, _body_first, _title_lead, _label_first),
 }
 
 
@@ -203,7 +204,7 @@ def platform_captions(caption: str, title: str = "") -> dict[str, str]:
     for platform, rules in _RULES.items():
         chosen = caption
         for rule in rules:
-            text = rule(body, tail, title, caption) if rule is _label_line else rule(body, tail, title)
+            text = rule(body, tail, title)
             if text and text not in out.values() and (len(text) <= CAPTION_MAX or len(text) <= len(caption)):
                 chosen = text
                 break
@@ -221,6 +222,28 @@ def facebook_grid_caption(text: str) -> str:
         if out and out.strip() != (text or "").strip():
             return out
     return text
+
+
+def platform_first_comments(first_comment: str, caption: str, title: str = "") -> dict[str, str]:
+    """{platform: its first comment} for one post, deterministic, nothing written: Instagram and Facebook take the
+    first comment as written (Upload-Post sends one first_comment for both: they are one request); the YouTube Short
+    and the TikTok cross-post take, in order, the caption's own genuine question, "<title>: <first comment>" or
+    "<first comment> (<title>)", the first not already given. Bait is removed first (bait_check.strip_bait). An
+    empty first comment stays empty."""
+    from .bait_check import strip_bait
+    first = strip_bait(first_comment or "")[0].strip()
+    if not first:
+        return {p: "" for p in PLATFORMS}
+    paragraphs = _paragraphs(split_caption(caption or "")[0])
+    at = _question_at(paragraphs)
+    asked = strip_bait(paragraphs[at[0]][at[1]][at[2]:at[3]].strip())[0] if at else ""
+    label = " ".join(_EMOJI.sub("", title or "").split()).strip().rstrip(":")
+    led = f"{label}: {first}" if label else ""   # the question's own capital kept (a name may start it)
+    trailed = f"{first} ({label})" if label else ""
+    out = {INSTAGRAM: first, FACEBOOK: first}
+    for platform in (YOUTUBE_SHORT, TIKTOK):
+        out[platform] = next((c for c in (asked, led, trailed) if c and "?" in c and c not in out.values()), first)
+    return out
 
 
 def identical_pairs(texts: dict[str, str]) -> list[tuple[str, str]]:

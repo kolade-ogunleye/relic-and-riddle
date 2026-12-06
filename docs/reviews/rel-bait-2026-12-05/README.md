@@ -42,13 +42,18 @@ thought-provoking question with no explicit "comment" ask.
 - `platform_captions(caption, title)`: deterministic; the same sentences, hashtags line, credit lines and AI
   disclosure on every platform, nothing written:
   - Instagram: the caption as written.
-  - Facebook: a label line (the Reel title, emoji removed), then the caption (the peer pattern, spec section 2).
-  - YouTube Short: the first body paragraph first (the place and context), then the curiosity line, then the rest.
+  - Facebook: the first body paragraph first (the place and the backstory), then the curiosity line, then the rest;
+    no title line (round 2: Upload-Post also sends the title as `facebook_title`).
+  - YouTube Short: "<title>: <curiosity line>", then the rest, as YouTube descriptions lead.
   - TikTok (for QF-152's cross-post, `publisher.tiktok_fields`): the genuine question first.
   - fallbacks in each platform's order when a rule does not apply or repeats another platform's text (a caption
-    written as one line: its first sentence is the curiosity line; a one-sentence caption: "<title>: <caption>" for
-    the Short, the title as a closing line for TikTok); the caption limit (2,200) is kept. Only a one-sentence caption
-    with no title is held.
+    written as one line: its first sentence is the curiosity line; a one-sentence caption: the title as a closing
+    line for Facebook, "<title>: <caption>" for the Short, the title as a line above for TikTok); the caption limit
+    (2,200) is kept. Only a one-sentence caption with no title is held.
+- First comment (round 2, `platform_first_comments`): Instagram and Facebook take it as written (Upload-Post sends one
+  `first_comment` for both in one request); the Short's pinned comment and TikTok's take, in order, the caption's own
+  genuine question, "<title>: <first comment>", "<first comment> (<title>)", the first not already used. Shown on the
+  card (`short.first_comment`) and gated like the captions.
 - `publisher.reel_fields` gains `facebook_caption` (Upload-Post `facebook_description`, the direct Facebook
   publisher's `description`); `youtube_short_fields` uses the Short's order; the Facebook carousel grid gets its own
   order when its text would otherwise equal Instagram's (`facebook_grid_caption`).
@@ -56,7 +61,30 @@ thought-provoking question with no explicit "comment" ask.
   "Also posted" list says the Facebook and Short texts as their changes to the caption, and `credit_texts` checks the
   Facebook text's credits too.
 - Gate: `identical_pairs` / `check_distinct`; `post_problems` fails a publish envelope (Reel: Instagram, Facebook,
-  Short, TikTok; carousel: Instagram, Facebook) with identical text.
+  Short, TikTok; carousel: Instagram, Facebook; first comment: the Instagram/Facebook request, Short, TikTok) with
+  identical text.
+
+### Engagement asks by platform (operator ruling 2026-12-05)
+Ruling (overrides the 2026-10-25 share-line approval): no explicit share or follow asks on Facebook, Instagram or
+TikTok; YouTube may carry one plain "subscribe" ask. Sources (decisions/POSTING-STRATEGY-2026-12-05.md, "Engagement
+asks by platform", read 2026-12-05):
+- Facebook: posts that "explicitly request engagement (such as votes, shares, comments, tags, likes, or other
+  reactions)" are demoted (transparency.meta.com/features/approach-to-ranking/content-distribution-guidelines/engagement-bait/).
+- Instagram: the Recommendation Guidelines list engagement bait among content that may not be recommended to
+  non-followers; repeated violations can make the whole account ineligible; the Content Monetization Policies also
+  bar it (creators.instagram.com/recommendations-and-originality).
+- TikTok: "Content that tries to manipulate people into giving gifts or inflating likes or follows isn't eligible for
+  the FYF" (tiktok.com/safety/en/policies-and-engagement/integrity-authenticity).
+- YouTube: "It's okay to ask viewers to like, comment, or subscribe" (support.google.com/youtube/answer/2801973).
+
+Implementation: one per-platform setting, `config.ENGAGEMENT_ASK_PLATFORMS` (env `ENGAGEMENT_ASK_PLATFORMS`, default
+`youtube`). `bait_check` reads share asks ("Share this with", "Send this to", "Pass it on to") and follow asks ("follow
+for", "Follow us", "subscribe", "hit follow", "turn on notifications"; a fact such as "pilgrims follow the river" is
+not one) as bait on every platform not in the setting; text posted to several platforms is read with the strictest
+rule. YouTube's texts (`short.*`, `youtube.*`) are read with YouTube's rule. The writer is told `share_line: null`
+(no share, send, tag, follow or subscribe ask anywhere), `normalize_copy` drops a share line, the engagement-form
+steer no longer asks for a share-line form, the carousel closing slide draws no share line on Instagram or Facebook
+(it ends on its question), and existing captions lose the share sentence at publish (`envelope_metadata`).
 
 ## Measurements (dev runs, read-only)
 Inputs: every `output/run_*` with a `verified_script.json` in the development checkout (37 of 50 run folders; the
@@ -65,12 +93,17 @@ other 13 hold no script). Scripts in this folder, run as
 
 | Measure | before | after |
 |---|---|---|
-| Bait phrases in the script copy (title, captions, first comment, share line, poll, slides, Stories, cover) | 1 | 0 |
-| Bait phrases in the companion manifests' platform texts | 33 | 0 |
+| Bait phrases in the script copy (title, captions, first comment, share line, poll, slides, Stories, cover) | 139 | 0 |
+| ... of which comment asks (slide 7) | 1 | 0 |
+| ... of which share/follow asks (23 runs: caption, carousel caption and share line, 2 asks each) | 138 | 0 |
+| Bait phrases in the companion manifests' platform texts (Facebook and Instagram entries) | 73 | 0 |
 | Bait left for the copy edit (could not be removed safely) | - | 0 |
-| False positives on the 37 scripts' copy (read by hand: all 34 hits are explicit comment asks) | - | 0 |
+| False positives (every hit listed by phrase: "and follow for" 89, "Send this to" 70, "Weigh in ... discussion" 23, "Share this with" 19, "Weigh in ... comments" 10, "Share your thoughts in the comments" 1) | - | 0 |
 | Identical-caption platform pairs per Reel (Instagram, Facebook, YouTube Short) | 111 (3 per run, 37 runs) | 0 |
 | ... with the TikTok cross-post added | 222 | 0 |
+| Repeated opening lines across the four platforms | - | 0 |
+| Identical first-comment sends (Instagram/Facebook request, YouTube Short) | 37 | 0 |
+| ... with the TikTok cross-post added | 111 | 0 |
 | Identical Instagram/Facebook carousel captions | 0 (every carousel caption said "swipe") | 0 |
 | Reels or carousels the new gate would hold | - | 0 |
 
@@ -78,22 +111,28 @@ other 13 hold no script). Scripts in this folder, run as
   you feel smallest? Share your thoughts in the comments." -> "What ancient landscape makes you feel smallest?"
 - The 33 manifest hits: "Weigh in with your thoughts in the comments." (and the older "... in the discussion
   below.") that `multi_format` appended to every Facebook companion caption.
-- "After" for the manifests is the text the new code writes (the derived Facebook text of the stripped caption).
+- "After" for the manifests is the text the new code writes (the derived Facebook text of the stripped caption);
+  for the share line, the writer's line is dropped by `normalize_copy`.
+- The share/follow hits: "Send this to the builder you know, and follow for the next ancient wonder." and the like,
+  closing 23 runs' captions and carousel captions; removed whole, the caption then ends on its question.
 
 Example, `run_wieliczka_salt_mine_1792974672` (each platform's first line):
 - Instagram: "Centuries of subterranean carving created a massive sanctuary hidden beneath Poland. ⛏️"
-- Facebook: "Poland's Underground Salt Cathedral" (then the Instagram caption)
-- YouTube Short: "The Wieliczka Salt Mine is located in the town of Wieliczka, near Kraków in southern Poland. ..."
+- Facebook: "The Wieliczka Salt Mine is located in the town of Wieliczka, near Kraków in southern Poland. ..."
+- YouTube Short: "Poland's Underground Salt Cathedral: Centuries of subterranean carving created a massive sanctuary ..."
 - TikTok: "Would you descend hundreds of meters underground to explore these salt chambers? ✨"
+- First comment: Instagram/Facebook "Would you prefer to explore historical monuments on the surface, or descend ...";
+  YouTube Short "Would you descend hundreds of meters underground to explore these salt chambers? ✨"; TikTok
+  "Poland's Underground Salt Cathedral: Would you prefer to explore historical monuments on the surface, ..."
 
 ## Tests
-`tests/test_rel_bait_2026_12_05.py` (54 cases; every one fails on `ee923581`: the modules, `facebook_caption`,
+`tests/test_rel_bait_2026_12_05.py` (62 cases; every one fails on `ee923581`: the modules, `facebook_caption`,
 `tiktok_fields`, the comment-ask and clickbait findings and the prompt wording do not exist there).
 
 ## Open
-- The share line ("Send this to the caver you know, and follow for the next relic") is kept: the 2026-10-25
-  operator decision treats a share to someone in particular as not bait. Meta's guideline names explicit share
-  requests; the lander may want to rule on it.
-- The first comment is still the same text on every platform (the brief scoped captions); the content ledger row
-  covers repeats across posts and kinds.
-- The Facebook label line repeats the Reel title that Upload-Post also sends as `facebook_title`.
+- Instagram and Facebook receive one first comment: Upload-Post's request carries one `first_comment` for both; a
+  per-platform field there was not verified (no network in this lane).
+- The video carries no share/follow ask today: `script_engine.end_card_share` has no caller and the loop bridge's
+  FOLLOW is off (operator decision 2026-11-28, `end_card.LOOP_FOLLOW_ON`). If either comes back, it needs the same
+  per-platform rule (the Reel is one video on all four platforms).
+- No YouTube subscribe line is added; the ruling allows one, and the gate lets it stand on YouTube's texts.

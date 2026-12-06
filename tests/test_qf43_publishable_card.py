@@ -71,7 +71,8 @@ def test_card_shows_disclosure_youtube_copy_and_the_booked_slot(review, monkeypa
     assert publisher.ILLUSTRATION_DISCLOSURE in text              # the posted caption, not the written one
     # The Short's title is the card's title; its description is the caption in the Short's own order (release
     # caption variation, 2026-12-05), said as its changes; its tags listed
-    assert re.search(r"YouTube Short: the title above, the caption above with .+, the hashtags as tags", text)
+    assert re.search(r"YouTube Short: the title above, the caption above (?:reordered|with) .+, the hashtags as tags",
+                     text)
     assert f"📌 <b>{html.escape(PAYLOAD['title'])}</b>" in text
     slot = post_schedule.next_reel_slot(datetime.now(UTC), set())
     assert f"🗓 <b>Slot:</b> {html.escape(post_schedule.fmt(slot))}" in text
@@ -192,8 +193,8 @@ def test_a_full_card_sends_the_whole_list_in_the_reply(review, monkeypatch):
     monkeypatch.setattr(bot, "_api", lambda method, **kw: calls.append((method, kw.get("data", {}))) or {"message_id": 300})
     bot.send_review_card("run_stone", payload)
     card, *reply = [d["text"] for m, d in calls if m == "sendMessage"]
-    assert "Facebook Reel: the title above, and the caption above with" not in card
-    assert any("• Facebook Reel: the title above, and the caption above with" in text for text in reply)
+    assert "Facebook Reel: the title above, and the caption above" not in card
+    assert any("• Facebook Reel: the title above, and the caption above" in text for text in reply)
 
 
 CAROUSEL = dict(PAYLOAD, carousel_caption="Swipe the rooms.\n#StoneCity #BuyFollowersNow")
@@ -260,7 +261,7 @@ def test_a_short_card_lists_everything_and_needs_no_reply(review, monkeypatch):
     bot.send_review_card("run_stone", dict(PAYLOAD, hashtags=["#StoneCity"]))
     texts = [d["text"] for m, d in calls if m == "sendMessage"]
     assert len(texts) == 1                                        # the card alone: nothing is left for a reply
-    assert "• Facebook Reel: the title above, and the caption above with" in texts[0]
+    assert "• Facebook Reel: the title above, and the caption above" in texts[0]
     assert "• YouTube Short (not posted: YouTube Shorts are turned off): the title above" in texts[0]
 
 

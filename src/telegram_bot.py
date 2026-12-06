@@ -4873,6 +4873,15 @@ class TelegramApprovalBot:
         else:
             return self.delete_message(message_id)
 
+    def _stop_question(self, run_id: str) -> dict | None:
+        """The open Cancel run question for this run: {"at", "message_id"} while it stands (STOP_CONFIRM_SECONDS),
+        else None. Kept in the database, not this process, so a redraw from any process shows it (QF-168)."""
+        from .telegram_state import get_record
+        asked = get_record(self.db, "cancel-ask", run_id)
+        if asked and isinstance(asked.get("at"), (int, float)) and time.time() - asked["at"] < STOP_CONFIRM_SECONDS:
+            return asked
+        return None
+
     def _progress_buttons(self, run_id: str) -> list:
         """The progress panel's keyboard. The clean chat (UI-01c): Cancel run alone (no Refresh: it redraws
         itself; no 🏠: the dashboard is just above), or, for 5 minutes after it is tapped, its confirmation
@@ -4881,34 +4890,47 @@ class TelegramApprovalBot:
         if not clean_chat():
             return [[{"text": "🔄 Refresh", "callback_data": f"cprog:{key}"},
                      {"text": "⏹ Cancel run", "callback_data": f"runstop:{key}"}], [DONE_BUTTON]]
-        asked = getattr(self, "_stop_asked", {}).get(run_id)
-        if asked and time.time() - asked < STOP_CONFIRM_SECONDS:
+        if self._stop_question(run_id):
             return [[{"text": "← Keep making", "callback_data": f"pkeep:{key}"},
                      {"text": "Cancel run", "style": "danger", "callback_data": f"pstopok:{key}"}]]
         return [[{"text": "Cancel run", "callback_data": f"pstop:{key}"}]]
 
     def _progress_tap(self, cq: dict[str, Any]) -> None:
-        """Cancel run on the progress panel: the confirmation replaces only its keyboard (design §6.4)."""
+        """Cancel run on the progress panel: the confirmation replaces only its keyboard (design §6.4). The
+        confirmation is bound to its run, the message it was asked on and its expiry, and is used once (QF-168):
+        after Keep, after 5 minutes, on another run's or another message's keyboard, or a second time, the confirm
+        tap cancels nothing and says so."""
+        from .telegram_state import drop, put, take
         action, _, ref = cq.get("data", "").partition(":")
         run_id = self.db.resolve_run(ref)
         mid = (cq.get("message") or {}).get("message_id")
-        stops = self.__dict__.setdefault("_stop_asked", {})
+        if not run_id:
+            self._answer_callback(cq["id"], "This run is no longer listed; nothing was cancelled.")
+            return
         if action == "pstop":
-            stops[run_id] = time.time()
+            put(self.db, "cancel-ask", run_id, {"at": time.time(), "message_id": mid})
             self._answer_callback(cq["id"], "Cancel this run? It stops at the next step; what was made and paid for "
                                             "is kept, and the topic goes back in the queue.")
         elif action == "pkeep":
-            stops.pop(run_id, None)
+            drop(self.db, "cancel-ask", run_id)
             self._answer_callback(cq["id"], "Still making it")
         else:
-            stops.pop(run_id, None)
-            accepted = self.db.request_run_cancel(run_id)
-            self._answer_callback(cq["id"], "Cancel requested: it stops at the next step." if accepted
-                                  else "This run is no longer being made; nothing was cancelled.")
-            if accepted and mid:
-                self._api("editMessageReplyMarkup", data={"chat_id": self.chat_id, "message_id": mid,
-                                                          "reply_markup": json.dumps({"inline_keyboard": []})})
-                return
+            asked = take(self.db, "cancel-ask", run_id)
+            fresh = (isinstance(asked, dict) and isinstance(asked.get("at"), (int, float))
+                     and time.time() - asked["at"] < STOP_CONFIRM_SECONDS)
+            # Its own message, or the run's panel when a redraw moved it to a new one (the question survives that).
+            here = mid is not None and mid in ((asked or {}).get("message_id"), self._live_progress_card(run_id))
+            if not fresh or not here:
+                self._answer_callback(cq["id"], "That question has closed; nothing was cancelled. "
+                                                "Tap Cancel run to ask again.")
+            else:
+                accepted = self.db.request_run_cancel(run_id)
+                self._answer_callback(cq["id"], "Cancel requested: it stops at the next step." if accepted
+                                      else "This run is no longer being made; nothing was cancelled.")
+                if accepted and mid:
+                    self._api("editMessageReplyMarkup", data={"chat_id": self.chat_id, "message_id": mid,
+                                                              "reply_markup": json.dumps({"inline_keyboard": []})})
+                    return
         if mid:
             self._api("editMessageReplyMarkup", data={"chat_id": self.chat_id, "message_id": mid, "reply_markup":
                                                       json.dumps({"inline_keyboard": self._progress_buttons(run_id)})})

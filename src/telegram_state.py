@@ -54,6 +54,27 @@ def get(db, namespace, key, default=None, *, conn=None):
     return json.loads(row[0]) if row else default
 
 
+def take(db, namespace, key):
+    """Read and remove one record in one step: of two concurrent takers exactly one gets the value (single-use
+    confirmations, QF-168). None when there is nothing to take."""
+    with db._conn() as conn:
+        row = conn.execute("SELECT value FROM telegram_transport WHERE namespace=? AND key=?",
+                           (namespace, str(key))).fetchone()
+        if row is None:
+            return None
+        gone = conn.execute("DELETE FROM telegram_transport WHERE namespace=? AND key=? AND value=?",
+                            (namespace, str(key), row[0])).rowcount
+    try:
+        return json.loads(row[0]) if gone == 1 else None
+    except ValueError:
+        return None
+
+
+def drop(db, namespace, key) -> None:
+    with db._conn() as conn:
+        conn.execute("DELETE FROM telegram_transport WHERE namespace=? AND key=?", (namespace, str(key)))
+
+
 def get_record(db, namespace, key, *, conn=None) -> dict | None:
     """A stored record decoded once at the storage boundary: the dict, or None when it is missing, unreadable or of
     another type (a damaged record is replaced by a fresh delivery, never read as one)."""

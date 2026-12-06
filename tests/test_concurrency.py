@@ -169,7 +169,7 @@ def _resumable_run(db, monkeypatch, tmp_path, curated_payload):
     db.update_run("r5", "failed", error="RenderError")
     coord = PipelineCoordinator(db)
     monkeypatch.setattr(coord.visual_engine, "get_scene_sequence", lambda t: [tmp_path / "a.jpg"])
-    monkeypatch.setattr(type(coord.visual_engine), "hero_image", staticmethod(lambda s: s[0]))
+    monkeypatch.setattr(type(coord.visual_engine), "hero_image", staticmethod(lambda s, **_: s[0]))
     topic = db.get_topic_by_id("01_topic")
     checkpoints = Checkpoints(run_dir)
     checkpoints.complete("script", {"topic": topic_inputs(topic), "engine": test_config.SCRIPT_ENGINE,

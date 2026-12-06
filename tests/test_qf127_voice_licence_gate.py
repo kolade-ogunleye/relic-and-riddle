@@ -999,7 +999,7 @@ def test_the_real_voice_step_holds_a_real_run(db, tmp_path, monkeypatch):
     monkeypatch.setattr(coord, "_collect_findings", lambda *a, **k: None)
     monkeypatch.setattr(coord, "_upright_photos", lambda topic: set())
     monkeypatch.setattr(coord, "_screen_photos", lambda topic: None)
-    coord.visual_engine = SimpleNamespace(get_scene_sequence=lambda t: [], hero_image=lambda m: None,
+    coord.visual_engine = SimpleNamespace(get_scene_sequence=lambda t: [], hero_image=lambda m, **_: None,
                                           assets_dir=tmp_path / "assets")
     monkeypatch.setattr(main.beat_images, "without_burned_in_text", lambda media, *a, **k: media)
     monkeypatch.setattr("src.image_review.strong_stems", lambda folder: set())

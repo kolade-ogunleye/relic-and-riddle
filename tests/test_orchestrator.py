@@ -71,7 +71,7 @@ def test_failed_fact_check_is_revised_then_fails_closed(db, monkeypatch, tmp_pat
     from src.visual_engine import VisualEngine
     coord = PipelineCoordinator(db)
     monkeypatch.setattr(coord.visual_engine, "get_scene_sequence", lambda t: [tmp_path / "a.jpg"])
-    monkeypatch.setattr(VisualEngine, "hero_image", staticmethod(lambda s: s[0]))
+    monkeypatch.setattr(VisualEngine, "hero_image", staticmethod(lambda s, **_: s[0]))
     notes_seen = []
 
     def gen(topic, revision_notes="", previous=None):
@@ -111,7 +111,7 @@ def test_resume_reuses_passed_script_and_voiceover(db, monkeypatch, tmp_path, cu
     db.update_run("r5", "failed", error="RenderError")
     coord = PipelineCoordinator(db)
     monkeypatch.setattr(coord.visual_engine, "get_scene_sequence", lambda t: [tmp_path / "a.jpg"])
-    monkeypatch.setattr(main.VisualEngine if hasattr(main, "VisualEngine") else type(coord.visual_engine), "hero_image", staticmethod(lambda s: s[0]))
+    monkeypatch.setattr(main.VisualEngine if hasattr(main, "VisualEngine") else type(coord.visual_engine), "hero_image", staticmethod(lambda s, **_: s[0]))
     from src.checkpoints import Checkpoints, file_inputs, topic_inputs
     from src import config as pipeline_config
     checkpoints = Checkpoints(run_dir)

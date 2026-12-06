@@ -259,6 +259,27 @@ class PipelineDatabase:
                 recorded_at TEXT NOT NULL,
                 PRIMARY KEY (run_id, file)
             )""")
+            # REL-LEDGER: what each booked or published post said and showed (src/content_ledger.py). Additive.
+            conn.execute("""
+            CREATE TABLE IF NOT EXISTS content_ledger (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                post_key TEXT NOT NULL,
+                run_id TEXT,
+                topic_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                platform TEXT NOT NULL,
+                item TEXT NOT NULL,
+                item_hash TEXT NOT NULL,
+                detail TEXT,
+                state TEXT NOT NULL,
+                booking_id INTEGER,
+                posted_at TEXT NOT NULL,
+                recorded_at TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT 'live',
+                UNIQUE (post_key, platform, item, item_hash)
+            )""")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_content_ledger_item ON content_ledger(item, item_hash)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_content_ledger_topic ON content_ledger(topic_id, item)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_telegram_cards_topic ON telegram_cards(topic_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_telegram_cards_expires ON telegram_cards(expires_at)")
         self._seed_topics_from_json()

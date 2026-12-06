@@ -77,7 +77,7 @@ def test_a_rejected_documentary_draft_is_rewritten_with_the_findings(db, tmp_pat
         def get_scene_sequence(self, topic):
             return []
 
-        def hero_image(self, media):
+        def hero_image(self, media, **_):
             return None
 
     feedbacks, verdicts = [], iter([(False, ["'In Mauritania.' (Act 1; untraced: no place fact)"]), (True, [])])
@@ -111,7 +111,7 @@ def test_the_documentary_shows_a_progress_card_that_becomes_its_failure_card(db,
         def get_scene_sequence(self, topic):
             return []
 
-        def hero_image(self, media):
+        def hero_image(self, media, **_):
             return None
 
     class Writer:

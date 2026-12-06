@@ -1037,7 +1037,7 @@ class PipelineCoordinator:
             # 1. Visual assets
             self._screen_photos(topic)
             scene_media = self.visual_engine.get_scene_sequence(topic)
-            hero_img = self.visual_engine.hero_image(scene_media)
+            hero_img = self.visual_engine.hero_image(scene_media, avoid=self._photo_in_use(run_id))
             log.info("Deep-Dive scene media: %d items.", len(scene_media))
 
             from src.checkpoints import Checkpoints, file_inputs, topic_inputs, cached_artifacts
@@ -2705,7 +2705,7 @@ class PipelineCoordinator:
         scene_media = beat_images.without_burned_in_text(scene_media, topic.get("title", ""), config.MIN_SCENE_IMAGES)
         from src.image_review import strong_stems
         self._strong_stems = strong_stems(self.visual_engine.assets_dir / topic["id"])  # Stories, carousel: no context
-        hero_img = self.visual_engine.hero_image(scene_media)
+        hero_img = self.visual_engine.hero_image(scene_media, avoid=self._photo_in_use(run_id))
         log.info("Scene media: %d items.", len(scene_media))
 
         from src.checkpoints import Checkpoints, file_inputs, topic_inputs
@@ -3772,7 +3772,8 @@ class PipelineCoordinator:
                     log.info("Photo pool refilled for %d beats: %d distinct photos, was %d.", len(beats),
                              len({picture_id(path) for path in refreshed if not is_video(Path(path))}), len(distinct))
                     self._strong_stems = strong_stems(ASSETS_DIR / tid)
-                    scene_media, hero_img, low_res = self._prepare_images(refreshed, engine.hero_image(refreshed), run_dir)
+                    hero = engine.hero_image(refreshed, avoid=self._photo_in_use(run_id))
+                    scene_media, hero_img, low_res = self._prepare_images(refreshed, hero, run_dir)
         if low_res:
             payload["source_note"] = (f"🖼 {low_res} of {len(scene_media)} source images were below video resolution "
                                       "and were AI-upscaled; sharper originals would look better.")
@@ -4421,7 +4422,14 @@ class PipelineCoordinator:
         run_dir = Path(run["master_video_path"]).parent
         taken = self._booked_reel_days()
         slot = self._reel_slot(run_id, now, taken)
-        self.db.add_scheduled_post(run_id, "reel", slot.astimezone(timezone.utc).isoformat(), [])
+        booking = self.db.add_scheduled_post(run_id, "reel", slot.astimezone(timezone.utc).isoformat(), [])
+        from src import content_ledger   # REL-LEDGER: what it says and shows holds while its booking does
+        try:
+            plan = content_ledger.run_plans(run, self._ledger_platforms(), kinds=("reel",))["reel"]
+        except Exception as e:   # noqa: BLE001 - the booking stands (review F2); it is only not recorded
+            self._ledger_error(run_id, "reel", e)
+        else:
+            content_ledger.record_booked(self.db, plan, booking)
         # A run approved after the slot it was made for is booked later, and says so (it did silently: QF-74)
         worker_deadline.missed_slot_notice(self.db, run, slot, now, taken,   # Needs you, as _reschedule's (QF-71)
                                            lambda text: _notice(self, text, section="needs", key=f"missed:{run_id}",
@@ -4444,11 +4452,27 @@ class PipelineCoordinator:
         the daemon's post_due() publishes them when due. Shared by slot booking and Post now. reel_slot is the
         Reel's slot, or now when the Reel has posted."""
         lines: List[str] = []
+        from src import content_ledger
         from src.release import story_frames
+        run = self.db.get_run(run_id) or {"run_id": run_id}
+        # REL-LEDGER: each companion is checked against the other posts (its own Reel's photos are its family's) and
+        # recorded with its booking; one that repeats another post is not booked (Stories) or held (carousel), said why
+        # A check that cannot run books the companion unchecked, said once (review F2: fail open)
+        try:
+            plans = (content_ledger.run_plans(run, self._ledger_platforms(), kinds=("story", "carousel"))
+                     if run.get("topic_id") else {})
+        except Exception as e:   # noqa: BLE001
+            self._ledger_error(run_id, "carousel", e)
+            plans = {}
         stories = [str(p) for p in story_frames(run_dir)]  # hook and reveal; never a retired poll frame (QF-80)
-        if stories:
+        story_verdict = self._ledger_check(run, "story", plans["story"]) if (stories and "story" in plans) else None
+        if stories and story_verdict is not None and not story_verdict.ok:
+            lines.append(f"📱 Stories: not booked ({story_verdict})")
+        elif stories:
             when = post_schedule.story_time(reel_slot)
-            self.db.add_scheduled_post(run_id, "story", when.astimezone(timezone.utc).isoformat(), stories)
+            booked = self.db.add_scheduled_post(run_id, "story", when.astimezone(timezone.utc).isoformat(), stories)
+            if "story" in plans:
+                content_ledger.record_booked(self.db, plans["story"], booked)
             lines.append(f"📱 {len(stories)} Story frames: {post_schedule.fmt(when)}")
         from src import carousel_lazy
         # A run made from QF-81 on books its carousel undrawn: it is drawn when it takes its slot.
@@ -4460,6 +4484,14 @@ class PipelineCoordinator:
             # is held) is known now, and its slot would only hold it (final, as there): held at once, so the notice
             # and Posting say so now and no slot is ever planned for it (the slot loop plans waiting carousels only)
             problem = None if carousel else carousel_lazy.no_real_photo(run_dir)
+            # REL-LEDGER: its photos are checked only once its plan is sound, so a broken plan is held at its slot
+            # with its own reason (QF-81c), never as a repeat of another post's photo
+            sound = not problem and "carousel" in plans and (carousel or carousel_lazy.plan_problem(run_dir) is None)
+            repeat = self._ledger_check(run, "carousel", plans["carousel"]) if sound else None
+            if repeat is not None and not repeat.ok:
+                problem = str(repeat)
+            elif sound:   # checked, or unchecked after an error (_ledger_check said so): it holds from now on
+                content_ledger.record_booked(self.db, plans["carousel"], post_id)
             if problem:
                 self._hold_carousel(post, carousel_lazy.CarouselHeld(problem), final=True, when="when it was booked")
                 lines.append(f"🖼 Carousel: held, it won't post ({problem})")
@@ -5561,7 +5593,67 @@ class PipelineCoordinator:
             if run.get("run_id"):
                 self._require_binding(run["run_id"])   # QF-114: only the review you approved posts
             self._recheck_facts(run, retry_now=retry_now)
-        return require_release(run, dry_run=dry_run)
+        checked = require_release(run, dry_run=dry_run)
+        if not dry_run and run.get("run_id"):
+            self._ledger_gate(run)
+        return checked
+
+    def _photo_in_use(self, run_id: str):
+        """The hero planner's check (REL-LEDGER): why a photo may not lead this run's cover, or None."""
+        from src import content_ledger
+
+        def in_use(path):
+            try:
+                return content_ledger.photo_in_use(self.db, path, run_id)
+            except Exception:   # noqa: BLE001 - the planner goes on; the booking's gate checks again
+                log.exception("Content ledger: could not check %s for reuse.", path)
+                return None
+        return in_use
+
+    def _ledger_platforms(self) -> list[str]:
+        """The platforms a live Reel post attempts (publisher.attempted_platforms); Facebook and Instagram when
+        unknown."""
+        from src.publisher import attempted_platforms
+        try:
+            pubs = getattr(self.publisher, "publishers", None)
+            return attempted_platforms(pubs if isinstance(pubs, list) else []) or ["facebook", "instagram"]
+        except Exception:   # noqa: BLE001 - a publisher that cannot say: the Reel's usual pair
+            return ["facebook", "instagram"]
+
+    def _ledger_gate(self, run: dict[str, Any]) -> None:
+        """REL-LEDGER: a Reel whose caption repeats another post's, or whose cover photo another post showed within
+        PHOTO_REUSE_DAYS, is not booked or posted (src/content_ledger.check); ReleaseBlocked says why. The ledger is a
+        duplicate-content gate, not a truth or rights gate (lander ruling, review F2): when the check itself cannot run,
+        the Reel goes on unchecked and one Needs-you notice names the error."""
+        from src.release import ReleaseBlocked
+        verdict = self._ledger_check(run, "reel")
+        if verdict is not None and not verdict.ok:
+            raise ReleaseBlocked(str(verdict) + ".")   # _blocked_reply says "Not posted:" (review F3)
+
+    def _ledger_check(self, run: dict[str, Any], kind: str, plan: Any = None):
+        """content_ledger.check of the run's `kind` post (or `plan`), or None when the check could not run: the error is
+        logged and said once (_ledger_error), and the caller goes on as if it passed (fail open)."""
+        from src import content_ledger
+        try:
+            if plan is None:
+                plan = content_ledger.run_plans(run, self._ledger_platforms(), kinds=(kind,))[kind]
+            return content_ledger.check(self.db, plan, label=self.db.run_label)
+        except Exception as e:   # noqa: BLE001 - sqlite, an image library, a malformed record: never a block
+            self._ledger_error(run.get("run_id") or "", kind, e)
+            return None
+
+    def _ledger_error(self, run_id: str, kind: str, exc: Exception) -> None:
+        """One Needs-you notice per run: the repeat check could not run, so the post went on without it."""
+        log.exception("Content ledger: the repeat check of the %s of %s could not run.", kind, run_id)
+        try:
+            what = {"reel": "Reel", "story": "Stories", "carousel": "carousel"}.get(kind, kind)
+            _notice(self, f"⚠️ <b>Repeat check skipped</b> for {html.escape(self.db.run_label(run_id))}: the check "
+                          f"for a repeated caption or photo could not run ({html.escape(_error_words(exc))}), so its "
+                          f"{what} goes on without it. Nothing else changes.",
+                    section="needs", key=f"ledger-error:{run_id}", run=run_id, replace=True,
+                    actions=self._episode_action(run_id))
+        except Exception:   # noqa: BLE001 - the notice is best effort; the post goes on
+            log.exception("Content ledger: the notice about %s could not be sent.", run_id)
 
     def _hold_carousel(self, post: dict[str, Any], held: Exception, binding: bool = False,
                        final: bool = False, when: str = "at its slot") -> None:
@@ -6955,6 +7047,13 @@ def _report_interrupted(coordinator, bot) -> None:
             log.info("Music selections recorded for %d earlier run(s).", filled)
     except (OSError, ValueError, AttributeError, sqlite3.Error) as e:   # AttributeError: a stand-in database
         log.warning("Could not record the earlier runs' music selections: %s", e)
+    try:   # once per database (REL-LEDGER): the posts published before the content ledger existed, from their receipts
+        from src import content_ledger
+        rows = content_ledger.backfill(coordinator.db)
+        if rows:
+            log.info("Content ledger: %d item(s) recorded from earlier publications.", rows)
+    except Exception as e:   # noqa: BLE001 - never stops startup; the next start tries again (the key is unset)
+        log.warning("Could not record the earlier publications in the content ledger: %s", e)
     try:
         stale = reconcile_interrupted_runs(coordinator.db, coordinator.topic_engine)
     except Exception as e:

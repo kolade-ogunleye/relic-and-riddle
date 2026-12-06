@@ -843,11 +843,11 @@ def test_reconciliation_match_mismatch_and_null_run_ids_separate(tmp_path):
     assert outside_only["mismatch_over_1pct"] is False
     assert outside_only["ok"] is True
 
-    # Case 2b: NULL run_id row written INSIDE a run window is flagged as a leak and fails ok (>1%).
+    # Case 2b: NULL run_id row written INSIDE an attributed run window is flagged as a leak and fails ok (>1%).
     with db._conn() as conn:
         conn.execute(
             media_sql,
-            ("ai-images", "leak.png", 0.04, f"{month}-03T10:03:00+00:00", None, None, None),
+            ("ai-images", "leak.png", 0.04, f"{month}-03T10:00:45+00:00", None, None, None),
         )
 
     with_leak = run_cost.reconcile_month(db, month)
@@ -891,6 +891,163 @@ def test_reconciliation_match_mismatch_and_null_run_ids_separate(tmp_path):
     assert within["diff_pct"] <= 1.0
     assert within["mismatch_over_1pct"] is False
     assert within["ok"] is True
+
+
+def _seed_recon_topic(db: PipelineDatabase) -> str:
+    topics = db.list_all_topics()
+    if not topics:
+        with db._conn() as conn:
+            conn.execute(
+                "INSERT INTO topics (id, title, status, updated_at) VALUES (?, ?, 'queued', ?)",
+                ("recon_topic", "Recon Topic", "2026-12-01T00:00:00+00:00"),
+            )
+        topics = db.list_all_topics()
+    return str(topics[0]["id"])
+
+
+def test_reconciliation_old_run_without_attributed_rows_keeps_null_rows_outside_run(tmp_path):
+    """(a) A NULL-run_id row inside an old run that has no attributed rows is outside-run and ok stays True."""
+    db = PipelineDatabase(tmp_path / "legacy_runs.db")
+    topic_id = _seed_recon_topic(db)
+    month = "2026-12"
+    llm_sql = (
+        "INSERT INTO llm_usage "
+        "(model, input_tokens, output_tokens, web_searches, cost_usd, created_at, task, run_id, stage) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    media_sql = (
+        "INSERT INTO media_usage (provider, item, cost_usd, created_at, run_id, stage, units) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)"
+    )
+
+    with db._conn() as conn:
+        conn.execute(
+            "INSERT INTO runs (run_id, topic_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+            ("run_old", topic_id, "published", f"{month}-01T08:00:00+00:00", f"{month}-01T09:00:00+00:00"),
+        )
+        # Pre-migration usage rows inside run_old's time span, all with run_id IS NULL.
+        conn.execute(
+            llm_sql, ("m", 10, 10, 0, 0.20, f"{month}-01T08:10:00+00:00", "script_writing", None, None)
+        )
+        conn.execute(
+            media_sql, ("kling-3.0", "old.mp4", 0.15, f"{month}-01T08:20:00+00:00", None, None, None)
+        )
+
+    pre_only = run_cost.reconcile_month(db, month)
+    assert pre_only["runs_total_usd"] == 0.0
+    assert pre_only["outside_run_rows"] == 2
+    assert pre_only["outside_run_usd"] == pytest.approx(0.35)
+    assert pre_only["leak_rows"] == 0
+    assert pre_only["leak_usd"] == 0.0
+    assert pre_only["leak_pct"] == 0.0
+    assert pre_only["ok"] is True
+
+    # Adding a post-deploy attributed run later in the same deploy month still leaves run_old rows outside-run.
+    with db._conn() as conn:
+        conn.execute(
+            "INSERT INTO runs (run_id, topic_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+            ("run_new", topic_id, "published", f"{month}-02T10:00:00+00:00", f"{month}-02T10:05:00+00:00"),
+        )
+        conn.execute(
+            llm_sql, ("m", 10, 10, 0, 0.50, f"{month}-02T10:02:00+00:00", "script_writing", "run_new", "writer")
+        )
+
+    mixed = run_cost.reconcile_month(db, month)
+    assert mixed["runs_total_usd"] == pytest.approx(0.50)
+    assert mixed["outside_run_rows"] == 2
+    assert mixed["outside_run_usd"] == pytest.approx(0.35)
+    assert mixed["leak_rows"] == 0
+    assert mixed["leak_usd"] == 0.0
+    assert mixed["ok"] is True
+
+
+def test_reconciliation_null_row_between_run_start_and_last_attributed_row_is_leak(tmp_path):
+    """(b) A NULL-run_id row between an attributed run's created_at and its last attributed row is a leak."""
+    db = PipelineDatabase(tmp_path / "leak_window.db")
+    topic_id = _seed_recon_topic(db)
+    month = "2026-12"
+    llm_sql = (
+        "INSERT INTO llm_usage "
+        "(model, input_tokens, output_tokens, web_searches, cost_usd, created_at, task, run_id, stage) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    media_sql = (
+        "INSERT INTO media_usage (provider, item, cost_usd, created_at, run_id, stage, units) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)"
+    )
+
+    with db._conn() as conn:
+        conn.execute(
+            "INSERT INTO runs (run_id, topic_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+            ("run_attr", topic_id, "published", f"{month}-03T10:00:00+00:00", f"{month}-03T20:00:00+00:00"),
+        )
+        conn.execute(
+            llm_sql, ("m", 10, 10, 0, 0.25, f"{month}-03T10:01:00+00:00", "script_writing", "run_attr", "writer")
+        )
+        conn.execute(
+            media_sql, ("ai-images", "hero.png", 0.25, f"{month}-03T10:04:00+00:00", "run_attr", "media", None)
+        )
+        # Leaks: one between runs.created_at and first attributed row, one between first and last attributed rows.
+        conn.execute(
+            llm_sql,
+            ("m", 10, 10, 0, 0.02, f"{month}-03T10:00:30+00:00", "privacy:ambiguous-face", None, None),
+        )
+        conn.execute(
+            media_sql, ("ai-images", "leak_mid.png", 0.03, f"{month}-03T10:02:30+00:00", None, None, None)
+        )
+
+    res = run_cost.reconcile_month(db, month)
+    assert res["runs_total_usd"] == pytest.approx(0.50)
+    assert res["leak_rows"] == 2
+    assert res["leak_usd"] == pytest.approx(0.05)
+    assert res["leak_pct"] == pytest.approx(10.0)
+    assert res["outside_run_rows"] == 0
+    assert res["outside_run_usd"] == 0.0
+    assert res["leak_over_1pct"] is True
+    assert res["ok"] is False
+
+
+def test_reconciliation_null_row_after_last_attributed_row_review_wait_is_outside_run(tmp_path):
+    """(c) A NULL-run_id row during the review wait after a run's last attributed row counts as outside-run."""
+    db = PipelineDatabase(tmp_path / "review_wait.db")
+    topic_id = _seed_recon_topic(db)
+    month = "2026-12"
+    llm_sql = (
+        "INSERT INTO llm_usage "
+        "(model, input_tokens, output_tokens, web_searches, cost_usd, created_at, task, run_id, stage) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    media_sql = (
+        "INSERT INTO media_usage (provider, item, cost_usd, created_at, run_id, stage, units) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)"
+    )
+
+    with db._conn() as conn:
+        # Review wait keeps runs.updated_at 32h past creation, long after the final attributed row at 10:05.
+        conn.execute(
+            "INSERT INTO runs (run_id, topic_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+            ("run_wait", topic_id, "published", f"{month}-04T10:00:00+00:00", f"{month}-05T18:00:00+00:00"),
+        )
+        conn.execute(
+            llm_sql, ("m", 10, 10, 0, 0.20, f"{month}-04T10:00:30+00:00", "script_writing", "run_wait", "writer")
+        )
+        conn.execute(
+            media_sql, ("kling-3.0", "clip.mp4", 0.30, f"{month}-04T10:05:00+00:00", "run_wait", "motion", None)
+        )
+        # Non-run background calls during the review wait (after 10:05, before updated_at 2026-12-05T18:00).
+        conn.execute(llm_sql, ("m", 10, 10, 0, 0.05, f"{month}-04T14:00:00+00:00", "ask", None, None))
+        conn.execute(llm_sql, ("m", 10, 10, 0, 0.10, f"{month}-05T09:00:00+00:00", "policy_watch", None, None))
+
+    res = run_cost.reconcile_month(db, month)
+    assert res["runs_total_usd"] == pytest.approx(0.50)
+    assert res["outside_run_rows"] == 2
+    assert res["outside_run_usd"] == pytest.approx(0.15)
+    assert res["leak_rows"] == 0
+    assert res["leak_usd"] == 0.0
+    assert res["leak_pct"] == 0.0
+    assert res["leak_over_1pct"] is False
+    assert res["mismatch_over_1pct"] is False
+    assert res["ok"] is True
 
 
 def test_anonymize_all_propagates_run_id_across_worker_pool(db, tmp_path, monkeypatch):

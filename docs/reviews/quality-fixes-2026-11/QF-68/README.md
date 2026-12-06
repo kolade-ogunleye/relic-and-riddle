@@ -20,8 +20,10 @@ Row: `docs/reviews/project-quality-review-2026-11-05.md` (`QF-68`), raised bar i
     usage rows exist).
   - `reconcile_month`: compares monthly attributed per-run totals (`run_id IS NOT NULL`) against full monthly ledger
     (`llm_spend(month) + media_spend(month)`), and splits `run_id IS NULL` rows into in-run **leaks** (`created_at`
-    inside some run's `runs.[created_at, updated_at]` window) vs **outside-run** spend (`/ask`, `policy_watch`,
-    pre-migration historical rows). `ok` fails only on leaks or attributed discrepancies over 1%.
+    between `runs.created_at` and the last attributed usage row of a run that has at least one attributed row) vs
+    **outside-run** spend (pre-migration historical rows whose runs have no attributed rows, review waits after a run's
+    last attributed row, and non-run commands such as `/ask`, `policy_watch`, and topic proposals). `ok` fails only on
+    leaks or attributed discrepancies over 1%.
 - `src/db.py`:
   - Additive, idempotent schema extensions on `PipelineDatabase` init via `_add_column`: nullable `run_id` and `stage`
     on `llm_usage`; nullable `run_id`, `stage`, and `units` on `media_usage`; plus indexes `idx_llm_usage_run` and

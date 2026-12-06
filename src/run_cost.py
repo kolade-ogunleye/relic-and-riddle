@@ -416,16 +416,43 @@ def _parse_utc(value: Any) -> datetime | None:
 
 
 def _load_run_windows(conn: Any) -> list[tuple[datetime, datetime]]:
+    """Return merged UTC [runs.created_at, last attributed usage row] windows for runs with attributed usage."""
     try:
-        rows = conn.execute("SELECT created_at, updated_at FROM runs").fetchall()
+        last_attributed: dict[str, datetime] = {}
+        attr_rows = conn.execute(
+            "SELECT run_id, created_at FROM llm_usage WHERE run_id IS NOT NULL AND run_id != '' "
+            "UNION ALL "
+            "SELECT run_id, created_at FROM media_usage WHERE run_id IS NOT NULL AND run_id != ''"
+        ).fetchall()
+        for r in attr_rows:
+            rid_raw = r["run_id"]
+            rid = rid_raw.strip() if isinstance(rid_raw, str) else str(rid_raw)
+            if not rid:
+                continue
+            ts = _parse_utc(r["created_at"])
+            if ts is None:
+                continue
+            prev = last_attributed.get(rid)
+            if prev is None or ts > prev:
+                last_attributed[rid] = ts
+        if not last_attributed:
+            return []
+        run_rows = conn.execute("SELECT run_id, created_at FROM runs").fetchall()
     except Exception:
         return []
+
     raw: list[tuple[datetime, datetime]] = []
-    for r in rows:
+    for r in run_rows:
+        rid_raw = r["run_id"]
+        if rid_raw is None:
+            continue
+        rid = rid_raw.strip() if isinstance(rid_raw, str) else str(rid_raw)
+        end = last_attributed.get(rid)
+        if end is None:
+            continue
         start = _parse_utc(r["created_at"])
         if start is None:
             continue
-        end = _parse_utc(r["updated_at"]) or start
         raw.append((start, end if end >= start else start))
     if not raw:
         return []
@@ -453,10 +480,10 @@ def _in_windows(created_at: Any, windows: list[tuple[datetime, datetime]]) -> bo
 def reconcile_month(db: Any, month: str | None = None) -> dict[str, Any]:
     """Compare monthly per-run cost sums against the monthly ledger and check for in-run NULL leaks.
 
-    Rows with ``run_id IS NULL`` are split into **leaks** (written while some run was active in its
-    ``runs.created_at .. runs.updated_at`` window) and **outside-run** spend (non-run interactive commands or
-    pre-migration historical rows). Both are reported separately; ``ok`` fails only on leaks (or attributed ledger
-    discrepancy) over 1%.
+    Rows with ``run_id IS NULL`` are split into **leaks** (written between ``runs.created_at`` and the last
+    attributed usage row of a run that has attributed usage) and **outside-run** spend (pre-migration rows,
+    review waits after a run's last attributed row, and non-run commands). Both are reported separately; ``ok``
+    fails only on leaks (or attributed ledger discrepancy) over 1%.
     """
     target_month = (month or datetime.now(UTC).strftime("%Y-%m")).strip()[:7]
 

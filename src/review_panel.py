@@ -713,6 +713,10 @@ class ReviewPanel:
             facts.append("rights " + ("✅" if all(c.get("status") == "pass" for c in rights) and not voice_flag else "⚠️"))
         if facts:
             lines.append(" · ".join(facts))
+        if (float(config.REVIEW_UNDO_MINUTES) <= 0 and isinstance(posted, dict) and not posted.get("error")
+                and posted.get("posting") == "now" and not posted.get("slot") and release is not None and not stop):
+            # QF-167: with no Undo window, Approve & post acts at once: the card says so before the tap
+            lines.append("⚡ Approve & post posts at once: there is no Undo.")
         text = "\n".join(lines) + notice
         if notes:
             head = f"<b>Notes to check · {len(notes)}</b>"

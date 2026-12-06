@@ -500,7 +500,8 @@ def test_a_spacing_wait_is_said_once_with_both_actions_and_expires_with_its_reas
     text, buttons, group = said[0]
     car = _carousel(db, "r0")
     assert group == "needs" and "Subject 0" in text and "deadline" in text
-    assert _buttons(buttons) == {"▶️ Post anyway": f"carspace:{car['id']}", "⏹ Let it expire": f"carexpire:{car['id']}"}
+    assert _buttons(buttons) == {"▶️ Post anyway": f"carspaceask:{car['id']}",
+                                 "⏹ Let it expire": f"carexpire:{car['id']}"}
     assert all(len(label) <= 28 for label in _buttons(buttons))
     # While it waits, every screen says why and promises no slot
     plan = posting_view.carousel_plan(db, monday)
@@ -509,7 +510,7 @@ def test_a_spacing_wait_is_said_once_with_both_actions_and_expires_with_its_reas
     assert "after its Reel" not in line
     episode, episode_buttons = posting_view.posting_episode(db, "r0")
     assert "Waiting: sensitive-topic spacing" in episode and "first carousel slot 48 h" not in episode
-    assert _buttons(episode_buttons)["▶️ Post anyway"] == f"carspace:{car['id']}"
+    assert _buttons(episode_buttons)["▶️ Post anyway"] == f"carspaceask:{car['id']}"
     assert "sensitive-topic spacing" in posting_view.wont_post(db, "r0")
     assert car["detail"]["waiting_for"] == "spacing" and car["detail"]["spacing"]
     import main
@@ -710,7 +711,7 @@ def test_a_spaced_slot_lost_to_a_newer_carousel_is_said_once_and_expires_for_spa
     words = posting_view.status_words(db, car)
     assert words.startswith("expired: sensitive-topic spacing held it back, then a newer carousel") and "Thu" in words
     episode, episode_buttons = posting_view.posting_episode(db, "r0")
-    assert not _wrong_reason(episode) and "rebook:" not in str(episode_buttons)
+    assert not _wrong_reason(episode) and "rebookask:" not in str(episode_buttons)
 
 
 def post_schedule_slot(start, days):
@@ -808,7 +809,7 @@ def test_a_plain_carousel_post_anyway_displaces_is_shown_and_said_truthfully(car
     words = posting_view.status_words(db, r3)
     assert "chose to post anyway" in words and not _wrong_reason(words)
     episode, buttons = posting_view.posting_episode(db, "r3")
-    assert not _wrong_reason(episode) and "rebook:" not in str(buttons)
+    assert not _wrong_reason(episode) and "rebookask:" not in str(buttons)
 
 
 def test_post_anyway_inside_the_slots_posting_window_names_that_slot(carousel_week, frozen):
@@ -1080,9 +1081,8 @@ def _spacing_handler(db, coordinator=None):
 def _item_tap(bot, item, label, handler):
     import test_ui01a_notifications_panel as ui01a
 
-    from src import notifications
     action = next(a for a in item["actions"] if a["text"] == label)
-    ui01a.tap(bot, f"n:{item['id']}:{notifications.action_ref(action)}", handler)
+    ui01a.tap_and_confirm(bot, item, action, handler)   # Post anyway asks first (QF-167), then acts
 
 
 def _sentence_case(label):
@@ -1104,7 +1104,7 @@ def test_the_spacing_notice_is_one_needs_you_item_per_carousel_with_both_actions
     # its 41-character head is past the list's 40 (notifications.TITLE_LIMIT): clipped there, whole in the body
     assert item["title"].startswith("Carousel waiting: sensitive-topic")
     assert "Carousel waiting: sensitive-topic spacing" in item["body"] and "Subject 0" in item["body"]
-    assert item["actions"] == [{"text": "▶️ Post anyway", "callback_data": f"carspace:{car['id']}"},
+    assert item["actions"] == [{"text": "▶️ Post anyway", "callback_data": f"carspaceask:{car['id']}"},
                                {"text": "⏹ Let it expire", "callback_data": f"carexpire:{car['id']}"}]
     assert all(len(a["text"]) <= 28 and _sentence_case(a["text"]) for a in item["actions"])
     # no message of its own: only the item's ring, which carries no buttons
@@ -1174,7 +1174,7 @@ def test_with_the_switch_off_the_spacing_notice_reaches_notify_as_on_50fbade8(ca
     car = _carousel(db, "r0")
     said = [(t, kw) for t, kw in calls if "sensitive-topic spacing" in t]
     assert len(said) == 1 and said[0][1] == {
-        "buttons": [[{"text": "▶️ Post anyway", "callback_data": f"carspace:{car['id']}"},
+        "buttons": [[{"text": "▶️ Post anyway", "callback_data": f"carspaceask:{car['id']}"},
                      {"text": "⏹ Let it expire", "callback_data": f"carexpire:{car['id']}"}]], "group": "needs"}
     notifications.ensure(db)
     assert notifications.open_items(db) == []

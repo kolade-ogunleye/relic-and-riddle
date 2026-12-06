@@ -339,8 +339,8 @@ def test_s1_5_a_manual_short_needs_an_approved_review(chat, monkeypatch):
     monkeypatch.setattr(co.publisher, "publish_short", lambda envelope, dry_run: calls.append(dry_run) or {})
     handler = control.make_command_handler(chat.db, lambda: None, lambda: "",
                                            run_actions={"ytshort": co.post_youtube_short})
-    reply = handler("ytshort", chat.db.run_key("rev_a"))
-    assert calls == [] and "Not posted" in str(reply)
+    reply = handler("ytshort", chat.db.run_key("rev_a"))   # a bare tap asks first (QF-159), offering nothing
+    assert calls == [] and "Short not offered" in str(reply) and "not approved" in str(reply)
 
 
 def test_s1_5_cli_approve_checks_the_current_telegram_delivery(chat, monkeypatch):
@@ -355,6 +355,7 @@ def test_s1_5_cli_approve_checks_the_current_telegram_delivery(chat, monkeypatch
 
 
 def test_s1_6_a_post_for_real_confirmation_is_one_use_and_bound(chat, monkeypatch):
+    monkeypatch.setattr("src.publisher.UploadPostPublisher.configured", lambda self: True)   # QF-162: an account
     import main
     root, _ = _approved(chat)
     chat.db.update_run("rev_a", "simulated")
@@ -383,6 +384,7 @@ def test_s1_6_a_post_for_real_confirmation_is_one_use_and_bound(chat, monkeypatc
 
 
 def test_s1_6_an_expired_confirmation_posts_nothing(chat, monkeypatch):
+    monkeypatch.setattr("src.publisher.UploadPostPublisher.configured", lambda self: True)   # QF-162: an account
     import main
     _approved(chat)
     chat.db.update_run("rev_a", "simulated")

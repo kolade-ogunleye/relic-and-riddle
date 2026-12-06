@@ -202,7 +202,7 @@ def test_publisher_records_each_missed_platforms_own_reason(db):
     (True, {"instagram", "facebook"}, "on Facebook and Instagram."),     # no Shorts uploader set up
     (True, {"instagram"}, "on Instagram."),
 ])
-def test_post_now_names_only_what_will_be_attempted(db, monkeypatch, shorts, configured, expected):
+def test_post_now_names_only_what_will_be_attempted(db, tmp_path, monkeypatch, shorts, configured, expected):
     from src import posting_view, publisher
     monkeypatch.setattr(config, "YOUTUBE_SHORTS", shorts)
     for cls, name in ((publisher.UploadPostPublisher, "upload"), (publisher.InstagramGraphPublisher, "instagram"),
@@ -210,7 +210,8 @@ def test_post_now_names_only_what_will_be_attempted(db, monkeypatch, shorts, con
         monkeypatch.setattr(cls, "configured", lambda self, on=name in configured: on)
     topic = db.list_all_topics()[0]["id"]
     db.create_run("pn", topic)
-    db.update_run("pn", "scheduled")   # booked: a run that is not cannot be posted here unless postable (TG G1 F8)
+    (tmp_path / "pn.mp4").write_bytes(b"master")   # QF-163: Post now confirms these bytes
+    db.update_run("pn", "scheduled", master_video_path=tmp_path / "pn.mp4")
     text, buttons = posting_view.confirm_post_now(db, "pn")
     assert f"The Reel goes out now {expected}" in text
     assert ("YouTube" in text) == ("YouTube Short" in expected)
@@ -223,7 +224,7 @@ def test_post_now_names_only_what_will_be_attempted(db, monkeypatch, shorts, con
     ((), True, "on Facebook and Instagram."),
     (("story", "carousel"), False, "on Instagram."),          # only Upload-Post posts Stories and carousels
 ])
-def test_post_now_names_stories_and_carousel_only_when_booked(db, monkeypatch, booked, upload, expected):
+def test_post_now_names_stories_and_carousel_only_when_booked(db, tmp_path, monkeypatch, booked, upload, expected):
     from src import posting_view, publisher
     monkeypatch.setattr(config, "STORY_DELAY_MINUTES", 45)
     monkeypatch.setattr(config, "YOUTUBE_SHORTS", False)
@@ -232,7 +233,8 @@ def test_post_now_names_stories_and_carousel_only_when_booked(db, monkeypatch, b
     monkeypatch.setattr(publisher.FacebookPageReelsPublisher, "configured", lambda self: upload)
     topic = db.list_all_topics()[0]["id"]
     db.create_run("pb", topic)
-    db.update_run("pb", "scheduled")
+    (tmp_path / "pb.mp4").write_bytes(b"master")   # QF-163: Post now confirms these bytes
+    db.update_run("pb", "scheduled", master_video_path=tmp_path / "pb.mp4")
     db.add_scheduled_post("pb", "reel", "2099-01-01T00:00:00+00:00", ["r.mp4"])
     for kind in booked:
         if kind == "carousel":

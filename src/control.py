@@ -622,7 +622,7 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "resend": "Resend review", "requeue": "Back to the queue", "rerender": "Re-render", "postreal": "Post for real?", "promote": "Post for real",
                "cdigest": "Weekly digest", "chistory": "Review history", "chist": "Review details", "postnow": "Post now", "produce": "Produce a batch",
                "cposts": "Posting", "cpost": "Posting: one episode", "posts": "Posting", "cancelpost": "Cancel a booking", "movepost": "Move a booking",
-               "retrypost": "Retry the failed platform", "retryreel": "Retry the Reel's failed platform", "fbcaptions": "Add captions on Facebook", "fbcover": "Set the Facebook cover", "ytshort": "Post the YouTube Short", "rebook": "Book Stories and carousel again", "ytthumb": "Set the YouTube thumbnail",
+               "retrypost": "Retry the failed platform", "retryreel": "Retry the Reel's failed platform", "fbcaptions": "Add captions on Facebook", "fbcover": "Set the Facebook cover", "ytshort": "Post the YouTube Short", "ytshortask": "Post Short now?", "retryreelask": "Retry Reel?", "retrypostask": "Retry?", "rebookask": "Book again?", "carspaceask": "Post anyway?", "carredrawask": "Redraw carousel?", "rebook": "Book Stories and carousel again", "ytthumb": "Set the YouTube thumbnail",
                "newversionask": "Make a new version?", "newversion": "Make a new version",
                "edit": "Edit text", "runstop": "Cancel run", "runstopok": "Confirm cancel",
                "simpub": "Simulated publish", "pubok": "It posted", "pubno": "It didn't post", "creviews": "Reviews",
@@ -1813,32 +1813,39 @@ def _promotion_binding(db: PipelineDatabase, run_id: str) -> dict[str, Any] | No
             fingerprint = "master:" + _sha256(Path((db.get_run(run_id) or {}).get("master_video_path") or ""))
         except OSError:
             return None
+    from .posting_view import posting_plan
+    try:   # what the confirmation's words promised (QF-162): targets, slot or now, the booking, the run's state
+        plan = posting_plan(db, run_id)
+    except Exception:  # noqa: BLE001 - a plan that cannot be read confirms nothing
+        return None
     return {"run": run_id, "decision": approval.get("decision"), "revision": approval.get("revision"),
             "card": approval.get("telegram_message_id"), "fingerprint": fingerprint,
-            "plan": "slots" if config.POST_SCHEDULING else "now"}
+            **{k: plan[k] for k in ("plan", "targets", "slot", "booking", "status")}}
 
 
-def promotion_consent(db: PipelineDatabase, run_id: str) -> str | None:
-    """A one-use confirmation for this run as it is now (_promotion_binding), good for PROMOTE_CONSENT_SECONDS."""
+def issue_consent(db: PipelineDatabase, namespace: str, run_id: str, binding: dict[str, Any] | None,
+                  seconds: float = PROMOTE_CONSENT_SECONDS) -> str | None:
+    """A one-use confirmation in `namespace` for this run as `binding` reads it now, good for `seconds`; None when
+    the binding cannot be read (nothing is offered then)."""
     import secrets
     from .telegram_state import initialize, put
     initialize(db)
-    binding = _promotion_binding(db, run_id)
     if binding is None:
         return None
     token = secrets.token_urlsafe(6)
-    put(db, PROMOTE_CONSENT, token, {**binding, "until": clock.time() + PROMOTE_CONSENT_SECONDS})
+    put(db, namespace, token, {**binding, "run": run_id, "until": clock.time() + seconds})
     return token
 
 
-def consume_promotion_consent(db: PipelineDatabase, run_id: str, token: str) -> str | None:
-    """Uses the confirmation up (one statement, so two taps never both post) and says why it no longer stands, or
-    None when it confirms this run exactly as it is now, within its time."""
+def take_consent(db: PipelineDatabase, namespace: str, run_id: str, token: str,
+                 current: Callable[[], dict[str, Any] | None]) -> str | None:
+    """Uses the confirmation up (one statement, so two taps never both act) and says why it no longer stands, or
+    None when it confirms this run exactly as `current()` reads it now, within its time."""
     from .telegram_state import initialize
     initialize(db)
     with db._conn() as conn:
         row = conn.execute("DELETE FROM telegram_transport WHERE namespace=? AND key=? RETURNING value",
-                           (PROMOTE_CONSENT, token)).fetchone() if token else None
+                           (namespace, token)).fetchone() if token else None
     try:
         held = json.loads(row[0]) if row else None
     except ValueError:
@@ -1847,10 +1854,35 @@ def consume_promotion_consent(db: PipelineDatabase, run_id: str, token: str) -> 
         return "This confirmation was already used or is no longer valid."
     if clock.time() >= float(held.get("until") or 0):
         return "This confirmation expired."
-    current = _promotion_binding(db, run_id)
-    if current is None or any(held.get(k) != current.get(k) for k in current):
-        return "The run, its approval or its posting plan changed since you confirmed."
+    now = current()
+    if now is None or any(held.get(k) != v for k, v in {**now, "run": run_id}.items()):
+        return "The run, its approval, its accounts or its posting plan changed since you confirmed."
     return None
+
+
+def promotion_consent(db: PipelineDatabase, run_id: str) -> str | None:
+    """A one-use confirmation for this run as it is now (_promotion_binding), good for PROMOTE_CONSENT_SECONDS."""
+    return issue_consent(db, PROMOTE_CONSENT, run_id, _promotion_binding(db, run_id))
+
+
+def consume_promotion_consent(db: PipelineDatabase, run_id: str, token: str) -> str | None:
+    """Uses the Post for real / Post now confirmation up; why it no longer stands, or None (take_consent)."""
+    return take_consent(db, PROMOTE_CONSENT, run_id, token, lambda: _promotion_binding(db, run_id))
+
+
+ASKED_ACTIONS = ("retryreel", "retrypost", "rebook", "carspace", "carredraw")   # posting_view.ASKED_ACTIONS
+SHORT_CONSENT = "short-consent"   # QF-159: one Post Short now confirmation, used once
+
+
+def _short_binding(db: PipelineDatabase, run_id: str) -> dict[str, Any] | None:
+    """What a Post Short now confirmation is for: the approval and bytes it posts (as Post for real binds them), the
+    Short's own record (none posted or unknown) and the Shorts setting."""
+    base = _promotion_binding(db, run_id)
+    if base is None:
+        return None
+    shorts = [p.get("status") for p in db.list_publications(run_id) if p.get("channel") == "youtube-shorts"]
+    return {**{k: base[k] for k in ("decision", "revision", "card", "fingerprint")}, "shorts": shorts,
+            "enabled": bool(config.YOUTUBE_SHORTS), "privacy": config.YOUTUBE_SHORTS_PRIVACY}
 
 
 def earlier_dry_runs(db: PipelineDatabase, listed: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -2857,7 +2889,34 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             lines.append("\n<code>/queue undo</code> restores them all.")
         return "\n".join(lines)
 
-    def handle(command: str, args: str) -> str:
+    def handle(command: str, args: str, _confirmed: bool = False) -> str:
+        if command in ASKED_ACTIONS and not _confirmed:
+            from .posting_view import ACTION_CONSENT, _booking, action_binding, confirm_action
+            # QF-167: only on the confirmation its question issued (one use, five minutes, the state it described).
+            # A tap without one (an older card's button, a typed retry) opens the question instead of acting.
+            ref, _, token = args.strip().partition(":")
+            if not token:
+                return handle(command + "ask", ref)
+            stale = take_consent(db, ACTION_CONSENT, f"{command}:{ref}", token,
+                                 lambda: action_binding(db, command, ref))
+            if stale:
+                text, buttons = confirm_action(db, command, ref)
+                return f"Nothing was done. {stale}\n\n{text}", buttons + [[HOME]]
+            reply = handle(command, ref, _confirmed=True)
+            post_id = ref if command in ("retrypost", "carspace", "carredraw") else ""
+            booking = _booking(db, post_id) if post_id else None
+            if booking:
+                from . import notifications as notes
+                item = notes.open_item(db, f"post-failed:{booking['id']}")
+                done = getattr(reply, "done", None)
+                if item and (done or (command == "retrypost" and booking.get("status") == "published")):
+                    notes.close(db, item["id"], notes.HANDLED)   # done from any screen: its Needs-you item answered
+                elif item and done is False:   # refused: its item stays open, its page saying why (UI-01)
+                    notes.note(db, item["id"], " ".join(notes.plain(str(reply)).split()))
+                shown = notes.view(db)
+                if shown.get("item") and (notes.get(db, int(shown["item"])) or {}).get("state") != notes.OPEN:
+                    notes.set_view(db, int(shown.get("from") or 1))   # its page is gone with it: back on the list
+            return reply
         if command == "runstop":
             run_id = db.resolve_run(args)
             return ("⏹ <b>Cancel this run after its current stage?</b>\n\n"
@@ -3795,16 +3854,23 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                             f"{html.escape(NEW_VERSION_ADVICE)}",
                             [[new_version_button(db, run_id)], details, [HOME]])
                 return (f"🚀 <b>Not offered for posting</b>\n\n{label}\n\n{html.escape(why)}", [details, [HOME]])
-            from . import config as app_config
-            where = "booked into the next free posting slot (Stories after it, the carousel in its next slot)" if app_config.POST_SCHEDULING else "posted now"
-            # One confirmation, used once, for this run as it is now (its approval, bytes and plan), for 5 minutes
+            from .posting_view import consent_words, daily_mode_words, posting_plan
+            what = consent_words(db, run_id, now=False)
+            if what is None:
+                return (f"🚀 <b>Not offered for posting</b>\n\n{html.escape(db.run_label(run_id))}\n\nNo posting "
+                        "account is set up, so nothing can be posted. Set one up first.", [[HOME]])
+            # One confirmation, used once, for this run as it is now (its approval, bytes, targets and plan), for
+            # 5 minutes; its words say what posts, where and when (QF-162)
             buttons = [[{"text": "✅ Yes, post it", "callback_data": f"promote:{db.run_key(run_id)}:{token}"}]]
-            if app_config.POST_SCHEDULING:  # on demand (operator, 2026-10-24): the Reel at once, Stories and carousel after it
+            later = posting_plan(db, run_id)["plan"] == "slots"
+            if later:  # on demand (operator, 2026-10-24): the Reel at once, Stories and carousel after it
                 buttons.append([{"text": "⚡ Post now instead",
                                  "callback_data": f"postnow:{db.run_key(run_id)}:{token}"}])
+            instead = (f"\n\n⚡ Post now instead: {html.escape(consent_words(db, run_id, now=True) or '')}"
+                       if later else "")
             return (f"🚀 <b>Post this for real?</b>\n\n{html.escape(db.run_label(run_id))}\n\n"
-                    f"It will be {where} on Facebook, Instagram and YouTube, after the release checks run in live mode. "
-                    "This is the one action that publishes; the daily runs stay in dry-run mode.",
+                    f"{html.escape(what)} The release checks run in live mode first.{instead}\n\n"
+                    f"{html.escape(daily_mode_words(db))}",
                     buttons + [[HOME]])
         if command in ("posts", "cposts"):
             _service_seen(db)   # UI-01g: "Back online" asked for this look
@@ -3817,6 +3883,22 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command == "postnowask":  # Post now publishes at once: it asks first
             from .posting_view import confirm_post_now
             text, buttons = confirm_post_now(db, db.resolve_run(args.strip()))
+            return text, buttons + [[HOME]]
+        if command.endswith("ask") and command[:-3] in ASKED_ACTIONS:
+            from .posting_view import _booking, confirm_action
+            # QF-167: retry, book again, post anyway and redraw say what they do first; Yes acts once
+            text, buttons = confirm_action(db, command[:-3], args.strip())
+            offered = any(b.get("callback_data", "").startswith(command[:-3] + ":") for row in buttons for b in row)
+            booking = _booking(db, args.strip()) if command[:-3] in ("retrypost", "carspace", "carredraw") else None
+            if booking and not offered:   # not offered: its Needs-you item stays open, its page saying why (UI-01)
+                from . import notifications as notes
+                item = notes.open_item(db, f"post-failed:{booking['id']}")
+                if item:
+                    notes.note(db, item["id"], " ".join(notes.plain(text.rsplit("\n\n", 1)[-1]).split()))
+            return text, buttons + [[HOME]]
+        if command == "ytshortask":  # Post Short now publishes at once: it asks first (QF-159)
+            from .posting_view import confirm_short
+            text, buttons = confirm_short(db, db.resolve_run(args.strip()))
             return text, buttons + [[HOME]]
         if command == "newversionask":  # a blocked booking's new version replaces it: it asks first (QF-110)
             from .posting_view import confirm_new_version
@@ -3840,8 +3922,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             reel = next((p for p in posts if p["kind"] == "reel" and p["status"] == "pending"), None)
             if verb == "now":
                 return handle("postnowask", db.run_key(run_id))
-            if verb == "move" and reel:
-                return handle("movepost", str(reel["id"]))
+            if verb == "move" and reel:   # the booking as this command read it (QF-197)
+                from .posting_view import booking_revision
+                return handle("movepost", f"{reel['id']}:{booking_revision(reel.get('due_at'))}")
             if verb == "cancel" and reel:
                 return handle("cancelask", str(reel["id"]))
             if verb == "retry":
@@ -3862,18 +3945,27 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             action = (run_actions or {}).get(command)
             if action is None:
                 return "Booking changes work while the bot or daemon is running."
+            ref, _, revision = args.strip().partition(":")
             try:
-                post_id = int(args.strip())
+                post_id = int(ref)
             except ValueError:
                 return "That booking id is not valid."
             run_of = next((p["run_id"] for p in db.list_scheduled_posts(
                 ("pending", "waiting", "published", "failed", "unknown", "cancelled", "expired", "blocked", "posting"))
                 if p["id"] == post_id), None)
             try:
-                result = action(post_id)
+                if command == "movepost":
+                    # QF-197: only from the time its button showed; an older button without it moves nothing
+                    result = (action(post_id, revision=revision) if revision else
+                              "⏭ That button is from an older screen; nothing was moved.")
+                else:
+                    result = action(post_id)
             except ValueError as exc:   # the action's own words, never "not valid" for a valid id (N2)
                 result = "⚠️ " + html.escape(str(exc))
             text, buttons = posting_episode(db, run_of) if run_of else posting_panel(db)  # back to where it was
+            if command == "movepost" and not revision and any(
+                    b.get("callback_data", "").startswith("movepost:") for row in buttons for b in row):
+                result += " Use ⏭ Next free slot below to move it from its time now."
             return f"{result}\n\n{text}", buttons + [[HOME]]
         if command == "produce":
             if produce_batch is None:
@@ -3898,16 +3990,31 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if action is None:   # not done: an item offering it stays open (UI-01a)
                 from .notifications import Outcome
                 return Outcome("That button only works while the daemon is running.", done=False)
-            ref, _, token = args.partition(":") if command in ("promote", "postnow") else (args, "", "")
+            ref, _, token = args.partition(":") if command in ("promote", "postnow", "ytshort") else (args, "", "")
             run_id = db.resolve_run(ref)
-            promotes = command == "promote" or (command == "postnow" and (db.get_run(run_id) or {}).get("status")
-                                                  != "scheduled")
-            if promotes:
-                # Post for real (and Post now of a run not yet booked) is the one action that publishes a dry run:
-                # only with the confirmation issued for this run as it is now, used once (TG G1 review, QF-163)
+            if command == "ytshort" and not token:   # an older card's bare button, or typed: it asks (QF-159)
+                return handle("ytshortask", ref)
+            if command == "ytshort":
+                # QF-159: only with the Post Short now confirmation of this run as it is now, used once, in time
+                stale = take_consent(db, SHORT_CONSENT, run_id, token, lambda: _short_binding(db, run_id))
+                if stale:
+                    text, buttons = posting_episode(db, run_id)
+                    offered = any(b.get("callback_data", "").startswith("ytshortask:") for row in buttons for b in row)
+                    return (f"▶️ Short not posted. {stale}"
+                            + (" Tap ▶️ Post Short now below to confirm it as it is now." if offered else "")
+                            + f"\n\n{text}", buttons + [[HOME]])
+            if command in ("promote", "postnow"):
+                # Post for real and Post now (of a run booked or not) publish: only with the confirmation issued for
+                # this run as it is now, used once, within five minutes (TG G1 review; QF-163: a booked run's Post
+                # now carried none, so a replayed tap posted)
                 stale = consume_promotion_consent(db, run_id, token)
                 if stale:
-                    again = _postable(db.get_run(run_id) or {}, db)   # offered again only where it can post
+                    run = db.get_run(run_id) or {}
+                    if run.get("status") == "scheduled":   # Post now of its booking, asked again as it is now
+                        return (f"⚡ Not posted. {stale} Open Post now again to confirm it as it is now.",
+                                [[{"text": "⚡ Post now", "callback_data": f"postnowask:{db.run_key(run_id)}"}],
+                                 [HOME]])
+                    again = _postable(run, db)   # offered again only where it can post
                     return (f"🚀 Not posted. {stale}" + (" Open Post for real again to confirm it as it is now."
                                                         if again else ""),
                             ([[{"text": "🚀 Post for real?", "callback_data": f"postreal:{db.run_key(run_id)}"}]]
@@ -4132,6 +4239,16 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if not match:
                 return f"⚠️ Topic '{html.escape(ref)}' not found in database. Send /queue for list."
             if not db.requeue_topic(match["id"], stale=match["id"] in stale_topics(db)):
+                unanswered = db.unanswered_upload(match["id"])
+                if unanswered and (db.get_run(unanswered) or {}).get("status") == "publishing":
+                    return (f"🔄 Not back in the queue: {html.escape(db.run_label(unanswered))} is being uploaded "
+                            "now.", [[HOME]])
+                if unanswered:   # QF-187: the question that settles it, never a second post of the topic
+                    from .notifications import upload_question
+                    return (f"🔄 Not back in the queue: {html.escape(db.run_label(unanswered))} may already be live "
+                            "(its upload's outcome is unknown). Check Facebook and Instagram, then answer: it goes "
+                            "back to the queue only if it did not post.",
+                            [upload_question(db.run_key(unanswered)), [HOME]])
                 return "This item cannot be requeued from its current state.", [[HOME]]
             return f"🔄 Topic <b>{html.escape(match['title'])}</b> (<code>{html.escape(match['id'])}</code>) restored to the queue."
         if command == "alerts":

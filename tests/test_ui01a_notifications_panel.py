@@ -416,6 +416,28 @@ def tap(bot, data, handler=None):
                             "message": {"message_id": 101, "chat": {"id": 100}}, "data": data}, handler)
 
 
+def _shown(fake) -> str:
+    """Everything drawn or sent on the fake Bot API so far."""
+    return " ".join(str(d.get("text") or d.get("caption") or "") for _, d in fake.calls)
+
+
+def tap_and_confirm(bot, item, action, handler):
+    """An item's posting action that asks first (QF-167): the tap opens its question in the dashboard (the item stays
+    open), then its Yes is tapped there, through the bot's dispatch."""
+    from src import notifications
+    tap(bot, f"n:{item['id']}:{notifications.action_ref(action)}", handler)
+    verb, _, ref = action["callback_data"].partition(":")
+    if not verb.endswith("ask") or handler is None:
+        return
+    reply = handler(verb, ref)
+    rows = reply[1] if isinstance(reply, tuple) else []
+    yes = next((b["callback_data"] for row in rows for b in row if b["callback_data"].startswith(verb[:-3] + ":")),
+               None)
+    if yes:
+        bot._process_update({"callback_query": {"id": f"cq{next(TAPS)}", "data": yes, "from": {"id": 7},
+                                                "message": {"message_id": 101, "chat": {"id": 100}}}}, handler)
+
+
 def test_taps_open_an_item_dismiss_it_turn_pages_and_undo_dismiss_all(db, monkeypatch):
     bot, fake = make_bot(db, monkeypatch)
     post_many(db, needs=1, info=9)
@@ -1147,20 +1169,19 @@ def test_a_held_carousel_is_one_needs_you_item_whose_redraw_closes_it_only_once_
     item = items[0]
     assert item["section"] == "needs" and item["dedupe_key"] == f"post-failed:{held['id']}"
     assert item["title"].startswith("Carousel held") and "Nothing was posted" in item["body"]
-    assert item["actions"] == [{"text": "🔁 Redraw and post next slot", "callback_data": f"carredraw:{held['id']}"}]
+    assert item["actions"] == [{"text": "🔁 Redraw and post next slot", "callback_data": f"carredrawask:{held['id']}"}]
     # no message of its own: only the item's one ring, which carries no buttons
     assert all("reply_markup" not in d and "Nothing was posted" not in d["text"] for d in fake.sends()[sends:])
-    ref = n.action_ref(item["actions"][0])
-    tap(bot, f"n:{item['id']}:{ref}", _redraw_handler(c.db))   # no daemon: refused, the item stays open saying why
+    tap_and_confirm(bot, item, item["actions"][0], _redraw_handler(c.db))   # no daemon: refused, item open saying why
     after = n.get(c.db, item["id"])
     assert after["state"] == "open" and "only works while the daemon is running" in after["note"]
     c.contrast = None   # the cause is dealt with
     qf81._Frozen.now_value = qf81.ps.carousel_time(TUE.date()) + qf81.timedelta(hours=2)
-    tap(bot, f"n:{item['id']}:{ref}", _redraw_handler(c.db, c))
+    tap_and_confirm(bot, item, item["actions"][0], _redraw_handler(c.db, c))
     assert n.get(c.db, item["id"])["state"] == "handled"
     again = _carousels(c, "r1")[0]
     assert again["status"] == "waiting" and again["detail"].get("priority")
-    assert "is drawn again and posts" in _toasts(fake)[-1]
+    assert "is drawn again and posts" in _shown(fake)   # its Yes answers in the dashboard (QF-167)
     assert all("Nothing was posted" not in d["text"] for d in fake.sends()[sends:])
 
 
@@ -1174,7 +1195,7 @@ def test_a_redraw_the_coordinator_refuses_keeps_the_hold_item_open(carousel_desk
     _slot(c, TUE)
     item = _carousel_items(c.db)[0]
     (run_dir / "carousel_plan.json").unlink()
-    tap(bot, f"n:{item['id']}:{n.action_ref(item['actions'][0])}", _redraw_handler(c.db, c))
+    tap_and_confirm(bot, item, item["actions"][0], _redraw_handler(c.db, c))
     after = n.get(c.db, item["id"])
     assert after["state"] == "open" and "can't be redrawn" in after["note"] and "carousel_plan.json" in after["note"]
     assert _carousels(c, "r1")[0]["status"] == "failed"
@@ -1218,7 +1239,7 @@ def test_with_the_switch_off_a_carousel_hold_is_sent_as_on_the_base(carousel_des
     held = _carousels(c, "r1")[0]
     hold = [(t, kw) for t, kw in calls if "Carousel held" in t]
     assert len(hold) == 1 and hold[0][1] == {
-        "buttons": [[{"text": "🔁 Redraw and post next slot", "callback_data": f"carredraw:{held['id']}"}]],
+        "buttons": [[{"text": "🔁 Redraw and post next slot", "callback_data": f"carredrawask:{held['id']}"}]],
         "group": "needs"}
     assert notes().open_items(c.db) == []
 

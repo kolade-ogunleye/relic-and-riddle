@@ -1559,27 +1559,38 @@ class PipelineCoordinator:
         return [{"text": "🗓️ Posting", "callback_data": f"cpost:{self.db.run_key(run_id)}"}]
 
     def confirm_posted(self, run_id: str) -> str:
-        """Human confirmed an 'unknown' publish did go live: count it as published."""
-        run = self.db.get_run(run_id)
-        if not run or run["status"] != "publish_unknown":
+        """Human confirmed an 'unknown' publish did go live: count it as published (one transaction: QF-166)."""
+        return self._settle_upload(run_id, posted=True)
+
+    def confirm_not_posted(self, run_id: str) -> str:
+        """Human confirmed an 'unknown' publish did not go live: requeue the topic for a new run (QF-166)."""
+        return self._settle_upload(run_id, posted=False)
+
+    def _settle_upload(self, run_id: str, posted: bool) -> str:
+        """It posted / It didn't post: the run, topic, receipt, booking and follower reason settle together, only
+        while the run still waits for the answer (db.settle_upload_answer). The first answer wins everywhere; a
+        second (or a replayed) tap changes nothing and says what was recorded. Its question items close."""
+        label = html.escape(self.db.run_label(run_id))
+        result = self.db.settle_upload_answer(run_id, posted)
+        if not result["settled"]:
+            said = {"published": "recorded as posted", self.db.NOT_POSTED: "recorded as not posted"}.get(
+                result.get("answer") or "")
+            if said:
+                return f"Already answered: {label} is {said}. Nothing was changed."
+            if result.get("status") is None:
+                raise ValueError("That run is no longer recorded.")
             raise ValueError("That Reel isn't waiting for a posted/not-posted answer.")
-        self.db.update_run(run_id, "published")
-        self.db.record_publication(run["topic_id"], run_id, "manual-confirmation", "published", {"confirmed_by": "human"})
-        self.topic_engine.record_status(run["topic_id"], "published", run_id=run_id)
+        for key in (notifications.UNCONFIRMED_PREFIX + run_id, notifications.FAIL_PREFIX + run_id):
+            try:   # the question is answered: its items leave the panel, wherever it was answered from
+                notifications.close_key(self.db, key, notifications.HANDLED)
+            except Exception as e:  # noqa: BLE001 - the answer is recorded; the panel catches up at its next sync
+                log.debug("Could not close %s: %s", key, e)
+        if not posted:
+            return f"🔁 Not posted, so the topic is back in the queue: {label}"
         # QF-127: an upload the licence gate let through while switched off is on the record as posted only now
         confirm = getattr(getattr(self, "publisher", None), "voice_posted_confirmed", None)
         said = confirm(run_id, "Reel") if callable(confirm) else ""
-        return (f"✅ Recorded as published: {html.escape(self.db.run_label(run_id))}"
-                + (f"\n⚠️ {html.escape(said)}" if said else ""))
-
-    def confirm_not_posted(self, run_id: str) -> str:
-        """Human confirmed an 'unknown' publish did not go live: requeue the topic for a retry."""
-        run = self.db.get_run(run_id)
-        if not run or run["status"] != "publish_unknown":
-            raise ValueError("That Reel isn't waiting for a posted/not-posted answer.")
-        self.db.update_run(run_id, "failed", error="Confirmed by a human: not posted")
-        self.topic_engine.record_status(run["topic_id"], "queued", run_id=run_id)
-        return f"🔁 Not posted, so the topic is back in the queue: {html.escape(self.db.run_label(run_id))}"
+        return f"✅ Recorded as published: {label}" + (f"\n⚠️ {html.escape(said)}" if said else "")
 
     def simulate_publish(self, run_id: str) -> str:
         """Execute a simulated publish for a rendered run without broadcasting live to Meta."""
@@ -2213,11 +2224,16 @@ class PipelineCoordinator:
             self.topic_engine.record_status(run.get("topic_id"), "queued", run_id=run_id)
         return f"⏹ Booking cancelled: {html.escape(self.db.run_label(run_id))} is a post candidate again."
 
-    def move_post(self, post_id: int) -> str:
-        """Moves a Reel booking to the next free slot after its own; its Stories move with it."""
+    def move_post(self, post_id: int, revision: str | None = None) -> str:
+        """Moves a Reel booking to the next free slot after its own; its Stories move with it. `revision`: the
+        booking's time as the button showed it (posting_view.booking_revision); a booking moved since (a replayed or
+        doubled Next free slot) is not moved again (QF-197: two identical taps moved it two slots)."""
         post = next((p for p in self.db.list_scheduled_posts(("pending",)) if p["id"] == int(post_id) and p["kind"] == "reel"), None)
         if post is None:
             return "⏭ That Reel booking is no longer pending."
+        from src.posting_view import booking_revision
+        if revision is not None and booking_revision(post["due_at"]) != revision:
+            return self._already_moved(post)
         try:
             booked = post_schedule.booking_time(post["due_at"])
         except ValueError:   # an unreadable or unplaceable time: Next free slot is its fix, booked from now (N2)
@@ -2225,13 +2241,22 @@ class PipelineCoordinator:
         after = (booked or datetime.now(UTC)) + timedelta(minutes=1)
         slot = self._reel_slot(post["run_id"], after, self._booked_reel_days(exclude_id=post["id"]))
         if not _write_booking(self.db, post["id"], "pending", due_at=slot.astimezone(timezone.utc).isoformat(),
-                                             expect=post.get("status")):   # QF-69: changed since it was read
-            return "⏭ That Reel booking is no longer pending."
+                              expect=post.get("status"), expect_due=post["due_at"]):   # QF-69, QF-197: one move
+            moved = next((p for p in self.db.list_scheduled_posts(("pending",)) if p["id"] == post["id"]), None)
+            return self._already_moved(moved) if moved else "⏭ That Reel booking is no longer pending."
         for story in self.db.list_scheduled_posts(("pending",), run_id=post["run_id"]):
             if story["kind"] == "story":
                 _write_booking(self.db, story["id"], "pending", expect=story.get("status"),
                                               due_at=post_schedule.story_time(slot).astimezone(timezone.utc).isoformat())
         return f"⏭ {html.escape(self.db.run_label(post['run_id']))} moved to {html.escape(post_schedule.fmt(slot))}."
+
+    def _already_moved(self, post: dict[str, Any]) -> str:
+        try:
+            when = post_schedule.fmt(post_schedule.booking_time(post["due_at"]))
+        except ValueError:
+            when = "a time that cannot be read"
+        return (f"⏭ Already moved: {html.escape(self.db.run_label(post['run_id']))} is booked for "
+                f"{html.escape(when)}. Nothing was changed.")
 
     def retry_post(self, post_id: int) -> str:
         """Re-sends a partially published Stories frame or carousel to the platform(s) that failed, under a
@@ -2244,10 +2269,8 @@ class PipelineCoordinator:
         if post["status"] == PHOTO_POSTING:   # QF-69b: a retry (or its slot) is uploading it now
             return RETRY_BUSY
         detail = dict(post.get("detail") or {})
-        failed = dict(detail.get("failed") or {})
-        if not failed:  # an older record: the platforms named in the error text
-            m = re.search(r"failed=\[([^\]]*)\]", str(detail.get("error") or ""))
-            failed = {p.strip(" '\"") : "" for p in m.group(1).split(",") if p.strip(" '\"")} if m else {}
+        from src.posting_view import photo_failed_platforms
+        failed = photo_failed_platforms(detail)   # the one reader: Retry's confirmation names the same (QF-167)
         if not failed:
             return "🔁 That booking's failed platform is not recorded; nothing was retried."
         # Never a blind repeat (operator, 2026-10-24): a retry whose outcome is unknown may have posted, so the
@@ -2348,36 +2371,10 @@ class PipelineCoordinator:
                     key=f"post-failed:{post['id']}", actions=self._episode_action(post["run_id"]))
 
     def _reel_failed_platforms(self, run_id: str) -> Tuple[List[str], int]:
-        """The platforms a Reel did not reach, from its publication receipts (a partial Upload-Post outcome
-        names them; a merged result lists missing_platforms), and how many Reel retries were made."""
-        platforms: set = set()
-        posted: set = set()  # a platform any receipt shows posted is never sent the Reel again
-        retries = 0
-        for pub in self.db.list_publications(run_id):
-            try:
-                payload = json.loads(pub.get("response_payload_json") or "{}")
-            except ValueError:
-                continue
-            if payload.get("retry"):
-                retries += 1
-                if pub.get("status") == "published":
-                    platforms -= set(payload.get("platforms") or [])
-                continue
-            channel = str(pub.get("channel") or "")
-            if ":" in channel or channel == "dry-run":  # Stories, carousel, captions: not the Reel's own receipts
-                continue
-            if pub.get("status") in ("unknown", "failed"):
-                failed = set((payload.get("failed") or {}).keys())
-                if not failed and not payload.get("post_urls") and pub.get("status") == "failed":
-                    # Failed outright: no platform took it, so every platform it was sent to is missing (the retry
-                    # said "Every platform has this Reel; nothing to retry": production, 2026-10-26)
-                    sent = (payload.get("envelope") or {}).get("platforms") or payload.get("platforms")
-                    failed = set(sent or (["youtube"] if pub.get("channel") == "youtube-shorts" else ["facebook", "instagram"]))
-                platforms |= failed
-            platforms |= set(payload.get("missing_platforms") or [])
-            for p in (payload.get("post_urls") or {}):
-                posted.add(p)
-        return sorted(platforms - posted), retries
+        """The platforms a Reel did not reach and its retries so far (posting_view.reel_failed_platforms, the one
+        reader: the Retry Reel confirmation names the same platforms)."""
+        from src.posting_view import reel_failed_platforms
+        return reel_failed_platforms(self.db, run_id)
 
     @staticmethod
     def facebook_video_id(db, run_id: str) -> Optional[str]:
@@ -2560,6 +2557,12 @@ class PipelineCoordinator:
         run = self.db.get_run(run_id)
         if not run or not run.get("master_video_path"):
             return "🔁 That run has no rendered Reel."
+        answered = self.db.upload_answer(run_id)   # QF-166: your answer settled the upload; never sent again
+        if answered == "published":
+            return "🔁 You confirmed this Reel posted, so nothing is re-sent."
+        if answered == self.db.NOT_POSTED:
+            return ("🔁 You said this Reel did not post, so its topic went back to the queue for a new run; this one "
+                    "is not re-sent.")
         platforms, retries = self._reel_failed_platforms(run_id)
         if not platforms:
             return "🔁 Every platform has this Reel; nothing to retry."
@@ -4593,10 +4596,9 @@ class PipelineCoordinator:
         text = (f"⚠️ <b>Publish unconfirmed</b>\n\n<b>{html.escape(self.db.run_label(post['run_id']))}</b>\n\n"
                 f"The upload may have gone through ({html.escape(_error_words(exc))}). I won't retry automatically, "
                 "to avoid a duplicate post. Check Facebook and Instagram, then tell me:")
-        buttons = [{"text": "✅ It posted", "callback_data": f"pubok:{key}"},
-                   {"text": "🔁 It didn't post", "callback_data": f"pubno:{key}"}]
         # UI-01g: one Needs-you item per run's unconfirmed Reel (the same key as publish_run's), through _notice
-        _notice(self, text, buttons=buttons, group="needs", section="needs", key=f"unconfirmed:{post['run_id']}",
+        _notice(self, text, buttons=notifications.upload_question(key), group="needs", section="needs",
+                key=notifications.UNCONFIRMED_PREFIX + post["run_id"],
                 run=post["run_id"], replace=True)
 
     def _block_booking(self, post: dict[str, Any], exc: Exception, now: datetime) -> None:
@@ -4986,7 +4988,7 @@ class PipelineCoordinator:
                 return "failed"   # QF-69: cancelled (or changed) since this pass read it: nothing written or said
             _notice(self, f"❌ Carousel not posted for {html.escape(self.db.run_label(post['run_id']))}: "
                         + html.escape(str(e)[:300]), section="needs", key=f"post-failed:{post['id']}",
-                         actions=[{"text": "Retry", "callback_data": f"retrypost:{post['id']}"}])
+                         actions=[{"text": "🔁 Retry", "callback_data": f"retrypostask:{post['id']}"}])
             return "failed"
         with self._photo_claim(post) as claimed:
             if not claimed:   # QF-69b: cancelled (or changed) since this pass read it: nothing uploaded, written or said
@@ -5008,7 +5010,7 @@ class PipelineCoordinator:
                          key=f"post-failed:{post['id']}", actions=self._episode_action(post["run_id"]))
         else:
             _notice(self, f"❌ {name} not posted for {label}: {html.escape(str(res.get('error', ''))[:300])}", section="needs",
-                         key=f"post-failed:{post['id']}", actions=[{"text": "Retry", "callback_data": f"retrypost:{post['id']}"}])
+                         key=f"post-failed:{post['id']}", actions=[{"text": "🔁 Retry", "callback_data": f"retrypostask:{post['id']}"}])
         return res["status"]
 
     def _spacing_holds(self, post: dict[str, Any], run: dict[str, Any], slot: datetime) -> bool:
@@ -5598,7 +5600,7 @@ class PipelineCoordinator:
                 f"{html.escape(why)}" + (chr(10) * 2 + html.escape(found) if found else "")
                 + chr(10) * 2 + "Nothing was posted. Redraw it once the cause is dealt with; it then posts in the "
                   "next carousel slot, ahead of newer episodes.",
-                buttons=[[{"text": "🔁 Redraw and post next slot", "callback_data": f"carredraw:{post['id']}"}]],
+                buttons=[[{"text": "🔁 Redraw and post next slot", "callback_data": f"carredrawask:{post['id']}"}]],
                 section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True)
 
     def redraw_carousel(self, post_id: Any) -> str:
@@ -5822,9 +5824,9 @@ class PipelineCoordinator:
                 f"⚠️ <b>Publish unconfirmed</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n\n"
                 f"The upload may have gone through ({html.escape(str(pub.get('error') or 'no confirmation received')[:200])}). "
                 "I won't retry automatically, to avoid a duplicate post. Check Facebook and Instagram, then tell me:",
-                buttons=[{"text": "✅ It posted", "callback_data": f"pubok:{key}"},
-                         {"text": "🔁 It didn't post", "callback_data": f"pubno:{key}"}],
-                group="needs", section="needs", key=f"unconfirmed:{run_id}", run=run_id, replace=True,   # UI-01g
+                buttons=notifications.upload_question(key),
+                group="needs", section="needs", key=notifications.UNCONFIRMED_PREFIX + run_id, run=run_id,
+                replace=True,   # UI-01g
             )
         else:
             self.db.update_run(run_id, "failed", error=pub.get("error"))
@@ -6576,9 +6578,12 @@ def _write_booking(db, post_id: int, status: str, expect: str | None = None, **k
     `expect`); a database stand-in without it (tests) gets the plain write. True when it applied."""
     import inspect
     try:
-        takes = "expect" in inspect.signature(db.update_scheduled_post).parameters
+        params = inspect.signature(db.update_scheduled_post).parameters
     except (TypeError, ValueError):
-        takes = False
+        params = {}
+    takes = "expect" in params
+    if "expect_due" not in params:
+        kw.pop("expect_due", None)
     applied = db.update_scheduled_post(post_id, status, expect=expect, **kw) if takes else         db.update_scheduled_post(post_id, status, **kw)
     return applied is not False
 

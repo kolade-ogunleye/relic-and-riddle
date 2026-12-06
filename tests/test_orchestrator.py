@@ -154,8 +154,10 @@ def test_unknown_publish_buttons(rendered_run, monkeypatch):
     assert "Recorded as published" in rendered_run.confirm_posted("r1")
     t = rendered_run.db.get_topic_by_id("01_topic")
     assert (t["status"], t["times_published"]) == ("published", 1)
-    with pytest.raises(ValueError):
-        rendered_run.confirm_not_posted("r1")  # already answered
+    # already answered: said, and nothing changes (QF-166: it raised, and the race of the two left both applied)
+    assert "Already answered" in rendered_run.confirm_not_posted("r1")
+    t = rendered_run.db.get_topic_by_id("01_topic")
+    assert (t["status"], t["times_published"], rendered_run.db.get_run("r1")["status"]) == ("published", 1, "published")
 
 
 def test_not_posted_requeues(rendered_run, monkeypatch):

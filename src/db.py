@@ -468,10 +468,25 @@ class PipelineDatabase:
         touching its publish count. Refused while the topic is being made or already queued; `stale` lets a
         topic still marked in production come back when the caller found its last run over (control.stale_topics)."""
         blocked = "('queued')" if stale else "('queued', 'in_production')"
+        held = ",".join("?" * len(self.UPLOAD_HELD_STATUSES))
         with self._conn() as conn:
+            # QF-187: never while an upload of it is under way or of unknown outcome: It posted / It didn't post
+            # settles that (settle_upload_answer), and Back to the queue made a possibly live topic eligible again
             cur = conn.execute(f"""UPDATE topics SET priority = 0, status = 'queued', updated_at = ?
-                WHERE id = ? AND status NOT IN {blocked}""", (_now(), topic_id))
+                WHERE id = ? AND status NOT IN {blocked} AND status NOT IN ({held})
+                AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.topic_id = topics.id AND runs.status IN ({held}))""",
+                               (_now(), topic_id, *self.UPLOAD_HELD_STATUSES, *self.UPLOAD_HELD_STATUSES))
             return cur.rowcount == 1
+
+    UPLOAD_HELD_STATUSES = ("publishing", "publish_unknown")   # a topic whose upload is under way or unanswered
+
+    def unanswered_upload(self, topic_id: str) -> str | None:
+        """The run of this topic whose upload is under way or of unknown outcome (it holds the topic), or None."""
+        held = ",".join("?" * len(self.UPLOAD_HELD_STATUSES))
+        with self._conn() as conn:
+            row = conn.execute(f"SELECT run_id FROM runs WHERE topic_id = ? AND status IN ({held}) "
+                               "ORDER BY rowid DESC LIMIT 1", (topic_id, *self.UPLOAD_HELD_STATUSES)).fetchone()
+        return row["run_id"] if row else None
 
     def repair_simulated_publications(self) -> List[str]:
         """
@@ -553,6 +568,71 @@ class PipelineDatabase:
                 "AND status IN ('approved', 'pending_approval', 'scheduled', 'failed', "
                 "'simulated', 'timeout')", (_now(), run_id))
             return result.rowcount == 1
+
+    UPLOAD_ANSWER_CHANNEL = "manual-confirmation"   # the receipt of your It posted / It didn't post answer
+    NOT_POSTED = "not_posted"                         # that receipt's status when you said it did not post
+
+    def settle_upload_answer(self, run_id: str, posted: bool) -> dict[str, Any]:
+        """Your answer to an upload of unknown outcome (It posted / It didn't post), settled in one transaction and
+        only while the run is still publish_unknown: the run, its topic, the answer's receipt, the Reel's booking
+        and the reason on its cancelled Stories and carousel. Posted: published everywhere (the topic counts it
+        once). Not posted: the run failed, the topic back in the queue, the booking cancelled with that reason (no
+        Retry: a new run makes the topic again). Returns {"settled": True, "answer": ...} for the answer that took
+        effect, or {"settled": False, "answer": <the answer on record, or None>, "status": <the run's status>}
+        when the run was no longer waiting for one: the second of two answers, in either order, changes nothing
+        (QF-166: yes and no tapped together left a published receipt, a failed run and a queued topic; one yes
+        left the booking unknown)."""
+        now = _now()
+        with self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            run = conn.execute("SELECT topic_id, status FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            if run is None or run["status"] != "publish_unknown":
+                return {"settled": False, "answer": self._upload_answer(conn, run_id),
+                        "status": run["status"] if run else None}
+            answer = "published" if posted else self.NOT_POSTED
+            conn.execute("UPDATE runs SET status = ?, error = ?, updated_at = ? WHERE run_id = ? "
+                         "AND status = 'publish_unknown'",
+                         ("published" if posted else "failed", None if posted else "Confirmed by a human: not posted",
+                          now, run_id))
+            if posted:
+                conn.execute("UPDATE topics SET status = 'published', last_run_id = ?, "
+                             "times_published = times_published + 1, updated_at = ? WHERE id = ?",
+                             (run_id, now, run["topic_id"]))
+            else:
+                conn.execute("UPDATE topics SET status = 'queued', priority = 0, last_run_id = ?, updated_at = ? "
+                             "WHERE id = ?", (run_id, now, run["topic_id"]))
+            conn.execute("INSERT INTO publications (topic_id, run_id, channel, status, response_payload_json, "
+                         "created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                         (run["topic_id"], run_id, self.UPLOAD_ANSWER_CHANNEL, answer,
+                          json.dumps({"confirmed_by": "human", "posted": bool(posted)}), now))
+            for row in conn.execute("SELECT id, kind, status, detail_json FROM scheduled_posts WHERE run_id = ?",
+                                    (run_id,)).fetchall():
+                detail = json.loads(row["detail_json"] or "{}")
+                if row["kind"] == "reel" and row["status"] in ("unknown", "pending", "blocked"):
+                    status = "published" if posted else "cancelled"
+                    detail = {**detail, "confirmed": "you said it posted" if posted else "you said it did not post",
+                              "confirmed_at": now}
+                    if not posted:
+                        detail["reason"] = "You said it did not post, so its topic is back in the queue for a new run."
+                elif (row["kind"] != "reel" and row["status"] == "cancelled" and posted
+                      and detail.get("reason") == "the Reel did not post"):
+                    status = "cancelled"   # cancelled while its Reel's outcome was unknown: it did post after all
+                    detail = {**detail, "reason": "cancelled while the Reel's upload was unconfirmed; it did post"}
+                else:
+                    continue
+                conn.execute("UPDATE scheduled_posts SET status = ?, detail_json = ?, updated_at = ? WHERE id = ?",
+                             (status, json.dumps(detail, default=str), now, row["id"]))
+            return {"settled": True, "answer": answer}
+
+    def upload_answer(self, run_id: str) -> str | None:
+        """The answer on record for the run's upload of unknown outcome: "published", NOT_POSTED or None."""
+        with self._conn() as conn:
+            return self._upload_answer(conn, run_id)
+
+    def _upload_answer(self, conn: sqlite3.Connection, run_id: str) -> str | None:
+        row = conn.execute("SELECT status FROM publications WHERE run_id = ? AND channel = ? ORDER BY id DESC LIMIT 1",
+                           (run_id, self.UPLOAD_ANSWER_CHANNEL)).fetchone()
+        return row["status"] if row else None
 
     def topic_problem(self, topic_id: str, at: Any = None, *, run_id: str = "", spacing_only: bool = False) -> str:
         """Why the topic cannot be made or published at `at` (now by default): its editorial hold, or a sensitive
@@ -1098,7 +1178,7 @@ class PipelineDatabase:
 
     def update_scheduled_post(self, post_id: int, status: str, due_at: Optional[str] = None,
                               detail: Optional[Dict[str, Any]] = None, files: list[str] | None = None,
-                              expect: str | None = None) -> bool | None:
+                              expect: str | None = None, expect_due: str | None = None) -> bool | None:
         """`files`: the post's image files, when they are drawn after booking (a carousel at its slot, QF-81).
         `expect`: the status the caller read; the write applies only while the booking still has it, in the same
         statement (QF-69: a pass that read a booking, then wrote "pending" over it after the operator cancelled it,
@@ -1109,6 +1189,8 @@ class PipelineDatabase:
             row = conn.execute("SELECT run_id, kind, due_at, status FROM scheduled_posts WHERE id = ?", (post_id,)).fetchone()
             if row is None or (expect is not None and row["status"] != expect):
                 return False if expect is not None else None
+            if expect_due is not None and row["due_at"] != expect_due:   # QF-197: moved since the caller read it
+                return False
             if due_at and due_at != row["due_at"]:   # a move; a status change on its own day is never refused
                 self._check_topic_booking(conn, row["run_id"], row["kind"], due_at, status)
             cur = conn.execute("""

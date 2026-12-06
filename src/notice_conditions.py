@@ -131,6 +131,7 @@ def current(db) -> list[dict[str, Any]]:
                     "body": (e(reason) + "\n" if reason else "") + "The work made so far is kept.", "count": 1,
                     "actions": [{"text": verb, "callback_data": f"rerender:{key}"},
                                 {"text": "Details", "callback_data": f"chist:{key}"}]})
+    out += unanswered_uploads(db)
     candidates = control.post_candidates(db, limit=1) if not active else []
     if candidates:
         run_id = candidates[0]["run_id"]
@@ -143,6 +144,27 @@ def current(db) -> list[dict[str, Any]]:
         out.append({"key": PREFIX + "digest", "section": notes.INFO, "emoji": "📰", "title": "Weekly digest ready",
                     "subject": "", "body": e(digest.get("label") or ""), "count": 1,
                     "actions": [{"text": "Open digest", "callback_data": "cdigest:"}]})
+    return out
+
+
+def unanswered_uploads(db) -> list[dict[str, Any]]:
+    """QF-187: every run whose upload's outcome is unknown keeps one It posted / It didn't post item until it is
+    answered, derived from the run itself: its own notice (unconfirmed:<run>, or the deadline's fail:<run>) while that
+    is open, else this condition, so a dismissal, a restart or a lost notice never removes the decision. The topic
+    stays held meanwhile (db.requeue_topic refuses it)."""
+    with db._conn() as conn:
+        runs = [r[0] for r in conn.execute("SELECT run_id FROM runs WHERE status = 'publish_unknown' ORDER BY rowid")]
+    out = []
+    for run_id in runs:
+        if notes.has_open(db, notes.UNCONFIRMED_PREFIX + run_id) or notes.has_open(db, notes.FAIL_PREFIX + run_id):
+            continue
+        key = db.run_key(run_id)
+        out.append({"key": PREFIX + notes.UNCONFIRMED_PREFIX + run_id, "section": notes.NEEDS, "emoji": "⚠️",
+                    "title": "Did it post?", "subject": db.run_label(run_id), "run": run_id, "count": 1,
+                    "body": "Its upload started and no confirmation came, so it may be live. Nothing is retried and "
+                            "its topic stays held until you answer. Check Facebook and Instagram, then tap It posted "
+                            "or It didn't post.",
+                    "actions": notes.upload_question(key) + [{"text": "Details", "callback_data": f"chist:{key}"}]})
     return out
 
 
@@ -216,7 +238,8 @@ def sync(db, now: float | None = None) -> dict[str, int]:
     for key in fails:
         run = db.get_run(key.partition(":")[2]) if key.partition(":")[2] else None
         stale = getattr(db, "review_stale", None)   # QF-70: a stale review is still pending, and waits for Resend
-        if run and run.get("status") not in STOPPED + ("timeout",) and not (callable(stale) and stale(run["run_id"])):
+        if run and run.get("status") not in STOPPED + ("timeout", "publish_unknown") and not (
+                callable(stale) and stale(run["run_id"])):   # QF-187: an unanswered upload keeps its question
             counts["resolved"] += notes.close_key(db, key, notes.RESOLVED)   # a timed-out review waits for Resend
     return counts
 

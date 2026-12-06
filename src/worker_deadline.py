@@ -140,7 +140,7 @@ def deadline_notice(label: str, minutes: float, kept: str, grace: float | None =
                "after it, so its worker was stopped")
     if publishing:
         return (f"⏱ <b>Run stopped at its deadline</b>\n\n<b>{html.escape(label)}</b> {how} during its upload. "
-                "It may have posted: check the platform, then answer Posted or Not posted on its card. The topic "
+                "It may have posted: check the platform, then answer It posted or It didn't post below. The topic "
                 "stays held until then; nothing is retried.")
     topic = (" The topic is back in the queue." if requeued else
              " Its topic is left as it is: this run was not what held it in production.")

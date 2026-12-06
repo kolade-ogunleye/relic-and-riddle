@@ -33,6 +33,8 @@ def _coordinator(db, schedule_posts=True):
 
 
 def test_post_for_real_asks_first_then_books_the_run(db, tmp_path, monkeypatch):
+    monkeypatch.setattr("src.publisher.UploadPostPublisher.configured", lambda self: True)   # QF-162: an account
+    monkeypatch.setattr("src.config.POST_SCHEDULING", True)
     run_id = _simulated(db, tmp_path)
     monkeypatch.setattr("src.release.require_release", lambda run, dry_run=False: {"status": "pass"})
     monkeypatch.setattr(main, "POST_SCHEDULING", True)
@@ -90,6 +92,8 @@ def test_dashboard_and_reviews_offer_post_for_real_for_a_finished_dry_run(db, tm
 
 
 def test_post_now_posts_the_reel_at_once_and_books_its_stories_and_carousel(db, tmp_path, monkeypatch):
+    monkeypatch.setattr("src.publisher.UploadPostPublisher.configured", lambda self: True)   # QF-162: an account
+    monkeypatch.setattr("src.config.POST_SCHEDULING", True)
     # Operator, 2026-10-24: posting on demand. The Reel goes out now; the Stories 45 minutes later and the
     # carousel in its next slot are booked locally for the daemon to post, exactly as a slot booking does.
     monkeypatch.setattr(main, "POST_SCHEDULING", True)

@@ -74,7 +74,8 @@ def test_a_typed_retry_of_a_booking_being_posted_says_it_is_busy(db, tmp_path):
     number = next(str(n) for n in range(1, 10) if episode_by_number(db, str(n)) == run_id)
     text = h("postsdo", f"retry {number}")
     text = text[0] if isinstance(text, tuple) else text
-    assert main.RETRY_BUSY.split(":")[0] in text and "Nothing to retry" not in text
+    # QF-167: the typed retry asks first; for a booking being posted it offers nothing and says why
+    assert "being posted or retried now" in text and "Nothing to retry" not in text and "Yes" not in text
     assert db.list_scheduled_posts(("posting",))[0]["id"] == post
 
 

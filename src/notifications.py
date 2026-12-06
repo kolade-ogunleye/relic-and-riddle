@@ -512,6 +512,15 @@ def say(send, text: str, **kw: Any) -> Any:
     return send(text, **{k: v for k, v in kw.items() if k in names})
 
 
+UNCONFIRMED_PREFIX = "unconfirmed:"   # a run's upload of unknown outcome: its It posted / It didn't post item
+
+
+def upload_question(key: str) -> list[dict[str, str]]:
+    """The two answers that settle an upload of unknown outcome (main._settle_upload), for the run key `key`."""
+    return [{"text": "✅ It posted", "callback_data": f"pubok:{key}"},
+            {"text": "🔁 It didn't post", "callback_data": f"pubno:{key}"}]
+
+
 def failure_actions(db, run_id: str) -> list[dict[str, str]]:
     """A failed run's item actions (design §10.2, the failure card's own choice): Re-render once its script passed
     the fact check (src/resume_points.py), else Back to the queue; then Details (its review history)."""
@@ -525,6 +534,10 @@ def failure_actions(db, run_id: str) -> list[dict[str, str]]:
     except Exception:  # noqa: BLE001
         run, late, key = {}, False, run_id
     out = []
+    if run.get("status") == "publish_unknown":
+        # QF-187: an upload of unknown outcome (stopped at its deadline mid-upload) asks the one question that
+        # settles it; Back to the queue or Re-render could post the topic twice
+        return upload_question(key) + [{"text": "Details", "callback_data": f"chist:{key}"}]
     if late:
         out.append({"text": "Re-render", "callback_data": f"rerender:{key}"})
     elif run.get("topic_id"):

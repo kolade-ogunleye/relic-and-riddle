@@ -81,8 +81,8 @@ def test_history_does_not_call_a_held_run_approved(db, tmp_path, monkeypatch):
     for run_id in (held, appr):
         label = db.run_label(run_id).replace('"', "&quot;")
         assert any(label in ln for ln in held_part) and not any(label in ln for ln in approved_part), run_id
-    assert held_part.count(f"    <i>release gate: {GATE}</i>") == 2
-    assert "card checks" not in "\n".join(held_part)
+    # QF-215: every status shows its card checks (never "clean" when none were stored)
+    assert held_part.count(f"    <i>release gate: {GATE} · card checks: not recorded</i>") == 2
     assert sum(ln.startswith(("1.", "2.", "3.", "4.")) for ln in approved_part) == 2
     assert _callbacks(buttons)[:2] == [f"chist:{db.run_key(held)}", f"chist:{db.run_key(appr)}"]
     # the details page keeps its gate line, and offers nothing

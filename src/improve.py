@@ -887,6 +887,109 @@ def _provenance(db, klass: str, rec: dict[str, Any]) -> dict[str, Any]:
             "examples": len(rec.get("examples") or []), "grammar": "Never/Always + lowercase wording"}
 
 
+# ------------------------------------------------------------------ safety findings (QF-215)
+# A class whose single occurrence matters more than any frequent one: a card that let a blocked version be approved.
+# It is shown on its own, ahead of the most frequent classes, on the digest and Improvements, whatever its count.
+SAFETY_CLASSES = ("ui.approve_on_blocked",)
+UNSAFE_RAISED = "unsafe-approval-raised:"   # setting: the Needs-you item of a confirmed unsafe approval was raised
+
+
+def _approved(db, run_id: str) -> bool:
+    try:
+        return (db.get_approval(run_id) or {}).get("decision") == "approved"
+    except Exception:  # noqa: BLE001 - an unreadable approval is not a confirmed one
+        return False
+
+
+def safety_findings(db, since: str | None = None, run_id: str | None = None) -> list[dict[str, Any]]:
+    """Current (not retired) safety findings, newest first, one per run: {"run_id", "klass", "detail", "at",
+    "approved" (the operator approved that run: a confirmed unsafe approval)}."""
+    ensure_schema(db)
+    where = ["klass IN (" + ",".join("?" * len(SAFETY_CLASSES)) + ")", "run_id IS NOT NULL"]
+    args: list[Any] = list(SAFETY_CLASSES)
+    if since:
+        where.append("created_at >= ?")
+        args.append(since)
+    if run_id:
+        where.append("run_id = ?")
+        args.append(run_id)
+    with db._conn() as conn:
+        rows = conn.execute("SELECT run_id, klass, detail, created_at FROM findings WHERE " + " AND ".join(where)
+                            + " ORDER BY id DESC", args).fetchall()
+    out, seen = [], set()
+    for r in rows:
+        if r["run_id"] in seen:
+            continue
+        seen.add(r["run_id"])
+        out.append({"run_id": r["run_id"], "klass": r["klass"], "detail": r["detail"] or "", "at": r["created_at"],
+                    "approved": _approved(db, r["run_id"])})
+    return out
+
+
+def unsafe_approval_to_raise(db, run_id: str) -> dict[str, Any] | None:
+    """The run's confirmed unsafe approval (a safety finding on a run the operator approved) when its Needs-you item
+    was not raised yet, else None. The caller raises it, then calls mark_unsafe_raised (once per run, even when the
+    run is finalized again later or the item was dismissed)."""
+    if db.get_setting(UNSAFE_RAISED + run_id):
+        return None
+    return next((f for f in safety_findings(db, run_id=run_id) if f["approved"]), None)
+
+
+def mark_unsafe_raised(db, run_id: str) -> None:
+    db.set_setting(UNSAFE_RAISED + run_id, _now())
+
+
+def run_card_findings(db, run_id: str) -> list[tuple[str, str]]:
+    """The run's current card-check findings (latest finalized attempt; retired ones left out), safety first."""
+    a = audit_assessment(db, run_id)
+    if not a.get("attempt"):
+        return []
+    with db._conn() as conn:
+        rows = conn.execute(f"SELECT klass, detail FROM findings WHERE run_id = ? AND source = ? AND attempt = ? "
+                            f"AND klass NOT LIKE '{RETIRED}%' ORDER BY id",
+                            (run_id, SELF_AUDIT, a["attempt"])).fetchall()
+    found = [(r["klass"], r["detail"] or "") for r in rows]
+    return sorted(found, key=lambda f: f[0] not in SAFETY_CLASSES)
+
+
+def card_check_focus(db, since: str) -> str | None:
+    """The run the dashboard's card-check button opens: the newest with a safety finding, else the newest with any
+    current card-check finding, since `since`."""
+    safety = safety_findings(db, since)
+    if safety:
+        return safety[0]["run_id"]
+    ensure_schema(db)
+    with db._conn() as conn:
+        row = conn.execute(f"SELECT run_id FROM findings WHERE source = ? AND created_at >= ? AND run_id IS NOT NULL "
+                           f"AND klass NOT LIKE '{RETIRED}%' ORDER BY id DESC LIMIT 1", (SELF_AUDIT, since)).fetchone()
+    return row["run_id"] if row else None
+
+
+def _safety_lines(db, since: str) -> tuple[list[str], list[list[dict[str, str]]]]:
+    import html
+    found = safety_findings(db, since)
+    if not found:
+        return [], []
+    lines = [f"\n<b>Safety</b> · {len(found)} run{'s' if len(found) != 1 else ''} (shown whatever the count)"]
+    buttons = []
+    for f in found:
+        key = db.run_key(f["run_id"])
+        state = "approved: check what was posted" if f["approved"] else "not approved"
+        lines.append(f"• #{html.escape(key)} {html.escape(db.run_label(f['run_id']))}: "
+                     f"{html.escape(plain_name(f['klass']))} ({state})")
+        buttons.append([{"text": _label(f"⛔ Card check #{key}"), "callback_data": f"chist:{key}"}])
+    return lines, buttons
+
+
+def safety_buttons(db, days: int = 7) -> list[list[dict[str, str]]]:
+    """The digest screen's way to each run with a safety finding this week."""
+    return _safety_lines(db, (datetime.now(UTC) - timedelta(days=days)).isoformat())[1]
+
+
+def _safety_first(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(rows, key=lambda r: r["klass"] not in SAFETY_CLASSES)
+
+
 # ------------------------------------------------------------------ learned writing rules
 def _patches() -> List[Dict[str, Any]]:
     try:
@@ -1093,7 +1196,12 @@ FINDING_NAMES = {"run.failed.ScriptUnavailableError": "Runs stopped: no usable s
                  "release.visual_checks": "Release gate: the look at the video",
                  "graphics.emphasis_words": "Graphics: emphasised words",
                  "ui.cut_short": "Chat text cut short",
-                 "ui.estimate": "Chat estimates"}
+                 "ui.estimate": "Chat estimates",
+                 # the card checks' own classes (src/card_ledger.py), named on History and the digest (QF-215)
+                 "ui.approve_on_blocked": "Approve offered on a version its release gate blocked",
+                 "ui.placeholder_name": "A placeholder where a name should be",
+                 "ui.repeated_line": "A line said twice on one card",
+                 "ui.progress_stale": "A progress card left on an early step"}
 # The first part of a class, in words, for classes without a name of their own
 CLASS_AREAS = {"script": "Scripts", "video": "The video", "review": "Your reviews", "check": "Checks",
                "release": "Release gate", "graphics": "Graphics", "ui": "The chat", "voice": "The voice",
@@ -1136,6 +1244,9 @@ def improve_text(db) -> Tuple[str, List[List[Dict[str, str]]]]:
              "<i>Problems you report and the ones runs record are counted here. One that keeps happening becomes a "
              "suggested fix for you to approve; a fix is tried on a test set before it is offered.</i>", ""]
     buttons: List[List[Dict[str, str]]] = []
+    safety, safety_rows = _safety_lines(db, (datetime.now(UTC) - timedelta(days=RECURRENCE_DAYS)).isoformat())
+    lines += [s.lstrip("\n") for s in safety] + ([""] if safety else [])
+    buttons += safety_rows
     lines.append(f"<b>Your reports</b> · {len(open_reports)} open · {fixed} fixed")
     for issue in open_reports[:5]:
         lines.append(f"• {html.escape(_clip(issue.get('critique') or '', 140))}")   # at a word, never mid-word
@@ -1148,7 +1259,7 @@ def improve_text(db) -> Tuple[str, List[List[Dict[str, str]]]]:
         lines.append(f"\n<b>Being tried on the test set</b> · {len(testing)}")
         for p in testing[:6]:
             lines.append(f"• {html.escape(plain_name(p['klass']))}: <i>{html.escape((p.get('change') or {}).get('rule', ''))}</i>")
-    top = recurring(db, min_count=1)[:6]
+    top = _safety_first(recurring(db, min_count=1))[:6]
     if top:
         lines.append(f"\n<b>What keeps going wrong</b> (last {RECURRENCE_DAYS} days)")
         for r in top:
@@ -1175,6 +1286,7 @@ def digest_text(db) -> str:
         runs = conn.execute(f"SELECT COUNT(DISTINCT run_id) FROM findings WHERE {live}", (since,)).fetchone()[0]
     lines = ["📰 <b>Weekly digest</b>", "",
              f"{n} findings across {runs} runs this week."]
+    lines += _safety_lines(db, since)[0]   # QF-215: ahead of the frequent classes, whatever its count
     top = recurring(db, days=7, min_count=1)[:6]
     if top:
         lines.append("\n<b>Most frequent:</b>")

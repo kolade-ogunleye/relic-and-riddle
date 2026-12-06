@@ -1090,6 +1090,16 @@ def current_names(text: str) -> str:
     return text
 
 
+def _card_check_lines(db: PipelineDatabase, run_id: str) -> list[str]:
+    """QF-215: the run's card checks and each current finding itself (safety first), not only a count."""
+    from . import improve
+    e = html.escape
+    lines = [f"• {e(_audit_text(db, run_id))} (its cards against its records)"]
+    for klass, detail in improve.run_card_findings(db, run_id)[:6]:
+        lines.append(f"  – {e(improve.plain_name(klass))}: {e(clip_words(detail, 200))}")
+    return lines
+
+
 def _audit_text(db: PipelineDatabase, run_id: str) -> str:
     """QF-208: the run's card checks as stored when its attempt was finalized (src/improve.audit_assessment): a run's
     files change after it, and a missing ledger or a failed check is never read as clean."""
@@ -1609,9 +1619,10 @@ def review_history(db: PipelineDatabase, page: int = 0, limit: int = 20) -> Tupl
             lines += ["", heads[kind]]
         if kind == "blocked":
             why = "; ".join(e(x) for x in _run_findings(db, r)[:2])
-            note = (why or e(r["status"])) + (" · <b>can be made again</b>" if remakeable(r) else "")
+            note = ((why or e(r["status"])) + (" · <b>can be made again</b>" if remakeable(r) else "")
+                    + " · " + e(_audit_text(db, r["run_id"])))   # QF-215: every status shows its card checks
         elif kind == "held":
-            note = "release gate: " + e(_gate_problems(r)[0])   # its details page lists up to three
+            note = "release gate: " + e(_gate_problems(r)[0]) + " · " + e(_audit_text(db, r["run_id"]))
         else:
             audience = _audience_line(db, r["run_id"])
             note = e(_audit_text(db, r["run_id"])) + (f" · {e(audience)}" if audience else "")
@@ -1645,6 +1656,7 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
     if r.get("status") in HISTORY_BLOCKED:
         lines.append("<b>Why it was blocked</b>")
         lines += [f"• {e(x)}" for x in _run_findings(db, r)[:8]]
+        lines += ["", "<b>Card checks</b>"] + _card_check_lines(db, run_id)   # QF-215: every status shows them
         if remakeable(r):
             how = ("a new version is written with the reason you gave, reusing the voice and clips already paid for"
                    if r.get("status") in ("rejected", "regenerate") else
@@ -1657,7 +1669,7 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
         audience = _audience_line(db, run_id)
         report = _read_run_json(run_id, "release_report.json")
         lines.append("<b>How it did</b>")
-        lines.append(f"• {e(_audit_text(db, run_id))} (its cards against its records)")
+        lines += _card_check_lines(db, run_id)
         if report:
             from .hold_advice import FAILED
             problems = release_problems(report, dry_run=True, surface=FAILED)   # this screen offers no remedy (UI-01h)
@@ -2163,6 +2175,14 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
         row1.append({"text": f"🔁 {verb}", "callback_data": f"rerender:{db.run_key(late['run_id'])}"})
     if digest or digest_error:
         row1.append({"text": "📰 Weekly digest", "callback_data": "cdigest:"})
+    try:   # QF-215: the card check the week's count is about opens from here (a safety finding first)
+        from . import improve
+        focus = improve.card_check_focus(db, (datetime.now(UTC) - timedelta(days=7)).isoformat())
+    except Exception as exc:  # noqa: BLE001 - the dashboard is drawn without it
+        log.info("Card-check focus unavailable: %s", exc)
+        focus = None
+    if focus:
+        row1.append({"text": f"🔎 Card checks #{db.run_key(focus)}", "callback_data": f"chist:{db.run_key(focus)}"})
     buttons = [row1] if row1 else []
     render_btn = {"text": "⚡ Progress" if active else (f"⚡ Render #{next((i for i,t in enumerate(topics,1) if next_t and t['id']==next_t['id']),1)} now"),
                   "callback_data": "cprog:" if active else (f"qrender:{topic_ref(next_t['id'])}" if next_t else "qrender:1")}
@@ -3469,8 +3489,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     + [[HISTORY_BUTTON], [HOME]])
         if command in ("digest", "cdigest"):  # the week's digest, in the panel (operator, 2026-10-25)
             record, reason = _digest_record(db)
+            from . import improve
             return (record["text"] if record else "📰 <b>Weekly digest</b>\n"
-                    + (reason or "No digest recorded in the last 7 days.")), [[HOME]]
+                    + (reason or "No digest recorded in the last 7 days.")), improve.safety_buttons(db) + [[HOME]]
         if command in ("history", "chistory"):  # typed /reviews history opens Review history
             _service_seen(db)   # UI-01g: "Back online" asked for this look
             text, buttons = review_history(db, int(args) if args.strip().isdigit() else 0)

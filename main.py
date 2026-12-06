@@ -705,6 +705,11 @@ class PipelineCoordinator:
             log.info("Improvement ledger: %d finding(s) recorded for %s.", n, run_id)
         except Exception as e:
             log.warning("Could not record findings for %s: %s", run_id, e)
+            return
+        try:
+            _raise_unsafe_approval(self, run_id)
+        except Exception as e:  # noqa: BLE001 - said on the digest and History either way
+            log.warning("Could not raise the unsafe approval of %s: %s", run_id, e)
 
     # The documentary's targets (docs/documentary-rebuild.md): what the audit ledger checks it against.
     DOC_MIN_SECONDS, DOC_MAX_STILL_SECONDS = 8 * 60, 12.0
@@ -7183,6 +7188,22 @@ def _report_interrupted(coordinator, bot) -> None:
         bot.notify("⚠️ <b>Interrupted run(s) cleared</b>: the process making them ended before they finished. "
                    "Nothing was posted; the topics are back in the queue.\n"
                    + "\n".join(f"• {html.escape(coordinator.db.run_label(r))}" for r in stale), group="needs")
+
+
+def _raise_unsafe_approval(owner, run_id: str) -> None:
+    """QF-215: a run the operator approved while its card offered Approve on a version its release gate blocked is a
+    Needs-you item with its Details (History, where the finding is), raised once per run."""
+    from src import improve
+    db = owner.db
+    found = improve.unsafe_approval_to_raise(db, run_id)
+    if not found:
+        return
+    details = {"text": "Details", "callback_data": f"chist:{db.run_key(run_id)}"}
+    _notice(owner, f"⛔ <b>Approved while its gate blocked it</b> · {html.escape(db.run_label(run_id))}\n\n"
+                   "The review card offered Approve on a version its release gate had blocked, and it was approved. "
+                   f"Check what was posted.\n<blockquote expandable>{html.escape(found['detail'][:600])}</blockquote>",
+            section="needs", key=f"unsafe:{run_id}", run=run_id, actions=[details], buttons=[[details]])
+    improve.mark_unsafe_raised(db, run_id)
 
 
 def _begin_audit(db, run_id: str) -> None:

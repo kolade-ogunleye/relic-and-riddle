@@ -1082,6 +1082,7 @@ def test_produce_renders_a_batch_through_the_bots_launcher(db):
     h = make_command_handler(db, lambda: None, lambda: "", produce_batch=lambda n: asked.append(n) or f"🎬 Producing {n}")
     text, buttons = h("produce", "7")                                   # the reply is the Queue panel, batch shown
     assert text.startswith("🎬 Producing 7\n\n📋 <b>Queue</b>") and asked == [7]
+    db.set_setting(control.RUN_STARTING_KEY, "{}")                       # that batch's run has ended (QF-173 F4)
     assert h("produce", "")[0].startswith("🎬 Producing 1\n")             # defaults to one
     for wrong in ("40", "0", "-2", "many"):                              # outside 1-14 starts nothing (QF-174)
         assert "from 1 to 14" in h("produce", wrong) and asked == [7, 1]

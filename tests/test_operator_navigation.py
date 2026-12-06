@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from src import config, credits, telegram_bot
+from src import config, control, credits, telegram_bot
 from src.control import make_command_handler, pager
 from src.image_upload import ImageUpload
 from src.telegram_bot import TelegramApprovalBot, format_responsive_keyboard
@@ -442,6 +442,7 @@ def test_documentary_button_starts_a_reel_plus_documentary_run(db, monkeypatch):
     monkeypatch.setattr(db, "get_next_topic", lambda: {"id": "01_topic", "title": "T", "status": "queued"})
     h = make_command_handler(db, lambda: None, lambda content_format="reel", **_: started.append(content_format) or "started")
     h("qdoc", "01_topic")
+    db.set_setting(control.RUN_STARTING_KEY, "{}")   # that run has ended: a Render while one starts is refused (F4)
     h("qrender", "01_topic")
     assert started == ["dual", "reel"]
 

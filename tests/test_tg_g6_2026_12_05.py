@@ -379,3 +379,155 @@ def test_qf193_a_batch_drop_restores_what_did_not_change_and_keeps_priority(db):
     assert db.get_topic_by_id("02_topic")["status"] == "published"
     third = db.get_topic_by_id("03_topic")
     assert third["status"] == "queued" and third["priority"] > 0       # back where it was, at the front
+
+
+# ------------------------------------------------------------------------------------------------ round 2 (review)
+_TAPS = iter(range(7000, 9000))
+
+
+def _wired_bot(db, monkeypatch):
+    """The bot on an offline Telegram that keeps every call; a job's work runs in place."""
+    from tests.test_ui01b_dashboard_in_place import make_bot as make_wired_bot
+    bot, wire = make_wired_bot(db, monkeypatch)
+    bot.start_operator_job = lambda title, work, **kw: work()
+    wire.messages[555] = {"text": "the Queue"}
+    return bot, wire
+
+
+def _tap(bot, handler, data):
+    bot._process_update({"callback_query": {"id": f"tap-{next(_TAPS)}", "data": data, "from": {"id": 7},
+                                            "message": {"message_id": 555, "chat": {"id": 100}}}}, handler)
+
+
+def _say(bot, handler, text):
+    bot._process_update({"message": {"message_id": next(_TAPS), "text": text, "chat": {"id": 100},
+                                     "from": {"id": 7}, "date": int(time.time())}}, handler)
+
+
+def _shown(wire):
+    return " | ".join(d.get("text") or "" for m, d in wire.calls
+                      if m in ("sendMessage", "editMessageText", "answerCallbackQuery"))
+
+
+def test_r2_f1_a_standalone_process_answers_a_render_tap_and_a_typed_render_and_marks_nothing(db, monkeypatch):
+    from src.telegram_images import topic_ref
+    bot, wire = _wired_bot(db, monkeypatch)
+    handler = bot.standalone_handler()
+    _tap(bot, handler, "qrender:" + topic_ref(db.get_next_topic()["id"]))
+    _say(bot, handler, "/render 2")
+    shown = _shown(wire)
+    assert "unexpected keyword" not in shown and shown.count("only waiting for a review") == 2, shown
+    assert db.get_setting(control.RUN_STARTING_KEY) is None         # nothing was started, so nothing is "starting"
+
+
+def test_r2_f2_a_batch_whose_run_starts_before_launch_returns_leaves_the_next_produce_free(daemon):
+    def run_at_once(func, trigger=None, **kwargs):   # the scheduler thread runs the job before launch() returns
+        daemon.scheduler.jobs.append((func, trigger, kwargs))
+        if trigger is None and func.__name__ == "production_run":
+            daemon.scheduler.jobs.pop()
+            func(**kwargs.get("kwargs", {}))
+        return SimpleNamespace(next_run_time=None)
+    daemon.scheduler.add_job = run_at_once
+    assert "Producing 1" in daemon.produce(1) and len(daemon.worker["calls"]) == 1
+    second = daemon.produce(1)                                       # nothing runs now: it is accepted
+    assert "Producing 1" in second and len(daemon.worker["calls"]) == 2
+
+
+def _ensure_pool(monkeypatch, ready, calls):
+    from src import asset_pipeline
+
+    def ensure_pool(topic, assets_dir=None, beats=None):   # the fetch and the review first_ready runs
+        calls.append(topic["id"])
+        return ready
+    monkeypatch.setattr(asset_pipeline, "ensure_pool", ensure_pool)
+    monkeypatch.setattr(asset_pipeline, "not_ready_reason", lambda tid, assets_dir=None: "3 of 9 usable photos")
+
+
+@pytest.mark.parametrize("ready", [True, False])
+def test_r2_f3_a_named_topic_gets_its_pool_made_ready_or_ends_cleanly_and_stays_queued(db, monkeypatch, ready):
+    calls, notices = [], []
+    _ensure_pool(monkeypatch, ready, calls)
+    co = object.__new__(main.PipelineCoordinator)
+    co.db, co._alert = db, lambda text, **kw: notices.append((text, kw))
+    topic = db.get_topic_by_id("02_topic")
+    result = co._named_topic_not_ready(topic)
+    assert calls == ["02_topic"]                                     # fetched and reviewed, as the next topic is
+    if ready:
+        assert result is None and notices == []
+        return
+    assert result == {"status": "not_ready", "topic_id": "02_topic", "reason": "3 of 9 usable photos"}
+    said = notices[0][0]
+    assert "not started" in said and "3 of 9 usable photos" in said and "stays in the queue" in said
+    assert db.get_topic_by_id("02_topic")["status"] == "queued" and not db.list_recent_runs(limit=5)
+    assert "not_ready" in main.RUN_COMPLETED_STATUSES                # a clean end: exit 0, never a crash notice
+
+
+@pytest.mark.parametrize("argv, named", [(["run", "--topic-id", "02_topic"], True),
+                                          (["run"], False),
+                                          (["run", "--topic-id", "02_topic", "--regenerate-from", "run_a"], False)])
+def test_r2_f3_only_a_render_that_names_its_topic_runs_the_named_pool_check(monkeypatch, argv, named):
+    seen = {}
+
+    class Coordinator:
+        reuse_from = None
+        paid_voice_in_dry_run = paid_motion_in_dry_run = False
+        telegram_bot = SimpleNamespace(notify=lambda *a, **k: None)
+        db = SimpleNamespace(get_setting=lambda key: None)
+
+        def __init__(self, **kw):
+            pass
+
+        def _await_reason(self, *a, **k):
+            return ""
+
+        def run_cycle(self, topic_id, *a, **kw):
+            seen.update(topic=topic_id, named=kw.get("named"))
+            return {"status": "not_ready"}
+    monkeypatch.setattr(main, "PipelineCoordinator", Coordinator)
+    monkeypatch.setattr(main, "regeneration_topic", lambda db, run: "02_topic")
+    monkeypatch.setattr(main, "reason_window", lambda *a, **k: 0, raising=False)
+    assert main.main(argv) == 0 and seen["named"] is named
+
+
+def test_r2_f3_run_cycle_ends_a_named_not_ready_topic_before_any_run_is_made(db, monkeypatch):
+    calls = []
+    _ensure_pool(monkeypatch, False, calls)
+    co = object.__new__(main.PipelineCoordinator)
+    co.db, co._alert = db, lambda text, **kw: None
+    co.health_checker = SimpleNamespace(run_all=lambda **kw: {"details": {}, "all_passed": True})
+    co.lifecycle_manager = SimpleNamespace(purge_intermediate_assets=lambda: None)
+    co.topic_engine = SimpleNamespace(get_topic_by_id=db.get_topic_by_id)
+    monkeypatch.setattr(main, "warn_shipped_changes", lambda c: None)
+    result = co.run_cycle("02_topic", dry_run=True, named=True)
+    assert result["status"] == "not_ready" and calls == ["02_topic"] and not db.list_recent_runs(limit=5)
+    assert db.get_topic_by_id("02_topic")["status"] == "queued"
+
+
+def test_r2_f4_a_double_tap_before_the_run_takes_its_lock_schedules_one_run(daemon, db, monkeypatch):
+    from src.telegram_images import topic_ref
+    bot, wire = _wired_bot(db, monkeypatch)
+    handler = make_command_handler(db, lambda: None, daemon.trigger, produce_batch=daemon.produce)
+    token = topic_ref(db.get_next_topic()["id"])
+    _tap(bot, handler, "qrender:" + token)
+    _tap(bot, handler, "qrender:" + token)                           # the same button again, in the same second
+    _say(bot, handler, "/render 2")                                  # and a typed Render of another topic
+    _say(bot, handler, "/produce 2")                                 # and a batch
+    (job, kwargs), = _runs(daemon.scheduler)
+    assert kwargs["extra"] == ["--topic-id", db.get_next_topic()["id"]]
+    assert _shown(wire).count("already starting or being made") >= 3, _shown(wire)
+    assert daemon.settings.get("produce_remaining") is None
+
+
+def test_r2_f4_two_taps_handled_at_once_start_one_run(daemon, db):
+    from src.telegram_images import topic_ref
+    handler = make_command_handler(db, lambda: None, daemon.trigger)
+    token, gate, replies = topic_ref(db.get_next_topic()["id"]), threading.Barrier(2), []
+
+    def tap():
+        gate.wait()
+        replies.append(handler("qrender", token))
+    threads = [threading.Thread(target=tap) for _ in range(2)]
+    [t.start() for t in threads]
+    [t.join(30) for t in threads]
+    assert len(_runs(daemon.scheduler)) == 1
+    assert sum("already starting or being made" in r[0] for r in replies) == 1

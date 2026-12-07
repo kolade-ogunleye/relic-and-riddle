@@ -5,10 +5,10 @@ Per-run context propagation, stage cost accounting and monthly ledger reconcilia
 
 One run_id (and optional active stage) is bound via contextvars across a run's lifecycle and forwarded into worker
 threads. Usage writers in ``src/db.py`` attach that context automatically, ``STAGE_MAP`` classifies every LLM task
-and media/voice/motion provider into the five pipeline stages (``writer``, ``checks``, ``voice``, ``media``,
-``motion``), ``summarize_run_cost`` totals a run by stage, ``format_run_cost_line`` renders the short Telegram
-house-style line, and ``reconcile_month`` compares attributed run totals against the full monthly ledger while
-reporting ``NULL`` ``run_id`` rows separately.
+and media/voice/motion provider into the pipeline stages (``writer``, ``checks``, ``voice``, ``media``,
+``motion``) and the review-time ``preview`` (the carousel preview drawn on a tap), ``summarize_run_cost`` totals a
+run by stage, ``format_run_cost_line`` renders the short Telegram house-style line, and ``reconcile_month`` compares
+attributed run totals against the full monthly ledger while reporting ``NULL`` ``run_id`` rows separately.
 """
 
 from __future__ import annotations
@@ -22,7 +22,13 @@ from typing import Any, TypeVar
 
 _T = TypeVar("_T")
 
-STAGES: tuple[str, ...] = ("writer", "checks", "voice", "media", "motion")
+STAGES: tuple[str, ...] = ("writer", "checks", "voice", "media", "motion", "preview")
+# A stage's name on the cost line where its key is not the words (D-08: the review's carousel preview is "carousel
+# preview", never "writer").
+STAGE_NAMES: dict[str, str] = {"preview": "carousel preview"}
+# Stages that own every call made under them: review-time work (the carousel preview, drawn on a tap long after the
+# run) is that work's cost whatever its calls are labelled (its scene plan is a writer task when the run writes it).
+OWNING_STAGES: frozenset[str] = frozenset({"preview"})
 
 # Pricing estimates for usage channels that bill on character or credit meters rather than per-response API totals.
 # ElevenLabs public API pricing (documented in docs/sources.md and src/music.py): $0.08 per 1,000 v4 TTS characters
@@ -41,7 +47,7 @@ _LIST_ESTIMATE_PROVIDERS: frozenset[str] = frozenset({"elevenlabs-music"})
 # the caller's @llm_task or active stage_context.
 _GENERIC_LLM_TASKS: frozenset[str] = frozenset({"paid-fallback:light", "paid-fallback:heavy"})
 
-# One table mapping every LLM task and media/voice/motion provider to one of the five canonical stages.
+# One table mapping every LLM task and media/voice/motion provider to one of the canonical stages.
 STAGE_MAP: dict[str, str] = {
     # writer: script drafting, verified fact sheet, visual/audio planning
     "script_writing": "writer",
@@ -107,6 +113,9 @@ STAGE_MAP: dict[str, str] = {
     "runway": "motion",
     "luma": "motion",
     "motion": "motion",
+    # preview: work drawn at review time on the operator's tap (the carousel preview, UI-01g)
+    "carousel_preview": "preview",
+    "preview": "preview",
 }
 
 _RUN_ID: ContextVar[str | None] = ContextVar("rr_run_id", default=None)
@@ -193,6 +202,10 @@ def resolve_write_stage(
     direct = normalize_stage(explicit_stage)
     if direct is not None:
         return direct
+
+    owner = current_stage()
+    if owner in OWNING_STAGES:   # D-08: the carousel preview's scene plan was booked as "writer"
+        return owner
 
     key = name.strip().lower() if isinstance(name, str) and name.strip() else ""
     if key and key not in _GENERIC_LLM_TASKS:
@@ -337,7 +350,7 @@ def summarize_runs_cost(db: Any, run_ids: Iterable[str]) -> dict[str, dict[str, 
 
 
 def summarize_run_cost(db: Any, run_id: str | None) -> dict[str, Any]:
-    """Sum one run's recorded cost across the five pipeline stages (writer, checks, voice, media, motion)."""
+    """Sum one run's recorded cost across its stages (writer, checks, voice, media, motion, preview)."""
     if not run_id:
         return _empty_summary("")
     return summarize_runs_cost(db, [run_id])[run_id]
@@ -383,7 +396,7 @@ def format_run_cost_line(
         amount = float(by_stage.get(stage) or 0.0)
         if amount > 0.0:
             suffix = " list est." if stage in estimated else ""
-            parts.append(f"{stage} {_fmt_usd(amount)}{suffix}")
+            parts.append(f"{STAGE_NAMES.get(stage, stage)} {_fmt_usd(amount)}{suffix}")
     breakdown = ", ".join(parts) if parts else "free tiers"
     body = f"{_fmt_usd(total)} ({breakdown})"
     if not include_prefix:

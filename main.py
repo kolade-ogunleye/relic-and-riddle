@@ -77,6 +77,15 @@ def fact_sheet_path(topic_id: str) -> Path:
 
 MAX_REGENERATIONS = 2
 # Ends of a run that are outcomes, not failures (the run command exits 0 for these).
+class PreflightRefused(SystemExit):
+    """P-02: the pre-flight refused the run (its Needs-you item, keyed "preflight", already says why). A SystemExit, as
+    before, for a run started from the command line; a worker writes {"status": "preflight_failed"} and exits with
+    PREFLIGHT_EXIT_CODE, so the daemon never reports it a second time as a crash."""
+
+
+PREFLIGHT_EXIT_CODE = 3   # a worker the pre-flight refused; known by its result file, never by this code alone (S-1)
+
+
 RUN_COMPLETED_STATUSES = ("published", "simulated", "scheduled", "rejected", "regenerate", "timeout",
                           "cancelled", "publish_unknown", "not_ready")
 DOCUMENTARY_PAUSED = ("The 16:9 documentary is paused while it is rebuilt (add \"documentary\" to VIDEO_FORMATS "
@@ -432,6 +441,7 @@ class PipelineCoordinator:
         warn_missing_geo_files()
         warn_missing_raqm()
         warn_shipped_changes(self)
+        say_voice_fallback(self, getattr(self.health_checker, "voice_fallback", None))
         if not health["all_passed"]:
             # Said in Telegram, not only logged: production's scheduled runs failed this way unnoticed (ffprobe).
             failed = [f"{k}: {v['msg']}" for k, v in health["details"].items() if v["required"] and not v["passed"]]
@@ -443,7 +453,7 @@ class PipelineCoordinator:
             except Exception as e:
                 log.warning("Could not send the pre-flight alert: %s", e)
             ping_healthcheck("/fail")
-            raise SystemExit("Pre-flight health check failed; not starting a run.")
+            raise PreflightRefused("Pre-flight health check failed; not starting a run.")
         self.lifecycle_manager.purge_intermediate_assets()
 
         if topic_id:
@@ -1858,17 +1868,21 @@ class PipelineCoordinator:
             self.db.record_approval(run_id, run["topic_id"])
         self.db.update_run(run_id, "pending_approval")
         if resend:
-            from src.telegram_bot import review_video_notice
+            from src.telegram_bot import review_video_done, review_video_notice
             from src.telegram_state import review_video
             run_dir = Path(run["master_video_path"]).parent
-            # The proxy only when it is proven to be of this master, else made again first: this runs in the review
-            # wait's own thread (follow_review), never the bot's; the operator is told while it is made, and a video
-            # that cannot be delivered raises ReviewVideoUnavailable, said with Resend (TG G1 F6)
-            video = review_video(run, on_encode=review_video_notice(self.telegram_bot, self.db, run_id))
-            # QF-126: the card shows, and Approve posts, the copy with its credits
-            run = PipelineCoordinator._recredited(self, run)
-            sent = self.telegram_bot.send_approval_request(
-                video, Path(run["thumbnail_cover_path"] or run_dir / "thumbnail_cover.jpg"), run["script_payload"], run_id)
+            try:
+                # The proxy only when it is proven to be of this master, else made again first: this runs in the
+                # review wait's own thread (follow_review), never the bot's; the operator is told while it is made,
+                # and a video that cannot be delivered raises ReviewVideoUnavailable, said with Resend (TG G1 F6)
+                video = review_video(run, on_encode=review_video_notice(self.telegram_bot, self.db, run_id))
+                # QF-126: the card shows, and Approve posts, the copy with its credits
+                run = PipelineCoordinator._recredited(self, run)
+                sent = self.telegram_bot.send_approval_request(
+                    video, Path(run["thumbnail_cover_path"] or run_dir / "thumbnail_cover.jpg"), run["script_payload"],
+                    run_id)
+            finally:   # D-05: delivered or failed, "Preparing the review video" is over
+                review_video_done(self.db, run_id)
             if sent is None and _undelivered(self.telegram_bot, run_id):
                 # No card reached the chat: no wait, no reminder, no later "timed out" (lander F4). The delivery's
                 # "Review not delivered" item, with Resend, is what stands.
@@ -6360,7 +6374,7 @@ class PipelineCoordinator:
         if not carousel_lazy.planned(run_dir):
             raise ValueError("This run has no carousel to preview.")
         with publication_lock(self.db.db_path, "carousel:" + run_id, wait=900), run_context(run_id):
-            with stage_context("media"):
+            with stage_context("preview"):   # D-08: every call it makes is the preview's cost, never "writer"
                 record = carousel_lazy.draw(   # the slot's photo guard too, so the preview is what posts
                     run_dir, run.get("script_payload") or {}, self.multiformat_gen, QualityAuditor(),
                     in_use=self._photo_in_use(run_id))
@@ -7321,6 +7335,8 @@ def run_in_worker(content_format: str, dry_run: bool, schedule_posts: bool, time
             result = json.loads(Path(result_path).read_text(encoding="utf-8") or "{}")
         except (OSError, ValueError):
             result = {}
+        # P-02: a refusal is known only by its result file ("preflight_failed"). An exit code alone is never read as
+        # one (S-1: a native abort() on Windows can exit 3): with no result written, the process died.
         if not result:  # no result written: the process died (a native crash ends it without one)
             result = {"status": "crashed", "exit_code": proc.returncode,
                       "stderr_tail": "\n".join((stderr or "").strip().splitlines()[-8:])}
@@ -7788,6 +7804,29 @@ def _notice(owner, text: str, **item: Any) -> None:
     notifications.say(owner._alert, text, **item)
 
 
+VOICE_FALLBACK_KEY = "voice-fallback"
+
+
+def say_voice_fallback(owner, fault: str | None) -> None:
+    """P-01: the fallback voice (Azure Speech) failed its live check while ElevenLabs voices the run: one info item,
+    with what to do, never a reason not to start. A probe that found no fault closes it; None (no live probe ran)
+    leaves it as it is."""
+    if fault is None:
+        return
+    if not fault:
+        try:
+            notifications.close_key(owner.db, VOICE_FALLBACK_KEY, notifications.RESOLVED)
+        except Exception as e:  # noqa: BLE001 - an info item never stops a run
+            log.debug("Could not close the fallback voice item: %s", e)
+        return
+    try:
+        _notice(owner, f"🎙 <b>Fallback voice unavailable</b>\n\n{html.escape(fault)}: runs continue on ElevenLabs. "
+                       "Fix AZURE_SPEECH_KEY / AZURE_SPEECH_REGION, or remove them to stop this check.",
+                section="info", group="info", key=VOICE_FALLBACK_KEY, replace=True)
+    except Exception as e:  # noqa: BLE001 - an info item never stops a run
+        log.warning("Could not say the fallback voice's fault: %s", e)
+
+
 def say_queue_empty(bot, result: dict[str, Any]) -> None:
     """The worker's queue_empty result as its Needs-you item, in the selector's own words (QF-194)."""
     if "timed-out review" in str(result.get("detail", "")):  # held, not exhausted
@@ -8128,6 +8167,10 @@ def main(argv=None) -> int:
         except QueueEmpty as e:
             _write_result(getattr(args, "result_file", None), {"status": "queue_empty", "detail": str(e)})
             return 0  # healthy: nothing new to make
+        except PreflightRefused as e:   # P-02: said once, by the pre-flight's own item
+            log.error("%s", e)
+            _write_result(getattr(args, "result_file", None), {"status": "preflight_failed"})
+            return PREFLIGHT_EXIT_CODE
         except Exception as e:
             _write_result(getattr(args, "result_file", None), {"status": "failed", "error": f"{type(e).__name__}: {e}"[:500]})
             return 1  # already logged and recorded on the run
@@ -8155,6 +8198,10 @@ def main(argv=None) -> int:
             print(f"Refusing: {e}")
             _write_result(result_file, {"status": "refused", "error": str(e)[:500]})
             return 1
+        except PreflightRefused as e:   # P-02: said once, by the pre-flight's own item
+            log.error("%s", e)
+            _write_result(result_file, {"status": "preflight_failed"})
+            return PREFLIGHT_EXIT_CODE
         except Exception as e:
             _write_result(result_file, {"status": "failed", "error": f"{type(e).__name__}: {e}"[:500]})
             return 1  # already logged and recorded on the run
@@ -8279,7 +8326,7 @@ def main(argv=None) -> int:
                     if stopped:
                         worker_deadline.finalize_stopped_worker(coordinator.db, attempt, bot.notify, deadline / 60,
                                                                 (hard_stop - deadline) / 60, bot.finish_progress_card)
-                    if rc != 0:
+                    if rc != 0:   # S-1: exit 3 too (no result file here: a pre-flight refusal or a native abort)
                         log.error("Production worker PID %d failed with code %d:\n%s", proc.pid, rc, stdout or stderr)
                     else:
                         log.info("Production worker PID %d completed successfully.", proc.pid)
@@ -8570,6 +8617,9 @@ def main(argv=None) -> int:
                     deadline, hard_stop = config.run_deadline_limits()
                     worker_deadline.finalize_stopped_worker(coordinator.db, result["attempt"], bot.notify, deadline / 60,
                                                             (hard_stop - deadline) / 60, bot.finish_progress_card)
+                elif status == "preflight_failed":
+                    # P-02: the pre-flight's own Needs-you item ("preflight") says why; never a crash as well
+                    log.warning("The run's pre-flight refused it; its item says why. Nothing else is said.")
                 elif status == "crashed":
                     code = result.get("exit_code")
                     log.error("Run worker crashed (exit %s); the daemon carries on.\n%s", code, result.get("stderr_tail", ""))

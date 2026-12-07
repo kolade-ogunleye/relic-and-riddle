@@ -564,6 +564,7 @@ def test_stage_map_and_single_summary_function(tmp_path):
         "voice": pytest.approx(0.08),
         "media": pytest.approx(0.14),
         "motion": pytest.approx(0.11),
+        "preview": 0.0,   # D-08: the review-time carousel preview's own stage
     }
     assert summary["total_usd"] == pytest.approx(0.56)
     assert summary["tts_characters"] == 1000
@@ -1266,7 +1267,7 @@ def test_carousel_draws_bind_run_id(db, tmp_path, monkeypatch):
 
     assert seen == [
         ("draw_for_review", "r_car", "media"),
-        ("draw", "r_car", "media"),
+        ("draw", "r_car", "preview"),   # D-08: the review's preview is its own stage
         ("discard", "r_car_redraw", "media"),
         ("render", "r_car_slot", "media"),
     ]
@@ -1282,7 +1283,7 @@ def test_carousel_draws_bind_run_id(db, tmp_path, monkeypatch):
         ]
     assert car_rows == [
         {"run_id": "r_car", "item": "carousel_draw_for_review", "stage": "media"},
-        {"run_id": "r_car", "item": "carousel_draw", "stage": "media"},
+        {"run_id": "r_car", "item": "carousel_draw", "stage": "preview"},   # D-08: the review's preview
         {"run_id": "r_car_redraw", "item": "carousel_discard", "stage": "media"},
         {"run_id": "r_car_slot", "item": "carousel_render", "stage": "media"},
     ]

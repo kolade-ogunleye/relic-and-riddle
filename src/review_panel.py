@@ -57,6 +57,8 @@ REJECT_NOTE_SECONDS = 120           # a note after a Reject's reason can be type
 INPUT_SECONDS = 600                 # Edit text and In my words wait this long (as today's /ask, 600 s)
 INPUT = "rvin"                      # the review panel's name in the bot's one armed input (awaiting_reply)
 TABS = {"sum": "Summary", "scr": "Script", "pst": "Posts", "chk": "Checks", "pic": "Pictures"}
+FULL_CAPTION_KEY = "review-full-caption"   # the message Edit text's 📄 Full caption sent (D-10)
+CURRENT_TAB = "✓ "   # the open tab's button (U-05: "• Posts" read unclear to the operator)
 REDRAW_KEY = "review-panel-redraw"   # set by a process that is not the renderer: the renderer draws the panel
 REVIEW_ACTIONS = {"rvp", "rvt", "rvi", "rva", "rvb", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc",
                   "rvshow", "rvua", "rvx", "rvf"}
@@ -599,7 +601,7 @@ class ReviewPanel:
                     caption = f"{head}{_e(_split_words(re.sub('<[^>]+>', '', pic.get('caption') or ''), ROOM - 80)[0])}…"
                 from .notifications import pager_row as arrows
                 rows = [arrows(n, len(pictures), lambda p: f"rvi:{key}:{p}")]
-                rows.append([{"text": "• Pictures", "callback_data": f"rvt:{key}:pic"},
+                rows.append([{"text": CURRENT_TAB + TABS["pic"], "callback_data": f"rvt:{key}:pic"},
                              {"text": "Summary", "callback_data": f"rvt:{key}:sum"}])
                 return caption, [r for r in rows if r], {**pic, "n": n}
         if tab == "sum":
@@ -610,7 +612,7 @@ class ReviewPanel:
         caption = f"{head}\n{title}\n\n{pages[n - 1]}{notice}"
         from .notifications import pager_row as arrows
         rows = [arrows(n, len(pages), lambda p: f"rvi:{key}:{p}")] if len(pages) > 1 else []
-        rows.append([{"text": f"• {TABS[tab]}", "callback_data": f"rvt:{key}:{tab}"},
+        rows.append([{"text": CURRENT_TAB + TABS[tab], "callback_data": f"rvt:{key}:{tab}"},
                      {"text": "Summary", "callback_data": f"rvt:{key}:sum"}])
         if tab == "pst" and posted.get("error"):
             rows.append([{"text": "Resend for review", "callback_data": f"resend:{key}"}])
@@ -874,10 +876,20 @@ class ReviewPanel:
             mid = result.get("message_id") if isinstance(result, dict) else None
             if mid:
                 bot.layout.keep_until(int(mid), until)
+                self.db.set_setting(FULL_CAPTION_KEY, str(int(mid)))   # Cancel or the saved text takes it away
         view["full_sent"] = view.get("prompt")
         self._save(view)
         self._later(send)
         return "The full caption is below the panel. Copy it, edit it and send it."
+
+    def _drop_full_caption(self) -> None:
+        """D-10: the "📄 Current caption" message Full caption sent leaves with the prompt it served (Cancel, or the
+        new text taken), never left in the chat until the prompt's time runs out."""
+        mid = self.db.get_setting(FULL_CAPTION_KEY)
+        if not (mid and mid.isdigit()):
+            return
+        self.db.set_setting(FULL_CAPTION_KEY, "")
+        self._later(lambda: self.bot.delete_message(int(mid)))
 
     def _reason_face(self, view, index, total, key, title, payload):
         regen = view.get("face") == "regen"
@@ -1391,6 +1403,7 @@ class ReviewPanel:
                 return True
             view.update(face="got", said=said, input=None, notice=None)
             self.draw(view=view)
+            self._drop_full_caption()
 
             def check() -> None:   # the fact check of the new text can take a while: not under the panel's lock
                 reply = command_handler("edittext", f"{key}@{revision} {text}") if command_handler else ""
@@ -1795,6 +1808,8 @@ class ReviewPanel:
             elif action == "rvu":
                 answer = self._undo_item(run_id, command_handler)
             elif action == "rve":
+                if view.get("face") != "edit":   # D-10: Cancel goes back to the tab Edit text was tapped on
+                    view["edit_from"] = [view.get("tab") or "sum", view.get("sub") or 1]
                 view.update(tab="pst", sub=1, face="edit", prompt=secrets.token_urlsafe(6), notice=None,
                             opened=self.clock())
                 self._arm(view, str(sender["id"]), INPUT_SECONDS)
@@ -1805,8 +1820,12 @@ class ReviewPanel:
             elif action == "rvf":
                 answer = self._full_caption(view, run_id)
             elif action == "rvc":
-                view.update(face=None, input=None, notice=None)
-                self.draw(view=view)
+                came = view.get("edit_from") if view.get("face") == "edit" else None
+                view.update(face=None, input=None, notice=None, edit_from=None)
+                if came:   # D-10: Edit text's Cancel goes back to the tab it was tapped on (Summary)
+                    view.update(tab=came[0], sub=came[1])
+                self.draw(view=view, media=view.get("tab") == "pic")
+                self._drop_full_caption()
                 answer = "Cancelled"
         except self._ApprovalHeld as held:
             answer = str(held)

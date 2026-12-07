@@ -1742,13 +1742,14 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
 POST_ICON = {"pending": "🗓", "waiting": "⏳", "published": "✅", "failed": "❌", "unknown": "❓", "cancelled": "⏹",
              "blocked": "⛔", "posting": "📤"}
 POST_NAME = {"reel": "Reel", "story": "Stories", "carousel": "Carousel", "fb_text": "Facebook text post",
-             "fb_photo": "Facebook photo card"}
+             "fb_photo": "Facebook photo card",
+             "tiktok": "TikTok"}
 
 
 def _channel_kind(channel: str) -> str:
     """Which booking a publication receipt belongs to: "upload-post:story" is the Stories, ":carousel" the
     carousel, any other (the Reel's own, YouTube Shorts, a retry) the Reel."""
-    for kind in ("story", "carousel", "fb_text", "fb_photo"):
+    for kind in ("story", "carousel", "fb_text", "fb_photo", "tiktok"):
         if str(channel).endswith(":" + kind):
             return kind
     return "reel"
@@ -3033,6 +3034,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         from . import fb_text_post
         if command in fb_text_post.COMMANDS:   # a Facebook text post or photo card: its card and decisions (QF-151)
             return fb_text_post.handle(db, command, args, send_photo=send_photo)
+        if command in ("ttok", "ttno"):   # QF-152: a TikTok of unknown outcome, settled once by you
+            from .posting_view import tiktok_settle
+            return tiktok_settle(db, int(args) if str(args).isdigit() else -1, posted=command == "ttok")
         if command == "runstop":
             run_id = db.resolve_run(args)
             return ("⏹ <b>Cancel this run after its current stage?</b>\n\n"

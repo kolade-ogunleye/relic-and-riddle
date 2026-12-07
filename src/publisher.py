@@ -21,7 +21,7 @@ import json
 import logging
 import os
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 
@@ -371,6 +371,76 @@ class UploadPostPublisher:
             return self._summarize(body["results"], body)
         return self._poll(body.get("request_id") or key)
 
+    def publish_tiktok(self, video_path: str, fields: list[tuple[str, str]], key: str) -> dict[str, Any]:
+        """The approved Reel to TikTok (QF-152): Upload-Post's upload endpoint with the fields of tiktok_request (the
+        TikTok caption, privacy_level, post_mode, is_aigc). Never sent twice (review QF-152 B2, B3): only a connection
+        that was never made (nothing sent) is tried once more; a timeout, a dropped or reset connection, a server error
+        or an answer that cannot be read, once the request may have gone out, is unknown at once (you check TikTok and
+        say whether it posted). Only an explicit rejection (a 4xx, or an answer saying success false with a reason, e.g.
+        tiktok_privacy_unavailable) is failed."""
+        _assert_recovery_unlocked()
+        if not self.configured():
+            raise NotConfigured("UPLOAD_POST_API_KEY / UPLOAD_POST_USER not set")
+        data = [("user", self.user), *fields]
+        response = None
+        for attempt in (1, 2):
+            try:
+                with open(video_path, "rb") as vf:
+                    response = requests.post(f"{self.base_url}/upload", headers=self._headers(key), data=data,
+                                             files={"video": (Path(video_path).name, vf, "video/mp4")},
+                                             timeout=UPLOAD_TIMEOUT)
+                break
+            except requests.RequestException as e:
+                if not _never_sent(e):
+                    raise PublishUnknown(f"Upload-Post gave no answer after the TikTok upload was sent: {e}") from e
+                if attempt == 2:
+                    raise PublishFailed(f"Could not connect to Upload-Post: {e}") from e
+            log.warning("Upload-Post TikTok connection failed before sending (attempt %d); trying once more.", attempt)
+        body = self._json(response)
+        if response.status_code >= 500:
+            raise PublishUnknown(f"Upload-Post server error {response.status_code}: {body}")
+        if response.status_code >= 400 or (body.get("success") is False and (body.get("message") or body.get("error"))):
+            why = body.get("message") or body.get("error") or body
+            raise PublishFailed(f"Upload-Post rejected the TikTok ({response.status_code}): {why}")
+        if not body.get("success"):   # an answer that does not say: it may have posted
+            raise PublishUnknown(f"Upload-Post's answer to the TikTok upload could not be read "
+                                 f"({response.status_code})")
+        if "results" in body:
+            return self._summarize(body["results"], body)
+        return self._poll(body.get("request_id") or key)
+
+    def tiktok_privacy_options(self) -> list[str]:
+        """The privacy levels the connected TikTok account offers (GET uploadposts/tiktok/settings,
+        privacy_level_options). Raises PublishFailed when they cannot be read: nothing is posted on a guess. Fails
+        closed (review QF-152 S2): an answer that says success false or carries an error; several different option
+        lists unless exactly one belongs to our user; values that are not TikTok's level names (they are dropped, and
+        none left is a failure). "Offered" is the creator's own list: it does not promise that an unaudited client may
+        post at that level (TikTok then rejects the upload, which is failed with its reason)."""
+        if not self.configured():
+            raise NotConfigured("UPLOAD_POST_API_KEY / UPLOAD_POST_USER not set")
+        try:
+            response = requests.get(f"{self.base_url}/uploadposts/tiktok/settings", headers=self._headers(),
+                                    params={"user": self.user}, timeout=30)
+        except requests.RequestException as e:
+            raise PublishFailed(f"could not reach Upload-Post: {e}") from e
+        body = self._json(response)
+        if not isinstance(body, dict):   # a list, a string, an unreadable body (review round 4, F1a)
+            raise PublishFailed(f"Upload-Post's TikTok settings answer is not a record (HTTP {response.status_code})")
+        error = _find_error(body)
+        if response.status_code >= 400 or body.get("success") is False or error:   # an error anywhere (F1b)
+            raise PublishFailed(f"Upload-Post did not give the account's TikTok settings (HTTP "
+                                f"{response.status_code}: {error or body.get('message') or 'no answer'})")
+        found, several = _option_lists(body, self.user)
+        if len(found) != 1:
+            raise PublishFailed("Upload-Post's TikTok settings name several accounts' privacy_level_options and none "
+                                "for this account alone" if several else
+                                "Upload-Post's TikTok settings name no privacy_level_options for this account")
+        levels = [x if isinstance(x, str) else x.get("value") if isinstance(x, dict) else None for x in found[0]]
+        levels = [x for x in levels if x in config.TIKTOK_PRIVACY_LEVELS]
+        if not levels:
+            raise PublishFailed("Upload-Post's TikTok settings name no privacy level TikTok defines")
+        return levels
+
     @staticmethod
     def _json(resp: requests.Response) -> Dict[str, Any]:
         try:
@@ -644,6 +714,93 @@ def text_request(user: str, facebook_page_id: str, text: str, key: str) -> list[
     """The fields of a Facebook text post's upload_text request, as sent and as a dry run records them."""
     return [("user", user), ("platform[]", "facebook"), ("title", text), ("facebook_page_id", facebook_page_id),
             ("async_upload", "true"), ("request_id", key)]
+
+
+# TikTok through Upload-Post (QF-152; decisions FIRST-RELEASE-2026-12-05, the vendor's documented TikTok video fields):
+# privacy_level must be set explicitly (an unaudited client may post only SELF_ONLY); post_mode DIRECT_POST publishes
+# (MEDIA_UPLOAD would leave it in the TikTok inbox as a draft); is_aigc is TikTok's "Creator labeled as AI-generated".
+TIKTOK_CHANNEL = "upload-post:tiktok"
+TIKTOK_POST_MODE = "DIRECT_POST"
+TIKTOK_DAY_LIMIT = 15      # vendor-stated: 15 TikTok posts a day per account
+TIKTOK_MINUTE_LIMIT = 6    # vendor-stated: 6 a minute
+TIKTOK_CAPTION_MAX = 2200  # vendor-stated: a TikTok video caption's limit
+TIKTOK_OPTIONS_KEY = "tiktok_privacy_options"   # settings: {"day": UTC date, "options": [...]}, read once a day
+
+
+def tiktok_request(text: str, privacy_level: str, is_aigc: bool, key: str) -> list[tuple[str, str]]:
+    """The fields of the TikTok cross-post's upload request (the account's "user" is added when it is sent), as sent and
+    as a dry run records them: TikTok alone, its own caption as tiktok_title (Upload-Post's TikTok caption field; the
+    generic title carries the same text, the field the upload endpoint asks of every request), the explicit privacy
+    level and post mode (DIRECT_POST: the caption is delivered only with it), and the AI label from the Reel's own
+    assessment (ai_label, QF-65), never a guess. Verified fields: docs.upload-post.com/api/upload-video, TikTok."""
+    return [("platform[]", "tiktok"), ("title", text), ("tiktok_title", text), ("privacy_level", privacy_level),
+            ("post_mode", TIKTOK_POST_MODE), ("is_aigc", "true" if is_aigc else "false"),
+            ("async_upload", "true"), ("request_id", key)]
+
+
+def _never_sent(error: Exception) -> bool:
+    """Whether a request failed before any of it reached the server: a connect timeout, or a connection that was
+    never established (NewConnectionError, a name that does not resolve). Anything else may have been sent."""
+    if isinstance(error, requests.ConnectTimeout):
+        return True
+    if not isinstance(error, requests.ConnectionError) or isinstance(error, requests.Timeout):
+        return False
+    text = repr(error)
+    return any(m in text for m in ("NewConnectionError", "Failed to establish a new connection",
+                                   "NameResolutionError", "getaddrinfo failed", "Name or service not known"))
+
+
+_ACCOUNT_KEYS = ("user", "username", "profile", "profile_username")
+
+
+def _find_error(value: Any) -> str:
+    """The first non-empty "error" anywhere in a JSON answer (nested under success: true too), or ""."""
+    if isinstance(value, dict):
+        if value.get("error"):
+            return str(value["error"])[:200]
+        value = list(value.values())
+    if isinstance(value, list):
+        for item in value:
+            found = _find_error(item)
+            if found:
+                return found
+    return ""
+
+
+def _option_lists(body: Any, user: str) -> tuple[list[list[Any]], bool]:
+    """(the distinct privacy_level_options lists in a settings answer that may be ours, whether it held several
+    different ones; it may nest them). A list inside an entry naming another account is never ours (review round 4,
+    F1c); one under an entry naming `user` is; one under no named entry counts only when none names `user`."""
+    found: list[tuple[list[Any], str | None]] = []   # (options, the account its nearest named entry names)
+
+    def walk(value: Any, owner: str | None) -> None:
+        if isinstance(value, dict):
+            named = [str(value[k]) for k in _ACCOUNT_KEYS if isinstance(value.get(k), str)]
+            here = (user if user in named else named[0]) if named else owner
+            if isinstance(value.get("privacy_level_options"), list) and value["privacy_level_options"]:
+                found.append((value["privacy_level_options"], here))
+            for k, v in value.items():
+                if k != "privacy_level_options":
+                    walk(v, here)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item, owner)
+    walk(body, None)
+    ours = [o for o, who in found if who == user]
+    candidates = ours or [o for o, who in found if who is None]   # another account's list is never a candidate
+    distinct: list[list[Any]] = []
+    for options in candidates:
+        if options not in distinct:
+            distinct.append(options)
+    several = len({json.dumps(o, sort_keys=True, default=str) for o, _ in found}) > 1
+    return distinct, several
+
+
+def tiktok_key(run_id: str, booking_id: int | str, text: str) -> str:
+    """The TikTok cross-post's idempotency key: its run, its booking and the text it sends (a changed text is a new
+    request; the same booking sent again is the same one)."""
+    import hashlib
+    return f"{run_id}-tiktok-b{booking_id}-{hashlib.sha256(text.encode('utf-8')).hexdigest()[:8]}"
 
 
 def reel_fields(meta: dict[str, Any]) -> dict[str, str]:
@@ -1039,6 +1196,115 @@ class MetaPublisher:
         self.db.record_publication(topic_id, run_id, channel, "published",
                                    dict(res, request_id=key, platforms=["facebook"], text=text))
         return {"status": "published", "post_urls": res.get("post_urls") or {}}
+
+    def tiktok_room(self, now: datetime | None = None) -> str:
+        """Why no TikTok may be sent now, or "": the vendor's limits (TIKTOK_DAY_LIMIT in 24 hours, TIKTOK_MINUTE_LIMIT
+        in a minute), counting every TikTok request that may have gone out (published or of unknown outcome)."""
+        from datetime import timedelta
+        now = now or datetime.now(UTC)
+        with self.db._conn() as conn:
+            rows = [r[0] for r in conn.execute(
+                "SELECT created_at FROM publications WHERE channel = ? AND status IN ('published', 'unknown')",
+                (TIKTOK_CHANNEL,))]
+        times = []
+        for at in rows:
+            try:
+                moment = datetime.fromisoformat(at)
+            except (TypeError, ValueError):
+                continue
+            times.append(moment if moment.tzinfo else moment.replace(tzinfo=UTC))
+        if sum(now - timedelta(days=1) < t <= now for t in times) >= TIKTOK_DAY_LIMIT:
+            return f"TikTok takes at most {TIKTOK_DAY_LIMIT} posts a day from one account, and that many went out"
+        if sum(now - timedelta(minutes=1) < t <= now for t in times) >= TIKTOK_MINUTE_LIMIT:
+            return f"TikTok takes at most {TIKTOK_MINUTE_LIMIT} posts a minute from one account"
+        return ""
+
+    def _tiktok_offered(self, up: "UploadPostPublisher", now: datetime | None = None) -> list[str] | str:
+        """The privacy levels the TikTok account offers, read at most once a (UTC) day and kept in the settings; or why
+        they could not be read (a failed read is not kept: the next pass reads again)."""
+        day = (now or datetime.now(UTC)).astimezone(UTC).date().isoformat()
+        try:
+            cached = json.loads(self.db.get_setting(TIKTOK_OPTIONS_KEY) or "{}")
+        except ValueError:
+            cached = {}
+        if isinstance(cached, dict) and cached.get("day") == day and cached.get("options"):
+            return [str(x) for x in cached["options"]]
+        try:
+            options = up.tiktok_privacy_options()
+        except Exception as e:   # noqa: BLE001 - any failure to read them holds the TikTok, nothing is sent (F1a)
+            return f"TikTok's allowed privacy levels could not be read ({e}); it is tried again at the next pass"
+        self.db.set_setting(TIKTOK_OPTIONS_KEY, json.dumps({"day": day, "options": options}))
+        return options
+
+    def publish_tiktok(self, envelope: dict[str, Any], booking_id: int | str, dry_run: bool = False,
+                       now: datetime | None = None) -> dict[str, Any]:
+        """The approved Reel cross-posted to TikTok (QF-152), recorded as channel TIKTOK_CHANNEL. `envelope` is the
+        Reel's own (build_envelope: its copy checked against the review card). The TikTok caption is the Reel's own
+        TikTok text (platform_copy) and must be what the review card listed for TikTok, word for word, with no bait
+        and differing from every other platform's (publishable.tiktok_caption raises ReleaseBlocked otherwise); its
+        credits must be whole (QF-126). is_aigc is the Reel's AI label (ai_label.assess_video, QF-65): the same video.
+        A dry run records the request as it would be sent ("simulated") and sends nothing. Behind the voice licence
+        gate (QF-127) and the vendor's limits (tiktok_room)."""
+        from . import publishable
+        run_id, topic_id = envelope["run_id"], envelope["topic_id"]
+        meta = envelope["metadata"]
+        text = publishable.tiktok_caption(self.db, run_id, meta)
+        ledger = Path(envelope["media"]["video_path"]).parent / "provenance.json"
+        if ledger.is_file():
+            from .credits import CAPTION_MAX, ledger_credit_problems
+            unmet = ledger_credit_problems(ledger, {"TikTok caption": text}, {"TikTok caption": CAPTION_MAX})
+            if unmet:
+                from .release import ReleaseBlocked
+                raise ReleaseBlocked("Not posted: a licence credit is missing from the TikTok caption. "
+                                     + " ".join(unmet))
+        is_aigc = bool((envelope.get("ai_label") or {}).get("on", meta.get("is_ai_generated", True)))
+        key = tiktok_key(run_id, booking_id, text)
+        # The level the approved card recorded binds (lander ruling, review B1): it is the one sent; a setting changed
+        # since the approval holds the TikTok (never posted at either level)
+        privacy = publishable.tiktok_card_privacy(self.db, run_id)
+        if privacy != config.TIKTOK_PRIVACY_LEVEL:
+            return {"status": "held", "error": (
+                f"the TikTok privacy level changed since you approved it (the card said {privacy}, "
+                f"TIKTOK_PRIVACY_LEVEL is now {config.TIKTOK_PRIVACY_LEVEL}): approve again, or set it back")}
+        fields = tiktok_request(text, privacy, is_aigc, key)
+        request = {"endpoint": "upload", "platforms": ["tiktok"], "request_id": key, "text": text,
+                   "privacy_level": privacy, "is_aigc": is_aigc, "fields": [list(f) for f in fields],
+                   "video": Path(envelope["media"]["video_path"]).name}
+        if dry_run:
+            self.db.record_publication(topic_id, run_id, TIKTOK_CHANNEL, "simulated", {"envelope": request})
+            log.info("Dry run: the TikTok cross-post %s was not sent.", key)
+            return {"status": "simulated", "envelope": request}
+        _assert_recovery_unlocked()
+        busy = self.tiktok_room(now)
+        if busy:   # nothing sent; the booking stays and is tried again
+            return {"status": "held", "error": busy}
+        up = next((p for p in self.publishers if isinstance(p, UploadPostPublisher)), None)
+        if up is None:
+            return {"status": "failed", "error": "Upload-Post is not configured (needed for TikTok)"}
+        offered = self._tiktok_offered(up, now)
+        if isinstance(offered, str):   # the account's levels could not be read: nothing is posted on a guess
+            return {"status": "held", "error": offered}
+        if privacy not in offered:
+            return {"status": "held", "error": (
+                f"the TikTok account does not offer the privacy level {privacy} (it offers "
+                f"{', '.join(offered)}): set TIKTOK_PRIVACY_LEVEL to one of them, or cancel the TikTok")}
+        gate = self.voice_gate(run_id, "TikTok")   # the same master, so the same voice (QF-127)
+        if gate["blocked"]:
+            return {"status": "blocked_unlicensed", "error": gate["error"], "provider": gate["provider"]}
+        base = {"request_id": key, "platforms": ["tiktok"], "privacy_level": privacy, "is_aigc": is_aigc}
+        try:
+            res = up.publish_tiktok(envelope["media"]["video_path"], fields, key)
+        except (NotConfigured, PublishFailed) as e:
+            self.db.record_publication(topic_id, run_id, TIKTOK_CHANNEL, "failed", dict(base, error=str(e)))
+            return {"status": "failed", "error": str(e)}
+        except PublishUnknown as e:
+            self.db.record_publication(topic_id, run_id, TIKTOK_CHANNEL, "unknown", dict(base, error=str(e), text=text))
+            return {"status": "unknown", "error": str(e), "request_id": key, "text": text}
+        self.db.record_publication(topic_id, run_id, TIKTOK_CHANNEL, "published", dict(res, **base, text=text))
+        self.voice_posted(run_id, "TikTok", gate)
+        from . import content_ledger   # REL-LEDGER: the Reel's cross-post, with its own caption, on TikTok
+        content_ledger.record_published(self.db, run_id, "reel", ["tiktok"], caption=text)
+        return {"status": "published", "post_urls": res.get("post_urls") or {}, "request_id": key}
 
     def publish_photos(self, run_id: str, topic_id: str, kind: str, photos: List[str], caption: str = "",
                        platforms: Optional[List[str]] = None, dry_run: bool = False, retry_tag: str = "",

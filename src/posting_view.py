@@ -24,7 +24,7 @@ STATUS = {"pending": "booked", "waiting": "waits for its slot", "published": "po
           "expired": "expired (it waited over 7 days)", "blocked": "held: it can't post as it is"}
 SPACING = "sensitive-topic spacing"   # QF-73: why a sensitive topic's carousel waits, and why it expired
 HELD_NOTE = QUOTE_LIMIT   # a held carousel's reason on Details: whole up to an item's folded text (LAND-32 port 2)
-KIND_ICON = {"reel": "🎬", "story": "📱", "carousel": "🖼", "fb_text": "📝", "fb_photo": "🏞"}
+KIND_ICON = {"reel": "🎬", "story": "📱", "carousel": "🖼", "fb_text": "📝", "fb_photo": "🏞", "tiktok": "🎵"}
 # Why a booking was cancelled, in the operator's words (a bare "cancelled" gave no idea what had happened or
 # whether anything was needed: operator, 2026-10-27, Göbekli Tepe's Stories)
 CANCEL_WHY = {"the Reel did not post": "its Reel's slot failed, so it was not posted",
@@ -585,6 +585,10 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             buttons.append([{"text": f"{lane.icon} Open {lane.noun}", "callback_data": f"{lane.cb}:{p['id']}"}]
                            + ([{"text": f"⏹ Cancel {lane.noun}", "callback_data": f"cancelask:{p['id']}"}]
                               if p["status"] == "pending" else []))
+        if p["kind"] == "tiktok" and p["status"] == "pending":   # QF-152: withdrawn alone; the Reel stands
+            buttons.append([{"text": "⏹ Cancel TikTok", "callback_data": f"cancelask:{p['id']}"}])
+        if p["kind"] == "tiktok" and p["status"] == "unknown":   # its upload never answered: you say which
+            buttons.append(tiktok_settle_row(p["id"]))
         if p["kind"] == "story" and p["status"] == "pending" and post_schedule._parse(p["due_at"]) is None:
             # held with an unreadable time (main._post_one_due): its own way out, whatever its Reel did
             buttons.append([{"text": "⏹ Cancel Stories booking", "callback_data": f"cancelask:{p['id']}"}])
@@ -730,8 +734,10 @@ def confirm_cancel(db, post_id: int) -> Tuple[str, List[List[Dict[str, str]]]]:
         return (NOT_CANCELLED_PHOTOS.format(name={"story": "Stories"}.get(post["kind"], post["kind"])),
                 [[{"text": "← Posting", "callback_data": "cposts:"}]])
     label = html.escape(db.run_label(post["run_id"]))
-    what = ("its Reel, Stories and carousel bookings are all cancelled, its topic goes back to the queue, and "
-            "for two days it can still be posted from Reviews → Post for real"
+    tiktok = post["kind"] == "reel" and any(
+        p["kind"] == "tiktok" for p in db.list_scheduled_posts(("pending", "waiting"), run_id=post["run_id"]))
+    what = (f"its Reel, Stories{', carousel and TikTok' if tiktok else ' and carousel'} bookings are all cancelled, "
+            "its topic goes back to the queue, and for two days it can still be posted from Reviews → Post for real"
             if post["kind"] == "reel" else f"only this {POST_NAME.get(post['kind'], post['kind'])} booking is cancelled")
     from .fb_text_post import stays
     text_post, cancels = stays(db, post["run_id"]) if post["kind"] == "reel" else ("", [])
@@ -827,3 +833,46 @@ def episode_by_number(db, n: str) -> Optional[str]:
         return None
     episodes = _episode_bookings(db)
     return episodes[index][0] if 0 <= index < len(episodes) else None
+
+
+def tiktok_settle_row(post_id: int) -> list[dict[str, str]]:
+    """The one-use answer for a TikTok whose upload never answered (QF-152, as the other kinds): it posted or not."""
+    return [{"text": "✅ It posted", "callback_data": f"ttok:{post_id}"},
+            {"text": "✖ It didn't post", "callback_data": f"ttno:{post_id}"}]
+
+
+def tiktok_settle(db, post_id: int, posted: bool) -> tuple[str, list[list[dict[str, str]]]]:
+    """The operator's answer for a TikTok of unknown outcome: published (its ledger rows held for good) or failed
+    (they are freed). Once only: a second tap, or one after it was settled otherwise, changes nothing and says so."""
+    from . import notifications
+    post = next((p for p in db.list_scheduled_posts(("unknown", "published", "failed", "cancelled", "expired"))
+                 if p["id"] == int(post_id) and p["kind"] == "tiktok"), None)
+    if post is None:
+        return "🎵 That TikTok is no longer recorded.", [[{"text": "← Posting", "callback_data": "cposts:"}]]
+    if post["status"] != "unknown":
+        text, rows = posting_episode(db, post["run_id"])
+        return f"Nothing changed: this TikTok is {STATUS.get(post['status'], post['status'])}.\n\n" + text, rows
+    detail = dict(post.get("detail") or {}, confirmed_by="operator", confirmed_at=datetime.now(UTC).isoformat())
+    if not db.update_scheduled_post(post["id"], "published" if posted else "failed", detail=detail, expect="unknown"):
+        text, rows = posting_episode(db, post["run_id"])
+        return "Nothing changed: it was settled meanwhile.\n\n" + text, rows
+    if posted:
+        from .content_ledger import record_published
+        record_published(db, post["run_id"], "reel", ["tiktok"], caption=_tiktok_text(db, post, detail))
+    notifications.close_key(db, f"post-failed:{post['id']}")
+    text, rows = posting_episode(db, post["run_id"])
+    return ("✅ Recorded: the TikTok posted." if posted else "Recorded: the TikTok did not post.") + "\n\n" + text, rows
+
+
+def _tiktok_text(db, post: dict[str, Any], detail: dict[str, Any]) -> str:
+    """The TikTok's own caption as sent (its upload's result), or, for an upload interrupted before it answered, the
+    TikTok caption made from the run's payload as the card showed it (never the Reel's Instagram caption)."""
+    text = (detail.get("result") or {}).get("text")
+    if text:
+        return text
+    from . import publishable
+    from .publisher import tiktok_fields
+    run = db.get_run(post["run_id"]) or {}
+    meta = publishable.envelope_metadata(run.get("script_payload") or {},
+                                         publishable.topic_for(db, run.get("topic_id") or ""))
+    return tiktok_fields(meta)["caption"]

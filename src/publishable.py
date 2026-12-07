@@ -198,10 +198,12 @@ def is_documentary(payload: dict[str, Any]) -> bool:
         return False
 
 
-def card_copy(meta: dict[str, Any], youtube: bool = False) -> dict[str, str]:
+def card_copy(meta: dict[str, Any], youtube: bool = False, tiktok: bool = False) -> dict[str, str]:
     """{label: the exact string posted}, from the envelope metadata through the publishers' own field builders.
-    `youtube`: the documentary's YouTube upload; otherwise the Reel (Facebook and Instagram) and its Short."""
-    from .publisher import reel_fields, youtube_fields, youtube_short_fields
+    `youtube`: the documentary's YouTube upload; otherwise the Reel (Facebook and Instagram) and its Short, and
+    (`tiktok`, TIKTOK_POSTS on when the card is made) its TikTok cross-post's caption (QF-152). The Reel's envelope is
+    checked without it (check_envelope): the TikTok is a booking of its own, checked when it posts (tiktok_caption)."""
+    from .publisher import reel_fields, tiktok_fields, youtube_fields, youtube_short_fields
     out: dict[str, str] = {"hashtags": " ".join(meta.get("hashtags") or [])}
     if youtube:
         yt = youtube_fields(meta)
@@ -214,7 +216,54 @@ def card_copy(meta: dict[str, Any], youtube: bool = False) -> dict[str, str]:
                 "reel.facebook_caption": reel["facebook_caption"], "reel.first_comment": reel["first_comment"],
                 "short.title": short["title"], "short.description": short["description"],
                 "short.tags": ", ".join(short["tags"]), "short.first_comment": short["first_comment"]})
+    if tiktok:
+        out["tiktok.caption"] = tiktok_fields(meta)["caption"]
     return out
+
+
+def tiktok_card_privacy(db: Any, run_id: str) -> str:
+    """The TikTok privacy level the run's approved review card recorded (card_record's "tiktok"), which binds the
+    upload (lander ruling, review QF-152 B1). Raises ReleaseBlocked when the card recorded none."""
+    from .release import ReleaseBlocked
+    try:
+        record = load_record(db, run_id)
+    except ValueError as exc:
+        raise ReleaseBlocked(str(exc)) from exc
+    level = ((record or {}).get("tiktok") or {}).get("privacy_level") if isinstance(record, dict) else None
+    if not isinstance(level, str) or not level:
+        raise ReleaseBlocked("Not posted: the review card you approved recorded no TikTok privacy level.")
+    return level
+
+
+def tiktok_caption(db: Any, run_id: str, meta: dict[str, Any]) -> str:
+    """The TikTok cross-post's caption (QF-152), as the run's review card listed it for TikTok word for word, or raises
+    ReleaseBlocked: Approve covers only what the card showed, so a card made while TikTok was off (or before it, a
+    legacy card), one with no record (the command line), or one whose TikTok text differs from the one to be posted,
+    posts no TikTok; nor does a caption with engagement bait or one another platform receives word for word
+    (post_problems, with TikTok posting)."""
+    from .publisher import tiktok_fields
+    from .release import ReleaseBlocked
+    text = tiktok_fields(meta)["caption"]
+    try:
+        record = load_record(db, run_id)
+    except ValueError as exc:
+        raise ReleaseBlocked(str(exc)) from exc
+    if record is None or record.get("error"):
+        raise ReleaseBlocked("Not posted: the TikTok caption was not on a review card you approved.")
+    shown = record.get("copy") or {}
+    if "tiktok.caption" not in shown:
+        raise ReleaseBlocked("Not posted: the review card you approved did not list the TikTok caption (TikTok was "
+                             "off when it was made), so its Approve does not cover a TikTok.")
+    if shown["tiktok.caption"] != text:
+        raise ReleaseBlocked("Not posted: the TikTok caption to be posted is not what the review card showed.")
+    from .publisher import TIKTOK_CAPTION_MAX
+    if len(text) > TIKTOK_CAPTION_MAX:
+        raise ReleaseBlocked(f"Not posted: the TikTok caption is {len(text)} characters; TikTok takes at most "
+                             f"{TIKTOK_CAPTION_MAX}. Make a new version with a shorter caption.")
+    held = post_problems(card_copy(meta, tiktok=True), metadata=meta, screen="booking")
+    if held:
+        raise ReleaseBlocked(" ".join(held))
+    return text
 
 
 REEL_CAPTION = "Reel caption (Instagram)"
@@ -361,7 +410,8 @@ def card_record(payload: dict[str, Any], db: Any, run_dir: Path | None = None,
     meta = envelope_metadata(payload, topic, ai_label=label)
     documentary = is_documentary(payload)
     photos = [] if documentary else photo_posts(run_dir)
-    copy = card_copy(meta, youtube=documentary)
+    tiktok = not documentary and bool(getattr(config, "TIKTOK_POSTS", False))   # QF-152: Approve covers its caption
+    copy = card_copy(meta, youtube=documentary, tiktok=tiktok)
     carousel, at_slot = ({}, False) if documentary else _review_carousel(payload, final, run_dir)
     copy.update(carousel)
     from .carousel_lazy import no_real_photo
@@ -379,6 +429,8 @@ def card_record(payload: dict[str, Any], db: Any, run_dir: Path | None = None,
     return {PER_PLATFORM: PER_PLATFORM_VERSION,   # review REL-BAIT H1: written with the per-platform texts
             "copy": copy, "hashtags": final, "dropped": dropped, "candidates": candidates,
             "documentary": documentary, "shorts": bool(config.YOUTUBE_SHORTS),
+            **({"tiktok": {"privacy_level": config.TIKTOK_PRIVACY_LEVEL,
+                           "offset_minutes": config.TIKTOK_OFFSET_MINUTES}} if tiktok else {}),
             **({"carousel_at_slot": True} if at_slot else {}),
             **({"carousel_held": held} if held else {}),
             **({"copy_held": held_copy} if held_copy else {}),
@@ -533,7 +585,7 @@ def carousel_post_base(payload: dict[str, Any], db: Any, run_id: str, topic_id: 
 
 # The card labels of the texts a viewer reads (hashtags, tags and alt texts are not prose)
 _PROSE = ("reel.title", "reel.caption", "reel.facebook_caption", "reel.first_comment", "short.title", "short.description",
-          "short.first_comment", "youtube.title", "youtube.description")
+          "short.first_comment", "youtube.title", "youtube.description", "tiktok.caption")
 
 
 def review_button_names() -> tuple[str, str]:
@@ -557,15 +609,17 @@ def _fix(screen: str, kind: str) -> str:
     edit, redo = review_button_names()
     return (f"Tap {edit} and change the caption" if kind == "caption"
             else f"Tap {redo} for a new version (this text cannot be edited on the review)")
-_PLATFORM_LABELS = {"instagram": "Instagram", "facebook": "Facebook", "youtube_short": "the YouTube Short"}
+_PLATFORM_LABELS = {"instagram": "Instagram", "facebook": "Facebook", "youtube_short": "the YouTube Short",
+                    "tiktok": "TikTok"}
 
 
 def _posted_platforms(copy: dict[str, str]) -> set[str]:
-    """The Reel platforms that post: Instagram and Facebook, and the YouTube Short while Shorts are on (TikTok only
-    once QF-152 posts it)."""
+    """The Reel platforms that post: Instagram and Facebook, the YouTube Short while Shorts are on, and the TikTok
+    cross-post while TikTok posts are on and the card lists its caption (QF-152)."""
     from . import config
-    return {"instagram", "facebook"} | ({"youtube_short"} if config.YOUTUBE_SHORTS and "short.description" in copy
-                                        else set())
+    return ({"instagram", "facebook"} | ({"youtube_short"} if config.YOUTUBE_SHORTS and "short.description" in copy
+                                         else set())
+            | ({"tiktok"} if getattr(config, "TIKTOK_POSTS", False) and "tiktok.caption" in copy else set()))
 
 
 def post_problems(copy: dict[str, str], metadata: dict[str, Any] | None = None, screen: str = "card") -> list[str]:
@@ -578,14 +632,17 @@ def post_problems(copy: dict[str, str], metadata: dict[str, Any] | None = None, 
     out = []
     posted = _posted_platforms(copy)
     for label, text in copy.items():
-        if (label in _PROSE or label.startswith("carousel.")) and not (label.startswith("short.")
-                                                                         and "youtube_short" not in posted):
+        if (label in _PROSE or label.startswith("carousel.")) and not (
+                (label.startswith("short.") and "youtube_short" not in posted)
+                or (label.startswith("tiktok.") and "tiktok" not in posted)):
             # capitals in a title are a headline's (the cover's lines are drawn so); asks and clickbait are read
-            platform = "youtube" if label.startswith(("short.", "youtube.")) else None
+            platform = ("youtube" if label.startswith(("short.", "youtube.")) else
+                        "tiktok" if label.startswith("tiktok.") else None)
             found = [f for f in bait_findings(text, shouting=not label.endswith("title"), platform=platform)
                      if label.endswith("title") is False or f.kind in (ASK, CLICKBAIT)]
             if found:
-                fix = _fix(screen, "caption" if label in ("reel.caption", "reel.facebook_caption") else "other")
+                fix = _fix(screen, "caption" if label in ("reel.caption", "reel.facebook_caption", "tiktok.caption")
+                           else "other")
                 out.append(f"Not posted: the {label} still has engagement bait ("
                            + "; ".join(dict.fromkeys(f"'{f.phrase}' ({f.kind})" for f in found))
                            + f"). {fix}, keeping a genuine question with no ask to comment, share or follow.")
@@ -593,7 +650,8 @@ def post_problems(copy: dict[str, str], metadata: dict[str, Any] | None = None, 
              "carousel caption", "other")]
     if "reel.caption" in copy:
         sets.append(({"instagram": copy["reel.caption"], "facebook": copy.get("reel.facebook_caption", ""),
-                      "youtube_short": copy.get("short.description", "")}, "Reel caption", "caption"))
+                      "youtube_short": copy.get("short.description", ""), "tiktok": copy.get("tiktok.caption", "")},
+                     "Reel caption", "caption"))
         # the first comment: Instagram's and Facebook's are one Upload-Post request (one first_comment)
         sets.append(({"instagram": copy.get("reel.first_comment", ""),
                       "youtube_short": copy.get("short.first_comment", "")}, "Reel's first comment", "other"))

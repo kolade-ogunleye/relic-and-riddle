@@ -534,6 +534,46 @@ FB_TEXT_POST_TIME = os.getenv("FB_TEXT_POST_TIME", "09:00")
 # drawn on it with the photo's credit, and its caption. A day that is also a carousel or text post day is not used.
 FB_PHOTO_CARDS = os.getenv("FB_PHOTO_CARDS", "false").lower() in ("true", "1", "yes")
 FB_PHOTO_CARD_DAYS = [d.strip().lower() for d in os.getenv("FB_PHOTO_CARD_DAYS", "sat,sun").split(",") if d.strip()]
+
+# TikTok cross-post of the approved Reel (QF-152; decisions FIRST-RELEASE and POSTING-STRATEGY 2026-12-05): with
+# TIKTOK_POSTS on, the review card lists the Reel's own TikTok caption word for word (its Approve covers it) and
+# Approve books the TikTok TIKTOK_OFFSET_MINUTES after the Reel's slot, on the Reel's day; it posts only once the Reel
+# has posted, and is cancelled with it. TIKTOK_PRIVACY_LEVEL is sent explicitly: an unaudited API client may post only
+# privately (SELF_ONLY), so that is the default; PUBLIC_TO_EVERYONE needs a posting client TikTok has audited. A level
+# the connected account does not offer (read from Upload-Post once a day) holds the TikTok with the levels it offers;
+# "offered" is the creator's own list, not a promise that an unaudited client may post at it (TikTok then rejects the
+# upload: failed, with its reason). The level the review card recorded binds: a TikTok whose card said another level
+# than this setting says at its slot is held (approve again), never posted at either level.
+# Turning TIKTOK_POSTS off also cancels TikToks already booked, at their slot: off means no TikTok posts (fail closed;
+# lander ruling 2026-12-06, unlike approved Facebook text posts, which still post).
+TIKTOK_PRIVACY_LEVELS = ("SELF_ONLY", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "PUBLIC_TO_EVERYONE")
+
+
+def tiktok_settings(posts: str | None = "false", privacy_level: str | None = "SELF_ONLY",
+                    offset_minutes: str | None = "120", reel_times: list[str] | None = None) -> tuple[bool, str, int]:
+    """(TIKTOK_POSTS, TIKTOK_PRIVACY_LEVEL, TIKTOK_OFFSET_MINUTES) from their raw values, validated: a privacy level
+    TikTok does not name, or an offset that is not a whole number of minutes from 1 that keeps every Reel time's TikTok
+    on the Reel's day (`reel_times`, REEL_POST_TIMES), is refused at start (a typo never posts publicly or on another
+    day)."""
+    on = str(posts or "false").strip().lower() in ("true", "1", "yes")
+    privacy = str(privacy_level or "SELF_ONLY").strip().upper()
+    if privacy not in TIKTOK_PRIVACY_LEVELS:
+        raise ValueError(f"TIKTOK_PRIVACY_LEVEL must be one of {', '.join(TIKTOK_PRIVACY_LEVELS)}, not {privacy}")
+    raw = str(offset_minutes or "120").strip()
+    if not raw.isdigit() or int(raw) < 1:
+        raise ValueError(f"TIKTOK_OFFSET_MINUTES must be a whole number of minutes from 1, not {raw}")
+    offset = int(raw)
+    for t in reel_times if reel_times is not None else ["12:00", "19:00"]:
+        hour, _, minute = t.partition(":")
+        if int(hour) * 60 + int(minute or 0) + offset >= 24 * 60:
+            raise ValueError(f"TIKTOK_OFFSET_MINUTES {offset} puts the TikTok of a {t} Reel on the next day; it "
+                             "posts on the Reel's day")
+    return on, privacy, offset
+
+
+TIKTOK_POSTS, TIKTOK_PRIVACY_LEVEL, TIKTOK_OFFSET_MINUTES = tiktok_settings(
+    os.getenv("TIKTOK_POSTS", "false"), os.getenv("TIKTOK_PRIVACY_LEVEL", "SELF_ONLY"),
+    os.getenv("TIKTOK_OFFSET_MINUTES", "120"), REEL_POST_TIMES)
 # The content ledger's gate (src/content_ledger.py, REL-LEDGER): a text or photo post never states a fact another post
 # on the same platform stated within CONTENT_FACT_REUSE_DAYS (0 = ever; Reels own their facts); no caption repeats
 # another post's at CAPTION_NEAR_DUPLICATE word 3-gram containment or more, within CONTENT_CAPTION_REUSE_DAYS (0 =

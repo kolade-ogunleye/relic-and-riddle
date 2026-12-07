@@ -6,6 +6,7 @@ When each kind of post goes out (POST_TIMEZONE, US Eastern by default).
   Reels      one a day, alternating between REEL_POST_TIMES (12:00 / 19:00)
   Stories    STORY_DELAY_MINUTES after that day's Reel (it points viewers to the Reel)
   Carousels  CAROUSEL_DAYS (Tue-Thu) at the other Reel time, so two feed posts never land together
+  TikTok     TIKTOK_OFFSET_MINUTES after that day's Reel (its cross-post, QF-152), on the Reel's day
 
 All times are timezone-aware; the database stores them in UTC.
 """
@@ -46,6 +47,19 @@ def next_reel_slot(now: datetime, taken_days: Iterable[date] = ()) -> datetime:
 
 def story_time(reel_slot: datetime) -> datetime:
     return reel_slot + timedelta(minutes=config.STORY_DELAY_MINUTES)
+
+
+def tiktok_time(reel_slot: datetime) -> datetime:
+    """The TikTok cross-post's slot: TIKTOK_OFFSET_MINUTES after its Reel (config keeps it on the Reel's day)."""
+    return reel_slot + timedelta(minutes=config.TIKTOK_OFFSET_MINUTES)
+
+
+# The companions timed from their Reel's slot (moved with it, re-timed when it posts early): {kind: its time}
+TIMED_FOLLOWERS = {"story": story_time, "tiktok": tiktok_time}
+
+
+def follower_time(kind: str, reel_slot: datetime) -> datetime:
+    return TIMED_FOLLOWERS[kind](reel_slot)
 
 
 def carousel_time(day: date) -> Optional[datetime]:

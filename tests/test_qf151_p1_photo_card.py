@@ -518,3 +518,28 @@ def test_the_ledger_counts_the_carousel_photos_drawn_never_the_pool_it_may_draw_
     _slide(run / "carousel_fb", "carousel_slide_01.jpg", photos[2])
     _slide(run / "carousel", "carousel_slide_02.jpg", tmp_path / "graphic_map.jpg", archetype="diagram")
     assert content_ledger.carousel_photos(run) == [str(photos[2])]  # the installed copies: what posts
+
+
+def test_a_booked_undrawn_carousel_reserves_its_pool_a_drawn_one_only_its_photos_a_cancelled_one_nothing(
+        setup, tmp_path):
+    db = setup
+    run = db.get_run(_run(db))
+    folder = tmp_path / "assets" / run["topic_id"]
+    run_dir = Path(config.OUTPUT_DIR) / run["run_id"]
+    run_dir.mkdir(parents=True)
+    (run_dir / "carousel_plan.json").write_text(json.dumps({"version": 2, "stills": [
+        {"path": str(folder / n), "sha256": "x"} for n in ("01_commons.jpg", "02_commons.jpg")]}), encoding="utf-8")
+
+    def names():
+        return [Path(p["path"]).name for p in pc.fitting_photos(db, run, run["topic_id"])[0]]
+    assert names() == ["01_commons.jpg", "02_commons.jpg"]          # no carousel booked: the pool is free
+    booking = db.add_scheduled_post(run["run_id"], "carousel", NOW.isoformat(), [], status="pending")
+    assert names() == []                                             # booked, not drawn: its pool is reserved
+    choice, why = pc.select(db, run, SHEET)
+    assert choice is None and "0 fitting photo" in why and "booked carousel" in why
+    _slide(run_dir / "carousel", "carousel_slide_01.jpg", folder / "02_commons.jpg")
+    assert names() == ["01_commons.jpg"]                             # drawn: only what it draws
+    db.update_scheduled_post(booking, "published")
+    assert names() == ["01_commons.jpg"]                             # posted: what it showed stays excluded
+    db.update_scheduled_post(booking, "cancelled")
+    assert names() == ["01_commons.jpg", "02_commons.jpg"]          # cancelled: the pool is free again

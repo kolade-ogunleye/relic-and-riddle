@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import json
 import logging
 import re
 from dataclasses import dataclass
@@ -141,6 +142,31 @@ def _reviewed_real(entry: dict[str, Any], folder: Path) -> Path | None:
     return path if verdict == "real" else None
 
 
+CAROUSEL_OPEN = ("pending", "waiting", "posting")   # a carousel booking that may still be drawn and posted
+CAROUSEL_SHOWN = ("published", "unknown")            # a carousel that posted (or may have)
+
+
+def carousel_reserved(db: Any, run: dict[str, Any], run_dir: Path) -> list[str]:
+    """The photos of the run's carousel a card may not take (lander ruling, round 3): while the carousel is booked
+    (CAROUSEL_OPEN) or has posted (CAROUSEL_SHOWN), the photos its slides draw (content_ledger.carousel_photos); while
+    it is booked and not yet drawn, its whole pool (carousel_plan.json's "stills"), reserved so the carousel is never
+    refused at its slot for a photo a card took. [] when it is not booked or was cancelled (the pool is free)."""
+    from . import content_ledger
+    bookings = [p for p in db.list_scheduled_posts(CAROUSEL_OPEN + CAROUSEL_SHOWN, run_id=run.get("run_id"))
+                if p["kind"] == "carousel"]
+    if not bookings:
+        return []
+    drawn = content_ledger.carousel_photos(run_dir)
+    if drawn or not any(p["status"] in CAROUSEL_OPEN for p in bookings):
+        return drawn
+    try:
+        plan = json.loads((Path(run_dir) / "carousel_plan.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    stills = plan.get("stills") if isinstance(plan, dict) else None
+    return [str(s["path"]) for s in stills or [] if isinstance(s, dict) and s.get("path") and Path(s["path"]).is_file()]
+
+
 def fitting_photos(db: Any, run: dict[str, Any], topic_id: str) -> tuple[list[dict[str, Any]], list[str]]:
     """([{"path", "entry", "words"}], why each other reviewed photo was left out): the photos a card may show."""
     from . import content_ledger
@@ -148,7 +174,7 @@ def fitting_photos(db: Any, run: dict[str, Any], topic_id: str) -> tuple[list[di
     from .multi_format import story_credit_fits
     folder = Path(config.ASSETS_DIR) / topic_id
     run_dir = _run_dir(run)
-    own = [p for p in [content_ledger.hero_photo(run_dir)] + content_ledger.carousel_photos(run_dir) if p]
+    own = [p for p in [content_ledger.hero_photo(run_dir)] + carousel_reserved(db, run, run_dir) if p]
     own_index = content_ledger._photo_index([{"detail": sig, "item_hash": sig["source_sha256"]}
                                              for sig in map(content_ledger.photo_signature, own) if sig])
     out, left = [], []
@@ -158,7 +184,7 @@ def fitting_photos(db: Any, run: dict[str, Any], topic_id: str) -> tuple[list[di
             continue
         sig = content_ledger.photo_signature(path)
         if sig and content_ledger._photo_hit(sig, own_index):
-            left.append(f"{path.name}: the run's Reel cover or carousel shows it")
+            left.append(f"{path.name}: the run's Reel cover or carousel shows it (or its booked carousel may)")
             continue
         used = content_ledger.photo_in_use(db, path, run.get("run_id") or "", kind=KIND)
         if used:

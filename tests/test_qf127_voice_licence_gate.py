@@ -610,8 +610,8 @@ def test_every_upload_of_a_masters_audio_goes_through_the_one_gate():
                                ("publisher.py", "publish_short", "publish_short", True)]
     assert sorted(entries) == [("main.py", "_publish_run_locked", "publish_reel"),
                                ("main.py", "_publish_run_locked", "publish_short"),
-                               ("main.py", "post_youtube_short", "publish_short"),
-                               ("main.py", "retry_reel", "publish_reel")]
+                               ("main.py", "_retry_reel_locked", "publish_reel"),
+                               ("main.py", "post_youtube_short", "publish_short")]
     source = (root / "main.py").read_text(encoding="utf-8")
     assert source.count('"ytshort": getattr(coordinator, "post_youtube_short", None)') == 2
     assert source.count('"retryreel": getattr(coordinator, "retry_reel", None)') == 2

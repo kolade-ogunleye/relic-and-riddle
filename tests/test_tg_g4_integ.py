@@ -229,7 +229,8 @@ def test_n2_next_free_slot_repairs_an_unreadable_booking_through_the_posting_scr
                                           assets_dir=tmp_path / "assets", run_actions={"movepost": c.move_post})
     assert any("unreadable time" in r for r in release_gate.check(str(db.db_path)))
     wire.messages[42] = {"text": "Posting"}
-    _tap(bot, handle, 42, f"movepost:{reel}")              # the Episode screen's ⏭ Next free slot
+    from src.posting_view import booking_revision
+    _tap(bot, handle, 42, f"movepost:{reel}:{booking_revision(due)}")   # the Episode screen's ⏭ Next free slot
 
     text = wire.messages[max(k for k in wire.messages if k not in wire.deleted)]["text"]
     assert "moved to" in text and "not valid" not in text

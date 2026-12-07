@@ -43,7 +43,11 @@ def test_the_panel_lists_bookings_with_their_actions_and_the_dashboard_offers_it
     _, inside = control.posting_episode(db, run_id)
     callbacks = [b["callback_data"] for row in inside for b in row]
     # Post now and Cancel ask first (review, 2026-10-25); Move goes straight to the next free slot
-    assert callbacks == [f"postnowask:{db.run_key(run_id)}", f"movepost:{reel}", f"cancelask:{reel}", "cposts:"]
+    # QF-197: Next free slot carries the booking's time as shown, so a replay moves it once
+    from src.posting_view import booking_revision
+    due = next(p for p in db.list_scheduled_posts(("pending",)) if p["id"] == reel)["due_at"]
+    assert callbacks == [f"postnowask:{db.run_key(run_id)}", f"movepost:{reel}:{booking_revision(due)}",
+                         f"cancelask:{reel}", "cposts:"]
     _, dash = control.dashboard_text_and_buttons(db)
     assert any(b["callback_data"] == "cposts:" and b["text"] == "🗓 Posting (1)" for row in dash for b in row)
     h = make_command_handler(db, lambda: None, lambda: "")
@@ -108,7 +112,7 @@ def test_a_partial_story_publish_can_be_retried_on_the_failed_platform_only(db, 
                                                        "error": "Partial publish: ok=['facebook'] failed=['instagram'] (instagram: media error)",
                                                        "failed": {"instagram": "media error"}})
     text, buttons = control.posting_episode(db, run_id)
-    assert any(b["callback_data"] == f"retrypost:{story}" for row in buttons for b in row)
+    assert any(b["callback_data"] == f"retrypostask:{story}" for row in buttons for b in row)
     c = _coordinator(db)
     sent = []
     c.publisher = SimpleNamespace(publish_photos=lambda rid, tid, kind, photos, caption="", platforms=None, dry_run=False, retry_tag="":
@@ -145,6 +149,8 @@ def test_a_retry_is_never_a_blind_repeat(db, tmp_path):
 def test_a_partial_reel_can_be_re_sent_to_the_platform_it_missed(db, tmp_path, monkeypatch):
     import src.release
     monkeypatch.setattr(src.release, "require_release", lambda run, dry_run=False: None)
+    from src import publisher   # an account set up: Retry sends only to accounts that exist (TG-G2 R2-1)
+    monkeypatch.setattr(publisher.UploadPostPublisher, "configured", lambda self: True)
     run_id, reel, slot = _booked(db, tmp_path)
     (tmp_path / run_id / "m.mp4").write_bytes(b"v")
     db.update_run(run_id, "publish_unknown", thumbnail_cover_path=tmp_path / run_id / "m.mp4", thumbnail_grid_path=tmp_path / run_id / "m.mp4")
@@ -154,7 +160,7 @@ def test_a_partial_reel_can_be_re_sent_to_the_platform_it_missed(db, tmp_path, m
                            "ok": {"facebook": "https://fb/1"}, "platforms": ["facebook", "instagram"]})
     db.update_scheduled_post(reel, "unknown", detail={"error": "partial"})
     text, buttons = control.posting_episode(db, run_id)
-    assert any(b["callback_data"] == f"retryreel:{db.run_key(run_id)}" for row in buttons for b in row)
+    assert any(b["callback_data"] == f"retryreelask:{db.run_key(run_id)}" for row in buttons for b in row)
     c = _coordinator(db)
     sent = []
     c.publisher = SimpleNamespace(
@@ -211,6 +217,8 @@ def test_a_reel_that_failed_outright_is_re_sent_and_its_followers_booked_again(d
     # Reel; nothing to retry"; its Stories and carousel had been cancelled with it
     import src.release
     monkeypatch.setattr(src.release, "require_release", lambda run, dry_run=False: None)
+    from src import publisher   # an account set up: Retry sends only to accounts that exist (TG-G2 R2-1)
+    monkeypatch.setattr(publisher.UploadPostPublisher, "configured", lambda self: True)
     run_id, reel, slot = _booked(db, tmp_path)
     (tmp_path / run_id / "m.mp4").write_bytes(b"v")
     (tmp_path / run_id / "stories").mkdir()
@@ -286,7 +294,7 @@ def test_a_reel_without_its_short_can_post_it_once(db, tmp_path, monkeypatch):
     topic = db.get_run(run_id)["topic_id"]
     db.record_publication(topic, run_id, "upload-post", "published", {"post_urls": {"facebook": "f", "instagram": "i"}})
     text, buttons = control.posting_episode(db, run_id)
-    assert "YouTube Short: not posted" in text and any(b["callback_data"] == f"ytshort:{db.run_key(run_id)}" for row in buttons for b in row)
+    assert "YouTube Short: not posted" in text and any(b["callback_data"] == f"ytshortask:{db.run_key(run_id)}" for row in buttons for b in row)
     c = _coordinator(db)
     shorts = []
 
@@ -314,7 +322,7 @@ def test_stories_cancelled_with_a_failed_slot_can_be_booked_again(db, tmp_path):
             db.update_scheduled_post(other["id"], "cancelled", detail={"reason": "the Reel did not post"})
     text, buttons = control.posting_episode(db, run_id)
     assert "cancelled with the failed slot" in text
-    assert any(b["callback_data"] == f"rebook:{db.run_key(run_id)}" for row in buttons for b in row)
+    assert any(b["callback_data"] == f"rebookask:{db.run_key(run_id)}" for row in buttons for b in row)
     c = _coordinator(db)
     assert "Booked again" in c.rebook_followers(run_id)
     assert any(p["kind"] == "story" for p in db.list_scheduled_posts(("pending",), run_id=run_id))

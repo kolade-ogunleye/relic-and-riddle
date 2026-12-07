@@ -154,16 +154,22 @@ def test_unknown_publish_buttons(rendered_run, monkeypatch):
     assert "Recorded as published" in rendered_run.confirm_posted("r1")
     t = rendered_run.db.get_topic_by_id("01_topic")
     assert (t["status"], t["times_published"]) == ("published", 1)
-    with pytest.raises(ValueError):
-        rendered_run.confirm_not_posted("r1")  # already answered
+    # already answered: said, and nothing changes (QF-166: it raised, and the race of the two left both applied)
+    assert "Already answered" in rendered_run.confirm_not_posted("r1")
+    t = rendered_run.db.get_topic_by_id("01_topic")
+    assert (t["status"], t["times_published"], rendered_run.db.get_run("r1")["status"]) == ("published", 1, "published")
 
 
 def test_not_posted_requeues(rendered_run, monkeypatch):
     monkeypatch.setattr(rendered_run.publisher, "publish_reel", lambda env, dry_run=False: {"status": "unknown"})
     rendered_run.publish_run("r1")
     rendered_run.confirm_not_posted("r1")
+    # QF-166 ruling: held out of the queue until Retry Reel or Back to queue is chosen
+    assert rendered_run.db.get_topic_by_id("01_topic")["status"] == "failed"
+    assert rendered_run.db.get_run("r1")["status"] == "failed" and rendered_run.db.not_posted_choice("r1") == "open"
+    assert rendered_run.db.requeue_topic("01_topic") is False
+    assert rendered_run.db.choose_not_posted("r1", "requeued") is None
     assert rendered_run.db.get_topic_by_id("01_topic")["status"] == "queued"
-    assert rendered_run.db.get_run("r1")["status"] == "failed"
 
 
 def test_approval_button_uses_short_key(db, monkeypatch, tmp_path):

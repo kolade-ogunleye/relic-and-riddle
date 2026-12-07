@@ -211,7 +211,8 @@ def test_a_photo_changed_since_the_run_holds_the_carousel(coord):
     assert post["status"] == "failed" and "changed since the run was made" in post["detail"]["error"]
     assert coord.posted == [] and coord.drawn == []
     assert "Carousel held" in coord.alerts[-1] and "changed since the run was made" in coord.alerts[-1]
-    assert coord.buttons[-1] == [[{"text": "🔁 Redraw and post next slot", "callback_data": f"carredraw:{post['id']}"}]]
+    assert coord.buttons[-1] == [[{"text": "🔁 Redraw and post next slot",
+                                    "callback_data": f"carredrawask:{post['id']}"}]]
     _slot(coord, TUE + timedelta(days=1))       # a failed drawing is not drawn again by itself
     assert coord.drawn == [] and coord.posted == []
 
@@ -332,7 +333,8 @@ def _assert_held_unmatched(coord, run_dir, why):
     assert post["status"] == "failed" and coord.posted == []
     assert "could not be matched to its slides" in post["detail"]["error"] and why in post["detail"]["error"]
     assert "Carousel held" in coord.alerts[-1] and "could not be matched" in coord.alerts[-1]
-    assert coord.buttons[-1] == [[{"text": "🔁 Redraw and post next slot", "callback_data": f"carredraw:{post['id']}"}]]
+    assert coord.buttons[-1] == [[{"text": "🔁 Redraw and post next slot",
+                                    "callback_data": f"carredrawask:{post['id']}"}]]
     assert carousel_lazy.drawn(run_dir) == []          # nothing installed where the publisher posts from
 
 
@@ -607,7 +609,8 @@ def test_a_carousel_whose_copy_cannot_be_set_whole_is_held_at_its_slot(coord):
     post = _carousels(coord, "r1")[0]
     assert post["status"] == "failed" and post["detail"]["held"] and coord.posted == []
     assert "its text cannot be set whole" in post["detail"]["error"] and "fits no permitted size" in post["detail"]["error"]
-    assert "Carousel held" in coord.alerts[-1] and coord.buttons[-1][0][0]["callback_data"] == f"carredraw:{post['id']}"
+    assert "Carousel held" in coord.alerts[-1]
+    assert coord.buttons[-1][0][0]["callback_data"] == f"carredrawask:{post['id']}"
     assert not list((run_dir / "carousel").glob("*.jpg")) and not list((run_dir / "carousel_fb").glob("*.jpg"))
 
 

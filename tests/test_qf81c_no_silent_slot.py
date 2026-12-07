@@ -281,7 +281,8 @@ def test_qf81s_photo_hold_still_takes_the_slot_and_offers_redraw(coord):
     _slot(coord, TUE)
     post = _carousels(coord, "r1")[0]
     assert "Carousel held" in coord.alerts[-1] and "changed since the run was made" in post["detail"]["error"]
-    assert coord.buttons[-1] == [[{"text": "🔁 Redraw and post next slot", "callback_data": f"carredraw:{post['id']}"}]]
+    assert coord.buttons[-1] == [[{"text": "🔁 Redraw and post next slot",
+                                    "callback_data": f"carredrawask:{post['id']}"}]]
     assert "is drawn again and posts" in coord.redraw_carousel(str(post["id"]))
 
 

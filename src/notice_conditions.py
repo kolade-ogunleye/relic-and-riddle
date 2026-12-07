@@ -131,6 +131,7 @@ def current(db) -> list[dict[str, Any]]:
                     "body": (e(reason) + "\n" if reason else "") + "The work made so far is kept.", "count": 1,
                     "actions": [{"text": verb, "callback_data": f"rerender:{key}"},
                                 {"text": "Details", "callback_data": f"chist:{key}"}]})
+    out += unanswered_uploads(db)
     candidates = control.post_candidates(db, limit=1) if not active else []
     if candidates:
         run_id = candidates[0]["run_id"]
@@ -143,6 +144,59 @@ def current(db) -> list[dict[str, Any]]:
         out.append({"key": PREFIX + "digest", "section": notes.INFO, "emoji": "📰", "title": "Weekly digest ready",
                     "subject": "", "body": e(digest.get("label") or ""), "count": 1,
                     "actions": [{"text": "Open digest", "callback_data": "cdigest:"}]})
+    return out
+
+
+def unanswered_uploads(db) -> list[dict[str, Any]]:
+    """QF-187: every run whose upload's outcome is unknown keeps one It posted / It didn't post item until it is
+    answered, derived from the run itself: its own notice (unconfirmed:<run>, or the deadline's fail:<run>) while that
+    is open, else this condition, so a dismissal, a restart or a lost notice never removes the decision. The topic
+    stays held meanwhile (db.requeue_topic refuses it)."""
+    with db._conn() as conn:
+        runs = [r[0] for r in conn.execute("SELECT run_id FROM runs WHERE status = 'publish_unknown' ORDER BY rowid")]
+    out = []
+    for run_id in runs:
+        if notes.has_open(db, notes.UNCONFIRMED_PREFIX + run_id) or notes.has_open(db, notes.FAIL_PREFIX + run_id):
+            continue
+        key = db.run_key(run_id)
+        out.append({"key": PREFIX + notes.UNCONFIRMED_PREFIX + run_id, "section": notes.NEEDS, "emoji": "⚠️",
+                    "title": "Did it post?", "subject": db.run_label(run_id), "run": run_id, "count": 1,
+                    "body": "Its upload started and no confirmation came, so it may be live. Nothing is retried and "
+                            "its topic stays held until you answer. Check Facebook and Instagram, then tap It posted "
+                            "or It didn't post.",
+                    "actions": notes.upload_question(key) + [{"text": "Details", "callback_data": f"chist:{key}"}]})
+    # Lander ruling on QF-166: after "It didn't post" the choice stays one item until made (Retry Reel or Back to
+    # queue), its topic held out of the queue meanwhile; a retry under way or of unknown outcome says so
+    from .posting_view import not_posted_buttons
+    with db._conn() as conn:
+        waiting = [(r[0][len(db.NOT_POSTED_PREFIX):], r[1]) for r in conn.execute(
+            "SELECT key, value FROM settings WHERE key LIKE 'not_posted:%' ORDER BY updated_at")]
+    for run_id, state in waiting:
+        if state not in db.CHOICE_HOLDS or not db.get_run(run_id):
+            continue
+        key = db.run_key(run_id)
+        details = [{"text": "Details", "callback_data": f"chist:{key}"}]
+        choices = not_posted_buttons(db, run_id)   # only what can be done now, and the words name only those
+        verbs = {c["callback_data"].partition(":")[0] for c in choices}
+        if state == db.CHOICE_OPEN:
+            retry = "retryreelask" in verbs
+            body = ("You said it did not post; its booking is cancelled. "
+                    + ("Retry Reel re-sends the video you approved; " if retry else "")
+                    + "Back to queue closes this run and makes the topic again. Nothing happens until you choose.")
+        elif "rpok" in verbs:   # a retry whose outcome is not known (review F1): its own answer settles it
+            from .posting_view import PLATFORM_WORDS
+            claim = db.retry_claim(run_id) or {}   # named, so a later retry's item is redrawn with its own answers
+            where = " and ".join(PLATFORM_WORDS.get(p, p) for p in claim.get("platforms") or []) or "the platforms"
+            body = (f"Its Retry Reel (retry {claim.get('n')}) started and no confirmation came, so it may be live. "
+                    f"Check {where}, then answer It posted or It didn't post for that retry. Its topic stays out of "
+                    "the queue meanwhile.")
+        else:
+            body = "A retry of its Reel is under way; its result comes here when it ends."
+        title = "Did the retry post?" if "rpok" in verbs else "Not posted: choose"
+        actions = choices + details
+        out.append({"key": PREFIX + "notposted:" + run_id, "section": notes.NEEDS, "emoji": "🔁",
+                    "title": title, "subject": db.run_label(run_id), "run": run_id, "count": 1,
+                    "body": body, "actions": actions})
     return out
 
 
@@ -216,7 +270,8 @@ def sync(db, now: float | None = None) -> dict[str, int]:
     for key in fails:
         run = db.get_run(key.partition(":")[2]) if key.partition(":")[2] else None
         stale = getattr(db, "review_stale", None)   # QF-70: a stale review is still pending, and waits for Resend
-        if run and run.get("status") not in STOPPED + ("timeout",) and not (callable(stale) and stale(run["run_id"])):
+        if run and run.get("status") not in STOPPED + ("timeout", "publish_unknown") and not (
+                callable(stale) and stale(run["run_id"])):   # QF-187: an unanswered upload keeps its question
             counts["resolved"] += notes.close_key(db, key, notes.RESOLVED)   # a timed-out review waits for Resend
     return counts
 

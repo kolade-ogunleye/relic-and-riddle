@@ -37,7 +37,8 @@ def _book(db, run_id, kind, status, minutes, tmp_path):
     frame = tmp_path / f"{run_id}_{kind}_01.jpg"
     frame.write_bytes(b"x")
     post = db.add_scheduled_post(run_id, kind, (datetime.now(UTC) + timedelta(minutes=minutes)).isoformat(), [str(frame)])
-    detail = {"claim": {"at": "x", "retry": False}} if status == "posting" else {"platforms": {"instagram": "failed"}}
+    detail = ({"claim": {"at": "x", "retry": False}} if status == "posting"
+              else {"platforms": {"instagram": "failed"}, "failed": {"instagram": "failed"}})
     db.update_scheduled_post(post, status, detail=detail if status != "pending" else {})
     return post
 
@@ -47,8 +48,12 @@ def _typed_retry(db, run_id):
     h = make_command_handler(db, lambda: None, lambda: "",
                              run_actions={"retrypost": lambda post_id: asked.append(post_id) or "retried"})
     number = next(str(n) for n in range(1, 10) if episode_by_number(db, str(n)) == run_id)
-    out = h("postsdo", f"retry {number}")
-    return asked, out[0] if isinstance(out, tuple) else out
+    text, buttons = h("postsdo", f"retry {number}")   # QF-167: it asks first, naming the booking it retries
+    yes = next((b["callback_data"] for row in buttons for b in row
+                if b["callback_data"].startswith("retrypost:")), None)
+    if yes:
+        h(*yes.split(":", 1))
+    return asked, text
 
 
 def test_a_typed_retry_takes_the_failed_carousel_not_the_stories_being_posted(db, tmp_path):
@@ -60,11 +65,11 @@ def test_a_typed_retry_takes_the_failed_carousel_not_the_stories_being_posted(db
 
 
 def test_a_typed_retry_with_only_a_booking_being_posted_still_reaches_it(db, tmp_path):
-    """The fallback: retry_post then answers RETRY_BUSY (test_ops1_posting_status covers that reply end to end)."""
+    """The fallback reaches that booking: its question says it is being posted, and offers nothing (QF-167)."""
     run_id = _run(db, tmp_path)
-    story = _book(db, run_id, "story", "posting", -5, tmp_path)
-    asked, _ = _typed_retry(db, run_id)
-    assert asked == [story]
+    _book(db, run_id, "story", "posting", -5, tmp_path)
+    asked, text = _typed_retry(db, run_id)
+    assert asked == [] and "Retry Stories" in text and "being posted or retried now" in text
 
 
 def test_the_posting_header_and_the_dashboard_agree_during_an_upload(db, tmp_path):

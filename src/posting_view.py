@@ -437,7 +437,7 @@ def spacing_buttons(post: dict[str, Any], wait: dict[str, Any] | None = None) ->
     it (only while there is one: post_anyway_outcome), or let it expire, as it does if you do nothing."""
     row = [{"text": "⏹ Let it expire", "callback_data": f"carexpire:{post['id']}"}]
     if wait is None or wait.get("next"):
-        row.insert(0, {"text": "▶️ Post anyway", "callback_data": f"carspace:{post['id']}"})
+        row.insert(0, {"text": "▶️ Post anyway", "callback_data": f"carspaceask:{post['id']}"})
     return [row]
 
 
@@ -577,7 +577,8 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             buttons += [new_version, [cancel]]
         if p["kind"] == "reel" and p["status"] == "pending":
             buttons.append([{"text": "⚡ Post now", "callback_data": f"postnowask:{key}"}])
-            buttons.append([{"text": "⏭ Next free slot", "callback_data": f"movepost:{p['id']}"},
+            buttons.append([{"text": "⏭ Next free slot",   # bound to the time shown: a replay moves it once (QF-197)
+                             "callback_data": f"movepost:{p['id']}:{booking_revision(p.get('due_at'))}"},
                             {"text": "⏹ Cancel booking", "callback_data": f"cancelask:{p['id']}"}])
         if p["kind"] in ("fb_text", "fb_photo") and p["status"] in ("pending", "unknown"):   # QF-151: its own card
             from .fb_text_post import lane_of
@@ -594,9 +595,9 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             buttons.append([{"text": "⏹ Cancel Stories booking", "callback_data": f"cancelask:{p['id']}"}])
         if p["kind"] in ("story", "carousel") and p["status"] in ("unknown", "failed") and (
                 detail.get("failed") or "failed=[" in str(detail.get("error") or "")):
-            buttons.append([{"text": f"🔁 Retry {name}", "callback_data": f"retrypost:{p['id']}"}])
+            buttons.append([{"text": f"🔁 Retry {name}", "callback_data": f"retrypostask:{p['id']}"}])
         if p["kind"] == "reel" and p["status"] in ("unknown", "failed"):
-            buttons.append([{"text": "🔁 Retry Reel", "callback_data": f"retryreel:{key}"}])
+            buttons.append([{"text": "🔁 Retry Reel", "callback_data": f"retryreelask:{key}"}])
         if p["kind"] == "reel" and p["status"] == "published":
             pubs = db.list_publications(run_id)
             ok = lambda channel: any(x.get("channel") == channel and x.get("status") == "published" for x in pubs)  # noqa: E731
@@ -610,7 +611,7 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             if not any(x.get("status") in ("published", "unknown", "simulated") for x in shorts):
                 # posted without its Short (a Reel posted by Retry, or a Short that failed)
                 lines.append("  YouTube Short: not posted" + (" (it failed)" if shorts else ""))
-                row.append({"text": "▶️ YouTube Short", "callback_data": f"ytshort:{key}"})
+                row.append({"text": "▶️ Post Short now", "callback_data": f"ytshortask:{key}"})   # it asks (QF-159)
             elif any(x.get("status") == "published" for x in shorts):
                 thumb = _short_thumbnail(pubs, shorts)
                 # Two images: the API sets the standard thumbnail; the Shorts tab and shelf use a frame of the video
@@ -631,7 +632,7 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                 lines.append("  Stories and carousel: " + (
                     "not posted (see below)" if any(expiry_words(x) for x in followers)
                     else "cancelled with the failed slot" if followers else "not booked"))
-                buttons.append([{"text": "📱 Book Stories and carousel again", "callback_data": f"rebook:{key}"}])
+                buttons.append([{"text": "📱 Book Stories and carousel again", "callback_data": f"rebookask:{key}"}])
     return "\n".join(lines), buttons + [[{"text": "← Posting", "callback_data": "cposts:"}]]
 
 
@@ -654,31 +655,89 @@ def _post_now_followers(db, run_id: str, run: dict[str, Any]) -> set:
         {"carousel"} if planned(run_dir) or any((run_dir / "carousel").glob("carousel_slide_*.jpg")) else set())
 
 
-def confirm_post_now(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
+def _is_documentary(run: dict[str, Any]) -> bool:
+    return (run.get("content_format") == "deep_dive"
+            or (run.get("script_payload") or {}).get("delivery_profile") == "deep_dive_16x9")
+
+
+def posting_plan(db, run_id: str) -> dict[str, Any]:
+    """What a posting confirmation of this run promises, read as the coordinator acts on it (QF-162): the targets
+    really attempted (accounts set up, YOUTUBE_SHORTS; a documentary YouTube alone), whether Yes books a slot or
+    posts now (a documentary always now: main.promote_run), the slot it books (publishable.schedule, the slot main
+    books) or why none can be booked yet, and its Reel booking. A confirmation is bound to all of it
+    (control._promotion_binding, QF-163): a change in any of it refuses the old one."""
     from . import config
     from .publisher import attempted_platforms
-    label = html.escape(db.run_label(run_id))
-    # Only what will really be attempted, from YOUTUBE_SHORTS and the accounts set up (it promised YouTube
-    # whatever the Shorts setting: UI-02)
     run = db.get_run(run_id) or {}
-    documentary = (run.get("content_format") == "deep_dive"
-                   or (run.get("script_payload") or {}).get("delivery_profile") == "deep_dive_16x9")
+    documentary = _is_documentary(run)
     targets = attempted_platforms(documentary=documentary)
-    no = [{"text": "✖ Not now", "callback_data": f"cpost:{db.run_key(run_id)}"}]
-    if not targets:
-        return (f"⚡ <b>Post now?</b>\n{label}\n\nNo posting account is set up, so nothing can be posted now. "
-                "Set one up first.", [no])
-    if documentary:
-        what = "The documentary goes out now on YouTube."
-    else:
-        names = [{"facebook": "Facebook", "instagram": "Instagram"}[t] for t in targets if t != "youtube-short"]
-        follows = _post_now_followers(db, run_id, run)
+    booking = next((p for p in db.list_scheduled_posts(("pending", "blocked"), run_id=run_id) if p["kind"] == "reel"),
+                   None)
+    plan = "now" if documentary or not config.POST_SCHEDULING else "slots"
+    slot = hold = None
+    if plan == "slots" and run.get("status") != "scheduled":
+        from .publishable import schedule
+        booked = schedule(db, posting="slot", topic_id=run.get("topic_id") or "", run_id=run_id)
+        slot, hold = booked.get("slot"), booked.get("scheduling_hold")
+    return {"documentary": documentary, "targets": targets, "plan": plan, "slot": slot, "hold": hold,
+            "booking": [booking["id"], booking["due_at"], booking["status"]] if booking else None,
+            "status": run.get("status")}
+
+
+PLATFORM_WORDS = {"facebook": "Facebook", "instagram": "Instagram", "youtube": "YouTube"}
+
+
+def targets_words(targets: list[str]) -> str:
+    """"Facebook and Instagram, then as a YouTube Short": the targets attempted, in words."""
+    names = " and ".join(PLATFORM_WORDS.get(t, t) for t in targets if t != "youtube-short")
+    return names + (", then as a YouTube Short" if "youtube-short" in targets else "")
+
+
+def consent_words(db, run_id: str, now: bool) -> str | None:
+    """The sentence a posting confirmation states (QF-162): what posts, where, and when; None when no account is
+    set up, so nothing can post. `now`: Post now (else Post for real, which books a slot where posting slots are on)."""
+    from . import config
+    plan = posting_plan(db, run_id)
+    if not plan["targets"]:
+        return None
+    if plan["documentary"]:
+        return "The documentary goes out now on YouTube. A documentary is never booked into a slot."
+    run = db.get_run(run_id) or {}
+    follows = _post_now_followers(db, run_id, run)
+    where = targets_words(plan["targets"])
+    if now or plan["plan"] == "now":
         then = [f"its Stories follow {config.STORY_DELAY_MINUTES} min later" if "story" in follows else "",
                 "the carousel in its slot" if "carousel" in follows else ""]
         then = [x for x in then if x]
-        what = (f"The Reel goes out now on {' and '.join(names)}"
-                + (", then as a YouTube Short" if "youtube-short" in targets else "")
-                + (f"; {' and '.join(then)}." if then else "."))
+        return f"The Reel goes out now on {where}" + (f"; {' and '.join(then)}." if then else ".")
+    then = [x for x in ("its Stories after it" if "story" in follows else "",
+                        "the carousel in its next slot" if "carousel" in follows else "") if x]
+    after = f"; {' and '.join(then)}." if then else "."
+    if plan["hold"]:
+        return f"The Reel would be booked on {where}, but no slot can be booked for it yet: {plan['hold']}"
+    if plan["slot"]:
+        when = post_schedule.fmt(datetime.fromisoformat(plan["slot"]))
+        return f"The Reel is booked for {when} on {where}{after}"
+    return f"The Reel is booked into the next free posting slot on {where}{after}"
+
+
+def daily_mode_words(db) -> str:
+    """How the daily runs post, as this service recorded its mode (QF-162: it always said "dry-run mode")."""
+    from .control import runs_are_dry
+    return ("The daily runs stay in dry-run mode; only this run is posted." if runs_are_dry(db)
+            else "The daily runs post live as well; each one still comes to you for review first.")
+
+
+def confirm_post_now(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
+    label = html.escape(db.run_label(run_id))
+    # Only what will really be attempted, from YOUTUBE_SHORTS and the accounts set up (it promised YouTube
+    # whatever the Shorts setting: UI-02), and when (QF-162)
+    run = db.get_run(run_id) or {}
+    no = [{"text": "✖ Not now", "callback_data": f"cpost:{db.run_key(run_id)}"}]
+    what = consent_words(db, run_id, now=True)
+    if what is None:
+        return (f"⚡ <b>Post now?</b>\n{label}\n\nNo posting account is set up, so nothing can be posted now. "
+                "Set one up first.", [no])
     data, why = _post_now_data(db, run_id, run)
     if data is None:   # nothing is offered (and no confirmation written) that could not post (TG G1 F8)
         if legacy_new_version(db, run_id):   # what works for it, named and on this screen (TG G1 round 3c)
@@ -687,17 +746,339 @@ def confirm_post_now(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             return (f"⚡ <b>Not offered for posting</b>\n{label}\n\n{html.escape(why)} {advice}",
                     [[new_version_button(db, run_id)], no])
         return (f"⚡ <b>Not offered for posting</b>\n{label}\n\n{html.escape(why)}", [no])
-    return (f"⚡ <b>Post now?</b>\n{label}\n\n{what} This can't be undone.",
+    return (f"⚡ <b>Post now?</b>\n{label}\n\n{html.escape(what)} This can't be undone.",
             [[{"text": "✅ Yes, post it now", "callback_data": data}], no])
 
 
+def reel_targets() -> list[str]:
+    """The platforms a Reel upload attempts with the accounts set up (publisher.attempted_platforms), its Short
+    aside (that is its own upload)."""
+    from .publisher import attempted_platforms
+    return [t for t in attempted_platforms() if t != "youtube-short"]
+
+
+def reel_failed_platforms(db, run_id: str) -> tuple[list[str], int]:
+    """The platforms a Reel did not reach, from its publication receipts (a partial Upload-Post outcome
+    names them; a merged result lists missing_platforms), and how many Reel retries were made. Only the platforms of
+    the accounts set up (reel_targets) are ever named or sent, whatever an older receipt says (review R2-1)."""
+    platforms: set = set()
+    posted: set = set()  # a platform any receipt shows posted is never sent the Reel again
+    retries = 0
+    for pub in db.list_publications(run_id):
+        try:
+            payload = json.loads(pub.get("response_payload_json") or "{}")
+        except ValueError:
+            continue
+        if payload.get("retry"):
+            retries += 1
+            if pub.get("status") == "published":
+                platforms -= set(payload.get("platforms") or [])
+            continue
+        channel = str(pub.get("channel") or "")
+        if ":" in channel or channel == "dry-run":  # Stories, carousel, captions: not the Reel's own receipts
+            continue
+        if channel == db.UPLOAD_ANSWER_CHANNEL and pub.get("status") == db.NOT_POSTED:
+            # you said it did not post: none of its Reel targets has it (QF-166 ruling), as the accounts set up
+            # attempt them; a documentary is not re-sent from here (review F2)
+            if not _is_documentary(db.get_run(run_id) or {}):
+                platforms |= set(reel_targets())
+            continue
+        if pub.get("status") in ("unknown", "failed"):
+            failed = set((payload.get("failed") or {}).keys())
+            if not failed and not payload.get("post_urls") and pub.get("status") == "failed":
+                # Failed outright: no platform took it, so every platform it was sent to is missing (the retry
+                # said "Every platform has this Reel; nothing to retry": production, 2026-10-26)
+                sent = (payload.get("envelope") or {}).get("platforms") or payload.get("platforms")
+                failed = set(sent or (["youtube"] if pub.get("channel") == "youtube-shorts"
+                                      else ["facebook", "instagram"]))
+            platforms |= failed
+        platforms |= set(payload.get("missing_platforms") or [])
+        for p in (payload.get("post_urls") or {}):
+            posted.add(p)
+    return sorted((platforms - posted) & set(reel_targets())), retries
+
+
+def booking_revision(due_at: Any) -> str:
+    """A booking's time as a button carries it (QF-197): Next free slot moves the booking only from that time."""
+    import hashlib
+    return hashlib.sha256(str(due_at).encode("utf-8")).hexdigest()[:10]
+
+
+def photo_failed_platforms(detail: dict[str, Any]) -> dict[str, str]:
+    """The platforms a Stories frame or carousel did not reach: its record's `failed`, or (an older record) the
+    platforms named in its error text."""
+    failed = dict(detail.get("failed") or {})
+    if not failed:
+        m = re.search(r"failed=\[([^\]]*)\]", str(detail.get("error") or ""))
+        failed = {p.strip(" '\""): "" for p in m.group(1).split(",") if p.strip(" '\"")} if m else {}
+    return failed
+
+
+# QF-167: posting actions that ask first, each stating its consequence, then act once on a one-use confirmation
+ACTION_CONSENT = "posting-action-consent"
+
+
+CHOICE_WORDS = {   # what was already chosen after "It didn't post" (QF-166 ruling)
+    "posted": "Retry Reel already posted it.",
+    "requeued": "You already sent its topic back to the queue; this run is closed and not re-sent.",
+}
+
+
+def choice_words(db, run_id: str, choice: str | None) -> str:
+    """What was already chosen, or why nothing can be chosen now (a retry under way, or one whose outcome is not
+    known: then its own It posted / It didn't post, on the same Needs-you item)."""
+    if choice == "retrying" and db.retry_unanswered(run_id):
+        claim = db.retry_claim(run_id) or {}
+        where = " and ".join(PLATFORM_WORDS.get(p, p) for p in claim.get("platforms") or []) or "the platforms"
+        return (f"Its last retry's outcome (retry {claim.get('n')}) is not known. Check {where}, then answer It "
+                "posted or It didn't post for that retry on its Needs-you item.")
+    if choice == "retrying":
+        return "A retry of this Reel is under way; its result comes here when it ends."
+    return CHOICE_WORDS.get(choice or "", "That run is not waiting for this choice.")
+
+
+def retry_question(db, run_id: str) -> list[dict[str, str]]:
+    """A Retry Reel of unknown outcome, answered (review F1): one-use, only while that retry holds the choice. Each
+    answer names its retry (`rpok:<key>:<n>`), so an older retry's button never settles a later one (review R2-2)."""
+    data = f"{db.run_key(run_id)}:{(db.retry_claim(run_id) or {}).get('n', 0)}"
+    return [{"text": "✅ It posted", "callback_data": f"rpok:{data}"},
+            {"text": "🔁 It didn't post", "callback_data": f"rpno:{data}"}]
+
+
+def not_posted_buttons(db, run_id: str) -> list[dict[str, str]]:
+    """The two choices after "It didn't post" while the choice is open: 🔁 Retry Reel (while retries are left and the
+    last one is not of unknown outcome) and ↩️ Back to queue; each opens its consequence-stating question."""
+    if not hasattr(db, "not_posted_choice"):
+        return []
+    choice = db.not_posted_choice(run_id)
+    if choice == db.CHOICE_RETRYING and db.retry_unanswered(run_id):
+        return retry_question(db, run_id)
+    if choice != db.CHOICE_OPEN:
+        return []
+    key = db.run_key(run_id)
+    _, _, why = _ask_consequence(db, "retryreel", key)
+    retry = [] if why else [{"text": "🔁 Retry Reel", "callback_data": f"retryreelask:{key}"}]
+    return retry + [{"text": "↩️ Back to queue", "callback_data": f"npqueueask:{key}"}]
+
+
+def _booking(db, post_id: str) -> dict[str, Any] | None:
+    try:
+        wanted = int(str(post_id).strip())
+    except ValueError:
+        return None
+    return next((p for p in db.list_scheduled_posts(
+        ("pending", "waiting", "published", "failed", "unknown", "cancelled", "expired", "blocked", "posting"))
+        if p["id"] == wanted), None)
+
+
+def action_binding(db, verb: str, ref: str) -> dict[str, Any] | None:
+    """What a posting action's confirmation is for: the booking or run as it is now (status, detail, receipts).
+    A change in any of it (another tap acted, a slot came) refuses the old confirmation."""
+    if verb in ("retrypost", "carspace", "carredraw"):
+        post = _booking(db, ref)
+        if post is None:
+            return None
+        return {"verb": verb, "booking": [post["id"], post["status"], post.get("due_at"),
+                                          json.dumps(post.get("detail") or {}, sort_keys=True, default=str)]}
+    run_id = db.resolve_run(ref)
+    run = db.get_run(run_id)
+    if not run:
+        return None
+    pubs = [[p.get("channel"), p.get("status")] for p in db.list_publications(run_id)]
+    posts = [[p["id"], p["kind"], p["status"]] for p in db.list_scheduled_posts(
+        ("pending", "waiting", "published", "failed", "unknown", "cancelled", "expired", "blocked", "posting"),
+        run_id=run_id)]
+    from . import config
+    return {"verb": verb, "status": run.get("status"), "receipts": pubs, "bookings": posts,
+            "choice": db.not_posted_choice(run_id) if hasattr(db, "not_posted_choice") else None,
+            # what follows it and where it goes, as its question names them (review F4)
+            "short": _short_follows(db, run_id), "followers": bool(config.POST_SCHEDULING), "targets": reel_targets()}
+
+
+def _short_follows(db, run_id: str) -> bool:
+    from . import config
+    shorts = [x for x in db.list_publications(run_id) if x.get("channel") == "youtube-shorts"]
+    run = db.get_run(run_id) or {}
+    return bool(config.YOUTUBE_SHORTS and not _is_documentary(run)
+                and not any(x.get("status") in ("published", "unknown", "simulated") for x in shorts))
+
+
+def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
+    """(title, what it does in words, why it is not offered or None) for one of ASKED_ACTIONS."""
+    from . import config
+    if verb == "retryreel":
+        run_id = db.resolve_run(ref)
+        platforms, retries = reel_failed_platforms(db, run_id)
+        answered = db.upload_answer(run_id) if hasattr(db, "upload_answer") else None
+        choice = db.not_posted_choice(run_id) if answered == db.NOT_POSTED else None
+        if answered == "published":
+            return "Retry Reel", "", "You confirmed this Reel posted, so it is not re-sent."
+        if answered and choice != db.CHOICE_OPEN:
+            return "Retry Reel", "", choice_words(db, run_id, choice)
+        if _is_documentary(db.get_run(run_id) or {}):   # Retry Reel never sends a documentary (review R2-1)
+            return "Retry Reel", "", "A documentary is not re-sent from here." + (
+                " Back to queue (on its Needs-you item) makes it again." if answered else "")
+        if not reel_targets():
+            return "Retry Reel", "", "No posting account is set up, so it cannot be re-sent."
+        if not platforms:
+            return "Retry Reel", "", "Every platform has this Reel; nothing to retry."
+        if retries >= 2:
+            return "Retry Reel", "", "This Reel has been retried twice; check the platforms by hand."
+        then = []
+        if _short_follows(db, run_id):
+            then.append("then its YouTube Short")
+        if config.POST_SCHEDULING and not any(p["kind"] in ("story", "carousel") for p in db.list_scheduled_posts(
+                ("pending", "waiting", "published", "posting"), run_id=run_id)):
+            then.append("its Stories and carousel are booked again after it")
+        names = " and ".join(PLATFORM_WORDS.get(p, p) for p in platforms)
+        if choice == db.CHOICE_OPEN:   # after "It didn't post": the approved video, and the queue it closes
+            return ("Retry Reel", f"The approved Reel is sent again now to {names} (retry {retries + 1} of 2), after "
+                    "its release checks run again" + (f"; {', and '.join(then)}." if then else ".")
+                    + " Back to queue is no longer offered while it is retried; its topic stays out of the queue.",
+                    None)
+        return ("Retry Reel", f"The Reel is sent again now to {names} only (retry {retries + 1} of 2), after its "
+                f"release checks run again" + (f"; {', and '.join(then)}." if then else "."), None)
+    if verb == "npqueue":
+        run_id = db.resolve_run(ref)
+        choice = db.not_posted_choice(run_id)
+        if choice != db.CHOICE_OPEN:
+            return "Back to queue", "", choice_words(db, run_id, choice)
+        return ("Back to queue", "This run is closed as not posted and its topic goes back to the queue: a new run "
+                "makes "
+                "it again, with its own review (paid production again). Retry Reel is no longer offered for this run.",
+                None)
+    if verb == "rebook":
+        run_id = db.resolve_run(ref)
+        run = db.get_run(run_id) or {}
+        if run.get("status") != "published":
+            return "Book again", "", "The Reel must be posted first; its Stories and carousel follow it."
+        when = post_schedule.fmt(post_schedule.story_time(datetime.now(UTC)))
+        return ("Book Stories and carousel again", f"Its Stories are booked for {when} and its carousel for its next "
+                "carousel slot (Posting shows it once booked). Each posts when due.", None)
+    post = _booking(db, ref)
+    if post is None:
+        return "Posting", "", "That booking is no longer recorded."
+    name = POST_NAME.get(post["kind"], post["kind"])
+    if verb == "retrypost":
+        failed = photo_failed_platforms(post.get("detail") or {})
+        if post["status"] == "posting":
+            return f"Retry {name}", "", "It is being posted or retried now; its result shows on Posting."
+        if post["status"] not in ("failed", "unknown") or not failed:
+            return f"Retry {name}", "", "Nothing to retry for that booking."
+        names = " and ".join(PLATFORM_WORDS.get(p, p) for p in sorted(failed))
+        tries = int((post.get("detail") or {}).get("retries") or 0)
+        if ((post.get("detail") or {}).get("last_retry") or {}).get("status") == "unknown":
+            return f"Retry {name}", "", ("The last retry's outcome is unknown: check the platform first, so nothing "
+                                         "posts twice.")
+        if tries >= 2:
+            return f"Retry {name}", "", "It has been retried twice; it is not retried again automatically."
+        return (f"Retry {name}", f"Its {name} are sent again now to {names} only (retry {tries + 1} of 2); the "
+                "platform that posted is never sent them twice.", None)
+    if verb == "carspace":   # the slot Post anyway secures, from the plan main.post_carousel_anyway acts on
+        if post["status"] != "waiting":
+            return "Post anyway", "", "That carousel is not waiting for a slot any more: see Posting."
+        outlook = carousel_outlook(db)
+        outcome = post_anyway_outcome(db, post, outlook=outlook)
+        if outcome["blocked_by"]:
+            other = _booking(db, str(outcome["blocked_by"]))
+            return "Post anyway", "", (
+                "It can't take that slot: the carousel of "
+                + (db.run_label(other["run_id"]) if other else "another episode")
+                + ", which you chose to post anyway first, holds its only carousel slot. Nothing was changed.")
+        if not outcome["slot"]:
+            return "Post anyway", "", "That carousel has no carousel slot left before its deadline, so it can't post."
+        aside = ("setting sensitive-topic spacing aside for this carousel only" if sets_spacing_aside(post, outlook)
+                 else "ahead of newer episodes' carousels")
+        gone = [_booking(db, str(pid)) for pid in outcome["displaced"]]
+        lost = "; ".join(db.run_label(g["run_id"]) for g in gone if g)
+        return ("Post anyway", f"The carousel posts at {post_schedule.fmt(outcome['slot'])}, {aside}, if its checks "
+                "pass there." + (f" The carousel of {lost} gives up that slot and has none left before its deadline."
+                                 if lost else ""), None)
+    # carredraw
+    detail = post.get("detail") or {}
+    if post["status"] != "failed" or not detail.get("held"):
+        return "Redraw carousel", "", "That carousel is not held any more."
+    return ("Redraw carousel", "Its held slides are discarded and it is drawn again for its next carousel slot, "
+            "ahead of newer episodes; the new drawing is checked again there before it posts.", None)
+
+
+def confirm_action(db, verb: str, ref: str) -> tuple[str, list[list[dict[str, str]]]]:
+    """A posting action's confirmation (QF-167): what it does (part, platforms, timing, what follows), Yes acting
+    once on a one-use confirmation of the state it describes, and Not now (changes nothing)."""
+    from .control import issue_consent
+    post = None if verb in ("retryreel", "rebook") else _booking(db, ref)
+    run_id = db.resolve_run(ref) if post is None and verb in ("retryreel", "rebook") else (post or {}).get("run_id")
+    back = [{"text": "✖ Not now", "callback_data": f"cpost:{db.run_key(run_id)}" if run_id else "cposts:"}]
+    label = html.escape(db.run_label(run_id)) if run_id else ""
+    title, what, why = _ask_consequence(db, verb, ref)
+    icon = {"rebook": "📱", "carspace": "▶️"}.get(verb, "🔁")
+    token = None if why else issue_consent(db, ACTION_CONSENT, f"{verb}:{ref}", action_binding(db, verb, ref))
+    if not token:
+        return (f"{icon} <b>{html.escape(title)}: not offered</b>\n{label}\n\n"
+                f"{html.escape(why or 'It cannot be read now, so nothing is offered.')}", [back])
+    final = " You can cancel the bookings on Posting." if verb == "rebook" else " This can't be undone."
+    return (f"{icon} <b>{html.escape(title)}?</b>\n{label}\n\n{html.escape(what)}{final}",
+            [[{"text": "✅ Yes, do it", "callback_data": f"{verb}:{ref}:{token}"}], back])
+
+
+def short_refusal(db, run_id: str) -> str | None:
+    """Why Post Short now is not offered for this run now, or None (confirm_short; the stale tap's answer: N3)."""
+    from . import config
+    from .publisher import attempted_platforms
+    from .telegram_state import publication_problem
+    shorts = [p.get("status") for p in db.list_publications(run_id) if p.get("channel") == "youtube-shorts"]
+    run = db.get_run(run_id) or {}
+    why = ("It has no rendered Reel." if not run.get("master_video_path") else
+           "The YouTube Short is already posted." if "published" in shorts else
+           "The last YouTube Short's outcome is unknown: check YouTube Studio first, so it never goes up twice."
+           if "unknown" in shorts else
+           "YouTube Shorts are turned off (YOUTUBE_SHORTS)." if not config.YOUTUBE_SHORTS else None)
+    if why is not None:
+        return why
+    try:
+        broken = publication_problem(db, run_id, require_approval=True)
+    except Exception:  # noqa: BLE001 - its proof cannot be read: never offered
+        broken = "the record of the review you approved cannot be read"
+    if broken:   # the Short follows a live Reel: the advice that works for it (TG G1 rounds 3c, 3d)
+        from .telegram_state import LIVE_REEL_ADVICE
+        return f"It is held: {broken}." + (f" {LIVE_REEL_ADVICE}" if run.get("status") == "published" else "")
+    if "youtube-short" not in attempted_platforms():
+        return "No YouTube account is set up for Shorts."
+    return None
+
+
+def confirm_short(db, run_id: str) -> tuple[str, list[list[dict[str, str]]]]:
+    """▶️ Post Short now asks first (QF-159): the approved Reel goes up as a YouTube Short at once, with a one-use
+    confirmation of the run as it is now (control.SHORT_CONSENT), good for five minutes. Nothing is offered (and no
+    confirmation written) for a Short already posted or of unknown outcome, with Shorts off, or for a run that is
+    not the review you approved."""
+    from . import config
+    from .control import SHORT_CONSENT, _short_binding, issue_consent
+    label = html.escape(db.run_label(run_id))
+    key = db.run_key(run_id)
+    no = [{"text": "✖ Not now", "callback_data": f"cpost:{key}"}]
+    why = short_refusal(db, run_id)
+    token = None if why else issue_consent(db, SHORT_CONSENT, run_id, _short_binding(db, run_id))
+    if not token:
+        return (f"▶️ <b>Short not offered</b>\n{label}\n\n"
+                f"{html.escape(why or 'Its files cannot be read, so it cannot be checked for posting.')}", [no])
+    privacy = html.escape(config.YOUTUBE_SHORTS_PRIVACY)
+    return (f"▶️ <b>Post Short now?</b>\n{label}\n\nThe Reel you approved goes up now on YouTube as a Short "
+            f"({privacy}). This can't be undone.",
+            [[{"text": "✅ Yes, post the Short", "callback_data": f"ytshort:{key}:{token}"}], no])
+
+
 def _post_now_data(db, run_id: str, run: dict) -> tuple[str | None, str]:
-    """(the Yes button's data, or None, why not). Post now of a booked Reel posts its booking; of a run not yet booked
-    it promotes it, which takes a one-use confirmation of the run as it is now (control.promotion_consent), written
-    only when the run can be posted (the live gate's reading, as Post for real)."""
-    if run.get("status") == "scheduled":
-        return f"postnow:{db.run_key(run_id)}", ""
+    """(the Yes button's data, or None, why not). Post now takes a one-use confirmation of the run as it is now
+    (control.promotion_consent: its approval, bytes, targets, plan and booking), good for five minutes: of a booked
+    Reel it posts its booking (QF-163: that Yes carried no token, so a replayed or day-old tap posted); of a run not
+    yet booked it promotes it, written only when the run can be posted (the live gate's reading, as Post for real)."""
     from .control import _promotion_problem, promotion_consent
+    if run.get("status") == "scheduled":
+        token = promotion_consent(db, run_id)
+        if not token:
+            return None, "Its files cannot be read, so it cannot be checked for posting."
+        return f"postnow:{db.run_key(run_id)}:{token}", ""
     if run.get("status") not in ("simulated", "approved"):
         status = str(run.get("status") or "unknown").replace("_", " ")
         return None, f"It is {status}; only a finished run can be posted."

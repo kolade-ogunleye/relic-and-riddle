@@ -493,8 +493,10 @@ class PipelineDatabase:
             max_p = row[0] if row else 0
             t_row = conn.execute("SELECT status FROM topics WHERE id = ?", (topic_id,)).fetchone()
             if t_row and t_row[0] in ("archived", "rejected", "failed"):
+                # never a topic whose not-posted run waits for Retry Reel or Back to queue (QF-166 ruling)
                 cur = conn.execute("UPDATE topics SET priority = ?, status = 'queued', updated_at = ? "
-                                   "WHERE id = ? AND status IN ('archived', 'rejected', 'failed')",
+                                   f"WHERE id = ? AND status IN ('archived', 'rejected', 'failed') "
+                                   f"AND NOT {self._choice_holds()}",
                                    (max_p + 1, _now(), topic_id))
             else:
                 cur = conn.execute("UPDATE topics SET priority = ?, updated_at = ? WHERE id = ? AND status = 'queued'",
@@ -553,10 +555,30 @@ class PipelineDatabase:
         touching its publish count. Refused while the topic is being made or already queued; `stale` lets a
         topic still marked in production come back when the caller found its last run over (control.stale_topics)."""
         blocked = "('queued')" if stale else "('queued', 'in_production')"
+        held = ",".join("?" * len(self.UPLOAD_HELD_STATUSES))
         with self._conn() as conn:
+            # QF-187: never while an upload of it is under way or of unknown outcome: It posted / It didn't post
+            # settles that (settle_upload_answer), and Back to the queue made a possibly live topic eligible again
             cur = conn.execute(f"""UPDATE topics SET priority = 0, status = 'queued', updated_at = ?
-                WHERE id = ? AND status NOT IN {blocked}""", (_now(), topic_id))
+                WHERE id = ? AND status NOT IN {blocked} AND status NOT IN ({held})
+                AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.topic_id = topics.id AND runs.status IN ({held}))
+                AND NOT {self._choice_holds()}""",
+                               (_now(), topic_id, *self.UPLOAD_HELD_STATUSES, *self.UPLOAD_HELD_STATUSES))
             return cur.rowcount == 1
+
+    UPLOAD_HELD_STATUSES = ("publishing", "publish_unknown")   # a topic whose upload is under way or unanswered
+
+    def unanswered_upload(self, topic_id: str) -> str | None:
+        """The run of this topic whose upload is under way, of unknown outcome, or waiting for Retry Reel / Back to
+        queue after "It didn't post" (it holds the topic), or None."""
+        held = ",".join("?" * len(self.UPLOAD_HELD_STATUSES))
+        marks = ",".join("?" * len(self.CHOICE_HOLDS))
+        with self._conn() as conn:
+            row = conn.execute(f"SELECT run_id FROM runs WHERE topic_id = ? AND (status IN ({held}) OR run_id IN "
+                               f"(SELECT substr(key, {len(self.NOT_POSTED_PREFIX) + 1}) FROM settings WHERE key LIKE "
+                               f"'not_posted:%' AND value IN ({marks}))) ORDER BY rowid DESC LIMIT 1",
+                               (topic_id, *self.UPLOAD_HELD_STATUSES, *self.CHOICE_HOLDS)).fetchone()
+        return row["run_id"] if row else None
 
     def repair_simulated_publications(self) -> List[str]:
         """
@@ -638,6 +660,228 @@ class PipelineDatabase:
                 "AND status IN ('approved', 'pending_approval', 'scheduled', 'failed', "
                 "'simulated', 'timeout')", (_now(), run_id))
             return result.rowcount == 1
+
+    UPLOAD_ANSWER_CHANNEL = "manual-confirmation"   # the receipt of your It posted / It didn't post answer
+    NOT_POSTED = "not_posted"                         # that receipt's status when you said it did not post
+
+    def settle_upload_answer(self, run_id: str, posted: bool) -> dict[str, Any]:
+        """Your answer to an upload of unknown outcome (It posted / It didn't post), settled in one transaction and
+        only while the run is still publish_unknown: the run, its topic, the answer's receipt, the Reel's booking
+        and the reason on its cancelled Stories and carousel. Posted: published everywhere (the topic counts it
+        once). Not posted: the run failed, its booking cancelled, and a choice left open (NOT_POSTED_PREFIX:
+        Retry Reel re-sends the approved video, Back to queue requeues the topic; choose_not_posted), the topic held
+        out of the queue until then (lander ruling on QF-166).
+        Returns {"settled": True, "answer": ...} for the answer that took
+        effect, or {"settled": False, "answer": <the answer on record, or None>, "status": <the run's status>}
+        when the run was no longer waiting for one: the second of two answers, in either order, changes nothing
+        (QF-166: yes and no tapped together left a published receipt, a failed run and a queued topic; one yes
+        left the booking unknown)."""
+        now = _now()
+        with self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            run = conn.execute("SELECT topic_id, status FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            if run is None or run["status"] != "publish_unknown":
+                return {"settled": False, "answer": self._upload_answer(conn, run_id),
+                        "status": run["status"] if run else None}
+            answer = "published" if posted else self.NOT_POSTED
+            conn.execute("UPDATE runs SET status = ?, error = ?, updated_at = ? WHERE run_id = ? "
+                         "AND status = 'publish_unknown'",
+                         ("published" if posted else "failed", None if posted else "Confirmed by a human: not posted",
+                          now, run_id))
+            if posted:
+                conn.execute("UPDATE topics SET status = 'published', last_run_id = ?, "
+                             "times_published = times_published + 1, updated_at = ? WHERE id = ?",
+                             (run_id, now, run["topic_id"]))
+            else:   # held out of the queue until you choose (bump_topic and requeue_topic refuse it meanwhile)
+                conn.execute("UPDATE topics SET status = 'failed', last_run_id = ?, updated_at = ? WHERE id = ?",
+                             (run_id, now, run["topic_id"]))
+                conn.execute("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                             (self.NOT_POSTED_PREFIX + run_id, self.CHOICE_OPEN, now))
+            conn.execute("INSERT INTO publications (topic_id, run_id, channel, status, response_payload_json, "
+                         "created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                         (run["topic_id"], run_id, self.UPLOAD_ANSWER_CHANNEL, answer,
+                          json.dumps({"confirmed_by": "human", "posted": bool(posted)}), now))
+            for row in conn.execute("SELECT id, kind, status, detail_json FROM scheduled_posts WHERE run_id = ?",
+                                    (run_id,)).fetchall():
+                detail = json.loads(row["detail_json"] or "{}")
+                if row["kind"] == "reel" and row["status"] in ("unknown", "pending", "blocked"):
+                    status = "published" if posted else "cancelled"
+                    detail = {**detail, "confirmed": "you said it posted" if posted else "you said it did not post",
+                              "confirmed_at": now}
+                    if not posted:
+                        detail["reason"] = ("You said it did not post. Nothing is retried or requeued until you "
+                                            "choose Retry Reel or Back to queue.")
+                elif (row["kind"] != "reel" and row["status"] == "cancelled" and posted
+                      and detail.get("reason") == "the Reel did not post"):
+                    status = "cancelled"   # cancelled while its Reel's outcome was unknown: it did post after all
+                    detail = {**detail, "reason": "cancelled while the Reel's upload was unconfirmed; it did post"}
+                else:
+                    continue
+                conn.execute("UPDATE scheduled_posts SET status = ?, detail_json = ?, updated_at = ? WHERE id = ?",
+                             (status, json.dumps(detail, default=str), now, row["id"]))
+            return {"settled": True, "answer": answer}
+
+    NOT_POSTED_PREFIX = "not_posted:"   # setting per run: the open choice after "It didn't post"
+    CHOICE_OPEN, CHOICE_RETRYING, CHOICE_POSTED, CHOICE_REQUEUED = "open", "retrying", "posted", "requeued"
+    CHOICE_HOLDS = (CHOICE_OPEN, CHOICE_RETRYING)   # the topic stays out of the queue while the choice is one of these
+
+    def not_posted_choice(self, run_id: str) -> str | None:
+        """The run's choice after "It didn't post": open, retrying, posted, requeued; None when there is none."""
+        with self._conn() as conn:
+            row = conn.execute("SELECT value FROM settings WHERE key = ?",
+                               (self.NOT_POSTED_PREFIX + run_id,)).fetchone()
+        return row["value"] if row else None
+
+    RETRY_CLAIM_PREFIX = "retry_claim:"   # setting per run: which retry holds the choice ({"n", "platforms"})
+    RETRY_SUPERSEDED = "superseded"       # answer_retry: the answer was for another retry than the one holding it
+
+    def choose_not_posted(self, run_id: str, to: str, expect: tuple = (CHOICE_OPEN,),
+                          retry: dict[str, Any] | None = None) -> str | None:
+        """Moves the choice to `to` only while it is one of `expect`, in one transaction; returns None when it moved,
+        else the state on record (a second or replayed tap: what was already chosen). Back to queue (requeued) closes
+        the run as not posted and requeues its topic in the same transaction; a retry claims it (retrying) so Back to
+        queue is refused meanwhile, and settles it posted, or open again after a definite failure. A claim records
+        which retry it is (`retry`: {"n", "platforms"}; n defaults to the Reel retries on record + 1), so an answer
+        to an earlier retry never settles it (review R2-2)."""
+        now = _now()
+        key = self.NOT_POSTED_PREFIX + run_id
+        with self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+            if row is None or row["value"] not in expect:
+                return row["value"] if row else "none"
+            self._move_choice(conn, run_id, to, expect, now, retry)
+            return None
+
+    def retry_claim(self, run_id: str) -> dict[str, Any] | None:
+        """The retry holding the not-posted choice: {"n": its retry number, "platforms": what it sends}; None when
+        the choice is not held by a retry."""
+        with self._conn() as conn:
+            return self._retry_claim(conn, run_id)
+
+    def _retry_claim(self, conn: sqlite3.Connection, run_id: str) -> dict[str, Any] | None:
+        state = conn.execute("SELECT value FROM settings WHERE key = ?", (self.NOT_POSTED_PREFIX + run_id,)).fetchone()
+        if state is None or state["value"] != self.CHOICE_RETRYING:
+            return None
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (self.RETRY_CLAIM_PREFIX + run_id,)).fetchone()
+        try:
+            claim = json.loads(row["value"]) if row else {}
+        except ValueError:
+            claim = {}
+        return {"n": int(claim.get("n") or 0), "platforms": list(claim.get("platforms") or [])}
+
+    def answer_retry(self, run_id: str, n: int | None, posted: bool) -> str | None:
+        """Your It posted / It didn't post for retry `n` of unknown outcome (rpok / rpno), in one transaction: only
+        while that retry still holds the choice. Returns None when it settled (posted: run, topic and booking
+        published; not posted: the choice open again), the state on record when the choice is no longer held by a
+        retry, or RETRY_SUPERSEDED when another retry holds it (an older retry's answer: nothing changes)."""
+        now = _now()
+        with self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            claim = self._retry_claim(conn, run_id)
+            if claim is None:
+                row = conn.execute("SELECT value FROM settings WHERE key = ?",
+                                   (self.NOT_POSTED_PREFIX + run_id,)).fetchone()
+                return row["value"] if row else "none"
+            if n is None or claim["n"] != n:
+                return self.RETRY_SUPERSEDED
+            # The retry's receipt says your answer, so it counts ("retry 2 of 2") and its platforms read true: written
+            # here when its process died before writing one (review R2-3), else its unknown receipt settled
+            status = "published" if posted else "failed"
+            mine = None
+            for row in conn.execute("SELECT id, status, response_payload_json FROM publications WHERE run_id = ? "
+                                    "AND channel = 'reel-retry' ORDER BY id", (run_id,)).fetchall():
+                try:
+                    tag = str(json.loads(row["response_payload_json"] or "{}").get("retry") or "")
+                except ValueError:
+                    continue
+                if tag.partition("-")[0] == f"retry{n}":
+                    mine = row
+            if mine is None:
+                run = conn.execute("SELECT topic_id FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+                conn.execute("INSERT INTO publications (topic_id, run_id, channel, status, response_payload_json, "
+                             "created_at) VALUES (?, ?, 'reel-retry', ?, ?, ?)",
+                             (run["topic_id"] if run else "", run_id, status,
+                              json.dumps({"retry": f"retry{n}-{'-'.join(claim['platforms'])}",
+                                          "platforms": claim["platforms"],
+                                          "answered": "by you after the process ended"}), now))
+            elif mine["status"] == "unknown":
+                conn.execute("UPDATE publications SET status = ? WHERE id = ?", (status, mine["id"]))
+            self._move_choice(conn, run_id, self.CHOICE_POSTED if posted else self.CHOICE_OPEN,
+                              (self.CHOICE_RETRYING,), now)
+            return None
+
+    def _move_choice(self, conn: sqlite3.Connection, run_id: str, to: str, expect: tuple, now: str,
+                     retry: dict[str, Any] | None = None) -> None:
+        """choose_not_posted's move and everything it settles, inside the caller's transaction."""
+        conn.execute("UPDATE settings SET value = ?, updated_at = ? WHERE key = ?",
+                     (to, now, self.NOT_POSTED_PREFIX + run_id))
+        if to == self.CHOICE_RETRYING:
+            n = (retry or {}).get("n") or 1 + conn.execute(
+                "SELECT COUNT(*) FROM publications WHERE run_id = ? AND channel = 'reel-retry'",
+                (run_id,)).fetchone()[0]
+            conn.execute("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                         (self.RETRY_CLAIM_PREFIX + run_id,
+                          json.dumps({"n": int(n), "platforms": list((retry or {}).get("platforms") or [])}), now))
+        if to == self.CHOICE_POSTED:   # its retry posted (or you said it did): one result everywhere (F3)
+            run = conn.execute("SELECT topic_id, status FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            if run and run["status"] != "published":
+                conn.execute("UPDATE runs SET status = 'published', error = NULL, updated_at = ? WHERE run_id = ?",
+                             (now, run_id))
+                conn.execute("UPDATE topics SET status = 'published', last_run_id = ?, "
+                             "times_published = times_published + 1, updated_at = ? WHERE id = ?",
+                             (run_id, now, run["topic_id"]))
+            for row in conn.execute("SELECT id, detail_json FROM scheduled_posts WHERE run_id = ? "
+                                    "AND kind = 'reel' AND status = 'cancelled'", (run_id,)).fetchall():
+                detail = json.loads(row["detail_json"] or "{}")
+                if detail.get("confirmed") == "you said it did not post":   # the booking your answer cancelled
+                    detail = {k: v for k, v in detail.items() if k != "reason"}
+                    detail.update(posted_at=now, retried="posted by Retry Reel after you said it did not post")
+                    conn.execute("UPDATE scheduled_posts SET status = 'published', detail_json = ?, updated_at = ? "
+                                 "WHERE id = ?", (json.dumps(detail, default=str), now, row["id"]))
+        if to == self.CHOICE_OPEN and self.CHOICE_RETRYING in expect:
+            # a retry you said did not post: its unknown receipt is settled, so the next retry (if one is left)
+            # is not refused as "outcome unknown"; the retry still counts
+            conn.execute("UPDATE publications SET status = 'failed' WHERE run_id = ? AND channel = 'reel-retry' "
+                         "AND status = 'unknown'", (run_id,))
+        if to == self.CHOICE_REQUEUED:
+            run = conn.execute("SELECT topic_id FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            conn.execute("UPDATE runs SET error = ?, updated_at = ? WHERE run_id = ?",
+                         ("Not posted (you said so); back to the queue", now, run_id))
+            if run:
+                conn.execute("UPDATE topics SET status = 'queued', priority = 0, updated_at = ? WHERE id = ?",
+                             (now, run["topic_id"]))
+
+    def retry_unanswered(self, run_id: str, lock_free: bool | None = None) -> bool:
+        """True while the not-posted choice is held by a Retry Reel that is no longer under way: the run's upload lock
+        (the OS publication_lock that main.retry_reel holds from its claim to its receipt, as publish_run holds it for
+        its upload) is free, so the retry ended with an unknown outcome or its process died mid-upload. Then the
+        retry's own It posted / It didn't post settles it (review F1). While the lock is held the retry is under way,
+        however long it takes (lander ruling R2-4: the process's own lock, never a timer). `lock_free` is the
+        caller's own reading when it already holds the lock for the answer."""
+        if self.not_posted_choice(run_id) != self.CHOICE_RETRYING:
+            return False
+        if lock_free is None:
+            from .publication_lock import exclusive
+            with exclusive(self.db_path, run_id) as free:
+                lock_free = free
+        return bool(lock_free)
+
+    def _choice_holds(self) -> str:
+        """SQL: a run of topics.id whose not-posted choice still holds its topic out of the queue."""
+        marks = ",".join(f"'{v}'" for v in self.CHOICE_HOLDS)
+        return ("EXISTS (SELECT 1 FROM runs r JOIN settings s ON s.key = 'not_posted:' || r.run_id "
+                f"WHERE r.topic_id = topics.id AND s.value IN ({marks}))")
+
+    def upload_answer(self, run_id: str) -> str | None:
+        """The answer on record for the run's upload of unknown outcome: "published", NOT_POSTED or None."""
+        with self._conn() as conn:
+            return self._upload_answer(conn, run_id)
+
+    def _upload_answer(self, conn: sqlite3.Connection, run_id: str) -> str | None:
+        row = conn.execute("SELECT status FROM publications WHERE run_id = ? AND channel = ? ORDER BY id DESC LIMIT 1",
+                           (run_id, self.UPLOAD_ANSWER_CHANNEL)).fetchone()
+        return row["status"] if row else None
 
     def topic_problem(self, topic_id: str, at: Any = None, *, run_id: str = "", spacing_only: bool = False) -> str:
         """Why the topic cannot be made or published at `at` (now by default): its editorial hold, or a sensitive
@@ -1246,7 +1490,7 @@ class PipelineDatabase:
 
     def update_scheduled_post(self, post_id: int, status: str, due_at: Optional[str] = None,
                               detail: Optional[Dict[str, Any]] = None, files: list[str] | None = None,
-                              expect: str | None = None) -> bool | None:
+                              expect: str | None = None, expect_due: str | None = None) -> bool | None:
         """`files`: the post's image files, when they are drawn after booking (a carousel at its slot, QF-81).
         `expect`: the status the caller read; the write applies only while the booking still has it, in the same
         statement (QF-69: a pass that read a booking, then wrote "pending" over it after the operator cancelled it,
@@ -1257,6 +1501,8 @@ class PipelineDatabase:
             row = conn.execute("SELECT run_id, kind, due_at, status FROM scheduled_posts WHERE id = ?", (post_id,)).fetchone()
             if row is None or (expect is not None and row["status"] != expect):
                 return False if expect is not None else None
+            if expect_due is not None and row["due_at"] != expect_due:   # QF-197: moved since the caller read it
+                return False
             if due_at and due_at != row["due_at"]:   # a move; a status change on its own day is never refused
                 self._check_topic_booking(conn, row["run_id"], row["kind"], due_at, status)
             cur = conn.execute("""

@@ -97,6 +97,7 @@ def test_history_does_not_call_a_held_run_approved(db, tmp_path, monkeypatch):
 
 
 def test_postreal_does_not_offer_a_held_run(db, tmp_path, monkeypatch):
+    monkeypatch.setattr("src.publisher.UploadPostPublisher.configured", lambda self: True)   # QF-162: an account
     """A typed /post or an old chat button for a run no list offers: one line why, Details and Home, no Post."""
     h = _handler(db, tmp_path, monkeypatch)
     ok = _run(db, tmp_path, "run_ok", "simulated", 3)

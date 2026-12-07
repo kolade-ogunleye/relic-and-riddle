@@ -150,6 +150,7 @@ def test_the_dry_run_list_is_capped_at_three_then_and_n_more(db, tmp_path, monke
 
 
 def test_history_offers_post_for_real_with_its_confirmation_for_an_old_dry_run(db, tmp_path, monkeypatch):
+    monkeypatch.setattr("src.publisher.UploadPostPublisher.configured", lambda self: True)   # QF-162: an account
     h = _handler(db, tmp_path, monkeypatch)
     run_id = _old_dry(db, tmp_path, "run_old", hours=80)
     key = db.run_key(run_id)

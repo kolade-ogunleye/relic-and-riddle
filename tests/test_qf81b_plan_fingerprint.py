@@ -129,7 +129,7 @@ def test_a_binding_hold_says_it_will_not_post_and_offers_no_redraw(coord):
     assert "will not post" in alert and "Nothing was posted" in alert and "Reel and other posts are not affected" in alert
     for impossible in ("new version", "approve it", "Redraw", "next carousel slot"):
         assert impossible not in alert
-    assert not any(b["callback_data"].startswith("carredraw:") for row in buttons for b in row)
+    assert not any(b["callback_data"].startswith(("carredraw:", "carredrawask:")) for row in buttons for b in row)
     assert buttons == [[{"text": "📋 Details", "callback_data": f"cpost:{coord.db.run_key('r1')}"}]]
 
 
@@ -183,7 +183,8 @@ def test_qf81s_own_planner_hold_still_offers_redraw_and_still_posts(coord, monke
     held = _carousels(coord, "r1")[0]
     assert held["status"] == "failed" and not held["detail"].get("binding")
     assert "Carousel held" in coord.alerts[-1] and "could not be matched" in coord.alerts[-1]
-    assert coord.buttons[-1] == [[{"text": "🔁 Redraw and post next slot", "callback_data": f"carredraw:{held['id']}"}]]
+    assert coord.buttons[-1] == [[{"text": "🔁 Redraw and post next slot",
+                                    "callback_data": f"carredrawask:{held['id']}"}]]
     coord.match = False                                   # the cause is dealt with
     qf81._Frozen.now_value = qf81.ps.carousel_time(TUE.date()) + timedelta(hours=2)
     assert "is drawn again and posts" in coord.redraw_carousel(str(held["id"]))

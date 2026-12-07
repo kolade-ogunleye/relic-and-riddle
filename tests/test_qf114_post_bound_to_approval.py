@@ -205,7 +205,7 @@ def test_every_real_upload_path_checks_the_binding_first():
     before its first upload."""
     import ast
     found, _tree, cls = _uploaders()
-    assert {"_publish_run_locked", "_post_photos", "retry_post", "post_youtube_short", "retry_reel",
+    assert {"_publish_run_locked", "_post_photos", "retry_post", "post_youtube_short", "_retry_reel_locked",
             "set_facebook_cover", "add_facebook_captions", "set_youtube_thumbnail"} <= set(found)
     checks = ("_binding_problem", "_require_release", "_require_binding")
     for fn in (n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in found):

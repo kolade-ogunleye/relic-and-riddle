@@ -596,11 +596,11 @@ def test_a_redraw_that_finds_no_slot_left_takes_the_hold_item_with_its_booking(c
     item = next(i for i in n.open_items(c.db) if i["dedupe_key"] == f"post-failed:{held['id']}")
     c.contrast = None
     qf81._Frozen.now_value = qf81.TUE + timedelta(days=30)                     # long past its window
-    ui01a.tap(bot, f"n:{item['id']}:{n.action_ref(item['actions'][0])}", ui01a._redraw_handler(c.db, c))
+    ui01a.tap_and_confirm(bot, item, item["actions"][0], ui01a._redraw_handler(c.db, c))   # asks, then Yes (QF-167)
     assert qf81._carousels(c, "r1")[0]["status"] == "expired"
     assert n.get(c.db, item["id"])["state"] == n.RESOLVED                      # gone with its booking
     assert not [i for i in n.open_items(c.db) if i["dedupe_key"].startswith("post-failed:")]
-    assert "no carousel slot left in its window" in ui01a._toasts(fake)[-1]     # and the tap is told why
+    assert ui01a._answer_screen(fake, "no carousel slot left in its window")   # the tap's own answer says why
     assert not n.view(c.db).get("item")                                        # back on the list
 
 
@@ -1078,7 +1078,7 @@ def test_a_held_carousel_whose_window_has_passed_no_longer_offers_a_redraw(carou
         assert qf81._carousels(c, "r1")[0]["status"] == "failed" and n.revision(c.db) == writes
     text, buttons = item_page(bot, fake, key)
     assert "Carousel held" in text and "Redraw it once the cause is dealt with" in text
-    assert "Redraw and post next slot" in buttons
+    assert "🔁 Redraw and post next slot" in buttons
     sends = len(fake.sends())
     from src import post_schedule
     ends = post_schedule.carousel_deadline(post_schedule.carousel_reel(c.db, held)[1])
@@ -1214,7 +1214,7 @@ def test_a_credit_hold_that_expires_says_its_reason_whole_or_at_a_word_and_no_re
     c._hold_carousel(held, main.CarouselCreditHold(f"{reason}. {_RESTORE}"))
     key = f"post-failed:{held['id']}"
     text, buttons = item_page(bot, fake, key)
-    assert "Carousel held" in text and "Restore or correct" in text and "Redraw and post next slot" in buttons
+    assert "Carousel held" in text and "Restore or correct" in text and "🔁 Redraw and post next slot" in buttons
     c.contrast = None
     _pass(c, qf81.TUE + timedelta(days=3.5, hours=1))
     assert qf81._carousels(c, "r1")[0]["status"] == "expired"

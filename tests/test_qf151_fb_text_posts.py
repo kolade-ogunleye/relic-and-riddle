@@ -60,7 +60,7 @@ F1_COPY = [  # (sentence, fact ids)
 F2_COPY = [
     [("By one estimate, about 300 people sheltered in the lower gallery during sieges, local legend says.",
       ["fact-4"])],
-    [("The record says otherwise.", []),
+    [("Here is what the record shows.", []),
      ("In the lower gallery, excavators found grain jars and sleeping niches used during sieges.", ["fact-5"]),
      ("The jars sat beside the sleeping niches, close to where people sheltered.", ["fact-5"]),
      ("In 1998, surveyors mapped 40 rooms in that part of the gallery, rooms where people could have sheltered.",
@@ -209,8 +209,8 @@ def test_both_formats_pass_the_rules_as_written():
     ("F2", "is still unknown", "has been cracked", "settled"),
     ("F2", "is still unknown", "is clear: we now know", "settled"),
     ("F2", "is still unknown", "is established", "settled"),
-    ("F2", "The record says otherwise.", "The builders never finished the work.", "not one of the allowed framing"),
-    ("F2", "The record says otherwise.", "It was a hoax.", "not one of the allowed framing"),
+    ("F2", "Here is what the record shows.", "The builders never finished the work.", "not one of the allowed framing"),
+    ("F2", "Here is what the record shows.", "It was a hoax.", "not one of the allowed framing"),
 ])
 def test_a_rule_breaking_draft_is_refused_with_the_reason(code, old, new, found):
     body, trace = _body(F1_COPY if code == "F1" else F2_COPY)
@@ -580,10 +580,9 @@ def test_the_one_framing_line_comes_from_the_approved_list_and_the_question_from
     body2, trace2 = _body(F2_COPY[:1] + [F2_COPY[1] + extra] + F2_COPY[2:])
     assert ft.copy_problems(body, trace, _sel("F2"), SHEET, {}) == []
     assert any("at most 1 framing line" in p for p in ft.copy_problems(body2, trace2, _sel("F2"), SHEET, {}))
-    f1, f2 = ft.FORMATS["F1"], ft.FORMATS["F2"]
-    assert ft.framing_problem("Here is what the record shows.", f1) == ""
-    assert ft.framing_problem("The record says otherwise.", f1)          # F2's line only
-    assert ft.framing_problem("the builders never finished the work.", f2)
+    assert ft.framing_problem("Here is what the record shows.", _sel("F1")) == ""
+    assert ft.framing_problem("The record says otherwise.", _sel("F1"))      # never on F1
+    assert ft.framing_problem("the builders never finished the work.", _sel("F2"))
     sel = _sel("F1")
     assert ft.question_problem("Which surprises you more, the fired clay tiles or the walls that kept dry?", sel) == ""
     assert "name" in ft.question_problem("Did Napoleon really order the tiles sealed?", sel)
@@ -822,3 +821,115 @@ def test_a_text_post_whose_day_was_taken_since_is_not_posted(setup, monkeypatch,
                                                                            facebook_page_id="1")]), False)
     c._post_one_due(post, MONDAY.astimezone(UTC) + timedelta(minutes=1))
     assert ft.get(db, post["id"])["status"] == "expired" and any("one non-Reel feed post" in n for n in c.notices)
+
+
+# ------------------------------------------------------------------ round 3 (lander rulings R2-1..R2-6, bait)
+def test_a_friday_slot_with_no_f2_carries_an_f1_recorded_as_f1(setup, monkeypatch):
+    db = setup
+    run_id, _ = _run(db, reel_day=FRIDAY - timedelta(days=1))
+    _checkers(monkeypatch)
+    monkeypatch.setattr(script_engine, "_structured", Writer(F1_COPY))
+    no_belief = dict(SHEET, facts=[f for f in SHEET["facts"] if f["id"] != "fact-4"])
+    post = ft.make_draft(db, FRIDAY, run_id, sheet=no_belief)
+    assert post["status"] == ft.DRAFT and post["detail"]["format"] == "F1"
+    assert "carries an F1" in post["detail"]["format_note"]
+    text, _ = ft.card(db, post)
+    assert "F1 The Detail" in text and "F2" not in text.split("\n")[0]
+    # real-sheet shape: Hal Saflieni has no belief fact, so its Friday slot is an F1 too
+    hal = _real("hal_saflieni_hypogeum")
+    run = {"run_id": "r", "topic_id": "hal_saflieni_hypogeum", "script_payload": {}}
+    assert ft.select(db, run, hal, ft.FORMATS["F2"]) is None and ft.select(db, run, hal, ft.FORMATS["F1"])
+
+
+def test_a_hedge_must_govern_the_clause_that_states_the_claim():
+    f4 = SHEET["facts"][3]
+    assert not ft.hedged("Much here is unknown, but about 300 people sheltered in the gallery during sieges.", f4)
+    assert not ft.hedged("Estimates vary for many things; about 300 people sheltered in the gallery.", f4)
+    assert ft.hedged("By one estimate, about 300 people sheltered in the gallery, local legend says.", f4)
+    richat = _real("richat_structure_sahara_eye")
+    assert ft.hedged("Field surveys record it at 40 kilometres across, though satellite observations describe it as "
+                     "spanning almost 50 km.", _fact(richat, "fact-2"))
+
+
+def test_one_stray_word_of_the_hedge_is_not_its_hedge_on_any_real_sheet():
+    passed = []
+    for topic_id in REAL:
+        for f in (f for f in _real(topic_id)["facts"] if f.get("disputed")):
+            if ft.DISPUTE_MARKERS.search(f["statement"]):
+                continue   # the statement carries its own dispute
+            for word in sorted(ft.hedge_words(f)):
+                if ft.DISPUTE_MARKERS.search(word):
+                    continue
+                if ft.hedged(f"The {word} matters here, and {f['statement'][0].lower()}{f['statement'][1:]}", f):
+                    passed.append((topic_id, f["id"], word))
+    assert passed == []
+
+
+def test_short_words_of_a_question_are_held_to_the_facts_too():
+    sel = _sel("F1")
+    assert "not in the chosen facts" in ft.question_problem("Did a god die in the clay tiles?", sel)
+    assert "not in the chosen facts" in ft.question_problem("Was the gallery a spy den?", sel)
+    assert ft.question_problem("Which surprises you more, the fired clay tiles or the walls that kept dry?", sel) == ""
+
+
+def test_contrast_framing_only_after_a_refuted_or_revised_lead():
+    facts = {f["id"]: f for f in SHEET["facts"]}
+    legend = _sel("F2")                                                   # "Local legend says ..."
+    assert ft.framing_problem("The record says otherwise.", legend)
+    refuted = ft.Selection(ft.FORMATS["F2"], "r", "t", dict(facts["fact-4"], statement=(
+        "The idea that 300 people sheltered here was disproved by the 1998 survey.")), [facts["fact-6"]])
+    assert ft.framing_problem("The record says otherwise.", refuted) == ""
+    theory = ft.Selection(ft.FORMATS["F2"], "r", "t", dict(facts["fact-4"], statement=(
+        "One theory holds that 300 people sheltered here.")), [facts["fact-6"]])
+    assert ft.framing_problem("The sources tell a different story.", theory)
+    assert "The record says otherwise." not in ft._prompt(legend, "t")
+    assert "The record says otherwise." in ft._prompt(refuted, "t")
+
+
+def test_a_small_count_in_words_before_a_noun_must_be_in_the_facts():
+    body, trace = _body(F1_COPY)
+    bad = body.replace("workers lined", "three workers lined")
+    assert any("three workers" in p for p in ft.copy_problems(bad, None, _sel(), SHEET, {}))
+    one = body.replace("workers lined", "one crew of workers lined")
+    assert not [p for p in ft.copy_problems(one, None, _sel(), SHEET, {}) if "chosen facts" in p]
+    sel = ft.Selection(ft.FORMATS["F1"], "r", "t", dict(SHEET["facts"][1], statement=(
+        "Three workers lined the lower gallery with fired clay tiles in 1412.")), [SHEET["facts"][2]])
+    assert not [p for p in ft.copy_problems(bad, None, sel, SHEET, {}) if "three workers" in p]
+
+
+def test_a_carousel_retry_posted_today_under_an_older_booking_takes_the_day(setup):
+    db = setup
+    run_id, _ = _run(db)
+    db.add_scheduled_post(run_id, "carousel", (MONDAY - timedelta(days=5)).astimezone(UTC).isoformat(), ["c.jpg"],
+                          status="published")
+    db.record_publication("01_topic", run_id, "upload-post:carousel", "published",
+                          {"platforms": ["facebook"], "request_id": "x"})
+    with db._conn() as conn:
+        conn.execute("UPDATE publications SET created_at = ? WHERE channel = 'upload-post:carousel'",
+                     (MONDAY.replace(hour=13).astimezone(UTC).isoformat(),))
+    assert "carousel posted that day" in ft.feed_day_taken(db, MONDAY.date())
+    assert ft.feed_day_taken(db, (MONDAY + timedelta(days=4)).date()) is None
+
+
+def test_the_unknown_card_says_it_did_not_post_with_a_cross(setup, monkeypatch, tmp_path):
+    db = setup
+    post = _booked(db, monkeypatch, tmp_path)
+    db.update_scheduled_post(post["id"], "unknown", detail=post["detail"])
+    _, rows = ft.card(db, ft.get(db, post["id"]))
+    assert "✖ It didn't post" in [b["text"] for row in rows for b in row]
+
+
+@pytest.mark.parametrize("text", ["Thoughts?", "Agree?", "Yes or no?", "The walls stayed dry. Thoughts?",
+                                  "Any thoughts?", "True or false?"])
+def test_a_bare_one_word_engagement_question_is_bait_on_every_platform(text):
+    from src import bait_check
+    for platform in ("facebook", "instagram", "tiktok", "youtube", None):
+        assert [f for f in bait_check.bait_findings(text, platform=platform) if f.kind == bait_check.ASK], platform
+
+
+@pytest.mark.parametrize("text", ["Do you agree with the survey?",
+                                  "Which would you trust more, the legend or the jars?",
+                                  "What were their thoughts on the flood?", "Is it true or false that it held?"])
+def test_a_real_question_is_not_bait(text):
+    from src import bait_check
+    assert bait_check.bait_findings(text, platform="facebook") == []

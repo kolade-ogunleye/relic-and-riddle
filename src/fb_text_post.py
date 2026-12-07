@@ -155,6 +155,17 @@ def feed_day_taken(db: Any, day: date, exclude_id: int | None = None) -> str | N
         if p["kind"] in FEED_KINDS + ("carousel",) and p["id"] != exclude_id and _day(p.get("due_at")) == day:
             what = "carousel" if p["kind"] == "carousel" else "Facebook feed post"
             return f"{db.run_label(p['run_id'])} has a {what} booked or posted that day"
+    # a carousel posted that day under an older booking date (a retry) is that day's post too (round 3, R2-6)
+    with db._conn() as conn:
+        rows = conn.execute("SELECT run_id, created_at, response_payload_json FROM publications WHERE channel = ? "
+                            "AND status = 'published'", ("upload-post:carousel",)).fetchall()
+    for r in rows:
+        try:
+            platforms = json.loads(r["response_payload_json"] or "{}").get("platforms") or ["facebook"]
+        except (ValueError, AttributeError):
+            platforms = ["facebook"]
+        if "facebook" in platforms and _day(r["created_at"]) == day:
+            return f"{db.run_label(r['run_id'])} had a carousel posted that day"
     return None
 
 
@@ -381,7 +392,7 @@ def _fact_lines(sel: Selection) -> str:
 
 def _prompt(sel: Selection, title: str, problems: list[str] | None = None) -> str:
     brief = FORMAT_BRIEFS[sel.format.code].format(lo=sel.format.min_words, hi=sel.format.max_words)
-    lines = "\n".join(f"- {line}" for line in FRAMING_LINES[sel.format.code])
+    lines = "\n".join(f"- {line}" for line in framing_lines(sel))
     out = (f"Subject: {title}\n{brief}\n\n<verified_facts>\n{_fact_lines(sel)}\n</verified_facts>\n\n"
            f"Allowed framing lines (at most one, word for word, or none):\n{lines}")
     if problems:
@@ -478,20 +489,82 @@ def states(sentence: str, fact: dict[str, Any], sel: Selection) -> bool:
     return len(own & _content_words(sentence)) >= 2 or bool(numbers & set(fact_sheet.numbers_in(sentence)))
 
 
+HEDGE_PHRASE = 2   # of the fact's own hedge words, in the governing clause: one stray word is not its hedge
+# Where a sentence's clauses meet. A contrast joiner ("though", "while"...) attaches a hedge to the clause before it;
+# "but" and ";" start a claim of their own, so a hedge before them does not reach past them (round 3, R2-2).
+_CLAUSE_JOIN = re.compile(r"\s*(,|;|:|—|–|\bbut\b|\bthough\b|\balthough\b|\bwhile\b|\bwhereas\b)\s*",
+                          re.IGNORECASE)
+_CONTRAST = ("though", "although", "while", "whereas")
+
+
+def _clauses(sentence: str) -> list[tuple[str, str]]:
+    """[(the joiner before it, "" for the first; the clause)] of a sentence."""
+    parts = _CLAUSE_JOIN.split(sentence)
+    out = [("", parts[0])]
+    for i in range(1, len(parts) - 1, 2):
+        out.append((parts[i].lower(), parts[i + 1]))
+    return [(j, c) for j, c in out if c.strip() or j]
+
+
+def _hedges(clause: str, fact: dict[str, Any]) -> bool:
+    return bool(DISPUTE_MARKERS.search(clause)) or len(hedge_words(fact) & _content_words(clause)) >= HEDGE_PHRASE
+
+
+def _says(clause: str, fact: dict[str, Any]) -> bool:
+    from . import fact_sheet
+    own = _content_words(fact["statement"])
+    numbers = set(fact_sheet.numbers_in(fact["statement"]))
+    return len(own & _content_words(clause)) >= 2 or bool(numbers & set(fact_sheet.numbers_in(clause)))
+
+
 def hedged(sentence: str, fact: dict[str, Any]) -> bool:
-    """Whether `sentence` says the disputed `fact` with its hedge: a word of the fact's own hedge, or a dispute marker
-    (review T2)."""
-    return bool(DISPUTE_MARKERS.search(sentence)) or bool(hedge_words(fact) & _content_words(sentence))
+    """Whether `sentence` says the disputed `fact` with its hedge (review T2, round 3 R2-2): a dispute marker or its
+    own hedge phrase (HEDGE_PHRASE of its hedge words) that governs the clause stating it. A hedge governs its own
+    clause and the comma-joined clauses after it ("By one estimate, X, comprising Y, local legend says"), until a
+    "but", ";", ":" or dash starts a claim of its own; a contrast clause just after a claim ("..., though satellite
+    observations describe ...") governs that claim. So "Much here is unknown, but <the bare claim>" is not hedged. A
+    sentence none of whose clauses says the fact in its words (it cites the fact) is read whole."""
+    clauses = _clauses(sentence)
+    claims = {i for i, (_, c) in enumerate(clauses) if _says(c, fact)}
+    if not claims:
+        return _hedges(sentence, fact)
+    scope = False
+    for i, (joiner, clause) in enumerate(clauses):
+        if joiner not in ("", ",") and joiner not in _CONTRAST:
+            scope = False   # "but", ";", ":" or a dash: a new claim, out of an earlier hedge's reach
+        scope = scope or _hedges(clause, fact)
+        after = i + 1 < len(clauses) and clauses[i + 1][0] in _CONTRAST and _hedges(clauses[i + 1][1], fact)
+        if i in claims and not (scope or after):
+            return False
+    return True
 
 
 # The one framing line a post may carry is chosen from these, word for word (lander ruling 2026-12-06, review T3):
 # free framing text could assert a claim no fact records.
 FRAMING_LINES = {
     "F1": ("Here is what the record shows.", "Here is what the sources show."),
-    "F2": ("Here is what the record shows.", "Here is what the sources show.", "The record says otherwise.",
-           "The sources tell a different story."),
+    "F2": ("Here is what the record shows.", "Here is what the sources show."),
 }
+# Said only after a lead that records a refutation or a revision; after a legend, a theory or speculation it would
+# assert a contradiction the facts do not record (round 3, R2-4).
+CONTRAST_LINES = ("The record says otherwise.", "The sources tell a different story.")
+_REFUTED = re.compile(r"\b(?:refut(?:ed|es|ation)|disprov(?:ed|en|es)?|overturn(?:ed|s|ing)?|debunked|revis(?:ed|ion)"
+                      r"|misidentified|mistaken(?:ly)?|(?:initially|once|originally|formerly|previously|long)\s+"
+                      r"(?:thought|believed|considered|assumed|identified|interpreted))\b", re.IGNORECASE)
+
+
+def framing_lines(sel: Selection) -> tuple[str, ...]:
+    """The framing lines this post may carry: its format's, and the contrast lines after a refuted or revised lead."""
+    lines = FRAMING_LINES[sel.format.code]
+    if sel.format.code == "F2" and _REFUTED.search(str(sel.lead.get("statement") or "")):
+        lines = lines + CONTRAST_LINES
+    return lines
 QUESTION_WORDS = 20
+# Short words a question may use whatever the facts say: grammar, never content.
+SHORT_WORDS = {"a", "an", "the", "of", "to", "in", "on", "at", "by", "for", "or", "and", "is", "was", "are", "it",
+               "its", "you", "do", "did", "does", "be", "as", "so", "if", "we", "us", "our", "who", "how", "why", "can",
+               "has", "had", "not", "no", "any", "all", "than", "then", "too", "out", "up", "off", "via", "per", "one",
+               "own", "way", "yes", "i", "me", "my", "am", "were", "ever", "now", "more", "most", "into", "with"}
 # Words a question may use beyond the chosen facts' own words: how a question is asked, never what it claims.
 QUESTION_FRAME = {"what", "which", "would", "could", "should", "will", "your", "yours", "yourself", "think", "trust",
                   "believe", "matter", "matters", "more", "most", "rather", "choose", "want", "know", "make", "does",
@@ -502,10 +575,9 @@ QUESTION_FRAME = {"what", "which", "would", "could", "should", "will", "your", "
                   "answer", "answers", "explain", "explains", "imagine", "seeing", "people", "anyone", "someone"}
 
 
-def framing_problem(sentence: str, fmt: Format | None = None) -> str:
-    """Why an uncited statement is not an allowed framing line, or "": only FRAMING_LINES' lines, word for word."""
-    lines = FRAMING_LINES[fmt.code if fmt else "F2"]
-    return "" if _norm(sentence) in {_norm(x) for x in lines} else "not one of the allowed framing lines"
+def framing_problem(sentence: str, sel: Selection) -> str:
+    """Why an uncited statement is not an allowed framing line, or "": only framing_lines(sel), word for word."""
+    return "" if _norm(sentence) in {_norm(x) for x in framing_lines(sel)} else "not one of the allowed framing lines"
 
 
 def question_problem(sentence: str, sel: Selection) -> str:
@@ -519,12 +591,20 @@ def question_problem(sentence: str, sel: Selection) -> str:
     tokens = re.findall(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", sentence)
     if any(t[0].isupper() for t in tokens[1:]):
         return "it has a name"
-    allowed = {w for f in sel.facts for w in _content_words(f"{f['statement']} {f.get('hedge') or ''}")}
-    stems = {w[:5] for w in allowed}
-    foreign = sorted(w for w in _content_words(sentence) - allowed - QUESTION_FRAME if w[:5] not in stems)
+    fact_text = " ".join(f"{f['statement']} {f.get('hedge') or ''}" for f in sel.facts)
+    allowed = set(_WORD.findall(fact_text.lower()))
+    stems = {w[:5] for w in allowed if len(w) > 3}
+    mine = set(_WORD.findall(sentence.lower()))   # every word, short ones too ("did a god die", round 3 R2-3)
+    foreign = sorted(w for w in mine - allowed - QUESTION_FRAME - SHORT_WORDS - _STOP
+                     if not (len(w) > 3 and w[:5] in stems))
     return f"its words {', '.join(foreign[:4])} are not in the chosen facts" if foreign else ""
 
 
+_SMALL = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten".split())}
+_SMALL_COUNT = re.compile(r"\b(two|three|four|five|six|seven|eight|nine|ten)\s+([a-z]+)\b", re.IGNORECASE)
+_NOT_NOUNS = {"of", "or", "and", "to", "in", "on", "at", "by", "for", "times", "more", "less", "than", "the", "a",
+              "is", "was", "were", "are", "who", "which", "that", "had", "have", "did", "could", "would", "will",
+              "may", "might", "each", "apart", "together", "ago", "later", "earlier"}
 _CENTURY = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)\s+century\b|\b([a-z]+(?:-[a-z]+)?)\s+century\b", re.IGNORECASE)
 
 
@@ -585,6 +665,12 @@ def copy_problems(body: str, trace: list[dict[str, Any]] | None, sel: Selection,
     for number in (n for n in spelled_numbers(body) if n > 10):   # numbers in words (review T4)
         if not fact_sheet._number_supported(number, supported):
             problems.append(f"{number:g} (in words) is not in the chosen facts")
+    small = supported + [float(n) for n in spelled_numbers(signed_text)]
+    for m in _SMALL_COUNT.finditer(body):   # "three workers": a count, held like a figure (round 3, R2-5)
+        value = float(_SMALL[m[1].lower()])
+        if m[2].lower() not in _NOT_NOUNS and not m[2].lower().endswith("ly") and not any(
+                abs(value - n) < 1e-9 for n in small):
+            problems.append(f"\"{m[0]}\": {value:g} is not in the chosen facts")
     years = [y for y in fact_sheet.numbers_in(signed_text) if 100 <= y <= 2100]
     for century in _centuries(body):
         if century not in _centuries(signed_text) and not any(int((y - 1) // 100) + 1 == century for y in years):
@@ -607,8 +693,8 @@ def copy_problems(body: str, trace: list[dict[str, Any]] | None, sel: Selection,
             problems.append(f"{len(framing)} sentences cite no fact; at most {FRAMING_MAX} framing line may")
         for t in trace:
             ids = set(t.get("fact_ids") or [])
-            if not ids and not t["sentence"].endswith("?") and framing_problem(t["sentence"], fmt):
-                problems.append(f"\"{t['sentence']}\" cites no fact ({framing_problem(t['sentence'], fmt)})")
+            if not ids and not t["sentence"].endswith("?") and framing_problem(t["sentence"], sel):
+                problems.append(f"\"{t['sentence']}\" cites no fact ({framing_problem(t['sentence'], sel)})")
             elif ids - set(chosen):
                 problems.append(f"\"{t['sentence']}\" cites {', '.join(sorted(ids - set(chosen)))}, not a chosen fact")
             for fid in ids & set(chosen):
@@ -726,6 +812,13 @@ def make_draft(db: Any, slot: datetime, run_id: str, sheet: dict[str, Any] | Non
                               "run_id": run_id, "topic_id": run.get("topic_id") or "", "revision": 1,
                               "made_at": datetime.now(UTC).isoformat()}
     sel = select(db, run, sheet, fmt) if run and sheet.get("facts") else None
+    if sel is None and fmt.code == "F2" and run and sheet.get("facts"):
+        # lander ruling (round 3, R2-1): no F2 fits, so the slot takes an F1, recorded and shown as F1 (the A/B data
+        # reads the format the post really has)
+        sel = select(db, run, sheet, FORMATS["F1"])
+        if sel is not None:
+            detail.update(format="F1", format_note=f"{skip_reason(fmt)}, so this {fmt.code} slot carries an F1")
+            fmt = FORMATS["F1"]
     post_id = db.add_scheduled_post(run_id, KIND, detail["slot"], [], status=DRAFT if sel else SKIPPED)
     if sel is None:
         detail["reason"] = skip_reason(fmt) if sheet.get("facts") else "its run's fact sheet cannot be read"
@@ -873,7 +966,7 @@ def card(db: Any, post: dict[str, Any], note: str = "") -> tuple[str, list[list[
         rows.append([button("⏹ Cancel text post", f"cancelask:{pid}")])
     elif status == "unknown":   # its upload never answered: you say whether it is on the Page (review C4)
         lines += ["", "Its upload never answered. Check the Facebook Page, then say whether it is there."]
-        rows.append([button("✅ It posted", f"fbtok:{pid}"), button("🔁 It didn't post", f"fbtno:{pid}")])
+        rows.append([button("✅ It posted", f"fbtok:{pid}"), button("✖ It didn't post", f"fbtno:{pid}")])
     return "\n".join(lines), rows
 
 

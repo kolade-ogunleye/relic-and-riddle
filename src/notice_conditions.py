@@ -144,14 +144,20 @@ def _providers(db) -> list[dict[str, Any]]:
 
 def _queue(db) -> list[dict[str, Any]]:
     from . import control
+    e = html.escape
     out: list[dict[str, Any]] = []
     topics = db.list_all_topics()
     queued = [t for t in topics if t.get("status") == "queued"]
-    if not queued:
-        out.append({"key": PREFIX + "empty-queue", "section": notes.NEEDS, "emoji": "📭", "title": "Topic queue is empty",
-                    "subject": "", "body": "Scheduled runs are skipped until a topic is added.", "count": 1,
-                    "actions": [{"text": "💡 Ideas", "callback_data": "cideas:"}, {"text": "📋 Queue", "callback_data": "qrefresh:"}]})
-    else:
+    unselectable = _selector_refusal(db)   # QF-194: the selector's own answer, never "no queued row" alone
+    if unselectable:
+        out.append({"key": PREFIX + "empty-queue", "section": notes.NEEDS, "emoji": "📭",
+                    "title": "No topic is ready to render", "subject": "",
+                    "body": e(unselectable) + " Scheduled runs are skipped until one is.", "count": 1,
+                    # the button the reason names: Reviews for topics held by a timed-out review (review N2)
+                    "actions": ([{"text": "🎬 Reviews", "callback_data": "creviews:"}] if "timed-out review" in unselectable
+                                else [{"text": "💡 Ideas", "callback_data": "cideas:"}])
+                    + [{"text": "📋 Queue", "callback_data": "qrefresh:"}]})
+    elif queued:
         ready_sets = control.ready_pools(db, queued, wait=0)   # the renderer's tick never waits on photo hashes
         if ready_sets is None:   # still being counted (QF-115): the item stays as it was until they are
             out.append({"key": PREFIX + "photos", "keep": True})
@@ -210,6 +216,20 @@ def _digest(db) -> list[dict[str, Any]]:
                     "subject": "", "body": html.escape(digest.get("label") or ""), "count": 1,
                     "actions": [{"text": "Open digest", "callback_data": "cdigest:"}]})
     return out
+
+
+def _selector_refusal(db) -> str:
+    """Why the topic selector picks nothing now (db.ranked_topics' QueueEmpty reason), or "" when it would pick a
+    topic: a stale in-production topic is selectable although no row is queued, and a queue whose every topic is
+    held is not (QF-194). A failed read claims nothing."""
+    from .db import QueueEmpty
+    try:
+        db.ranked_topics()
+    except QueueEmpty as err:
+        return str(err)
+    except Exception as err:  # noqa: BLE001 - the panel never fails over the selector
+        log.debug("The selector was not read for the panel: %s", err)
+    return ""
 
 
 def unanswered_uploads(db) -> list[dict[str, Any]]:

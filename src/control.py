@@ -929,10 +929,37 @@ def queue_line(queued: int, ready: int | None) -> str:
     return f"📋 Queue: {queued} topics · " + (COUNTING_POOLS if ready is None else f"{ready} with photos ready")
 
 
+DIGEST_DAY = "sun"   # the daemon's weekly digest job (main: CronTrigger day_of_week), at HEARTBEAT_TIME in TIMEZONE
+_DAY_NAMES = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday",
+              "sat": "Saturday", "sun": "Sunday"}
+
+
+def digest_due_words(next_run: Optional[str]) -> str:
+    """When the next weekly digest is made, from the scheduler's own day, time and zone (QF-221: an empty Digest
+    promised Monday for a Sunday job); a process with no scheduler makes none."""
+    if next_run == ON_DEMAND:
+        return "Digests are made by the daemon's weekly schedule; this bot runs on demand, so it makes none."
+    return (f"The next is made on {_DAY_NAMES[DIGEST_DAY]} at {html.escape(config.HEARTBEAT_TIME)} "
+            f"{html.escape(config.TIMEZONE)}.")
+
+
+ON_DEMAND = "on demand"   # next_run of a process with no scheduler (the bot supervisor): runs start only when asked
+
+
+def schedule_state(db: PipelineDatabase, next_run: Optional[str]) -> tuple[str, str]:
+    """(the schedule's line, the next run's words) as they are (QF-221): a paused schedule gives no next run, and a
+    process with no scheduler is "On demand", never "Schedule active" beside "no scheduled runs"."""
+    if next_run == ON_DEMAND:
+        return "▶️ On demand · no schedule in this process", "on demand (Render or /produce)"
+    if is_paused(db):
+        return "⏸ Schedule paused", "none while paused"
+    return "▶️ Schedule active", next_run or "not scheduled"
+
+
 def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Optional[dict] = None) -> str:
     e = html.escape
-    lines = ["📊 <b>Status</b>", f"{'⏸ Schedule paused' if is_paused(db) else '▶️ Schedule active'}", "", "<b>Production</b>",
-             f"• Next run: {e(next_run or 'not scheduled')}"]
+    state, upcoming = schedule_state(db, next_run)
+    lines = ["📊 <b>Status</b>", state, "", "<b>Production</b>", f"• Next run: {e(upcoming)}"]
     try:
         nxt = db.get_next_topic()
         if nxt:
@@ -999,10 +1026,6 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
     return "\n".join(lines)
 
 
-def heartbeat_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Optional[dict] = None) -> str:
-    return "💓 <b>Daily heartbeat</b> — the daemon is running.\n" + status_text(db, next_run, voice_quota)
-
-
 LAST_REVIEW_KEY = "last_review_outcome"
 LAST_REVIEW_HOURS = 12
 
@@ -1018,7 +1041,7 @@ def last_review_outcome(db: PipelineDatabase) -> Optional[str]:
     return f"🧾 <b>Last review</b> · {record['text']}"
 
 
-HISTORY_BLOCKED = {"rejected", "failed", "cancelled"}
+HISTORY_BLOCKED = {"rejected", "failed", "cancelled", "timed_out"}   # timed_out: stopped at its deadline (QF-194)
 HISTORY_APPROVED = {"approved", "simulated", "published"}
 HELD_STATUSES = {"approved", "simulated"}   # History's held group: finished, not posted, its own gate failed (QF-156)
 HISTORY_BUTTON = {"text": "📚 Review history", "callback_data": "chistory:"}
@@ -1038,6 +1061,8 @@ def _run_findings(db: PipelineDatabase, r: Dict[str, Any]) -> List[str]:
     from . import improve
     from .release import release_problems
     out: List[str] = []
+    if r.get("status") == "timed_out" and r.get("error"):   # its deadline is why it stopped, whatever its gate said
+        out.append(clip_words(str(r["error"]), 240))
     fb = improve.operator_feedback(db, r["run_id"]) or {}
     if fb.get("reason") or fb.get("text"):
         # "Other" is the button that asks for your words: your words say it, not the button's name
@@ -1063,6 +1088,51 @@ _RETIRED_NAMES = [("keep", "/photos N keep"), ("unkeep", "/photos N unkeep"), ("
 def failed_heading(db, run_id: str) -> str:
     """A failed run's heading: a dry run is a test (a development test read "Production failed": 2026-10-27)."""
     return "Test run failed" if db.get_setting("run_mode:" + run_id) == "dry_run" else "Production failed"
+
+
+def topic_disposition(db, run_id: str) -> str:
+    """Where a run's topic stands now, read from its committed row (QF-194: a cancelled or failed run said "the
+    topic is back in the queue" while its topic was set aside); "" when the topic cannot be read. "Restore it from
+    Queue" only for a status Queue lists under Can be restored (db.SET_ASIDE_STATUSES)."""
+    from .db import SET_ASIDE_STATUSES
+    run = db.get_run(run_id) or {}
+    try:
+        status = (db.get_topic_by_id(run.get("topic_id") or "") or {}).get("status")
+    except (AttributeError, sqlite3.Error):
+        status = None
+    if not status:
+        return ""
+    if status == "queued":
+        return "The topic is back in the queue."
+    if status == "published":
+        return "The topic stays published."
+    if status == "scheduled":
+        return "The topic is held by its booking: see Posting."
+    if status in ("in_production", "publishing", "publish_unknown", "approved"):
+        return "The topic is held by another run of it."
+    if status in SET_ASIDE_STATUSES:
+        return "The topic is set aside: restore it from Queue."
+    return "Open Queue to see where its topic stands."
+
+
+def disposition_actions(db, run_id: str) -> list[dict[str, str]]:
+    """The button topic_disposition's words name: Posting for a booked topic, Queue for one to restore."""
+    words = topic_disposition(db, run_id)
+    return ([{"text": "🗓️ Posting", "callback_data": "cposts:"}] if "see Posting" in words else
+            [{"text": "📋 Queue", "callback_data": "qrefresh:"}] if "Queue" in words else [])
+
+
+def nothing_posted(db, run_id: str) -> str:
+    """"Nothing was posted." only where the record shows it (QF-194): a run no longer recorded, or one with an upload
+    under way, of unknown outcome or recorded posted, makes no posting claim ("")."""
+    run = db.get_run(run_id) or {}
+    if not run or run.get("status") in ("publishing", "publish_unknown", "published"):
+        return ""
+    try:
+        pubs = db.list_publications(run_id)
+    except (AttributeError, sqlite3.Error):
+        return ""
+    return "" if any(p.get("status") in ("published", "unknown") for p in pubs) else "Nothing was posted."
 
 
 def render_options(db, args: str) -> Tuple[List[str], str]:
@@ -1660,7 +1730,7 @@ def review_history(db: PipelineDatabase, page: int = 0, limit: int = 20) -> Tupl
     lines = [f"📚 <b>Review history</b> · {len(blocked)} blocked" + (f" · {len(held)} held" if held else "")
              + f" · {len(approved)} approved" + (f" · page {page + 1} of {pages}" if pages > 1 else ""),
              "Tap a number for its reasons, its checks and, once posted, its audience."]
-    heads = {"blocked": "⛔ <b>Not posted</b> · rejected by you, stopped by a check, or cancelled",
+    heads = {"blocked": "⛔ <b>Not posted</b> · rejected by you, stopped by a check or its deadline, or cancelled",
              "held": "⛔ <b>Held by the release gate</b> · finished, not posted: its own checks failed",
              "approved": "✅ <b>Approved</b> · passed, with its card checks"}
     from .run_cost import format_run_cost_line, summarize_runs_cost
@@ -1707,7 +1777,19 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
     if cost_line:
         lines.append(cost_line)
     lines.append("")
-    if r.get("status") in HISTORY_BLOCKED:
+    if r.get("status") == "timed_out":
+        # Stopped at its deadline: its saved reason and checkpoint first, never a clean "How it did" (QF-194)
+        from .worker_deadline import kept_line
+        lines += ["<b>Stopped at its deadline</b>",
+                  f"• {e(clip_words(str(r.get('error') or 'no reason recorded'), 240))}",
+                  f"• {e(kept_line(run_id, r))}"]
+        lines += ["", "<b>Card checks</b>"] + _card_check_lines(db, run_id)   # QF-215: every status shows them
+        if remakeable(r):
+            lines += ["", "<b>Re-render</b>: it continues from that checkpoint and comes back to you for review."]
+            return "\n".join(lines), [[{"text": "🔁 Re-render", "callback_data": f"rerender:{db.run_key(run_id)}"}],
+                                      [HOME]]
+        lines += ["", "It can't be made again from here: render the topic again from the queue."]
+    elif r.get("status") in HISTORY_BLOCKED:
         lines.append("<b>Why it was blocked</b>")
         lines += [f"• {e(x)}" for x in _run_findings(db, r)[:8]]
         lines += ["", "<b>Card checks</b>"] + _card_check_lines(db, run_id)   # QF-215: every status shows them
@@ -2223,8 +2305,9 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
         lines += [outcome, ""]
     # One fact a line (the 2026-10-25 overhaul): the schedule, what is being made, the queue, the next slot.
     lines.append("<b>Production</b>")
-    lines.append(f"{'⏸ Schedule <b>paused</b>' if paused else '▶️ Schedule active'}"
-                 + (f" · next run {e(next_run)}" if next_run and not paused else ""))
+    state, _ = schedule_state(db, next_run)   # QF-221: on demand, paused or active, as it is
+    lines.append(state.replace("paused", "<b>paused</b>")
+                 + (f" · next run {e(next_run)}" if next_run and next_run != ON_DEMAND and not paused else ""))
     if active:
         label = "Making" if active.get("worker_state") == "running" else "Last recorded run (worker not active/verified)"
         lines.append(f"⏳ {label}: {e(db.run_label(active['run_id']))} · step {active.get('step', 1)} of {active.get('total_steps', 5)}")
@@ -2236,7 +2319,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     lines.append("🗓 Posting: " + e(next_slot_line(db, booked)))
     lines += ["", "<b>This month</b>", spend_summary(db).replace("💳 This month · ", "💳 ")]
     lines += ["", "<b>Last 7 days</b>", health_line(db).replace("Last 7 days · ", "").replace(" · median", "\n⏱ median")]
-    beat = heartbeat_line(db)
+    beat = heartbeat_line(db, on_demand=next_run == ON_DEMAND)
     if beat:  # the daily heartbeat lives on the panel, not in its own message (operator, 2026-10-25)
         lines.append(beat)
     from .backup_health import dashboard_line
@@ -2373,19 +2456,24 @@ def _recorded_time(value: object) -> datetime | None:
     return when if when.tzinfo else None
 
 
-def heartbeat_line(db: PipelineDatabase) -> Optional[str]:
-    """The daily heartbeat's line on the dashboard, for the day after it beat (it replaced a message that
-    repeated the full status: operator, 2026-10-25)."""
+HEARTBEAT_DUE = timedelta(hours=26)   # the heartbeat beats daily: older than this, the next one is overdue
+
+
+def heartbeat_line(db: PipelineDatabase, on_demand: bool = False) -> Optional[str]:
+    """The daily heartbeat's line on the dashboard (it replaced a message that repeated the full status: operator,
+    2026-10-25). It says when the daemon last beat, never that it is running now (QF-221: a 20-hour-old heartbeat
+    said "daemon running"); an overdue one says so, except in a process with no schedule (`on_demand`)."""
     at = db.get_setting(HEARTBEAT_KEY)
     if at is None:
         return None
     when = _recorded_time(at)
     if when is None or when > datetime.now(UTC):
         return "💓 Heartbeat time unreadable"
-    if datetime.now(UTC) - when > timedelta(hours=26):
-        return None
     from .local_time import show
-    return f"💓 {html.escape(show(at, '%H:%M'))} heartbeat · daemon running"
+    if datetime.now(UTC) - when > HEARTBEAT_DUE:
+        return None if on_demand else (f"⚠️ Last heartbeat {html.escape(show(at, '%a %d %b %H:%M'))}: overdue, "
+                                       "the daemon may not be running")
+    return f"💓 Last heartbeat {html.escape(show(at, '%a %H:%M'))}"
 
 
 def record_heartbeat(db: PipelineDatabase) -> None:
@@ -2452,7 +2540,8 @@ def startup_dashboard_card(db: PipelineDatabase, mode: str = "bot", time_str: Op
     """Keep the dashboard heading, with startup state in its body."""
     started = (f"{STARTED_MARKS[0]}: daily run at {html.escape(time_str or '09:00')} {html.escape(timezone_str or 'UTC')}"
                if mode == "daemon" else f"{STARTED_MARKS[1]} (commands and reviews; no scheduled runs)")
-    text, buttons = dashboard_text_and_buttons(db, None, assets_dir=assets_dir)
+    # QF-221: the bot alone has no scheduler, so its card says "On demand", never "Schedule active"
+    text, buttons = dashboard_text_and_buttons(db, None if mode == "daemon" else ON_DEMAND, assets_dir=assets_dir)
     heading, _, body = text.partition("\n\n")
     return heading + "\n\n" + started + "\n\n" + body, buttons
 
@@ -2733,8 +2822,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         topics = db.list_all_topics()
         queued = [t for t in topics if t.get("status") == "queued"]
         stale = stale_topics(db)
-        requeueable = [t for t in topics if t.get("status") in ("rejected", "failed", "published", "archived", "cancelled")
-                       or t["id"] in stale]
+        from .db import RESTORABLE_STATUSES   # one list with the empty-queue reason's count (QF-194 round 2)
+        requeueable = [t for t in topics if t.get("status") in RESTORABLE_STATUSES or t["id"] in stale]
         next_t = None
         try:
             next_t = db.get_next_topic()
@@ -3709,7 +3798,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             record, reason = _digest_record(db)
             from . import improve
             return (record["text"] if record else "📰 <b>Weekly digest</b>\n"
-                    + (reason or "No digest recorded in the last 7 days.")), improve.safety_buttons(db) + [[HOME]]
+                    + (reason or "No digest recorded in the last 7 days.") + " " + digest_due_words(next_run())
+                    ), improve.safety_buttons(db) + [[HOME]]
         if command in ("history", "chistory"):  # typed /reviews history opens Review history
             _service_seen(db)   # UI-01g: "Back online" asked for this look
             text, buttons = review_history(db, int(args) if args.strip().isdigit() else 0)

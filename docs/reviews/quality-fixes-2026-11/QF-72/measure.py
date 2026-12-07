@@ -129,14 +129,14 @@ def fixture(config, base):
         receipt_path = config.BACKUP_STATUS_FILE
         receipt = json.loads(receipt_path.read_text(encoding="utf-8")) if receipt_path.exists() else None
         heartbeat = {}
-        from src.control import heartbeat_text
+        from src.control import status_text   # heartbeat_text was removed (QF-221); same Recovery line
         from src.db import PipelineDatabase
         db = PipelineDatabase(base / "status.db")
         for label, hours in (("fresh", 0), ("27h", 27)):
             if receipt:
                 aged = dict(receipt, snapshot_at=(datetime.now(UTC) - timedelta(hours=hours)).isoformat())
                 receipt_path.write_text(json.dumps(aged), encoding="utf-8")
-            text = heartbeat_text(db, None)
+            text = status_text(db, None)
             heartbeat[label] = {"backup_stale": "backup stale" in text, "has_line": "Last snapshot" in text,
                                 "drill_age_shown": "last drill" in text}
         return {"cycle_upload_state": results[0]["state"] if results else None, "cycle_seconds": seconds,

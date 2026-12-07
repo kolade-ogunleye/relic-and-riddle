@@ -35,6 +35,14 @@ def serialized(method):
     return call
 
 
+class TopicSwitch(ValueError):
+    """Upload was opened for another topic while an upload is open: `state` is the open one, `topic` the new one."""
+
+    def __init__(self, state, topic):
+        super().__init__(f"An upload for {state.get('title')} is open")
+        self.state, self.topic = state, topic
+
+
 class ImageUpload:
     def __init__(self, db, root, assets):
         self.db, self.root, self.assets = db, Path(root), Path(assets)
@@ -56,20 +64,55 @@ class ImageUpload:
 
     @serialized
     def begin(self, chat, user, ref, message_id):
+        """Opens (or resumes) the upload for the topic `ref`. An upload open for another topic is never resumed in
+        its place: TopicSwitch carries both, so the operator chooses (QF-218: Upload on B staged B's photo in A)."""
         state = self.load(chat, user)
+        topic = topic_for(self.db, ref)
+        if state and state.get("topic") != topic["id"]:
+            state["choosing"] = topic["id"]   # until you choose, nothing is staged or answered into it
+            self.save(chat, user, state)
+            raise TopicSwitch(state, topic)
         if state:
+            state.pop("choosing", None)   # resumed: it takes files and answers again
             state["message_id"] = message_id
         else:
-            topic = topic_for(self.db, ref)
-            state = {"chat": chat, "user": user, "id": uuid4().hex, "topic": topic["id"], "title": topic["title"], "stage": "file", "message_id": message_id, "rights": {}}
+            state = self._new(chat, user, topic, message_id)
         self.save(chat, user, state)
         return state
+
+    def _new(self, chat, user, topic, message_id):
+        return {"chat": chat, "user": user, "id": uuid4().hex, "topic": topic["id"], "title": topic["title"],
+                "stage": "file", "message_id": message_id, "rights": {}}
+
+    @serialized
+    def switch(self, chat, user, expected_prefix, ref, message_id):
+        """Start the upload for `ref` in place of the open one whose id starts with `expected_prefix`: that one is
+        cancelled (its staged file removed); a replayed or older Start tap leaves an upload already for `ref` as it
+        is, and refuses any other (QF-218)."""
+        state = self.load(chat, user)
+        topic = topic_for(self.db, ref)
+        if state and state.get("topic") == topic["id"]:
+            state["message_id"] = message_id
+        elif not state or not state["id"].startswith(expected_prefix):
+            # no upload open (B was cancelled or completed since), or another one: a replayed tap does nothing
+            raise ValueError("This upload button is stale; use the current prompt")
+        else:
+            (self.root / (state["id"] + ".image")).unlink(missing_ok=True)
+            state = self._new(chat, user, topic, message_id)
+        self.save(chat, user, state)
+        return state
+
+    def _unchosen(self, state):
+        """An upload waiting for Resume or Start new (QF-218) takes no file and no answer: the choice again."""
+        if state and state.get("choosing"):
+            raise TopicSwitch(state, topic_for(self.db, state["choosing"], check_producing=False))
 
     @serialized
     def file(self, chat, user, content, expected_id):
         state = self.load(chat, user)
         if not state or state["id"] != expected_id or state["stage"] != "file":
             return None  # A late download cannot resurrect a cancelled upload.
+        self._unchosen(state)
         if len(content) > MAX_BYTES:
             raise ValueError("Image exceeds 20 MiB")
         from PIL import Image
@@ -88,6 +131,7 @@ class ImageUpload:
         state = self.load(chat, user)
         if not state or state["id"] != expected_id or state["stage"] != "source":
             raise ValueError("This upload button is stale; use the current prompt")
+        self._unchosen(state)
         state["rights"]["source"] = "Own work (photographed by the operator)"
         state["rights"]["own_work"] = True
         state["stage"] = "licence"
@@ -99,6 +143,7 @@ class ImageUpload:
         state = self.load(chat, user)
         if not state:
             raise ValueError("No upload is active; open /photos")
+        self._unchosen(state)
         if (expected_id and state["id"] != expected_id) or (expected_stage and state["stage"] != expected_stage):
             raise ValueError("This upload button is stale; use the current prompt")
         stage, value = state["stage"], value.strip()

@@ -670,7 +670,8 @@ def _passes(coord, clock, start, hours, every=30, at=None):
 
 def _wrong_reason(text):
     return any(words in text for words in ("waited over 7 days", "cancelled with the failed slot",
-                                           "Book Stories and carousel again", "after its Reel", "first carousel slot 48 h"))
+                                           "Book Stories and carousel again", "Rebook missing posts", "after its Reel",
+                                           "first carousel slot 48 h"))
 
 
 @pytest.mark.parametrize("carousel_week", [5], indirect=True)

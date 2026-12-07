@@ -72,7 +72,8 @@ def test_move_and_cancel_act_on_the_booking_and_its_followers(db, tmp_path):
     posts = {p["kind"]: p for p in db.list_scheduled_posts(("pending",), run_id=run_id)}
     moved = datetime.fromisoformat(posts["reel"]["due_at"])
     assert moved > slot and datetime.fromisoformat(posts["story"]["due_at"]) == moved + timedelta(minutes=45)
-    assert "post candidate again" in c.cancel_post(reel)
+    # QF-195: this fixture run has no master on disk, so Post for real would refuse it: no promise of a candidate
+    assert "not offered for posting: This run has no video to post" in c.cancel_post(reel)
     assert db.list_scheduled_posts(("pending", "waiting"), run_id=run_id) == []
     assert db.get_run(run_id)["status"] == "simulated" and not db.get_setting(main.PROMOTED_PREFIX + run_id)
     assert c.cancel_post(reel) == "⏹ That booking is no longer pending."

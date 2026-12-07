@@ -73,7 +73,7 @@ def test_a_cancelled_booking_says_why_and_what_can_be_done(db):
     assert "book it again" not in text
     db.update_run("run_c", "published")
     text, _ = posting_episode(db, "run_c")
-    assert "its Reel has posted since: tap 📱 Book Stories and carousel again below" in text
+    assert "its Reel has posted since: tap 📱 Rebook missing posts below" in text
     db.update_scheduled_post(story, "cancelled", detail={"reason": "cancelled by the operator"})
     assert "cancelled: you cancelled it" in posting_panel(db)[0]
 

@@ -255,14 +255,15 @@ def is_tentative(fact: dict[str, Any]) -> bool:
     return ft.is_contested(fact) or bool(_TENTATIVE.search(str(fact.get("statement") or "")))
 
 
-SUBJECT_SYSTEM = """You check one photograph for a fact-checked history page before a fact is drawn on it. First name
-the fact's own subject in a few words ("subject"): the specific thing the fact is about, not the topic or site in
-general (for "brine was harvested at the surface until the 13th century" it is "surface brine harvesting", not "the
-salt mine"). Then say whether the photograph VISIBLY shows that subject: the place, structure, object, document
+SUBJECT_SYSTEM = """You check one photograph for a fact-checked history page before a fact is drawn on it. First
+name the fact's own subject in a few words ("subject"): the specific thing the fact is about, not the topic or site
+in general (for "brine was harvested at the surface until the 13th century" it is "surface brine harvesting", not
+"the salt mine"). Then say whether the photograph VISIBLY shows that subject: the place, structure, object, document
 or people the fact is about. "yes" only when that subject is in the pixels and can be identified as it; "no" when
-the photograph shows something else (another part of the site, a different object, a general view where the
-subject cannot be made out); "uncertain" when its identity cannot be established from the pixels and the caption. The caption tells you what the
-archive says the photo is; judge what you see. Be strict: a wrong picture is worse than no card."""
+the photograph shows something else (another part of the site, a different object, a general view where the subject
+cannot be made out); "uncertain" when its identity cannot be established from the pixels and the caption. The
+caption tells you what the archive says the photo is; judge what you see. Be strict: a wrong picture is worse than
+no card."""
 
 
 def confirm_subject(photo: dict[str, Any], fact: dict[str, Any]) -> tuple[bool, str]:

@@ -41,6 +41,9 @@ ATTEMPT_SETTING = "publishing_check_attempt"   # when the last automatic re-chec
 RECHECK_MINUTES = 15       # an automatic re-check starts at most this often; a temporary error is checked again then
 RECHECK_POLL_MINUTES = 3   # how often the daemon and the bot-only process ask whether one is due
 REPEATS = 2                # a temporary error is a problem from the second check in a row that hits it
+RETRY_AFTER_MAX = 10       # a 429's Retry-After this long or shorter is waited before the one retry; longer: no retry
+SHAPE_ERRORS = (AttributeError, TypeError, KeyError)   # an answer of another shape: a real check error, said at once
+_sleep = time.sleep
 EVENT_KEY = "accounts"     # the nightly check's own Needs-you item (main._improvement_cycle): closed by a clean check
 _in_flight = threading.Lock()
 
@@ -51,6 +54,17 @@ def _transient(exc: BaseException) -> bool:
         return True
     status = getattr(getattr(exc, "response", None), "status_code", None)
     return isinstance(exc, requests.HTTPError) and isinstance(status, int) and (status == 429 or status >= 500)
+
+
+def _retry_after(response) -> dict[str, Any]:
+    """A 429's Retry-After (seconds), for _ask: {"retry_after": seconds}, or {} when the answer is not a 429."""
+    if getattr(response, "status_code", None) != 429:
+        return {}
+    try:
+        value = float((getattr(response, "headers", None) or {}).get("Retry-After"))
+    except (TypeError, ValueError):
+        value = float(RETRY_AFTER_MAX + 1)   # a 429 without a usable wait: no immediate retry
+    return {"retry_after": max(0.0, value)}
 
 
 def _upload_post() -> Dict[str, Any]:
@@ -78,7 +92,9 @@ def _upload_post() -> Dict[str, Any]:
     except (requests.RequestException, ValueError) as e:
         out["error"] = type(e).__name__
         if _transient(e):
-            out["transient"] = True
+            out.update(transient=True, **_retry_after(getattr(e, "response", None)))
+    except SHAPE_ERRORS as e:   # S1: a changed answer shape is a check that cannot complete: said at once
+        out["error"] = f"unexpected answer: {type(e).__name__}"
     return out
 
 
@@ -90,7 +106,8 @@ def _meta() -> Dict[str, Any]:
                          params={"fields": "username", "access_token": config.META_ACCESS_TOKEN}, timeout=30)
         status = getattr(r, "status_code", None)
         if isinstance(status, int) and (status == 429 or status >= 500):   # Meta's outage, no verdict on the token
-            return {"configured": True, "valid": None, "error": f"HTTP {status}", "transient": True}
+            return {"configured": True, "valid": None, "error": f"HTTP {status}", "transient": True,
+                    **_retry_after(r)}
         body = r.json()
         if r.ok and body.get("username"):
             return {"configured": True, "valid": True}
@@ -98,6 +115,8 @@ def _meta() -> Dict[str, Any]:
     except (requests.RequestException, ValueError) as e:
         return {"configured": True, "valid": None, "error": type(e).__name__,
                 **({"transient": True} if _transient(e) else {})}
+    except SHAPE_ERRORS as e:   # S1: a changed answer shape is a check that cannot complete: said at once
+        return {"configured": True, "valid": None, "error": f"unexpected answer: {type(e).__name__}"}
 
 
 def _waiting(result: dict[str, Any], name: str) -> bool:
@@ -113,10 +132,9 @@ def problems(result: Dict[str, Any]) -> List[str]:
     out = []
     up, meta = result.get("upload_post") or {}, result.get("meta") or {}
     if up.get("configured"):
-        if up.get("error"):
-            if not _waiting(result, "upload_post"):
-                out.append(f"Upload-Post could not be checked ({up['error']}).")
-        else:
+        if up.get("error") and not _waiting(result, "upload_post"):
+            out.append(f"Upload-Post could not be checked ({up['error']}).")
+        if "connected" in up and (not up.get("error") or up.get("transient")):   # read now, or carried (D2)
             missing = [p for p in NEEDED if p not in up.get("connected", [])]
             if missing:
                 out.append(f"Upload-Post profile has no {' or '.join(missing)} account connected: connect it in the Upload-Post dashboard.")
@@ -124,7 +142,7 @@ def problems(result: Dict[str, Any]) -> List[str]:
                 out.append(f"Upload-Post needs you to re-authenticate: {', '.join(up['reauth'])}.")
             if "facebook" in up.get("connected", []) and not up.get("facebook_page_configured"):
                 out.append("UPLOAD_POST_FACEBOOK_PAGE_ID is not set (Facebook posts and analytics need the Page ID).")
-    if meta.get("configured") and meta.get("valid") is None and not _waiting(result, "meta"):
+    if meta.get("configured") and (meta.get("valid") is None or meta.get("transient")) and not _waiting(result, "meta"):
         out.append("Meta account verification is unknown; retry Check accounts before publishing.")
     if meta.get("configured") and meta.get("valid") is False:
         out.append("META_ACCESS_TOKEN is rejected by Meta: generate a new one (with instagram_manage_insights for audience data).")
@@ -134,28 +152,65 @@ def problems(result: Dict[str, Any]) -> List[str]:
 
 
 def _ask(probe: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-    """One service's answer; a temporary error is asked again once, at once."""
+    """One service's answer; a temporary error is asked again once, at once (a 429 after its Retry-After when that
+    is at most RETRY_AFTER_MAX seconds, else not again now: the next check asks)."""
     answer = probe()
-    return probe() if answer.get("transient") else answer
+    if not answer.get("transient"):
+        return answer
+    wait = answer.get("retry_after")
+    if wait is not None:
+        if wait > RETRY_AFTER_MAX:
+            return answer
+        _sleep(wait)
+    return probe()
+
+
+FINDINGS = {"upload_post": ("connected", "reauth", "facebook_pages", "facebook_page_configured"), "meta": ("valid",)}
+
+
+def _carried(name: str, answer: dict[str, Any], prior: dict[str, Any]) -> dict[str, Any]:
+    """D2: a service's temporary error keeps what its last reading found (an open re-auth, a rejected token): a
+    timeout is not the event that answers a finding. Only a reading of the service itself replaces it."""
+    if not answer.get("transient"):
+        return answer
+    before = prior.get(name) or {}
+    kept = {k: before[k] for k in FINDINGS[name] if k in before}
+    if name == "meta" and kept.get("valid") is not False:
+        kept.pop("valid", None)   # only a rejected token is a finding to keep; "valid" stays unknown otherwise
+    return {**answer, **kept}
 
 
 def check(db, force: bool = False) -> Dict[str, Any]:
     prior = cached(db)
     if prior and not prior.get("stale") and not force:
         return prior
-    result = {"configuration": configuration_fingerprint(), "schema_version": SCHEMA_VERSION,
-              "checked_at": datetime.now(timezone.utc).isoformat(),
+    now = datetime.now(timezone.utc).isoformat()
+    result = {"configuration": configuration_fingerprint(), "schema_version": SCHEMA_VERSION, "checked_at": now,
               "upload_post": _ask(_upload_post), "meta": _ask(_meta)}
+    same = bool(prior) and prior.get("configuration") == result["configuration"]
+    if same:   # D2: a temporary error keeps the service's last findings
+        result.update({name: _carried(name, result[name], prior) for name in FINDINGS})
     # a temporary error counts the checks in a row that met it (the same configuration's): the second is a problem
-    before = (prior.get("transient") or {}) if prior and prior.get("configuration") == result["configuration"] else {}
+    before = (prior.get("transient") or {}) if same else {}
     result["transient"] = {name: int(before.get(name) or 0) + 1 for name in ("upload_post", "meta")
                            if result[name].get("transient")}
+    # S1: when a check last reached every configured service; a result older than STALLED_HOURS from it is a problem
+    result["reached_at"] = now if not result["transient"] else (
+        (prior.get("reached_at") or prior.get("checked_at")) if same else now)
     result["problems"] = problems(result)
     db.set_setting(SETTING, json.dumps(result))
-    if not result["problems"]:   # P-03: a clean check answers the nightly check's own "Publishing accounts" item
+    if not result["problems"] and not result["transient"]:
+        # P-03, D2: only a check that reached every service and found nothing answers the nightly check's own item
         from . import notifications
         notifications.resolve(db, EVENT_KEY)
     return result
+
+
+def forced_check(db) -> dict[str, Any]:
+    """A forced check (the start's, the 04:00 one), one at a time with the automatic re-check (N3): the two never
+    read the same prior result at once, so a temporary error's count is never lost."""
+    with _in_flight:
+        return check(db, force=True)
 
 
 def _claim(db, now: float) -> bool:
@@ -223,9 +278,33 @@ def cached(db) -> Dict[str, Any]:
         # P-04: an old result is checked again (refresh_if_due), never said as a problem; its findings stand meanwhile
         result["due"] = result["stale"] or bool(result.get("transient") and age >= timedelta(minutes=RECHECK_MINUTES))
         result["problems"] = problems(result)
+        stalled = _stalled(result)
+        if stalled:
+            result["problems"].insert(0, stalled)
         return result
     except (ValueError, TypeError, KeyError, AttributeError):
         return {}
+
+
+STALLED_HOURS = 2 * CHECK_HOURS   # S1: no check has reached the services this long: the automatic check is failing
+
+
+def _stalled(result: dict[str, Any]) -> str:
+    """S1: the problem when no check has reached every service for STALLED_HOURS (a check that raises every time
+    writes nothing, and a temporary error keeps the last findings): "" while one has."""
+    reached = result.get("reached_at") or result.get("checked_at")
+    try:
+        when = datetime.fromisoformat(str(reached))
+    except (TypeError, ValueError):
+        return ""
+    if datetime.now(UTC) - when <= timedelta(hours=STALLED_HOURS):
+        return ""
+    try:
+        from .local_time import show
+        said = show(reached, "%d %b %H:%M %Z")
+    except Exception:  # noqa: BLE001 - the time as stored still says when
+        said = str(reached)
+    return f"The account check has not completed since {said}: the automatic check is failing."
 
 
 def status_line(db) -> str:

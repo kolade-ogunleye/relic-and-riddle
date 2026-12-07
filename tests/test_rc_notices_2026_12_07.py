@@ -71,9 +71,13 @@ class FakeHTTP:
         answer = queue.pop(0) if len(queue) > 1 else queue[0]
         if isinstance(answer, BaseException):
             raise answer
+        if isinstance(answer, list):   # an answer of another shape (S1)
+            return SimpleNamespace(status_code=200, ok=True, headers={}, json=lambda: answer,
+                                   raise_for_status=lambda: None)
         status = int(answer.get("_status", 200))
-        body = {k: v for k, v in answer.items() if k != "_status"}
-        response = SimpleNamespace(status_code=status, ok=status < 400, json=lambda: body)
+        body = {k: v for k, v in answer.items() if k not in ("_status", "_headers")}
+        response = SimpleNamespace(status_code=status, ok=status < 400, json=lambda: body,
+                                   headers=answer.get("_headers") or {})
 
         def raise_for_status():
             if status >= 400:
@@ -102,7 +106,7 @@ def stored(db):
 
 def age_result(db, hours):
     result = stored(db)
-    result["checked_at"] = (datetime.now(UTC) - timedelta(hours=hours)).isoformat()
+    result["checked_at"] = result["reached_at"] = (datetime.now(UTC) - timedelta(hours=hours)).isoformat()
     db.set_setting(accounts.SETTING, json.dumps(result))
 
 
@@ -358,8 +362,12 @@ def test_p03_a_topics_not_started_item_closes_once_its_photo_set_is_ready(db, mo
     assert open_item(db, "not-ready:02_topic") is None
 
 
-def test_p03_no_topic_ready_and_skipped_run_items_close_once_a_topic_can_be_picked(db, monkeypatch):
+def test_p03_no_topic_ready_and_skipped_run_items_close_once_a_topic_can_be_picked(db, monkeypatch, tmp_path):
+    from src import asset_pipeline
     co, bot, _ = coordinator(db, monkeypatch)
+    monkeypatch.setattr(control, "ASSETS_DIR", tmp_path / "assets")
+    monkeypatch.setattr(control, "_READY_CACHE", {})
+    monkeypatch.setattr(asset_pipeline, "pool_ready", lambda tid, assets_dir=None, beats=None: True)
     with db._conn() as conn:
         conn.execute("UPDATE topics SET status = 'published'")
     main.say_queue_empty(bot, {"detail": "Every queued topic has been published."})
@@ -368,7 +376,7 @@ def test_p03_no_topic_ready_and_skipped_run_items_close_once_a_topic_can_be_pick
     assert open_item(db, "queue-empty") and open_item(db, "run-skipped")   # control: nothing can be picked
     with db._conn() as conn:
         conn.execute("UPDATE topics SET status = 'queued' WHERE id = '01_topic'")
-    notice_conditions.sync(db)
+    _settle(db)                                                      # its photo set is ready (round 2: D1)
     assert open_item(db, "queue-empty") is None and open_item(db, "run-skipped") is None
 
 
@@ -513,3 +521,202 @@ def fb_setup(db, monkeypatch):
     monkeypatch.setattr(config, "CAROUSEL_DAYS", ["tue", "wed", "thu"])
     monkeypatch.setattr("src.fact_sheet.load", lambda topic_id, max_age_days=0: json.loads(json.dumps(fbt.SHEET)))
     return db
+
+
+# ------------------------------------------------------------------------------------------------ round 2 (review)
+REAUTH = {"success": True, "profile": {"social_accounts": {
+    "instagram": {"username": "ig", "reauth_required": True}, "facebook": {"username": "fb"}},
+    "facebook_page_id": "page"}}
+
+
+def _settle(db):
+    """Two renderer syncs with the background photo-set count between them (control.ready_pools, wait=0)."""
+    notice_conditions.sync(db)
+    deadline = time.monotonic() + 20
+    while control.counting() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    notice_conditions.sync(db)
+
+
+def test_r2_d1_no_topic_ready_stays_while_no_queued_topic_has_a_ready_photo_set(db, monkeypatch, tmp_path):
+    """Production's variant: topics are queued but none has a ready pool, so the daily run found nothing to render.
+    The item stays until one set is ready (it closed in the same render that showed it)."""
+    from src import asset_pipeline
+    co, bot, _ = coordinator(db, monkeypatch)
+    monkeypatch.setattr(control, "ASSETS_DIR", tmp_path / "assets")
+    monkeypatch.setattr(control, "_READY_CACHE", {})
+    ready = set()
+    monkeypatch.setattr(asset_pipeline, "pool_ready", lambda tid, assets_dir=None, beats=None: tid in ready)
+    main.say_queue_empty(bot, {"detail": "No queued topic has an approved photo pool; see `python main.py assets "
+                                         "review`."})
+    _settle(db)
+    assert open_item(db, "queue-empty") is not None and db.ranked_topics()   # queued, none ready: it stays
+    ready.add("02_topic")
+    control._READY_CACHE.clear()
+    _settle(db)
+    assert open_item(db, "queue-empty") is None
+
+
+def test_r2_d2_a_timeout_never_erases_an_open_reauth(db, publishers, monkeypatch):
+    """04:00 finds a re-auth; at 16:00 Upload-Post times out twice in a row. The finding and the nightly item stay;
+    only a check that reads the service again (and finds it clean) answers them."""
+    co, bot, _ = coordinator(db, monkeypatch)
+    publishers.answers["users"] = [REAUTH]
+    accounts.check(db, force=True)
+    bot.notify("⚠️ <b>Publishing accounts</b>\n• Upload-Post needs you to re-authenticate: instagram.",
+               group="needs", key="accounts")
+    notice_conditions.sync(db)
+    assert "re-authenticate: instagram" in open_item(db, "cond:accounts")["body"]
+    publishers.answers["users"] = [requests.Timeout("read timed out")]
+    for streak in (1, 2):
+        result = accounts.check(db, force=True)
+        assert "Upload-Post needs you to re-authenticate: instagram." in result["problems"]
+        assert result["transient"] == {"upload_post": streak}
+        notice_conditions.sync(db)
+        assert "re-authenticate: instagram" in open_item(db, "cond:accounts")["body"]
+        assert open_item(db, "accounts") is not None
+    publishers.answers["users"] = [{"success": True, "profile": {"social_accounts": {
+        "instagram": {"username": "ig"}, "facebook": {"username": "fb"}}, "facebook_page_id": "page"}}]
+    assert accounts.check(db, force=True)["problems"] == []
+    notice_conditions.sync(db)
+    assert open_item(db, "cond:accounts") is None and open_item(db, "accounts") is None
+
+
+def test_r2_d2_a_timeout_after_a_clean_check_does_not_answer_the_nightly_item(db, publishers, monkeypatch):
+    co, bot, _ = coordinator(db, monkeypatch)
+    bot.notify("⚠️ <b>Publishing accounts</b>\n• something", group="needs", key="accounts")
+    publishers.answers["meta"] = [requests.ConnectionError("reset")]
+    assert accounts.check(db, force=True)["problems"] == []          # first temporary error: no alarm
+    assert open_item(db, "accounts") is not None                     # ... and no claim that all is well
+
+
+def test_r2_s1_an_answer_of_another_shape_alarms_at_once(db, publishers):
+    publishers.answers["pages"] = [[{"id": "page"}]]                 # a list where an object was
+    result = accounts.check(db, force=True)
+    assert "Upload-Post could not be checked (unexpected answer: AttributeError)." in result["problems"]
+    assert publishers.asked.count("pages") == 1                      # not a temporary error: no retry
+    notice_conditions.sync(db)
+    assert "unexpected answer" in open_item(db, "cond:accounts")["body"]
+
+
+def test_r2_s1_no_completed_check_for_two_check_periods_alarms(db, publishers, monkeypatch):
+    """A check that raises every time writes nothing: once no check has completed for 2 x CHECK_HOURS, it says so."""
+    accounts.check(db, force=True)
+    age_result(db, accounts.CHECK_HOURS + 1)
+    assert accounts.cached(db)["problems"] == []                     # old: checked again, no alarm yet
+    age_result(db, 2 * accounts.CHECK_HOURS + 1)
+    [said] = accounts.cached(db)["problems"]
+    assert said.startswith("The account check has not completed since ") and "automatic check is failing" in said
+    monkeypatch.setattr(accounts, "_upload_post", lambda: 1 / 0)    # every automatic check raises
+    db.set_setting(accounts.ATTEMPT_SETTING, "0")
+    assert main.recheck_accounts(db) is True
+    notice_conditions.sync(db)
+    assert "has not completed since" in open_item(db, "cond:accounts")["body"]
+
+
+def test_r2_s1_temporary_errors_for_two_check_periods_alarm_as_not_completed(db, publishers):
+    accounts.check(db, force=True)
+    result = stored(db)
+    result["reached_at"] = (datetime.now(UTC) - timedelta(hours=2 * accounts.CHECK_HOURS + 1)).isoformat()
+    db.set_setting(accounts.SETTING, json.dumps(result))
+    publishers.answers["meta"] = [requests.Timeout("t")]
+    accounts.check(db, force=True)                                   # a temporary error: it did not reach Meta
+    assert any("has not completed since" in p for p in accounts.cached(db)["problems"])
+
+
+def _preflight_co(db, monkeypatch):
+    co, bot, _ = coordinator(db, monkeypatch)
+    verdict = {"all_passed": False, "details": {"services": {"passed": False, "required": True, "msg": "HTTP 401"}}}
+    co.health_checker = SimpleNamespace(voice_fallback=None, run_all=lambda **kw: verdict)
+
+    def stop():
+        raise _Started()
+    co.lifecycle_manager = SimpleNamespace(purge_intermediate_assets=stop)
+    for name in ("warn_missing_geo_files", "warn_missing_raqm", "warn_shipped_changes"):
+        monkeypatch.setattr(main, name, lambda *a, **k: [])
+    monkeypatch.setattr(main, "ping_healthcheck", lambda *a: None)
+
+    def run(passing, **mode):
+        verdict["all_passed"] = passing
+        with pytest.raises(_Started if passing else main.PreflightRefused):
+            RUN_CYCLE(co, **mode)
+    return run
+
+
+LIVE, DRY = {"require_live": True, "dry_run": False}, {"require_live": False, "dry_run": True}
+
+
+def test_r2_s2_a_dry_pass_never_answers_a_live_preflight_failure(db, monkeypatch):
+    run = _preflight_co(db, monkeypatch)
+    run(False, **LIVE)                                               # the daemon's worker: live
+    run(True, **DRY)                                                 # `main.py test`: dry
+    assert open_item(db, "preflight") is not None
+    run(False, **DRY)                                                # a dry failure meanwhile keeps it live
+    run(True, **DRY)
+    assert open_item(db, "preflight") is not None
+    run(True, **LIVE)
+    assert open_item(db, "preflight") is None
+
+
+def test_r2_s2_a_dry_pass_answers_a_dry_failure(db, monkeypatch):
+    """Dev: every run is dry, and its item came from a dry pre-flight: the next dry pass closes it."""
+    run = _preflight_co(db, monkeypatch)
+    run(False, **DRY)
+    assert open_item(db, "preflight") is not None
+    run(True, **DRY)
+    assert open_item(db, "preflight") is None
+
+
+def test_r2_s3_booked_later_closes_once_the_reel_booking_settles(db, monkeypatch):
+    """missed:<run> ("approved too late for its slot, so it is booked for …") from the booking (main.py
+    _book_reel): it stays while the Reel is booked and closes once it posts, is cancelled or expires."""
+    co, bot, _ = coordinator(db, monkeypatch)
+    db.create_run("r_late", "01_topic")
+    pid = db.add_scheduled_post("r_late", "reel", datetime.now(UTC).isoformat(), [])
+    co._alert("⏰ <b>Missed its first slot</b> (Mon 09:00): Topic 1 was approved too late for it, so it is booked "
+              "for Tue 09:00.", section="needs", key="missed:r_late")
+    notice_conditions.sync(db)
+    assert open_item(db, "missed:r_late") is not None                # still booked
+    db.update_scheduled_post(pid, "cancelled")
+    notice_conditions.sync(db)
+    assert open_item(db, "missed:r_late") is None
+
+
+def test_r2_n1_a_timed_out_review_keeps_its_auto_approve_refusal(db, monkeypatch):
+    co, bot, _ = coordinator(db, monkeypatch)
+    db.create_run("r_auto", "01_topic")
+    db.update_run("r_auto", "pending_approval")
+    db.record_approval("r_auto", "01_topic", 9)
+    co._alert("🏛 <b>Auto-approve refused</b>", section="needs", key="autoapprove-flash:r_auto", run="r_auto")
+    db.update_approval_decision("r_auto", "timeout")
+    notice_conditions.sync(db)
+    assert open_item(db, "autoapprove-flash:r_auto") is not None     # it still waits (QF-70)
+    db.reopen_approval("r_auto")
+    db.update_approval_decision("r_auto", "rejected")
+    notice_conditions.sync(db)
+    assert open_item(db, "autoapprove-flash:r_auto") is None
+
+
+def test_r2_n2_a_429_waits_its_retry_after_or_is_not_retried_at_once(db, publishers, monkeypatch):
+    slept = []
+    monkeypatch.setattr(accounts, "_sleep", slept.append, raising=False)
+    publishers.answers["meta"] = [{"_status": 429, "_headers": {"Retry-After": "2"}}, {"username": "ig"}]
+    assert accounts.check(db, force=True)["meta"]["valid"] is True
+    assert slept == [2.0] and publishers.asked.count("meta") == 2
+    publishers.answers["meta"] = [{"_status": 429, "_headers": {"Retry-After": "600"}}]
+    result = accounts.check(db, force=True)
+    assert slept == [2.0] and publishers.asked.count("meta") == 3   # too long to wait: the next check asks
+    assert result["problems"] == [] and result["transient"] == {"meta": 1}
+
+
+def test_r2_n3_a_forced_check_waits_for_the_automatic_one(db, publishers, monkeypatch):
+    held = []
+    monkeypatch.setattr(accounts, "_background", held.append)
+    assert accounts.refresh_if_due(db) is True                       # the automatic check is in flight
+    forced = threading.Thread(target=accounts.forced_check, args=(db,))
+    forced.start()
+    forced.join(0.5)
+    assert forced.is_alive() and publishers.asked == []              # the start's check waits its turn
+    held.pop()()
+    forced.join(10)
+    assert not forced.is_alive() and publishers.asked.count("users") == 2

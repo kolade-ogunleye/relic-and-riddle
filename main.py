@@ -456,9 +456,10 @@ class PipelineCoordinator:
                              actions=[{"text": "Details", "callback_data": "cstat:"}])
             except Exception as e:
                 log.warning("Could not send the pre-flight alert: %s", e)
+            preflight_failed(self.db, require_live, dry_run)
             ping_healthcheck("/fail")
             raise PreflightRefused("Pre-flight health check failed; not starting a run.")
-        notifications.resolve(self.db, "preflight")   # P-03: this pre-flight passed: the failed one's item is answered
+        preflight_passed(self.db, require_live, dry_run)   # P-03: answers a failure of this strength or weaker
         self.lifecycle_manager.purge_intermediate_assets()
 
         if topic_id:
@@ -7818,6 +7819,38 @@ def _notice(owner, text: str, **item: Any) -> None:
     notifications.say(owner._alert, text, **item)
 
 
+PREFLIGHT_MODE = "preflight-failed-mode"   # the strength of the pre-flight that raised the open "preflight" item
+
+
+def _preflight_mode(require_live: bool, dry_run: bool) -> str:
+    """A pre-flight's strength: "live" (the licensed services a real run needs) or "dry" (any weaker one)."""
+    return "live" if require_live and not dry_run else "dry"
+
+
+def preflight_failed(db, require_live: bool, dry_run: bool) -> None:
+    """Records the failed pre-flight's strength with its item (S2): the strongest one failing while it is open."""
+    try:
+        mode = _preflight_mode(require_live, dry_run)
+        if mode == "dry" and notifications.has_open(db, "preflight") and db.get_setting(PREFLIGHT_MODE) == "live":
+            mode = "live"
+        db.set_setting(PREFLIGHT_MODE, mode)
+    except Exception as e:  # noqa: BLE001 - not recorded: the item then closes on any later pass, as before
+        log.debug("Could not record the pre-flight's mode: %s", e)
+
+
+def preflight_passed(db, require_live: bool, dry_run: bool) -> None:
+    """P-03/S2: a passing pre-flight closes the "preflight" item when it is at least as strong as the one that
+    failed (a dry pass answers a dry failure; only a live pass answers a live one). An item with no recorded
+    strength (raised before this rule) closes on any pass."""
+    try:
+        failed = db.get_setting(PREFLIGHT_MODE) or "dry"
+    except Exception as e:  # noqa: BLE001 - not known: treated as the weaker, as before the rule
+        log.debug("Could not read the pre-flight's mode: %s", e)
+        failed = "dry"
+    if failed == "dry" or _preflight_mode(require_live, dry_run) == "live":
+        notifications.resolve(db, "preflight")
+
+
 VOICE_FALLBACK_KEY = "voice-fallback"
 PHOTOS_NOT_READY_TOPICS = "photos-not-ready-topics"   # the topics the nightly "Photo sets not ready" item names (P-03)
 
@@ -8984,7 +9017,7 @@ def main(argv=None) -> int:
             except Exception as e:
                 log.warning("History pruning failed: %s", e)
             try:  # the publishing accounts really work (not just "a key is set")
-                problems = accounts.check(coordinator.db, force=True).get("problems") or []
+                problems = accounts.forced_check(coordinator.db).get("problems") or []
                 if problems:
                     bot.notify("⚠️ <b>Publishing accounts</b>\n" + "\n".join(f"• {html.escape(p)}" for p in problems),
                                group="needs", key="accounts",   # posting will fail: it rings (QF-71)
@@ -9051,7 +9084,7 @@ def main(argv=None) -> int:
         def check_accounts_now():  # so status and the dashboard show real account state from the start
             try:
                 from src import accounts
-                accounts.check(coordinator.db, force=True)
+                accounts.forced_check(coordinator.db)
             except Exception as e:
                 log.warning("Account check failed: %s", e)
         threading.Thread(target=check_accounts_now, name="account-check", daemon=True).start()

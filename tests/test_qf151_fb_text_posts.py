@@ -243,6 +243,9 @@ def test_length_first_line_and_the_runs_own_sentences_are_held():
 # ------------------------------------------------------------------ drafting end to end
 def _plan(db, monkeypatch, writer, now=NOW):
     monkeypatch.setattr(script_engine, "_structured", writer)
+    current = ft.slot_for   # the draft's card names its slot as of `now`, never the real clock (it failed from 7 Dec)
+    planned_at = now
+    monkeypatch.setattr(ft, "slot_for", lambda db_, post, now=None: current(db_, post, now or planned_at))
     said = []
     made = ft.plan_drafts(db, now, say=lambda text, buttons=None, **item: said.append((text, buttons, item)))
     return made, said

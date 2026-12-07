@@ -4263,8 +4263,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             for key in (f"cond:notposted:{run_id}", notes.UNCONFIRMED_PREFIX + run_id,
                         notes.FAIL_PREFIX + run_id):
                 notes.close_key(db, key, notes.HANDLED)
+            from .fb_text_post import stays
+            text_post, _ = stays(db, run_id)   # cand14 review S6: its Cancel buttons are on the episode below
             return (f"↩️ Not posted: {html.escape(db.run_label(run_id))} is closed and its topic is back in the queue."
-                    f"\n\n{text}", buttons + [[HOME]])
+                    + (f" {html.escape(text_post)}" if text_post else "") + f"\n\n{text}", buttons + [[HOME]])
         if command == "ytshortask":  # Post Short now publishes at once: it asks first (QF-159)
             from .posting_view import confirm_short
             text, buttons = confirm_short(db, db.resolve_run(args.strip()))

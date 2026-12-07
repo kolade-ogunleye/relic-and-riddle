@@ -1108,8 +1108,13 @@ def confirm_action(db, verb: str, ref: str) -> tuple[str, list[list[dict[str, st
         return (f"{icon} <b>{html.escape(title)}: not offered</b>\n{label}\n\n"
                 f"{html.escape(why or 'It cannot be read now, so nothing is offered.')}", [back])
     final = " You can cancel the bookings on Posting." if verb == "rebook" else " This can't be undone."
-    return (f"{icon} <b>{html.escape(title)}?</b>\n{label}\n\n{html.escape(what)}{final}",
-            [[{"text": "✅ Yes, do it", "callback_data": f"{verb}:{ref}:{token}"}], back])
+    text_post, cancels = "", []
+    if verb == "npqueue" and run_id:   # cand14 review S6 (QF-151 C2): its text post and photo card stay booked
+        from .fb_text_post import stays
+        text_post, cancels = stays(db, run_id)
+    return (f"{icon} <b>{html.escape(title)}?</b>\n{label}\n\n{html.escape(what)}{final}"
+            + (f"\n\n{html.escape(text_post)}" if text_post else ""),
+            [[{"text": "✅ Yes, do it", "callback_data": f"{verb}:{ref}:{token}"}], *[[c] for c in cancels], back])
 
 
 def short_refusal(db, run_id: str) -> str | None:

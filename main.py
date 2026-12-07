@@ -1701,11 +1701,14 @@ class PipelineCoordinator:
             except Exception as e:  # noqa: BLE001 - the answer is recorded; the panel catches up at its next sync
                 log.debug("Could not close %s: %s", key, e)
         if not posted:   # lander ruling: nothing is retried or requeued until you choose; each choice asks first
+            from src.fb_text_post import stays
             from src.posting_view import not_posted_buttons
+            text_post, cancels = stays(self.db, run_id)   # cand14 review S6 (QF-151 C2): said, with its Cancel
             return (f"🔁 <b>Not posted</b>: {label}\n\nIts booking is cancelled. Nothing is retried or requeued "
                     "until you choose: 🔁 Retry Reel re-sends the video you approved; ↩️ Back to queue closes this run "
-                    "and makes the topic again (a new run and review). Its topic stays out of the queue until then.",
-                    [not_posted_buttons(self.db, run_id),
+                    "and makes the topic again (a new run and review). Its topic stays out of the queue until then."
+                    + (f"\n\n{html.escape(text_post)}" if text_post else ""),
+                    [not_posted_buttons(self.db, run_id), *[[c] for c in cancels],
                      [{"text": "🗓️ Posting", "callback_data": f"cpost:{self.db.run_key(run_id)}"}]])
         # QF-127: an upload the licence gate let through while switched off is on the record as posted only now
         confirm = getattr(getattr(self, "publisher", None), "voice_posted_confirmed", None)

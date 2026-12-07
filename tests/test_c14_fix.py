@@ -343,3 +343,23 @@ def test_s5_a_carousels_facebook_retry_waits_for_a_day_without_a_feed_post(revie
     monkeypatch.setattr(c.publisher, "publish_photos", lambda *a, **k: sent.append(a) or {"status": "published"})
     said = c.retry_post(car)
     assert sent == [] and "Not retried" in said and "text post" in said
+
+
+# ------------------------------------------------------------------ S6: It didn't post / Back to queue say what stays
+def test_s6_it_didnt_post_and_back_to_queue_say_the_text_post_and_photo_card_stay_with_their_cancel(desk):
+    run_id, topic, reel, story = g2._unknown_upload(desk)
+    db = desk.db
+    text_post = db.add_scheduled_post(run_id, "fb_text", "2026-12-09T14:00:00+00:00", [])
+    card = db.add_scheduled_post(run_id, "fb_photo", "2026-12-12T17:00:00+00:00", [])
+    key = db.run_key(run_id)
+    said = desk.tap(f"pubno:{key}")
+    for words in ("Its Facebook text post", "Its Facebook photo card", "stays booked"):
+        assert words in g2._said(said)
+    cancels = [b["callback_data"] for b in _buttons(said) if b["text"].startswith("⏹ Cancel")]
+    assert cancels == [f"cancelask:{text_post}", f"cancelask:{card}"]
+    asked = desk.tap(f"npqueueask:{key}")
+    assert "Its Facebook text post" in g2._said(asked) and "Its Facebook photo card" in g2._said(asked)
+    assert [b["callback_data"] for b in _buttons(asked) if b["text"].startswith("⏹ Cancel")] == cancels
+    done = desk.tap(g2._yes_in(asked, "npqueue"))
+    assert "stays booked" in g2._said(done) and db.not_posted_choice(run_id) == "requeued"
+    assert {p["id"] for p in db.list_scheduled_posts(("pending",), run_id=run_id)} == {text_post, card}

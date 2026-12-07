@@ -1,6 +1,7 @@
 """cand14 integration review fixes (S1-S6, N1-N5): gaps between the TikTok cross-post (QF-152), the Facebook text post
 and photo card (QF-151) and Telegram G2/G9 posting consent, each driven through the bot's own dispatch where a tap is
 involved. Every request is stubbed; nothing reaches a network."""
+import html
 import json
 from datetime import UTC, timedelta
 from types import SimpleNamespace
@@ -286,7 +287,7 @@ def test_n1_a_recovered_claim_names_its_own_platform_and_carries_its_answer(revi
 
 
 # ------------------------------------------------------------------ S5: one non-Reel feed post a day, carousels too
-sensitive_db, carousel_week = qf73.sensitive_db, qf73.carousel_week   # QF-73's fixtures: r0 sensitive, r2 plain
+sensitive_db, carousel_week, frozen = qf73.sensitive_db, qf73.carousel_week, qf73.frozen   # QF-73's fixtures
 
 
 def _feed_post_thursday(db, run_id="r2", kind="fb_text"):
@@ -417,3 +418,26 @@ def test_n4_the_photo_card_screen_cuts_its_caption_between_tags_never_inside_one
     caption = sent[0]
     assert shown_len(caption) <= pc.CAPTION_LIMIT and caption.endswith("…</i>") and "&amp" in caption
     assert not caption.rstrip("…</i>").endswith("&am")
+
+
+# ------------------------------------------------------------------ round 2 M2: a run key is never read as a booking id
+def test_m2_back_to_queue_names_only_its_own_runs_posts_when_its_key_is_another_runs_booking_id(desk):
+    db = desk.db
+    topic = db.list_all_topics()[0]["id"]
+    db.create_run("run_a", topic)                                   # an older run, rowid 1
+    others = [db.add_scheduled_post("run_a", "fb_text", f"2026-12-0{d}T14:00:00+00:00", []) for d in (8, 9)]
+    run_id, _, _, _ = g2._unknown_upload(desk)                      # run_u1
+    key = db.run_key(run_id)
+    clash = [p["id"] for p in db.list_scheduled_posts(("pending",), run_id="run_a") if str(p["id"]) == str(key)]
+    assert clash, "the run's key must equal one of run_a's booking ids for this test to bite"
+    own = db.add_scheduled_post(run_id, "fb_photo", "2026-12-12T17:00:00+00:00", [])
+    desk.tap(f"pubno:{key}")
+    asked = desk.tap(f"npqueueask:{key}")
+    said, data = g2._said(asked), [b["callback_data"] for b in _buttons(asked)]
+    assert html.escape(db.run_label(run_id)) in said and html.escape(db.run_label("run_a")) not in said
+    assert "Its Facebook photo card" in said and "Its Facebook text post" not in said
+    assert f"cancelask:{own}" in data and not any(f"cancelask:{o}" in data for o in others)
+    assert f"cpost:{key}" in data and f"cpost:{db.run_key('run_a')}" not in data
+    done = desk.tap(g2._yes_in(asked, "npqueue"))
+    assert db.not_posted_choice(run_id) == "requeued" and "Its Facebook text post" not in g2._said(done)
+    assert {p["id"] for p in db.list_scheduled_posts(("pending",), run_id="run_a")} == set(others)

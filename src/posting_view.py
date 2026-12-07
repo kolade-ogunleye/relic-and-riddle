@@ -1093,12 +1093,17 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
             "ahead of newer episodes; the new drawing is checked again there before it posts.", None)
 
 
+RUN_VERBS = ("retryreel", "rebook", "npqueue")   # ASKED_ACTIONS addressed by run key; the rest by booking id
+
+
 def confirm_action(db, verb: str, ref: str) -> tuple[str, list[list[dict[str, str]]]]:
     """A posting action's confirmation (QF-167): what it does (part, platforms, timing, what follows), Yes acting
     once on a one-use confirmation of the state it describes, and Not now (changes nothing)."""
     from .control import issue_consent
-    post = None if verb in ("retryreel", "rebook") else _booking(db, ref)
-    run_id = db.resolve_run(ref) if post is None and verb in ("retryreel", "rebook") else (post or {}).get("run_id")
+    # a run's verbs carry its run key, a booking's verbs its booking id: never read one as the other (review M2:
+    # Back to queue's key was read as a booking id and listed another run's text posts with their Cancel buttons)
+    post = None if verb in RUN_VERBS else _booking(db, ref)
+    run_id = db.resolve_run(ref) if verb in RUN_VERBS else (post or {}).get("run_id")
     back = [{"text": "✖ Not now", "callback_data": f"cpost:{db.run_key(run_id)}" if run_id else "cposts:"}]
     label = html.escape(db.run_label(run_id)) if run_id else ""
     title, what, why = _ask_consequence(db, verb, ref)

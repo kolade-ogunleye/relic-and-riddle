@@ -24,7 +24,7 @@ STATUS = {"pending": "booked", "waiting": "waits for its slot", "published": "po
           "expired": "expired (it waited over 7 days)", "blocked": "held: it can't post as it is"}
 SPACING = "sensitive-topic spacing"   # QF-73: why a sensitive topic's carousel waits, and why it expired
 HELD_NOTE = QUOTE_LIMIT   # a held carousel's reason on Details: whole up to an item's folded text (LAND-32 port 2)
-KIND_ICON = {"reel": "🎬", "story": "📱", "carousel": "🖼", "fb_text": "📝"}
+KIND_ICON = {"reel": "🎬", "story": "📱", "carousel": "🖼", "fb_text": "📝", "fb_photo": "🏞"}
 # Why a booking was cancelled, in the operator's words (a bare "cancelled" gave no idea what had happened or
 # whether anything was needed: operator, 2026-10-27, Göbekli Tepe's Stories)
 CANCEL_WHY = {"the Reel did not post": "its Reel's slot failed, so it was not posted",
@@ -579,9 +579,11 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             buttons.append([{"text": "⚡ Post now", "callback_data": f"postnowask:{key}"}])
             buttons.append([{"text": "⏭ Next free slot", "callback_data": f"movepost:{p['id']}"},
                             {"text": "⏹ Cancel booking", "callback_data": f"cancelask:{p['id']}"}])
-        if p["kind"] == "fb_text" and p["status"] in ("pending", "unknown"):   # QF-151: its card has its actions
-            buttons.append([{"text": "📝 Open text post", "callback_data": f"fbt:{p['id']}"}]
-                           + ([{"text": "⏹ Cancel text post", "callback_data": f"cancelask:{p['id']}"}]
+        if p["kind"] in ("fb_text", "fb_photo") and p["status"] in ("pending", "unknown"):   # QF-151: its own card
+            from .fb_text_post import lane_of
+            lane = lane_of(p["kind"])
+            buttons.append([{"text": f"{lane.icon} Open {lane.noun}", "callback_data": f"{lane.cb}:{p['id']}"}]
+                           + ([{"text": f"⏹ Cancel {lane.noun}", "callback_data": f"cancelask:{p['id']}"}]
                               if p["status"] == "pending" else []))
         if p["kind"] == "story" and p["status"] == "pending" and post_schedule._parse(p["due_at"]) is None:
             # held with an unreadable time (main._post_one_due): its own way out, whatever its Reel did

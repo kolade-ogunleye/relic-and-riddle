@@ -81,6 +81,39 @@ class Format:
 
 
 FORMATS = {"F1": Format("F1", "The Detail", 50, 110), "F2": Format("F2", "Myth vs evidence", 80, 150)}
+PHOTO = Format("P1", "Photo fact card", 40, 90)   # the photo card's caption (QF-151 P1, src/fb_photo_card.py)
+ALL_FORMATS = {**FORMATS, PHOTO.code: PHOTO}
+
+
+@dataclass(frozen=True)
+class Lane:
+    """A non-Reel Facebook feed post kind reviewed, booked and posted through this module's machinery: the text post
+    (here) and the photo fact card (src/fb_photo_card.py). `hooks` names the module giving the kind's own card,
+    slot_for, content_sha, plan_for and confirm_body; `cb` the callback prefix of its buttons."""
+    kind: str
+    cb: str
+    item: str
+    consent_ns: str
+    noun: str
+    icon: str
+    hooks: str
+    actions: tuple[str, ...]
+
+
+TEXT_LANE = Lane(KIND, "fbt", "fbtext", CONSENT_NS, "text post", "📝", __name__,
+                 ("", "ask", "go", "edit", "skip", "undo", "ok", "no"))
+PHOTO_LANE = Lane("fb_photo", "fbp", "fbphoto", "fbphoto-consent", "photo card", "🏞", "src.fb_photo_card",
+                  ("", "ask", "go", "skip", "undo", "ok", "no"))
+LANES = {TEXT_LANE.kind: TEXT_LANE, PHOTO_LANE.kind: PHOTO_LANE}
+
+
+def lane_of(kind: str) -> Lane:
+    return LANES.get(kind, TEXT_LANE)
+
+
+def _hooks(lane: Lane):
+    import importlib
+    return importlib.import_module(lane.hooks)
 
 
 # ------------------------------------------------------------------ slots
@@ -126,10 +159,13 @@ def format_for(slot: datetime) -> Format:
     return FORMATS[slot_days()[post_schedule.WEEKDAYS[slot.astimezone(post_schedule.tz()).weekday()]]]
 
 
-def slots_between(start: datetime, end: datetime) -> list[datetime]:
+def slots_between(start: datetime, end: datetime, on: Callable[[date], datetime | None] | None = None
+                  ) -> list[datetime]:
+    """The slots from `start` to `end`: the text post's, or those `on` gives a day (the photo card's)."""
+    on = on or slot_on
     out, day = [], start.astimezone(post_schedule.tz()).date()
     while True:
-        slot = slot_on(day)
+        slot = on(day)
         if slot and slot > end:
             break
         if slot and slot >= start:
@@ -366,6 +402,10 @@ FORMAT_BRIEFS = {
            "sources show, from the EVIDENCE facts only, without saying they contradict anything the facts do not say "
            "they contradict; keep every hedge; optionally one genuine question. Never call a contested question "
            "settled, proven, solved, cracked or debunked yourself."),
+    "P1": ("A photo fact card's caption, {lo}-{hi} words, \"The Detail\" structure: line 1 the claim (a specific, "
+           "checkable claim from the LEAD fact) in words of its own, never the card's overlay line again; then 1-2 "
+           "sentences of context (where and when) from the CONTEXT fact; then the payoff ONLY if a fact states it; "
+           "optionally one genuine question."),
 }
 
 
@@ -390,12 +430,12 @@ def _prompt(sel: Selection, title: str, problems: list[str] | None = None) -> st
     return out
 
 
-def _write(system: str, prompt: str) -> TextPostDraft:
+def _write(system: str, prompt: str, schema: type[BaseModel] = TextPostDraft, label: str = "fb_text_post") -> Any:
     """The writer: the script engine's (the free writer under SCRIPT_ENGINE=free, else Claude), labelled in usage."""
     from .llm import task
     from .script_engine import _structured
-    with task("fb_text_post"):
-        return _structured(system, prompt, TextPostDraft, effort="low", max_tokens=2000)
+    with task(label):
+        return _structured(system, prompt, schema, effort="low", max_tokens=2000)
 
 
 def assemble(draft: TextPostDraft) -> tuple[str, list[dict[str, Any]]]:
@@ -490,6 +530,7 @@ FRAMING_LINES = {
     "F1": ("Here is what the record shows.", "Here is what the sources show."),
     "F2": ("Here is what the record shows.", "Here is what the sources show.", "The record says otherwise.",
            "The sources tell a different story."),
+    "P1": ("Here is what the record shows.", "Here is what the sources show."),
 }
 QUESTION_WORDS = 20
 # Words a question may use beyond the chosen facts' own words: how a question is asked, never what it claims.
@@ -678,13 +719,13 @@ def _detail(post: dict[str, Any]) -> dict[str, Any]:
     return dict(post.get("detail") or {})
 
 
-def get(db: Any, post_id: int | str) -> dict[str, Any] | None:
+def get(db: Any, post_id: int | str, kind: str = KIND) -> dict[str, Any] | None:
     try:
         wanted = int(post_id)
     except (TypeError, ValueError):
         return None
     with db._conn() as conn:
-        row = conn.execute("SELECT * FROM scheduled_posts WHERE id = ? AND kind = ?", (wanted, KIND)).fetchone()
+        row = conn.execute("SELECT * FROM scheduled_posts WHERE id = ? AND kind = ?", (wanted, kind)).fetchone()
     if row is None:
         return None
     d = dict(row)
@@ -693,18 +734,18 @@ def get(db: Any, post_id: int | str) -> dict[str, Any] | None:
     return d
 
 
-def _for_slot(db: Any, slot: datetime) -> dict[str, Any] | None:
-    """The text post made for this slot, whatever its status (one that could not be written is kept as skipped, with
-    its reason), so a slot is drafted once."""
+def _for_slot(db: Any, slot: datetime, kind: str = KIND) -> dict[str, Any] | None:
+    """The post of `kind` made for this slot, whatever its status (one that could not be written is kept as skipped,
+    with its reason), so a slot is drafted once."""
     iso = slot.astimezone(UTC).isoformat()
     with db._conn() as conn:
         row = conn.execute("SELECT id FROM scheduled_posts WHERE kind = ? AND json_extract(detail_json, '$.slot') = ?",
-                           (KIND, iso)).fetchone()
-    return get(db, row["id"]) if row else None
+                           (kind, iso)).fetchone()
+    return get(db, row["id"], kind) if row else None
 
 
 def _selection(detail: dict[str, Any]) -> Selection:
-    return Selection(FORMATS[detail["format"]], detail["run_id"], detail["topic_id"], detail["facts"][0],
+    return Selection(ALL_FORMATS[detail["format"]], detail["run_id"], detail["topic_id"], detail["facts"][0],
                      detail["facts"][1:])
 
 
@@ -750,36 +791,43 @@ def make_draft(db: Any, slot: datetime, run_id: str, sheet: dict[str, Any] | Non
     return get(db, post_id)
 
 
-def plan_drafts(db: Any, now: datetime | None = None, say: Callable[..., Any] | None = None) -> list[int]:
-    """Drafts each coming slot's text post (within PLAN_AHEAD) whose source run is known, and puts each on a Needs-you
-    card (`say`: notifications.say's sender). Returns the drafts made. A slot is drafted once."""
-    if not config.FB_TEXT_POSTS:
+def enabled() -> bool:
+    return bool(config.FB_TEXT_POSTS)
+
+
+def plan_drafts(db: Any, now: datetime | None = None, say: Callable[..., Any] | None = None,
+                lane: Lane = TEXT_LANE) -> list[int]:
+    """Drafts each coming slot's post of `lane` (within PLAN_AHEAD) whose source run is known, and puts each on a
+    Needs-you card (`say`: notifications.say's sender). Returns the drafts made. A slot is drafted once."""
+    h = _hooks(lane)
+    if not h.enabled():
         return []
     now = now or datetime.now(UTC)
     made = []
-    for slot in slots_between(now + post_schedule.LEAD, now + PLAN_AHEAD):
-        if _for_slot(db, slot) or feed_day_taken(db, slot.astimezone(post_schedule.tz()).date()):
+    for slot in h.slots_between(now + post_schedule.LEAD, now + PLAN_AHEAD):
+        if _for_slot(db, slot, lane.kind) or feed_day_taken(db, slot.astimezone(post_schedule.tz()).date()):
             continue
         run_id = source_run(db, slot)
         if not run_id:
             continue
         try:
-            post = make_draft(db, slot, run_id)
+            post = h.make_draft(db, slot, run_id)
         except Exception as e:   # noqa: BLE001 - one slot's failure never stops the daemon; tried again next pass
-            log.exception("Facebook text post for %s could not be drafted.", slot.isoformat())
+            log.exception("Facebook %s for %s could not be drafted.", lane.noun, slot.isoformat())
             if say:
                 from .control import clip_words
-                _say(say, f"⚠️ <b>Facebook text post not drafted</b> for {html.escape(post_schedule.fmt(slot))}: "
+                _say(say, f"⚠️ <b>Facebook {lane.noun} not drafted</b> for {html.escape(post_schedule.fmt(slot))}: "
                           f"{html.escape(clip_words(str(e), 200))}. It is tried again at the next pass; Slots shows "
-                          "the week.", section="needs", key=f"fbtext-slot:{slot.date().isoformat()}", replace=True,
+                          "the week.", section="needs", key=f"{lane.item}-slot:{slot.date().isoformat()}", replace=True,
                      buttons=[[{"text": "🗓 Slots", "callback_data": "cslots:"}]])
             continue
         if post is None:
             continue
         made.append(post["id"])
         if say:
-            text, buttons = card(db, post)
-            _say(say, text, section="needs", key=item_key(post["id"]), run=run_id, replace=True, buttons=buttons)
+            text, buttons = h.card(db, post)
+            _say(say, text, section="needs", key=item_key(post["id"], lane), run=run_id, replace=True,
+                 buttons=buttons)
     return made
 
 
@@ -790,20 +838,24 @@ def _say(say: Callable[..., Any], text: str, **item: Any) -> None:
     notifications.say(say, text, **item)
 
 
-def item_key(post_id: int) -> str:
-    return f"fbtext:{post_id}"
+def item_key(post_id: int, lane: Lane = TEXT_LANE) -> str:
+    return f"{lane.item}:{post_id}"
 
 
 def stays(db: Any, run_id: str) -> tuple[str, list[dict[str, str]]]:
-    """(a sentence, its Cancel buttons) for a run's booked Facebook text posts, said wherever the run's Reel is
-    cancelled or remade (review C2): a text post is its own approved post and stays booked unless you cancel it too."""
-    booked = [p for p in db.list_scheduled_posts(("pending",), run_id=run_id) if p["kind"] == KIND]
-    if not booked:
-        return "", []
-    when = ", ".join(post_schedule.fmt(t) for t in (post_schedule._parse(p["due_at"]) for p in booked) if t)
-    return (f"Its Facebook text post ({when}) stays booked: it is its own approved post. ⏹ Cancel text post "
-            "cancels it too.",
-            [{"text": "⏹ Cancel text post", "callback_data": f"cancelask:{p['id']}"} for p in booked])
+    """(a sentence, its Cancel buttons) for a run's booked Facebook text posts and photo cards, said wherever the run's
+    Reel is cancelled or remade (review C2): each is its own approved post and stays booked unless you cancel it too."""
+    pending = db.list_scheduled_posts(("pending",), run_id=run_id)
+    said, buttons = [], []
+    for lane in LANES.values():   # the text post, then the photo card (QF-151 P1): each its own approved post
+        booked = [p for p in pending if p["kind"] == lane.kind]
+        if not booked:
+            continue
+        when = ", ".join(post_schedule.fmt(t) for t in (post_schedule._parse(p["due_at"]) for p in booked) if t)
+        said.append(f"Its Facebook {lane.noun} ({when}) stays booked: it is its own approved post. ⏹ Cancel "
+                    f"{lane.noun} cancels it too.")
+        buttons += [{"text": f"⏹ Cancel {lane.noun}", "callback_data": f"cancelask:{p['id']}"} for p in booked]
+    return " ".join(said), buttons
 
 
 # ------------------------------------------------------------------ the card
@@ -878,35 +930,52 @@ def card(db: Any, post: dict[str, Any], note: str = "") -> tuple[str, list[list[
 
 
 # ------------------------------------------------------------------ consent
-def _binding(db: Any, post: dict[str, Any]) -> dict[str, Any] | None:
-    slot = slot_for(db, post)
+def content_sha(post: dict[str, Any]) -> str:
+    """What a text post's confirmation is bound to besides its slot: its text."""
+    return text_sha(_detail(post).get("text") or "")
+
+
+def plan_for(detail: dict[str, Any], post_id: int):
+    """The text post's content-ledger plan (its facts and text)."""
+    return ledger_plan(_selection(detail), detail["text"], f"fbtext:{post_id}")
+
+
+def confirm_body(db: Any, post: dict[str, Any], mode: str = "") -> str:
+    """What the Approve & post confirmation shows of a text post: the text, word for word."""
+    return f"word for word as shown:{mode}\n" + _block(post["detail"]["text"])
+
+
+def _binding(db: Any, post: dict[str, Any], lane: Lane = TEXT_LANE) -> dict[str, Any] | None:
+    h = _hooks(lane)
+    slot = h.slot_for(db, post)
     d = _detail(post)
     if slot is None or not d.get("text"):
         return None
-    return {"post": post["id"], "rev": d.get("revision"), "text": text_sha(d["text"]),
+    return {"post": post["id"], "rev": d.get("revision"), "text": h.content_sha(post),
             "slot": slot.astimezone(UTC).isoformat()}
 
 
-def consent(db: Any, post: dict[str, Any]) -> str | None:
-    """A one-use Approve & post confirmation for this draft's text and slot as they are now, for CONSENT_SECONDS."""
+def consent(db: Any, post: dict[str, Any], lane: Lane | None = None) -> str | None:
+    """A one-use Approve & post confirmation for this draft's content and slot as they are now, for CONSENT_SECONDS."""
     from .telegram_state import initialize, put
+    lane = lane or lane_of(post.get("kind") or KIND)
     initialize(db)
-    binding = _binding(db, post)
+    binding = _binding(db, post, lane)
     if binding is None:
         return None
     token = secrets.token_urlsafe(6)
-    put(db, CONSENT_NS, token, {**binding, "until": _clock.time() + CONSENT_SECONDS})
+    put(db, lane.consent_ns, token, {**binding, "until": _clock.time() + CONSENT_SECONDS})
     return token
 
 
-def consume(db: Any, post_id: int, token: str) -> tuple[str | None, dict[str, Any] | None]:
+def consume(db: Any, post_id: int, token: str, lane: Lane = TEXT_LANE) -> tuple[str | None, dict[str, Any] | None]:
     """Uses the confirmation up in one statement (two taps never both book) and returns (why it no longer stands,
     None) or (None, its binding)."""
     from .telegram_state import initialize
     initialize(db)
     with db._conn() as conn:
         row = conn.execute("DELETE FROM telegram_transport WHERE namespace=? AND key=? RETURNING value",
-                           (CONSENT_NS, token)).fetchone() if token else None
+                           (lane.consent_ns, token)).fetchone() if token else None
     try:
         held = json.loads(row[0]) if row else None
     except ValueError:
@@ -915,23 +984,33 @@ def consume(db: Any, post_id: int, token: str) -> tuple[str | None, dict[str, An
         return "This confirmation was already used or is no longer valid.", None
     if _clock.time() >= float(held.get("until") or 0):
         return "This confirmation expired.", None
-    post = get(db, post_id)
-    current = _binding(db, post) if post and post["status"] == DRAFT else None
+    post = get(db, post_id, lane.kind)
+    current = _binding(db, post, lane) if post and post["status"] == DRAFT else None
     if current is None or any(held.get(k) != current.get(k) for k in current):
-        return "The text, its slot or its status changed since you confirmed.", None
+        what = "text" if lane is TEXT_LANE else "card"
+        return f"The {what}, its slot or its status changed since you confirmed.", None
     return None, held
 
 
 # ------------------------------------------------------------------ the operator's actions
-COMMANDS = ("fbt", "fbtask", "fbtgo", "fbtedit", "fbtskip", "fbtundo", "fbtextset", "fbtok", "fbtno")
+def _commands() -> dict[str, tuple[Lane, str]]:
+    out = {lane.cb + action: (lane, action) for lane in LANES.values() for action in lane.actions}
+    out["fbtextset"] = (TEXT_LANE, "set")
+    return out
 
 
-def reopen_item(db: Any, post: dict[str, Any]) -> None:
+ACTIONS = _commands()
+COMMANDS = tuple(ACTIONS)
+
+
+def reopen_item(db: Any, post: dict[str, Any], lane: Lane | None = None) -> None:
     """Puts the draft's Needs-you item back (review C3: drafts are listed nowhere else)."""
     from . import notifications
     from .notifications import actions_from
-    text, rows = card(db, post)
-    notifications.post(db, notifications.NEEDS, item_key(post["id"]), "📝 Facebook text post to review",
+    lane = lane or lane_of(post.get("kind") or KIND)
+    text, rows = _hooks(lane).card(db, post)
+    notifications.post(db, notifications.NEEDS, item_key(post["id"], lane),
+                       f"{lane.icon} Facebook {lane.noun} to review",
                        html.escape(db.run_label(post["run_id"])), actions=actions_from(rows), run=post["run_id"],
                        replace=True)
 
@@ -943,87 +1022,95 @@ def _back(db: Any, post: dict[str, Any] | None) -> list[list[dict[str, str]]]:
     return [[{"text": "🗓 Episode", "callback_data": f"cpost:{db.run_key(post['run_id'])}"}], [HOME]]
 
 
-def handle(db: Any, command: str, args: str, dry_run: bool | None = None) -> tuple[str, list] | str:
-    """The text post's buttons and its typed edit (control.make_command_handler delegates COMMANDS here)."""
+def handle(db: Any, command: str, args: str, dry_run: bool | None = None,
+           send_photo: Callable[..., Any] | None = None) -> tuple[str, list] | str:
+    """A text post's or photo card's buttons, and the text post's typed edit (control.make_command_handler delegates
+    COMMANDS here). `send_photo`: the bot's (path, caption, buttons) sender, for a photo card's own screen."""
     from . import notifications
     from .posting_view import POSTS_ONLY_PROMOTED_KEY
     from .telegram_ui import HOME, button
+    lane, action = ACTIONS.get(command, (TEXT_LANE, "?"))
+    h = _hooks(lane)
     if dry_run is None:   # the posting process's mode, as it recorded it (main.record_posting_mode)
         dry_run = db.get_setting(POSTS_ONLY_PROMOTED_KEY) == "true"
-    ref, _, rest = args.strip().partition(":") if command != "fbtextset" else args.strip().partition(" ")
-    if command == "fbtextset":
+    ref, _, rest = args.strip().partition(":") if action != "set" else args.strip().partition(" ")
+    if action == "set":
         ref, _, rev = ref.partition("@")
-    post = get(db, ref)
+    post = get(db, ref, lane.kind)
     if post is None:
-        return "📝 That text post no longer exists.", _back(db, None)
-    pid = post["id"]
-    if command == "fbt":
-        if (open_edit(db) or "").partition("@")[0] == str(pid):   # back to the post closes its Edit text
+        return f"{lane.icon} That {lane.noun} no longer exists.", _back(db, None)
+    pid, cb = post["id"], lane.cb
+    if action == "":
+        if lane is TEXT_LANE and (open_edit(db) or "").partition("@")[0] == str(pid):   # back closes its Edit text
             db.set_setting(EDIT_OPEN_KEY, "")
-        text, rows = card(db, post)
+        shown = getattr(h, "screen", None)
+        if shown is not None and send_photo is not None and shown(db, post, send_photo, _back(db, post)):
+            return ""
+        text, rows = h.card(db, post)
         return text, rows + _back(db, post)
-    if post["status"] != DRAFT and command in ("fbtask", "fbtgo", "fbtedit", "fbtskip", "fbtextset"):
+    if post["status"] != DRAFT and action in ("ask", "go", "edit", "skip", "set"):
         # a second tap of an old button: nothing is done again, and the card says where it stands
         state = STATUS_WORDS.get(post["status"], post["status"])
-        text, rows = card(db, post, note=f"Nothing changed: this text post is {state}.")
+        text, rows = h.card(db, post, note=f"Nothing changed: this {lane.noun} is {state}.")
         return text, rows + _back(db, post)
-    if command == "fbtask":
-        token = consent(db, post)
+    if action == "ask":
+        token = consent(db, post, lane)
         if not token:
-            text, rows = card(db, post, note="⚠️ It cannot be booked: no free text post slot is ahead. Tap ⏭ Skip.")
+            text, rows = h.card(db, post, note=f"⚠️ It cannot be booked: no free {lane.noun} slot is ahead. Tap ⏭ "
+                                                "Skip.")
             return text, rows + _back(db, post)
-        slot = slot_for(db, post)
+        slot = h.slot_for(db, post)
         mode = (" This daemon is in dry-run mode: at its slot the request is recorded, not sent."
                 if dry_run else "")
-        return (f"📝 <b>Post this on Facebook?</b>\n\n{html.escape(db.run_label(post['run_id']))}\n\n"
+        return (f"{lane.icon} <b>Post this on Facebook?</b>\n\n{html.escape(db.run_label(post['run_id']))}\n\n"
                 f"It will be booked for {html.escape(post_schedule.fmt(slot))} and posted to the Facebook Page then, "
-                f"word for word as shown:{mode}\n" + _block(post["detail"]["text"]),
-                [[button("✅ Yes, post it", f"fbtgo:{pid}:{token}")], [button("← Back to the post", f"fbt:{pid}")],
+                + h.confirm_body(db, post, mode),
+                [[button("✅ Yes, post it", f"{cb}go:{pid}:{token}")], [button("← Back to the post", f"{cb}:{pid}")],
                  [HOME]])
-    if command == "fbtgo":
-        stale, held = consume(db, pid, rest)
+    if action == "go":
+        stale, held = consume(db, pid, rest, lane)
         if stale:
-            text, rows = card(db, post, note=f"📝 Not booked. {html.escape(stale)} Tap ✅ Approve & post to confirm "
-                                             "it as it is now.")
+            text, rows = h.card(db, post, note=f"{lane.icon} Not booked. {html.escape(stale)} Tap ✅ Approve & post "
+                                                "to confirm it as it is now.")
             return text, rows + _back(db, post)
         detail = dict(post["detail"], approved_at=datetime.now(UTC).isoformat(), approved_rev=held["rev"])
         if dry_run:
             detail["dry_run_note"] = "Dry-run daemon: at its slot the request is recorded, not sent."
         if not db.update_scheduled_post(pid, "pending", due_at=held["slot"], detail=detail, expect=DRAFT):
-            fresh = get(db, pid) or post
-            text, rows = card(db, fresh, note="Nothing changed: it was decided meanwhile.")
+            fresh = get(db, pid, lane.kind) or post
+            text, rows = h.card(db, fresh, note="Nothing changed: it was decided meanwhile.")
             return text, rows + _back(db, fresh)
         from .content_ledger import record_booked
-        record_booked(db, ledger_plan(_selection(detail), detail["text"], f"fbtext:{pid}"), pid)
-        notifications.close_key(db, item_key(pid))
-        fresh = get(db, pid)
-        text, rows = card(db, fresh, note="✅ <b>Approved · booked</b>")
+        record_booked(db, h.plan_for(detail, pid), pid)
+        notifications.close_key(db, item_key(pid, lane))
+        fresh = get(db, pid, lane.kind)
+        text, rows = h.card(db, fresh, note="✅ <b>Approved · booked</b>")
         return text, rows + _back(db, fresh)
-    if command == "fbtskip":
+    if action == "skip":
         detail = dict(post["detail"], skipped_by="operator", reason="you skipped it")
         if not db.update_scheduled_post(pid, SKIPPED, detail=detail, expect=DRAFT):
-            fresh = get(db, pid) or post
-            text, rows = card(db, fresh, note="Nothing changed: it was decided meanwhile.")
+            fresh = get(db, pid, lane.kind) or post
+            text, rows = h.card(db, fresh, note="Nothing changed: it was decided meanwhile.")
             return text, rows + _back(db, fresh)
-        notifications.close_key(db, item_key(pid))
-        fresh = get(db, pid)
-        text, rows = card(db, fresh, note="⏭ Skipped. Nothing will post in its slot.")
+        notifications.close_key(db, item_key(pid, lane))
+        fresh = get(db, pid, lane.kind)
+        text, rows = h.card(db, fresh, note="⏭ Skipped. Nothing will post in its slot.")
         return text, rows + _back(db, fresh)
-    if command == "fbtundo":
-        if post["status"] != SKIPPED or post["detail"].get("skipped_by") != "operator" or not slot_for(db, post):
-            text, rows = card(db, post, note="Nothing changed: only a text post you skipped, with a slot still "
-                                             "ahead, can be brought back.")
+    if action == "undo":
+        if post["status"] != SKIPPED or post["detail"].get("skipped_by") != "operator" or not h.slot_for(db, post):
+            text, rows = h.card(db, post, note=f"Nothing changed: only a {lane.noun} you skipped, with a slot still "
+                                                "ahead, can be brought back.")
             return text, rows + _back(db, post)
         detail = {k: v for k, v in post["detail"].items() if k not in ("skipped_by", "reason")}
         if not db.update_scheduled_post(pid, DRAFT, detail=detail, expect=SKIPPED):
-            fresh = get(db, pid) or post
-            text, rows = card(db, fresh, note="Nothing changed: it was decided meanwhile.")
+            fresh = get(db, pid, lane.kind) or post
+            text, rows = h.card(db, fresh, note="Nothing changed: it was decided meanwhile.")
             return text, rows + _back(db, fresh)
-        fresh = get(db, pid)
-        reopen_item(db, fresh)
-        text, rows = card(db, fresh, note="↩️ Back for your review.")
+        fresh = get(db, pid, lane.kind)
+        reopen_item(db, fresh, lane)
+        text, rows = h.card(db, fresh, note="↩️ Back for your review.")
         return text, rows + _back(db, fresh)
-    if command == "fbtedit":
+    if action == "edit" and lane is TEXT_LANE:
         db.set_setting(EDIT_OPEN_KEY, json.dumps({"post": pid, "rev": post["detail"].get("revision"),
                                                   "at": _clock.time()}))
         return (f"✏️ <b>Edit text</b> · {html.escape(db.run_label(post['run_id']))}\n\n"
@@ -1032,33 +1119,35 @@ def handle(db: Any, command: str, args: str, dry_run: bool | None = None) -> tup
                 "for you. It is checked again (length, bait, figures and both fact checks) before it can be posted. "
                 "The current text:\n" + _block(body_of(post["detail"]["text"])),
                 [[button("← Back to the post", f"fbt:{pid}")], [HOME]])
-    if command == "fbtextset":
+    if action == "set" and lane is TEXT_LANE:
         return set_text(db, post, rev, rest)
-    if command in ("fbtok", "fbtno"):
-        return reconcile(db, post, posted=command == "fbtok")
-    return "📝 Unknown text post action.", _back(db, post)
+    if action in ("ok", "no"):
+        return reconcile(db, post, posted=action == "ok", lane=lane)
+    return f"{lane.icon} Unknown {lane.noun} action.", _back(db, post)
 
 
-def reconcile(db: Any, post: dict[str, Any], posted: bool) -> tuple[str, list]:
-    """The operator's answer for a text post whose upload never answered (review C4): it posted (published, its facts
-    and caption held for good) or it did not (failed, its facts free again). Once only: a second tap changes nothing."""
+def reconcile(db: Any, post: dict[str, Any], posted: bool, lane: Lane | None = None) -> tuple[str, list]:
+    """The operator's answer for a post whose upload never answered (review C4): it posted (published, its facts,
+    caption and photo held for good) or it did not (failed, free again). Once only: a second tap changes nothing."""
+    lane = lane or lane_of(post.get("kind") or KIND)
+    h = _hooks(lane)
     if post["status"] != "unknown":
         state = STATUS_WORDS.get(post["status"], post["status"])
-        text, rows = card(db, post, note=f"Nothing changed: this text post is {state}.")
+        text, rows = h.card(db, post, note=f"Nothing changed: this {lane.noun} is {state}.")
         return text, rows + _back(db, post)
     detail = dict(post["detail"], confirmed_by="operator", confirmed_at=datetime.now(UTC).isoformat())
     if not db.update_scheduled_post(post["id"], "published" if posted else "failed", detail=detail, expect="unknown"):
-        fresh = get(db, post["id"]) or post
-        text, rows = card(db, fresh, note="Nothing changed: it was settled meanwhile.")
+        fresh = get(db, post["id"], lane.kind) or post
+        text, rows = h.card(db, fresh, note="Nothing changed: it was settled meanwhile.")
         return text, rows + _back(db, fresh)
     if posted:
         from .content_ledger import record
-        record(db, ledger_plan(_selection(detail), detail["text"], f"fbtext:{post['id']}"), "published")
+        record(db, h.plan_for(detail, post["id"]), "published")
     from . import notifications
     notifications.close_key(db, f"post-failed:{post['id']}")
-    fresh = get(db, post["id"])
-    text, rows = card(db, fresh, note="✅ Recorded as posted." if posted else "Recorded as not posted; its facts "
-                                                                            "are free for another post.")
+    fresh = get(db, post["id"], lane.kind)
+    text, rows = h.card(db, fresh, note="✅ Recorded as posted." if posted else "Recorded as not posted; its facts "
+                                                                              "are free for another post.")
     return text, rows + _back(db, fresh)
 
 

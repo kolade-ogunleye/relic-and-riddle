@@ -92,7 +92,8 @@ SCHEDULED_POSTING_LOCK = "scheduled-posting"  # one post_due pass at a time acro
 PHOTO_POSTING = "posting"   # a Stories or carousel booking whose upload has begun (db.POSTING_BOOKING, QF-69b)
 PHOTO_CLAIM_LOCK = "photo-booking:"   # + the booking id: held from a Stories/carousel claim to its outcome (QF-69b)
 # NOT_CANCELLED_PHOTOS' {name}, the recovery notice's
-PHOTO_UPLOAD_NAME = {"story": "Stories", "carousel": "carousel", "fb_text": "Facebook text post"}
+PHOTO_UPLOAD_NAME = {"story": "Stories", "carousel": "carousel", "fb_text": "Facebook text post",
+                     "fb_photo": "Facebook photo card"}
 RETRY_BUSY = "🔁 Not retried: that booking is being posted now. Posting shows what happened."
 # The booking the current publish_run makes (PipelineCoordinator._publish_booking), checked under its upload lock
 _POSTING_BOOKING: contextvars.ContextVar[int | None] = contextvars.ContextVar("posting_booking", default=None)
@@ -4654,7 +4655,7 @@ class PipelineCoordinator:
                 "again with the Reel, or Cancel Stories booking removes it")
         if due > now:
             return
-        if post["kind"] == "fb_text":   # its own approval is its consent; a dry-run daemon records it, never sends
+        if post["kind"] in ("fb_text", "fb_photo"):   # its own approval is its consent; a dry run never sends
             self._post_fb_text(post, due, now)
             return
         if not self._may_post(post["run_id"]):
@@ -4681,20 +4682,25 @@ class PipelineCoordinator:
             self._post_photos(post, run, "story")
 
     def _post_fb_text(self, post: dict[str, Any], due: datetime, now: datetime) -> str:
-        """A booked Facebook text post at its slot (QF-151, src/fb_text_post.py): claimed like a Stories booking (a
-        cancel before the claim wins; an upload that never answered is settled as unknown, never sent again), posted
-        word for word as approved, and said. A slot missed by more than MISSED_SLOT_GRACE is not posted at an odd hour:
-        it expires, and its facts are free again. A dry-run daemon records the request and sends nothing."""
+        """A booked Facebook text post or photo card at its slot (QF-151, src/fb_text_post.py and its photo lane
+        src/fb_photo_card.py): claimed like a Stories booking (a cancel before the claim wins; an upload that never
+        answered is settled as unknown, never sent again), posted word for word as approved, and said. A slot missed by
+        more than MISSED_SLOT_GRACE is not posted at an odd hour: it expires, and its facts are free again. A dry-run
+        daemon records the request and sends nothing."""
+        import importlib
+
         from src import fb_text_post
         if post.get("status") != "pending":   # only an open booking posts; a settled one is never sent again
             return str(post.get("status"))
+        lane = fb_text_post.lane_of(post["kind"])
+        what = f"Facebook {lane.noun}"
         label = html.escape(self.db.run_label(post["run_id"]))
-        open_post = [[{"text": "📝 Open text post", "callback_data": f"fbt:{post['id']}"}]]
+        open_post = [[{"text": f"{lane.icon} Open {lane.noun}", "callback_data": f"{lane.cb}:{post['id']}"}]]
         if now - due > MISSED_SLOT_GRACE:
             if _write_booking(self.db, post["id"], "expired", expect=post.get("status"),
                               detail=dict(post.get("detail") or {}, reason="its slot passed while the daemon was off "
                                                                            "or paused")):
-                _notice(self, f"⏰ <b>Facebook text post not posted</b> for {label}: its "
+                _notice(self, f"⏰ <b>{what} not posted</b> for {label}: its "
                               f"{html.escape(post_schedule.fmt(due))} slot passed (the daemon was off or paused).",
                         section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True,
                         buttons=open_post)
@@ -4703,7 +4709,7 @@ class PipelineCoordinator:
         if taken:   # S1: another Facebook feed post took its day since it was booked (a carousel retry, a setting)
             if _write_booking(self.db, post["id"], "expired", expect=post.get("status"),
                               detail=dict(post.get("detail") or {}, reason=f"not posted: {taken}")):
-                _notice(self, f"⏹ <b>Facebook text post not posted</b> for {label}: {html.escape(taken)}, and "
+                _notice(self, f"⏹ <b>{what} not posted</b> for {label}: {html.escape(taken)}, and "
                               "Facebook gets one non-Reel feed post a day.", section="needs",
                         key=f"post-failed:{post['id']}", run=post["run_id"], replace=True, buttons=open_post)
             return "expired"
@@ -4711,23 +4717,23 @@ class PipelineCoordinator:
         with self._photo_claim(post) as claimed:
             if not claimed:
                 return "cancelled"
-            res = fb_text_post.publish(self.db, self.publisher, post, dry_run=dry_run)
+            res = importlib.import_module(lane.hooks).publish(self.db, self.publisher, post, dry_run=dry_run)
             result = {k: v for k, v in res.items() if k != "envelope"}
             _write_booking(self.db, post["id"], res["status"], expect=PHOTO_POSTING,
                            detail=dict(post.get("detail") or {}, result=result, posted_at=now.isoformat()))
         if res["status"] == "published":
-            _notice(self, f"✅ Facebook text post posted for {label}", section="info", buttons=open_post)
+            _notice(self, f"✅ {what} posted for {label}", section="info", buttons=open_post)
         elif res["status"] == "simulated":
-            _notice(self, f"🧪 Facebook text post for {label}: dry run, the request was recorded and not sent",
+            _notice(self, f"🧪 {what} for {label}: dry run, the request was recorded and not sent",
                     section="info", buttons=open_post)
         elif res["status"] == "unknown":
-            _notice(self, f"⚠️ <b>Not sure the Facebook text post posted</b> for {label} "
+            _notice(self, f"⚠️ <b>Not sure the {what} posted</b> for {label} "
                           f"({html.escape(clip_words(str(res.get('error', '')), 200))}). Not retried, to avoid a "
-                          "duplicate: check the Facebook Page, then open the text post and say whether it posted.",
+                          f"duplicate: check the Facebook Page, then open the {lane.noun} and say whether it posted.",
                     section="needs", key=f"post-failed:{post['id']}", buttons=open_post)
         else:
             why = html.escape(clip_words(str(res.get("error", "")), 300))
-            _notice(self, f"❌ Facebook text post not posted for {label}: {why}", section="needs",
+            _notice(self, f"❌ {what} not posted for {label}: {why}", section="needs",
                     key=f"post-failed:{post['id']}", buttons=open_post)
         return res["status"]
 
@@ -4735,6 +4741,11 @@ class PipelineCoordinator:
         """Drafts each coming Facebook text post slot's post and puts it on its review card (src/fb_text_post.py)."""
         from src import fb_text_post
         return fb_text_post.plan_drafts(self.db, now, say=self._alert)
+
+    def plan_fb_photo_cards(self, now: datetime | None = None) -> list[int]:
+        """Drafts each coming Facebook photo card slot's card and puts it on its review card (src/fb_photo_card.py)."""
+        from src import fb_photo_card
+        return fb_photo_card.plan_drafts(self.db, now, say=self._alert)
 
     def _block_reasons(self, run_id: str, exc: Exception) -> list[str]:
         """Why the release refused, in plain words: from the release report it has just written, else its message.
@@ -8114,6 +8125,18 @@ def main(argv=None) -> int:
                     log.exception("Facebook text posts could not be planned: %s", e)
 
             scheduler.add_job(plan_fb_text_posts, "interval", minutes=30, max_instances=1, coalesce=True,
+                              next_run_time=datetime.now(UTC))
+
+            def plan_fb_photo_cards():
+                # QF-151 P1: each coming Facebook photo card slot's draft, on its review card (FB_PHOTO_CARDS)
+                if not config.FB_PHOTO_CARDS or is_paused(coordinator.db):
+                    return
+                try:
+                    coordinator.plan_fb_photo_cards()
+                except Exception as e:  # noqa: BLE001 - said in the log; the next pass tries again
+                    log.exception("Facebook photo cards could not be planned: %s", e)
+
+            scheduler.add_job(plan_fb_photo_cards, "interval", minutes=30, max_instances=1, coalesce=True,
                               next_run_time=datetime.now(UTC))
 
         from src import maintenance

@@ -17440,6 +17440,15 @@ def retime_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, 
         if not got:
             row["why"] = refused.get(name) or "the faster draw drew nothing"
         if got:
+            # RC provenance (2026-12-07): the faster draw is its own file in the master; its derivation record links
+            # it to the clip it stands in for, so the provenance ledger records what the master used (the Nazca run
+            # listed the x1 clip while the master showed graphic_timeline.x2.00.mp4, and could not be approved)
+            from .lineage import record_derivation
+            try:
+                record_derivation(got[0], w["clip"], "retimed_draw", {"speed": w["speed"], "settle_s": w["settle_s"]})
+            except (OSError, ValueError) as e:   # the ledger then names the clip as unaccounted for (fails closed)
+                log.warning("Graphic %s: its derivation from %s was not recorded (%s).", got[0].name,
+                            Path(w["clip"]).name, e)
             scenes[w["index"]] = got[0]
         else:
             log.warning("Graphic %s: its x%.2f draw failed; the clip as drawn is shown.", Path(w["clip"]).name,

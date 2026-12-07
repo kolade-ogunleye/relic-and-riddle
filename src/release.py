@@ -188,13 +188,17 @@ def write_release_report(run, dry_run=False):
         font_results = [font_rights(Path(path)) for path in composition["fonts"]]
         add("font_rights", bool(font_results) and all(result[0] for result in font_results),
             [result[1] for result in font_results])
-        if integrity:
-            recorded_manifest = data.get("composition_manifest") or {}
+        # RC provenance (2026-12-07): the master's sources are compared with the ledger whenever one can be read, not
+        # only when it verifies: a file the composition used that the ledger does not record (which the ledger names
+        # as an issue, so the provenance check fails too) fails this check by name, never passes it by default
+        recorded = data if integrity else _readable_ledger(ledger)
+        if recorded is not None:
+            recorded_manifest = recorded.get("composition_manifest") or {}
             valid_composition = valid_composition and recorded_manifest.get("sha256") == sha256_file(master.with_suffix(".composition.json"))
-            expected_scenes = {a["path"]: a["sha256"] for a in data["assets"]}
+            expected_scenes = {a["path"]: a["sha256"] for a in recorded["assets"]}
             valid_composition = valid_composition and composition["scenes"] == expected_scenes
             for category in ("voiceover", "ambient_bed"):
-                expected = data.get(category) or {}
+                expected = recorded.get(category) or {}
                 valid_composition = valid_composition and composition[category] == {expected.get("path"): expected.get("sha256")}
         add("composition_inputs", valid_composition, "The checked master must use these exact recorded sources.")
     except (OSError, ValueError, KeyError, TypeError):
@@ -303,6 +307,15 @@ def music_content_id_check(data: dict, run_dir: Path, deep_dive: bool = False) -
                 "detail": [f"{CONTENT_ID_UNSAFE[:1].upper() + CONTENT_ID_UNSAFE[1:]} on monetised {where}: {b}" for b in unsafe]}
     return {"name": "music_content_id", "status": "pass",
             "detail": f"Every music source is recorded as safe from Content ID claims ({where})."}
+
+
+def _readable_ledger(ledger: Path) -> dict | None:
+    """The provenance ledger's record when it can be read and lists its assets (verified or not), else None."""
+    try:
+        data = json.loads(Path(ledger).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and isinstance(data.get("assets"), list) else None
 
 
 def _freed_clip(category: str, path: Path, run_dir: Path) -> bool:

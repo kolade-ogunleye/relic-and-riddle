@@ -1036,13 +1036,31 @@ def resolve_asset_path(item: Path, roots: List[Path]) -> Path:
     return matches.pop()
 
 
+def _composed_scenes(master_mp4: Path, issues: list[str]) -> list[str] | None:
+    """The scene files the master's composition record lists (its inputs, as the composer recorded them), or None
+    when the master has no composition record. An unreadable record is an issue (and None)."""
+    path = Path(master_mp4).with_suffix(".composition.json")
+    if not path.is_file():
+        return None
+    try:
+        scenes = json.loads(path.read_text(encoding="utf-8"))["scenes"]
+        if not isinstance(scenes, dict):
+            raise TypeError("its scenes are not a record of files")
+        return [str(k) for k in scenes]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        issues.append(f"Unreadable composition record: {path.name}: {exc}")
+        return None
+
+
 def generate_provenance_ledger(
     run_dir: Path, topic: Dict[str, Any], payload: Dict[str, Any],
     master_mp4: Path, vo_path: Optional[Path] = None,
     bed_path: Optional[Path] = None, media_items: Optional[List[Path]] = None,
     self_healing: Optional[Dict[str, Any]] = None,
 ) -> Path:
-    """Record file identity and available rights evidence without assuming clearance."""
+    """Record file identity and available rights evidence without assuming clearance. The assets are the scenes the
+    master's composition record lists (what it used); `media_items` are the pictures the plan chose, each scene one of
+    them or recorded as drawn from one (lineage.record_derivation). Without a composition record, `media_items`."""
     from .config import ASSETS_DIR
     run_dir = Path(run_dir).resolve()
     roots = [Path.cwd(), run_dir, run_dir / "graphics", ASSETS_DIR / topic.get("id", "")]
@@ -1074,11 +1092,8 @@ def generate_provenance_ledger(
             issues.append(str(exc))
             return {"path": str(item), "sha256": "", "status": "failed"}
 
-    for item in media_items or []:
-        record = file_record(item)
-        if not record["sha256"] or record["path"] in seen:
-            continue
-        seen.add(record["path"])
+    def describe(item, record):
+        """`record` ({path, sha256} of planned picture `item`) with its lineage, credit and rights evidence."""
         path = Path(record["path"])
         from .lineage import source_chain
         try:
@@ -1161,7 +1176,58 @@ def generate_provenance_ledger(
                        "license_verified_at": rec.get("license_verified_at"),
                        "attribution_required": False if in_house_gap_art else requires_attribution,
                        "rights_status": "verified" if rights_known or original_drawing or embedded_rights_verified or in_house_gap_art else "unverified"})
-        assets.append(record)
+        return record
+
+    planned = {}
+    for item in media_items or []:
+        record = file_record(item)
+        if record["sha256"] and record["path"] not in planned:
+            planned[record["path"]] = (item, record)
+    composed = _composed_scenes(Path(master_mp4), issues)
+    if composed is None:   # no composition record: the pictures the caller planned
+        assets.extend(describe(item, record) for item, record in planned.values())
+    else:
+        # RC provenance (2026-12-07): the master's own record of its inputs is the source of truth. A planned picture
+        # is recorded as it was; a file drawn from one (a graphic drawn again faster: lineage.record_derivation) is
+        # recorded as its own asset, linked to its original, whose rights and authorship carry over; any other file
+        # is not recorded and is named as an issue, so the release gate's composition_inputs check fails on it.
+        from .lineage import derived_original
+        used = set()
+        for scene in composed:
+            key = str(Path(scene).resolve())
+            if key in seen:
+                continue
+            seen.add(key)
+            if key in planned:
+                used.add(key)
+                assets.append(describe(*planned[key]))
+                continue
+            try:
+                origin = derived_original(key)
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                issues.append(str(exc))
+                continue
+            if origin is None or origin["path"] not in planned:
+                issues.append(f"The master used {Path(key).name}, which is neither a planned picture nor recorded "
+                              "as drawn from one")
+                continue
+            used.add(origin["path"])
+            item, original_record = planned[origin["path"]]
+            original = describe(item, dict(original_record))
+            record = file_record(Path(key))
+            if not record["sha256"]:
+                continue
+            derived = describe(Path(key), record)
+            derived.update({k: v for k, v in original.items() if k not in ("path", "sha256", "file", "source_paths")})
+            derived["source_paths"] = [*derived["source_paths"], origin["path"]]
+            derived["derived_from"] = {"path": origin["path"], "sha256": origin["sha256"],
+                                       "file": Path(origin["path"]).name, "operation": origin["operation"],
+                                       "settings": origin["settings"]}
+            lineage_records[origin["path"]] = {"path": origin["path"], "sha256": origin["sha256"]}
+            lineage_records[origin["record"]["path"]] = origin["record"]
+            assets.append(derived)
+        for key in sorted(planned.keys() - used):
+            issues.append(f"Planned picture {Path(key).name} is not in the master")
     master = file_record(master_mp4)
     voice = file_record(vo_path) if vo_path else None
     bed = file_record(bed_path) if bed_path else None

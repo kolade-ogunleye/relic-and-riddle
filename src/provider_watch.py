@@ -141,6 +141,9 @@ def notify_models(db, bot, http: Any = requests) -> list[str]:
                 return []   # not delivered: said again at the next check
         if keep != said:
             db.set_setting(MODEL_NOTICE_KEY, json.dumps(sorted(keep)))
+        if not bad and not unread:   # P-03: every model answered and none is retired or refused: its item is answered
+            from . import notifications
+            notifications.resolve(db, "gemini-models")
         if any(f["state"] != "no-answer" for f in found):   # a check that learnt nothing is not a check
             db.set_setting(MODEL_CHECKED_KEY, datetime.now(UTC).isoformat())
         return [_model_line(f) for f in new]

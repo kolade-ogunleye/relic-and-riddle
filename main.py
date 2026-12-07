@@ -300,6 +300,8 @@ def warn_shipped_changes(owner=None) -> List[str]:
         log.warning("Could not compare this host's copies with the shipped files: %s", e)
         return []
     if not changed:
+        if owner is not None:   # P-03: every host copy matches the release again
+            notifications.resolve(owner.db, "shipped-changed")
         return []
     log.warning("Shipped files changed under this host's own copies (data/host/), so their changes are not used "
                 "here: %s", ", ".join(changed))
@@ -400,9 +402,11 @@ class PipelineCoordinator:
             return None
         reason = skipped[0][1] if skipped else "its photo set is not ready"
         try:
-            _notice(self, f"🖼 <b>{html.escape(topic.get('title') or topic['id'])} was not started</b>: "
-                          f"{html.escape(reason)}. Nothing was made or spent; it stays in the queue. Pictures has its "
-                          "photo set.", section="needs", key=f"not-ready:{topic['id']}",
+            # P-03: the topic is the item's subject and the reason a sentence of its own ("was not started not
+            # approved" read as one line); the item closes once the set is ready (notice_conditions) or the topic runs
+            _notice(self, f"🖼 <b>Topic not started</b> · {html.escape(topic.get('title') or topic['id'])}\n\n"
+                          f"Its photo set is not ready ({html.escape(reason)}). Nothing was made or spent; it stays in "
+                          "the queue. Pictures has its photo set.", section="needs", key=f"not-ready:{topic['id']}",
                     actions=[{"text": "🖼 Pictures", "callback_data": "cimages:"}])
         except (OSError, RuntimeError, ValueError) as e:   # requests' errors are OSErrors
             log.warning("Could not say why %s was not started: %s", topic["id"], e)
@@ -454,6 +458,7 @@ class PipelineCoordinator:
                 log.warning("Could not send the pre-flight alert: %s", e)
             ping_healthcheck("/fail")
             raise PreflightRefused("Pre-flight health check failed; not starting a run.")
+        notifications.resolve(self.db, "preflight")   # P-03: this pre-flight passed: the failed one's item is answered
         self.lifecycle_manager.purge_intermediate_assets()
 
         if topic_id:
@@ -501,6 +506,8 @@ class PipelineCoordinator:
             if topic is None:
                 raise QueueEmpty("No queued topic has an approved photo pool; see `python main.py assets review`.")
         tid = topic["id"]
+        # P-03: a topic was selected and starts now: its "not started" item and the skipped-run items are answered
+        notifications.resolve(self.db, f"not-ready:{tid}", "run-skipped", "queue-empty", "daily-skipped")
         # Where the topic goes after a simulated publish: back to the queue unless it has really been
         # published (as resume_run already did). Inheriting the pre-run status sent an approved regeneration's
         # topic back to "rejected" (2026-10-24).
@@ -2726,6 +2733,7 @@ class PipelineCoordinator:
         short = self.publisher.publish_short(envelope, dry_run=False)   # behind the voice licence gate (QF-127)
         if short.get("status") == "published":
             self._receipt_settled(run_id)
+            notifications.resolve(self.db, f"short:{run_id}")   # P-03: its failed or unconfirmed Short is posted now
             links = " ".join(html.escape(str(v)) for v in (short.get("post_urls") or {}).values())
             return (f"▶️ YouTube Short posted ({html.escape(config.YOUTUBE_SHORTS_PRIVACY)}). {links}"
                     + _voice_gate_off_line(self.publisher, run_id, "YouTube Short"))
@@ -4788,6 +4796,7 @@ class PipelineCoordinator:
         from src.posting_view import tiktok_standing   # the one rule; the confirmations read it too (cand14 S2)
         standing = tiktok_standing(self.db, run_id)
         if standing == "live":
+            notifications.resolve(self.db, f"tiktok-not-booked:{run_id}")   # P-03: it is booked (or further) now
             return []   # booked, posting, posted, or unknown (never sent twice)
         if standing == "cancelled":
             # withdrawn by you alone (QF-152 review S1): said, never dropped in silence. One cancelled with its
@@ -4817,6 +4826,7 @@ class PipelineCoordinator:
             return [f"🎵 TikTok: not booked ({verdict})"]
         when = post_schedule.tiktok_time(reel_slot)
         booking = self.db.add_scheduled_post(run_id, "tiktok", when.astimezone(UTC).isoformat(), [])
+        notifications.resolve(self.db, f"tiktok-not-booked:{run_id}")   # P-03: an earlier booking error is answered
         if plan is not None:
             content_ledger.record_booked(self.db, plan, booking)
         from src.telegram_bot import TIKTOK_PRIVACY_WORDS
@@ -5662,11 +5672,14 @@ class PipelineCoordinator:
         answered once the booking is settled (posted, failed, of unknown outcome, cancelled or expired): closed as
         resolved, never left open saying it is still held (cand14 review N3). One still booked keeps its item."""
         try:
-            if not notifications.has_open(self.db, f"post-held:{post['id']}"):
+            keys = [k for k in (f"post-held:{post['id']}", f"missed:{post['id']}")
+                    if notifications.has_open(self.db, k)]
+            if not keys:
                 return
             if any(p["id"] == post["id"] for p in self.db.list_scheduled_posts(("pending",))):
                 return
-            notifications.close_key(self.db, f"post-held:{post['id']}")
+            for key in keys:   # P-03: its "missed the slot, moved to …" item too, once it is settled
+                notifications.close_key(self.db, key)
         except Exception as e:  # noqa: BLE001 - the outcome stands whether or not its item is closed
             log.warning("Could not close the held notice of booking %s: %s", post["id"], e)
 
@@ -7210,8 +7223,9 @@ def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str 
                     db.set_setting(key, value if value is not None else "")
         if "already in progress" in str(started) or getattr(started, "done", True) is False:
             return started
-        return (f"🎬 Producing {n} episode(s) back to back: each comes to you for review, the next starts after "
-                f"your decision. {started}")
+    notifications.resolve(db, "batch-stopped")   # P-03: a new batch is under way: the stopped one's item is answered
+    return (f"🎬 Producing {n} episode(s) back to back: each comes to you for review, the next starts after "
+            f"your decision. {started}")
 
 
 def batch_expired(db) -> bool:
@@ -7805,6 +7819,7 @@ def _notice(owner, text: str, **item: Any) -> None:
 
 
 VOICE_FALLBACK_KEY = "voice-fallback"
+PHOTOS_NOT_READY_TOPICS = "photos-not-ready-topics"   # the topics the nightly "Photo sets not ready" item names (P-03)
 
 
 def say_voice_fallback(owner, fault: str | None) -> None:
@@ -7825,6 +7840,34 @@ def say_voice_fallback(owner, fault: str | None) -> None:
                 section="info", group="info", key=VOICE_FALLBACK_KEY, replace=True)
     except Exception as e:  # noqa: BLE001 - an info item never stops a run
         log.warning("Could not say the fallback voice's fault: %s", e)
+
+
+def recheck_accounts(db) -> bool:
+    """P-04: the publishing accounts are checked again in the background once their cached result is due (old, of
+    another configuration, or a temporary error waiting for its next check), so an old result never raises an alarm
+    of its own. The daemon's scheduler and the bot-only process call this every few minutes; accounts.refresh_if_due
+    keeps it to one check in flight and one every RECHECK_MINUTES. Never raises."""
+    from src import accounts
+    try:
+        return accounts.refresh_if_due(db)
+    except Exception as e:  # noqa: BLE001 - the next turn asks again
+        log.warning("Automatic account check not started: %s", e)
+        return False
+
+
+def start_account_rechecks(db, stop: threading.Event | None = None) -> threading.Thread:
+    """The bot-only process has no scheduler: a thread asks recheck_accounts every RECHECK_POLL_MINUTES (P-04)."""
+    from src import accounts
+    stop = stop or threading.Event()
+
+    def loop() -> None:
+        while True:
+            recheck_accounts(db)
+            if stop.wait(accounts.RECHECK_POLL_MINUTES * 60):
+                return
+    thread = threading.Thread(target=loop, name="account-rechecks", daemon=True)
+    thread.start()
+    return thread
 
 
 def say_queue_empty(bot, result: dict[str, Any]) -> None:
@@ -7967,7 +8010,9 @@ def say_posting_error(db, bot, error: Exception | None) -> None:
         db.set_setting(POSTING_ERROR_KEY, said)
     except Exception as e:  # noqa: BLE001 - a database that cannot be read still gets the message said
         log.debug("Posting error state not kept: %s", e)
-    if error is not None:
+    if error is None:
+        notifications.resolve(db, "posting-error")   # P-03: a pass that worked answers the error's item
+    else:
         bot.notify(f"⚠️ Scheduled posting hit an error: {html.escape(str(error)[:300])}\n\nIt is tried again each "
                    "minute; you'll hear again only if the error changes.", group="needs", key="posting-error",
                    actions=[{"text": "🗓️ Posting", "callback_data": "cposts:"}])
@@ -8461,6 +8506,7 @@ def main(argv=None) -> int:
                 except Exception as e:
                     log.debug("Review sweep failed: %s", e)
         threading.Thread(target=sweep_reviews, name="review-sweep", daemon=True).start()
+        start_account_rechecks(db)   # P-04: an old account check is checked again, never an alarm of its own
         from src.control import startup_dashboard_card, when_pools_counted
         # QF-115: drawn at once; the photo sets it has not counted yet are counted in the background, and the card is
         # built again by this builder (its started line kept) once they are
@@ -8895,12 +8941,17 @@ def main(argv=None) -> int:
                     bot.notify("🖼 <b>Photo sets not ready</b>\n\nThese upcoming topics will be skipped until "
                                "they have approved photos:\n" + "\n".join(lines), group="needs",   # rings (QF-71)
                                key="photos-not-ready", actions=[{"text": "🖼 Pictures", "callback_data": "cimages:"}])
+                # P-03: the topics it names, so the item closes once their sets are ready (notice_conditions)
+                coordinator.db.set_setting(PHOTOS_NOT_READY_TOPICS, json.dumps([t["id"] for t in not_ready]))
+                if not not_ready:
+                    notifications.resolve(coordinator.db, "photos-not-ready")   # P-03: every upcoming set is ready now
             except Exception as e:
                 log.warning("Nightly photo pool preparation failed: %s", e)
             for t in prebuild_candidates(coordinator.db, 3):
                 try:
                     if not fact_sheet.load(t["id"]):
                         fact_sheet.build(t)
+                    notifications.resolve(coordinator.db, f"fact-sheet:{t['id']}")   # P-03: its sheet is built now
                 except Exception as e:
                     log.warning("Fact sheet pre-build failed for %s: %s", t["id"], e)
                     bot.notify(f"🧾 Couldn't build the fact sheet for {html.escape(t['title'])}: {html.escape(str(e)[:200])}", group="needs",
@@ -9004,6 +9055,11 @@ def main(argv=None) -> int:
             except Exception as e:
                 log.warning("Account check failed: %s", e)
         threading.Thread(target=check_accounts_now, name="account-check", daemon=True).start()
+
+        def account_rechecks():   # P-04: an old account check is checked again, never an alarm of its own
+            recheck_accounts(coordinator.db)
+        from src.accounts import RECHECK_POLL_MINUTES
+        scheduler.add_job(account_rechecks, "interval", minutes=RECHECK_POLL_MINUTES, max_instances=1, coalesce=True)
 
         def apply_updates() -> str:
             def work():

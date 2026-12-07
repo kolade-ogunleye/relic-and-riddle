@@ -116,6 +116,8 @@ def notify_stale(db, bot, *, now_at=None) -> bool:
     if not result["alerts"]:
         if db.get_setting(NOTICE_KEY):
             db.set_setting(NOTICE_KEY, "")
+        from . import notifications
+        notifications.resolve(db, "backups")   # P-03: backups are healthy again: their item is answered
         return False
     signature = current.date().isoformat() + ":" + ",".join(result["alerts"])
     if db.get_setting(NOTICE_KEY) == signature:

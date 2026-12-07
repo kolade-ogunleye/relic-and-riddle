@@ -442,6 +442,17 @@ def _age_anchor(run: dict[str, Any]) -> float:
     return (at if at.tzinfo else at.replace(tzinfo=UTC)).timestamp()
 
 
+def _reviews_shown(buttons) -> int | None:
+    """The count a dashboard's 🎬 Reviews button shows ("🎬 Reviews (2)": 2; the plain label: 0), or None when it
+    has no Reviews button (D-13)."""
+    for row in buttons or []:
+        for b in row or []:
+            if isinstance(b, dict) and b.get("callback_data") == "creviews:":
+                found = re.search(r"\((\d+)\)\s*$", str(b.get("text") or ""))
+                return int(found.group(1)) if found else 0
+    return None
+
+
 def clean_chat() -> bool:
     """Whether the clean chat (UI-01) is on. A function: _process_update imports `config` locally further down,
     so the module name is not reachable there."""
@@ -1739,13 +1750,7 @@ class TelegramApprovalBot:
         when next drawn). Checked again under _dashboard_lock just before the draw (show_dashboard's expect): the
         card is built in between. The startup card is built again by its own builder (startup_card, set by main),
         so its started line stays; a note leading the dashboard (⏸ Paused…) is kept."""
-        from .config import ASSETS_DIR
-        from .control import (
-            COUNTING_POOLS,
-            DASHBOARD_HEADING,
-            STARTED_MARKS,
-            dashboard_text_and_buttons,
-        )
+        from .control import COUNTING_POOLS, DASHBOARD_HEADING
         self._counted_due = False
         stored = self.db.get_setting("telegram_dashboard_id")
         if not (stored and stored.isdigit()):
@@ -1757,14 +1762,56 @@ class TelegramApprovalBot:
             marked = (getattr(self, "_counting_marks", {}) or {}).get(panel, revision)
         if not content or COUNTING_POOLS not in content[0] or marked != revision:
             return False
-        build = getattr(self, "startup_card", None)
-        if callable(build) and any(mark in content[0] for mark in STARTED_MARKS):
-            text, buttons = build()
-        else:
-            text, buttons = dashboard_text_and_buttons(self.db, getattr(self, "next_run_func", lambda: None)(),
-                                                       assets_dir=ASSETS_DIR)
+        text, buttons = self._home_again(content[0])
         if COUNTING_POOLS in text:   # still counting (a set changed meanwhile): the count's end calls again
             return False
+        lead = content[0].find(DASHBOARD_HEADING)
+        if lead > 0:
+            text = content[0][:lead] + text
+        return bool(self.show_dashboard(text, buttons, expect=(panel, revision, content[0])))
+
+    def _home_again(self, shown: str):
+        """The home dashboard built again for a panel showing `shown`: the startup card by its own builder
+        (startup_card, set by main) while its started line is shown, else the dashboard."""
+        from .config import ASSETS_DIR
+        from .control import STARTED_MARKS, dashboard_text_and_buttons
+        build = getattr(self, "startup_card", None)
+        if callable(build) and any(mark in shown for mark in STARTED_MARKS):
+            return build()
+        return dashboard_text_and_buttons(self.db, getattr(self, "next_run_func", lambda: None)(), assets_dir=ASSETS_DIR)
+
+    REVIEWS_REDRAW_SECONDS = 30.0   # D-13: the same redraw is not asked again sooner (a failed edit never storms)
+
+    def draw_reviews_dashboard(self, now: float | None = None) -> bool:
+        """D-13: the home dashboard drawn again when the reviews waiting (control.reviews_waiting, the one count of
+        D-03) differ from its 🎬 Reviews (N): a review delivered, decided or timed out in any process redraws it (it
+        said "Reviews (1)" with two waiting). Only while the panel shows the home dashboard, at the revision read
+        (show_dashboard's expect): a screen the operator opened is left alone, and counts when home is next drawn.
+        The renderer's tick runs it, holding no lock; a note leading the dashboard (⏸ Paused…) is kept."""
+        from .control import DASHBOARD_HEADING, reviews_waiting
+        stored = self.db.get_setting("telegram_dashboard_id")
+        if not (stored and stored.isdigit()):
+            return False
+        with self._panel_lock:
+            panel = self._current_panel(int(stored))
+            content = (getattr(self, "_content", {}) or {}).get(panel)
+            revision = self._panel_revisions.get(panel, 0)
+        if not content or DASHBOARD_HEADING not in content[0]:
+            return False
+        shown = _reviews_shown(content[1])
+        if shown is None:
+            return False
+        pending, timed_out = reviews_waiting(self.db)
+        waiting = len(pending) + len(timed_out)
+        if waiting == shown:
+            return False
+        now = time.time() if now is None else now
+        asked = (panel, revision, shown, waiting)
+        last = getattr(self, "_reviews_redrawn", None)
+        if last and last[0] == asked and now - last[1] < self.REVIEWS_REDRAW_SECONDS:
+            return False
+        self._reviews_redrawn = (asked, now)
+        text, buttons = self._home_again(content[0])
         lead = content[0].find(DASHBOARD_HEADING)
         if lead > 0:
             text = content[0][:lead] + text

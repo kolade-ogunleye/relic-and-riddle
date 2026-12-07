@@ -259,3 +259,54 @@ def test_d12_an_unrecorded_file_and_more_issues_are_said_and_counted(tmp_path):
         "and 1 more open issue(s) in its source record"]
     ledger.write_text(_json.dumps({"status": "failed", "issues": []}), encoding="utf-8")
     assert provenance_problems(ledger)["problems"] == ["its source record is incomplete (written with open issues)"]
+
+
+# ------------------------------------------------------------------------------------------------ D-13
+def _reviews_button(fake, bot, dash):
+    from test_ui01e_review_panel import rows
+    mid = bot._current_panel(dash)
+    return [b["text"] for row in rows(fake, mid) for b in row if b["callback_data"] == "creviews:"]
+
+
+def test_d13_the_dashboard_counts_a_review_that_arrives_or_leaves(db, tmp_path, monkeypatch):
+    """Seen on the dev rehearsal: "🎬 Reviews (1)" with two reviews waiting after the Nazca review arrived. The
+    renderer's tick draws the home dashboard again with control.reviews_waiting's count."""
+    from test_rc_uifix_2026_12_07 import Inline
+    from test_ui01b_dashboard_in_place import a_pending_review
+    from test_ui01e_review_panel import make_bot
+    bot, fake = make_bot(db, monkeypatch)
+    monkeypatch.setattr(bot, "_background", lambda: Inline())
+    a_pending_review(db, tmp_path, "run_one", expires=1_900_000_000.0)
+    dash = bot.show_dashboard()
+    bot.layout.tick(force=True)
+    assert _reviews_button(fake, bot, dash) == ["🎬 Reviews (1)"]
+    a_pending_review(db, tmp_path, "run_two", expires=1_900_000_000.0)     # delivered by another process
+    bot.layout.tick(force=True)
+    assert _reviews_button(fake, bot, dash) == ["🎬 Reviews (2)"]
+    assert db.mark_review_stale("run_two")                                 # timed out: still waiting
+    bot.layout.tick(force=True)
+    assert _reviews_button(fake, bot, dash) == ["🎬 Reviews (2)"]
+    db.update_approval_decision("run_one", "rejected")                     # decided: it leaves
+    db.update_run("run_one", "rejected")
+    bot.layout.tick(force=True)
+    assert _reviews_button(fake, bot, dash) == ["🎬 Reviews (1)"]
+
+
+def test_d13_control_a_screen_the_operator_opened_is_left_alone(db, tmp_path, monkeypatch):
+    from test_rc_uifix_2026_12_07 import Inline
+    from test_ui01b_dashboard_in_place import a_pending_review
+    from test_ui01e_review_panel import make_bot
+
+    from src.control import make_command_handler
+    bot, fake = make_bot(db, monkeypatch)
+    monkeypatch.setattr(bot, "_background", lambda: Inline())
+    dash = bot.show_dashboard()
+    bot.layout.tick(force=True)
+    assert _reviews_button(fake, bot, dash) == ["🎬 Reviews"]
+    handler = make_command_handler(db, lambda: None, lambda *a, **k: "", send_photo=bot.send_photo)
+    from test_rc_uifix_2026_12_07 import press
+    press(bot, "cstat:", bot._current_panel(dash), handler, 77)            # Status open
+    shown = fake.messages[bot._current_panel(dash)]["text"]
+    a_pending_review(db, tmp_path, "run_new", expires=1_900_000_000.0)
+    bot.layout.tick(force=True)
+    assert fake.messages[bot._current_panel(dash)]["text"] == shown        # not drawn over

@@ -117,7 +117,8 @@ def _state(db, run_id, topic, reel, story):
 
 # ------------------------------------------------------------------------------------------------ QF-166
 @pytest.mark.parametrize("first", ["pubok", "pubno"])
-def test_qf166_opposite_answers_in_either_order_settle_one_result_everywhere(desk, first):
+def test_qf166_opposite_answers_in_either_order_settle_one_result_everywhere(desk, monkeypatch, first):
+    _accounts(monkeypatch, "upload-post")   # an account set up, so Retry Reel's question is offered (R2-1)
     run_id, topic, reel, story = _unknown_upload(desk)
     key = desk.db.run_key(run_id)
     second = "pubno" if first == "pubok" else "pubok"
@@ -700,3 +701,50 @@ def test_r2_f4_a_retry_reel_confirmation_is_bound_to_what_follows_it(live, monke
     assert live.co.publisher.calls == [] and "Nothing was done" in again and "YouTube Short" in again
     live.tap(_yes(rows, "retryreel"))                                      # the new question, as it is now
     assert [c[0] for c in live.co.publisher.calls] == ["reel", "short"]
+
+
+# ------------------------------------------------------------------ TG-G2 review round 3 (R2-1 .. R2-4)
+def _accounts(monkeypatch, *covered):
+    """Which publishers are set up: "upload-post" (Facebook and Instagram), "instagram", "facebook"."""
+    from src import publisher
+    for cls, name in ((publisher.UploadPostPublisher, "upload-post"), (publisher.InstagramGraphPublisher, "instagram"),
+                      (publisher.FacebookPageReelsPublisher, "facebook")):
+        monkeypatch.setattr(cls, "configured", lambda self, on=name in covered: on)
+
+
+def test_r3_r2_1_an_older_receipts_platform_without_an_account_is_never_named_or_sent(desk, monkeypatch):
+    """The unknown receipt names Instagram as failed; only a Facebook account is set up: the question and the upload
+    name and send Facebook alone."""
+    run_id, topic, key, _ = _not_posted(desk, monkeypatch)
+    _accounts(monkeypatch, "facebook")
+    asked = desk.tap(f"retryreelask:{key}")
+    assert "sent again now to Facebook (retry 1 of 2)" in _said(asked) and "Instagram" not in _said(asked)
+    desk.tap(_yes_in(asked, "retryreel"))
+    assert desk.co.publisher.calls == [("reel", ["facebook"], False)]
+
+
+def test_r3_r2_1_with_no_account_retry_is_not_offered_and_sends_nothing(desk, monkeypatch):
+    run_id, topic, key, _ = _not_posted(desk, monkeypatch)
+    _accounts(monkeypatch)
+    asked = _said(desk.tap(f"retryreelask:{key}"))
+    assert "not offered" in asked and "No posting account is set up" in asked and "Instagram" not in asked
+    notice_conditions.sync(desk.db)
+    item = _open_items(desk.db, run_id)[notice_conditions.PREFIX + "notposted:" + run_id]
+    assert [a["callback_data"] for a in item["actions"]] == [f"npqueueask:{key}", f"chist:{key}"]
+    desk.tap(f"retryreel:{key}")
+    desk.tap(f"retryreel:{key}:forged")
+    said = desk.co.retry_reel(run_id)                                       # the coordinator method itself
+    assert desk.co.publisher.calls == [] and "No posting account" in said
+    assert desk.db.not_posted_choice(run_id) == "open"
+
+
+def test_r3_r2_1_retry_reel_itself_refuses_a_documentary(desk, monkeypatch):
+    run_id, topic, reel, story = _unknown_upload(desk)
+    desk.db.update_run(run_id, "publish_unknown", content_format="deep_dive",
+                       script_payload={"title": "T", "topic_id": topic, "delivery_profile": "deep_dive_16x9"})
+    _accounts(monkeypatch, "upload-post")
+    monkeypatch.setattr(desk.co, "_require_release", lambda *a, **k: None)
+    desk.tap(f"pubno:{desk.db.run_key(run_id)}")
+    said = desk.co.retry_reel(run_id)                                       # not through the dispatch
+    assert desk.co.publisher.calls == [] and "documentary" in said
+    assert desk.db.not_posted_choice(run_id) == "open"

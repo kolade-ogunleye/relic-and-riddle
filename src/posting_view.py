@@ -749,7 +749,8 @@ def reel_targets() -> list[str]:
 
 def reel_failed_platforms(db, run_id: str) -> tuple[list[str], int]:
     """The platforms a Reel did not reach, from its publication receipts (a partial Upload-Post outcome
-    names them; a merged result lists missing_platforms), and how many Reel retries were made."""
+    names them; a merged result lists missing_platforms), and how many Reel retries were made. Only the platforms of
+    the accounts set up (reel_targets) are ever named or sent, whatever an older receipt says (review R2-1)."""
     platforms: set = set()
     posted: set = set()  # a platform any receipt shows posted is never sent the Reel again
     retries = 0
@@ -784,7 +785,7 @@ def reel_failed_platforms(db, run_id: str) -> tuple[list[str], int]:
         platforms |= set(payload.get("missing_platforms") or [])
         for p in (payload.get("post_urls") or {}):
             posted.add(p)
-    return sorted(platforms - posted), retries
+    return sorted((platforms - posted) & set(reel_targets())), retries
 
 
 def booking_revision(due_at: Any) -> str:
@@ -900,10 +901,10 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
             return "Retry Reel", "", "You confirmed this Reel posted, so it is not re-sent."
         if answered and choice != db.CHOICE_OPEN:
             return "Retry Reel", "", choice_words(db, run_id, choice)
-        if answered and _is_documentary(db.get_run(run_id) or {}):
-            return "Retry Reel", "", ("A documentary is not re-sent from here. Back to queue (on its Needs-you item) "
-                                      "makes it again.")
-        if answered and not platforms:
+        if _is_documentary(db.get_run(run_id) or {}):   # Retry Reel never sends a documentary (review R2-1)
+            return "Retry Reel", "", "A documentary is not re-sent from here." + (
+                " Back to queue (on its Needs-you item) makes it again." if answered else "")
+        if not reel_targets():
             return "Retry Reel", "", "No posting account is set up, so it cannot be re-sent."
         if not platforms:
             return "Retry Reel", "", "Every platform has this Reel; nothing to retry."

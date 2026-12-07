@@ -2563,6 +2563,9 @@ class PipelineCoordinator:
         run = self.db.get_run(run_id)
         if not run or not run.get("master_video_path"):
             return "🔁 That run has no rendered Reel."
+        from src.posting_view import _is_documentary
+        if _is_documentary(run):   # whatever the dispatch did: a documentary is never sent as a Reel (review R2-1)
+            return "🔁 A documentary is not re-sent from here; nothing was sent."
         answered = self.db.upload_answer(run_id)   # QF-166: your answer settled the upload; never sent again
         if answered == "published":
             return "🔁 You confirmed this Reel posted, so nothing is re-sent."
@@ -2572,7 +2575,9 @@ class PipelineCoordinator:
             return "🔁 " + choice_words(self.db, run_id, choice)
         platforms, retries = self._reel_failed_platforms(run_id)
         if not platforms:
-            return "🔁 Every platform has this Reel; nothing to retry."
+            from src.posting_view import reel_targets
+            return ("🔁 Every platform has this Reel; nothing to retry." if reel_targets()
+                    else "🔁 No posting account is set up, so nothing was sent.")
         if retries >= 2:
             return "🔁 This Reel has been retried twice; check the platforms by hand."
         last = next((p for p in reversed(self.db.list_publications(run_id)) if "retry" in (p.get("response_payload_json") or "")), None)

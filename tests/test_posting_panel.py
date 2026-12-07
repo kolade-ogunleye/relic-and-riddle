@@ -149,6 +149,8 @@ def test_a_retry_is_never_a_blind_repeat(db, tmp_path):
 def test_a_partial_reel_can_be_re_sent_to_the_platform_it_missed(db, tmp_path, monkeypatch):
     import src.release
     monkeypatch.setattr(src.release, "require_release", lambda run, dry_run=False: None)
+    from src import publisher   # an account set up: Retry sends only to accounts that exist (TG-G2 R2-1)
+    monkeypatch.setattr(publisher.UploadPostPublisher, "configured", lambda self: True)
     run_id, reel, slot = _booked(db, tmp_path)
     (tmp_path / run_id / "m.mp4").write_bytes(b"v")
     db.update_run(run_id, "publish_unknown", thumbnail_cover_path=tmp_path / run_id / "m.mp4", thumbnail_grid_path=tmp_path / run_id / "m.mp4")
@@ -215,6 +217,8 @@ def test_a_reel_that_failed_outright_is_re_sent_and_its_followers_booked_again(d
     # Reel; nothing to retry"; its Stories and carousel had been cancelled with it
     import src.release
     monkeypatch.setattr(src.release, "require_release", lambda run, dry_run=False: None)
+    from src import publisher   # an account set up: Retry sends only to accounts that exist (TG-G2 R2-1)
+    monkeypatch.setattr(publisher.UploadPostPublisher, "configured", lambda self: True)
     run_id, reel, slot = _booked(db, tmp_path)
     (tmp_path / run_id / "m.mp4").write_bytes(b"v")
     (tmp_path / run_id / "stories").mkdir()

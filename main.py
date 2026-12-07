@@ -77,6 +77,15 @@ def fact_sheet_path(topic_id: str) -> Path:
 
 MAX_REGENERATIONS = 2
 # Ends of a run that are outcomes, not failures (the run command exits 0 for these).
+class PreflightRefused(SystemExit):
+    """P-02: the pre-flight refused the run (its Needs-you item, keyed "preflight", already says why). A SystemExit, as
+    before, for a run started from the command line; a worker writes {"status": "preflight_failed"} and exits with
+    PREFLIGHT_EXIT_CODE, so the daemon never reports it a second time as a crash."""
+
+
+PREFLIGHT_EXIT_CODE = 3   # a worker the pre-flight refused (1 stays a failed run, a crash has no result at all)
+
+
 RUN_COMPLETED_STATUSES = ("published", "simulated", "scheduled", "rejected", "regenerate", "timeout",
                           "cancelled", "publish_unknown", "not_ready")
 DOCUMENTARY_PAUSED = ("The 16:9 documentary is paused while it is rebuilt (add \"documentary\" to VIDEO_FORMATS "
@@ -432,6 +441,7 @@ class PipelineCoordinator:
         warn_missing_geo_files()
         warn_missing_raqm()
         warn_shipped_changes(self)
+        say_voice_fallback(self, getattr(self.health_checker, "voice_fallback", None))
         if not health["all_passed"]:
             # Said in Telegram, not only logged: production's scheduled runs failed this way unnoticed (ffprobe).
             failed = [f"{k}: {v['msg']}" for k, v in health["details"].items() if v["required"] and not v["passed"]]
@@ -443,7 +453,7 @@ class PipelineCoordinator:
             except Exception as e:
                 log.warning("Could not send the pre-flight alert: %s", e)
             ping_healthcheck("/fail")
-            raise SystemExit("Pre-flight health check failed; not starting a run.")
+            raise PreflightRefused("Pre-flight health check failed; not starting a run.")
         self.lifecycle_manager.purge_intermediate_assets()
 
         if topic_id:
@@ -7325,6 +7335,8 @@ def run_in_worker(content_format: str, dry_run: bool, schedule_posts: bool, time
             result = json.loads(Path(result_path).read_text(encoding="utf-8") or "{}")
         except (OSError, ValueError):
             result = {}
+        if not result and proc.returncode == PREFLIGHT_EXIT_CODE:   # P-02: refused, its result file unwritten
+            result = {"status": "preflight_failed"}
         if not result:  # no result written: the process died (a native crash ends it without one)
             result = {"status": "crashed", "exit_code": proc.returncode,
                       "stderr_tail": "\n".join((stderr or "").strip().splitlines()[-8:])}
@@ -7792,6 +7804,29 @@ def _notice(owner, text: str, **item: Any) -> None:
     notifications.say(owner._alert, text, **item)
 
 
+VOICE_FALLBACK_KEY = "voice-fallback"
+
+
+def say_voice_fallback(owner, fault: str | None) -> None:
+    """P-01: the fallback voice (Azure Speech) failed its live check while ElevenLabs voices the run: one info item,
+    with what to do, never a reason not to start. A probe that found no fault closes it; None (no live probe ran)
+    leaves it as it is."""
+    if fault is None:
+        return
+    if not fault:
+        try:
+            notifications.close_key(owner.db, VOICE_FALLBACK_KEY, notifications.RESOLVED)
+        except Exception as e:  # noqa: BLE001 - an info item never stops a run
+            log.debug("Could not close the fallback voice item: %s", e)
+        return
+    try:
+        _notice(owner, f"🎙 <b>Fallback voice unavailable</b>\n\n{html.escape(fault)}: runs continue on ElevenLabs. "
+                       "Fix AZURE_SPEECH_KEY / AZURE_SPEECH_REGION, or remove them to stop this check.",
+                section="info", group="info", key=VOICE_FALLBACK_KEY, replace=True)
+    except Exception as e:  # noqa: BLE001 - an info item never stops a run
+        log.warning("Could not say the fallback voice's fault: %s", e)
+
+
 def say_queue_empty(bot, result: dict[str, Any]) -> None:
     """The worker's queue_empty result as its Needs-you item, in the selector's own words (QF-194)."""
     if "timed-out review" in str(result.get("detail", "")):  # held, not exhausted
@@ -8132,6 +8167,10 @@ def main(argv=None) -> int:
         except QueueEmpty as e:
             _write_result(getattr(args, "result_file", None), {"status": "queue_empty", "detail": str(e)})
             return 0  # healthy: nothing new to make
+        except PreflightRefused as e:   # P-02: said once, by the pre-flight's own item
+            log.error("%s", e)
+            _write_result(getattr(args, "result_file", None), {"status": "preflight_failed"})
+            return PREFLIGHT_EXIT_CODE
         except Exception as e:
             _write_result(getattr(args, "result_file", None), {"status": "failed", "error": f"{type(e).__name__}: {e}"[:500]})
             return 1  # already logged and recorded on the run
@@ -8159,6 +8198,10 @@ def main(argv=None) -> int:
             print(f"Refusing: {e}")
             _write_result(result_file, {"status": "refused", "error": str(e)[:500]})
             return 1
+        except PreflightRefused as e:   # P-02: said once, by the pre-flight's own item
+            log.error("%s", e)
+            _write_result(result_file, {"status": "preflight_failed"})
+            return PREFLIGHT_EXIT_CODE
         except Exception as e:
             _write_result(result_file, {"status": "failed", "error": f"{type(e).__name__}: {e}"[:500]})
             return 1  # already logged and recorded on the run
@@ -8283,7 +8326,9 @@ def main(argv=None) -> int:
                     if stopped:
                         worker_deadline.finalize_stopped_worker(coordinator.db, attempt, bot.notify, deadline / 60,
                                                                 (hard_stop - deadline) / 60, bot.finish_progress_card)
-                    if rc != 0:
+                    if rc == PREFLIGHT_EXIT_CODE:   # P-02: the pre-flight's own item says why
+                        log.warning("Production worker PID %d was refused by its pre-flight.", proc.pid)
+                    elif rc != 0:
                         log.error("Production worker PID %d failed with code %d:\n%s", proc.pid, rc, stdout or stderr)
                     else:
                         log.info("Production worker PID %d completed successfully.", proc.pid)
@@ -8574,6 +8619,9 @@ def main(argv=None) -> int:
                     deadline, hard_stop = config.run_deadline_limits()
                     worker_deadline.finalize_stopped_worker(coordinator.db, result["attempt"], bot.notify, deadline / 60,
                                                             (hard_stop - deadline) / 60, bot.finish_progress_card)
+                elif status == "preflight_failed":
+                    # P-02: the pre-flight's own Needs-you item ("preflight") says why; never a crash as well
+                    log.warning("The run's pre-flight refused it; its item says why. Nothing else is said.")
                 elif status == "crashed":
                     code = result.get("exit_code")
                     log.error("Run worker crashed (exit %s); the daemon carries on.\n%s", code, result.get("stderr_tail", ""))

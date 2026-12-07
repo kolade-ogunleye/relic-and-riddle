@@ -163,6 +163,10 @@ class AssetLifecycleManager:
 class PreFlightHealthChecker:
     """Pre-run checks so a cycle fails before spending money, not halfway through."""
 
+    # P-01: the fallback voice's fault the last live probe let pass (ElevenLabs voices the run), "" when there was
+    # none, None when no live probe ran
+    voice_fallback: str | None = None
+
     def __init__(self, min_disk_gb: float = 5.0):
         self.min_disk_gb = min_disk_gb
 
@@ -294,20 +298,24 @@ class PreFlightHealthChecker:
         licensed (QF-127); a dry run (`dry_run`) needs any working voice, as it always did."""
         problems, notes = [], []
         azure_ok = False
+        azure_fault = ""   # P-01: a rejected or unreachable Azure key blocks only a run Azure would have to voice
+        self.voice_fallback = ""
         if is_configured(config.AZURE_SPEECH_KEY) and is_configured(config.AZURE_SPEECH_REGION):
             try:
                 r = requests.post(f"https://{config.AZURE_SPEECH_REGION}.api.cognitive.microsoft.com/sts/v1.0/issueToken",
                                   headers={"Ocp-Apim-Subscription-Key": config.AZURE_SPEECH_KEY}, timeout=15)
                 azure_ok = r.status_code == 200
-                (notes if azure_ok else problems).append(
-                    "Azure Speech key OK" if azure_ok else f"Azure Speech rejected the key/region (HTTP {r.status_code})")
+                if azure_ok:
+                    notes.append("Azure Speech key OK")
+                else:
+                    azure_fault = f"Azure Speech rejected the key/region (HTTP {r.status_code})"
                 from . import voice_licence
                 if azure_ok and not voice_licence.licensed("azure", voice_licence.azure_tier()):
                     # QF-127: a working key on the free tier is a test voice, not a licensed one. It voices a dry run.
                     azure_ok = dry_run
                     notes.append(f"Azure Speech is on {voice_licence.azure_tier().upper()}: test runs only")
             except requests.RequestException as e:
-                problems.append(f"Azure Speech unreachable ({type(e).__name__})")
+                azure_fault = f"Azure Speech unreachable ({type(e).__name__})"
         eleven_ok = False
         if is_configured(config.ELEVENLABS_API_KEY):
             from .audio_engine import AudioEngine
@@ -336,6 +344,14 @@ class PreFlightHealthChecker:
                     (notes if dry_run and azure_ok else problems).append(voice_note)
                 else:
                     notes.append(voice_note)
+        if azure_fault and eleven_ok:
+            # ElevenLabs voices this run (licensed for a real run, any working plan for a dry run): the fallback's
+            # fault is a note and an info item (main), never a reason not to start (P-01: production's F0 key, which
+            # QF-127 never counts as licensed there, stopped the daily run)
+            notes.append(f"{azure_fault}: fallback voice only, the run uses ElevenLabs")
+            self.voice_fallback = azure_fault
+        elif azure_fault:
+            problems.insert(0, azure_fault)   # Azure would have to voice it: blocking, as before (and where it was)
         if not (azure_ok or eleven_ok):
             problems.insert(0, "No working voice" if dry_run else "No working commercially licensed voice")
         if is_configured(config.GEMINI_API_KEY) and config.GEMINI_API_KEY == config.GEMINI_FREE_API_KEY:

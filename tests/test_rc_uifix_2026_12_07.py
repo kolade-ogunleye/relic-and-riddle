@@ -5,6 +5,9 @@ import html
 import json
 
 import pytest
+import test_daemon_wiring
+import test_health_probes
+from test_daemon_wiring import FakeScheduler
 from test_ui01e_review_panel import (
     a_review,
     caption,
@@ -14,7 +17,12 @@ from test_ui01e_review_panel import (
     tap,
 )
 
+import main
 from src import config
+
+daemon_env = test_daemon_wiring.daemon_env      # the daemon's stand-ins (a fixture of that module)
+configured = test_health_probes.configured      # the live probe's stand-in services (a fixture of that module)
+RUN_CYCLE = main.PipelineCoordinator.run_cycle   # the real one, before a daemon test's stand-in replaces the class
 
 
 @pytest.fixture(autouse=True)
@@ -425,3 +433,178 @@ def test_d10_the_current_caption_message_leaves_when_the_new_text_is_taken(db, t
         return "❌ Not changed: the new caption failed the fact check."
     typed(bot, "A new caption for the Reel.", 995, handler)
     assert seen == ["edittext"] and sent in fake.deleted and 995 in fake.deleted
+
+
+# ------------------------------------------------------------------------------------------------ P-02
+def _worker_popen(monkeypatch, refused: bool, items: list):
+    """subprocess.Popen for run_in_worker that runs the worker's own command line (main.main(["run", …])) in this
+    process: the REAL run_cycle up to its pre-flight, with a pre-flight whose live services check failed, and the REAL
+    run command writing its result file and returning its exit code. A crash (`refused` False) is a worker that died
+    with exit 1 and wrote nothing."""
+    from types import SimpleNamespace
+
+    import main
+
+    class Worker:
+        run_cycle = RUN_CYCLE
+
+        def __init__(self, **kw):
+            self.telegram_bot = SimpleNamespace()
+            self.db = SimpleNamespace()
+            self.health_checker = SimpleNamespace(voice_fallback=None, run_all=lambda **kw: {
+                "all_passed": False, "details": {"services": {
+                    "passed": False, "required": True, "msg": "Azure Speech rejected the key/region (HTTP 401)"}}})
+            self._alert = lambda text, **item: items.append((text, item))
+
+    def popen(cmd, **kw):
+        if not refused:
+            return SimpleNamespace(returncode=1, communicate=lambda **k: (None, "Traceback: boom"))
+        daemon_coordinator = main.PipelineCoordinator
+        monkeypatch.setattr(main, "PipelineCoordinator", Worker)
+        try:
+            code = main.main(cmd[3:])
+        except SystemExit as e:   # c3923b13: the pre-flight's SystemExit ends the worker with exit 1, no result
+            code = 1 if e.code not in (0, None) else 0
+        finally:
+            monkeypatch.setattr(main, "PipelineCoordinator", daemon_coordinator)
+        return SimpleNamespace(returncode=code, communicate=lambda **k: (None, ""))
+    for name in ("warn_missing_geo_files", "warn_missing_raqm", "warn_shipped_changes"):
+        monkeypatch.setattr(main, name, lambda *a, **k: [])
+    return popen
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "real-run"])
+def test_p02_a_preflight_refusal_is_said_once_never_as_a_crash(daemon_env, monkeypatch, dry_run):
+    """Seen on production at 07:00: "Run not started: a pre-flight check failed · services: Azure Speech rejected
+    the key/region (HTTP 401)", then "💥 The run's worker process crashed (exit 1 / 0x00000001)". The daily job's
+    worker (run_in_worker) is refused by its pre-flight: one Needs-you item, keyed preflight, and no crash item."""
+    import main
+    items, notes = [], []
+    popen = _worker_popen(monkeypatch, refused=True, items=items)
+    monkeypatch.setattr(main, "ping_healthcheck", lambda *a: notes.append("ping"))
+    monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda db, te=None: [])
+    main.PipelineCoordinator().telegram_bot.service_stopped = lambda: None   # the clean chat's shutdown step
+    main.main(["daemon", "--time", "07:00"] + (["--dry-run"] if dry_run else []))
+    coordinator = main.PipelineCoordinator()
+    coordinator.telegram_bot.notify = lambda text, *a, **k: notes.append(text)
+    monkeypatch.setattr(main.notifications, "say", lambda send, text, **k: send(text, **k))
+    daily = next(f for f, t, _ in FakeScheduler.instances[-1].jobs
+                 if t not in ("interval", None) and getattr(f, "__name__", "") == "production_run")
+    monkeypatch.setattr(main.subprocess, "Popen", popen)                     # only the worker's launch
+    daily(content_format="reel")
+    assert [item.get("key") for _, item in items] == ["preflight"]                  # said once, by the pre-flight
+    assert "Run not started: a pre-flight check failed" in items[0][0]
+    assert not any("crashed" in str(n) or "ended without finishing" in str(n) for n in notes)
+
+
+def test_p02_control_a_worker_that_really_crashes_is_still_reported_as_a_crash(daemon_env, monkeypatch):
+    import main
+    items, notes = [], []
+    popen = _worker_popen(monkeypatch, refused=False, items=items)
+    monkeypatch.setattr(main, "ping_healthcheck", lambda *a: notes.append("ping"))
+    monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda db, te=None: [])
+    main.PipelineCoordinator().telegram_bot.service_stopped = lambda: None   # the clean chat's shutdown step
+    main.main(["daemon", "--time", "07:00"])
+    coordinator = main.PipelineCoordinator()
+    coordinator.telegram_bot.notify = lambda text, *a, **k: notes.append(text)
+    monkeypatch.setattr(main.notifications, "say", lambda send, text, **k: send(text))
+    daily = next(f for f, t, _ in FakeScheduler.instances[-1].jobs
+                 if t not in ("interval", None) and getattr(f, "__name__", "") == "production_run")
+    monkeypatch.setattr(main.subprocess, "Popen", popen)                     # only the worker's launch
+    daily(content_format="reel")
+    assert items == [] and any("worker process crashed" in str(n) and "exit 1" in str(n) for n in notes)
+
+
+# ------------------------------------------------------------------------------------------------ P-01
+@pytest.fixture
+def azure_rejected(configured, monkeypatch):
+    """The live probe's services (tests/test_health_probes.configured) with Azure Speech answering 401, as dev's and
+    production's keys did, and ElevenLabs configured."""
+    from src.audio_engine import AudioEngine
+    state, _ = configured
+    state["azure"] = 401
+    monkeypatch.setattr(config, "ELEVENLABS_API_KEY", "k" * 20)
+    plan = {"tier": "starter", "used": 0, "limit": 30_000, "status": "active"}
+    monkeypatch.setattr(AudioEngine, "voice_quota", lambda self: dict(plan))
+    return state, plan
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "real-run"])
+def test_p01_a_rejected_fallback_key_is_a_note_when_elevenlabs_voices_the_run(azure_rejected, dry_run):
+    from src.ops import PreFlightHealthChecker
+    checker = PreFlightHealthChecker()
+    ok, msg = checker.probe_live_services(dry_run=dry_run)
+    assert ok, msg                                                             # the run starts
+    assert "Azure Speech rejected the key/region (HTTP 401): fallback voice only, the run uses ElevenLabs" in msg
+    assert checker.voice_fallback == "Azure Speech rejected the key/region (HTTP 401)"
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "real-run"])
+def test_p01_a_rejected_azure_key_still_blocks_when_elevenlabs_cannot_voice_the_run(azure_rejected, dry_run):
+    from src.ops import PreFlightHealthChecker
+    _, plan = azure_rejected
+    plan["tier"] = "free"                                                     # no plan that voices either run
+    checker = PreFlightHealthChecker()
+    ok, msg = checker.probe_live_services(dry_run=dry_run)
+    assert not ok
+    assert msg.startswith(("No working voice; " if dry_run else "No working commercially licensed voice; ")
+                          + "Azure Speech rejected the key/region (HTTP 401)")
+    assert not getattr(checker, "voice_fallback", None)
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "real-run"])
+def test_p01_an_unreachable_azure_is_treated_the_same(azure_rejected, monkeypatch, dry_run):
+    import requests
+
+    from src.ops import PreFlightHealthChecker
+
+    def down(url, **kw):
+        raise requests.ConnectionError("no route")
+    monkeypatch.setattr("src.ops.requests.post", down)
+    checker = PreFlightHealthChecker()
+    ok, msg = checker.probe_live_services(dry_run=dry_run)
+    assert ok and "Azure Speech unreachable (ConnectionError): fallback voice only" in msg
+    _, plan = azure_rejected
+    plan["tier"] = "free"
+    ok, msg = checker.probe_live_services(dry_run=dry_run)
+    assert not ok and "Azure Speech unreachable (ConnectionError)" in msg
+
+
+class _Started(Exception):
+    """The run went on past its pre-flight (to purging the last run's files): the test stops it there."""
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "real-run"])
+def test_p01_the_run_starts_and_says_the_fallback_voice_once_as_an_info_item(azure_rejected, db, dry_run):
+    """The real run_cycle with the real live probe: Azure 401 and a usable ElevenLabs plan start the run, with one
+    info item (voice-fallback) that names what to do, and no pre-flight item. Azure answering again closes it."""
+    from types import SimpleNamespace
+
+    from src import notifications
+    from src.ops import PreFlightHealthChecker
+    items = []
+
+    class Checker(PreFlightHealthChecker):
+        def run_all(self, require_live=False, dry_run=False):
+            ok, msg = self.probe_live_services(dry_run=dry_run)
+            return {"all_passed": ok, "details": {"services": {"passed": ok, "required": True, "msg": msg}}}
+
+    def stop():
+        raise _Started()
+    worker = SimpleNamespace(db=db, health_checker=Checker(), lifecycle_manager=SimpleNamespace(
+        purge_intermediate_assets=stop), _alert=lambda text, **item: items.append((text, item)) or
+        notifications.say(lambda t, **k: notifications.post(db, k.get("section") or notifications.INFO,
+                                                             k.get("key") or "", "Fallback voice unavailable", t),
+                          text, **item))
+    with pytest.raises(_Started):
+        RUN_CYCLE(worker, dry_run=dry_run, require_live=True)
+    assert [item["key"] for _, item in items] == ["voice-fallback"]
+    text, item = items[0]
+    assert item["section"] == "info" and "Azure Speech rejected the key/region (HTTP 401)" in text
+    assert "runs continue on ElevenLabs" in text and "AZURE_SPEECH_KEY" in text
+    state, _ = azure_rejected
+    state["azure"] = 200                                                      # fixed: the next pre-flight closes it
+    assert notifications.has_open(db, "voice-fallback")
+    with pytest.raises(_Started):
+        RUN_CYCLE(worker, dry_run=dry_run, require_live=True)
+    assert not notifications.has_open(db, "voice-fallback") and len(items) == 1

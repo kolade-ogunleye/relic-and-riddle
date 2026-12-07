@@ -530,7 +530,7 @@ def test_a_screen_asked_for_from_the_review_panel_is_refused_when_the_dashboard_
     bot, fake, mid, _dash, handler, drawn, _record = _a_carousel_review(db, tmp_path, monkeypatch)
     key = db.run_key("car")
     monkeypatch.setattr(bot, "start_operator_job", lambda title, work, **k: work())
-    monkeypatch.setattr(bot, "_typed_panel", lambda screen=None: None)                     # the dashboard could not be sent
+    monkeypatch.setattr(bot, "_typed_panel", lambda screen=None: None)   # the dashboard could not be sent
     bot._process_update({"callback_query": {"id": "cq-car", "from": {"id": 7}, "data": f"ccar:{key}",
                                             "message": {"message_id": mid, "chat": {"id": 100}}}}, handler)
     shown = fake.messages[mid]

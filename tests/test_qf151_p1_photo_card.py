@@ -107,8 +107,28 @@ class Writer:
             ft._Paragraph(sentences=[ft._Sentence(text=t, fact_ids=i) for t, i in p]) for p in self.paragraphs])
 
 
-def _plan(db, monkeypatch, writer, now=NOW):
+def _vision(monkeypatch, shows="yes"):
+    """The subject check's model call answers `shows` (or raises when it is an exception); every other call (the two
+    fact checks) goes to whatever stands in for free_llm.call already. Returns the photos it was shown."""
+    from src import free_llm
+    from src.llm import LLMError
+    before, seen = free_llm.call, []
+
+    def call(system, content, schema, **kw):
+        if schema is pc.SubjectVerdict:
+            seen.append([c for c in content if c.get("type") != "text"])
+            if isinstance(shows, Exception):
+                raise shows
+            return pc.SubjectVerdict(shows=shows, reason="the tiled gallery wall is in view")
+        return before(system, content, schema, **kw)
+    monkeypatch.setattr(free_llm, "call", call)
+    assert LLMError
+    return seen
+
+
+def _plan(db, monkeypatch, writer, now=NOW, shows="yes"):
     monkeypatch.setattr(script_engine, "_structured", writer)
+    _vision(monkeypatch, shows)
     if getattr(pc.slot_for, "__name__", "") != "at_now":
         monkeypatch.setattr(pc, "slot_for", _fixed_slot(pc.slot_for, now))
     said = []
@@ -227,8 +247,9 @@ def test_the_slots_card_is_written_drawn_checked_and_put_on_its_review_card(setu
     assert pc.credit_problems(entry, d["photo"], d["text"]) == []
     credit = d["credit"]
     assert "CC BY-SA 3.0" in credit[0] and credit[1].startswith("This frame: CC BY-SA 4.0")
-    if d["credit_place"] == "image":
-        assert any(e["name"] == "photo_credit" and e["contrast"] >= 4.5 for e in entry["elements"])
+    if d["credit_place"] == "image":   # drawn only when it clears the gate after the platform re-encode too
+        assert any(e["name"] == "photo_credit" and e["contrast"] >= 4.5 and e["contrast_platform"] >= 4.5
+                   for e in entry["elements"])
     else:
         assert d["text"].startswith(credit[0] + "\n" + credit[1] + "\n\n")
     # the AI label: computed by ai_label.assess_photos on the card itself, off for a real photo
@@ -426,3 +447,74 @@ def test_a_credit_wrapped_inside_an_address_is_still_the_photos_credit_and_a_cha
     assert pc.credit_problems(entry, photo) == []
     entry["recipe"]["credit_drawn"] = [ln.replace("CC BY-SA 3.0", "CC BY 3.0") for ln in drawn]
     assert any("licence string" in p for p in pc.credit_problems(entry, photo))
+
+
+# ------------------------------------------------------------------ round 2
+def test_a_photo_the_vision_check_does_not_confirm_gets_no_card_and_no_writer_call(setup, monkeypatch):
+    from src.llm import LLMError
+    db = setup
+    _run(db)
+    _checkers(monkeypatch)
+    for shows, said in (("uncertain", "says uncertain"), ("no", "says no"), (LLMError("busy"), "could not run")):
+        with db._conn() as conn:
+            conn.execute("DELETE FROM scheduled_posts WHERE kind = 'fb_photo'")
+        writer = Writer()
+        made, _ = _plan(db, monkeypatch, writer, shows=shows)
+        post = ft.get(db, made[0], "fb_photo")
+        assert post["status"] == ft.SKIPPED and writer.prompts == [], shows
+        assert said in post["detail"]["reason"] and post["detail"]["subject_check"]["shows"] is False
+        assert post["detail"]["subject_check"]["photo"] == "01_commons.jpg"
+
+
+def test_the_vision_check_looks_at_the_one_chosen_photo_once(setup, monkeypatch):
+    db = setup
+    _run(db)
+    _checkers(monkeypatch)
+    monkeypatch.setattr(script_engine, "_structured", Writer())
+    seen = _vision(monkeypatch, "yes")
+    monkeypatch.setattr(pc, "slot_for", _fixed_slot(pc.slot_for, NOW))
+    made = pc.plan_drafts(db, NOW)
+    assert len(seen) == 1 and len(seen[0]) == 1   # one call, one image
+    assert ft.get(db, made[0], "fb_photo")["detail"]["subject_check"]["shows"] is True
+
+
+def test_a_credit_that_fails_after_the_platform_re_encode_goes_to_the_caption(setup, monkeypatch, tmp_path):
+    from src import multi_format
+    topic = setup.list_all_topics()[0]["id"]
+    photo = str(tmp_path / "assets" / topic / "01_commons.jpg")
+    monkeypatch.setattr(pc, "_platform_ratio", lambda im, plates: 3.2)   # every tier short after the re-encode
+    entry = pc.render(tmp_path / "card" / "c.jpg", photo, OVERLAY, "")
+    recipe = entry["recipe"]
+    assert recipe["credit_place"] == "caption" and recipe["credit_drawn"] == []
+    assert [t["fill"] for t in recipe["credit_trials"]] in (["STONE_LT", "BONE"], ["STONE_LT"])
+    assert not any(e["name"] == "photo_credit" for e in entry["elements"]) and entry["problems"] == []
+    text = pc.with_credit(recipe["credit"], "The caption.")
+    assert pc.credit_problems(entry, photo, text) == [] and multi_format.story_credit(photo)["share_alike"]
+
+
+def _slide(folder, name, photo, archetype="immersive"):
+    from src import still_layout
+    folder.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (8, 8)).save(folder / name)
+    lay = still_layout.Layout("carousel", (8, 8), (0, 0, 8, 8))
+    still_layout.save(folder / name, lay, {"archetype": archetype, "photo": str(photo), "photo_next": str(photo)})
+
+
+def test_the_ledger_counts_the_carousel_photos_drawn_never_the_pool_it_may_draw_from(tmp_path):
+    pool = tmp_path / "assets"
+    pool.mkdir()
+    photos = []
+    for i in range(4):
+        _photo(pool / f"{i:02d}.jpg", i)
+        photos.append(pool / f"{i:02d}.jpg")
+    run = tmp_path / "run_x"
+    run.mkdir()
+    (run / "carousel_plan.json").write_text(json.dumps({"version": 2, "stills": [
+        {"path": str(p), "sha256": "x"} for p in photos]}), encoding="utf-8")
+    assert content_ledger.carousel_photos(run) == []                 # planned, nothing drawn: nothing shown
+    _slide(run / "carousel_draw" / "carousel", "carousel_slide_01.jpg", photos[1])   # staged for the preview
+    assert content_ledger.carousel_photos(run) == [str(photos[1])]
+    _slide(run / "carousel", "carousel_slide_01.jpg", photos[2])
+    _slide(run / "carousel_fb", "carousel_slide_01.jpg", photos[2])
+    _slide(run / "carousel", "carousel_slide_02.jpg", tmp_path / "graphic_map.jpg", archetype="diagram")
+    assert content_ledger.carousel_photos(run) == [str(photos[2])]  # the installed copies: what posts

@@ -45,7 +45,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -192,6 +192,48 @@ def best_photo(fact: dict[str, Any], photos: list[dict[str, Any]], common: set[s
     scored = [(len((mine & p["words"]) - common), len(mine & p["words"]), -i, p) for i, p in enumerate(photos)]
     best = max(scored, key=lambda s: s[:3], default=None)
     return best[3] if best and best[0] >= 1 and best[1] >= SUBJECT_WORDS else None
+
+
+class SubjectVerdict(BaseModel):
+    shows: Literal["yes", "no", "uncertain"]
+    reason: str
+
+
+SUBJECT_SYSTEM = """You check one photograph for a fact-checked history page before a fact is drawn on it. Say whether
+the photograph VISIBLY shows the subject of the fact: the place, structure, object, document or people the fact is
+about. "yes" only when that subject is in the pixels and can be identified as it; "no" when the photograph shows
+something else (another part of the site, a different object, a general view where the subject cannot be made out);
+"uncertain" when its identity cannot be established from the pixels and the caption. The caption tells you what the
+archive says the photo is; judge what you see. Be strict: a wrong picture is worse than no card."""
+
+
+def confirm_subject(photo: dict[str, Any], fact: dict[str, Any]) -> tuple[bool, str]:
+    """The vision look at the one chosen photo (round 2 ruling; image_review's call pattern: the free models, the
+    archive caption inside the call's fence): (True, why) only on a "yes"; a "no", "uncertain" or no verdict from
+    either model is (False, why), and the card is not made. One call per draft (two when the first model fails)."""
+    from pydantic import ValidationError
+
+    from . import commons, free_llm, prompt_fence
+    from .llm import LLMError, image_block, task, verdict_reason
+    mark = prompt_fence.new_token()
+    caption = prompt_fence.safe_caption(commons.caption(photo["entry"]))
+    content: list[dict] = [
+        {"type": "text", "text": f"Fact: {fact['statement']}" + chr(10) * 2 + prompt_fence.fence_note(mark)
+                                 + chr(10) * 2 + f'Photo: <caption fence="{mark}">{caption}</caption fence="{mark}">'},
+        image_block(Path(photo["path"]), 768),
+        {"type": "text", "text": "Return one verdict: does this photograph visibly show the subject of the fact?"}]
+    for role in ("checker", "writer"):
+        try:
+            with task("fb_photo_card_subject"):
+                verdict = free_llm.call(SUBJECT_SYSTEM, content, SubjectVerdict, role=role, task_class="light",
+                                        effort="medium", max_tokens=600)
+            prompt_fence.check_reply(verdict, mark)
+        except (LLMError, OSError, ValidationError) as e:
+            log.warning("Photo card subject check on the %s model failed (%s).", role, e)
+            continue
+        why = verdict_reason(verdict.reason)
+        return verdict.shows == "yes", f"the vision check says {verdict.shows}: {why}"
+    return False, "the vision check could not run (no verdict from either model)"
 
 
 @dataclass
@@ -346,7 +388,7 @@ def _credit_font(cw: int, lines: list[str], width: int, d, most: int):
     return None
 
 
-def _draw_credit(im, lay, credit: dict[str, Any], margin: int):
+def _draw_credit(im, lay, credit: dict[str, Any], margin: int, fill=None):
     """The photo's credit at the foot of the card, as a Story frame draws it (story_credit_plates: each line planned
     to its target), recorded as the element "photo_credit". Returns the image, or None when the credit does not fit
     whole under the fact line (it is then the caption's first lines: spec P1 "on the image or the first caption
@@ -375,12 +417,55 @@ def _draw_credit(im, lay, credit: dict[str, Any], margin: int):
     top = zone_foot - lead * len(drawn)
     if top - above < gap:
         return None
-    im, plates = story_credit_plates(im, margin, top, lead, drawn, font, brand.STONE_LT)
+    fill = fill or brand.STONE_LT
+    # round 2: the system's text-ground block (plate_form's opaque INK plate, as the Story frame's credit block)
+    # behind the credit's lines, never lighter than the ground it covers
+    from . import plate_form
+    boxes = [d.textbbox((margin, top + k * lead), ln, font=font, anchor="la") for k, ln in enumerate(drawn)]
+    lyr, plate_rec = plate_form.layer(im, [(b, fill, "credit") for b in boxes], form="block", safe=lay.zone)
+    im = plate_form.with_block(im, lyr, im)
+    im, plates = story_credit_plates(im, margin, top, lead, drawn, font, fill)
     lay.plates["photo_credit"] = plates
     record_contrast(lay, "photo_credit", plates)
-    lay.meta["credit"] = {"lines": credit["lines"], "drawn": drawn, "px": font.size,
+    lay.meta["credit"] = {"lines": credit["lines"], "drawn": drawn, "px": font.size, "fill": list(fill[:3]),
+                          "plate": {k: plate_rec.get(k) for k in ("form", "blocks", "side_pad", "tier")},
                           "box": list(union([p.box for p in plates if not p.empty]))}
     return im
+
+
+CREDIT_FILLS = ("STONE_LT", "BONE")   # the credit's tier, then the lighter tier above it (graphics._plan_gated's move)
+
+
+def _platform_ratio(im, plates) -> float | None:
+    """The credit's lowest ratio after the platform re-encode, measured as multi_format._delivered_contrast measures
+    every element: on the card as saved (CAROUSEL_JPEG), then platform_encode."""
+    from .multi_format import MultiFormatGenerator, _jpeg_like, platform_encode
+    delivered = platform_encode(_jpeg_like(im, MultiFormatGenerator.CAROUSEL_JPEG))
+    vals = [v for v in (p.measure(delivered) for p in plates if not p.empty) if v is not None]
+    return min(vals) if vals else None
+
+
+def _credit_on_card(im, lay, credit: dict[str, Any], margin: int) -> tuple[Any, list[dict[str, Any]]]:
+    """The card with its credit drawn, when a tier of CREDIT_FILLS clears brand.TEXT_CONTRAST after the platform
+    re-encode (round 2 ruling); else (None, the trials): the credit is then the caption's first lines. A failed trial
+    leaves `lay` as it was."""
+    from . import brand
+    trials: list[dict[str, Any]] = []
+    base = im.convert("RGB")
+    for name in CREDIT_FILLS:
+        n = len(lay.elements)
+        drawn = _draw_credit(base.copy(), lay, credit, margin, getattr(brand, name))
+        if drawn is None:
+            trials.append({"fill": name, "fits": False})
+            break
+        ratio = _platform_ratio(drawn, lay.plates["photo_credit"])
+        trials.append({"fill": name, "fits": True, "platform": round(ratio, 2) if ratio is not None else None})
+        if ratio is not None and ratio >= brand.TEXT_CONTRAST:
+            return drawn, trials
+        del lay.elements[n:]
+        lay.plates.pop("photo_credit", None)
+        lay.meta.pop("credit", None)
+    return None, trials
 
 
 def card_path(run: dict[str, Any], post_id: int) -> Path:
@@ -401,8 +486,9 @@ def render(path: Path, photo: str, overlay: str, subject: str) -> dict[str, Any]
         "immersive", Path(photo), Path(photo), card, 1, 2, {}, "", True, tight=tight, subject=subject))
     margin = gen._px(im.size[0])(gen.MARGIN)
     place = "none"
+    trials: list[dict[str, Any]] = []
     if credit["required"]:
-        drawn = _draw_credit(im.convert("RGB"), lay, credit, margin)
+        drawn, trials = _credit_on_card(im, lay, credit, margin)
         im, place = (drawn, "image") if drawn is not None else (im, "caption")
     path.parent.mkdir(parents=True, exist_ok=True)
     gen._save_slide(im.convert("RGB"), path)
@@ -411,7 +497,8 @@ def render(path: Path, photo: str, overlay: str, subject: str) -> dict[str, Any]
               "photo_next": str(photo), "card": card, "index": 1, "total": 2, "facebook": True, "subject": subject,
               "credit": credit.get("lines") or [], "credit_place": place, "license": credit.get("license") or "",
               "share_alike": bool(credit.get("share_alike")),
-              "credit_drawn": (lay.meta.get("credit") or {}).get("drawn") or []}
+              "credit_drawn": (lay.meta.get("credit") or {}).get("drawn") or [], "credit_trials": trials,
+              "credit_plate": (lay.meta.get("credit") or {}).get("plate")}
     entry = still_layout.save(path, lay, recipe, attempts)
     if entry["problems"]:
         raise CardRefused("its own record: " + "; ".join(entry["problems"][:3]))
@@ -481,6 +568,13 @@ def make_draft(db: Any, slot: datetime, run_id: str, sheet: dict[str, Any] | Non
     post_id = db.add_scheduled_post(run_id, KIND, detail["slot"], [], status=ft.DRAFT if choice else ft.SKIPPED)
     if choice is None:
         db.update_scheduled_post(post_id, ft.SKIPPED, detail=dict(detail, reason=why))
+        return ft.get(db, post_id, KIND)
+    shown, seen = confirm_subject(choice.photo, choice.sel.lead)
+    detail["subject_check"] = {"photo": Path(choice.photo["path"]).name, "fact": choice.sel.lead.get("id"),
+                               "shows": shown, "why": seen}
+    if not shown:   # the photo must visibly show the fact's subject: unconfirmed -> no card, said why
+        db.update_scheduled_post(post_id, ft.SKIPPED, detail=dict(detail, reason=f"its photo was not confirmed to show "
+                                                                                 f"the fact's subject ({seen})"[:400]))
         return ft.get(db, post_id, KIND)
     sel = choice.sel
     detail["facts"] = [{k: f.get(k) for k in ("id", "statement", "hedge", "disputed", "evidence")} for f in sel.facts]

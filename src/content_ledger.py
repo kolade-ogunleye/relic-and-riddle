@@ -522,13 +522,26 @@ def hero_photo(run_dir: Path) -> str | None:
 
 
 def carousel_photos(run_dir: Path) -> list[str]:
-    """The photographs on the run's carousel cards, as drawn (carousel_plan.json's stills), when still on disk."""
-    try:
-        plan = json.loads((Path(run_dir) / "carousel_plan.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    stills = plan.get("stills") if isinstance(plan, dict) else None
-    return [str(s["path"]) for s in stills or [] if isinstance(s, dict) and s.get("path") and Path(s["path"]).is_file()]
+    """The photographs the run's carousel slides show, as drawn (QF-151 P1 round 2): each slide's own record
+    (still_layout.json beside it: its photo, and a comparison slide's second one) in the installed copies (carousel/,
+    carousel_fb/: what posts), else in the staged drawing (carousel_draw/: drawn for the preview or the slot), when
+    still on disk; a diagram slide's poster is our own graphic, not a photograph. Not carousel_plan.json's "stills":
+    those are the photos the deck MAY be drawn from (carousel_lazy.plan), the topic's pool, and counting them
+    excluded nearly every photo of a topic from every other post. [] while no slide is drawn."""
+    from .carousel_lazy import COPIES, SLIDES, STAGE
+    from .multi_format import slide_photos, slide_record
+    for base in (Path(run_dir), Path(run_dir) / STAGE):
+        found: list[str] = []
+        for copy in COPIES:
+            for slide in sorted((base / copy).glob(SLIDES)):
+                if slide_record(slide).get("archetype") == "diagram":
+                    continue
+                for photo in slide_photos(slide):
+                    if photo.is_file() and str(photo) not in found:
+                        found.append(str(photo))
+        if found:
+            return found
+    return []
 
 
 def run_plans(run: dict[str, Any], platforms: list[str], sheet: dict[str, Any] | None = None,

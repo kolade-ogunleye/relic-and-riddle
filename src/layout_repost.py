@@ -107,14 +107,25 @@ def _json(db, key: str, default):
     return default if value is None else value
 
 
-def seen(db, message_id: Any) -> None:
-    """Records the newest message id seen in the chat (the gap sweep's upper bound)."""
+def chat_scope(bot) -> str:
+    """"<bot id>:<chat id>": the chat a cursor belongs to. Message ids count per chat, so a cursor read in another
+    chat, or by another bot, is no bound for this one (QF-177)."""
+    return f"{str(getattr(bot, 'bot_token', '') or '').split(':', 1)[0]}:{getattr(bot, 'chat_id', '')}"
+
+
+def cursor_key(base: str, scope: str) -> str:
+    return f"{base}:{scope}"
+
+
+def seen(db, message_id: Any, scope: str) -> None:
+    """Records the newest message id seen in this bot's chat (`scope`, chat_scope): the gap sweep's upper bound."""
     try:
         mid = int(message_id)
     except (TypeError, ValueError):
         return
-    if mid > int(db.get_setting(NEWEST_KEY) or 0):
-        db.set_setting(NEWEST_KEY, str(mid))
+    key = cursor_key(NEWEST_KEY, scope)
+    if mid > int(db.get_setting(key) or 0):
+        db.set_setting(key, str(mid))
 
 
 def aliases(db) -> dict[int, int]:
@@ -207,7 +218,7 @@ class Repost:
             result = self.bot._api("sendMessage", data=data)
         mid = result.get("message_id") if isinstance(result, dict) else None
         if mid:
-            seen(self.db, mid)
+            seen(self.db, mid, chat_scope(self.bot))
         return mid
 
     def _mark_next(self, row: dict[str, Any], new: int) -> None:
@@ -555,13 +566,14 @@ class Repost:
         else:
             # From the newest id seen down to the oldest panel (or, after a rebuild, its oldest old copy; else where
             # the last sweep stopped), at most `depth` ids.
-            newest = int(self.db.get_setting(NEWEST_KEY) or 0)
-            done = int(self.db.get_setting(SWEPT_UPTO_KEY) or 0)
+            scope = chat_scope(self.bot)
+            newest = int(self.db.get_setting(cursor_key(NEWEST_KEY, scope)) or 0)
+            done = int(self.db.get_setting(cursor_key(SWEPT_UPTO_KEY, scope)) or 0)
             lowest = floor if floor is not None else (max(done, min(keep)) if keep and done else min(keep) if keep else newest)
             if not newest or newest <= lowest:
                 return 0
             ids = list(range(newest, max(lowest - 1, newest - depth), -1))
-            self.db.set_setting(SWEPT_UPTO_KEY, str(newest))
+            self.db.set_setting(cursor_key(SWEPT_UPTO_KEY, scope), str(newest))
         ids = [m for m in ids if m > 0 and m not in keep]
         if ids:
             self.bot.delete_messages(ids)

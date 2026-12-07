@@ -214,7 +214,8 @@ def _live_rows(db: Any, item: str, *, since: str | None = None, topic_id: str | 
     q = (f"SELECT l.* FROM content_ledger l LEFT JOIN scheduled_posts s ON s.id = l.booking_id "
          f"LEFT JOIN runs r ON r.run_id = l.run_id "
          f"WHERE l.item = ? AND (l.state = 'published' OR (l.state = 'booked' "
-         f"AND (r.status IS NULL OR r.status NOT IN ({gone})) "
+         # a booked Facebook text post holds while its own booking does, whatever became of its run (QF-151 C2)
+         f"AND (r.status IS NULL OR r.status NOT IN ({gone}) OR l.kind = 'fb_text') "
          f"AND (l.booking_id IS NULL OR (s.id IS NOT NULL AND s.status NOT IN ({released})))))")
     args: list[Any] = [item, *SUPERSEDED_RUNS, *RELEASED_BOOKINGS]
     if since:

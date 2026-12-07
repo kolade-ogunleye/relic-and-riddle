@@ -35,7 +35,8 @@ PAGE_CHARS = 3600          # characters a list page holds after entities (Telegr
 TEXT_LIMIT = 4096
 TITLE_LIMIT = 40           # a title shows whole on the list
 LINES_LIMIT = 140          # the two plain lines under a title on the list
-QUOTE_LIMIT = 1200         # an item page's folded text (telegram_ui.quote)
+QUOTE_LIMIT = 1200         # a reason a sender quotes whole in one notice (main, posting_view sizing)
+BODY_ROOM = 2800          # displayed characters of an item's body one item page shows; a longer body is paged
 PLAIN_BODY = 280           # an item page shows a body this short as it is; a longer one folds
 NOTE_LIMIT = 200           # why an action was not done, on the item's page
 PUSH_REPEAT_SECONDS = 6 * 3600   # an open item's key rings again only after this
@@ -57,6 +58,7 @@ SEEN_NEEDS_KEY = "notifications-needs-seen"
 FAIL_PREFIX = "fail:"       # a run's failure item: fail:<run>
 LATE_PREFIX = "cond:late:"  # the late-failure condition for a run (notice_conditions)
 DISMISS = "x"              # the verb of an item page's Dismiss button: n:<id>:x
+PART = "p"                 # the verb of a long item's step to another part of its body: n:<id>:p<k> (QF-216)
 OPEN, HANDLED, DISMISSED, DROPPED, RESOLVED = "open", "handled", "dismissed", "dropped", "resolved"
 EXPIRED = "expired"        # an info item past its time: out of the panel, on Notices for RETAIN_DAYS (UI-01g)
 # What an item no longer in the panel says on its page, and to a tap on one of its buttons (the same words)
@@ -612,9 +614,11 @@ def _meta(item: dict[str, Any], now: float, run_key=None) -> str:
     return "<i>" + " · ".join(parts) + "</i>"
 
 
-def _heading(item: dict[str, Any]) -> str:
+def _heading(item: dict[str, Any], limit: int = TITLE_LIMIT) -> str:
+    """The item's emoji, bold title and subject; the subject cut at `limit` (a list entry's is short; QF-216: an
+    uncapped subject pushed a list page past the transport's cut, and its reason with it)."""
     lead = (html.escape(item["emoji"]) + " ") if item.get("emoji") else ""
-    subject = f" · {html.escape(item['subject'])}" if item.get("subject") else ""
+    subject = f" · {html.escape(clip(item['subject'], limit))}" if item.get("subject") else ""
     return f"{lead}<b>{html.escape(item['title'])}</b>{subject}"
 
 
@@ -683,9 +687,13 @@ def view(db) -> dict[str, Any]:
     return state if isinstance(state, dict) else {}
 
 
-def set_view(db, page: int = 1, item: int | None = None, came_from: int = 1, tapped: float | None = None) -> None:
+def set_view(db, page: int = 1, item: int | None = None, came_from: int = 1, tapped: float | None = None,
+             part: int = 1) -> None:
+    """The panel's view: the list page, or the item open (with the list page it came from) and the part of its
+    body shown (a long body is paged: _item_body)."""
     db.set_setting(VIEW_KEY, json.dumps({"page": max(1, int(page)), "item": item, "from": max(1, int(came_from)),
-                                         "tapped": time.time() if tapped is None else tapped}))
+                                         "tapped": time.time() if tapped is None else tapped,
+                                         "part": max(1, int(part))}))
 
 
 def render(db, now: float | None = None, run_key=None) -> tuple[str, list[list[dict[str, str]]]]:
@@ -700,7 +708,8 @@ def render(db, now: float | None = None, run_key=None) -> tuple[str, list[list[d
     if state.get("item"):
         item = get(db, state["item"])
         if item:
-            return _item_page(item, items, head, now, run_key, int(state.get("from") or 1))
+            return _item_page(item, items, head, now, run_key, int(state.get("from") or 1),
+                              int(state.get("part") or 1))
     return _list_page(items, head, int(state.get("page") or 1), bool(undo), now, run_key)
 
 
@@ -730,30 +739,55 @@ def _list_page(items, head, page_no, undoing, now, run_key):
     return "\n\n".join(blocks), rows
 
 
-def _item_body(body: str) -> str:
-    """An item page's text: a short body as it is; a long one as its first lines, then the rest in one folded
-    quote (the whole when its first line is too long to show whole above it; never nested: a body with its own
-    quote is kept as it is)."""
+def _linked(body: str) -> str:
+    """A body as a quote's text: its links kept as links (QF-216: a notice's stored link became inert text), every
+    other tag dropped; an <a> left open is closed and a stray </a> dropped, so the quote is always valid."""
+    from .telegram_pages import _tokens
+    out, open_ = [], False
+    for kind, token, name, _ in _tokens(body):
+        if kind == "text":
+            out.append(token)
+        elif name == "a" and kind == "open" and not open_:
+            out.append(token)
+            open_ = True
+        elif name == "a" and kind == "close" and open_:
+            out.append(token)
+            open_ = False
+    return " ".join("".join(out).split()) + ("</a>" if open_ else "")   # one line, as telegram_ui.quote
+
+
+def _item_body(body: str, part: int = 1) -> tuple[str, int]:
+    """An item page's text and the number of parts it has: a short body as it is; a long one as its first lines,
+    then the rest in one folded quote with its links kept (the whole when its first line is too long to show whole
+    above it; never nested: a body with its own quote is kept as it is). Nothing is cut (QF-216: a 5,118-character
+    notice lost its failure reason past a 1,200-character quote): a body longer than BODY_ROOM is shown in parts,
+    `part` (from 1) being the one shown."""
+    from .telegram_pages import shown_len, split
     body = (body or "").strip()
     if not body:
-        return ""
+        return "", 1
     if tg_len(body) <= PLAIN_BODY or "<blockquote" in body:
-        from .telegram_bot import safe_html_truncate
-        return safe_html_truncate(body, 2800)
-    from .telegram_ui import quote
+        chunks = split(body, BODY_ROOM)
+        return chunks[min(max(1, part), len(chunks)) - 1], len(chunks)
     # UI-01h: the opening is said once. The lines shown whole above the quote are not quoted again (a blocked
     # booking's page said "Not posted: <label> ... because:" twice); a first line too long to show whole is cut
     # above, and the quote keeps it whole.
-    raw = [ln for ln in plain(body).splitlines() if ln.strip(" •")]
+    lines = [ln for ln in body.splitlines() if plain(ln).strip(" •")]
+    raw = [plain(ln) for ln in lines]
     shown = 0
     for n in (2, 1):
         if len(raw) > n and len(" ".join(" ".join(ln.strip(" •") for ln in raw[:n]).split())) <= LINES_LIMIT:
             shown = n
             break
     if not shown:
-        return html.escape(lines_of(body)) + "\n" + quote(plain(body), expandable=True, limit=QUOTE_LIMIT)
-    opening = clip(" ".join(ln.strip(" •") for ln in raw[:shown]), LINES_LIMIT)
-    return html.escape(opening) + "\n" + quote("\n".join(raw[shown:]), expandable=True, limit=QUOTE_LIMIT)
+        opening, rest = html.escape(lines_of(body)), _linked(body)
+    else:
+        opening = html.escape(clip(" ".join(ln.strip(" •") for ln in raw[:shown]), LINES_LIMIT))
+        rest = _linked("\n".join(lines[shown:]))
+    chunks = split(rest, BODY_ROOM - shown_len(opening) - 1)
+    part = min(max(1, part), len(chunks))
+    quoted = f"<blockquote expandable>{chunks[part - 1]}</blockquote>"
+    return (opening + "\n" + quoted if part == 1 else quoted), len(chunks)
 
 
 def action_ref(action: dict[str, str]) -> str:
@@ -786,7 +820,7 @@ def action_label(action: dict[str, str]) -> str:
     return bare[:1].upper() + bare[1:] if bare else text
 
 
-def _item_page(item, items, head, now, run_key, came_from):
+def _item_page(item, items, head, now, run_key, came_from, part=1):
     open_ = item["state"] == OPEN
     back = [{"text": "← Back to list", "callback_data": f"np:{came_from}"}]
     if not open_:   # an item that left by its time while its page was open is said as what happened
@@ -794,16 +828,29 @@ def _item_page(item, items, head, now, run_key, came_from):
         return head + "\n\n" + _heading(item) + f"\n{mark} {GONE_WORDS.get(item['state'], GONE_WORDS[''])}", [back]
     # QF-153 (operator 2026-12-03): no "Needs you · N of M" line under the header. It read as a second count and
     # nothing on the page acted on it; the pin strip now reads "🔔 2 need you · ⛔ Blocked at the release gate…".
+    # The reason an action was not done comes first, under the title (QF-216): a long body never pushes it out.
     refused = f"⚠️ <i>Not done: {html.escape(item['note'])}</i>" if item.get("note") else ""
-    parts = [head, "\n".join(x for x in (_heading(item), _item_body(item.get("body", "")), refused,
-                                                          _meta(item, now, run_key)) if x)]
+    body, count = _item_body(item.get("body", ""), part)
+    part = min(max(1, part), count)
+    shown = f"<i>Part {part} of {count}</i>" if count > 1 else ""
+    parts = [head, "\n".join(x for x in (_heading(item, NOTE_LIMIT), refused, shown, body,
+                                         _meta(item, now, run_key)) if x)]
     from .telegram_ui import label
     verbs = [{"text": label(action_label(a)), "callback_data": f"n:{item['id']}:{action_ref(a)}"}
              for a in item["actions"]]
     if not str(item.get("dedupe_key", "")).startswith(CONDITION_PREFIX):   # a condition resolves itself: no Dismiss
         verbs.append({"text": "Dismiss", "callback_data": f"n:{item['id']}:{DISMISS}"})
     rows = [verbs[k:k + 3] for k in range(0, len(verbs), 3)]
-    return "\n\n".join(parts), rows + [_item_nav(item, items, now, run_key, came_from)]
+    # A long body's parts (QF-216): the whole saved text is reachable, one part a page, in place.
+    steps = [{"text": text, "callback_data": f"n:{item['id']}:{PART}{to}"}
+             for text, to, offered in ((f"◀ Part {part - 1}", part - 1, part > 1),
+                                       (f"Part {part + 1} ▶", part + 1, part < count)) if offered]
+    return "\n\n".join(parts), rows + ([steps] if steps else []) + [_item_nav(item, items, now, run_key, came_from)]
+
+
+def part_of(verb: str) -> int | None:
+    """The part a long item's step button opens (n:<id>:p<k>), or None for any other verb."""
+    return int(verb[len(PART):]) if verb.startswith(PART) and verb[len(PART):].isdigit() else None
 
 
 def _item_nav(item, items, now, run_key, came_from) -> list[dict[str, str]]:

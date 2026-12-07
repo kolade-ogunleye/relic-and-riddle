@@ -759,20 +759,43 @@ def health_line(db: PipelineDatabase, days: int = 7) -> str:
         unreadable += damaged
         if seconds is not None:
             lengths.append(seconds / 60)
-    try:
-        improve.ensure_schema(db)
-        with db._conn() as conn:
-            audit = conn.execute("SELECT COUNT(*) FROM findings WHERE source = 'self_audit' AND created_at >= ?",
-                                 (since,)).fetchone()[0]
-    except Exception:
-        audit = 0
     text = f"🩺 Last {days} days · {len(runs)} run(s) · {reached} reached review · {failed} failed"
     if lengths:
         text += f" · median {statistics.median(lengths):.0f} min"
     if unreadable:
         text += f" · Timing data unreadable in {unreadable} run{'s' if unreadable != 1 else ''}"
-    text += f" · self-audit: {audit} finding(s)" if audit else " · self-audit clean"
-    return text
+    ended = [r["run_id"] for r in runs if r.get("status") not in ("producing", "queued")]
+    return text + " · " + card_checks_line(improve.audit_totals(db, ended, since))
+
+
+def card_checks_line(totals: dict[str, Any] | None) -> str:
+    """QF-208: the window's card checks from their stored records, each state said as itself: findings filed,
+    runs checked, runs with no card evidence, checks unavailable, runs ended before checks were recorded. Never
+    "clean" for missing or unreadable evidence."""
+    if totals is None:
+        return "card checks unavailable"
+    n, checked = totals["findings"], totals["checked"]
+    if n:
+        parts = [f"card checks: {n} finding{'s' if n != 1 else ''} filed"]
+        if checked:
+            parts.append(f"{checked} run{'s' if checked != 1 else ''} checked")
+    elif checked:
+        parts = [f"card checks: 0 findings in {checked} checked run{'s' if checked != 1 else ''}"]
+    else:   # nothing checked: the first state there is, never "clean"
+        parts = ["card checks"]
+    if totals["unavailable"]:
+        parts.append(f"unavailable in {totals['unavailable']}")
+    if totals["no_cards"]:
+        parts.append(f"{totals['no_cards']} without cards")
+    if totals["not_recorded"]:
+        parts.append(f"{totals['not_recorded']} not recorded")
+    if totals.get("legacy"):
+        parts.append(f"{totals['legacy']} filed before checks were stored")
+    if parts == ["card checks"]:
+        return "card checks: no runs ended"
+    if len(parts) == 1:
+        return parts[0]
+    return parts[0] + (": " if parts[0] == "card checks" else " · ") + " · ".join(parts[1:])
 
 
 _READY_CACHE: Dict[str, Tuple[float, bool]] = {}  # credits.json path -> (mtime, ready)
@@ -1069,12 +1092,25 @@ def current_names(text: str) -> str:
     return text
 
 
-def _self_audit_count(run_id: str) -> int:
-    from . import card_ledger
-    try:
-        return len(card_ledger.audit(config.OUTPUT_DIR / run_id))
-    except Exception:
-        return 0
+def _card_check_lines(db: PipelineDatabase, run_id: str) -> list[str]:
+    """QF-215: the run's card checks and each current finding itself (safety first), not only a count."""
+    from . import improve
+    e = html.escape
+    lines = [f"• {e(_audit_text(db, run_id))} (its cards against its records)"]
+    for klass, detail in improve.run_card_findings(db, run_id)[:6]:
+        lines.append(f"  – {e(improve.plain_name(klass))}: {e(clip_words(detail, 200))}")
+    legacy = improve.legacy_card_findings(db, run_id)
+    if legacy:   # review TG-AUDIT F3: said as what they are, never as the stored result
+        lines.append(f"• {len(legacy)} card finding{'s' if len(legacy) != 1 else ''} filed before checks were stored:")
+        lines += [f"  – {e(improve.plain_name(k))}: {e(clip_words(d, 200))}" for k, d in legacy[:6]]
+    return lines
+
+
+def _audit_text(db: PipelineDatabase, run_id: str) -> str:
+    """QF-208: the run's card checks as stored when its attempt was finalized (src/improve.audit_assessment): a run's
+    files change after it, and a missing ledger or a failed check is never read as clean."""
+    from . import improve
+    return improve.assessment_text(improve.audit_assessment(db, run_id))
 
 
 def _audience_line(db: PipelineDatabase, run_id: str) -> str:
@@ -1313,28 +1349,40 @@ def analytics_overview(db: PipelineDatabase, now: Optional[datetime] = None, not
         return [found[1] for v in group for ch, snaps in v["channels"].items()
                 if (channel is None or ch == channel) and (found := audience.latest(snaps))]
 
+    published = audience.published_at(db)
     period = []
     for days in (7, 28):
         group = window(days)
-        period.append(f"<b>{days} days</b> ({_plural(len(group), 'video')}): " +
-                      (_totals_line(cells(group)) if group else "nothing posted"))
+        # QF-223: a post published in the window counts whether or not its figures came back
+        posts = {v["run_id"] for v in group} | {rid for rid, t in published.items() if t >= now - timedelta(days=days)}
+        figures = cells(group)
+        period.append(f"<b>{days} days</b> ({_plural(len(posts), 'video')}): " +
+                      (_totals_line(figures) if figures else "figures unavailable" if posts else "nothing posted"))
     month = window(28)
+    month_posts = {v["run_id"] for v in month} | {rid for rid, t in published.items() if t >= now - timedelta(days=28)}
     rows = []
     for key, name, icon in audience.CHANNELS:
         ever = [v for v in videos if key in v["channels"]]
         recent = [v for v in month if audience.latest(v["channels"].get(key, {}))]
+        checked = [v for v in month if key in v["channels"]]   # QF-223: posted recently, figures or not
+        unmeasured = len(checked) - len(recent)
         arrow = audience.trend(videos, key) or "—"
         if not ever:
             rows.append(f"{icon} <b>{name}</b>: no data yet")
+        elif not recent and checked:   # a recent post whose figures are missing is a recent post
+            rows.append(f"{icon} <b>{name}</b>: {_plural(len(checked), 'recent post')} · figures unavailable")
         elif not recent:
             measured = [v for v in ever if audience.latest(v["channels"][key])]
             if measured:
-                rows.append(f"{icon} <b>{name}</b> {arrow} nothing posted in 28 days")
+                # QF-223: "nothing posted" only when nothing was published; a post without figures is not none
+                rows.append(f"{icon} <b>{name}</b> {arrow} " + ("no figures in 28 days" if month_posts else
+                                                                "nothing posted in 28 days"))
             else:
                 why = (audience.latest(ever[0]["channels"][key], measured=False) or ("", {}))[1]
                 rows.append(f"{icon} <b>{name}</b>: no data yet, {html.escape(_measured_text(why))}")
         else:
-            rows.append(f"{icon} <b>{name}</b> {arrow} {_plural(len(recent), 'video')}: {_totals_line(cells(recent, key))}")
+            rows.append(f"{icon} <b>{name}</b> {arrow} {_plural(len(recent), 'video')}: {_totals_line(cells(recent, key))}"
+                        + (f" · {unmeasured} without figures" if unmeasured else ""))
     extras = [m for v in month for snaps in v["extras"].values() if (found := audience.latest(snaps)) for m in [found[1]]]
     tried = sum(len(v["extras"]) for v in month)
     _, story_name, story_icon = audience.EXTRAS
@@ -1391,7 +1439,14 @@ def analytics_platform(db: PipelineDatabase, channel: str, page: int = 0, now: O
     page = min(max(0, page), pages - 1)
     shown = videos[page * ANALYTICS_PAGE:(page + 1) * ANALYTICS_PAGE]
     trend = None if stories else audience.trend(videos, channel)
-    summary = (f"{_plural(len(videos), 'video')} measured, newest first" +
+    def has_figures(v: dict[str, Any]) -> bool:
+        groups = v["extras"].values() if stories else [v["channels"][channel]]
+        return any(audience.latest(s) for s in groups)
+    measured = sum(1 for v in videos if has_figures(v))
+    # QF-223: a post checked without figures is not a measured one
+    counted = (f"{_plural(len(videos), 'video')} measured" if measured == len(videos)
+               else f"{len(videos)} checked · {measured} measured")
+    summary = (f"{counted}, newest first" +
                (f"; page {page + 1} of {pages}" if pages > 1 else "") +
                ("" if stories else f"\nTrend of the newest: {trend or '—'}" +
                 ("" if trend else f" (from {audience.MIN_FOR_TREND} videos at one snapshot)")))
@@ -1578,7 +1633,7 @@ def review_history(db: PipelineDatabase, page: int = 0, limit: int = 20) -> Tupl
              "Tap a number for its reasons, its checks and, once posted, its audience."]
     heads = {"blocked": "⛔ <b>Not posted</b> · rejected by you, stopped by a check, or cancelled",
              "held": "⛔ <b>Held by the release gate</b> · finished, not posted: its own checks failed",
-             "approved": "✅ <b>Approved</b> · passed, with its self-audit"}
+             "approved": "✅ <b>Approved</b> · passed, with its card checks"}
     from .run_cost import format_run_cost_line, summarize_runs_cost
 
     cost_summaries = summarize_runs_cost(db, [r["run_id"] for _, r in shown])
@@ -1589,13 +1644,13 @@ def review_history(db: PipelineDatabase, page: int = 0, limit: int = 20) -> Tupl
             lines += ["", heads[kind]]
         if kind == "blocked":
             why = "; ".join(e(x) for x in _run_findings(db, r)[:2])
-            note = (why or e(r["status"])) + (" · <b>can be made again</b>" if remakeable(r) else "")
+            note = ((why or e(r["status"])) + (" · <b>can be made again</b>" if remakeable(r) else "")
+                    + " · " + e(_audit_text(db, r["run_id"])))   # QF-215: every status shows its card checks
         elif kind == "held":
-            note = "release gate: " + e(_gate_problems(r)[0])   # its details page lists up to three
+            note = "release gate: " + e(_gate_problems(r)[0]) + " · " + e(_audit_text(db, r["run_id"]))
         else:
-            audit = _self_audit_count(r["run_id"])
             audience = _audience_line(db, r["run_id"])
-            note = ("self-audit clean" if audit == 0 else f"{audit} self-audit finding(s)") + (f" · {e(audience)}" if audience else "")
+            note = e(_audit_text(db, r["run_id"])) + (f" · {e(audience)}" if audience else "")
         word = STATUS_WORDS.get(r["status"], r["status"])
         cost_line = format_run_cost_line(cost_summaries.get(r["run_id"]))
         entry = f"{n}. {e(db.run_label(r['run_id']))} · {e(word)}\n    <i>{note}</i>"   # the label carries the date
@@ -1626,6 +1681,7 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
     if r.get("status") in HISTORY_BLOCKED:
         lines.append("<b>Why it was blocked</b>")
         lines += [f"• {e(x)}" for x in _run_findings(db, r)[:8]]
+        lines += ["", "<b>Card checks</b>"] + _card_check_lines(db, run_id)   # QF-215: every status shows them
         if remakeable(r):
             how = ("a new version is written with the reason you gave, reusing the voice and clips already paid for"
                    if r.get("status") in ("rejected", "regenerate") else
@@ -1635,11 +1691,10 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
                                       [HOME]]
         lines += ["", "It can't be made again from here: render the topic again from the queue."]
     else:
-        n = _self_audit_count(run_id)
         audience = _audience_line(db, run_id)
         report = _read_run_json(run_id, "release_report.json")
         lines.append("<b>How it did</b>")
-        lines.append("• self-audit: clean" if n == 0 else f"• self-audit: {n} finding(s) (cards against the run's records)")
+        lines += _card_check_lines(db, run_id)
         if report:
             from .hold_advice import FAILED
             problems = release_problems(report, dry_run=True, surface=FAILED)   # this screen offers no remedy (UI-01h)
@@ -1658,13 +1713,13 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
 
 POST_ICON = {"pending": "🗓", "waiting": "⏳", "published": "✅", "failed": "❌", "unknown": "❓", "cancelled": "⏹",
              "blocked": "⛔", "posting": "📤"}
-POST_NAME = {"reel": "Reel", "story": "Stories", "carousel": "Carousel"}
+POST_NAME = {"reel": "Reel", "story": "Stories", "carousel": "Carousel", "fb_text": "Facebook text post"}
 
 
 def _channel_kind(channel: str) -> str:
     """Which booking a publication receipt belongs to: "upload-post:story" is the Stories, ":carousel" the
     carousel, any other (the Reel's own, YouTube Shorts, a retry) the Reel."""
-    for kind in ("story", "carousel"):
+    for kind in ("story", "carousel", "fb_text"):
         if str(channel).endswith(":" + kind):
             return kind
     return "reel"
@@ -2073,8 +2128,9 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
                      + (f"\n<blockquote expandable>{e(reason)}</blockquote>" if reason else ""))
 
     from . import config
-    bot_id = config.TELEGRAM_BOT_TOKEN.split(":", 1)[0]
-    environment = {"8701645452": "DEV", "8837268021": "PRODUCTION"}.get(bot_id, "IDENTITY UNVERIFIED")
+    from .bot_identity import DEVELOPMENT_BOT_ID, PRODUCTION_BOT_ID, bot_id
+    environment = {DEVELOPMENT_BOT_ID: "DEV", PRODUCTION_BOT_ID: "PRODUCTION"}.get(bot_id(config.TELEGRAM_BOT_TOKEN),
+                                                                                  "IDENTITY UNVERIFIED")
     try:
         from .release_info import release_label
         release = release_label()
@@ -2145,6 +2201,14 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
         row1.append({"text": f"🔁 {verb}", "callback_data": f"rerender:{db.run_key(late['run_id'])}"})
     if digest or digest_error:
         row1.append({"text": "📰 Weekly digest", "callback_data": "cdigest:"})
+    try:   # QF-215: the card check the week's count is about opens from here (a safety finding first)
+        from . import improve
+        focus = improve.card_check_focus(db, (datetime.now(UTC) - timedelta(days=7)).isoformat())
+    except Exception as exc:  # noqa: BLE001 - the dashboard is drawn without it
+        log.info("Card-check focus unavailable: %s", exc)
+        focus = None
+    if focus:
+        row1.append({"text": f"🔎 Card checks #{db.run_key(focus)}", "callback_data": f"chist:{db.run_key(focus)}"})
     buttons = [row1] if row1 else []
     render_btn = {"text": "⚡ Progress" if active else (f"⚡ Render #{next((i for i,t in enumerate(topics,1) if next_t and t['id']==next_t['id']),1)} now"),
                   "callback_data": "cprog:" if active else (f"qrender:{topic_ref(next_t['id'])}" if next_t else "qrender:1")}
@@ -2377,7 +2441,9 @@ def carousel_preview_screen(db: PipelineDatabase, args: str, preview: Callable[[
         caption = (f"🖼 <b>Slide {page} of {len(slides)}</b> · {label}" + nl
                    + f"Alt text (Instagram): {html.escape(ig or 'none')}"
                    + (nl + f"Alt text (Facebook): {html.escape(fb)}" if fb != ig else ""))
-    if send_photo is not None and path.is_file() and send_photo(path, caption[:1024], buttons):
+    # Whole: send_photo fits a caption on its displayed text, its tags closed (QF-216 review F1: a raw slice of this
+    # HTML cut the Facebook alt text, and could cut inside an entity)
+    if send_photo is not None and path.is_file() and send_photo(path, caption, buttons):
         return ""
     return caption, buttons + [[HOME]]
 
@@ -2889,6 +2955,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         return "\n".join(lines)
 
     def handle(command: str, args: str) -> str:
+        from . import fb_text_post
+        if command in fb_text_post.COMMANDS:   # a Facebook text post's card, its decisions and its typed edit (QF-151)
+            return fb_text_post.handle(db, command, args)
         if command == "runstop":
             run_id = db.resolve_run(args)
             return ("⏹ <b>Cancel this run after its current stage?</b>\n\n"
@@ -3451,8 +3520,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                     + [[HISTORY_BUTTON], [HOME]])
         if command in ("digest", "cdigest"):  # the week's digest, in the panel (operator, 2026-10-25)
             record, reason = _digest_record(db)
+            from . import improve
             return (record["text"] if record else "📰 <b>Weekly digest</b>\n"
-                    + (reason or "No digest recorded in the last 7 days.")), [[HOME]]
+                    + (reason or "No digest recorded in the last 7 days.")), improve.safety_buttons(db) + [[HOME]]
         if command in ("history", "chistory"):  # typed /reviews history opens Review history
             _service_seen(db)   # UI-01g: "Back online" asked for this look
             text, buttons = review_history(db, int(args) if args.strip().isdigit() else 0)
@@ -4087,8 +4157,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 text = note + body
                 buttons = [*choices, [{"text": "🔎 Find film", "callback_data": f"filmfind:{key}"}], [HOME]]
                 if still and send_photo:
-                    budget = len(text.encode("utf-16-le")[:2048].decode("utf-16-le", errors="ignore"))
-                    if send_photo(still, safe_html_truncate(text, budget), buttons, cache_key=cache_key):
+                    # Telegram's caption limit, on displayed text (safe_html_truncate counts it so: QF-216 review N2)
+                    if send_photo(still, safe_html_truncate(text, 1024), buttons, cache_key=cache_key):
                         return ""
                 return text, buttons
         if command == "footundo":   # the Undo on an uploaded clip's receipt (src/footage.py save_upload)

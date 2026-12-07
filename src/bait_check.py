@@ -60,6 +60,10 @@ _COMMENT_ASKS = [
                r"(?:like|share|follow|subscribe|comment)\b)"),
     re.compile(_START + r"(?i:(?:let\s+(?:us|me)\s+know|sound\s+off|tell\s+(?:us|me)|chime\s+in|weigh\s+in"
                r"|drop\s+(?:it|yours|your\s+\w+))\b[^.!?\n]{0,40}?\bbelow\b)"),
+    # lander, QF-151 round 3: a bare one-word engagement question asks for a comment and nothing else ("Thoughts?",
+    # "Agree?", "Yes or no?"); a real question ("Do you agree with the survey?") is not one
+    re.compile(_START + r"(?i:(?:any\s+|your\s+)?thoughts|(?:do\s+you\s+)?agree|yes\s+or\s+no|true\s+or\s+false"
+               r"|agree\s+or\s+disagree|am\s+i\s+right)\s*\?+(?=\s|$|[" + _EMOJI + r"])"),
 ]
 _CLICKBAIT = [
     re.compile(r"\byou\s*(?:won[’']?t|will\s+not|wouldn[’']?t|will\s+never|[’']ll\s+never|would\s+never)\s+"

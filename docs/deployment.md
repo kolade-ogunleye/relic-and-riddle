@@ -32,6 +32,10 @@ development only and refuses production actions. Its task runs headless (Windows
 Script Host starts the launcher hidden), so Start opens no terminal window or tab;
 output is in `logs/runtime-Development.*.log`.
 
+A manual `python main.py bot` or `python main.py daemon` checks that the token is this environment's own bot
+(`src/bot_identity.py`) and exits 2 before any Telegram request otherwise. On the production VM, set
+`$env:RELIC_ENVIRONMENT='production'` in that shell first; the managed launchers already set it.
+
 The external launcher supervises Windows process ownership, stop requests and
 exit status. The [application service contract](runtime-contract.md) supplies
 explicit-path pipeline and backup operations. The pipeline never receives backup

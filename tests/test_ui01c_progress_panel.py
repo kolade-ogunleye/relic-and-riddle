@@ -103,7 +103,8 @@ def test_cancel_run_asks_on_the_keyboard_and_the_question_expires(db, monkeypatc
     tap(f"pkeep:{key}")
     assert json.loads([d for m, d in fake.calls if m == "editMessageReplyMarkup"][-1]["reply_markup"])["inline_keyboard"] \
         == [[{"text": "Cancel run", "callback_data": f"pstop:{key}"}]]
-    bot._stop_asked[run] = 0.0                                         # asked long ago: the question has expired
+    from src.telegram_state import put
+    put(db, "cancel-ask", run, {"at": 0.0, "message_id": mid})      # asked long ago: the question has expired
     assert bot._progress_buttons(run) == [[{"text": "Cancel run", "callback_data": f"pstop:{key}"}]]
     tap(f"pstop:{key}")
     tap(f"pstopok:{key}")

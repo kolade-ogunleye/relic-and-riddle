@@ -26,7 +26,9 @@ def test_a_run_files_its_findings_from_notes_and_records(db, tmp_path):
     run_id = _run(db)
     (tmp_path / "release_report.json").write_text(json.dumps({"checks": [
         {"name": "duration", "status": "pass"}, {"name": "asset_rights", "status": "needs_review", "detail": ["m.mp4"]}]}))
-    improve.note_problems(["The poll asks a yes/no question"], "structure")
+    from src.run_cost import run_context
+    with run_context(run_id):   # a stage's note belongs to the run it was made in (QF-186)
+        improve.note_problems(["The poll asks a yes/no question"], "structure")
     n = improve.collect_run(db, run_id, tmp_path, {"second_check": {"status": "unavailable"}}, topic_id="01_topic")
     assert n == 3
     classes = {r["klass"] for r in improve.recurring(db, min_count=1)}

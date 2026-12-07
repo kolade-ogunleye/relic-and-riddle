@@ -59,8 +59,9 @@ INPUT = "rvin"                      # the review panel's name in the bot's one a
 TABS = {"sum": "Summary", "scr": "Script", "pst": "Posts", "chk": "Checks", "pic": "Pictures"}
 REDRAW_KEY = "review-panel-redraw"   # set by a process that is not the renderer: the renderer draws the panel
 REVIEW_ACTIONS = {"rvp", "rvt", "rvi", "rva", "rvb", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc",
-                  "rvshow", "rvua", "rvx"}
-DECISION_CONTROLS = {"rva", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc"}
+                  "rvshow", "rvua", "rvx", "rvf"}
+DECISION_CONTROLS = {"rva", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc", "rvf"}
+COPY_LIMIT = 256                    # what Telegram's copy_text button holds (CopyTextButton.text: 1-256 characters)
 CHANGED_REVIEW = "This review changed since this card was drawn, so nothing was done."
 TITLE_ROOM = 160                    # a title longer than this is cut at a word on every face (UI-01g)
 HOOK_FLOOR = 60                     # ... and a hook or a typed note is never cut below this to make a face fit
@@ -562,14 +563,20 @@ class ReviewPanel:
         if face == "edit":
             copy = (posted.get("copy") or {}) if isinstance(posted, dict) else {}
             current = copy.get("reel.caption") or payload.get("caption") or ""
+            # QF-175: a copy button holds COPY_LIMIT characters, so it is offered only for a caption it holds whole
+            # (a 565-character caption copied as 256 and sent back lost its ending and acknowledgement); a longer
+            # one is sent whole by Full caption, to copy, edit and send back.
+            whole = len(current.encode("utf-16-le")) // 2 <= COPY_LIMIT   # in UTF-16 units, as Telegram counts (F3)
             head = (f"{self._head(index, total, 'pst')}\n{title}\n\n✏️ <b>Edit the post text</b>\n"
-                    "Type the new caption below and send it. It replaces the Reel caption on Instagram and Facebook.\n")
+                    "Type the new caption below and send it. It replaces the Reel caption on Instagram and Facebook.\n"
+                    + ("" if whole or not current else "📄 Full caption sends the whole text to copy and edit.\n"))
             tail = f"\nWaiting for your text · {INPUT_SECONDS // 60} min{notice}"
             room = ROOM - visible_len(head + tail) - 2
             shown = current if len(current) <= room else current[:max(0, room - 1)].rsplit(" ", 1)[0] + "…"
             text = head + (f"<blockquote>{_e(shown)}</blockquote>" if shown else "") + tail
-            rows = [[{"text": "Copy current text", "copy_text": {"text": current[:256]}}] if current else [],
-                    [{"text": "Cancel", "callback_data": f"rvc:{key}"}]]
+            offer = ({"text": "Copy current text", "copy_text": {"text": current}} if whole
+                     else {"text": "📄 Full caption", "callback_data": f"rvf:{key}"})
+            rows = [[offer] if current else [], [{"text": "Cancel", "callback_data": f"rvc:{key}"}]]
             return text, [r for r in rows if r], None
         if face == "got":
             text = (f"{self._head(index, total, 'pst')}\n{title}\n\n✅ Got it: ‘{_e(view.get('said') or '')}’\n"
@@ -597,7 +604,7 @@ class ReviewPanel:
                 return caption, [r for r in rows if r], {**pic, "n": n}
         if tab == "sum":
             return self._summary(view, index, total, key, title, payload, evidence, record, pager_row, notice)
-        pages = self._text_pages(tab, index, total, title, payload, evidence)
+        pages = self._text_pages(tab, index, total, title, payload, evidence, view)
         n = max(1, min(int(view.get("sub") or 1), len(pages)))
         head = self._head(index, total, tab, f" {n}/{len(pages)}" if len(pages) > 1 else "")
         caption = f"{head}\n{title}\n\n{pages[n - 1]}{notice}"
@@ -643,15 +650,15 @@ class ReviewPanel:
         names = {"◀": "◀ Prev", "▶": "Next ▶"}
         return [{**b, "text": names.get(b["text"], b["text"])} for b in row]
 
-    def _summary(self, view, index, total, key, title, payload, evidence, record, pager_row, notice):
-        from .telegram_bot import _plain, _schedule_line, gate_recheck_button
-        posted, release, stop = evidence.posted, evidence.report, evidence.blockers
-        open_checks = [c for c in (release or {}).get("checks") or [] if c.get("status") != "pass"]
-        length = measured_length(release)
+    def _notes(self, view, payload, release) -> tuple[list[str], list[str], str]:
+        """(every note the Summary lists, those of them that are the open checks' own problems, the voice flag).
+        The Summary shows the first that fit and says how many more there are; Checks lists the checks' problems
+        under its own headings and every other note under Notes, so each note left off is there (QF-219)."""
         from .release import check_problems
+        from .telegram_bot import V2_NOTE_KEYS, _plain, _run_json
+        from .voice_licence import overclaim_flag
+        open_checks = [c for c in (release or {}).get("checks") or [] if c.get("status") != "pass"]
         found = [f"{c['name']}: {p}" for c in open_checks for p in check_problems(c, surface=REVIEW)]
-        from .telegram_bot import V2_NOTE_KEYS, _run_json
-        from .voice_licence import gate_on, overclaim_flag
         # QF-127: a saved "licensed" the licence table denies (a master voiced by Azure before its tier was recorded)
         # leads the notes, in place of the saved note that still says "Commercially Licensed"
         # The panel's note is the flag's short form (the lede says what Approve does; the live card and the V2 card
@@ -665,6 +672,16 @@ class ReviewPanel:
         change = voice_change_line(payload.get("voice_provider_review"))   # QF-77: own line, never cut for room
         notes = ([voice_flag] if voice_flag else []) + ([change] if change else []) + chip + found + [
             n for n in kept if n not in chip]
+        return notes, found, voice_flag
+
+    def _summary(self, view, index, total, key, title, payload, evidence, record, pager_row, notice):
+        from .telegram_bot import _plain, _schedule_line, gate_recheck_button
+        posted, release, stop = evidence.posted, evidence.report, evidence.blockers
+        open_checks = [c for c in (release or {}).get("checks") or [] if c.get("status") != "pass"]
+        length = measured_length(release)
+        notes, _, voice_flag = self._notes(view, payload, release)
+        from .voice_licence import gate_on
+        regen = self.db.get_setting("regenerating:" + view["run"])
         if posted.get("error") or release is None:
             lede = f"⚠️ <b>{evidence.hold}</b>"
         elif stop:
@@ -677,7 +694,6 @@ class ReviewPanel:
                     + ("Approve will not post it" if gate_on() else "the licence gate is off"))
         else:
             lede = "✅ <b>Ready to approve</b>" + (f" · {len(notes)} note{'s' if len(notes) != 1 else ''} to check" if notes else "")
-        regen = self.db.get_setting("regenerating:" + view["run"])
         hook = payload.get("hook_sentence") or payload.get("hook")
         slot = _plain(_schedule_line(posted)) if isinstance(posted, dict) and posted else ""
         from .telegram_bot import _ai_label_line
@@ -755,7 +771,7 @@ class ReviewPanel:
             rows.append(pager_row)
         return text, rows, None
 
-    def _text_pages(self, tab, index, total, title, payload, evidence) -> list[str]:
+    def _text_pages(self, tab, index, total, title, payload, evidence, view=None) -> list[str]:
         posted, release = evidence.posted, evidence.report
         room = ROOM - visible_len(f"{self._head(index, total, tab, ' 9/9')}\n{title}\n\n")
         blocks: list[str] = []
@@ -795,11 +811,17 @@ class ReviewPanel:
             if slot:
                 blocks.append(_e(slot))
             return paginate(blocks, room)
-        # Checks: what blocks first, then what is open, then what passed (the gate's own words)
+        # Checks: what blocks first, then what is open, then the Summary's other notes, then what passed (the gate's
+        # own words). Every note the Summary lists is here, so its "…and N more: Checks lists them all" is true
+        # (QF-219: the voice, music and video-check notes it left off were nowhere in Checks).
         from .release import check_problems
         checks = (release or {}).get("checks") or []
+        notes, found, _ = self._notes(view or {"run": ""}, payload, release)
+        others = [n for n in notes if n not in found]
+        noted = (f"📝 <b>Notes</b> · {len(others)}\n" + "\n".join("• " + _e(n) for n in others)) if others else ""
         if not checks:
-            return ["⚠️ Release checks unavailable for this version. Recheck the release gate from Summary."]
+            return paginate(["⚠️ Release checks unavailable for this version. Recheck the release gate from Summary."]
+                            + ([noted] if noted else []), room)
         stop = evidence.blockers
         if stop:
             blocks.append(f"⛔ <b>Blocked</b> · {len(stop)} check{'s' if len(stop) != 1 else ''}\n"
@@ -811,10 +833,47 @@ class ReviewPanel:
         minor = [f"• {_e(c['name'])}: {_e(p)}" for c in checks for p in check_problems(c, "notes", surface=REVIEW)]
         if minor:
             blocks.append("<b>Minor findings</b>\n" + "\n".join(minor))
+        if noted:
+            blocks.append(noted)
         passed = [c["name"] for c in checks if c.get("status") == "pass"]
         if passed:
             blocks.append(f"✅ <b>Passed</b> · {len(passed)}\n" + _e(", ".join(passed)))
         return paginate(blocks, room)
+
+    def _full_caption(self, view: dict[str, Any], run_id: str) -> str:
+        """📄 Full caption on Edit text (QF-175): the current caption sent whole, once a prompt, as a message of its own
+        (a code block: one tap copies it all) that leaves when the prompt does; a second tap says where it is."""
+        if view.get("face") != "edit" or not self.waiting_input():
+            return "The text prompt has closed. Tap Edit text again."
+        if view.get("full_sent") == view.get("prompt"):
+            return "The full caption is already below the panel."
+        run = self.db.get_run(run_id) or {}
+        payload = run.get("script_payload") or {}
+        posted = ReviewEvidence.load(self.db, run_id, run).posted
+        copy = (posted.get("copy") or {}) if isinstance(posted, dict) else {}
+        current = copy.get("reel.caption") or payload.get("caption") or ""
+        if not current:
+            return "There is no caption to copy."
+        text = ("📄 <b>Current caption</b>\nTap the text to copy it whole, edit it, then send it as a new message.\n"
+                f"<pre>{_e(current)}</pre>")
+        until = float(view.get("input_until") or self.clock() + INPUT_SECONDS)
+        bot = self.bot
+
+        def send() -> None:   # outside the panel's lock: the layout keeps it until the prompt closes
+            try:
+                result = bot._api("sendMessage", data={"chat_id": bot.chat_id, "text": text, "parse_mode": "HTML",
+                                                       "disable_web_page_preview": "true",
+                                                       "disable_notification": "true"})
+            except Exception as e:  # noqa: BLE001 - the tap was answered; the prompt still waits
+                log.warning("Could not send the full caption: %s", e)
+                return
+            mid = result.get("message_id") if isinstance(result, dict) else None
+            if mid:
+                bot.layout.keep_until(int(mid), until)
+        view["full_sent"] = view.get("prompt")
+        self._save(view)
+        self._later(send)
+        return "The full caption is below the panel. Copy it, edit it and send it."
 
     def _reason_face(self, view, index, total, key, title, payload):
         regen = view.get("face") == "regen"
@@ -922,7 +981,6 @@ class ReviewPanel:
 
     def _ack_media(self, view, mid, record, picture, result, *, keep=True, sent=None) -> bool:
         """Associate this message with the media Telegram accepted. Never bind a caption edit or an off-page run."""
-        from . import notifications as notes
         from .telegram_state import get, put, review_matches
         run_id, revision = view["run"], view["revision"]
         fingerprint, files = record["fingerprint"], record["files"]
@@ -967,7 +1025,7 @@ class ReviewPanel:
         if keep:
             self._sync_input(view)
         if pending and verified and video_seen and keep:
-            notes.close_key(self.db, f"undelivered:{run_id}", notes.RESOLVED)
+            self.bot.review_delivered(run_id)
         return verified
 
     def _call(self, method: str, data: dict[str, Any], files: dict[str, tuple[Path, str]]) -> Any:
@@ -1047,8 +1105,8 @@ class ReviewPanel:
         self.bot._record_kind(mid, media=True)
         view.update(sent_at=self.clock(), media=kind)
         verified = self._ack_media(view, mid, record, picture, result, keep=keep, sent=files)
-        from .layout_repost import seen
-        seen(self.db, mid)
+        from .layout_repost import chat_scope, seen
+        seen(self.db, mid, chat_scope(self.bot))
         if not verified and not keep:
             self.bot.delete_message(mid)
         return int(mid) if verified else None
@@ -1418,9 +1476,11 @@ class ReviewPanel:
             return self.db.decide_telegram_review(run_id, mid, decision, by, revision=view["revision"], conn=conn)
 
     def undo_until(self, run_id: str) -> float | None:
-        """When the decided item's Undo ends: for an Approve whose slot is booked, 15 minutes before the slot
-        (Posting's cancel then takes the booking back); otherwise the end of the UI-02 Undo window, before the
-        worker acts on the decision."""
+        """When the decided item's Undo ends, as it is enforced: for an Approve whose slot is booked, 15 minutes
+        before the slot (Posting's cancel then takes the booking back); until the booking exists, the end of the
+        UI-02 Undo window (db.undo_review_decision's limit), before the worker acts on the decision. The slot the
+        review showed is not booked yet, so its time is no Undo deadline (QF-191: 225 minutes were shown and the
+        Undo was refused at minute 12)."""
         from datetime import datetime
 
         from .telegram_bot import undo_until
@@ -1433,14 +1493,6 @@ class ReviewPanel:
                     return datetime.fromisoformat(booked[0]["due_at"]).timestamp() - lead
                 except (TypeError, ValueError):
                     return None
-            from . import publishable
-            posting = publishable.shown_record(self.db, run_id).get("posting")
-            slot = publishable.shown_record(self.db, run_id).get("slot")
-            if posting == "slot" and slot:
-                try:
-                    return datetime.fromisoformat(str(slot)).timestamp() - lead
-                except (TypeError, ValueError):
-                    pass
         if float(config.REVIEW_UNDO_MINUTES) <= 0:
             return None
         return undo_until(approval)
@@ -1746,6 +1798,8 @@ class ReviewPanel:
                     answer = "Type the new caption below and send it"
                 else:
                     answer = "Could not open the text prompt."
+            elif action == "rvf":
+                answer = self._full_caption(view, run_id)
             elif action == "rvc":
                 view.update(face=None, input=None, notice=None)
                 self.draw(view=view)

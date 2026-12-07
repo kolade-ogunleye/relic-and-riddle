@@ -291,11 +291,11 @@ def test_a_held_booking_says_its_opening_once_and_the_failed_run_too(world):
 
 def test_a_long_item_quotes_what_its_opening_does_not_already_say():
     body = "First line of it\nSecond line of it\n" + "• " + "the reason, word after word " * 20
-    page = notifications._item_body(body)
+    page = notifications._item_body(body)[0]
     assert flat(page).count("First line of it") == 1 and flat(page).count("Second line of it") == 1
     assert "the reason, word after word" in page and "<blockquote expandable>" in page
     one = "A first line far longer than the two lines a list shows " * 4 + "\nthen more " * 30
-    assert "A first line far longer" in page_quote(notifications._item_body(one))   # cut above, whole below
+    assert "A first line far longer" in page_quote(notifications._item_body(one)[0])   # cut above, whole below
 
 
 def page_quote(page):

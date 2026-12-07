@@ -212,13 +212,15 @@ def test_a_replanned_attempts_picture_findings_are_closed_and_the_shipped_ones_f
     from src import improve
     run, topic = "opfb_f6", db.list_all_topics()[0]["id"]
     db.create_run(run, topic)
+    from src.run_cost import run_context
     improve.collect_run(db, "flush", None)                     # an empty buffer to start from
-    improve.note("video.picture_relevance", "beat 4: 'Ancient aqueducts': no licensed photo shows it (attempt 1)",
-                 source="picture_fit")
-    improve.note("script.other", "Title is 63 characters; max 60.", source="structure")
-    assert improve.supersede("picture_fit", "the pictures were planned again") == 1
-    improve.note("video.picture_relevance", "beat 9: 'later': no licensed photo shows it (attempt 2)",
-                 source="picture_fit")
+    with run_context(run):   # the run's stages note under it (QF-186)
+        improve.note("video.picture_relevance", "beat 4: 'Ancient aqueducts': no licensed photo shows it (attempt 1)",
+                     source="picture_fit")
+        improve.note("script.other", "Title is 63 characters; max 60.", source="structure")
+        assert improve.supersede("picture_fit", "the pictures were planned again") == 1
+        improve.note("video.picture_relevance", "beat 9: 'later': no licensed photo shows it (attempt 2)",
+                     source="picture_fit")
     improve.collect_run(db, run, tmp_path, {})
     with db._conn() as conn:
         rows = [r[0] for r in conn.execute("SELECT detail FROM findings WHERE run_id = ?", (run,))]
@@ -421,8 +423,10 @@ def test_each_plan_closes_the_last_plans_picture_findings(db, monkeypatch, tmp_p
     def report(tag):
         return {"fits": [], "unshown": [{"beat": 1, "line": "Ancient aqueducts continue", "fallback": "related",
                                          "related": f"{tag}.png", "reason": tag}]}
-    coord._hold_short_pool("fu6", {"id": "t"}, beats, [tmp_path / "a.jpg"], [3.0], report("attempt1"), 1)
-    coord._hold_short_pool("fu6", {"id": "t"}, beats, [tmp_path / "b.jpg"], [3.0], report("attempt3"), 1)
+    from src.run_cost import run_context
+    with run_context("fu6"):   # as inside _produce_and_publish: the notes belong to the run (QF-186)
+        coord._hold_short_pool("fu6", {"id": "t"}, beats, [tmp_path / "a.jpg"], [3.0], report("attempt1"), 1)
+        coord._hold_short_pool("fu6", {"id": "t"}, beats, [tmp_path / "b.jpg"], [3.0], report("attempt3"), 1)
     db.create_run("fu6", db.list_all_topics()[0]["id"])
     improve.collect_run(db, "fu6", tmp_path, {})
     with db._conn() as conn:

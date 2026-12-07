@@ -24,8 +24,9 @@ def connection():
 def stage_current_snapshot():
     if config.BACKUP_TRANSPORT != "onedrive-api":
         raise BackupError("API snapshots require BACKUP_TRANSPORT=onedrive-api; current sync-folder configuration is unchanged")
-    expected_bot = "8837268021" if config.BACKUP_ENVIRONMENT == "production" else "8701645452"
-    if config.TELEGRAM_BOT_TOKEN.split(":")[0] != expected_bot:
+    from .bot_identity import DEVELOPMENT_BOT_ID, PRODUCTION_BOT_ID, bot_id
+    expected_bot = PRODUCTION_BOT_ID if config.BACKUP_ENVIRONMENT == "production" else DEVELOPMENT_BOT_ID
+    if bot_id(config.TELEGRAM_BOT_TOKEN) != expected_bot:
         raise BackupError("Effective bot identity does not match the selected backup environment; snapshot refused")
     return create_snapshot(config.BASE_DIR, config.BACKUP_SPOOL_DIR, load_key(config.BACKUP_KEY_FILE),
                            environment=config.BACKUP_ENVIRONMENT,

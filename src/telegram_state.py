@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import threading
 import time
 from dataclasses import dataclass
@@ -54,6 +55,27 @@ def get(db, namespace, key, default=None, *, conn=None):
     return json.loads(row[0]) if row else default
 
 
+def take(db, namespace, key):
+    """Read and remove one record in one step: of two concurrent takers exactly one gets the value (single-use
+    confirmations, QF-168). None when there is nothing to take."""
+    with db._conn() as conn:
+        row = conn.execute("SELECT value FROM telegram_transport WHERE namespace=? AND key=?",
+                           (namespace, str(key))).fetchone()
+        if row is None:
+            return None
+        gone = conn.execute("DELETE FROM telegram_transport WHERE namespace=? AND key=? AND value=?",
+                            (namespace, str(key), row[0])).rowcount
+    try:
+        return json.loads(row[0]) if gone == 1 else None
+    except ValueError:
+        return None
+
+
+def drop(db, namespace, key) -> None:
+    with db._conn() as conn:
+        conn.execute("DELETE FROM telegram_transport WHERE namespace=? AND key=?", (namespace, str(key)))
+
+
 def get_record(db, namespace, key, *, conn=None) -> dict | None:
     """A stored record decoded once at the storage boundary: the dict, or None when it is missing, unreadable or of
     another type (a damaged record is replaced by a fresh delivery, never read as one)."""
@@ -64,13 +86,78 @@ def get_record(db, namespace, key, *, conn=None) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
-def admit(db, bot_id, update_id):
+# An admitted update stays "admitted" until its dispatch ends ("done", "failed") or it is refused ("refused": every
+# dispatch slot was busy, and the tap was told so). One still "admitted" by a process that is no longer running was
+# left unfinished by it (QF-178). Only when that cannot be told (the process's state is unreadable) does age decide:
+# one still "admitted" this long after it was taken.
+UNFINISHED_SECONDS = 600
+_STARTED = []   # this process's creation identity (process_state.identity), read once
+
+
+def _process_started() -> str:
+    if not _STARTED:
+        from .process_state import identity
+        _STARTED.append(str(identity(os.getpid()) or ""))
+    return _STARTED[0]
+
+
+def admit(db, bot_id, update_id, label=""):
+    """Records the update as taken, once: True for the first admission, False for a repeat. An error here admits
+    nothing (the caller keeps its offset, so Telegram hands the update out again)."""
+    record = json.dumps({"state": "admitted", "pid": os.getpid(), "started": _process_started(),
+                         "label": str(label or "")[:32]})
     with db._conn() as conn:
         cur = conn.execute("INSERT OR IGNORE INTO telegram_transport VALUES ('inbox',?,?,?)",
-                           (f"{bot_id}:{update_id}", '"admitted"', time.time()))
+                           (f"{bot_id}:{update_id}", record, time.time()))
         # Telegram retains updates for at most 24 hours; keep a generous window.
         conn.execute("DELETE FROM telegram_transport WHERE namespace='inbox' AND touched<?", (time.time()-7*86400,))
         return cur.rowcount == 1
+
+
+def settle(db, bot_id, update_id, state):
+    """The admitted update's outcome: "done", "failed" or "refused" (its touched time is kept: the 7-day window)."""
+    key = f"{bot_id}:{update_id}"
+    with db._conn() as conn:
+        row = conn.execute("SELECT value FROM telegram_transport WHERE namespace='inbox' AND key=?", (key,)).fetchone()
+        try:
+            record = json.loads(row[0]) if row else None
+        except ValueError:
+            record = None
+        if isinstance(record, dict):
+            conn.execute("UPDATE telegram_transport SET value=? WHERE namespace='inbox' AND key=?",
+                         (json.dumps({**record, "state": state}), key))
+
+
+def interrupted(db, bot_id) -> list[str]:
+    """Updates an earlier process admitted and never settled: each is marked "interrupted" (never replayed) and its
+    button's name returned, so the restart can say so once. Decided by whether the process that took it is still
+    running (its pid and creation identity), so a restart seconds after a crash reports that crash's taps, never a
+    later restart's (QF-178 review F1); a process still running (a standalone waiter) keeps its taps."""
+    from .process_state import identity
+    found = []
+    with db._conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        rows = conn.execute("SELECT key, value, touched FROM telegram_transport WHERE namespace='inbox' AND key LIKE ?",
+                            (f"{bot_id}:%",)).fetchall()
+        for key, value, touched in rows:
+            try:
+                record = json.loads(value)
+            except ValueError:
+                continue
+            if not (isinstance(record, dict) and record.get("state") == "admitted") or record.get("pid") == os.getpid():
+                continue
+            now_running = identity(record.get("pid")) if isinstance(record.get("pid"), int) else None
+            if now_running == "unknown":
+                ended = touched < time.time() - UNFINISHED_SECONDS   # not readable: only age can tell
+            elif now_running is None:
+                ended = True
+            else:   # running: the same process unless its creation identity differs (the pid was reused)
+                ended = bool(record.get("started")) and record["started"] != now_running
+            if ended:
+                conn.execute("UPDATE telegram_transport SET value=? WHERE namespace='inbox' AND key=?",
+                             (json.dumps({**record, "state": "interrupted"}), key))
+                found.append(str(record.get("label") or ""))
+    return found
 
 
 def encode(db, data):
@@ -91,7 +178,9 @@ def prepare(db, payload):
     result = dict(payload)
     markup = result.get("reply_markup")
     if markup:
-        markup = json.loads(markup) if isinstance(markup, str) else dict(markup)
+        # A copy all the way down: the caller's keyboard keeps its own callbacks, so packing it again sends the same
+        # wire data (QF-232: a shallow copy rewrote the caller's long callback to its reference, then re-encoded that).
+        markup = json.loads(markup if isinstance(markup, str) else json.dumps(markup))
         for row in markup.get("inline_keyboard", []):
             for button in row:
                 if "callback_data" in button:

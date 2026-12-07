@@ -85,10 +85,14 @@ MAX_FACT_REVISIONS = 2  # rewrites of a Claude script that failed fact-checking,
 
 
 MISSED_SLOT_GRACE = timedelta(hours=3)
+# A Reel's own Stories and carousel, cancelled with it when it does not post. A Facebook text post booked from the run's
+# facts (QF-151) is a post of its own and stands.
+REEL_FOLLOWERS = ("story", "carousel")
 SCHEDULED_POSTING_LOCK = "scheduled-posting"  # one post_due pass at a time across processes
 PHOTO_POSTING = "posting"   # a Stories or carousel booking whose upload has begun (db.POSTING_BOOKING, QF-69b)
 PHOTO_CLAIM_LOCK = "photo-booking:"   # + the booking id: held from a Stories/carousel claim to its outcome (QF-69b)
-PHOTO_UPLOAD_NAME = {"story": "Stories", "carousel": "carousel"}   # NOT_CANCELLED_PHOTOS' {name}, the recovery notice's
+# NOT_CANCELLED_PHOTOS' {name}, the recovery notice's
+PHOTO_UPLOAD_NAME = {"story": "Stories", "carousel": "carousel", "fb_text": "Facebook text post"}
 RETRY_BUSY = "🔁 Not retried: that booking is being posted now. Posting shows what happened."
 # The booking the current publish_run makes (PipelineCoordinator._publish_booking), checked under its upload lock
 _POSTING_BOOKING: contextvars.ContextVar[int | None] = contextvars.ContextVar("posting_booking", default=None)
@@ -476,6 +480,7 @@ class PipelineCoordinator:
             self.db.set_setting("run_mode:" + run_id, "dry_run" if dry_run else "live")
             claim_run(self.db, run_id)  # this process makes it, reviews it and acts on it (resume_reviews)
             self.topic_engine.record_status(tid, "in_production", run_id=run_id)
+        _begin_audit(self.db, run_id)   # QF-186: its findings are finalized by run and attempt on every exit
         log.info("Run %s: topic '%s'", run_id, topic["title"])
         if _regenerations:  # its place in a chain of regenerations (read by run --regenerate-from)
             self.db.set_setting("regenerations:" + run_id, str(_regenerations))
@@ -488,12 +493,14 @@ class PipelineCoordinator:
                 self._finish_progress(topic.get("title", tid), run_id, success=True)
                 self._collect_findings(run_id, run_dir, tid)
         except worker_deadline.RunDeadlineExceeded as e:  # stopped at its deadline (_stop_at_deadline), files kept
-            self._collect_findings(run_id, run_dir, tid, error=f"RunDeadlineExceeded: {e}")
+            self._collect_findings(run_id, run_dir, tid, error=f"RunDeadlineExceeded: {e}", outcome="timed_out")
             return {"status": "timed_out", "run_id": run_id, "topic_id": tid}
         except JobCancelled:
+            # QF-186: a cancelled run's notes and cards are its own; left buffered they were filed under the next run
+            self._collect_findings(run_id, run_dir, tid, outcome="cancelled")
             return {"status": "cancelled", "run_id": run_id, "topic_id": tid}
         except FactStarvedTopicError as e:
-            self._collect_findings(run_id, run_dir, tid, error=f"FactStarvedTopicError: {e}")
+            self._collect_findings(run_id, run_dir, tid, error=f"FactStarvedTopicError: {e}", outcome="fact_starved")
             if getattr(self, "progress_msg_id", None):
                 try:
                     self.telegram_bot.finish_progress_card(self.progress_msg_id, topic["title"], run_id, success=False, error="Fact-starved (insufficient evidence)")
@@ -512,7 +519,7 @@ class PipelineCoordinator:
         except NoLicensedVoice as e:   # held, never voiced by an unlicensed provider (QF-127)
             card, self.progress_msg_id = getattr(self, "progress_msg_id", None), None
             held = self._hold_for_voice(run_id, tid, topic["title"], e, card=card)
-            self._collect_findings(run_id, run_dir, tid, error=f"NoLicensedVoice: {e}")
+            self._collect_findings(run_id, run_dir, tid, error=f"NoLicensedVoice: {e}", outcome="held")
             return held
         except Exception as e:
             self.db.update_run(run_id, "failed", error=f"{type(e).__name__}: {e}")
@@ -688,17 +695,25 @@ class PipelineCoordinator:
         except Exception as e:
             log.debug("Could not finish the progress card: %s", e)
 
-    def _collect_findings(self, run_id: str, run_dir: Path, topic_id: str, error: Optional[str] = None) -> None:
-        """Files what this run found into the improvement ledger (never fails the run)."""
+    def _collect_findings(self, run_id: str, run_dir: Path, topic_id: str, error: str | None = None,
+                          outcome: str | None = None) -> None:
+        """Files what this run found into the improvement ledger and finalizes its attempt, `outcome` saying how it
+        ended (QF-186); never fails the run."""
         try:
             from src import improve
             run = self.db.get_run(run_id) or {}
-            n = improve.collect_run(self.db, run_id, run_dir, run.get("script_payload"), topic_id=topic_id, error=error)
+            n = improve.collect_run(self.db, run_id, run_dir, run.get("script_payload"), topic_id=topic_id, error=error,
+                                    outcome=outcome)
             from src.stage_timer import file_findings
             n += file_findings(self.db, run_id, run_dir) if run_dir else 0  # a stage over 150% of its budget
             log.info("Improvement ledger: %d finding(s) recorded for %s.", n, run_id)
         except Exception as e:
             log.warning("Could not record findings for %s: %s", run_id, e)
+            return
+        try:
+            _raise_unsafe_approval(self, run_id)
+        except Exception as e:  # noqa: BLE001 - said on the digest and History either way
+            log.warning("Could not raise the unsafe approval of %s: %s", run_id, e)
 
     # The documentary's targets (docs/documentary-rebuild.md): what the audit ledger checks it against.
     DOC_MIN_SECONDS, DOC_MAX_STILL_SECONDS = 8 * 60, 12.0
@@ -1004,6 +1019,7 @@ class PipelineCoordinator:
                 self.db.create_run(run_id, tid, parent_run_id=parent_run_id, content_format="deep_dive")
                 self.db.set_setting("run_mode:" + run_id, "dry_run" if dry_run else "live")
             claim_run(self.db, run_id)  # released once its review is settled (_review_documentary)
+        _begin_audit(self.db, run_id)   # QF-186: finalized by run and attempt (finish(), and again once reviewed)
         log.info("Starting Deep-Dive Documentary run %s for topic '%s'", run_id, topic["title"])
         # The documentary has its own progress card, like the Reel: without one it ran (and failed) unseen.
         card_title = f"{topic['title']} · 16:9 documentary"
@@ -1020,9 +1036,10 @@ class PipelineCoordinator:
                 except Exception:
                     pass
 
-        def finish(success: bool, error: str = "", alert: bool = True) -> None:
+        def finish(success: bool, error: str = "", alert: bool = True, outcome: str | None = None) -> None:
             # The documentary files its findings like a Reel (it never did, so the audit never saw it).
-            self._collect_findings(run_id, run_dir, tid, error=None if success else error)
+            self._collect_findings(run_id, run_dir, tid, error=None if success else error,
+                                   outcome=outcome or ("finished" if success else "failed"))
             shown = False
             if card:
                 try:
@@ -1408,14 +1425,14 @@ class PipelineCoordinator:
                 return result
 
             except worker_deadline.RunDeadlineExceeded as e:  # stopped at its deadline (_stop_at_deadline), files kept
-                finish(False, str(e), alert=False)  # the deadline notice already said so: one message
+                finish(False, str(e), alert=False, outcome="timed_out")  # the deadline notice already said so
                 return {"status": "timed_out", "run_id": run_id, "parent_run_id": parent_run_id, "topic_id": tid}
             except JobCancelled:
-                finish(False, "Cancelled by operator")
+                finish(False, "Cancelled by operator", outcome="cancelled")
                 return {"status": "cancelled", "run_id": run_id, "topic_id": tid}
             except NoLicensedVoice as e:   # held, never voiced by an unlicensed provider (QF-127)
                 held = self._hold_for_voice(run_id, tid, card_title, e, card=card, set_topic_aside=False)
-                self._collect_findings(run_id, run_dir, tid, error=f"NoLicensedVoice: {e}")
+                self._collect_findings(run_id, run_dir, tid, error=f"NoLicensedVoice: {e}", outcome="held")
                 return {**held, "parent_run_id": parent_run_id}
             except Exception as e:
                 log.error("Deep-dive production failed for run %s: %s", run_id, e, exc_info=True)
@@ -1736,7 +1753,19 @@ class PipelineCoordinator:
     def request_approval(self, run_id: str, dry_run: bool = False, resend: bool = True) -> Dict[str, Any]:
         """Re-sends the review card for a rendered run (resend=False: the card is already in the chat, as
         after a restart), then acts on the decision. A Regenerate is returned with the run's topic: the
-        caller starts the regeneration run in its own worker (start_regeneration)."""
+        caller starts the regeneration run in its own worker (start_regeneration).
+        QF-186: the wait and its acting run in the run's context, and once the decision is acted on the run's attempt
+        is finalized again: the documentary's review and a review the worker handed to the daemon both end after the
+        run's own collection, so their cards and notes (a receipt, a decision) were never audited. The decision is read
+        again from the database in `finally`: an acting that raises after the decision was recorded (Approved, then
+        refused by the release gate; a publish error) is finalized too (review TG-AUDIT F1)."""
+        try:
+            with run_context(run_id):
+                return PipelineCoordinator._request_approval(self, run_id, dry_run, resend)
+        finally:
+            _finalize_after_review(self, run_id)
+
+    def _request_approval(self, run_id: str, dry_run: bool, resend: bool) -> dict[str, Any]:
         run = self.db.get_run(run_id)
         if not run or run["status"] not in ("timeout", "pending_approval"):
             raise ValueError(f"Run status '{run and run['status']}' has no approval to re-send.")
@@ -1759,8 +1788,13 @@ class PipelineCoordinator:
             video = review_video(run, on_encode=review_video_notice(self.telegram_bot, self.db, run_id))
             # QF-126: the card shows, and Approve posts, the copy with its credits
             run = PipelineCoordinator._recredited(self, run)
-            self.telegram_bot.send_approval_request(video, Path(run["thumbnail_cover_path"] or run_dir / "thumbnail_cover.jpg"),
-                                                    run["script_payload"], run_id)
+            sent = self.telegram_bot.send_approval_request(
+                video, Path(run["thumbnail_cover_path"] or run_dir / "thumbnail_cover.jpg"), run["script_payload"], run_id)
+            if sent is None and _undelivered(self.telegram_bot, run_id):
+                # No card reached the chat: no wait, no reminder, no later "timed out" (lander F4). The delivery's
+                # "Review not delivered" item, with Resend, is what stands.
+                return {"run_id": run_id, "decision": "pending", "status": "pending_approval", "undelivered": True,
+                        "topic_id": run["topic_id"]}
         decision, acted = self._decide_review(run_id, lambda d: self._after_approval(run_id, dry_run=dry_run)
                                               if d == "approved" else self._settle_decision(run_id, run["topic_id"], d))
         if decision is None or decision == HANDED_OFF:  # another wait owns (or takes on) this review
@@ -1969,10 +2003,15 @@ class PipelineCoordinator:
         a second time after the wait's own "no decision" notice (2026-10-23 audit).
         A timeout is no decision (QF-70): the review stays pending and stale, its render kept for Resend and its topic
         queued (db.mark_review_stale, done by the wait); it had failed the run and the topic."""
+        if decision == "undelivered":   # no card reached the chat: its "Review not delivered" item stands (F4)
+            log.info("Not publishing %s: its review was not delivered; Resend delivers it.", run_id)
+            return
         if decision == "timeout":
             mark = getattr(self.db, "mark_review_stale", None)
+            # Only the delivery the wait saw expire (QF-191): a card resent since keeps its own window
+            waited = (getattr(getattr(self, "telegram_bot", None), "waited_revision", None) or {}).get(run_id)
             if callable(mark):
-                mark(run_id)
+                mark(run_id, waited) if waited is not None else mark(run_id)
             log.info("Not publishing %s: no decision within its window; the review stays pending.", run_id)
             return
         outcomes = {
@@ -2013,6 +2052,7 @@ class PipelineCoordinator:
         claim_run(self.db, run_id)
         self.db.reset_approval(run_id)  # the new version waits for its own decision
         self.topic_engine.record_status(topic["id"], "in_production", run_id=run_id)
+        _begin_audit(self.db, run_id)   # QF-186: a resume is the run's next attempt
         log.info("Resuming run %s", run_id)
         from src.ops import RunLog
         sink = RunLog(run_dir).start()
@@ -2024,12 +2064,12 @@ class PipelineCoordinator:
                 self._finish_progress(topic.get("title", run_id), run_id, success=True)
                 self._collect_findings(run_id, run_dir, topic["id"])
         except worker_deadline.RunDeadlineExceeded as e:  # stopped at its deadline (_stop_at_deadline), files kept
-            self._collect_findings(run_id, run_dir, topic["id"], error=f"RunDeadlineExceeded: {e}")
+            self._collect_findings(run_id, run_dir, topic["id"], error=f"RunDeadlineExceeded: {e}", outcome="timed_out")
             return {"status": "timed_out", "run_id": run_id, "topic_id": topic["id"]}
         except NoLicensedVoice as e:   # held, never voiced by an unlicensed provider (QF-127)
             card, self.progress_msg_id = getattr(self, "progress_msg_id", None), None
             held = self._hold_for_voice(run_id, topic["id"], topic["title"], e, card=card)
-            self._collect_findings(run_id, run_dir, topic["id"], error=f"NoLicensedVoice: {e}")
+            self._collect_findings(run_id, run_dir, topic["id"], error=f"NoLicensedVoice: {e}", outcome="held")
             return held
         except Exception as e:
             self.db.update_run(run_id, "failed", error=f"{type(e).__name__}: {e}")
@@ -2043,6 +2083,8 @@ class PipelineCoordinator:
                 except Exception:
                     pass
                 self.progress_msg_id = None
+            # QF-186: a failed resume files its findings (the failure card's self-audit among them), as run_cycle does
+            self._collect_findings(run_id, run_dir, topic["id"], error=f"{type(e).__name__}: {e}", outcome="failed")
             if not card_shown:
                 _notice(self, f"❌ <b>{failed_heading(self.db, run_id)}</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n<blockquote expandable>{html.escape(str(e)[:600])}</blockquote>\nNothing was posted. The topic is set aside: restore it from the queue (/queue requeue N).", section="needs", key=f"fail:{run_id}", run=run_id,
                              actions=notifications.failure_actions(self.db, run_id))
@@ -2238,7 +2280,8 @@ class PipelineCoordinator:
                 return NOT_CANCELLED_PHOTOS.format(name=PHOTO_UPLOAD_NAME.get(post["kind"], post["kind"]))
             if not cancelled:   # settled between the read and the cancel
                 return "⏹ That booking is no longer pending."
-            return f"⏹ {post['kind'].capitalize()} booking cancelled for {html.escape(self.db.run_label(run_id))}."
+            name = PHOTO_UPLOAD_NAME.get(post["kind"], post["kind"])
+            return f"⏹ {name[:1].upper() + name[1:]} booking cancelled for {html.escape(self.db.run_label(run_id))}."
         was = (self.db.get_run(run_id) or {}).get("status")
         cancelled = self._cancel_bookings(run_id, "cancelled by the operator")
         if cancelled is None:
@@ -2250,7 +2293,10 @@ class PipelineCoordinator:
         run = self.db.get_run(run_id) or {}
         if was == "scheduled" and run.get("status") == "simulated":
             self.topic_engine.record_status(run.get("topic_id"), "queued", run_id=run_id)
-        return f"⏹ Booking cancelled: {html.escape(self.db.run_label(run_id))} is a post candidate again."
+        from src.fb_text_post import stays
+        text_post, _ = stays(self.db, run_id)   # review C2: said on the receipt; its card and Posting have its Cancel
+        return (f"⏹ Booking cancelled: {html.escape(self.db.run_label(run_id))} is a post candidate again."
+                + (f" {html.escape(text_post)}" if text_post else ""))
 
     def move_post(self, post_id: int) -> str:
         """Moves a Reel booking to the next free slot after its own; its Stories move with it."""
@@ -4420,7 +4466,9 @@ class PipelineCoordinator:
             if decision is None:  # a wait elsewhere holds this review and acts on the Approve: not twice
                 return {**result, "decision": "pending", "status": "pending_approval"}
         else:
-            self.telegram_bot.send_approval_request(review_mp4, thumb_916, payload, run_id)
+            sent = self.telegram_bot.send_approval_request(review_mp4, thumb_916, payload, run_id)
+            if sent is None and _undelivered(self.telegram_bot, run_id):   # no card in the chat: no wait (lander F4)
+                return {**result, "decision": "pending", "status": "pending_approval", "undelivered": True}
             decision, acted = self._decide_review(run_id, act)
             if decision is None:  # another wait owns this review (it acts on the decision): nothing to do here
                 return {**result, "decision": "pending", "status": "pending_approval"}
@@ -4644,7 +4692,12 @@ class PipelineCoordinator:
             raise post_schedule.UnreadableBooking(
                 "Its booked time is unreadable, so it is held: on Posting, its Reel's Next free slot books it "
                 "again with the Reel, or Cancel Stories booking removes it")
-        if due > now or not self._may_post(post["run_id"]):
+        if due > now:
+            return
+        if post["kind"] == "fb_text":   # its own approval is its consent; a dry-run daemon records it, never sends
+            self._post_fb_text(post, due, now)
+            return
+        if not self._may_post(post["run_id"]):
             return
         run = self.db.get_run(post["run_id"]) or {}
         if post["kind"] == "reel":
@@ -4656,7 +4709,9 @@ class PipelineCoordinator:
                 "error": res.get("publish_result", {}).get("error"), "posted_at": now.isoformat()})
             if res["status"] != "published":
                 for other in self.db.list_scheduled_posts(("pending", "waiting"), run_id=post["run_id"]):
-                    self.db.update_scheduled_post(other["id"], "cancelled", detail={"reason": "the Reel did not post"})
+                    if other["kind"] in REEL_FOLLOWERS:
+                        self.db.update_scheduled_post(other["id"], "cancelled",
+                                                      detail={"reason": "the Reel did not post"})
         elif post["kind"] == "story":
             if run.get("status") == "scheduled":
                 return  # its Reel was moved; the Story moved with it
@@ -4664,6 +4719,62 @@ class PipelineCoordinator:
                 self.db.update_scheduled_post(post["id"], "cancelled", detail={"reason": "the Reel did not post"})
                 return
             self._post_photos(post, run, "story")
+
+    def _post_fb_text(self, post: dict[str, Any], due: datetime, now: datetime) -> str:
+        """A booked Facebook text post at its slot (QF-151, src/fb_text_post.py): claimed like a Stories booking (a
+        cancel before the claim wins; an upload that never answered is settled as unknown, never sent again), posted
+        word for word as approved, and said. A slot missed by more than MISSED_SLOT_GRACE is not posted at an odd hour:
+        it expires, and its facts are free again. A dry-run daemon records the request and sends nothing."""
+        from src import fb_text_post
+        if post.get("status") != "pending":   # only an open booking posts; a settled one is never sent again
+            return str(post.get("status"))
+        label = html.escape(self.db.run_label(post["run_id"]))
+        open_post = [[{"text": "📝 Open text post", "callback_data": f"fbt:{post['id']}"}]]
+        if now - due > MISSED_SLOT_GRACE:
+            if _write_booking(self.db, post["id"], "expired", expect=post.get("status"),
+                              detail=dict(post.get("detail") or {}, reason="its slot passed while the daemon was off "
+                                                                           "or paused")):
+                _notice(self, f"⏰ <b>Facebook text post not posted</b> for {label}: its "
+                              f"{html.escape(post_schedule.fmt(due))} slot passed (the daemon was off or paused).",
+                        section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True,
+                        buttons=open_post)
+            return "expired"
+        taken = fb_text_post.feed_day_taken(self.db, due.astimezone(post_schedule.tz()).date(), exclude_id=post["id"])
+        if taken:   # S1: another Facebook feed post took its day since it was booked (a carousel retry, a setting)
+            if _write_booking(self.db, post["id"], "expired", expect=post.get("status"),
+                              detail=dict(post.get("detail") or {}, reason=f"not posted: {taken}")):
+                _notice(self, f"⛔ <b>Facebook text post not posted</b> for {label}: {html.escape(taken)}, and "
+                              "Facebook gets one non-Reel feed post a day.", section="needs",
+                        key=f"post-failed:{post['id']}", run=post["run_id"], replace=True, buttons=open_post)
+            return "expired"
+        dry_run = bool(self.only_promoted)
+        with self._photo_claim(post) as claimed:
+            if not claimed:
+                return "cancelled"
+            res = fb_text_post.publish_post(self.db, self.publisher, post, dry_run=dry_run)
+            result = {k: v for k, v in res.items() if k != "envelope"}
+            _write_booking(self.db, post["id"], res["status"], expect=PHOTO_POSTING,
+                           detail=dict(post.get("detail") or {}, result=result, posted_at=now.isoformat()))
+        if res["status"] == "published":
+            _notice(self, f"✅ Facebook text post posted for {label}", section="info", buttons=open_post)
+        elif res["status"] == "simulated":
+            _notice(self, f"🧪 Facebook text post for {label}: dry run, the request was recorded and not sent",
+                    section="info", buttons=open_post)
+        elif res["status"] == "unknown":
+            _notice(self, f"⚠️ <b>Not sure the Facebook text post posted</b> for {label} "
+                          f"({html.escape(clip_words(str(res.get('error', '')), 200))}). Not retried, to avoid a "
+                          "duplicate: check the Facebook Page, then open the text post and say whether it posted.",
+                    section="needs", key=f"post-failed:{post['id']}", buttons=open_post)
+        else:
+            why = html.escape(clip_words(str(res.get("error", "")), 300))
+            _notice(self, f"❌ Facebook text post not posted for {label}: {why}", section="needs",
+                    key=f"post-failed:{post['id']}", buttons=open_post)
+        return res["status"]
+
+    def plan_fb_text_posts(self, now: datetime | None = None) -> list[int]:
+        """Drafts each coming Facebook text post slot's post and puts it on its review card (src/fb_text_post.py)."""
+        from src import fb_text_post
+        return fb_text_post.plan_drafts(self.db, now, say=self._alert)
 
     def _block_reasons(self, run_id: str, exc: Exception) -> list[str]:
         """Why the release refused, in plain words: from the release report it has just written, else its message.
@@ -4693,7 +4804,8 @@ class PipelineCoordinator:
             return
         self.db.update_scheduled_post(post["id"], "unknown", detail={"error": _error_words(exc)})
         for other in self.db.list_scheduled_posts(("pending", "waiting"), run_id=post["run_id"]):
-            self.db.update_scheduled_post(other["id"], "cancelled", detail={"reason": "the Reel did not post"})
+            if other["kind"] in REEL_FOLLOWERS:
+                self.db.update_scheduled_post(other["id"], "cancelled", detail={"reason": "the Reel did not post"})
         key = self.db.run_key(post["run_id"])
         text = (f"⚠️ <b>Publish unconfirmed</b>\n\n<b>{html.escape(self.db.run_label(post['run_id']))}</b>\n\n"
                 f"The upload may have gone through ({html.escape(_error_words(exc))}). I won't retry automatically, "
@@ -6354,6 +6466,12 @@ def proposal_notice(bot, db, proposal: dict[str, Any]) -> None:
 POLL_BACKOFF_SECONDS, POLL_BACKOFF_MAX = 10, 120
 
 
+def _undelivered(bot, run_id: str) -> bool:
+    """The review of `run_id` was not delivered (a configured bot said so with its "Review not delivered" item)."""
+    check = getattr(bot, "review_undelivered", None)
+    return bool(callable(check) and bot.is_configured() and check(run_id))
+
+
 def poll_loop(bot, handler) -> None:
     """Polls Telegram until interrupted. A transport failure (a timeout, a 5xx, a dropped connection) is
     routine on a long poll: one line and a growing wait, not a traceback (hundreds of them buried the real
@@ -7163,6 +7281,50 @@ def _report_interrupted(coordinator, bot) -> None:
                    + "\n".join(f"• {html.escape(coordinator.db.run_label(r))}" for r in stale), group="needs")
 
 
+def _finalize_after_review(owner, run_id: str) -> None:
+    """QF-186: once a review has a decision (whatever its acting did after), the run's attempt is finalized again, so
+    the decision's cards and notes are audited and a confirmed unsafe approval is raised. Never raises."""
+    collect = getattr(owner, "_collect_findings", None)
+    if not callable(collect):
+        return
+    try:
+        decision = (owner.db.get_approval(run_id) or {}).get("decision")
+        if decision in (None, "pending"):
+            return
+        run = owner.db.get_run(run_id) or {}
+        collect(run_id, OUTPUT_DIR / run_id, run.get("topic_id"))
+    except Exception as e:  # noqa: BLE001 - the review's own outcome or error stands
+        log.warning("Late audit of %s not finalized: %s", run_id, e)
+
+
+def _raise_unsafe_approval(owner, run_id: str) -> None:
+    """QF-215: a run the operator approved while its card offered Approve on a version its release gate blocked is a
+    Needs-you item with its Details (History, where the finding is), raised once per run."""
+    from src import improve
+    db = owner.db
+    found = improve.unsafe_approval_to_raise(db, run_id)
+    if not found:
+        return
+    key = db.run_key(run_id)
+    actions = [{"text": "🗓️ Posting", "callback_data": f"cpost:{key}"},   # its bookings, posts and their links
+               {"text": "Details", "callback_data": f"chist:{key}"}]       # History: the finding and the gate
+    _notice(owner, f"⛔ <b>Approved while its gate blocked it</b> · {html.escape(db.run_label(run_id))}\n\n"
+                   "The review card offered Approve on a version its release gate had blocked, and it was approved. "
+                   "🗓️ Posting shows what was booked or posted, with its links; Details shows the finding."
+                   f"\n<blockquote expandable>{html.escape(found['detail'][:600])}</blockquote>",
+            section="needs", key=f"unsafe:{run_id}", run=run_id, actions=actions, buttons=[actions])
+    improve.mark_unsafe_raised(db, run_id)
+
+
+def _begin_audit(db, run_id: str) -> None:
+    """QF-186: a production attempt of `run_id` begins (never fails the run)."""
+    try:
+        from src import improve
+        improve.begin_attempt(db, run_id)
+    except Exception as e:  # noqa: BLE001 - the audit never costs a run
+        log.warning("Audit attempt of %s not recorded: %s", run_id, e)
+
+
 def _notice(owner, text: str, **item: Any) -> None:
     """A coordinator's notice with its clean-chat item fields (section, key, run, replace, actions: UI-01), through
     its _alert. A stand-in owner or _alert (tests use a namespace holding a list's append) gets what it takes.
@@ -7531,6 +7693,16 @@ def main(argv=None) -> int:
             print(f"{t['id']}: {len(sheet['facts'])} facts ({sum(f['disputed'] for f in sheet['facts'])} disputed), "
                   f"{len(sheet['dropped'])} dropped")
         return 0
+
+    if args.command in ("bot", "daemon"):
+        # Both manual entry points run as this environment's own bot, checked before any Telegram request (QF-190;
+        # the managed launchers check it too: scripts/windows_runtime.ps1, src/service_runtime.py).
+        from src.bot_identity import identity_problem
+        refused = identity_problem(config.TELEGRAM_BOT_TOKEN, config.RELIC_ENVIRONMENT)
+        if refused:
+            log.error(refused)
+            print(refused, file=sys.stderr)
+            return 2
 
     if args.command == "bot":
         db = PipelineDatabase()
@@ -8031,6 +8203,18 @@ def main(argv=None) -> int:
             coordinator.only_promoted = bool(args.dry_run)  # a dry-run daemon posts only runs promoted with "Post for real"
             record_posting_mode(coordinator)
             scheduler.add_job(post_due, "interval", minutes=1, max_instances=1, coalesce=True)
+
+            def plan_fb_text_posts():
+                # QF-151: each coming Facebook text post slot's draft, on its review card (FB_TEXT_POSTS)
+                if not config.FB_TEXT_POSTS or is_paused(coordinator.db):
+                    return
+                try:
+                    coordinator.plan_fb_text_posts()
+                except Exception as e:  # noqa: BLE001 - said in the log; the next pass tries again
+                    log.exception("Facebook text posts could not be planned: %s", e)
+
+            scheduler.add_job(plan_fb_text_posts, "interval", minutes=30, max_instances=1, coalesce=True,
+                              next_run_time=datetime.now(UTC))
 
         from src import maintenance
 

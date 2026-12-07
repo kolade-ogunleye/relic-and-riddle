@@ -95,9 +95,8 @@ def hourly_checkpoint(*, now_at=None):
     The copy counts only after a real test restore: decrypt, every manifest hash, SQLite integrity and foreign keys
     (restore_snapshot), then the restored database's schema digest and per-table row counts must equal the staged
     copy's. A copy that fails stays in the spool unverified: it never suppresses the next attempt or counts as kept."""
-    expected_bot = "8837268021" if config.BACKUP_ENVIRONMENT == "production" else "8701645452"
-    if (config.BACKUP_ENVIRONMENT not in {"production", "development"} or
-            config.TELEGRAM_BOT_TOKEN.split(":")[0] != expected_bot):
+    from .bot_identity import EXPECTED_BOT_IDS, bot_id
+    if bot_id(config.TELEGRAM_BOT_TOKEN) != EXPECTED_BOT_IDS.get(config.BACKUP_ENVIRONMENT):
         raise BackupError("Effective bot identity does not match the checkpoint environment")
     current = now_at or datetime.now(UTC)
     spool = hourly_spool()

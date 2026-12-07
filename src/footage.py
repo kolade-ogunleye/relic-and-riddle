@@ -34,7 +34,9 @@ log = logging.getLogger(__name__)
 SEGMENT_SECONDS = 6.0          # longest beat plus transitions (matches graphics.CLIP_SECONDS)
 MAX_BYTES = config.FOOTAGE_MAX_MB * 1_000_000  # originals are deleted once the segment is cut
 ALLOWED_HOSTS = {
-    "commons": {"upload.wikimedia.org"},
+    # Commons serves originals from upload.wikimedia.org and, since late 2026, its API's thumburl renditions from
+    # thumb.wikimedia.org (source health audit, 2026-12-07: every thumbnail was refused before this).
+    "commons": {"upload.wikimedia.org", "thumb.wikimedia.org"},
     # AI motion results (src/motion.py). A leading dot allows that domain's subdomains.
     "kling": {".klingai.com"},
     # Archive film (src/archive_film.py): archive.org/download redirects to its ia*.us.archive.org servers.
@@ -43,8 +45,9 @@ ALLOWED_HOSTS = {
     "europeana": {"*"},
     # Still images from the further open-access sources (src/museum_sources.py, 2026-11-02): a candidate whose file
     # is on another host is not taken. Openverse indexes files where their holders keep them: the hosts allowed are
-    # Flickr's static servers and Wikimedia's upload server (the bulk of its CC/PD images); others are left out.
-    "openverse": {".staticflickr.com", "upload.wikimedia.org"},
+    # Flickr's static servers and Wikimedia's upload and thumbnail servers (the bulk of its CC/PD images); others are
+    # left out.
+    "openverse": {".staticflickr.com", "upload.wikimedia.org", "thumb.wikimedia.org"},
     "loc": {"tile.loc.gov", "www.loc.gov", "cdn.loc.gov"},
     "artic": {"www.artic.edu"},
     # The museum still-image searches (src/museum_sources.py): each serves its files from its own image host (QF-44).

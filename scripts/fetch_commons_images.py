@@ -208,15 +208,19 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
                 pages.append(p)
         return pages
 
-    # Museum and agency archives (The Met, NASA, Smithsonian) alongside Commons for each search.
-    from src.museum_sources import search_all
+    # Museum and agency archives (The Met, NASA, Smithsonian) alongside Commons for each search. One fetch session:
+    # a museum that fails is not asked again in this fetch, and its per-source summary is printed at the end.
+    from src.museum_sources import fetch_session, search_all
     ranked_lists = []
-    for q in [*sorted(missing_essential), *queries]:
-        checkpoint()
-        ranked_lists.append(best_first(list(candidates(query_pages(q), keywords, allow_sa, **candidate_options)), keywords, place))
-        # Museums get the hand-written searches, not the Wikidata identity searches.
-        if spec.get("museums", True) and (q in missing_essential or q in curated):
-            ranked_lists.append(best_first(search_all(q, keywords), keywords, place))
+    with fetch_session(topic["id"]) as museums:
+        for q in [*sorted(missing_essential), *queries]:
+            checkpoint()
+            ranked_lists.append(best_first(list(candidates(query_pages(q), keywords, allow_sa, **candidate_options)), keywords, place))
+            # Museums get the hand-written searches, not the Wikidata identity searches.
+            if spec.get("museums", True) and (q in missing_essential or q in curated):
+                ranked_lists.append(best_first(search_all(q, keywords), keywords, place))
+    if museums.counts:
+        print(f"  {museums.summary()}")   # src/asset_pipeline._fetch relays this line to the pipeline log
     ordered = interleave(ranked_lists)
     ordered.sort(key=lambda cand: cand["title"] not in essential_titles)
     for cand in ordered:

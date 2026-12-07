@@ -42,6 +42,7 @@ import logging
 import re
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -66,10 +67,24 @@ ARTIC_IIIF = "https://www.artic.edu/iiif/2"
 PAUSE = 1.0
 _last_request = 0.0
 _failures = 0     # requests that did not answer: a search that saw one is not cached (asked again next time)
+_challenges = 0   # of those, bot challenges (a source that sent one rests for CHALLENGE_SECONDS)
+
+
+def bot_challenge(r: requests.Response) -> bool:
+    """A Cloudflare bot challenge: 403 with `cf-mitigated: challenge`, or its "Just a moment..." page. loc.gov sends
+    one to every non-browser client (source health audit, 2026-12-07). Never worked around: a source failure."""
+    if r.status_code != 403:
+        return False
+    if str(r.headers.get("cf-mitigated", "")).strip().lower() == "challenge":
+        return True
+    try:
+        return "just a moment" in str(r.text or "")[:4000].lower()
+    except (AttributeError, ValueError):
+        return False
 
 
 def _get(url: str, params: Optional[dict] = None, timeout: float = 30, headers: Optional[dict] = None) -> Optional[dict]:
-    global _last_request, _failures
+    global _last_request, _failures, _challenges
     # The pause is between requests (one at a time, as before); the first of a burst is not held back (2026-10-29).
     wait = PAUSE - (time.monotonic() - _last_request)
     if wait > 0:
@@ -77,11 +92,17 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 30, headers: 
     _last_request = time.monotonic()
     try:
         r = requests.get(url, params=params, headers={**HEADERS, **(headers or {})}, timeout=timeout)
+        if bot_challenge(r):
+            log.info("%s answered with a bot challenge (HTTP %s); not asked again for now.", url.split("/")[2],
+                     r.status_code)
+            _failures, _challenges = _failures + 1, _challenges + 1
+            return None
         if r.status_code != 200 or "json" not in r.headers.get("Content-Type", ""):
             log.info("%s answered HTTP %s; skipping.", url.split("/")[2], r.status_code)
             if r.status_code != 404:   # a missing object is an answer; a refusal or an outage is not
                 _failures += 1
             return None
+        log.debug("%s answered HTTP 200.", url.split("/")[2])
         return r.json()
     except (requests.RequestException, ValueError) as e:
         log.info("%s unavailable (%s); skipping.", url.split("/")[2], e)
@@ -434,17 +455,102 @@ def _names_subject(cand: Dict, kws: List[str]) -> bool:
     return not kws or any(k in text for k in kws)
 
 
+# ------------------------------------------------------------------ resting a failed source, one summary per fetch
+# One mechanism for the pool fetch (search_all) and the line search (cached_search), source health audit 2026-12-07:
+# a source that fails rests (_down_until: DOWN_SECONDS, CHALLENGE_SECONDS after a bot challenge, since asking during a
+# block restarts it), and inside a fetch (fetch_session) it is not asked again until the fetch ends. Before, the pool
+# fetch asked a challenged loc.gov for every curated query (17-20 refusals, ~25-30 s, per fetch).
+DOWN_SECONDS = 600       # a source that failed is not asked again for this long (each line would wait on it)
+CHALLENGE_SECONDS = 3600  # loc.gov: a request during a block restarts its one-hour timer
+_down_until: dict[str, float] = {}
+
+
+class FetchSession:
+    """One fetch's museum requests: the sources that failed in it (not asked again) and, per source, the candidates
+    found and kept, told once at INFO when it ends (summary())."""
+
+    def __init__(self, label: str):
+        self.label = label
+        self.failed: dict[str, str] = {}
+        self.counts: dict[str, list[int]] = {}   # source -> [found, kept]
+
+    def count(self, name: str, found: int, kept: int) -> None:
+        tally = self.counts.setdefault(name, [0, 0])
+        tally[0] += found
+        tally[1] += kept
+
+    def summary(self) -> str:
+        parts = [f"{name}: {found} found / {kept} kept"
+                 + (f" / failed ({self.failed[name]})" if name in self.failed else "")
+                 for name, (found, kept) in self.counts.items()]
+        return f"Museum sources for {self.label}: " + ("; ".join(parts) or "none asked")
+
+
+_session = threading.local()   # the line search runs in worker threads: each has its own fetch
+
+
+@contextmanager
+def fetch_session(label: str):
+    """A fetch (the pool fetch for a topic; a single search when none is open): a source that fails is not asked again
+    until it ends, and its per-source summary is logged at INFO when it does. A nested call joins the open one."""
+    outer = getattr(_session, "current", None)
+    if outer is not None:
+        yield outer
+        return
+    session = _session.current = FetchSession(label)
+    try:
+        yield session
+    finally:
+        _session.current = None
+        if session.counts:
+            log.info("%s", session.summary())
+
+
+def resting(name: str) -> bool:
+    """`name` failed in this fetch, or lately (its rest has not run out)."""
+    session = getattr(_session, "current", None)
+    return (session is not None and name in session.failed) or _down_until.get(name, 0) > time.monotonic()
+
+
+def _ask(name: str, query: str, **kw) -> tuple[list[dict], bool]:
+    """(the source's candidates, whether a request failed). A failed source rests (DOWN_SECONDS, CHALLENGE_SECONDS
+    after a bot challenge) and is not asked again in the open fetch. Never raises: a museum is a saving, never a new
+    way for a run to fail."""
+    global _failures
+    before, challenged = _failures, _challenges
+    try:
+        found = list(SOURCES[name](query, **kw))
+    except Exception as e:
+        log.info("%s search for %r failed (%s); not asked again for now.", name, query[:60], e)
+        found, _failures = [], _failures + 1
+    failed = _failures > before
+    session = getattr(_session, "current", None)
+    if failed:
+        challenge = _challenges > challenged
+        _down_until[name] = time.monotonic() + (CHALLENGE_SECONDS if challenge else DOWN_SECONDS)
+        if session is not None:
+            session.failed[name] = "bot challenge" if challenge else "no answer"
+    else:
+        log.debug("%s search for %r: %d found.", name, query[:60], len(found))
+    return found, failed
+
+
 def search_all(query: str, keywords: list[str], sources: tuple | None = None) -> list[dict]:
     """Candidates from the museum sources whose title or description names the subject (BASE_SOURCES and the
-    further sources the operator enabled, unless given)."""
+    further sources the operator enabled, unless given). A resting source (resting()) is not asked."""
     kws = [normalize(k) for k in keywords]
     out = []
-    for name in sources or BASE_SOURCES + extra_sources():
-        if name == "openverse" and not config.MUSEUM_OPENVERSE_ENABLED:
-            continue
-        for cand in SOURCES[name](query):
-            if _names_subject(cand, kws) and not blocked_source(cand):   # an excluded source is never offered (QF-126)
-                out.append(cand)
+    with fetch_session(f"search {query[:60]!r}") as session:
+        for name in sources or BASE_SOURCES + extra_sources():
+            if name == "openverse" and not config.MUSEUM_OPENVERSE_ENABLED:
+                continue
+            if resting(name):
+                continue
+            found, _failed = _ask(name, query)
+            kept = [cand for cand in found   # an excluded source is never offered (QF-126)
+                    if _names_subject(cand, kws) and not blocked_source(cand)]
+            session.count(name, len(found), len(kept))
+            out += kept
     return out
 
 
@@ -459,8 +565,6 @@ def search_all(query: str, keywords: list[str], sources: tuple | None = None) ->
 CACHE_FILE = config.BASE_DIR / "cache" / "museum_search.json"
 CACHE_DAYS = 14          # a museum's open-access set changes slowly; a fortnight-old answer is still good
 LINE_LIMIT = 6           # objects asked for per source (The Met answers one request per object)
-DOWN_SECONDS = 600       # a source that failed is not asked again for this long (each line would wait on it)
-_down_until: Dict[str, float] = {}
 _cache_lock = threading.Lock()
 
 
@@ -491,9 +595,8 @@ def cached_search(query: str, keywords: List[str], sources: Optional[tuple] = No
                   deadline: Optional[float] = None) -> List[Dict]:
     """Candidates for one search from the museum sources (line_sources() unless given), each source's answer cached
     for CACHE_DAYS by (source, query); an answer that saw a failed request is not cached, and that source rests for
-    DOWN_SECONDS. Only candidates whose metadata names the subject (keywords) and whose licence the project allows.
-    `deadline` (time.monotonic()): no further source is asked once it has passed. Never raises."""
-    global _failures
+    DOWN_SECONDS (resting()). Only candidates whose metadata names the subject (keywords) and whose licence the
+    project allows. `deadline` (time.monotonic()): no further source is asked once it has passed. Never raises."""
     from .atomic_files import write_json
     from .credits import license_allowed
     kws = [normalize(k) for k in keywords or []]
@@ -501,33 +604,32 @@ def cached_search(query: str, keywords: List[str], sources: Optional[tuple] = No
     with _cache_lock:
         cache = _load_cache()
     fresh, out = {}, []
-    for name in sources or line_sources():
-        if name not in SOURCES:
-            continue
-        if name == "openverse" and not config.MUSEUM_OPENVERSE_ENABLED:
-            continue
-        key = _cache_key(name, query, limit)
-        hit = cache.get(key)
-        if name != "openverse" and isinstance(hit, dict) and now - float(hit.get("at") or 0) < CACHE_DAYS * 86400:
-            found = list(hit.get("found") or [])
-        else:
-            if (deadline is not None and time.monotonic() > deadline) or _down_until.get(name, 0) > time.monotonic():
+    with fetch_session(f"line search {query[:60]!r}") as session:
+        for name in sources or line_sources():
+            if name not in SOURCES:
                 continue
-            before = _failures
-            try:
-                found = SOURCES[name](query, limit=limit)
-            except Exception as e:  # a museum is a saving, never a new way for a run to fail
-                log.info("%s search for %r failed (%s); not asked again for now.", name, query[:60], e)
-                found, _failures = [], _failures + 1
-            if _failures > before:
-                _down_until[name] = time.monotonic() + DOWN_SECONDS
+            if name == "openverse" and not config.MUSEUM_OPENVERSE_ENABLED:
+                continue
+            key = _cache_key(name, query, limit)
+            hit = cache.get(key)
+            asked = False
+            if name != "openverse" and isinstance(hit, dict) and now - float(hit.get("at") or 0) < CACHE_DAYS * 86400:
+                found = list(hit.get("found") or [])
             else:
-                fresh[key] = {"at": now, "found": found}
-        out += [dict(c) for c in found if isinstance(c, dict) and c.get("download_url")
-                and (not public_domain(str(c.get("license") or "")) or recorded_basis_ok(c))
-                and (name != "openverse" or c.get("license_verified_at"))
-                and license_allowed(str(c.get("license") or "")) and _names_subject(c, kws)
-                and not blocked_source(c)]   # an excluded source (QF-126), a cached answer included
+                if (deadline is not None and time.monotonic() > deadline) or resting(name):
+                    continue
+                found, failed = _ask(name, query, limit=limit)
+                asked = True
+                if not failed:
+                    fresh[key] = {"at": now, "found": found}
+            kept = [dict(c) for c in found if isinstance(c, dict) and c.get("download_url")
+                    and (not public_domain(str(c.get("license") or "")) or recorded_basis_ok(c))
+                    and (name != "openverse" or c.get("license_verified_at"))
+                    and license_allowed(str(c.get("license") or "")) and _names_subject(c, kws)
+                    and not blocked_source(c)]   # an excluded source (QF-126), a cached answer included
+            if asked:   # a cached answer is no request: the summary tells only what was asked
+                session.count(name, len(found), len(kept))
+            out += kept
     if fresh:
         try:
             with _cache_lock:   # read again: another line's search may have written meanwhile

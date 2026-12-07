@@ -19,7 +19,6 @@ import json
 import logging
 import math
 import re
-import time
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from functools import lru_cache
@@ -398,18 +397,15 @@ def in_country(lon: float, lat: float, country: dict[str, Any], tolerance_deg: f
 
 
 def _get(params: dict) -> dict:
-    from .commons import (
-        HEADERS,  # same identifying User-Agent as the Commons client (API etiquette)
-    )
-    for attempt in range(3):
-        resp = requests.get(WIKIDATA_API, params={**params, "format": "json", "maxlag": 5}, headers=HEADERS, timeout=30)
-        if resp.status_code in (429, 503) or "maxlag" in resp.text[:200]:
-            time.sleep(5 * 2 ** attempt)
-            continue
-        resp.raise_for_status()
-        return resp.json()
-    resp.raise_for_status()
-    return resp.json()
+    """A Wikidata API answer through the shared Wikimedia client (src/commons._get: the identifying User-Agent,
+    maxlag, Retry-After, the query-service-lag re-ask). A refusal or an error answer raises RequestException, so
+    the map says the lookup failed rather than that Wikidata has no coordinates."""
+    from . import commons
+    answer = commons._get(WIKIDATA_API, params={**params, "format": "json"}, timeout=30, max_wait=35).json()
+    error = answer.get("error") if isinstance(answer, dict) else None
+    if error:
+        raise requests.RequestException(f"Wikidata answered an error ({(error or {}).get('code', 'unknown')})")
+    return answer
 
 
 def _read(path) -> dict[str, Any]:

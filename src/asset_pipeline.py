@@ -69,6 +69,10 @@ def not_ready_reason(topic_id: str, assets_dir: Optional[Path] = None) -> str:
     return f"not approved: {text}"
 
 
+FETCH_SHORT_EXIT = 2      # scripts/fetch_commons_images.py: a topic ended short of images (not a crash)
+FETCH_TAIL_LINES = 15     # its last lines (per-candidate skips, the summary) are logged when it exits non-zero
+
+
 def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None) -> bool:
     """Run the photo search. False only when it was not made because another writer held the pool
     (POOL_BUSY_EXIT); a completed short search, a held topic, a failed request and a timeout count as made."""
@@ -82,8 +86,17 @@ def _fetch(tid: str, assets_dir: Path, target: Optional[int] = None) -> bool:
     except subprocess.TimeoutExpired:
         log.warning("Fetching photos for %s timed out.", tid)
         return True
+    out = str(getattr(done, "stdout", "") or "")
+    for line in out.splitlines():   # the pool fetch's museum summary (src/museum_sources.FetchSession.summary)
+        if line.strip().startswith("Museum sources for "):
+            log.info("%s", line.strip())
     if done.returncode:
-        log.warning("Fetching photos for %s ended with exit %s: %s", tid, done.returncode, (done.stderr or "")[-300:])
+        meaning = {FETCH_SHORT_EXIT: " (short of images)",
+                   POOL_BUSY_EXIT: " (the photo set was busy)"}.get(done.returncode, "")
+        tail = "\n".join(out.strip().splitlines()[-FETCH_TAIL_LINES:])
+        err = (done.stderr or "").strip()
+        log.warning("Fetching photos for %s ended with exit %s%s. Its last output:\n%s%s", tid, done.returncode,
+                    meaning, tail or "(none)", f"\nstderr: {err[-300:]}" if err else "")
     return done.returncode != POOL_BUSY_EXIT
 
 

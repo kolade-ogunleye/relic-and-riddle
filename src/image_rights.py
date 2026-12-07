@@ -18,10 +18,10 @@ def creator_qid_from_sdc(pageid: int | str, max_wait: int = 30) -> str | None:
     """Query Commons MediaInfo SDC (P170: creator) for an M-id."""
     mid = f"M{pageid}" if not str(pageid).startswith("M") else str(pageid)
     params = {"action": "wbgetentities", "format": "json", "props": "claims",
-              "ids": mid, "maxlag": 5}
+              "ids": mid}   # maxlag: added by commons._get
     try:
         from . import commons
-        resp = commons._get("https://commons.wikimedia.org/w/api.php", params=params, timeout=30, max_wait=max_wait)
+        resp = commons._get(commons.API, params=params, timeout=30, max_wait=max_wait)
         entity = (resp.json() if hasattr(resp, "json") else resp).get("entities", {}).get(mid, {})
         # Commons MediaInfo entities answer with "statements" (Wikidata items with "claims").
         claims = (entity.get("statements") or entity.get("claims") or {}).get("P170", [])
@@ -77,10 +77,10 @@ def wikidata_author_death(author_qid: str, max_wait: int = 30) -> int | None:
     if not author_qid or not re.fullmatch(r"Q[1-9][0-9]*", author_qid):
         return None
     params = {"action": "wbgetentities", "format": "json", "props": "claims",
-              "ids": author_qid, "maxlag": 5}
+              "ids": author_qid}   # maxlag: added by commons._get
     try:
         from . import commons
-        resp = commons._get("https://www.wikidata.org/w/api.php", params=params, timeout=30, max_wait=max_wait)
+        resp = commons._get(commons.WIKIDATA_API, params=params, timeout=30, max_wait=max_wait)
         entity = (resp.json() if hasattr(resp, "json") else resp).get("entities", {}).get(author_qid, {})
         claims = [c for c in entity.get("claims", {}).get("P570", []) if c.get("rank") != "deprecated"]
         preferred = [c for c in claims if c.get("rank") == "preferred"]

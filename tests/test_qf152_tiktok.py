@@ -359,3 +359,16 @@ def test_the_vendors_daily_and_per_minute_limits_hold_the_tiktok_booked(review, 
                          (publisher.TIKTOK_CHANNEL, (now - timedelta(seconds=10 + n)).isoformat()))
     assert "6 posts a minute" in c.publisher.tiktok_room(now)
     assert c.publisher.tiktok_room(now + timedelta(minutes=2)) == ""
+
+
+def test_slots_and_the_dry_run_receipt_name_the_tiktok(review, monkeypatch, tiktok_on):
+    db, _ = review
+    c, _, posts = _booked_tiktok(db, monkeypatch)
+    text, _ = posting_view.slots_screen(db, now=(SLOT - timedelta(days=1)).astimezone(UTC))
+    assert "🎵 TikTok" in text
+    stamped = []
+    c.telegram_bot = SimpleNamespace(stamp_review_outcome=lambda run_id, text: stamped.append(text))
+    c._stamp_review(RUN, "simulated", {"tiktok": {"status": "simulated"}})
+    assert "Simulated: Reel, TikTok." in stamped[0]
+    c._stamp_review(RUN, "simulated", {"tiktok": {"status": "failed", "error": "the card did not list it"}})
+    assert "TikTok: the card did not list it" in stamped[1]

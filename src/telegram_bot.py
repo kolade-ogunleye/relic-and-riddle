@@ -2915,6 +2915,16 @@ class TelegramApprovalBot:
                   subject=self.db.run_label(run_id),
                   buttons=[{"text": "Resend for review", "callback_data": f"resend:{self.db.run_key(run_id)}"}])
 
+    def _review_window(self) -> dict[str, float]:
+        """record_approval's window for a review delivered now: the coordinator's approval_window (the window the
+        card states), so the review's expires_at is its true end from delivery (D-01); none when it is unknown."""
+        sizer = getattr(self, "approval_window", None)
+        try:
+            return {"window_seconds": float(sizer())} if callable(sizer) else {}
+        except Exception as e:  # noqa: BLE001 - the wait narrows the placeholder, as before
+            log.debug("The review window was not sized at delivery: %s", e)
+            return {}
+
     def send_approval_request(self, video_path: Path, thumbnail_path: Path, script_payload: Dict[str, Any], run_id: str) -> Optional[int]:
         """Delivers the review of what one Approve publishes, by the layout in use:
         - the clean chat (TELEGRAM_CLEAN_CHAT): the review joins the one review panel (review_panel.deliver);
@@ -2925,7 +2935,8 @@ class TelegramApprovalBot:
         Each records the delivered bytes' proof with the message that decides. Review media may be saved by the
         operator (it is not sent protected)."""
         previous = self.db.get_approval(run_id) if hasattr(self.db, "get_approval") else None
-        delivery_revision = self.db.record_approval(run_id, script_payload.get("topic_id", ""), only_pending=True)
+        delivery_revision = self.db.record_approval(run_id, script_payload.get("topic_id", ""), only_pending=True,
+                                                    **self._review_window())
         if delivery_revision is None:
             return None
         from .telegram_state import put, get as get_state_early
@@ -3676,7 +3687,8 @@ class TelegramApprovalBot:
         if not review_matches(self.db, run_id, fingerprint, files):
             raise ValueError("Review media must be delivered for this exact copy before approval")
         if revision is None:
-            revision = self.db.record_approval(run_id, script_payload.get("topic_id", ""), only_pending=True)
+            revision = self.db.record_approval(run_id, script_payload.get("topic_id", ""), only_pending=True,
+                                               **self._review_window())
             if revision is None:
                 return None
         key = self.db.run_key(run_id)  # short: Telegram limits button data to 64 bytes

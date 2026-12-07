@@ -68,8 +68,11 @@ def _reviews(db) -> list[dict[str, Any]]:
         closing = sorted(((_approval_closes(db, p["run_id"]) or float("inf")), str(p["run_id"]), p) for p in pending)
         first_at, _, first = closing[0]
         names = [e(db.run_label(p["run_id"])) for _, _, p in closing[:3]]
-        body = (f"{names[0]} closes first, at {e(show(first_at, '%H:%M'))}." if first_at != float("inf")
-                else f"{names[0]} is waiting.")
+        if len(pending) == 1:   # its title is the item's subject already: said once (D-01)
+            body = f"Closes at {e(show(first_at, '%H:%M'))}." if first_at != float("inf") else "Waiting for you."
+        else:
+            body = (f"{names[0]} closes first, at {e(show(first_at, '%H:%M'))}." if first_at != float("inf")
+                    else f"{names[0]} is waiting.")
         if len(names) > 1:
             body += "\n" + "\n".join(f"• {n}" for n in names[1:]) + (f"\n• and {len(pending) - 3} more" if len(pending) > 3 else "")
         newest = db.run_label(pending[0]["run_id"])

@@ -978,7 +978,16 @@ class PipelineDatabase:
 
     # --------------------------------------------------------------- approvals
     def record_approval(self, run_id: str, topic_id: str, message_id: Optional[int] = None,
-                        *, only_pending: bool = False) -> int | None:
+                        *, only_pending: bool = False, window_seconds: float | None = None) -> int | None:
+        """A review delivered now. `window_seconds`: how long its card is open (the bot's approval_window, the
+        window the card itself states): its expires_at is that window's end from the start. Without it, a 24 h
+        placeholder that the review's wait narrows; the Needs-you item read that placeholder as the closing time
+        until the wait began (D-01: "closes first, at 05:35", a day after the resend, for a review closing 17:35)."""
+        try:
+            window = float(window_seconds) if window_seconds is not None else 86400.0
+        except (TypeError, ValueError):
+            window = 86400.0
+        window = window if 0 < window <= 86400 else 86400.0
         with self._conn() as conn:
             row = conn.execute("""
             INSERT INTO approvals (run_id, topic_id, telegram_message_id, decision, created_at)
@@ -992,7 +1001,7 @@ class PipelineDatabase:
             """, (run_id, topic_id, message_id, _now(), UNDONE_BY, only_pending)).fetchone()
             if row is None:
                 return None
-            conn.execute("UPDATE approvals SET expires_at=? WHERE run_id=?", (time.time() + 86400, run_id))
+            conn.execute("UPDATE approvals SET expires_at=? WHERE run_id=?", (time.time() + window, run_id))
             conn.execute("DELETE FROM settings WHERE key = ?", (REVIEW_STALE_PREFIX + run_id,))   # delivered again
             return row[0]
 

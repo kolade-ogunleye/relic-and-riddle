@@ -162,3 +162,44 @@ def test_d06_a_picture_panel_that_is_gone_gets_its_picture_sent_fresh_with_no_er
     assert "Profile-grid tile" in fake.messages[fresh]["caption"]
     assert not any("Could not open" in json.dumps(d, ensure_ascii=False) for _, d in fake.calls)
     assert bot._is_media(fresh)
+
+
+# ------------------------------------------------------------------------------------------------ D-01
+def test_d01_right_after_a_resend_the_needs_you_item_says_the_true_window_end_and_the_title_once(
+        db, tmp_path, monkeypatch):
+    """Seen: right after a resend the item said "<title> closes first, at 05:35" (the resend time a day later: the
+    24 h placeholder record_approval wrote) while the card said 17:35, until the review's wait narrowed it. The
+    delivery now writes the window the card states; the item reads that, in POST_TIMEZONE, and names the run once."""
+    import time
+
+    from src import notice_conditions, notifications
+    from src.local_time import show
+    from src.telegram_layout import slot_message
+    real_scan = notice_conditions.current
+    bot, fake = make_bot(db, monkeypatch)
+    monkeypatch.setattr(notice_conditions, "current", real_scan)           # the REAL condition scan
+    window = 12 * 3600
+    bot.approval_window = lambda: window                                    # as the coordinator sets it (QF-43)
+    root, payload = a_review(db, tmp_path, monkeypatch, "run_resent")
+    deliver(bot, db, root, payload, "run_resent")
+    assert db.mark_review_stale("run_resent")                               # its window passed: timed out
+    key = db.run_key("run_resent")
+
+    def handler(command, args):                                             # main.resend_for_review's delivery
+        assert command == "resend"
+        bot.send_approval_request(root / "master.mp4", root / "thumbnail_cover.jpg", payload, db.resolve_run(args))
+        return "Sending it for review again…"
+    pin = slot_message(db, "notifications")
+    before = time.time()
+    press(bot, f"resend:{key}", pin, handler, 30)
+    closes = float(db.get_approval("run_resent")["expires_at"])
+    assert before + window - 5 <= closes <= time.time() + window             # the true end, from the delivery
+    bot.layout.tick(force=True)                                             # the renderer's next round
+    [item] = [i for i in notifications.open_items(db) if i["dedupe_key"] == "cond:reviews"]
+    label = db.run_label("run_resent")
+    assert item["subject"] == label
+    assert item["body"] == f"Closes at {show(closes, '%H:%M')}."
+    assert show(before + 86400, "%H:%M") not in item["body"]                 # never the placeholder's time
+    notifications.set_view(db, 1, item["id"], 1)                            # its item page, as ① opens it
+    page, _ = notifications.render(db)
+    assert notifications.plain(page).count(label) == 1                     # the title once (it was twice)

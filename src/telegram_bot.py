@@ -6154,7 +6154,12 @@ class TelegramApprovalBot:
 
     def _photo_panel_again(self, gone: int, path: Path, caption: str, buttons: list, cache_key: str | None) -> bool:
         """D-06: the panel a picture was drawn in is gone ("message to edit not found"): the picture is sent fresh
-        and becomes that panel (its screen and ← trail move with it), with no error and nothing else posted."""
+        and becomes that panel (its screen and ← trail move with it), with no error. The clean chat's order holds: only
+        the renderer sends the dashboard (design §5.4), and the panels below it (progress, review) are posted again
+        under the new picture by the ordered re-post (layout_repost), never left above it."""
+        dashboard = self.db.get_setting("telegram_dashboard_id") == str(gone)
+        if clean_chat() and dashboard and not self.layout.renders_here():
+            return False   # not the renderer: nothing is sent here (the failed screen asks the renderer, QF-206)
         token = _PANEL.set(None)   # a message of its own, never routed back into the gone panel
         try:
             new_id = self.send_photo(path, caption, buttons, cache_key=cache_key)
@@ -6169,10 +6174,27 @@ class TelegramApprovalBot:
                 if gone in screens:
                     screens[new_id] = screens[gone]
         self._record_kind(new_id, media=True)
-        stored = self.db.get_setting("telegram_dashboard_id")
-        if stored == str(gone):
+        if dashboard:
             self.db.set_setting("telegram_dashboard_id", str(new_id))
+        if clean_chat() and dashboard and self._panels_below_dashboard():
+            self._repost_below_dashboard()
         return True
+
+    def _repost_below_dashboard(self) -> None:
+        """The panels below a dashboard that was just sent at the bottom (D-06's fresh picture) are posted again under
+        it, in order (layout_repost's rebuild from the first of them), and their old copies go. Under _dashboard_lock
+        the re-post waits for its release (_repost_if_asked; the renderer's tick as a fallback): lock order."""
+        plan = self.layout.repost.plan("dashboard")
+        below = next((row["name"] for row in plan if row["name"] != "dashboard"), None)
+        if below is None:
+            return
+        if self._dashboard_lock._is_owned():
+            self._repost_from = below
+            return
+        try:
+            self.layout.rebuild(below)
+        except Exception as e:  # noqa: BLE001 - the age rule and the next tick post it again
+            log.warning("Could not post the panels below the dashboard again: %s", e)
 
     def send_photo(self, path: Path, caption: str, buttons: Optional[list] = None, cache_key: Optional[str] = None, group: str = "studio") -> Any:
         """Sends an image with an HTML caption (max 1,024 chars) and optional inline buttons."""

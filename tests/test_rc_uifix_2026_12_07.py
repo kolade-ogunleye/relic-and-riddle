@@ -167,17 +167,26 @@ def test_d06_covers_profile_grid_tile_opens_on_the_first_tap_and_the_review_pane
     assert fake.messages[review] == review_before and review not in fake.deleted
 
 
-def test_d06_a_picture_panel_that_is_gone_gets_its_picture_sent_fresh_with_no_error_and_nothing_else_posted(
+def test_d06_a_picture_panel_that_is_gone_gets_its_picture_sent_fresh_and_the_layout_order_holds(
         db, tmp_path, monkeypatch):
     """"message to edit not found" on the dashboard's picture (cleared from the chat meanwhile): the tile is sent fresh
-    as the panel, never "Could not open Covers", and no other message is posted."""
+    as the panel, never "Could not open Covers". With a progress and a review panel below the dashboard, the fresh
+    picture is never left under them (S-2): they are posted again below it, in the layout's order (notifications,
+    dashboard, progress, review), and their old copies go."""
     from PIL import Image
 
     from src.control import make_command_handler
+    from src.telegram_layout import slot_message
     bot, fake = make_bot(db, monkeypatch)
     monkeypatch.setattr(bot, "_background", lambda: Inline())
+    monkeypatch.setattr(bot, "start_progress_ticker", lambda run_id: None)
+    bot.layout.repost.sleep = lambda s: None
     monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path, raising=False)
     dash = bot.show_dashboard("🏛️ home", [[{"text": "x", "callback_data": "cdash:"}]])
+    topic = db.list_all_topics()[0]["id"]
+    db.create_run("run_prog", topic)
+    db.update_run("run_prog", "producing", script_payload={"title": "Petra", "topic_id": topic})
+    bot.send_progress_card("run_prog", "Petra")
     root, payload = a_review(db, tmp_path, monkeypatch, "run_cov_gone")
     Image.new("RGB", (30, 30), "green").save(root / "thumbnail_profile_grid.jpg")
     review = deliver(bot, db, root, payload, "run_cov_gone")
@@ -185,17 +194,29 @@ def test_d06_a_picture_panel_that_is_gone_gets_its_picture_sent_fresh_with_no_er
     handler = make_command_handler(db, lambda: None, lambda *a, **k: "", send_photo=bot.send_photo)
     press(bot, f"ccov:{key}", review, handler, 20)
     picture = bot._current_panel(dash)
+
+    def layout():
+        return [slot_message(db, "notifications"), int(db.get_setting("telegram_dashboard_id")),
+                slot_message(db, "progress:run_prog"), slot_message(db, "review")]
+    before = layout()
+    assert before == sorted(before) and before[1] == picture
     grid = next(b["callback_data"] for row in rows(fake, picture) for b in row if "Profile-grid tile" in b["text"])
     fake.deleted.add(picture)                                             # gone from the chat
     fake.calls.clear()
     press(bot, grid, picture, handler, 21)
-    sent = [(m, d) for m, d in fake.calls if m.startswith("send")]
-    assert [m for m, _ in sent] == ["sendPhoto"]                          # the tile, fresh; nothing else posted
+    sent = [m for m, _ in fake.calls if m.startswith("send")]
+    assert sent[0] == "sendPhoto" and sent.count("sendPhoto") == 1        # the tile, fresh, once
     fresh = bot._current_panel(picture)
     assert fresh != picture and db.get_setting("telegram_dashboard_id") == str(fresh)
-    assert "Profile-grid tile" in fake.messages[fresh]["caption"]
+    assert "Profile-grid tile" in fake.messages[fresh]["caption"] and bot._is_media(fresh)
     assert not any("Could not open" in json.dumps(d, ensure_ascii=False) for _, d in fake.calls)
-    assert bot._is_media(fresh)
+    after = layout()
+    assert after[0] == before[0]                                          # the pinned panel stays
+    assert after == sorted(after), after                                  # notifications, dashboard, progress, review
+    assert after[1] == fresh and after[2] != before[2] and after[3] != before[3]
+    gone = set(fake.deleted) | {int(m) for meth, d in fake.calls if meth == "deleteMessages"
+                                for m in json.loads(d["message_ids"])}
+    assert {before[2], before[3]} <= gone                                 # the old copies above it went
 
 
 # ------------------------------------------------------------------------------------------------ D-01

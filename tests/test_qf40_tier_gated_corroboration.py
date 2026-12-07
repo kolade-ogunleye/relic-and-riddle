@@ -36,16 +36,22 @@ class _Page:
         return False
 
 
+def _api(body):
+    """A Wikipedia API answer as the shared Wikimedia client (src/commons._get) reads it."""
+    return SimpleNamespace(status_code=200, headers={"Content-Type": "application/json"}, json=lambda: body,
+                           raise_for_status=lambda: None)
+
+
 def _network(monkeypatch, extlinks):
     seen = []
 
     def get(url, params=None, headers=None, timeout=None, stream=False, allow_redirects=True):
         seen.append((url, dict(params or {}), stream))
         if url == free_evidence.WIKI_API and (params or {}).get("list") == "search":
-            return SimpleNamespace(json=lambda: {"query": {"search": [{"title": "Old Mint Vault"}]}})
+            return _api({"query": {"search": [{"title": "Old Mint Vault"}]}})
         if url == free_evidence.WIKI_API:
             page = {"title": "Old Mint Vault", "extract": EXTRACT, "extlinks": [{"*": u} for u in extlinks]}
-            return SimpleNamespace(json=lambda: {"query": {"pages": {"1": page}}})
+            return _api({"query": {"pages": {"1": page}}})
         if url.startswith("https://api.openalex.org/"):
             return SimpleNamespace(status_code=200, json=lambda: {"results": []})
         assert url in extlinks, url

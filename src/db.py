@@ -388,6 +388,10 @@ class PipelineDatabase:
             # QF-73: a topic on an editorial hold, or a sensitive one whose audience day is not clear, waits.
             from .topic_policy import topic_problem
             editorial_held = {r["id"] for r in rows if r["id"] not in held and topic_problem(conn, r["id"])}
+            # QF-194: topics a failed or cancelled run set aside wait for you; "no unpublished topics left" was said
+            # with three of them and zero publications
+            set_aside = conn.execute("SELECT COUNT(*) FROM topics WHERE status NOT IN ('queued', 'in_production', "
+                                     "'published', 'archived') AND COALESCE(times_published, 0) = 0").fetchone()[0]
         rows = [r for r in rows if r["id"] not in held | editorial_held]
 
         if not rows:
@@ -396,7 +400,10 @@ class PipelineDatabase:
                                  "topics (reconcile any unconfirmed publication).")
             if held:  # not empty: what is left waits for a decision on a timed-out (stale) review
                 raise QueueEmpty("Every topic left waits for a timed-out review: Resend or Reject it (Reviews).")
-            raise QueueEmpty("No unpublished topics left. Add new ones with /ideas research (or `python main.py topic propose`).")
+            if set_aside:
+                raise QueueEmpty(f"No topic is queued: {set_aside} set aside by an earlier run (failed, cancelled "
+                                 "or rejected) can be restored from Queue.")
+            raise QueueEmpty("No topic is queued. Add new ones with /ideas research (or `python main.py topic propose`).")
 
         candidates = [self._topic_from_row(r) for r in rows]
         last_theme = (last_topic["sub_theme"] or "").lower().strip() if last_topic else ""

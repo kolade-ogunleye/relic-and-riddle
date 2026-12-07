@@ -985,7 +985,7 @@ def last_review_outcome(db: PipelineDatabase) -> Optional[str]:
     return f"🧾 <b>Last review</b> · {record['text']}"
 
 
-HISTORY_BLOCKED = {"rejected", "failed", "cancelled"}
+HISTORY_BLOCKED = {"rejected", "failed", "cancelled", "timed_out"}   # timed_out: stopped at its deadline (QF-194)
 HISTORY_APPROVED = {"approved", "simulated", "published"}
 HELD_STATUSES = {"approved", "simulated"}   # History's held group: finished, not posted, its own gate failed (QF-156)
 HISTORY_BUTTON = {"text": "📚 Review history", "callback_data": "chistory:"}
@@ -1005,6 +1005,8 @@ def _run_findings(db: PipelineDatabase, r: Dict[str, Any]) -> List[str]:
     from . import improve
     from .release import release_problems
     out: List[str] = []
+    if r.get("status") == "timed_out" and r.get("error"):   # its deadline is why it stopped, whatever its gate said
+        out.append(clip_words(str(r["error"]), 240))
     fb = improve.operator_feedback(db, r["run_id"]) or {}
     if fb.get("reason") or fb.get("text"):
         # "Other" is the button that asks for your words: your words say it, not the button's name
@@ -1030,6 +1032,38 @@ _RETIRED_NAMES = [("keep", "/photos N keep"), ("unkeep", "/photos N unkeep"), ("
 def failed_heading(db, run_id: str) -> str:
     """A failed run's heading: a dry run is a test (a development test read "Production failed": 2026-10-27)."""
     return "Test run failed" if db.get_setting("run_mode:" + run_id) == "dry_run" else "Production failed"
+
+
+def topic_disposition(db, run_id: str) -> str:
+    """Where a run's topic stands now, read from its committed row (QF-194: a cancelled or failed run said "the
+    topic is back in the queue" while its topic was set aside); "" when the topic cannot be read."""
+    run = db.get_run(run_id) or {}
+    try:
+        status = (db.get_topic_by_id(run.get("topic_id") or "") or {}).get("status")
+    except (AttributeError, sqlite3.Error):
+        status = None
+    if not status:
+        return ""
+    if status == "queued":
+        return "The topic is back in the queue."
+    if status == "published":
+        return "The topic stays published."
+    if status in ("in_production", "publishing", "publish_unknown", "approved"):
+        return "The topic is held by another run of it."
+    return "The topic is set aside: restore it from Queue."
+
+
+def nothing_posted(db, run_id: str) -> str:
+    """"Nothing was posted." only where the record shows it (QF-194): a run no longer recorded, or one with an upload
+    under way, of unknown outcome or recorded posted, makes no posting claim ("")."""
+    run = db.get_run(run_id) or {}
+    if not run or run.get("status") in ("publishing", "publish_unknown", "published"):
+        return ""
+    try:
+        pubs = db.list_publications(run_id)
+    except (AttributeError, sqlite3.Error):
+        return ""
+    return "" if any(p.get("status") in ("published", "unknown") for p in pubs) else "Nothing was posted."
 
 
 def render_options(db, args: str) -> Tuple[List[str], str]:
@@ -1567,7 +1601,7 @@ def review_history(db: PipelineDatabase, page: int = 0, limit: int = 20) -> Tupl
     lines = [f"📚 <b>Review history</b> · {len(blocked)} blocked" + (f" · {len(held)} held" if held else "")
              + f" · {len(approved)} approved" + (f" · page {page + 1} of {pages}" if pages > 1 else ""),
              "Tap a number for its reasons, its checks and, once posted, its audience."]
-    heads = {"blocked": "⛔ <b>Not posted</b> · rejected by you, stopped by a check, or cancelled",
+    heads = {"blocked": "⛔ <b>Not posted</b> · rejected by you, stopped by a check or its deadline, or cancelled",
              "held": "⛔ <b>Held by the release gate</b> · finished, not posted: its own checks failed",
              "approved": "✅ <b>Approved</b> · passed, with its self-audit"}
     section = None
@@ -1601,7 +1635,18 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
     word = STATUS_WORDS.get(r.get("status"), r.get("status") or "unknown")
     lines = [f"📄 <b>{e(db.run_label(run_id))}</b>",        # the label carries the time, in your zone
              f"{e(word[:1].upper() + word[1:])} · Run ID: <code>{e(run_id)}</code>", ""]
-    if r.get("status") in HISTORY_BLOCKED:
+    if r.get("status") == "timed_out":
+        # Stopped at its deadline: its saved reason and checkpoint first, never a clean "How it did" (QF-194)
+        from .worker_deadline import kept_line
+        lines += ["<b>Stopped at its deadline</b>",
+                  f"• {e(clip_words(str(r.get('error') or 'no reason recorded'), 240))}",
+                  f"• {e(kept_line(run_id, r))}"]
+        if remakeable(r):
+            lines += ["", "<b>Re-render</b>: it continues from that checkpoint and comes back to you for review."]
+            return "\n".join(lines), [[{"text": "🔁 Re-render", "callback_data": f"rerender:{db.run_key(run_id)}"}],
+                                      [HOME]]
+        lines += ["", "It can't be made again from here: render the topic again from the queue."]
+    elif r.get("status") in HISTORY_BLOCKED:
         lines.append("<b>Why it was blocked</b>")
         lines += [f"• {e(x)}" for x in _run_findings(db, r)[:8]]
         if remakeable(r):

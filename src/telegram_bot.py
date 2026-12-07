@@ -417,6 +417,46 @@ def _run_json(run_dir: Path | None, name: str) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def approval_consequence(db: Any, run_id: str) -> str:
+    """What an approval that has no Undo window does now, from the run's own frozen mode (QF-198): a dry run never
+    promises publishing ("release check and publishing under way" was said of dry runs)."""
+    from . import publishable
+    posting = publishable.shown_record(db, run_id).get("posting")
+    mode = db.get_setting("run_mode:" + run_id) if hasattr(db, "get_setting") else None
+    if posting == "dry_run" or mode == "dry_run":
+        return "dry run: nothing will be posted"
+    return "release check, then it books its slot" if posting == "slot" else "release check and publishing under way"
+
+
+def topic_disposition(db: Any, run_id: str) -> str:
+    from .control import topic_disposition as disposition   # control imports this module: imported when used
+    return disposition(db, run_id)
+
+
+def nothing_posted(db: Any, run_id: str) -> str:
+    from .control import nothing_posted as claim
+    return claim(db, run_id)
+
+
+def _count(n: int, word: str) -> str:
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def review_stills_caption(n_story: int, n_slides: int, run_dir: Path, *, dry: bool) -> str:
+    """The review album's caption over its Story frames and carousel slides: only the parts that exist (it described
+    a "0-slide carousel"), and a dry run's are a preview, never "posted on approval" (QF-198)."""
+    from .carousel_lazy import planned
+    parts = ([_count(n_story, "Story frame")] if n_story else []) + ([f"the {n_slides}-slide carousel"] if n_slides
+                                                                     else [])
+    drawn = not n_slides and planned(run_dir)   # QF-81: the carousel is drawn when it takes its carousel slot
+    if dry:
+        return "Dry-run preview · " + " · ".join(parts) + (" · the carousel is drawn only for a real slot" if drawn
+                                                          else "") + ". Nothing is posted."
+    said = "Also posted on approval: " + ", then ".join(parts)
+    return said + ("; the carousel is drawn when it takes its carousel slot (🖼 Preview carousel on the card shows "
+                   "it now)" if drawn else "")
+
+
 RECEIPT_NAMES = {"instagram": "Instagram Reel", "facebook": "Facebook Reel", "youtube": "YouTube Short",
                  "youtube-video": "YouTube video"}
 
@@ -457,12 +497,19 @@ class PublishReceipt:
         self._send_or_update(final=True)
         # Outcome line in Runs log (silent): only what posted is named
         live = [p["name"] for p in self._attempted() if p["status"] == "live"]
-        missed = [p["name"] for p in self._attempted() if p["status"] != "live"]
+        failed = [p["name"] for p in self._attempted() if p["status"] == "failed"]
+        unsure = [p["name"] for p in self._attempted() if p["status"] not in ("live", "failed")]
         title = html.escape(self.title)
+        # An unconfirmed part is never called "not posted" (QF-198: "not YouTube Short" for a Short of unknown outcome)
+        missed = ([f"not {_and_list(failed)}"] if failed else []) + (
+            [f"{_and_list(unsure)} unconfirmed: check before retrying"] if unsure else [])
         if live and not missed:
             line = f"📮 {title} posted · {_and_list(live)}"
         elif live:
-            line = f"⚠️ {title} posted with problems · {_and_list(live)}; not {_and_list(missed)}"
+            line = f"⚠️ {title} {'posted with problems' if failed else 'partly confirmed'} · {_and_list(live)}; " + (
+                "; ".join(missed))
+        elif unsure:
+            line = f"⚠️ {title} not confirmed · " + "; ".join(missed)
         else:
             line = f"❌ {title} not posted"
         if not config.TELEGRAM_CLEAN_CHAT:   # the clean chat has one item per episode, the receipt itself
@@ -476,8 +523,10 @@ class PublishReceipt:
         live = [p for p in attempted if p["status"] == "live"]
         if attempted and len(live) == len(attempted):
             return f"✅ <b>Posted</b> · {title}"
-        if live:
+        if live and any(p["status"] == "failed" for p in attempted):
             return f"⚠️ <b>Posted with problems</b> · {title}"
+        if live:   # the rest unconfirmed, never failed (QF-198)
+            return f"⚠️ <b>Posted, partly unconfirmed</b> · {title}"
         if attempted and all(p["status"] == "failed" for p in attempted):
             return f"❌ <b>Not posted</b> · {title}"
         return f"⚠️ <b>Not confirmed</b> · {title}" if attempted else f"❌ <b>Not posted</b> · {title}"
@@ -510,8 +559,12 @@ class PublishReceipt:
         if config.TELEGRAM_CLEAN_CHAT:
             # One "📮 Posted" item per episode, updated in place as each platform lands (design §10.1).
             missed = final and any(p["status"] != "live" for p in self._attempted())
+            db = getattr(self.bot, "db", None)
+            # A partial outcome opens its episode's Posting page, where Retry and Post Short now are (QF-198)
+            episode = ([{"text": "🗓️ Posting", "callback_data": f"cpost:{db.run_key(self.run_id)}"}]
+                       if missed and hasattr(db, "run_key") else [])
             self.bot.notify(text, group="runs", section="needs" if missed else "info", key=f"posted:{self.run_id}",
-                            run=self.run_id, replace=True)
+                            run=self.run_id, replace=True, **({"actions": episode} if episode else {}))
             return
         if not self.message_id:
             res = self.bot.notify(text, buttons=buttons, group="runs", silent=True)
@@ -2767,7 +2820,8 @@ class TelegramApprovalBot:
         media_ids: List[int] = []
         try:
             fingerprint, files, assets = delivery.fingerprint, delivery.files, delivery.assets
-            media_ids = self._send_review_media(video_path, thumbnail_path, script_payload, assets)
+            media_ids = self._send_review_media(video_path, thumbnail_path, script_payload, assets,
+                                                dry=self.db.get_setting("run_mode:" + run_id) == "dry_run")
             if not media_ids or not review_matches(self.db, run_id, fingerprint, files):
                 raise ValueError("Review artifacts changed during delivery")
         except Exception as e:
@@ -3394,8 +3448,10 @@ class TelegramApprovalBot:
             raise ValueError("Telegram did not acknowledge every item in the review album.")
         return ids
 
-    def _send_review_media(self, video_path: Path, thumbnail_path: Path, payload: Dict[str, Any], assets: dict) -> List[int]:
-        """Sends the review's albums; returns their message ids (so a later delivery can remove them)."""
+    def _send_review_media(self, video_path: Path, thumbnail_path: Path, payload: Dict[str, Any], assets: dict,
+                           *, dry: bool = False) -> List[int]:
+        """Sends the review's albums; returns their message ids (so a later delivery can remove them). `dry`: the
+        run's frozen mode is a dry run, so the stills are a preview, never "posted on approval" (QF-198)."""
         sent: List[int] = []
         run_dir = video_path.parent
         e = html.escape
@@ -3418,17 +3474,12 @@ class TelegramApprovalBot:
         story = [p for p in sorted((run_dir / "stories").glob("story_*.jpg"))
                  if p.name not in RETIRED_STORY_FRAMES]  # an older run's poll frame is not posted (QF-80)
         stills = story + sorted((run_dir / "carousel").glob("carousel_slide_*.jpg"))
-        n_story = len(story)
-        from .carousel_lazy import planned
+        caption = review_stills_caption(len(story), len(stills) - len(story), run_dir, dry=dry)
         for start in range(0, len(stills), 10):
             batch = stills[start:start + 10]
             items = [{"type": "photo", "path": p, "sha256": assets.get(p.relative_to(run_dir).as_posix())} for p in batch]
-            if start == 0 and len(stills) == n_story and planned(run_dir):   # QF-81: drawn at its slot
-                items[0]["caption"] = (f"Also posted on approval: {n_story} Story frame(s); the carousel is drawn "
-                                       "when it takes its carousel slot (🖼 Preview carousel on the card shows it now)")
-            elif start == 0:
-                items[0]["caption"] = (f"Also posted on approval: {n_story} Story frame(s), then the "
-                                       f"{len(stills) - n_story}-slide carousel")
+            if start == 0:
+                items[0]["caption"] = caption
             sent += self._album(items)
         return sent
 
@@ -3821,7 +3872,7 @@ class TelegramApprovalBot:
             posting = publishable.shown_record(self.db, run_id).get("posting")
             then = show_time(until, "%H:%M %Z") if until else ""   # with its zone, as the slot line and reminder
             stamp_caption = (f"✅ Approved by {name} · " + (
-                "release check and publishing under way" if not until else
+                approval_consequence(self.db, run_id) if not until else
                 f"books its slot after {then} unless you undo" if posting == "slot" else
                 f"dry run after {then} unless you undo; nothing is posted" if posting == "dry_run" else
                 f"posts after {then} unless you undo"))
@@ -3851,7 +3902,7 @@ class TelegramApprovalBot:
         badge = (
             # Sentence case, as everywhere else (docs/telegram-style.md); the receipt replaces it once the
             # release check and publishing have a result.
-            f"\n\n✅ <b>Approved</b> by {who} · release check and publishing under way" if decision == "approved"
+            f"\n\n✅ <b>Approved</b> by {who} · {approval_consequence(self.db, run_id)}" if decision == "approved"
             else f"\n\n🔄 <b>Regeneration requested</b> by {who}" if decision == "regenerate"
             else f"\n\n❌ <b>Rejected</b> by {who}" if decision == "rejected"
             else f"\n\n✖ <b>Cancelled</b> by {who}"
@@ -4835,8 +4886,8 @@ class TelegramApprovalBot:
                 # and the run id in the receipt's form.
                 text = (f"⏹ <b>Render cancelled:</b> {html.escape(self.db.run_label(run_id))}\n"
                         f"<i>Run ID:</i> <code>{html.escape(run_id)}</code>\n\n"
-                        "Stopped at a stage boundary. Existing assets and incurred usage are retained; "
-                        "the topic is back in the queue.")
+                        "Stopped at a stage boundary. Work already made is kept. "
+                        + html.escape(topic_disposition(self.db, run_id)))   # its committed topic state (QF-194)
                 from .card_ledger import record as record_card
                 record_card(run_id, "cancelled", text, [[DONE_BUTTON]], message_id)
                 return self.edit_message_text(message_id, text, buttons=[[DONE_BUTTON]])
@@ -4896,7 +4947,7 @@ class TelegramApprovalBot:
         if action == "pstop":
             stops[run_id] = time.time()
             self._answer_callback(cq["id"], "Cancel this run? It stops at the next step; what was made and paid for "
-                                            "is kept, and the topic goes back in the queue.")
+                                            "is kept, and the topic is set aside until you restore it from Queue.")
         elif action == "pkeep":
             stops.pop(run_id, None)
             self._answer_callback(cq["id"], "Still making it")
@@ -4928,7 +4979,8 @@ class TelegramApprovalBot:
         label = self.db.run_label(run_id)
         if run.get("status") == "cancelled":
             notes.post(self.db, notes.INFO, f"cancel:{run_id}", "Render cancelled", emoji="⏹️", subject=label, run=run_id,
-                       body="Stopped at a step boundary. What was made and paid for is kept; the topic is back in the queue.")
+                       body="Stopped at a step boundary. Work already made is kept. "   # its topic as committed (QF-194)
+                            + html.escape(topic_disposition(self.db, run_id)))
         else:
             from .config import OUTPUT_DIR
             from .control import failed_heading, short_reason
@@ -4984,9 +5036,11 @@ class TelegramApprovalBot:
                     notes.post(self.db, notes.INFO, f"cancel:{run_id}", "Render cancelled", emoji="⏹️", subject=label,
                                run=run_id, body="Stopped at a step boundary. What was made and paid for is kept.")
             elif (status in ("failed", "timed_out", "interrupted") or not run) and not notes.has_open(self.db, f"fail:{run_id}"):
+                # QF-194: only what the record supports; a run no longer recorded makes no posting claim
+                said = (" ".join(x for x in (nothing_posted(self.db, run_id), topic_disposition(self.db, run_id)) if x)
+                        if run else "Its run is no longer recorded: check Posting before acting on it.")
                 notes.post(self.db, notes.NEEDS, f"fail:{run_id}", "Run interrupted", emoji="⚠️", subject=label,
-                           run=run_id, body="The process making it ended before it finished. Nothing was posted; the "
-                                            "topic is back in the queue.",
+                           run=run_id, body="The process making it ended before it finished. " + html.escape(said),
                            actions=notes.failure_actions(self.db, run_id))
         return reaped   # the renderer's tick draws the panel right after (no kick: it runs under Layout._lock)
 

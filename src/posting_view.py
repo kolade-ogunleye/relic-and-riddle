@@ -25,6 +25,9 @@ STATUS = {"pending": "booked", "waiting": "waits for its slot", "published": "po
 SPACING = "sensitive-topic spacing"   # QF-73: why a sensitive topic's carousel waits, and why it expired
 HELD_NOTE = QUOTE_LIMIT   # a held carousel's reason on Details: whole up to an item's folded text (LAND-32 port 2)
 KIND_ICON = {"reel": "🎬", "story": "📱", "carousel": "🖼"}
+SHORT_UNCONFIRMED = "YouTube Short: unconfirmed; check YouTube before retrying"
+FOLLOWER_LIVE = ("pending", "waiting", "published", "unknown", "posting")   # main.rebook_followers refuses beside these
+REBOOK_LABEL = "📱 Rebook missing posts"   # within the 28-character label cap ("Book Stories and carousel again": 33)
 # Why a booking was cancelled, in the operator's words (a bare "cancelled" gave no idea what had happened or
 # whether anything was needed: operator, 2026-10-27, Göbekli Tepe's Stories)
 CANCEL_WHY = {"the Reel did not post": "its Reel's slot failed, so it was not posted",
@@ -125,12 +128,11 @@ def status_words(db, p: Dict[str, Any], on_episode: bool = False) -> str:
         return words
     reason = str((p.get("detail") or {}).get("reason") or "")
     words += ": " + CANCEL_WHY.get(reason, reason or "no reason was recorded")
-    live = [x for x in db.list_scheduled_posts(("pending", "waiting", "published", "unknown", "posting"),
-                                               run_id=p["run_id"])
+    live = [x for x in db.list_scheduled_posts(FOLLOWER_LIVE, run_id=p["run_id"])
             if x["kind"] in ("story", "carousel")]
     # Booking again is for an episode whose Stories and carousel are all off (main.rebook_followers refuses otherwise)
     if p["kind"] in ("story", "carousel") and not live and (db.get_run(p["run_id"]) or {}).get("status") == "published":
-        words += "; its Reel has posted since: " + ("tap 📱 Book Stories and carousel again below" if on_episode
+        words += "; its Reel has posted since: " + (f"tap {REBOOK_LABEL} below" if on_episode
                                                      else "open the episode to book it again")
     return words
 SLOT_DAYS = 7
@@ -503,6 +505,29 @@ def story_frames_sent(db, run_id: str, detail: dict[str, Any]) -> int:
     return len(parts)
 
 
+def _unbooked_reel(db, run_id: str, shorts: list, lines: list, buttons: list) -> None:
+    """A Reel posted at once (no booking) that missed a part: each part's own state and its recovery, so the partial
+    receipt's 🗓️ Posting opens what to do (QF-198: the page said only "Nothing is booked")."""
+    from . import config
+    if (db.get_run(run_id) or {}).get("status") != "published":
+        return
+    key, row = db.run_key(run_id), []
+    missing, retries = reel_failed_platforms(db, run_id)
+    if missing:
+        names = ", ".join(PLATFORM_WORDS.get(p, p) for p in missing)
+        lines += ["", f"🎬 <b>Reel</b> · posted; not on {html.escape(names)}"]
+        if retries < 2:
+            row.append({"text": "🔁 Retry Reel", "callback_data": f"retryreelask:{key}"})
+    states = {x.get("status") for x in shorts}
+    if "unknown" in states and not states & {"published", "simulated"}:
+        lines.append(SHORT_UNCONFIRMED)
+    elif shorts and not states & {"published", "simulated"} and config.YOUTUBE_SHORTS:
+        lines.append("YouTube Short: not posted (it failed)")
+        row.append({"text": "▶️ Post Short now", "callback_data": f"ytshortask:{key}"})   # it asks (QF-159)
+    if row:
+        buttons.append(row)
+
+
 def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
     """One episode's posts in plain words: booked, slot (with how far away), posted, its own links, what went
     wrong, and the actions on it; posting now and cancelling each ask first."""
@@ -521,6 +546,8 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
         lines += ["", "Nothing is booked for this episode."]
     key = db.run_key(run_id)
     shorts = [x for x in db.list_publications(run_id) if x.get("channel") == "youtube-shorts"]
+    if not any(p["kind"] == "reel" for p in posts):
+        _unbooked_reel(db, run_id, shorts, lines, buttons)
     for p in posts:
         name, detail = POST_NAME.get(p["kind"], p["kind"]), p.get("detail") or {}
         if p["kind"] == "reel" and any(x.get("status") in ("published", "simulated") for x in shorts):
@@ -602,6 +629,8 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
                 # posted without its Short (a Reel posted by Retry, or a Short that failed)
                 lines.append("  YouTube Short: not posted" + (" (it failed)" if shorts else ""))
                 row.append({"text": "▶️ Post Short now", "callback_data": f"ytshortask:{key}"})   # it asks (QF-159)
+            elif not any(x.get("status") in ("published", "simulated") for x in shorts):
+                lines.append("  " + SHORT_UNCONFIRMED)   # the receipt and Runs say the same (QF-198)
             elif any(x.get("status") == "published" for x in shorts):
                 thumb = _short_thumbnail(pubs, shorts)
                 # Two images: the API sets the standard thumbnail; the Shorts tab and shelf use a frame of the video
@@ -616,13 +645,15 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             followers = [x for x in posts if x["kind"] in ("story", "carousel")]
             spaced = any(x["status"] == "expired" and (x.get("detail") or {}).get("reason") == SPACING
                          for x in followers)   # QF-73: its own line gives the reason; nothing was cancelled
-            if not spaced and not any(x["status"] in ("pending", "waiting", "published", "unknown") for x in followers):
+            # QF-195: an uploading part ("posting") is live: never "cancelled", never booked again beside it
+            if not spaced and not any(x["status"] in FOLLOWER_LIVE for x in followers):
                 # the Reel posted after all (a retry), its Stories and carousel cancelled with the failed slot; one
-                # whose expiry recorded why (UI-01g round 3) was not cancelled: its own line below says why
+                # whose expiry recorded why (UI-01g round 3), or cancelled for another reason, says so on its line
                 lines.append("  Stories and carousel: " + (
-                    "not posted (see below)" if any(expiry_words(x) for x in followers)
-                    else "cancelled with the failed slot" if followers else "not booked"))
-                buttons.append([{"text": "📱 Book Stories and carousel again", "callback_data": f"rebookask:{key}"}])
+                    "not booked" if not followers else "cancelled with the failed slot" if all(
+                        x["status"] == "cancelled" and (x.get("detail") or {}).get("reason") == "the Reel did not post"
+                        for x in followers) else "not posted (see below)"))
+                buttons.append([{"text": REBOOK_LABEL, "callback_data": f"rebookask:{key}"}])
     return "\n".join(lines), buttons + [[{"text": "← Posting", "callback_data": "cposts:"}]]
 
 
@@ -1088,6 +1119,18 @@ def confirm_new_version(db, run_id: str) -> tuple[str, list[list[dict[str, str]]
              [{"text": "✖ Not now", "callback_data": f"cpost:{db.run_key(run_id)}"}]])
 
 
+def _reel_cancel_words(db, run_id: str) -> str:
+    """What cancelling a Reel's booking leaves (QF-195): Post for real is promised only when the run, a finished dry
+    run once its booking is gone, passes the one check every Post for real surface uses (control._postable)."""
+    from .control import _postable, _promotion_problem
+    after = {**(db.get_run(run_id) or {}), "status": "simulated"}   # db.cancel_reel_bookings: scheduled -> simulated
+    said = "its Reel, Stories and carousel bookings are all cancelled, its topic goes back to the queue, and "
+    if _postable(after, db):
+        return said + "for two days it can still be posted from Reviews → Post for real"
+    return said + "it is not offered for posting afterwards: " + html.escape(
+        (_promotion_problem(after, db) or "it is not a finished dry run").rstrip("."))
+
+
 def confirm_cancel(db, post_id: int) -> Tuple[str, List[List[Dict[str, str]]]]:
     post = next((p for p in db.list_scheduled_posts(("pending", "waiting", "blocked", "posting")) if p["id"] == post_id),
                 None)
@@ -1097,9 +1140,8 @@ def confirm_cancel(db, post_id: int) -> Tuple[str, List[List[Dict[str, str]]]]:
         return (NOT_CANCELLED_PHOTOS.format(name={"story": "Stories"}.get(post["kind"], post["kind"])),
                 [[{"text": "← Posting", "callback_data": "cposts:"}]])
     label = html.escape(db.run_label(post["run_id"]))
-    what = ("its Reel, Stories and carousel bookings are all cancelled, its topic goes back to the queue, and "
-            "for two days it can still be posted from Reviews → Post for real"
-            if post["kind"] == "reel" else f"only this {POST_NAME.get(post['kind'], post['kind'])} booking is cancelled")
+    what = (_reel_cancel_words(db, post["run_id"]) if post["kind"] == "reel"
+            else f"only this {POST_NAME.get(post['kind'], post['kind'])} booking is cancelled")
     return (f"⏹ <b>Cancel this booking?</b>\n{label}\n\n{_first_upper(what)}.",
             [[{"text": "✅ Yes, cancel it", "callback_data": f"cancelpost:{post_id}"}],
              [{"text": "✖ Keep it", "callback_data": f"cpost:{db.run_key(post['run_id'])}"}]])

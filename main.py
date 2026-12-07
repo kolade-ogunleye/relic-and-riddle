@@ -52,7 +52,7 @@ from src.music import music_for, music_note, music_selection_rows
 from src.parallax import render_scenes as render_parallax
 from src.video_composer import TRANS_DUR, caption_cut_times
 from src.video_qa import QualityAuditor, audit_scene_feedback, qa_summary_html, review_render
-from src.control import failed_heading
+from src.control import failed_heading, nothing_posted, topic_disposition
 from src.ops import AssetLifecycleManager, PreFlightHealthChecker, setup_logging
 from src.fact_sheet import FactStarvedTopicError
 from src.stage_timer import StageTimer
@@ -501,8 +501,14 @@ class PipelineCoordinator:
             self.db.update_run(run_id, "failed", error=f"FactStarvedTopicError: {e}")
             self.topic_engine.record_status(tid, "fact_starved", run_id=run_id)
             log.warning("Topic '%s' is fact-starved: %s. Gracefully skipping to protect pipeline integrity.", tid, e)
-            _notice(self, f"⚠️ <b>Topic skipped: fact-starved</b>\n\n<code>{html.escape(tid)}</code>\n\n{html.escape(str(e))}\n\nSkipped gracefully to next queued topic.", section="info")
-            next_t = self.topic_engine.get_next_topic()
+            try:   # the next topic is named only once it is selected (QF-194)
+                next_t = self.topic_engine.get_next_topic()
+            except QueueEmpty:
+                next_t = None
+            then = (f"The next queued topic, {html.escape(next_t.get('title') or next_t['id'])}, starts now."
+                    if next_t and next_t["id"] != tid else "No other topic is ready to render now.")
+            _notice(self, f"⚠️ <b>Topic set aside for lack of sources</b>\n\n<code>{html.escape(tid)}</code>\n\n"
+                          f"{html.escape(str(e))}\n\n{then}", section="info")
             if next_t and next_t["id"] != tid:
                 log.info("Auto-advancing to next topic '%s'...", next_t['id'])
                 return self.run_cycle(next_t["id"], auto_approve, dry_run, require_live, content_format)
@@ -1558,6 +1564,29 @@ class PipelineCoordinator:
         """🗓️ Posting for a notice about one episode's posts: its page on Posting (design §10.2)."""
         return [{"text": "🗓️ Posting", "callback_data": f"cpost:{self.db.run_key(run_id)}"}]
 
+    def _receipt_settled(self, run_id: str) -> None:
+        """A partial receipt corrected to full success (Retry Reel or Post Short now reached what it missed) leaves
+        Needs you for Info and says so (QF-198: it stayed in Needs you as "posted with problems")."""
+        try:
+            if self._reel_failed_platforms(run_id)[0]:
+                return
+            run = self.db.get_run(run_id) or {}
+            payload = run.get("script_payload") or {}
+            if config.YOUTUBE_SHORTS and (payload.get("delivery_profile") or "reel_9x16") == "reel_9x16":
+                shorts = [p.get("status") for p in self.db.list_publications(run_id)
+                          if p.get("channel") == "youtube-shorts"]
+                if shorts and "published" not in shorts:
+                    return
+            item = notifications.open_item(self.db, f"posted:{run_id}")
+            if not item or item.get("section") != notifications.NEEDS:
+                return
+            notifications.post(self.db, notifications.INFO, f"posted:{run_id}", "Posted",
+                               "Every part it missed is now posted. Posting has its links.", emoji="✅",
+                               subject=self.db.run_label(run_id), run=run_id, replace=True,
+                               actions=self._episode_action(run_id))
+        except Exception as e:  # noqa: BLE001 - the post stands; the receipt catches up at the next outcome
+            log.debug("Could not settle the receipt of %s: %s", run_id, e)
+
     def confirm_posted(self, run_id: str) -> str:
         """Human confirmed an 'unknown' publish did go live: count it as published (one transaction: QF-166)."""
         return self._settle_upload(run_id, posted=True)
@@ -2228,7 +2257,15 @@ class PipelineCoordinator:
         run = self.db.get_run(run_id) or {}
         if was == "scheduled" and run.get("status") == "simulated":
             self.topic_engine.record_status(run.get("topic_id"), "queued", run_id=run_id)
-        return f"⏹ Booking cancelled: {html.escape(self.db.run_label(run_id))} is a post candidate again."
+        label = html.escape(self.db.run_label(run_id))
+        # QF-195: "a post candidate again" only when Post for real would offer it (the one check every surface uses);
+        # a gate-held Reel was promised a promotion the next screen refused
+        from src.control import _postable, _promotion_problem
+        if _postable(run, self.db):
+            return f"⏹ Booking cancelled: {label} is a post candidate again."
+        why = _promotion_problem(run, self.db) if run.get("status") == "simulated" else None
+        return f"⏹ Booking cancelled: {label}. Nothing is booked for it" + (
+            f"; it is not offered for posting: {html.escape(why.rstrip('.'))}" if why else "") + "."
 
     def move_post(self, post_id: int, revision: str | None = None) -> str:
         """Moves a Reel booking to the next free slot after its own; its Stories move with it. `revision`: the
@@ -2549,9 +2586,13 @@ class PipelineCoordinator:
                                                  Path(run["thumbnail_grid_path"]), run["script_payload"])
         short = self.publisher.publish_short(envelope, dry_run=False)   # behind the voice licence gate (QF-127)
         if short.get("status") == "published":
+            self._receipt_settled(run_id)
             links = " ".join(html.escape(str(v)) for v in (short.get("post_urls") or {}).values())
             return (f"▶️ YouTube Short posted ({html.escape(config.YOUTUBE_SHORTS_PRIVACY)}). {links}"
                     + _voice_gate_off_line(self.publisher, run_id, "YouTube Short"))
+        if short.get("status") == "unknown":   # sent, not confirmed: never "not posted" (QF-198)
+            return (f"▶️ YouTube Short unconfirmed ({html.escape(_plain_reason(short.get('error')))}). Check YouTube "
+                    "Studio before retrying, so it never goes up twice.")
         if short.get("status") == "blocked_unlicensed":   # the master's voice: nothing was uploaded
             return (f"▶️ YouTube Short {html.escape(str(short.get('error') or 'not posted')[:400])}. "
                     + html.escape(voice_licence.recovery(resend=False)))
@@ -2630,6 +2671,7 @@ class PipelineCoordinator:
             short = ""
             if config.YOUTUBE_SHORTS and (payload.get("delivery_profile") or "reel_9x16") == "reel_9x16":
                 short = "\n" + self.post_youtube_short(run_id)   # it went only with a publish that succeeded first time
+            self._receipt_settled(run_id)
             said = _voice_gate_off_line(self.publisher, run_id, "Reel")   # QF-127: re-sent with the licence gate off
             return f"🔁 Reel re-sent to {', '.join(platforms)} for {label}: posted. {links}{then}{said}{short}"
         return f"🔁 Reel retry on {', '.join(platforms)} ended with status '{html.escape(str(res.get('status')))}': {html.escape(str(res.get('error') or '')[:200])}"
@@ -4947,15 +4989,22 @@ class PipelineCoordinator:
 
     def _post_photos(self, post: Dict[str, Any], run: Dict[str, Any], kind: str) -> str:
         files = [f for f in post["files"] if Path(f).exists()]
+        name = {"story": "Stories", "carousel": "Carousel"}.get(kind, kind)
         if not files:
-            _write_booking(self.db, post["id"], "failed", detail={"error": "image files are missing"}, expect=post.get("status"))
+            if _write_booking(self.db, post["id"], "failed", detail={"error": "image files are missing"},
+                              expect=post.get("status")):
+                # QF-196: one incident linked to its booking (it failed with zero notices); a Retry would find no
+                # file either, so its episode's Posting page is the way on (Cancel booking, Rebook)
+                _notice(self, f"❌ <b>{name} not posted</b> for {html.escape(self.db.run_label(post['run_id']))}: "
+                              "its booked image files are missing. Nothing was posted.", section="needs",
+                        key=f"post-failed:{post['id']}", run=post["run_id"], replace=True,
+                        actions=self._episode_action(post["run_id"]))
             return "failed"
         broken = self._binding_problem(post["run_id"])
         if broken:   # QF-114: only the review you approved posts; a retry would find the same change
             if not _write_booking(self.db, post["id"], "failed", expect=post.get("status"),   # QF-69: compare-and-set
                                   detail={"error": f"not the review you approved: {broken}", "binding": True}):
                 return "failed"   # cancelled (or changed) since this pass read it: nothing written or said
-            name = {"story": "Stories", "carousel": "Carousel"}.get(kind, kind)
             # after its Reel posted (they follow it): nothing here can make them match the review (TG G1 3d)
             _notice(self, f"❌ <b>{name} not posted</b> for {html.escape(self.db.run_label(post['run_id']))}: "
                     + _held_words(broken, live=True, any_reason=True, nothing_posted=True),
@@ -5008,9 +5057,10 @@ class PipelineCoordinator:
         except ValueError as e:   # its caption is not the one the review card showed (QF-43)
             if not _write_booking(self.db, post["id"], "failed", detail={"error": str(e)}, expect=post.get("status")):
                 return "failed"   # QF-69: cancelled (or changed) since this pass read it: nothing written or said
+            # a preparation failure: a Retry meets the same caption, so its episode's page, never Retry (QF-196)
             _notice(self, f"❌ Carousel not posted for {html.escape(self.db.run_label(post['run_id']))}: "
                         + html.escape(str(e)[:300]), section="needs", key=f"post-failed:{post['id']}",
-                         actions=[{"text": "🔁 Retry", "callback_data": f"retrypostask:{post['id']}"}])
+                         actions=self._episode_action(post["run_id"]))
             return "failed"
         with self._photo_claim(post) as claimed:
             if not claimed:   # QF-69b: cancelled (or changed) since this pass read it: nothing uploaded, written or said
@@ -5020,7 +5070,6 @@ class PipelineCoordinator:
             res = self.publisher.publish_photos(post["run_id"], run["topic_id"], kind, files, caption=caption,
                                                 **({"first_comment": comment} if comment else {}))
             _write_booking(self.db, post["id"], res["status"], detail=res, expect=PHOTO_POSTING)
-        name = {"story": "Stories", "carousel": "Carousel"}[kind]
         label = html.escape(self.db.run_label(post["run_id"]))
         held = "; ".join((res.get("held_platforms") or {}).values())   # QF-65a: AI media never posted unlabelled
         if res["status"] == "published":
@@ -5032,8 +5081,19 @@ class PipelineCoordinator:
                          key=f"post-failed:{post['id']}", actions=self._episode_action(post["run_id"]))
         else:
             _notice(self, f"❌ {name} not posted for {label}: {html.escape(str(res.get('error', ''))[:300])}", section="needs",
-                         key=f"post-failed:{post['id']}", actions=[{"text": "🔁 Retry", "callback_data": f"retrypostask:{post['id']}"}])
+                         key=f"post-failed:{post['id']}", actions=self._photo_failure_actions(post, res))
         return res["status"]
+
+    def _photo_failure_actions(self, post: dict[str, Any], res: dict[str, Any]) -> list[dict[str, str]]:
+        """A failed Stories/carousel booking's way on (QF-196): Retry only for a recorded failed platform and part
+        (retry_post re-sends exactly that; with none recorded it refused and made zero provider calls); a missing
+        account opens Accounts; anything else its episode's Posting page, which shows the cause."""
+        from src.posting_view import photo_failed_platforms
+        if photo_failed_platforms(res):
+            return [{"text": "🔁 Retry", "callback_data": f"retrypostask:{post['id']}"}]
+        if "not configured" in str(res.get("error") or "").lower():
+            return [{"text": "🔗 Accounts", "callback_data": "caccounts:"}] + self._episode_action(post["run_id"])
+        return self._episode_action(post["run_id"])
 
     def _spacing_holds(self, post: dict[str, Any], run: dict[str, Any], slot: datetime) -> bool:
         """QF-73: whether sensitive-topic spacing keeps this ready carousel from its slot. Its booking records why
@@ -5854,9 +5914,13 @@ class PipelineCoordinator:
             self.db.update_run(run_id, "failed", error=pub.get("error"))
             self.topic_engine.record_status(tid, "failed", run_id=run_id)
             log.error("Publishing failed for %s: %s", run_id, pub.get("error"))
-            _notice(self, f"❌ <b>Publish failed</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n<blockquote expandable>{html.escape(str(pub.get('error') or 'no error details were returned')[:500])}</blockquote>\nNothing was posted. The topic goes back in the queue for a retry.",
+            _notice(self, f"❌ <b>Publish failed</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n<blockquote expandable>{html.escape(str(pub.get('error') or 'no error details were returned')[:500])}</blockquote>\nNothing was posted. "
+                    # QF-194: its topic is set aside (failed), never "back in the queue for a retry"
+                    + html.escape(topic_disposition(self.db, run_id)
+                                  or "Open Queue to see where its topic stands."),
                     group="needs", section="needs", key=f"fail:{run_id}", run=run_id,
-                    actions=[{"text": "Details", "callback_data": f"chist:{self.db.run_key(run_id)}"}])
+                    actions=[{"text": "Details", "callback_data": f"chist:{self.db.run_key(run_id)}"},
+                             {"text": "📋 Queue", "callback_data": "qrefresh:"}])
         if profile == "reel_9x16" and status == "published" and not dry_run:
             self._facebook_finishing(run_id)  # its cover and captions on Facebook, as soon as it is up
         if shorts and status in ("published", "simulated"):
@@ -5930,12 +5994,16 @@ class PipelineCoordinator:
                     urls["youtube short"] = url
                 problems = dict(_missing_reasons(pub))
                 short = pub.get("youtube_short") or {}
-                if short.get("status") in ("failed", "unknown", "blocked_unlicensed"):
-                    problems["youtube short"] = ("not confirmed: " if short["status"] == "unknown" else "") + str(short.get("error") or "")
+                if short.get("status") in ("failed", "blocked_unlicensed"):
+                    problems["youtube short"] = str(short.get("error") or "")
+                # An unknown Short is unconfirmed, never a ❌ (QF-198: the stamp, receipt and Runs say the same)
+                unsure = (f"\n⚠️ YouTube Short: unconfirmed ({html.escape(_plain_reason(short.get('error')))}); "
+                          "check YouTube before retrying" if short.get("status") == "unknown" else "")
                 # The outcome as it is: a platform that failed is named, never folded into "posted" (UI-02)
-                text = (("⚠️ <b>Approved · posted with problems</b>" if problems else "✅ <b>Approved · posted</b>")
+                text = (("⚠️ <b>Approved · posted with problems</b>" if problems else
+                         "⚠️ <b>Approved · posted, partly unconfirmed</b>" if unsure else "✅ <b>Approved · posted</b>")
                         + "".join(f"\n✅ {html.escape(_PLATFORM_NAMES.get(k, k))}: {html.escape(str(v))}" for k, v in urls.items())
-                        + "".join(f"\n{_failed_line(k, why)}" for k, why in problems.items())
+                        + "".join(f"\n{_failed_line(k, why)}" for k, why in problems.items()) + unsure
                         + _voice_gate_off_line(getattr(self, "publisher", None), run_id))
             elif status == "unknown":
                 text = ("⚠️ <b>Approved · publish unconfirmed</b>: check the accounts, then answer the "
@@ -6064,10 +6132,14 @@ def _missing_reasons(pub: dict[str, Any]) -> dict[str, str]:
     return {p: str(reasons.get(p) or pub.get("error") or "no reason was returned") for p in pub.get("missing_platforms") or []}
 
 
+def _plain_reason(reason: Any) -> str:
+    from src.telegram_bot import plain_reason
+    return plain_reason(reason)
+
+
 def _failed_line(platform: str, reason: str) -> str:
     """'❌ Instagram: <plain reason>' (HTML)."""
-    from src.telegram_bot import plain_reason
-    return f"❌ {html.escape(_PLATFORM_NAMES.get(platform, platform))}: {html.escape(plain_reason(reason))}"
+    return f"❌ {html.escape(_PLATFORM_NAMES.get(platform, platform))}: {html.escape(_plain_reason(reason))}"
 
 
 def _voice_gate_off_line(publisher: Any, run_id: str, what: str = "", lead: str = "\n") -> str:
@@ -7002,14 +7074,35 @@ def _notice(owner, text: str, **item: Any) -> None:
     notifications.say(owner._alert, text, **item)
 
 
+def say_queue_empty(bot, result: dict[str, Any]) -> None:
+    """The worker's queue_empty result as its Needs-you item, in the selector's own words (QF-194)."""
+    if "timed-out review" in str(result.get("detail", "")):  # held, not exhausted
+        # UI-01g: one item, whichever day it is said again
+        notifications.say(bot.notify, "⌛ <b>Today's run was skipped</b>: every topic left waits for a "
+                          "timed-out review. Resend or Reject it.",
+                          buttons=[{"text": "🎬 Reviews", "callback_data": "creviews:"}], group="needs",
+                          key="run-skipped", replace=True)
+    else:
+        # QF-194: the selector's own reason ("every topic has been published" was said with three
+        # failed topics and zero publications)
+        why = str(result.get("detail") or "").strip() or "the topic selector picked none."
+        notifications.say(bot.notify, f"📭 <b>No topic is ready to render</b>: {html.escape(why)} "
+                          "Today's run was skipped.",
+                          buttons=[{"text": "📋 Queue", "callback_data": "qrefresh:"},
+                                   {"text": "💡 Propose new topics", "callback_data": "propose:"}],
+                          group="needs", key="queue-empty", replace=True)
+
+
 def say_interrupted(db, bot, runs: List[str], why: str = "") -> None:
     """The clean chat (UI-01): each run whose process ended before it finished is the Needs-you item "⚠️ Run
     interrupted · <run>" under its failure key fail:<run>, so a worker crash, the reaper and the start-up clearing
     are one item for one run, never three (design §5.6, §10.2)."""
     for run_id in runs:
+        # QF-194: the posting claim and the topic's place as committed, never assumed
+        said = " ".join(x for x in (nothing_posted(db, run_id), topic_disposition(db, run_id)) if x)
         notifications.say(bot.notify, f"⚠️ <b>Run interrupted</b> · {html.escape(db.run_label(run_id))}\n\n"
-                        "The process making it ended before it finished. Nothing was posted; the topic is back in "
-                        "the queue." + (f" {why}" if why else ""),
+                        "The process making it ended before it finished." + (f" {html.escape(said)}" if said else "")
+                        + (f" {why}" if why else ""),
             group="needs", key=f"fail:{run_id}", run=run_id, replace=True,
             actions=notifications.failure_actions(db, run_id))
 
@@ -7697,17 +7790,7 @@ def main(argv=None) -> int:
                     ping_healthcheck()
                 elif status == "queue_empty":
                     ping_healthcheck()  # the system is healthy; it just has nothing new to make
-                    if "timed-out review" in str(result.get("detail", "")):  # held, not exhausted
-                        # UI-01g: one item, whichever day it is said again
-                        notifications.say(bot.notify, "⌛ <b>Today's run was skipped</b>: every topic left waits for a "
-                                          "timed-out review. Resend or Reject it.",
-                                          buttons=[{"text": "🎬 Reviews", "callback_data": "creviews:"}], group="needs",
-                                          key="run-skipped", replace=True)
-                    else:
-                        notifications.say(bot.notify, "📭 <b>Topic queue is empty</b>: every topic has been published, "
-                                          "so today's run was skipped (repeating topics risks Meta's unoriginal-content "
-                                          "rules).", buttons=[{"text": "💡 Propose new topics", "callback_data": "propose:"}],
-                                          group="needs", key="queue-empty", replace=True)
+                    say_queue_empty(bot, result)
                 elif status == "refused":  # a re-render the run's state no longer allows
                     run_ref = coordinator.db.resolve_run(resume) if resume else None
                     notifications.say(bot.notify, f"🔁 <b>Re-render not started</b>: {html.escape(str(result.get('error', '')))}", group="needs",

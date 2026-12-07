@@ -49,6 +49,9 @@ SERVICE_KEY = "service-state"   # "Bot stopped" and "Back online": one item, the
 STOPPED_TITLE = "Bot stopped"   # ... the one that leaves only when the bot is back, never by time
 # Keys whose newer item replaces the older text instead of counting it (design §6.1.3).
 REPLACEABLE = ("digest:", "maintenance:", "policy:", SERVICE_KEY, "release")
+# An episode's posting receipt: replaced by its latest outcome, section included, so a partial receipt corrected to
+# full success leaves Needs you (QF-198)
+OUTCOME_PREFIXES = ("posted:",)
 CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩"
 REVISION_KEY = "notifications-rev"
 VIEW_KEY = "notifications-view"
@@ -157,6 +160,8 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
             item = _row(row)
             escalated = item["section"] == INFO and section == NEEDS
             kept_section = NEEDS if NEEDS in (item["section"], section) else INFO
+            if replace and key.startswith(OUTCOME_PREFIXES):   # an outcome's section is its latest one (QF-198)
+                kept_section = section
             count = 1 if (replace or replaceable(key)) else int(item["count"]) + 1
             push = kept_section == NEEDS and (escalated or not item["pushed_at"]
                                               or now - float(item["pushed_at"]) >= PUSH_REPEAT_SECONDS)

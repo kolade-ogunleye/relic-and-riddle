@@ -1,0 +1,388 @@
+"""TG group 11 (2026-12-06): status and receipt truth, QF-198, 194, 196, 195, 221 and 218.
+
+What the bot says was posted, booked, running or staged must be what the database, the ledgers and the files hold.
+Taps go through the bot's own dispatch (TelegramApprovalBot._process_update into the real command handler) where a
+tap exists; each test asserts what is persisted and what Telegram was asked to show."""
+import json
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from src import config, control, notifications
+from tests import test_tg_g2_posting_consent as g2
+from tests.test_tg_g2_posting_consent import _failed_reel, _yes
+from tests.test_ui02_receipt_and_v2_card import _final, _publishing_coordinator, v2_review
+
+chat, live = g2.chat, g2.live   # G2's fixtures (the G1 review chat, its posting actions), used by name below
+
+
+def _callback(data, mid=700):
+    return {"callback_query": {"id": f"g11-{data}", "data": data, "from": {"id": 555, "first_name": "Op"},
+                               "message": {"message_id": mid, "chat": {"id": 555}}}}
+
+
+# ------------------------------------------------------------------------------------------------ QF-198
+@pytest.mark.parametrize("mode", ["dry_run", "live"])
+def test_qf198_an_approval_with_no_undo_states_the_runs_frozen_mode(db, tmp_path, monkeypatch, mode):
+    """A dry run approved with Undo off said "release check and publishing under way"."""
+    monkeypatch.setattr(config, "REVIEW_UNDO_MINUTES", 0)
+    bot, calls, key = v2_review(db, tmp_path, monkeypatch, "v2dry")
+    db.set_setting("run_mode:v2dry", mode)
+    from src import publishable
+    run = db.get_run("v2dry")
+    root = Path(run["master_video_path"]).parent   # the card's record of what Approve does, in that mode
+    posted = publishable.card_record(run["script_payload"], db, root, topic_id=run["topic_id"],
+                                     posting="dry_run" if mode == "dry_run" else "now")
+    publishable.save_record(db, "v2dry", posted, release=json.loads((root / "release_report.json").read_text()))
+    handle = control.make_command_handler(db, lambda: None, lambda: "")
+    bot._process_update(_callback(f"approve:{key}"), handle)
+    bot.drain()
+    caption = next(kw["data"]["caption"] for m, kw in calls if m == "editMessageCaption")
+    assert db.get_approval("v2dry")["decision"] == "approved"
+    if mode == "dry_run":
+        assert caption == "✅ Approved by Op · dry run: nothing will be posted"
+    else:
+        assert caption == "✅ Approved by Op · release check and publishing under way"
+
+
+def _stills_bot(db, monkeypatch, tmp_path, stories, slides):
+    from tests.test_ui02_receipt_and_v2_card import offline_bot
+    bot, _ = offline_bot(db, monkeypatch)
+    root = tmp_path / "album"
+    (root / "stories").mkdir(parents=True)
+    (root / "carousel").mkdir()
+    for i in range(stories):
+        Image.new("RGB", (4, 4)).save(root / "stories" / f"story_{i + 1:02d}.jpg")
+    for i in range(slides):
+        Image.new("RGB", (4, 4)).save(root / "carousel" / f"carousel_slide_{i + 1:02d}.jpg")
+    (root / "master.mp4").write_bytes(b"v")
+    Image.new("RGB", (4, 4)).save(root / "thumbnail_cover.jpg")
+    albums = []
+    monkeypatch.setattr(bot, "_album", lambda items: albums.append(items) or list(range(len(items))))
+    monkeypatch.setattr(bot, "send_chat_action", lambda *a: None)
+    from src import telegram_bot
+    monkeypatch.setattr(telegram_bot, "scene_strip", lambda *a: None)
+    monkeypatch.setattr(telegram_bot, "illustration_review_items", lambda *a: [])
+    assets = {"thumbnail_cover.jpg": "x", "master.mp4": "y"}
+    return bot, root, assets, albums
+
+
+@pytest.mark.parametrize("dry", [True, False], ids=["dry", "live"])
+def test_qf198_the_review_album_names_only_existing_parts_and_a_dry_run_posts_nothing(db, tmp_path, monkeypatch, dry):
+    """A dry review with two Story frames and no carousel said "Also posted on approval ... 0-slide carousel"."""
+    bot, root, assets, albums = _stills_bot(db, monkeypatch, tmp_path, stories=2, slides=0)
+    bot._send_review_media(root / "master.mp4", root / "thumbnail_cover.jpg", {"title": "T"}, assets, dry=dry)
+    caption = albums[-1][0]["caption"]
+    assert "0-slide" not in caption and "carousel" not in caption
+    if dry:
+        assert caption == "Dry-run preview · 2 Story frames. Nothing is posted."
+    else:
+        assert caption == "Also posted on approval: 2 Story frames"
+    bot, root, assets, albums = _stills_bot(db, monkeypatch, tmp_path / "b", stories=1, slides=3)
+    bot._send_review_media(root / "master.mp4", root / "thumbnail_cover.jpg", {"title": "T"}, assets, dry=False)
+    assert albums[-1][0]["caption"] == "Also posted on approval: 1 Story frame, then the 3-slide carousel"
+
+
+def test_qf198_a_live_reel_with_an_unknown_short_says_the_same_everywhere(db, tmp_path, monkeypatch):
+    """Facebook and Instagram posted, the Short unknown: Runs said "not YouTube Short" and the stamp ❌."""
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False, raising=False)
+    reel = {"status": "published", "post_urls": {"facebook": "https://f/1", "instagram": "https://i/1"}}
+    coord, _, _ = _publishing_coordinator(db, tmp_path, monkeypatch, reel)
+    topic = db.get_run("ui02")["topic_id"]
+
+    def short(envelope, dry_run=False):   # the publisher records the Short's unknown outcome, as it does live
+        db.record_publication(topic, "ui02", "youtube-shorts", "unknown", {"error": "timeout"})
+        return {"status": "unknown", "error": "no answer in 120 s"}
+    coord.publisher.publish_short = short
+    coord.publish_run("ui02")
+    runs_line = coord.telegram_bot.notes[-1]
+    assert runs_line == ("⚠️ Fixture partly confirmed · Instagram Reel and Facebook Reel; YouTube Short "
+                         "unconfirmed: check before retrying")
+    receipt = _final(coord.telegram_bot)
+    assert receipt.startswith("⚠️ <b>Posted, partly unconfirmed</b>")
+    assert "⚠️ YouTube Short: not confirmed" in receipt and "❌" not in receipt
+    stamp = coord.telegram_bot.stamp
+    assert stamp.startswith("⚠️ <b>Approved · posted, partly unconfirmed</b>") and "❌" not in stamp
+    assert "⚠️ YouTube Short: unconfirmed (no answer in 120 s); check YouTube before retrying" in stamp
+    from src.posting_view import SHORT_UNCONFIRMED, posting_episode
+    text, rows = posting_episode(db, "ui02")
+    assert SHORT_UNCONFIRMED in text and "not posted" not in text
+    assert not any(b["callback_data"].startswith(("ytshort", "retryreel")) for row in rows for b in row)
+
+
+def test_qf198_an_ambiguous_post_short_now_is_unconfirmed_never_not_posted(live, monkeypatch):
+    """The manual Short action said "Short not posted (unknown)" after an ambiguous response."""
+    _failed_reel(live, monkeypatch)
+    live.db.record_publication(live.db.get_run("rev_a")["topic_id"], "rev_a", "reel-retry", "published",
+                               {"retry": "retry1-instagram", "platforms": ["instagram"]})
+    monkeypatch.setattr(live.co, "_binding_problem", lambda *a, **k: None)
+    live.co.publisher.publish_short = lambda envelope, dry_run=False: {"status": "unknown", "error": "timeout"}
+    _, buttons = live.tap(f"ytshortask:{live.db.run_key('rev_a')}")
+    said, _ = live.tap(_yes(buttons, "ytshort"))
+    assert "YouTube Short unconfirmed (timeout). Check YouTube Studio before retrying" in said
+    assert "not posted" not in said
+
+
+def test_qf198_a_partial_receipt_opens_posting_and_a_corrected_success_moves_to_info(live, monkeypatch):
+    """The clean chat's partial receipt had no way to its episode, and a Retry that reached the missing platform
+    left it in Needs you as "posted with problems"."""
+    monkeypatch.setattr(config, "YOUTUBE_SHORTS", False, raising=False)
+    _failed_reel(live, monkeypatch)
+    monkeypatch.setattr(config, "YOUTUBE_SHORTS", False, raising=False)
+    receipt = live.chat.bot.create_publish_receipt("rev_a", "T", platforms=["instagram", "facebook"],
+                                                   initial={"facebook": {"status": "live"},
+                                                            "instagram": {"status": "failed", "error": "refused"}})
+    receipt.finalize()
+    item = notifications.open_item(live.db, "posted:rev_a")
+    assert item["section"] == notifications.NEEDS
+    assert [a["callback_data"] for a in item["actions"]] == [f"cpost:{live.db.run_key('rev_a')}"]
+    _, buttons = live.tap(f"retryreelask:{live.db.run_key('rev_a')}")
+    live.tap(_yes(buttons, "retryreel"))
+    assert [c[:2] for c in live.co.publisher.calls] == [("reel", ["instagram"])]
+    item = notifications.open_item(live.db, "posted:rev_a")
+    assert item["section"] == notifications.INFO and item["title"] == "Posted"
+    assert "Every part it missed is now posted" in item["body"]
+
+
+# ------------------------------------------------------------------------------------------------ QF-194
+def _every_topic(db, status):
+    for t in db.list_all_topics():
+        db.record_topic_status(t["id"], status)
+
+
+def _empty_item(db):
+    from src import notice_conditions
+    return next((c for c in notice_conditions.current(db) if c["key"].endswith("empty-queue")), None)
+
+
+def test_qf194_failed_topics_with_no_publication_are_never_every_topic_published(db, monkeypatch):
+    """Three failed topics and zero publications produced "every topic has been published"."""
+    import main
+    from src.db import QueueEmpty
+    _every_topic(db, "failed")
+    assert sum(t.get("times_published") or 0 for t in db.list_all_topics()) == 0
+    with pytest.raises(QueueEmpty) as refused:
+        db.ranked_topics()
+    n = len(db.list_all_topics())
+    assert str(refused.value) == (f"No topic is queued: {n} set aside by an earlier run (failed, cancelled or "
+                                  "rejected) can be restored from Queue.")
+    item = _empty_item(db)
+    assert item["title"] == "No topic is ready to render" and "set aside" in item["body"]
+    said = []
+    bot = type("B", (), {"notify": lambda self, text, **kw: said.append((text, kw)) or True})()
+    main.say_queue_empty(bot, {"status": "queue_empty", "detail": str(refused.value)})
+    text, kw = said[0]
+    assert "every topic has been published" not in text and "No topic is ready to render" in text
+    assert "set aside by an earlier run" in text
+    assert [b["callback_data"] for b in kw["buttons"]][0] == "qrefresh:"
+
+
+def test_qf194_a_stale_in_production_topic_is_selectable_so_no_skip_is_claimed(db):
+    """A stale in_production topic was selectable while the condition said runs would be skipped."""
+    _every_topic(db, "archived")
+    stale = db.list_all_topics()[0]["id"]
+    db.record_topic_status(stale, "in_production")
+    with db._conn() as conn:
+        conn.execute("UPDATE topics SET updated_at = '2020-01-01T00:00:00+00:00' WHERE id = ?", (stale,))
+    assert [t["id"] for t in db.ranked_topics()] == [stale]   # the selector picks it
+    assert _empty_item(db) is None
+
+
+def test_qf194_a_photo_blocked_queue_says_the_selectors_reason(db):
+    import main
+    said = []
+    bot = type("B", (), {"notify": lambda self, text, **kw: said.append(text) or True})()
+    main.say_queue_empty(bot, {"status": "queue_empty",
+                               "detail": "No queued topic has an approved photo pool; see `python main.py assets "
+                                         "review`."})
+    assert "No queued topic has an approved photo pool" in said[0] and "published" not in said[0]
+
+
+def test_qf194_a_cancelled_render_says_its_topic_is_set_aside_as_committed(db, monkeypatch):
+    """A cancelled render left its topic cancelled while saying it was back in the queue."""
+    from tests.test_ui01c_progress_panel import a_run, items
+    from tests.test_ui01c_progress_panel import make_bot as progress_bot
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
+    bot, fake = progress_bot(db, monkeypatch)
+    run = a_run(db, "c194")
+    mid = bot.send_progress_card(run, "Title")
+    db.update_run(run, "cancelled")
+    db.record_topic_status(db.get_run(run)["topic_id"], "cancelled", run_id=run)
+    bot.finish_progress_card(mid, "Title", run, success=False)
+    [item] = items(db, "cancel:")
+    assert "back in the queue" not in item["body"]
+    assert item["body"].endswith("The topic is set aside: restore it from Queue.")
+
+
+def test_qf194_a_failed_publish_never_promises_an_automatic_requeue(db, tmp_path, monkeypatch):
+    coord, alerts, _ = _publishing_coordinator(db, tmp_path, monkeypatch, {"status": "failed", "error": "all down"})
+    coord.topic_engine.record_status = lambda tid, status, run_id=None: db.record_topic_status(tid, status,
+                                                                                              run_id=run_id)
+    coord.publish_run("ui02")
+    topic = db.get_topic_by_id(db.get_run("ui02")["topic_id"])
+    assert topic["status"] == "failed"
+    assert "goes back in the queue" not in alerts[0]
+    assert "Nothing was posted. The topic is set aside: restore it from Queue." in alerts[0]
+
+
+def test_qf194_deadline_details_show_the_stored_reason_and_checkpoint(db, tmp_path, monkeypatch):
+    """Reviews said "their Details say why" for a timed_out render; Details opened "How it did" (a clean audit) and
+    History reported zero blocked."""
+    monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path, raising=False)
+    topic = db.list_all_topics()[0]["id"]
+    db.create_run("t194", topic)
+    (tmp_path / "t194").mkdir()
+    (tmp_path / "t194" / "master.mp4").write_bytes(b"m")
+    db.update_run("t194", "timed_out", error="Passed its 90-minute production deadline and stopped at a stage "
+                                             "boundary.", master_video_path=tmp_path / "t194" / "master.mp4")
+    handle = control.make_command_handler(db, lambda: None, lambda: "")
+    from tests.test_ui01b_dashboard_in_place import make_bot
+    bot, wire = make_bot(db, monkeypatch)
+    wire.messages[42] = {"text": "a card"}
+    before = len(wire.calls)
+    bot._process_update({"callback_query": {"id": "q194", "data": f"chist:{db.run_key('t194')}", "from": {"id": 7},
+                                            "message": {"message_id": 42, "chat": {"id": 100}}}}, handle)
+    shown = "\n".join(str(d.get("text") or "") for _, d in wire.calls[before:])
+    assert "Stopped at its deadline" in shown and "How it did" not in shown and "self-audit" not in shown
+    assert "Passed its 90-minute production deadline" in shown
+    assert "It stopped before its script passed the fact check" in shown   # its checkpoint, as kept_line says it
+    text, _ = control.review_history(db)
+    assert "1 blocked" in text
+
+
+def test_qf194_an_unidentified_exit_makes_no_posting_claim(db, monkeypatch):
+    from tests.test_ui01c_progress_panel import a_run, items
+    from tests.test_ui01c_progress_panel import make_bot as progress_bot
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
+    bot, _ = progress_bot(db, monkeypatch)
+    run = a_run(db, "gone194")
+    bot.send_progress_card(run, "Title")
+    with db._conn() as conn:
+        conn.execute("DELETE FROM runs WHERE run_id = ?", (run,))
+    import time
+    assert bot.reap_progress_panels(now=time.time() + 31) == 1
+    [item] = items(db, "fail:")
+    assert "Nothing was posted" not in item["body"] and "back in the queue" not in item["body"]
+    assert "no longer recorded" in item["body"]
+
+
+# ------------------------------------------------------------------------------------------------ QF-196
+def _due_story(live, monkeypatch, files=True):
+    """A published Reel whose Stories booking is due now, its frames on disk (or not)."""
+    from datetime import UTC, datetime, timedelta
+    root, _ = g2._approved(live.chat)
+    live.db.update_run("rev_a", "published", thumbnail_grid_path=root / "thumbnail_cover.jpg")
+    stories = root / "stories"
+    stories.mkdir(exist_ok=True)
+    frames = [stories / "story_01_hook.jpg", stories / "story_02_reveal.jpg"]
+    if files:
+        for f in frames:
+            Image.new("RGB", (4, 4)).save(f)
+    due = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+    post_id = live.db.add_scheduled_post("rev_a", "story", due, [str(f) for f in frames])
+    from src import release
+    monkeypatch.setattr(release, "story_credit_problems", lambda run_dir: [])
+    monkeypatch.setattr(live.co, "_binding_problem", lambda *a, **k: None)
+    monkeypatch.setattr(live.co, "_may_post", lambda run_id: True)
+    sent = []
+
+    def publish_photos(run_id, topic_id, kind, photos, caption="", platforms=None, retry_tag="", **kw):
+        sent.append((kind, list(photos), platforms, retry_tag))
+        return live.outcomes.pop(0)
+    live.co.publisher.publish_photos = publish_photos
+    post = next(p for p in live.db.list_scheduled_posts(("pending",)) if p["id"] == post_id)
+    return post, sent
+
+
+def _pass(live, post):
+    from datetime import UTC, datetime
+    live.co._post_one_due(post, datetime.now(UTC))
+
+
+def _items(db, key):
+    return [i for i in notifications.open_items(db) if i["dedupe_key"] == key]
+
+
+def test_qf196_a_missing_booked_story_file_raises_one_incident_linked_to_its_booking(live, monkeypatch):
+    """At a due Story slot with missing files the booking became failed with zero notices."""
+    live.outcomes = []
+    post, sent = _due_story(live, monkeypatch, files=False)
+    _pass(live, post)
+    _pass(live, post)   # the posting loop's next pass: still one incident
+    booking = next(p for p in live.db.list_scheduled_posts(("failed",)) if p["id"] == post["id"])
+    assert booking["detail"]["error"] == "image files are missing" and sent == []
+    [item] = _items(live.db, f"post-failed:{post['id']}")
+    assert item["section"] == notifications.NEEDS and item["run_id"] == "rev_a"
+    assert "booked image files are missing" in item["title"] + item["body"]
+    assert [a["callback_data"] for a in item["actions"]] == [f"cpost:{live.db.run_key('rev_a')}"]
+
+
+def test_qf196_an_unconfigured_provider_opens_repair_and_never_offers_retry(live, monkeypatch):
+    """An unconfigured upload provider produced Retry; tapping it made zero further provider calls."""
+    live.outcomes = [{"status": "failed", "error": "Upload-Post is not configured (needed for Stories and carousels)"}]
+    post, sent = _due_story(live, monkeypatch)
+    _pass(live, post)
+    [item] = _items(live.db, f"post-failed:{post['id']}")
+    actions = [a["callback_data"] for a in item["actions"]]
+    assert actions == ["caccounts:", f"cpost:{live.db.run_key('rev_a')}"]
+    assert not any(a.startswith("retrypost") for a in actions)
+    from src.posting_view import posting_episode
+    _, rows = posting_episode(live.db, "rev_a")
+    assert not any(b["callback_data"].startswith("retrypost") for row in rows for b in row)
+
+
+def test_qf196_a_recorded_failed_platform_offers_retry_and_it_retries_that_platform(live, monkeypatch):
+    live.outcomes = [{"status": "failed", "error": "instagram refused", "failed": {"instagram": "refused"},
+                      "posted_parts": 0},
+                     {"status": "published", "post_urls": {"instagram": "https://i/s"}, "posted_parts": 1}]
+    post, sent = _due_story(live, monkeypatch)
+    _pass(live, post)
+    [item] = _items(live.db, f"post-failed:{post['id']}")
+    assert [a["callback_data"] for a in item["actions"]] == [f"retrypostask:{post['id']}"]
+    _, buttons = live.tap(f"retrypostask:{post['id']}")
+    live.tap(_yes(buttons, "retrypost"))
+    assert len(sent) == 2 and sent[1][2] == ["instagram"] and sent[1][3].startswith("retry1-")
+    assert next(p for p in live.db.list_scheduled_posts(("published",)) if p["id"] == post["id"])
+
+
+# ------------------------------------------------------------------------------------------------ QF-195
+def test_qf195_an_uploading_story_beside_a_cancelled_carousel_keeps_each_parts_state(live, monkeypatch):
+    """With a published Reel, an uploading Story and a cancelled carousel, Episode said both followers were cancelled
+    and offered to book them again."""
+    _failed_reel(live, monkeypatch)
+    reel = next(p for p in live.db.list_scheduled_posts(("failed",)) if p["kind"] == "reel")
+    live.db.update_scheduled_post(reel["id"], "published", detail={"posted_at": "2026-12-01T18:00:00+00:00"})
+    story = live.db.add_scheduled_post("rev_a", "story", "2026-12-01T18:45:00+00:00", [])
+    live.db.update_scheduled_post(story, "posting")
+    car = live.db.add_scheduled_post("rev_a", "carousel", "2026-12-02T18:00:00+00:00", [])
+    live.db.update_scheduled_post(car, "cancelled", detail={"reason": "cancelled by the operator"})
+    text, buttons = live.tap(f"cpost:{live.db.run_key('rev_a')}")
+    assert "cancelled with the failed slot" not in text and "Stories and carousel:" not in text
+    assert not any(b.startswith(("rebook", "rebookask")) for b in buttons)
+    from src.posting_view import STATUS
+    assert f"Stories</b> · {STATUS['posting']}" in text and "Carousel</b> · cancelled" in text
+    before = live.db.list_scheduled_posts(("pending", "waiting", "posting", "cancelled"), run_id="rev_a")
+    _, asked = live.tap(f"rebookask:{live.db.run_key('rev_a')}")      # an older Book again button
+    if any(b.startswith("rebook:") for b in asked):
+        live.tap(_yes(asked, "rebook"))
+    assert live.db.list_scheduled_posts(("pending", "waiting", "posting", "cancelled"), run_id="rev_a") == before
+
+
+def test_qf195_cancelling_a_gate_held_reel_never_promises_post_for_real(live, monkeypatch):
+    """Cancelling a gate-held Reel promised Post for real, which the next screen refused."""
+    root, _ = g2._approved(live.chat)
+    (root / "release_report.json").write_text(json.dumps(
+        {"checks": [{"name": "visual_checks", "status": "fail",
+                     "detail": [{"issue": "beat 2: caption clipped at the edge", "severity": "major"}]}]}),
+        encoding="utf-8")
+    live.db.update_run("rev_a", "scheduled")
+    reel = live.db.add_scheduled_post("rev_a", "reel", "2026-12-24T23:00:00+00:00", [])
+    live.actions["cancelpost"] = live.co.cancel_post
+    asked, buttons = live.tap(f"cancelask:{reel}")
+    assert "Post for real" not in asked and "not offered for posting" in asked
+    said, _ = live.tap(next(b for b in buttons if b.startswith("cancelpost:")))
+    assert "post candidate again" not in said and "not offered for posting" in said
+    assert live.db.get_run("rev_a")["status"] == "simulated"
+    shown, offered = live.tap(f"postreal:{live.db.run_key('rev_a')}")   # what the next screen says agrees
+    assert not any(b.startswith("promote:") for b in offered)

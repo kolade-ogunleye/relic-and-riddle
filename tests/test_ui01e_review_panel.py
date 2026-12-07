@@ -421,7 +421,8 @@ def test_edit_text_is_asked_on_posts_and_the_answer_goes_to_edittext(db, tmp_pat
     key = db.run_key("ed")
     tap(bot, f"rve:{key}", mid)
     assert "Review 1 of 1 · Posts" in caption(fake, mid) and "✏️ <b>Edit the post text</b>" in caption(fake, mid)
-    assert labels(fake, mid) == [["Copy current text"], ["Cancel"]]
+    # QF-175: the real run's caption is longer than a copy button holds (256): Full caption sends it whole
+    assert labels(fake, mid) == [["📄 Full caption"], ["Cancel"]]
     seen = []
 
     def handler(command, args):

@@ -70,7 +70,7 @@ def copy_buttons(text, markup):
     commands = []
     for match in _COMMAND_CODE.finditer(str(text or "")):
         command = html.unescape(match[1]).strip()
-        if " " in command and "<" not in command and ">" not in command and command not in commands and len(command) <= 256:
+        if " " in command and "<" not in command and ">" not in command and command not in commands and len(command.encode("utf-16-le")) // 2 <= 256:
             commands.append(command)
     if not commands:
         return markup

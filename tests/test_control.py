@@ -948,12 +948,16 @@ def test_autocomplete_commands_empty_args_interactive_templates(db):
 def test_safe_html_truncate_and_tag_balancing():
     from src.telegram_bot import safe_html_truncate
     text = "<b><u>TITLE</u></b>\n<blockquote expandable>Long content with <i>nested italics</i> and &amp; entities here.</blockquote>"
-    t_short = safe_html_truncate(text, max_chars=70)
-    assert t_short.endswith("</blockquote>")
-    assert "…" in t_short
+    assert safe_html_truncate(text, max_chars=70) == text      # 59 characters as Telegram counts them: whole
+    # QF-216: the budget is the displayed text (tags cost nothing, an entity one), never the raw HTML
+    t_short = safe_html_truncate(text, max_chars=22)
+    assert t_short.endswith("…</blockquote>") and "<i>" not in t_short
 
-    t_nested = safe_html_truncate(text, max_chars=90)
-    assert t_nested.endswith("</i></blockquote>")
+    t_nested = safe_html_truncate(text, max_chars=30)
+    assert t_nested.endswith("…</i></blockquote>")
+    for room in range(40, 59):   # an entity is kept whole or left out, never cut
+        cut = safe_html_truncate(text, max_chars=room)
+        assert "&amp" not in cut.replace("&amp;", "") and cut.endswith("…</blockquote>")
 
 
 def test_format_card_text_uppercase_titles_no_dividers_safe_notes():

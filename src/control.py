@@ -2073,8 +2073,9 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
                      + (f"\n<blockquote expandable>{e(reason)}</blockquote>" if reason else ""))
 
     from . import config
-    bot_id = config.TELEGRAM_BOT_TOKEN.split(":", 1)[0]
-    environment = {"8701645452": "DEV", "8837268021": "PRODUCTION"}.get(bot_id, "IDENTITY UNVERIFIED")
+    from .bot_identity import DEVELOPMENT_BOT_ID, PRODUCTION_BOT_ID, bot_id
+    environment = {DEVELOPMENT_BOT_ID: "DEV", PRODUCTION_BOT_ID: "PRODUCTION"}.get(bot_id(config.TELEGRAM_BOT_TOKEN),
+                                                                                  "IDENTITY UNVERIFIED")
     try:
         from .release_info import release_label
         release = release_label()
@@ -2377,7 +2378,9 @@ def carousel_preview_screen(db: PipelineDatabase, args: str, preview: Callable[[
         caption = (f"🖼 <b>Slide {page} of {len(slides)}</b> · {label}" + nl
                    + f"Alt text (Instagram): {html.escape(ig or 'none')}"
                    + (nl + f"Alt text (Facebook): {html.escape(fb)}" if fb != ig else ""))
-    if send_photo is not None and path.is_file() and send_photo(path, caption[:1024], buttons):
+    # Whole: send_photo fits a caption on its displayed text, its tags closed (QF-216 review F1: a raw slice of this
+    # HTML cut the Facebook alt text, and could cut inside an entity)
+    if send_photo is not None and path.is_file() and send_photo(path, caption, buttons):
         return ""
     return caption, buttons + [[HOME]]
 
@@ -4087,8 +4090,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 text = note + body
                 buttons = [*choices, [{"text": "🔎 Find film", "callback_data": f"filmfind:{key}"}], [HOME]]
                 if still and send_photo:
-                    budget = len(text.encode("utf-16-le")[:2048].decode("utf-16-le", errors="ignore"))
-                    if send_photo(still, safe_html_truncate(text, budget), buttons, cache_key=cache_key):
+                    # Telegram's caption limit, on displayed text (safe_html_truncate counts it so: QF-216 review N2)
+                    if send_photo(still, safe_html_truncate(text, 1024), buttons, cache_key=cache_key):
                         return ""
                 return text, buttons
         if command == "footundo":   # the Undo on an uploaded clip's receipt (src/footage.py save_upload)

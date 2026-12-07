@@ -69,6 +69,9 @@ _ITEM_ACTION = ContextVar("notifications_item_action", default=None)
 # Toasts that only say a tap arrived: an item action's own toast says what was done instead.
 # Item actions whose handler closes the item itself when it is done (the review panel's Undo approval).
 CLOSE_THEIR_ITEM = {"rvua"}
+# Items closed by what their action leads to, not by the tap (QF-192): a Resend only queues the delivery, so its item
+# stays open until the new review is in the chat (TelegramApprovalBot.review_delivered).
+DONE_ON_DELIVERY = {"resend"}
 LEGACY_ACTIONS_NS = "alert-actions"   # an earlier-chat notice's buttons by "<chat>:<message>" (UI-01f, §13)
 # Item actions whose handler says whether it was done (notifications.Outcome); a reply that does not say is not done.
 SAY_THEIR_OUTCOME = {"upd", "rerender", "carredraw", "carspace", "carexpire"}
@@ -91,7 +94,15 @@ REASON_CARD_MINUTES = 30
 # before deciding what to keep (production 2026-10-26: the words came 20 s after the tap, 7 s after the run
 # began, and the script was kept unread). At least 10 s after the reason is seen.
 REGEN_DETAIL_SECONDS = 90
+# A tap that starts work or posts, delivered with an outage's backlog (QF-189). Telegram gives a callback no time, so
+# a tap made just after the restart can arrive in the same batch: the words hold for both.
+OFFLINE_TAP = "This tap came in with the backlog from while the bot was offline: tap it again if you still want it"
+UPDATES_PER_BATCH = 100   # getUpdates' default (and largest) batch: a full one means more are waiting
+CALLBACK_ANSWER_SECONDS = 8.0   # a tap's answer is retried this long (Telegram drops an unanswered query after ~15 s)
 STOP_CONFIRM_SECONDS = 300  # the progress panel's Cancel run confirmation stands this long (UI-01c)
+# A review whose delivery failed (the "Review not delivered" Needs-you item with Resend is open): no wait follows a card
+# that is not in the chat, so there is no reminder and no "timed out" for it (QF-191/192 round 2, lander F4)
+UNDELIVERED = "undelivered"
 REAP_GRACE_SECONDS = 30     # a run that has just ended is left to its own process's finisher this long (UI-01c)
 INTERRUPTED_ERROR = "Interrupted: the process making it ended (crash or stop) before it finished."
 # Replies that replace the card they came from (text only).
@@ -162,6 +173,36 @@ class TelegramMediaEditUncertain(TelegramEditUncertain):
 
 # as review_panel.CHANGED_REVIEW
 CHANGED_REVIEW_TEXT = "This review changed since this card was drawn, so nothing was done."
+
+
+# A numeric field of a button (a run key, an item id, a page) is at most this many digits: SQLite's integers stop at
+# 2**63 - 1, so a longer one overflowed before the tap was answered (QF-220).
+MAX_CALLBACK_DIGITS = 18
+_LONG_NUMBER = re.compile(rf"(?<![0-9A-Za-z])[0-9]{{{MAX_CALLBACK_DIGITS + 1},}}(?![0-9A-Za-z])")
+EXPIRED_BUTTON = ("This button has expired: what it pointed to is no longer kept, so nothing was done. "
+                  "Send /start for the current screen.")
+UNKNOWN_BUTTON = "This button points to nothing that exists, so nothing was done. Send /start for the current screen."
+
+
+def unusable_callback(data: str) -> str | None:
+    """Why a tap's data cannot address anything, said as its answer, or None (QF-220): a reference whose record is
+    gone (telegram_state.decode gives "expired:"), or a number longer than any key or id."""
+    if data.startswith("expired:"):
+        return EXPIRED_BUTTON
+    # a field of digits other than 0-9 ("²", "٣"): str.isdigit() accepts it and int() then fails or misreads it
+    if _LONG_NUMBER.search(data) or any(f.isdigit() and not f.isascii() for f in re.split(r"[:,|]", data)):
+        return UNKNOWN_BUTTON
+    return None
+
+
+class TelegramAdmissionFailed(RuntimeError):
+    """poll_once could not record an update as taken (the database refused): the offset stays at that update, and
+    the poll loop waits before fetching it again (QF-178)."""
+
+
+class TelegramTransient(RuntimeError):
+    """A request Telegram did not settle and may settle if asked again: the connection broke or timed out, a 5xx,
+    or flood control (QF-220). Its answer is unknown, never a success."""
 
 
 class _Retry(Exception):
@@ -1124,63 +1165,11 @@ def _clip_copy(text: str, limit: int) -> str:
 
 
 def safe_html_truncate(html_str: str, max_chars: int = 4000) -> str:
-    """Safely truncates HTML text without breaking open tags or HTML entities.
-    Automatically closes any unclosed tags in reverse nesting order.
-    """
-    if len(html_str) <= max_chars:
-        return html_str
-
-    token_pattern = re.compile(r"(<[^>]+>|&[a-zA-Z0-9#]+;)")
-    tokens = token_pattern.split(html_str)
-
-    stack = []
-    result = []
-    current_len = 0
-
-    for token in tokens:
-        if not token:
-            continue
-        closing_cost = sum(len(t) + 3 for t in stack) + 1  # +1 for ellipsis
-        if token.startswith("<") and token.endswith(">"):
-            tag_content = token[1:-1].strip()
-            if tag_content.startswith("/"):
-                tag_name = tag_content[1:].split()[0].lower()
-                if stack and stack[-1] == tag_name:
-                    stack.pop()
-                result.append(token)
-                current_len += len(token)
-            elif not tag_content.endswith("/"):
-                tag_name = tag_content.split()[0].lower()
-                new_closing_cost = closing_cost + len(tag_name) + 3
-                if current_len + len(token) + new_closing_cost > max_chars:
-                    break
-                stack.append(tag_name)
-                result.append(token)
-                current_len += len(token)
-            else:
-                if current_len + len(token) + closing_cost > max_chars:
-                    break
-                result.append(token)
-                current_len += len(token)
-        else:
-            if current_len + len(token) + closing_cost > max_chars:
-                remaining = max(0, max_chars - current_len - closing_cost - 1)
-                if remaining > 0:
-                    sub = token[:remaining]
-                    if "&" in sub and ";" not in sub[sub.rfind("&"):]:
-                        sub = sub[:sub.rfind("&")]
-                    result.append(sub + "…")
-                elif not result or not result[-1].endswith("…"):
-                    result.append("…")
-                break
-            else:
-                result.append(token)
-                current_len += len(token)
-
-    for tag in reversed(stack):
-        result.append(f"</{tag}>")
-
-    return "".join(result)
+    """`html_str` cut to `max_chars` characters as Telegram counts them (after its tags are parsed, in UTF-16
+    units), between tags and entities, with its open tags closed (QF-216: counting the raw HTML cut a 1,088-character
+    caption that Telegram would have shown whole, and a raw slice broke its markup)."""
+    from .telegram_pages import truncate
+    return truncate(html_str, max_chars)
 
 
 def format_responsive_keyboard(buttons: Optional[Any], max_per_row: int = 2, max_btn_len: int = 16) -> List[List[Dict[str, str]]]:
@@ -1322,6 +1311,8 @@ TRANSPORT_SIGNS = ("timed out", "timeout", "502", "503", "504", "bad gateway", "
 def transport_error(error: BaseException) -> bool:
     """A failure of the connection to Telegram rather than of our request: a long poll that timed out, a
     gateway error, a dropped connection. Expected now and then; retried quietly."""
+    if isinstance(error, TelegramAdmissionFailed):   # retried quietly, with the same growing wait
+        return True
     text = str(error).lower()
     return any(sign in text for sign in TRANSPORT_SIGNS)
 
@@ -1797,11 +1788,16 @@ class TelegramApprovalBot:
                     self.db.set_setting("telegram_dashboard_id", str(current))
                     if anchor not in protected:
                         self._delete_soon(anchor)
-            if edited or not self._is_media(current):
+            # QF-206: a panel Telegram said is gone ("message to edit not found") is replaced, once, as a media
+            # panel is: it was left as the anchor, and every later screen made no request and showed nothing.
+            gone = not edited and current in self._missing_messages
+            if edited or not (self._is_media(current) or gone):
                 return edited
             # The edit found a photo/audio/video panel this process had no record of (a restart, a worker
             # process): it is replaced by a text message below, as a known media panel is.
-        if clean_chat() and media and self.is_configured():
+        else:
+            gone = False
+        if clean_chat() and (media or gone) and self.is_configured():
             stored = self.db.get_setting("telegram_dashboard_id")
             if stored == str(current) and not self.layout.renders_here():
                 # Not the renderer (a run's worker ending its run): only the renderer sends a dashboard (design
@@ -1820,6 +1816,8 @@ class TelegramApprovalBot:
                 self._record_kind(current, media=False)   # its copy is text
                 if self.layout.rebuild("dashboard") is not None and self.db.get_setting("telegram_dashboard_id") != stored:
                     return True
+                if gone:
+                    return False   # nothing is shown: the next screen asks for the re-post again
                 self._record_kind(current, media=True)
                 # The re-post could not run (its back-off, a refused copy): the media panel stays as it is, never a
                 # new dashboard at the bottom (that broke the order); the content is kept for the next re-post.
@@ -2164,7 +2162,10 @@ class TelegramApprovalBot:
                 new_file_id = res["photo"][-1].get("file_id")
                 if new_file_id and cache_key:
                     self.db.set_cached_telegram_media(cache_key, new_file_id, "photo")
-            return new_file_id
+            # QF-206: an acknowledged edit is a success even with no photo in the answer: Telegram's "message is not
+            # modified" (the same cover chosen again, answered by _api as {"message_not_modified": True}) was taken
+            # for a failure, and the Covers fallback then drew a reply without its Lock and Back buttons.
+            return new_file_id or str(media_path_or_file_id)
         except Exception as e:
             if "message is not modified" in str(e).lower():
                 return str(media_path_or_file_id)
@@ -2217,7 +2218,8 @@ class TelegramApprovalBot:
                     log.info("Telegram %s connection interrupted; retrying the existing message edit.", method)
                     time.sleep(0.5 * (attempt + 1))
                     continue
-                error = uncertain if edit and (interrupted or ambiguous) else RuntimeError
+                error = (uncertain if edit and (interrupted or ambiguous)
+                         else TelegramTransient if interrupted else RuntimeError)
                 raise error(f"Telegram {method} failed: {_MASKER.mask(str(e))}") from None
             try:
                 return self._api_answer(method, resp, kwargs, attempt)
@@ -2256,7 +2258,8 @@ class TelegramApprovalBot:
             return data.get("result") or {"message_not_modified": True}
         if not resp.ok or not data.get("ok"):
             uncertain = TelegramMediaEditUncertain if method == "editMessageMedia" else TelegramEditUncertain
-            error = uncertain if method.startswith("editMessage") and resp.status_code >= 500 else RuntimeError
+            error = (uncertain if method.startswith("editMessage") and resp.status_code >= 500
+                     else TelegramTransient if resp.status_code >= 500 or resp.status_code == 429 else RuntimeError)
             raise error(f"Telegram {method} failed: HTTP {resp.status_code} {data.get('description', '')}")
         result = data["result"]
         if method in {"sendMessage", "sendPhoto", "sendAudio", "sendVideo", "sendMediaGroup"}:
@@ -2743,6 +2746,34 @@ class TelegramApprovalBot:
             full = fill(full)[0]
         return _said_once(full)
 
+    def review_undelivered(self, run_id: str, approval: dict | None = None) -> bool:
+        """Whether the run's pending review has no card in the chat because its delivery failed: the delivery's own
+        "Review not delivered" item (or a failed Resend's) is open, and nothing delivered it since (review_delivered
+        closes those)."""
+        try:
+            if approval is None:
+                approval = self.db.get_approval(run_id) or {}
+            return approval.get("decision") == "pending" and self._delivery_failed(run_id)
+        except Exception as e:  # noqa: BLE001 - not known: the wait goes on as before
+            log.debug("Could not tell whether the review of %s was delivered: %s", run_id, e)
+            return False
+
+    def _delivery_failed(self, run_id: str) -> bool:
+        """The run's "Review not delivered" (or failed Resend) item is open: nothing delivered its review since."""
+        from . import notifications as notes
+        try:
+            return any(notes.has_open(self.db, f"{key}:{run_id}") for key in ("undelivered", "review-lost"))
+        except Exception as e:  # noqa: BLE001 - not known: treated as delivered, as before
+            log.debug("Could not read the delivery items of %s: %s", run_id, e)
+            return False
+
+    def review_delivered(self, run_id: str) -> None:
+        """The run's review is in the chat again: the items that asked for its Resend are done (QF-192: closed by the
+        acknowledged delivery, never by the tap)."""
+        from . import notifications as notes
+        for key in (f"undelivered:{run_id}", f"review-lost:{run_id}"):
+            notes.close_key(self.db, key, notes.RESOLVED)
+
     def _review_undelivered(self, run_id, reason, *, revision=None) -> None:
         from . import notifications as notes
         if revision is not None:
@@ -2824,6 +2855,8 @@ class TelegramApprovalBot:
                                                  release, plan=plan, revision=delivery_revision, delivery=delivery)
                 if card is None:
                     self._review_undelivered(run_id, "Telegram did not acknowledge the review pair.", revision=delivery_revision)
+                else:
+                    self.review_delivered(run_id)
                 return card
         earlier = get_state(self.db, "review-messages", run_id) or []  # the previous delivery's card and albums
         earlier_notice = get_state(self.db, "review-need-notice", run_id)
@@ -2848,6 +2881,7 @@ class TelegramApprovalBot:
             self._review_undelivered(run_id, e, revision=delivery_revision)
             return None
         if card:
+            self.review_delivered(run_id)
             # Only once the new card is in the chat: the previous card and its albums go, so a resend or an
             # edit replaces the review instead of stacking another copy (dev, 2026-10-23). Removing them
             # first would leave no review if this delivery had failed.
@@ -3437,7 +3471,7 @@ class TelegramApprovalBot:
                 files[name] = reviewed_upload(it["path"], it["sha256"]) if it.get("sha256") else open(it["path"], "rb")
                 entry = {"type": it["type"], "media": f"attach://{name}"}
                 if it.get("caption"):
-                    entry.update(caption=it["caption"][:1024], parse_mode="HTML")
+                    entry.update(caption=it["caption"], parse_mode="HTML")   # fitted by format_payload (QF-216)
                 if it["type"] == "video":
                     entry["supports_streaming"] = True
                     entry.update(_video_dimensions(it["path"]))  # without them Telegram can show 16:9 as a square
@@ -3653,28 +3687,44 @@ class TelegramApprovalBot:
         "Request received" took the one answer a tap gets, a short message says it instead (TG G1 F5)."""
         with self._answered_lock:
             answered = cq.get("id") in self._answered
-        if not answered:
-            self._answer_callback(cq["id"], text)
+        if not answered and self._answer_callback(cq["id"], text):
             return
         self.notify(html.escape(text), record_alert=False, transient=True, group="reviews")
 
-    def _answer_callback(self, cq_id: str, text: str = "") -> None:
-        """Safely answers a Telegram callback query; suppresses expired query (400) errors."""
+    def _answer_callback(self, cq_id: str, text: str = "") -> bool:
+        """Answers a Telegram callback query once. A transient failure (a broken connection, a 5xx, flood control) is
+        retried within the answer's lifetime (CALLBACK_ANSWER_SECONDS); the answer is remembered as sent only once
+        Telegram acknowledged it (QF-220: a 503 was remembered as sent, and the refusal it carried was lost).
+        Returns whether Telegram acknowledged this answer."""
         # Telegram shows only the first answer and rejects the rest; each rejected call still costs a round trip.
         acting = _ITEM_ACTION.get()
         if acting is not None and acting["cq"] == cq_id:   # an item's action: one toast once its outcome is known
             acting["toasts"].append(str(text or ""))
-            return
+            return True
         with self._answered_lock:
             if cq_id in self._answered:
-                return
-            self._answered[cq_id] = None
+                return False
+            self._answered[cq_id] = None   # being answered: a concurrent second answer is not sent
             while len(self._answered) > 512:
                 self._answered.pop(next(iter(self._answered)))
-        try:
-            self._api("answerCallbackQuery", timeout=5, data={"callback_query_id": cq_id, "text": text})
-        except Exception as e:
-            log.debug("answerCallbackQuery suppressed (likely expired query): %s", e)
+        deadline, delay = time.monotonic() + CALLBACK_ANSWER_SECONDS, 0.5
+        while True:
+            try:
+                self._api("answerCallbackQuery", timeout=5, data={"callback_query_id": cq_id, "text": text})
+                return True
+            except TelegramTransient as e:
+                if time.monotonic() + delay < deadline:
+                    log.info("answerCallbackQuery not settled (%s); answering again.", _MASKER.mask(str(e)))
+                    time.sleep(delay)
+                    delay *= 2
+                    continue
+                failure = e
+            except Exception as e:  # noqa: BLE001 - an expired query (400) cannot be answered at all
+                failure = e
+            log.debug("answerCallbackQuery not acknowledged: %s", _MASKER.mask(str(failure)))
+            with self._answered_lock:
+                self._answered.pop(cq_id, None)   # not sent: a later answer (or _say_refusal's message) may follow
+            return False
 
     def _handle_callback(self, cq: Dict[str, Any]) -> Optional[str]:
         from .telegram_state import decode
@@ -4208,12 +4258,16 @@ class TelegramApprovalBot:
     # ------------------------------------------------------------ the ordered re-post (UI-01f)
     def _note_update(self, update: dict[str, Any]) -> None:
         """An update from the chat: the operator was active now (the re-post waits for an idle moment), its message
-        id is the newest seen (the gap sweep's bound), and a message just received is not swept while it is read."""
-        from .layout_repost import seen
+        id is the newest seen (the gap sweep's bound), and a message just received is not swept while it is read.
+        Only an update from this bot's own chat counts: another chat's message ids are no bound here, and its sender
+        is not the operator at work (QF-177: a foreign chat's update advanced the cleanup cursor)."""
+        from .layout_repost import chat_scope, seen
         msg = update.get("message") or (update.get("callback_query") or {}).get("message") or {}
+        if str((msg.get("chat") or {}).get("id", "")) != str(self.chat_id):
+            return
         mid = msg.get("message_id")
         if mid:
-            seen(self.db, mid)
+            seen(self.db, mid, chat_scope(self))
         if update.get("message") and mid:
             recent = self.__dict__.setdefault("_recent_ids", {})
             recent[int(mid)] = time.time()
@@ -4472,6 +4526,8 @@ class TelegramApprovalBot:
                 notes.close(self.db, item["id"], notes.DISMISSED)
                 notes.set_view(self.db, home)
                 answer = "Dismissed"
+            elif notes.part_of(verb):   # another part of a long body (QF-216), in place
+                notes.set_view(self.db, came_from, item["id"], came_from, part=notes.part_of(verb))
             elif notes.find_action(item, verb):
                 dispatch = notes.find_action(item, verb)["callback_data"]
                 if notes.opens_a_screen(dispatch):   # a screen: drawn in the dashboard, the item page stays
@@ -4557,7 +4613,7 @@ class TelegramApprovalBot:
         topic back in the queue, a booking posted); any other action that ran without an error is done."""
         if kind in CLOSE_THEIR_ITEM:   # done means its item was closed by it (handled above)
             return False
-        if kind in SAY_THEIR_OUTCOME:   # done only when its handler says so (notifications.Outcome)
+        if kind in SAY_THEIR_OUTCOME or kind in DONE_ON_DELIVERY:   # its handler or its delivery says so
             return False
         try:
             if kind == "requeue":
@@ -4636,6 +4692,9 @@ class TelegramApprovalBot:
             self.show_dashboard()
             stored = self.db.get_setting("telegram_dashboard_id")
         if not (stored and stored.isdigit()):
+            # Nothing ran: an item's action is not done (QF-192: a Resend item closed with zero calls)
+            self._item_outcome(False, "the dashboard is not available, so nothing was done; open it with /dashboard "
+                                      "and tap again")
             self._answer_callback(cq["id"], "The dashboard is not available; open it with /dashboard")
             return
         from .telegram_ui import step
@@ -4963,6 +5022,15 @@ class TelegramApprovalBot:
         else:
             return self.delete_message(message_id)
 
+    def _stop_question(self, run_id: str) -> dict | None:
+        """The open Cancel run question for this run: {"at", "message_id"} while it stands (STOP_CONFIRM_SECONDS),
+        else None. Kept in the database, not this process, so a redraw from any process shows it (QF-168)."""
+        from .telegram_state import get_record
+        asked = get_record(self.db, "cancel-ask", run_id)
+        if asked and isinstance(asked.get("at"), (int, float)) and time.time() - asked["at"] < STOP_CONFIRM_SECONDS:
+            return asked
+        return None
+
     def _progress_buttons(self, run_id: str) -> list:
         """The progress panel's keyboard. The clean chat (UI-01c): Cancel run alone (no Refresh: it redraws
         itself; no 🏠: the dashboard is just above), or, for 5 minutes after it is tapped, its confirmation
@@ -4971,34 +5039,47 @@ class TelegramApprovalBot:
         if not clean_chat():
             return [[{"text": "🔄 Refresh", "callback_data": f"cprog:{key}"},
                      {"text": "⏹ Cancel run", "callback_data": f"runstop:{key}"}], [DONE_BUTTON]]
-        asked = getattr(self, "_stop_asked", {}).get(run_id)
-        if asked and time.time() - asked < STOP_CONFIRM_SECONDS:
+        if self._stop_question(run_id):
             return [[{"text": "← Keep making", "callback_data": f"pkeep:{key}"},
                      {"text": "Cancel run", "style": "danger", "callback_data": f"pstopok:{key}"}]]
         return [[{"text": "Cancel run", "callback_data": f"pstop:{key}"}]]
 
     def _progress_tap(self, cq: dict[str, Any]) -> None:
-        """Cancel run on the progress panel: the confirmation replaces only its keyboard (design §6.4)."""
+        """Cancel run on the progress panel: the confirmation replaces only its keyboard (design §6.4). The
+        confirmation is bound to its run, the message it was asked on and its expiry, and is used once (QF-168):
+        after Keep, after 5 minutes, on another run's or another message's keyboard, or a second time, the confirm
+        tap cancels nothing and says so."""
+        from .telegram_state import drop, put, take
         action, _, ref = cq.get("data", "").partition(":")
         run_id = self.db.resolve_run(ref)
         mid = (cq.get("message") or {}).get("message_id")
-        stops = self.__dict__.setdefault("_stop_asked", {})
+        if not run_id:
+            self._answer_callback(cq["id"], "This run is no longer listed; nothing was cancelled.")
+            return
         if action == "pstop":
-            stops[run_id] = time.time()
+            put(self.db, "cancel-ask", run_id, {"at": time.time(), "message_id": mid})
             self._answer_callback(cq["id"], "Cancel this run? It stops at the next step; what was made and paid for "
                                             "is kept, and the topic goes back in the queue.")
         elif action == "pkeep":
-            stops.pop(run_id, None)
+            drop(self.db, "cancel-ask", run_id)
             self._answer_callback(cq["id"], "Still making it")
         else:
-            stops.pop(run_id, None)
-            accepted = self.db.request_run_cancel(run_id)
-            self._answer_callback(cq["id"], "Cancel requested: it stops at the next step." if accepted
-                                  else "This run is no longer being made; nothing was cancelled.")
-            if accepted and mid:
-                self._api("editMessageReplyMarkup", data={"chat_id": self.chat_id, "message_id": mid,
-                                                          "reply_markup": json.dumps({"inline_keyboard": []})})
-                return
+            asked = take(self.db, "cancel-ask", run_id)
+            fresh = (isinstance(asked, dict) and isinstance(asked.get("at"), (int, float))
+                     and time.time() - asked["at"] < STOP_CONFIRM_SECONDS)
+            # Its own message, or the run's panel when a redraw moved it to a new one (the question survives that).
+            here = mid is not None and mid in ((asked or {}).get("message_id"), self._live_progress_card(run_id))
+            if not fresh or not here:
+                self._answer_callback(cq["id"], "That question has closed; nothing was cancelled. "
+                                                "Tap Cancel run to ask again.")
+            else:
+                accepted = self.db.request_run_cancel(run_id)
+                self._answer_callback(cq["id"], "Cancel requested: it stops at the next step." if accepted
+                                      else "This run is no longer being made; nothing was cancelled.")
+                if accepted and mid:
+                    self._api("editMessageReplyMarkup", data={"chat_id": self.chat_id, "message_id": mid,
+                                                              "reply_markup": json.dumps({"inline_keyboard": []})})
+                    return
         if mid:
             self._api("editMessageReplyMarkup", data={"chat_id": self.chat_id, "message_id": mid, "reply_markup":
                                                       json.dumps({"inline_keyboard": self._progress_buttons(run_id)})})
@@ -5219,8 +5300,10 @@ class TelegramApprovalBot:
 
     def _edit_caption_instead(self, message_id: int, text: str, buttons: Optional[list]) -> bool:
         """A text edit meant for a media message: its caption takes the text when it fits Telegram's 1,024
-        characters; otherwise False, and the caller sends a fresh card, as after any failed edit."""
-        if len(_MASKER.mask(text)) > 1024:
+        characters (as Telegram counts them: after the tags are parsed); otherwise False, and the caller sends a
+        fresh card, as after any failed edit."""
+        from .telegram_pages import shown_len
+        if shown_len(_MASKER.mask(text)) > 1024:
             log.info("Message %s is media and the new text is longer than a caption; a fresh card replaces it.", message_id)
             return False
         return self.edit_message_caption(message_id, text, buttons)
@@ -5235,11 +5318,12 @@ class TelegramApprovalBot:
         if not self.is_configured() or not message_id:
             return False
         content = (text, copy.deepcopy(buttons))  # a caller may change its list after a queued edit returns
-        self.__dict__.setdefault("_content", {})[message_id] = content   # a re-post sends this copy (UI-01f)
         self._mark_counting(message_id, text)
         with self._edit_lock:  # the order edits were asked for: the latest content wins a hold
             self._edit_seq += 1
             seq = self._edit_seq
+            # a re-post sends this copy (UI-01f); kept with its order, so the copy is the latest asked for (QF-206)
+            self.__dict__.setdefault("_content", {})[message_id] = content
         if message_id in self._missing_messages:
             # Known to be gone (deleted by a clear, a redraw or an install): no request, no log line; the
             # caller posts a fresh one as it would after a failed edit (six attempts on one cleared panel in
@@ -5255,9 +5339,20 @@ class TelegramApprovalBot:
         # (a panel) or sends a fresh card, and a later edit of it goes to its caption.
         return self._deliver_edit(message_id, seq, content)
 
+    def _message_lock(self, message_id: int):
+        """The lock that serializes the edits of one message (QF-206)."""
+        with self._edit_lock:
+            return self.__dict__.setdefault("_edit_message_locks", {}).setdefault(message_id, threading.RLock())
+
     def _deliver_edit(self, message_id: int, seq: int, content: tuple, hold_on_limit: bool = True) -> bool:
-        """One editMessageText request for `content`. A 429 holds the edits (hold_on_limit) and counts as queued;
-        on shutdown (drain) it is only logged."""
+        """One editMessageText request for `content`, one at a time per message (QF-206): two edits asked for at
+        once were both sent and Telegram applied the older last ("Older" shown after "Newer"); now an edit waits
+        for the one in flight, and one older than the edit shown by then is not sent. A 429 holds the edits
+        (hold_on_limit) and counts as queued; on shutdown (drain) it is only logged."""
+        with self._message_lock(message_id):
+            return self._deliver_edit_now(message_id, seq, content, hold_on_limit)
+
+    def _deliver_edit_now(self, message_id: int, seq: int, content: tuple, hold_on_limit: bool) -> bool:
         with self._edit_lock:
             if seq < self._edit_delivered.get(message_id, -1):
                 return True  # a newer content is already shown: this older one is not sent after it
@@ -5473,10 +5568,33 @@ class TelegramApprovalBot:
         if hasattr(self.db, "record_alert"):
             self.db.record_alert(text, message_id=msg_id, kind="transient",
                                  expires_at=(datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat())
-        timer = threading.Timer(self.NUDGE_SECONDS, lambda: self.delete_message(msg_id))
+        timers = self.__dict__.setdefault("_nudge_timers", set())
+
+        def leave() -> None:
+            with self._panel_lock:
+                if timer not in timers:   # cancelled by drain (shutdown): nothing is sent after it
+                    return
+                timers.discard(timer)
+            self.delete_message(msg_id)
+        timer = threading.Timer(self.NUDGE_SECONDS, leave)
         timer.daemon = True
+        with self._panel_lock:
+            timers.add(timer)
         timer.start()
         return True
+
+    def _cancel_timers(self) -> None:
+        """drain(): the nudges' deletion timers and the layout's timers are cancelled, so no timer of this bot reaches
+        Telegram after it (TG-G10 round 3: a nudge's 60 s timer and the layout's debounced draw fired after a test,
+        and after a shutdown). A nudge left in the chat is a transient notice: the cleanup sweep removes it."""
+        with self._panel_lock:
+            timers = list(self.__dict__.get("_nudge_timers") or ())
+            self.__dict__.get("_nudge_timers", set()).clear()
+        for timer in timers:
+            timer.cancel()
+        layout = self.__dict__.get("_layout")
+        if layout is not None:
+            layout.cancel_timers()
 
     def _is_dashboard(self, message_id) -> bool:
         stored = self.db.get_setting("telegram_dashboard_id") if hasattr(self.db, "get_setting") else None
@@ -5572,12 +5690,13 @@ class TelegramApprovalBot:
             from .telegram_state import put
             put(self.db, "timeout-notice", run_id, notice)
 
-    def _went_stale(self, run_id: str) -> bool:
-        """The review's window passed undecided: marked stale, still pending (QF-70: db.mark_review_stale); a database
-        without stale reviews records "timeout" as before. True when this call marked it."""
+    def _went_stale(self, run_id: str, revision: int | None = None) -> bool:
+        """The review's window passed undecided: marked stale, still pending (QF-70: db.mark_review_stale), only the
+        delivery `revision` that was seen expiring (QF-191); a database without stale reviews records "timeout" as
+        before. True when this call marked it."""
         mark = getattr(self.db, "mark_review_stale", None)
         if callable(mark):
-            return bool(mark(run_id))
+            return bool(mark(run_id, revision) if revision is not None else mark(run_id))
         return self.db.update_approval_decision(run_id, "timeout", decided_by="system")
 
     def cleanup_stale_approvals(self, max_age_hours: int = 26) -> int:  # past the longest review window (24 h)
@@ -5599,7 +5718,7 @@ class TelegramApprovalBot:
                 age_hours = (now - created).total_seconds() / 3600.0
                 if age_hours >= max_age_hours:
                     r_id = item["run_id"]
-                    if self._went_stale(r_id):
+                    if self._went_stale(r_id, item.get("revision")):
                         self.dismiss_approval_buttons(r_id)
                         cleaned += 1
                         try:  # one notice failing must not stop the sweep of the others
@@ -5780,7 +5899,7 @@ class TelegramApprovalBot:
             return True
         if not self.is_configured():
             return False
-        data = {"chat_id": self.chat_id, "caption": caption[:1024], "parse_mode": "HTML"}
+        data = {"chat_id": self.chat_id, "caption": caption, "parse_mode": "HTML"}   # fitted by format_payload
         if config.TELEGRAM_CARDS_V2 and hasattr(config, "TELEGRAM_TOPICS"):
             data["message_thread_id"] = config.TELEGRAM_TOPICS.get(group, config.TELEGRAM_TOPICS["studio"])
         if buttons:
@@ -5859,13 +5978,14 @@ class TelegramApprovalBot:
                 return False
             panel[3] = True
             if not self.edit_message_media(panel[1], path, caption, navigation_buttons(buttons), cache_key):
+                panel[3] = False   # nothing was drawn: the caller replaces "Working…" with what failed (QF-206)
                 raise RuntimeError("Could not update the media panel")
             self._record_kind(panel[1], media=True)
             return True
         if not self.is_configured():
             return False
         cached_id = self.db.get_cached_telegram_media(cache_key) if cache_key else None
-        data = {"chat_id": self.chat_id, "caption": caption[:1024], "parse_mode": "HTML"}
+        data = {"chat_id": self.chat_id, "caption": caption, "parse_mode": "HTML"}   # fitted by format_payload
         if config.TELEGRAM_CARDS_V2 and hasattr(config, "TELEGRAM_TOPICS"):
             data["message_thread_id"] = config.TELEGRAM_TOPICS.get(group, config.TELEGRAM_TOPICS["studio"])
         if buttons:
@@ -5936,6 +6056,7 @@ class TelegramApprovalBot:
             # Held edits go now; on the last pass nothing is held or timed after it.
             self._flush_held_edits(final=last, wait_limit=left())
             if last:
+                self._cancel_timers()
                 self._wait_for_held_sends(min(5.0, left()))  # a timer that took its edit just before the flush
                 with self._edit_lock:
                     unsent = len(self._edit_pending) + len(self._edit_sending)
@@ -5949,6 +6070,66 @@ class TelegramApprovalBot:
                 pool.shutdown(wait=False)
                 for thread in list(getattr(pool, "_threads", ())):
                     thread.join(left())
+
+    BUSY_TAP = "The bot is busy, so nothing was done. Tap it again in a moment."
+    BUSY_COMMAND = "The bot is busy, so that command was not run. Send it again in a moment."
+
+    def _slot_free(self) -> bool:
+        """Whether a navigation slot is free now (taken and given back): a tap is not acknowledged as received
+        when nothing can run it."""
+        if self._dispatch_slots.acquire(blocking=False):
+            self._dispatch_slots.release()
+            return True
+        log.warning("Telegram navigation queue is full; the tap is answered as not done")
+        return False
+
+    def _settling(self, settled, work):
+        """The work, then its admitted update recorded as done (telegram_state.settle)."""
+        from .telegram_state import settle
+
+        def run():
+            try:
+                work()
+            finally:
+                settle(self.db, *settled, "done")
+        return run
+
+    def _busy(self, cq, settled, msg=None) -> None:
+        """An admitted update that could not be queued (every slot busy): its tap is answered that nothing was done,
+        a typed command is told the same, and the inbox records it as refused, never pending (QF-178)."""
+        from .telegram_state import settle
+        settle(self.db, *settled, "refused")
+        if cq is not None:
+            self._say_refusal(cq, self.BUSY_TAP)
+        elif msg and self._authorized((msg.get("from") or {}).get("id"), (msg.get("chat") or {}).get("id")):
+            self.notify(html.escape(self.BUSY_COMMAND), record_alert=False, transient=True, group="info")
+
+    def _dispatch_tap(self, cq, settled, work) -> bool:
+        """A tap's work on the navigation pool; when every slot is busy, the tap is answered so (QF-178). True: the
+        update is settled by the work or the refusal."""
+        if self._queue_navigation(self._settling(settled, work)) is False:
+            self._busy(cq, settled)
+        return True
+
+    def _say_interrupted_taps(self) -> None:
+        """Taps an earlier process admitted and never finished (it stopped or crashed meanwhile): never replayed
+        (admission is at most once), recorded as interrupted, and said once as a Needs-you item, so a restart
+        leaves no admitted tap silently pending (QF-178)."""
+        from .telegram_state import interrupted
+        try:
+            taps = interrupted(self.db, self.bot_token.split(":")[0])
+        except Exception as e:  # noqa: BLE001 - the next process start looks again
+            log.warning("Could not check for taps left unfinished: %s", _MASKER.mask(str(e)))
+            return
+        if not taps:
+            return
+        from . import notifications as notes
+        from .control import AUDIT_NAMES
+        names = ", ".join(sorted({AUDIT_NAMES.get(t, "") for t in taps} - {""}))
+        notes.say(self.notify, f"⚠️ <b>{len(taps)} tap(s) not finished before the restart</b>\n\n"
+                  + (f"Their buttons: {html.escape(names)}. " if names else "")
+                  + "They were not run again. Check the screen they were on, and tap again if it did not happen.",
+                  group="needs", key="taps-interrupted", replace=True)
 
     def _queue_navigation(self, work):
         if not self._dispatch_slots.acquire(blocking=False):
@@ -6041,24 +6222,49 @@ class TelegramApprovalBot:
         if self._offset is not None:
             data["offset"] = self._offset
         updates = self._api("getUpdates", timeout=timeout + 10, data=data)
-        from .telegram_state import admit, decode
-        offline = self._offline_gap()  # taps queued while the bot was down: decisions and screens only
+        from .telegram_state import admit, decode, settle
+        bot_id = self.bot_token.split(":")[0]
+        if not getattr(self, "_inbox_checked", False):   # once a process: taps an earlier process never finished
+            self._inbox_checked = True
+            self._say_interrupted_taps()
+        # Taps queued while the bot was down: decisions and screens only. One outage's backlog can take several
+        # batches (Telegram hands out at most UPDATES_PER_BATCH at a time), so the policy holds until a batch comes
+        # back short: the 101st old posting tap reached ordinary dispatch when only the first batch was checked
+        # (QF-189).
+        offline = self._offline_gap() or getattr(self, "_draining", False)
+        self._draining = offline and len(updates) >= UPDATES_PER_BATCH
+        not_admitted = None   # an update whose admission failed: the batch stops there and the poll backs off
         for update in updates:
+            settled, outcome, handed = None, "done", False   # one not handed to queued work is settled below
             try:
+                try:
+                    label = str((update.get("callback_query") or {}).get("data", "")).partition(":")[0]
+                    fresh = admit(self.db, bot_id, update["update_id"],
+                                  "" if label == "ref" else label or ("message" if update.get("message") else ""))
+                except Exception as exc:  # noqa: BLE001 - not admitted: it and what follows come again (QF-178)
+                    log.error("Telegram update %s not admitted (%s); it is fetched again.", update.get("update_id"),
+                              _MASKER.mask(str(exc)))
+                    self._draining = self._draining or offline   # they come again under the same outage policy
+                    not_admitted = update.get("update_id")
+                    break   # the offset stays at this update: Telegram hands it, and the rest, out again
                 self._offset = max(self._offset or 0, update["update_id"] + 1)
-                if not admit(self.db, self.bot_token.split(":")[0], update["update_id"]):
+                if not fresh:
                     continue
-                self._offset = max(self._offset or 0, update["update_id"] + 1)
+                settled = (bot_id, update["update_id"])
                 cq = update.get("callback_query")
                 if clean:   # UI-01f: idle moments, the gap sweep's bound and the messages being read
                     self._note_update(update)
                 if cq:
                     cq["data"] = decode(self.db, cq.get("data", ""))
+                    unusable = unusable_callback(cq["data"])
+                    if unusable:   # QF-220: answered truthfully, before any lookup
+                        self._answer_callback(cq["id"], unusable)
+                        continue
                     if offline and self._stale_tap(cq["data"]):
                         # A Render, Fetch or Research tap made while the bot was down for a day must not fire
                         # when it comes back (review of 2026-10-25); a decision (first wins) or a screen still does.
                         log.info("Skipping a %s tap made while the bot was offline.", cq["data"].partition(":")[0])
-                        self._answer_callback(cq["id"], "Made while the bot was offline: tap it again if you still want it")
+                        self._answer_callback(cq["id"], OFFLINE_TAP)
                         continue
                     message = cq.get("message") or {}
                     if self._authorized(cq.get("from",{}).get("id"), message.get("chat",{}).get("id")) and message.get("message_id"):
@@ -6083,7 +6289,7 @@ class TelegramApprovalBot:
                 if clean and cq and action in PROGRESS_ACTIONS:
                     message = cq.get("message") or {}
                     if self._authorized(cq.get("from", {}).get("id"), message.get("chat", {}).get("id")):
-                        self._queue_navigation(lambda tap=cq: self._progress_tap(tap))
+                        handed = self._dispatch_tap(cq, settled, lambda tap=cq: self._progress_tap(tap))
                     else:
                         self._answer_callback(cq["id"], "Not authorized.")
                     continue
@@ -6096,12 +6302,13 @@ class TelegramApprovalBot:
                     elif review_wait:
                         self.review.tap(cq, command_handler)
                     else:
-                        self._queue_navigation(lambda tap=cq: self.review.tap(tap, command_handler))
+                        handed = self._dispatch_tap(cq, settled, lambda tap=cq: self.review.tap(tap, command_handler))
                     continue
                 if clean and cq and action in NOTE_ACTIONS:
                     message = cq.get("message") or {}
                     if self._authorized(cq.get("from", {}).get("id"), message.get("chat", {}).get("id")):
-                        self._queue_navigation(lambda tap=cq: self._notifications_tap(tap, command_handler))
+                        handed = self._dispatch_tap(cq, settled,
+                                                    lambda tap=cq: self._notifications_tap(tap, command_handler))
                     else:
                         self._answer_callback(cq["id"], "Not authorized.")
                     continue
@@ -6112,20 +6319,43 @@ class TelegramApprovalBot:
                     self._submit_update(update, command_handler)
                 elif cq and action not in ACTIONS:
                     message = cq.get("message") or {}
+                    if not self._slot_free():   # nothing can run: said so, never a silent drop (QF-178)
+                        handed = True
+                        self._busy(cq, settled)
+                        continue
                     if self._authorized(cq.get("from",{}).get("id"), message.get("chat",{}).get("id")):
                         if action == "jobcancel":  # cancelled here, at once; the Jobs screen then says so
                             cq["_cancelled"] = self.jobs.cancel(cq["data"].partition(":")[2])
                             cq["data"] = "jobs:"
                         if action not in RETIRED_ACTIONS:  # those answer with their own explanation
                             self._answer_callback(cq["id"], "Request received")
-                    self._queue_navigation(lambda item=update: self._process_update(item, command_handler))
+                    handed = True
+                    if self._queue_navigation(self._settling(settled, lambda item=update: self._process_update(
+                            item, command_handler))) is False:
+                        self._busy(cq, settled)   # taken meanwhile: "Request received" was said, so a message says it
                 elif (msg.get("text") or "").split(" ",1)[0].split("@")[0].lower() in {"/start","/dashboard","/clear","/jobs"}:
-                    self._queue_navigation(lambda item=update: self._process_update(item, command_handler))
+                    handed = True
+                    if self._queue_navigation(self._settling(settled, lambda item=update: self._process_update(
+                            item, command_handler))) is False:
+                        self._busy(None, settled, msg)
                 else:
                     self._process_update(update, command_handler)
             except Exception as exc:
+                outcome = "failed"
                 log.error("Telegram update %s interrupted: %s", update.get("update_id"), _MASKER.mask(str(exc)))
                 # Keep processing the rest of the batch; admitted actions are never replayed.
+            finally:
+                if settled is not None and not (outcome == "done" and handed):
+                    try:
+                        settle(self.db, *settled, outcome)
+                    except Exception as exc:  # noqa: BLE001 - its next process start says it was left unfinished
+                        log.warning("Telegram update %s not settled: %s", update.get("update_id"),
+                                    _MASKER.mask(str(exc)))
+        if not_admitted is not None:
+            # Raised, so the caller's poll loop waits before asking again (QF-178 review F2): returning would re-poll
+            # at once and Telegram would hand the same update straight back, again and again.
+            raise TelegramAdmissionFailed(f"Telegram update {not_admitted} was not admitted; it is fetched again "
+                                          "after a wait")
 
     def _process_update(self, update, command_handler):
         sent = (update.get('message') or {}).get('date')
@@ -6169,7 +6399,8 @@ class TelegramApprovalBot:
             if action == 'ccov' and target:
                 # From a review card: the cover studio opens in the one panel, never over the review card.
                 self._answer_callback(cq['id'], 'Opening covers')
-                self._run_command(command_handler, 'covers', target, self._typed_panel())
+                self._run_command(command_handler, 'covers', target, self._typed_panel(),
+                                  retry=('Covers', f'ccov:{target}'))
                 return
             if action in RETIRED_ACTIONS:
                 # Buttons on cards sent by earlier releases: answer explicitly, never run old behaviour.
@@ -6225,18 +6456,28 @@ class TelegramApprovalBot:
             elif action == 'cov':
                 msg = cq.get('message') or {}
                 msg_id = msg.get('message_id')
+                rows = (msg.get('reply_markup') or {}).get('inline_keyboard') or []
+                back = next((b for row in rows for b in row if b.get('callback_data') in ('close:', 'cdash:')), None)
                 if msg_id and ':' in target:
                     r_name, var_letter = target.split(':', 1)
-                    rows = (msg.get('reply_markup') or {}).get('inline_keyboard') or []
-                    back = next((b for row in rows for b in row if b.get('callback_data') in ('close:', 'cdash:')), None)
                     if self.flip_cover(msg_id, r_name, var_letter, back):
                         self._answer_callback(cq['id'], f'Flipped to Variant {var_letter.upper()}')
                         return
                 if command_handler is not None:
                     reply = command_handler(action, target)
-                    self._answer_callback(cq['id'], 'Cover Selected')
-                    if msg_id:
-                        self.edit_message_any(msg_id, reply, is_media=bool(msg.get('photo')))
+                    run = self.db.resolve_run(target.partition(':')[0]) if target else ''
+                    open_ = ((self.db.get_run(run) or {}).get('status') == 'pending_approval'
+                             and (self.db.get_approval(run) or {}).get('decision') == 'pending')
+                    if open_:
+                        # QF-206: the flip was refused while the review waits: the studio stays as drawn, with its
+                        # Lock and its way back (its reply used to replace them, while telling the operator to Lock).
+                        self._answer_callback(cq['id'], f"Couldn't show Variant {target.rpartition(':')[2].upper()}."
+                                                        " Tap it again, or Lock the one shown.")
+                    else:
+                        self._answer_callback(cq['id'], 'Cover not changed')
+                        if msg_id:
+                            self.edit_message_any(msg_id, reply, is_media=bool(msg.get('photo')),
+                                                  buttons=[[back or DONE_BUTTON]])
             elif action == 'covlock':
                 msg = cq.get('message') or {}
                 msg_id = msg.get('message_id')
@@ -6955,7 +7196,10 @@ class TelegramApprovalBot:
                 self._workers = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="tg-command")
             return self._workers
 
-    def _run_command(self, command_handler: Callable[[str, str], str], command: str, args: str, target=None) -> None:
+    def _run_command(self, command_handler: Callable[[str, str], str], command: str, args: str, target=None,
+                     retry: tuple | None = None) -> None:
+        """Runs a command in the panel `target` (or as a notice). `retry` (label, callback): a screen that failed in
+        the panel says "Could not open <label>. Try again." with Try again, never leaving "Working…" (QF-206)."""
         if command in {"fetchimages", "mfetch", "filmfind"}:
             if command == "fetchimages":   # typed or tapped, one topic is one job (TG-G4 review S2-2)
                 from .telegram_images import canonical_ref
@@ -6973,6 +7217,9 @@ class TelegramApprovalBot:
         except Exception as e:
             log.warning("Command /%s failed: %s", command, _MASKER.mask(str(e)))
             reply = f"⚠️ /{html.escape(command)} failed: {html.escape(str(e)[:300])}"
+            if target and retry:
+                reply = (f"⚠️ Could not open {html.escape(retry[0])}. Try again.",
+                         [[{"text": "Try again", "callback_data": retry[1]}]])
         finally:
             if token is not None:
                 _PANEL.reset(token)
@@ -7058,9 +7305,19 @@ class TelegramApprovalBot:
             pass
         reminder: List[Any] = []  # the reminder's message, removed once the review is decided
         delivered: Optional[str] = None  # when the card was last sent: a resend restarts the window
+        observed: int | None = None   # the delivery (approvals.revision) this wait follows: only it can expire
         try:
-            while time.monotonic() < deadline:
+            while True:
+                if time.monotonic() >= deadline:
+                    # A resend that landed during the last sleep is followed, never expired (QF-191: an old wait
+                    # expired a resent card with 23 hours left); its window starts in the branch below.
+                    latest = self.db.get_approval(run_id) or {}
+                    if (delivered is None or latest.get("created_at") == delivered
+                            or latest.get("decision") != "pending"):
+                        break
                 self.cleanup_transient_messages()
+                if not reminded and time.monotonic() - started >= reminder_after and self._delivery_failed(run_id):
+                    reminded = True   # no card in the chat to be reminded of (F4); the loop ends below
                 if not reminded and time.monotonic() - started >= reminder_after and clean_chat():
                     reminded = True   # the clean chat (UI-01e): the reviews item rings once more, no message
                     self.review.remind(run_id, time.time() + deadline - time.monotonic())
@@ -7087,6 +7344,8 @@ class TelegramApprovalBot:
                             self._delete_soon(old)
                         reminder.clear()
                     delivered = approval.get("created_at")
+                if approval:
+                    observed = approval.get("revision")
                 if approval and approval.get("expires_at") and approval.get("decided_by") == "undone":
                     # A V2 Undo gives the review back its time (db.undo_review_decision, at most the review window):
                     # the wait follows. Only then: a delivery (record_approval) sets a 24 h placeholder that the wait
@@ -7098,6 +7357,11 @@ class TelegramApprovalBot:
                 if approval and (approval["decision"] in DECISIONS or approval["decision"] == "timeout"):
                     log.info("Decision for %s: %s (by %s)", run_id, approval["decision"], approval.get("decided_by"))
                     return approval["decision"]
+                if approval and self.review_undelivered(run_id, approval):
+                    # No card in the chat: nothing to remind about, nothing to time out. The "Review not delivered"
+                    # item with Resend stands; a Resend that delivers starts a new wait (lander F4).
+                    log.warning("The review of %s was not delivered; not waiting on it.", run_id)
+                    return UNDELIVERED
                 if hand_off_at is not None and time.time() >= hand_off_at:
                     log.info("The wait on %s's review goes to the daemon before the daily run.", run_id)
                     return HANDED_OFF
@@ -7115,7 +7379,8 @@ class TelegramApprovalBot:
                     log.warning("Telegram polling error (will retry): %s", e)
                     time.sleep(poll_interval)
 
-            if self._went_stale(run_id):
+            self.__dict__.setdefault("waited_revision", {})[run_id] = observed   # its caller settles only this one
+            if self._went_stale(run_id, observed):
                 log.warning("No decision for %s within %ss; the review stays pending, marked stale.", run_id, timeout_seconds)
                 self.dismiss_approval_buttons(run_id)
                 self.timeout_notice(run_id)

@@ -266,7 +266,8 @@ def test_the_gap_sweep_deletes_everything_that_is_not_a_panel(db, tmp_path, monk
     panels = slots(db, bot)
     orphan = chat("sendMessage", data={"chat_id": "100", "text": "a crashed CLI's card"})["message_id"]
     reading = orphan + 1
-    bot._note_update({"update_id": 1, "message": {"message_id": reading, "text": "typing…", "from": {"id": 7}}})
+    bot._note_update({"update_id": 1, "message": {"message_id": reading, "text": "typing…", "from": {"id": 7},
+                                                  "chat": {"id": 100}}})
     removed = bot.layout.repost.sweep(force=True)
     bulk = [d for m, d in chat.calls if m == "deleteMessages"]
     assert removed >= 1 and orphan in chat.deleted
@@ -548,8 +549,8 @@ def test_the_hourly_sweep_never_deletes_a_wizard_in_use(db, tmp_path, monkeypatc
                                                        "date": int(time.time()), "text": f"/photos {topic} upload"}},
                         lambda a, b: "ok")
     wizard = bot.image_wizard().load(100, 7)["message_id"]
-    from src.layout_repost import seen
-    seen(db, 950)
+    from src.layout_repost import chat_scope, seen
+    seen(db, 950, chat_scope(bot))
     bot.layout.repost.sweep(force=True)
     assert wizard not in chat.deleted and wizard == int(db.get_setting("telegram_dashboard_id"))
 

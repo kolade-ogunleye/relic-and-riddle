@@ -1759,8 +1759,13 @@ class PipelineCoordinator:
             video = review_video(run, on_encode=review_video_notice(self.telegram_bot, self.db, run_id))
             # QF-126: the card shows, and Approve posts, the copy with its credits
             run = PipelineCoordinator._recredited(self, run)
-            self.telegram_bot.send_approval_request(video, Path(run["thumbnail_cover_path"] or run_dir / "thumbnail_cover.jpg"),
-                                                    run["script_payload"], run_id)
+            sent = self.telegram_bot.send_approval_request(
+                video, Path(run["thumbnail_cover_path"] or run_dir / "thumbnail_cover.jpg"), run["script_payload"], run_id)
+            if sent is None and _undelivered(self.telegram_bot, run_id):
+                # No card reached the chat: no wait, no reminder, no later "timed out" (lander F4). The delivery's
+                # "Review not delivered" item, with Resend, is what stands.
+                return {"run_id": run_id, "decision": "pending", "status": "pending_approval", "undelivered": True,
+                        "topic_id": run["topic_id"]}
         decision, acted = self._decide_review(run_id, lambda d: self._after_approval(run_id, dry_run=dry_run)
                                               if d == "approved" else self._settle_decision(run_id, run["topic_id"], d))
         if decision is None or decision == HANDED_OFF:  # another wait owns (or takes on) this review
@@ -1969,10 +1974,15 @@ class PipelineCoordinator:
         a second time after the wait's own "no decision" notice (2026-10-23 audit).
         A timeout is no decision (QF-70): the review stays pending and stale, its render kept for Resend and its topic
         queued (db.mark_review_stale, done by the wait); it had failed the run and the topic."""
+        if decision == "undelivered":   # no card reached the chat: its "Review not delivered" item stands (F4)
+            log.info("Not publishing %s: its review was not delivered; Resend delivers it.", run_id)
+            return
         if decision == "timeout":
             mark = getattr(self.db, "mark_review_stale", None)
+            # Only the delivery the wait saw expire (QF-191): a card resent since keeps its own window
+            waited = (getattr(getattr(self, "telegram_bot", None), "waited_revision", None) or {}).get(run_id)
             if callable(mark):
-                mark(run_id)
+                mark(run_id, waited) if waited is not None else mark(run_id)
             log.info("Not publishing %s: no decision within its window; the review stays pending.", run_id)
             return
         outcomes = {
@@ -4420,7 +4430,9 @@ class PipelineCoordinator:
             if decision is None:  # a wait elsewhere holds this review and acts on the Approve: not twice
                 return {**result, "decision": "pending", "status": "pending_approval"}
         else:
-            self.telegram_bot.send_approval_request(review_mp4, thumb_916, payload, run_id)
+            sent = self.telegram_bot.send_approval_request(review_mp4, thumb_916, payload, run_id)
+            if sent is None and _undelivered(self.telegram_bot, run_id):   # no card in the chat: no wait (lander F4)
+                return {**result, "decision": "pending", "status": "pending_approval", "undelivered": True}
             decision, acted = self._decide_review(run_id, act)
             if decision is None:  # another wait owns this review (it acts on the decision): nothing to do here
                 return {**result, "decision": "pending", "status": "pending_approval"}
@@ -6354,6 +6366,12 @@ def proposal_notice(bot, db, proposal: dict[str, Any]) -> None:
 POLL_BACKOFF_SECONDS, POLL_BACKOFF_MAX = 10, 120
 
 
+def _undelivered(bot, run_id: str) -> bool:
+    """The review of `run_id` was not delivered (a configured bot said so with its "Review not delivered" item)."""
+    check = getattr(bot, "review_undelivered", None)
+    return bool(callable(check) and bot.is_configured() and check(run_id))
+
+
 def poll_loop(bot, handler) -> None:
     """Polls Telegram until interrupted. A transport failure (a timeout, a 5xx, a dropped connection) is
     routine on a long poll: one line and a growing wait, not a traceback (hundreds of them buried the real
@@ -7531,6 +7549,16 @@ def main(argv=None) -> int:
             print(f"{t['id']}: {len(sheet['facts'])} facts ({sum(f['disputed'] for f in sheet['facts'])} disputed), "
                   f"{len(sheet['dropped'])} dropped")
         return 0
+
+    if args.command in ("bot", "daemon"):
+        # Both manual entry points run as this environment's own bot, checked before any Telegram request (QF-190;
+        # the managed launchers check it too: scripts/windows_runtime.ps1, src/service_runtime.py).
+        from src.bot_identity import identity_problem
+        refused = identity_problem(config.TELEGRAM_BOT_TOKEN, config.RELIC_ENVIRONMENT)
+        if refused:
+            log.error(refused)
+            print(refused, file=sys.stderr)
+            return 2
 
     if args.command == "bot":
         db = PipelineDatabase()

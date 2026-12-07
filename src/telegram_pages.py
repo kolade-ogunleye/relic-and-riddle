@@ -1,44 +1,127 @@
-"""Persistent pages for long text panels; evidence is never silently truncated."""
+"""Persistent pages for long text panels; evidence is never silently truncated.
+
+Telegram counts a message's 4,096 (a caption's 1,024) characters after its HTML is parsed: tags cost nothing, an
+entity (&amp;) is one character, and the count is in UTF-16 units. Every budget here is that displayed length, and
+a text is only ever cut between tokens, with the tags open at the cut closed there and opened again on the next
+page, so a link, a bold run or a quote survives a page break (QF-216: six receipt links of 559 displayed units but
+7,185 raw characters became "Page 1 of 1" and six inert names)."""
 import hashlib
 import html
-from html.parser import HTMLParser
+import re
 
 from .telegram_state import get, put
 
-
-class Plain(HTMLParser):
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.parts = []
-
-    def handle_data(self, data):
-        self.parts.append(data)
-
-    def handle_starttag(self, tag, attrs):
-        if tag == "br":
-            self.parts.append("\n")
+_TOKEN = re.compile(r"(<[^>]*>|&#?[a-zA-Z0-9]+;)")
+_BREAK = re.compile(r"<br\s*/?>", re.I)
 
 
-PAGE_ABOVE = 4000  # UTF-16 units of the HTML; Telegram's 4,096 counts the text after its tags are parsed
+def _units(text):
+    """Displayed UTF-16 units of a piece of plain (already unescaped) text."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _tokens(text):
+    """(kind, token, displayed units): "open" (with its tag name), "close", "void" or "text" (one character, or
+    one entity) in document order."""
+    for token in _TOKEN.split(_BREAK.sub("\n", str(text or ""))):
+        if not token:
+            continue
+        if token.startswith("<") and token.endswith(">"):
+            inner = token[1:-1].strip()
+            name = (inner.lstrip("/").split() or [""])[0].rstrip("/").lower()
+            kind = "close" if inner.startswith("/") else "void" if inner.endswith("/") or not name else "open"
+            yield kind, token, name, 0
+        elif token.startswith("&") and token.endswith(";"):
+            yield "text", token, "", _units(html.unescape(token))
+        else:
+            for char in token:
+                yield "text", char, "", _units(char)
+
+
+def shown_len(text):
+    """A text's length as Telegram counts it (after its entities are parsed, in UTF-16 units)."""
+    return sum(units for _, _, _, units in _tokens(text))
+
+
+def _close(stack):
+    return "".join(f"</{name}>" for name, _ in reversed(stack))
+
+
+def _reopen(stack):
+    return "".join(token for _, token in stack)
+
+
+def split(text, room):
+    """`text` (HTML) in pages of at most `room` displayed units each, nothing lost: each page cut at its last line
+    break past half the page, else its last space, else where the page is full; the tags open at a cut are closed
+    on that page and opened again on the next."""
+    room = max(1, int(room))
+    pages, out, stack, cost = [], [], [], 0
+    line = space = None   # (index in out, open tags there, cost there) of the last break of each kind
+    for kind, token, name, units in _tokens(text):
+        if kind == "open":
+            stack.append((name, token))
+        elif kind == "close":
+            for k in range(len(stack) - 1, -1, -1):
+                if stack[k][0] == name:
+                    del stack[k:]
+                    break
+        if kind == "text" and cost and cost + units > room:
+            at = line if line and line[2] * 2 >= room else space or line
+            if at is None:
+                at = (len(out), list(stack), cost)
+            index, open_then, cost_then = at
+            pages.append("".join(out[:index]).rstrip(" \n") + _close(open_then))
+            rest = out[index:]
+            while rest and rest[0] in (" ", "\n"):
+                rest.pop(0)
+                cost_then += 1
+            out, cost = [_reopen(open_then)] + rest, cost - cost_then
+            line = space = None
+        out.append(token)
+        cost += units
+        if kind == "text" and token in ("\n", " "):
+            mark = (len(out), list(stack), cost)
+            if token == "\n":
+                line = mark
+            else:
+                space = mark
+    last = "".join(out)
+    if last.strip() or not pages:
+        pages.append(last)
+    return pages
+
+
+def truncate(text, room):
+    """`text` (HTML) cut to at most `room` displayed units, with an ellipsis where it was cut and its open tags
+    closed; a text that fits is returned as it is."""
+    text = str(text or "")
+    if shown_len(text) <= room:
+        return text
+    out, stack, cost = [], [], 0
+    for kind, token, name, units in _tokens(text):
+        if kind == "text" and cost + units > room - 1:
+            break
+        if kind == "open":
+            stack.append((name, token))
+        elif kind == "close":
+            for k in range(len(stack) - 1, -1, -1):
+                if stack[k][0] == name:
+                    del stack[k:]
+                    break
+        out.append(token)
+        cost += units
+    return "".join(out) + "…" + _close(stack)
+
+
+PAGE_ABOVE = 4000  # displayed UTF-16 units; Telegram's 4,096 counts the text after its tags are parsed
+PAGE_ROOM = 3100   # displayed units a page holds under its "Page n of m" line
 
 
 def panel(db, text, buttons):
-    if len(text.encode("utf-16-le")) // 2 <= PAGE_ABOVE:
+    if shown_len(text) <= PAGE_ABOVE:
         return text, buttons
-    parser = Plain()
-    parser.feed(text)
-    plain = "".join(parser.parts)
-    pages, current, cost = [], [], 0
-    for char in plain:
-        escaped = html.escape(char)
-        size = max(len(escaped), len(char.encode("utf-16-le")) // 2)
-        if cost + size > 3100:
-            pages.append("".join(current))
-            current, cost = [], 0
-        current.append(escaped)
-        cost += size
-    if current:
-        pages.append("".join(current))
+    pages = split(text, PAGE_ROOM)
     key = hashlib.sha256((text + repr(buttons)).encode()).hexdigest()[:32]
     put(db, "pages", key, {"pages": pages, "buttons": buttons})
     return render(db, key, 0)

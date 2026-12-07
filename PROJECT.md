@@ -69,6 +69,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/backup_crypto.py` | Streaming authenticated backup encryption |
 | `src/backup_health.py` | Recovery freshness as the pipeline sees it: the backup worker's redacted status receipt, never its spool or keys. |
 | `src/backup_runtime.py` | Durable backup jobs: staging is local, cloud completion requires read-back proof. |
+| `src/bot_identity.py` | The numeric Telegram bot each environment runs as; the manual bot and daemon entry points refuse another. |
 | `src/backup_snapshot.py` | Portable, encrypted application snapshots and isolated, authenticated restores. |
 | `src/bait_check.py` | Engagement bait and clickbait in the copy we post: one detector for every text, safe removal, the rest to the copy edit (release, 2026-12-05). |
 | `src/band_edge.py` | The one band / plate edge (design-freeze cycle 0 round 7, panel F8 and F17). |

@@ -9,10 +9,35 @@ sys.path.insert(0, str(ROOT))
 
 from src import audio_engine  # noqa: E402
 from src.db import PipelineDatabase  # noqa: E402
-from tests import tracked_writes
+from tests import telegram_guard, tracked_writes
 
 # QF-111: no code a test runs may write a path the release owns (tests/tracked_writes.py); installed before any test.
 _TRACKED_GUARD = tracked_writes.install()
+# TG-G10 review F2: no code a test runs, nor a thread it leaves, may reach api.telegram.org (tests/telegram_guard.py)
+telegram_guard.install()
+# Test files whose leftover requests are only reported (warn-and-record), not failed: owned outside the change that
+# added the guard, listed for their owners until their bots' threads stop with their tests. Empty: TG-G10 round 3
+# made drain cancel the nudge and layout timers that the UI-01 files' bots left running.
+TELEGRAM_GUARD_WARN_ONLY: frozenset[str] = frozenset()
+
+
+@pytest.fixture(autouse=True)
+def no_real_telegram(request):
+    """Fails the test whose code (or a thread it started) tried to reach the real Telegram Bot API."""
+    nodeid = request.node.nodeid
+    left = telegram_guard.unreported_late()   # a thread an earlier test left running, caught between tests
+    telegram_guard.begin(nodeid)
+    blamed = [r for r in left if str(r["test"]).partition("::")[0] not in TELEGRAM_GUARD_WARN_ONLY]
+    if blamed:
+        pytest.fail("A thread left running by an earlier test tried the real Telegram Bot API after it ended: "
+                    + "; ".join(f"{r['test']}: {r['url']} from {r['thread']}" for r in blamed), pytrace=False)
+    yield
+    telegram_guard.end()
+    tried = telegram_guard.made_by(nodeid)
+    probe = request.node.get_closest_marker("network_block_probe") is not None   # a proof of the block (guard doc)
+    if tried and not probe and nodeid.partition("::")[0] not in TELEGRAM_GUARD_WARN_ONLY:
+        pytest.fail("Real Telegram Bot API requests were tried (and refused): "
+                    + "; ".join(f"{r['url']} from {r['thread']}" for r in tried), pytrace=False)
 
 CURATED = ROOT / "data" / "scripts" / "derinkuyu_underground_city.json"
 
@@ -367,6 +392,14 @@ def pytest_sessionstart(session):
 def pytest_sessionfinish(session, exitstatus):
     """QF-111: a child process a test started (a script) is outside the audit hook: the checkout's tracked and
     not-ignored files must be as the session found them, or the run fails with the files named."""
+    late = [r for r in telegram_guard.records if r["running"] != r["test"]]
+    if late:
+        # A thread a test left running reached for the Bot API after that test ended (TG-G10 review F2)
+        sys.stderr.write("\nTG-G10 F2: real Telegram Bot API requests tried after their test ended:\n"
+                         + "".join(f"  {r['test']}: {r['url']} from {r['thread']} (during {r['running']})\n"
+                                   for r in late))
+        if any(str(r["test"]).partition("::")[0] not in TELEGRAM_GUARD_WARN_ONLY for r in late):
+            session.exitstatus = pytest.ExitCode.TESTS_FAILED
     if hasattr(session.config, "workerinput") or not hasattr(session.config, "_tracked_tree_before"):
         return
     changed = tracked_writes.changed_since(session.config._tracked_tree_before, tracked_writes.tree_state())
@@ -392,6 +425,8 @@ def pytest_configure(config):
                             "figure, as in production (freeze c7 M4)")
     config.addinivalue_line("markers", "caption_fit_checked: the writer's loop runs the caption-fit check "
                             "(script_engine.caption_fit_problems), as in production (FX-TYPE2 S1)")
+    config.addinivalue_line("markers", "network_block_probe: the test proves the network block; its refused Telegram "
+                            "request does not fail it (tests/telegram_guard.py)")
     config.addinivalue_line("markers", "real_unesco: the test reads the real downloaded UNESCO site list (read only)")
     config.addinivalue_line("markers", "cycle7_captions: the test pins the cycle 1-7 caption builder (cycle7_captions)")
     config.addinivalue_line("markers", "cycle6_masthead: the test pins the cycle-6 per-post wordmark chooser")

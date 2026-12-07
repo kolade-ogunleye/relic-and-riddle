@@ -164,6 +164,7 @@ class Layout:
         self._reaped = 0.0                 # when the reaper last ran
         self.clock = time.time
         self.timer = threading.Timer        # replaceable in tests
+        self._timers: set = set()           # the timers started (debounced draw, alerts' deletion): drain cancels them
 
     # ---------------------------------------------------------- lease
     def is_renderer(self) -> bool:
@@ -292,9 +293,19 @@ class Layout:
         if wait <= 0:
             self._kick_now()
         elif self._later is None:
-            self._later = self.timer(wait + 0.05, self._kick_now)
+            self._later = self.timer(wait + 0.05, self._kick_later)
             self._later.daemon = True
             self._later.start()
+            self._timers.add(self._later)
+
+    def _kick_later(self) -> None:
+        """The debounced draw's timer: nothing once cancel_timers ran (a drain), as a cancelled timer that had
+        already started its callback; the next tick draws it then."""
+        timer = self._later
+        if timer is None:
+            return
+        self._timers.discard(timer)
+        self._kick_now()
 
     def _kick_now(self) -> None:
         self._later = None
@@ -500,7 +511,19 @@ class Layout:
             timer = self.timer(float(config.PUSH_ALERT_SECONDS) + 0.2, self._delete_alerts_later)
             timer.daemon = True
             timer.start()
+            # the finished ones are dropped as a new one is kept (one alert a minute at most: a short set)
+            self._timers = {t for t in self._timers if getattr(t, "is_alive", lambda: True)()} | {timer}
         return mid
+
+    def cancel_timers(self) -> None:
+        """The bot's drain (shutdown): the debounced draw and the alerts' deletion timers are cancelled; what they
+        would have done is done by the next tick (an alert left in the chat is deleted when its time is due)."""
+        timers, self._later = list(self._timers), None
+        self._timers.clear()
+        for timer in timers:
+            cancel = getattr(timer, "cancel", None)
+            if cancel:
+                cancel()
 
     def _delete_alerts_later(self) -> None:
         try:
@@ -508,6 +531,13 @@ class Layout:
                 self.delete_due_alerts(self.clock())
         except Exception as e:  # noqa: BLE001 - the next tick deletes it
             log.debug("Alert deletion deferred: %s", e)
+
+    def keep_until(self, message_id: int, until: float) -> None:
+        """A short-lived message of the bot's own (Edit text's full caption, QF-175): kept from the gap sweep and
+        deleted at `until` by the tick, as a push alert is."""
+        with self._lock:
+            due = self._due_alerts() + [{"id": int(message_id), "until": float(until)}]
+            self.db.set_setting(ALERTS_KEY, json.dumps(due))
 
     def _due_alerts(self) -> list[dict[str, Any]]:
         try:

@@ -6498,10 +6498,16 @@ def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str 
         before = {key: db.get_setting(key) for key in ("produce_remaining", BATCH_STARTED_KEY)}
         db.set_setting("produce_remaining", str(n - 1))   # set before the launch: a run that ends at once still sees it
         db.set_setting(BATCH_STARTED_KEY, datetime.now(UTC).isoformat())
-        started = launch()
+        try:
+            started = launch()
+        except BaseException:
+            started = None
+            raise
+        finally:
+            if started is None or "already in progress" in str(started) or getattr(started, "done", True) is False:
+                for key, value in before.items():   # refused (or raised): the settings as they were, never zeroed
+                    db.set_setting(key, value if value is not None else "")
         if "already in progress" in str(started) or getattr(started, "done", True) is False:
-            for key, value in before.items():   # refused after all: the settings are as they were, never zeroed
-                db.set_setting(key, value if value is not None else "")
             return started
         return (f"🎬 Producing {n} episode(s) back to back: each comes to you for review, the next starts after "
                 f"your decision. {started}")
@@ -7486,6 +7492,13 @@ def main(argv=None) -> int:
                         bot.notify(f"💥 <b>The run's worker process ended without finishing</b> (exit {rc}"
                                    + (f" / 0x{rc & 0xFFFFFFFF:08X}" if isinstance(rc, int) and rc else "")
                                    + "). Nothing was posted; the run was cleared and its topic is back in the queue.", group="needs")
+                    # The Render that started this worker is no longer "starting" (QF-173 F5): only one worker runs
+                    # at a time, so the record is this worker's or older
+                    try:
+                        from src.control import end_run_starting
+                        end_run_starting(db, started_before=time.time())
+                    except Exception as e:  # noqa: BLE001 - the 15-minute expiry is the backstop
+                        log.warning("Could not end the run's starting record: %s", e)
                     # A batch (/produce N): the next episode starts once this worker has ended cleanly, which
                     # is after your decision on its review; a crash ends the batch.
                     try:
@@ -7704,6 +7717,7 @@ def main(argv=None) -> int:
                            transient=True, ttl_minutes=23 * 60 + 50, group="runs", key="paused-skip")
                 return
             acquired = run_lock.acquire(blocking=False)
+            run_started = time.time()   # a "starting" record written before this is this run's (or older): F5
             batch_starting.clear()   # a batch's first episode is now running or queued behind the lock (QF-174)
             if not acquired:
                 if manual:   # QF-70: queued behind the run in progress, started when it ends (never dropped)
@@ -7778,6 +7792,11 @@ def main(argv=None) -> int:
             except BaseException as e:  # keep the daemon alive; the run is already recorded and alerted
                 log.exception("Run failed: %s", e)
             finally:
+                try:   # the Render that scheduled this run is no longer "starting", however it ended (QF-173 F5)
+                    from src.control import end_run_starting
+                    end_run_starting(coordinator.db, started_before=run_started)
+                except Exception as e:  # noqa: BLE001 - the 15-minute expiry is the backstop
+                    log.warning("Could not end the run's starting record: %s", e)
                 run_lock.release()
                 drain_manual_queue()   # QF-70: the next manual run waiting behind this one starts now
                 try:
@@ -7794,7 +7813,11 @@ def main(argv=None) -> int:
                 # Set before the run is scheduled (the scheduler may start it at once, and its clear must come after
                 # this set: else the flag stayed set with nothing running); cleared again when the launch is refused
                 batch_starting.set()
-                started = trigger_run()
+                try:
+                    started = trigger_run()
+                except BaseException:   # a scheduler that is shutting down, say: nothing was scheduled
+                    batch_starting.clear()
+                    raise
                 if "already in progress" in started:
                     batch_starting.clear()
                 return started

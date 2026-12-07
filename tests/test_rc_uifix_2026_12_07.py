@@ -230,3 +230,35 @@ def test_d03_status_and_the_dashboard_count_a_timed_out_review_the_same_way(db, 
     assert "• Waiting for your review: 2" in status
     named = {run: html.escape(db.run_label(run)) for run in ("run_waits", "run_lapsed")}
     assert f"◦ {named['run_waits']}\n" in status and f"◦ {named['run_lapsed']} · timed out" in status
+
+
+# ------------------------------------------------------------------------------------------------ D-05
+def test_d05_preparing_the_review_video_closes_once_the_card_is_delivered(db, tmp_path, monkeypatch):
+    """Seen: "Preparing the review video of … the review card follows" stayed in Info after the card arrived. A
+    resend whose review video is made again says it while it is made, and the delivery closes it."""
+    from src import notifications, telegram_state
+    from src.telegram_bot import send_prepared_review
+    bot, fake = make_bot(db, monkeypatch)
+    root, payload = a_review(db, tmp_path, monkeypatch, "run_reencode")
+    deliver(bot, db, root, payload, "run_reencode")
+    assert db.mark_review_stale("run_reencode")
+    key = db.run_key("run_reencode")
+    preparing = []
+
+    def remade(run, on_encode=None):                                       # the proxy is made again (ffmpeg)
+        on_encode()
+        preparing.extend(i["title"] for i in notifications.open_items(db) if "Preparing the review video" in
+                         notifications.plain(i["title"] + " " + i["body"]))
+        return root / "master.mp4"
+    monkeypatch.setattr(telegram_state, "review_video", remade)
+
+    def handler(command, args):                                             # the resend's delivery
+        run_id = db.resolve_run(args)
+        send_prepared_review(bot, db, db.get_run(run_id), root / "thumbnail_cover.jpg", payload)
+        return "Sending it for review again…"
+    press(bot, f"resend:{key}", bot.review.message(), handler, 50)
+    assert preparing                                                        # said while it was made
+    assert db.get_approval("run_reencode")["decision"] == "pending" and not db.review_stale("run_reencode")
+    still = [i for i in notifications.open_items(db)
+             if "Preparing the review video" in notifications.plain(i["title"] + " " + i["body"])]
+    assert still == []                                                      # the card is here: the item is done

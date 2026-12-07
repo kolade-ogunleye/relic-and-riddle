@@ -328,13 +328,30 @@ PAIR_JOURNAL = "review-pair-journal"   # telegram_state: a V2 pair being sent, i
 PAIR_JOURNAL_SECONDS = 300             # a journal older than this (of any process) was interrupted
 
 
+REVIEW_VIDEO_KEY = "review-video:"   # the info item a review's video being made again is said by (D-05)
+
+
 def review_video_notice(bot, db, run_id: str) -> Callable[[], None]:
     """What a review being sent says while its review video is made again (TG G1 F6)."""
+    from . import notifications
+
     def notice() -> None:
         label = html.escape(db.run_label(run_id))
-        bot.notify(f"🎞 Preparing the review video of {label}; the review card follows. The bot stays usable "
-                   "meanwhile.", record_alert=False, transient=True, group="reviews")
+        # Keyed to the run (D-05): the delivery closes it (review_delivered), as the card it promises arrives
+        notifications.say(bot.notify, f"🎞 Preparing the review video of {label}; the review card follows. The bot "
+                          "stays usable meanwhile.", record_alert=False, transient=True, group="reviews",
+                          key=REVIEW_VIDEO_KEY + run_id, run=run_id, replace=True)
     return notice
+
+
+def review_video_done(db, run_id: str) -> None:
+    """The review video step of a review being sent is over (delivered, or said as failed with Resend): its
+    "Preparing the review video" item closes (D-05: it stayed in Info after the card arrived)."""
+    from . import notifications
+    try:
+        notifications.close_key(db, REVIEW_VIDEO_KEY + run_id, notifications.RESOLVED)
+    except Exception as e:  # noqa: BLE001 - a stale info item never breaks a delivery
+        log.debug("Could not close the review video item of %s: %s", run_id, e)
 
 
 def send_prepared_review(bot, db, run: dict[str, Any], cover: Path, payload: dict[str, Any]) -> None:
@@ -353,6 +370,8 @@ def send_prepared_review(bot, db, run: dict[str, Any], cover: Path, payload: dic
         notifications.say(bot.notify, f"⚠️ Couldn't send the review of {html.escape(db.run_label(run_id))}: "
                           f"{html.escape(str(e)[:400], quote=False)}",
                           buttons=resend, group="needs", key=f"review-lost:{run_id}", run=run_id, actions=resend)
+    finally:
+        review_video_done(db, run_id)
 
 
 def _journal_pair(db, run_id: str, revision: int, mids: list[int] | None) -> None:
@@ -2902,6 +2921,7 @@ class TelegramApprovalBot:
         from . import notifications as notes
         for key in (f"undelivered:{run_id}", f"review-lost:{run_id}"):
             notes.close_key(self.db, key, notes.RESOLVED)
+        review_video_done(self.db, run_id)   # D-05: the card "Preparing the review video" promised is here
 
     def _review_undelivered(self, run_id, reason, *, revision=None) -> None:
         from . import notifications as notes

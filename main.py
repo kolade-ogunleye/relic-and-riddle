@@ -1858,17 +1858,21 @@ class PipelineCoordinator:
             self.db.record_approval(run_id, run["topic_id"])
         self.db.update_run(run_id, "pending_approval")
         if resend:
-            from src.telegram_bot import review_video_notice
+            from src.telegram_bot import review_video_done, review_video_notice
             from src.telegram_state import review_video
             run_dir = Path(run["master_video_path"]).parent
-            # The proxy only when it is proven to be of this master, else made again first: this runs in the review
-            # wait's own thread (follow_review), never the bot's; the operator is told while it is made, and a video
-            # that cannot be delivered raises ReviewVideoUnavailable, said with Resend (TG G1 F6)
-            video = review_video(run, on_encode=review_video_notice(self.telegram_bot, self.db, run_id))
-            # QF-126: the card shows, and Approve posts, the copy with its credits
-            run = PipelineCoordinator._recredited(self, run)
-            sent = self.telegram_bot.send_approval_request(
-                video, Path(run["thumbnail_cover_path"] or run_dir / "thumbnail_cover.jpg"), run["script_payload"], run_id)
+            try:
+                # The proxy only when it is proven to be of this master, else made again first: this runs in the
+                # review wait's own thread (follow_review), never the bot's; the operator is told while it is made,
+                # and a video that cannot be delivered raises ReviewVideoUnavailable, said with Resend (TG G1 F6)
+                video = review_video(run, on_encode=review_video_notice(self.telegram_bot, self.db, run_id))
+                # QF-126: the card shows, and Approve posts, the copy with its credits
+                run = PipelineCoordinator._recredited(self, run)
+                sent = self.telegram_bot.send_approval_request(
+                    video, Path(run["thumbnail_cover_path"] or run_dir / "thumbnail_cover.jpg"), run["script_payload"],
+                    run_id)
+            finally:   # D-05: delivered or failed, "Preparing the review video" is over
+                review_video_done(self.db, run_id)
             if sent is None and _undelivered(self.telegram_bot, run_id):
                 # No card reached the chat: no wait, no reminder, no later "timed out" (lander F4). The delivery's
                 # "Review not delivered" item, with Resend, is what stands.

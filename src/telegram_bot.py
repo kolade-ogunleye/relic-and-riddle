@@ -1836,18 +1836,37 @@ class TelegramApprovalBot:
                 self._delete_soon(self._current_panel(previous))
         return message_id
 
-    def _typed_panel(self):
-        """A typed command opens the one panel at the bottom of the chat and runs in it, as a tap would."""
+    def _typed_panel(self, screen: str | None = None):
+        """A typed command opens the one panel at the bottom of the chat and runs in it, as a tap would. `screen`:
+        the callback of the screen it draws there (telegram_ui.typed_callback), which starts the panel's ← trail as
+        the Dashboard does, so a screen opened from it goes back to it, never to a screen tapped before (D-04)."""
         self._dashboard_touched = time.time()   # the operator is using the dashboard (its return home waits)
         self._panel_first()                     # before the lock (telegram_layout's lock order)
-        message_id = self._first_dashboard("⏳ <b>Working…</b>", [[DONE_BUTTON]])   # UI-01f, before the lock too
+        stored = self.db.get_setting("telegram_dashboard_id")
+        shown = self._current_panel(int(stored)) if stored and stored.isdigit() else None
+        media = bool(clean_chat() and shown and self._is_media(shown))
+        if media:
+            # D-06: a dashboard showing a picture (a cover, a photo sheet) is not drawn over with "Working…": a
+            # media message cannot become text, so that posted the dashboard and every panel below it again (the
+            # review panel too, design §6.3 path B) and left the screen to edit a message that was gone ("Could not
+            # open Covers"). The screen is drawn in it as it is: a picture edits it in place, a text screen takes
+            # path B once, as any screen leaving a picture does.
+            message_id = shown
+        else:
+            message_id = self._first_dashboard("⏳ <b>Working…</b>", [[DONE_BUTTON]])   # UI-01f, before the lock too
         if not message_id:
             with self._dashboard_lock:   # the clean chat draws it in the dashboard (UI-01b)
                 message_id = self._show_dashboard_locked("⏳ <b>Working…</b>", [[DONE_BUTTON]], fresh=True)
             self._repost_if_asked()
         if type(message_id) is not int:
             return None
-        return message_id, False, self._panel_revisions.get(message_id, 0)
+        from .telegram_ui import step
+        with self._panel_lock:
+            message_id = self._current_panel(message_id)   # the message the dashboard is now, after a re-post
+            self._panel_trail[message_id] = step(["cdash:"], screen) if screen else ["cdash:"]
+            if screen:
+                self._panel_screen[message_id] = screen
+        return message_id, media, self._panel_revisions.get(message_id, 0)
 
     def show_navigation_panel(self, message_id, text, buttons=None, is_media=False):
         """A text screen must not keep an unrelated cover/audio attachment."""
@@ -2277,6 +2296,8 @@ class TelegramApprovalBot:
         except Exception as e:
             if "message is not modified" in str(e).lower():
                 return str(media_path_or_file_id)
+            if "message to edit not found" in str(e).lower():
+                self._missing_messages.add(message_id)   # gone: a panel's picture is sent fresh (send_photo, D-06)
             log.warning("editMessageMedia failed: %s", _MASKER.mask(str(e)))
             return None
 
@@ -6099,6 +6120,28 @@ class TelegramApprovalBot:
         )
         return bool(res)
 
+    def _photo_panel_again(self, gone: int, path: Path, caption: str, buttons: list, cache_key: Optional[str]) -> bool:
+        """D-06: the panel a picture was drawn in is gone ("message to edit not found"): the picture is sent fresh
+        and becomes that panel (its screen and ← trail move with it), with no error and nothing else posted."""
+        token = _PANEL.set(None)   # a message of its own, never routed back into the gone panel
+        try:
+            new_id = self.send_photo(path, caption, buttons, cache_key=cache_key)
+        finally:
+            _PANEL.reset(token)
+        if type(new_id) is not int:
+            return False
+        with self._panel_lock:
+            self._panel_aliases[gone] = new_id
+            self._panel_revisions[new_id] = self._panel_revisions.get(gone, 0)
+            for screens in (self._panel_screen, self._panel_origin, self._panel_trail):
+                if gone in screens:
+                    screens[new_id] = screens[gone]
+        self._record_kind(new_id, media=True)
+        stored = self.db.get_setting("telegram_dashboard_id")
+        if stored == str(gone):
+            self.db.set_setting("telegram_dashboard_id", str(new_id))
+        return True
+
     def send_photo(self, path: Path, caption: str, buttons: Optional[list] = None, cache_key: Optional[str] = None, group: str = "studio") -> Any:
         """Sends an image with an HTML caption (max 1,024 chars) and optional inline buttons."""
         panel = _PANEL.get()
@@ -6108,6 +6151,9 @@ class TelegramApprovalBot:
                 return False
             panel[3] = True
             if not self.edit_message_media(panel[1], path, caption, navigation_buttons(buttons), cache_key):
+                if panel[1] in self._missing_messages and self._photo_panel_again(panel[1], path, caption,
+                                                                                  navigation_buttons(buttons), cache_key):
+                    return True
                 panel[3] = False   # nothing was drawn: the caller replaces "Working…" with what failed (QF-206)
                 raise RuntimeError("Could not update the media panel")
             self._record_kind(panel[1], media=True)
@@ -6532,7 +6578,7 @@ class TelegramApprovalBot:
             if action == 'ccov' and target:
                 # From a review card: the cover studio opens in the one panel, never over the review card.
                 self._answer_callback(cq['id'], 'Opening covers')
-                self._run_command(command_handler, 'covers', target, self._typed_panel(),
+                self._run_command(command_handler, 'covers', target, self._typed_panel(f'ccov:{target}'),
                                   retry=('Covers', f'ccov:{target}'))
                 return
             if action in RETIRED_ACTIONS:
@@ -6637,7 +6683,7 @@ class TelegramApprovalBot:
                 if clean_chat() and msg_id and action in PANEL_ACTIONS and msg_id == self.review.message():
                     # A screen asked for from the review panel (UI-01e: 🖼 Preview carousel, QF-81; 🎨 Covers) is
                     # drawn in the dashboard: the review panel's video and caption are never drawn over.
-                    opened = self._typed_panel()
+                    opened = self._typed_panel(cq.get('data'))
                     if not opened:
                         # UI-01g: the dashboard could not be drawn (a Telegram failure): the screen is refused and
                         # the panel says so. It is never drawn in the review panel's own message, over its video.
@@ -7221,7 +7267,8 @@ class TelegramApprovalBot:
             elif isinstance(reply, str) and reply:
                 self.nudge(reply)
             return
-        target = self._typed_panel()
+        from .telegram_ui import typed_callback
+        target = self._typed_panel(typed_callback(command, args))
         if command in SLOW_COMMANDS:
             self.send_chat_action('typing')
             if target:
@@ -7366,7 +7413,7 @@ class TelegramApprovalBot:
                 self.start_operator_job(JOB_TITLES.get(command, "Working"),
                     lambda: command_handler(command, args), resource=f"{command}:{args}")
             return
-        panel = [self, target[0], False, False, target[2]] if target else None
+        panel = [self, target[0], target[1], False, target[2]] if target else None
         token = _PANEL.set(panel) if panel else None
         try:
             reply = command_handler(command, args)

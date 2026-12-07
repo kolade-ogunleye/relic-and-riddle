@@ -79,15 +79,18 @@ PANEL_KINDS = {"n", "np", "nall", "nundo", "pstop", "pkeep", "pstopok",
                "rvshow", "rvua",
                "rvx",   # UI-01g: the carousel preview inside the review panel, and its pages
                "rvf"}   # QF-175: Edit text's Full caption
-# Typed commands draw the same screens.
-SCREENS.update({
-    "queue": SCREENS["qrefresh"], "progress": SCREENS["cprog"], "status": SCREENS["cstat"], "reviews": SCREENS["creviews"],
-    "history": SCREENS["chistory"], "posts": SCREENS["cposts"], "photos": SCREENS["cimages"], "images": SCREENS["cimages"],
-    "image": SCREENS["imagehelp"], "music": SCREENS["cmusic"], "covers": SCREENS["ccov"], "ideas": SCREENS["cideas"],
-    "proposals": SCREENS["cprop"], "discover": SCREENS["cdisc"], "jobs": SCREENS["jobs"], "alerts": SCREENS["calerts"],
-    "audit": SCREENS["caudit"], "activity": SCREENS["caudit"], "analytics": SCREENS["canalytics"], "chart": SCREENS["cachart"], "improve": SCREENS["cimprove"],
-    "digest": SCREENS["cdigest"], "accounts": SCREENS["caccounts"], "help": SCREENS["chelp"],
-})
+# The names the command handler takes for these screens, from typed commands once telegram_commands.normalise_command
+# has read them: only menu() and ALIASES are typed as they are, and the older names are subcommands now (/history is
+# /reviews history, /chart is /analytics chart). Each draws the screen of its callback key; typed_callback gives
+# the callback that replays it, which starts the panel's ← trail as the Dashboard does.
+TYPED_SCREENS = {
+    "queue": "qrefresh", "progress": "cprog", "status": "cstat", "reviews": "creviews", "history": "chistory",
+    "posts": "cposts", "photos": "cimages", "images": "cimages", "image": "imagehelp", "music": "cmusic",
+    "covers": "ccov", "ideas": "cideas", "proposals": "cprop", "discover": "cdisc", "alerts": "calerts",
+    "audit": "caudit", "activity": "caudit", "analytics": "canalytics", "chart": "cachart", "improve": "cimprove",
+    "digest": "cdigest", "accounts": "caccounts", "help": "chelp",
+}
+SCREENS.update({typed: SCREENS[key] for typed, key in TYPED_SCREENS.items()})
 
 
 # Screens a ← may replay: they only show something. The others in SCREENS do something when opened (start a
@@ -116,6 +119,19 @@ def step(trail: List[str], callback: str) -> List[str]:
     if trail and SCREENS[trail[-1].partition(":")[0]][1] == SCREENS[callback.partition(":")[0]][1]:
         return trail[:-1] + [callback]
     return (trail + [callback])[-TRAIL_LIMIT:]
+
+
+def typed_callback(command: Optional[str], args: str = "") -> Optional[str]:
+    """The callback that draws the screen a typed command drew (its handler name mapped by TYPED_SCREENS, or a
+    callback key such as cslots from /posts slots), with its arguments when they fit a button's 64 bytes; None when
+    the command draws no screen a ← may replay."""
+    key = TYPED_SCREENS.get(command or "", command or "")
+    if key in TYPED_SCREENS or key not in SCREENS:
+        return None
+    data = f"{key}:{(args or '').strip()}"
+    if len(data.encode("utf-8")) > 64:
+        data = f"{key}:"
+    return data if replayable(data) else None
 
 
 def came_from(trail: Sequence[str], callback: Optional[str]) -> Optional[str]:

@@ -1,0 +1,164 @@
+"""The release candidate's dev rehearsal (2026-12-07, c3923b13): the Telegram defects it found, each driven through the
+real dispatch (`_process_update`) with a fake Bot API that keeps ids, edits, deletions and every call. Nothing calls
+Telegram (tests/telegram_guard.py stays on)."""
+import json
+
+import pytest
+from test_ui01e_review_panel import (
+    a_review,
+    answers,
+    caption,
+    deliver,
+    labels,
+    make_bot,
+    rows,
+    tap,
+    typed,
+)
+
+from src import config
+
+
+@pytest.fixture(autouse=True)
+def clean_chat(monkeypatch):
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
+    monkeypatch.setattr(config, "PUSH_ALERT_SECONDS", 8.0, raising=False)
+
+
+def screens(text_for):
+    """A command handler whose every screen is a (text, buttons) reply: what it was asked is kept."""
+    asked = []
+
+    def handler(command, args):
+        asked.append((command, args))
+        return text_for(command, args), [[{"text": "x", "callback_data": "cdash:"}]]
+    handler.asked = asked
+    return handler
+
+
+def press(bot, data, mid, handler, qid):
+    bot._process_update({"update_id": 5000 + qid, "callback_query": {
+        "id": f"cq{qid}", "from": {"id": 7}, "data": data, "message": {"message_id": mid, "chat": {"id": 100}}}},
+        handler)
+
+
+class Inline:
+    """An executor that runs a job where it is submitted (the bot's slow commands), so its screen is drawn at once."""
+
+    def submit(self, work):
+        work()
+
+
+def back_labels(fake, mid):
+    return [b["text"] for row in rows(fake, mid) for b in row if str(b.get("text", "")).startswith("←")]
+
+
+# ------------------------------------------------------------------------------------------------ D-04
+@pytest.mark.parametrize("typed_text, tapped, came_back_to", [
+    ("/posts", "cslots:", "← Posting"),          # seen: /posts → Slots said "← History"
+    ("/help", "chelp:Topics", None),             # seen: /help → Topics said "← Reviews"; a Help page replaces Help
+    ("/music", "mlibrary:", "← Music"),          # seen: /music → Approved tracks said "← Jobs"
+    ("/status", "canalytics:", "← Status"),      # seen: /status → Audience said "← Music library"
+    ("/photos", "imagepick:", "← Pictures"),     # seen: /photos → Photo sets said "← Slots"
+], ids=["posts", "help", "music", "status", "photos"])
+def test_d04_a_typed_command_starts_the_back_trail_so_the_next_screen_goes_back_to_it(db, monkeypatch, typed_text,
+                                                                                      tapped, came_back_to):
+    from src.telegram_ui import SCREENS
+    bot, fake = make_bot(db, monkeypatch)
+    monkeypatch.setattr(bot, "_background", lambda: Inline())          # /status, /music: their jobs run at once
+    dash = bot.show_dashboard("🏛️ home", [[{"text": "x", "callback_data": "cdash:"}]])
+    handler = screens(lambda command, args: f"<b>{command}</b> {args}")
+    press(bot, "chistory:", dash, handler, 1)                         # a screen tapped before the typed command
+    assert back_labels(fake, bot._current_panel(dash)) == ["← Reviews"]
+    typed(bot, typed_text, 901, handler)
+    panel = bot._current_panel(dash)
+    assert bot._panel_trail[panel][0] == "cdash:" and "chistory:" not in bot._panel_trail[panel]
+    press(bot, tapped, panel, handler, 2)
+    panel = bot._current_panel(dash)
+    if came_back_to is None:                                          # a page of the same screen: 🏠 only
+        assert back_labels(fake, panel) == []
+        return
+    assert back_labels(fake, panel) == [came_back_to]
+    back = next(b["callback_data"] for row in rows(fake, panel) for b in row if b["text"] == came_back_to)
+    assert SCREENS[back.partition(":")[0]][1] == came_back_to.removeprefix("← ")
+    press(bot, back, panel, handler, 3)                               # ← replays the typed screen's callback
+    assert handler.asked[-1][0] == back.partition(":")[0]
+    assert 901 in fake.deleted
+
+
+def test_d04_typed_callback_maps_each_handler_name_to_the_callback_that_draws_its_screen():
+    from src.telegram_ui import SCREENS, TYPED_SCREENS, typed_callback
+    assert typed_callback("posts") == "cposts:" and typed_callback("cslots") == "cslots:"
+    assert typed_callback("history") == "chistory:" and typed_callback("images") == "cimages:"
+    assert typed_callback("analytics", "instagram") == "canalytics:instagram"
+    assert typed_callback("analytics", "x" * 80) == "canalytics:"           # never over a button's 64 bytes
+    assert typed_callback("review", "4") is None                              # starts a job: never replayed
+    assert typed_callback("bump", "2") is None                                # not a screen
+    assert all(SCREENS[typed] is SCREENS[key] for typed, key in TYPED_SCREENS.items())
+
+
+# ------------------------------------------------------------------------------------------------ D-06
+def test_d06_covers_profile_grid_tile_opens_on_the_first_tap_and_the_review_panel_is_never_posted_again(
+        db, tmp_path, monkeypatch):
+    """Seen: 🎨 Covers from the review, then Profile-grid tile: "⚠ Could not open Covers. Try again." and the review
+    panel posted again. The real Covers screen (control.make_command_handler) draws its photo in the dashboard."""
+    from PIL import Image
+
+    from src.control import make_command_handler
+    bot, fake = make_bot(db, monkeypatch)
+    monkeypatch.setattr(bot, "_background", lambda: Inline())
+    monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path, raising=False)
+    dash = bot.show_dashboard("🏛️ home", [[{"text": "x", "callback_data": "cdash:"}]])
+    root, payload = a_review(db, tmp_path, monkeypatch, "run_cov_tile")
+    Image.new("RGB", (30, 30), "green").save(root / "thumbnail_profile_grid.jpg")
+    review = deliver(bot, db, root, payload, "run_cov_tile")
+    key = db.run_key("run_cov_tile")
+    handler = make_command_handler(db, lambda: None, lambda *a, **k: "", send_photo=bot.send_photo)
+    review_before = dict(fake.messages[review])
+    press(bot, f"ccov:{key}", review, handler, 10)                        # 🎨 Covers on the review panel
+    panel = bot._current_panel(dash)
+    assert "Final cover" in (fake.messages[panel].get("caption") or json.loads(
+        fake.messages[panel].get("media", "{}") if isinstance(fake.messages[panel].get("media"), str)
+        else json.dumps(fake.messages[panel].get("media") or {})).get("caption", ""))
+    grid = next(b["callback_data"] for row in rows(fake, panel) for b in row if "Profile-grid tile" in b["text"])
+    fake.calls.clear()
+    press(bot, grid, panel, handler, 11)                                  # Profile-grid tile, first tap
+    shown = bot._current_panel(dash)
+    sent = [m for m, _ in fake.calls if m.startswith("send")]
+    edits = [(m, d) for m, d in fake.calls if m == "editMessageMedia"]
+    assert edits and all(int(d["message_id"]) == shown for _, d in edits)
+    assert "Profile-grid tile" in (fake.messages[shown].get("caption") or "")
+    assert "Could not open" not in json.dumps(fake.messages[shown], ensure_ascii=False)
+    assert sent == []                                                     # nothing posted: no review panel again
+    assert fake.messages[review] == review_before and review not in fake.deleted
+
+
+def test_d06_a_picture_panel_that_is_gone_gets_its_picture_sent_fresh_with_no_error_and_nothing_else_posted(
+        db, tmp_path, monkeypatch):
+    """"message to edit not found" on the dashboard's picture (cleared from the chat meanwhile): the tile is sent fresh
+    as the panel, never "Could not open Covers", and no other message is posted."""
+    from PIL import Image
+
+    from src.control import make_command_handler
+    bot, fake = make_bot(db, monkeypatch)
+    monkeypatch.setattr(bot, "_background", lambda: Inline())
+    monkeypatch.setattr(config, "OUTPUT_DIR", tmp_path, raising=False)
+    dash = bot.show_dashboard("🏛️ home", [[{"text": "x", "callback_data": "cdash:"}]])
+    root, payload = a_review(db, tmp_path, monkeypatch, "run_cov_gone")
+    Image.new("RGB", (30, 30), "green").save(root / "thumbnail_profile_grid.jpg")
+    review = deliver(bot, db, root, payload, "run_cov_gone")
+    key = db.run_key("run_cov_gone")
+    handler = make_command_handler(db, lambda: None, lambda *a, **k: "", send_photo=bot.send_photo)
+    press(bot, f"ccov:{key}", review, handler, 20)
+    picture = bot._current_panel(dash)
+    grid = next(b["callback_data"] for row in rows(fake, picture) for b in row if "Profile-grid tile" in b["text"])
+    fake.deleted.add(picture)                                             # gone from the chat
+    fake.calls.clear()
+    press(bot, grid, picture, handler, 21)
+    sent = [(m, d) for m, d in fake.calls if m.startswith("send")]
+    assert [m for m, _ in sent] == ["sendPhoto"]                          # the tile, fresh; nothing else posted
+    fresh = bot._current_panel(picture)
+    assert fresh != picture and db.get_setting("telegram_dashboard_id") == str(fresh)
+    assert "Profile-grid tile" in fake.messages[fresh]["caption"]
+    assert not any("Could not open" in json.dumps(d, ensure_ascii=False) for _, d in fake.calls)
+    assert bot._is_media(fresh)

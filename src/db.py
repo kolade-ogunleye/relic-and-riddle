@@ -690,27 +690,20 @@ class PipelineDatabase:
                                  (now, run["topic_id"]))
             return None
 
-    RETRY_STALE_SECONDS = 30 * 60   # a retry claim this old with no receipt: its process ended mid-upload
-
-    def retry_unanswered(self, run_id: str) -> bool:
-        """True while the not-posted choice is held by a Retry Reel whose outcome is not known: its receipt says
-        unknown, or none was ever written and the claim is older than RETRY_STALE_SECONDS (the process died between
-        the claim and the outcome). Then the retry's own It posted / It didn't post settles it (review F1)."""
-        key = self.NOT_POSTED_PREFIX + run_id
-        with self._conn() as conn:
-            row = conn.execute("SELECT value, updated_at FROM settings WHERE key = ?", (key,)).fetchone()
-            if row is None or row["value"] != self.CHOICE_RETRYING:
-                return False
-            last = conn.execute("SELECT status FROM publications WHERE run_id = ? AND channel = 'reel-retry' "
-                                "AND created_at >= ? ORDER BY id DESC LIMIT 1", (run_id, row["updated_at"])).fetchone()
-        if last is not None:
-            return last["status"] == "unknown"
-        try:
-            claimed = datetime.fromisoformat(str(row["updated_at"]))
-        except ValueError:
-            return True
-        claimed = claimed if claimed.tzinfo else claimed.replace(tzinfo=UTC)
-        return (datetime.now(UTC) - claimed).total_seconds() >= self.RETRY_STALE_SECONDS
+    def retry_unanswered(self, run_id: str, lock_free: bool | None = None) -> bool:
+        """True while the not-posted choice is held by a Retry Reel that is no longer under way: the run's upload lock
+        (the OS publication_lock that main.retry_reel holds from its claim to its receipt, as publish_run holds it for
+        its upload) is free, so the retry ended with an unknown outcome or its process died mid-upload. Then the
+        retry's own It posted / It didn't post settles it (review F1). While the lock is held the retry is under way,
+        however long it takes (lander ruling R2-4: the process's own lock, never a timer). `lock_free` is the
+        caller's own reading when it already holds the lock for the answer."""
+        if self.not_posted_choice(run_id) != self.CHOICE_RETRYING:
+            return False
+        if lock_free is None:
+            from .publication_lock import exclusive
+            with exclusive(self.db_path, run_id) as free:
+                lock_free = free
+        return bool(lock_free)
 
     def _choice_holds(self) -> str:
         """SQL: a run of topics.id whose not-posted choice still holds its topic out of the queue."""

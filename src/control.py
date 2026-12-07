@@ -3906,14 +3906,17 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return text, buttons + [[HOME]]
         if command in ("rpok", "rpno"):   # a Retry Reel of unknown outcome, answered once (review F1)
             from .posting_view import choice_words
+            from .publication_lock import exclusive
             run_id = db.resolve_run(args.strip())
-            if not db.retry_unanswered(run_id):
+            posted = command == "rpok"
+            with exclusive(db.db_path, run_id) as free:   # held for the answer: no retry starts or ends meanwhile
+                answerable = db.retry_unanswered(run_id, lock_free=free)   # its upload lock held: under way (R2-4)
+                already = db.choose_not_posted(run_id, db.CHOICE_POSTED if posted else db.CHOICE_OPEN,
+                                               expect=(db.CHOICE_RETRYING,)) if answerable else None
+            if not answerable:
                 text, buttons = posting_episode(db, run_id)
                 said = choice_words(db, run_id, db.not_posted_choice(run_id))
                 return f"Nothing was changed. {html.escape(said)}\n\n{text}", buttons + [[HOME]]
-            posted = command == "rpok"
-            already = db.choose_not_posted(run_id, db.CHOICE_POSTED if posted else db.CHOICE_OPEN,
-                                           expect=(db.CHOICE_RETRYING,))
             text, buttons = posting_episode(db, run_id)
             if already:
                 return (f"Nothing was changed. {html.escape(choice_words(db, run_id, already))}\n\n{text}",

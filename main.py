@@ -2559,7 +2559,19 @@ class PipelineCoordinator:
 
     def retry_reel(self, run_id: str) -> str:
         """Re-sends a Reel only to the platform(s) it did not reach, under its own request key (operator,
-        2026-10-24: the Reel path had no targeted re-send; a partial ended as "unknown" with a question)."""
+        2026-10-24: the Reel path had no targeted re-send; a partial ended as "unknown" with a question).
+        It holds the run's upload lock (as publish_run does) from its checks through its claim, upload and receipt,
+        so a retry whose lock is free is not under way: ended or died (db.retry_unanswered, lander ruling R2-4)."""
+        from contextlib import ExitStack
+        from src.publication_lock import publication_lock
+        with ExitStack() as held:
+            try:
+                held.enter_context(publication_lock(self.db.db_path, run_id, wait=10))
+            except ValueError:   # the lock's own refusal: another upload of this run holds it
+                return "🔁 An upload of this Reel is under way now, so nothing more was sent."
+            return self._retry_reel_locked(run_id)
+
+    def _retry_reel_locked(self, run_id: str) -> str:
         run = self.db.get_run(run_id)
         if not run or not run.get("master_video_path"):
             return "🔁 That run has no rendered Reel."

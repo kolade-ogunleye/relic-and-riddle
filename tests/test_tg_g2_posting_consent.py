@@ -635,13 +635,12 @@ def test_r2_f1_a_retry_of_unknown_outcome_gets_its_own_answer_once(desk, monkeyp
 
 
 def test_r2_f1_a_retry_whose_process_died_is_answered_and_posted_settles_everything(desk, monkeypatch):
+    from src.publication_lock import publication_lock
     run_id, topic, key, _ = _not_posted(desk, monkeypatch)
-    assert desk.db.choose_not_posted(run_id, "retrying") is None          # claimed, then the process died
-    assert not desk.db.retry_unanswered(run_id)                           # within the grace: still under way
-    with desk.db._conn() as conn:
-        conn.execute("UPDATE settings SET updated_at = '2026-01-01T00:00:00+00:00' WHERE key = ?",
-                     ("not_posted:" + run_id,))
-    assert desk.db.retry_unanswered(run_id)
+    with publication_lock(desk.db.db_path, run_id):                       # the retry's process, mid-upload
+        assert desk.db.choose_not_posted(run_id, "retrying") is None      # claimed, then the process died
+        assert not desk.db.retry_unanswered(run_id)                       # its lock held: still under way
+    assert desk.db.retry_unanswered(run_id)                               # its lock free: it ended
     desk.tap(f"rpok:{key}")
     desk.tap(f"rpok:{key}")                                               # replayed: once
     assert desk.db.not_posted_choice(run_id) == "posted" and _topic_status(desk, topic) == "published"
@@ -748,3 +747,69 @@ def test_r3_r2_1_retry_reel_itself_refuses_a_documentary(desk, monkeypatch):
     said = desk.co.retry_reel(run_id)                                       # not through the dispatch
     assert desk.co.publisher.calls == [] and "documentary" in said
     assert desk.db.not_posted_choice(run_id) == "open"
+
+
+_LOCK_HOLDER = ("import sys\nfrom src.publication_lock import publication_lock\n"
+                "with publication_lock(sys.argv[1], sys.argv[2]):\n"
+                "    print('held', flush=True)\n    sys.stdin.readline()\n")
+
+
+def _item_actions(desk, run_id):
+    notice_conditions.sync(desk.db)
+    item = _open_items(desk.db, run_id)[notice_conditions.PREFIX + "notposted:" + run_id]
+    return item, [a["callback_data"] for a in item["actions"]]
+
+
+def test_r3_r2_4_a_retry_is_under_way_while_another_process_holds_its_upload_lock(desk, monkeypatch):
+    """Lander ruling R2-4: a retry claim is dead (its own It posted / It didn't post offered) only when its upload lock
+    is free; while another process holds it the retry is under way, however old the claim."""
+    import subprocess
+    import sys
+    from pathlib import Path
+    run_id, topic, key, _ = _not_posted(desk, monkeypatch)
+    holder = subprocess.Popen([sys.executable, "-c", _LOCK_HOLDER, str(desk.db.db_path), run_id],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                              cwd=str(Path(__file__).resolve().parents[1]))
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        assert desk.db.choose_not_posted(run_id, "retrying") is None      # that process's retry claimed the choice
+        with desk.db._conn() as conn:                                     # however old: no timer decides
+            conn.execute("UPDATE settings SET updated_at = '2026-01-01T00:00:00+00:00' WHERE key = ?",
+                         ("not_posted:" + run_id,))
+        assert not desk.db.retry_unanswered(run_id)
+        item, actions = _item_actions(desk, run_id)
+        assert actions == [f"chist:{key}"] and "under way" in item["body"]
+        for verb in ("rpok", "rpno"):                                     # an answer tapped meanwhile: refused
+            said = _said(desk.tap(f"{verb}:{key}"))
+            assert "Nothing was changed" in said and "under way" in said
+        assert desk.db.not_posted_choice(run_id) == "retrying" and _topic_status(desk, topic) == "failed"
+    finally:
+        holder.stdin.close()
+        holder.wait(timeout=60)
+    assert desk.db.retry_unanswered(run_id)                               # the process ended: the lock is free
+    item, actions = _item_actions(desk, run_id)
+    assert [a.partition(":")[0] for a in actions] == ["rpok", "rpno", "chist"]
+    assert item["title"] == "Did the retry post?"
+    desk.tap(actions[1])
+    assert desk.db.not_posted_choice(run_id) == "open" and desk.co.publisher.calls == []
+
+
+def test_r3_r2_4_retry_reel_holds_the_upload_lock_through_its_upload(desk, monkeypatch):
+    """Another handle on the lock, in this process: refused while Retry Reel uploads; free once its receipt is
+    written, and only then is the unknown retry offered its answer."""
+    from src.publication_lock import exclusive, publication_lock
+    run_id, topic, key, _ = _not_posted(desk, monkeypatch)
+    seen = []
+
+    def upload(envelope, dry_run=False):
+        with exclusive(desk.db.db_path, run_id) as free:
+            seen.append((free, desk.db.retry_unanswered(run_id)))
+        desk.co.publisher.calls.append(("reel", envelope.get("platforms"), dry_run))
+        return {"status": "unknown", "error": "timeout"}
+    monkeypatch.setattr(desk.co.publisher, "publish_reel", upload)
+    desk.tap(_yes_in(desk.tap(f"retryreelask:{key}"), "retryreel"))
+    assert seen == [(False, False)] and desk.db.not_posted_choice(run_id) == "retrying"
+    assert desk.db.retry_unanswered(run_id)
+    with publication_lock(desk.db.db_path, run_id):                       # held by another handle: under way again
+        assert not desk.db.retry_unanswered(run_id)
+        assert "under way" in desk.co.retry_reel(run_id) and len(desk.co.publisher.calls) == 1

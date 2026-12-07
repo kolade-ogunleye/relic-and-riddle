@@ -2439,6 +2439,10 @@ class PipelineCoordinator:
                     "platform before retrying, so nothing posts twice.")
         if int(detail.get("retries") or 0) >= 2:
             return "🔁 This booking has been retried twice; it is not retried again automatically."
+        from src.posting_view import carousel_feed_refusal
+        feed = carousel_feed_refusal(self.db, post)   # cand14 review S5: one non-Reel Facebook feed post a day
+        if feed:
+            return f"🔁 Not retried: {html.escape(feed)}"
         files = [f for f in post["files"] if Path(f).exists()]
         part = int(detail.get("part") or (int(detail.get("posted_parts") or 0) + 1))
         if post["kind"] == "story":
@@ -5859,6 +5863,7 @@ class PipelineCoordinator:
         # it is set aside before the slot is taken, and the plan, asked again, gives the slot to the next ready
         # episode. So can one with nothing left to post (QF-81c): its slides gone (any of them: QF-81d), or (booked
         # undrawn) its plan missing, unreadable, corrupt or without a photo to draw; it is held with one alert.
+        self._say_feed_day(slot, now)   # cand14 review S5: a text post or photo card holds today's Facebook feed
         tried: set = set()
         while True:
             outlook = carousel_outlook(self.db, now, may_post=self._may_post)
@@ -5960,6 +5965,34 @@ class PipelineCoordinator:
                 return
             if self._post_photos(post, run, "carousel") == "cancelled":   # QF-69b: cancelled meanwhile, not posted
                 self.db.set_setting("carousel_posted_on", taken_on or "")
+
+    def _say_feed_day(self, slot: datetime, now: datetime) -> None:
+        """A carousel that would have taken today's slot but for the day's text post or photo card (one non-Reel
+        Facebook feed post a day: posting_view.carousel_outlook keeps it from that day) is told once, with the slot it
+        takes instead (cand14 review S5), never left to wait in silence."""
+        from src.fb_text_post import feed_post_on
+        from src.posting_view import carousel_outlook
+        day = slot.astimezone(post_schedule.tz()).date()
+        held = feed_post_on(self.db, day)
+        if not held:
+            return
+        ruled = carousel_outlook(self.db, now, may_post=self._may_post)
+        free = carousel_outlook(self.db, now, may_post=self._may_post, feed_rule=False)
+        for pid, at in free["plan"].items():
+            if at != slot or ruled["plan"].get(pid) == slot:
+                continue
+            post = next((p for p in self.db.list_scheduled_posts(("waiting",)) if p["id"] == pid), None)
+            said = f"carousel_feed_day:{pid}"
+            if post is None or self.db.get_setting(said) == day.isoformat():
+                continue
+            self.db.set_setting(said, day.isoformat())
+            nxt = ruled["plan"].get(pid)
+            then = (f"It posts at {html.escape(post_schedule.fmt(nxt))} instead." if nxt else
+                    "No other carousel slot is left before its deadline, so it won't post.")
+            _notice(self, f"🖼 <b>Carousel waits</b> for {html.escape(self.db.run_label(post['run_id']))}: "
+                          f"{html.escape(held)}, and the Facebook Page takes one non-Reel feed post a day. {then}",
+                    section="info", key=f"carousel-feed-day:{pid}", run=post["run_id"], replace=True,
+                    actions=self._episode_action(post["run_id"]))
 
     def _approved_fingerprint(self, run_id: str) -> str | None:
         """The run's review fingerprint when it is still the one on the review card you approved (QF-110: the

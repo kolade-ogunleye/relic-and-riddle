@@ -283,3 +283,63 @@ def test_n1_a_recovered_claim_names_its_own_platform_and_carries_its_answer(revi
         a["callback_data"] for a in item.get("actions") or []]
     assert all(any(d == f"{a}{pid}" for d in data) for a in answers), data
     assert all(len(d.encode()) <= 64 for d in data)
+
+
+# ------------------------------------------------------------------ S5: one non-Reel feed post a day, carousels too
+sensitive_db, carousel_week = qf73.sensitive_db, qf73.carousel_week   # QF-73's fixtures: r0 sensitive, r2 plain
+
+
+def _feed_post_thursday(db, run_id="r2", kind="fb_text"):
+    """A text post (or photo card) booked for Thursday 9 May 2030 09:00 Eastern, the day r0's carousel takes."""
+    from src import post_schedule
+    thursday = post_schedule.reel_time(qf73.datetime(2030, 5, 9).date())
+    at = thursday.replace(hour=9, minute=0)
+    return db.add_scheduled_post(run_id, kind, at.astimezone(UTC).isoformat(), [])
+
+
+def _alerts(coord):
+    coord.alerts = []
+    coord._alert = lambda text, buttons=None, group=None, **k: coord.alerts.append(text)
+
+
+@pytest.mark.parametrize("kind", ["fb_text", "fb_photo"])
+def test_s5_a_day_holding_a_text_post_or_photo_card_takes_no_carousel_and_says_so(carousel_week, kind):
+    db = carousel_week.db
+    _feed_post_thursday(db, kind=kind)
+    _alerts(carousel_week)
+    carousel_week.week(9)
+    assert carousel_week.posted == []                              # Thursday was its only slot; it does not take it
+    said = [a for a in carousel_week.alerts if "Carousel waits" in a]
+    assert len(said) == 1 and ("text post" if kind == "fb_text" else "photo card") in said[0]
+    assert "one non-Reel feed post a day" in said[0] and "won't post" in said[0]
+    from src import posting_view
+    assert not posting_view.carousel_outlook(db, carousel_week.monday)["plan"]   # Posting never promises Thursday
+
+
+def test_s5_post_anyway_sets_the_feed_day_aside_for_that_carousel(carousel_week):
+    db = carousel_week.db
+    _feed_post_thursday(db)
+    car = qf73._carousel(db, "r0")
+    db.update_scheduled_post(car["id"], "waiting", detail={**(car.get("detail") or {}), "post_anyway": True,
+                                                           "priority": True})
+    carousel_week.week(9)
+    assert carousel_week.posted == [("r0", "Thu")]
+
+
+def test_s5_a_carousels_facebook_retry_waits_for_a_day_without_a_feed_post(review, monkeypatch):
+    db, _ = review
+    c = qf152._coordinator(db)
+    desk = _dispatch(db, c, monkeypatch)
+    from datetime import datetime
+
+    from src import post_schedule
+    today = datetime.now(UTC).astimezone(post_schedule.tz()).replace(hour=9, minute=0, second=0, microsecond=0)
+    car = db.add_scheduled_post(RUN, "carousel", None, [], status="waiting")
+    db.update_scheduled_post(car, "failed", detail={"failed": {"facebook": "timeout"}, "ok": {"instagram": "u"}})
+    db.add_scheduled_post(RUN, "fb_text", today.astimezone(UTC).isoformat(), [])
+    asked = _said(desk.tap(f"retrypostask:{car}"))
+    assert "not offered" in asked and "one non-Reel feed post a day" in asked
+    sent = []
+    monkeypatch.setattr(c.publisher, "publish_photos", lambda *a, **k: sent.append(a) or {"status": "published"})
+    said = c.retry_post(car)
+    assert sent == [] and "Not retried" in said and "text post" in said

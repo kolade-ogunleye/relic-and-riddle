@@ -232,7 +232,7 @@ def _rank(post: dict[str, Any], overrides: Any = (), lead: Any = None, ahead: An
 
 
 def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead: Any = None,
-                     may_post: Any = None, ahead: Any = ()) -> dict[str, Any]:
+                     may_post: Any = None, ahead: Any = (), feed_rule: bool = True) -> dict[str, Any]:
     """QF-73: the one answer to where each waiting carousel will post, as the daemon picks them, used by Posting, the
     episode, the dashboard, Slots, wont_post, the Needs-you alert and the expiry record alike.
 
@@ -246,7 +246,9 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
     carousel whose Reel is still to post (booked, late or held) cannot take a slot sooner than 48 h from now, so a
     slot whose posting window is open takes only a carousel whose Reel has posted (QF-73b: the slot loop posts the
     plan's pick). `may_post` is the daemon's own run filter (its
-    _may_post); the screens use the settings it keeps (_skipped).
+    _may_post); the screens use the settings it keeps (_skipped). A day that holds a Facebook text post or photo
+    card (fb_text_post.feed_days) takes no carousel, one non-Reel Facebook feed post a day (cand14 review S5), unless
+    you chose Post anyway for it; `feed_rule=False` asks where they would go without that rule (the daemon's notice).
 
     Returns {"plan": {booking id: slot}, "over": the ids spacing is set aside for, "chosen": the ids Post anyway was
     chosen for (with or without spacing set aside), "now", "waits": {booking id:
@@ -278,6 +280,8 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
     plan: dict[int, datetime] = out["plan"]
     shown: list[tuple[Any, datetime]] = []   # (topic, slot) of each sensitive carousel the plan posts
     taken = db.get_setting("carousel_posted_on")
+    from .fb_text_post import feed_days
+    feed = feed_days(db) if feed_rule else set()
     day = min(max(now - SLOT_GRACE, reels[p["id"]][1] + post_schedule.carousel_gap()) for p in waiting
               ).astimezone(post_schedule.tz()).date()
     last = max(deadlines.values()).astimezone(post_schedule.tz()).date()
@@ -287,9 +291,12 @@ def carousel_outlook(db, now: datetime | None = None, overrides: Any = (), lead:
         if not slot or slot + SLOT_GRACE <= now or taken == slot.date().isoformat():
             continue
         eligible = []
+        feed_day = slot.astimezone(post_schedule.tz()).date() in feed
         for p in waiting:
             if p["id"] in plan or not post_schedule.carousel_may_take(slot, reels[p["id"]][1]):
                 continue
+            if feed_day and p["id"] not in chosen:
+                continue   # its Facebook post would be that day's second non-Reel feed post: the next free day
             if reels[p["id"]][0] != "posted" and slot < now + post_schedule.carousel_gap():
                 continue   # its Reel is still to post (late, or held: QF-110), so no earlier than now: not this slot
             if slot <= now and runs[p["id"]].get("status") != "published":
@@ -944,6 +951,17 @@ def tiktok_standing(db, run_id: str) -> str | None:
     return None
 
 
+def carousel_feed_refusal(db, post: dict[str, Any], now: datetime | None = None) -> str | None:
+    """Why a carousel's retry may not go to Facebook today, or None (cand14 review S5): a text post or photo card holds
+    today's one non-Reel Facebook feed post. main.retry_post and its confirmation read this one rule."""
+    if post.get("kind") != "carousel" or "facebook" not in photo_failed_platforms(post.get("detail") or {}):
+        return None
+    from .fb_text_post import feed_post_on
+    held = feed_post_on(db, (now or datetime.now(UTC)).astimezone(post_schedule.tz()).date())
+    return (f"{held}, and the Facebook Page takes one non-Reel feed post a day. Retry the carousel on another day."
+            if held else None)
+
+
 def _followers_words(db, run_id: str) -> str:
     """What booking the run's followers books, in words: "Stories and carousel", or with its TikTok."""
     return "Stories, carousel and TikTok" if tiktok_follows(db, run_id) else "Stories and carousel"
@@ -1042,6 +1060,9 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
                                          "posts twice.")
         if tries >= 2:
             return f"Retry {name}", "", "It has been retried twice; it is not retried again automatically."
+        feed = carousel_feed_refusal(db, post)
+        if feed:
+            return f"Retry {name}", "", feed
         return (f"Retry {name}", f"Its {name} are sent again now to {names} only (retry {tries + 1} of 2); the "
                 "platform that posted is never sent them twice.", None)
     if verb == "carspace":   # the slot Post anyway secures, from the plan main.post_carousel_anyway acts on

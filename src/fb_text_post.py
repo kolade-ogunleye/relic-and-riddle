@@ -205,6 +205,20 @@ def feed_day_taken(db: Any, day: date, exclude_id: int | None = None) -> str | N
     return None
 
 
+def feed_post_on(db: Any, day: date) -> str | None:
+    """Why a carousel's Facebook post may not go out on `day` (cand14 review S5, the carousel side of the one
+    non-Reel Facebook feed post a day): a text post or photo card booked or posted that day, in words, or None."""
+    for p in db.list_scheduled_posts(LIVE):
+        if p["kind"] in FEED_KINDS and _day(p.get("due_at")) == day:
+            return f"{db.run_label(p['run_id'])} has a {lane_of(p['kind']).noun} booked or posted that day"
+    return None
+
+
+def feed_days(db: Any) -> set[date]:
+    """The days (POST_TIMEZONE) that hold a booked or posted text post or photo card (feed_post_on, for a plan)."""
+    return {d for p in db.list_scheduled_posts(LIVE) if p["kind"] in FEED_KINDS and (d := _day(p.get("due_at")))}
+
+
 def source_run(db: Any, slot: datetime) -> str | None:
     """The run whose Reel is booked or posted on the day before `slot` (POST_TIMEZONE), the newest booking first."""
     before = slot.astimezone(post_schedule.tz()).date() - timedelta(days=1)

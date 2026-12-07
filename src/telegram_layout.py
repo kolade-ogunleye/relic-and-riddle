@@ -149,6 +149,7 @@ class Layout:
         self.db = bot.db
         self.owner = owner
         self._lock = threading.RLock()          # innermost (see the lock order above)
+        self._inline = threading.local()        # D-13: a tick a sender runs in its own thread (kick, no renderer)
         self._rebuild_lock = threading.RLock()  # outermost: one ordered rebuild at a time
         self._rebuild_due = False                # the panel went missing while _lock was held
         self._drawn: dict[str, Any] = {}      # slot -> the (text, keyboard) last drawn
@@ -266,8 +267,11 @@ class Layout:
         if getattr(self.bot, "_counted_due", False) is True:
             self.bot.draw_counted_dashboard()   # QF-115: the photo-set count the dashboard waited for, outside _lock
         reviews = getattr(self.bot, "draw_reviews_dashboard", None)
-        if callable(reviews):
-            reviews(now)   # D-13: a review arrived or left: the home dashboard's Reviews (N), outside _lock
+        if callable(reviews) and not getattr(self._inline, "sender", False):
+            # D-13: a review arrived or left: the home dashboard's Reviews (N), outside _lock. Never in a sender's
+            # own thread (kick drawing its item inline): the sender is not held up by a dashboard draw, and the
+            # next tick draws it
+            reviews(now)
         if enabled() and getattr(self, "_started", True):
             # UI-01f: the 30 h idle / 40 h forced re-post and the hourly gap sweep, outside _lock (a re-post takes
             # _rebuild_lock, then the dashboard lock, then _lock: the lock order)
@@ -320,10 +324,13 @@ class Layout:
 
     def _kick_now(self) -> None:
         self._later = None
+        self._inline.sender = True
         try:
             self.tick(force=True)
         except Exception as e:  # noqa: BLE001 - a notice never breaks the run that sent it
             log.warning("Could not draw the notifications panel: %s", e)
+        finally:
+            self._inline.sender = False
 
     # ---------------------------------------------------------- the notifications panel
     def renders_here(self) -> bool:

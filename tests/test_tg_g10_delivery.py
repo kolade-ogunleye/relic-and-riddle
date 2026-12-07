@@ -644,3 +644,29 @@ def test_the_copy_button_is_counted_in_utf16_units(db, tmp_path, monkeypatch):
     keyboard = json.loads(fake.messages[mid]["reply_markup"])["inline_keyboard"]
     assert [b["text"] for row in keyboard for b in row] == ["📄 Full caption", "Cancel"]
     assert not wire.refused and "Edit the post text" in telegram_parse(fake.messages[mid]["caption"])[0]
+
+
+# ------------------------------------------------------------------------------------------------ review round 3
+def test_drain_cancels_a_pending_nudge_and_layout_timers_so_nothing_reaches_telegram_after_it(db, monkeypatch):
+    """Round 3: a nudge's deletion timer (NUDGE_SECONDS) and the layout's debounced draw outlived the bot's drain
+    (a test's teardown, a shutdown) and reached Telegram after it. drain cancels them; a cancelled timer does
+    nothing."""
+    import time as clock
+    from src.telegram_bot import TelegramApprovalBot
+    bot = TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="100", approver_ids={"7"})
+    monkeypatch.setattr(bot.layout, "start", lambda: None)
+    fake = FakeTelegram()
+    wire = wired(bot, fake, monkeypatch)
+    monkeypatch.setattr(bot, "NUDGE_SECONDS", 0.3)
+    assert bot.nudge("Your review is ready")
+    from src import notifications as notes
+    notes.post(db, notes.INFO, "k", "Info item")
+    bot.layout._last_edit = bot.layout.clock()            # within the edit gap: the draw is debounced on a timer
+    bot.layout.kick()
+    assert bot.layout._later is not None
+    sent = len(wire.delivered)
+    bot.drain()
+    clock.sleep(3.5)                                      # past the nudge's time and the layout's edit gap
+    after = [m for m, _ in wire.delivered[sent:]]
+    assert "deleteMessage" not in after and "editMessageText" not in after and "sendMessage" not in after
+    assert not bot.__dict__.get("_nudge_timers") and not bot.layout._timers

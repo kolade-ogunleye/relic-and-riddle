@@ -5478,10 +5478,33 @@ class TelegramApprovalBot:
         if hasattr(self.db, "record_alert"):
             self.db.record_alert(text, message_id=msg_id, kind="transient",
                                  expires_at=(datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat())
-        timer = threading.Timer(self.NUDGE_SECONDS, lambda: self.delete_message(msg_id))
+        timers = self.__dict__.setdefault("_nudge_timers", set())
+
+        def leave() -> None:
+            with self._panel_lock:
+                if timer not in timers:   # cancelled by drain (shutdown): nothing is sent after it
+                    return
+                timers.discard(timer)
+            self.delete_message(msg_id)
+        timer = threading.Timer(self.NUDGE_SECONDS, leave)
         timer.daemon = True
+        with self._panel_lock:
+            timers.add(timer)
         timer.start()
         return True
+
+    def _cancel_timers(self) -> None:
+        """drain(): the nudges' deletion timers and the layout's timers are cancelled, so no timer of this bot reaches
+        Telegram after it (TG-G10 round 3: a nudge's 60 s timer and the layout's debounced draw fired after a test,
+        and after a shutdown). A nudge left in the chat is a transient notice: the cleanup sweep removes it."""
+        with self._panel_lock:
+            timers = list(self.__dict__.get("_nudge_timers") or ())
+            self.__dict__.get("_nudge_timers", set()).clear()
+        for timer in timers:
+            timer.cancel()
+        layout = self.__dict__.get("_layout")
+        if layout is not None:
+            layout.cancel_timers()
 
     def _is_dashboard(self, message_id) -> bool:
         stored = self.db.get_setting("telegram_dashboard_id") if hasattr(self.db, "get_setting") else None
@@ -5943,6 +5966,7 @@ class TelegramApprovalBot:
             # Held edits go now; on the last pass nothing is held or timed after it.
             self._flush_held_edits(final=last, wait_limit=left())
             if last:
+                self._cancel_timers()
                 self._wait_for_held_sends(min(5.0, left()))  # a timer that took its edit just before the flush
                 with self._edit_lock:
                     unsent = len(self._edit_pending) + len(self._edit_sending)

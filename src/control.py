@@ -1059,7 +1059,9 @@ def failed_heading(db, run_id: str) -> str:
 
 def topic_disposition(db, run_id: str) -> str:
     """Where a run's topic stands now, read from its committed row (QF-194: a cancelled or failed run said "the
-    topic is back in the queue" while its topic was set aside); "" when the topic cannot be read."""
+    topic is back in the queue" while its topic was set aside); "" when the topic cannot be read. "Restore it from
+    Queue" only for a status Queue lists under Can be restored (db.SET_ASIDE_STATUSES)."""
+    from .db import SET_ASIDE_STATUSES
     run = db.get_run(run_id) or {}
     try:
         status = (db.get_topic_by_id(run.get("topic_id") or "") or {}).get("status")
@@ -1071,9 +1073,20 @@ def topic_disposition(db, run_id: str) -> str:
         return "The topic is back in the queue."
     if status == "published":
         return "The topic stays published."
+    if status == "scheduled":
+        return "The topic is held by its booking: see Posting."
     if status in ("in_production", "publishing", "publish_unknown", "approved"):
         return "The topic is held by another run of it."
-    return "The topic is set aside: restore it from Queue."
+    if status in SET_ASIDE_STATUSES:
+        return "The topic is set aside: restore it from Queue."
+    return "Open Queue to see where its topic stands."
+
+
+def disposition_actions(db, run_id: str) -> list[dict[str, str]]:
+    """The button topic_disposition's words name: Posting for a booked topic, Queue for one to restore."""
+    words = topic_disposition(db, run_id)
+    return ([{"text": "🗓️ Posting", "callback_data": "cposts:"}] if "see Posting" in words else
+            [{"text": "📋 Queue", "callback_data": "qrefresh:"}] if "Queue" in words else [])
 
 
 def nothing_posted(db, run_id: str) -> str:
@@ -2635,8 +2648,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         topics = db.list_all_topics()
         queued = [t for t in topics if t.get("status") == "queued"]
         stale = stale_topics(db)
-        requeueable = [t for t in topics if t.get("status") in ("rejected", "failed", "published", "archived", "cancelled")
-                       or t["id"] in stale]
+        from .db import RESTORABLE_STATUSES   # one list with the empty-queue reason's count (QF-194 round 2)
+        requeueable = [t for t in topics if t.get("status") in RESTORABLE_STATUSES or t["id"] in stale]
         next_t = None
         try:
             next_t = db.get_next_topic()

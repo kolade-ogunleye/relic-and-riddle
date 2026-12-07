@@ -40,6 +40,12 @@ REVIEW_STALE_PREFIX = "review-stale:"
 log = logging.getLogger(__name__)
 
 
+# A topic an earlier run set aside, never published: Queue lists it under "Can be restored" (with RESTORABLE_STATUSES)
+# and the empty-queue reason counts it (QF-194 round 2: a booked topic was counted as "set aside")
+SET_ASIDE_STATUSES = ("rejected", "failed", "cancelled", "fact_starved")
+RESTORABLE_STATUSES = SET_ASIDE_STATUSES + ("published", "archived")   # Queue's "Can be restored"
+
+
 class QueueEmpty(RuntimeError):
     """Every topic is published, rejected or in production; nothing new to make."""
 
@@ -390,8 +396,9 @@ class PipelineDatabase:
             editorial_held = {r["id"] for r in rows if r["id"] not in held and topic_problem(conn, r["id"])}
             # QF-194: topics a failed or cancelled run set aside wait for you; "no unpublished topics left" was said
             # with three of them and zero publications
-            set_aside = conn.execute("SELECT COUNT(*) FROM topics WHERE status NOT IN ('queued', 'in_production', "
-                                     "'published', 'archived') AND COALESCE(times_published, 0) = 0").fetchone()[0]
+            marks = ",".join("?" * len(SET_ASIDE_STATUSES))   # exactly what Queue's "Can be restored" lists
+            set_aside = conn.execute(f"SELECT COUNT(*) FROM topics WHERE status IN ({marks}) "
+                                     "AND COALESCE(times_published, 0) = 0", SET_ASIDE_STATUSES).fetchone()[0]
         rows = [r for r in rows if r["id"] not in held | editorial_held]
 
         if not rows:
@@ -401,9 +408,9 @@ class PipelineDatabase:
             if held:  # not empty: what is left waits for a decision on a timed-out (stale) review
                 raise QueueEmpty("Every topic left waits for a timed-out review: Resend or Reject it (Reviews).")
             if set_aside:
-                raise QueueEmpty(f"No topic is queued: {set_aside} set aside by an earlier run (failed, cancelled "
-                                 "or rejected) can be restored from Queue.")
-            raise QueueEmpty("No topic is queued. Add new ones with /ideas research (or `python main.py topic propose`).")
+                raise QueueEmpty(f"Nothing is queued; {set_aside} set aside by an earlier run (failed, cancelled, "
+                                 "rejected or short of sources) can be restored from Queue.")
+            raise QueueEmpty("Nothing is queued. Add new topics with /ideas research (or `python main.py topic propose`).")
 
         candidates = [self._topic_from_row(r) for r in rows]
         last_theme = (last_topic["sub_theme"] or "").lower().strip() if last_topic else ""

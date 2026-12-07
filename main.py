@@ -52,7 +52,7 @@ from src.music import music_for, music_note, music_selection_rows
 from src.parallax import render_scenes as render_parallax
 from src.video_composer import TRANS_DUR, caption_cut_times
 from src.video_qa import QualityAuditor, audit_scene_feedback, qa_summary_html, review_render
-from src.control import DIGEST_DAY, ON_DEMAND, failed_heading, nothing_posted, topic_disposition
+from src.control import DIGEST_DAY, ON_DEMAND, disposition_actions, failed_heading, nothing_posted, topic_disposition
 from src.ops import AssetLifecycleManager, PreFlightHealthChecker, setup_logging
 from src.fact_sheet import FactStarvedTopicError
 from src.stage_timer import StageTimer
@@ -5919,8 +5919,8 @@ class PipelineCoordinator:
                     + html.escape(topic_disposition(self.db, run_id)
                                   or "Open Queue to see where its topic stands."),
                     group="needs", section="needs", key=f"fail:{run_id}", run=run_id,
-                    actions=[{"text": "Details", "callback_data": f"chist:{self.db.run_key(run_id)}"},
-                             {"text": "📋 Queue", "callback_data": "qrefresh:"}])
+                    actions=[{"text": "Details", "callback_data": f"chist:{self.db.run_key(run_id)}"}]
+                    + (disposition_actions(self.db, run_id) or [{"text": "📋 Queue", "callback_data": "qrefresh:"}]))
         if profile == "reel_9x16" and status == "published" and not dry_run:
             self._facebook_finishing(run_id)  # its cover and captions on Facebook, as soon as it is up
         if shorts and status in ("published", "simulated"):
@@ -7086,11 +7086,44 @@ def say_queue_empty(bot, result: dict[str, Any]) -> None:
         # QF-194: the selector's own reason ("every topic has been published" was said with three
         # failed topics and zero publications)
         why = str(result.get("detail") or "").strip() or "the topic selector picked none."
+        why = why[:1].lower() + why[1:]   # one heading: the reason continues it (review N2)
         notifications.say(bot.notify, f"📭 <b>No topic is ready to render</b>: {html.escape(why)} "
                           "Today's run was skipped.",
                           buttons=[{"text": "📋 Queue", "callback_data": "qrefresh:"},
                                    {"text": "💡 Propose new topics", "callback_data": "propose:"}],
                           group="needs", key="queue-empty", replace=True)
+
+
+def say_worker_crash(db, bot, code: Any, cleared: list[str]) -> None:
+    """A crashed worker's item, claiming only what the stored state proves (QF-194 round 2): a run cleared from
+    "producing" posted nothing; a run left "publishing" crashed mid-upload, so it is quarantined as unknown
+    (db.recover_interrupted_publication: never retried) and asks It posted / It didn't post; otherwise no claim."""
+    exit_words = f"exit {html.escape(str(code))}" + (f" / 0x{int(code) & 0xFFFFFFFF:08X}" if isinstance(code, int) else "")
+    uploading: list[str] = []
+    try:
+        with db._conn() as conn:
+            rows = [r["run_id"] for r in conn.execute("SELECT run_id FROM runs WHERE status = 'publishing'")]
+    except (AttributeError, sqlite3.Error):   # a stand-in database: nothing can be proved
+        rows = []
+    for run_id in rows:
+        try:
+            if db.recover_interrupted_publication(run_id):
+                uploading.append(run_id)
+        except ValueError:   # its upload lock is held: a live upload of this daemon, not the crashed worker's
+            continue
+    head = (f"💥 <b>The run's worker process crashed</b> ({exit_words}); the daemon, its bot and the schedule are "
+            "unaffected.")
+    if uploading:
+        run_id = uploading[0]
+        notifications.say(bot.notify, head + f"\n\nIt crashed while uploading <b>{html.escape(db.run_label(run_id))}</b>: "
+                          "its outcome is unknown and it is not retried. Check the accounts, then tell me:",
+                          buttons=notifications.upload_question(db.run_key(run_id)), group="needs",
+                          key=notifications.UNCONFIRMED_PREFIX + run_id, run=run_id, replace=True)
+        return
+    said = (" Nothing was posted: the run was cleared and its topic is back in the queue." if cleared
+            else " Check Posting before acting on its run.")
+    notifications.say(bot.notify, head + said, group="needs", key="worker-crash",
+                      actions=[{"text": "📊 Status", "callback_data": "cstat:"}])
 
 
 def say_interrupted(db, bot, runs: List[str], why: str = "") -> None:
@@ -7809,11 +7842,7 @@ def main(argv=None) -> int:
                                         + (f" / 0x{int(code) & 0xFFFFFFFF:08X}" if isinstance(code, int) else "")
                                         + "); the daemon, its bot and the schedule are unaffected.")
                     else:
-                        notifications.say(bot.notify, f"💥 <b>The run's worker process crashed</b> (exit {html.escape(str(code))}"
-                            + (f" / 0x{int(code) & 0xFFFFFFFF:08X}" if isinstance(code, int) else "")
-                            + "). Nothing was posted; the daemon, its bot and the schedule are unaffected."
-                            + (" The run was cleared and its topic is back in the queue." if cleared else ""), group="needs",
-                            key="worker-crash", actions=[{"text": "📊 Status", "callback_data": "cstat:"}])
+                        say_worker_crash(coordinator.db, bot, code, cleared)
             except BaseException as e:  # keep the daemon alive; the run is already recorded and alerted
                 log.exception("Run failed: %s", e)
             finally:

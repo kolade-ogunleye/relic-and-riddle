@@ -93,11 +93,11 @@ class ImageUpload:
         topic = topic_for(self.db, ref)
         if state and state.get("topic") == topic["id"]:
             state["message_id"] = message_id
-        elif state and not state["id"].startswith(expected_prefix):
+        elif not state or not state["id"].startswith(expected_prefix):
+            # no upload open (B was cancelled or completed since), or another one: a replayed tap does nothing
             raise ValueError("This upload button is stale; use the current prompt")
         else:
-            if state:
-                (self.root / (state["id"] + ".image")).unlink(missing_ok=True)
+            (self.root / (state["id"] + ".image")).unlink(missing_ok=True)
             state = self._new(chat, user, topic, message_id)
         self.save(chat, user, state)
         return state

@@ -417,14 +417,20 @@ def _run_json(run_dir: Path | None, name: str) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def approval_is_dry(db: Any, run_id: str) -> bool:
+    """Whether an approval of this run simulates: its card's record says so, or its frozen run mode does."""
+    from . import publishable
+    mode = db.get_setting("run_mode:" + run_id) if hasattr(db, "get_setting") else None
+    return publishable.shown_record(db, run_id).get("posting") == "dry_run" or mode == "dry_run"
+
+
 def approval_consequence(db: Any, run_id: str) -> str:
     """What an approval that has no Undo window does now, from the run's own frozen mode (QF-198): a dry run never
     promises publishing ("release check and publishing under way" was said of dry runs)."""
     from . import publishable
-    posting = publishable.shown_record(db, run_id).get("posting")
-    mode = db.get_setting("run_mode:" + run_id) if hasattr(db, "get_setting") else None
-    if posting == "dry_run" or mode == "dry_run":
+    if approval_is_dry(db, run_id):
         return "dry run: nothing will be posted"
+    posting = publishable.shown_record(db, run_id).get("posting")
     return "release check, then it books its slot" if posting == "slot" else "release check and publishing under way"
 
 
@@ -445,6 +451,11 @@ def upload_switch_screen(switch: Any) -> tuple[str, list[list[dict[str, str]]]]:
 def topic_disposition(db: Any, run_id: str) -> str:
     from .control import topic_disposition as disposition   # control imports this module: imported when used
     return disposition(db, run_id)
+
+
+def _disposition_actions(db: Any, run_id: str) -> list[dict[str, str]]:
+    from .control import disposition_actions
+    return disposition_actions(db, run_id)
 
 
 def nothing_posted(db: Any, run_id: str) -> str:
@@ -3888,10 +3899,11 @@ class TelegramApprovalBot:
             from . import publishable
             posting = publishable.shown_record(self.db, run_id).get("posting")
             then = show_time(until, "%H:%M %Z") if until else ""   # with its zone, as the slot line and reminder
+            dry = approval_is_dry(self.db, run_id)   # one rule for every approval caption (review N1)
             stamp_caption = (f"✅ Approved by {name} · " + (
                 approval_consequence(self.db, run_id) if not until else
+                f"dry run after {then} unless you undo; nothing is posted" if dry else
                 f"books its slot after {then} unless you undo" if posting == "slot" else
-                f"dry run after {then} unless you undo; nothing is posted" if posting == "dry_run" else
                 f"posts after {then} unless you undo"))
             self._api("editMessageCaption", data={
                 "chat_id": self.chat_id, "message_id": msg_id,
@@ -4997,7 +5009,8 @@ class TelegramApprovalBot:
         if run.get("status") == "cancelled":
             notes.post(self.db, notes.INFO, f"cancel:{run_id}", "Render cancelled", emoji="⏹️", subject=label, run=run_id,
                        body="Stopped at a step boundary. Work already made is kept. "   # its topic as committed (QF-194)
-                            + html.escape(topic_disposition(self.db, run_id)))
+                            + html.escape(topic_disposition(self.db, run_id)),
+                       actions=_disposition_actions(self.db, run_id))   # the screen its words name
         else:
             from .config import OUTPUT_DIR
             from .control import failed_heading, short_reason

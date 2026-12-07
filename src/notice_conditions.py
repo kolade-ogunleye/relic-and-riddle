@@ -106,7 +106,10 @@ def current(db) -> list[dict[str, Any]]:
         out.append({"key": PREFIX + "empty-queue", "section": notes.NEEDS, "emoji": "📭",
                     "title": "No topic is ready to render", "subject": "",
                     "body": e(unselectable) + " Scheduled runs are skipped until one is.", "count": 1,
-                    "actions": [{"text": "💡 Ideas", "callback_data": "cideas:"}, {"text": "📋 Queue", "callback_data": "qrefresh:"}]})
+                    # the button the reason names: Reviews for topics held by a timed-out review (review N2)
+                    "actions": ([{"text": "🎬 Reviews", "callback_data": "creviews:"}] if "timed-out review" in unselectable
+                                else [{"text": "💡 Ideas", "callback_data": "cideas:"}])
+                    + [{"text": "📋 Queue", "callback_data": "qrefresh:"}]})
     elif queued:
         ready_sets = control.ready_pools(db, queued, wait=0)   # the renderer's tick never waits on photo hashes
         if ready_sets is None:   # still being counted (QF-115): the item stays as it was until they are

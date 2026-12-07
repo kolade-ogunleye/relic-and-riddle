@@ -15,6 +15,9 @@ from tests import test_tg_g2_posting_consent as g2
 from tests.test_tg_g2_posting_consent import _failed_reel, _said, _yes
 from tests.test_ui02_receipt_and_v2_card import _final, _publishing_coordinator, v2_review
 
+from tests import test_daemon_wiring as wiring
+
+daemon_env = wiring.daemon_env   # the daemon's stand-ins (scheduler, bot, coordinator), used by name below
 chat, live = g2.chat, g2.live   # G2's fixtures (the G1 review chat, its posting actions), used by name below
 
 
@@ -166,8 +169,8 @@ def test_qf194_failed_topics_with_no_publication_are_never_every_topic_published
     with pytest.raises(QueueEmpty) as refused:
         db.ranked_topics()
     n = len(db.list_all_topics())
-    assert str(refused.value) == (f"No topic is queued: {n} set aside by an earlier run (failed, cancelled or "
-                                  "rejected) can be restored from Queue.")
+    assert str(refused.value) == (f"Nothing is queued; {n} set aside by an earlier run (failed, cancelled, rejected "
+                                  "or short of sources) can be restored from Queue.")
     item = _empty_item(db)
     assert item["title"] == "No topic is ready to render" and "set aside" in item["body"]
     said = []
@@ -197,7 +200,8 @@ def test_qf194_a_photo_blocked_queue_says_the_selectors_reason(db):
     main.say_queue_empty(bot, {"status": "queue_empty",
                                "detail": "No queued topic has an approved photo pool; see `python main.py assets "
                                          "review`."})
-    assert "No queued topic has an approved photo pool" in said[0] and "published" not in said[0]
+    assert "No topic is ready to render</b>: no queued topic has an approved photo pool" in said[0]
+    assert "published" not in said[0]
 
 
 def test_qf194_a_cancelled_render_says_its_topic_is_set_aside_as_committed(db, monkeypatch):
@@ -534,6 +538,9 @@ def test_qf218_upload_on_b_while_a_is_open_offers_resume_a_or_start_b_and_stages
     assert u.state()["stage"] == "source"
     u.tap(start_b)                                             # a replayed Start B leaves B as it is
     assert u.state()["id"] == b_state["id"] and u.state()["stage"] == "source"
+    u.tap(f"uploadcancel:{b_state['id']}")                     # B cancelled: the old Start B is stale (round 2, F4)
+    said = _said(u.tap(start_b))
+    assert u.state() is None and "stale" in said and not any(u.staging.glob("*.image"))
 
 
 def test_qf218_resume_a_keeps_a_and_takes_its_photo(uploads):
@@ -545,3 +552,112 @@ def test_qf218_resume_a_keeps_a_and_takes_its_photo(uploads):
     assert u.state()["id"] == a_id and "choosing" not in u.state()
     u.photo()
     assert [p.name for p in u.staging.glob("*.image")] == [a_id + ".image"] and u.state()["stage"] == "source"
+
+
+
+# ------------------------------------------------------------------------------------------------ round 2
+def test_qf194_r2_a_booked_topic_is_never_counted_as_set_aside(db):
+    """F1: every topic published but one booked (scheduled): it was "1 set aside ... can be restored from Queue"."""
+    from src.db import QueueEmpty
+    _every_topic(db, "published")
+    booked = db.list_all_topics()[0]["id"]
+    db.record_topic_status(booked, "scheduled")
+    with db._conn() as conn:   # booked for its first post: never published yet
+        conn.execute("UPDATE topics SET times_published = 0 WHERE id = ?", (booked,))
+    with pytest.raises(QueueEmpty) as refused:
+        db.ranked_topics()
+    assert "set aside" not in str(refused.value) and "restored" not in str(refused.value)
+
+
+def test_qf194_r2_a_fact_starved_topic_is_counted_and_listed_where_it_can_be_restored(db):
+    from src.db import QueueEmpty
+    _every_topic(db, "published")
+    starved = db.list_all_topics()[0]
+    db.record_topic_status(starved["id"], "fact_starved")
+    with db._conn() as conn:   # never published: its count is the one a run that went short of sources leaves
+        conn.execute("UPDATE topics SET times_published = 0 WHERE id = ?", (starved["id"],))
+    with pytest.raises(QueueEmpty) as refused:
+        db.ranked_topics()
+    assert "Nothing is queued; 1 set aside" in str(refused.value)
+    reply = control.make_command_handler(db, lambda: None, lambda: "")("queue", "")
+    text = reply[0] if isinstance(reply, tuple) else reply
+    restore = text.split("Can be restored")[1]
+    assert "Can be restored</b> · " in text and starved["title"] in restore   # the screen it names lists it
+
+
+@pytest.mark.parametrize("status, words, button", [
+    ("scheduled", "The topic is held by its booking: see Posting.", "cposts:"),
+    ("fact_starved", "The topic is set aside: restore it from Queue.", "qrefresh:"),
+    ("failed", "The topic is set aside: restore it from Queue.", "qrefresh:"),
+    ("ready", "Open Queue to see where its topic stands.", "qrefresh:"),
+    ("publishing", "The topic is held by another run of it.", None)])
+def test_qf194_r2_topic_disposition_names_only_what_the_screen_it_opens_shows(db, status, words, button):
+    """F2: a booked or fact-starved topic was "set aside: restore it from Queue"."""
+    topic = db.list_all_topics()[0]["id"]
+    db.create_run("d194", topic)
+    db.record_topic_status(topic, status)
+    assert control.topic_disposition(db, "d194") == words
+    assert [a["callback_data"] for a in control.disposition_actions(db, "d194")] == ([button] if button else [])
+
+
+def test_qf194_r2_a_worker_crash_mid_upload_makes_no_posting_claim_and_asks_the_upload_question(db, daemon_env,
+                                                                                                monkeypatch):
+    """F3: the daemon's crash notice said "Nothing was posted" whatever the run's state; a run left publishing
+    (the worker died mid-upload) is quarantined as unknown and gets It posted / It didn't post."""
+    import main
+    from tests.test_daemon_wiring import FakeScheduler
+    notes = []
+    monkeypatch.setattr(main, "run_in_worker", lambda fmt, **kw: {"status": "crashed", "exit_code": 3221225477})
+    monkeypatch.setattr(main, "ping_healthcheck", lambda *a: notes.append("ping"))
+    monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda db_, te=None: [])
+    main.main(["daemon", "--time", "07:00", "--dry-run"])
+    coordinator = main.PipelineCoordinator()
+    coordinator.db = db
+    said = []
+    coordinator.telegram_bot.notify = lambda text, *a, **k: said.append((text, k))
+    topic = db.list_all_topics()[0]["id"]
+    db.create_run("crash194", topic)
+    db.update_run("crash194", "publishing")
+    daily = next(f for f, t, _ in FakeScheduler.instances[-1].jobs
+                 if t not in ("interval", None) and getattr(f, "__name__", "") == "production_run")
+    daily(content_format="dual")
+    text, kw = said[-1]
+    assert "crashed" in text and "Nothing was posted" not in text and "outcome is unknown" in text
+    assert db.get_run("crash194")["status"] == "publish_unknown"           # quarantined, never retried
+    assert [b["callback_data"] for b in kw["buttons"]] == [f"pubok:{db.run_key('crash194')}",
+                                                           f"pubno:{db.run_key('crash194')}"]
+
+
+def test_qf194_r2_a_crash_with_nothing_cleared_or_uploading_makes_no_posting_claim(db):
+    import main
+    said = []
+    bot = type("B", (), {"notify": lambda self, text, **kw: said.append(text) or True})()
+    main.say_worker_crash(db, bot, 3, [])
+    assert "Nothing was posted" not in said[0] and "Check Posting" in said[0]
+    main.say_worker_crash(db, bot, 3, ["run_x"])       # a run cleared from producing posted nothing
+    assert "Nothing was posted" in said[1]
+
+
+def test_qf194_r2_a_timed_out_review_reason_offers_reviews(db, monkeypatch):
+    from src import notice_conditions
+    monkeypatch.setattr(notice_conditions, "_selector_refusal",
+                        lambda db_: "Every topic left waits for a timed-out review: Resend or Reject it (Reviews).")
+    item = _empty_item(db)
+    assert [a["callback_data"] for a in item["actions"]] == ["creviews:", "qrefresh:"]
+
+
+def test_qf195_r2_cancelling_a_postable_booked_reel_promises_post_for_real_and_keeps_it(live, monkeypatch):
+    """N3: the positive branch: a postable run's cancel question and receipt promise Post for real, and it is there."""
+    root, _ = g2._approved(live.chat)
+    (root / "release_report.json").write_text(json.dumps(
+        {"status": "pass", "dry_run": True, "checks": [{"name": "visual_checks", "status": "pass"}]}),
+        encoding="utf-8")
+    live.db.update_run("rev_a", "scheduled")
+    reel = live.db.add_scheduled_post("rev_a", "reel", "2026-12-24T23:00:00+00:00", [])
+    live.actions["cancelpost"] = live.co.cancel_post
+    asked, buttons = live.tap(f"cancelask:{reel}")
+    assert "Reviews → Post for real" in asked
+    said, _ = live.tap(next(b for b in buttons if b.startswith("cancelpost:")))
+    assert "post candidate again" in said
+    _, offered = live.tap(f"postreal:{live.db.run_key('rev_a')}")
+    assert any(b.startswith("promote:") for b in offered)

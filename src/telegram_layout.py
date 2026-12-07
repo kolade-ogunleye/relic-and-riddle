@@ -233,6 +233,10 @@ class Layout:
             if not self.take():
                 return False
             self._heartbeat = now
+        if not notes.checks(self.db):   # QF-188: a fresh pin is first drawn from a finished scan, not before one
+            from . import notice_conditions
+            self._synced = now
+            notice_conditions.sync(self.db, now)
         self.ensure(now)   # before _lock: a rebuild draws the dashboard (lock order)
         with self._lock:
             if force or now - self._synced >= SYNC_SECONDS:

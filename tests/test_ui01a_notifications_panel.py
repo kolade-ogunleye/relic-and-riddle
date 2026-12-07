@@ -105,6 +105,7 @@ def test_the_header_counts_with_the_verb_agreeing(needs, info, expected):
 
 
 def test_the_empty_state_says_what_will_happen_and_has_no_keyboard(db):
+    notes().set_checks(db, True)   # QF-188: All clear only once a condition scan read every condition
     text, rows = notes().render(db, now=2_000_000.0)
     assert text.startswith("🔔 <b>All clear</b>")
     assert "Nothing needs you, and there is nothing new." in text

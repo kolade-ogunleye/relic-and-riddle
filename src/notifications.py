@@ -54,6 +54,7 @@ REVISION_KEY = "notifications-rev"
 VIEW_KEY = "notifications-view"
 UNDO_KEY = "notifications-undo"
 SEEN_NEEDS_KEY = "notifications-needs-seen"
+CHECKS_KEY = "notifications-checks"   # QF-188: "ok" after a scan read every condition, "failed" after one did not
 FAIL_PREFIX = "fail:"       # a run's failure item: fail:<run>
 LATE_PREFIX = "cond:late:"  # the late-failure condition for a run (notice_conditions)
 DISMISS = "x"              # the verb of an item page's Dismiss button: n:<id>:x
@@ -565,8 +566,32 @@ def tg_len(text: str) -> int:
     return len(plain(text).encode("utf-16-le")) // 2
 
 
-def header(needs: int, info: int, dismissed: int = 0) -> str:
-    """The first line, which the pin strip shows. The verb agrees with the count."""
+def set_checks(db, complete: bool) -> None:
+    """Records whether the last condition scan read every condition (QF-188); written only when it changes."""
+    value = "ok" if complete else "failed"
+    if db.get_setting(CHECKS_KEY) != value:
+        db.set_setting(CHECKS_KEY, value)
+        bump(db)
+
+
+def checks(db) -> str:
+    """The last condition scan: "ok", "failed", or "" when none has finished yet (a fresh pin)."""
+    try:
+        return str(db.get_setting(CHECKS_KEY) or "")
+    except sqlite3.Error:
+        return "failed"
+
+
+def header(needs: int, info: int, dismissed: int = 0, checked: str = "ok") -> str:
+    """The first line, which the pin strip shows. The verb agrees with the count. QF-188: an empty panel says All
+    clear only after a scan read every condition ("ok"); a fresh or failed scan says the checks are incomplete, and
+    a failed one says so beside the counts too."""
+    if not needs and not info and not dismissed and checked != "ok":
+        return "🔔 <b>Checks incomplete</b>"
+    return _header(needs, info, dismissed) + (" · checks incomplete" if checked == "failed" else "")
+
+
+def _header(needs: int, info: int, dismissed: int = 0) -> str:
     if dismissed:
         lead = f"<b>{needs} {'needs' if needs == 1 else 'need'} you</b>" if needs else "Nothing needs you"
         return f"🔔 {lead} · {dismissed} info dismissed"
@@ -712,7 +737,7 @@ def render(db, now: float | None = None, run_key=None) -> tuple[str, list[list[d
     undo = undo_state(db, now)
     needs = sum(1 for i in items if i["section"] == NEEDS)
     info = len(items) - needs
-    head = header(needs, info, len(undo["ids"]) if undo else 0)
+    head = header(needs, info, len(undo["ids"]) if undo else 0, checks(db))
     if state.get("item"):
         item = get(db, state["item"])
         if item:
@@ -721,6 +746,10 @@ def render(db, now: float | None = None, run_key=None) -> tuple[str, list[list[d
 
 
 def _list_page(items, head, page_no, undoing, now, run_key):
+    if not items and "Checks incomplete" in head:   # QF-188: nothing is claimed until every condition was read
+        text = head + ("\n\nSome checks could not run yet, so this list may be missing something. They are tried "
+                       "again every 20 seconds.\n<i>New items arrive here; the ones that need you ring once.</i>")
+        return text, ([[{"text": "↩️ Undo", "callback_data": "nundo"}]] if undoing else [])
     if not items:
         text = head + "\n\nNothing needs you, and there is nothing new.\n<i>New items arrive here; the ones that need you ring once.</i>"
         return text, ([[{"text": "↩️ Undo", "callback_data": "nundo"}]] if undoing else [])

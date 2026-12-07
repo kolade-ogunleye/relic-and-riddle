@@ -58,7 +58,9 @@ def test_the_runs_photo_card_takes_a_pool_photo_and_its_carousel_draws_without_i
     given = _drawing(coord, monkeypatch)
     run_dir, _ = coord.make("r1", lazy.TUE - timedelta(days=3))
     p1 = run_dir / "photos" / "p1.jpg"
-    card = coord.db.add_scheduled_post("r1", "fb_photo", lazy.TUE.isoformat(), [], status="pending")
+    # on its own day: a carousel never shares a day with a photo card (one non-Reel feed post a day, cand14 S5)
+    card = coord.db.add_scheduled_post("r1", "fb_photo", (lazy.TUE + timedelta(days=4)).isoformat(), [],
+                                       status="pending")
     _shown_by(coord.db, "r1", "fb_photo", p1, booking=card)          # the card took p1 from the carousel's pool
     carousel = lazy._carousels(coord, "r1")[0]
     assert carousel["files"] == [] and _ledger_photos(coord.db, "r1") == []   # booked undrawn: nothing to check

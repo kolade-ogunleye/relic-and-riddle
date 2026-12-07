@@ -428,6 +428,20 @@ def approval_consequence(db: Any, run_id: str) -> str:
     return "release check, then it books its slot" if posting == "slot" else "release check and publishing under way"
 
 
+def upload_switch_screen(switch: Any) -> tuple[str, list[list[dict[str, str]]]]:
+    """Upload opened for topic B while A's upload is open (QF-218): resume A, or cancel it and start B; nothing is
+    staged until one is chosen. Callbacks: A's own ref, and B's bound to A's upload id (an older tap is stale)."""
+    from .telegram_images import topic_ref
+    open_, new = switch.state, switch.topic
+    a, b = html.escape(str(open_.get("title") or open_.get("topic"))), html.escape(str(new.get("title") or new["id"]))
+    text = (f"🖼 <b>An upload for {a} is open.</b>\n\nResume it, or cancel it and start an upload for <b>{b}</b>. "
+            "Nothing is staged until you choose.")
+    return text, [[{"text": "▶️ Resume open upload", "callback_data": f"upload:{topic_ref(open_['topic'])}"}],
+                  [{"text": "🆕 Start new upload",
+                    "callback_data": f"uploadnew:{open_['id'][:8]}:{topic_ref(new['id'])}"}],
+                  [{"text": "← Pictures", "callback_data": "cimages:"}, DONE_BUTTON]]
+
+
 def topic_disposition(db: Any, run_id: str) -> str:
     from .control import topic_disposition as disposition   # control imports this module: imported when used
     return disposition(db, run_id)
@@ -2102,10 +2116,13 @@ class TelegramApprovalBot:
                 self._delete_soon(msg.get("message_id"))  # received and staged: the copy in the chat is clutter
                 self.show_upload(updated, expected_revision=state.get("_navigation_revision"))
         except Exception as exc:
+            from .image_upload import TopicSwitch
             if clean_chat():   # read, and answered in the upload panel: the photo leaves (UI-01d)
                 self._delete_soon(msg.get("message_id"))
             current = self.image_wizard().load(chat, user)
-            if current and current["id"] == state["id"]:
+            if isinstance(exc, TopicSwitch):   # QF-218: not staged in the open upload; the choice again
+                self.show_navigation_panel(state["message_id"], *upload_switch_screen(exc))
+            elif current and current["id"] == state["id"]:
                 self.show_upload(current, str(exc) if isinstance(exc, ValueError) else "The image could not be read; try another image")
 
     def edit_message_media(
@@ -6155,7 +6172,8 @@ class TelegramApprovalBot:
                 self.show_navigation_panel(cq['message']['message_id'], text, buttons,
                                            bool(cq['message'].get('photo')))
                 return
-            if action in {'upload', 'uploadcancel', 'uploadlic', 'uploadown'}:
+            if action in {'upload', 'uploadcancel', 'uploadlic', 'uploadown', 'uploadnew'}:
+                from .image_upload import TopicSwitch
                 msg_id = (cq.get('message') or {})['message_id']
                 wizard = self.image_wizard()
                 try:
@@ -6164,7 +6182,15 @@ class TelegramApprovalBot:
                         self.show_navigation_panel(msg_id, 'Upload cancelled. Approved assets are unchanged.', [[{'text': '← Pictures', 'callback_data': 'cimages:'}], [DONE_BUTTON]])
                     else:
                         if action == 'upload':
-                            state = wizard.begin(chat_id, user_id, target, msg_id)
+                            try:
+                                state = wizard.begin(chat_id, user_id, target, msg_id)
+                            except TopicSwitch as switch:   # QF-218: never B's photo into A's open upload
+                                self._answer_callback(cq['id'], 'Another upload is open')
+                                self.show_navigation_panel(msg_id, *upload_switch_screen(switch))
+                                return
+                        elif action == 'uploadnew':
+                            prefix, _, ref = target.partition(':')
+                            state = wizard.switch(chat_id, user_id, prefix, ref, msg_id)
                         elif action == 'uploadown':
                             state = wizard.own_work(chat_id, user_id, expected_id=target)
                         else:
@@ -6179,7 +6205,9 @@ class TelegramApprovalBot:
                     # The tap was already acknowledged, so the reason goes in the panel where it is seen.
                     self._answer_callback(cq['id'], str(exc)[:150])
                     current = wizard.load(chat_id, user_id)
-                    if current:
+                    if isinstance(exc, TopicSwitch):   # an older wizard button while the choice is open (QF-218)
+                        self.show_navigation_panel(msg_id, *upload_switch_screen(exc))
+                    elif current:
                         self.show_upload(current, str(exc))
                     else:
                         self.show_navigation_panel(msg_id, html.escape(str(exc)), [[{'text': '← Pictures', 'callback_data': 'cimages:'}], [DONE_BUTTON]])
@@ -6428,9 +6456,12 @@ class TelegramApprovalBot:
                         self._panel_screen[panel] = f"upload:{ref}"
                 else:
                     panel = self.notify('Preparing image upload…', record_alert=False, group="studio")
+                from .image_upload import TopicSwitch
                 try:
                     state = wizard.begin(chat, user, ref, panel)
                     self.show_upload(state)
+                except TopicSwitch as switch:   # QF-218: typed, as tapped: the open upload is never resumed for B
+                    self.show_navigation_panel(panel, *upload_switch_screen(switch))
                 except ValueError as exc:
                     self.show_navigation_panel(panel, html.escape(str(exc)), [[DONE_BUTTON]])
                 if clean_chat() and msg.get('message_id'):
@@ -6454,7 +6485,11 @@ class TelegramApprovalBot:
                         else:
                             self.show_upload(state)
                     except ValueError as exc:
-                        self.show_upload(state, str(exc))
+                        from .image_upload import TopicSwitch
+                        if isinstance(exc, TopicSwitch):   # QF-218: not answered into the open upload
+                            self.show_navigation_panel(state['message_id'], *upload_switch_screen(exc))
+                        else:
+                            self.show_upload(state, str(exc))
                 return
         image_item = (msg.get('photo') or [None])[-1] or msg.get('document')
         image_caption = (msg.get('caption') or '').strip()

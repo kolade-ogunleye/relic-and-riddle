@@ -5,13 +5,14 @@ Taps go through the bot's own dispatch (TelegramApprovalBot._process_update into
 tap exists; each test asserts what is persisted and what Telegram was asked to show."""
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
 from src import config, control, notifications
 from tests import test_tg_g2_posting_consent as g2
-from tests.test_tg_g2_posting_consent import _failed_reel, _yes
+from tests.test_tg_g2_posting_consent import _failed_reel, _said, _yes
 from tests.test_ui02_receipt_and_v2_card import _final, _publishing_coordinator, v2_review
 
 chat, live = g2.chat, g2.live   # G2's fixtures (the G1 review chat, its posting actions), used by name below
@@ -449,3 +450,98 @@ def test_qf221_an_empty_digest_names_the_schedulers_day_and_zone(db, monkeypatch
     else:
         assert "The next is made on Sunday at 07:30 Europe/London." in shown
     assert main.DIGEST_DAY == control.DIGEST_DAY == "sun"   # the day main's CronTrigger schedules
+
+
+# ------------------------------------------------------------------------------------------------ QF-218
+def _png() -> bytes:
+    import io
+    out = io.BytesIO()
+    Image.new("RGB", (8, 8), "red").save(out, format="PNG")
+    return out.getvalue()
+
+
+@pytest.fixture
+def uploads(db, tmp_path, monkeypatch):
+    """The bot on an offline Telegram, its upload wizard staging under tmp_path, a photo download answered."""
+    import time
+
+    from src.image_upload import ImageUpload
+    from src.telegram_images import topic_ref
+    from tests.test_tg_g4_fix import SyncPool
+    from tests.test_ui01b_dashboard_in_place import make_bot
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)
+    bot, wire = make_bot(db, monkeypatch)
+    monkeypatch.setattr(bot, "_background", lambda: SyncPool())
+    staging = tmp_path / "staging"
+    monkeypatch.setattr(bot, "image_wizard", lambda: ImageUpload(db, staging, tmp_path / "assets"))
+    monkeypatch.setattr(bot, "download_image", lambda image: _png())
+    wire.messages[42] = {"text": "Pictures"}
+    handle = control.make_command_handler(db, lambda: None, lambda: "")
+    topics = db.list_all_topics()
+    seq = iter(range(1, 10_000))
+
+    def tap(data):
+        before = len(wire.calls)
+        bot._process_update({"callback_query": {"id": f"u{next(seq)}", "data": data, "from": {"id": 7},
+                                                "message": {"message_id": 42, "chat": {"id": 100}}}}, handle)
+        return wire.calls[before:]
+
+    def photo():
+        before = len(wire.calls)
+        bot._process_update({"message": {"message_id": 500 + next(seq), "chat": {"id": 100}, "from": {"id": 7},
+                                          "date": int(time.time()), "photo": [{"file_id": "f", "file_size": 10}]}},
+                            handle)
+        return wire.calls[before:]
+
+    def state():
+        return ImageUpload(db, staging, tmp_path / "assets").load(100, 7)
+
+    return SimpleNamespace(bot=bot, tap=tap, photo=photo, state=state, staging=staging,
+                           a=topics[0], b=topics[1], ref=topic_ref)
+
+
+def _buttons(calls):
+    rows = []
+    for _, d in calls:
+        markup = d.get("reply_markup")
+        if markup:
+            rows += [b.get("callback_data", "") for row in (json.loads(markup) if isinstance(markup, str) else markup)
+                     .get("inline_keyboard", []) for b in row]
+    return rows
+
+
+def test_qf218_upload_on_b_while_a_is_open_offers_resume_a_or_start_b_and_stages_nothing_in_a(uploads):
+    """Start an upload for A, open B's pictures and tap Upload: the wizard silently resumed A and the next photo
+    was staged against A."""
+    u = uploads
+    u.tap(f"upload:{u.ref(u.a['id'])}")
+    a_id = u.state()["id"]
+    shown = u.tap(f"upload:{u.ref(u.b['id'])}")
+    text = _said(shown)
+    assert f"An upload for {u.a['title']} is open" in text and u.b["title"] in text
+    choices = _buttons(shown)
+    assert f"upload:{u.ref(u.a['id'])}" in choices
+    start_b = next(c for c in choices if c.startswith("uploadnew:"))
+    assert len(start_b.encode()) <= 64 and all(len(c.encode()) <= 64 for c in choices)
+    u.photo()                                                  # a photo before choosing: never staged in A
+    assert u.state()["id"] == a_id and u.state()["stage"] == "file"
+    assert not any(u.staging.glob("*.image"))
+    u.tap(start_b)                                             # Start B: A is cancelled, B is open
+    b_state = u.state()
+    assert b_state["topic"] == u.b["id"] and b_state["id"] != a_id and b_state["stage"] == "file"
+    u.photo()
+    assert [p.name for p in u.staging.glob("*.image")] == [b_state["id"] + ".image"]   # zero files in A
+    assert u.state()["stage"] == "source"
+    u.tap(start_b)                                             # a replayed Start B leaves B as it is
+    assert u.state()["id"] == b_state["id"] and u.state()["stage"] == "source"
+
+
+def test_qf218_resume_a_keeps_a_and_takes_its_photo(uploads):
+    u = uploads
+    u.tap(f"upload:{u.ref(u.a['id'])}")
+    a_id = u.state()["id"]
+    u.tap(f"upload:{u.ref(u.b['id'])}")
+    u.tap(f"upload:{u.ref(u.a['id'])}")                        # Resume A
+    assert u.state()["id"] == a_id and "choosing" not in u.state()
+    u.photo()
+    assert [p.name for p in u.staging.glob("*.image")] == [a_id + ".image"] and u.state()["stage"] == "source"

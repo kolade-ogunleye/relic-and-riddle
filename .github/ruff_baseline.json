@@ -516,7 +516,7 @@
    "UP045": 5
   },
   "src/image_upload.py": {
-   "E501": 3
+   "E501": 2
   },
   "src/improve.py": {
    "E501": 23,

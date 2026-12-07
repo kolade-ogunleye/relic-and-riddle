@@ -532,7 +532,10 @@ FB_TEXT_POST_TIME = os.getenv("FB_TEXT_POST_TIME", "09:00")
 # TIKTOK_POSTS on, the review card lists the Reel's own TikTok caption word for word (its Approve covers it) and
 # Approve books the TikTok TIKTOK_OFFSET_MINUTES after the Reel's slot, on the Reel's day; it posts only once the Reel
 # has posted, and is cancelled with it. TIKTOK_PRIVACY_LEVEL is sent explicitly: an unaudited API client may post only
-# privately (SELF_ONLY), so that is the default; PUBLIC_TO_EVERYONE needs a posting client TikTok has audited.
+# privately (SELF_ONLY), so that is the default; PUBLIC_TO_EVERYONE needs a posting client TikTok has audited. A level
+# the connected account does not offer (read from Upload-Post once a day) holds the TikTok with the levels it offers.
+# Turning TIKTOK_POSTS off also cancels TikToks already booked, at their slot: off means no TikTok posts (fail closed;
+# lander ruling 2026-12-06, unlike approved Facebook text posts, which still post).
 TIKTOK_PRIVACY_LEVELS = ("SELF_ONLY", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "PUBLIC_TO_EVERYONE")
 
 

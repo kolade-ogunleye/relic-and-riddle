@@ -2391,7 +2391,7 @@ class PipelineCoordinator:
             name = PHOTO_UPLOAD_NAME.get(post["kind"], post["kind"])
             log.warning("Booking %s (%s, %s) was left posting by an upload that ended without an answer; "
                         "outcome unknown.", post["id"], post["kind"], post["run_id"])
-            where = "TikTok" if post["kind"] == "tiktok" else "Facebook and Instagram"
+            where = "TikTok, then say whether it posted" if post["kind"] == "tiktok" else "Facebook and Instagram"
             _notice(self, f"⚠️ <b>Not sure the {name} posted</b> for {html.escape(self.db.run_label(post['run_id']))} "
                           f"({error}). Not retried, to avoid a duplicate post. Check {where}.", section="needs",
                     key=f"post-failed:{post['id']}", actions=self._episode_action(post["run_id"]))
@@ -4609,6 +4609,10 @@ class PipelineCoordinator:
         except ValueError as e:   # ReleaseBlocked included: the card did not cover it, or its text would be held
             return [f"🎵 TikTok: not booked ({_unprefixed(e)})"]
         try:
+            # Under the Reel's own post key (<run>:reel), as the YouTube Short: it is the same video on another
+            # platform, and its caption is the Reel's sentences reordered by design (platform_copy), which the ledger
+            # would refuse as a near-duplicate of its own Reel under a key of its own; identical text across platforms
+            # is refused by publishable.post_problems instead (lander ruling Q5, 2026-12-06).
             plan = content_ledger.run_plan(self.db, run_id, "reel", ["tiktok"], caption=text)
         except Exception as e:   # noqa: BLE001 - booked unchecked, said once (fail open, as the other companions)
             self._ledger_error(run_id, "tiktok", e)
@@ -4782,6 +4786,7 @@ class PipelineCoordinator:
         MISSED_SLOT_GRACE (expired, said), a run that is no longer the review you approved (QF-114), or a caption the
         card did not show (ReleaseBlocked: failed, said). Kept booked while the vendor's limit is reached."""
         from src.release import ReleaseBlocked
+        from src.posting_view import tiktok_settle_row
         from src.publisher import TIKTOK_CHANNEL
         if post.get("status") != "pending":
             return str(post.get("status"))
@@ -4835,8 +4840,9 @@ class PipelineCoordinator:
         elif status == "unknown":
             _notice(self, f"⚠️ <b>Not sure the TikTok posted</b> for {label} "
                           f"({html.escape(clip_words(str(res.get('error', '')), 200))}). Not retried, to avoid a "
-                          "duplicate: check TikTok.", section="needs", key=f"post-failed:{post['id']}",
-                    run=post["run_id"], buttons=details)
+                          "duplicate: check TikTok, then say whether it posted.", section="needs",
+                    key=f"post-failed:{post['id']}", run=post["run_id"],
+                    buttons=[tiktok_settle_row(post["id"])] + details)
         else:
             _notice(self, f"❌ <b>TikTok not posted</b> for {label}: "
                           f"{html.escape(clip_words(str(res.get('error', '')), 300))}", section="needs",

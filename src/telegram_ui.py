@@ -57,6 +57,8 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "fbtedit": ("✏️", "Edit text post", "cposts:"), "fbtgo": ("📝", "Text post", "cposts:"),
     "fbtskip": ("📝", "Text post", "cposts:"), "fbtundo": ("📝", "Text post", "cposts:"),
     "fbtok": ("📝", "Text post", "cposts:"), "fbtno": ("📝", "Text post", "cposts:"),
+    # QF-152: the answer for a TikTok whose upload never answered (it shows the episode's posts again)
+    "ttok": ("🎵", "TikTok", "cposts:"), "ttno": ("🎵", "TikTok", "cposts:"),
 }
 # Callbacks of the panels that are not dashboard screens (design §12): the notifications panel's item, page,
 # Dismiss all info and Undo taps. Every callback prefix is in SCREENS or here.
@@ -79,7 +81,7 @@ SCREENS.update({
 # Screens a ← may replay: they only show something. The others in SCREENS do something when opened (start a
 # contact-sheet job, open an edit or upload flow, confirm a cancel), so ← never repeats them.
 NOT_REPLAYABLE = {"runstop", "runstopok", "edit", "upload", "review", "pickbump", "pickdrop", "mreview", "mfmenu",
-                  "ccar", "fbtask", "fbtedit", "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno"}
+                  "ccar", "fbtask", "fbtedit", "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno", "ttok", "ttno"}
 TRAIL_LIMIT = 12
 
 

@@ -242,6 +242,10 @@ def tiktok_caption(db: Any, run_id: str, meta: dict[str, Any]) -> str:
                              "off when it was made), so its Approve does not cover a TikTok.")
     if shown["tiktok.caption"] != text:
         raise ReleaseBlocked("Not posted: the TikTok caption to be posted is not what the review card showed.")
+    from .publisher import TIKTOK_CAPTION_MAX
+    if len(text) > TIKTOK_CAPTION_MAX:
+        raise ReleaseBlocked(f"Not posted: the TikTok caption is {len(text)} characters; TikTok takes at most "
+                             f"{TIKTOK_CAPTION_MAX}. Make a new version with a shorter caption.")
     held = post_problems(card_copy(meta, tiktok=True), metadata=meta, screen="booking")
     if held:
         raise ReleaseBlocked(" ".join(held))

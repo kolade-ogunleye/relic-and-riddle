@@ -2893,6 +2893,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         from . import fb_text_post
         if command in fb_text_post.COMMANDS:   # a Facebook text post's card, its decisions and its typed edit (QF-151)
             return fb_text_post.handle(db, command, args)
+        if command in ("ttok", "ttno"):   # QF-152: a TikTok of unknown outcome, settled once by you
+            from .posting_view import tiktok_settle
+            return tiktok_settle(db, int(args) if str(args).isdigit() else -1, posted=command == "ttok")
         if command == "runstop":
             run_id = db.resolve_run(args)
             return ("⏹ <b>Cancel this run after its current stage?</b>\n\n"

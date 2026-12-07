@@ -250,9 +250,24 @@ def test_a_reel_that_did_not_post_never_posts_its_tiktok(review, monkeypatch, ti
 
 
 # ------------------------------------------------------------------ posting
-def _live(db, monkeypatch, label_on=True):
+class Settings:
+    """requests.get stand-in for Upload-Post's TikTok settings: the account's privacy_level_options, or an error."""
+
+    def __init__(self, options=("SELF_ONLY", "FOLLOWER_OF_CREATOR"), fail=False):
+        self.options, self.fail, self.calls = list(options), fail, []
+
+    def __call__(self, url, headers=None, params=None, timeout=None, **kw):
+        self.calls.append({"url": url, "params": params})
+        if self.fail:
+            raise publisher.requests.ConnectionError("no route to host")
+        return SimpleNamespace(status_code=200, json=lambda: {"success": True, "settings": {
+            "creator": "acct", "privacy_level_options": list(self.options)}})
+
+
+def _live(db, monkeypatch, label_on=True, settings=None):
     sent = Sent()
     monkeypatch.setattr("src.publisher.requests.post", sent)
+    monkeypatch.setattr("src.publisher.requests.get", settings or Settings())
     monkeypatch.setattr(ai_label, "assess_video", lambda master, payload, cover=None: {
         "on": label_on, "reasons": ["an illustration"] if label_on else [], "ai": [], "unknown": []})
     c, _, posts = _booked_tiktok(db, monkeypatch)
@@ -271,7 +286,8 @@ def test_the_tiktok_goes_to_upload_post_once_with_tiktoks_fields_and_the_reels_a
     text = _tiktok_text(db)
     key = publisher.tiktok_key(RUN, post["id"], text)
     assert call["url"].endswith("/upload") and call["headers"]["Idempotency-Key"] == key
-    assert call["data"] == [("user", "u"), ("platform[]", "tiktok"), ("title", text), ("privacy_level", "SELF_ONLY"),
+    assert call["data"] == [("user", "u"), ("platform[]", "tiktok"), ("title", text), ("tiktok_title", text),
+                            ("privacy_level", "SELF_ONLY"),
                             ("post_mode", "DIRECT_POST"), ("is_aigc", "true" if label_on else "false"),
                             ("async_upload", "true"), ("request_id", key)]
     assert call["files"]["video"][0] == "master.mp4"
@@ -372,3 +388,83 @@ def test_slots_and_the_dry_run_receipt_name_the_tiktok(review, monkeypatch, tikt
     assert "Simulated: Reel, TikTok." in stamped[0]
     c._stamp_review(RUN, "simulated", {"tiktok": {"status": "failed", "error": "the card did not list it"}})
     assert "TikTok: the card did not list it" in stamped[1]
+
+
+
+# ------------------------------------------------------------------ round 2 (lander, 2026-12-06)
+def test_a_privacy_level_the_account_does_not_offer_holds_the_tiktok_naming_the_levels(review, monkeypatch, tiktok_on):
+    db, _ = review
+    monkeypatch.setattr(config, "TIKTOK_PRIVACY_LEVEL", "PUBLIC_TO_EVERYONE")
+    settings = Settings(options=("SELF_ONLY", "FOLLOWER_OF_CREATOR"))
+    c, sent, post = _live(db, monkeypatch, settings=settings)
+    now = (SLOT + timedelta(hours=2, minutes=1)).astimezone(UTC)
+    c._post_one_due(post, now)
+    held = next(p for p in db.list_scheduled_posts(("pending",), run_id=RUN) if p["kind"] == "tiktok")
+    assert sent.calls == [] and settings.calls[0]["url"].endswith("/uploadposts/tiktok/settings")
+    assert settings.calls[0]["params"] == {"user": "u"}
+    assert ("does not offer the privacy level PUBLIC_TO_EVERYONE (it offers SELF_ONLY, FOLLOWER_OF_CREATOR)"
+            in held["detail"]["held"])
+    assert sum("TikTok not posted yet" in n and "SELF_ONLY, FOLLOWER_OF_CREATOR" in n for n in c.notices) == 1
+    monkeypatch.setattr(config, "TIKTOK_PRIVACY_LEVEL", "FOLLOWER_OF_CREATOR")   # one the account offers: posts
+    c._post_one_due(held, now + timedelta(minutes=1))
+    assert len(sent.calls) == 1 and ("privacy_level", "FOLLOWER_OF_CREATOR") in sent.calls[0]["data"]
+    assert len(settings.calls) == 1                               # read once a day, kept in the settings
+
+
+def test_a_failed_settings_read_never_posts_and_is_read_again_next_pass(review, monkeypatch, tiktok_on):
+    db, _ = review
+    settings = Settings(fail=True)
+    c, sent, post = _live(db, monkeypatch, settings=settings)
+    now = (SLOT + timedelta(hours=2, minutes=1)).astimezone(UTC)
+    c._post_one_due(post, now)
+    held = next(p for p in db.list_scheduled_posts(("pending",), run_id=RUN) if p["kind"] == "tiktok")
+    assert sent.calls == [] and "allowed privacy levels could not be read" in held["detail"]["held"]
+    assert not db.get_setting(publisher.TIKTOK_OPTIONS_KEY)        # a failed read is not kept
+    settings.fail = False
+    c._post_one_due(held, now + timedelta(minutes=1))
+    assert len(settings.calls) == 2 and len(sent.calls) == 1
+    assert next(p for p in db.list_scheduled_posts(("published",), run_id=RUN) if p["kind"] == "tiktok")
+
+
+def test_an_unknown_tiktok_is_settled_once_through_the_bot(review, monkeypatch, tiktok_on, tmp_path):
+    db, _ = review
+    c, sent, post = _live(db, monkeypatch)
+
+    def timeout(*a, **k):
+        raise publisher.requests.Timeout("read timed out")
+    monkeypatch.setattr("src.publisher.requests.post", timeout)
+    c._post_one_due(post, (SLOT + timedelta(hours=2, minutes=1)).astimezone(UTC))
+    unknown = next(p for p in db.list_scheduled_posts(("unknown",), run_id=RUN) if p["kind"] == "tiktok")
+    assert any("Not sure the TikTok posted" in n for n in c.notices)
+    _, buttons = posting_view.posting_episode(db, RUN)
+    keys = [b["callback_data"] for row in buttons for b in row]
+    assert f"ttok:{unknown['id']}" in keys and f"ttno:{unknown['id']}" in keys
+    assert not [r for r in content_ledger._live_rows(db, "caption") if r["platform"] == "tiktok"
+                and r["state"] == "published"]
+    from tests.test_tg_g4_fix import _bot, _tap
+    bot, wire, _, handle = _bot(db, monkeypatch, tmp_path / "assets", tmp_path)
+    wire.messages[42] = {"text": "panel"}
+    _tap(bot, handle, 42, f"ttok:{unknown['id']}")
+    assert "Recorded: the TikTok posted." in wire.messages[42]["text"]
+    assert next(p for p in db.list_scheduled_posts(("published",), run_id=RUN) if p["kind"] == "tiktok")
+    rows = [r for r in content_ledger._live_rows(db, "caption") if r["platform"] == "tiktok"]
+    assert [r["state"] for r in rows] == ["published"]
+    _tap(bot, handle, 42, f"ttno:{unknown['id']}")              # the other old button: nothing changes
+    assert "Nothing changed: this TikTok is posted." in wire.messages[42]["text"]
+    assert next(p for p in db.list_scheduled_posts(("published",), run_id=RUN) if p["kind"] == "tiktok")
+    from src.telegram_ui import NOT_REPLAYABLE, SCREENS
+    assert all(k in SCREENS and SCREENS[k][2] == "cposts:" and k in NOT_REPLAYABLE for k in ("ttok", "ttno"))
+    assert sent.calls == []                                       # never re-sent
+
+
+def test_a_tiktok_caption_over_2200_characters_is_never_posted(review, monkeypatch, tiktok_on):
+    db, _ = review
+    _send_card(db, monkeypatch)
+    meta = publishable.envelope_metadata(PAYLOAD, TOPIC)
+    long = "x" * (publisher.TIKTOK_CAPTION_MAX + 1)
+    record = publishable.load_record(db, RUN)
+    record["copy"]["tiktok.caption"] = long
+    publishable.save_record(db, RUN, record)
+    monkeypatch.setattr(publisher, "tiktok_fields", lambda meta: {"caption": long, "first_comment": ""})
+    with pytest.raises(ValueError, match="2201 characters; TikTok takes at most 2200"):
+        publishable.tiktok_caption(db, RUN, meta)

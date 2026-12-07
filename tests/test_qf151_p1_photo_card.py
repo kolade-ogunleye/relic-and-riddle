@@ -712,3 +712,26 @@ def test_c14_s3_a_photo_card_is_sent_once_and_an_answer_lost_after_the_send_is_u
     assert bool(held) is (status != "failed")                     # its photo is free again only when it failed
     c._post_one_due(ft.get(db, post["id"], "fb_photo"), due + timedelta(minutes=2))
     assert len(wire.calls) == posts
+
+
+def test_c14_s4_an_unknown_photo_card_keeps_its_question_until_answered_once(setup, monkeypatch, tmp_path):
+    import requests
+
+    from tests.test_c14_fix import dismissed_notice, question_item
+    db = setup
+    post = _booked(db, monkeypatch)
+    monkeypatch.setattr("src.publisher.requests.post", Wire([requests.ReadTimeout("read timed out")]))
+    up = UploadPostPublisher(api_key="k", user="u", facebook_page_id="123")
+    c = _coordinator(db, MetaPublisher(db, publishers=[up]), only_promoted=False)
+    c._post_one_due(post, post_schedule.booking_time(post["due_at"]) + timedelta(minutes=1))
+    assert ft.get(db, post["id"], "fb_photo")["status"] == "unknown"
+    dismissed_notice(db, post["id"])
+    item = question_item(db, post["id"])
+    assert [a["callback_data"] for a in item["actions"]][:2] == [f"fbpok:{post['id']}", f"fbpno:{post['id']}"]
+    bot, wire, handle = _wired(db, monkeypatch, tmp_path)
+    from tests.test_tg_g4_fix import _tap as tap
+    tap(bot, handle, 42, f"fbpno:{post['id']}")
+    assert ft.get(db, post["id"], "fb_photo")["status"] == "failed" and question_item(db, post["id"]) is None
+    assert not content_ledger.photo_in_use(db, post["detail"]["photo"], "another", kind="fb_photo")   # freed
+    tap(bot, handle, 42, f"fbpok:{post['id']}")                    # the other old button: nothing changes
+    assert ft.get(db, post["id"], "fb_photo")["status"] == "failed"

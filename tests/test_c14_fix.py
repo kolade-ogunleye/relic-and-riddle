@@ -219,3 +219,67 @@ SEND_ONCE = [
 
 def send_once_params():
     return pytest.mark.parametrize("name, errors, answer, posts, status", SEND_ONCE, ids=[s[0] for s in SEND_ONCE])
+
+
+# ------------------------------------------------------------------ S4: a lasting "Did it post?" for unknown bookings
+def dismissed_notice(db, post_id):
+    """The booking's one-off unknown notice (post-failed:<id>), posted and then dismissed by the operator."""
+    from src import notifications as notes
+    item = notes.post(db, notes.NEEDS, f"post-failed:{post_id}", "Not sure it posted", "check it")
+    item_id = item if isinstance(item, int) else notes.open_item(db, f"post-failed:{post_id}")["id"]
+    notes.close(db, item_id, notes.DISMISSED)
+    assert not notes.has_open(db, f"post-failed:{post_id}")
+
+
+def question_item(db, post_id):
+    from src import notice_conditions
+    from src import notifications as notes
+    notice_conditions.sync(db)
+    return notes.open_item(db, notice_conditions.PREFIX + notice_conditions.UNKNOWN_BOOKING + str(post_id))
+
+
+def test_s4_an_unknown_tiktok_keeps_its_question_until_answered_once(review, monkeypatch, tiktok_on):
+    db, _ = review
+    c, _, posts = _booked_tiktok(db, monkeypatch)
+    pid = posts[0]["id"]
+    db.update_scheduled_post(pid, "unknown", detail={"error": "timeout"})
+    from src import notifications as notes
+    notes.post(db, notes.NEEDS, f"post-failed:{pid}", "Not sure the TikTok posted", "check it")
+    assert question_item(db, pid) is None                          # its own notice asks while it is open
+    dismissed_notice(db, pid)
+    item = question_item(db, pid)
+    actions = [a["callback_data"] for a in json.loads(item["actions"])] if isinstance(item["actions"], str) else [
+        a["callback_data"] for a in item["actions"]]
+    assert actions[:2] == [f"ttok:{pid}", f"ttno:{pid}"] and "Check TikTok" in item["body"]
+    assert all(len(a.encode()) <= 64 for a in actions)
+    desk = _dispatch(db, c, monkeypatch)
+    said = _said(desk.tap(f"ttno:{pid}"))
+    assert "did not post" in said and _tiktoks(db, "failed")[0]["id"] == pid
+    assert question_item(db, pid) is None                          # settled: the item resolved itself
+    assert "Nothing changed" in _said(desk.tap(f"ttok:{pid}"))      # the other old button: nothing changes
+    assert _tiktoks(db, "failed")[0]["id"] == pid
+
+
+@pytest.mark.parametrize("kind, where, answers", [
+    ("fb_text", "Check the Facebook Page", ["fbtok:", "fbtno:", "fbt:"]),
+    ("fb_photo", "Check the Facebook Page", ["fbpok:", "fbpno:", "fbp:"]),
+    ("tiktok", "Check TikTok", ["ttok:", "ttno:"]),
+])
+def test_n1_a_recovered_claim_names_its_own_platform_and_carries_its_answer(review, monkeypatch, kind, where, answers):
+    """N1: a booking left "posting" by a process that died is settled unknown with its kind's own words and buttons
+    (the text post and photo card said "Facebook and Instagram"; neither notice carried its It posted / It didn't)."""
+    db, _ = review
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)   # the item's fields reach the sender
+    c = qf152._coordinator(db)
+    got = []
+    c._alert = lambda text, **k: got.append((text, k))
+    pid = db.add_scheduled_post(RUN, kind, SLOT.astimezone(UTC).isoformat(), [])
+    db.update_scheduled_post(pid, "posting", detail={"claim": {"at": "x"}})
+    c._recover_photo_claims()
+    assert next(p for p in db.list_scheduled_posts(("unknown",)) if p["id"] == pid)
+    text, item = got[0]
+    assert where in text and "Instagram" not in text
+    data = [b["callback_data"] for row in item.get("buttons") or [] for b in row] + [
+        a["callback_data"] for a in item.get("actions") or []]
+    assert all(any(d == f"{a}{pid}" for d in data) for a in answers), data
+    assert all(len(d.encode()) <= 64 for d in data)

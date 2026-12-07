@@ -1297,6 +1297,23 @@ def episode_by_number(db, n: str) -> Optional[str]:
     return episodes[index][0] if 0 <= index < len(episodes) else None
 
 
+def unknown_answer(post: dict[str, Any]) -> tuple[str, list[dict[str, str]]]:
+    """Where to check a booking whose upload never answered, and its own one-use answer row (cand14 review N1, S4):
+    a TikTok's It posted / It didn't post; a text post's or photo card's, with its Open button (the Facebook Page
+    alone); a Stories or carousel booking is checked on Facebook and Instagram (Posting offers its retry)."""
+    kind = post["kind"]
+    if kind == "tiktok":
+        return "TikTok, then say whether it posted", tiktok_settle_row(post["id"])
+    from .fb_text_post import LANES
+    if kind in LANES:
+        lane = LANES[kind]
+        return "the Facebook Page, then say whether it posted", [
+            {"text": "✅ It posted", "callback_data": f"{lane.cb}ok:{post['id']}"},
+            {"text": "✖ It didn't post", "callback_data": f"{lane.cb}no:{post['id']}"},
+            {"text": f"{lane.icon} Open {lane.noun}", "callback_data": f"{lane.cb}:{post['id']}"}]
+    return "Facebook and Instagram", []
+
+
 def tiktok_settle_row(post_id: int) -> list[dict[str, str]]:
     """The one-use answer for a TikTok whose upload never answered (QF-152, as the other kinds): it posted or not."""
     return [{"text": "✅ It posted", "callback_data": f"ttok:{post_id}"},

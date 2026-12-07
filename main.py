@@ -2524,10 +2524,12 @@ class PipelineCoordinator:
             name = PHOTO_UPLOAD_NAME.get(post["kind"], post["kind"])
             log.warning("Booking %s (%s, %s) was left posting by an upload that ended without an answer; "
                         "outcome unknown.", post["id"], post["kind"], post["run_id"])
-            where = "TikTok, then say whether it posted" if post["kind"] == "tiktok" else "Facebook and Instagram"
+            from src.posting_view import unknown_answer
+            where, answer = unknown_answer(post)   # cand14 review N1: its own platform and its own answer
             _notice(self, f"⚠️ <b>Not sure the {name} posted</b> for {html.escape(self.db.run_label(post['run_id']))} "
                           f"({error}). Not retried, to avoid a duplicate post. Check {where}.", section="needs",
-                    key=f"post-failed:{post['id']}", actions=self._episode_action(post["run_id"]))
+                    key=f"post-failed:{post['id']}", run=post["run_id"],
+                    actions=answer + self._episode_action(post["run_id"]))
 
     def _reel_failed_platforms(self, run_id: str) -> Tuple[List[str], int]:
         """The platforms a Reel did not reach and its retries so far (posting_view.reel_failed_platforms, the one

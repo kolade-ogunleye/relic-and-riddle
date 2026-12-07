@@ -47,6 +47,7 @@ def current(db) -> list[dict[str, Any]]:
     for read, keys in ((_reviews, ("reviews",)), (_timed_out, ("timed-out",)), (_proposals, ("proposals",)),
                        (_accounts, ("accounts",)), (_providers, ("providers",)), (_queue, ("empty-queue", "photos")),
                        (_late, ("late:*",)), (unanswered_uploads, (notes.UNCONFIRMED_PREFIX + "*", "notposted:*")),
+                       (unanswered_bookings, (UNKNOWN_BOOKING + "*",)),
                        (_candidate, ("candidate:*",)), (_digest, ("digest",))):
         try:
             out += read(db)
@@ -282,6 +283,37 @@ def unanswered_uploads(db) -> list[dict[str, Any]]:
         out.append({"key": PREFIX + "notposted:" + run_id, "section": notes.NEEDS, "emoji": "🔁",
                     "title": title, "subject": db.run_label(run_id), "run": run_id, "count": 1,
                     "body": body, "actions": actions})
+    return out
+
+
+UNKNOWN_BOOKING = "booking-unknown:"   # + the booking id: a TikTok, text post or photo card that may be live
+
+
+def unanswered_bookings(db) -> list[dict[str, Any]]:
+    """cand14 review S4: a TikTok, Facebook text post or photo card booking whose upload never answered keeps one
+    "Did it post?" item until you answer, as a run's upload does (unanswered_uploads): its own one-off notice
+    (post-failed:<id>) while that is open, else this condition, so a dismissal or a lost notice never removes the
+    question. Meanwhile it is never sent again (a TikTok is never re-booked, the post's facts and photo stay held).
+    Its answer (the kind's own one-use It posted / It didn't post) settles it once, and the item resolves itself."""
+    from .fb_text_post import LANES
+    from .posting_view import POST_NAME, unknown_answer
+    out = []
+    for post in db.list_scheduled_posts(("unknown",)):
+        kind = post["kind"]
+        if kind not in ("tiktok", *LANES) or notes.has_open(db, f"post-failed:{post['id']}"):
+            continue
+        pid = post["id"]
+        where, actions = unknown_answer(post)
+        where = where.partition(",")[0]
+        if kind == "tiktok":
+            actions = actions + [{"text": "🗓️ Posting", "callback_data": f"cpost:{db.run_key(post['run_id'])}"}]
+        name = POST_NAME.get(kind, kind)
+        out.append({"key": PREFIX + UNKNOWN_BOOKING + str(pid), "section": notes.NEEDS, "emoji": "⚠️",
+                    "title": "Did it post?", "subject": f"{db.run_label(post['run_id'])} · {name}",
+                    "run": post["run_id"], "count": 1,
+                    "body": f"Its {html.escape(name)} upload started and no confirmation came, so it may be live. It "
+                            f"is not sent again until you answer. Check {where}, then tap It posted or It didn't post.",
+                    "actions": actions})
     return out
 
 

@@ -1036,3 +1036,28 @@ def test_c14_s3_a_text_post_is_sent_once_and_an_answer_lost_after_the_send_is_un
     assert (lead is not None and lead["id"] == "fact-2") is (status == "failed")
     c._post_one_due(ft.get(db, post["id"]), MONDAY.astimezone(UTC) + timedelta(minutes=2))
     assert len(wire.calls) == posts                               # never sent again by a later pass
+
+
+def test_c14_s4_an_unknown_text_post_keeps_its_question_until_answered_once(setup, monkeypatch, tmp_path):
+    from tests.test_c14_fix import dismissed_notice, question_item
+    db = setup
+    post = _booked(db, monkeypatch, tmp_path)
+    monkeypatch.setattr("src.publisher.requests.post", Wire([publisher_timeout()]))
+    up = UploadPostPublisher(api_key="k", user="u", facebook_page_id="123")
+    c = _coordinator(db, MetaPublisher(db, publishers=[up]), only_promoted=False)
+    c._post_one_due(post, MONDAY.astimezone(UTC) + timedelta(minutes=1))
+    assert ft.get(db, post["id"])["status"] == "unknown"
+    dismissed_notice(db, post["id"])
+    item = question_item(db, post["id"])
+    assert [a["callback_data"] for a in item["actions"]][:2] == [f"fbtok:{post['id']}", f"fbtno:{post['id']}"]
+    assert "Check the Facebook Page" in item["body"]
+    bot, wire, handle = _wired(db, monkeypatch, tmp_path)
+    _tap(bot, handle, wire, f"fbtok:{post['id']}")
+    assert ft.get(db, post["id"])["status"] == "published" and question_item(db, post["id"]) is None
+    text, _ = _tap(bot, handle, wire, f"fbtno:{post['id']}")
+    assert "Nothing changed" in text and ft.get(db, post["id"])["status"] == "published"
+
+
+def publisher_timeout():
+    import requests
+    return requests.ReadTimeout("read timed out")

@@ -969,8 +969,9 @@ def test_a_leading_hedge_reaches_only_the_claim_it_leads():
     assert ft.hedged(f5["hedge"][0].upper() + f5["hedge"][1:], f5)   # "comprising ..." continues the hedged claim
 
 
-def test_the_source_line_names_the_sheets_own_publisher_or_the_bare_host_never_a_name_written_in_code():
-    """Lander ruling (qf126): the publisher comes from the fact sheet's own source record, else the bare host."""
+def test_the_source_line_names_the_sheets_own_publisher_never_a_host_or_a_name_written_in_code():
+    """Lander rulings (qf126; round 6 S1): the publisher comes from the fact sheet's own source record; a source
+    whose record names none is left out, never posted as its host (an address)."""
     sheet = {"sources": [
         {"title": "Wikipedia: Lower gallery", "url": "https://en.wikipedia.org/wiki/Lower_gallery"},
         {"title": "UNESCO World Heritage Centre - The site", "url": "https://whc.unesco.org/en/list/1"},
@@ -983,11 +984,33 @@ def test_the_source_line_names_the_sheets_own_publisher_or_the_bare_host_never_a
     assert named("https://en.wikipedia.org/wiki/Lower_gallery", "https://whc.unesco.org/en/list/1") == [
         "Wikipedia", "UNESCO World Heritage Centre"]
     assert named("https://doi.org/10.1/x") == ["Open Chemistry"]
-    assert named("https://doi.org/10.2/y") == ["doi.org"]            # a kind of work names no publisher
-    assert named("https://www.bbc.com/news/1") == ["bbc.com"]        # a bare address: its host
-    assert named("https://news.example.org/a") == ["news.example.org"]   # no record: its host
+    assert named("https://doi.org/10.2/y") == []                     # a kind of work names no publisher: left out
+    assert named("https://www.bbc.com/news/1") == []                 # a bare address is no name: left out
+    assert named("https://news.example.org/a") == []                 # no record: left out
+    assert named("https://www.bbc.com/news/1", "https://doi.org/10.1/x") == ["Open Chemistry"]
     # no publisher name is written in the text-post code
     code = (Path(__file__).resolve().parents[1] / "src" / "fb_text_post.py").read_text(encoding="utf-8")
     for name in ("Wikipedia", "UNESCO", "Britannica", "Smithsonian", "National Geographic", "BBC", "NASA",
                  "British Museum", "The Met", "HISTORY", "SOURCE_NAMES"):
         assert name not in code, name
+
+
+def test_a_fact_whose_sources_name_no_publisher_is_not_used_and_the_posted_text_is_held_to_the_link_rule(setup):
+    db = setup
+    run_id, _ = _run(db)
+    sheet = json.loads(json.dumps(SHEET))
+    for src in sheet["sources"]:
+        if src["url"].endswith("Lower_gallery"):
+            src["title"] = "www.example.com"                       # its record names no publisher
+    sel = ft.select(db, db.get_run(run_id), sheet, ft.FORMATS["F1"])
+    assert all(f["evidence"][0]["url"].split("/")[-1] != "Lower_gallery" for f in sel.facts)
+    assert all(not ft._LINK.search(name) for f in sel.facts for name in ft.source_names(f, sheet))
+    # the full text, source line included: an address anywhere is refused, a plain name is not
+    assert ft.posted_text_problems(ft.full_text("A body.", ["bbc.com"]))
+    assert ft.posted_text_problems(ft.full_text("A body.", ["doi.org"]))
+    assert ft.posted_text_problems(ft.full_text("A body.", ["Wikipedia", "UNESCO World Heritage Centre"])) == []
+    # on the committed sheets no source name is ever shaped like an address
+    for path in SHEETS.glob("*.json"):
+        real = json.loads(path.read_text(encoding="utf-8"))
+        for fact in real.get("facts") or []:
+            assert not any(ft._LINK.search(n) or "/" in n for n in ft.source_names(fact, real)), path.name

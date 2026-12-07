@@ -4709,7 +4709,7 @@ class PipelineCoordinator:
         if taken:   # S1: another Facebook feed post took its day since it was booked (a carousel retry, a setting)
             if _write_booking(self.db, post["id"], "expired", expect=post.get("status"),
                               detail=dict(post.get("detail") or {}, reason=f"not posted: {taken}")):
-                _notice(self, f"⏹ <b>{what} not posted</b> for {label}: {html.escape(taken)}, and "
+                _notice(self, f"⛔ <b>{what} not posted</b> for {label}: {html.escape(taken)}, and "
                               "Facebook gets one non-Reel feed post a day.", section="needs",
                         key=f"post-failed:{post['id']}", run=post["run_id"], replace=True, buttons=open_post)
             return "expired"

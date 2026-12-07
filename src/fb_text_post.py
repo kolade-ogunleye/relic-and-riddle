@@ -290,30 +290,25 @@ def run_used(run: dict[str, Any], sheet: dict[str, Any]) -> set[str]:
     return {i for i in ids if i}
 
 
-def _host(url: str) -> str:
-    return re.sub(r"^www\.", "", url.split("/")[2].lower()) if "//" in url else ""
-
-
-def publisher(title: str, url: str) -> str:
-    """The publisher a source record names (the fact sheet's own record: its title), else the bare host of its address
-    ("example.org"). Never a name written in code (lander ruling 2026-12-06, qf126): "<publisher>: <page>" and
-    "<publisher> - <page>" give the publisher, "<kind of work> (<journal>): <title>" gives the journal, and a label that
-    only says what kind of work it is ("Scholarly work: ...") or a title with no label gives the host."""
+def publisher(title: str, url: str = "") -> str:
+    """The publisher a source record names (the fact sheet's own record: its title), or "" when it names none. Never a
+    name written in code (lander ruling 2026-12-06, qf126) and never an address (corrected ruling: a host is an
+    address; spec 4): "<publisher>: <page>" and "<publisher> - <page>" give the publisher, "<kind of work>
+    (<journal>): <title>" gives the journal; a label that only says what kind of work it is ("Scholarly work: ..."), a
+    title with no label, or anything shaped like an address names none."""
     found = _LABEL.match(str(title or "").strip())
-    if found:
-        label = found["label"].strip()
-        journal = _JOURNAL.search(label)
-        if journal:
-            return journal.group(1).strip()
-        if not _WORK_KIND.search(label) and not re.search(r"\w\.\w", label) and not label.startswith("http"):
-            return label
-    return _host(str(url or ""))
+    if not found:
+        return ""
+    label = found["label"].strip()
+    journal = _JOURNAL.search(label)
+    name = journal.group(1).strip() if journal else ("" if _WORK_KIND.search(label) else label)
+    return "" if not name or _LINK.search(name) or re.search(r"\w\.\w", name) or "/" in name else name
 
 
 def source_names(fact: dict[str, Any], sheet: dict[str, Any]) -> list[str]:
     """The named sources of a fact's evidence, at most two: each evidence address's publisher from the fact sheet's
-    source record for it (`publisher`), else the bare host of the address. Named in plain text, never as a link (a link
-    would change the post type; spec 4)."""
+    source record for it (`publisher`). A source whose record names no publisher is left out (a fact with none is not
+    used); the post names its sources in plain text, never an address (a link would change the post type; spec 4)."""
     titles = {str(s.get("url") or ""): str(s.get("title") or "")
               for s in sheet.get("sources") or [] if isinstance(s, dict)}
     out: list[str] = []
@@ -793,6 +788,12 @@ def copy_problems(body: str, trace: list[dict[str, Any]] | None, sel: Selection,
     return list(dict.fromkeys(problems))
 
 
+def posted_text_problems(text: str) -> list[str]:
+    """The full text as posted, its source line included, holds no link or web address (spec 4; round 6, S1)."""
+    found = _LINK.search(text or "")
+    return [f"a link or web address in the posted text ({found.group(0)})"] if found else []
+
+
 def fact_check(body: str, trace: list[dict[str, Any]] | None, sheet: dict[str, Any]) -> list[str]:
     """The checks other copy passes (main._verify_final_copy): the trace check against the fact sheet, then the
     evidence re-check against the quotes. A check that cannot give a pass is a problem: fail closed."""
@@ -832,7 +833,8 @@ def write_copy(db: Any, sel: Selection, sheet: dict[str, Any], run: dict[str, An
     for _ in range(MAX_ATTEMPTS):
         body, trace = assemble(_write(WRITER_SYSTEM, _prompt(sel, title, problems)))
         text = full_text(body, sel.sources(sheet))
-        problems = copy_problems(body, trace, sel, sheet, payload) or ledger_problems(db, sel, text, post_key)
+        problems = (copy_problems(body, trace, sel, sheet, payload) or posted_text_problems(text)
+                    or ledger_problems(db, sel, text, post_key))
         if not problems:
             problems = fact_check(body, trace, sheet)
         if not problems:
@@ -1317,7 +1319,7 @@ def set_text(db: Any, post: dict[str, Any], rev: str, new_body: str) -> tuple[st
     sheet = fact_sheet.load(d.get("topic_id") or "", max_age_days=10 ** 6) or {}
     text = full_text(body, d.get("sources") or sel.sources(sheet))
     problems = copy_problems(body, None, sel, sheet, run.get("script_payload") or {}) or \
-        ledger_problems(db, sel, text, f"fbtext:{post['id']}")
+        posted_text_problems(text) or ledger_problems(db, sel, text, f"fbtext:{post['id']}")
     if not problems:
         problems = fact_check(body, None, sheet) if sheet.get("facts") else ["its fact sheet cannot be read"]
     if problems:

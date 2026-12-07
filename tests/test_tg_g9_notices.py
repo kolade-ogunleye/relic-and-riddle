@@ -64,6 +64,10 @@ def test_qf188_two_reviews_with_the_same_or_no_deadline_are_both_listed_on_a_fre
                                                                                        deadline):
     a_pending_review(db, tmp_path, "rvA", expires=deadline)
     a_pending_review(db, tmp_path, "rvB", expires=deadline)
+    if deadline is None:   # review: record_approval writes a deadline; [absent] means none at all
+        with db._conn() as conn:
+            conn.execute("UPDATE approvals SET expires_at = NULL WHERE run_id IN ('rvA', 'rvB')")
+    assert all(conditions()._approval_closes(db, r) == deadline for r in ("rvA", "rvB"))
     bot, chat = real_bot(db, monkeypatch)
     text = pin(bot, chat)
     assert "All clear" not in text and "Checks incomplete" not in text
@@ -322,7 +326,7 @@ def test_qf200_a_replayed_dismiss_all_never_touches_a_later_arrival_and_undo_res
     undo = shown_buttons(bot, fake)["↩️ Undo"]
     assert undo.startswith("nundo:") and len(undo.encode()) <= 64
     b = n.post(db, n.INFO, "info-b", "Info B", "arrived after")["id"]
-    assert press(bot, fake, dismiss) == "That dismissal was already applied."      # the replay
+    assert press(bot, fake, dismiss) == "That dismissal was already handled."      # the replay
     assert state_of(db, a) == "dismissed" and state_of(db, b) == "open"
     assert press(bot, fake, undo) == "Restored"                                   # the original Undo: A only
     assert state_of(db, a) == "open" and state_of(db, b) == "open"
@@ -389,7 +393,8 @@ def test_qf200_restore_reports_what_happened(db):
     for k in range(n.KEEP):
         n.post(db, n.NEEDS, f"need-{k}", f"Need {k}", "y")
     text, _ = control.notices_screen(db, f"restore {info}")
-    assert "The panel is full" in text and "Back in the panel" not in text and state_of(db, info) == "dropped"
+    assert "The panel is full" in text and "Back in the panel" not in text
+    assert state_of(db, info) == "dismissed"   # left as it was: it stays on Notices, restorable later
     assert n.restore(db, new) == n.ALREADY_OPEN
     n.close(db, new, n.DISMISSED)
     text, _ = control.notices_screen(db, f"restore {new}")
@@ -404,3 +409,44 @@ def test_qf200_a_stale_tap_on_a_dismissed_item_says_dismissed_not_dealt_with(db,
     n.close(db, item, n.DISMISSED)
     toast = press(bot, fake, f"n:{item}:{ref}")
     assert toast == n.GONE_WORDS[n.DISMISSED] and "dealt with" not in toast
+
+
+# ------------------------------------------------------------------ review round 2
+def test_qf188_r1_a_first_scan_that_raises_after_reading_still_draws_the_pin_and_runs_once(db, monkeypatch):
+    import sqlite3
+    bot, chat = real_bot(db, monkeypatch)
+    calls = []
+    real_sync = conditions().sync
+
+    def counted(db_, now=None):
+        calls.append(now)
+        return real_sync(db_, now)
+
+    def locked(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(conditions(), "sync", counted)
+    monkeypatch.setattr(conditions().notes, "post", locked)
+    monkeypatch.setattr(conditions(), "current", lambda db_: [{
+        "key": "cond:reviews", "section": "needs", "emoji": "🎬", "title": "Review waiting", "subject": "x",
+        "body": "y", "count": 1, "actions": []}])
+    from src.telegram_layout import slot_message
+    for _ in range(3):   # three 1-second ticks: the pin is drawn every time, the failed first scan is not repeated
+        bot.layout.tick()
+    assert slot_message(db, "notifications")
+    text = notes().plain(chat.messages[slot_message(db, "notifications")]["text"])
+    assert text.startswith("🔔 Checks incomplete") and "All clear" not in text
+    assert len(calls) == 1 and notes().checks(db) == "failed"
+
+
+def test_qf200_r2_an_item_written_again_in_place_since_drawing_is_not_dismissed_by_the_old_button(db, monkeypatch):
+    n = notes()
+    bot, fake = panel_bot(db, monkeypatch)
+    item = n.post(db, n.INFO, "photos-skipped", "Topics skipped", "• Topic 1: no usable photo", now=1_000.0)["id"]
+    dismiss = shown_buttons(bot, fake)["Dismiss all info"]
+    again = n.post(db, n.INFO, "photos-skipped", "Topics skipped", "• Topic 2: no usable photo", now=2_000.0)["id"]
+    assert again == item and int(n.get(db, item)["count"]) == 2     # a later occurrence folded into the open item
+    assert press(bot, fake, dismiss).startswith("The list changed since it was drawn: nothing was dismissed")
+    assert state_of(db, item) == "open"
+    fresh = shown_buttons(bot, fake)["Dismiss all info"]             # the redrawn button covers what is shown now
+    assert fresh != dismiss and "1 info dismissed" in press(bot, fake, fresh)
+    assert state_of(db, item) == "dismissed"

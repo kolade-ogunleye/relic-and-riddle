@@ -55,7 +55,7 @@ CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩"
 REVISION_KEY = "notifications-rev"
 VIEW_KEY = "notifications-view"
 UNDO_KEY = "notifications-undo"
-BULK_DONE_KEY = "notifications-bulk-done"   # QF-200: the token of the last Dismiss all info that was applied
+BULK_DONE_KEY = "notifications-bulk-done"   # QF-200: the info_token of the last Dismiss all info that was applied
 SEEN_NEEDS_KEY = "notifications-needs-seen"
 CHECKS_KEY = "notifications-checks"   # QF-188: "ok" after a scan read every condition, "failed" after one did not
 FAIL_PREFIX = "fail:"       # a run's failure item: fail:<run>
@@ -368,24 +368,32 @@ def bulk_token(ids: Sequence[int]) -> str:
     return hashlib.sha1(",".join(str(int(i)) for i in sorted(ids)).encode()).hexdigest()[:8]
 
 
+def info_token(items: Sequence[dict[str, Any]]) -> str:
+    """QF-200 (review R2): the address of the info items exactly as drawn: each one's id, time and count, so an item
+    written again in place since (a later occurrence folded into it, "Approved" becoming "Published") is another set,
+    while a check-time or keep_time refresh, which leaves the time as it was, is not."""
+    rows = sorted((int(i["id"]), repr(float(i["updated_at"])), int(i.get("count") or 1)) for i in items)
+    return hashlib.sha1(";".join(f"{a}:{b}:{c}" for a, b, c in rows).encode()).hexdigest()[:8]
+
+
 def dismiss_all_info(db, now: float | None = None, token: str | None = None) -> list[int] | None:
     """Dismiss all info: every open info item, on every page; Needs you is never cleared in bulk. Undo for 30 s.
-    QF-200: with `token` (bulk_token of the info the button was drawn over) it acts only while the open info is
-    still exactly that set, and returns None otherwise: a replayed or stale tap dismisses nothing, so an item that
-    arrived since is never dismissed with the ones shown."""
+    QF-200: with `token` (info_token of the info the button was drawn over) it acts only while the open info is
+    still exactly that set, as drawn, and returns None otherwise: a replayed or stale tap dismisses nothing, so an item
+    that arrived or was written again since is never dismissed with the ones shown."""
     ensure(db)
     now = time.time() if now is None else now
     with db._conn() as conn:
-        ids = sorted(r[0] for r in conn.execute(
-            "SELECT id FROM notifications WHERE state = 'open' AND section = 'info'"))
-        if token is not None and bulk_token(ids) != token:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT id, updated_at, count FROM notifications WHERE state = 'open' AND section = 'info'")]
+        if token is not None and info_token(rows) != token:
             return None
+        ids = sorted(r["id"] for r in rows)
         conn.executemany("UPDATE notifications SET state = 'dismissed', closed_at = ? WHERE id = ? AND state = 'open'",
                          [(now, i) for i in ids])
     if ids:
-        done = bulk_token(ids)
-        db.set_setting(UNDO_KEY, json.dumps({"ids": ids, "until": now + UNDO_SECONDS, "token": done}))
-        db.set_setting(BULK_DONE_KEY, done)
+        db.set_setting(UNDO_KEY, json.dumps({"ids": ids, "until": now + UNDO_SECONDS, "token": bulk_token(ids)}))
+        db.set_setting(BULK_DONE_KEY, info_token(rows))
         bump(db)
     return ids
 
@@ -482,6 +490,11 @@ def restore(db, item_id: int) -> str:
             return NOT_RESTORABLE
         if _superseded(conn, item_id):
             return SUPERSEDED
+        section = conn.execute("SELECT section FROM notifications WHERE id = ?", (int(item_id),)).fetchone()[0]
+        needs = conn.execute(
+            "SELECT COUNT(*) FROM notifications WHERE state = 'open' AND section = 'needs'").fetchone()[0]
+        if section == INFO and needs >= KEEP:
+            return PANEL_FULL   # review advisory: the row is left as it was (it stays here, restorable later)
         conn.execute("UPDATE notifications SET state = 'open', closed_at = NULL, updated_at = ? WHERE id = ?",
                      (now, int(item_id)))
         _retain(conn, now)
@@ -848,11 +861,11 @@ def _list_page(items, head, page_no, undo, now, run_key):
             entry = ("<b>Needs you</b>" if section == NEEDS else "<b>Info</b>") + "\n" + entry
         blocks.append(entry)
     rows = [[{"text": CIRCLED[n], "callback_data": f"n:{item['id']}"} for n, item in enumerate(shown)]]
-    info = [i["id"] for i in items if i["section"] == INFO]
+    info = [i for i in items if i["section"] == INFO]
     if undoing:
         rows.append(undoing)
     elif info:
-        rows.append([{"text": "Dismiss all info", "callback_data": f"nall:{bulk_token(info)}"}])
+        rows.append([{"text": "Dismiss all info", "callback_data": f"nall:{info_token(info)}"}])
     pager = pager_row(page_no, len(book), lambda p: f"np:{p}")
     if pager:
         rows.append(pager)

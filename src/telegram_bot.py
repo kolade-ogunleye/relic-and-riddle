@@ -4363,7 +4363,7 @@ class TelegramApprovalBot:
             notes.set_view(self.db, 1)
             if ids is None:
                 applied = bool(rest) and rest == self.db.get_setting(notes.BULK_DONE_KEY)
-                answer = ("That dismissal was already applied." if applied
+                answer = ("That dismissal was already handled." if applied
                           else "The list changed since it was drawn: nothing was dismissed. Check it, then tap again.")
             else:
                 answer = f"{len(ids)} info dismissed. Undo for {notes.UNDO_SECONDS} s." if ids else "No info to dismiss"

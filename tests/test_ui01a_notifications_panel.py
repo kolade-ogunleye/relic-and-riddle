@@ -158,8 +158,8 @@ def test_the_list_keyboard_is_exactly_numbers_dismiss_all_info_and_the_pager(db)
     text, rows = notes().render(db, now=2_000_000.0)
     assert [b["text"] for b in rows[0]] == ["①", "②", "③", "④", "⑤"]
     assert all(b["callback_data"].startswith("n:") for b in rows[0])
-    info = [i["id"] for i in notes().open_items(db) if i["section"] == "info"]   # QF-200: bound to the info shown
-    assert rows[1] == [{"text": "Dismiss all info", "callback_data": f"nall:{notes().bulk_token(info)}"}]
+    info = [i for i in notes().open_items(db) if i["section"] == "info"]   # QF-200: bound to the info as shown
+    assert rows[1] == [{"text": "Dismiss all info", "callback_data": f"nall:{notes().info_token(info)}"}]
     assert [b["text"] for b in rows[2]] == ["▶", "⏭"]       # page 1 of 4: each half the row
     assert len(rows) == 3
     assert "<b>Needs you</b>" in text and "<b>Info</b>" in text
@@ -460,10 +460,10 @@ def test_taps_open_an_item_dismiss_it_turn_pages_and_undo_dismiss_all(db, monkey
     assert "Dismissed" in answers
     tap(bot, "np:2")
     assert "Page 2 of 2" in fake.messages[101]["text"]
-    info = [i["id"] for i in n.open_items(db) if i["section"] == "info"]
-    tap(bot, f"nall:{n.bulk_token(info)}")   # QF-200: the button carries the info it was drawn over
+    info = [i for i in n.open_items(db) if i["section"] == "info"]
+    tap(bot, f"nall:{n.info_token(info)}")   # QF-200: the button carries the info it was drawn over
     assert "9 info dismissed" in fake.messages[101]["text"].splitlines()[0]
-    tap(bot, f"nundo:{n.bulk_token(info)}")
+    tap(bot, f"nundo:{n.bulk_token([i['id'] for i in info])}")
     assert len(n.open_items(db)) == 9
 
 

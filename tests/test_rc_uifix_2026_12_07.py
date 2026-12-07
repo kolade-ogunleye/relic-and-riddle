@@ -380,3 +380,51 @@ def test_u05_the_open_tab_is_marked_with_a_tick(db, tmp_path, monkeypatch, tab):
     marked = [b for row in rows(fake, mid) for b in row if b["callback_data"] == f"rvt:{key}:{tab}"]
     assert [b["text"] for b in marked] == [f"✓ {TABS[tab]}"] and len(marked[0]["text"]) <= 28
     assert not any(b["text"].startswith("•") for row in rows(fake, mid) for b in row)
+
+
+# ------------------------------------------------------------------------------------------------ D-10
+SUMMARY_HEAD = "<b>🎬 Review 1 of 1</b>" + chr(10)   # Summary's head names no tab
+
+
+def full_caption_sent(fake):
+    return [mid for mid, m in fake.messages.items() if "Current caption" in str(m.get("text") or "")]
+
+
+def test_d10_cancel_on_edit_text_returns_to_summary_and_takes_the_current_caption_away(db, tmp_path, monkeypatch):
+    """Seen: Cancel on Edit text (tapped on Summary) left the panel on "Posts 1/9", and the "📄 Current caption"
+    message stayed in the chat."""
+    bot, fake = make_bot(db, monkeypatch)
+    root, payload = a_review(db, tmp_path, monkeypatch, "run_edit_cancel")
+    mid = deliver(bot, db, root, payload, "run_edit_cancel")
+    key = db.run_key("run_edit_cancel")
+    assert caption(fake, mid).startswith(SUMMARY_HEAD)      # Summary: its head names no tab
+    edit = next(b["callback_data"] for row in rows(fake, mid) for b in row if "Edit text" in b["text"])
+    press(bot, edit, mid, lambda c, a: "", 90)                             # ✏️ Edit text, on Summary
+    assert "✏️ <b>Edit the post text</b>" in caption(fake, mid)
+    full = next(b["callback_data"] for row in rows(fake, mid) for b in row if b["text"] == "📄 Full caption")
+    press(bot, full, mid, lambda c, a: "", 91)
+    [sent] = full_caption_sent(fake)
+    cancel = next(b["callback_data"] for row in rows(fake, mid) for b in row if b["text"] == "Cancel")
+    press(bot, cancel, mid, lambda c, a: "", 92)
+    assert caption(fake, mid).startswith(SUMMARY_HEAD)      # back on Summary, where it was tapped
+    assert "Edit the post text" not in caption(fake, mid)
+    assert sent in fake.deleted                                              # the helper message went with it
+    assert db.get_approval("run_edit_cancel")["decision"] == "pending" and not bot.review.armed()
+
+
+def test_d10_the_current_caption_message_leaves_when_the_new_text_is_taken(db, tmp_path, monkeypatch):
+    bot, fake = make_bot(db, monkeypatch)
+    root, payload = a_review(db, tmp_path, monkeypatch, "run_edit_save")
+    mid = deliver(bot, db, root, payload, "run_edit_save")
+    edit = next(b["callback_data"] for row in rows(fake, mid) for b in row if "Edit text" in b["text"])
+    press(bot, edit, mid, lambda c, a: "", 93)
+    full = next(b["callback_data"] for row in rows(fake, mid) for b in row if b["text"] == "📄 Full caption")
+    press(bot, full, mid, lambda c, a: "", 94)
+    [sent] = full_caption_sent(fake)
+    seen = []
+
+    def handler(command, args):
+        seen.append(command)
+        return "❌ Not changed: the new caption failed the fact check."
+    typed(bot, "A new caption for the Reel.", 995, handler)
+    assert seen == ["edittext"] and sent in fake.deleted and 995 in fake.deleted

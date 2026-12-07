@@ -14,7 +14,6 @@ from test_ui01e_review_panel import (
     make_bot,
     rows,
     tap,
-    typed,
 )
 
 from src import config
@@ -37,10 +36,38 @@ def screens(text_for):
     return handler
 
 
+def poll(bot, update, handler):
+    """One update through the bot's real poll (poll_once: admission, the panel's revision and ← trail, dispatch);
+    the fake Bot API answers getUpdates with it."""
+    fake = bot._api
+    waiting = [update]
+
+    def api(method, timeout=30, **kw):
+        if method == "getUpdates":
+            return [waiting.pop()] if waiting else []
+        return fake(method, timeout=timeout, **kw)
+    bot._api = api
+    bot.layout.start = lambda: None                                       # the renderer's thread is not started
+    try:
+        bot.poll_once(handler, timeout=0)
+    finally:
+        bot._api = fake
+
+
 def press(bot, data, mid, handler, qid):
-    bot._process_update({"update_id": 5000 + qid, "callback_query": {
-        "id": f"cq{qid}", "from": {"id": 7}, "data": data, "message": {"message_id": mid, "chat": {"id": 100}}}},
-        handler)
+    """A tap on message `mid` as Telegram sends it: the message carries its photo or video when it has one."""
+    shown = getattr(bot._api, "messages", {}).get(mid) or {}
+    media = shown.get("media") or {}
+    kind = (media.get("type") if isinstance(media, dict) else None) or {"sendPhoto": "photo", "sendVideo": "video"}.get(
+        shown.get("kind"))
+    message = {"message_id": mid, "chat": {"id": 100}, **({kind: [{"file_id": "f"}]} if kind else {})}
+    poll(bot, {"update_id": 5000 + qid, "callback_query": {"id": f"cq{qid}", "from": {"id": 7}, "data": data,
+                                                           "message": message}}, handler)
+
+
+def typed(bot, text, message_id, handler):
+    poll(bot, {"update_id": message_id, "message": {"message_id": message_id, "text": text, "chat": {"id": 100},
+                                                    "from": {"id": 7}, "date": int(bot.review.clock())}}, handler)
 
 
 class Inline:
@@ -262,3 +289,36 @@ def test_d05_preparing_the_review_video_closes_once_the_card_is_delivered(db, tm
     still = [i for i in notifications.open_items(db)
              if "Preparing the review video" in notifications.plain(i["title"] + " " + i["body"])]
     assert still == []                                                      # the card is here: the item is done
+
+
+# ------------------------------------------------------------------------------------------------ D-07
+def test_d07_progress_opened_from_a_queue_page_has_one_way_to_the_queue(db, monkeypatch):
+    """Seen: Progress showed "📋 Queue" and "← Queue" when ← already went to the Queue (its page). One way back."""
+    from src.control import make_command_handler
+    bot, fake = make_bot(db, monkeypatch)
+    monkeypatch.setattr(bot, "_background", lambda: Inline())
+    dash = bot.show_dashboard()
+    handler = make_command_handler(db, lambda: None, lambda *a, **k: "", send_photo=bot.send_photo)
+    press(bot, "qrefresh:", dash, handler, 60)
+    press(bot, "qpage:0", bot._current_panel(dash), handler, 61)          # a page of the Queue (◀, ⏮, ▶ …)
+    press(bot, "cprog:", bot._current_panel(dash), handler, 62)
+    panel = bot._current_panel(dash)
+    assert "Nothing is being made right now" in fake.messages[panel]["text"]
+    shown = [b["text"] for row in rows(fake, panel) for b in row]
+    queue = [t for t in shown if "Queue" in t]
+    assert queue == ["← Queue"]                                           # never "📋 Queue" beside it
+    assert "📊 Full status" in shown and shown.count("🏠 Dashboard") == 1
+    press(bot, "cdash:", panel, handler, 63)                              # from the Dashboard, 📋 Queue stays
+    press(bot, "cprog:", bot._current_panel(dash), handler, 64)
+    shown = [b["text"] for row in rows(fake, bot._current_panel(dash)) for b in row]
+    assert "📋 Queue" in shown and not any(t.startswith("←") for t in shown)
+
+
+def test_d07_with_nav_keeps_pager_arrows_item_buttons_and_actions_of_the_same_screen():
+    from src.telegram_ui import with_nav
+    rows_ = [[{"text": "◀", "callback_data": "qpage:0"}, {"text": "📋 Queue", "callback_data": "qrefresh:"}],
+             [{"text": "Review 2", "callback_data": "chist:k2"}]]
+    texts = [b["text"] for row in with_nav(rows_, "qpage:1") for b in row]
+    assert texts == ["◀", "Review 2", "← Queue", "🏠 Dashboard"]
+    texts = [b["text"] for row in with_nav(rows_, "chist:k1") for b in row]
+    assert "Review 2" in texts and "📋 Queue" in texts                    # another item of the same screen stays

@@ -174,11 +174,25 @@ def nav(parent: Optional[str] = HOME_CB, extra: Optional[Dict[str, str]] = None)
     return [row]
 
 
+PAGER_GLYPHS = ("⏮", "◀", "▶", "⏭")   # control.pager's arrows: a page of a screen, never a way back to it
+
+
 def with_nav(rows: Sequence[Sequence[Dict[str, str]]], parent: Optional[str] = HOME_CB,
              extra: Optional[Dict[str, str]] = None) -> List[List[Dict[str, str]]]:
-    """`rows` with the navigation row appended once (an earlier Dashboard button is dropped, so there is one)."""
+    """`rows` with the navigation row appended once (an earlier Dashboard button is dropped, so there is one). A
+    handler's own button to the top of the screen ← goes to is dropped too, whichever page of it ← names (D-07:
+    Progress showed "📋 Queue" beside "← Queue", which went to the Queue's page 2). Kept: a pager arrow, a button
+    that names an item (an argument), and one that does something (not replayable) under the same screen name."""
     skip = {HOME_CB, parent} if parent else {HOME_CB}  # a handler's own "← Parent" is replaced by the standard one
-    kept = [[b for b in row if b.get("callback_data") not in skip and not str(b.get("text", "")).startswith("←")]
+    up = SCREENS.get(parent.partition(":")[0]) if parent and parent != HOME_CB else None
+
+    def same_screen(b: Dict[str, Any]) -> bool:
+        key, _, arg = str(b.get("callback_data") or "").partition(":")
+        found = SCREENS.get(key)
+        return bool(up and found and found[1] == up[1] and not arg and replayable(f"{key}:")
+                    and str(b.get("text", ""))[:1] not in PAGER_GLYPHS)
+    kept = [[b for b in row if b.get("callback_data") not in skip and not str(b.get("text", "")).startswith("←")
+             and not same_screen(b)]
             for row in rows if row]
     kept = [row for row in kept if row]
     return kept + nav(parent, extra)

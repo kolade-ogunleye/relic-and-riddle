@@ -441,3 +441,31 @@ def test_m2_back_to_queue_names_only_its_own_runs_posts_when_its_key_is_another_
     done = desk.tap(g2._yes_in(asked, "npqueue"))
     assert db.not_posted_choice(run_id) == "requeued" and "Its Facebook text post" not in g2._said(done)
     assert {p["id"] for p in db.list_scheduled_posts(("pending",), run_id="run_a")} == set(others)
+
+
+# ------------------------------------------------------------------ round 2 S-1: Post anyway names the day's feed posts
+def test_s_1_post_anyway_names_the_days_feed_post_and_a_feed_post_booked_since_refuses_yes(carousel_week, frozen,
+                                                                                           monkeypatch, tmp_path):
+    """QF-73b's scenario: r2 loses Thursday 9 May to the newer r5 and is offered Post anyway, which takes Thursday.
+    A photo card booked for that Thursday between the question and Yes refuses Yes; the fresh question names it."""
+    from src import post_schedule
+    db, monday = carousel_week.db, carousel_week.monday
+    db.update_scheduled_post(qf73._carousel(db, "r0")["id"], "cancelled")
+    tuesday = post_schedule.reel_time((monday + timedelta(days=1)).date()) + timedelta(minutes=1)
+    qf73._another(db, tmp_path, "r5", "2", tuesday)
+    _alerts(carousel_week)
+    qf73._passes(carousel_week, frozen, tuesday, 2)
+    car = qf73._carousel(db, "r2")["id"]
+    desk = _dispatch(db, carousel_week, monkeypatch)
+    asked = desk.tap(f"carspaceask:{car}")
+    assert "Post anyway?" in _said(asked) and "Thu 09 May" in _said(asked)
+    assert "That day also has" not in _said(asked)
+    _feed_post_thursday(db, kind="fb_photo")                          # booked between the question and Yes
+    again = desk.tap(_data(asked, f"carspace:{car}:"))
+    said = _said(again)
+    assert "Nothing was done" in said and not (qf73._carousel(db, "r2").get("detail") or {}).get("post_anyway")
+    assert "That day also has the photo card of" in said and "at 09:00: 2 Facebook feed posts that day" in said
+    final = desk.tap(_data(again, f"carspace:{car}:"))                # Yes on the question as it is now
+    assert "Thu 09 May" in _said(final) and (qf73._carousel(db, "r2").get("detail") or {}).get("post_anyway")
+    qf73._passes(carousel_week, frozen, tuesday + timedelta(hours=2), 3 * 24, every=60)
+    assert ("r2", "Thu") in carousel_week.posted                     # your override: it posts beside the card

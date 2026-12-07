@@ -917,8 +917,12 @@ def action_binding(db, verb: str, ref: str) -> dict[str, Any] | None:
         post = _booking(db, ref)
         if post is None:
             return None
-        return {"verb": verb, "booking": [post["id"], post["status"], post.get("due_at"),
-                                          json.dumps(post.get("detail") or {}, sort_keys=True, default=str)]}
+        bound = {"verb": verb, "booking": [post["id"], post["status"], post.get("due_at"),
+                                           json.dumps(post.get("detail") or {}, sort_keys=True, default=str)]}
+        if verb == "carspace" and post["status"] == "waiting":   # round 2 S-1: the feed posts its question names
+            slot = post_anyway_outcome(db, post)["slot"]
+            bound["feed"] = feed_also(db, slot) if slot else ""
+        return bound
     run_id = db.resolve_run(ref)
     run = db.get_run(run_id)
     if not run:
@@ -1082,15 +1086,30 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
                  else "ahead of newer episodes' carousels")
         gone = [_booking(db, str(pid)) for pid in outcome["displaced"]]
         lost = "; ".join(db.run_label(g["run_id"]) for g in gone if g)
+        also = feed_also(db, outcome["slot"])   # round 2 S-1: Post anyway sets the feed rule aside; it is said
         return ("Post anyway", f"The carousel posts at {post_schedule.fmt(outcome['slot'])}, {aside}, if its checks "
                 "pass there." + (f" The carousel of {lost} gives up that slot and has none left before its deadline."
-                                 if lost else ""), None)
+                                 if lost else "") + (f" {also}" if also else ""), None)
     # carredraw
     detail = post.get("detail") or {}
     if post["status"] != "failed" or not detail.get("held"):
         return "Redraw carousel", "", "That carousel is not held any more."
     return ("Redraw carousel", "Its held slides are discarded and it is drawn again for its next carousel slot, "
             "ahead of newer episodes; the new drawing is checked again there before it posts.", None)
+
+
+def feed_also(db, slot: datetime) -> str:
+    """One line naming the text posts and photo cards booked or posted on `slot`'s day (POST_TIMEZONE), for a carousel
+    that takes that day anyway (Post anyway sets the one-non-Reel-feed-post-a-day rule aside: round 2 S-1), or ""."""
+    from .fb_text_post import FEED_KINDS, LIVE, _day, lane_of
+    day = slot.astimezone(post_schedule.tz()).date()
+    posts = [p for p in db.list_scheduled_posts(LIVE) if p["kind"] in FEED_KINDS and _day(p.get("due_at")) == day]
+    if not posts:
+        return ""
+    named = " and ".join(
+        f"the {lane_of(p['kind']).noun} of {db.run_label(p['run_id'])} at "
+        f"{post_schedule.booking_time(p['due_at']).astimezone(post_schedule.tz()).strftime('%H:%M')}" for p in posts)
+    return f"That day also has {named}: {len(posts) + 1} Facebook feed posts that day."
 
 
 RUN_VERBS = ("retryreel", "rebook", "npqueue")   # ASKED_ACTIONS addressed by run key; the rest by booking id

@@ -25,12 +25,25 @@ PREFIX = "cond:"
 SYNC_SECONDS = 20.0   # the renderer re-derives the conditions this often (and after a decision)
 
 
-def _approval_closes(db, run_id: str) -> float | None:
+def _approval_closes(db, run_id: str, now: float | None = None) -> float | None:
+    """When the review closes, or None when unknown. With `now`, a close time already past is unknown too: a resend
+    reopens the review keeping its old window while its video is made again, before the delivery records the new
+    one (S-3), and "Closes at <a past time>" would be false."""
     try:
         value = (db.get_approval(run_id) or {}).get("expires_at")
-        return float(value) if value not in (None, "") else None
+        closes = float(value) if value not in (None, "") else None
     except (TypeError, ValueError):
         return None
+    return None if closes is not None and now is not None and closes <= now else closes
+
+
+def closes_text(at: float) -> str:
+    """A review's close time as its card states it (telegram_bot._schedule_line, post_schedule.fmt): the operator's
+    time, the audience's POST_TIMEZONE time in brackets when the zones differ, each with its zone (M-1)."""
+    from datetime import UTC, datetime
+
+    from . import post_schedule
+    return post_schedule.fmt(datetime.fromtimestamp(at, UTC))
 
 
 def _failed(key: str, prefix: bool = False) -> dict[str, Any]:
@@ -58,20 +71,21 @@ def current(db) -> list[dict[str, Any]]:
 
 
 def _reviews(db) -> list[dict[str, Any]]:
-    from .local_time import show
     e = html.escape
     out: list[dict[str, Any]] = []
     pending = db.list_pending_approvals()
     if pending:
         # QF-188: ordered by deadline, then run id: two reviews with the same deadline, or none, never compare
         # their records (that raised and aborted the whole scan, and the pin said All clear)
-        closing = sorted(((_approval_closes(db, p["run_id"]) or float("inf")), str(p["run_id"]), p) for p in pending)
+        now = time.time()
+        closing = sorted(((_approval_closes(db, p["run_id"], now) or float("inf")), str(p["run_id"]), p)
+                         for p in pending)
         first_at, _, first = closing[0]
         names = [e(db.run_label(p["run_id"])) for _, _, p in closing[:3]]
         if len(pending) == 1:   # its title is the item's subject already: said once (D-01)
-            body = f"Closes at {e(show(first_at, '%H:%M'))}." if first_at != float("inf") else "Waiting for you."
+            body = f"Closes at {e(closes_text(first_at))}." if first_at != float("inf") else "Waiting for you."
         else:
-            body = (f"{names[0]} closes first, at {e(show(first_at, '%H:%M'))}." if first_at != float("inf")
+            body = (f"{names[0]} closes first, at {e(closes_text(first_at))}." if first_at != float("inf")
                     else f"{names[0]} is waiting.")
         if len(names) > 1:
             body += "\n" + "\n".join(f"• {n}" for n in names[1:]) + (f"\n• and {len(pending) - 3} more" if len(pending) > 3 else "")

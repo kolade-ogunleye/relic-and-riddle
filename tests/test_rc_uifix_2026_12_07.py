@@ -232,11 +232,81 @@ def test_d01_right_after_a_resend_the_needs_you_item_says_the_true_window_end_an
     [item] = [i for i in notifications.open_items(db) if i["dedupe_key"] == "cond:reviews"]
     label = db.run_label("run_resent")
     assert item["subject"] == label
-    assert item["body"] == f"Closes at {show(closes, '%H:%M')}."
+    assert item["body"] == f"Closes at {html.escape(notice_conditions.closes_text(closes))}."
     assert show(before + 86400, "%H:%M") not in item["body"]                 # never the placeholder's time
     notifications.set_view(db, 1, item["id"], 1)                            # its item page, as ① opens it
     page, _ = notifications.render(db)
     assert notifications.plain(page).count(label) == 1                     # the title once (it was twice)
+
+
+@pytest.mark.parametrize("operator_zone, audience_zone", [("Europe/London", "America/New_York"),
+                                                            ("America/Denver", "America/New_York")])
+def test_m1_the_close_time_is_stated_as_the_card_states_it_when_the_two_zones_differ(
+        db, tmp_path, monkeypatch, operator_zone, audience_zone):
+    """M-1: the item printed an unlabelled HH:MM in DEFAULT_TIMEZONE (local_time.show) while the card states the close
+    time with post_schedule.fmt: the operator's time and zone, the audience's POST_TIMEZONE time in brackets. A review
+    delivered through the real send_approval_request, the REAL condition scan on the renderer's round."""
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+
+    from src import notice_conditions, notifications, post_schedule
+    monkeypatch.setattr(config, "TIMEZONE", operator_zone)
+    monkeypatch.setattr(config, "POST_TIMEZONE", audience_zone)
+    real_scan = notice_conditions.current
+    bot, fake = make_bot(db, monkeypatch)
+    monkeypatch.setattr(notice_conditions, "current", real_scan)
+    bot.approval_window = lambda: 6 * 3600
+    root, payload = a_review(db, tmp_path, monkeypatch, "run_zones")
+    deliver(bot, db, root, payload, "run_zones")
+    closes = float(db.get_approval("run_zones")["expires_at"])
+    bot.layout.tick(force=True)
+    [item] = [i for i in notifications.open_items(db) if i["dedupe_key"] == "cond:reviews"]
+    at = datetime.fromtimestamp(closes, UTC)
+    stated = post_schedule.fmt(at)                                          # the card's own formatter
+    assert item["body"] == f"Closes at {html.escape(stated)}."
+    audience = at.astimezone(ZoneInfo(audience_zone))
+    mine = at.astimezone(ZoneInfo(operator_zone))
+    assert audience.strftime("%H:%M %Z") in item["body"] and "audience" in item["body"]   # the ruled zone, labelled
+    assert mine.strftime("%H:%M %Z") in item["body"]
+
+
+def test_s3_a_resend_being_made_again_never_says_a_close_time_already_past(db, tmp_path, monkeypatch):
+    """S-3: a resend reopens the timed-out review keeping its old, past expires_at while the review video is made
+    again (minutes); the item said "Closes at <that past time>". The real resend (main's _request_approval): while
+    the video is made the item names no close time, and once delivered it states the new window's end."""
+    import time
+    from types import SimpleNamespace
+
+    from src import notice_conditions, notifications, telegram_state
+    real_scan = notice_conditions.current
+    bot, fake = make_bot(db, monkeypatch)
+    monkeypatch.setattr(notice_conditions, "current", real_scan)
+    bot.approval_window = lambda: 6 * 3600
+    root, payload = a_review(db, tmp_path, monkeypatch, "run_remade")
+    deliver(bot, db, root, payload, "run_remade")
+    past = time.time() - 3600
+    with db._conn() as conn:                                                # its window ended an hour ago: timed out
+        conn.execute("UPDATE approvals SET expires_at=?, decision='timeout' WHERE run_id=?", (past, "run_remade"))
+    db.update_run("run_remade", "timeout")
+    seen = []
+
+    def remade(run, on_encode=None):                                       # the proxy is made again (ffmpeg)
+        on_encode()
+        bot.layout.tick(force=True)                                         # the renderer's round meanwhile
+        seen.extend(i["body"] for i in notifications.open_items(db) if i["dedupe_key"] == "cond:reviews")
+        return root / "master.mp4"
+    monkeypatch.setattr(telegram_state, "review_video", remade)
+    # the wait after the delivery is not this test's: another wait owns it
+    coordinator = SimpleNamespace(db=db, telegram_bot=bot, _decide_review=lambda run_id, act: (None, None))
+    monkeypatch.setattr(main.PipelineCoordinator, "_recredited", lambda self, run: run)
+    main.PipelineCoordinator._request_approval(coordinator, "run_remade", True, True)
+    assert db.get_approval("run_remade")["decision"] == "pending"           # reopened
+    assert seen == ["Waiting for you."]                                     # no close time while it was made
+    closes = float(db.get_approval("run_remade")["expires_at"])
+    assert closes > time.time()                                             # the delivery recorded the new window
+    bot.layout.tick(force=True)
+    [item] = [i for i in notifications.open_items(db) if i["dedupe_key"] == "cond:reviews"]
+    assert item["body"] == f"Closes at {html.escape(notice_conditions.closes_text(closes))}."
 
 
 # ------------------------------------------------------------------------------------------------ D-03

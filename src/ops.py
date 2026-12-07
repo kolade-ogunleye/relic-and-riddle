@@ -382,6 +382,7 @@ class PreFlightHealthChecker:
     def run_all(self, require_live: bool = False, dry_run: bool = False) -> Dict[str, Any]:
         """`dry_run`: the run this pre-flight is for is a dry run, so the voice it needs is any configured one; a
         real run (and `health --live`) needs a commercially licensed voice (QF-127)."""
+        self.voice_fallback = None   # S-4: only this pre-flight's live probe says the fallback voice's state
         results = {
             "ffmpeg": self.check_ffmpeg(),
             "ffprobe": self.check_ffprobe(),

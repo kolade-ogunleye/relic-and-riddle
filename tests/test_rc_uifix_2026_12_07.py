@@ -611,3 +611,39 @@ def test_p01_the_run_starts_and_says_the_fallback_voice_once_as_an_info_item(azu
     with pytest.raises(_Started):
         RUN_CYCLE(worker, dry_run=dry_run, require_live=True)
     assert not notifications.has_open(db, "voice-fallback") and len(items) == 1
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "real-run"])
+def test_s4_a_pre_flight_without_a_live_probe_never_says_an_earlier_probes_fallback_voice(azure_rejected, db,
+                                                                                         monkeypatch, dry_run):
+    """S-4: one long-lived checker runs the REAL run_all twice through the real run_cycle: a live probe (Azure 401,
+    ElevenLabs voices the run) says the fallback voice once; the next pre-flight, with no live probe, knows nothing
+    of the fallback voice and says nothing (it re-said the earlier probe's fault)."""
+    from types import SimpleNamespace
+
+    from src import notifications
+    from src.ops import PreFlightHealthChecker
+    monkeypatch.setattr(config, "BACKUP_ENABLED", False, raising=False)
+    items = []
+    checker = PreFlightHealthChecker()
+
+    def passing(*a, **k):   # the local checks (binaries, disk, fonts, network)
+        return True, "ok"
+    for name in ("check_ffmpeg", "check_ffprobe", "check_disk_space", "check_fonts", "check_network",
+                 "check_live_credentials"):
+        monkeypatch.setattr(checker, name, passing)
+
+    def stop():
+        raise _Started()
+    worker = SimpleNamespace(db=db, health_checker=checker, lifecycle_manager=SimpleNamespace(
+        purge_intermediate_assets=stop), _alert=lambda text, **item: items.append((text, item)) or
+        notifications.say(lambda t, **k: notifications.post(db, k.get("section") or notifications.INFO,
+                                                             k.get("key") or "", "Fallback voice unavailable", t),
+                          text, **item))
+    with pytest.raises(_Started):
+        RUN_CYCLE(worker, dry_run=dry_run, require_live=True)
+    assert [item["key"] for _, item in items] == ["voice-fallback"]
+    with pytest.raises(_Started):
+        RUN_CYCLE(worker, dry_run=dry_run, require_live=False)               # no live probe this time
+    assert checker.voice_fallback is None
+    assert len(items) == 1                                                    # never said again from the old probe

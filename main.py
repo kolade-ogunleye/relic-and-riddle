@@ -83,7 +83,7 @@ class PreflightRefused(SystemExit):
     PREFLIGHT_EXIT_CODE, so the daemon never reports it a second time as a crash."""
 
 
-PREFLIGHT_EXIT_CODE = 3   # a worker the pre-flight refused (1 stays a failed run, a crash has no result at all)
+PREFLIGHT_EXIT_CODE = 3   # a worker the pre-flight refused; known by its result file, never by this code alone (S-1)
 
 
 RUN_COMPLETED_STATUSES = ("published", "simulated", "scheduled", "rejected", "regenerate", "timeout",
@@ -7335,8 +7335,8 @@ def run_in_worker(content_format: str, dry_run: bool, schedule_posts: bool, time
             result = json.loads(Path(result_path).read_text(encoding="utf-8") or "{}")
         except (OSError, ValueError):
             result = {}
-        if not result and proc.returncode == PREFLIGHT_EXIT_CODE:   # P-02: refused, its result file unwritten
-            result = {"status": "preflight_failed"}
+        # P-02: a refusal is known only by its result file ("preflight_failed"). An exit code alone is never read as
+        # one (S-1: a native abort() on Windows can exit 3): with no result written, the process died.
         if not result:  # no result written: the process died (a native crash ends it without one)
             result = {"status": "crashed", "exit_code": proc.returncode,
                       "stderr_tail": "\n".join((stderr or "").strip().splitlines()[-8:])}
@@ -8326,9 +8326,7 @@ def main(argv=None) -> int:
                     if stopped:
                         worker_deadline.finalize_stopped_worker(coordinator.db, attempt, bot.notify, deadline / 60,
                                                                 (hard_stop - deadline) / 60, bot.finish_progress_card)
-                    if rc == PREFLIGHT_EXIT_CODE:   # P-02: the pre-flight's own item says why
-                        log.warning("Production worker PID %d was refused by its pre-flight.", proc.pid)
-                    elif rc != 0:
+                    if rc != 0:   # S-1: exit 3 too (no result file here: a pre-flight refusal or a native abort)
                         log.error("Production worker PID %d failed with code %d:\n%s", proc.pid, rc, stdout or stderr)
                     else:
                         log.info("Production worker PID %d completed successfully.", proc.pid)

@@ -436,7 +436,7 @@ def test_d10_the_current_caption_message_leaves_when_the_new_text_is_taken(db, t
 
 
 # ------------------------------------------------------------------------------------------------ P-02
-def _worker_popen(monkeypatch, refused: bool, items: list):
+def _worker_popen(monkeypatch, refused: bool, items: list, crash_code: int = 1):
     """subprocess.Popen for run_in_worker that runs the worker's own command line (main.main(["run", …])) in this
     process: the REAL run_cycle up to its pre-flight, with a pre-flight whose live services check failed, and the REAL
     run command writing its result file and returning its exit code. A crash (`refused` False) is a worker that died
@@ -458,7 +458,7 @@ def _worker_popen(monkeypatch, refused: bool, items: list):
 
     def popen(cmd, **kw):
         if not refused:
-            return SimpleNamespace(returncode=1, communicate=lambda **k: (None, "Traceback: boom"))
+            return SimpleNamespace(returncode=crash_code, communicate=lambda **k: (None, "Traceback: boom"))
         daemon_coordinator = main.PipelineCoordinator
         monkeypatch.setattr(main, "PipelineCoordinator", Worker)
         try:
@@ -497,10 +497,13 @@ def test_p02_a_preflight_refusal_is_said_once_never_as_a_crash(daemon_env, monke
     assert not any("crashed" in str(n) or "ended without finishing" in str(n) for n in notes)
 
 
-def test_p02_control_a_worker_that_really_crashes_is_still_reported_as_a_crash(daemon_env, monkeypatch):
+@pytest.mark.parametrize("code", [1, 3], ids=["exit-1", "exit-3"])
+def test_p02_control_a_worker_that_really_crashes_is_still_reported_as_a_crash(daemon_env, monkeypatch, code):
+    """A worker that died without writing its result is a crash, whatever its exit code. Exit 3 too (S-1): a native
+    abort() on Windows can exit 3; only the result file ("preflight_failed") makes a pre-flight refusal."""
     import main
     items, notes = [], []
-    popen = _worker_popen(monkeypatch, refused=False, items=items)
+    popen = _worker_popen(monkeypatch, refused=False, items=items, crash_code=code)
     monkeypatch.setattr(main, "ping_healthcheck", lambda *a: notes.append("ping"))
     monkeypatch.setattr(main, "reconcile_interrupted_runs", lambda db, te=None: [])
     main.PipelineCoordinator().telegram_bot.service_stopped = lambda: None   # the clean chat's shutdown step
@@ -512,7 +515,7 @@ def test_p02_control_a_worker_that_really_crashes_is_still_reported_as_a_crash(d
                  if t not in ("interval", None) and getattr(f, "__name__", "") == "production_run")
     monkeypatch.setattr(main.subprocess, "Popen", popen)                     # only the worker's launch
     daily(content_format="reel")
-    assert items == [] and any("worker process crashed" in str(n) and "exit 1" in str(n) for n in notes)
+    assert items == [] and any("worker process crashed" in str(n) and f"exit {code}" in str(n) for n in notes)
 
 
 # ------------------------------------------------------------------------------------------------ P-01

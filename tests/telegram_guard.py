@@ -5,7 +5,15 @@ sent 17 real requests to api.telegram.org once that test's stubs were undone).
 to the Bot API's host is refused and recorded with the test that made it. A thread is credited to the test that
 started it (Thread.start is wrapped), so a worker that fires after its test ended is still traced to that test.
 tests/conftest.py fails the test (at its teardown) whose code tried it, and fails the session for a request a test's
-leftover thread made after that test ended."""
+leftover thread made after that test ended.
+
+Its refusal speaks as conftest's per-test socket block does ("Tests may not open real network connections"), then
+adds the Telegram advice: both guards stay (the socket block for the test's own code, this one for threads that
+outlive it).
+
+`@pytest.mark.network_block_probe` marks a test whose purpose is to prove the block (tests/test_isolation.py): its
+request is refused as any other, but the test is not failed for having tried it. Only such proofs carry the marker;
+never a test that happens to reach the network."""
 from __future__ import annotations
 
 import threading
@@ -70,7 +78,8 @@ def install() -> None:
             with _lock:
                 records.append({"test": origin, "running": _current["test"], "thread": thread.name,
                                 "url": f"{method} {HOST}/…/{str(url).rpartition('/')[2]}"})
-            raise RuntimeError(f"Tests may not call the real Telegram Bot API ({method} …/"
+            raise RuntimeError("Tests may not open real network connections: a real Telegram Bot API request "
+                               f"({method} …/"
                                f"{str(url).rpartition('/')[2]} from thread {thread.name}); fake telegram_bot._post "
                                "or the bot's _api, and stop the bot's threads before the test ends.")
         return real_request(self, method, url, *args, **kwargs)

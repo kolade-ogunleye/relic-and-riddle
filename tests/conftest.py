@@ -34,7 +34,8 @@ def no_real_telegram(request):
     yield
     telegram_guard.end()
     tried = telegram_guard.made_by(nodeid)
-    if tried and nodeid.partition("::")[0] not in TELEGRAM_GUARD_WARN_ONLY:
+    probe = request.node.get_closest_marker("network_block_probe") is not None   # a proof of the block (guard doc)
+    if tried and not probe and nodeid.partition("::")[0] not in TELEGRAM_GUARD_WARN_ONLY:
         pytest.fail("Real Telegram Bot API requests were tried (and refused): "
                     + "; ".join(f"{r['url']} from {r['thread']}" for r in tried), pytrace=False)
 
@@ -424,6 +425,8 @@ def pytest_configure(config):
                             "figure, as in production (freeze c7 M4)")
     config.addinivalue_line("markers", "caption_fit_checked: the writer's loop runs the caption-fit check "
                             "(script_engine.caption_fit_problems), as in production (FX-TYPE2 S1)")
+    config.addinivalue_line("markers", "network_block_probe: the test proves the network block; its refused Telegram "
+                            "request does not fail it (tests/telegram_guard.py)")
     config.addinivalue_line("markers", "real_unesco: the test reads the real downloaded UNESCO site list (read only)")
     config.addinivalue_line("markers", "cycle7_captions: the test pins the cycle 1-7 caption builder (cycle7_captions)")
     config.addinivalue_line("markers", "cycle6_masthead: the test pins the cycle-6 per-post wordmark chooser")

@@ -121,7 +121,8 @@ def _vision(monkeypatch, shows="yes"):
             answer = answers.pop(0) if len(answers) > 1 else answers[0]
             if isinstance(answer, Exception):
                 raise answer
-            return pc.SubjectVerdict(shows=answer, reason="the tiled gallery wall is in view")
+            return pc.SubjectVerdict(subject="fired clay tiles", shows=answer,
+                                     reason="the tiled gallery wall is in view")
         return before(system, content, schema, **kw)
     monkeypatch.setattr(free_llm, "call", call)
     return seen
@@ -554,7 +555,7 @@ def test_a_theory_or_etymology_never_leads_and_dates_or_connectives_never_match_
                  "The name may derive from the city where the blades were sold.",
                  "The pattern is thought to come from carbide bands.",
                  "The blades were possibly forged from imported ingots."):
-        assert ft.is_contested({"statement": line}), line
+        assert pc.is_tentative({"statement": line}), line
     # the Wieliczka shape: a rock-salt chandelier shares only a date word, a connective and "rock" with the fact
     fact = {"statement": "Brine was harvested at the surface until the 13th century, when shafts were cut into rock."}
     words = ft._content_words("Rock salt chandelier, 19th century chapel, until today")
@@ -637,3 +638,55 @@ def test_a_card_that_changed_after_approval_is_held_and_never_sent(setup, monkey
     c._post_one_due(post, post_schedule.booking_time(post["due_at"]) + timedelta(minutes=1))
     assert sent == [] and ft.get(db, post["id"], "fb_photo")["status"] == "failed"
     assert any("changed since you approved it" in n for n in c.notices)
+
+
+# ------------------------------------------------------------------ round 6 (re-review S2, N1, N2, N4)
+def test_a_tentative_claim_never_leads_a_card_and_the_text_lanes_f2_leads_are_unchanged():
+    def real(topic, fid):
+        sheet = json.loads((Path(__file__).resolve().parents[1] / "data" / "fact_sheets" / f"{topic}.json")
+                           .read_text(encoding="utf-8"))
+        return next(f for f in sheet["facts"] if f["id"] == fid)
+    fact6 = real("trepanation_miracle", "fact-6")   # "Physical evidence suggests ... served as emergency surgery"
+    assert not ft.is_contested(fact6) and pc.is_tentative(fact6)   # never an F2 lead; never a card's lead
+    damascus = real("damascus_steel_nanotubes", "damascus-05")      # a proposed etymology
+    assert not ft.is_contested(damascus) and pc.is_tentative(damascus)
+    assert pc.is_tentative({"statement": "Local legend says about 300 people sheltered there."})   # contested too
+
+
+def test_the_review_card_shows_the_subject_check_and_its_named_subject(setup, monkeypatch):
+    db = setup
+    pid = _draft(db, monkeypatch)
+    post = ft.get(db, pid, "fb_photo")
+    assert "(subject: fired clay tiles)" in post["detail"]["subject_check"]["why"]
+    text, _ = pc.card(db, post)
+    assert "Subject check" in text and "the vision check says yes (subject: fired clay tiles)" in text
+    assert "name" in pc.SUBJECT_SYSTEM.split("Then")[0] and "fact's own subject" in pc.SUBJECT_SYSTEM
+
+
+def test_a_photo_another_post_showed_since_the_draft_is_refused_at_approval_and_held_at_posting(setup, monkeypatch,
+                                                                                             tmp_path):
+    db = setup
+    pid = _draft(db, monkeypatch)
+    monkeypatch.setattr(pc, "slot_for", _fixed_slot(pc.slot_for, NOW))
+    photo = ft.get(db, pid, "fb_photo")["detail"]["photo"]
+    token = ft.consent(db, ft.get(db, pid, "fb_photo"))
+    other = content_ledger.PostPlan(topic_id="01_topic", kind="reel", platforms=["facebook"], run_id="r_other",
+                                    photos=[photo], post_key="r_other:reel")
+    content_ledger.record(db, other, "published")                   # another run's cover showed it since the draft
+    text, _ = ft.handle(db, "fbpgo", f"{pid}:{token}", dry_run=False)
+    assert "Not booked" in text and "01_commons.jpg" in text and ft.get(db, pid, "fb_photo")["status"] == ft.DRAFT
+    # booked before the other post showed it: held at its slot, never sent
+    with db._conn() as conn:
+        conn.execute("DELETE FROM content_ledger WHERE post_key = 'r_other:reel'")
+    token = ft.consent(db, ft.get(db, pid, "fb_photo"))
+    ft.handle(db, "fbpgo", f"{pid}:{token}", dry_run=False)
+    post = ft.get(db, pid, "fb_photo")
+    assert post["status"] == "pending"
+    content_ledger.record(db, other, "published")
+    sent = []
+    monkeypatch.setattr("src.publisher.requests.post", lambda *a, **k: sent.append(a) or 1 / 0)
+    up = UploadPostPublisher(api_key="k", user="u", facebook_page_id="123")
+    c = _coordinator(db, MetaPublisher(db, publishers=[up]), only_promoted=False)
+    c._post_one_due(post, post_schedule.booking_time(post["due_at"]) + timedelta(minutes=1))
+    assert sent == [] and ft.get(db, pid, "fb_photo")["status"] == "failed"
+    assert any("01_commons.jpg" in n for n in c.notices)

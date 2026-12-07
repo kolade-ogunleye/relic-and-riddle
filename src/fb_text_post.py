@@ -223,10 +223,7 @@ _REVISION = re.compile(
     r"|fringe|theor(?:y|ies)|assum(?:ed|ption)|misconceptions?|misidentified|mistaken(?:ly)?|revis(?:ed|ion)"
     r"|myths?|mythical|legends?|legendary|folklore|popular(?:ly)?\s+(?:belief|believed|said|thought)"
     r"|traditionally\s+(?:said|believed|held)|(?:is|was|were|are)\s+said\s+to|according\s+to\s+(?:legend|tradition)"
-    r"|speculat(?:ed|ion|ions)"
-    # a theory or an origin someone put forward (QF-151 P1 round 4, ruling F2): never a photo card's visible fact
-    r"|propos(?:ed|al|als|es)|may\s+(?:derive|have\s+derived|come)|possibl[ey]|suggest(?:ed|s|ion)"
-    r"|(?:is|are|was|were)\s+(?:thought|believed)\s+to|etymolog(?:y|ies|ical))\b", re.IGNORECASE)
+    r"|speculat(?:ed|ion|ions))\b", re.IGNORECASE)
 _WORD = re.compile(r"[a-z0-9]+")
 _STOP = {"the", "and", "that", "with", "from", "this", "were", "was", "which", "into", "their", "have", "had", "been",
          "its", "for", "are", "about", "than", "they", "them", "over", "more", "some", "when", "where", "there", "also"}
@@ -1207,6 +1204,11 @@ def handle(db: Any, command: str, args: str, dry_run: bool | None = None,
         if stale:
             text, rows = h.card(db, post, note=f"{lane.icon} Not booked. {html.escape(stale)} Tap ✅ Approve & post "
                                                 "to confirm it as it is now.")
+            return text, rows + _back(db, post)
+        refuse = getattr(h, "refuse_booking", None)   # a lane's own last check (the photo card's photo: round 6, N4)
+        why = refuse(db, post) if refuse else ""
+        if why:
+            text, rows = h.card(db, post, note=f"{lane.icon} Not booked: {html.escape(why)}")
             return text, rows + _back(db, post)
         detail = dict(post["detail"], approved_at=datetime.now(UTC).isoformat(), approved_rev=held["rev"])
         if dry_run:

@@ -236,14 +236,31 @@ class VisionUnavailable(RuntimeError):
 
 
 class SubjectVerdict(BaseModel):
+    subject: str = ""                             # the fact's subject, named first (round 6, N2)
     shows: Literal["yes", "no", "uncertain"]
     reason: str
 
 
-SUBJECT_SYSTEM = """You check one photograph for a fact-checked history page before a fact is drawn on it. Say whether
-the photograph VISIBLY shows the subject of the fact: the place, structure, object, document or people the fact is
-about. "yes" only when that subject is in the pixels and can be identified as it; "no" when the photograph shows
-something else (another part of the site, a different object, a general view where the subject cannot be made out);
+# A claim put forward rather than shown (round 6, S2: the photo card's own check; the text lane's F2 leads are
+# fb_text_post.is_contested, unchanged): a proposed origin, a possibility, a suggestion, an etymology
+_TENTATIVE = re.compile(
+    r"\b(?:propos(?:ed|al|als|es)|may\s+(?:derive|have\s+derived|come|have\s+been|be)|might|possibl[ey]|perhaps"
+    r"|suggest(?:ed|s|ion|ions)?|(?:is|are|was|were)\s+(?:thought|believed|said)\s+to|etymolog(?:y|ies|ical)"
+    r"|hypothes(?:is|es|ized|ised)|theor(?:y|ies|ized|ised))\b", re.IGNORECASE)
+
+
+def is_tentative(fact: dict[str, Any]) -> bool:
+    """Whether a fact is a claim put forward rather than a visible fact: never a photo card's lead (a contested fact
+    included: a belief, a legend or a revised view is never what a photo shows)."""
+    return ft.is_contested(fact) or bool(_TENTATIVE.search(str(fact.get("statement") or "")))
+
+
+SUBJECT_SYSTEM = """You check one photograph for a fact-checked history page before a fact is drawn on it. First name
+the fact's own subject in a few words ("subject"): the specific thing the fact is about, not the topic or site in
+general (for "brine was harvested at the surface until the 13th century" it is "surface brine harvesting", not "the
+salt mine"). Then say whether the photograph VISIBLY shows that subject: the place, structure, object, document
+or people the fact is about. "yes" only when that subject is in the pixels and can be identified as it; "no" when
+the photograph shows something else (another part of the site, a different object, a general view where the subject cannot be made out);
 "uncertain" when its identity cannot be established from the pixels and the caption. The caption tells you what the
 archive says the photo is; judge what you see. Be strict: a wrong picture is worse than no card."""
 
@@ -273,7 +290,9 @@ def confirm_subject(photo: dict[str, Any], fact: dict[str, Any]) -> tuple[bool, 
             log.warning("Photo card subject check on the %s model failed (%s).", role, e)
             continue
         why = verdict_reason(verdict.reason)
-        return verdict.shows == "yes", f"the vision check says {verdict.shows}: {why}"
+        named = " ".join(str(verdict.subject or "").split())[:80]
+        return verdict.shows == "yes", (f"the vision check says {verdict.shows}"
+                                        + (f" (subject: {named})" if named else "") + f": {why}")
     raise VisionUnavailable("the vision check could not run (no verdict from either model)")
 
 
@@ -294,7 +313,7 @@ def select(db: Any, run: dict[str, Any], sheet: dict[str, Any]) -> tuple[Choice 
         return None, why + (f" ({'; '.join(left[:3])})" if left else "")
     used = ft.run_used(run, sheet)
     spare = [f for f in unused_facts(db, topic_id, PLATFORM, sheet=sheet)
-             if f.get("id") not in used and ft.source_names(f, sheet) and not ft.is_contested(f)]
+             if f.get("id") not in used and ft.source_names(f, sheet) and not is_tentative(f)]
     common = common_words(sheet, topic_id)
     for lead in spare:
         found = ranked_photos(lead, photos, common)
@@ -701,6 +720,25 @@ def content_sha(post: dict[str, Any]) -> str:
     return ft.text_sha(f"{d.get('text') or ''}\n{d.get('overlay') or ''}\n{file_sha(d.get('card') or '')}")
 
 
+def photo_repeat(db: Any, post: dict[str, Any]) -> str:
+    """Why the card's photo repeats another post's (the content ledger's photo gate, its own rows aside), or "": checked
+    again at approval (refuse_booking) and at posting (round 6, N4: a same-topic carousel or card may have shown it
+    since the draft, which had no ledger rows yet)."""
+    import dataclasses
+
+    from .content_ledger import check
+    d = post.get("detail") or {}
+    if not d.get("photo"):
+        return ""
+    probe = dataclasses.replace(plan_for(d, post["id"]), facts=[], caption="", captions={})
+    return "; ".join(check(db, probe, label=getattr(db, "run_label", None)).reasons)
+
+
+def refuse_booking(db: Any, post: dict[str, Any]) -> str:
+    """The lane hook fb_text_post.handle asks before booking an approved card: a reason refuses it."""
+    return photo_repeat(db, post)
+
+
 def plan_for(detail: dict[str, Any], post_id: int):
     return ledger_plan(ft._selection(detail), detail["text"], f"fbphoto:{post_id}", detail["photo"])
 
@@ -749,6 +787,10 @@ def card(db: Any, post: dict[str, Any], note: str = "", photo: bool = False) -> 
             label = "AI label: none (a real photo)" if not (d.get("ai_label") or {}).get("on") else "AI label: on"
             lines.append(f"{ft.words(caption_body(d))} words ({FORMAT.min_words}-{FORMAT.max_words}) · bait "
                          f"check passed · fact checks passed · contrast {d.get('contrast_min')}:1 at least · {label}")
+    check = d.get("subject_check") or {}
+    if check.get("why"):   # round 6 (N1): what the vision look saw, for the human who approves the image
+        lines.append(f"🔎 <b>Subject check</b> ({html.escape(str(check.get('photo') or ''))}): "
+                     + html.escape(str(check["why"])[:300]))
     if not photo:
         for f in d.get("facts") or []:
             urls = [str(e.get("url") or "") for e in f.get("evidence") or [] if e.get("url")][:2]
@@ -808,6 +850,11 @@ def publish(db: Any, publisher: Any, post: dict[str, Any], dry_run: bool) -> dic
     d = post["detail"]
     if file_sha(d.get("card") or "") != d.get("card_sha"):   # round 4 (F5): the image approved, or nothing
         why = "the card changed since you approved it, so it was held and not posted"
+        db.record_publication(d.get("topic_id") or "", post["run_id"], CHANNEL, "failed", {"error": why})
+        return {"status": "failed", "error": why}
+    repeat = photo_repeat(db, post)   # round 6 (N4): another post showed its photo since it was drafted
+    if repeat:
+        why = f"held and not posted: {repeat}"
         db.record_publication(d.get("topic_id") or "", post["run_id"], CHANNEL, "failed", {"error": why})
         return {"status": "failed", "error": why}
     res = publisher.publish_photos(post["run_id"], d.get("topic_id") or "", KIND, [d["card"]], caption=d["text"],

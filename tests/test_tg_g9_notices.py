@@ -175,3 +175,93 @@ def test_qf188_the_header_rule():
     assert n.header(2, 0, checked="failed") == "🔔 <b>2 need you</b> · checks incomplete"
     assert n.header(2, 1, checked="") == "🔔 <b>2 need you</b> · 1 info"
     assert json.dumps(n.header(0, 3)) == json.dumps("🔔 Nothing needs you · 3 info")
+
+
+# ------------------------------------------------------------------ QF-185
+def _coordinator(db, tmp_path, monkeypatch):
+    from test_qf127_voice_licence_gate import held_coordinator
+    coord, _posted = held_coordinator(db, tmp_path, monkeypatch)
+    return coord
+
+
+def _rows(db, prefix):
+    with db._conn() as conn:
+        rows = conn.execute("SELECT * FROM notifications WHERE dedupe_key LIKE ? ORDER BY id",
+                            (prefix + "%",)).fetchall()
+    return [notes()._row(r) for r in rows]
+
+
+def test_qf185_a_release_refusal_and_the_weekly_policy_report_are_two_records(db, tmp_path, monkeypatch):
+    import main
+    bot, _chat = real_bot(db, monkeypatch)
+    bot.notify("📜 <b>Weekly policy watch</b>\n\nNo platform changed its terms this week.", group="info",
+               key="policy:weekly")
+    receipt = tmp_path / "release.json"
+    receipt.write_text(json.dumps({"tag": "v9.9.9-rc1", "outcome": "rejected", "running": "v9.9.8",
+                                   "reason": "unsigned tag", "at": "2026-12-06T10:00:00Z"}), encoding="utf-8")
+    monkeypatch.setenv(main.RELEASE_RECEIPT_ENV, str(receipt))
+    assert main.announce_release(db, bot) is None
+    [policy] = _rows(db, "policy:")
+    assert "No platform changed its terms" in policy["body"] and policy["state"] == "open"   # never overwritten
+    [release] = _rows(db, "release:")
+    assert release["id"] != policy["id"] and "v9.9.9-rc1" in notes().plain(release["title"] + release["body"])
+    assert "unsigned tag" in release["body"]
+
+
+def test_qf185_two_fact_starved_topics_are_two_records_each_with_its_own_cause(db, tmp_path, monkeypatch):
+    from src.fact_sheet import FactStarvedTopicError
+    coord = _coordinator(db, tmp_path, monkeypatch)
+
+    def starve(topic, *a, **k):
+        raise FactStarvedTopicError(f"only 2 verified facts for {topic['id']}")
+    monkeypatch.setattr(coord, "_produce_and_publish", starve)
+    from src.db import QueueEmpty
+    with pytest.raises(QueueEmpty):   # it advances through every topic, each fact-starved, until none is left
+        coord.run_cycle("01_topic", auto_approve=False, dry_run=False, run_id="run_01_topic_s")
+    starved = _rows(db, "fact-starved:")
+    assert len(starved) >= 2                                   # the first topic and the one it advanced to
+    assert len({r["dedupe_key"] for r in starved}) == len(starved)
+    assert len({r["run_id"] for r in starved}) == len(starved)
+    for row in starved:                                        # each keeps its own topic and its own cause
+        topic = db.get_run(row["run_id"])["topic_id"]
+        assert topic in row["body"] and f"for {topic}" in row["body"] and int(row["count"]) == 1
+        assert row["subject"]                                  # named by its topic on the list and on Notices
+
+
+def test_qf185_demotion_and_skip_are_distinct_and_an_aggregate_keeps_its_members(db, tmp_path, monkeypatch):
+    from src import asset_pipeline, topic_engine
+    coord = _coordinator(db, tmp_path, monkeypatch)
+    turn = {"thin": "01_topic"}
+
+    def demote(ranked, *a, **k):
+        thin = [t for t in ranked if t["id"] == turn["thin"]]
+        return [t for t in ranked if t not in thin] + thin, [(t, f"only 3 photos for {t['id']}") for t in thin]
+
+    def first(ranked, skipped=None):
+        skipped.append((ranked[0], f"no usable photo for {ranked[0]['id']}"))
+        return ranked[1]
+    monkeypatch.setattr(topic_engine, "demote_thin", demote)
+    monkeypatch.setattr(asset_pipeline, "first_ready", first)
+    monkeypatch.setattr(db, "ranked_topics", lambda: [t for t in db.list_all_topics()])
+    coord.run_cycle(None, auto_approve=False, dry_run=False, run_id="run_sel_1")
+    [moved] = _rows(db, "photos-moved-back")
+    [skipped] = _rows(db, "photos-skipped")
+    assert "Topics moved back" in moved["title"] and "only 3 photos for 01_topic" in moved["body"]
+    assert "Topics skipped" in skipped["title"] and "no usable photo for" in skipped["body"]
+    turn["thin"] = "02_topic"                                  # a second demotion, of another topic
+    coord.run_cycle(None, auto_approve=False, dry_run=False, run_id="run_sel_2")
+    [moved] = _rows(db, "photos-moved-back")
+    assert int(moved["count"]) == 2 and "only 3 photos for 02_topic" in moved["body"]
+    assert len(moved["members"]) == 1 and "only 3 photos for 01_topic" in moved["members"][0]["body"]
+    notes().set_view(db, 1, moved["id"], 1)
+    page, _rows_ = notes().render(db)
+    assert "Earlier (1):" in page and "only 3 photos for 01_topic" in page   # the member is inspectable
+    assert len(page) < notes().TEXT_LIMIT
+
+
+def test_qf185_a_replaced_item_keeps_no_members(db):
+    n = notes()
+    n.post(db, n.INFO, "digest:w", "Digest", "week 1")
+    n.post(db, n.INFO, "digest:w", "Digest", "week 2")
+    [row] = _rows(db, "digest:")
+    assert row["members"] == [] and row["body"] == "week 2" and int(row["count"]) == 1

@@ -38,6 +38,8 @@ LINES_LIMIT = 140          # the two plain lines under a title on the list
 QUOTE_LIMIT = 1200         # an item page's folded text (telegram_ui.quote)
 PLAIN_BODY = 280           # an item page shows a body this short as it is; a longer one folds
 NOTE_LIMIT = 200           # why an action was not done, on the item's page
+MEMBERS_KEEP = 20          # QF-185: the earlier occurrences an aggregated (×n) item keeps, newest last
+MEMBERS_SHOWN = 600        # ... and the characters of them its page shows, folded
 PUSH_REPEAT_SECONDS = 6 * 3600   # an open item's key rings again only after this
 UNDO_SECONDS = 30          # Dismiss all info can be undone this long
 RETURN_SECONDS = 120       # the panel returns to list page 1 after this without a tap
@@ -97,7 +99,8 @@ def ensure(db) -> None:
         have = {r[1] for r in conn.execute("PRAGMA table_info(notifications)")}
         for column, decl in (("alert", "TEXT"), ("cond_count", "INTEGER"),   # UI-01b: condition items
                              ("note", "TEXT"),    # why the item's last action was not done (shown on its page)
-                             ("checked_at", "REAL")):   # UI-01g: when a condition item was last found to hold
+                             ("checked_at", "REAL"),   # UI-01g: when a condition item was last found to hold
+                             ("members", "TEXT")):   # QF-185: an aggregate's earlier occurrences (JSON)
             if column not in have:
                 conn.execute(f"ALTER TABLE notifications ADD COLUMN {column} {decl}")
     _ready.add(path)
@@ -109,7 +112,23 @@ def _row(row) -> dict[str, Any]:
         item["actions"] = json.loads(item.get("actions") or "[]")
     except ValueError:
         item["actions"] = []
+    try:
+        item["members"] = json.loads(item.get("members") or "[]")
+    except ValueError:
+        item["members"] = []
     return item
+
+
+def _members(item: dict[str, Any], replaced: bool) -> str | None:
+    """QF-185: the item's earlier occurrences once a new one is counted into it (×n): the text it showed until now
+    joins them, so an aggregate keeps every member it counts (up to MEMBERS_KEEP) rather than only the newest. A key
+    whose newer item replaces the older text (a digest, the release notice, a condition) adds none."""
+    if replaced:
+        return json.dumps(item["members"]) if item.get("members") else None
+    members = list(item.get("members") or [])
+    members.append({"at": float(item["updated_at"]), "subject": item.get("subject") or "",
+                    "body": clip(plain(item.get("body") or ""), 300)})
+    return json.dumps(members[-MEMBERS_KEEP:])
 
 
 def bump(db) -> int:
@@ -159,16 +178,18 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
             escalated = item["section"] == INFO and section == NEEDS
             kept_section = NEEDS if NEEDS in (item["section"], section) else INFO
             count = 1 if (replace or replaceable(key)) else int(item["count"]) + 1
+            members = _members(item, replace or replaceable(key))
             push = kept_section == NEEDS and (escalated or not item["pushed_at"]
                                               or now - float(item["pushed_at"]) >= PUSH_REPEAT_SECONDS)
             if ring is not None:
                 push = kept_section == NEEDS and (ring or escalated)
             conn.execute("""UPDATE notifications SET section = ?, emoji = ?, title = ?, subject = ?, body = ?, actions = ?,
                             run_id = COALESCE(?, run_id), count = ?, updated_at = ?, pushed_at = ?,
-                            push_pending = MAX(push_pending, ?), alert = ?, cond_count = ?, note = NULL WHERE id = ?""",
+                            push_pending = MAX(push_pending, ?), alert = ?, cond_count = ?, note = NULL, members = ?
+                            WHERE id = ?""",
                          (kept_section, emoji, title, subject, body, payload, run, count,
                           float(item["updated_at"]) if keep_time else now,
-                          now if push else item["pushed_at"], int(push), alert, cond_count, item["id"]))
+                          now if push else item["pushed_at"], int(push), alert, cond_count, members, item["id"]))
             item_id = item["id"]
         else:
             push = section == NEEDS and ring is not False
@@ -775,6 +796,25 @@ def _list_page(items, head, page_no, undoing, now, run_key):
     return "\n\n".join(blocks), rows
 
 
+def members_text(item: dict[str, Any], now: float) -> str:
+    """QF-185: an aggregated item's earlier occurrences on its page, newest first, folded: "Earlier (2):" and one line
+    each (its time, its subject and the start of its text). Empty for an item counted once."""
+    from .local_time import show
+    members = list(item.get("members") or [])
+    if not members:
+        return ""
+    lines = []
+    for m in reversed(members):
+        at = float(m.get("at") or 0)
+        stamp = show(at, "%H:%M" if now - at < 12 * 3600 else "%a %H:%M")
+        what = " · ".join(x for x in (str(m.get("subject") or ""), str(m.get("body") or "")) if x)
+        lines.append(html.escape(clip(f"{stamp} · {what}" if what else stamp, LINES_LIMIT)))
+    while len(lines) > 1 and len("\n".join(lines)) > MEMBERS_SHOWN:
+        lines.pop()
+    more = f"\n… and {len(members) - len(lines)} earlier" if len(lines) < len(members) else ""
+    return f"<i>Earlier ({len(members)}):</i>\n<blockquote expandable>" + "\n".join(lines) + f"{more}</blockquote>"
+
+
 def _item_body(body: str) -> str:
     """An item page's text: a short body as it is; a long one as its first lines, then the rest in one folded
     quote (the whole when its first line is too long to show whole above it; never nested: a body with its own
@@ -840,8 +880,8 @@ def _item_page(item, items, head, now, run_key, came_from):
     # QF-153 (operator 2026-12-03): no "Needs you · N of M" line under the header. It read as a second count and
     # nothing on the page acted on it; the pin strip now reads "🔔 2 need you · ⛔ Blocked at the release gate…".
     refused = f"⚠️ <i>Not done: {html.escape(item['note'])}</i>" if item.get("note") else ""
-    parts = [head, "\n".join(x for x in (_heading(item), _item_body(item.get("body", "")), refused,
-                                                          _meta(item, now, run_key)) if x)]
+    parts = [head, "\n".join(x for x in (_heading(item), _item_body(item.get("body", "")), members_text(item, now),
+                                          refused, _meta(item, now, run_key)) if x)]
     from .telegram_ui import label
     verbs = [{"text": label(action_label(a)), "callback_data": f"n:{item['id']}:{action_ref(a)}"}
              for a in item["actions"]]

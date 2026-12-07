@@ -85,10 +85,14 @@ MAX_FACT_REVISIONS = 2  # rewrites of a Claude script that failed fact-checking,
 
 
 MISSED_SLOT_GRACE = timedelta(hours=3)
+# A Reel's own Stories and carousel, cancelled with it when it does not post. A Facebook text post booked from the run's
+# facts (QF-151) is a post of its own and stands.
+REEL_FOLLOWERS = ("story", "carousel")
 SCHEDULED_POSTING_LOCK = "scheduled-posting"  # one post_due pass at a time across processes
 PHOTO_POSTING = "posting"   # a Stories or carousel booking whose upload has begun (db.POSTING_BOOKING, QF-69b)
 PHOTO_CLAIM_LOCK = "photo-booking:"   # + the booking id: held from a Stories/carousel claim to its outcome (QF-69b)
-PHOTO_UPLOAD_NAME = {"story": "Stories", "carousel": "carousel"}   # NOT_CANCELLED_PHOTOS' {name}, the recovery notice's
+# NOT_CANCELLED_PHOTOS' {name}, the recovery notice's
+PHOTO_UPLOAD_NAME = {"story": "Stories", "carousel": "carousel", "fb_text": "Facebook text post"}
 RETRY_BUSY = "🔁 Not retried: that booking is being posted now. Posting shows what happened."
 # The booking the current publish_run makes (PipelineCoordinator._publish_booking), checked under its upload lock
 _POSTING_BOOKING: contextvars.ContextVar[int | None] = contextvars.ContextVar("posting_booking", default=None)
@@ -2276,7 +2280,8 @@ class PipelineCoordinator:
                 return NOT_CANCELLED_PHOTOS.format(name=PHOTO_UPLOAD_NAME.get(post["kind"], post["kind"]))
             if not cancelled:   # settled between the read and the cancel
                 return "⏹ That booking is no longer pending."
-            return f"⏹ {post['kind'].capitalize()} booking cancelled for {html.escape(self.db.run_label(run_id))}."
+            name = PHOTO_UPLOAD_NAME.get(post["kind"], post["kind"])
+            return f"⏹ {name[:1].upper() + name[1:]} booking cancelled for {html.escape(self.db.run_label(run_id))}."
         was = (self.db.get_run(run_id) or {}).get("status")
         cancelled = self._cancel_bookings(run_id, "cancelled by the operator")
         if cancelled is None:
@@ -2288,7 +2293,10 @@ class PipelineCoordinator:
         run = self.db.get_run(run_id) or {}
         if was == "scheduled" and run.get("status") == "simulated":
             self.topic_engine.record_status(run.get("topic_id"), "queued", run_id=run_id)
-        return f"⏹ Booking cancelled: {html.escape(self.db.run_label(run_id))} is a post candidate again."
+        from src.fb_text_post import stays
+        text_post, _ = stays(self.db, run_id)   # review C2: said on the receipt; its card and Posting have its Cancel
+        return (f"⏹ Booking cancelled: {html.escape(self.db.run_label(run_id))} is a post candidate again."
+                + (f" {html.escape(text_post)}" if text_post else ""))
 
     def move_post(self, post_id: int) -> str:
         """Moves a Reel booking to the next free slot after its own; its Stories move with it."""
@@ -4684,7 +4692,12 @@ class PipelineCoordinator:
             raise post_schedule.UnreadableBooking(
                 "Its booked time is unreadable, so it is held: on Posting, its Reel's Next free slot books it "
                 "again with the Reel, or Cancel Stories booking removes it")
-        if due > now or not self._may_post(post["run_id"]):
+        if due > now:
+            return
+        if post["kind"] == "fb_text":   # its own approval is its consent; a dry-run daemon records it, never sends
+            self._post_fb_text(post, due, now)
+            return
+        if not self._may_post(post["run_id"]):
             return
         run = self.db.get_run(post["run_id"]) or {}
         if post["kind"] == "reel":
@@ -4696,7 +4709,9 @@ class PipelineCoordinator:
                 "error": res.get("publish_result", {}).get("error"), "posted_at": now.isoformat()})
             if res["status"] != "published":
                 for other in self.db.list_scheduled_posts(("pending", "waiting"), run_id=post["run_id"]):
-                    self.db.update_scheduled_post(other["id"], "cancelled", detail={"reason": "the Reel did not post"})
+                    if other["kind"] in REEL_FOLLOWERS:
+                        self.db.update_scheduled_post(other["id"], "cancelled",
+                                                      detail={"reason": "the Reel did not post"})
         elif post["kind"] == "story":
             if run.get("status") == "scheduled":
                 return  # its Reel was moved; the Story moved with it
@@ -4704,6 +4719,62 @@ class PipelineCoordinator:
                 self.db.update_scheduled_post(post["id"], "cancelled", detail={"reason": "the Reel did not post"})
                 return
             self._post_photos(post, run, "story")
+
+    def _post_fb_text(self, post: dict[str, Any], due: datetime, now: datetime) -> str:
+        """A booked Facebook text post at its slot (QF-151, src/fb_text_post.py): claimed like a Stories booking (a
+        cancel before the claim wins; an upload that never answered is settled as unknown, never sent again), posted
+        word for word as approved, and said. A slot missed by more than MISSED_SLOT_GRACE is not posted at an odd hour:
+        it expires, and its facts are free again. A dry-run daemon records the request and sends nothing."""
+        from src import fb_text_post
+        if post.get("status") != "pending":   # only an open booking posts; a settled one is never sent again
+            return str(post.get("status"))
+        label = html.escape(self.db.run_label(post["run_id"]))
+        open_post = [[{"text": "📝 Open text post", "callback_data": f"fbt:{post['id']}"}]]
+        if now - due > MISSED_SLOT_GRACE:
+            if _write_booking(self.db, post["id"], "expired", expect=post.get("status"),
+                              detail=dict(post.get("detail") or {}, reason="its slot passed while the daemon was off "
+                                                                           "or paused")):
+                _notice(self, f"⏰ <b>Facebook text post not posted</b> for {label}: its "
+                              f"{html.escape(post_schedule.fmt(due))} slot passed (the daemon was off or paused).",
+                        section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True,
+                        buttons=open_post)
+            return "expired"
+        taken = fb_text_post.feed_day_taken(self.db, due.astimezone(post_schedule.tz()).date(), exclude_id=post["id"])
+        if taken:   # S1: another Facebook feed post took its day since it was booked (a carousel retry, a setting)
+            if _write_booking(self.db, post["id"], "expired", expect=post.get("status"),
+                              detail=dict(post.get("detail") or {}, reason=f"not posted: {taken}")):
+                _notice(self, f"⏹ <b>Facebook text post not posted</b> for {label}: {html.escape(taken)}, and "
+                              "Facebook gets one non-Reel feed post a day.", section="needs",
+                        key=f"post-failed:{post['id']}", run=post["run_id"], replace=True, buttons=open_post)
+            return "expired"
+        dry_run = bool(self.only_promoted)
+        with self._photo_claim(post) as claimed:
+            if not claimed:
+                return "cancelled"
+            res = fb_text_post.publish(self.db, self.publisher, post, dry_run=dry_run)
+            result = {k: v for k, v in res.items() if k != "envelope"}
+            _write_booking(self.db, post["id"], res["status"], expect=PHOTO_POSTING,
+                           detail=dict(post.get("detail") or {}, result=result, posted_at=now.isoformat()))
+        if res["status"] == "published":
+            _notice(self, f"✅ Facebook text post posted for {label}", section="info", buttons=open_post)
+        elif res["status"] == "simulated":
+            _notice(self, f"🧪 Facebook text post for {label}: dry run, the request was recorded and not sent",
+                    section="info", buttons=open_post)
+        elif res["status"] == "unknown":
+            _notice(self, f"⚠️ <b>Not sure the Facebook text post posted</b> for {label} "
+                          f"({html.escape(clip_words(str(res.get('error', '')), 200))}). Not retried, to avoid a "
+                          "duplicate: check the Facebook Page, then open the text post and say whether it posted.",
+                    section="needs", key=f"post-failed:{post['id']}", buttons=open_post)
+        else:
+            why = html.escape(clip_words(str(res.get("error", "")), 300))
+            _notice(self, f"❌ Facebook text post not posted for {label}: {why}", section="needs",
+                    key=f"post-failed:{post['id']}", buttons=open_post)
+        return res["status"]
+
+    def plan_fb_text_posts(self, now: datetime | None = None) -> list[int]:
+        """Drafts each coming Facebook text post slot's post and puts it on its review card (src/fb_text_post.py)."""
+        from src import fb_text_post
+        return fb_text_post.plan_drafts(self.db, now, say=self._alert)
 
     def _block_reasons(self, run_id: str, exc: Exception) -> list[str]:
         """Why the release refused, in plain words: from the release report it has just written, else its message.
@@ -4733,7 +4804,8 @@ class PipelineCoordinator:
             return
         self.db.update_scheduled_post(post["id"], "unknown", detail={"error": _error_words(exc)})
         for other in self.db.list_scheduled_posts(("pending", "waiting"), run_id=post["run_id"]):
-            self.db.update_scheduled_post(other["id"], "cancelled", detail={"reason": "the Reel did not post"})
+            if other["kind"] in REEL_FOLLOWERS:
+                self.db.update_scheduled_post(other["id"], "cancelled", detail={"reason": "the Reel did not post"})
         key = self.db.run_key(post["run_id"])
         text = (f"⚠️ <b>Publish unconfirmed</b>\n\n<b>{html.escape(self.db.run_label(post['run_id']))}</b>\n\n"
                 f"The upload may have gone through ({html.escape(_error_words(exc))}). I won't retry automatically, "
@@ -8131,6 +8203,18 @@ def main(argv=None) -> int:
             coordinator.only_promoted = bool(args.dry_run)  # a dry-run daemon posts only runs promoted with "Post for real"
             record_posting_mode(coordinator)
             scheduler.add_job(post_due, "interval", minutes=1, max_instances=1, coalesce=True)
+
+            def plan_fb_text_posts():
+                # QF-151: each coming Facebook text post slot's draft, on its review card (FB_TEXT_POSTS)
+                if not config.FB_TEXT_POSTS or is_paused(coordinator.db):
+                    return
+                try:
+                    coordinator.plan_fb_text_posts()
+                except Exception as e:  # noqa: BLE001 - said in the log; the next pass tries again
+                    log.exception("Facebook text posts could not be planned: %s", e)
+
+            scheduler.add_job(plan_fb_text_posts, "interval", minutes=30, max_instances=1, coalesce=True,
+                              next_run_time=datetime.now(UTC))
 
         from src import maintenance
 

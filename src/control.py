@@ -1713,13 +1713,13 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
 
 POST_ICON = {"pending": "🗓", "waiting": "⏳", "published": "✅", "failed": "❌", "unknown": "❓", "cancelled": "⏹",
              "blocked": "⛔", "posting": "📤"}
-POST_NAME = {"reel": "Reel", "story": "Stories", "carousel": "Carousel"}
+POST_NAME = {"reel": "Reel", "story": "Stories", "carousel": "Carousel", "fb_text": "Facebook text post"}
 
 
 def _channel_kind(channel: str) -> str:
     """Which booking a publication receipt belongs to: "upload-post:story" is the Stories, ":carousel" the
     carousel, any other (the Reel's own, YouTube Shorts, a retry) the Reel."""
-    for kind in ("story", "carousel"):
+    for kind in ("story", "carousel", "fb_text"):
         if str(channel).endswith(":" + kind):
             return kind
     return "reel"
@@ -2955,6 +2955,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         return "\n".join(lines)
 
     def handle(command: str, args: str) -> str:
+        from . import fb_text_post
+        if command in fb_text_post.COMMANDS:   # a Facebook text post's card, its decisions and its typed edit (QF-151)
+            return fb_text_post.handle(db, command, args)
         if command == "runstop":
             run_id = db.resolve_run(args)
             return ("⏹ <b>Cancel this run after its current stage?</b>\n\n"

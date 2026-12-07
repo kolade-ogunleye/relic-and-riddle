@@ -51,6 +51,12 @@ SCREENS: Dict[str, Tuple[str, str, Optional[str]]] = {
     "cnote": ("🔔", "Notifications", None), "cnotices": ("🗒️", "Notices", "cstat:"),
     # The one review panel (UI-01e): not a dashboard screen either (no parent, no 🏠: D1).
     "crev": ("🎬", "Review", None),
+    # QF-151: a Facebook text post's card (from its Needs-you item or Posting), its Approve & post confirmation, its
+    # Edit text prompt, and the decisions taken on it (each answers with the card again)
+    "fbt": ("📝", "Text post", "cposts:"), "fbtask": ("📝", "Post this text?", "cposts:"),
+    "fbtedit": ("✏️", "Edit text post", "cposts:"), "fbtgo": ("📝", "Text post", "cposts:"),
+    "fbtskip": ("📝", "Text post", "cposts:"), "fbtundo": ("📝", "Text post", "cposts:"),
+    "fbtok": ("📝", "Text post", "cposts:"), "fbtno": ("📝", "Text post", "cposts:"),
 }
 # Callbacks of the panels that are not dashboard screens (design §12): the notifications panel's item, page,
 # Dismiss all info and Undo taps. Every callback prefix is in SCREENS or here.
@@ -74,7 +80,7 @@ SCREENS.update({
 # Screens a ← may replay: they only show something. The others in SCREENS do something when opened (start a
 # contact-sheet job, open an edit or upload flow, confirm a cancel), so ← never repeats them.
 NOT_REPLAYABLE = {"runstop", "runstopok", "edit", "upload", "review", "pickbump", "pickdrop", "mreview", "mfmenu",
-                  "ccar"}
+                  "ccar", "fbtask", "fbtedit", "fbtgo", "fbtskip", "fbtundo", "fbtok", "fbtno"}
 TRAIL_LIMIT = 12
 
 

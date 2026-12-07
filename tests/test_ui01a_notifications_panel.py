@@ -642,7 +642,7 @@ def test_settings_are_documented():
 
 
 # ------------------------------------------------------------------ round 2: every Needs-you item can be acted on
-NEEDS_SENDERS = ("main.py", "src/worker_deadline.py", "src/backup_health.py")
+NEEDS_SENDERS = ("main.py", "src/worker_deadline.py", "src/backup_health.py", "src/fb_text_post.py")
 
 
 def _needs_calls_without_actions(path):
@@ -661,11 +661,12 @@ def _needs_calls_without_actions(path):
         if not isinstance(node, ast.Call) or id(node) in fallback:
             continue
         name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-        if name not in ("_alert", "_notice", "notify", "say"):
+        if name not in ("_alert", "_notice", "notify", "say", "_say"):
             continue
         words = {k.arg: k.value for k in node.keywords}
         needs = any(isinstance(words.get(w), ast.Constant) and words[w].value == "needs" for w in ("section", "group"))
-        positional = len(node.args) >= (3 if name in ("say", "_notice") and isinstance(node.func, ast.Name) else 2)
+        positional = len(node.args) >= (3 if name in ("say", "_notice", "_say") and isinstance(node.func, ast.Name)
+                                        else 2)
         if needs and not ({"buttons", "actions"} & set(words) or positional):
             missing.append(f"{path}:{node.lineno}")
     return missing

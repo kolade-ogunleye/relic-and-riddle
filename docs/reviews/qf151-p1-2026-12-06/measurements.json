@@ -1,0 +1,173 @@
+[
+ {
+  "topic": "amber_room_heist",
+  "run": "run_amber_room_heist_1792805842",
+  "subject": "THE LOST AMBER ROOM",
+  "fact": "amber-room-location",
+  "overlay": "The Amber Room was housed inside the Catherine Palace at Tsarskoye Selo near Saint Petersburg, Russia.",
+  "overlay_words": 16,
+  "photo": "05_commons.jpg",
+  "shared_words": [
+   "amber",
+   "catherine",
+   "palace",
+   "petersburg",
+   "room",
+   "saint",
+   "selo"
+  ],
+  "specific_words": [
+   "catherine",
+   "palace",
+   "petersburg",
+   "saint",
+   "selo"
+  ],
+  "fitting_photos": 16,
+  "credit": [],
+  "credit_place": "none",
+  "credit_trials": [],
+  "license": "Public domain",
+  "share_alike": false,
+  "elements": [
+   {
+    "name": "kicker",
+    "box": [
+     112,
+     1182,
+     871,
+     1216
+    ],
+    "contrast": 9.54363372229981,
+    "contrast_platform": 6.32,
+    "platform_low": null,
+    "px": 45.3,
+    "gate": null
+   },
+   {
+    "name": "body",
+    "box": [
+     112,
+     1307,
+     852,
+     1551
+    ],
+    "contrast": 15.001750022394509,
+    "contrast_platform": 7.77,
+    "platform_low": null,
+    "px": 48.0,
+    "gate": null
+   }
+  ],
+  "problems": [],
+  "credit_problems": [],
+  "ai_label": {
+   "on": false,
+   "facebook_hold": false,
+   "reasons": []
+  },
+  "render_seconds": 15.4
+ },
+ {
+  "topic": "unfinished_obelisk_aswan",
+  "run": "run_unfinished_obelisk_aswan_1793056896",
+  "subject": "THE UNFINISHED OBELISK",
+  "fact": "fact-1",
+  "overlay": "The unfinished obelisk is located in the northern region of the ancient stone quarries in Aswan, Egypt.",
+  "overlay_words": 17,
+  "photo": "10_commons.jpg",
+  "shared_words": [
+   "aswan",
+   "egypt",
+   "obelisk",
+   "unfinished"
+  ],
+  "specific_words": [
+   "egypt"
+  ],
+  "fitting_photos": 7,
+  "credit": [
+   "Photo: “Unfinished Obelisk - Aswan - Egypt (4058821616)” by David Berkowitz from New York, NY, USA · commons.wikimedia.org/wiki/File:Unfinished_Obelisk_-_Aswan_-_Egypt_(4058821616).jpg · CC BY 2.0 creativecommons.org/licenses/by/2.0 · adapted: cropped, with text added"
+  ],
+  "credit_place": "caption",
+  "credit_trials": [
+   {
+    "fill": "STONE_LT",
+    "fits": false
+   }
+  ],
+  "license": "CC BY 2.0",
+  "share_alike": false,
+  "elements": [
+   {
+    "name": "kicker",
+    "box": [
+     112,
+     1182,
+     940,
+     1216
+    ],
+    "contrast": 9.555402102709442,
+    "contrast_platform": 5.82,
+    "platform_low": null,
+    "px": 45.3,
+    "gate": null
+   },
+   {
+    "name": "body",
+    "box": [
+     112,
+     1305,
+     781,
+     1551
+    ],
+    "contrast": 15.001750022394509,
+    "contrast_platform": 7.33,
+    "platform_low": null,
+    "px": 48.0,
+    "gate": null
+   }
+  ],
+  "problems": [],
+  "credit_problems": [],
+  "ai_label": {
+   "on": false,
+   "facebook_hold": false,
+   "reasons": []
+  },
+  "render_seconds": 9.5
+ },
+ {
+  "topic": "hal_saflieni_hypogeum",
+  "case": "credit path check (not a selected card)",
+  "fact": "surface_shrine_entrance",
+  "photo": "04_commons.jpg",
+  "license": "CC BY 2.0",
+  "credit_place": "caption",
+  "credit_trials": [
+   {
+    "fill": "STONE_LT",
+    "fits": true,
+    "platform": 3.63
+   },
+   {
+    "fill": "BONE",
+    "fits": true,
+    "platform": 4.43
+   }
+  ],
+  "elements": [
+   {
+    "name": "kicker",
+    "contrast": 9.54,
+    "contrast_platform": 5.99
+   },
+   {
+    "name": "body",
+    "contrast": 15.0,
+    "contrast_platform": 7.4
+   }
+  ],
+  "problems": []
+ }
+]

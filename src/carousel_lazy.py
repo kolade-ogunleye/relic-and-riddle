@@ -329,12 +329,15 @@ def _intact(stage: Path, record: dict[str, Any]) -> bool:
     return bool(record.get("slides"))
 
 
-def draw(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: Any, reuse: bool = True) -> dict[str, Any]:
+def draw(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: Any, reuse: bool = True,
+         in_use: Any = None) -> dict[str, Any]:
     """Both copies drawn into STAGE and audited (module docstring), or the drawing kept there for the same digest
     (`reuse`). Returns its record: "held" (the reason, "" when it may post), "issues", "held_by", "notes" (look,
     collage, glyphs, facebook_copy), "alts" per copy, "slides" and "photos" (the photos the slides use, with their
     SHA-256). A drawing that failed for a reason a new attempt may not meet (a photo match, an exception, an audit
-    that could not run) is recorded but never reused."""
+    that could not run) is recorded but never reused. `in_use(path)`: why another post already showed that photo
+    (content_ledger.photo_in_use), or None: such a photo is never drawn (QF-151 P1 round 4, review F1), and a kept
+    drawing that shows one is drawn again without it (record["notes"]["in_use"])."""
     from .font_engine import LEDGER_NAME, glyph_ledger_for_thread, on_surface
     from .multi_format import CAROUSEL_PHOTOS, PhotoMatchFailed, slide_alt_text
     from .photo_fitness import loads_cleared
@@ -350,9 +353,19 @@ def draw(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: 
         stills = _checked_stills(run_dir, payload)
     except CarouselHeld as e:
         return {**record, "held": str(e), "cacheable": False}
+    taken = {}
+    if in_use is not None:
+        taken = {str(p): why for p in stills for why in [in_use(p)] if why}
+        stills = [p for p in stills if str(p) not in taken]
+        if taken:
+            record["notes"]["in_use"] = [f"{Path(p).name}: {why}" for p, why in taken.items()]
+        if len(stills) < MIN_STILLS:
+            return {**record, "held": "every photo it could use was shown by another post ("
+                    + "; ".join(record["notes"]["in_use"][:2]) + ")", "cacheable": False}
     record["digest"] = digest(run_dir, payload)
     kept = load(run_dir) if reuse else None
-    if kept and kept.get("cacheable") and kept.get("digest") == record["digest"] and _intact(stage, kept):
+    if kept and kept.get("cacheable") and kept.get("digest") == record["digest"] and _intact(stage, kept) and not (
+            taken and any(str(ph.get("path")) in taken for ph in kept.get("photos") or [])):
         return kept
     discard(run_dir)
     stage.mkdir(parents=True)
@@ -469,10 +482,10 @@ def install(run_dir: Path | str, record: dict[str, Any]) -> list[str]:
     return drawn(run_dir)
 
 
-def render(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: Any) -> list[str]:
+def render(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: Any, in_use: Any = None) -> list[str]:
     """The carousel for the slot it has taken: the drawing (reused when previewed and nothing changed), installed
-    when nothing holds it; raises CarouselHeld (with the record) otherwise."""
-    record = draw(run_dir, payload, generator, auditor)
+    when nothing holds it; raises CarouselHeld (with the record) otherwise. `in_use`: as `draw`'s."""
+    record = draw(run_dir, payload, generator, auditor, in_use=in_use)
     if record.get("held"):
         raise CarouselHeld(record["held"], record)
     return install(run_dir, record)

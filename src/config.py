@@ -528,6 +528,12 @@ CAROUSEL_MAX_AGE_DAYS = float(os.getenv("CAROUSEL_MAX_AGE_DAYS", "7"))
 FB_TEXT_POSTS = os.getenv("FB_TEXT_POSTS", "false").lower() in ("true", "1", "yes")
 FB_TEXT_POST_DAYS = [d.strip().lower() for d in os.getenv("FB_TEXT_POST_DAYS", "mon:F1,fri:F2").split(",") if d.strip()]
 FB_TEXT_POST_TIME = os.getenv("FB_TEXT_POST_TIME", "09:00")
+# QF-151 P1: FB_PHOTO_CARDS on drafts one Facebook photo fact card per FB_PHOTO_CARD_DAYS weekday (default Saturday
+# and Sunday) at the Reel's other time, from the run whose Reel posts the day before, for your review (one writer call,
+# the two fact-check calls and one card drawing per draft): a licensed real photo the vision review kept, one fact
+# drawn on it with the photo's credit, and its caption. A day that is also a carousel or text post day is not used.
+FB_PHOTO_CARDS = os.getenv("FB_PHOTO_CARDS", "false").lower() in ("true", "1", "yes")
+FB_PHOTO_CARD_DAYS = [d.strip().lower() for d in os.getenv("FB_PHOTO_CARD_DAYS", "sat,sun").split(",") if d.strip()]
 # The content ledger's gate (src/content_ledger.py, REL-LEDGER): a text or photo post never states a fact another post
 # on the same platform stated within CONTENT_FACT_REUSE_DAYS (0 = ever; Reels own their facts); no caption repeats
 # another post's at CAPTION_NEAR_DUPLICATE word 3-gram containment or more, within CONTENT_CAPTION_REUSE_DAYS (0 =

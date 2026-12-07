@@ -301,7 +301,7 @@
    "UP045": 4
   },
   "src/carousel_lazy.py": {
-   "E501": 3
+   "E501": 2
   },
   "src/colour_balance.py": {
    "E501": 3,

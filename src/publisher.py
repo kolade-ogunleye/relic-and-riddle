@@ -698,7 +698,8 @@ def _caption_for(kind: str, caption: str, platforms: List[str]) -> str:
     pointed right while its caption sat above the photos). No request carries a direction cue (neutral_cues:
     the script stage removes them, and an operator's edit is held to the same rule). Facebook's own request,
     a multi-photo post shown as a grid, also says nothing about swiping (facebook_photo_caption)."""
-    if kind == "story" or not caption:
+    if kind in ("story", "fb_photo") or not caption:
+        # a photo card's caption (QF-151 P1) is Facebook's own, reviewed and approved word for word: sent as it is
         return caption
     from .script_engine import facebook_photo_caption, neutral_cues
     if platforms != ["facebook"]:
@@ -1160,7 +1161,8 @@ class MetaPublisher:
         for r in done:
             urls.update(r.get("post_urls") or {})
         from . import content_ledger   # REL-LEDGER
-        content_ledger.record_published(self.db, run_id, kind, sorted({x for _, ps, _ in batches for x in ps}),
-                                        caption=caption)
+        if kind in content_ledger.FAMILY_KINDS:   # a photo card records its own plan (src/fb_photo_card.publish_post)
+            content_ledger.record_published(self.db, run_id, kind, sorted({x for _, ps, _ in batches for x in ps}),
+                                            caption=caption)
         return {"status": "published", "post_urls": urls, "posted_parts": len(done),
                 **({"held_platforms": held} if held else {}), **rights}

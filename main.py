@@ -93,7 +93,8 @@ SCHEDULED_POSTING_LOCK = "scheduled-posting"  # one post_due pass at a time acro
 PHOTO_POSTING = "posting"   # a Stories or carousel booking whose upload has begun (db.POSTING_BOOKING, QF-69b)
 PHOTO_CLAIM_LOCK = "photo-booking:"   # + the booking id: held from a Stories/carousel claim to its outcome (QF-69b)
 # NOT_CANCELLED_PHOTOS' {name}, the recovery notice's
-PHOTO_UPLOAD_NAME = {"story": "Stories", "carousel": "carousel", "fb_text": "Facebook text post"}
+PHOTO_UPLOAD_NAME = {"story": "Stories", "carousel": "carousel", "fb_text": "Facebook text post",
+                     "fb_photo": "Facebook photo card"}
 RETRY_BUSY = "🔁 Not retried: that booking is being posted now. Posting shows what happened."
 # The booking the current publish_run makes (PipelineCoordinator._publish_booking), checked under its upload lock
 _POSTING_BOOKING: contextvars.ContextVar[int | None] = contextvars.ContextVar("posting_booking", default=None)
@@ -4718,7 +4719,7 @@ class PipelineCoordinator:
                 "again with the Reel, or Cancel Stories booking removes it")
         if due > now:
             return
-        if post["kind"] == "fb_text":   # its own approval is its consent; a dry-run daemon records it, never sends
+        if post["kind"] in ("fb_text", "fb_photo"):   # its own approval is its consent; a dry run never sends
             self._post_fb_text(post, due, now)
             return
         if not self._may_post(post["run_id"]):
@@ -4745,20 +4746,25 @@ class PipelineCoordinator:
             self._post_photos(post, run, "story")
 
     def _post_fb_text(self, post: dict[str, Any], due: datetime, now: datetime) -> str:
-        """A booked Facebook text post at its slot (QF-151, src/fb_text_post.py): claimed like a Stories booking (a
-        cancel before the claim wins; an upload that never answered is settled as unknown, never sent again), posted
-        word for word as approved, and said. A slot missed by more than MISSED_SLOT_GRACE is not posted at an odd hour:
-        it expires, and its facts are free again. A dry-run daemon records the request and sends nothing."""
+        """A booked Facebook text post or photo card at its slot (QF-151, src/fb_text_post.py and its photo lane
+        src/fb_photo_card.py): claimed like a Stories booking (a cancel before the claim wins; an upload that never
+        answered is settled as unknown, never sent again), posted word for word as approved, and said. A slot missed by
+        more than MISSED_SLOT_GRACE is not posted at an odd hour: it expires, and its facts are free again. A dry-run
+        daemon records the request and sends nothing."""
+        import importlib
+
         from src import fb_text_post
         if post.get("status") != "pending":   # only an open booking posts; a settled one is never sent again
             return str(post.get("status"))
+        lane = fb_text_post.lane_of(post["kind"])
+        what = f"Facebook {lane.noun}"
         label = html.escape(self.db.run_label(post["run_id"]))
-        open_post = [[{"text": "📝 Open text post", "callback_data": f"fbt:{post['id']}"}]]
+        open_post = [[{"text": f"{lane.icon} Open {lane.noun}", "callback_data": f"{lane.cb}:{post['id']}"}]]
         if now - due > MISSED_SLOT_GRACE:
             if _write_booking(self.db, post["id"], "expired", expect=post.get("status"),
                               detail=dict(post.get("detail") or {}, reason="its slot passed while the daemon was off "
                                                                            "or paused")):
-                _notice(self, f"⏰ <b>Facebook text post not posted</b> for {label}: its "
+                _notice(self, f"⏰ <b>{what} not posted</b> for {label}: its "
                               f"{html.escape(post_schedule.fmt(due))} slot passed (the daemon was off or paused).",
                         section="needs", key=f"post-failed:{post['id']}", run=post["run_id"], replace=True,
                         buttons=open_post)
@@ -4767,7 +4773,7 @@ class PipelineCoordinator:
         if taken:   # S1: another Facebook feed post took its day since it was booked (a carousel retry, a setting)
             if _write_booking(self.db, post["id"], "expired", expect=post.get("status"),
                               detail=dict(post.get("detail") or {}, reason=f"not posted: {taken}")):
-                _notice(self, f"⛔ <b>Facebook text post not posted</b> for {label}: {html.escape(taken)}, and "
+                _notice(self, f"⛔ <b>{what} not posted</b> for {label}: {html.escape(taken)}, and "
                               "Facebook gets one non-Reel feed post a day.", section="needs",
                         key=f"post-failed:{post['id']}", run=post["run_id"], replace=True, buttons=open_post)
             return "expired"
@@ -4775,23 +4781,23 @@ class PipelineCoordinator:
         with self._photo_claim(post) as claimed:
             if not claimed:
                 return "cancelled"
-            res = fb_text_post.publish_post(self.db, self.publisher, post, dry_run=dry_run)
+            res = importlib.import_module(lane.hooks).publish_post(self.db, self.publisher, post, dry_run=dry_run)
             result = {k: v for k, v in res.items() if k != "envelope"}
             _write_booking(self.db, post["id"], res["status"], expect=PHOTO_POSTING,
                            detail=dict(post.get("detail") or {}, result=result, posted_at=now.isoformat()))
         if res["status"] == "published":
-            _notice(self, f"✅ Facebook text post posted for {label}", section="info", buttons=open_post)
+            _notice(self, f"✅ {what} posted for {label}", section="info", buttons=open_post)
         elif res["status"] == "simulated":
-            _notice(self, f"🧪 Facebook text post for {label}: dry run, the request was recorded and not sent",
+            _notice(self, f"🧪 {what} for {label}: dry run, the request was recorded and not sent",
                     section="info", buttons=open_post)
         elif res["status"] == "unknown":
-            _notice(self, f"⚠️ <b>Not sure the Facebook text post posted</b> for {label} "
+            _notice(self, f"⚠️ <b>Not sure the {what} posted</b> for {label} "
                           f"({html.escape(clip_words(str(res.get('error', '')), 200))}). Not retried, to avoid a "
-                          "duplicate: check the Facebook Page, then open the text post and say whether it posted.",
+                          f"duplicate: check the Facebook Page, then open the {lane.noun} and say whether it posted.",
                     section="needs", key=f"post-failed:{post['id']}", buttons=open_post)
         else:
             why = html.escape(clip_words(str(res.get("error", "")), 300))
-            _notice(self, f"❌ Facebook text post not posted for {label}: {why}", section="needs",
+            _notice(self, f"❌ {what} not posted for {label}: {why}", section="needs",
                     key=f"post-failed:{post['id']}", buttons=open_post)
         return res["status"]
 
@@ -4799,6 +4805,11 @@ class PipelineCoordinator:
         """Drafts each coming Facebook text post slot's post and puts it on its review card (src/fb_text_post.py)."""
         from src import fb_text_post
         return fb_text_post.plan_drafts(self.db, now, say=self._alert)
+
+    def plan_fb_photo_cards(self, now: datetime | None = None) -> list[int]:
+        """Drafts each coming Facebook photo card slot's card and puts it on its review card (src/fb_photo_card.py)."""
+        from src import fb_photo_card
+        return fb_photo_card.plan_drafts(self.db, now, say=self._alert)
 
     def _block_reasons(self, run_id: str, exc: Exception) -> list[str]:
         """Why the release refused, in plain words: from the release report it has just written, else its message.
@@ -5668,7 +5679,7 @@ class PipelineCoordinator:
                     if not (missing or broken):
                         with run_context(post["run_id"]), stage_context("media"):
                             files = carousel_lazy.render(run_dir, run["script_payload"], self.multiformat_gen,
-                                                         QualityAuditor())
+                                                         QualityAuditor(), in_use=self._photo_in_use(post["run_id"]))
                 except (carousel_lazy.CarouselHeld, ValueError) as e:
                     self._hold_carousel(post, e)
                     return
@@ -5683,6 +5694,13 @@ class PipelineCoordinator:
                     return
                 _write_booking(self.db, post["id"], "waiting", files=files, expect=post.get("status"))
                 post = {**post, "files": files}
+            # QF-151 P1 round 4 (review F1): the drawn deck's photos against the ledger, just before posting (the
+            # booking checked an undrawn deck: no photos); a repeat is held with the reason, never posted
+            repeat = self._carousel_repeat(post, run)
+            if repeat:
+                self._hold_carousel(post, carousel_lazy.CarouselHeld(repeat))
+                self.db.set_setting("carousel_posted_on", taken_on or "")
+                return
             # QF-73b: sensitive-topic spacing checked again under the lock, after any drawing, just before posting:
             # another sensitive publication claimed (or posted) while this carousel was chosen or drawn keeps it
             # waiting (its drawing kept, its reason recorded) and frees the slot for the next pass, unless you chose
@@ -5840,6 +5858,41 @@ class PipelineCoordinator:
         verdict = self._ledger_check(run, "reel")
         if verdict is not None and not verdict.ok:
             raise ReleaseBlocked(str(verdict) + ".")   # _blocked_reply says "Not posted:" (review F3)
+
+    def _photo_in_use(self, run_id: str):
+        """The deck's photo guard (QF-151 P1 round 4, review F1): why another run's post (a Reel cover, a carousel, a
+        photo card) already showed a photo, so the carousel never draws it (content_ledger.photo_in_use; its own
+        run's Reel and Stories are its family). A check that cannot run lets the photo through, said once."""
+        from src import content_ledger
+
+        def in_use(path: Any) -> str | None:
+            try:
+                return content_ledger.photo_in_use(self.db, path, run_id, kind="carousel")
+            except Exception as e:   # noqa: BLE001 - fail open, as the booking's check (_ledger_check)
+                self._ledger_error(run_id, "carousel", e)
+                return None
+        return in_use
+
+    def _carousel_repeat(self, post: dict[str, Any], run: dict[str, Any]) -> str | None:
+        """Why the carousel's drawn photos repeat another post's (content_ledger.check on its photos alone), or None;
+        with none, its booking's ledger rows are recorded again with the drawn photos (the booking recorded an
+        undrawn deck). The backstop behind the deck's own guard (_photo_in_use)."""
+        import dataclasses
+
+        from src import content_ledger
+        try:
+            run = self.db.get_run(post["run_id"]) or run
+            plan = content_ledger.run_plans(run, self._ledger_platforms(), kinds=("carousel",))["carousel"]
+        except Exception as e:   # noqa: BLE001 - fail open, said once
+            self._ledger_error(post["run_id"], "carousel", e)
+            return None
+        if not plan.photos:
+            return None
+        verdict = self._ledger_check(run, "carousel", dataclasses.replace(plan, facts=[], caption="", captions={}))
+        if verdict is not None and not verdict.ok:
+            return str(verdict)
+        content_ledger.record_booked(self.db, plan, post["id"])
+        return None
 
     def _ledger_check(self, run: dict[str, Any], kind: str, plan: Any = None):
         """content_ledger.check of the run's `kind` post (or `plan`), or None when the check could not run: the error is
@@ -6008,9 +6061,9 @@ class PipelineCoordinator:
             raise ValueError("This run has no carousel to preview.")
         with publication_lock(self.db.db_path, "carousel:" + run_id, wait=900), run_context(run_id):
             with stage_context("media"):
-                record = carousel_lazy.draw(
-                    run_dir, run.get("script_payload") or {}, self.multiformat_gen, QualityAuditor()
-                )
+                record = carousel_lazy.draw(   # the slot's photo guard too, so the preview is what posts
+                    run_dir, run.get("script_payload") or {}, self.multiformat_gen, QualityAuditor(),
+                    in_use=self._photo_in_use(run_id))
         return {**record, "run_dir": str(run_dir)}
 
     def publish_run(self, run_id: str, dry_run: bool = False, previous_status: str = "queued") -> Dict[str, Any]:
@@ -8312,6 +8365,18 @@ def main(argv=None) -> int:
                     log.exception("Facebook text posts could not be planned: %s", e)
 
             scheduler.add_job(plan_fb_text_posts, "interval", minutes=30, max_instances=1, coalesce=True,
+                              next_run_time=datetime.now(UTC))
+
+            def plan_fb_photo_cards():
+                # QF-151 P1: each coming Facebook photo card slot's draft, on its review card (FB_PHOTO_CARDS)
+                if not config.FB_PHOTO_CARDS or is_paused(coordinator.db):
+                    return
+                try:
+                    coordinator.plan_fb_photo_cards()
+                except Exception as e:  # noqa: BLE001 - said in the log; the next pass tries again
+                    log.exception("Facebook photo cards could not be planned: %s", e)
+
+            scheduler.add_job(plan_fb_photo_cards, "interval", minutes=30, max_instances=1, coalesce=True,
                               next_run_time=datetime.now(UTC))
 
         from src import maintenance

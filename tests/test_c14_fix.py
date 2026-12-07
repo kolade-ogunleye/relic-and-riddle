@@ -363,3 +363,57 @@ def test_s6_it_didnt_post_and_back_to_queue_say_the_text_post_and_photo_card_sta
     done = desk.tap(g2._yes_in(asked, "npqueue"))
     assert "stays booked" in g2._said(done) and db.not_posted_choice(run_id) == "requeued"
     assert {p["id"] for p in db.list_scheduled_posts(("pending",), run_id=run_id)} == {text_post, card}
+
+
+# ------------------------------------------------------------------ nits N2-N5
+def _recorded(monkeypatch, db):
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)   # the item's fields reach the sender
+    c = qf152._coordinator(db)
+    c.got = []
+    c._alert = lambda text, **k: c.got.append((text, k))
+    return c
+
+
+@pytest.mark.parametrize("kind, name", [("fb_text", "Facebook text post"), ("fb_photo", "Facebook photo card")])
+def test_n2_a_held_text_post_or_photo_card_is_named_and_grouped_by_its_run(review, monkeypatch, kind, name):
+    db, _ = review
+    c = _recorded(monkeypatch, db)
+    pid = db.add_scheduled_post(RUN, kind, SLOT.astimezone(UTC).isoformat(), [])
+    post = next(p for p in db.list_scheduled_posts(("pending",)) if p["id"] == pid)
+    c._hold_booking(post, RuntimeError("the database is locked"))
+    text, item = c.got[0]
+    assert f"{name} not posted yet" in text and kind not in text and item["run"] == RUN
+
+
+def test_n3_a_held_bookings_item_closes_once_it_posts_and_stays_while_it_is_held(review, monkeypatch, tiktok_on):
+    from src import notifications as notes
+    db, _ = review
+    c = _recorded(monkeypatch, db)
+    c._recover_photo_claims = lambda: None
+    c._post_carousel_if_due = lambda now: None
+    held = db.add_scheduled_post(RUN, "tiktok", SLOT.astimezone(UTC).isoformat(), [])
+    other = db.add_scheduled_post(RUN, "tiktok", SLOT.astimezone(UTC).isoformat(), [])
+    for pid in (held, other):
+        notes.post(db, notes.NEEDS, f"post-held:{pid}", "TikTok not posted yet", "the vendor's daily limit")
+
+    def one_pass(post, now):   # the vendor takes the first; the second is still held by its limit
+        if post["id"] == held:
+            db.update_scheduled_post(held, "published")
+    monkeypatch.setattr(c, "_post_one_due", one_pass)
+    c._post_due(SLOT.astimezone(UTC) + timedelta(hours=2))
+    assert not notes.has_open(db, f"post-held:{held}") and notes.has_open(db, f"post-held:{other}")
+
+
+def test_n4_the_photo_card_screen_cuts_its_caption_between_tags_never_inside_one(monkeypatch, tmp_path):
+    from src import fb_photo_card as pc
+    from src.telegram_pages import shown_len
+    card = tmp_path / "card.jpg"
+    card.write_bytes(b"jpg")
+    long = "<b>Head</b>\n" + "<i>" + "word &amp; " * 200 + "</i>"
+    monkeypatch.setattr(pc, "card", lambda db, post, photo=False: (long, []))
+    sent = []
+    assert pc.screen(None, {"id": 1, "detail": {"card": str(card), "text": "t"}},
+                     lambda path, caption, rows: sent.append(caption) or True, [])
+    caption = sent[0]
+    assert shown_len(caption) <= pc.CAPTION_LIMIT and caption.endswith("…</i>") and "&amp" in caption
+    assert not caption.rstrip("…</i>").endswith("&am")

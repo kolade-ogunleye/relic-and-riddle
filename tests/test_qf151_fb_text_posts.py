@@ -1061,3 +1061,26 @@ def test_c14_s4_an_unknown_text_post_keeps_its_question_until_answered_once(setu
 def publisher_timeout():
     import requests
     return requests.ReadTimeout("read timed out")
+
+
+@pytest.mark.parametrize("name, errors, answer, posts, status",
+                         [s for s in SEND_ONCE if s[0] in ("read timeout", "an explicit rejection")])
+def test_c14_n5_the_unknown_and_failed_notices_carry_their_run_and_their_answer(
+        setup, monkeypatch, tmp_path, name, errors, answer, posts, status):
+    db = setup
+    post = _booked(db, monkeypatch, tmp_path)
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True, raising=False)   # the item's fields reach the sender
+    monkeypatch.setattr("src.publisher.requests.post", Wire(errors, answer))
+    up = UploadPostPublisher(api_key="k", user="u", facebook_page_id="123")
+    c = _coordinator(db, MetaPublisher(db, publishers=[up]), only_promoted=False)
+    got = []
+    c._alert = lambda text, **k: got.append((text, k))
+    c._post_one_due(post, MONDAY.astimezone(UTC) + timedelta(minutes=1))
+    text, item = next((t, k) for t, k in got if k.get("key") == f"post-failed:{post['id']}")
+    assert item["run"] == post["run_id"]                          # G9 groups it with its run
+    data = [b["callback_data"] for row in item.get("buttons") or [] for b in row]
+    if status == "unknown":
+        assert data == [f"fbtok:{post['id']}", f"fbtno:{post['id']}", f"fbt:{post['id']}"]
+        assert "Instagram" not in text and "check the Facebook Page" in text
+    else:
+        assert data == [f"fbt:{post['id']}"]

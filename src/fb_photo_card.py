@@ -830,11 +830,13 @@ def screen(db: Any, post: dict[str, Any], send_photo: Any, back: list) -> bool:
     path = Path(str((post.get("detail") or {}).get("card") or ""))
     if not path.is_file():
         return False
+    from .telegram_pages import shown_len, truncate
     text, rows = card(db, post, photo=True)
-    if len(text) > CAPTION_LIMIT:   # the image with its slot and buttons; the words stay on its review card
+    if shown_len(text) > CAPTION_LIMIT:   # the image with its slot and buttons; the words stay on its review card
         head, _ = card(db, dict(post, detail={k: v for k, v in post["detail"].items() if k != "text"}), photo=True)
         text = head + chr(10) * 2 + "The caption, word for word, is on its review card (Needs you)."
-    return bool(send_photo(path, text[:CAPTION_LIMIT], rows + back))
+    # G10's entity-aware cut (cand14 review N4): never inside a tag or an entity, its open tags closed
+    return bool(send_photo(path, truncate(text, CAPTION_LIMIT), rows + back))
 
 
 # ------------------------------------------------------------------ posting

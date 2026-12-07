@@ -4852,6 +4852,7 @@ class PipelineCoordinator:
         for post in self.db.list_scheduled_posts(("pending",)):
             try:
                 self._post_one_due(post, now)
+                self._close_held_item(post)
             except ReleaseBlocked as e:
                 self._block_booking(post, e, now)
             except Exception as e:  # one booking's failure is said, and the others still post
@@ -4951,20 +4952,22 @@ class PipelineCoordinator:
             result = {k: v for k, v in res.items() if k != "envelope"}
             _write_booking(self.db, post["id"], res["status"], expect=PHOTO_POSTING,
                            detail=dict(post.get("detail") or {}, result=result, posted_at=now.isoformat()))
+        from src.posting_view import unknown_answer
         if res["status"] == "published":
-            _notice(self, f"✅ {what} posted for {label}", section="info", buttons=open_post)
+            _notice(self, f"✅ {what} posted for {label}", section="info", run=post["run_id"], buttons=open_post)
         elif res["status"] == "simulated":
             _notice(self, f"🧪 {what} for {label}: dry run, the request was recorded and not sent",
-                    section="info", buttons=open_post)
+                    section="info", run=post["run_id"], buttons=open_post)
         elif res["status"] == "unknown":
             _notice(self, f"⚠️ <b>Not sure the {what} posted</b> for {label} "
                           f"({html.escape(clip_words(str(res.get('error', '')), 200))}). Not retried, to avoid a "
-                          f"duplicate: check the Facebook Page, then open the {lane.noun} and say whether it posted.",
-                    section="needs", key=f"post-failed:{post['id']}", buttons=open_post)
+                          f"duplicate: check the Facebook Page, then say whether it posted.",
+                    section="needs", key=f"post-failed:{post['id']}", run=post["run_id"],   # N5: G9 groups it
+                    buttons=[unknown_answer(post)[1]])   # its It posted / It didn't post, and its Open button
         else:
             why = html.escape(clip_words(str(res.get("error", "")), 300))
             _notice(self, f"❌ {what} not posted for {label}: {why}", section="needs",
-                    key=f"post-failed:{post['id']}", buttons=open_post)
+                    key=f"post-failed:{post['id']}", run=post["run_id"], buttons=open_post)
         return res["status"]
 
     def _post_tiktok(self, post: dict[str, Any], run: dict[str, Any], due: datetime, now: datetime) -> str:
@@ -5126,14 +5129,14 @@ class PipelineCoordinator:
         if not _write_booking(self.db, post["id"], post["status"], detail={**detail, "held": said},
                                              expect=post.get("status")):
             return   # QF-69: cancelled or changed since this pass read it
-        name = {"reel": "Reel", "story": "Stories", "carousel": "Carousel", "tiktok": "TikTok"}.get(post["kind"],
-                                                                                                   post["kind"])
+        from src.posting_view import POST_NAME   # every kind's name, the fb ones included (cand14 review N2)
+        name = POST_NAME.get(post["kind"], post["kind"])
         why = (f"its fact check, made before a code update, must be run again under the current rules first, and "
                f"that cannot happen now ({html.escape(said)}). It is tried again with a growing wait"
                if isinstance(exc, RecheckUnavailable) else html.escape(said))
         _notice(self, f"⚠️ <b>{name} not posted yet</b> for {html.escape(self.db.run_label(post['run_id']))}: "
                     f"{why}\n\nIt stays booked and is tried again; you'll hear again only if the error changes.", section="needs", key=f"post-held:{post['id']}",
-                     actions=self._episode_action(post["run_id"]))
+                     run=post["run_id"], actions=self._episode_action(post["run_id"]))
 
     def _reschedule(self, post: Dict[str, Any], run: Dict[str, Any], now: datetime) -> None:
         slot = self._reel_slot(post["run_id"], now, self._booked_reel_days(exclude_id=post["id"]))
@@ -5639,6 +5642,19 @@ class PipelineCoordinator:
         for action in (CarouselCreditHold.REDRAW, CarouselCreditHold.RESTORE):
             why = why.removesuffix(". " + action)
         return why
+
+    def _close_held_item(self, post: dict[str, Any]) -> None:
+        """A booking's "not posted yet" item (post-held:<id>: a passing error, a vendor limit or a privacy hold) is
+        answered once the booking is settled (posted, failed, of unknown outcome, cancelled or expired): closed as
+        resolved, never left open saying it is still held (cand14 review N3). One still booked keeps its item."""
+        try:
+            if not notifications.has_open(self.db, f"post-held:{post['id']}"):
+                return
+            if any(p["id"] == post["id"] for p in self.db.list_scheduled_posts(("pending",))):
+                return
+            notifications.close_key(self.db, f"post-held:{post['id']}")
+        except Exception as e:  # noqa: BLE001 - the outcome stands whether or not its item is closed
+            log.warning("Could not close the held notice of booking %s: %s", post["id"], e)
 
     def _close_booking_item(self, post: dict[str, Any]) -> None:
         """QF-73b: a carousel's Needs-you item (its spacing or no-slot notice, under its booking's key) is answered

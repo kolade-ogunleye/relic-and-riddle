@@ -956,6 +956,15 @@ def schedule_state(db: PipelineDatabase, next_run: Optional[str]) -> tuple[str, 
     return "▶️ Schedule active", next_run or "not scheduled"
 
 
+def reviews_waiting(db: PipelineDatabase) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(pending, timed_out): every review waiting for your decision, the one count the dashboard's 🎬 Reviews (N), the
+    Reviews screen and Status share (D-03: Status said "Waiting for your review: 0" beside "Reviews (1)"). A review
+    whose window passed (timed out, QF-70) still waits for Resend or Reject; the two lists never share a run."""
+    pending = db.list_pending_approvals()
+    timed_out = db.timed_out_reviews() if hasattr(db, "timed_out_reviews") else []
+    return pending, timed_out
+
+
 def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Optional[dict] = None) -> str:
     e = html.escape
     state, upcoming = schedule_state(db, next_run)
@@ -967,12 +976,13 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
             lines.append(f"• Next topic: <b>{serial}. {e(nxt['title'])}</b>")
     except Exception:
         pass
-    pending = db.list_pending_approvals()
-    lines.append(f"• Waiting for your review: {len(pending)}")
-    for p in pending[:3]:
-        lines.append(f"   ◦ {e(db.run_label(p['run_id']))}")
-    if len(pending) > 3:  # every capped list says so (review, 2026-10-25: 6 waiting, 3 listed)
-        lines.append(f"   <i>…and {len(pending) - 3} more in Reviews</i>")
+    pending, timed_out = reviews_waiting(db)
+    waiting = [(p, "") for p in pending] + [(r, " · timed out") for r in timed_out]
+    lines.append(f"• Waiting for your review: {len(waiting)}")
+    for p, note in waiting[:3]:
+        lines.append(f"   ◦ {e(db.run_label(p['run_id']))}{note}")
+    if len(waiting) > 3:  # every capped list says so (review, 2026-10-25: 6 waiting, 3 listed)
+        lines.append(f"   <i>…and {len(waiting) - 3} more in Reviews</i>")
     upcoming = db.list_scheduled_posts(("pending", "waiting", "posting"))   # QF-69b: an upload in flight still counts
     if upcoming:
         from .post_schedule import fmt
@@ -2222,7 +2232,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     topics = db.list_all_topics()
     queued = [t for t in topics if t.get("status") == "queued"]
     ready = ready_pools(db, queued, wait=count_wait())   # None: still being counted (QF-115)
-    pending = db.list_pending_approvals()
+    pending, timed_out = reviews_waiting(db)
     try:
         from . import improve
         waiting_proposals = [p for p in improve.proposals(db) if p["status"] == "ready"]
@@ -2242,7 +2252,6 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
         needs.append(f"🎬 <b>{len(pending)} review{'s' if len(pending) != 1 else ''} waiting</b>\n"
                      + "\n".join(f"  • {e(db.run_label(p['run_id']))}" for p in pending[:3])
                      + (f"\n  • and {len(pending) - 3} more" if len(pending) > 3 else ""))
-    timed_out = db.timed_out_reviews() if hasattr(db, "timed_out_reviews") else []
     if timed_out:  # their topics wait for this decision instead of being made again
         needs.append(f"⌛ <b>{len(timed_out)} review{'s' if len(timed_out) != 1 else ''} timed out</b> · resend it from Reviews to decide it\n"
                      + "\n".join(f"  • {e(db.run_label(r['run_id']))}" for r in timed_out[:2]))
@@ -3749,8 +3758,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             text, buttons = improve.improve_text(db)
             return text, buttons + [[HOME]]
         if command in ("reviews", "creviews"):  # typed /reviews opens the same panel as the dashboard button
-            pending = db.list_pending_approvals()
-            timed_out = db.timed_out_reviews() if hasattr(db, "timed_out_reviews") else []
+            pending, timed_out = reviews_waiting(db)
             candidates = post_candidates(db)
             if not pending and not timed_out and not candidates:
                 # Not a dead end (QF-154): what stopped after rendering, and dry runs past the window, are named

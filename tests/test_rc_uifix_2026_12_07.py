@@ -1,6 +1,7 @@
 """The release candidate's dev rehearsal (2026-12-07, c3923b13): the Telegram defects it found, each driven through the
 real dispatch (`_process_update`) with a fake Bot API that keeps ids, edits, deletions and every call. Nothing calls
 Telegram (tests/telegram_guard.py stays on)."""
+import html
 import json
 
 import pytest
@@ -203,3 +204,29 @@ def test_d01_right_after_a_resend_the_needs_you_item_says_the_true_window_end_an
     notifications.set_view(db, 1, item["id"], 1)                            # its item page, as ① opens it
     page, _ = notifications.render(db)
     assert notifications.plain(page).count(label) == 1                     # the title once (it was twice)
+
+
+# ------------------------------------------------------------------------------------------------ D-03
+def test_d03_status_and_the_dashboard_count_a_timed_out_review_the_same_way(db, tmp_path, monkeypatch):
+    """Seen: Status "Waiting for your review: 0" while the dashboard said "Reviews (1)" for a timed-out review. Both
+    count with control.reviews_waiting now: the tapped Status says 1 and names it, as the dashboard's button does."""
+    from test_ui01b_dashboard_in_place import a_pending_review
+
+    from src import control
+    from src.control import make_command_handler
+    bot, fake = make_bot(db, monkeypatch)
+    monkeypatch.setattr(bot, "_background", lambda: Inline())
+    a_pending_review(db, tmp_path, "run_waits", expires=1_900_000_000.0)
+    a_pending_review(db, tmp_path, "run_lapsed", expires=1_900_000_000.0)
+    assert db.mark_review_stale("run_lapsed")                              # its window passed: timed out
+    pending, timed_out = control.reviews_waiting(db)
+    assert [p["run_id"] for p in pending] == ["run_waits"] and [r["run_id"] for r in timed_out] == ["run_lapsed"]
+    dash = bot.show_dashboard()                                             # the real dashboard
+    reviews = [b["text"] for row in rows(fake, dash) for b in row if b["callback_data"] == "creviews:"]
+    assert reviews == ["🎬 Reviews (2)"]
+    handler = make_command_handler(db, lambda: None, lambda *a, **k: "", send_photo=bot.send_photo)
+    press(bot, "cstat:", dash, handler, 40)
+    status = fake.messages[bot._current_panel(dash)]["text"]
+    assert "• Waiting for your review: 2" in status
+    named = {run: html.escape(db.run_label(run)) for run in ("run_waits", "run_lapsed")}
+    assert f"◦ {named['run_waits']}\n" in status and f"◦ {named['run_lapsed']} · timed out" in status

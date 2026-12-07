@@ -16,7 +16,7 @@ receipts are that module's. What is the card's own:
                not used, and a day already holding a non-Reel Facebook feed post is not booked
   photo        one photograph from assets/<topic>/credits.json that the vision review marked "shows topic" (usable,
                safe, kept), on disk, traced to a credited real photo (ai_label.trace: never an AI still), whose
-               credit can be set whole (multi_format.story_credit_fits), that is not the run's Reel cover or a
+               credit is complete (credit_complete: its page and licence address), that is not the run's Reel cover or a
                carousel card photo, and that the content ledger's photo gate has not seen on another post. A topic
                with fewer than MIN_PHOTOS such photos gets no card (the text lane is separate). The photo is the one
                whose own record (title, description, categories, the vision review's reason) shares the most words
@@ -40,10 +40,9 @@ from __future__ import annotations
 
 import hashlib
 import html
-import json
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -61,6 +60,7 @@ FORMAT = ft.PHOTO
 OVERLAY_WORDS = 20      # spec P1: one fact line of at most 20 words
 MIN_PHOTOS = 2          # spec P1 "Skip": a topic with fewer fitting photos gets no card
 SUBJECT_WORDS = 2       # words of the fact a photo's record must name (one a word of the fact's own subject)
+SUBJECT_LOOKS = 2       # vision looks per draft: the chosen photo, and on a "no" the next-ranked one (ruling F2)
 CARD_DIR = "fb_photo"
 PLATFORM = "facebook"
 
@@ -142,39 +142,15 @@ def _reviewed_real(entry: dict[str, Any], folder: Path) -> Path | None:
     return path if verdict == "real" else None
 
 
-CAROUSEL_OPEN = ("pending", "waiting", "posting")   # a carousel booking that may still be drawn and posted
-CAROUSEL_SHOWN = ("published", "unknown")            # a carousel that posted (or may have)
-
-
-def carousel_reserved(db: Any, run: dict[str, Any], run_dir: Path) -> list[str]:
-    """The photos of the run's carousel a card may not take (lander ruling, round 3): while the carousel is booked
-    (CAROUSEL_OPEN) or has posted (CAROUSEL_SHOWN), the photos its slides draw (content_ledger.carousel_photos); while
-    it is booked and not yet drawn, its whole pool (carousel_plan.json's "stills"), reserved so the carousel is never
-    refused at its slot for a photo a card took. [] when it is not booked or was cancelled (the pool is free)."""
-    from . import content_ledger
-    bookings = [p for p in db.list_scheduled_posts(CAROUSEL_OPEN + CAROUSEL_SHOWN, run_id=run.get("run_id"))
-                if p["kind"] == "carousel"]
-    if not bookings:
-        return []
-    drawn = content_ledger.carousel_photos(run_dir)
-    if drawn or not any(p["status"] in CAROUSEL_OPEN for p in bookings):
-        return drawn
-    try:
-        plan = json.loads((Path(run_dir) / "carousel_plan.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    stills = plan.get("stills") if isinstance(plan, dict) else None
-    return [str(s["path"]) for s in stills or [] if isinstance(s, dict) and s.get("path") and Path(s["path"]).is_file()]
-
-
 def fitting_photos(db: Any, run: dict[str, Any], topic_id: str) -> tuple[list[dict[str, Any]], list[str]]:
     """([{"path", "entry", "words"}], why each other reviewed photo was left out): the photos a card may show."""
     from . import content_ledger
     from .credits import pool_images
-    from .multi_format import story_credit_fits
     folder = Path(config.ASSETS_DIR) / topic_id
     run_dir = _run_dir(run)
-    own = [p for p in [content_ledger.hero_photo(run_dir)] + carousel_reserved(db, run, run_dir) if p]
+    # the Reel cover's hero and the photos the run's carousel draws (round 4, ruling F6: an undrawn carousel reserves
+    # nothing; its deck avoids the card's photo itself: carousel_lazy.draw's in_use guard)
+    own = [p for p in [content_ledger.hero_photo(run_dir)] + content_ledger.carousel_photos(run_dir) if p]
     own_index = content_ledger._photo_index([{"detail": sig, "item_hash": sig["source_sha256"]}
                                              for sig in map(content_ledger.photo_signature, own) if sig])
     out, left = [], []
@@ -184,17 +160,45 @@ def fitting_photos(db: Any, run: dict[str, Any], topic_id: str) -> tuple[list[di
             continue
         sig = content_ledger.photo_signature(path)
         if sig and content_ledger._photo_hit(sig, own_index):
-            left.append(f"{path.name}: the run's Reel cover or carousel shows it (or its booked carousel may)")
+            left.append(f"{path.name}: the run's Reel cover or carousel shows it")
             continue
         used = content_ledger.photo_in_use(db, path, run.get("run_id") or "", kind=KIND)
         if used:
             left.append(f"{path.name}: {used}")
             continue
-        if not story_credit_fits(path):
-            left.append(f"{path.name}: its credit cannot be set whole")
+        if not credit_complete(path):
+            left.append(f"{path.name}: its credit has no page or licence address to give")
             continue
         out.append({"path": str(path), "entry": entry, "words": photo_words(entry)})
     return out, left
+
+
+def credit_complete(photo: Path) -> bool:
+    """The completeness half of multi_format.story_credit_fits (round 4, ruling F4): a photo whose licence asks for a
+    credit has its page and its licence address to give. Whether it sets whole on a Story frame does not apply: a card
+    that cannot carry it on the image carries it as the caption's first lines."""
+    from .multi_format import story_credit
+    credit = story_credit(photo)
+    return not credit["required"] or bool(credit["source"] and credit["license_url"])
+
+
+# Words that never name what a photo shows (round 4, ruling F2): time and sequence, connectives, quantities
+SUBJECT_STOP = frozenset({
+    "until", "since", "after", "before", "during", "between", "around", "within", "without", "through", "throughout",
+    "century", "centuries", "year", "years", "decade", "decades", "millennium", "period", "time", "times", "date",
+    "dates", "dated", "first", "second", "third", "later", "early", "earlier", "late", "latest", "then", "when",
+    "while", "which", "what", "these", "those", "there", "here", "also", "still", "only", "many", "much", "most",
+    "more", "less", "each", "both", "other", "others", "such", "into", "onto", "upon", "toward", "towards", "across",
+    "being", "were", "have", "having", "been", "would", "could", "should", "might", "made", "make", "used", "using",
+    "number", "numbers", "several", "some", "approximately", "roughly", "nearly", "almost", "about", "known",
+    "called", "named", "like", "however", "because", "although", "though", "whose", "where", "whom", "thus",
+    "january", "february", "march", "april", "june", "july", "august", "september", "october", "november",
+    "december", "thousand", "million", "hundred", "metres", "meters", "feet", "kilometres", "kilometers", "miles"})
+
+
+def subject_words(text: str) -> set[str]:
+    """A text's words that can name a subject: its content words without numbers, dates or SUBJECT_STOP."""
+    return {w for w in ft._content_words(text) if not any(c.isdigit() for c in w) and w not in SUBJECT_STOP}
 
 
 def common_words(sheet: dict[str, Any], topic_id: str = "") -> set[str]:
@@ -209,15 +213,26 @@ def common_words(sheet: dict[str, Any], topic_id: str = "") -> set[str]:
     return {w for w, n in counts.items() if n > max(2, len(facts) // 2)} | ft._content_words(topic_id.replace("_", " "))
 
 
+def ranked_photos(fact: dict[str, Any], photos: list[dict[str, Any]], common: set[str] | frozenset = frozenset()
+                  ) -> list[dict[str, Any]]:
+    """The photos that may show the fact's subject, best first: at least SUBJECT_WORDS of the fact's subject words
+    (subject_words: never a date, a number or a connective) in the photo's record (title, description, categories,
+    the vision review's reason), one of them not one of the topic's `common` words; ranked by such words, then by all
+    shared words, then the pool's order (its relevance)."""
+    mine = subject_words(str(fact.get("statement") or ""))
+    scored = [(len((mine & p["words"]) - common), len(mine & p["words"]), -i, p) for i, p in enumerate(photos)]
+    return [s[3] for s in sorted(scored, key=lambda s: s[:3], reverse=True) if s[0] >= 1 and s[1] >= SUBJECT_WORDS]
+
+
 def best_photo(fact: dict[str, Any], photos: list[dict[str, Any]], common: set[str] | frozenset = frozenset()
                ) -> dict[str, Any] | None:
-    """The photo that shows the fact's subject: at least SUBJECT_WORDS of the fact's own words in the photo's record
-    (title, description, categories, the vision review's reason), one of them not one of the topic's `common` words;
-    the most such words, then the most shared words, then the earliest (the pool's order is its relevance)."""
-    mine = ft._content_words(str(fact.get("statement") or ""))
-    scored = [(len((mine & p["words"]) - common), len(mine & p["words"]), -i, p) for i, p in enumerate(photos)]
-    best = max(scored, key=lambda s: s[:3], default=None)
-    return best[3] if best and best[0] >= 1 and best[1] >= SUBJECT_WORDS else None
+    found = ranked_photos(fact, photos, common)
+    return found[0] if found else None
+
+
+class VisionUnavailable(RuntimeError):
+    """Neither model gave the subject check a verdict: the slot is not drafted and the next pass tries again (round
+    4, ruling F3), as when the writer cannot run."""
 
 
 class SubjectVerdict(BaseModel):
@@ -235,8 +250,8 @@ archive says the photo is; judge what you see. Be strict: a wrong picture is wor
 
 def confirm_subject(photo: dict[str, Any], fact: dict[str, Any]) -> tuple[bool, str]:
     """The vision look at the one chosen photo (round 2 ruling; image_review's call pattern: the free models, the
-    archive caption inside the call's fence): (True, why) only on a "yes"; a "no", "uncertain" or no verdict from
-    either model is (False, why), and the card is not made. One call per draft (two when the first model fails)."""
+    archive caption inside the call's fence): (True, why) only on a "yes"; a "no" or "uncertain" is (False, why).
+    No verdict from either model raises VisionUnavailable (the slot is tried again, never skipped for it)."""
     from pydantic import ValidationError
 
     from . import commons, free_llm, prompt_fence
@@ -259,13 +274,14 @@ def confirm_subject(photo: dict[str, Any], fact: dict[str, Any]) -> tuple[bool, 
             continue
         why = verdict_reason(verdict.reason)
         return verdict.shows == "yes", f"the vision check says {verdict.shows}: {why}"
-    return False, "the vision check could not run (no verdict from either model)"
+    raise VisionUnavailable("the vision check could not run (no verdict from either model)")
 
 
 @dataclass
 class Choice:
     sel: ft.Selection
     photo: dict[str, Any]
+    others: list[dict[str, Any]] = field(default_factory=list)   # the next-ranked photos of the same subject
 
 
 def select(db: Any, run: dict[str, Any], sheet: dict[str, Any]) -> tuple[Choice | None, str]:
@@ -281,10 +297,10 @@ def select(db: Any, run: dict[str, Any], sheet: dict[str, Any]) -> tuple[Choice 
              if f.get("id") not in used and ft.source_names(f, sheet) and not ft.is_contested(f)]
     common = common_words(sheet, topic_id)
     for lead in spare:
-        photo = best_photo(lead, photos, common)
-        if photo is not None:
+        found = ranked_photos(lead, photos, common)
+        if found:
             context = [f for f in spare if f is not lead][:1]
-            return Choice(ft.Selection(FORMAT, run["run_id"], topic_id, lead, context), photo), ""
+            return Choice(ft.Selection(FORMAT, run["run_id"], topic_id, lead, context), found[0], found[1:]), ""
     if not spare:
         return None, "its run's fact sheet has no spare verified fact not yet stated on Facebook"
     return None, "no spare verified fact has a fitting photo of its subject"
@@ -595,9 +611,23 @@ def make_draft(db: Any, slot: datetime, run_id: str, sheet: dict[str, Any] | Non
     if choice is None:
         db.update_scheduled_post(post_id, ft.SKIPPED, detail=dict(detail, reason=why))
         return ft.get(db, post_id, KIND)
-    shown, seen = confirm_subject(choice.photo, choice.sel.lead)
-    detail["subject_check"] = {"photo": Path(choice.photo["path"]).name, "fact": choice.sel.lead.get("id"),
-                               "shows": shown, "why": seen}
+    try:
+        checks = []
+        for photo in [choice.photo, *choice.others][:SUBJECT_LOOKS]:   # on a "no", the next photo, once
+            shown, seen = confirm_subject(photo, choice.sel.lead)
+            checks.append({"photo": Path(photo["path"]).name, "shows": shown, "why": seen})
+            if shown or "says no" not in seen:
+                break
+    except Exception:
+        # no verdict (an outage) or any error: the slot is not drafted, so the next planning pass tries it again
+        # (round 4, ruling F3); never a textless draft holding the slot
+        with db._conn() as conn:
+            conn.execute("DELETE FROM scheduled_posts WHERE id = ? AND status = ?", (post_id, ft.DRAFT))
+        raise
+    if shown:
+        choice.photo = next(p for p in [choice.photo, *choice.others] if Path(p["path"]).name == checks[-1]["photo"])
+    detail["subject_check"] = {"photo": checks[-1]["photo"], "fact": choice.sel.lead.get("id"), "shows": shown,
+                               "why": seen, "looks": checks}
     if not shown:   # the photo must visibly show the fact's subject: unconfirmed -> no card, said why
         db.update_scheduled_post(post_id, ft.SKIPPED, detail=dict(detail, reason=f"its photo was not confirmed to show "
                                                                                  f"the fact's subject ({seen})"[:400]))
@@ -776,6 +806,10 @@ def publish(db: Any, publisher: Any, post: dict[str, Any], dry_run: bool) -> dic
     """Posts a booked photo card (its slot has come) through `publisher` (MetaPublisher.publish_photos, Facebook
     only: Upload-Post upload_photos) and records the content ledger once it is published."""
     d = post["detail"]
+    if file_sha(d.get("card") or "") != d.get("card_sha"):   # round 4 (F5): the image approved, or nothing
+        why = "the card changed since you approved it, so it was held and not posted"
+        db.record_publication(d.get("topic_id") or "", post["run_id"], CHANNEL, "failed", {"error": why})
+        return {"status": "failed", "error": why}
     res = publisher.publish_photos(post["run_id"], d.get("topic_id") or "", KIND, [d["card"]], caption=d["text"],
                                    platforms=[PLATFORM], dry_run=dry_run, retry_tag=retry_tag(post))
     if res.get("status") == "published":

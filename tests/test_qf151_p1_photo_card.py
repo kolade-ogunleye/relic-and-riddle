@@ -108,21 +108,22 @@ class Writer:
 
 
 def _vision(monkeypatch, shows="yes"):
-    """The subject check's model call answers `shows` (or raises when it is an exception); every other call (the two
-    fact checks) goes to whatever stands in for free_llm.call already. Returns the photos it was shown."""
+    """The subject check's model call answers `shows` (one answer, or a list taken in order, the last repeated; an
+    exception is raised); every other call (the two fact checks) goes to whatever stands in for free_llm.call
+    already. Returns the photos it was shown, one list per call."""
     from src import free_llm
-    from src.llm import LLMError
     before, seen = free_llm.call, []
+    answers = list(shows) if isinstance(shows, list) else [shows]
 
     def call(system, content, schema, **kw):
         if schema is pc.SubjectVerdict:
             seen.append([c for c in content if c.get("type") != "text"])
-            if isinstance(shows, Exception):
-                raise shows
-            return pc.SubjectVerdict(shows=shows, reason="the tiled gallery wall is in view")
+            answer = answers.pop(0) if len(answers) > 1 else answers[0]
+            if isinstance(answer, Exception):
+                raise answer
+            return pc.SubjectVerdict(shows=answer, reason="the tiled gallery wall is in view")
         return before(system, content, schema, **kw)
     monkeypatch.setattr(free_llm, "call", call)
-    assert LLMError
     return seen
 
 
@@ -450,22 +451,6 @@ def test_a_credit_wrapped_inside_an_address_is_still_the_photos_credit_and_a_cha
 
 
 # ------------------------------------------------------------------ round 2
-def test_a_photo_the_vision_check_does_not_confirm_gets_no_card_and_no_writer_call(setup, monkeypatch):
-    from src.llm import LLMError
-    db = setup
-    _run(db)
-    _checkers(monkeypatch)
-    for shows, said in (("uncertain", "says uncertain"), ("no", "says no"), (LLMError("busy"), "could not run")):
-        with db._conn() as conn:
-            conn.execute("DELETE FROM scheduled_posts WHERE kind = 'fb_photo'")
-        writer = Writer()
-        made, _ = _plan(db, monkeypatch, writer, shows=shows)
-        post = ft.get(db, made[0], "fb_photo")
-        assert post["status"] == ft.SKIPPED and writer.prompts == [], shows
-        assert said in post["detail"]["reason"] and post["detail"]["subject_check"]["shows"] is False
-        assert post["detail"]["subject_check"]["photo"] == "01_commons.jpg"
-
-
 def test_the_vision_check_looks_at_the_one_chosen_photo_once(setup, monkeypatch):
     db = setup
     _run(db)
@@ -520,26 +505,135 @@ def test_the_ledger_counts_the_carousel_photos_drawn_never_the_pool_it_may_draw_
     assert content_ledger.carousel_photos(run) == [str(photos[2])]  # the installed copies: what posts
 
 
-def test_a_booked_undrawn_carousel_reserves_its_pool_a_drawn_one_only_its_photos_a_cancelled_one_nothing(
-        setup, tmp_path):
+# ------------------------------------------------------------------ round 4 (review REVIEW-QF151-P1, lander rulings)
+def test_a_vision_no_or_uncertain_skips_the_card_and_a_no_tries_the_next_photo_once(setup, monkeypatch, tmp_path):
+    db = setup
+    topic = db.list_all_topics()[0]["id"]
+    _pool(tmp_path / "assets" / topic, POOL[:2] + [("04_commons.jpg", "Fired clay tiles on the lower gallery wall",
+                                                    "yes", {})])
+    _run(db)
+    _checkers(monkeypatch)
+    for shows, looks, status, photo in ((["no", "yes"], 2, ft.DRAFT, "04_commons.jpg"),
+                                        (["no", "no"], 2, ft.SKIPPED, None),
+                                        (["uncertain"], 1, ft.SKIPPED, None)):
+        with db._conn() as conn:
+            conn.execute("DELETE FROM scheduled_posts WHERE kind = 'fb_photo'")
+        writer = Writer()
+        monkeypatch.setattr(script_engine, "_structured", writer)
+        seen = _vision(monkeypatch, shows)
+        monkeypatch.setattr(pc, "slot_for", _fixed_slot(pc.slot_for, NOW))
+        post = ft.get(db, pc.plan_drafts(db, NOW)[0], "fb_photo")
+        assert len(seen) == looks and post["status"] == status, shows       # at most one more look
+        check = post["detail"]["subject_check"]
+        assert [x["photo"] for x in check["looks"]] == ["01_commons.jpg", "04_commons.jpg"][:looks]
+        if photo:
+            assert Path(post["detail"]["photo"]).name == photo and writer.prompts
+        else:
+            assert writer.prompts == [] and "not confirmed to show the fact's subject" in post["detail"]["reason"]
+
+
+def test_a_vision_outage_leaves_the_slot_to_the_next_pass_never_a_textless_draft(setup, monkeypatch):
+    from src.llm import LLMError
+    db = setup
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
+    _run(db)
+    _checkers(monkeypatch)
+    for outage in (LLMError("busy"), RuntimeError("unexpected")):
+        writer = Writer()
+        made, said = _plan(db, monkeypatch, writer, shows=outage)
+        assert made == [] and writer.prompts == [], outage
+        assert not [p for p in db.list_scheduled_posts(("draft", "skipped", "pending")) if p["kind"] == "fb_photo"]
+        assert any("not drafted" in text for text, _, _ in said)
+    made, _ = _plan(db, monkeypatch, Writer(), shows="yes")          # the next pass drafts it
+    assert ft.get(db, made[0], "fb_photo")["status"] == ft.DRAFT
+
+
+def test_a_theory_or_etymology_never_leads_and_dates_or_connectives_never_match_a_photo(setup):
+    # the Damascus shape: an origin someone proposed is a theory, not a fact a photo shows
+    for line in ("One proposed origin for the name derives from the Arabic word damas.",
+                 "The name may derive from the city where the blades were sold.",
+                 "The pattern is thought to come from carbide bands.",
+                 "The blades were possibly forged from imported ingots."):
+        assert ft.is_contested({"statement": line}), line
+    # the Wieliczka shape: a rock-salt chandelier shares only a date word, a connective and "rock" with the fact
+    fact = {"statement": "Brine was harvested at the surface until the 13th century, when shafts were cut into rock."}
+    words = ft._content_words("Rock salt chandelier, 19th century chapel, until today")
+    chandelier = {"path": "13.jpg", "words": words}
+    assert pc.ranked_photos(fact, [chandelier]) == []
+    # a contested lead never leads a card, whatever photo it has
     db = setup
     run = db.get_run(_run(db))
-    folder = tmp_path / "assets" / run["topic_id"]
-    run_dir = Path(config.OUTPUT_DIR) / run["run_id"]
-    run_dir.mkdir(parents=True)
-    (run_dir / "carousel_plan.json").write_text(json.dumps({"version": 2, "stills": [
-        {"path": str(folder / n), "sha256": "x"} for n in ("01_commons.jpg", "02_commons.jpg")]}), encoding="utf-8")
+    sheet = json.loads(json.dumps(SHEET))
+    sheet["facts"][1]["statement"] = "Workers possibly lined the lower gallery with fired clay tiles in 1412."
+    choice, _ = pc.select(db, run, sheet)
+    assert choice is None or choice.sel.lead["id"] != "fact-2"
 
-    def names():
-        return [Path(p["path"]).name for p in pc.fitting_photos(db, run, run["topic_id"])[0]]
-    assert names() == ["01_commons.jpg", "02_commons.jpg"]          # no carousel booked: the pool is free
-    booking = db.add_scheduled_post(run["run_id"], "carousel", NOW.isoformat(), [], status="pending")
-    assert names() == []                                             # booked, not drawn: its pool is reserved
-    choice, why = pc.select(db, run, SHEET)
-    assert choice is None and "0 fitting photo" in why and "booked carousel" in why
-    _slide(run_dir / "carousel", "carousel_slide_01.jpg", folder / "02_commons.jpg")
-    assert names() == ["01_commons.jpg"]                             # drawn: only what it draws
-    db.update_scheduled_post(booking, "published")
-    assert names() == ["01_commons.jpg"]                             # posted: what it showed stays excluded
-    db.update_scheduled_post(booking, "cancelled")
-    assert names() == ["01_commons.jpg", "02_commons.jpg"]          # cancelled: the pool is free again
+
+def test_a_photo_sharing_only_the_topics_common_words_shows_the_topic_not_the_fact():
+    fact = {"statement": "The lower gallery was cut 18 metres below the plaza."}
+    entry = {"path": "x.jpg", "words": {"lower", "gallery"}}
+    assert pc.best_photo(fact, [entry], {"lower", "gallery"}) is None
+    assert pc.best_photo(fact, [entry], set()) is entry
+
+
+def test_a_card_credit_needs_its_page_and_licence_address_not_a_story_frame_fit(setup, monkeypatch, tmp_path):
+    from src import multi_format
+    db = setup
+    run = db.get_run(_run(db))
+    monkeypatch.setattr(multi_format, "story_credit_fits", lambda *a, **k: False)   # too long for a Story frame
+    assert [Path(p["path"]).name for p in pc.fitting_photos(db, run, run["topic_id"])[0]] == [
+        "01_commons.jpg", "02_commons.jpg"]
+    folder = tmp_path / "assets" / run["topic_id"]
+    rows = json.loads((folder / "credits.json").read_text(encoding="utf-8"))
+    rows["images"][0]["source_url"] = ""
+    (folder / "credits.json").write_text(json.dumps(rows), encoding="utf-8")
+    photos, left = pc.fitting_photos(db, run, run["topic_id"])
+    assert [Path(p["path"]).name for p in photos] == ["02_commons.jpg"] and "licence address" in left[0]
+
+
+SHORT = {"license": "CC BY 4.0", "license_url": "https://creativecommons.org/licenses/by/4.0",
+         "attribution_required": True, "artist": "A. B"}
+
+
+def test_a_credit_that_fits_on_the_card_is_drawn_only_when_it_clears_the_gate_after_the_re_encode(setup, monkeypatch,
+                                                                                              tmp_path):
+    folder = tmp_path / "short"
+    _pool(folder, [("t.jpg", "Tiles", "yes", SHORT)])
+    for ratio, place in ((5.2, "image"), (3.6, "caption")):
+        monkeypatch.setattr(pc, "_platform_ratio", lambda im, plates, r=ratio: r)
+        entry = pc.render(tmp_path / f"card_{place}" / "c.jpg", str(folder / "t.jpg"), OVERLAY, "")
+        recipe = entry["recipe"]
+        assert recipe["credit_place"] == place and all(t["fits"] for t in recipe["credit_trials"])
+        drawn = [e for e in entry["elements"] if e["name"] == "photo_credit"]
+        assert bool(drawn) == (place == "image") and entry["problems"] == []
+        if place == "caption":
+            assert [t["fill"] for t in recipe["credit_trials"]] == ["STONE_LT", "BONE"]
+            assert pc.credit_problems(entry, str(folder / "t.jpg"),
+                                      pc.with_credit(recipe["credit"], "Caption.")) == []
+
+
+def test_credit_refusals_a_by_sa_card_unmarked_and_a_caption_head_that_is_not_the_credit(setup, tmp_path):
+    from src.multi_format import story_credit
+    topic = setup.list_all_topics()[0]["id"]
+    photo = str(tmp_path / "assets" / topic / "01_commons.jpg")
+    lines = story_credit(photo)["lines"]
+    unmarked = {"recipe": {"credit_place": "image", "credit_drawn": lines[:1]}}
+    assert any("not marked CC BY-SA" in p for p in pc.credit_problems(unmarked, photo))
+    head = {"recipe": {"credit_place": "caption"}}
+    assert pc.credit_problems(head, photo, pc.with_credit(lines, "Caption.")) == []
+    altered = pc.with_credit([lines[0].replace("A. Surveyor", "B. Surveyor"), *lines[1:]], "Caption.")
+    assert any("not the photo's credit" in p for p in pc.credit_problems(head, photo, altered))
+
+
+def test_a_card_that_changed_after_approval_is_held_and_never_sent(setup, monkeypatch):
+    db = setup
+    post = _booked(db, monkeypatch)
+    card = Path(post["detail"]["card"])
+    card.write_bytes(card.read_bytes() + b"\0")
+    sent = []
+    monkeypatch.setattr("src.publisher.requests.post", lambda *a, **k: sent.append(a) or 1 / 0)
+    up = UploadPostPublisher(api_key="k", user="u", facebook_page_id="123")
+    c = _coordinator(db, MetaPublisher(db, publishers=[up]), only_promoted=False)
+    c._post_one_due(post, post_schedule.booking_time(post["due_at"]) + timedelta(minutes=1))
+    assert sent == [] and ft.get(db, post["id"], "fb_photo")["status"] == "failed"
+    assert any("changed since you approved it" in n for n in c.notices)

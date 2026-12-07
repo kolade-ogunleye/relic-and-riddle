@@ -5615,7 +5615,7 @@ class PipelineCoordinator:
                     if not (missing or broken):
                         with run_context(post["run_id"]), stage_context("media"):
                             files = carousel_lazy.render(run_dir, run["script_payload"], self.multiformat_gen,
-                                                         QualityAuditor())
+                                                         QualityAuditor(), in_use=self._photo_in_use(post["run_id"]))
                 except (carousel_lazy.CarouselHeld, ValueError) as e:
                     self._hold_carousel(post, e)
                     return
@@ -5630,6 +5630,13 @@ class PipelineCoordinator:
                     return
                 _write_booking(self.db, post["id"], "waiting", files=files, expect=post.get("status"))
                 post = {**post, "files": files}
+            # QF-151 P1 round 4 (review F1): the drawn deck's photos against the ledger, just before posting (the
+            # booking checked an undrawn deck: no photos); a repeat is held with the reason, never posted
+            repeat = self._carousel_repeat(post, run)
+            if repeat:
+                self._hold_carousel(post, carousel_lazy.CarouselHeld(repeat))
+                self.db.set_setting("carousel_posted_on", taken_on or "")
+                return
             # QF-73b: sensitive-topic spacing checked again under the lock, after any drawing, just before posting:
             # another sensitive publication claimed (or posted) while this carousel was chosen or drawn keeps it
             # waiting (its drawing kept, its reason recorded) and frees the slot for the next pass, unless you chose
@@ -5787,6 +5794,41 @@ class PipelineCoordinator:
         verdict = self._ledger_check(run, "reel")
         if verdict is not None and not verdict.ok:
             raise ReleaseBlocked(str(verdict) + ".")   # _blocked_reply says "Not posted:" (review F3)
+
+    def _photo_in_use(self, run_id: str):
+        """The deck's photo guard (QF-151 P1 round 4, review F1): why another run's post (a Reel cover, a carousel, a
+        photo card) already showed a photo, so the carousel never draws it (content_ledger.photo_in_use; its own
+        run's Reel and Stories are its family). A check that cannot run lets the photo through, said once."""
+        from src import content_ledger
+
+        def in_use(path: Any) -> str | None:
+            try:
+                return content_ledger.photo_in_use(self.db, path, run_id, kind="carousel")
+            except Exception as e:   # noqa: BLE001 - fail open, as the booking's check (_ledger_check)
+                self._ledger_error(run_id, "carousel", e)
+                return None
+        return in_use
+
+    def _carousel_repeat(self, post: dict[str, Any], run: dict[str, Any]) -> str | None:
+        """Why the carousel's drawn photos repeat another post's (content_ledger.check on its photos alone), or None;
+        with none, its booking's ledger rows are recorded again with the drawn photos (the booking recorded an
+        undrawn deck). The backstop behind the deck's own guard (_photo_in_use)."""
+        import dataclasses
+
+        from src import content_ledger
+        try:
+            run = self.db.get_run(post["run_id"]) or run
+            plan = content_ledger.run_plans(run, self._ledger_platforms(), kinds=("carousel",))["carousel"]
+        except Exception as e:   # noqa: BLE001 - fail open, said once
+            self._ledger_error(post["run_id"], "carousel", e)
+            return None
+        if not plan.photos:
+            return None
+        verdict = self._ledger_check(run, "carousel", dataclasses.replace(plan, facts=[], caption="", captions={}))
+        if verdict is not None and not verdict.ok:
+            return str(verdict)
+        content_ledger.record_booked(self.db, plan, post["id"])
+        return None
 
     def _ledger_check(self, run: dict[str, Any], kind: str, plan: Any = None):
         """content_ledger.check of the run's `kind` post (or `plan`), or None when the check could not run: the error is
@@ -5955,9 +5997,9 @@ class PipelineCoordinator:
             raise ValueError("This run has no carousel to preview.")
         with publication_lock(self.db.db_path, "carousel:" + run_id, wait=900), run_context(run_id):
             with stage_context("media"):
-                record = carousel_lazy.draw(
-                    run_dir, run.get("script_payload") or {}, self.multiformat_gen, QualityAuditor()
-                )
+                record = carousel_lazy.draw(   # the slot's photo guard too, so the preview is what posts
+                    run_dir, run.get("script_payload") or {}, self.multiformat_gen, QualityAuditor(),
+                    in_use=self._photo_in_use(run_id))
         return {**record, "run_dir": str(run_dir)}
 
     def publish_run(self, run_id: str, dry_run: bool = False, previous_status: str = "queued") -> Dict[str, Any]:

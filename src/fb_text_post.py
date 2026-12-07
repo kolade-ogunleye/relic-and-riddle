@@ -223,7 +223,10 @@ _REVISION = re.compile(
     r"|fringe|theor(?:y|ies)|assum(?:ed|ption)|misconceptions?|misidentified|mistaken(?:ly)?|revis(?:ed|ion)"
     r"|myths?|mythical|legends?|legendary|folklore|popular(?:ly)?\s+(?:belief|believed|said|thought)"
     r"|traditionally\s+(?:said|believed|held)|(?:is|was|were|are)\s+said\s+to|according\s+to\s+(?:legend|tradition)"
-    r"|speculat(?:ed|ion|ions))\b", re.IGNORECASE)
+    r"|speculat(?:ed|ion|ions)"
+    # a theory or an origin someone put forward (QF-151 P1 round 4, ruling F2): never a photo card's visible fact
+    r"|propos(?:ed|al|als|es)|may\s+(?:derive|have\s+derived|come)|possibl[ey]|suggest(?:ed|s|ion)"
+    r"|(?:is|are|was|were)\s+(?:thought|believed)\s+to|etymolog(?:y|ies|ical))\b", re.IGNORECASE)
 _WORD = re.compile(r"[a-z0-9]+")
 _STOP = {"the", "and", "that", "with", "from", "this", "were", "was", "which", "into", "their", "have", "had", "been",
          "its", "for", "are", "about", "than", "they", "them", "over", "more", "some", "when", "where", "there", "also"}

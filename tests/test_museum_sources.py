@@ -3,7 +3,7 @@ from src import museum_sources as ms
 
 
 def _replies(monkeypatch, mapping):
-    def get(url, params=None, timeout=30, headers=None):
+    def get(url, params=None, timeout=30, headers=None, item=False):
         for key, value in mapping.items():
             if key in url:
                 return value(params) if callable(value) else value

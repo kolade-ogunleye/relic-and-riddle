@@ -62,33 +62,74 @@ def crop_rank(cand: dict) -> float:
     return vertical_crop_width(w, h) * bonus
 
 
-def _maxlagged(resp: requests.Response) -> bool:
-    """A 'maxlag' refusal: HTTP 200 with an error body asking the client to wait."""
+WIKIDATA_API = "https://www.wikidata.org/w/api.php"
+# A maxlag refusal of this type measures only the Wikidata Query Service updater (Wikidata adds it to maxlag), which
+# does not protect the database a read uses: on 2026-12-07 it stood at ~1250 s and refused every read (source health
+# audit). Such a read is asked once more without maxlag; any other lag is waited out as before.
+QUERYSERVICE_LAG = "wikibase-queryservice"
+_refusals_logged: set = set()   # (host, lag type) told in this run; begin_run() starts a new run
+
+
+def begin_run() -> None:
+    """A new run (a pool fetch, which the daemon's Telegram "Fetch photos" makes in its own process): its first
+    refusal of each kind is logged again, so a long-lived process never goes silent after its first one."""
+    _refusals_logged.clear()
+
+
+def wikimedia_api(url: str) -> bool:
+    """A MediaWiki action API on a Wikimedia host (Commons, Wikidata, Wikipedia...): maxlag goes on every call."""
+    parsed = urlparse(str(url or ""))
+    host = (parsed.hostname or "").lower()
+    return parsed.path == "/w/api.php" and any(host == h or host.endswith("." + h) for h in WIKIMEDIA_HOSTS)
+
+
+def maxlag_error(resp: requests.Response) -> dict | None:
+    """The error object of a 'maxlag' refusal (HTTP 200 with an error body asking the client to wait), else None."""
     if "json" not in resp.headers.get("Content-Type", ""):
-        return False
+        return None
     try:
-        return (resp.json().get("error") or {}).get("code") == "maxlag"
-    except ValueError:
-        return False
+        error = resp.json().get("error")
+    except (ValueError, AttributeError):
+        return None
+    return error if isinstance(error, dict) and error.get("code") == "maxlag" else None
+
+
+def _log_refusal(url: str, error: dict) -> None:
+    """One INFO line per host and lag type per run: a refusal is never silent, and never floods the log."""
+    key = (urlparse(url).hostname or "", str(error.get("type") or ""))
+    if key in _refusals_logged:
+        return
+    _refusals_logged.add(key)
+    log.info("%s refused a read for server lag (maxlag type %s, lag %s s)%s", key[0], key[1] or "unknown",
+             error.get("lag", "?"), "; asking once without maxlag" if key[1] == QUERYSERVICE_LAG else "")
 
 
 def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait: int = 60,
          allow_redirects: bool = True, stream: bool = False) -> requests.Response:
     """GET following Wikimedia's API etiquette: one request at a time with a pause between,
-    maxlag on API calls, and backoff that honours Retry-After on 429/503 and maxlag refusals.
+    maxlag on every Wikimedia action API (wikimedia_api), and backoff that honours Retry-After on 429/503 and
+    maxlag refusals.
+    A maxlag refusal for query-service lag alone (QUERYSERVICE_LAG) is asked once more without maxlag: every call
+    here is a read. Each refusal is logged once per run (_log_refusal).
     `allow_redirects=False` hands a redirect back unfollowed (download_jpeg checks each hop itself).
     Streamed download bodies are left unread for _capped_body, including JSON responses."""
     hops = {} if allow_redirects else {"allow_redirects": False}
     resp = None
     started = time.monotonic()
-    if url == API:
-        params = {**(params or {}), "maxlag": MAXLAG}
+    if wikimedia_api(url):
+        params = {"maxlag": MAXLAG, **(params or {})}   # a caller's own maxlag (a longer one for a batch) stands
     for attempt in range(5):
         time.sleep(1.0)
         # the contact only for a Wikimedia host, decided per request (and so per redirect hop through url_guard)
         resp = requests.get(url, params=params, headers=headers_for(url), timeout=timeout, **hops,
                             **({"stream": True} if stream else {}))
-        if resp.status_code not in (429, 503) and (stream or not _maxlagged(resp)):
+        refusal = None if stream else maxlag_error(resp)
+        if refusal is not None:
+            _log_refusal(url, refusal)
+            if refusal.get("type") == QUERYSERVICE_LAG and params and "maxlag" in params:
+                params = {k: v for k, v in params.items() if k != "maxlag"}
+                continue
+        if resp.status_code not in (429, 503) and refusal is None:
             try:
                 resp.raise_for_status()
             except requests.RequestException:
@@ -102,10 +143,10 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
         wait = int(retry_after) if retry_after.isdigit() else 15 * 2 ** attempt
         if wait + (time.monotonic() - started) > max_wait:
             break  # don't hang for hours; re-run later (or set COMMONS_CONTACT)
-        log.info("Commons rate limited; waiting %ss as requested", wait)
+        log.info("%s rate limited; waiting %ss as requested", urlparse(url).hostname or "Commons", wait)
         time.sleep(wait + 1)  # retrying before Retry-After expires only extends the block
-    if not stream and _maxlagged(resp):
-        raise requests.RequestException("Commons asked automated clients to wait (maxlag); try again later.")
+    if not stream and maxlag_error(resp) is not None:
+        raise requests.RequestException("Wikimedia asked automated clients to wait (maxlag); try again later.")
     resp.raise_for_status()
     return resp
 

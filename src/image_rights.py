@@ -1,8 +1,60 @@
 """Recorded image-rights bases; a generic PD label is not geographic clearance."""
 
+import functools
 import re
+import threading
 from datetime import UTC, datetime
-from functools import lru_cache
+
+CACHE_SIZE = 512   # lookups kept per cached function (as the lru_cache it replaces)
+
+
+class LookupFailed(Exception):
+    """A Wikimedia lookup that did not answer (a maxlag refusal, a timeout, a 5xx, an unreadable answer): unknown,
+    which is never the same as "nothing recorded" (review RC-SOURCES R2-1)."""
+
+
+def _cached_on_success(on_failure):
+    """Cache a lookup's answers, never its failures: the decorated function raises LookupFailed on a failure, which
+    the wrapper returns as `on_failure` uncached (so the next call asks again; a daemon never keeps a transient
+    refusal until restart). `wrapper.strict` raises instead, for a caller that must tell the two apart; both share
+    the cache, which `wrapper.cache_clear()` empties. Thread-safe like lru_cache (the daemon's command workers judge
+    photos concurrently): a lock guards the check, the eviction and the insert, never the lookup itself, so two
+    threads may ask the same key at once (as with lru_cache) and the cache never exceeds CACHE_SIZE."""
+    def decorate(fn):
+        cache: dict = {}
+        lock = threading.Lock()
+        missing = object()
+
+        @functools.wraps(fn)
+        def strict(*args, **kwargs):
+            key = (args, tuple(sorted(kwargs.items())))
+            with lock:
+                value = cache.get(key, missing)
+            if value is not missing:
+                return value
+            value = fn(*args, **kwargs)   # LookupFailed propagates and is never cached
+            with lock:
+                if key not in cache:
+                    while len(cache) >= CACHE_SIZE:
+                        cache.pop(next(iter(cache)))
+                    cache[key] = value
+            return value
+
+        def cache_clear() -> None:
+            with lock:
+                cache.clear()
+
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            try:
+                return strict(*args, **kwargs)
+            except LookupFailed:
+                return on_failure
+        wrapper.strict = strict            # type: ignore[attr-defined]
+        wrapper.cache_clear = cache_clear  # type: ignore[attr-defined]
+        wrapper.cache_len = lambda: len(cache)  # type: ignore[attr-defined]
+        return wrapper
+    return decorate
 
 
 def public_domain(licence: str) -> bool:
@@ -13,75 +65,90 @@ def basis(kind: str, evidence: str, **details) -> dict:
     return {"kind": kind, "evidence": evidence, "checked_at": datetime.now(UTC).isoformat(), **details}
 
 
-@lru_cache(maxsize=512)
-def creator_qid_from_sdc(pageid: int | str, max_wait: int = 30) -> str | None:
-    """Query Commons MediaInfo SDC (P170: creator) for an M-id."""
+QID = re.compile(r"Q[1-9][0-9]*")
+
+
+def p170_creators(claims) -> tuple[str, ...]:
+    """Every creator in P170 statements, in order; "" for one that is unknown (a somevalue or novalue snak, or a
+    value that is no item), which fails the life-term rule closed. Deprecated statements are left out."""
+    out = []
+    for claim in claims or []:
+        if not isinstance(claim, dict) or claim.get("rank") == "deprecated":
+            continue
+        val = (claim.get("mainsnak") or {}).get("datavalue", {}).get("value")
+        qid = str(val.get("id") or "") if isinstance(val, dict) else ""
+        out.append(qid if QID.fullmatch(qid) else "")
+    return tuple(out)
+
+
+@_cached_on_success(on_failure=None)
+def creator_qids_from_sdc(pageid: int | str, max_wait: int = 30) -> tuple[str, ...]:
+    """Every creator in a Commons file's MediaInfo SDC (P170), as p170_creators; () when it records none; None when
+    the lookup failed (never cached: the next call asks again)."""
+    import requests
+
+    from . import commons
     mid = f"M{pageid}" if not str(pageid).startswith("M") else str(pageid)
     params = {"action": "wbgetentities", "format": "json", "props": "claims",
-              "ids": mid, "maxlag": 5}
+              "ids": mid}   # maxlag: added by commons._get
     try:
-        from . import commons
-        resp = commons._get("https://commons.wikimedia.org/w/api.php", params=params, timeout=30, max_wait=max_wait)
+        resp = commons._get(commons.API, params=params, timeout=30, max_wait=max_wait)
         entity = (resp.json() if hasattr(resp, "json") else resp).get("entities", {}).get(mid, {})
-        # Commons MediaInfo entities answer with "statements" (Wikidata items with "claims").
-        claims = (entity.get("statements") or entity.get("claims") or {}).get("P170", [])
-        for claim in claims:
-            val = claim.get("mainsnak", {}).get("datavalue", {}).get("value")
-            if isinstance(val, dict):
-                qid = val.get("id")
-                if qid and re.fullmatch(r"Q[1-9][0-9]*", qid):
-                    return qid
-    except (ValueError, KeyError, OSError):
-        return None
-    return None
+    except (requests.RequestException, ValueError, KeyError, AttributeError, OSError) as e:
+        raise LookupFailed(f"Commons SDC lookup for {mid} failed ({e})") from e
+    # Commons MediaInfo entities answer with "statements" (Wikidata items with "claims").
+    return p170_creators((entity.get("statements") or entity.get("claims") or {}).get("P170", []))
 
 
-def author_qid_from_meta(meta: dict, page: dict) -> str | None:
-    """Extract an author Wikidata QID from Artist/Credit extmetadata, SDC, or page data."""
+def author_qids_from_meta(meta: dict, page: dict, strict: bool = False) -> tuple[str, ...]:
+    """The file's authors' Wikidata QIDs ("" for an unknown one): a recorded QID, else every P170 creator (the page's
+    preloaded statements, else its SDC), else every Wikidata link in the Artist field. Never the Credit field: it
+    names a collection, a collector or a depicted person as often as the author (review RC-SOURCES S-1). An SDC
+    lookup that failed is ("",): the file fails closed, never judged on its Artist links instead (R2-1); with
+    `strict` it raises LookupFailed instead, for a caller that reports "could not check" (scripts/recheck_pd_bases)."""
     if not isinstance(meta, dict):
         meta = {}
     if not isinstance(page, dict):
         page = {}
     for key in ("author_qid", "creator_qid", "artist_qid"):
         val = str(meta.get(key) or page.get(key) or "").strip()
-        if re.fullmatch(r"Q[1-9][0-9]*", val):
-            return val
-    # Direct SDC statements on the page object if preloaded
-    for claim in page.get("statements", {}).get("P170", []):
-        val = claim.get("mainsnak", {}).get("datavalue", {}).get("value")
-        if isinstance(val, dict):
-            qid = val.get("id")
-            if qid and re.fullmatch(r"Q[1-9][0-9]*", qid):
-                return qid
-    # SDC query via pageid
+        if QID.fullmatch(val):
+            return (val,)
+    preloaded = p170_creators((page.get("statements") or {}).get("P170", []))
+    if preloaded:
+        return preloaded
     pageid = page.get("pageid")
     if pageid:
-        sdc_qid = creator_qid_from_sdc(pageid)
-        if sdc_qid:
-            return sdc_qid
-    artist_val = str((meta.get("Artist") or {}).get("value", "") if isinstance(meta.get("Artist"), dict) else "")
-    credit_val = str((meta.get("Credit") or {}).get("value", "") if isinstance(meta.get("Credit"), dict) else "")
-    combined = f"{artist_val} {credit_val}"
-    m = re.search(r"wikidata\.org/(?:wiki|entity)/(Q[1-9][0-9]*)", combined)
-    if m:
-        return m.group(1)
-    m = re.search(r"data-wikidata(?:-entity-id)?=[\"'](Q[1-9][0-9]*)[\"']", combined)
-    if m:
-        return m.group(1)
-    return None
+        lookup = creator_qids_from_sdc.strict if strict else creator_qids_from_sdc  # type: ignore[attr-defined]
+        sdc = lookup(pageid)
+        if sdc is None:
+            return ("",)
+        if sdc:
+            return sdc
+    artist = meta.get("Artist")
+    artist_val = str(artist.get("value", "")) if isinstance(artist, dict) else ""
+    links = re.findall(r"wikidata\.org/(?:wiki|entity)/(Q[1-9][0-9]*)", artist_val)
+    links += re.findall(r"data-wikidata(?:-entity-id)?=[\"'](Q[1-9][0-9]*)[\"']", artist_val)
+    return tuple(dict.fromkeys(links))
 
 
-@lru_cache(maxsize=512)
+@_cached_on_success(on_failure=None)
 def wikidata_author_death(author_qid: str, max_wait: int = 30) -> int | None:
-    """Query Wikidata P570 (date of death) for an author item; returns death year (negative for BCE) or None."""
+    """Query Wikidata P570 (date of death) for an author item: the death year (negative for BCE), or None when it
+    records none. A failed lookup is None too, uncached; `wikidata_author_death.strict` raises LookupFailed instead."""
+    import requests
+
+    from . import commons
     if not author_qid or not re.fullmatch(r"Q[1-9][0-9]*", author_qid):
         return None
     params = {"action": "wbgetentities", "format": "json", "props": "claims",
-              "ids": author_qid, "maxlag": 5}
+              "ids": author_qid}   # maxlag: added by commons._get
     try:
-        from . import commons
-        resp = commons._get("https://www.wikidata.org/w/api.php", params=params, timeout=30, max_wait=max_wait)
+        resp = commons._get(commons.WIKIDATA_API, params=params, timeout=30, max_wait=max_wait)
         entity = (resp.json() if hasattr(resp, "json") else resp).get("entities", {}).get(author_qid, {})
+    except (requests.RequestException, ValueError, KeyError, AttributeError, OSError) as e:
+        raise LookupFailed(f"Wikidata lookup for {author_qid} failed ({e})") from e
+    try:
         claims = [c for c in entity.get("claims", {}).get("P570", []) if c.get("rank") != "deprecated"]
         preferred = [c for c in claims if c.get("rank") == "preferred"]
         years = []
@@ -93,10 +160,35 @@ def wikidata_author_death(author_qid: str, max_wait: int = 30) -> int | None:
             m = re.match(r"^([+-]?\d+)", str(time_val))
             if m:
                 years.append(int(m.group(1)))
-        return max(years) if years else None  # disputed dates: the latest, so the work is protected longest
-    except (ValueError, KeyError, OSError):
-        return None
-    return None
+    except (ValueError, KeyError, AttributeError):
+        return None   # an answer read as recording no usable year: refused, as before
+    return max(years) if years else None  # disputed dates: the latest, so the work is protected longest
+
+
+def judge_authors(author_qids) -> tuple[str, str, str]:
+    """(verdict, life term, reason) for a file's authors under life+70 (review RC-SOURCES S-1, R2-1):
+    "ok" with `wikidata-p570:<QID>:<year>` naming the author who died last; "refused" when an author is unknown, has
+    no year of death, or died too recently; "unchecked" when a lookup failed (a caller fails closed). Every author
+    must pass. Protected until 1 Jan of death_year + 71, so death_year + 70 < this year."""
+    qids = tuple(author_qids or ())
+    if not qids:
+        return "refused", "", "no author QID (recorded, P170 creator, or Artist link)"
+    latest = None
+    for qid in qids:
+        if not qid:
+            return "refused", "", "an author is unknown (P170 somevalue/novalue, or a value that is no item)"
+        try:
+            year = wikidata_author_death.strict(qid)   # type: ignore[attr-defined]
+        except LookupFailed as e:
+            return "unchecked", "", str(e)
+        if year is None:
+            return "refused", "", f"{qid} has no year of death on Wikidata"
+        if year + 70 >= datetime.now(UTC).year:
+            return "refused", "", f"{qid} died in {year}: protected until {year + 71}"
+        if latest is None or year > latest[0]:
+            latest = (year, qid)
+    assert latest is not None
+    return "ok", f"wikidata-p570:{latest[1]}:{latest[0]}", f"every author died {latest[0]} or earlier"
 
 
 def commons_basis(page: dict, meta: dict, source: str) -> dict | None:
@@ -142,13 +234,11 @@ def commons_basis(page: dict, meta: dict, source: str) -> dict | None:
         r"author-died-more-than-(?:70|80|90|100)-years-ago", text_norm)
     source_life_term = old.group() if old else None
     if not source_life_term:
-        author_qid = author_qid_from_meta(meta, page)
-        if author_qid:
-            death_year = wikidata_author_death(author_qid)
-            # Life+70 rule: protected until Jan 1 of (death_year + 71).
-            # death_year + 70 < current_year ensures full 70 years have elapsed.
-            if death_year is not None and (death_year + 70 < datetime.now(UTC).year):
-                source_life_term = f"wikidata-p570:{author_qid}:{death_year}"
+        # Every author must pass (judge_authors): one unknown, without a death year, dead too recently, or whose
+        # lookup failed fails the file closed. The basis names the author who died last.
+        verdict, term, _reason = judge_authors(author_qids_from_meta(meta, page))
+        if verdict == "ok":
+            source_life_term = term
     if not (source_life_term and source):
         return None
     kind = "commons-pd-art" if "pd-art" in text_norm else "commons-pd-old"

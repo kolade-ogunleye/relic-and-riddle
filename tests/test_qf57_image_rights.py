@@ -351,11 +351,11 @@ def test_the_film_card_says_what_using_a_film_asserts(tmp_path):
 def test_a_claims_shaped_sdc_answer_is_not_what_commons_sends(monkeypatch):
     # Commons MediaInfo answers carry "statements"; the round-4 lookup read "claims" and cleared no real record.
     from src import image_rights
-    image_rights.creator_qid_from_sdc.cache_clear()
+    image_rights.creator_qids_from_sdc.cache_clear()
     answer = {"entities": {"M7": {"type": "mediainfo", "statements": {"P170": [
         {"mainsnak": {"datavalue": {"value": {"id": "Q762"}}}, "rank": "normal"}]}}}}
     monkeypatch.setattr(commons, "_get", lambda *a, **k: Mock(json=Mock(return_value=answer)))
-    assert image_rights.creator_qid_from_sdc(7) == "Q762"
+    assert image_rights.creator_qids_from_sdc(7) == ("Q762",)
 
 
 def test_a_death_date_needs_year_precision_and_a_live_rank(monkeypatch):

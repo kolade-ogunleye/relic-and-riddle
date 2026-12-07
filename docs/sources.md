@@ -115,6 +115,22 @@ https://ai.google.dev/gemini-api/docs/pricing
 - Wikidata (https://www.wikidata.org/wiki/Wikidata:Licensing): structured data is CC0. Coordinates
   (P625) are accepted only inside the topic's country (src/geo.py). API etiquette
   (https://www.mediawiki.org/wiki/API:Etiquette): identifying User-Agent, serial requests, maxlag, cache.
+- Wikimedia maxlag and query-service lag (source health audit and lander ruling, 2026-12-07; `src/commons.py`
+  `_get`, the one client every Wikimedia action API call goes through: Commons, Wikidata, Wikipedia):
+  - **What.** Every call carries `maxlag` (5 s; a batch script may ask a longer one). Manual:Maxlag_parameter says
+    non-interactive tasks should always send it, and we do: maxlag is never dropped from a first request.
+  - **The exception.** Wikidata adds the Wikidata Query Service (WDQS) updater's lag to the value maxlag compares
+    with. Its refusal then reads `{"error": {"code": "maxlag", "type": "wikibase-queryservice", "lag": ...}}`. On
+    2026-12-07 that lag stood at about 1250 s (about 21 h behind), so every Wikidata read was refused, and the
+    refusals were swallowed: photo licences lost their death-year basis, maps lost their geocoding.
+  - **Why reads are asked once more without maxlag.** That lag measures how far the query service's copy trails the
+    edits; it says nothing about the database replicas a `wbgetentities`, `wbsearchentities` or `action=query` read
+    is served from, and a read adds nothing to the updater's backlog. So a refusal of exactly that type is asked once
+    more, without maxlag, still serial, paced and with the contact User-Agent. Any other lag type (database lag) is
+    waited out as before (Retry-After, bounded) and never re-asked without maxlag. Each refusal is logged once per
+    run at INFO with its type and lag.
+  - **No write calls exist.** The project makes no edit, upload, login or `wbedit*` call to any Wikimedia host (no
+    POST at all): the exception covers reads only, and must not be extended to a write if one is ever added.
 - Scale-graphic references (src/graphics.py REFERENCES): Statue of Liberty 305 ft 1 in ground to torch
   (U.S. National Park Service); Elizabeth Tower ("Big Ben") 96 m / 316 ft (UK Parliament); Great
   Pyramid of Giza about 138.5 m / 454 ft today.

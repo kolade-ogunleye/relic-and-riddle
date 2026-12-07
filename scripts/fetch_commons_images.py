@@ -64,13 +64,23 @@ def fetch_topic(topic: dict, spec: dict, allow_sa: bool, target_images: int = TA
                 assets_dir: Optional[Path] = None) -> int:
     """Openly licensed images first (public domain, CC0, CC BY). CC BY-SA, when allowed, only fills what is
     still missing afterwards: a video that uses one must itself be released under CC BY-SA, so most
-    videos should not need one. Returns the topic's image count."""
-    count = _fetch_pass(topic, spec, False, target_images, assets_dir)
-    if allow_sa and count < target_images:
-        try:
-            count = _fetch_pass(topic, spec, True, target_images, assets_dir)
-        except PoolBusy:   # the first pass searched: a made search, never reported as one the busy pool stopped
-            print(f"  {topic['id']}: the CC BY-SA pass was skipped, the photo set was busy")
+    videos should not need one. Returns the topic's image count.
+
+    One fetch: a Wikimedia refusal is told again (commons.begin_run; the daemon's Telegram "Fetch photos" runs this
+    in its own process), and a museum that fails rests for this fetch only (museum_sources.fetch_session), whose
+    per-source summary is printed at the end (src/asset_pipeline._fetch relays that line to the pipeline log)."""
+    from src import commons
+    from src.museum_sources import fetch_session
+    commons.begin_run()
+    with fetch_session(topic["id"]) as museums:
+        count = _fetch_pass(topic, spec, False, target_images, assets_dir)
+        if allow_sa and count < target_images:
+            try:
+                count = _fetch_pass(topic, spec, True, target_images, assets_dir)
+            except PoolBusy:   # the first pass searched: a made search, never reported as one the busy pool stopped
+                print(f"  {topic['id']}: the CC BY-SA pass was skipped, the photo set was busy")
+    if museums.counts:
+        print(f"  {museums.summary()}")
     return count
 
 
@@ -208,15 +218,17 @@ def _fetch_pass_locked(topic: dict, spec: dict, allow_sa: bool, target_images: i
                 pages.append(p)
         return pages
 
-    # Museum and agency archives (The Met, NASA, Smithsonian) alongside Commons for each search.
-    from src.museum_sources import search_all
+    # Museum and agency archives (The Met, NASA, Smithsonian) alongside Commons for each search, inside the topic's
+    # fetch session (fetch_topic): a museum that fails is not asked again in this fetch.
+    from src.museum_sources import fetch_session, search_all
     ranked_lists = []
-    for q in [*sorted(missing_essential), *queries]:
-        checkpoint()
-        ranked_lists.append(best_first(list(candidates(query_pages(q), keywords, allow_sa, **candidate_options)), keywords, place))
-        # Museums get the hand-written searches, not the Wikidata identity searches.
-        if spec.get("museums", True) and (q in missing_essential or q in curated):
-            ranked_lists.append(best_first(search_all(q, keywords), keywords, place))
+    with fetch_session(topic["id"]):
+        for q in [*sorted(missing_essential), *queries]:
+            checkpoint()
+            ranked_lists.append(best_first(list(candidates(query_pages(q), keywords, allow_sa, **candidate_options)), keywords, place))
+            # Museums get the hand-written searches, not the Wikidata identity searches.
+            if spec.get("museums", True) and (q in missing_essential or q in curated):
+                ranked_lists.append(best_first(search_all(q, keywords), keywords, place))
     ordered = interleave(ranked_lists)
     ordered.sort(key=lambda cand: cand["title"] not in essential_titles)
     for cand in ordered:

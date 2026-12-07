@@ -244,8 +244,6 @@ def test_d03_status_and_the_dashboard_count_a_timed_out_review_the_same_way(db, 
     a_pending_review(db, tmp_path, "run_waits", expires=1_900_000_000.0)
     a_pending_review(db, tmp_path, "run_lapsed", expires=1_900_000_000.0)
     assert db.mark_review_stale("run_lapsed")                              # its window passed: timed out
-    pending, timed_out = control.reviews_waiting(db)
-    assert [p["run_id"] for p in pending] == ["run_waits"] and [r["run_id"] for r in timed_out] == ["run_lapsed"]
     dash = bot.show_dashboard()                                             # the real dashboard
     reviews = [b["text"] for row in rows(fake, dash) for b in row if b["callback_data"] == "creviews:"]
     assert reviews == ["🎬 Reviews (2)"]
@@ -255,6 +253,8 @@ def test_d03_status_and_the_dashboard_count_a_timed_out_review_the_same_way(db, 
     assert "• Waiting for your review: 2" in status
     named = {run: html.escape(db.run_label(run)) for run in ("run_waits", "run_lapsed")}
     assert f"◦ {named['run_waits']}\n" in status and f"◦ {named['run_lapsed']} · timed out" in status
+    pending, timed_out = control.reviews_waiting(db)                        # the one helper both count with
+    assert [p["run_id"] for p in pending] == ["run_waits"] and [r["run_id"] for r in timed_out] == ["run_lapsed"]
 
 
 # ------------------------------------------------------------------------------------------------ D-05

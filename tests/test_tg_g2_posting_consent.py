@@ -848,3 +848,40 @@ def test_r3_r2_2_an_older_retrys_answer_never_settles_a_later_retry(desk, monkey
     desk.tap(actions[0])
     assert desk.db.not_posted_choice(run_id) == "posted" and _topic_status(desk, topic) == "published"
     assert len(desk.co.publisher.calls) == 2
+
+
+def _retry_receipts(desk, run_id):
+    return [(p["status"], json.loads(p["response_payload_json"] or "{}")) for p in desk.db.list_publications(run_id)
+            if p["channel"] == "reel-retry"]
+
+
+@pytest.mark.parametrize("answer", ["rpok", "rpno"])
+def test_r3_r2_3_a_dead_retry_answered_writes_its_receipt_so_the_count_holds(desk, monkeypatch, answer):
+    """Retry 1 claimed the choice and its process died before any receipt (its lock free). Its answer writes retry 1's
+    receipt in the same transaction: after It didn't post the next question says retry 2 of 2; after It posted the
+    receipt says published and nothing is offered again."""
+    from src.publication_lock import publication_lock
+    run_id, topic, key, _ = _not_posted(desk, monkeypatch)
+    with publication_lock(desk.db.db_path, run_id):                       # retry 1's process, mid-upload, then dies
+        assert desk.db.choose_not_posted(run_id, "retrying",
+                                         retry={"n": 1, "platforms": ["facebook", "instagram"]}) is None
+    assert _retry_receipts(desk, run_id) == []
+    _, actions = _item_actions(desk, run_id)
+    desk.tap(actions[0] if answer == "rpok" else actions[1])
+    desk.tap(actions[0] if answer == "rpok" else actions[1])              # replayed: one receipt
+    receipts = _retry_receipts(desk, run_id)
+    assert [(s, p["retry"], p["platforms"]) for s, p in receipts] == [
+        ("published" if answer == "rpok" else "failed", "retry1-facebook-instagram", ["facebook", "instagram"])]
+    assert receipts[0][1]["answered"] == "by you after the process ended"
+    if answer == "rpno":
+        assert desk.db.not_posted_choice(run_id) == "open"
+        asked = desk.tap(f"retryreelask:{key}")
+        assert "(retry 2 of 2)" in _said(asked)
+        desk.tap(_yes_in(asked, "retryreel"))
+        assert desk.co.publisher.calls == [("reel", ["facebook", "instagram"], False)]
+        assert [p["retry"] for _, p in _retry_receipts(desk, run_id)] == ["retry1-facebook-instagram",
+                                                                         "retry2-facebook-instagram"]
+        assert desk.db.not_posted_choice(run_id) == "posted" and _topic_status(desk, topic) == "published"
+    else:
+        assert desk.db.not_posted_choice(run_id) == "posted" and _topic_status(desk, topic) == "published"
+        assert "not offered" in _said(desk.tap(f"retryreelask:{key}")) and desk.co.publisher.calls == []

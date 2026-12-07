@@ -3923,8 +3923,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 from .posting_view import PLATFORM_WORDS, not_posted_buttons
                 claim = db.retry_claim(run_id) or {}
                 where = " and ".join(PLATFORM_WORDS.get(p, p) for p in claim.get("platforms") or []) or "the platforms"
-                which = f"retry {n}" if n else "an earlier retry"
-                return (f"Nothing was changed: that answer was for {which}, which is already settled. Retry "
+                which = (f"that answer was for retry {n}, which is already settled" if n
+                         else "that button does not say which retry it answers")
+                return (f"Nothing was changed: {which}. Retry "
                         f"{claim.get('n')}'s outcome is not known: check {html.escape(where)}, then answer It posted "
                         f"or It didn't post below for retry {claim.get('n')}.\n\n{text}",
                         [not_posted_buttons(db, run_id)] + buttons + [[HOME]])

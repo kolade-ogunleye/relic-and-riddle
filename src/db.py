@@ -700,6 +700,28 @@ class PipelineDatabase:
                 return row["value"] if row else "none"
             if n is None or claim["n"] != n:
                 return self.RETRY_SUPERSEDED
+            # The retry's receipt says your answer, so it counts ("retry 2 of 2") and its platforms read true: written
+            # here when its process died before writing one (review R2-3), else its unknown receipt settled
+            status = "published" if posted else "failed"
+            mine = None
+            for row in conn.execute("SELECT id, status, response_payload_json FROM publications WHERE run_id = ? "
+                                    "AND channel = 'reel-retry' ORDER BY id", (run_id,)).fetchall():
+                try:
+                    tag = str(json.loads(row["response_payload_json"] or "{}").get("retry") or "")
+                except ValueError:
+                    continue
+                if tag.partition("-")[0] == f"retry{n}":
+                    mine = row
+            if mine is None:
+                run = conn.execute("SELECT topic_id FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+                conn.execute("INSERT INTO publications (topic_id, run_id, channel, status, response_payload_json, "
+                             "created_at) VALUES (?, ?, 'reel-retry', ?, ?, ?)",
+                             (run["topic_id"] if run else "", run_id, status,
+                              json.dumps({"retry": f"retry{n}-{'-'.join(claim['platforms'])}",
+                                          "platforms": claim["platforms"],
+                                          "answered": "by you after the process ended"}), now))
+            elif mine["status"] == "unknown":
+                conn.execute("UPDATE publications SET status = ? WHERE id = ?", (status, mine["id"]))
             self._move_choice(conn, run_id, self.CHOICE_POSTED if posted else self.CHOICE_OPEN,
                               (self.CHOICE_RETRYING,), now)
             return None

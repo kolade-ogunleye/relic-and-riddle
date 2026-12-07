@@ -4602,7 +4602,8 @@ class PipelineCoordinator:
             log.exception("The TikTok of %s could not be booked.", run.get("run_id"))
             _notice(self, f"⚠️ <b>TikTok not booked</b> for {html.escape(self.db.run_label(run['run_id']))}: "
                           f"{html.escape(_error_words(e))}. The Reel, its Stories and carousel are booked as usual.",
-                    section="needs", key=f"tiktok-not-booked:{run['run_id']}", run=run["run_id"], replace=True)
+                    section="needs", key=f"tiktok-not-booked:{run['run_id']}", run=run["run_id"], replace=True,
+                    actions=self._episode_action(run["run_id"]))
             return [f"🎵 TikTok: not booked ({_error_words(e)})"]
 
     def _book_tiktok_checked(self, run: dict[str, Any], reel_slot: datetime) -> list[str]:

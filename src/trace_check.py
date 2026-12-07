@@ -302,6 +302,42 @@ def gemini_checker_available() -> bool:
     return free_llm.available() or config.is_configured(config.GEMINI_API_KEY)
 
 
+def _independent_claude(payload: dict[str, Any]) -> list[str]:
+    """The Claude models the second check may run on for this draft (L-2): SECOND_CHECK_MODELS, then the writer chain
+    (CLAUDE_MODEL, CLAUDE_FALLBACK_MODELS), without any model that wrote it. None left: the run stops with the reason
+    (llm.IndependentCheckUnavailable), it never checks its own writing."""
+    from . import config
+    from .llm import IndependentCheckUnavailable, independent_models, writer_models
+    pool = [*config.SECOND_CHECK_MODELS, config.CLAUDE_MODEL, *config.CLAUDE_FALLBACK_MODELS]
+    models = independent_models(pool, payload)
+    if not models:
+        wrote = ", ".join(m for m in writer_models(payload) if m.startswith("claude")) or "Claude"
+        raise IndependentCheckUnavailable(
+            f"The second fact check could not run on a model other than the writer's ({wrote}): Gemini was "
+            "unavailable and every Claude model configured for the check (SECOND_CHECK_MODELS, CLAUDE_MODEL, "
+            "CLAUDE_FALLBACK_MODELS) wrote this draft. The run stops rather than let a model check its own writing.")
+    return models
+
+
+def _evidence_on_claude(prompt: str, payload: dict[str, Any], why: Exception):
+    """The evidence check on Claude after Gemini failed (`why`), on a model that did not write the draft (L-2).
+    Returns (report, the model that answered)."""
+    from .llm import ProviderUnavailable, structured_call, watch_served
+    models = _independent_claude(payload)
+    log.warning("Gemini unavailable for the second fact check (%s); Claude (%s) takes it.", why, ", then ".join(models))
+    try:
+        with watch_served() as got:
+            report = structured_call(EVIDENCE_SYSTEM, prompt, EvidenceReport, effort="medium", max_tokens=8000,
+                                     models=models)
+    except ProviderUnavailable as c:
+        raise ProviderUnavailable(f"Gemini and Claude were unavailable for the second fact check. Gemini: {why} "
+                                  f"Claude: {c}", providers=("Gemini", "Claude")) from c
+    from .llm import note_served
+    for m in got:
+        note_served(m)   # the caller's own watch (main._verify_final_copy's gate record) sees it too
+    return report, (got[-1] if got else models[0])
+
+
 @llm_task("evidence_check")
 def evidence_check(payload: Dict[str, Any], sheet: Dict[str, Any]) -> Tuple[str, float, List[Dict[str, Any]], str]:
     """Free second check: a different model judges each claim against the raw evidence quotes (not the
@@ -320,14 +356,25 @@ def evidence_check(payload: Dict[str, Any], sheet: Dict[str, Any]) -> Tuple[str,
     mark = prompt_fence.new_token()   # quoted web text cannot close its own tag or pose as instructions (QF-41)
     prompt = (prompt_fence.fence_note(mark) + "\n\n" + prompt_fence.fence("evidence_quotes", listing, mark)
               + "\n\n" + prompt_fence.fence("package", package, mark))
+    from .llm import ProviderUnavailable
+    name = f"evidence re-check ({free_llm.config.FREE_CHECKER_MODEL})"
     try:
         if gemini_checker_available():
             # On Gemini whatever the writer engine: a different model family from a Claude writer, and a
             # fraction of a cent (the web-searching second opinion on the Claude engine cost $1.70 a call for
             # scripts that already had a verified fact sheet; writer trial, 2026-10-24).
-            report = free_llm.structured(EVIDENCE_SYSTEM, prompt, EvidenceReport, role="checker", thinking="medium")
+            try:
+                report = free_llm.structured(EVIDENCE_SYSTEM, prompt, EvidenceReport, role="checker", thinking="medium")
+            except ProviderUnavailable as e:
+                if not free_llm.claude_fallback_ready():
+                    raise
+                # L-1/L-2: Gemini is out; Claude takes the check at once, never on a model that wrote this draft
+                report, model = _evidence_on_claude(prompt, payload, e)
+                name = f"evidence re-check ({model})"
         else:
-            report = free_llm.call(EVIDENCE_SYSTEM, prompt, EvidenceReport, role="checker", effort="medium", max_tokens=8000)
+            models = _independent_claude(payload)
+            report = free_llm.call(EVIDENCE_SYSTEM, prompt, EvidenceReport, role="checker", effort="medium",
+                                   max_tokens=8000, models=models)
     except free_llm.FreeQuotaUnavailable as e:
         return "unavailable", 0.0, [], f"Evidence check unavailable: {e}"
     try:
@@ -347,7 +394,6 @@ def evidence_check(payload: Dict[str, Any], sheet: Dict[str, Any]) -> Tuple[str,
     bad = [c for c in report.claims if c.verdict == "contradicted" or (c.verdict == "unsupported" and _is_empirical_claim(c))]
     total = len(report.claims) or 1
     conf = round(100.0 * (total - len(bad)) / total, 1)
-    name = f"evidence re-check ({free_llm.config.FREE_CHECKER_MODEL})"
     if bad:
         return "fail", conf, audits, f"[{name}] {len(bad)} blocking claim(s): " + "; ".join(f"'{c.claim}' ({c.where}; {c.verdict}: {c.note})" for c in bad)
     return "pass", conf, audits, f"[{name}] All {len(report.claims)} claims supported by the quoted evidence."

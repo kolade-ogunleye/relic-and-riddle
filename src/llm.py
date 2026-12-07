@@ -78,6 +78,63 @@ class BudgetExceeded(LLMError):
     pass
 
 
+class ProviderUnavailable(LLMError):
+    """Every model tier asked for this call was quota-refused (429), overloaded (503/529), failing on its side (5xx)
+    or not answering: a provider outage, never the topic's problem (L-3, U-12). `providers` names the tiers that were
+    asked, e.g. ("Gemini", "Claude"); a run that stops on one keeps its topic queued and offers Try again."""
+
+    def __init__(self, *args, providers: tuple[str, ...] = ()):
+        super().__init__(*args)
+        self.providers = tuple(providers)
+
+    def who(self) -> str:
+        """The tiers that were unavailable as the operator reads them: "Gemini and Claude", "Gemini"."""
+        names = list(dict.fromkeys(self.providers)) or ["The AI provider"]
+        return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+    def headline(self) -> str:
+        """The outage in a few words: "Gemini and Claude were unavailable", "Gemini was unavailable"."""
+        return f"{self.who()} {'were' if len(set(self.providers)) > 1 else 'was'} unavailable"
+
+
+class IndependentCheckUnavailable(ProviderUnavailable):
+    """The second, independent fact check could not run on a model other than the one that wrote the draft (L-2):
+    Gemini was unavailable and every Claude model configured for the check wrote it. The run stops; it never checks
+    its own writing."""
+
+    def __init__(self, *args, providers: tuple[str, ...] = ("Gemini",)):
+        super().__init__(*args, providers=providers)
+
+
+def writer_models(payload: dict | None) -> list[str]:
+    """The models that answered a draft's writer calls (script_engine records them in payload["llm_models"])."""
+    models = ((payload or {}).get("llm_models") or {}).get("writer") or []
+    return [str(m) for m in models if m]
+
+
+def independent_models(candidates, payload: dict | None) -> list[str]:
+    """`candidates` (in order, once each) without the Claude models that wrote this draft (L-2): the second check
+    never runs on the model that wrote what it checks. Only Claude models are compared: the Gemini writer and checker
+    are different models by configuration."""
+    def base(model: str) -> str:   # a dated snapshot id ("claude-sonnet-5-5-20261001") is the model it names
+        return re.sub(r"-\d{8}$", "", str(model).strip())
+    wrote = {base(m) for m in writer_models(payload) if m.startswith("claude")}
+    return [m for m in dict.fromkeys(c for c in candidates if c) if base(m) not in wrote]
+
+
+def provider_outage(error: BaseException | None) -> ProviderUnavailable | None:
+    """The ProviderUnavailable that `error` is, or was explicitly raised from (`raise ... from`, its __cause__ chain),
+    or None: a run's failure is an outage only when the error that stopped it came from one. An error merely raised
+    while an outage was being handled (__context__) is its own failure, not the outage's."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        if isinstance(error, ProviderUnavailable):
+            return error
+        seen.add(id(error))
+        error = error.__cause__
+    return None
+
+
 # Hooks wired by the application (main.py) to the database.
 _record_usage: Optional[Callable[..., None]] = None
 _month_spend: Optional[Callable[[str], float]] = None
@@ -197,11 +254,20 @@ FALLBACK_TRIES = 1        # then each fallback model (Sonnet) once, as the last 
 RETRY_PAUSE_SECONDS = 5
 
 
+# A model that is overloaded (529 OverloadedError, 503 ServiceUnavailableError: in this SDK neither is an
+# InternalServerError, so a 529 used to leave _first_request as a raw SDK error), rate-limited, failing on its side or
+# unreachable: the next model is tried, and when every one failed this way the call is a ProviderUnavailable.
+_CAPACITY_ERRORS: tuple[type, ...] = tuple(
+    c for c in (anthropic.InternalServerError, anthropic.RateLimitError, anthropic.APIConnectionError,
+                getattr(anthropic, "OverloadedError", None), getattr(anthropic, "ServiceUnavailableError", None))
+    if isinstance(c, type))
+
+
 def _send_again(send: Callable[[str], object], model: str):
     """A continuation on the same model (a pause_turn): one more try if the connection or server fails."""
     try:
         return send(model)
-    except (anthropic.InternalServerError, anthropic.RateLimitError, anthropic.APIConnectionError):
+    except _CAPACITY_ERRORS:
         time.sleep(RETRY_PAUSE_SECONDS)
         return send(model)
 
@@ -209,6 +275,7 @@ def _send_again(send: Callable[[str], object], model: str):
 def _first_request(send: Callable[[str], object], models: Optional[List[str]] = None) -> Tuple[object, str]:
     """Sends the first request down the model chain. Returns (response, model used)."""
     last: Optional[Exception] = None
+    failures: list[Exception] = []
     from . import provider_status
     chain = model_chain(models)
     for position, model in enumerate(chain):
@@ -231,9 +298,11 @@ def _first_request(send: Callable[[str], object], models: Optional[List[str]] = 
             except anthropic.NotFoundError as e:  # the model itself is not available: straight to the next one
                 log.warning("%s unavailable (%s); trying the next model.", model, type(e).__name__)
                 last = e
+                failures.append(e)
                 break
-            except (anthropic.InternalServerError, anthropic.RateLimitError, anthropic.APIConnectionError) as e:
+            except _CAPACITY_ERRORS as e:
                 last = e
+                failures.append(e)
                 if attempt < tries:
                     log.warning("%s failed (%s); trying it once more.", model, type(e).__name__)
                     time.sleep(RETRY_PAUSE_SECONDS)
@@ -241,6 +310,9 @@ def _first_request(send: Callable[[str], object], models: Optional[List[str]] = 
                 log.warning("%s unavailable (%s); trying the next model.", model, type(e).__name__)
             except anthropic.AuthenticationError as e:
                 raise LLMError("ANTHROPIC_API_KEY was rejected.") from e
+    if failures and all(isinstance(f, _CAPACITY_ERRORS) for f in failures):
+        # every model was overloaded, rate-limited, failing on its side or unreachable: an outage (L-3)
+        raise ProviderUnavailable(f"All Claude models failed; last error: {last}", providers=("Claude",)) from last
     raise LLMError(f"All Claude models failed; last error: {last}")
 
 

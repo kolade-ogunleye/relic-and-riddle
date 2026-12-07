@@ -28,7 +28,38 @@ URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 
 
 class GeminiError(RuntimeError):
-    pass
+    """`retry_after`: the seconds the server asked the caller to wait before asking again (its Retry-After header, or
+    the RetryInfo delay in the error body), or None when it named none (free_llm honours a short one once, L-1)."""
+
+    def __init__(self, *args, retry_after: float | None = None):
+        super().__init__(*args)
+        self.retry_after = retry_after
+
+
+def retry_after(resp) -> float | None:
+    """The wait a refused or overloaded reply asks for, in seconds: its Retry-After header (seconds), else a
+    google.rpc.RetryInfo "retryDelay" ("17s") in the error body; None when it names none or cannot be read."""
+    try:
+        header = (getattr(resp, "headers", None) or {}).get("Retry-After")
+        if header is not None and str(header).strip():
+            return max(0.0, float(str(header).strip()))
+    except (TypeError, ValueError, AttributeError):
+        pass
+    try:
+        body = resp.json()
+    except Exception:  # noqa: BLE001 - a reply with no JSON names no delay
+        return None
+    if isinstance(body, list):
+        body = next((d for d in body if isinstance(d, dict)), {})
+    details = ((body or {}).get("error") or {}).get("details") if isinstance(body, dict) else None
+    for d in details or []:
+        delay = d.get("retryDelay") if isinstance(d, dict) else None
+        if isinstance(delay, str) and delay.endswith("s"):
+            try:
+                return max(0.0, float(delay[:-1]))
+            except ValueError:
+                return None
+    return None
 
 
 class ConnectionDropped(GeminiError):
@@ -85,12 +116,13 @@ def _post(body: Dict[str, Any], timeout: float = 300, key: str = None) -> Dict[s
         hint = (" Google Search grounding is not available on the Gemini free tier for Gemini 3 models; enable "
                 "billing on the key's Google Cloud project (5,000 grounded searches/month are then free)."
                 if body.get("tools") else "")
-        raise QuotaExhausted("Gemini quota exceeded (HTTP 429)." + hint)
+        raise QuotaExhausted("Gemini quota exceeded (HTTP 429)." + hint, retry_after=retry_after(resp))
     if resp.status_code == 402:  # prepaid billing: the key's credit is spent until the operator tops it up
         raise CreditExhausted("The Gemini key's prepaid credit is depleted (HTTP 402); top up the project's "
                               "billing in Google AI Studio.")
     if resp.status_code == 503:
-        raise GeminiError("Gemini is temporarily overloaded (HTTP 503); try again later.")
+        raise GeminiError("Gemini is temporarily overloaded (HTTP 503); try again later.",
+                          retry_after=retry_after(resp))
     try:
         data = resp.json()
     except ValueError:
@@ -289,9 +321,10 @@ def structured(system: str, prompt: Union[str, list], schema: Type[T], model: st
             del body["generationConfig"]["thinkingConfig"]
             resp = post(body)
         if resp.status_code == 429:
-            raise QuotaExhausted("Gemini quota exceeded (HTTP 429).")
+            raise QuotaExhausted("Gemini quota exceeded (HTTP 429).", retry_after=retry_after(resp))
         if resp.status_code == 503:
-            raise GeminiError("Gemini is temporarily overloaded (HTTP 503); try again later.")
+            raise GeminiError("Gemini is temporarily overloaded (HTTP 503); try again later.",
+                              retry_after=retry_after(resp))
         if resp.status_code != 200:
             raise GeminiError(f"Gemini vision call failed (HTTP {resp.status_code}): {resp.text[:200]}")
         try:

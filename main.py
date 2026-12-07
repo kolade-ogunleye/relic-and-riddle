@@ -569,7 +569,8 @@ class PipelineCoordinator:
             return held
         except Exception as e:
             self.db.update_run(run_id, "failed", error=f"{type(e).__name__}: {e}")
-            self.topic_engine.record_status(tid, "failed", run_id=run_id)
+            outage = self._outage_stopped(run_id, e)   # L-3: an outage keeps its topic queued
+            self.topic_engine.record_status(tid, previous_status if outage else "failed", run_id=run_id)
             card_shown = False
             if getattr(self, "progress_msg_id", None):
                 try:  # the progress card becomes the run's one failure card
@@ -580,7 +581,7 @@ class PipelineCoordinator:
             self._collect_findings(run_id, run_dir, tid, error=f"{type(e).__name__}: {e}")
             log.error("Run %s failed: %s", run_id, e)
             if not card_shown:
-                _notice(self, f"❌ <b>{failed_heading(self.db, run_id)}</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n<blockquote expandable>{html.escape(str(e)[:600])}</blockquote>\nNothing was posted. The topic is set aside: restore it from the queue (/queue requeue N).", section="needs", key=f"fail:{run_id}", run=run_id,
+                _notice(self, self._failure_notice(run_id, e, outage), section="needs", key=f"fail:{run_id}", run=run_id,
                              actions=notifications.failure_actions(self.db, run_id))
             ping_healthcheck("/fail")
             raise
@@ -726,6 +727,35 @@ class PipelineCoordinator:
                         actions=actions)
             ping_healthcheck("/fail")
         return {"status": "held", "reason": "no_licensed_voice", "run_id": run_id, "topic_id": tid, "error": reason}
+
+    def _outage_stopped(self, run_id: str, error: BaseException) -> str:
+        """What was unavailable when a provider outage stopped this run ("Gemini and Claude were unavailable"), or
+        "": every LLM tier quota-refused, overloaded or failing on its side (llm.ProviderUnavailable, raised or raised
+        from). Recorded for the run's ending (its card, its item and Try again; notifications.note_outage) before it
+        is said. A content failure (a fact check rejecting the script) is not one (L-3, U-12)."""
+        from src.llm import provider_outage
+        outage = provider_outage(error)
+        if outage is None:
+            return ""
+        headline = outage.headline()
+        try:
+            notifications.note_outage(self.db, run_id, headline)
+        except Exception as e:  # noqa: BLE001 - the failure is still said; only its outage wording is lost
+            log.warning("Could not record the outage that stopped %s: %s", run_id, e)
+        log.warning("Run %s stopped on a provider outage (%s); its topic stays in the queue.", run_id, headline)
+        return headline
+
+    def _failure_notice(self, run_id: str, error: BaseException, outage: str = "") -> str:
+        """The failure notice sent when no progress card could say it: an outage's cause and Try again (L-3), else
+        the topic set aside."""
+        head = (f"❌ <b>{failed_heading(self.db, run_id)}</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n"
+                f"<blockquote expandable>{html.escape(str(error)[:600])}</blockquote>\n")
+        if outage:
+            from src.resume_points import worth_resuming
+            run = self.db.get_run(run_id) or {}
+            late = bool(run) and worth_resuming(OUTPUT_DIR / run_id, run)
+            return head + html.escape(notifications.outage_body(outage, late))
+        return head + "Nothing was posted. The topic is set aside: restore it from the queue (/queue requeue N)."
 
     def _finish_progress(self, title: str, run_id: str, success: bool, error: str = "") -> None:
         """Ends the run's progress card and its 'in production' record (idempotent)."""
@@ -2166,7 +2196,8 @@ class PipelineCoordinator:
             return held
         except Exception as e:
             self.db.update_run(run_id, "failed", error=f"{type(e).__name__}: {e}")
-            self.topic_engine.record_status(topic["id"], "failed", run_id=run_id)
+            outage = self._outage_stopped(run_id, e)   # L-3: an outage keeps its topic queued
+            self.topic_engine.record_status(topic["id"], previous_status if outage else "failed", run_id=run_id)
             log.error("Run %s failed: %s", run_id, e)
             card_shown = False
             if getattr(self, "progress_msg_id", None):  # as in run_cycle: the progress card becomes the failure card
@@ -2179,7 +2210,7 @@ class PipelineCoordinator:
             # QF-186: a failed resume files its findings (the failure card's self-audit among them), as run_cycle does
             self._collect_findings(run_id, run_dir, topic["id"], error=f"{type(e).__name__}: {e}", outcome="failed")
             if not card_shown:
-                _notice(self, f"❌ <b>{failed_heading(self.db, run_id)}</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n<blockquote expandable>{html.escape(str(e)[:600])}</blockquote>\nNothing was posted. The topic is set aside: restore it from the queue (/queue requeue N).", section="needs", key=f"fail:{run_id}", run=run_id,
+                _notice(self, self._failure_notice(run_id, e, outage), section="needs", key=f"fail:{run_id}", run=run_id,
                              actions=notifications.failure_actions(self.db, run_id))
             ping_healthcheck("/fail")
             raise

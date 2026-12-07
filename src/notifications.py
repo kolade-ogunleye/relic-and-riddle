@@ -622,9 +622,48 @@ def upload_question(key: str) -> list[dict[str, str]]:
             {"text": "🔁 It didn't post", "callback_data": f"pubno:{key}"}]
 
 
+OUTAGE_PREFIX = "run-outage:"   # settings: a run a provider outage stopped -> what was unavailable (L-3)
+TRY_AGAIN = "🔁 Try again"
+
+
+def note_outage(db, run_id: str, headline: str) -> None:
+    """Records that a provider outage stopped `run_id` ("Gemini and Claude were unavailable"): its ending says so and
+    offers Try again, and its topic stays queued (L-3, U-12). Read across processes (the worker writes, the bot
+    reads)."""
+    db.set_setting(OUTAGE_PREFIX + run_id, str(headline or "The AI provider was unavailable"))
+
+
+def outage_of(db, run_id: str) -> str:
+    """What was unavailable when a provider outage stopped `run_id`, or "" when no outage stopped it."""
+    try:
+        return str(db.get_setting(OUTAGE_PREFIX + run_id) or "")
+    except Exception:  # noqa: BLE001 - read while a failure is being reported: never raises over it
+        return ""
+
+
+def outage_body(headline: str, late: bool, kept: str = "") -> str:
+    """A run an outage stopped, as its item and card say it: the cause, that the topic is not the problem, and the
+    way back (Try again: Re-render from where it stopped when its work is worth keeping, else the topic again)."""
+    again = (f"Try again continues from where it stopped, keeping {kept}." if late and kept else
+             "Try again continues from where it stopped." if late else
+             "Try again starts the topic again.")
+    return (f"Nothing was posted. {headline} (a provider outage, not a problem with the topic), so the topic stays "
+            f"in the queue. {again}")
+
+
+def try_again_action(db, run_id: str, late: bool) -> dict[str, str]:
+    """The outage's Try again: Re-render when the run's work is worth keeping, else the topic started again."""
+    from .telegram_images import topic_ref
+    run = db.get_run(run_id) or {}
+    if late or not run.get("topic_id"):
+        return {"text": TRY_AGAIN, "callback_data": f"rerender:{db.run_key(run_id)}"}
+    return {"text": TRY_AGAIN, "callback_data": f"qretry:{topic_ref(run['topic_id'])}"}
+
+
 def failure_actions(db, run_id: str) -> list[dict[str, str]]:
     """A failed run's item actions (design §10.2, the failure card's own choice): Re-render once its script passed
-    the fact check (src/resume_points.py), else Back to the queue; then Details (its review history)."""
+    the fact check (src/resume_points.py), else Back to the queue; then Details (its review history). A run a
+    provider outage stopped offers 🔁 Try again instead (L-3)."""
     from .config import OUTPUT_DIR
     from .resume_points import worth_resuming
     from .telegram_images import topic_ref
@@ -642,7 +681,12 @@ def failure_actions(db, run_id: str) -> list[dict[str, str]]:
     if run and db.not_posted_choice(run_id) in db.CHOICE_HOLDS:   # after "It didn't post" (QF-166 ruling)
         from .posting_view import not_posted_buttons
         return not_posted_buttons(db, run_id) + [{"text": "Details", "callback_data": f"chist:{key}"}]
-    if late:
+    if run and run.get("status") == "failed" and outage_of(db, run_id):
+        try:
+            out.append(try_again_action(db, run_id, late))
+        except Exception:  # noqa: BLE001
+            pass
+    elif late:
         out.append({"text": "Re-render", "callback_data": f"rerender:{key}"})
     elif run.get("topic_id"):
         out.append({"text": "Back to the queue", "callback_data": f"requeue:{topic_ref(run['topic_id'])}"})
@@ -792,6 +836,21 @@ def pages(items: Sequence[dict[str, Any]], now: float, run_key=None) -> list[lis
     if page:
         out.append(page)
     return out
+
+
+def item_mark(db, key: str, now: float | None = None) -> str:
+    """Where the open item `key` shows in the panel, as its number there ("①"; "③ on page 2"), or "" when it is not
+    open. Read when a run's ending names its item (L-4, the progress card's outcome line)."""
+    now = time.time() if now is None else now
+    try:
+        items = open_items(db)
+    except Exception:  # noqa: BLE001 - a line that cannot name the number still points to the panel
+        return ""
+    for no, page in enumerate(pages(items, now), 1):
+        for pos, item in enumerate(page):
+            if item.get("dedupe_key") == key:
+                return CIRCLED[pos] + (f" on page {no}" if no > 1 else "")
+    return ""
 
 
 def page_of(items: Sequence[dict[str, Any]], item_id: int, now: float, run_key=None) -> int | None:

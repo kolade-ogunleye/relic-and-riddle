@@ -618,6 +618,7 @@ def quota_lines(voice_quota: Optional[dict]) -> List[str]:
 
 AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "regen": "Regenerate",
                "cancel": "Cancel review", "rsn": "Reason", "cprog": "Refresh progress", "qrender": "Render",
+               "qretry": "Try again",
                "qdoc": "Render with documentary", "qrefresh": "Refresh queue", "qbump": "Bump", "qdrop": "Drop",
                "resend": "Resend review", "requeue": "Back to the queue", "rerender": "Re-render", "postreal": "Post for real?", "promote": "Post for real",
                "cdigest": "Weekly digest", "chistory": "Review history", "chist": "Review details", "postnow": "Post now", "produce": "Produce a batch",
@@ -3216,7 +3217,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             accepted = db.request_run_cancel(db.resolve_run(args))
             text = "Cancellation requested; the worker will acknowledge at its next stage boundary." if accepted else "This run is no longer producing. Inspect its current status; no upload was cancelled."
             return text, [[{"text": "Jobs", "callback_data": "jobs:"}], [HOME]]
-        if command in ("qrender", "qdoc"):
+        if command in ("qrender", "qdoc", "qretry"):
             from . import config as app_config
             if command == "qdoc" and not app_config.documentary_enabled():  # a button left on an older message
                 q_text, q_buttons = render_queue_text_and_buttons()
@@ -3226,7 +3227,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             # Render that names nothing current (an empty queue, an earlier queue's button, a blocked topic) starts
             # nothing and says why, with the Queue as it is now.
             ref, _, options = args.strip().partition(" ")
-            typed = ref.startswith("#")             # typed /render N (telegram_commands.normalise_command)
+            # typed /render N (telegram_commands.normalise_command), or Try again on a run a provider outage stopped
+            # (L-3: qretry names its topic, which stays queued; it starts that topic now, as a typed Render does)
+            typed = ref.startswith("#") or command == "qretry"
             move_to_front = False
             ref = ref.lstrip("#")
             current = _next_topic_or_none(db)
@@ -3289,7 +3292,11 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 elif move_to_front:
                     db.bump_topic(current["id"])   # typed /render N: that topic is at the front once it has started
             q_text, q_buttons = render_queue_text_and_buttons(starting=current["id"] if started else None)
-            return f"⚡ <b>Run:</b> {html.escape(res)}\n\n{q_text}", q_buttons
+            said = f"⚡ <b>Run:</b> {html.escape(res)}\n\n{q_text}"
+            if command == "qretry":   # Try again says whether it started the topic: its item closes only then
+                from .notifications import Outcome
+                return Outcome(said, done=bool(started)), q_buttons
+            return said, q_buttons
         if command in ("qbump", "qdrop"):
             from .telegram_images import topic_id_of
             args = topic_id_of(db, args)   # the button's compact token (TG-G4 integration N1)

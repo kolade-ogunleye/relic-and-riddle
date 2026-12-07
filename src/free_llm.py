@@ -11,7 +11,11 @@ PAID_FALLBACK_HEAVY_MONTHLY_USD (scripts, fact sheets, fact checks). Each paid c
 recorded (llm_usage, task "paid-fallback:<class>"). Otherwise calls fail with FreeQuotaUnavailable.
 Temporary overloads (HTTP 503) are retried with jittered exponential backoff; after
 CAPACITY_FAILURES_BEFORE_BILLED consecutive 503s or timeouts a long task moves to the capped billed key when
-that key can take it. Every request's key, status and seconds go into the call's llm_calls.jsonl line
+that key can take it. Fail over fast (L-1, 2026-12-07): a provider that has said it is overloaded or out of quota
+is waited on for at most FAILOVER_WAIT_SECONDS in all, a Retry-After over SHORT_RETRY_AFTER_SECONDS is not waited
+on, and a billed key that answers 429/503 is not asked again when Claude stands behind it (call()): the call moves
+to the next tier at once. A call every tier refused this way raises llm.ProviderUnavailable (an outage, not the
+topic's problem). Every request's key, status and seconds go into the call's llm_calls.jsonl line
 ("attempts"). Free-tier prompts may be used by Google to improve its products: only public research material
 is sent.
 """
@@ -19,13 +23,14 @@ is sent.
 import contextvars
 import logging
 import random
+import re
 import time
 from typing import Type, TypeVar
 
 from pydantic import BaseModel
 
 from . import config, gemini, slowdown
-from .llm import LLMError, note_served, served_count
+from .llm import LLMError, ProviderUnavailable, note_served, served_count
 
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
@@ -38,6 +43,27 @@ class FreeQuotaUnavailable(LLMError):
 class PaidFallbackFailed(LLMError):
     """The billed key was tried (twice when the failure was transient) and failed: asking again at once repeats
     the same wait (a picture look that failed this way cost about 250 s before its own retry, run audit 2026-10-29)."""
+
+
+class GeminiQuotaOutage(FreeQuotaUnavailable, ProviderUnavailable):
+    """The free model refused (429) or stayed overloaded (503) and no billed key could take the call: an outage."""
+
+    def __init__(self, *args, providers=("Gemini",)):
+        super().__init__(*args, providers=providers)
+
+
+class PaidFallbackUnavailable(PaidFallbackFailed, ProviderUnavailable):
+    """The billed key was quota-refused, overloaded, failing on its side or not answering too: an outage."""
+
+    def __init__(self, *args, providers=("Gemini",)):
+        super().__init__(*args, providers=providers)
+
+
+class GeminiUnavailable(ProviderUnavailable):
+    """The free model's connection kept dropping, or an operator-facing call timed out: an outage."""
+
+    def __init__(self, *args, providers=("Gemini",)):
+        super().__init__(*args, providers=providers)
 
 
 def enabled() -> bool:
@@ -115,6 +141,11 @@ def _overloaded(e: Exception) -> bool:
     return "overloaded" in str(e).lower() or "503" in str(e)
 
 
+def _server_side(e: Exception) -> bool:
+    """Overloaded (503), or another failure on the provider's side (HTTP 500, 502, 504): capacity, not the request."""
+    return _overloaded(e) or bool(re.search(r"\bHTTP 5\d\d\b", str(e)))
+
+
 def _status(e: Exception) -> str:
     """A failed request's status as recorded in llm_calls.jsonl."""
     if isinstance(e, gemini.QuotaExhausted):
@@ -129,6 +160,8 @@ def _status(e: Exception) -> str:
         return "empty"
     if _overloaded(e):
         return "503"
+    if _server_side(e):
+        return "5xx"
     return "error" if isinstance(e, gemini.GeminiError) else type(e).__name__
 
 
@@ -157,6 +190,30 @@ def _wait(seconds: float) -> None:
     _waited.set(_waited.get() + seconds)
 
 
+# The time this structured() call has slept on providers that said they were overloaded or out of quota (L-1): at
+# most FAILOVER_WAIT_SECONDS before the call moves to the next tier (timeouts and dropped connections keep their rules)
+_capacity_waited: contextvars.ContextVar = contextvars.ContextVar("free_llm_capacity_waited", default=0.0)
+
+
+def _capacity_pause(e: Exception, default: float | None) -> float | None:
+    """The pause before asking a provider that refused (429) or was overloaded (5xx) again, or None: move on now.
+    A Retry-After the reply names is honoured when it is at most SHORT_RETRY_AFTER_SECONDS (a longer one means
+    switch); without one, `default` (None: do not ask again), cut to what is left of FAILOVER_WAIT_SECONDS: the call
+    never waits past it in all, and with less than MIN_CAPACITY_PAUSE left it moves on."""
+    left = FAILOVER_WAIT_SECONDS - _capacity_waited.get()
+    asked = getattr(e, "retry_after", None)
+    if asked is not None:
+        return float(asked) if asked <= SHORT_RETRY_AFTER_SECONDS and asked <= left else None
+    if default is None or left < MIN_CAPACITY_PAUSE:
+        return None
+    return min(float(default), left)
+
+
+def _capacity_wait(seconds: float) -> None:
+    _wait(seconds)
+    _capacity_waited.set(_capacity_waited.get() + seconds)
+
+
 def _backoff(delay: float) -> float:
     """The wait before a retry: the exponential step times a random factor in [1 - BACKOFF_JITTER,
     1 + BACKOFF_JITTER]. Google's troubleshooting guide asks for exponential backoff with jitter on 503, so
@@ -164,7 +221,10 @@ def _backoff(delay: float) -> float:
     return delay * random.uniform(1 - BACKOFF_JITTER, 1 + BACKOFF_JITTER)
 
 
-def _paid_fallback(system, prompt, schema: Type[T], model: str, task_class: str, why: str) -> T:
+def _paid_fallback(system, prompt, schema: type[T], model: str, task_class: str, why: str,
+                   outage: bool = False) -> T:
+    """The capped billed key for a call the free key could not take. `outage`: the free key refused it (429) or stayed
+    overloaded, so a call no billed key can take either is a GeminiQuotaOutage (L-3), not a configuration matter."""
     thinking = _thinking_level.get()
     request_timeout = _request_timeout.get()
     # A light, text-only task first tries the second free model (when enabled after measurement).
@@ -178,10 +238,11 @@ def _paid_fallback(system, prompt, schema: Type[T], model: str, task_class: str,
                 return result
             except groq.GroqError as e:
                 log.info("Free Groq model unavailable too (%s).", e)
+    unavailable = GeminiQuotaOutage if outage else FreeQuotaUnavailable
     if not (paid_fallback_allowed() and config.is_configured(config.GEMINI_API_KEY) and _paid_cap(task_class) > 0):
-        raise FreeQuotaUnavailable(why)
+        raise unavailable(why)
     if config.GEMINI_API_KEY == config.GEMINI_FREE_API_KEY:
-        raise FreeQuotaUnavailable(why + " (GEMINI_API_KEY is the free key, so there is no paid fallback)")
+        raise unavailable(why + " (GEMINI_API_KEY is the free key, so there is no paid fallback)")
     spent, cap = _paid_spend(task_class), _paid_cap(task_class)
     if spent >= cap:
         from . import provider_status
@@ -196,8 +257,10 @@ def _paid_fallback(system, prompt, schema: Type[T], model: str, task_class: str,
     log.log(level, "Free Gemini unavailable (%s); using the billed key for this %s task ($%.2f of $%.2f this month).",
             why, task_class, spent, cap)
     # Two tries on the billed key (operator, 2026-10-25) before the task leaves Gemini for the Claude standby:
-    # a timeout, a dropped connection or an overloaded model is sent once more; spent credit or the key's own
-    # quota is not, as a second try cannot change it.
+    # a timeout, a dropped connection or an empty reply is sent once more; spent credit or the key's own quota is
+    # not, as a second try cannot change it. An overloaded or refusing billed key (429/5xx) is asked again only
+    # after a short Retry-After it names, or, with no Claude behind it, once after BILLED_RETRY_SECONDS; with Claude
+    # ready the call moves there at once (L-1, operator 2026-12-07: the Nazca run lost 23 minutes to such waits).
     for billed_try in (1, 2):
         try:
             result = _ask("billed", system, prompt, schema, model=model, key=config.GEMINI_API_KEY,
@@ -210,12 +273,24 @@ def _paid_fallback(system, prompt, schema: Type[T], model: str, task_class: str,
             raise FreeQuotaUnavailable(f"{why} The paid fallback cannot run either: {e}") from e
         except gemini.GeminiError as e:  # the billed key failed too (its own quota, an outage)
             # A reply with no output (EmptyReply) is sent once more too: another sample usually answers.
-            transient = isinstance(e, (gemini.RequestTimedOut, gemini.ConnectionDropped, gemini.EmptyReply)) or \
-                _overloaded(e)
-            if billed_try == 2 or not transient or isinstance(e, gemini.QuotaExhausted):
-                raise PaidFallbackFailed(f"{why} The paid fallback also failed: {e}") from e
+            capacity = isinstance(e, gemini.QuotaExhausted) or _server_side(e)
+            passing = isinstance(e, (gemini.RequestTimedOut, gemini.ConnectionDropped, gemini.EmptyReply))
+            unanswered = isinstance(e, (gemini.RequestTimedOut, gemini.ConnectionDropped))
+            failed = PaidFallbackUnavailable if capacity or unanswered else PaidFallbackFailed
+            if billed_try == 2 or not (capacity or passing):
+                raise failed(f"{why} The paid fallback also failed: {e}") from e
+            if capacity:
+                refused = isinstance(e, gemini.QuotaExhausted)
+                again = None if refused or claude_fallback_ready() else BILLED_RETRY_SECONDS
+                pause = _capacity_pause(e, again)
+                if pause is None:   # the next tier takes it now (call()), or the call fails fast
+                    raise failed(f"{why} The paid fallback also failed: {e}") from e
+                log.info("Billed Gemini %s (HTTP %s); asking once more in %.0f s.",
+                         "refused the call" if refused else "is overloaded", _status(e), pause)
+                _capacity_wait(pause)
+                continue
             log.info("Billed Gemini call failed (%s); trying once more.", type(e).__name__)
-            _wait(10)
+            _wait(BILLED_RETRY_SECONDS)
     from . import provider_status
     provider_status.clear("gemini-billed")  # a billed call went through: a depleted-credit notice is over
     tokens_in, tokens_out = gemini.last_usage()
@@ -288,6 +363,7 @@ def structured(system: str, prompt, schema: Type[T], role: str = "writer", attem
     limit_token = _request_timeout.set(request_timeout)
     tried = []
     attempts_token, waited_token = _attempts.set(tried), _waited.set(0.0)
+    capacity_token = _capacity_waited.set(0.0)
     noted = served_count()
     try:
         result = _structured_on(model, system, prompt, schema, role, attempts, task_class, timeout, thinking)
@@ -302,6 +378,7 @@ def structured(system: str, prompt, schema: Type[T], role: str = "writer", attem
         _request_timeout.reset(limit_token)
         _attempts.reset(attempts_token)
         _waited.reset(waited_token)
+        _capacity_waited.reset(capacity_token)
     tokens_in, tokens_out = gemini.last_usage()
     record_llm_call(current_task(), model, time.perf_counter() - started, tokens_in=tokens_in or 0,
                     tokens_out=tokens_out or 0, role=role, attempts=tried)
@@ -331,7 +408,7 @@ def _structured_on(model: str, system: str, prompt, schema: Type[T], role: str, 
                 log.info("Spare free key unavailable too (%s); not tried again for %d min.",
                          e2, SPARE_COOLDOWN_SECONDS // 60)
         return _paid_fallback(system, prompt, schema, model, task_class,
-                              f"The free Gemini quota is used up for now ({model}): {e}")
+                              f"The free Gemini quota is used up for now ({model}): {e}", outage=True)
 
     spare_up = bool(_spare_key()) and time.monotonic() >= _spare_down_until
     if task_class == "light" and free_cooling(model) and (spare_up or _billed_ready(task_class)):
@@ -356,7 +433,7 @@ def _structured_on(model: str, system: str, prompt, schema: Type[T], role: str, 
             # It is not a quota or capacity problem, so it never moves the work to the billed key.
             streak = 0
             if attempt == attempts:
-                raise LLMError(f"Free model {model} failed: {e}") from e
+                raise GeminiUnavailable(f"Free model {model} failed: {e}") from e
             pause = _backoff(delay)
             log.info("Free model %s connection dropped (attempt %d); retrying in %.0fs.", model, attempt, pause)
             slowdown.note("the free AI model's connection dropped, retrying")
@@ -372,31 +449,35 @@ def _structured_on(model: str, system: str, prompt, schema: Type[T], role: str, 
             streak, timed_out = streak + 1, timed_out + 1
             if timeout:
                 if attempt == attempts:
-                    raise LLMError(f"Free model {model} failed: {e}") from e
+                    raise GeminiUnavailable(f"Free model {model} failed: {e}") from e
             elif (attempt == attempts or timed_out >= TIMEOUTS_BEFORE_BILLED
                   or (streak >= CAPACITY_FAILURES_BEFORE_BILLED and _billed_can_take(task_class))):
                 return _paid_fallback(system, prompt, schema, model, task_class,
-                                      f"The free model {model} did not answer in time {_tally(busy, timed_out)}")
+                                      f"The free model {model} did not answer in time {_tally(busy, timed_out)}",
+                                      outage=True)
             pause = _backoff(delay)
             log.info("Free model %s timed out (attempt %d); retrying in %.0fs.", model, attempt, pause)
             slowdown.note("the free AI model is slow to answer, retrying")
             _wait(pause)
             delay *= 2
         except gemini.GeminiError as e:
-            if not _overloaded(e):
+            if not _server_side(e):
                 raise LLMError(f"Free model {model} failed: {e}") from e
-            # Overloaded (HTTP 503): free capacity is short, often for every request at once (2026-11-10: the free
-            # tier answered 503 to a one-line request while the billed key served the writer's). Two in a row
-            # hand the call to the capped billed key when it can take it; with nothing behind the free key, it
-            # keeps its retries.
+            # Overloaded (HTTP 503, or another 5xx): free capacity is short, often for every request at once
+            # (2026-11-10: the free tier answered 503 to a one-line request while the billed key served the writer's).
+            # Two in a row hand the call to the capped billed key when it can take it; with nothing behind the free
+            # key, it keeps its retries, but only within FAILOVER_WAIT_SECONDS in all and never after a long
+            # Retry-After (L-1): then the call moves on (or fails) at once.
             streak, busy = streak + 1, busy + 1
-            if attempt == attempts or (streak >= CAPACITY_FAILURES_BEFORE_BILLED and _billed_can_take(task_class)):
+            pause = _capacity_pause(e, _backoff(delay))
+            if (attempt == attempts or pause is None
+                    or (streak >= CAPACITY_FAILURES_BEFORE_BILLED and _billed_can_take(task_class))):
                 return _paid_fallback(system, prompt, schema, model, task_class,
-                                      f"The free model {model} stayed overloaded {_tally(busy, timed_out)}")
-            pause = _backoff(delay)
+                                      f"The free model {model} stayed overloaded {_tally(busy, timed_out)}",
+                                      outage=True)
             log.info("Free model %s busy (attempt %d); retrying in %.0fs.", model, attempt, pause)
             slowdown.note("the free AI model is busy, retrying")
-            _wait(pause)
+            _capacity_wait(pause)
             delay *= 2
     raise LLMError("unreachable")
 
@@ -406,6 +487,13 @@ TIMEOUTS_BEFORE_BILLED = 2  # a long task's free-model timeouts before the cappe
 # 503s or timeouts in a row before a long task goes to the capped billed key, when that key can take it (QF-98)
 CAPACITY_FAILURES_BEFORE_BILLED = 2
 BACKOFF_JITTER = 0.5  # each retry wait is its exponential step (15, 30, 60 s) times a factor in [0.5, 1.5]
+# L-1 (operator, 2026-12-07): the most one call waits, in all, on providers that said they are overloaded or out of
+# quota before it moves to the next tier (or fails, with none); a Retry-After longer than SHORT_RETRY_AFTER_SECONDS
+# is never waited on; the billed key's one more try after a 503 with nothing behind it waits BILLED_RETRY_SECONDS
+FAILOVER_WAIT_SECONDS = 30.0
+SHORT_RETRY_AFTER_SECONDS = 10.0
+BILLED_RETRY_SECONDS = 10.0
+MIN_CAPACITY_PAUSE = 1.0   # less than this left of FAILOVER_WAIT_SECONDS: no wait worth making, move on
 
 
 def call(system: str, prompt, schema: Type[T], role: str = "writer", task_class: str = "heavy",
@@ -422,12 +510,27 @@ def call(system: str, prompt, schema: Type[T], role: str = "writer", task_class:
         try:
             return structured(system, prompt, schema, role=role, task_class=task_class, thinking=claude_kwargs.get("effort"))
         except LLMError as e:
+            gemini_out = isinstance(e, ProviderUnavailable)
             if not claude_fallback_ready():
+                if gemini_out:   # nothing behind Gemini: said once, the call fails fast (L-1)
+                    log.warning("Gemini unavailable (%s); no further tier takes this %s call (the Claude fallback is "
+                                "off or uncapped).", e, role)
                 raise
             # Last resort, only when switched on (CLAUDE_FALLBACK) and within CLAUDE_MONTHLY_BUDGET_USD,
-            # which structured_call enforces: the free and billed Gemini paths both failed.
-            log.warning("Gemini failed (%s); using Claude as the last resort for this task.", e)
-            return structured_call(system, prompt, schema, **claude_kwargs)
+            # which structured_call enforces: the free and billed Gemini paths both failed. One line per switch,
+            # naming the tier that took over (L-1).
+            chain = ", then ".join(claude_kwargs.get("models")
+                                   or dict.fromkeys([config.CLAUDE_MODEL, *config.CLAUDE_FALLBACK_MODELS]))
+            log.warning("Gemini %s (%s); Claude (%s) takes this %s call.", "unavailable" if gemini_out else "failed",
+                        e, chain, role)
+            try:
+                return structured_call(system, prompt, schema, **claude_kwargs)
+            except ProviderUnavailable as c:
+                if gemini_out:   # every tier refused or overloaded: an outage (L-3)
+                    raise ProviderUnavailable(f"Gemini and Claude were unavailable. Gemini: {e} Claude: {c}",
+                                              providers=("Gemini", "Claude")) from c
+                # Gemini failed for another reason: not an outage of every tier
+                raise LLMError(f"Gemini failed ({e}); Claude was unavailable: {c}") from None
     return structured_call(system, prompt, schema, **claude_kwargs)
 
 

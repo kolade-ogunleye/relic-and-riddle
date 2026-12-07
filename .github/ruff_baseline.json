@@ -445,7 +445,7 @@
   },
   "src/free_llm.py": {
    "E501": 4,
-   "UP006": 4,
+   "UP006": 3,
    "UP017": 1,
    "UP035": 1
   },
@@ -889,7 +889,7 @@
    "UP045": 1
   },
   "src/trace_check.py": {
-   "E501": 35,
+   "E501": 34,
    "UP006": 25,
    "UP035": 3
   },
@@ -2370,7 +2370,7 @@
    "E501": 3
   },
   "tests/test_ui01d_operator_messages_leave.py": {
-   "E501": 2,
+   "E501": 1,
    "F401": 1
   },
   "tests/test_ui01e_review_panel.py": {

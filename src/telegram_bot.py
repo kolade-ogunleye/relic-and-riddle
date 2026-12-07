@@ -74,14 +74,14 @@ CLOSE_THEIR_ITEM = {"rvua"}
 DONE_ON_DELIVERY = {"resend"}
 LEGACY_ACTIONS_NS = "alert-actions"   # an earlier-chat notice's buttons by "<chat>:<message>" (UI-01f, §13)
 # Item actions whose handler says whether it was done (notifications.Outcome); a reply that does not say is not done.
-SAY_THEIR_OUTCOME = {"upd", "rerender", "carredraw", "carspace", "carexpire"}
+SAY_THEIR_OUTCOME = {"upd", "rerender", "carredraw", "carspace", "carexpire", "qretry"}
 PLAIN_TOASTS = {"", "Working", "Request checked", "Request received", "Updated", "Working; you can keep using the bot"}
 PANEL_ACTIONS = {"ccar", "reviewpick", "pickbump", "pickdrop", "cideas", "cpropose", "ccov", "cmusic", "cdisc", "cprop", "cstat", "cimages", "caccounts", "imagepick", "imagehelp", "review", "filmlist", "filmundo", "mkeep", "mnext", "mdel", "mcancel", "mreview", "musicmenu", "mfmenu", "mlibrary", "chelp"}
 # Cards removed before acting (their own Cancel/Skip/Next buttons).
 DELETE_FIRST = {"tskip"}
 # Decision buttons: disabled before acting so a second tap can't repeat the decision.
 ONE_SHOT = {"uadd", "tadd", "imgok", "mkeep", "cov", "rsn", "impok", "impno", "imprev",
-            "pubok", "pubno", "simpub", "resend", "rerender", "promote", "requeue", "fbcaptions", "fbcover", "ytshort", "rebook", "ytthumb",
+            "pubok", "pubno", "simpub", "resend", "rerender", "promote", "requeue", "qretry", "fbcaptions", "fbcover", "ytshort", "rebook", "ytthumb",
             "newversion", "carredraw", "carspace", "carexpire"}
 # Replies that only acknowledge (the card or panel itself shows the result): a nudge that leaves on its own,
 # not a message that stays (operator, 2026-10-25: "Sending ... for review again" and "Thanks, noted" stayed).
@@ -225,7 +225,7 @@ class V2CardUnavailable(ValueError):
 
 # The run's notes the live card lists (_card_text), shown on the V2 card under its findings
 V2_NOTE_KEYS = ("scene_plan_note", "topic_origin_note", "fact_sheet_note", "hook_signal_note", "payoff_note",
-                "picture_lines_note", "voice_note", "music_note", "motion_note", "graphics_note",
+                "picture_lines_note", "voice_note", "models_note", "music_note", "motion_note", "graphics_note",
                 "reconstruction_note", "footage_note", "beat_image_note", "source_note")
 V2_SCRIPT_ROOM = 1500   # characters of narration the V2 card shows; the rest is named (Edit text has it whole)
 
@@ -1061,6 +1061,30 @@ def _video_dimensions(path) -> Dict[str, int]:
         return dims
     except (OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError):
         return {}
+
+
+OUTCOME_CAUSE_CHARS = 60   # the reason an outcome line names, cut at a word (the item has it whole)
+
+
+def _outcome_cause(outage: str, error: str) -> str:
+    """The few words an outcome line gives for the stop: "Gemini unavailable" for an outage ("Gemini and Claude were
+    unavailable"), else the failure's reason cut short."""
+    if outage:
+        return re.sub(r"\s+(?:was|were)\s+unavailable$", " unavailable", outage.strip())
+    from .control import short_reason
+    return short_reason(str(error or "").splitlines()[0] if error else "", OUTCOME_CAUSE_CHARS)
+
+
+def outcome_line(title: str, step: int | None, cancelled: bool = False, cause: str = "", mark: str = "") -> str:
+    """A finished progress panel's one line (L-4, design telegram-two-card-2026-10-29 §2 Runs): "❌ The Nazca Lines
+    stopped at step 1/5: Gemini unavailable · see ① in Notifications", "⏹ The Nazca Lines cancelled at step 3/5 ·
+    see ② in Notifications". HTML-escaped; without a known step or item, those parts are left out."""
+    at = f" at step {step}/{len(PROGRESS_STEPS)}" if step else ""
+    where = f" · see {mark} in Notifications" if mark else " · see Notifications"
+    if cancelled:
+        return f"⏹ <b>{html.escape(title)}</b> cancelled{at}{where}"
+    because = f": {html.escape(cause)}" if cause else ""
+    return f"❌ <b>{html.escape(title)}</b> stopped{at}{because}{where}"
 
 
 def _second_check_line(second: Optional[Dict[str, Any]]) -> str:
@@ -2744,6 +2768,8 @@ class TelegramApprovalBot:
         voice_change = voice_change_line(script_payload.get("voice_provider_review"))
         if voice_change:   # QF-77: its own line, shown whatever the voice line above says
             text += "\n" + _format_note(voice_change)
+        if script_payload.get("models_note"):   # L-2: who wrote and who checked when Claude stood in for Gemini
+            text += "\n" + _format_note(script_payload["models_note"])
         if script_payload.get("music_note"):
             text += "\n" + _format_note(script_payload["music_note"])
         if script_payload.get("motion_note"):
@@ -4447,6 +4473,13 @@ class TelegramApprovalBot:
             content = (getattr(self, "_content", {}) or {}).get(self._current_panel(int(message_id)))
         if name == "dashboard" and getattr(self, "_pending_dashboard", None):
             content = self._pending_dashboard
+        if name.startswith("progress:"):
+            # an ended run's outcome line (L-4), as recorded on its row: the run's worker edited it, so this process
+            # may still hold the panel's earlier content
+            from .telegram_layout import slot as layout_slot
+            line = ((layout_slot(self.db, name) or {}).get("payload") or {}).get("outcome")
+            if line:
+                content = (str(line), [])
         if content is None and name == "dashboard":
             from .config import ASSETS_DIR
             from .control import dashboard_text_and_buttons
@@ -4979,6 +5012,10 @@ class TelegramApprovalBot:
                     from .telegram_layout import put_slot
                     put_slot(self.db, f"progress:{run_id}", mid, owner_pid=os.getpid(),
                              owner_identity=identity(os.getpid()))   # the process making the run (design §5.6)
+                    try:   # an earlier run's outcome line gives way to this panel (L-4)
+                        self._replace_outcomes(run_id)
+                    except Exception as e:  # noqa: BLE001 - a line left over never stops a run
+                        log.debug("Earlier outcome lines not replaced: %s", e)
                 self._last_progress_edit[mid] = time.monotonic()
                 self._last_progress_step[mid] = 1
                 if hasattr(self.db, "set_active_progress"):
@@ -5150,12 +5187,13 @@ class TelegramApprovalBot:
         # The live card, not the one the run started with: Refresh Progress moves the card to the bottom (a
         # new message each time), and the run's own id then points at a deleted one. Read before clearing.
         message_id = self._live_progress_card(run_id) or message_id
+        step = self._progress_step(run_id)   # the step it stopped at, read before the record is cleared (L-4)
         if hasattr(self.db, "clear_active_progress"):
             self.db.clear_active_progress(run_id)
         if not self.is_configured() or not message_id:
             return False
         if clean_chat():
-            return self._end_progress_panel(message_id, run_id, success, error)
+            return self._end_progress_panel(message_id, run_id, success, error, title=topic_title, step=step)
         if not success:
             run = self.db.get_run(run_id)
             if run and run.get("status") == "cancelled":
@@ -5179,6 +5217,18 @@ class TelegramApprovalBot:
             # The run id is on the card, as on the review card and receipts: a typed /rerender or /resume
             # needs it, and the operator had nowhere to read it once the review card was gone (2026-10-24).
             from .control import failed_heading
+            from . import notifications as notes
+            outage = notes.outage_of(self.db, run_id) if run and run.get("status") == "failed" else ""
+            if outage:   # L-3: a provider outage is not the topic's problem: it stays queued, Try again
+                text = (f"❌ <b>{failed_heading(self.db, run_id)}:</b> {html.escape(self.db.run_label(run_id))}\n"
+                        f"<i>Run ID:</i> <code>{html.escape(run_id)}</code>\n\n"
+                        f"<blockquote expandable>{html.escape(short_reason(error, 1200))}</blockquote>\n\n"
+                        f"{html.escape(notes.outage_body(outage, late, kept))}\n\n"
+                        "<i>Reply to this card with a question to ask about this run.</i>")
+                buttons = [[notes.try_again_action(self.db, run_id, late)], [DONE_BUTTON]]
+                from .card_ledger import record as record_card
+                record_card(run_id, "failure", text, buttons, message_id)
+                return self.edit_message_text(message_id, text, buttons=buttons)
             text = (f"❌ <b>{failed_heading(self.db, run_id)}:</b> {html.escape(self.db.run_label(run_id))}\n"
                     f"<i>Run ID:</i> <code>{html.escape(run_id)}</code>\n\n"
                     f"<blockquote expandable>{html.escape(short_reason(error, 1200))}</blockquote>\n\n"
@@ -5263,20 +5313,36 @@ class TelegramApprovalBot:
             self._api("editMessageReplyMarkup", data={"chat_id": self.chat_id, "message_id": mid, "reply_markup":
                                                       json.dumps({"inline_keyboard": self._progress_buttons(run_id)})})
 
-    def _end_progress_panel(self, message_id: int, run_id: str, success: bool, error: str) -> bool:
-        """The clean chat (UI-01c): the progress panel lives exactly as long as its run. It is deleted at the end;
-        a failure becomes the Needs-you item "❌ <heading> · <title>" (Re-render, or Back to the queue when nothing
-        is worth keeping, · Details) and rings once; a cancel becomes an info item. Returns True: the ending was
-        said (so no second failure alert is sent)."""
+    def _progress_step(self, run_id: str) -> int | None:
+        """The step the run's progress record is at (1-5), or None when no record of it is left."""
+        try:
+            record = json.loads(self.db.get_setting("active_progress") or "{}")
+        except (ValueError, TypeError):
+            return None
+        step = record.get("step") if isinstance(record, dict) and record.get("run_id") == run_id else None
+        return int(step) if isinstance(step, (int, float)) and step >= 1 else None
+
+    def _end_progress_panel(self, message_id: int, run_id: str, success: bool, error: str, title: str = "",
+                            step: int | None = None) -> bool:
+        """The clean chat (UI-01c): the progress panel lives as long as its run, then its one-line outcome (design
+        telegram-two-card-2026-10-29 §2 Runs; L-4, U-15: the panel the operator watched vanished without saying why).
+        A success deletes it. A failure becomes the Needs-you item "❌ <heading> · <title>" (Re-render, or Back to the
+        queue when nothing is worth keeping, or 🔁 Try again after a provider outage, · Details) and rings once; a
+        cancel becomes an info item; and the panel is edited, in place (its order kept), into the one line that says
+        where it stopped and which item says more ("❌ <title> stopped at step 1/5: Gemini unavailable · see ① in
+        Notifications"), kept until the next run's panel replaces it. Returns True: the ending was said (so no second
+        failure alert is sent)."""
         from . import notifications as notes
         from .telegram_layout import drop_slot
-        self.delete_message(message_id)
-        drop_slot(self.db, f"progress:{run_id}")
         if success:
+            self.delete_message(message_id)
+            drop_slot(self.db, f"progress:{run_id}")
             return True
         run = self.db.get_run(run_id) or {}
         label = self.db.run_label(run_id)
-        if run.get("status") == "cancelled":
+        cancelled = run.get("status") == "cancelled"
+        outage = notes.outage_of(self.db, run_id) if run.get("status") == "failed" else ""
+        if cancelled:
             notes.post(self.db, notes.INFO, f"cancel:{run_id}", "Render cancelled", emoji="⏹️", subject=label, run=run_id,
                        body="Stopped at a step boundary. Work already made is kept. "   # its topic as committed (QF-194)
                             + html.escape(topic_disposition(self.db, run_id)),
@@ -5288,7 +5354,10 @@ class TelegramApprovalBot:
             late = bool(run) and worth_resuming(OUTPUT_DIR / run_id, run)
             kept = kept_phrase(OUTPUT_DIR / run_id, run) if late else ""
             reason = html.escape(short_reason(error, 1000))
-            if late:
+            if outage:   # L-3: the cause is the provider, the topic stays queued; Try again, never "set aside"
+                body = f"{html.escape(notes.outage_body(outage, late, kept))}\n{reason}"
+                actions = [notes.try_again_action(self.db, run_id, late)]
+            elif late:
                 body = f"Nothing was posted. Re-render continues from where it stopped, keeping {html.escape(kept)}.\n{reason}"
                 actions = [{"text": "Re-render", "callback_data": f"rerender:{self.db.run_key(run_id)}"}]
             else:
@@ -5299,8 +5368,36 @@ class TelegramApprovalBot:
             actions.append({"text": "Details", "callback_data": f"chist:{self.db.run_key(run_id)}"})
             notes.post(self.db, notes.NEEDS, f"fail:{run_id}", failed_heading(self.db, run_id), body, emoji="❌",
                        subject=label, actions=actions, run=run_id, replace=True)
+        self._show_outcome(message_id, run_id, outcome_line(
+            title or label, step, cancelled=cancelled, cause=_outcome_cause(outage, error),
+            mark=notes.item_mark(self.db, f"{'cancel' if cancelled else 'fail'}:{run_id}")))
         self.layout.kick()
         return True
+
+    def _show_outcome(self, message_id: int, run_id: str, line: str) -> None:
+        """The progress panel edited into its outcome line, in place, no keyboard (L-4). Its layout row stays, marked
+        with the line: the reaper leaves it, a re-post copies the line, and the next run's panel replaces it. A panel
+        that cannot be edited (gone) is deleted and its row dropped, as before; its item still says the ending."""
+        from .telegram_layout import SLOT_PREFIX, drop_slot, put_slot
+        name = f"progress:{run_id}"
+        if self.edit_message_text(message_id, line, buttons=[]):
+            card = self.db.get_telegram_card(SLOT_PREFIX + name) or {}
+            payload = {k: v for k, v in (card.get("payload") or {}).items() if k not in ("sent_at", "next")}
+            put_slot(self.db, name, message_id, (card.get("payload") or {}).get("sent_at"), **payload, outcome=line)
+            return
+        self.delete_message(message_id)
+        drop_slot(self.db, name)
+
+    def _replace_outcomes(self, run_id: str) -> None:
+        """The next run's panel replaces the outcome lines of earlier runs (L-4): their messages are deleted and their
+        rows dropped, once the new panel is in the chat."""
+        from .telegram_layout import SLOT_PREFIX, drop_slot
+        for card in self.db.list_telegram_cards(topic_id=0, card_kind="layout"):
+            name = str(card.get("card_id", "")).removeprefix(SLOT_PREFIX)
+            if (name.startswith("progress:") and name != f"progress:{run_id}"
+                    and (card.get("payload") or {}).get("outcome")):
+                self.delete_message(int(card["message_id"]))
+                drop_slot(self.db, name)
 
     def reap_progress_panels(self, now: float | None = None) -> int:
         """The reaper (design §5.6, §7.4; the renderer runs it every 60 s). A progress panel goes when its run is
@@ -5318,6 +5415,8 @@ class TelegramApprovalBot:
             if not name.startswith("progress:"):
                 continue
             run_id = name.partition(":")[2]
+            if (card.get("payload") or {}).get("outcome"):
+                continue   # an ended run's outcome line (L-4): it stays until the next run's panel replaces it
             run = self.db.get_run(run_id) or {}
             status = run.get("status")
             if status == "producing":

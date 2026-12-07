@@ -16,7 +16,8 @@ from typing import Dict, Any, List, Optional, Set, Tuple
 
 from . import gemini
 from .config import GEMINI_MODEL, SECOND_CHECK_ESCALATION_MODEL, SECOND_CHECK_MODELS
-from .llm import LLMError, claude_available, format_sources, research, structured_call, task as llm_task
+from .llm import (IndependentCheckUnavailable, LLMError, claude_available, format_sources, independent_models, research,
+                  structured_call, task as llm_task, writer_models)
 from .models import FactCheckReport
 
 log = logging.getLogger(__name__)
@@ -148,10 +149,17 @@ class ClaimFactChecker:
         (best first), then Gemini (free). Returns (status, confidence, audits, summary) where
         status is "pass", "fail" or "unavailable" (every option failed or none configured).
         """
-        attempts = [(m, lambda m=m: self._check_with_claude(payload, models=[m]))
-                    for m in SECOND_CHECK_MODELS if claude_available()]
+        # never on a model that wrote this draft (L-2): a writer that fell back to Claude is checked by another one
+        claude = independent_models(SECOND_CHECK_MODELS, payload) if claude_available() else []
+        attempts = [(m, lambda m=m: self._check_with_claude(payload, models=[m])) for m in claude]
         if gemini.available():
             attempts.append((f"gemini ({GEMINI_MODEL})", lambda: self._check_with_gemini(payload)))
+        if not attempts and claude_available() and SECOND_CHECK_MODELS:
+            wrote = ", ".join(m for m in writer_models(payload) if m.startswith("claude"))
+            raise IndependentCheckUnavailable(
+                f"The second fact check could not run on a model other than the writer's ({wrote}): every model in "
+                "SECOND_CHECK_MODELS wrote this draft and Gemini is not configured. The run stops rather than let a "
+                "model check its own writing.")
         errors = []
         for name, run in attempts:
             try:
@@ -170,7 +178,8 @@ class ClaimFactChecker:
         """The checks disagree (the first passed, this one didn't): the escalation model re-checks once
         and its verdict stands. If it can't run, the failure stands (fail closed)."""
         model = SECOND_CHECK_ESCALATION_MODEL
-        if not model or model == name or not claude_available():
+        if not model or model == name or not claude_available() or not independent_models([model], payload):
+            # no escalation to a model that wrote this draft (L-2): the dispute stands (fail closed)
             return "fail", confidence, audits, f"[{name}] {msg}"
         log.info("Second check (%s) disputes the first; escalating to %s.", name, model)
         try:

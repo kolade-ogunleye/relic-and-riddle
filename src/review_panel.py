@@ -566,7 +566,7 @@ class ReviewPanel:
             # QF-175: a copy button holds COPY_LIMIT characters, so it is offered only for a caption it holds whole
             # (a 565-character caption copied as 256 and sent back lost its ending and acknowledgement); a longer
             # one is sent whole by Full caption, to copy, edit and send back.
-            whole = len(current) <= COPY_LIMIT
+            whole = len(current.encode("utf-16-le")) // 2 <= COPY_LIMIT   # in UTF-16 units, as Telegram counts (F3)
             head = (f"{self._head(index, total, 'pst')}\n{title}\n\n✏️ <b>Edit the post text</b>\n"
                     "Type the new caption below and send it. It replaces the Reel caption on Instagram and Facebook.\n"
                     + ("" if whole or not current else "📄 Full caption sends the whole text to copy and edit.\n"))

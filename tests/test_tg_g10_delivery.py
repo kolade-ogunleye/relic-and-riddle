@@ -12,7 +12,8 @@ import pytest
 from PIL import Image
 
 from src import config, telegram_bot
-from tests.test_ui01e_review_panel import FakeTelegram, a_review, deliver, make_bot, typed
+from tests.test_ui01e_review_panel import FakeTelegram, a_review, deliver, typed
+from tests.test_ui01e_review_panel import make_bot as ui01e_bot
 from tests.test_ui01e_review_panel import clean_chat as clean_chat
 
 _SUPPORTED = {"b", "strong", "i", "em", "u", "ins", "s", "strike", "del", "a", "code", "pre", "blockquote",
@@ -75,6 +76,13 @@ class Wire:
             shown, _ = telegram_parse(value)
             if units(shown) > limit:
                 raise ValueError(f"{'message' if name == 'text' else 'caption'} is too long")
+        markup = data.get("reply_markup")
+        for row in (json.loads(markup) if isinstance(markup, str) else markup or {}).get("inline_keyboard", []):
+            for button in row:   # review F3: Telegram's button limits
+                if len(str(button.get("callback_data", "")).encode()) > 64:
+                    raise ValueError(f"BUTTON_DATA_INVALID: callback_data over 64 bytes: {button['callback_data']!r}")
+                if units(str((button.get("copy_text") or {}).get("text", ""))) > 256:
+                    raise ValueError("copy_text over 256 UTF-16 units")
 
     def post(self, url, **kwargs):
         method = url.rpartition("/")[2]
@@ -105,12 +113,46 @@ def wired(bot, fake, monkeypatch):
     return wire
 
 
+@pytest.fixture(autouse=True)
+def stopped_bots(monkeypatch):
+    """Every bot a test here makes is stopped before the test's patches are undone (review F2: a bot's layout loop
+    and cleanup pools, left running, deleted the next test's messages and reached the real Bot API): its layout
+    loop halted, then its pools drained. It wraps __init__ itself, after conftest's drained_bots (which needs it
+    first), so both see each bot."""
+    from src.telegram_bot import TelegramApprovalBot
+    made = []
+    real_init = TelegramApprovalBot.__init__
+
+    def tracked(self, *args, **kwargs):
+        real_init(self, *args, **kwargs)
+        made.append(self)
+    monkeypatch.setattr(TelegramApprovalBot, "__init__", tracked)
+    yield made
+    for bot in made:
+        layout = bot.__dict__.get("_layout")
+        if layout is not None:
+            layout.halt()
+        settle(bot)
+        bot.drain()
+
+
+def make_bot(db, monkeypatch):
+    """UI-01e's clean-chat bot, with no renderer loop to outlive the test (review F2)."""
+    bot, fake = ui01e_bot(db, monkeypatch)
+    monkeypatch.setattr(bot.layout, "start", lambda: None)
+    return bot, fake
+
+
 @pytest.fixture
 def plain_bot(db, monkeypatch):
-    """A bot of the earlier chat (no clean chat), its real _api over the wire."""
+    """A bot of the earlier chat (no clean chat), its real _api over the wire. Its layout never starts a loop, a
+    timer or a background delete (as make_bot's): what it sends is sent within the test."""
     monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", False, raising=False)
     from src.telegram_bot import TelegramApprovalBot
     bot = TelegramApprovalBot(db=db, bot_token="123:abc", chat_id="100", approver_ids={"7"})
+    monkeypatch.setattr(bot.layout, "start", lambda: None)
+    monkeypatch.setattr(bot, "_delete_soon", bot.delete_message)
+    bot.layout.timer = lambda *a, **k: type("T", (), {"start": lambda self: None, "daemon": True})()
     fake = FakeTelegram()
     return bot, fake, wired(bot, fake, monkeypatch)
 
@@ -318,20 +360,22 @@ def test_the_summarys_omitted_notes_are_each_in_checks_and_their_count_is_true(d
     bot, fake = make_bot(db, monkeypatch)
     wire = wired(bot, fake, monkeypatch)
     root, payload = a_review(db, tmp_path, monkeypatch, "notes")
+    # The oracle is the payload and the Summary as drawn, never the code under test (review N3). voice_note is left
+    # out: the fixture's voice flag stands in for it.
     keys = ("scene_plan_note", "topic_origin_note", "fact_sheet_note", "hook_signal_note", "payoff_note",
-            "picture_lines_note", "voice_note", "music_note", "motion_note", "graphics_note")
+            "picture_lines_note", "music_note", "motion_note", "graphics_note", "footage_note")
     notes = {k: f"{k.replace('_', ' ')}: " + f"detail of the {k} that the operator has to read " * 3 for k in keys}
     payload.update(notes)
     db.update_run("notes", "pending_approval", script_payload=payload)
     mid = deliver(bot, db, root, payload, "notes")
     summary = telegram_parse(fake.messages[mid]["caption"])[0]
+    total = int(re.search(r"Notes to check · (\d+)", summary)[1])
+    shown = len(re.findall(r"^• ", summary, re.M))
     more = int(re.search(r"…and (\d+) more: Checks lists them all", summary)[1])
-    from src.review_panel import ReviewEvidence
-    run = db.get_run("notes")
-    every = bot.review._notes(bot.review.view(), run["script_payload"], ReviewEvidence.load(db, "notes", run).report)[0]
+    assert more == total - shown and total >= len(notes)  # the count is the notes the Summary left off
     flat = " ".join(summary.split())
-    omitted = [n for n in every if " ".join(n.split()) not in flat]
-    assert more == len(omitted) >= 2
+    omitted = [n for n in notes.values() if " ".join(n.split()) not in flat]
+    assert len(omitted) >= 2
     key = db.run_key("notes")
     rtap(bot, fake, f"rvt:{key}:chk", mid)
     checks = [telegram_parse(fake.messages[mid]["caption"])[0]]
@@ -553,3 +597,50 @@ def test_a_deleted_dashboard_of_the_earlier_chat_is_replaced_once_not_left_dead(
         shown = [d for m, d in wire.delivered[sent:] if m in ("sendMessage", "editMessageText")]
         assert new != old and f"Page {k + 1} of" in telegram_parse(shown[-1]["text"])[0]
         assert [m for m, _ in wire.delivered[sent:] if m == "sendMessage"] == (["sendMessage"] if k == 1 else [])
+
+
+# ------------------------------------------------------------------------------------------------ review round 2
+def test_a_carousel_slide_caption_with_escaped_alt_texts_is_fitted_never_sliced_raw(plain_bot, db, tmp_path):
+    """Review F1: the carousel preview sliced its HTML caption at 1,024 raw characters, losing the Facebook alt text
+    that Telegram would have shown and able to cut inside an entity."""
+    bot, fake, wire = plain_bot
+    from src import control
+    topic = db.list_all_topics()[0]["id"]
+    db.create_run("car", topic)
+    stage = tmp_path / "carousel_draw" / "carousel"
+    stage.mkdir(parents=True)
+    Image.new("RGB", (8, 10), "blue").save(stage / "s1.jpg")
+    ig = ('The "Whispering Gallery" of Gol Gumbaz & its dome, seen from the gallery rail: ' * 6).strip()
+    fb = ('Facebook copy: the dome\'s "echo" & the gallery, in grid order. ' * 5) + "FB ALT ENDS HERE"
+    record = {"run_dir": str(tmp_path), "slides": {"carousel": [{"name": "s1.jpg"}]},
+              "alts": {"carousel": [ig], "carousel_fb": [fb]}}
+    reply = control.carousel_preview_screen(db, f"{db.run_key('car')}:1", lambda run: record, bot.send_photo)
+    assert reply == ""                                     # drawn as a photo
+    method, data = wire.delivered[-1]
+    caption = data["caption"]
+    assert method == "sendPhoto" and len(caption) > 1024 and not wire.refused
+    shown, _ = telegram_parse(caption)
+    assert units(shown) <= 1024 and shown.endswith("FB ALT ENDS HERE")   # both alt texts, whole
+
+
+def test_the_copy_button_is_counted_in_utf16_units(db, tmp_path, monkeypatch):
+    """Review F3: a caption of 256 code points with emoji is over Telegram's 256 UTF-16 units: no copy button for it
+    (the Wire refuses a copy_text over 256 units, as Telegram would), Full caption instead."""
+    bot, fake = make_bot(db, monkeypatch)
+    wire = wired(bot, fake, monkeypatch)
+    root, payload = a_review(db, tmp_path, monkeypatch, "emo")
+    from src.review_panel import ReviewEvidence
+
+    def current(caption):   # the Reel caption the edit face offers, as delivered
+        payload["caption"] = caption
+        db.update_run("emo", "pending_approval", script_payload=payload)
+        mid = deliver(bot, db, root, payload, "emo")
+        posted = ReviewEvidence.load(db, "emo", db.get_run("emo")).posted
+        return mid, (posted.get("copy") or {}).get("reel.caption") or caption
+    _, base = current("A short caption.")
+    mid, text = current("🦊" * (256 - len(base)) + "A short caption.")
+    assert len(text) <= 256 < units(text)                  # fits by code points, not by Telegram's count
+    rtap(bot, fake, f"rve:{db.run_key('emo')}", mid)
+    keyboard = json.loads(fake.messages[mid]["reply_markup"])["inline_keyboard"]
+    assert [b["text"] for row in keyboard for b in row] == ["📄 Full caption", "Cancel"]
+    assert not wire.refused and "Edit the post text" in telegram_parse(fake.messages[mid]["caption"])[0]

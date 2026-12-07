@@ -121,7 +121,7 @@ def step(trail: List[str], callback: str) -> List[str]:
     return (trail + [callback])[-TRAIL_LIMIT:]
 
 
-def typed_callback(command: Optional[str], args: str = "") -> Optional[str]:
+def typed_callback(command: str | None, args: str = "") -> str | None:
     """The callback that draws the screen a typed command drew (its handler name mapped by TYPED_SCREENS, or a
     callback key such as cslots from /posts slots), with its arguments when they fit a button's 64 bytes; None when
     the command draws no screen a ← may replay."""
@@ -186,7 +186,7 @@ def with_nav(rows: Sequence[Sequence[Dict[str, str]]], parent: Optional[str] = H
     skip = {HOME_CB, parent} if parent else {HOME_CB}  # a handler's own "← Parent" is replaced by the standard one
     up = SCREENS.get(parent.partition(":")[0]) if parent and parent != HOME_CB else None
 
-    def same_screen(b: Dict[str, Any]) -> bool:
+    def same_screen(b: dict[str, Any]) -> bool:
         key, _, arg = str(b.get("callback_data") or "").partition(":")
         found = SCREENS.get(key)
         return bool(up and found and found[1] == up[1] and not arg and replayable(f"{key}:")

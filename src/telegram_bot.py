@@ -6152,7 +6152,7 @@ class TelegramApprovalBot:
         )
         return bool(res)
 
-    def _photo_panel_again(self, gone: int, path: Path, caption: str, buttons: list, cache_key: Optional[str]) -> bool:
+    def _photo_panel_again(self, gone: int, path: Path, caption: str, buttons: list, cache_key: str | None) -> bool:
         """D-06: the panel a picture was drawn in is gone ("message to edit not found"): the picture is sent fresh
         and becomes that panel (its screen and ← trail move with it), with no error and nothing else posted."""
         token = _PANEL.set(None)   # a message of its own, never routed back into the gone panel
@@ -6183,8 +6183,9 @@ class TelegramApprovalBot:
                 return False
             panel[3] = True
             if not self.edit_message_media(panel[1], path, caption, navigation_buttons(buttons), cache_key):
-                if panel[1] in self._missing_messages and self._photo_panel_again(panel[1], path, caption,
-                                                                                  navigation_buttons(buttons), cache_key):
+                again = navigation_buttons(buttons)
+                if panel[1] in self._missing_messages and self._photo_panel_again(panel[1], path, caption, again,
+                                                                                  cache_key):
                     return True
                 panel[3] = False   # nothing was drawn: the caller replaces "Working…" with what failed (QF-206)
                 raise RuntimeError("Could not update the media panel")

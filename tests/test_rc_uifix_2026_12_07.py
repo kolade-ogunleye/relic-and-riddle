@@ -7,10 +7,8 @@ import json
 import pytest
 from test_ui01e_review_panel import (
     a_review,
-    answers,
     caption,
     deliver,
-    labels,
     make_bot,
     rows,
     tap,
@@ -396,7 +394,6 @@ def test_d10_cancel_on_edit_text_returns_to_summary_and_takes_the_current_captio
     bot, fake = make_bot(db, monkeypatch)
     root, payload = a_review(db, tmp_path, monkeypatch, "run_edit_cancel")
     mid = deliver(bot, db, root, payload, "run_edit_cancel")
-    key = db.run_key("run_edit_cancel")
     assert caption(fake, mid).startswith(SUMMARY_HEAD)      # Summary: its head names no tab
     edit = next(b["callback_data"] for row in rows(fake, mid) for b in row if "Edit text" in b["text"])
     press(bot, edit, mid, lambda c, a: "", 90)                             # ✏️ Edit text, on Summary

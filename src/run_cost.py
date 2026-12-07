@@ -6,9 +6,9 @@ Per-run context propagation, stage cost accounting and monthly ledger reconcilia
 One run_id (and optional active stage) is bound via contextvars across a run's lifecycle and forwarded into worker
 threads. Usage writers in ``src/db.py`` attach that context automatically, ``STAGE_MAP`` classifies every LLM task
 and media/voice/motion provider into the pipeline stages (``writer``, ``checks``, ``voice``, ``media``,
-``motion``) and the review-time ``preview`` (the carousel preview drawn on a tap), ``summarize_run_cost`` totals a run by stage, ``format_run_cost_line`` renders the short Telegram
-house-style line, and ``reconcile_month`` compares attributed run totals against the full monthly ledger while
-reporting ``NULL`` ``run_id`` rows separately.
+``motion``) and the review-time ``preview`` (the carousel preview drawn on a tap), ``summarize_run_cost`` totals a
+run by stage, ``format_run_cost_line`` renders the short Telegram house-style line, and ``reconcile_month`` compares
+attributed run totals against the full monthly ledger while reporting ``NULL`` ``run_id`` rows separately.
 """
 
 from __future__ import annotations

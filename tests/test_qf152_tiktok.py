@@ -626,3 +626,51 @@ def test_it_posted_after_an_interrupted_upload_records_the_tiktoks_own_caption(r
     rows = [r for r in content_ledger._live_rows(db, "caption") if r["platform"] == "tiktok"]
     assert {r["detail"]["text"] for r in rows} == {content_ledger.normalize_caption(_tiktok_text(db))}
     assert {r["state"] for r in rows} == {"published"}
+
+
+# ------------------------------------------------------------------ round 4 (review round 3 notes)
+@pytest.mark.parametrize("body, said", [
+    (["SELF_ONLY"], "not a record"),
+    ("SELF_ONLY", "not a record"),
+    ({"success": True, "data": {"privacy_level_options": ["SELF_ONLY"], "status": {"error": "token revoked"}}},
+     "token revoked"),
+    ({"success": True, "user": "other", "privacy_level_options": ["SELF_ONLY", "PUBLIC_TO_EVERYONE"]},
+     "for this account"),
+    ({"success": True, "accounts": [{"username": "other", "privacy_level_options": ["SELF_ONLY"]}]},
+     "for this account"),
+])
+def test_round4_the_settings_reader_fails_closed_on_lists_nested_errors_and_another_account(body, said, monkeypatch):
+    monkeypatch.setattr("src.publisher.requests.get",
+                        lambda *a, **k: SimpleNamespace(status_code=200, json=lambda: body))
+    with pytest.raises(publisher.PublishFailed, match=said):
+        UploadPostPublisher(api_key="k", user="u").tiktok_privacy_options()
+
+
+def test_round4_a_list_settings_answer_holds_the_booking_without_a_claim_left_behind(review, monkeypatch, tiktok_on):
+    db, _ = review
+    c, sent, post = _live(db, monkeypatch)
+    monkeypatch.setattr("src.publisher.requests.get",
+                        lambda *a, **k: SimpleNamespace(status_code=200, json=lambda: ["SELF_ONLY"]))
+    c._post_one_due(post, _slot_now())
+    held = _tiktok(db, "pending")                                # never left "posting", never "unknown"
+    assert sent.calls == [] and "could not be read" in held["detail"]["held"]
+    assert not db.list_scheduled_posts(("posting", "unknown"), run_id=RUN)
+    assert not any("Not sure the TikTok posted" in n for n in c.notices)
+
+
+def test_round4_a_dry_run_with_a_changed_privacy_level_says_the_tiktok_was_held(review, monkeypatch, tiktok_on):
+    db, run_dir = review
+    _send_card(db, monkeypatch)
+    monkeypatch.setattr(config, "TIKTOK_PRIVACY_LEVEL", "PUBLIC_TO_EVERYONE")
+    mp = MetaPublisher(db, publishers=[UploadPostPublisher(api_key="k", user="u")])
+    env = mp.build_envelope(RUN, run_dir / "master.mp4", run_dir / "thumbnail_cover.jpg",
+                            run_dir / "thumbnail_cover.jpg", PAYLOAD)
+    res = mp.publish_tiktok(env, "dry-run", dry_run=True)
+    assert res["status"] == "held" and not [p for p in db.list_publications(RUN)
+                                            if p["channel"] == publisher.TIKTOK_CHANNEL]
+    c = _coordinator(db)
+    stamped = []
+    c.telegram_bot = SimpleNamespace(stamp_review_outcome=lambda run_id, text: stamped.append(text))
+    c._stamp_review(RUN, "simulated", {"tiktok": res})
+    assert ("TikTok: held, not simulated: the TikTok privacy level changed since you approved it (the card said "
+            "SELF_ONLY, TIKTOK_PRIVACY_LEVEL is now PUBLIC_TO_EVERYONE)") in stamped[0]

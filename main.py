@@ -6311,6 +6311,8 @@ class PipelineCoordinator:
                     text += " The carousel is drawn only when it takes a carousel slot, so a dry run does not draw it."
                 if (pub.get("tiktok") or {}).get("status") == "failed":
                     text += " TikTok: " + html.escape(str(pub["tiktok"].get("error") or "")[:300])
+                elif (pub.get("tiktok") or {}).get("status") == "held":   # review round 4, F2
+                    text += " TikTok: held, not simulated: " + html.escape(str(pub["tiktok"].get("error") or "")[:300])
             elif status == "published":
                 urls = dict(pub.get("post_urls") or {})
                 for url in ((pub.get("youtube_short") or {}).get("post_urls") or {}).values():

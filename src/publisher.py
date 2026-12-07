@@ -424,15 +424,17 @@ class UploadPostPublisher:
         except requests.RequestException as e:
             raise PublishFailed(f"could not reach Upload-Post: {e}") from e
         body = self._json(response)
-        if response.status_code >= 400 or not isinstance(body, dict) or body.get("success") is False \
-                or body.get("error"):
+        if not isinstance(body, dict):   # a list, a string, an unreadable body (review round 4, F1a)
+            raise PublishFailed(f"Upload-Post's TikTok settings answer is not a record (HTTP {response.status_code})")
+        error = _find_error(body)
+        if response.status_code >= 400 or body.get("success") is False or error:   # an error anywhere (F1b)
             raise PublishFailed(f"Upload-Post did not give the account's TikTok settings (HTTP "
-                                f"{response.status_code}: {body.get('error') or body.get('message') or 'no answer'})")
+                                f"{response.status_code}: {error or body.get('message') or 'no answer'})")
         found, several = _option_lists(body, self.user)
         if len(found) != 1:
             raise PublishFailed("Upload-Post's TikTok settings name several accounts' privacy_level_options and none "
                                 "for this account alone" if several else
-                                "Upload-Post's TikTok settings name no privacy_level_options")
+                                "Upload-Post's TikTok settings name no privacy_level_options for this account")
         levels = [x if isinstance(x, str) else x.get("value") if isinstance(x, dict) else None for x in found[0]]
         levels = [x for x in levels if x in config.TIKTOK_PRIVACY_LEVELS]
         if not levels:
@@ -751,35 +753,47 @@ def _never_sent(error: Exception) -> bool:
 _ACCOUNT_KEYS = ("user", "username", "profile", "profile_username")
 
 
-def _option_lists(body: Any, user: str) -> tuple[list[list[Any]], bool]:
-    """(the distinct privacy_level_options lists in a settings answer, whether it held several different ones; it may
-    nest them). With several, only those inside an entry naming `user` count (an answer listing several accounts)."""
-    found: list[tuple[list[Any], bool]] = []
+def _find_error(value: Any) -> str:
+    """The first non-empty "error" anywhere in a JSON answer (nested under success: true too), or ""."""
+    if isinstance(value, dict):
+        if value.get("error"):
+            return str(value["error"])[:200]
+        value = list(value.values())
+    if isinstance(value, list):
+        for item in value:
+            found = _find_error(item)
+            if found:
+                return found
+    return ""
 
-    def walk(value: Any, ours: bool) -> None:
+
+def _option_lists(body: Any, user: str) -> tuple[list[list[Any]], bool]:
+    """(the distinct privacy_level_options lists in a settings answer that may be ours, whether it held several
+    different ones; it may nest them). A list inside an entry naming another account is never ours (review round 4,
+    F1c); one under an entry naming `user` is; one under no named entry counts only when none names `user`."""
+    found: list[tuple[list[Any], str | None]] = []   # (options, the account its nearest named entry names)
+
+    def walk(value: Any, owner: str | None) -> None:
         if isinstance(value, dict):
             named = [str(value[k]) for k in _ACCOUNT_KEYS if isinstance(value.get(k), str)]
-            mine = ours or user in named
+            here = (user if user in named else named[0]) if named else owner
             if isinstance(value.get("privacy_level_options"), list) and value["privacy_level_options"]:
-                found.append((value["privacy_level_options"], mine))
+                found.append((value["privacy_level_options"], here))
             for k, v in value.items():
                 if k != "privacy_level_options":
-                    walk(v, mine)
+                    walk(v, here)
         elif isinstance(value, list):
             for item in value:
-                walk(item, ours)
-    walk(body, False)
-    distinct = []
-    for options, _ in found:
+                walk(item, owner)
+    walk(body, None)
+    ours = [o for o, who in found if who == user]
+    candidates = ours or [o for o, who in found if who is None]   # another account's list is never a candidate
+    distinct: list[list[Any]] = []
+    for options in candidates:
         if options not in distinct:
             distinct.append(options)
-    if len(distinct) <= 1:
-        return distinct, False
-    mine = []
-    for options, ours in found:
-        if ours and options not in mine:
-            mine.append(options)
-    return mine, True
+    several = len({json.dumps(o, sort_keys=True, default=str) for o, _ in found}) > 1
+    return distinct, several
 
 
 def tiktok_key(run_id: str, booking_id: int | str, text: str) -> str:
@@ -1216,7 +1230,7 @@ class MetaPublisher:
             return [str(x) for x in cached["options"]]
         try:
             options = up.tiktok_privacy_options()
-        except (NotConfigured, PublishFailed) as e:
+        except Exception as e:   # noqa: BLE001 - any failure to read them holds the TikTok, nothing is sent (F1a)
             return f"TikTok's allowed privacy levels could not be read ({e}); it is tried again at the next pass"
         self.db.set_setting(TIKTOK_OPTIONS_KEY, json.dumps({"day": day, "options": options}))
         return options

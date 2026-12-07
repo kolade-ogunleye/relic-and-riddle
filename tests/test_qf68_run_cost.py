@@ -1283,7 +1283,7 @@ def test_carousel_draws_bind_run_id(db, tmp_path, monkeypatch):
         ]
     assert car_rows == [
         {"run_id": "r_car", "item": "carousel_draw_for_review", "stage": "media"},
-        {"run_id": "r_car", "item": "carousel_draw", "stage": "media"},
+        {"run_id": "r_car", "item": "carousel_draw", "stage": "preview"},   # D-08: the review's preview
         {"run_id": "r_car_redraw", "item": "carousel_discard", "stage": "media"},
         {"run_id": "r_car_slot", "item": "carousel_render", "stage": "media"},
     ]

@@ -856,8 +856,21 @@ def tiktok_settle(db, post_id: int, posted: bool) -> tuple[str, list[list[dict[s
         return "Nothing changed: it was settled meanwhile.\n\n" + text, rows
     if posted:
         from .content_ledger import record_published
-        record_published(db, post["run_id"], "reel", ["tiktok"],
-                         caption=(detail.get("result") or {}).get("text"))
+        record_published(db, post["run_id"], "reel", ["tiktok"], caption=_tiktok_text(db, post, detail))
     notifications.close_key(db, f"post-failed:{post['id']}")
     text, rows = posting_episode(db, post["run_id"])
     return ("✅ Recorded: the TikTok posted." if posted else "Recorded: the TikTok did not post.") + "\n\n" + text, rows
+
+
+def _tiktok_text(db, post: dict[str, Any], detail: dict[str, Any]) -> str:
+    """The TikTok's own caption as sent (its upload's result), or, for an upload interrupted before it answered, the
+    TikTok caption made from the run's payload as the card showed it (never the Reel's Instagram caption)."""
+    text = (detail.get("result") or {}).get("text")
+    if text:
+        return text
+    from . import publishable
+    from .publisher import tiktok_fields
+    run = db.get_run(post["run_id"]) or {}
+    meta = publishable.envelope_metadata(run.get("script_payload") or {},
+                                         publishable.topic_for(db, run.get("topic_id") or ""))
+    return tiktok_fields(meta)["caption"]

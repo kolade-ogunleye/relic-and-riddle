@@ -405,10 +405,15 @@ def test_a_privacy_level_the_account_does_not_offer_holds_the_tiktok_naming_the_
     assert ("does not offer the privacy level PUBLIC_TO_EVERYONE (it offers SELF_ONLY, FOLLOWER_OF_CREATOR)"
             in held["detail"]["held"])
     assert sum("TikTok not posted yet" in n and "SELF_ONLY, FOLLOWER_OF_CREATOR" in n for n in c.notices) == 1
-    monkeypatch.setattr(config, "TIKTOK_PRIVACY_LEVEL", "FOLLOWER_OF_CREATOR")   # one the account offers: posts
     c._post_one_due(held, now + timedelta(minutes=1))
-    assert len(sent.calls) == 1 and ("privacy_level", "FOLLOWER_OF_CREATOR") in sent.calls[0]["data"]
-    assert len(settings.calls) == 1                               # read once a day, kept in the settings
+    assert sent.calls == [] and len(settings.calls) == 1          # read once a day, kept in the settings
+    settings.options.append("PUBLIC_TO_EVERYONE")                 # the account offers it now
+    c._post_one_due(_tiktok(db, "pending"), now + timedelta(hours=2))   # the same day: the kept list
+    assert len(settings.calls) == 1
+    db.set_setting(publisher.TIKTOK_OPTIONS_KEY, "")
+    c._post_one_due(_tiktok(db, "pending"), now + timedelta(minutes=2))
+    assert len(sent.calls) == 1 and ("privacy_level", "PUBLIC_TO_EVERYONE") in sent.calls[0]["data"]
+    assert len(settings.calls) == 2
 
 
 def test_a_failed_settings_read_never_posts_and_is_read_again_next_pass(review, monkeypatch, tiktok_on):
@@ -430,8 +435,11 @@ def test_an_unknown_tiktok_is_settled_once_through_the_bot(review, monkeypatch, 
     db, _ = review
     c, sent, post = _live(db, monkeypatch)
 
+    uploads = []
+
     def timeout(*a, **k):
-        raise publisher.requests.Timeout("read timed out")
+        uploads.append(1)
+        raise publisher.requests.ReadTimeout("read timed out")
     monkeypatch.setattr("src.publisher.requests.post", timeout)
     c._post_one_due(post, (SLOT + timedelta(hours=2, minutes=1)).astimezone(UTC))
     unknown = next(p for p in db.list_scheduled_posts(("unknown",), run_id=RUN) if p["kind"] == "tiktok")
@@ -454,7 +462,7 @@ def test_an_unknown_tiktok_is_settled_once_through_the_bot(review, monkeypatch, 
     assert next(p for p in db.list_scheduled_posts(("published",), run_id=RUN) if p["kind"] == "tiktok")
     from src.telegram_ui import NOT_REPLAYABLE, SCREENS
     assert all(k in SCREENS and SCREENS[k][2] == "cposts:" and k in NOT_REPLAYABLE for k in ("ttok", "ttno"))
-    assert sent.calls == []                                       # never re-sent
+    assert sent.calls == [] and len(uploads) == 1                 # sent once, never re-sent (review B2)
 
 
 def test_a_tiktok_caption_over_2200_characters_is_never_posted(review, monkeypatch, tiktok_on):
@@ -468,3 +476,153 @@ def test_a_tiktok_caption_over_2200_characters_is_never_posted(review, monkeypat
     monkeypatch.setattr(publisher, "tiktok_fields", lambda meta: {"caption": long, "first_comment": ""})
     with pytest.raises(ValueError, match="2201 characters; TikTok takes at most 2200"):
         publishable.tiktok_caption(db, RUN, meta)
+
+
+
+# ------------------------------------------------------------------ round 3 (review QF-152, lander rulings)
+def _slot_now():
+    return (SLOT + timedelta(hours=2, minutes=1)).astimezone(UTC)
+
+
+def _tiktok(db, *statuses):
+    return next(p for p in db.list_scheduled_posts(statuses, run_id=RUN) if p["kind"] == "tiktok")
+
+
+def test_the_privacy_level_the_card_recorded_binds_the_upload(review, monkeypatch, tiktok_on):
+    db, _ = review
+    c, sent, post = _live(db, monkeypatch, settings=Settings(options=("SELF_ONLY", "PUBLIC_TO_EVERYONE")))
+    assert publishable.load_record(db, RUN)["tiktok"]["privacy_level"] == "SELF_ONLY"
+    monkeypatch.setattr(config, "TIKTOK_PRIVACY_LEVEL", "PUBLIC_TO_EVERYONE")   # changed after the approval
+    c._post_one_due(post, _slot_now())
+    held = _tiktok(db, "pending")
+    assert sent.calls == []                                       # never posted at either level
+    assert ("privacy level changed since you approved it (the card said SELF_ONLY, TIKTOK_PRIVACY_LEVEL is now "
+            "PUBLIC_TO_EVERYONE): approve again" in held["detail"]["held"])
+    # a booking made now says the card's level, and that it is held
+    db.update_scheduled_post(held["id"], "cancelled", detail={"reason": "the Reel did not post"})
+    line = c._book_tiktok(db.get_run(RUN), SLOT)
+    assert line[0].endswith("(private, only the account sees it; held at its slot: TIKTOK_PRIVACY_LEVEL is now "
+                            "PUBLIC_TO_EVERYONE)")
+    monkeypatch.setattr(config, "TIKTOK_PRIVACY_LEVEL", "SELF_ONLY")             # set back: the card's level posts
+    c._post_one_due(_tiktok(db, "pending"), _slot_now())
+    assert len(sent.calls) == 1 and ("privacy_level", "SELF_ONLY") in sent.calls[0]["data"]
+
+
+@pytest.mark.parametrize("error", [
+    publisher.requests.ReadTimeout("read timed out"),
+    publisher.requests.ConnectionError("('Connection aborted.', RemoteDisconnected('Remote end closed connection'))"),
+    publisher.requests.exceptions.ChunkedEncodingError("Connection broken: IncompleteRead"),
+])
+def test_an_error_after_the_upload_was_sent_is_unknown_sent_once_and_never_rebooked(review, monkeypatch, tiktok_on,
+                                                                                   error):
+    db, _ = review
+    c, _, post = _live(db, monkeypatch)
+    uploads = []
+
+    def post_once(*a, **k):
+        uploads.append(1)
+        raise error
+    monkeypatch.setattr("src.publisher.requests.post", post_once)
+    c._post_one_due(post, _slot_now())
+    assert len(uploads) == 1 and _tiktok(db, "unknown")["id"] == post["id"]
+    assert [p["status"] for p in db.list_publications(RUN) if p["channel"] == publisher.TIKTOK_CHANNEL] == ["unknown"]
+    assert c._book_tiktok(db.get_run(RUN), SLOT) == []           # never booked again under a new key
+
+
+def test_only_a_connection_never_made_is_tried_again_and_an_explicit_rejection_is_failed(review, monkeypatch,
+                                                                                       tiktok_on):
+    db, _ = review
+    c, _, post = _live(db, monkeypatch)
+    uploads = []
+    never = publisher.requests.ConnectionError(
+        "HTTPSConnectionPool: Max retries exceeded (Caused by NewConnectionError('Failed to establish a new "
+        "connection'))")
+
+    def refused(*a, **k):
+        uploads.append(1)
+        raise never
+    monkeypatch.setattr("src.publisher.requests.post", refused)
+    c._post_one_due(post, _slot_now())
+    assert len(uploads) == 2 and _tiktok(db, "failed")["id"] == post["id"]
+    other = db.add_scheduled_post(RUN, "tiktok", (SLOT + timedelta(hours=2)).astimezone(UTC).isoformat(), [])
+    rejections = []
+
+    def rejected(*a, **k):
+        rejections.append(1)
+        return SimpleNamespace(status_code=400, json=lambda: {
+            "success": False, "error": "tiktok_privacy_unavailable", "message": "privacy level not available"})
+    monkeypatch.setattr("src.publisher.requests.post", rejected)
+    c._post_one_due(next(p for p in db.list_scheduled_posts(("pending",), run_id=RUN) if p["id"] == other),
+                    _slot_now())
+    failed = next(p for p in db.list_scheduled_posts(("failed",), run_id=RUN) if p["id"] == other)
+    assert len(rejections) == 1 and "privacy level not available" in failed["detail"]["error"]
+    # an answer that does not say (a gateway page, no success flag) may have posted: unknown, not failed
+    third = db.add_scheduled_post(RUN, "tiktok", (SLOT + timedelta(hours=2)).astimezone(UTC).isoformat(), [])
+    monkeypatch.setattr("src.publisher.requests.post", lambda *a, **k: SimpleNamespace(
+        status_code=200, json=lambda: (_ for _ in ()).throw(ValueError("not json")), text="<html>gateway</html>"))
+    c._post_one_due(next(p for p in db.list_scheduled_posts(("pending",), run_id=RUN) if p["id"] == third),
+                    _slot_now())
+    assert next(p for p in db.list_scheduled_posts(("unknown",), run_id=RUN) if p["id"] == third)
+
+
+def test_a_tiktok_you_cancelled_is_never_booked_again_but_one_cancelled_with_its_reel_is(review, monkeypatch,
+                                                                                       tiktok_on):
+    db, _ = review
+    c, _, posts = _booked_tiktok(db, monkeypatch)
+    c.cancel_post(posts[0]["id"])
+    assert c._book_tiktok(db.get_run(RUN), SLOT) == []           # Book again / Retry Reel: your cancel stands
+    with db._conn() as conn:
+        conn.execute("UPDATE scheduled_posts SET detail_json = ? WHERE id = ?",
+                     (json.dumps({"reason": "the Reel did not post"}), posts[0]["id"]))
+    assert c._book_tiktok(db.get_run(RUN), SLOT)[0].startswith("🎵 TikTok: ")   # rebooked after a Reel retry
+
+
+@pytest.mark.parametrize("body, said", [
+    ({"success": False, "error": "account not connected", "privacy_level_options": ["SELF_ONLY"]}, "did not give"),
+    ({"error": "token expired", "privacy_level_options": ["SELF_ONLY"]}, "did not give"),
+    ({"accounts": [{"user": "other", "privacy_level_options": ["PUBLIC_TO_EVERYONE"]},
+                   {"user": "nobody", "privacy_level_options": ["SELF_ONLY"]}]}, "none for this account"),
+    ({"privacy_level_options": ["self_only", "Only me"]}, "no privacy level TikTok defines"),
+    ({"privacy_level_options": [{"label": "Only me"}, None, ["SELF_ONLY"]]}, "no privacy level TikTok defines"),
+    ({"success": True}, "no privacy_level_options"),
+])
+def test_the_settings_reader_fails_closed_on_an_answer_it_cannot_trust(body, said, monkeypatch):
+    monkeypatch.setattr("src.publisher.requests.get",
+                        lambda *a, **k: SimpleNamespace(status_code=200, json=lambda: body))
+    with pytest.raises(publisher.PublishFailed, match=said):
+        UploadPostPublisher(api_key="k", user="u").tiktok_privacy_options()
+
+
+def test_the_settings_reader_takes_our_accounts_entry_from_a_multi_account_answer(monkeypatch):
+    body = {"success": True, "accounts": [
+        {"user": "other", "privacy_level_options": ["PUBLIC_TO_EVERYONE"]},
+        {"user": "u", "privacy_level_options": ["SELF_ONLY", {"value": "FOLLOWER_OF_CREATOR"}, "bogus"]}]}
+    monkeypatch.setattr("src.publisher.requests.get",
+                        lambda *a, **k: SimpleNamespace(status_code=200, json=lambda: body))
+    assert UploadPostPublisher(api_key="k", user="u").tiktok_privacy_options() == ["SELF_ONLY", "FOLLOWER_OF_CREATOR"]
+
+
+def test_a_tiktok_booking_error_never_costs_the_reel_its_stories(review, monkeypatch, tiktok_on):
+    db, run_dir = review
+    _send_card(db, monkeypatch)
+    (run_dir / "stories").mkdir()
+    Image.new("RGB", (20, 20)).save(run_dir / "stories" / "story_01_hook.jpg")
+    c = _coordinator(db)
+
+    def broken(*a, **k):
+        raise KeyError("topic_id")
+    monkeypatch.setattr(publishable, "envelope_metadata", broken)
+    lines = c._book_followers(RUN, run_dir, SLOT)
+    assert any("Story frames" in x for x in lines) and any(x.startswith("🎵 TikTok: not booked") for x in lines)
+    assert [p["kind"] for p in db.list_scheduled_posts(("pending",), run_id=RUN)] == ["story"]
+    assert sum("TikTok not booked" in n for n in c.notices) == 1
+
+
+def test_it_posted_after_an_interrupted_upload_records_the_tiktoks_own_caption(review, monkeypatch, tiktok_on):
+    db, _ = review
+    c, _, posts = _booked_tiktok(db, monkeypatch)
+    db.update_scheduled_post(posts[0]["id"], "unknown", detail={"error": "the upload was interrupted"})
+    posting_view.tiktok_settle(db, posts[0]["id"], posted=True)
+    rows = [r for r in content_ledger._live_rows(db, "caption") if r["platform"] == "tiktok"]
+    assert {r["detail"]["text"] for r in rows} == {content_ledger.normalize_caption(_tiktok_text(db))}
+    assert {r["state"] for r in rows} == {"published"}

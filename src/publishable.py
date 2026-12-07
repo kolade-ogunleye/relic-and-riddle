@@ -221,6 +221,20 @@ def card_copy(meta: dict[str, Any], youtube: bool = False, tiktok: bool = False)
     return out
 
 
+def tiktok_card_privacy(db: Any, run_id: str) -> str:
+    """The TikTok privacy level the run's approved review card recorded (card_record's "tiktok"), which binds the
+    upload (lander ruling, review QF-152 B1). Raises ReleaseBlocked when the card recorded none."""
+    from .release import ReleaseBlocked
+    try:
+        record = load_record(db, run_id)
+    except ValueError as exc:
+        raise ReleaseBlocked(str(exc)) from exc
+    level = ((record or {}).get("tiktok") or {}).get("privacy_level") if isinstance(record, dict) else None
+    if not isinstance(level, str) or not level:
+        raise ReleaseBlocked("Not posted: the review card you approved recorded no TikTok privacy level.")
+    return level
+
+
 def tiktok_caption(db: Any, run_id: str, meta: dict[str, Any]) -> str:
     """The TikTok cross-post's caption (QF-152), as the run's review card listed it for TikTok word for word, or raises
     ReleaseBlocked: Approve covers only what the card showed, so a card made while TikTok was off (or before it, a

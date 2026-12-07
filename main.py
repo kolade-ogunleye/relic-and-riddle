@@ -4546,7 +4546,7 @@ class PipelineCoordinator:
             plans = {}
         lines += self._book_tiktok(run, reel_slot)   # QF-152: before the carousel, whose hold ends this list
         stories = [str(p) for p in story_frames(run_dir)]  # hook and reveal; never a retired poll frame (QF-80)
-        story_verdict =self._ledger_check(run, "story", plans["story"]) if (stories and "story" in plans) else None
+        story_verdict = self._ledger_check(run, "story", plans["story"]) if (stories and "story" in plans) else None
         if stories and story_verdict is not None and not story_verdict.ok:
             lines.append(f"📱 Stories: not booked ({story_verdict})")
         elif stories:
@@ -4590,14 +4590,28 @@ class PipelineCoordinator:
     def _book_tiktok(self, run: dict[str, Any], reel_slot: datetime) -> list[str]:
         """Books the Reel's TikTok cross-post (QF-152) TIKTOK_OFFSET_MINUTES after `reel_slot` (the Reel's slot, or now
         when the Reel has posted), while TIKTOK_POSTS is on. Only what the approved review card listed for TikTok word
-        for word is booked (publishable.tiktok_caption), and only once per run (a booking open, posting or posted
-        stands); one the content ledger refuses is not booked. Returns the receipt's line, or nothing when off."""
+        for word is booked (publishable.tiktok_caption), and only once per run (a booking open, posting, posted or of
+        unknown outcome stands, and one you cancelled stays cancelled); one the content ledger refuses is not booked.
+        Returns the receipt's line, or nothing when off. Never raises (review S3): an error is logged and said once,
+        and the Reel's own booking, Stories and carousel go on without it."""
         if not getattr(config, "TIKTOK_POSTS", False) or not run.get("master_video_path"):
             return []
+        try:
+            return self._book_tiktok_checked(run, reel_slot)
+        except Exception as e:   # noqa: BLE001 - the TikTok is extra: it never costs the Reel its booking
+            log.exception("The TikTok of %s could not be booked.", run.get("run_id"))
+            _notice(self, f"⚠️ <b>TikTok not booked</b> for {html.escape(self.db.run_label(run['run_id']))}: "
+                          f"{html.escape(_error_words(e))}. The Reel, its Stories and carousel are booked as usual.",
+                    section="needs", key=f"tiktok-not-booked:{run['run_id']}", run=run["run_id"], replace=True)
+            return [f"🎵 TikTok: not booked ({_error_words(e)})"]
+
+    def _book_tiktok_checked(self, run: dict[str, Any], reel_slot: datetime) -> list[str]:
         run_id = run["run_id"]
-        if any(p["kind"] == "tiktok" for p in self.db.list_scheduled_posts(
-                ("pending", "waiting", "blocked", PHOTO_POSTING, "published", "unknown"), run_id=run_id)):
-            return []
+        for p in self.db.list_scheduled_posts(("pending", "waiting", "blocked", PHOTO_POSTING, "published", "unknown",
+                                               "cancelled"), run_id=run_id):
+            if p["kind"] == "tiktok" and (p["status"] != "cancelled" or (p.get("detail") or {}).get("reason")
+                                          == "cancelled by the operator"):
+                return []   # booked, posting, posted, unknown (never sent twice), or withdrawn by you (review S1)
         from src import content_ledger, publishable
         from src.publisher import tiktok_fields
         if publishable.is_documentary(run.get("script_payload") or {}):
@@ -4625,8 +4639,10 @@ class PipelineCoordinator:
         if plan is not None:
             content_ledger.record_booked(self.db, plan, booking)
         from src.telegram_bot import TIKTOK_PRIVACY_WORDS
-        privacy = TIKTOK_PRIVACY_WORDS.get(config.TIKTOK_PRIVACY_LEVEL, config.TIKTOK_PRIVACY_LEVEL)
-        return [f"🎵 TikTok: {post_schedule.fmt(when)} ({privacy})"]
+        level = publishable.tiktok_card_privacy(self.db, run_id)   # the approved card's level binds (review B1)
+        held = ("; held at its slot: TIKTOK_PRIVACY_LEVEL is now " + config.TIKTOK_PRIVACY_LEVEL
+                if level != config.TIKTOK_PRIVACY_LEVEL else "")
+        return [f"🎵 TikTok: {post_schedule.fmt(when)} ({TIKTOK_PRIVACY_WORDS.get(level, level)}{held})"]
 
     def _reel_slot(self, run_id: str, after: datetime, taken: set) -> datetime:
         """The next free Reel slot after `after` that keeps a sensitive topic a clear audience day from another

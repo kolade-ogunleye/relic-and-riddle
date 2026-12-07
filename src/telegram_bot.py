@@ -806,6 +806,21 @@ def _as_changes(caption: str, text: str) -> str:
     return f"with {changes}" if changes else ""
 
 
+TIKTOK_PRIVACY_WORDS = {"SELF_ONLY": "private, only the account sees it",
+                        "MUTUAL_FOLLOW_FRIENDS": "friends only", "FOLLOWER_OF_CREATOR": "followers only",
+                        "PUBLIC_TO_EVERYONE": "public"}
+
+
+def _tiktok_item(tiktok: dict[str, Any], label: Any, text: str) -> str:
+    """The card's TikTok item (QF-152): when it posts, who sees it, its AI label and its caption word for word."""
+    minutes = int(tiktok.get("offset_minutes") or 0)
+    after = f"{minutes // 60} h" if minutes and minutes % 60 == 0 else f"{minutes} min"
+    privacy = str(tiktok.get("privacy_level") or "")
+    ai = "on" if not isinstance(label, dict) or label.get("on", True) else "off"
+    who, caption = html.escape(TIKTOK_PRIVACY_WORDS.get(privacy, privacy)), _one_line(text)
+    return f"TikTok, {after} after the Reel once it has posted ({who}; AI label {ai}), caption word for word: {caption}"
+
+
 def _also_posted(posted: dict[str, Any], copy: dict[str, str]) -> list[str]:
     """Every other string Approve posts, word for word, as card list items (QF-43): the Facebook Reel title, the
     YouTube Short's title, description and tags (a documentary: its YouTube title, description and tags), the
@@ -855,6 +870,9 @@ def _also_posted(posted: dict[str, Any], copy: dict[str, str]) -> list[str]:
         items.append(f"Facebook Reel text, word for word: {_one_line(fb)}")
     if description and description != caption and posted.get("shorts"):
         items.append(f"YouTube Short description, word for word: {_one_line(description)}")
+    tiktok = posted.get("tiktok")
+    if isinstance(tiktok, dict) and copy.get("tiktok.caption"):   # QF-152: the cross-post Approve books, word for word
+        items.append(_tiktok_item(tiktok, posted.get("ai_label"), copy["tiktok.caption"]))
     if posted.get("carousel_held"):   # QF-65c: its plan cannot make a deck; Approve books it held, never posted
         items.append("Carousel (Instagram and Facebook), its caption and slides: not posted, held when you approve: "
                      + e(str(posted["carousel_held"])))

@@ -1,0 +1,361 @@
+"""QF-152 v1: the approved Reel cross-posted to TikTok with its own caption and the AI label.
+
+The settings (off by default, a private SELF_ONLY privacy level, the Reel's slot + 2 h, each validated), the review card
+listing the TikTok caption word for word (so the Reel's Approve covers it, and only it), the bait and duplicate checks
+on it, the booking at the Reel's slot + offset (moved with the Reel, cancelled with it, cancellable alone, replay-safe,
+never posted when the Reel did not post), the Upload-Post request (TikTok's fields, is_aigc from the Reel's own AI-label
+assessment, an idempotency key per run, booking and text), the dry run (recorded, nothing sent), the vendor's limits,
+the receipts and the content ledger. Every request is stubbed; nothing reaches a network.
+"""
+import html
+import json
+import re
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from PIL import Image
+
+import main
+from src import ai_label, config, content_ledger, control, post_schedule, posting_view, publishable, publisher
+from src.db import PipelineDatabase
+from src.publisher import MetaPublisher, UploadPostPublisher
+from src.telegram_bot import TelegramApprovalBot
+from src.telegram_state import initialize, put, review_fingerprint
+
+TOPIC = {"id": "stone_city", "title": "The Stone City", "sub_theme": "Lost Cities", "hook": "h",
+         "location": {"name": "Stone City", "city": "Rockford", "country": "Narnia"},
+         "hashtags": ["#StoneCity", "#AncientMysteries", "#Archaeology"]}
+CAPTION = ("A city carved into one hill 🏛️\nIts builders left no name, and no one knows why they left.\n\n"
+           "Would you go down into the lowest level?\n#StoneCity #Archaeology")
+PAYLOAD = {"topic_id": "stone_city", "title": "The City Inside the Hill", "caption": CAPTION,
+           "first_comment": "Which level would you explore first?", "hashtags": ["#StoneCity", "#Archaeology"]}
+RUN = "run_stone"
+SLOT = datetime(2026, 12, 8, 12, 0, tzinfo=post_schedule.tz())   # the Reel's slot (a Tuesday, 12:00 audience time)
+
+
+@pytest.fixture
+def tiktok_on(monkeypatch):
+    monkeypatch.setattr(config, "TIKTOK_POSTS", True)
+    monkeypatch.setattr(config, "TIKTOK_PRIVACY_LEVEL", "SELF_ONLY")
+    monkeypatch.setattr(config, "TIKTOK_OFFSET_MINUTES", 120)
+    monkeypatch.setattr(config, "YOUTUBE_SHORTS", True)
+
+
+@pytest.fixture
+def review(tmp_path):
+    bank = tmp_path / "topic_bank.json"
+    bank.write_text(json.dumps({"topics": [TOPIC]}), encoding="utf-8")
+    db = PipelineDatabase(db_path=tmp_path / "test.db", topic_bank_file=bank)
+    initialize(db)
+    run_dir = tmp_path / RUN
+    run_dir.mkdir()
+    (run_dir / "master.mp4").write_bytes(b"offline review video")
+    Image.new("RGB", (20, 20)).save(run_dir / "thumbnail_cover.jpg")
+    db.create_run(RUN, "stone_city")
+    db.update_run(RUN, "pending_approval", script_payload=PAYLOAD, master_video_path=run_dir / "master.mp4",
+                  thumbnail_cover_path=run_dir / "thumbnail_cover.jpg",
+                  thumbnail_grid_path=run_dir / "thumbnail_cover.jpg")
+    db.record_approval(RUN, "stone_city", None)
+    put(db, "review-media", RUN, review_fingerprint(db, RUN))
+    return db, run_dir
+
+
+def _send_card(db, monkeypatch):
+    """The review card as the bot sends it (its record is what Approve may post); returns its text."""
+    bot = TelegramApprovalBot(db=db, bot_token="123:offline", chat_id="555", approver_ids={"555"})
+    calls = []
+    monkeypatch.setattr(bot, "_api",
+                        lambda method, **kw: calls.append((method, kw.get("data", {}))) or {"message_id": 300})
+    bot.send_review_card(RUN, PAYLOAD)
+    return "\n".join(d.get("text", "") for m, d in calls if m == "sendMessage")
+
+
+def _tiktok_text(db):
+    meta = publishable.envelope_metadata(PAYLOAD, TOPIC)
+    return publisher.tiktok_fields(meta)["caption"]
+
+
+class Sent:
+    """requests.post stand-in for Upload-Post: records each request, answers published with a TikTok link."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, url, headers=None, data=None, files=None, timeout=None, **kw):
+        self.calls.append({"url": url, "headers": headers, "data": list(data or []), "files": files})
+        return SimpleNamespace(status_code=200, json=lambda: {"success": True, "results": {
+            "tiktok": {"success": True, "url": "https://tiktok.example/@acct/video/1"}}})
+
+
+def _coordinator(db, sent=None):
+    c = main.PipelineCoordinator.__new__(main.PipelineCoordinator)
+    c.db, c.schedule_posts, c.only_promoted = db, True, False
+    c.notices = []
+    c._alert = lambda text, **k: c.notices.append(text)
+    c.publisher = MetaPublisher(db, publishers=[UploadPostPublisher(api_key="k", user="u")])
+    return c
+
+
+def _published_reel(db):
+    """The Reel posted at its slot (the run published, its booking published)."""
+    db.update_run(RUN, "published")
+    return db.add_scheduled_post(RUN, "reel", SLOT.astimezone(UTC).isoformat(), [], status="published")
+
+
+def _booked_tiktok(db, monkeypatch, c=None):
+    _send_card(db, monkeypatch)
+    c = c or _coordinator(db)
+    lines = c._book_tiktok(db.get_run(RUN), SLOT)
+    posts = [p for p in db.list_scheduled_posts(("pending",), run_id=RUN) if p["kind"] == "tiktok"]
+    return c, lines, posts
+
+
+# ------------------------------------------------------------------ settings
+def test_settings_are_off_and_private_by_default_and_refuse_bad_values():
+    assert config.tiktok_settings() == (False, "SELF_ONLY", 120)
+    assert config.tiktok_settings(None, None, None, ["12:00", "19:00"]) == (False, "SELF_ONLY", 120)
+    assert config.tiktok_settings("true", "public_to_everyone", "240") == (True, "PUBLIC_TO_EVERYONE", 240)
+    for args, said in ((("false", "PUBLIC", "120"), "TIKTOK_PRIVACY_LEVEL"),
+                       (("false", "SELF_ONLY", "0"), "whole number"),
+                       (("false", "SELF_ONLY", "1.5"), "whole number"),
+                       (("false", "SELF_ONLY", "300"), "next day"),          # 19:00 + 5 h is midnight
+                       (("false", "SELF_ONLY", "120", ["12:00", "22:30"]), "next day")):
+        with pytest.raises(ValueError, match=said):
+            config.tiktok_settings(*args)
+    source = Path(config.__file__).read_text(encoding="utf-8")   # read where every setting is read
+    for name in ("TIKTOK_POSTS", "TIKTOK_PRIVACY_LEVEL", "TIKTOK_OFFSET_MINUTES"):
+        assert f'os.getenv("{name}"' in source
+
+
+def test_the_tiktok_slot_is_the_reels_plus_the_offset_on_the_reels_day(tiktok_on):
+    assert post_schedule.tiktok_time(SLOT) == SLOT + timedelta(hours=2)
+    late = datetime(2026, 12, 9, 19, 0, tzinfo=post_schedule.tz())
+    assert post_schedule.follower_time("tiktok", late).date() == late.date()
+    assert post_schedule.follower_time("story", late) == post_schedule.story_time(late)
+
+
+# ------------------------------------------------------------------ the review card
+def test_the_card_lists_the_tiktok_caption_word_for_word_only_while_tiktok_posts(review, monkeypatch, tiktok_on):
+    db, _ = review
+    text = _send_card(db, monkeypatch)
+    tiktok = _tiktok_text(db)
+    record = publishable.load_record(db, RUN)
+    assert record["copy"]["tiktok.caption"] == tiktok and record["tiktok"]["privacy_level"] == "SELF_ONLY"
+    # its own text (the question first), different from every other platform's
+    assert tiktok.startswith("Would you go down into the lowest level?")
+    assert tiktok not in (record["copy"]["reel.caption"], record["copy"]["reel.facebook_caption"],
+                          record["copy"]["short.description"])
+    one_line = html.escape(tiktok).replace("\n", " ⏎ ")
+    assert f"caption word for word: {one_line}" in text
+    assert re.search(r"TikTok, 2 h after the Reel once it has posted \(private, only the account sees it; AI label "
+                     r"(on|off)\)", text)
+    monkeypatch.setattr(config, "TIKTOK_POSTS", False)
+    text = _send_card(db, monkeypatch)
+    assert "tiktok.caption" not in publishable.load_record(db, RUN)["copy"] and "TikTok" not in text
+
+
+def test_bait_and_a_duplicate_tiktok_caption_hold_the_post_only_while_tiktok_posts(tiktok_on, monkeypatch):
+    meta = publishable.envelope_metadata(PAYLOAD, TOPIC)
+    copy = publishable.card_copy(meta, tiktok=True)
+    assert publishable.post_problems(copy) == []
+    baited = dict(copy, **{"tiktok.caption": copy["tiktok.caption"] + "\nFollow us for more lost cities!"})
+    held = publishable.post_problems(baited)
+    assert len(held) == 1 and "tiktok.caption still has engagement bait" in held[0]
+    same = dict(copy, **{"tiktok.caption": copy["reel.caption"]})
+    assert any("Instagram and TikTok would receive the same Reel caption" in h for h in publishable.post_problems(same))
+    monkeypatch.setattr(config, "TIKTOK_POSTS", False)        # not posted: not compared
+    assert publishable.post_problems(baited) == publishable.post_problems(same) == []
+
+
+def test_a_card_made_while_tiktok_was_off_covers_no_tiktok(review, monkeypatch, tiktok_on):
+    db, _ = review
+    monkeypatch.setattr(config, "TIKTOK_POSTS", False)
+    _send_card(db, monkeypatch)
+    monkeypatch.setattr(config, "TIKTOK_POSTS", True)
+    lines = _coordinator(db)._book_tiktok(db.get_run(RUN), SLOT)
+    assert lines and "not booked" in lines[0] and "did not list the TikTok caption" in lines[0]
+    assert not [p for p in db.list_scheduled_posts(("pending",), run_id=RUN) if p["kind"] == "tiktok"]
+
+
+# ------------------------------------------------------------------ booking, moving, cancelling
+def test_approve_books_the_tiktok_two_hours_after_the_reel_once_with_its_ledger_rows(review, monkeypatch, tiktok_on):
+    db, _ = review
+    c, lines, posts = _booked_tiktok(db, monkeypatch)
+    assert len(posts) == 1 and lines == [f"🎵 TikTok: {post_schedule.fmt(SLOT + timedelta(hours=2))} "
+                                         "(private, only the account sees it)"]
+    assert datetime.fromisoformat(posts[0]["due_at"]) == SLOT + timedelta(hours=2)
+    rows = [r for r in content_ledger._live_rows(db, "caption") if r["platform"] == "tiktok"]
+    assert len(rows) == 1 and rows[0]["state"] == "booked" and rows[0]["booking_id"] == posts[0]["id"]
+    assert rows[0]["detail"]["text"] == content_ledger.normalize_caption(_tiktok_text(db))
+    assert c._book_tiktok(db.get_run(RUN), SLOT) == []        # booked once: a rebook or retry never adds another
+    assert len([p for p in db.list_scheduled_posts(("pending",), run_id=RUN) if p["kind"] == "tiktok"]) == 1
+    monkeypatch.setattr(config, "TIKTOK_POSTS", False)
+    db.update_scheduled_post(posts[0]["id"], "cancelled")
+    assert c._book_tiktok(db.get_run(RUN), SLOT) == []        # off: nothing booked, nothing said
+
+
+def test_the_tiktok_moves_with_its_reel_and_is_cancelled_with_it(review, monkeypatch, tiktok_on):
+    db, _ = review
+    c, _, posts = _booked_tiktok(db, monkeypatch)
+    db.update_run(RUN, "scheduled")
+    reel = db.add_scheduled_post(RUN, "reel", SLOT.astimezone(UTC).isoformat(), [])
+    monkeypatch.setattr(c, "_reel_slot", lambda run_id, after, taken: SLOT + timedelta(days=1, hours=7))
+    c.move_post(reel)
+    moved = next(p for p in db.list_scheduled_posts(("pending",), run_id=RUN) if p["kind"] == "tiktok")
+    assert datetime.fromisoformat(moved["due_at"]) == SLOT + timedelta(days=1, hours=9)
+    text, _ = posting_view.confirm_cancel(db, reel)
+    assert "Its Reel, Stories, carousel and TikTok bookings are all cancelled" in text
+    c.topic_engine = SimpleNamespace(record_status=lambda *a, **k: None)
+    c.cancel_post(reel)
+    assert db.list_scheduled_posts(("cancelled",), run_id=RUN)[-1]["kind"] in ("reel", "tiktok")
+    assert {p["kind"] for p in db.list_scheduled_posts(("cancelled",), run_id=RUN)} == {"reel", "tiktok"}
+
+
+def test_the_tiktok_is_cancelled_alone_from_the_episode_page_once(review, monkeypatch, tiktok_on):
+    db, _ = review
+    c, _, posts = _booked_tiktok(db, monkeypatch)
+    _published_reel(db)
+    text, buttons = posting_view.posting_episode(db, RUN)
+    assert "🎵 <b>TikTok</b> · booked" in text
+    cancel = [b for row in buttons for b in row if b["text"] == "⏹ Cancel TikTok"]
+    assert cancel and cancel[0]["callback_data"] == f"cancelask:{posts[0]['id']}"
+    assert all(len(b["callback_data"].encode()) <= 64 for row in buttons for b in row)
+    ask, _ = posting_view.confirm_cancel(db, posts[0]["id"])
+    assert "Only this TikTok booking is cancelled." in ask
+    assert c.cancel_post(posts[0]["id"]).startswith("⏹ TikTok cross-post booking cancelled")
+    assert c.cancel_post(posts[0]["id"]) == "⏹ That booking is no longer pending."   # a replayed tap does nothing
+    assert not [r for r in content_ledger._live_rows(db, "caption") if r["platform"] == "tiktok"]   # its rows freed
+
+
+def test_a_reel_that_did_not_post_never_posts_its_tiktok(review, monkeypatch, tiktok_on):
+    db, _ = review
+    sent = Sent()
+    monkeypatch.setattr("src.publisher.requests.post", sent)
+    c, _, posts = _booked_tiktok(db, monkeypatch)
+    db.update_run(RUN, "failed")                                   # the Reel's slot failed
+    c._post_one_due(posts[0], (SLOT + timedelta(hours=2, minutes=1)).astimezone(UTC))
+    assert sent.calls == [] and db.list_scheduled_posts(("cancelled",), run_id=RUN)[0]["detail"] == {
+        "reason": "the Reel did not post"}
+    # and the Reel's own failure at its slot cancels it with the Stories and carousel
+    db.update_run(RUN, "scheduled")
+    tiktok = db.add_scheduled_post(RUN, "tiktok", (SLOT + timedelta(hours=2)).astimezone(UTC).isoformat(), [])
+    reel = db.add_scheduled_post(RUN, "reel", SLOT.astimezone(UTC).isoformat(), [])
+    monkeypatch.setattr(c, "_publish_booking", lambda *a, **k: {"status": "failed", "publish_result": {"error": "x"}})
+    c._post_one_due(next(p for p in db.list_scheduled_posts(("pending",), run_id=RUN) if p["id"] == reel),
+                    (SLOT + timedelta(minutes=1)).astimezone(UTC))
+    assert next(p for p in db.list_scheduled_posts(("cancelled",), run_id=RUN) if p["id"] == tiktok)
+    assert sent.calls == []
+
+
+# ------------------------------------------------------------------ posting
+def _live(db, monkeypatch, label_on=True):
+    sent = Sent()
+    monkeypatch.setattr("src.publisher.requests.post", sent)
+    monkeypatch.setattr(ai_label, "assess_video", lambda master, payload, cover=None: {
+        "on": label_on, "reasons": ["an illustration"] if label_on else [], "ai": [], "unknown": []})
+    c, _, posts = _booked_tiktok(db, monkeypatch)
+    _published_reel(db)
+    return c, sent, posts[0]
+
+
+@pytest.mark.parametrize("label_on", [True, False])
+def test_the_tiktok_goes_to_upload_post_once_with_tiktoks_fields_and_the_reels_ai_label(review, monkeypatch,
+                                                                                       tiktok_on, label_on):
+    db, run_dir = review
+    c, sent, post = _live(db, monkeypatch, label_on)
+    c._post_one_due(post, (SLOT + timedelta(hours=2, minutes=1)).astimezone(UTC))
+    assert len(sent.calls) == 1
+    call = sent.calls[0]
+    text = _tiktok_text(db)
+    key = publisher.tiktok_key(RUN, post["id"], text)
+    assert call["url"].endswith("/upload") and call["headers"]["Idempotency-Key"] == key
+    assert call["data"] == [("user", "u"), ("platform[]", "tiktok"), ("title", text), ("privacy_level", "SELF_ONLY"),
+                            ("post_mode", "DIRECT_POST"), ("is_aigc", "true" if label_on else "false"),
+                            ("async_upload", "true"), ("request_id", key)]
+    assert call["files"]["video"][0] == "master.mp4"
+    assert key == f"{RUN}-tiktok-b{post['id']}-" + __import__("hashlib").sha256(text.encode()).hexdigest()[:8]
+    booking = next(p for p in db.list_scheduled_posts(("published",), run_id=RUN) if p["kind"] == "tiktok")
+    assert booking["id"] == post["id"]
+    pub = [p for p in db.list_publications(RUN) if p["channel"] == publisher.TIKTOK_CHANNEL]
+    assert [p["status"] for p in pub] == ["published"]
+    assert json.loads(pub[0]["response_payload_json"])["is_aigc"] is label_on
+    assert any(n.startswith("✅ TikTok posted for") and "tiktok.example" in n for n in c.notices)
+    # the receipt's link is the TikTok's own, on the episode page; never the Reel's
+    assert "tiktok.example" in control._post_links(db, RUN, "tiktok")
+    assert "tiktok.example" not in control._post_links(db, RUN, "reel")
+    assert "🎵 <b>TikTok</b> · posted" in posting_view.posting_episode(db, RUN)[0]
+    rows = [r for r in content_ledger._live_rows(db, "caption") if r["platform"] == "tiktok"]
+    assert [r["state"] for r in rows] == ["published"]
+    c._post_one_due(booking, (SLOT + timedelta(hours=2, minutes=2)).astimezone(UTC))
+    assert len(sent.calls) == 1                                   # a settled booking is never sent again
+
+
+def test_a_dry_run_records_the_tiktok_request_and_sends_nothing(review, monkeypatch, tiktok_on):
+    db, run_dir = review
+    _send_card(db, monkeypatch)
+    monkeypatch.setattr("src.publisher.requests.post", lambda *a, **k: 1 / 0)
+    mp = MetaPublisher(db, publishers=[UploadPostPublisher(api_key="k", user="u")])
+    video = run_dir / "master.mp4"
+    env = mp.build_envelope(RUN, video, run_dir / "thumbnail_cover.jpg", run_dir / "thumbnail_cover.jpg", PAYLOAD)
+    res = mp.publish_tiktok(env, "dry-run", dry_run=True)
+    assert res["status"] == "simulated"
+    pub = [p for p in db.list_publications(RUN) if p["channel"] == publisher.TIKTOK_CHANNEL]
+    envelope = json.loads(pub[0]["response_payload_json"])["envelope"]
+    assert pub[0]["status"] == "simulated" and envelope["text"] == _tiktok_text(db)
+    assert ["privacy_level", "SELF_ONLY"] in envelope["fields"] and ["platform[]", "tiktok"] in envelope["fields"]
+    assert ["is_aigc", "true" if env["ai_label"]["on"] else "false"] in envelope["fields"]
+    assert not [r for r in content_ledger._live_rows(db, "caption") if r["platform"] == "tiktok"]   # dry: no rows
+
+
+def test_a_caption_the_card_did_not_show_is_never_posted(review, monkeypatch, tiktok_on):
+    db, _ = review
+    c, sent, post = _live(db, monkeypatch)
+    record = publishable.load_record(db, RUN)
+    record["copy"]["tiktok.caption"] = "Another text."
+    publishable.save_record(db, RUN, record)
+    c._post_one_due(post, (SLOT + timedelta(hours=2, minutes=1)).astimezone(UTC))
+    failed = next(p for p in db.list_scheduled_posts(("failed",), run_id=RUN) if p["kind"] == "tiktok")
+    assert sent.calls == [] and "not what the review card showed" in failed["detail"]["error"]
+    assert any("TikTok not posted" in n for n in c.notices)
+
+
+def test_tiktok_posts_turned_off_or_a_missed_slot_never_post(review, monkeypatch, tiktok_on):
+    db, _ = review
+    c, sent, post = _live(db, monkeypatch)
+    c._post_one_due(post, (SLOT + timedelta(hours=6)).astimezone(UTC))        # 4 h late: the daemon was off
+    assert next(p for p in db.list_scheduled_posts(("expired",), run_id=RUN))["id"] == post["id"]
+    other = db.add_scheduled_post(RUN, "tiktok", (SLOT + timedelta(hours=2)).astimezone(UTC).isoformat(), [])
+    monkeypatch.setattr(config, "TIKTOK_POSTS", False)
+    c._post_one_due(next(p for p in db.list_scheduled_posts(("pending",), run_id=RUN) if p["id"] == other),
+                    (SLOT + timedelta(hours=2, minutes=1)).astimezone(UTC))
+    assert next(p for p in db.list_scheduled_posts(("cancelled",), run_id=RUN))["detail"]["reason"] == (
+        "TikTok posts were turned off (TIKTOK_POSTS)")
+    assert sent.calls == []
+
+
+def test_the_vendors_daily_and_per_minute_limits_hold_the_tiktok_booked(review, monkeypatch, tiktok_on):
+    db, _ = review
+    c, sent, post = _live(db, monkeypatch)
+    now = (SLOT + timedelta(hours=2, minutes=1)).astimezone(UTC)
+    with db._conn() as conn:
+        for n in range(publisher.TIKTOK_DAY_LIMIT):   # fifteen in the last 24 hours, one of them unknown
+            conn.execute("INSERT INTO publications (topic_id, run_id, channel, status, response_payload_json, "
+                         "created_at) VALUES ('stone_city', 'other', ?, ?, '{}', ?)",
+                         (publisher.TIKTOK_CHANNEL, "unknown" if n == 0 else "published",
+                          (now - timedelta(hours=1 + n)).isoformat()))
+    c._post_one_due(post, now)
+    held = next(p for p in db.list_scheduled_posts(("pending",), run_id=RUN) if p["kind"] == "tiktok")
+    assert sent.calls == [] and "at most 15 posts a day" in held["detail"]["held"]
+    assert sum("TikTok not posted yet" in n for n in c.notices) == 1
+    c._post_one_due(held, now + timedelta(minutes=1))
+    assert sum("TikTok not posted yet" in n for n in c.notices) == 1   # said once
+    with db._conn() as conn:
+        conn.execute("DELETE FROM publications WHERE run_id = 'other'")
+        for n in range(publisher.TIKTOK_MINUTE_LIMIT):
+            conn.execute("INSERT INTO publications (topic_id, run_id, channel, status, response_payload_json, "
+                         "created_at) VALUES ('stone_city', 'other', ?, 'published', '{}', ?)",
+                         (publisher.TIKTOK_CHANNEL, (now - timedelta(seconds=10 + n)).isoformat()))
+    assert "6 posts a minute" in c.publisher.tiktok_room(now)
+    assert c.publisher.tiktok_room(now + timedelta(minutes=2)) == ""

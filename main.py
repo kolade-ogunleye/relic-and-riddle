@@ -85,14 +85,15 @@ MAX_FACT_REVISIONS = 2  # rewrites of a Claude script that failed fact-checking,
 
 
 MISSED_SLOT_GRACE = timedelta(hours=3)
-# A Reel's own Stories and carousel, cancelled with it when it does not post. A Facebook text post booked from the run's
-# facts (QF-151) is a post of its own and stands.
-REEL_FOLLOWERS = ("story", "carousel")
+# A Reel's own Stories, carousel and TikTok cross-post (QF-152), cancelled with it when it does not post. A Facebook
+# text post booked from the run's facts (QF-151) is a post of its own and stands.
+REEL_FOLLOWERS = ("story", "carousel", "tiktok")
 SCHEDULED_POSTING_LOCK = "scheduled-posting"  # one post_due pass at a time across processes
 PHOTO_POSTING = "posting"   # a Stories or carousel booking whose upload has begun (db.POSTING_BOOKING, QF-69b)
 PHOTO_CLAIM_LOCK = "photo-booking:"   # + the booking id: held from a Stories/carousel claim to its outcome (QF-69b)
 # NOT_CANCELLED_PHOTOS' {name}, the recovery notice's
-PHOTO_UPLOAD_NAME = {"story": "Stories", "carousel": "carousel", "fb_text": "Facebook text post"}
+PHOTO_UPLOAD_NAME = {"story": "Stories", "carousel": "carousel", "fb_text": "Facebook text post",
+                     "tiktok": "TikTok cross-post"}
 RETRY_BUSY = "🔁 Not retried: that booking is being posted now. Posting shows what happened."
 # The booking the current publish_run makes (PipelineCoordinator._publish_booking), checked under its upload lock
 _POSTING_BOOKING: contextvars.ContextVar[int | None] = contextvars.ContextVar("posting_booking", default=None)
@@ -2157,9 +2158,9 @@ class PipelineCoordinator:
         if res.get("status") != "published":
             return f"⚡ Publishing ended with status '{html.escape(str(res.get('status')))}'; see the receipt above."
         for story in self.db.list_scheduled_posts(("pending",), run_id=run_id):
-            if story["kind"] == "story":
-                _write_booking(self.db, story["id"], "pending",
-                                              due_at=post_schedule.story_time(now).astimezone(timezone.utc).isoformat(), expect=story.get("status"))
+            if story["kind"] in post_schedule.TIMED_FOLLOWERS:   # its Stories and TikTok, timed from now
+                _write_booking(self.db, story["id"], "pending", expect=story.get("status"),
+                               due_at=post_schedule.follower_time(story["kind"], now).astimezone(UTC).isoformat())
         # Its carousel's slot counts from now, when the Reel really posted (post_schedule.carousel_reel): the
         # booking's confirmation named one counted from the Reel's slot (operator, 2026-11-03)
         carousels = [p for p in self.db.list_scheduled_posts(("waiting",), run_id=run_id) if p["kind"] == "carousel"]
@@ -2275,9 +2276,9 @@ class PipelineCoordinator:
                                              expect=post.get("status")):   # QF-69: changed since it was read
             return "⏭ That Reel booking is no longer pending."
         for story in self.db.list_scheduled_posts(("pending",), run_id=post["run_id"]):
-            if story["kind"] == "story":
+            if story["kind"] in post_schedule.TIMED_FOLLOWERS:   # its Stories and TikTok move with it
                 _write_booking(self.db, story["id"], "pending", expect=story.get("status"),
-                                              due_at=post_schedule.story_time(slot).astimezone(timezone.utc).isoformat())
+                               due_at=post_schedule.follower_time(story["kind"], slot).astimezone(UTC).isoformat())
         return f"⏭ {html.escape(self.db.run_label(post['run_id']))} moved to {html.escape(post_schedule.fmt(slot))}."
 
     def retry_post(self, post_id: int) -> str:
@@ -2390,8 +2391,9 @@ class PipelineCoordinator:
             name = PHOTO_UPLOAD_NAME.get(post["kind"], post["kind"])
             log.warning("Booking %s (%s, %s) was left posting by an upload that ended without an answer; "
                         "outcome unknown.", post["id"], post["kind"], post["run_id"])
+            where = "TikTok" if post["kind"] == "tiktok" else "Facebook and Instagram"
             _notice(self, f"⚠️ <b>Not sure the {name} posted</b> for {html.escape(self.db.run_label(post['run_id']))} "
-                          f"({error}). Not retried, to avoid a duplicate post. Check Facebook and Instagram.", section="needs",
+                          f"({error}). Not retried, to avoid a duplicate post. Check {where}.", section="needs",
                     key=f"post-failed:{post['id']}", actions=self._episode_action(post["run_id"]))
 
     def _reel_failed_platforms(self, run_id: str) -> Tuple[List[str], int]:
@@ -4542,8 +4544,9 @@ class PipelineCoordinator:
         except Exception as e:   # noqa: BLE001
             self._ledger_error(run_id, "carousel", e)
             plans = {}
+        lines += self._book_tiktok(run, reel_slot)   # QF-152: before the carousel, whose hold ends this list
         stories = [str(p) for p in story_frames(run_dir)]  # hook and reveal; never a retired poll frame (QF-80)
-        story_verdict = self._ledger_check(run, "story", plans["story"]) if (stories and "story" in plans) else None
+        story_verdict =self._ledger_check(run, "story", plans["story"]) if (stories and "story" in plans) else None
         if stories and story_verdict is not None and not story_verdict.ok:
             lines.append(f"📱 Stories: not booked ({story_verdict})")
         elif stories:
@@ -4583,6 +4586,43 @@ class PipelineCoordinator:
                          f"🖼 Carousel: its last carousel slot ({config.CAROUSEL_MAX_AGE_DAYS:g} days after the Reel, "
                          f"or its first slot {gap} after it) has passed, so it won't post")
         return lines
+
+    def _book_tiktok(self, run: dict[str, Any], reel_slot: datetime) -> list[str]:
+        """Books the Reel's TikTok cross-post (QF-152) TIKTOK_OFFSET_MINUTES after `reel_slot` (the Reel's slot, or now
+        when the Reel has posted), while TIKTOK_POSTS is on. Only what the approved review card listed for TikTok word
+        for word is booked (publishable.tiktok_caption), and only once per run (a booking open, posting or posted
+        stands); one the content ledger refuses is not booked. Returns the receipt's line, or nothing when off."""
+        if not getattr(config, "TIKTOK_POSTS", False) or not run.get("master_video_path"):
+            return []
+        run_id = run["run_id"]
+        if any(p["kind"] == "tiktok" for p in self.db.list_scheduled_posts(
+                ("pending", "waiting", "blocked", PHOTO_POSTING, "published", "unknown"), run_id=run_id)):
+            return []
+        from src import content_ledger, publishable
+        from src.publisher import tiktok_fields
+        if publishable.is_documentary(run.get("script_payload") or {}):
+            return []
+        try:
+            meta = publishable.envelope_metadata(run["script_payload"], publishable.topic_for(self.db, run["topic_id"]))
+            text = tiktok_fields(meta)["caption"]
+            publishable.tiktok_caption(self.db, run_id, meta)
+        except ValueError as e:   # ReleaseBlocked included: the card did not cover it, or its text would be held
+            return [f"🎵 TikTok: not booked ({_unprefixed(e)})"]
+        try:
+            plan = content_ledger.run_plan(self.db, run_id, "reel", ["tiktok"], caption=text)
+        except Exception as e:   # noqa: BLE001 - booked unchecked, said once (fail open, as the other companions)
+            self._ledger_error(run_id, "tiktok", e)
+            plan = None
+        verdict = self._ledger_check(run, "reel", plan) if plan is not None else None
+        if verdict is not None and not verdict.ok:
+            return [f"🎵 TikTok: not booked ({verdict})"]
+        when = post_schedule.tiktok_time(reel_slot)
+        booking = self.db.add_scheduled_post(run_id, "tiktok", when.astimezone(UTC).isoformat(), [])
+        if plan is not None:
+            content_ledger.record_booked(self.db, plan, booking)
+        from src.telegram_bot import TIKTOK_PRIVACY_WORDS
+        privacy = TIKTOK_PRIVACY_WORDS.get(config.TIKTOK_PRIVACY_LEVEL, config.TIKTOK_PRIVACY_LEVEL)
+        return [f"🎵 TikTok: {post_schedule.fmt(when)} ({privacy})"]
 
     def _reel_slot(self, run_id: str, after: datetime, taken: set) -> datetime:
         """The next free Reel slot after `after` that keeps a sensitive topic a clear audience day from another
@@ -4672,13 +4712,17 @@ class PipelineCoordinator:
                     if other["kind"] in REEL_FOLLOWERS:
                         self.db.update_scheduled_post(other["id"], "cancelled",
                                                       detail={"reason": "the Reel did not post"})
-        elif post["kind"] == "story":
+        elif post["kind"] in ("story", "tiktok"):
             if run.get("status") == "scheduled":
-                return  # its Reel was moved; the Story moved with it
+                return  # its Reel was moved; the Story (or TikTok) moved with it
             if run.get("status") != "published":
-                self.db.update_scheduled_post(post["id"], "cancelled", detail={"reason": "the Reel did not post"})
+                _write_booking(self.db, post["id"], "cancelled", detail={"reason": "the Reel did not post"},
+                               expect=post.get("status"))
                 return
-            self._post_photos(post, run, "story")
+            if post["kind"] == "tiktok":
+                self._post_tiktok(post, run, due, now)
+            else:
+                self._post_photos(post, run, "story")
 
     def _post_fb_text(self, post: dict[str, Any], due: datetime, now: datetime) -> str:
         """A booked Facebook text post at its slot (QF-151, src/fb_text_post.py): claimed like a Stories booking (a
@@ -4730,6 +4774,75 @@ class PipelineCoordinator:
             _notice(self, f"❌ Facebook text post not posted for {label}: {why}", section="needs",
                     key=f"post-failed:{post['id']}", buttons=open_post)
         return res["status"]
+
+    def _post_tiktok(self, post: dict[str, Any], run: dict[str, Any], due: datetime, now: datetime) -> str:
+        """A booked TikTok cross-post at its slot (QF-152), its Reel posted (_post_one_due checked). Claimed like a
+        Stories booking (a cancel before the claim wins; an upload that never answered is settled as unknown, never
+        sent again). Not posted: while TIKTOK_POSTS is off (cancelled, said), a slot missed by more than
+        MISSED_SLOT_GRACE (expired, said), a run that is no longer the review you approved (QF-114), or a caption the
+        card did not show (ReleaseBlocked: failed, said). Kept booked while the vendor's limit is reached."""
+        from src.release import ReleaseBlocked
+        from src.publisher import TIKTOK_CHANNEL
+        if post.get("status") != "pending":
+            return str(post.get("status"))
+        label = html.escape(self.db.run_label(post["run_id"]))
+        details = [[{"text": "📋 Details", "callback_data": f"cpost:{self.db.run_key(post['run_id'])}"}]]
+
+        def settle(status: str, reason: str, head: str) -> str:
+            if _write_booking(self.db, post["id"], status, expect=post.get("status"),
+                              detail=dict(post.get("detail") or {}, reason=reason, error=reason)):
+                _notice(self, f"{head} for {label}: {html.escape(reason)}", section="needs",
+                        key=f"post-failed:{post['id']}", run=post["run_id"], replace=True, buttons=details)
+            return status
+        if not getattr(config, "TIKTOK_POSTS", False):
+            return settle("cancelled", "TikTok posts were turned off (TIKTOK_POSTS)", "⏹ <b>TikTok not posted</b>")
+        if now - due > MISSED_SLOT_GRACE:
+            return settle("expired", f"its {post_schedule.fmt(due)} slot passed (the daemon was off or paused)",
+                          "⏰ <b>TikTok not posted</b>")
+        broken = self._binding_problem(post["run_id"])
+        if broken:   # QF-114: only the review you approved posts
+            return settle("failed", f"not the review you approved: {broken}", "❌ <b>TikTok not posted</b>")
+        try:   # the Reel's own envelope, checked against the card (a ValueError keeps it booked: _hold_booking)
+            envelope = self.publisher.build_envelope(
+                post["run_id"], Path(run["master_video_path"]), Path(run["thumbnail_cover_path"]),
+                Path(run["thumbnail_grid_path"]), run["script_payload"])
+        except ReleaseBlocked as e:
+            return settle("failed", _unprefixed(e), "❌ <b>TikTok not posted</b>")
+        with self._photo_claim(post) as claimed:
+            if not claimed:   # cancelled (or changed) since this pass read it: nothing sent, written or said
+                return "cancelled"
+            try:
+                res = self.publisher.publish_tiktok(envelope, post["id"], now=now)
+            except ReleaseBlocked as e:   # its caption is not what the card showed, or would be held: no retry helps
+                res = {"status": "failed", "error": _unprefixed(e)}
+            status = {"held": "pending", "published": "published", "unknown": "unknown"}.get(res["status"], "failed")
+            _write_booking(self.db, post["id"], status, expect=PHOTO_POSTING,
+                           detail=dict(post.get("detail") or {}, result=res, posted_at=now.isoformat(),
+                                       **({"held": res["error"]} if status == "pending" else
+                                          {"error": res["error"]} if res.get("error") else {})))
+        if status == "pending":   # the vendor's limit: nothing sent, tried again at the next pass, said once
+            if (post.get("detail") or {}).get("held") != res["error"]:
+                _notice(self, f"⚠️ <b>TikTok not posted yet</b> for {label}: {html.escape(res['error'])}. It stays "
+                              "booked and is tried again.", section="needs", key=f"post-held:{post['id']}",
+                        run=post["run_id"], replace=True, buttons=details)
+            return status
+        links = " ".join(html.escape(str(v)) for v in (res.get("post_urls") or {}).values() if v)
+        if status == "published":
+            self._close_booking_item(post)
+            _notice(self, f"✅ TikTok posted for {label}" + (f" {links}" if links else "")
+                    + _voice_gate_off_line(self.publisher, post["run_id"], "TikTok"), section="info",
+                    run=post["run_id"])
+        elif status == "unknown":
+            _notice(self, f"⚠️ <b>Not sure the TikTok posted</b> for {label} "
+                          f"({html.escape(clip_words(str(res.get('error', '')), 200))}). Not retried, to avoid a "
+                          "duplicate: check TikTok.", section="needs", key=f"post-failed:{post['id']}",
+                    run=post["run_id"], buttons=details)
+        else:
+            _notice(self, f"❌ <b>TikTok not posted</b> for {label}: "
+                          f"{html.escape(clip_words(str(res.get('error', '')), 300))}", section="needs",
+                    key=f"post-failed:{post['id']}", run=post["run_id"], buttons=details)
+        log.info("TikTok booking %s (%s): %s via %s.", post["id"], post["run_id"], status, TIKTOK_CHANNEL)
+        return status
 
     def plan_fb_text_posts(self, now: datetime | None = None) -> list[int]:
         """Drafts each coming Facebook text post slot's post and puts it on its review card (src/fb_text_post.py)."""
@@ -4785,7 +4898,7 @@ class PipelineCoordinator:
         label = html.escape(self.db.run_label(post["run_id"]))
         log.warning("Booking %s (%s, %s) blocked: %s", post["id"], post["kind"], post["run_id"], "; ".join(reasons))
         if post["kind"] != "reel":
-            name = {"story": "Stories", "carousel": "Carousel"}.get(post["kind"], post["kind"])
+            name = {"story": "Stories", "carousel": "Carousel", "tiktok": "TikTok"}.get(post["kind"], post["kind"])
             if not _write_booking(self.db, post["id"], "failed", detail={"error": "; ".join(reasons)},
                                                  expect=post.get("status")):
                 return   # QF-69: cancelled or changed since this pass read it
@@ -4815,7 +4928,8 @@ class PipelineCoordinator:
         if not _write_booking(self.db, post["id"], post["status"], detail={**detail, "held": said},
                                              expect=post.get("status")):
             return   # QF-69: cancelled or changed since this pass read it
-        name = {"reel": "Reel", "story": "Stories", "carousel": "Carousel"}.get(post["kind"], post["kind"])
+        name = {"reel": "Reel", "story": "Stories", "carousel": "Carousel", "tiktok": "TikTok"}.get(post["kind"],
+                                                                                                   post["kind"])
         why = (f"its fact check, made before a code update, must be run again under the current rules first, and "
                f"that cannot happen now ({html.escape(said)}). It is tried again with a growing wait"
                if isinstance(exc, RecheckUnavailable) else html.escape(said))
@@ -4829,8 +4943,8 @@ class PipelineCoordinator:
                                              expect=post.get("status")):
             return   # QF-69: cancelled (or changed) since this pass read it: it is never brought back
         for story in self.db.list_scheduled_posts(("pending",), run_id=post["run_id"]):
-            if story["kind"] == "story":
-                when = post_schedule.story_time(slot).astimezone(timezone.utc).isoformat()
+            if story["kind"] in post_schedule.TIMED_FOLLOWERS:   # its Stories and TikTok move with it
+                when = post_schedule.follower_time(story["kind"], slot).astimezone(UTC).isoformat()
                 _write_booking(self.db, story["id"], "pending", due_at=when, expect=story.get("status"))
         missed = post_schedule.fmt(datetime.fromisoformat(post["due_at"]))
         label = html.escape(self.db.run_label(post["run_id"]))
@@ -6126,7 +6240,8 @@ class PipelineCoordinator:
             # Its Stories and carousel as booked, never a fixed promise (it said "in 45 minutes" and "its next
             # slot" whether or not any was booked: UI-02); Posting has their times.
             booked = {p["kind"] for p in self.db.list_scheduled_posts(("pending", "waiting"), run_id=run_id)}
-            follow = [name for kind, name in (("story", "Stories"), ("carousel", "carousel")) if kind in booked]
+            follow = [name for kind, name in (("story", "Stories"), ("carousel", "carousel"), ("tiktok", "TikTok"))
+                      if kind in booked]
             receipt.finalize(follow_up=(f"◽ Its {' and '.join(follow)} follow as booked (see Posting)." if follow else "")
                              + _voice_gate_off_line(self.publisher, run_id, lead="\n" if follow else ""))
         if dry_run and profile == "reel_9x16" and status == "simulated":
@@ -6138,6 +6253,12 @@ class PipelineCoordinator:
             slides = sorted(str(p) for p in (run_dir / "carousel").glob("carousel_slide_*.jpg"))
             if stories:
                 pub["stories"] = self.publisher.publish_photos(run_id, tid, "story", stories, dry_run=True)
+            if getattr(config, "TIKTOK_POSTS", False):   # QF-152: its TikTok request as it would be sent
+                from src.release import ReleaseBlocked
+                try:
+                    pub["tiktok"] = self.publisher.publish_tiktok(envelope, "dry-run", dry_run=True)
+                except ReleaseBlocked as e:   # the card did not cover it: a live approval would not book it either
+                    pub["tiktok"] = {"status": "failed", "error": _unprefixed(e)}
             from src import carousel_lazy
             if carousel_lazy.planned(run_dir) and not slides:   # drawn only when it takes a real slot (QF-81)
                 pub["carousel"] = {"status": "deferred", "reason": "drawn only when it takes a carousel slot"}
@@ -6160,9 +6281,13 @@ class PipelineCoordinator:
                     done.append(f"{pub['stories'].get('planned_parts', 0)} Story frame(s)")
                 if (pub.get("carousel") or {}).get("status") == "simulated":
                     done.append("carousel" + (" (Instagram and Facebook copies)" if pub["carousel"].get("planned_parts", 0) > 1 else ""))
+                if (pub.get("tiktok") or {}).get("status") == "simulated":
+                    done.append("TikTok")
                 text = "✅ <b>Approved · dry run</b>: nothing was posted. Simulated: " + ", ".join(done) + "."
                 if (pub.get("carousel") or {}).get("status") == "deferred":
                     text += " The carousel is drawn only when it takes a carousel slot, so a dry run does not draw it."
+                if (pub.get("tiktok") or {}).get("status") == "failed":
+                    text += " TikTok: " + html.escape(str(pub["tiktok"].get("error") or "")[:300])
             elif status == "published":
                 urls = dict(pub.get("post_urls") or {})
                 for url in ((pub.get("youtube_short") or {}).get("post_urls") or {}).values():

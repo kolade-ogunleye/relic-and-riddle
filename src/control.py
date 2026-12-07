@@ -1658,13 +1658,14 @@ def history_details(db: PipelineDatabase, key: str) -> Tuple[str, List[List[Dict
 
 POST_ICON = {"pending": "🗓", "waiting": "⏳", "published": "✅", "failed": "❌", "unknown": "❓", "cancelled": "⏹",
              "blocked": "⛔", "posting": "📤"}
-POST_NAME = {"reel": "Reel", "story": "Stories", "carousel": "Carousel", "fb_text": "Facebook text post"}
+POST_NAME = {"reel": "Reel", "story": "Stories", "carousel": "Carousel", "fb_text": "Facebook text post",
+             "tiktok": "TikTok"}
 
 
 def _channel_kind(channel: str) -> str:
     """Which booking a publication receipt belongs to: "upload-post:story" is the Stories, ":carousel" the
     carousel, any other (the Reel's own, YouTube Shorts, a retry) the Reel."""
-    for kind in ("story", "carousel", "fb_text"):
+    for kind in ("story", "carousel", "fb_text", "tiktok"):
         if str(channel).endswith(":" + kind):
             return kind
     return "reel"

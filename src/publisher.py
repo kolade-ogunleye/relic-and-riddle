@@ -21,7 +21,7 @@ import json
 import logging
 import os
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 
@@ -371,6 +371,39 @@ class UploadPostPublisher:
             return self._summarize(body["results"], body)
         return self._poll(body.get("request_id") or key)
 
+    def publish_tiktok(self, video_path: str, fields: list[tuple[str, str]], key: str) -> dict[str, Any]:
+        """The approved Reel to TikTok (QF-152): Upload-Post's upload endpoint with the fields of tiktok_request (the
+        TikTok caption, privacy_level, post_mode, is_aigc). Same outcome rules and idempotency key as the others: a
+        timeout once the video was sent is unknown, never sent again blindly."""
+        _assert_recovery_unlocked()
+        if not self.configured():
+            raise NotConfigured("UPLOAD_POST_API_KEY / UPLOAD_POST_USER not set")
+        data = [("user", self.user), *fields]
+        response = None
+        for attempt in (1, 2):
+            try:
+                with open(video_path, "rb") as vf:
+                    response = requests.post(f"{self.base_url}/upload", headers=self._headers(key), data=data,
+                                             files={"video": (Path(video_path).name, vf, "video/mp4")},
+                                             timeout=UPLOAD_TIMEOUT)
+                break
+            except requests.ConnectionError as e:
+                if attempt == 2:
+                    raise PublishFailed(f"Could not connect to Upload-Post: {e}") from e
+            except requests.Timeout as e:
+                if attempt == 2:
+                    raise PublishUnknown(f"Upload-Post timed out after the TikTok upload started: {e}") from e
+            log.warning("Upload-Post TikTok request failed (attempt %d); retrying with the same key.", attempt)
+        body = self._json(response)
+        if response.status_code >= 500:
+            raise PublishUnknown(f"Upload-Post server error {response.status_code}: {body}")
+        if response.status_code >= 400 or not body.get("success"):
+            why = body.get("message") or body
+            raise PublishFailed(f"Upload-Post rejected the TikTok ({response.status_code}): {why}")
+        if "results" in body:
+            return self._summarize(body["results"], body)
+        return self._poll(body.get("request_id") or key)
+
     @staticmethod
     def _json(resp: requests.Response) -> Dict[str, Any]:
         try:
@@ -644,6 +677,31 @@ def text_request(user: str, facebook_page_id: str, text: str, key: str) -> list[
     """The fields of a Facebook text post's upload_text request, as sent and as a dry run records them."""
     return [("user", user), ("platform[]", "facebook"), ("title", text), ("facebook_page_id", facebook_page_id),
             ("async_upload", "true"), ("request_id", key)]
+
+
+# TikTok through Upload-Post (QF-152; decisions FIRST-RELEASE-2026-12-05, the vendor's documented TikTok video fields):
+# privacy_level must be set explicitly (an unaudited client may post only SELF_ONLY); post_mode DIRECT_POST publishes
+# (MEDIA_UPLOAD would leave it in the TikTok inbox as a draft); is_aigc is TikTok's "Creator labeled as AI-generated".
+TIKTOK_CHANNEL = "upload-post:tiktok"
+TIKTOK_POST_MODE = "DIRECT_POST"
+TIKTOK_DAY_LIMIT = 15      # vendor-stated: 15 TikTok posts a day per account
+TIKTOK_MINUTE_LIMIT = 6    # vendor-stated: 6 a minute
+
+
+def tiktok_request(text: str, privacy_level: str, is_aigc: bool, key: str) -> list[tuple[str, str]]:
+    """The fields of the TikTok cross-post's upload request (the account's "user" is added when it is sent), as sent and
+    as a dry run records them: TikTok alone, its own caption as the title, the explicit privacy level and post mode,
+    and the AI label from the Reel's own assessment (ai_label, QF-65), never a guess."""
+    return [("platform[]", "tiktok"), ("title", text), ("privacy_level", privacy_level),
+            ("post_mode", TIKTOK_POST_MODE), ("is_aigc", "true" if is_aigc else "false"),
+            ("async_upload", "true"), ("request_id", key)]
+
+
+def tiktok_key(run_id: str, booking_id: int | str, text: str) -> str:
+    """The TikTok cross-post's idempotency key: its run, its booking and the text it sends (a changed text is a new
+    request; the same booking sent again is the same one)."""
+    import hashlib
+    return f"{run_id}-tiktok-b{booking_id}-{hashlib.sha256(text.encode('utf-8')).hexdigest()[:8]}"
 
 
 def reel_fields(meta: dict[str, Any]) -> dict[str, str]:
@@ -1038,6 +1096,85 @@ class MetaPublisher:
         self.db.record_publication(topic_id, run_id, channel, "published",
                                    dict(res, request_id=key, platforms=["facebook"], text=text))
         return {"status": "published", "post_urls": res.get("post_urls") or {}}
+
+    def tiktok_room(self, now: datetime | None = None) -> str:
+        """Why no TikTok may be sent now, or "": the vendor's limits (TIKTOK_DAY_LIMIT in 24 hours, TIKTOK_MINUTE_LIMIT
+        in a minute), counting every TikTok request that may have gone out (published or of unknown outcome)."""
+        from datetime import timedelta
+        now = now or datetime.now(UTC)
+        with self.db._conn() as conn:
+            rows = [r[0] for r in conn.execute(
+                "SELECT created_at FROM publications WHERE channel = ? AND status IN ('published', 'unknown')",
+                (TIKTOK_CHANNEL,))]
+        times = []
+        for at in rows:
+            try:
+                moment = datetime.fromisoformat(at)
+            except (TypeError, ValueError):
+                continue
+            times.append(moment if moment.tzinfo else moment.replace(tzinfo=UTC))
+        if sum(now - timedelta(days=1) < t <= now for t in times) >= TIKTOK_DAY_LIMIT:
+            return f"TikTok takes at most {TIKTOK_DAY_LIMIT} posts a day from one account, and that many went out"
+        if sum(now - timedelta(minutes=1) < t <= now for t in times) >= TIKTOK_MINUTE_LIMIT:
+            return f"TikTok takes at most {TIKTOK_MINUTE_LIMIT} posts a minute from one account"
+        return ""
+
+    def publish_tiktok(self, envelope: dict[str, Any], booking_id: int | str, dry_run: bool = False,
+                       now: datetime | None = None) -> dict[str, Any]:
+        """The approved Reel cross-posted to TikTok (QF-152), recorded as channel TIKTOK_CHANNEL. `envelope` is the
+        Reel's own (build_envelope: its copy checked against the review card). The TikTok caption is the Reel's own
+        TikTok text (platform_copy) and must be what the review card listed for TikTok, word for word, with no bait
+        and differing from every other platform's (publishable.tiktok_caption raises ReleaseBlocked otherwise); its
+        credits must be whole (QF-126). is_aigc is the Reel's AI label (ai_label.assess_video, QF-65): the same video.
+        A dry run records the request as it would be sent ("simulated") and sends nothing. Behind the voice licence
+        gate (QF-127) and the vendor's limits (tiktok_room)."""
+        from . import publishable
+        run_id, topic_id = envelope["run_id"], envelope["topic_id"]
+        meta = envelope["metadata"]
+        text = publishable.tiktok_caption(self.db, run_id, meta)
+        ledger = Path(envelope["media"]["video_path"]).parent / "provenance.json"
+        if ledger.is_file():
+            from .credits import CAPTION_MAX, ledger_credit_problems
+            unmet = ledger_credit_problems(ledger, {"TikTok caption": text}, {"TikTok caption": CAPTION_MAX})
+            if unmet:
+                from .release import ReleaseBlocked
+                raise ReleaseBlocked("Not posted: a licence credit is missing from the TikTok caption. "
+                                     + " ".join(unmet))
+        is_aigc = bool((envelope.get("ai_label") or {}).get("on", meta.get("is_ai_generated", True)))
+        key = tiktok_key(run_id, booking_id, text)
+        privacy = config.TIKTOK_PRIVACY_LEVEL
+        fields = tiktok_request(text, privacy, is_aigc, key)
+        request = {"endpoint": "upload", "platforms": ["tiktok"], "request_id": key, "text": text,
+                   "privacy_level": privacy, "is_aigc": is_aigc, "fields": [list(f) for f in fields],
+                   "video": Path(envelope["media"]["video_path"]).name}
+        if dry_run:
+            self.db.record_publication(topic_id, run_id, TIKTOK_CHANNEL, "simulated", {"envelope": request})
+            log.info("Dry run: the TikTok cross-post %s was not sent.", key)
+            return {"status": "simulated", "envelope": request}
+        _assert_recovery_unlocked()
+        busy = self.tiktok_room(now)
+        if busy:   # nothing sent; the booking stays and is tried again
+            return {"status": "held", "error": busy}
+        gate = self.voice_gate(run_id, "TikTok")   # the same master, so the same voice (QF-127)
+        if gate["blocked"]:
+            return {"status": "blocked_unlicensed", "error": gate["error"], "provider": gate["provider"]}
+        up = next((p for p in self.publishers if isinstance(p, UploadPostPublisher)), None)
+        if up is None:
+            return {"status": "failed", "error": "Upload-Post is not configured (needed for TikTok)"}
+        base = {"request_id": key, "platforms": ["tiktok"], "privacy_level": privacy, "is_aigc": is_aigc}
+        try:
+            res = up.publish_tiktok(envelope["media"]["video_path"], fields, key)
+        except (NotConfigured, PublishFailed) as e:
+            self.db.record_publication(topic_id, run_id, TIKTOK_CHANNEL, "failed", dict(base, error=str(e)))
+            return {"status": "failed", "error": str(e)}
+        except PublishUnknown as e:
+            self.db.record_publication(topic_id, run_id, TIKTOK_CHANNEL, "unknown", dict(base, error=str(e)))
+            return {"status": "unknown", "error": str(e)}
+        self.db.record_publication(topic_id, run_id, TIKTOK_CHANNEL, "published", dict(res, **base, text=text))
+        self.voice_posted(run_id, "TikTok", gate)
+        from . import content_ledger   # REL-LEDGER: the Reel's cross-post, with its own caption, on TikTok
+        content_ledger.record_published(self.db, run_id, "reel", ["tiktok"], caption=text)
+        return {"status": "published", "post_urls": res.get("post_urls") or {}, "request_id": key}
 
     def publish_photos(self, run_id: str, topic_id: str, kind: str, photos: List[str], caption: str = "",
                        platforms: Optional[List[str]] = None, dry_run: bool = False, retry_tag: str = "",

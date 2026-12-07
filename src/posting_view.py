@@ -24,7 +24,7 @@ STATUS = {"pending": "booked", "waiting": "waits for its slot", "published": "po
           "expired": "expired (it waited over 7 days)", "blocked": "held: it can't post as it is"}
 SPACING = "sensitive-topic spacing"   # QF-73: why a sensitive topic's carousel waits, and why it expired
 HELD_NOTE = QUOTE_LIMIT   # a held carousel's reason on Details: whole up to an item's folded text (LAND-32 port 2)
-KIND_ICON = {"reel": "🎬", "story": "📱", "carousel": "🖼", "fb_text": "📝"}
+KIND_ICON = {"reel": "🎬", "story": "📱", "carousel": "🖼", "fb_text": "📝", "tiktok": "🎵"}
 # Why a booking was cancelled, in the operator's words (a bare "cancelled" gave no idea what had happened or
 # whether anything was needed: operator, 2026-10-27, Göbekli Tepe's Stories)
 CANCEL_WHY = {"the Reel did not post": "its Reel's slot failed, so it was not posted",
@@ -583,6 +583,8 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             buttons.append([{"text": "📝 Open text post", "callback_data": f"fbt:{p['id']}"}]
                            + ([{"text": "⏹ Cancel text post", "callback_data": f"cancelask:{p['id']}"}]
                               if p["status"] == "pending" else []))
+        if p["kind"] == "tiktok" and p["status"] == "pending":   # QF-152: withdrawn alone; the Reel stands
+            buttons.append([{"text": "⏹ Cancel TikTok", "callback_data": f"cancelask:{p['id']}"}])
         if p["kind"] == "story" and p["status"] == "pending" and post_schedule._parse(p["due_at"]) is None:
             # held with an unreadable time (main._post_one_due): its own way out, whatever its Reel did
             buttons.append([{"text": "⏹ Cancel Stories booking", "callback_data": f"cancelask:{p['id']}"}])
@@ -728,8 +730,10 @@ def confirm_cancel(db, post_id: int) -> Tuple[str, List[List[Dict[str, str]]]]:
         return (NOT_CANCELLED_PHOTOS.format(name={"story": "Stories"}.get(post["kind"], post["kind"])),
                 [[{"text": "← Posting", "callback_data": "cposts:"}]])
     label = html.escape(db.run_label(post["run_id"]))
-    what = ("its Reel, Stories and carousel bookings are all cancelled, its topic goes back to the queue, and "
-            "for two days it can still be posted from Reviews → Post for real"
+    tiktok = post["kind"] == "reel" and any(
+        p["kind"] == "tiktok" for p in db.list_scheduled_posts(("pending", "waiting"), run_id=post["run_id"]))
+    what = (f"its Reel, Stories{', carousel and TikTok' if tiktok else ' and carousel'} bookings are all cancelled, "
+            "its topic goes back to the queue, and for two days it can still be posted from Reviews → Post for real"
             if post["kind"] == "reel" else f"only this {POST_NAME.get(post['kind'], post['kind'])} booking is cancelled")
     from .fb_text_post import stays
     text_post, cancels = stays(db, post["run_id"]) if post["kind"] == "reel" else ("", [])

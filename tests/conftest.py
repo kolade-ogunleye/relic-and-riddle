@@ -140,6 +140,7 @@ def no_real_services(monkeypatch):
     monkeypatch.setattr("src.config.SCRIPT_ENGINE", "claude")  # free-engine tests opt in explicitly
     # Settings a developer's .env changes must not change test outcomes; tests opt in explicitly.
     monkeypatch.setattr("src.config.VOICE_REQUIRE_LICENSED", False)
+    monkeypatch.setattr("src.config.TIKTOK_POSTS", False)   # QF-152: TikTok cross-posts are opted into by a test
     # QF-33: no platform is monetised unless a test says so, as the voice licence gate above: with the shipped default
     # every library track would be skipped for Content ID (none is cleared), and tests of picking, rotation and the
     # pipeline's music would test the drone instead. tests/test_qf33_content_id_music.py opts in.

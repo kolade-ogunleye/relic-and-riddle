@@ -322,3 +322,45 @@ def test_d07_with_nav_keeps_pager_arrows_item_buttons_and_actions_of_the_same_sc
     assert texts == ["◀", "Review 2", "← Queue", "🏠 Dashboard"]
     texts = [b["text"] for row in with_nav(rows_, "chist:k1") for b in row]
     assert "Review 2" in texts and "📋 Queue" in texts                    # another item of the same screen stays
+
+
+# ------------------------------------------------------------------------------------------------ D-08
+def test_d08_the_carousel_previews_billed_call_is_the_previews_cost_never_writer(db, tmp_path, monkeypatch):
+    """Seen: the preview's paid fallback (its scene plan, an llm.task("scene_plan") call) booked to the run as
+    "writer", so the card said "This run: $0.01 (writer $0.01)". 🖼 Preview carousel, tapped on the review panel,
+    runs the coordinator's real preview_carousel; every call it makes is the "carousel preview" stage now."""
+    from types import SimpleNamespace
+
+    from PIL import Image
+
+    import main
+    from src import carousel_lazy, llm
+    from src.control import make_command_handler
+    from src.run_cost import format_run_cost_line
+    bot, fake = make_bot(db, monkeypatch)
+    root, payload = a_review(db, tmp_path, monkeypatch, "run_car_cost")
+    (root / carousel_lazy.PLAN).write_text("{}", encoding="utf-8")   # planned: drawn at its slot (QF-81)
+    mid = deliver(bot, db, root, payload, "run_car_cost")
+    key = db.run_key("run_car_cost")
+    tap(bot, f"rvt:{key}:pst", mid)
+    stage = root / carousel_lazy.STAGE
+    (stage / "carousel").mkdir(parents=True)
+    Image.new("RGB", (20, 20), "green").save(stage / carousel_lazy.SHEET)
+    Image.new("RGB", (20, 20), "green").save(stage / "carousel" / "carousel_slide_01.jpg")
+
+    def draw(run_dir, payload_, generator, auditor, in_use=None):     # the drawing's own billed call
+        with llm.task("scene_plan"):                                    # as scene_planner.plan_scenes labels it
+            db.record_llm_usage("model (paid fallback)", 10, 10, 0, 0.014, task="paid-fallback:heavy")
+        return {"slides": {"carousel": [{"name": "carousel_slide_01.jpg"}]}, "alts": {"carousel": ["A slide."]}}
+    monkeypatch.setattr(carousel_lazy, "draw", draw)
+    coordinator = SimpleNamespace(db=db, multiformat_gen=None, _photo_in_use=lambda run_id: set())
+    handler = make_command_handler(db, lambda: None, lambda *a, **k: "", send_photo=bot.send_photo, run_actions={
+        "carpreview": lambda run_id: main.PipelineCoordinator.preview_carousel(coordinator, run_id)})
+    monkeypatch.setattr(bot, "_background", lambda: Inline())
+    press(bot, f"rvx:{key}", mid, handler, 70)                             # 🖼 Preview carousel
+    with db._conn() as conn:
+        booked = [tuple(r) for r in conn.execute("SELECT task, run_id, stage FROM llm_usage")]
+    assert booked == [("paid-fallback:heavy", "run_car_cost", "preview")]
+    line = format_run_cost_line(db, "run_car_cost")
+    assert line == "💳 <b>This run:</b> $0.01 (carousel preview $0.01)" and "writer" not in line
+    assert "Carousel preview 1 of" in caption(fake, mid)                  # the preview was shown in the panel

@@ -6364,7 +6364,7 @@ class PipelineCoordinator:
         if not carousel_lazy.planned(run_dir):
             raise ValueError("This run has no carousel to preview.")
         with publication_lock(self.db.db_path, "carousel:" + run_id, wait=900), run_context(run_id):
-            with stage_context("media"):
+            with stage_context("preview"):   # D-08: every call it makes is the preview's cost, never "writer"
                 record = carousel_lazy.draw(   # the slot's photo guard too, so the preview is what posts
                     run_dir, run.get("script_payload") or {}, self.multiformat_gen, QualityAuditor(),
                     in_use=self._photo_in_use(run_id))

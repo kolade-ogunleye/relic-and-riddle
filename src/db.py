@@ -214,6 +214,14 @@ class PipelineDatabase:
                 created_at TEXT NOT NULL
             )""")
             conn.execute("""
+            CREATE TABLE IF NOT EXISTS queue_undo (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                description TEXT NOT NULL,
+                transitions TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                used_at TEXT
+            )""")
+            conn.execute("""
             CREATE TABLE IF NOT EXISTS issues (
                 id TEXT PRIMARY KEY,
                 run_id TEXT,
@@ -494,11 +502,51 @@ class PipelineDatabase:
             return cur.rowcount > 0
 
     def drop_topic(self, topic_id: str) -> bool:
-        """Removes a topic from the active queue by marking it 'archived'."""
+        """Removes a queued topic from the active queue by marking it 'archived' (undoable: archive_topics)."""
+        return bool(self.archive_topics([topic_id], f"Drop of {topic_id}"))
+
+    def archive_topics(self, topic_ids: list[str], description: str) -> list[str]:
+        """Archives each queued topic (drop_topic) and records the exact transition for /queue undo, in one
+        transaction (QF-193): the undo survives a restart. Returns the topics archived, in the order given."""
+        now, done, transitions = _now(), [], []
         with self._conn() as conn:
-            cur = conn.execute("UPDATE topics SET status = 'archived', priority = 0, updated_at = ? WHERE id = ? AND status='queued'",
-                               (_now(), topic_id))
-            return cur.rowcount > 0
+            conn.execute("BEGIN IMMEDIATE")
+            for topic_id in topic_ids:
+                row = conn.execute("SELECT priority, times_published FROM topics WHERE id = ? AND status = 'queued'",
+                                   (topic_id,)).fetchone()
+                if row is None or not conn.execute(
+                        "UPDATE topics SET status = 'archived', priority = 0, updated_at = ? "
+                        "WHERE id = ? AND status = 'queued'",
+                        (now, topic_id)).rowcount:
+                    continue
+                done.append(topic_id)
+                transitions.append({"id": topic_id, "priority": row["priority"] or 0,
+                                    "times_published": row["times_published"] or 0, "at": now})
+            if transitions:
+                conn.execute("INSERT INTO queue_undo (description, transitions, created_at) VALUES (?, ?, ?)",
+                             (description, json.dumps(transitions), now))
+        return done
+
+    def undo_queue_archive(self) -> dict[str, Any] | None:
+        """Undoes the newest archive not yet undone, once (QF-193): each topic goes back to the queue with its
+        priority only if it is still in the state that archive left it (same status, change time and publish count).
+        A topic requeued, published or changed since keeps its state. Returns {"description", "restored",
+        "changed"} or None when there is nothing to undo."""
+        now = _now()
+        with self._conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")   # one Undo at a time, across processes: each archive is undone once
+            row = conn.execute("SELECT * FROM queue_undo WHERE used_at IS NULL ORDER BY id DESC LIMIT 1").fetchone()
+            if row is None or not conn.execute("UPDATE queue_undo SET used_at = ? WHERE id = ? AND used_at IS NULL",
+                                               (now, row["id"])).rowcount:
+                return None
+            restored, changed = [], []
+            for t in json.loads(row["transitions"]):
+                back = conn.execute(
+                    "UPDATE topics SET status = 'queued', priority = ?, updated_at = ? "
+                    "WHERE id = ? AND status = 'archived' AND updated_at = ? AND times_published = ?",
+                    (t["priority"], now, t["id"], t["at"], t["times_published"])).rowcount
+                (restored if back else changed).append(t["id"])
+        return {"description": row["description"], "restored": restored, "changed": changed}
 
     def requeue_topic(self, topic_id: str, stale: bool = False) -> bool:
         """Returns a topic to the queue (an explicit operator decision; published topics included) without

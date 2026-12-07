@@ -17,10 +17,10 @@ def _h(db, **kw):
 
 def test_render_n_renders_that_topic(db):
     started = []
-    h = make_command_handler(db, lambda: None, lambda: started.append("run") or "Run started.")
+    h = make_command_handler(db, lambda: None, lambda extra=None: started.append("run") or "Run started.")
     topics = db.list_all_topics()
     target = next(i for i, t in enumerate(topics, 1) if t["id"] != db.get_next_topic()["id"])
-    text, _ = h("qrender", str(target))
+    text, _ = h("render", str(target))                               # typed /render N
     assert started == ["run"] and db.get_next_topic()["id"] == topics[target - 1]["id"] and "queue changed" not in text
 
 

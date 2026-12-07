@@ -1083,11 +1083,16 @@ def test_dashboard_cover_studio_opens_the_latest_render(db, tmp_path, monkeypatc
 def test_produce_renders_a_batch_through_the_bots_launcher(db):
     # /produce N (operator, 2026-10-24): a week of episodes in one go, one worker at a time.
     asked = []
-    h = make_command_handler(db, lambda: None, lambda: "", produce_batch=lambda n: asked.append(n) or f"🎬 Producing {n}")
+    def produce(n):   # each batch's run ends at once, which frees the next start (QF-173 F5)
+        asked.append(n)
+        control.end_run_starting(db)
+        return f"🎬 Producing {n}"
+    h = make_command_handler(db, lambda: None, lambda: "", produce_batch=produce)
     text, buttons = h("produce", "7")                                   # the reply is the Queue panel, batch shown
     assert text.startswith("🎬 Producing 7\n\n📋 <b>Queue</b>") and asked == [7]
-    assert h("produce", "40")[0].startswith("🎬 Producing 14") and h("produce", "")[0].startswith("🎬 Producing 1\n")   # capped, defaults to one
-    assert h("produce", "many").startswith("Usage: /produce")
+    assert h("produce", "")[0].startswith("🎬 Producing 1\n")             # defaults to one
+    for wrong in ("40", "0", "-2", "many"):                              # outside 1-14 starts nothing (QF-174)
+        assert "from 1 to 14" in h("produce", wrong) and asked == [7, 1]
     assert make_command_handler(db, lambda: None, lambda: "")("produce", "3") == "Batch production works while the bot is running."
     # The queue names the command; it no longer offers Produce 3/5/7 buttons (operator, 2026-10-25: bloated).
     # A running batch says what is left.

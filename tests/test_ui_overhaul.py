@@ -119,7 +119,8 @@ def test_queue_readiness_badges_and_render_button(tmp_path):
     # Topic 3 has no assets yet (Script Ready)
 
     rendered = []
-    h = make_command_handler(db, lambda: None, lambda: rendered.append("run") or "Started run", assets_dir=assets_dir)
+    h = make_command_handler(db, lambda: None, lambda extra=None: rendered.append(extra) or "Started run",
+                             assets_dir=assets_dir)
 
     q_res = h("queue", "")
     assert "🟢 Ready to render" in q_res
@@ -129,7 +130,7 @@ def test_queue_readiness_badges_and_render_button(tmp_path):
     # One-tap render #1 button triggers render
     qrender_res, q_buttons = h("qrender", "01_ready")   # the queue comes back with its buttons
     assert "Started run" in qrender_res and any(b["callback_data"] == "cdash:" for row in q_buttons for b in row)
-    assert len(rendered) == 1
+    assert rendered == [["--topic-id", "01_ready"]]                # the topic the button named (QF-173)
 
 
 def test_cover_flip_and_lock(tmp_path, monkeypatch):

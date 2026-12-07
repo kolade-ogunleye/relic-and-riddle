@@ -36,6 +36,7 @@ import sys
 import time
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.config import ASSETS_DIR, CURATED_SCRIPTS_DIR, DAILY_RUN_TIME, OUTPUT_DIR, POST_SCHEDULING, TIMEZONE
@@ -77,7 +78,7 @@ def fact_sheet_path(topic_id: str) -> Path:
 MAX_REGENERATIONS = 2
 # Ends of a run that are outcomes, not failures (the run command exits 0 for these).
 RUN_COMPLETED_STATUSES = ("published", "simulated", "scheduled", "rejected", "regenerate", "timeout",
-                          "cancelled", "publish_unknown")
+                          "cancelled", "publish_unknown", "not_ready")
 DOCUMENTARY_PAUSED = ("The 16:9 documentary is paused while it is rebuilt (add \"documentary\" to VIDEO_FORMATS "
                       "to make one; see docs/documentary-rebuild.md).")
 TAKE_SPREAD = 1.10  # how far apart two ElevenLabs takes of one script ran (production 2026-10-25: 0.997-1.100)
@@ -375,6 +376,24 @@ class PipelineCoordinator:
                                                 "cover": getattr(self.telegram_bot, "refresh_review_cover", None)}
         self.publisher = MetaPublisher(db=self.db)
 
+    def _named_topic_not_ready(self, topic: dict[str, Any]) -> dict[str, Any] | None:
+        """A Render that named its topic (QF-173): the topic's photo pool is made ready as first_ready makes the next
+        topic's (fetched and reviewed now when it can be). Still not ready: nothing is made or spent, the topic stays
+        queued (never set aside: a pool is not a failed run) and the reason is said. None when the run can go on."""
+        from src.asset_pipeline import first_ready
+        skipped: list[Any] = []
+        if first_ready([topic], skipped=skipped) is not None:
+            return None
+        reason = skipped[0][1] if skipped else "its photo set is not ready"
+        try:
+            _notice(self, f"🖼 <b>{html.escape(topic.get('title') or topic['id'])} was not started</b>: "
+                          f"{html.escape(reason)}. Nothing was made or spent; it stays in the queue. Pictures has its "
+                          "photo set.", section="needs", key=f"not-ready:{topic['id']}",
+                    actions=[{"text": "🖼 Pictures", "callback_data": "cimages:"}])
+        except (OSError, RuntimeError, ValueError) as e:   # requests' errors are OSErrors
+            log.warning("Could not say why %s was not started: %s", topic["id"], e)
+        return {"status": "not_ready", "topic_id": topic["id"], "reason": reason}
+
     def run_cycle(
         self,
         topic_id: Optional[str] = None,
@@ -384,6 +403,7 @@ class PipelineCoordinator:
         content_format: str = "reel",
         _regenerations: int = 0,
         run_id: Optional[str] = None,
+        named: bool = False,
     ) -> Dict[str, Any]:
         # freeze cycle 7 round 4 (re-review note): each run starts with no other run's name numbers (figures.names_from)
         from src.figures import names_from
@@ -427,6 +447,10 @@ class PipelineCoordinator:
                 raise ValueError(f"Topic ID '{topic_id}' not found in topic bank.")
             if topic.get("hold"):   # QF-73: an editorial hold is cleared in the bank, never bypassed by naming it
                 raise ValueError(f"Topic '{topic_id}' is on hold: {topic['hold']}")
+            if named:   # QF-173: a topic a Render named gets the pool the queue's next would (fetched, reviewed)
+                not_ready = self._named_topic_not_ready(topic)
+                if not_ready:
+                    return not_ready
         else:
             # The first topic in production order whose photo pool is approved, or can be made so now
             # (fetched and reviewed on merit); topics without usable photos are skipped, not failed.
@@ -6746,8 +6770,56 @@ def regeneration_plan(fb: Dict[str, Any]) -> str:
             + (" carries" if reason == "sound" else " and music bed carry") + " over." + redo)
 
 
+def render_options_words(extra: list[str] | None) -> str:
+    """A run's options as the operator gave them, without the topic the Render named (its card names it)."""
+    words, skip = [], False
+    for word in extra or []:
+        if skip or word == "--topic-id":
+            skip = not skip
+            continue
+        words.append(word)
+    return " ".join(words)
+
+
 BATCH_STARTED_KEY = "produce_started_at"
 BATCH_MAX_HOURS = 24  # a /produce batch is for now: one left over for days is dropped, not continued
+BATCH_LIMIT = 14      # /produce takes 1 to BATCH_LIMIT episodes (control refuses any other number)
+_BATCH_LOCK = threading.Lock()   # one /produce at a time decides, reserves and launches (QF-174)
+
+
+def reserve_batch(db, n: int, launch: Callable[[], str], busy: Callable[[], str | None]) -> str:
+    """/produce N in either launcher (QF-174): a batch is reserved only when it is accepted. A run in progress, or a
+    batch still with episodes to start, refuses the new one and leaves the batch that is running as it was (a refusal
+    zeroed its remaining count); two requests at once reserve one batch (the second finds the first busy)."""
+    if not 1 <= n <= BATCH_LIMIT:
+        return notifications.Outcome(f"⚠️ /produce takes 1 to {BATCH_LIMIT} episodes; nothing was started.", done=False)
+    with _BATCH_LOCK:
+        try:
+            left = int(db.get_setting("produce_remaining") or 0)
+        except (TypeError, ValueError):
+            left = 0
+        if left > 0 and not batch_expired(db):
+            return notifications.Outcome(f"A batch is already in progress: {left} more episode(s) to start, each after "
+                                         "your review decision. Nothing new was started.", done=False)
+        reason = busy()
+        if reason:
+            return notifications.Outcome(reason, done=False)
+        before = {key: db.get_setting(key) for key in ("produce_remaining", BATCH_STARTED_KEY)}
+        db.set_setting("produce_remaining", str(n - 1))   # set before the launch: a run that ends at once still sees it
+        db.set_setting(BATCH_STARTED_KEY, datetime.now(UTC).isoformat())
+        try:
+            started = launch()
+        except BaseException:
+            started = None
+            raise
+        finally:
+            if started is None or "already in progress" in str(started) or getattr(started, "done", True) is False:
+                for key, value in before.items():   # refused (or raised): the settings as they were, never zeroed
+                    db.set_setting(key, value if value is not None else "")
+        if "already in progress" in str(started) or getattr(started, "done", True) is False:
+            return started
+        return (f"🎬 Producing {n} episode(s) back to back: each comes to you for review, the next starts after "
+                f"your decision. {started}")
 
 
 def batch_expired(db) -> bool:
@@ -7613,8 +7685,11 @@ def main(argv=None) -> int:
                         group="runs")
                     _write_result(getattr(args, "result_file", None), {"status": "regeneration_limit"})
                     return 0
+            # A topic named without a regeneration or reused work is a Render of that topic (QF-173)
+            named = bool(args.topic_id) and not previous and coordinator.reuse_from is None
             res = coordinator.run_cycle(args.topic_id, args.auto_approve, args.dry_run, require_live=getattr(args, "require_live", False),
-                                        content_format=args.format, _regenerations=regenerations, run_id=getattr(args, "run_id", None))
+                                        content_format=args.format, _regenerations=regenerations, run_id=getattr(args, "run_id", None),
+                                        named=named)
         except QueueEmpty as e:
             _write_result(getattr(args, "result_file", None), {"status": "queue_empty", "detail": str(e)})
             return 0  # healthy: nothing new to make
@@ -7748,8 +7823,9 @@ def main(argv=None) -> int:
             follow_review(run_id, resend=True)
             return f"📨 Sending {html.escape(coordinator.db.run_label(run_id))} for review again…"
 
-        def trigger_run(content_format: str = "reel") -> str:
-            return launch_worker(content_format)
+        def trigger_run(content_format: str = "reel", extra: list[str] | None = None) -> str:
+            # A named Render's topic and /render's options reach the worker as the daemon passes them (QF-173)
+            return launch_worker(content_format, extra)
 
         def launch_worker(content_format: str = "reel", extra: Optional[List[str]] = None, resume: Optional[str] = None) -> str:
             nonlocal worker_proc
@@ -7786,6 +7862,13 @@ def main(argv=None) -> int:
                         bot.notify(f"💥 <b>The run's worker process ended without finishing</b> (exit {rc}"
                                    + (f" / 0x{rc & 0xFFFFFFFF:08X}" if isinstance(rc, int) and rc else "")
                                    + "). Nothing was posted; the run was cleared and its topic is back in the queue.", group="needs")
+                    # The Render that started this worker is no longer "starting" (QF-173 F5): only one worker runs
+                    # at a time, so the record is this worker's or older
+                    try:
+                        from src.control import end_run_starting
+                        end_run_starting(db, started_before=time.time())
+                    except Exception as e:  # noqa: BLE001 - the 15-minute expiry is the backstop
+                        log.warning("Could not end the run's starting record: %s", e)
                     # A batch (/produce N): the next episode starts once this worker has ended cleanly, which
                     # is after your decision on its review; a crash ends the batch.
                     try:
@@ -7838,14 +7921,11 @@ def main(argv=None) -> int:
             """/produce N (operator, 2026-10-24: a week of episodes in one go): the next N queued topics,
             one worker at a time; each comes to review, and the next starts once that worker has ended
             cleanly, i.e. after your decision."""
-            db.set_setting(PRODUCE_KEY, str(max(0, n - 1)))
-            db.set_setting(BATCH_STARTED_KEY, datetime.now(timezone.utc).isoformat())
-            started = launch_worker()
-            if "already in progress" in started:
-                db.set_setting(PRODUCE_KEY, "0")
-                return started
-            return (f"🎬 Producing {n} episode(s) back to back: each comes to you for review, the next starts after "
-                    f"your decision. {started}")
+            def busy() -> str | None:
+                if run_lock.locked() or (worker_proc is not None and worker_proc.poll() is None):
+                    return "A production run is already in progress. Watch Telegram for progress updates."
+                return None
+            return reserve_batch(db, n, launch_worker, busy)
 
         bot.next_run_func = lambda: "on-demand (bot supervisor)"
         handler = make_command_handler(
@@ -7953,6 +8033,7 @@ def main(argv=None) -> int:
             log.warning("Settings check did not run: %s", e)
         bot.register_commands()
         run_lock = threading.Lock()  # one production run at a time (daily job or /run)
+        batch_starting = threading.Event()   # a batch's first episode is scheduled and has not taken the run lock yet
 
         PRODUCE_KEY = "produce_remaining"  # episodes still to start in a /produce batch
 
@@ -7977,6 +8058,7 @@ def main(argv=None) -> int:
                 return
             if status in ("published", "simulated", "rejected", "scheduled"):
                 coordinator.db.set_setting(PRODUCE_KEY, str(remaining - 1))
+                batch_starting.set()   # the next episode is starting: a /produce meanwhile is refused (QF-174)
                 scheduler.add_job(production_run, kwargs={"manual": True})
                 # Queued, which is all that is known here: the run itself says when it starts (a release install
                 # restarted the daemon a minute after this said "starting", and nothing started; 2026-10-28)
@@ -8004,7 +8086,10 @@ def main(argv=None) -> int:
                 bot.notify("⏸ Scheduled run skipped (paused). Send /resume to re-enable.",
                            transient=True, ttl_minutes=23 * 60 + 50, group="runs", key="paused-skip")
                 return
-            if not run_lock.acquire(blocking=False):
+            acquired = run_lock.acquire(blocking=False)
+            run_started = time.time()   # a "starting" record written before this is this run's (or older): F5
+            batch_starting.clear()   # a batch's first episode is now running or queued behind the lock (QF-174)
+            if not acquired:
                 if manual:   # QF-70: queued behind the run in progress, started when it ends (never dropped)
                     waiting = queue_manual_run(coordinator.db, {"content_format": content_format, "extra": extra,
                                                                 "resume": resume})
@@ -8077,6 +8162,11 @@ def main(argv=None) -> int:
             except BaseException as e:  # keep the daemon alive; the run is already recorded and alerted
                 log.exception("Run failed: %s", e)
             finally:
+                try:   # the Render that scheduled this run is no longer "starting", however it ended (QF-173 F5)
+                    from src.control import end_run_starting
+                    end_run_starting(coordinator.db, started_before=run_started)
+                except Exception as e:  # noqa: BLE001 - the 15-minute expiry is the backstop
+                    log.warning("Could not end the run's starting record: %s", e)
                 run_lock.release()
                 drain_manual_queue()   # QF-70: the next manual run waiting behind this one starts now
                 try:
@@ -8086,14 +8176,22 @@ def main(argv=None) -> int:
                     log.warning("Batch continuation failed: %s", e)
 
         def produce_batch(n: int) -> str:
-            coordinator.db.set_setting(PRODUCE_KEY, str(max(0, n - 1)))
-            coordinator.db.set_setting(BATCH_STARTED_KEY, datetime.now(timezone.utc).isoformat())
-            started = trigger_run()
-            if "already in progress" in started:
-                coordinator.db.set_setting(PRODUCE_KEY, "0")
+            def busy() -> str | None:
+                return "A run is already in progress." if run_lock.locked() or batch_starting.is_set() else None
+
+            def launch() -> str:
+                # Set before the run is scheduled (the scheduler may start it at once, and its clear must come after
+                # this set: else the flag stayed set with nothing running); cleared again when the launch is refused
+                batch_starting.set()
+                try:
+                    started = trigger_run()
+                except BaseException:   # a scheduler that is shutting down, say: nothing was scheduled
+                    batch_starting.clear()
+                    raise
+                if "already in progress" in started:
+                    batch_starting.clear()
                 return started
-            return (f"🎬 Producing {n} episode(s) back to back: each comes to you for review, the next starts after "
-                    f"your decision. {started}")
+            return reserve_batch(coordinator.db, n, launch, busy)
 
         scheduler = BlockingScheduler(timezone=TIMEZONE)
         # The daily run asks for every format; run_cycle narrows it to VIDEO_FORMATS (default: the Reel only).
@@ -8438,8 +8536,9 @@ def main(argv=None) -> int:
             if run_lock.locked():
                 return "A run is already in progress."
             scheduler.add_job(production_run, kwargs={"manual": True, "content_format": content_format, "extra": extra})
-            if extra:  # /render fresh STEP, /render reuse N
-                return ("🎬 Starting a run now (" + html.escape(" ".join(extra)) + "). You'll get the review card when "
+            options = render_options_words(extra)
+            if options:  # /render fresh STEP, /render reuse N
+                return ("🎬 Starting a run now (" + html.escape(options) + "). You'll get the review card when "
                         "it's rendered; nothing posts without your approval.")
             return "🎬 Starting a run now. You'll get the review card when it's rendered; nothing posts without your approval."
 

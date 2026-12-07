@@ -45,6 +45,7 @@ def main() -> int:
     db.set_setting("telegram_dashboard_id", "")  # never touch the operator's real panel
 
     from src.control import make_command_handler
+    from src.notifications import Outcome
     from src.telegram_bot import TelegramApprovalBot
     bot = TelegramApprovalBot(db=db)
     calls, failures, ours = [], [], []
@@ -72,7 +73,8 @@ def main() -> int:
                 failures.append((method, str(e)[:240]))
             raise
     bot._api = api
-    handler = make_command_handler(db, lambda: None, lambda: "Runs are disabled in acceptance.",
+    no_runs = Outcome("Runs are disabled in acceptance.", done=False)   # a launcher's signature, never a run
+    handler = make_command_handler(db, lambda: None, lambda *a, **k: no_runs,
                                    send_photo=bot.send_photo, send_audio=bot.send_audio,
                                    send_message=bot.notify, delete_message=bot.delete_message)
     chat, user = int(config.TELEGRAM_CHAT_ID), int(sorted(config.TELEGRAM_APPROVER_IDS)[0])

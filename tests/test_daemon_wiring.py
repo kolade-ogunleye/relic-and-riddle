@@ -349,7 +349,8 @@ def test_the_run_command_regenerates_with_the_earlier_runs_feedback(monkeypatch)
             seen["from"] = run_id
             return {"reason": "sound"}
 
-        def run_cycle(self, topic_id, auto_approve, dry_run, require_live=False, content_format="reel", _regenerations=0, run_id=None):
+        def run_cycle(self, topic_id, auto_approve, dry_run, require_live=False, content_format="reel", _regenerations=0, run_id=None,
+                      named=False):
             seen.update(topic=topic_id, regenerations=_regenerations, feedback=self._operator_feedback)
             return {"status": "simulated"}
     monkeypatch.setattr(main, "PipelineCoordinator", FakeCoordinator)

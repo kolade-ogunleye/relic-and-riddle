@@ -1085,6 +1085,34 @@ def render_options(db, args: str) -> Tuple[List[str], str]:
     return extra, ""
 
 
+def _next_topic_or_none(db) -> dict[str, Any] | None:
+    """The topic production would make next, or None for an empty queue (ranked_topics()[0] raises then)."""
+    from .db import QueueEmpty
+    try:
+        return db.get_next_topic()
+    except (QueueEmpty, IndexError):
+        return None
+
+
+def render_blocker(db, topic: dict[str, Any], assets_dir: Path | None = None) -> str:
+    """Why a named Render of `topic` would start a worker that cannot make it, or "" (QF-173). A worker is never
+    launched for it: an editorial hold or a sensitive topic's spacing (QF-73, db.topic_problem), or a photo set
+    whose last word was yours and is not ready (asset_pipeline.ensure_pool keeps that decision, so the run could
+    not get photos)."""
+    problem = db.topic_problem(topic["id"])
+    if problem:
+        return problem[:1].lower() + problem[1:]
+    from .asset_pipeline import not_ready_reason, pool_ready
+    folder = Path(assets_dir or ASSETS_DIR) / topic["id"]
+    try:
+        decided = load_credits(folder).get("reviewed_by") == "operator"
+        if decided and not pool_ready(topic["id"], folder.parent):
+            return "its photo set is not ready: " + not_ready_reason(topic["id"], folder.parent)
+    except PHOTO_RECORD_ERRORS as e:
+        return f"its photo credits are unreadable ({e})"
+    return ""
+
+
 def current_names(text: str) -> str:
     """A stored message with any retired command named in its current form."""
     for old, new in _RETIRED_NAMES:
@@ -2083,6 +2111,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
         next_t = db.get_next_topic()
     except Exception:
         pass
+    next_serial = next((i for i, t in enumerate(topics, 1) if next_t and t["id"] == next_t["id"]), None)
 
     needs = []
     if pending:  # one run a line (two titles shared a line: 2026-10-25 overhaul)
@@ -2159,7 +2188,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
         lines.append(f"⏳ {label}: {e(db.run_label(active['run_id']))} · step {active.get('step', 1)} of {active.get('total_steps', 5)}")
     lines.append(queue_line(len(queued), ready))
     if next_t:
-        lines.append(f"➡️ Next up: <b>{e(next_t['title'])}</b>")
+        lines.append(f"➡️ Next up: <b>{f'{next_serial}. ' if next_serial else ''}{e(next_t['title'])}</b>")
         lines += [line for line in (anniversaries.card_line(next_t),) if line]   # the anniversary calendar
     booked = db.list_scheduled_posts(("pending", "waiting", "posting"))   # QF-69b: an upload in flight still waits
     lines.append("🗓 Posting: " + e(next_slot_line(db, booked)))
@@ -2210,8 +2239,10 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     if focus:
         row1.append({"text": f"🔎 Card checks #{db.run_key(focus)}", "callback_data": f"chist:{db.run_key(focus)}"})
     buttons = [row1] if row1 else []
-    render_btn = {"text": "⚡ Progress" if active else (f"⚡ Render #{next((i for i,t in enumerate(topics,1) if next_t and t['id']==next_t['id']),1)} now"),
-                  "callback_data": "cprog:" if active else (f"qrender:{topic_ref(next_t['id'])}" if next_t else "qrender:1")}
+    # The button names the topic "Next up" names, by the same number; an empty queue has no Render (QF-173)
+    render_btn = ({"text": "⚡ Progress", "callback_data": "cprog:"} if active else
+                  {"text": f"⚡ Render #{next_serial} now" if next_serial else "⚡ Render now", "callback_data": f"qrender:{topic_ref(next_t['id'])}"}
+                  if next_t else None)
     # One action per topic: when the next topic is the one Re-render / Make again above is for, Render now
     # would make it a second way (operator, 2026-10-25). The Queue still starts it afresh.
     same_topic = bool(late and next_t and not active and late.get("topic_id") == next_t.get("id"))
@@ -2223,7 +2254,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     if waiting_reviews:  # what needs you leads: Reviews heads the first row while any wait
         row1.insert(0, reviews_btn)
         buttons = [row1]
-    sections = ([] if same_topic else [render_btn]) + [{"text": "📋 Queue", "callback_data": "qrefresh:"}]
+    sections = ([] if same_topic or render_btn is None else [render_btn]) + [{"text": "📋 Queue", "callback_data": "qrefresh:"}]
     sections += [] if waiting_reviews else [reviews_btn]
     sections += [{"text": counted("🗓 Posting", len({p["run_id"] for p in booked})), "callback_data": "cposts:"},
                  {"text": "🖼 Pictures", "callback_data": "cimages:"}, {"text": "🎵 Music", "callback_data": "cmusic:"},
@@ -2385,7 +2416,36 @@ def startup_dashboard_card(db: PipelineDatabase, mode: str = "bot", time_str: Op
 
 
 RUN_STARTING_KEY = "run_starting"  # the topic a queue Render just started, until its worker marks it
-RUN_STARTING_SECONDS = 15 * 60
+RUN_STARTING_SECONDS = 15 * 60     # a backstop only: the run's end (or its own run record) ends the record (QF-173 F5)
+
+
+def mark_run_starting(db, topic_id: str) -> str:
+    """Records the topic a Render (or a batch's first episode) is starting; returns the record, for end_run_starting."""
+    record = json.dumps({"topic": topic_id, "at": clock.time()})
+    db.set_setting(RUN_STARTING_KEY, record)
+    return record
+
+
+def end_run_starting(db, started_before: float | None = None, record: str | None = None) -> bool:
+    """Ends the "starting" record when the run it stands for has ended (QF-173 F5: a run that ended at once, not
+    ready, refused or crashed, left every Render refused as "already starting" for 15 minutes). `started_before`: only
+    a record written before that time (one written later is a newer Render's, still starting); `record`: only that
+    exact record. The record is replaced only if it is still the one read (a newer Render's is never lost)."""
+    current = db.get_setting(RUN_STARTING_KEY) or ""
+    try:
+        at = float(json.loads(current or "{}").get("at") or 0)
+    except (ValueError, TypeError, AttributeError):
+        at = 0.0
+    if not current or current == "{}" or (record is not None and current != record) or (
+            started_before is not None and at > started_before):
+        return False
+    conn_of = getattr(db, "_conn", None)
+    if conn_of is None:   # a settings stand-in
+        db.set_setting(RUN_STARTING_KEY, "{}")
+        return True
+    with conn_of() as conn:
+        return conn.execute("UPDATE settings SET value = '{}' WHERE key = ? AND value = ?",
+                            (RUN_STARTING_KEY, current)).rowcount == 1
 
 
 def topic_refs(args: str) -> List[str]:
@@ -2550,7 +2610,16 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                          send_message: Optional[Callable[[str, Optional[list]], Any]] = None,
                          delete_message: Optional[Callable[[int], bool]] = None) -> Callable[[str, str], str]:
     active_proposal_msg_ids: List[int] = []
-    undo_stack: List[Dict[str, Any]] = []
+
+    start_lock = threading.Lock()   # a Render's or a batch's start: busy check, launch and record as one step
+
+    def already_making() -> str:
+        """The refusal of a Render or a batch while a topic is starting or being made, naming it."""
+        making = busy_topic()
+        serial = next((i for i, t in enumerate(db.list_all_topics(), 1) if t["id"] == making), None)
+        title = (db.get_topic_by_id(making) or {}).get("title") if making else None
+        name = f"#{serial} {title}" if serial and title else "Another topic"
+        return f"{html.escape(name)} is already starting or being made; nothing new was started. Its progress is below."
 
     def busy_topic(starting: Optional[str] = None) -> Optional[str]:
         """The topic being made now: the live run's, one marked in production, or the one just started (its
@@ -2579,7 +2648,14 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         except ValueError:
             record = {}
         recent = record.get("at") and clock.time() - float(record["at"]) < RUN_STARTING_SECONDS
-        return record.get("topic") if recent else None
+        if not recent:
+            return None
+        # Once the worker has made its run of the topic, the run's own state (above) says whether it is still made
+        since = datetime.fromtimestamp(float(record["at"]) - 1, UTC).isoformat()
+        with db._conn() as conn:
+            made = conn.execute("SELECT 1 FROM runs WHERE topic_id = ? AND created_at >= ?",
+                                (record.get("topic"), since)).fetchone()
+        return None if made else record.get("topic")
 
     def render_queue_text_and_buttons(show_all: bool = False, page: int = 0,
                                       starting: Optional[str] = None) -> Tuple[str, List[Dict[str, str]]]:
@@ -2929,11 +3005,9 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 found.append(t)
         done, refused = [], []
         if command == "drop_topic":
+            archived = db.archive_topics([t["id"] for t in found], f"Drop of {len(found)} topics")
             for t in found:
-                (done if db.drop_topic(t["id"]) else refused).append(t)
-            if done:
-                undo_stack.append({"type": "qdrop_batch", "topic_ids": [t["id"] for t in done],
-                                   "desc": f"Drop of {len(done)} topics"})
+                (done if t["id"] in archived else refused).append(t)
             head = f"🗑 Archived {len(done)} topic(s) from the queue"
         elif command == "requeue":
             stale = stale_topics(db)
@@ -2973,30 +3047,72 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 q_text, q_buttons = render_queue_text_and_buttons()
                 return ("⏸ The 16:9 documentary is paused while it is rebuilt; nothing was started. "
                         "Use Render for the Reel.\n\n" + q_text), q_buttons
-            current = db.get_next_topic()
+            # QF-173: the topic a Render names is the one the worker makes (--topic-id), with its options; a
+            # Render that names nothing current (an empty queue, an earlier queue's button, a blocked topic) starts
+            # nothing and says why, with the Queue as it is now.
+            ref, _, options = args.strip().partition(" ")
+            typed = ref.startswith("#")             # typed /render N (telegram_commands.normalise_command)
+            move_to_front = False
+            ref = ref.lstrip("#")
+            current = _next_topic_or_none(db)
             topics = db.list_all_topics()
-            serials = {str(i): t["id"] for i, t in enumerate(topics, 1)}
+
+            def refused(why: str):
+                text, buttons = render_queue_text_and_buttons()
+                return f"⚠️ {why}\n\n" + text, buttons
+            if busy_topic():   # a second tap (or a typed Render) while one is starting or being made (QF-173 F4)
+                return refused(already_making())
+            if current is None and not typed:
+                return refused("Nothing was started: the queue is empty. Add a topic or restore one below.")
+            if ref.isdigit() and not typed:
+                # A number from a button made before Render named its topic (an empty queue's "Render #1")
+                return refused("That button was for an earlier queue; nothing was started. Check the queue below.")
             from .telegram_images import topic_id_of
-            requested = serials.get(args.strip()) or topic_id_of(db, args)   # a typed row or a button's token
-            if args.strip().isdigit() and (not current or current["id"] != requested):
+            requested = ({str(i): t["id"] for i, t in enumerate(topics, 1)}.get(ref) if typed and ref.isdigit()
+                         else topic_id_of(db, ref))
+            extra, problem = render_options(db, options) if options.strip() else ([], "")
+            if problem:
+                return refused(problem.removeprefix("⚠️ ") + " Nothing was started.")
+            if typed and (not current or current["id"] != requested):
                 # Typed /render N: that topic, now (it refused any topic but the next, saying "the queue
                 # changed" when it had not: review, 2026-10-25). It moves to the front, then starts.
                 wanted = next((t for t in topics if t["id"] == requested), None)
                 if not wanted or wanted.get("status") != "queued":
-                    text, buttons = render_queue_text_and_buttons()
                     why = "there is no such topic" if not wanted else f"it is {STATUS_WORDS.get(wanted.get('status'), wanted.get('status'))}, not queued"
-                    return f"⚠️ Topic {html.escape(args.strip())} can't be rendered: {html.escape(why)}.\n\n" + text, buttons
-                db.bump_topic(requested)
-                current = db.get_next_topic()
+                    return refused(f"Topic {html.escape(ref)} can't be rendered: {html.escape(why)}.")
+                blocked = render_blocker(db, wanted, assets_dir)
+                if blocked:
+                    return refused(f"Topic {html.escape(ref)} can't be rendered: {html.escape(blocked)}. Nothing was started.")
+                current, move_to_front = wanted, True   # to the front once started (a declined start keeps the order)
             if not current or current["id"] != requested:
                 # A Render button made for an earlier queue: the topic it names is no longer next
-                text, buttons = render_queue_text_and_buttons()
-                return "⚠️ That button was for an earlier queue; the next topic is now different. Check it below.\n\n" + text, buttons
+                return refused("That button was for an earlier queue; the next topic is now different. Check it below.")
+            blocked = render_blocker(db, current, assets_dir)
+            if blocked:
+                return refused(f"{html.escape(current['title'])} can't be rendered: {html.escape(blocked)}. Nothing was started.")
+            if "--reuse-from" in extra:
+                reused = extra[extra.index("--reuse-from") + 1]
+                if (db.get_run(reused) or {}).get("topic_id") != current["id"]:
+                    return refused(f"Run {html.escape(db.run_label(reused))} was made for another topic: only the same "
+                                   "topic's work is reused. Nothing was started.")
+            extra = ["--topic-id", current["id"]] + extra
             # The documentary is made after the Reel and reviewed separately; approving it uploads it to YouTube.
-            res = trigger_run("dual") if command == "qdoc" else trigger_run()
-            started = "already" not in res.lower()  # else another run is busy: the panel shows that one
-            if started:
-                db.set_setting(RUN_STARTING_KEY, json.dumps({"topic": current["id"], "at": clock.time()}))
+            with start_lock:   # two taps handled at once start one run: the second finds the first starting
+                if busy_topic():
+                    return refused(already_making())
+                # Recorded before the launch, so the run's end (which may come at once) is always after it (F5)
+                record = mark_run_starting(db, current["id"])
+                try:
+                    res = trigger_run("dual", extra=extra) if command == "qdoc" else trigger_run(extra=extra)
+                except BaseException:
+                    end_run_starting(db, record=record)
+                    raise
+                # Not started: another run is busy (the panel shows it), or this process cannot start runs
+                started = getattr(res, "done", "already" not in res.lower())
+                if not started:
+                    end_run_starting(db, record=record)
+                elif move_to_front:
+                    db.bump_topic(current["id"])   # typed /render N: that topic is at the front once it has started
             q_text, q_buttons = render_queue_text_and_buttons(starting=current["id"] if started else None)
             return f"⚡ <b>Run:</b> {html.escape(res)}\n\n{q_text}", q_buttons
         if command in ("qbump", "qdrop"):
@@ -3009,9 +3125,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             return f"🚀 Bumped topic to #1 in queue!\n\n{q_text}", q_buttons
         if command == "qdrop":
             t_obj = db.get_topic_by_id(args)
-            if not db.drop_topic(args):
+            if not db.archive_topics([args], f"Drop of {t_obj['title'] if t_obj else args}"):
                 return "Queue changed; this item cannot be dropped.", [[HOME]]
-            undo_stack.append({"type": "qdrop", "topic_id": args, "desc": f"Drop of {t_obj['title'] if t_obj else args}"})
             q_text, q_buttons = render_queue_text_and_buttons()
             return f"🗑 Dropped topic from queue (<code>/queue undo</code> restores it).\n\n{q_text}", q_buttons
         if command in ("qrefresh", "qpage"):
@@ -3088,27 +3203,22 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                         break
             if not match:
                 return f"⚠️ Topic '{html.escape(ref)}' not found."
-            if not db.drop_topic(match["id"]):
+            if not db.archive_topics([match["id"]], f"Drop of {match['title']}"):
                 return "Queue changed; topic cannot be archived."
-            undo_stack.append({"type": "qdrop", "topic_id": match["id"], "desc": f"Drop of {match['title']}"})
             return f"🗑 Archived <b>{html.escape(match['title'])}</b> from the queue. <code>/queue undo</code> restores it."
         if command == "undo":
-            if not undo_stack:
+            # The newest drop, as recorded in the database (it survives a restart), undone once; a topic requeued,
+            # published or changed since keeps that state (QF-193)
+            last = db.undo_queue_archive()
+            if last is None:
                 return "ℹ️ Nothing to undo."
-            last = undo_stack.pop()
-            if last["type"] == "qdrop_batch":
-                back = [t for t in last["topic_ids"] if db.requeue_topic(t)]
-                return (f"↩️ <b>Undone:</b> {len(back)} of {len(last['topic_ids'])} topic(s) back in the queue"
-                        + ("" if len(back) == len(last["topic_ids"]) else " (the rest changed state since)") + ".")
-            if last["type"] == "qdrop":
-                if not db.requeue_topic(last["topic_id"]):
-                    return "Topic state changed; the old action cannot be undone."
-                return f"↩️ <b>Undone:</b> Restored {html.escape(last['desc'])} back to queue!"
-            if last["type"] == "uskip":
-                return f"↩️ <b>Undone:</b> Restored skipped wonder {html.escape(last.get('site_id', ''))}."
-            if last["type"] == "tskip":
-                return f"↩️ <b>Undone:</b> Restored skipped proposal {html.escape(last.get('slug', ''))}."
-            return f"↩️ <b>Undone:</b> Restored {html.escape(last.get('desc', 'action'))}."
+            back, changed = last["restored"], last["changed"]
+            if not back:
+                return (f"Nothing restored: {html.escape(last['description'])} cannot be undone, as the topic changed "
+                        "since (requeued, made or published). Its current state is kept; /queue shows it.")
+            names = ", ".join(html.escape((db.get_topic_by_id(t) or {}).get("title") or t) for t in back)
+            return (f"↩️ <b>Undone:</b> {html.escape(last['description'])}. Back in the queue: {names}"
+                    + (f" ({len(changed)} changed since and kept their state)" if changed else "") + ".")
         if command == "covers":
             # A video awaiting review is what this opens; otherwise the newest run that has covers, as a
             # preview. A run folder without covers (cancelled, failed, still producing) is never chosen.
@@ -3980,17 +4090,31 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if produce_batch is None:
                 return "Batch production works while the bot is running."
             try:
-                n = max(1, min(int(args.strip() or "1"), 14))
+                n = int(args.strip() or "1")
             except ValueError:
-                return "Usage: /produce <episodes, 1-14> — renders that many queued topics back to back, each to review."
+                n = None
+            if n is None or not 1 <= n <= 14:   # 0, negative or past 14 starts nothing (it became one, or 14: QF-174)
+                return ("⚠️ /produce takes a number of episodes from 1 to 14, for example <code>/produce 3</code>: that "
+                        "many queued topics back to back, each to review. Nothing was started.")
             try:
                 current = db.get_next_topic()
             except Exception:
                 current = None
-            res = produce_batch(n)
-            started = "already" not in res.lower()                       # else another run is busy: the panel shows it
-            if started and current:
-                db.set_setting(RUN_STARTING_KEY, json.dumps({"topic": current["id"], "at": clock.time()}))
+            with start_lock:   # never a batch's first episode on top of a Render that is starting (QF-173 F4)
+                if busy_topic():
+                    q_text, q_buttons = render_queue_text_and_buttons()
+                    return f"⚠️ {already_making()}\n\n{q_text}", q_buttons
+                record = mark_run_starting(db, current["id"]) if current else None
+                try:
+                    res = produce_batch(n)
+                except BaseException:
+                    if record:
+                        end_run_starting(db, record=record)
+                    raise
+                # A refusal (a run or batch in progress) leaves the batch as it was: the panel shows the one running
+                started = getattr(res, "done", "already" not in res.lower())
+                if record and not started:
+                    end_run_starting(db, record=record)
             q_text, q_buttons = render_queue_text_and_buttons(starting=current["id"] if started and current else None)
             return f"{res}\n\n{q_text}", q_buttons                       # the Queue panel, now showing the batch
         if command in ("pubok", "pubno", "resend", "simpub", "rerender", "promote", "postnow", "retryreel", "fbcaptions",
@@ -4399,9 +4523,16 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             named = re.search(r"\brun[ _#]?(\d+)\b|\b(run_\w+)", subject, re.IGNORECASE)
             run = resolve_run(db, subject) if named else None
             run_id = run["run_id"] if run else None
+            from . import config as _config
+            _config.ISSUES_DIR.mkdir(parents=True, exist_ok=True)
             stamp = "iss_" + datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-            for n in range(1, 1000):   # a second report in the same second gets the next suffix (TG G1 round 3b)
+            # The database row reserves the ID (its primary key, safe across processes): a report in the same second
+            # takes the next suffix, and an ID whose report file already exists (a reset database) is never reused,
+            # so each report keeps its own row and its own file (QF-176).
+            for n in range(1, 1000):
                 issue_id = stamp if n == 1 else f"{stamp}_{n}"
+                if (_config.ISSUES_DIR / f"{issue_id}.md").exists():
+                    continue
                 try:
                     db.record_issue(issue_id, critique, run_id=run_id, evidence_path=evidence_path)
                     break
@@ -4411,16 +4542,17 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 raise RuntimeError("Could not give the report an issue number; send it again.")
             from . import improve
             klass = improve.triage_issue(db, issue_id, critique, run_id)
-            from . import config as _config
-            _config.ISSUES_DIR.mkdir(parents=True, exist_ok=True)
-            (_config.ISSUES_DIR / f"{issue_id}.md").write_text(
-                f"# {issue_id}\n\n- Created: {datetime.now(timezone.utc).isoformat()}\n- Run: {run_id or 'not named'}\n"
-                f"- Class: {klass}\n- Evidence: {evidence_path or 'none'}\n- Status: open\n\n## Report\n{critique}\n",
-                encoding="utf-8")
+            with open(_config.ISSUES_DIR / f"{issue_id}.md", "x", encoding="utf-8", newline="\n") as report_file:
+                report_file.write(
+                    f"# {issue_id}\n\n- Created: {datetime.now(timezone.utc).isoformat()}\n- Run: {run_id or 'not named'}\n"
+                    f"- Class: {klass}\n- Evidence: {evidence_path or 'none'}\n- Status: open\n\n## Report\n{critique}\n")
             recurring = next((r for r in improve.recurring(db, min_count=1) if r["klass"] == klass), None)
             similar = recurring["count"] - 1 if recurring else 0
             area = klass.partition(".")[2] or "other"
-            return (f"✅ <b>Report saved</b> under <i>{html.escape(improve.AREA_NAMES.get(area, area))}</i>"
+            said = subject.strip()
+            said = said if len(said) <= 80 else said[:80].rsplit(" ", 1)[0] + "…"
+            return (f"✅ <b>Report saved</b> as <code>{html.escape(issue_id)}</code>: “{html.escape(said)}”, "
+                    f"under <i>{html.escape(improve.AREA_NAMES.get(area, area))}</i>"
                     + (f" for {html.escape(db.run_label(run_id))}" if run_id else "")
                     + (" with your screenshot" if evidence_path else "") + ".\n\n"
                     + (f"{similar} similar report{'s' if similar != 1 else ''} in the last {improve.RECURRENCE_DAYS} days. " if similar else "")

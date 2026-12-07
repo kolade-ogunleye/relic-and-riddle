@@ -89,6 +89,9 @@ MISSED_SLOT_GRACE = timedelta(hours=3)
 # A Reel's own Stories, carousel and TikTok cross-post (QF-152), cancelled with it when it does not post. A Facebook
 # text post booked from the run's facts (QF-151) is a post of its own and stands.
 REEL_FOLLOWERS = ("story", "carousel", "tiktok")
+# The reason Cancel Reel writes on its followers: unlike "cancelled by the operator" (a TikTok cancelled alone, which
+# stays cancelled), a TikTok cancelled with its Reel is booked again when the run is posted again (cand14 review S1)
+CANCELLED_WITH_REEL = "cancelled with its Reel"
 SCHEDULED_POSTING_LOCK = "scheduled-posting"  # one post_due pass at a time across processes
 PHOTO_POSTING = "posting"   # a Stories or carousel booking whose upload has begun (db.POSTING_BOOKING, QF-69b)
 PHOTO_CLAIM_LOCK = "photo-booking:"   # + the booking id: held from a Stories/carousel claim to its outcome (QF-69b)
@@ -2325,7 +2328,7 @@ class PipelineCoordinator:
         self.db.update_run(run_id, "regenerate")
         return None
 
-    def _cancel_bookings(self, run_id: str, reason: str) -> int | None:
+    def _cancel_bookings(self, run_id: str, reason: str, follower_reason: str | None = None) -> int | None:
         """A Reel's open bookings cancelled in one transaction with the check that nothing of it has begun to post
         (db.cancel_reel_bookings); None when it refused. The upload's claim checks the booking in its own transaction
         (db.claim_publication(booking=)), so the two are serialized by the database: a cancel during the release
@@ -2333,7 +2336,7 @@ class PipelineCoordinator:
         after the claim is refused. QF-69: the cancel read the bookings and then wrote "cancelled" over them, so an Undo
         or a cancel tapped while the Reel was being posted called it cancelled and "a post candidate again"; and a pass
         that had read the booking posted it anyway."""
-        return self.db.cancel_reel_bookings(run_id, reason)
+        return self.db.cancel_reel_bookings(run_id, reason, follower_reason=follower_reason)
 
     def cancel_post(self, post_id: int) -> str:
         """Cancels a booking (operator, 2026-10-24). A Reel's Stories and carousel go with it, and the run
@@ -2356,7 +2359,7 @@ class PipelineCoordinator:
             name = PHOTO_UPLOAD_NAME.get(post["kind"], post["kind"])
             return f"⏹ {name[:1].upper() + name[1:]} booking cancelled for {html.escape(self.db.run_label(run_id))}."
         was = (self.db.get_run(run_id) or {}).get("status")
-        cancelled = self._cancel_bookings(run_id, "cancelled by the operator")
+        cancelled = self._cancel_bookings(run_id, "cancelled by the operator", follower_reason=CANCELLED_WITH_REEL)
         if cancelled is None:
             from src.posting_view import NOT_CANCELLED
             return NOT_CANCELLED
@@ -4761,9 +4764,14 @@ class PipelineCoordinator:
         run_id = run["run_id"]
         for p in self.db.list_scheduled_posts(("pending", "waiting", "blocked", PHOTO_POSTING, "published", "unknown",
                                                "cancelled"), run_id=run_id):
-            if p["kind"] == "tiktok" and (p["status"] != "cancelled" or (p.get("detail") or {}).get("reason")
-                                          == "cancelled by the operator"):
-                return []   # booked, posting, posted, unknown (never sent twice), or withdrawn by you (review S1)
+            if p["kind"] != "tiktok":
+                continue
+            if p["status"] != "cancelled":
+                return []   # booked, posting, posted, or unknown (never sent twice)
+            if (p.get("detail") or {}).get("reason") == "cancelled by the operator":
+                # withdrawn by you alone (QF-152 review S1): said, never dropped in silence. One cancelled with its
+                # Reel (CANCELLED_WITH_REEL) is booked again, as the review card approved it (cand14 review S1)
+                return ["🎵 TikTok: not booked (you cancelled it)"]
         from src import content_ledger, publishable
         from src.publisher import tiktok_fields
         if publishable.is_documentary(run.get("script_payload") or {}):

@@ -32,6 +32,7 @@ REBOOK_LABEL = "📱 Rebook missing posts"   # within the 28-character label cap
 # whether anything was needed: operator, 2026-10-27, Göbekli Tepe's Stories)
 CANCEL_WHY = {"the Reel did not post": "its Reel's slot failed, so it was not posted",
               "cancelled by the operator": "you cancelled it",
+              "cancelled with its Reel": "you cancelled its Reel",
               "replaced by a new version": "you asked for a new version of this episode"}
 # A blocked booking (QF-110): the release checks refused it at its slot, so trying again cannot change it.
 # A cancel (or the clean chat's Undo of a booked Approve) refused because the Reel began to post (QF-69, wording

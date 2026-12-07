@@ -1530,12 +1530,15 @@ class PipelineDatabase:
     OPEN_BOOKING_STATUSES = ("pending", "waiting", "blocked")   # a booking nothing has posted yet
     POSTING_RUN_STATUSES = ("publishing", "published", "publish_unknown")   # an upload has begun, or has ended
 
-    def cancel_reel_bookings(self, run_id: str, reason: str = "cancelled by the operator") -> int | None:
+    def cancel_reel_bookings(self, run_id: str, reason: str = "cancelled by the operator",
+                             follower_reason: str | None = None) -> int | None:
         """Cancels a Reel's open bookings (its Stories, carousel and TikTok cross-post with it) in one transaction,
         only while nothing of it has begun to post: the run is not publishing, published or of unknown outcome, and
         no publication of it is recorded as published or unknown (QF-69). A run waiting in its slot ("scheduled") is
         a post candidate again ("simulated"). Returns how many bookings it cancelled, or None when it refused because
-        posting began.
+        posting began. `follower_reason`: the reason written on its Stories, carousel and TikTok (default `reason`),
+        so a follower cancelled with its Reel is told apart from one cancelled alone (cand14 review S1: Cancel Reel
+        wrote "cancelled by the operator" on the TikTok too, and Post for real never booked the approved TikTok).
         A cancel that read the booking and then wrote "cancelled" over it marked a Reel that was being posted as
         cancelled and "a post candidate again"."""
         open_marks = ",".join("?" * len(self.OPEN_BOOKING_STATUSES))
@@ -1552,9 +1555,11 @@ class PipelineDatabase:
                             "('published', 'unknown')", (run_id,)).fetchone():
                 return None
             # a Facebook text post booked from the run's facts (QF-151) is a post of its own: it stands
-            cur = conn.execute(f"""UPDATE scheduled_posts SET status = 'cancelled', detail_json = ?, updated_at = ?
+            cur = conn.execute(f"""UPDATE scheduled_posts SET status = 'cancelled',
+                detail_json = CASE WHEN kind = 'reel' THEN ? ELSE ? END, updated_at = ?
                 WHERE run_id = ? AND status IN ({open_marks}) AND kind IN ('reel', 'story', 'carousel', 'tiktok')""",
-                               (json.dumps({"reason": reason}), _now(), run_id, *self.OPEN_BOOKING_STATUSES))
+                               (json.dumps({"reason": reason}), json.dumps({"reason": follower_reason or reason}),
+                                _now(), run_id, *self.OPEN_BOOKING_STATUSES))
             if run is not None and run["status"] == "scheduled":
                 conn.execute(f"UPDATE runs SET status = 'simulated', updated_at = ? WHERE run_id = ? "
                              f"AND status NOT IN ({posting_marks})", (_now(), run_id, *self.POSTING_RUN_STATUSES))

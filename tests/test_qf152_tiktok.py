@@ -570,7 +570,8 @@ def test_a_tiktok_you_cancelled_is_never_booked_again_but_one_cancelled_with_its
     db, _ = review
     c, _, posts = _booked_tiktok(db, monkeypatch)
     c.cancel_post(posts[0]["id"])
-    assert c._book_tiktok(db.get_run(RUN), SLOT) == []           # Book again / Retry Reel: your cancel stands
+    # Book again / Retry Reel: your cancel stands, and the receipt says so (cand14 review S1)
+    assert c._book_tiktok(db.get_run(RUN), SLOT) == ["🎵 TikTok: not booked (you cancelled it)"]
     with db._conn() as conn:
         conn.execute("UPDATE scheduled_posts SET detail_json = ? WHERE id = ?",
                      (json.dumps({"reason": "the Reel did not post"}), posts[0]["id"]))

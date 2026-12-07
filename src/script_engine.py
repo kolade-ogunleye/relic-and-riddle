@@ -166,6 +166,30 @@ def _structured(system, prompt, schema, **claude_kwargs):
     return structured_call(system, prompt, schema, **claude_kwargs)
 
 
+def _record_writer(payload: dict[str, Any], served: list[str], earlier: list[str]) -> None:
+    """The run's record of the models that wrote this draft (payload["llm_models"]["writer"], L-2): every model that
+    answered a call of generate_script (a Claude stand-in included), and for a revision those that wrote the draft it
+    revised (its kept sentences are theirs). The second check reads it to run on another model."""
+    if payload.get("origin") not in AI_ORIGINS:
+        return
+    models = list(dict.fromkeys(str(m) for m in [*earlier, *served] if m))
+    if models:
+        payload["llm_models"] = {"writer": models}   # a new draft: its check is recorded when it runs
+
+
+def models_note(models: dict[str, Any]) -> str:
+    """The card's note naming the models when Claude stood in for Gemini on the free engine (L-2: who wrote, who
+    checked), e.g. "🧠 Models: written by claude-sonnet-5-5; second check by claude-fable-5-1"; "" otherwise."""
+    writer = [str(m) for m in (models or {}).get("writer") or []]
+    checker = [str(m) for m in (models or {}).get("second_check") or []]
+    if not free_llm.enabled() or not any(m.startswith("claude") for m in writer + checker):
+        return ""
+    said = "written by " + ", ".join(writer) if writer else ""
+    if checker:
+        said += ("; " if said else "") + "second check by " + ", ".join(checker)
+    return f"🧠 Models: {said} (Claude stood in while Gemini was unavailable)"
+
+
 def _ready() -> bool:
     """Can scripts be written on the configured engine (free Gemini key, or Claude)?"""
     return free_llm.available() if free_llm.enabled() else claude_available()
@@ -3130,7 +3154,14 @@ class ScriptEngine:
         self.last_caption_edit = None   # QF-150: this call's caption break edit, if one was asked
         self.last_caption_fit = None    # FX-TYPE2 S1: this call's caption fit edit (counts before / after)
         try:
-            payload = restore_attribution(self._generate_script(topic, max_attempts, revision_notes, previous), held)
+            from .llm import watch_served, writer_models
+            from .llm import note_served
+            with watch_served() as wrote:   # every model that answered a writer call of this draft (L-2)
+                written = self._generate_script(topic, max_attempts, revision_notes, previous)
+                payload = restore_attribution(written, held)
+            for model in wrote:
+                note_served(model)   # an outer watch still sees them
+            _record_writer(payload, wrote, writer_models(previous) if previous is not None else [])
             if isinstance(payload.get("caption_lint"), dict):   # QF-150: _finalize's record, with this call's edit
                 payload["caption_lint"]["edit"] = self.last_caption_edit
             if self.last_caption_fit is not None:   # FX-TYPE2 S1: the fit edit's record, flagged counts before / after
@@ -3149,6 +3180,7 @@ class ScriptEngine:
         """
         last_problems: List[str] = []
         writer_error = ""
+        writer_exc: BaseException | None = None   # the writer's own error, so an outage stays one (L-3)
         if _ready():
             sheet = self._sheet(topic) if previous is not None and previous.get("fact_sheet") else None
             if revision_notes and previous and sheet:
@@ -3217,7 +3249,7 @@ class ScriptEngine:
                     pkg = self._generate_with_claude(topic, feedback)
                 except LLMError as e:
                     log.error("Script generation failed: %s", e)
-                    writer_error = str(e)
+                    writer_error, writer_exc = str(e), e
                     break
                 pkg = prune_graphics(pkg)  # an invalid graphic is dropped, not allowed to sink the script
                 # Structure, length and the opening together: one rewrite fixes all of them.
@@ -3284,7 +3316,7 @@ class ScriptEngine:
             raise ScriptUnavailableError(
                 f"The script writer ({writer_origin()}) could not be reached for '{topic['id']}': {writer_error[:300]}. "
                 "No video was made; run it again later."
-            )
+            ) from writer_exc
         if last_problems:  # the writer ran; say what stopped it rather than blaming configuration
             raise ScriptUnavailableError(
                 f"The script writer ({writer_origin()}) made {max_attempts} attempts for '{topic['id']}' and each failed "
@@ -4030,15 +4062,25 @@ class ScriptEngine:
 
         # Independent second check (only for Claude-written scripts that passed the first).
         if SECOND_CHECK_ENABLED and script_payload.get("origin") in AI_ORIGINS:
-            if free_llm.enabled() or (sheet is not None and trace_check.gemini_checker_available()):
-                # A different model judges every claim against the raw evidence quotes: free on the free
-                # engine, and on the Claude engine too when a verified sheet and a Gemini key exist (the
-                # web-searching second opinion cost $2-4 a round for such scripts; writer trial, 2026-10-24).
-                status, conf2, audits2, msg2 = self._free_second_check(script_payload, sheet)
-            else:
-                status, conf2, audits2, msg2 = self.fact_checker.second_opinion(script_payload)
+            from .llm import watch_served
+            with watch_served() as checked:   # the model(s) that answered the check, for the run's record (L-2)
+                if free_llm.enabled() or (sheet is not None and trace_check.gemini_checker_available()):
+                    # A different model judges every claim against the raw evidence quotes: free on the free
+                    # engine, and on the Claude engine too when a verified sheet and a Gemini key exist (the
+                    # web-searching second opinion cost $2-4 a round for such scripts; writer trial, 2026-10-24).
+                    status, conf2, audits2, msg2 = self._free_second_check(script_payload, sheet)
+                else:
+                    status, conf2, audits2, msg2 = self.fact_checker.second_opinion(script_payload)
             log.info("Second check %s: %s", status, msg2[:400])
             script_payload["second_check"] = {"status": status, "confidence": conf2, "audits": audits2, "summary": msg2}
+            if checked:
+                script_payload["llm_models"] = {**(script_payload.get("llm_models") or {}),
+                                                "second_check": list(dict.fromkeys(checked))}
+            note = models_note(script_payload.get("llm_models") or {})
+            if note:
+                script_payload["models_note"] = note
+            else:
+                script_payload.pop("models_note", None)
             if status != "pass":  # fail closed: a check that could not run proves nothing
                 reason = "second fact checker" if status == "fail" else "second fact check, which could not run"
                 return False, script_payload, f"REJECTED by {reason}: {msg2}"
@@ -4077,7 +4119,11 @@ class ScriptEngine:
                      result[3], SECOND_CHECK_RETRY_SECONDS, attempt, SECOND_CHECK_ATTEMPTS)
             self._report(f"Second fact check unavailable; trying again in {SECOND_CHECK_RETRY_SECONDS} s")
             _sleep(SECOND_CHECK_RETRY_SECONDS)
-        if result[0] == "unavailable" and claude_available():
+        # RC-LLMFAIL Q4: the web-searching Claude opinion ($1.70-4 a call) only where Claude may be spent: the
+        # Claude engine, or the free engine with its capped Claude fallback switched on (never with
+        # CLAUDE_FALLBACK off, nor with a cap of 0, which means no cap to structured_call)
+        if (result[0] == "unavailable" and claude_available()
+                and (not free_llm.enabled() or free_llm.claude_fallback_ready())):
             log.info("Free second check unavailable (%s); escalating to Claude second_opinion fallback.", result[3])
             return self.fact_checker.second_opinion(payload)
         return result

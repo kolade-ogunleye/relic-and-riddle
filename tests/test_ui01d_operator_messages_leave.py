@@ -257,8 +257,13 @@ def test_the_main_operator_paths_leave_only_the_layout_in_the_chat(db, monkeypat
     panel = telegram_layout.slot_message(db, "notifications")
     dashboard = int(db.get_setting("telegram_dashboard_id"))
     waiting_alerts = {int(a["id"]) for a in json.loads(db.get_setting(telegram_layout.ALERTS_KEY) or "[]")}
-    assert alive - {panel, dashboard} <= waiting_alerts, [fake.messages[m]["text"][:60] for m in alive - {panel, dashboard}]
-    assert panel < dashboard
+    # L-4 (2026-12-07): the failed run's panel stays as its one-line outcome, a layout row under the dashboard,
+    # until the next run's panel replaces it
+    outcome = telegram_layout.slot_message(db, "progress:sm1")
+    assert outcome and fake.messages[outcome]["text"].startswith("❌ <b>Smoke</b> stopped at step 1/5: boom")
+    layout = {panel, dashboard, outcome}
+    assert alive - layout <= waiting_alerts, [fake.messages[m]["text"][:60] for m in alive - layout]
+    assert panel < dashboard < outcome
     fails = [i for i in notice_conditions.notes.open_items(db) if "sm1" in i["dedupe_key"]]
     assert [i["dedupe_key"] for i in fails if i["section"] == "needs"] == ["fail:sm1"]
 

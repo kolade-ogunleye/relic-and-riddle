@@ -145,9 +145,11 @@ def test_every_request_is_in_llm_calls_jsonl_with_its_status_and_seconds(replay,
     assert rows[0]["attempts"] == [{"key": "free", "status": "503", "seconds": 4.4},
                                    {"key": "free", "status": "timeout", "seconds": 300.0, "waited": 18.0},
                                    {"key": "billed", "status": "ok", "seconds": 91.0}]
-    assert rows[1]["outcome"] == "FreeQuotaUnavailable"
+    # L-1 (2026-12-07): an overloaded free model with nothing behind it is waited on for at most
+    # FAILOVER_WAIT_SECONDS in all (18 s, then the 12 s left), not 18 + 36 + 72 s; the call is then an outage
+    assert rows[1]["outcome"] == "GeminiQuotaOutage"
     assert [(a["status"], a.get("waited")) for a in rows[1]["attempts"]] == [
-        ("503", None), ("503", 18.0), ("503", 36.0), ("503", 72.0)]
+        ("503", None), ("503", 18.0), ("503", 12.0)]
 
 
 def test_backoff_is_exponential_with_jitter_inside_the_bounds(monkeypatch):

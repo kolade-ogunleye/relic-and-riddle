@@ -121,7 +121,7 @@ def test_success_deletes_the_panel(db, monkeypatch):
     assert items(db) == []
 
 
-def test_a_failure_deletes_the_panel_and_becomes_a_needs_you_item(db, monkeypatch, tmp_path):
+def test_a_failure_ends_the_panel_in_its_outcome_and_becomes_a_needs_you_item(db, monkeypatch, tmp_path):
     bot, fake = make_bot(db, monkeypatch)
     from src import resume_points
     monkeypatch.setattr(resume_points, "worth_resuming", lambda d, r=None: True)
@@ -130,7 +130,8 @@ def test_a_failure_deletes_the_panel_and_becomes_a_needs_you_item(db, monkeypatc
     mid = bot.send_progress_card(run, "Petra")
     db.update_run(run, "failed", error="RuntimeError: the music library had no track long enough")
     assert bot.finish_progress_card(mid, "Petra", run, success=False, error="RuntimeError: no track long enough")
-    assert mid in fake.deleted
+    assert mid not in fake.deleted   # L-4: the panel stays, edited into its one-line outcome
+    assert fake.messages[mid]["text"].startswith("❌ <b>Petra</b> stopped at step 1/5: no track long enough")
     [item] = items(db, "fail:")
     assert item["section"] == "needs" and item["emoji"] == "❌" and item["subject"] == db.run_label(run)
     assert [a["text"] for a in item["actions"]] == ["Re-render", "Details"]
@@ -139,8 +140,8 @@ def test_a_failure_deletes_the_panel_and_becomes_a_needs_you_item(db, monkeypatc
     assert "keeping the fact-checked script and the voiceover" in item["body"] and "no track long enough" in item["body"]
     alerts = [d["text"] for m, d in fake.calls if m == "sendMessage" and "reply_markup" not in d]
     assert len(alerts) == 1 and alerts[0].startswith("🔔 ")
-    # no failure card is drawn: the panel's message is gone, not edited into a card
-    assert not [d for m, d in fake.calls if m == "editMessageText" and int(d["message_id"]) == mid]
+    # no failure card is drawn: the panel is one line, with no keyboard (the item holds the actions)
+    assert keyboard(fake, mid) == [] and "\n" not in fake.messages[mid]["text"]
 
 
 def test_a_failure_before_the_fact_check_offers_back_to_the_queue(db, monkeypatch):
@@ -156,13 +157,13 @@ def test_a_failure_before_the_fact_check_offers_back_to_the_queue(db, monkeypatc
     assert item["actions"][0]["callback_data"].startswith("requeue:")
 
 
-def test_a_cancel_deletes_the_panel_and_is_an_info_item(db, monkeypatch):
+def test_a_cancel_ends_the_panel_in_its_outcome_and_is_an_info_item(db, monkeypatch):
     bot, fake = make_bot(db, monkeypatch)
     run = a_run(db)
     mid = bot.send_progress_card(run, "Petra")
     db.update_run(run, "cancelled")
     bot.finish_progress_card(mid, "Petra", run, success=False)
-    assert mid in fake.deleted
+    assert mid not in fake.deleted and fake.messages[mid]["text"].startswith("⏹ <b>Petra</b> cancelled at step 1/5")
     [item] = items(db, "cancel:")
     assert item["section"] == "info" and item["title"] == "Render cancelled" and item["emoji"] == "⏹️"
 

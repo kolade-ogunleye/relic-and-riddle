@@ -413,3 +413,16 @@ def test_cancelling_the_reel_says_the_photo_card_stays_and_offers_its_cancel(set
     said, buttons = ft.stays(db, post["run_id"])
     assert "Facebook photo card" in said and buttons == [{"text": "⏹ Cancel photo card",
                                                          "callback_data": f"cancelask:{post['id']}"}]
+
+
+def test_a_credit_wrapped_inside_an_address_is_still_the_photos_credit_and_a_changed_one_is_not(setup, tmp_path):
+    from src.multi_format import story_credit
+    topic = setup.list_all_topics()[0]["id"]
+    photo = str(tmp_path / "assets" / topic / "01_commons.jpg")
+    lines = story_credit(photo)["lines"]
+    address = lines[0].index("commons.wikimedia.org") + 30   # a line broken inside the page's address (QF-126c)
+    drawn = [lines[0][:address], lines[0][address:], *lines[1:]]
+    entry = {"recipe": {"credit_place": "image", "credit_drawn": drawn}}
+    assert pc.credit_problems(entry, photo) == []
+    entry["recipe"]["credit_drawn"] = [ln.replace("CC BY-SA 3.0", "CC BY 3.0") for ln in drawn]
+    assert any("licence string" in p for p in pc.credit_problems(entry, photo))

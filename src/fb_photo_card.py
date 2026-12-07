@@ -59,6 +59,7 @@ LANE = ft.PHOTO_LANE
 FORMAT = ft.PHOTO
 OVERLAY_WORDS = 20      # spec P1: one fact line of at most 20 words
 MIN_PHOTOS = 2          # spec P1 "Skip": a topic with fewer fitting photos gets no card
+SUBJECT_WORDS = 2       # words of the fact a photo's record must name (one a word of the fact's own subject)
 CARD_DIR = "fb_photo"
 PLATFORM = "facebook"
 
@@ -184,13 +185,13 @@ def common_words(sheet: dict[str, Any], topic_id: str = "") -> set[str]:
 
 def best_photo(fact: dict[str, Any], photos: list[dict[str, Any]], common: set[str] | frozenset = frozenset()
                ) -> dict[str, Any] | None:
-    """The photo that shows the fact's subject: at least one of the fact's own words that is not one of the topic's
-    `common` words in the photo's record (title, description, categories, the vision review's reason); the most such
-    words, then the most shared words, then the earliest (the pool's order is its relevance)."""
+    """The photo that shows the fact's subject: at least SUBJECT_WORDS of the fact's own words in the photo's record
+    (title, description, categories, the vision review's reason), one of them not one of the topic's `common` words;
+    the most such words, then the most shared words, then the earliest (the pool's order is its relevance)."""
     mine = ft._content_words(str(fact.get("statement") or ""))
     scored = [(len((mine & p["words"]) - common), len(mine & p["words"]), -i, p) for i, p in enumerate(photos)]
     best = max(scored, key=lambda s: s[:3], default=None)
-    return best[3] if best and best[0] >= 1 else None
+    return best[3] if best and best[0] >= 1 and best[1] >= SUBJECT_WORDS else None
 
 
 @dataclass
@@ -434,11 +435,11 @@ def credit_problems(entry: dict[str, Any], photo: str, text: str = "") -> list[s
         drawn = " ".join(recipe.get("credit_drawn") or [])
         where = "the card"
 
-    def flat(s: str) -> str:
-        return " ".join(s.replace(" · ", " ").split())
+    def flat(s: str) -> str:   # wrapping may break a line inside an address: compare the characters
+        return re.sub(r"[\s·]+", "", s)
     out = []
     if flat(drawn) != flat(" ".join(credit["lines"])):
-        out.append(f"{where} do not carry the photo's credit as Stories set it")
+        out.append(f"the credit on {where} is not the photo's credit as Stories set it")
     if credit["license"] and credit["license"] not in drawn:
         out.append(f"the licence string {credit['license']!r} is not on {where}")
     if credit["share_alike"] and f"This frame: {STORY_SHARE_ALIKE[0]}" not in drawn:

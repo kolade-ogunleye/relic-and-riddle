@@ -139,10 +139,13 @@ def test_one_fetch_asks_a_challenged_source_exactly_once(museum_http, challenge,
                 assert museum_sources.search_all(q, ["nazca"], sources=("loc",)) == []
     assert len(museum_http.asked) == 1                               # one refusal, not one per curated query
     assert session.failed == {"loc": "bot challenge"}
-    rest = museum_sources._down_until["loc"] - museum_sources.time.monotonic()
-    assert museum_sources.DOWN_SECONDS < rest <= museum_sources.CHALLENGE_SECONDS   # a block is not restarted
+    assert "loc" not in museum_sources._down_until                    # the rest ends with the fetch (D1)
     summary = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Museum sources for nazca_lines")]
     assert summary == ["Museum sources for nazca_lines: loc: 0 found / 0 kept / failed (bot challenge)"]
+    # a run's line search keeps its wall-clock rest, an hour after a challenge: asking again restarts LoC's block
+    assert museum_sources.cached_search("nazca lines aerial", ["nazca"], sources=("loc",)) == []
+    rest = museum_sources._down_until["loc"] - museum_sources.time.monotonic()
+    assert museum_sources.DOWN_SECONDS < rest <= museum_sources.CHALLENGE_SECONDS
 
 
 def test_a_failed_source_rests_for_the_whole_fetch_while_the_others_are_still_asked(museum_http, monkeypatch):
@@ -173,3 +176,183 @@ def test_a_short_pool_fetch_logs_its_output_tail_and_museum_summary(monkeypatch,
     [ended] = [r.getMessage() for r in caplog.records if "ended with exit 2" in r.getMessage()]
     assert "short of images" in ended and "Done. Short of images (1): nazca_lines" in ended
     assert "SHORT (need 9)" in ended and "File:29.jpg" in ended and "File:0.jpg" not in ended   # the tail only
+
+
+# ================================================================== round 2 (review RC-SOURCES, lander rulings)
+def _met_object(oid):
+    return {"objectID": oid, "isPublicDomain": True, "primaryImage": f"https://images.metmuseum.org/{oid}.jpg",
+            "title": f"Object {oid}", "objectURL": f"https://www.metmuseum.org/art/collection/search/{oid}"}
+
+
+# ------------------------------------------------------------------ D1: a rest lasts only for its own fetch
+def test_a_rest_never_carries_to_the_next_fetch_or_topic(museum_http):
+    failing = {"met": True, "loc": True}
+
+    def reply(url):
+        if "metmuseum" in url and failing["met"]:
+            return _Resp(status=500, headers={"Content-Type": "text/html"})
+        if "loc.gov" in url and failing["loc"]:
+            return _Resp(status=403, headers={"Content-Type": "text/html", "cf-mitigated": "challenge"})
+        return _Resp({"objectIDs": [], "results": []})
+    museum_http.reply = reply
+    with museum_sources.fetch_session("topic_A") as a:
+        museum_sources.search_all("a", [], sources=("met", "loc"))
+    assert a.failed == {"met": "no answer", "loc": "bot challenge"}
+    failing.update(met=False, loc=False)
+    museum_http.asked.clear()
+    with museum_sources.fetch_session("topic_B") as b:
+        museum_sources.search_all("b", [], sources=("met", "loc"))
+    assert any("metmuseum" in u for u in museum_http.asked) and any("loc.gov" in u for u in museum_http.asked)
+    assert b.failed == {} and museum_sources._down_until == {}      # the pool fetch never sets a wall-clock rest
+
+
+# ------------------------------------------------------------------ D2: failures are counted per thread
+def test_a_challenge_in_one_fetch_never_benches_a_healthy_source_in_a_concurrent_fetch(museum_http):
+    import threading
+    nasa_in_flight, loc_done = threading.Event(), threading.Event()
+
+    def reply(url):
+        if "nasa.gov" in url:
+            nasa_in_flight.set()
+            assert loc_done.wait(5)            # NASA's request is in flight while LoC is challenged elsewhere
+            return _Resp({"collection": {"items": []}})
+        loc_done.set()
+        return _Resp(status=403, headers={"Content-Type": "text/html", "cf-mitigated": "challenge"})
+    museum_http.reply = reply
+    sessions = {}
+
+    def fetch(topic, source):
+        with museum_sources.fetch_session(topic) as session:
+            museum_sources.search_all("q", [], sources=(source,))
+        sessions[topic] = session
+    nasa = threading.Thread(target=fetch, args=("topic_nasa", "nasa"))
+    nasa.start()
+    assert nasa_in_flight.wait(5)
+    fetch("topic_loc", "loc")
+    nasa.join(10)
+    assert sessions["topic_loc"].failed == {"loc": "bot challenge"}
+    assert sessions["topic_nasa"].failed == {}
+
+
+# ------------------------------------------------------------------ D3: a source's own error is loud
+def test_a_source_that_raises_is_a_warning_with_its_traceback_once_and_an_error_in_the_summary(museum_http,
+                                                                                               monkeypatch, caplog):
+    monkeypatch.setattr(museum_sources, "_errors_logged", set(), raising=False)
+    monkeypatch.setitem(museum_sources.SOURCES, "nasa", lambda q, **k: {}["renamed field"])
+    with caplog.at_level(logging.INFO, logger="src.museum_sources"):
+        for topic in ("t1", "t2"):
+            with museum_sources.fetch_session(topic) as session:
+                assert museum_sources.search_all("q", [], sources=("nasa",)) == []
+            assert session.failed == {"nasa": "error"}
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "nasa" in r.getMessage()]
+    assert len(warnings) == 1 and warnings[0].exc_info and warnings[0].exc_info[0] is KeyError
+    assert any(r.getMessage().endswith("failed (error)") for r in caplog.records)
+    # a network or data failure stays quiet (INFO), as before
+    monkeypatch.setitem(museum_sources.SOURCES, "nasa",
+                        lambda q, **k: (_ for _ in ()).throw(museum_sources.requests.ConnectionError("x")))
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="src.museum_sources"), museum_sources.fetch_session("t3") as session:
+        museum_sources.search_all("q", [], sources=("nasa",))
+    assert session.failed == {"nasa": "no answer"} and not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+# ------------------------------------------------------------------ D4: a refusal is told once per run
+def test_a_wikidata_refusal_is_told_again_in_each_run(wikimedia, caplog, monkeypatch):
+    entity = _Resp({"entities": {}})
+    wikimedia.state["answer"] = lambda p: _refusal("wikibase-queryservice") if "maxlag" in p else entity
+    with caplog.at_level(logging.INFO, logger="src.commons"):
+        for _run in range(2):
+            commons.begin_run()
+            commons._get(WIKIDATA, params={"action": "wbgetentities", "ids": "Q1"})
+            commons._get(WIKIDATA, params={"action": "wbgetentities", "ids": "Q2"})
+    assert len([r for r in caplog.records if "maxlag type" in r.getMessage()]) == 2   # once in each run
+
+    class Started(Exception):
+        pass
+    monkeypatch.setattr(commons, "begin_run", lambda: (_ for _ in ()).throw(Started()))
+    from scripts import fetch_commons_images
+    with pytest.raises(Started):   # the pool fetch (in-process in the daemon's Telegram "Fetch photos") is a run
+        fetch_commons_images.fetch_topic({"id": "t"}, {}, False)
+
+
+# ------------------------------------------------------------------ D5: one object failure does not bench Met or NASA
+def test_one_object_failure_keeps_the_met_and_two_in_a_row_bench_it(museum_http, monkeypatch, tmp_path):
+    bad = {"1"}
+
+    def reply(url):
+        if url.endswith("/v1.1/search"):
+            return _Resp({"objectIDs": [1, 2, 3]})
+        oid = url.rsplit("/", 1)[1]
+        if oid in bad:
+            return _Resp(status=503, headers={"Content-Type": "text/html"})
+        return _Resp(_met_object(oid))
+    museum_http.reply = reply
+    with museum_sources.fetch_session("one") as session:
+        found = museum_sources.search_all("jar", [], sources=("met",))
+    assert len(found) == 2 and session.failed == {}
+    # the line search neither rests it nor caches the incomplete answer
+    monkeypatch.setattr(museum_sources, "CACHE_FILE", tmp_path / "m.json")
+    museum_sources.cached_search("jar", [], sources=("met",))
+    assert "met" not in museum_sources._down_until and not (tmp_path / "m.json").exists()
+    bad.update({"2"})                                  # objects 1 and 2: two failures in a row
+    with museum_sources.fetch_session("two") as session:
+        museum_sources.search_all("jar", [], sources=("met",))
+    assert session.failed == {"met": "no answer"}
+
+
+# ------------------------------------------------------------------ S-1: the right author, every author
+def _pd_us_page(artist="", credit="", creators=None):
+    meta = {"LicenseShortName": {"value": "Public domain"}, "Artist": {"value": artist}, "Credit": {"value": credit}}
+    pg = {"title": "File:Artifact.jpg", "templates": [{"title": "Template:PD-US-expired"}],
+          "imageinfo": [{"width": 3000, "height": 2400, "size": 100000, "mime": "image/jpeg",
+                         "url": "https://upload.wikimedia.org/fixture.jpg",
+                         "descriptionurl": "https://commons.wikimedia.org/wiki/File:Artifact.jpg",
+                         "extmetadata": meta}]}
+    if creators is not None:
+        pg["statements"] = {"P170": creators}
+    return pg
+
+
+def _creator(qid=None):
+    if qid is None:
+        return {"rank": "normal", "mainsnak": {"snaktype": "somevalue", "property": "P170"}}
+    return {"rank": "normal", "mainsnak": {"snaktype": "value", "datavalue": {"value": {"id": qid}}}}
+
+
+DIED = {"Q30": 1930, "Q1": 1900, "Q2": 1920}
+
+
+@pytest.fixture
+def deaths(wikimedia):
+    def answer(p):
+        qid = p.get("ids", "")
+        claims = [{"rank": "normal", "mainsnak": {"datavalue": {"value": {
+            "time": f"+{DIED[qid]}-01-01T00:00:00Z", "precision": 11}}}}] if qid in DIED else []
+        return _Resp({"entities": {qid: {"claims": {"P570": claims}}}})
+    wikimedia.state["answer"] = answer
+    return wikimedia
+
+
+def test_a_collector_linked_in_credit_is_never_taken_for_the_author(deaths):
+    collector = '<a href="https://www.wikidata.org/wiki/Q30">From the collection of X</a>'
+    assert list(commons.candidates([_pd_us_page(artist="Unknown photographer", credit=collector)], [])) == []
+    assert deaths.calls == []                                    # the Credit link was never even looked up
+
+
+def test_every_creator_must_pass_and_one_unknown_fails_the_photo_closed(deaths):
+    assert list(commons.candidates([_pd_us_page(creators=[_creator("Q1"), _creator()])], [])) == []
+    [both] = commons.candidates([_pd_us_page(creators=[_creator("Q1"), _creator("Q2")])], [])
+    assert both["worldwide_basis"]["source_life_term"] == "wikidata-p570:Q2:1920"   # the one who died last
+    assert both["worldwide_basis"]["kind"] == "commons-pd-old"
+    assert both["worldwide_basis"]["us_basis"] == "pd-us-expired"
+
+
+# ------------------------------------------------------------------ S-4: Wikipedia goes through the shared client
+def test_the_wikipedia_research_calls_carry_maxlag_and_the_contact_through_the_shared_client(wikimedia):
+    from src import free_evidence
+    hits = _Resp({"query": {"search": [{"title": "Nazca lines"}]}})
+    wikimedia.state["answer"] = lambda p: _refusal("wikibase-queryservice") if "maxlag" in p else hits
+    assert free_evidence.find_article("Nazca") == "Nazca lines"
+    assert [(u, "maxlag" in p) for u, p in wikimedia.calls] == [(free_evidence.WIKI_API, True),
+                                                                 (free_evidence.WIKI_API, False)]
+    assert wikimedia.calls[0][1]["maxlag"] == commons.MAXLAG

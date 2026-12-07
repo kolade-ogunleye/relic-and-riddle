@@ -67,7 +67,20 @@ WIKIDATA_API = "https://www.wikidata.org/w/api.php"
 # does not protect the database a read uses: on 2026-12-07 it stood at ~1250 s and refused every read (source health
 # audit). Such a read is asked once more without maxlag; any other lag is waited out as before.
 QUERYSERVICE_LAG = "wikibase-queryservice"
-_refusals_logged: set = set()
+_refusals_logged: set = set()   # (host, lag type) told in this run; begin_run() starts a new run
+
+
+def begin_run() -> None:
+    """A new run (a pool fetch, which the daemon's Telegram "Fetch photos" makes in its own process): its first
+    refusal of each kind is logged again, so a long-lived process never goes silent after its first one."""
+    _refusals_logged.clear()
+
+
+def wikimedia_api(url: str) -> bool:
+    """A MediaWiki action API on a Wikimedia host (Commons, Wikidata, Wikipedia...): maxlag goes on every call."""
+    parsed = urlparse(str(url or ""))
+    host = (parsed.hostname or "").lower()
+    return parsed.path == "/w/api.php" and any(host == h or host.endswith("." + h) for h in WIKIMEDIA_HOSTS)
 
 
 def maxlag_error(resp: requests.Response) -> dict | None:
@@ -94,7 +107,8 @@ def _log_refusal(url: str, error: dict) -> None:
 def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait: int = 60,
          allow_redirects: bool = True, stream: bool = False) -> requests.Response:
     """GET following Wikimedia's API etiquette: one request at a time with a pause between,
-    maxlag on the Commons and Wikidata APIs, and backoff that honours Retry-After on 429/503 and maxlag refusals.
+    maxlag on every Wikimedia action API (wikimedia_api), and backoff that honours Retry-After on 429/503 and
+    maxlag refusals.
     A maxlag refusal for query-service lag alone (QUERYSERVICE_LAG) is asked once more without maxlag: every call
     here is a read. Each refusal is logged once per run (_log_refusal).
     `allow_redirects=False` hands a redirect back unfollowed (download_jpeg checks each hop itself).
@@ -102,7 +116,7 @@ def _get(url: str, params: Optional[dict] = None, timeout: float = 60, max_wait:
     hops = {} if allow_redirects else {"allow_redirects": False}
     resp = None
     started = time.monotonic()
-    if url in (API, WIKIDATA_API):
+    if wikimedia_api(url):
         params = {"maxlag": MAXLAG, **(params or {})}   # a caller's own maxlag (a longer one for a batch) stands
     for attempt in range(5):
         time.sleep(1.0)

@@ -21,7 +21,7 @@ from urllib.parse import urlparse
 import requests
 
 from . import url_guard
-from .commons import HEADERS, PLAIN_HEADERS
+from .commons import PLAIN_HEADERS
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +40,10 @@ SKIP_HOSTS = ("wikipedia.org", "wikimedia.org", "archive.org", "worldcat.org",
 
 
 def _get(url: str, params: Optional[dict] = None, timeout: float = 20) -> requests.Response:
-    return requests.get(url, params=params, headers=HEADERS, timeout=timeout)
+    """A Wikipedia API call through the shared Wikimedia client (src/commons._get): the contact User-Agent, maxlag,
+    Retry-After and the query-service-lag re-ask, one request at a time."""
+    from . import commons
+    return commons._get(url, params=params, timeout=timeout, max_wait=30)
 
 
 def find_article(query: str) -> Optional[str]:

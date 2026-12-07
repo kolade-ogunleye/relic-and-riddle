@@ -933,3 +933,35 @@ def test_a_bare_one_word_engagement_question_is_bait_on_every_platform(text):
 def test_a_real_question_is_not_bait(text):
     from src import bait_check
     assert bait_check.bait_findings(text, platform="facebook") == []
+
+
+# ------------------------------------------------------------------ round 4
+REAL_ALL = sorted(p.stem for p in SHEETS.glob("*.json"))
+
+
+def test_a_plain_asking_question_passes_on_every_real_f1_pick_and_invented_words_still_fail(setup):
+    db = setup
+    question = "Which of these would you most want to see for yourself?"
+    picks = 0
+    for topic_id in REAL_ALL:
+        sheet = _real(topic_id)
+        sel = ft.select(db, {"run_id": "r", "topic_id": topic_id, "script_payload": {}}, sheet, ft.FORMATS["F1"])
+        if sel is None:
+            continue
+        picks += 1
+        assert ft.question_problem(question, sel) == "", topic_id
+        assert "not in the chosen facts" in ft.question_problem("Did a god die there?", sel), topic_id
+        assert "not in the chosen facts" in ft.question_problem("Was it a spy den?", sel), topic_id
+    assert picks >= 14
+
+
+def test_a_leading_hedge_reaches_only_the_claim_it_leads():
+    f4 = SHEET["facts"][3]
+    assert ft.hedged("By one estimate, about 300 people sheltered in the gallery during sieges.", f4)
+    assert not ft.hedged("Much here is unknown, about 300 people sheltered in the gallery during sieges.", f4)
+    assert not ft.hedged("By one estimate, about 300 people sheltered in the gallery, and about 300 people "
+                         "sheltered there during sieges.", f4)
+    assert not ft.hedged("By one estimate the plaza is old, and about 300 people sheltered in the gallery.", f4)
+    voynich = _real("voynich_manuscript")
+    f5 = _fact(voynich, "fact-5")
+    assert ft.hedged(f5["hedge"][0].upper() + f5["hedge"][1:], f5)   # "comprising ..." continues the hedged claim

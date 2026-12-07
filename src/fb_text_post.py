@@ -490,19 +490,22 @@ def states(sentence: str, fact: dict[str, Any], sel: Selection) -> bool:
 
 
 HEDGE_PHRASE = 2   # of the fact's own hedge words, in the governing clause: one stray word is not its hedge
+LEAD_WORDS = 4     # a leading hedge clause is just its marker ("By one estimate", "According to some sources")
 # Where a sentence's clauses meet. A contrast joiner ("though", "while"...) attaches a hedge to the clause before it;
-# "but" and ";" start a claim of their own, so a hedge before them does not reach past them (round 3, R2-2).
-_CLAUSE_JOIN = re.compile(r"\s*(,|;|:|—|–|\bbut\b|\bthough\b|\balthough\b|\bwhile\b|\bwhereas\b)\s*",
+# ", and", "but", ";", ":" and a dash start a claim of their own, so a hedge before them never reaches past them
+# (rounds 3 and 4, R2-2). ", and" is matched before the bare comma.
+_CLAUSE_JOIN = re.compile(r"\s*(,\s*and\b|,|;|:|—|–|\bbut\b|\bthough\b|\balthough\b|\bwhile\b|\bwhereas\b)\s*",
                           re.IGNORECASE)
 _CONTRAST = ("though", "although", "while", "whereas")
 
 
 def _clauses(sentence: str) -> list[tuple[str, str]]:
-    """[(the joiner before it, "" for the first; the clause)] of a sentence."""
+    """[(the joiner before it, "" for the first, ", and" read as "and"; the clause)] of a sentence."""
     parts = _CLAUSE_JOIN.split(sentence)
     out = [("", parts[0])]
     for i in range(1, len(parts) - 1, 2):
-        out.append((parts[i].lower(), parts[i + 1]))
+        joiner = parts[i].lower()
+        out.append(("and" if joiner.startswith(",") and joiner.endswith("and") else joiner, parts[i + 1]))
     return [(j, c) for j, c in out if c.strip() or j]
 
 
@@ -517,25 +520,41 @@ def _says(clause: str, fact: dict[str, Any]) -> bool:
     return len(own & _content_words(clause)) >= 2 or bool(numbers & set(fact_sheet.numbers_in(clause)))
 
 
+def _lead(clause: str, fact: dict[str, Any]) -> bool:
+    """A leading hedge clause: the marker alone (at most LEAD_WORDS words, starting with it, no claim of its own)."""
+    text = clause.strip()
+    return words(text) <= LEAD_WORDS and not _says(text, fact) and bool(DISPUTE_MARKERS.match(text))
+
+
 def hedged(sentence: str, fact: dict[str, Any]) -> bool:
-    """Whether `sentence` says the disputed `fact` with its hedge (review T2, round 3 R2-2): a dispute marker or its
-    own hedge phrase (HEDGE_PHRASE of its hedge words) that governs the clause stating it. A hedge governs its own
-    clause and the comma-joined clauses after it ("By one estimate, X, comprising Y, local legend says"), until a
-    "but", ";", ":" or dash starts a claim of its own; a contrast clause just after a claim ("..., though satellite
-    observations describe ...") governs that claim. So "Much here is unknown, but <the bare claim>" is not hedged. A
-    sentence none of whose clauses says the fact in its words (it cites the fact) is read whole."""
+    """Whether `sentence` says the disputed `fact` with its hedge (review T2, rounds 3 and 4): a dispute marker or the
+    fact's own hedge phrase (HEDGE_PHRASE of its hedge words) that governs each clause stating it:
+    - in that clause, or in a comma-joined clause of the same claim before it ("By one estimate X is 9 m, comprising
+      18 rooms": the comprising clause continues the hedged claim);
+    - in a leading clause that is just the marker ("By one estimate, <claim>": _lead);
+    - in a contrast clause right after it ("<claim>, though satellite observations describe ...").
+    A clause that states something else ("Much here is unknown, <bare claim>"), ", and", "but", ";", ":" or a dash
+    ("<hedged claim>, and <bare claim>") ends a hedge's reach. A sentence none of whose clauses says the fact in its
+    words (it cites the fact) is read whole."""
     clauses = _clauses(sentence)
     claims = {i for i, (_, c) in enumerate(clauses) if _says(c, fact)}
     if not claims:
         return _hedges(sentence, fact)
     scope = False
     for i, (joiner, clause) in enumerate(clauses):
-        if joiner not in ("", ",") and joiner not in _CONTRAST:
-            scope = False   # "but", ";", ":" or a dash: a new claim, out of an earlier hedge's reach
-        scope = scope or _hedges(clause, fact)
+        if joiner not in ("", ","):
+            scope = False   # ", and", "but", ";", ":", a dash or a contrast clause: a new claim
+        if _lead(clause, fact):
+            scope = True    # covers the claim that follows it
+            continue
         after = i + 1 < len(clauses) and clauses[i + 1][0] in _CONTRAST and _hedges(clauses[i + 1][1], fact)
-        if i in claims and not (scope or after):
-            return False
+        if i in claims:
+            covered = scope or _hedges(clause, fact) or after
+            if not covered:
+                return False
+            scope = True    # its comma-joined continuation is the same, hedged claim
+        else:
+            scope = False   # a clause of its own ("Much here is unknown"): a hedge in it reaches no claim
     return True
 
 
@@ -564,7 +583,10 @@ QUESTION_WORDS = 20
 SHORT_WORDS = {"a", "an", "the", "of", "to", "in", "on", "at", "by", "for", "or", "and", "is", "was", "are", "it",
                "its", "you", "do", "did", "does", "be", "as", "so", "if", "we", "us", "our", "who", "how", "why", "can",
                "has", "had", "not", "no", "any", "all", "than", "then", "too", "out", "up", "off", "via", "per", "one",
-               "own", "way", "yes", "i", "me", "my", "am", "were", "ever", "now", "more", "most", "into", "with"}
+               "own", "way", "yes", "i", "me", "my", "am", "were", "ever", "now", "more", "most", "into", "with",
+               # common asking verbs (round 4): "Which of these would you most want to see for yourself?"
+               "see", "go", "get", "try", "say", "ask", "know", "find", "visit", "make", "take", "think", "would",
+               "could", "should", "want", "these", "yourself"}
 # Words a question may use beyond the chosen facts' own words: how a question is asked, never what it claims.
 QUESTION_FRAME = {"what", "which", "would", "could", "should", "will", "your", "yours", "yourself", "think", "trust",
                   "believe", "matter", "matters", "more", "most", "rather", "choose", "want", "know", "make", "does",

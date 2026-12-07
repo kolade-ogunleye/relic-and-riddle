@@ -219,9 +219,10 @@ def test_qf185_two_fact_starved_topics_are_two_records_each_with_its_own_cause(d
     def starve(topic, *a, **k):
         raise FactStarvedTopicError(f"only 2 verified facts for {topic['id']}")
     monkeypatch.setattr(coord, "_produce_and_publish", starve)
-    from src.db import QueueEmpty
-    with pytest.raises(QueueEmpty):   # it advances through every topic, each fact-starved, until none is left
-        coord.run_cycle("01_topic", auto_approve=False, dry_run=False, run_id="run_01_topic_s")
+    # it advances through every topic, each fact-starved, until none is left; the last one ends the cycle as skipped
+    # (TG-G11 QF-194: an empty queue after a fact-starved topic is said, not raised)
+    res = coord.run_cycle("01_topic", auto_approve=False, dry_run=False, run_id="run_01_topic_s")
+    assert res["status"] == "skipped" and res["reason"] == "fact_starved"
     starved = _rows(db, "fact-starved:")
     assert len(starved) >= 2                                   # the first topic and the one it advanced to
     assert len({r["dedupe_key"] for r in starved}) == len(starved)

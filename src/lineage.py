@@ -80,3 +80,49 @@ def source_chain(path, seen=None):
         records.append(source)
         records.extend(source_chain(source_path, seen))
     return records
+
+
+def derivation_record(path):
+    return Path(str(path) + ".derivation.json")
+
+
+def record_derivation(output, original, operation, settings=None):
+    """Declare that `output` stands in for `original` in a picture the plan chose: a graphic drawn again at a faster
+    speed (graphics.retime_for_beats) is its own file, shown in the original's place. The provenance ledger reads it
+    to record the file the master used as its own asset, linked to the original, whose rights and authorship carry
+    over (credits.generate_provenance_ledger)."""
+    output, original = Path(output).resolve(), Path(original).resolve()
+    if output == original:
+        raise ValueError("A derived picture must be its own file")
+    digest, source = sha256_file(output), sha256_file(original)
+    if not digest or not source:
+        raise ValueError("Cannot record a derivation for missing files")
+    text = json.dumps({"path": str(output), "sha256": digest, "operation": operation, "settings": settings or {},
+                       "original": {"path": str(original), "sha256": source}}, indent=2)
+    target = derivation_record(output)
+    handle, temporary = tempfile.mkstemp(dir=target.parent, prefix=target.name + ".", suffix=".tmp")
+    try:   # whole or not at all: a torn record is never read (a temporary file, then os.replace)
+        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(text)
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def derived_original(path):
+    """The original `path` was derived from ({path, sha256, operation, settings}) by its derivation record, or None
+    when it has none. Raises ValueError when the record does not bind these exact bytes, or the original changed."""
+    path = Path(path).resolve()
+    record_path = derivation_record(path)
+    if not record_path.is_file():
+        return None
+    data = json.loads(record_path.read_text(encoding="utf-8"))
+    if Path(data["path"]).resolve() != path or data["sha256"] != sha256_file(path):
+        raise ValueError(f"Stale derivation record: {path}")
+    original = data["original"]
+    if not original.get("sha256") or sha256_file(Path(original["path"])) != original["sha256"]:
+        raise ValueError(f"Changed or missing original of {path.name}: {original['path']}")
+    return {"path": str(Path(original["path"]).resolve()), "sha256": original["sha256"],
+            "operation": data.get("operation"), "settings": data.get("settings") or {},
+            "record": {"path": str(record_path), "sha256": sha256_file(record_path), "kind": "derivation"}}

@@ -1036,13 +1036,85 @@ def resolve_asset_path(item: Path, roots: List[Path]) -> Path:
     return matches.pop()
 
 
+# The derivations the provenance ledger accepts (RC provenance round 2, S2): a graphic drawn again at a faster speed
+# (graphics.retime_for_beats). Another kind is refused until it is added here deliberately.
+DERIVATIONS = frozenset({"retimed_draw"})
+
+
+def _outside_run(path: Path, run_dir: Path) -> str:
+    """Why a derived file (or its derivation record) is not this run's own: "" when both resolve, links and ".."
+    followed, inside `run_dir`."""
+    from .lineage import derivation_record
+    root = Path(run_dir).resolve()
+    for p in (Path(path), derivation_record(path)):
+        try:
+            Path(p).resolve().relative_to(root)   # links and ".." followed
+        except (ValueError, OSError):
+            return f"The master used {Path(path).name}, which (or whose derivation record) is outside the run folder"
+    return ""
+
+
+def _declaration_mismatch(derived: Path, original: Path) -> str:
+    """"" when the derived file's own lineage declaration matches its original's: the same operation, builder, media
+    sources and source credits; else what differs, in words."""
+    from .lineage import sidecar
+
+    def declaration(path: Path) -> dict | None:
+        try:
+            data = json.loads(sidecar(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+    mine, theirs = declaration(derived), declaration(original)
+    if mine is None or theirs is None:
+        return "one of them has no lineage declaration to compare"
+    if mine.get("operation") != theirs.get("operation"):
+        return f"was made by {mine.get('operation')!r}, not {theirs.get('operation')!r}"
+    a, b = mine.get("settings") or {}, theirs.get("settings") or {}
+
+    def builder(settings: dict) -> Any:
+        inputs = settings.get("inputs")
+        return inputs.get("builder") if isinstance(inputs, dict) else None
+
+    def media(settings: dict) -> list[str]:
+        return sorted(str(Path(m).resolve()) for m in settings.get("media_sources") or [])
+
+    def credits(settings: dict) -> list[str]:
+        return sorted(json.dumps(c, sort_keys=True) for c in settings.get("source_credits") or [])
+    if builder(a) != builder(b):
+        return f"was drawn by the {builder(a)!r} builder, not {builder(b)!r}"
+    if media(a) != media(b):
+        return "was made from other media sources"
+    if credits(a) != credits(b):
+        return "declares other source credits"
+    return ""
+
+
+def _composed_scenes(master_mp4: Path, issues: list[str]) -> list[str] | None:
+    """The scene files the master's composition record lists (its inputs, as the composer recorded them), or None
+    when the master has no composition record. An unreadable record is an issue (and None)."""
+    path = Path(master_mp4).with_suffix(".composition.json")
+    if not path.is_file():
+        return None
+    try:
+        scenes = json.loads(path.read_text(encoding="utf-8"))["scenes"]
+        if not isinstance(scenes, dict):
+            raise TypeError("its scenes are not a record of files")
+        return [str(k) for k in scenes]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        issues.append(f"Unreadable composition record: {path.name}: {exc}")
+        return None
+
+
 def generate_provenance_ledger(
     run_dir: Path, topic: Dict[str, Any], payload: Dict[str, Any],
     master_mp4: Path, vo_path: Optional[Path] = None,
     bed_path: Optional[Path] = None, media_items: Optional[List[Path]] = None,
     self_healing: Optional[Dict[str, Any]] = None,
 ) -> Path:
-    """Record file identity and available rights evidence without assuming clearance."""
+    """Record file identity and available rights evidence without assuming clearance. The assets are the scenes the
+    master's composition record lists (what it used); `media_items` are the pictures the plan chose, each scene one of
+    them or recorded as drawn from one (lineage.record_derivation). Without a composition record, `media_items`."""
     from .config import ASSETS_DIR
     run_dir = Path(run_dir).resolve()
     roots = [Path.cwd(), run_dir, run_dir / "graphics", ASSETS_DIR / topic.get("id", "")]
@@ -1074,11 +1146,8 @@ def generate_provenance_ledger(
             issues.append(str(exc))
             return {"path": str(item), "sha256": "", "status": "failed"}
 
-    for item in media_items or []:
-        record = file_record(item)
-        if not record["sha256"] or record["path"] in seen:
-            continue
-        seen.add(record["path"])
+    def describe(item, record):
+        """`record` ({path, sha256} of planned picture `item`) with its lineage, credit and rights evidence."""
         path = Path(record["path"])
         from .lineage import source_chain
         try:
@@ -1161,7 +1230,78 @@ def generate_provenance_ledger(
                        "license_verified_at": rec.get("license_verified_at"),
                        "attribution_required": False if in_house_gap_art else requires_attribution,
                        "rights_status": "verified" if rights_known or original_drawing or embedded_rights_verified or in_house_gap_art else "unverified"})
-        assets.append(record)
+        return record
+
+    planned = {}
+    for item in media_items or []:
+        record = file_record(item)
+        if record["sha256"] and record["path"] not in planned:
+            planned[record["path"]] = (item, record)
+    composed = _composed_scenes(Path(master_mp4), issues)
+    if composed is None:   # no composition record: the pictures the caller planned
+        assets.extend(describe(item, record) for item, record in planned.values())
+    else:
+        # RC provenance (2026-12-07): the master's own record of its inputs is the source of truth. A planned picture
+        # is recorded as it was; a file drawn from one (a graphic drawn again faster: lineage.record_derivation) is
+        # recorded as its own asset, linked to its original, whose rights and authorship carry over; any other file
+        # is not recorded and is named as an issue, so the release gate's composition_inputs check fails on it.
+        from .lineage import derived_original
+        used = set()
+        for scene in composed:
+            key = str(Path(scene).resolve())
+            if key in seen:
+                continue
+            seen.add(key)
+            if key in planned:
+                used.add(key)
+                assets.append(describe(*planned[key]))
+                continue
+            outside = _outside_run(Path(key), run_dir)   # S1: a derived file is this run's own, record and all
+            if outside:
+                issues.append(outside)
+                continue
+            try:
+                origin = derived_original(key)
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                issues.append(str(exc))
+                continue
+            if origin is None or origin["path"] not in planned:
+                issues.append(f"The master used {Path(key).name}, which is neither a planned picture nor recorded "
+                              "as drawn from one")
+                continue
+            if origin["operation"] not in DERIVATIONS:   # S2: a new kind of derivation is added deliberately
+                issues.append(f"{Path(key).name} is recorded as derived by {origin['operation']!r}, which the ledger "
+                              f"does not accept (only {', '.join(sorted(DERIVATIONS))})")
+                continue
+            item, original_record = planned[origin["path"]]
+            original = describe(item, dict(original_record))
+            record = file_record(Path(key))
+            if not record["sha256"]:
+                continue
+            derived = describe(Path(key), record)
+            # M1: the original's rights carry over only when the derived file's own lineage declaration says it was
+            # made the same way from the same media and credits; otherwise it is recorded by its own evidence,
+            # unverified, and named (a record naming the wrong original never lends it another picture's rights)
+            mismatch = _declaration_mismatch(Path(key), Path(origin["path"]))
+            if mismatch:
+                issues.append(f"{Path(key).name} is recorded as drawn from {Path(origin['path']).name} but {mismatch}")
+                derived["rights_status"] = "unverified"
+                assets.append(derived)
+                continue
+            used.add(origin["path"])
+            own_attribution = derived.get("attribution_required")
+            derived.update({k: v for k, v in original.items() if k not in ("path", "sha256", "file", "source_paths")})
+            if own_attribution is True:   # the stricter of the two requirements
+                derived["attribution_required"] = True
+            derived["source_paths"] = [*derived["source_paths"], origin["path"]]
+            derived["derived_from"] = {"path": origin["path"], "sha256": origin["sha256"],
+                                       "file": Path(origin["path"]).name, "operation": origin["operation"],
+                                       "settings": origin["settings"]}
+            lineage_records[origin["path"]] = {"path": origin["path"], "sha256": origin["sha256"]}
+            lineage_records[origin["record"]["path"]] = origin["record"]
+            assets.append(derived)
+        for key in sorted(planned.keys() - used):
+            issues.append(f"Planned picture {Path(key).name} is not in the master")
     master = file_record(master_mp4)
     voice = file_record(vo_path) if vo_path else None
     bed = file_record(bed_path) if bed_path else None

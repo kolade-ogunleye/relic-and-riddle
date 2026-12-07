@@ -21,6 +21,8 @@ from test_rc_notices_2026_12_07 import (  # noqa: F401 - fixtures: the clean cha
     publishers,
 )
 
+from test_rc_provenance_2026_12_07 import run  # noqa: F401 - fixture: a run with a graphic drawn faster
+
 from src import accounts, notice_conditions
 
 HEALTHY = {"success": True, "profile": {"social_accounts": {"instagram": {"username": "ig"},
@@ -110,3 +112,44 @@ def test_r2_n4_control_the_check_again_tap_never_waits_for_the_guard(db, publish
         assert not tap.is_alive() and publishers.asked.count("users") >= 1
     finally:
         accounts._in_flight.release()
+
+
+# ------------------------------------------------------------------------------------------------ rc-provenance nice
+def _no_builder(path):
+    """A lineage declaration with no builder named (settings.inputs has none), its media the run's photo."""
+    from pathlib import Path
+
+    from src import graphics, lineage
+    return lambda media: lineage.record_graphic(path, Path(graphics.__file__), {}, media, [])
+
+
+def test_provenance_a_declaration_with_no_builder_on_either_side_is_no_match(run):
+    """R2-N1 (rc-provenance): both declarations lack a builder; None == None is not "drawn the same way", so the
+    original's rights never carry over on it."""
+    import json as _json
+
+    from src import lineage
+    photo, original = run["planned"]
+    faster = run["rendered"][1]
+    _no_builder(original)([photo])
+    _no_builder(faster)([photo])
+    lineage.record_derivation(faster, original, "retimed_draw", {"speed": 2.0})
+    data = _json.loads(run["ledger"]().read_text(encoding="utf-8"))
+    assert any(faster.name in i and "builder" in i for i in data["issues"]), data["issues"]
+    asset = next(a for a in data["assets"] if a["path"] == str(faster.resolve()))
+    assert asset["rights_status"] == "unverified" and "derived_from" not in asset
+
+
+def test_provenance_control_one_side_without_a_builder_is_no_match(run):
+    import json as _json
+
+    from test_rc_provenance_2026_12_07 import _redeclare
+
+    from src import lineage
+    photo, original = run["planned"]
+    faster = run["rendered"][1]
+    _redeclare(original, [photo])
+    _no_builder(faster)([photo])
+    lineage.record_derivation(faster, original, "retimed_draw", {"speed": 2.0})
+    data = _json.loads(run["ledger"]().read_text(encoding="utf-8"))
+    assert any(faster.name in i for i in data["issues"]) and data["status"] == "failed"

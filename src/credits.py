@@ -1081,6 +1081,8 @@ def _declaration_mismatch(derived: Path, original: Path) -> str:
 
     def credits(settings: dict) -> list[str]:
         return sorted(json.dumps(c, sort_keys=True) for c in settings.get("source_credits") or [])
+    if not builder(a) or not builder(b):   # rc-provenance R2-N1: no builder named is never "drawn the same way"
+        return "one of them names no builder to compare"
     if builder(a) != builder(b):
         return f"was drawn by the {builder(a)!r} builder, not {builder(b)!r}"
     if media(a) != media(b):

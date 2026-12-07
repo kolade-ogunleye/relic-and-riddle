@@ -476,7 +476,7 @@ def _coordinator_stub(db, alerts):
     import main
     fake = SimpleNamespace(db=db, _alert=lambda text, **kw: alerts.append((text, kw)),
                            _ledger_platforms=lambda: ["facebook", "instagram"])
-    for name in ("_ledger_gate", "_ledger_check", "_ledger_error", "_episode_action"):
+    for name in ("_ledger_gate", "_ledger_check", "_ledger_error", "_episode_action", "_book_tiktok"):
         setattr(fake, name, getattr(main.PipelineCoordinator, name).__get__(fake))
     return fake
 

@@ -663,7 +663,7 @@ def make_draft(db: Any, slot: datetime, run_id: str, sheet: dict[str, Any] | Non
         with db._conn() as conn:
             conn.execute("DELETE FROM scheduled_posts WHERE id = ? AND status = ?", (post_id, ft.DRAFT))
         raise
-    if text is None:
+    if text is None or overlay is None:   # write_copy returns both or neither
         db.update_scheduled_post(post_id, ft.SKIPPED, detail=dict(detail, reason="the writer's drafts failed the "
                                                                                  "checks", problems=problems[:8]))
         return ft.get(db, post_id, KIND)

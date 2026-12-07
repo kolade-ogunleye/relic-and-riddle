@@ -418,7 +418,80 @@ def sync(db, now: float | None = None) -> dict[str, int]:
         if run and run.get("status") not in STOPPED + ("timeout", "publish_unknown") and not (
                 callable(stale) and stale(run["run_id"])):   # QF-187: an unanswered upload keeps its question
             counts["resolved"] += notes.close_key(db, key, notes.RESOLVED)   # a timed-out review waits for Resend
+    try:
+        counts["resolved"] += resolve_events(db)
+    except Exception as err:  # noqa: BLE001 - an event item left open is dismissed by hand, as before
+        log.warning("Event items not resolved: %s", err)
     return counts
+
+
+# P-03: event items whose cause can be read from the state, closed as resolved once it is gone (the senders close
+# the others at their own resolving event, through notifications.resolve)
+_EVENT_PATTERNS = ("not-ready:%", "gate:%", "autoapprove-illustration:%", "autoapprove-flash:%", "unlicensed:%",
+                   "missed:%")
+_DECIDED_OUT = (None, "", "pending", "timeout")   # an approval still waiting: a timed-out review waits too (QF-70)
+_IN_REVIEW = ("producing", "pending_approval", "timeout")   # a run on its way to, or in, its review
+_EVENT_KEYS = ("photos-not-ready", "queue-empty", "run-skipped")
+
+
+def resolve_events(db) -> int:
+    """Closes the open event items whose cause is gone: a topic's "not started" once its photo set is ready, the
+    nightly "Photo sets not ready" once every set it named is, "No topic is ready" and "Today's run was skipped" once
+    the selector picks a topic whose photo set is ready, a run's release-gate block once the run is no longer stopped,
+    an auto-approve refusal once its review is decided (never a timeout) or the run left review, an unlicensed-voice
+    block once the run left it, and a run's "booked later" (missed:<run>) once its Reel is no longer booked (posted,
+    cancelled, expired or rejected). Returns how many closed."""
+    from .control import STOPPED, ready_pools
+    with db._conn() as conn:
+        open_keys = [r[0] for r in conn.execute(
+            "SELECT DISTINCT dedupe_key FROM notifications WHERE state = 'open' AND ("
+            + " OR ".join(["dedupe_key LIKE ?"] * len(_EVENT_PATTERNS) + ["dedupe_key = ?"] * len(_EVENT_KEYS)) + ")",
+            (*_EVENT_PATTERNS, *_EVENT_KEYS))]
+    gone: list[str] = []
+    topics = {t["id"]: t for t in db.list_all_topics()} if any(
+        k.startswith("not-ready:") or k == "photos-not-ready" for k in open_keys) else {}
+
+    def ready(ids: list[str]) -> bool:
+        named = [topics[i] for i in ids if i in topics]
+        return bool(named) and ready_pools(db, named, wait=0) == len(named)   # None while counted: not yet
+    for key in open_keys:
+        kind, _, ref = key.partition(":")
+        if kind == "not-ready":
+            done = ready([ref])
+        elif key == "photos-not-ready":
+            try:
+                done = ready([str(i) for i in json.loads(db.get_setting("photos-not-ready-topics") or "[]")])
+            except (TypeError, ValueError):
+                done = False
+        elif key in ("queue-empty", "run-skipped"):
+            try:   # the selector's own answer (QF-194); a refusal (QueueEmpty) or a failed read keeps the item
+                ranked = db.ranked_topics()
+            except Exception as err:  # noqa: BLE001 - not known: the item stays
+                log.debug("The selector was not read for %s: %s", key, err)
+                ranked = []
+            # D1: a queued topic is pickable only with a ready photo set (run_cycle's first_ready); None (still
+            # being counted) is not known yet, and keeps the item
+            counted = ready_pools(db, ranked, wait=0) if ranked else 0
+            done = counted is not None and counted >= 1
+        elif kind == "gate":
+            run = db.get_run(ref)
+            done = bool(run) and run.get("status") not in STOPPED
+        elif kind.startswith("autoapprove-"):
+            decision = (db.get_approval(ref) or {}).get("decision")
+            run = db.get_run(ref)
+            done = decision not in _DECIDED_OUT or bool(run and run.get("status") not in _IN_REVIEW)
+        elif kind == "missed":
+            if ref.isdigit():
+                continue   # a booking's missed slot (missed:<post id>): closed by the poster once it settles
+            run = db.get_run(ref)
+            done = not run or not any(p.get("kind") == "reel" for p in db.list_scheduled_posts(
+                ("pending", "waiting"), run_id=ref))
+        else:   # unlicensed: the block holds the run at "approved"; posted, simulated or rejected since
+            run = db.get_run(ref)
+            done = bool(run) and run.get("status") != "approved"
+        if done:
+            gone.append(key)
+    return sum(notes.close_key(db, key, notes.RESOLVED) for key in gone)
 
 
 def _actions(item: dict[str, Any]) -> list[tuple[str, str]]:

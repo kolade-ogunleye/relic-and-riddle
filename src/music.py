@@ -188,6 +188,10 @@ def monetised_setting_notice(bot) -> str:
     from . import config
     unknown = config.unknown_monetised_platforms()
     if not unknown:
+        db = getattr(bot, "db", None)
+        if db is not None:   # P-03: the setting names only known platforms now (read at this start)
+            from . import notifications
+            notifications.resolve(db, "monetised-platforms")
         return ""
     text = (f"MONETISED_PLATFORMS names {', '.join(unknown)}, which is not facebook, instagram or youtube: every "
             "platform counts as monetised until it is corrected in .env (a restart reads it).")

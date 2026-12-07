@@ -172,6 +172,10 @@ def notify_due(db, bot, *, today: date | None = None) -> list[str]:
         keep = {sig: group for sig, group in said.items() if group not in read}
         keep.update({sig: f["group"] for sig, f in due})
         new = [(sig, f) for sig, f in due if sig not in said]
+        if not due and not any(f.get("skipped") for f in found):
+            # P-03: every date was read and none is due any more (renewed, or the version moved): its item is answered
+            from . import notifications
+            notifications.resolve(db, "graph-dates")
         if not new:
             if keep != said:
                 db.set_setting(NOTICE_KEY, json.dumps(dict(sorted(keep.items()))))

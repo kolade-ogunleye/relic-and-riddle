@@ -369,6 +369,18 @@ def close_key(db, key: str, state: str = RESOLVED) -> int:
     return cur.rowcount
 
 
+def resolve(db, *keys: str) -> int:
+    """P-03: the event items of these keys are answered (their cause is gone): closed as resolved instead of waiting
+    for a Dismiss. For a sender at its resolving event, which stands either way: never raises. Returns how many."""
+    closed = 0
+    for key in keys:
+        try:
+            closed += close_key(db, key, RESOLVED)
+        except Exception as e:  # noqa: BLE001 - an item left open is dismissed by hand, as before
+            log.debug("Could not close the %s item: %s", key, e)
+    return closed
+
+
 def bulk_token(ids: Sequence[int]) -> str:
     """QF-200: the address of an exact set of items (a Dismiss all info button's, an Undo's batch), short enough for a
     button's 64 bytes: the same items give the same token, any other set another."""

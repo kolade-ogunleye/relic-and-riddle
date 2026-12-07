@@ -971,6 +971,8 @@ def plan_drafts(db: Any, now: datetime | None = None, say: Callable[..., Any] | 
         if post is None:
             continue
         made.append(post["id"])
+        from . import notifications   # P-03: this slot's earlier "not drafted" item is answered by its draft
+        notifications.resolve(db, f"{lane.item}-slot:{slot.date().isoformat()}")
         if say:
             text, buttons = h.card(db, post)
             _say(say, text, section="needs", key=item_key(post["id"], lane), run=run_id, replace=True,

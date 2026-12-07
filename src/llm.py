@@ -97,13 +97,11 @@ class ProviderUnavailable(LLMError):
         return f"{self.who()} {'were' if len(set(self.providers)) > 1 else 'was'} unavailable"
 
 
-class IndependentCheckUnavailable(ProviderUnavailable):
-    """The second, independent fact check could not run on a model other than the one that wrote the draft (L-2):
-    Gemini was unavailable and every Claude model configured for the check wrote it. The run stops; it never checks
-    its own writing."""
-
-    def __init__(self, *args, providers: tuple[str, ...] = ("Gemini",)):
-        super().__init__(*args, providers=providers)
+class IndependentCheckUnavailable(LLMError):
+    """The second, independent fact check has no model to run on but the ones that wrote the draft (L-2): a matter of
+    configuration (SECOND_CHECK_MODELS, the writer chain, a Gemini key) or of which model wrote it, never a provider
+    outage (RC-LLMFAIL S1): it is said in plain words, the run stops as any failure does, and it never feeds the
+    outage path (Try again, the topic kept queued, the outage count). It never checks its own writing."""
 
 
 def writer_models(payload: dict | None) -> list[str]:
@@ -122,12 +120,23 @@ def independent_models(candidates, payload: dict | None) -> list[str]:
     return [m for m in dict.fromkeys(c for c in candidates if c) if base(m) not in wrote]
 
 
+def second_check_pool(first, payload: dict | None) -> list[str]:
+    """The Claude models a second check of this draft may run on, best first (L-2, RC-LLMFAIL S1): `first`
+    (SECOND_CHECK_MODELS), then the writer chain (CLAUDE_MODEL, CLAUDE_FALLBACK_MODELS), without any model that
+    wrote the draft. The web second opinion and the evidence check use the same pool."""
+    from . import config
+    return independent_models([*first, config.CLAUDE_MODEL, *config.CLAUDE_FALLBACK_MODELS], payload)
+
+
 def provider_outage(error: BaseException | None) -> ProviderUnavailable | None:
     """The ProviderUnavailable that `error` is, or was explicitly raised from (`raise ... from`, its __cause__ chain),
     or None: a run's failure is an outage only when the error that stopped it came from one. An error merely raised
-    while an outage was being handled (__context__) is its own failure, not the outage's."""
+    while an outage was being handled (__context__) is its own failure, not the outage's; an independent check with
+    no model to run on is a configuration matter, never an outage, whatever preceded it (RC-LLMFAIL S1)."""
     seen = set()
     while error is not None and id(error) not in seen:
+        if isinstance(error, IndependentCheckUnavailable):
+            return None
         if isinstance(error, ProviderUnavailable):
             return error
         seen.add(id(error))
@@ -264,12 +273,19 @@ _CAPACITY_ERRORS: tuple[type, ...] = tuple(
 
 
 def _send_again(send: Callable[[str], object], model: str):
-    """A continuation on the same model (a pause_turn): one more try if the connection or server fails."""
+    """A continuation on the same model (a pause_turn): one more try if the connection or server fails. A second
+    such failure is said as the first request's would be (RC-LLMFAIL S5): overloaded, rate-limited, failing on its
+    side or unreachable twice is a ProviderUnavailable (a 529 escaped as a raw SDK error, and the run set its topic
+    aside as a content failure)."""
     try:
         return send(model)
     except _CAPACITY_ERRORS:
         time.sleep(RETRY_PAUSE_SECONDS)
+    try:
         return send(model)
+    except _CAPACITY_ERRORS as e:
+        raise ProviderUnavailable(f"{model} failed twice continuing its answer; last error: {e}",
+                                  providers=("Claude",)) from e
 
 
 def _first_request(send: Callable[[str], object], models: Optional[List[str]] = None) -> Tuple[object, str]:

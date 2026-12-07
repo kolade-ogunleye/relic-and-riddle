@@ -117,6 +117,7 @@ def test_a_run_opens_and_closes_its_evidence_sink(db, tmp_path, monkeypatch):
     filed = []
     coordinator._finish_progress = lambda *a, **k: None
     coordinator._collect_findings = lambda *a, **k: filed.append(a)
+    coordinator._outage_records_at_start = lambda *a, **k: None   # RC-LLMFAIL M2/S4: a (re)start's bookkeeping
     topic = db.list_all_topics()[0]["id"]
     db.create_run("run_r", topic)
     (tmp_path / "run_r").mkdir()

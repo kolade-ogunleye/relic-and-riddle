@@ -26,6 +26,8 @@ import time
 from collections.abc import Sequence
 from typing import Any, Self
 
+from .db import OUTAGE_HOLD_PREFIX, RUN_OUTAGE_PREFIX as OUTAGE_PREFIX
+
 log = logging.getLogger(__name__)
 NEEDS, INFO = "needs", "info"
 KEEP = 50                  # items the panel shows; the oldest info items go first, Needs you never
@@ -622,8 +624,14 @@ def upload_question(key: str) -> list[dict[str, str]]:
             {"text": "🔁 It didn't post", "callback_data": f"pubno:{key}"}]
 
 
-OUTAGE_PREFIX = "run-outage:"   # settings: a run a provider outage stopped -> what was unavailable (L-3)
 TRY_AGAIN = "🔁 Try again"
+# RC-LLMFAIL M4: a topic whose runs stop on a provider outage this many times in a row is set aside, so a provider
+# that keeps failing (or a request that always times out) never retries one topic at the head of the queue for ever
+OUTAGE_STOP_CAP = 3
+OUTAGE_CAP_REASON = (f"stopped by a provider outage {OUTAGE_STOP_CAP} times in a row; check the provider, then put "
+                     "it back in the queue")
+OUTAGE_STREAK_PREFIX = "outage-streak:"   # topic -> {"count": outage stops in a row, "step": the step they stopped at}
+OUTAGE_CAPPED_PREFIX = "outage-capped:"   # a run whose outage stop set its topic aside (the cap) -> "1"
 
 
 def note_outage(db, run_id: str, headline: str) -> None:
@@ -631,6 +639,15 @@ def note_outage(db, run_id: str, headline: str) -> None:
     offers Try again, and its topic stays queued (L-3, U-12). Read across processes (the worker writes, the bot
     reads)."""
     db.set_setting(OUTAGE_PREFIX + run_id, str(headline or "The AI provider was unavailable"))
+
+
+def clear_outage(db, run_id: str) -> None:
+    """The run starts again, or it ended for another reason (RC-LLMFAIL M2): an earlier outage no longer describes
+    it, so its card and item never say an outage (nor offer Try again) for a later content failure. Its topic's
+    outage hold ends with it (db.outage_hold reads this record)."""
+    for key in (OUTAGE_PREFIX + run_id, OUTAGE_CAPPED_PREFIX + run_id):
+        if db.get_setting(key):
+            db.set_setting(key, "")
 
 
 def outage_of(db, run_id: str) -> str:
@@ -641,23 +658,84 @@ def outage_of(db, run_id: str) -> str:
         return ""
 
 
-def outage_body(headline: str, late: bool, kept: str = "") -> str:
+def outage_capped(db, run_id: str) -> bool:
+    """Whether `run_id`'s outage stop was its topic's OUTAGE_STOP_CAP-th in a row, so the topic was set aside (M4)."""
+    try:
+        return bool(db.get_setting(OUTAGE_CAPPED_PREFIX + run_id))
+    except Exception:  # noqa: BLE001 - read while a failure is being reported
+        return False
+
+
+def _streak(db, topic_id: str) -> dict[str, Any]:
+    try:
+        value = json.loads(db.get_setting(OUTAGE_STREAK_PREFIX + topic_id) or "{}")
+    except (TypeError, ValueError):
+        value = {}
+    return value if isinstance(value, dict) else {}
+
+
+def count_outage_stop(db, topic_id: str, run_id: str, step: int | None) -> bool:
+    """Counts an outage stop of `topic_id`'s run at progress step `step` (RC-LLMFAIL M4). The count runs per topic:
+    a stop at a later step than the last one starts it again (that run got past the failing stage). Returns True
+    when this stop is the OUTAGE_STOP_CAP-th in a row: the topic is then set aside (the caller records it 'failed'),
+    the run is marked so its ending says why, and the count starts again."""
+    step = int(step or 0)
+    last = _streak(db, topic_id)
+    count = int(last.get("count") or 0) + 1 if step <= int(last.get("step") or 0) or not last else 1
+    if count >= OUTAGE_STOP_CAP:
+        db.set_setting(OUTAGE_STREAK_PREFIX + topic_id, "")
+        db.set_setting(OUTAGE_CAPPED_PREFIX + run_id, "1")
+        return True
+    db.set_setting(OUTAGE_STREAK_PREFIX + topic_id, json.dumps({"count": count, "step": max(step, 1)}))
+    return False
+
+
+def settle_outage_streak(db, topic_id: str, step: int | None = None, success: bool = False) -> None:
+    """A run of `topic_id` ended other than on an outage (RC-LLMFAIL M4): a success, or a run that got past the step
+    the outages stopped at, ends the count."""
+    last = _streak(db, topic_id)
+    if last and (success or int(step or 0) > int(last.get("step") or 0)):
+        db.set_setting(OUTAGE_STREAK_PREFIX + topic_id, "")
+
+
+def hold_for_outage(db, topic_id: str, run_id: str) -> None:
+    """A run an outage stopped after its work was worth keeping holds its topic (RC-LLMFAIL M3, db.outage_hold): the
+    schedule, a Render or a fresh Try again never makes it a second time; Try again (Re-render) resumes this run."""
+    db.set_setting(OUTAGE_HOLD_PREFIX + topic_id, run_id)
+
+
+def outage_body(headline: str, late: bool, kept: str = "", capped: bool = False) -> str:
     """A run an outage stopped, as its item and card say it: the cause, that the topic is not the problem, and the
-    way back (Try again: Re-render from where it stopped when its work is worth keeping, else the topic again)."""
-    again = (f"Try again continues from where it stopped, keeping {kept}." if late and kept else
-             "Try again continues from where it stopped." if late else
-             "Try again starts the topic again.")
+    way back. Its work worth keeping: the topic waits for this run (never made twice), and Try again (Re-render)
+    continues from where it stopped; else Try again starts the topic again. After OUTAGE_STOP_CAP stops in a row
+    the topic is set aside instead (M4), with the reason."""
+    resume = (f"Re-render continues from where it stopped, keeping {kept}." if late and kept else
+              "Re-render continues from where it stopped." if late else "")
+    if capped:
+        return (f"Nothing was posted. {headline}. The topic is set aside: {OUTAGE_CAP_REASON}."
+                + (f" {resume}" if resume else ""))
+    if late:
+        return (f"Nothing was posted. {headline} (a provider outage, not a problem with the topic). The topic waits "
+                "for this run: it is not made again meanwhile, and Try again continues from where it stopped"
+                + (f", keeping {kept}." if kept else "."))
     return (f"Nothing was posted. {headline} (a provider outage, not a problem with the topic), so the topic stays "
-            f"in the queue. {again}")
+            "in the queue. Try again starts the topic again.")
 
 
 def try_again_action(db, run_id: str, late: bool) -> dict[str, str]:
-    """The outage's Try again: Re-render when the run's work is worth keeping, else the topic started again."""
+    """The outage's way back: 🔁 Try again, a Re-render when the run's work is worth keeping, else the topic started
+    again (qretry names this run, so a Try again after the topic was made again is refused: M3). A run whose stop
+    set its topic aside (M4) offers what any set-aside failure does: Re-render, or Back to the queue."""
     from .telegram_images import topic_ref
     run = db.get_run(run_id) or {}
+    key = db.run_key(run_id)
+    if outage_capped(db, run_id):
+        if late or not run.get("topic_id"):
+            return {"text": "Re-render", "callback_data": f"rerender:{key}"}
+        return {"text": "Back to the queue", "callback_data": f"requeue:{topic_ref(run['topic_id'])}"}
     if late or not run.get("topic_id"):
-        return {"text": TRY_AGAIN, "callback_data": f"rerender:{db.run_key(run_id)}"}
-    return {"text": TRY_AGAIN, "callback_data": f"qretry:{topic_ref(run['topic_id'])}"}
+        return {"text": TRY_AGAIN, "callback_data": f"rerender:{key}"}
+    return {"text": TRY_AGAIN, "callback_data": f"qretry:{key}"}
 
 
 def failure_actions(db, run_id: str) -> list[dict[str, str]]:
@@ -836,21 +914,6 @@ def pages(items: Sequence[dict[str, Any]], now: float, run_key=None) -> list[lis
     if page:
         out.append(page)
     return out
-
-
-def item_mark(db, key: str, now: float | None = None) -> str:
-    """Where the open item `key` shows in the panel, as its number there ("①"; "③ on page 2"), or "" when it is not
-    open. Read when a run's ending names its item (L-4, the progress card's outcome line)."""
-    now = time.time() if now is None else now
-    try:
-        items = open_items(db)
-    except Exception:  # noqa: BLE001 - a line that cannot name the number still points to the panel
-        return ""
-    for no, page in enumerate(pages(items, now), 1):
-        for pos, item in enumerate(page):
-            if item.get("dedupe_key") == key:
-                return CIRCLED[pos] + (f" on page {no}" if no > 1 else "")
-    return ""
 
 
 def page_of(items: Sequence[dict[str, Any]], item_id: int, now: float, run_key=None) -> int | None:

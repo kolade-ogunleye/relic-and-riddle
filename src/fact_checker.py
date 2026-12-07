@@ -17,7 +17,7 @@ from typing import Dict, Any, List, Optional, Set, Tuple
 from . import gemini
 from .config import GEMINI_MODEL, SECOND_CHECK_ESCALATION_MODEL, SECOND_CHECK_MODELS
 from .llm import (IndependentCheckUnavailable, LLMError, claude_available, format_sources, independent_models, research,
-                  structured_call, task as llm_task, writer_models)
+                  second_check_pool, structured_call, task as llm_task, writer_models)
 from .models import FactCheckReport
 
 log = logging.getLogger(__name__)
@@ -149,17 +149,19 @@ class ClaimFactChecker:
         (best first), then Gemini (free). Returns (status, confidence, audits, summary) where
         status is "pass", "fail" or "unavailable" (every option failed or none configured).
         """
-        # never on a model that wrote this draft (L-2): a writer that fell back to Claude is checked by another one
-        claude = independent_models(SECOND_CHECK_MODELS, payload) if claude_available() else []
+        # never on a model that wrote this draft (L-2): a writer that fell back to Claude is checked by another
+        # one, from the same pool as the evidence check (SECOND_CHECK_MODELS, then the writer chain; S1)
+        claude = second_check_pool(SECOND_CHECK_MODELS, payload) if claude_available() else []
         attempts = [(m, lambda m=m: self._check_with_claude(payload, models=[m])) for m in claude]
         if gemini.available():
             attempts.append((f"gemini ({GEMINI_MODEL})", lambda: self._check_with_gemini(payload)))
         if not attempts and claude_available() and SECOND_CHECK_MODELS:
             wrote = ", ".join(m for m in writer_models(payload) if m.startswith("claude"))
             raise IndependentCheckUnavailable(
-                f"The second fact check could not run on a model other than the writer's ({wrote}): every model in "
-                "SECOND_CHECK_MODELS wrote this draft and Gemini is not configured. The run stops rather than let a "
-                "model check its own writing.")
+                f"No model is set up to give the second fact check other than the one that wrote this draft "
+                f"({wrote}), and no Gemini key is set. This is a settings matter, not a provider outage: add another "
+                "model to SECOND_CHECK_MODELS or a Gemini key. The run stops rather than let a model check its own "
+                "writing.")
         errors = []
         for name, run in attempts:
             try:

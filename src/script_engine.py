@@ -4119,7 +4119,11 @@ class ScriptEngine:
                      result[3], SECOND_CHECK_RETRY_SECONDS, attempt, SECOND_CHECK_ATTEMPTS)
             self._report(f"Second fact check unavailable; trying again in {SECOND_CHECK_RETRY_SECONDS} s")
             _sleep(SECOND_CHECK_RETRY_SECONDS)
-        if result[0] == "unavailable" and claude_available():
+        # RC-LLMFAIL Q4: the web-searching Claude opinion ($1.70-4 a call) only where Claude may be spent: the
+        # Claude engine, or the free engine with its capped Claude fallback switched on (never with
+        # CLAUDE_FALLBACK off, nor with a cap of 0, which means no cap to structured_call)
+        if (result[0] == "unavailable" and claude_available()
+                and (not free_llm.enabled() or free_llm.claude_fallback_ready())):
             log.info("Free second check unavailable (%s); escalating to Claude second_opinion fallback.", result[3])
             return self.fact_checker.second_opinion(payload)
         return result

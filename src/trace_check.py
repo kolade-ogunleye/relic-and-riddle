@@ -307,15 +307,15 @@ def _independent_claude(payload: dict[str, Any]) -> list[str]:
     (CLAUDE_MODEL, CLAUDE_FALLBACK_MODELS), without any model that wrote it. None left: the run stops with the reason
     (llm.IndependentCheckUnavailable), it never checks its own writing."""
     from . import config
-    from .llm import IndependentCheckUnavailable, independent_models, writer_models
-    pool = [*config.SECOND_CHECK_MODELS, config.CLAUDE_MODEL, *config.CLAUDE_FALLBACK_MODELS]
-    models = independent_models(pool, payload)
+    from .llm import IndependentCheckUnavailable, second_check_pool, writer_models
+    models = second_check_pool(config.SECOND_CHECK_MODELS, payload)
     if not models:
         wrote = ", ".join(m for m in writer_models(payload) if m.startswith("claude")) or "Claude"
         raise IndependentCheckUnavailable(
-            f"The second fact check could not run on a model other than the writer's ({wrote}): Gemini was "
-            "unavailable and every Claude model configured for the check (SECOND_CHECK_MODELS, CLAUDE_MODEL, "
-            "CLAUDE_FALLBACK_MODELS) wrote this draft. The run stops rather than let a model check its own writing.")
+            f"No model is set up to give the second fact check other than the ones that wrote this draft ({wrote}): "
+            "every Claude model configured for it (SECOND_CHECK_MODELS, CLAUDE_MODEL, CLAUDE_FALLBACK_MODELS) wrote "
+            "it, and Gemini could not take it. This is a settings matter, not a provider outage. The run stops "
+            "rather than let a model check its own writing.")
     return models
 
 
@@ -376,6 +376,10 @@ def evidence_check(payload: Dict[str, Any], sheet: Dict[str, Any]) -> Tuple[str,
             report = free_llm.call(EVIDENCE_SYSTEM, prompt, EvidenceReport, role="checker", effort="medium",
                                    max_tokens=8000, models=models)
     except free_llm.FreeQuotaUnavailable as e:
+        if isinstance(e, ProviderUnavailable):
+            # RC-LLMFAIL S2: a Gemini outage (GeminiQuotaOutage) with no Claude ready is an outage, said as one at
+            # once (L-1): never "unavailable", which waited 2 x 60 s and then went to a paid check or a rejection
+            raise
         return "unavailable", 0.0, [], f"Evidence check unavailable: {e}"
     try:
         prompt_fence.check_reply(report, mark)

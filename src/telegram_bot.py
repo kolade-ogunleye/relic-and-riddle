@@ -1075,12 +1075,13 @@ def _outcome_cause(outage: str, error: str) -> str:
     return short_reason(str(error or "").splitlines()[0] if error else "", OUTCOME_CAUSE_CHARS)
 
 
-def outcome_line(title: str, step: int | None, cancelled: bool = False, cause: str = "", mark: str = "") -> str:
+def outcome_line(title: str, step: int | None, cancelled: bool = False, cause: str = "") -> str:
     """A finished progress panel's one line (L-4, design telegram-two-card-2026-10-29 §2 Runs): "❌ The Nazca Lines
-    stopped at step 1/5: Gemini unavailable · see ① in Notifications", "⏹ The Nazca Lines cancelled at step 3/5 ·
-    see ② in Notifications". HTML-escaped; without a known step or item, those parts are left out."""
+    stopped at step 1/5: Gemini unavailable · see Notifications", "⏹ The Nazca Lines cancelled at step 3/5 · see
+    Notifications". No item number: it goes stale as items arrive (RC-LLMFAIL Q6). HTML-escaped; without a known
+    step, that part is left out."""
     at = f" at step {step}/{len(PROGRESS_STEPS)}" if step else ""
-    where = f" · see {mark} in Notifications" if mark else " · see Notifications"
+    where = " · see Notifications"
     if cancelled:
         return f"⏹ <b>{html.escape(title)}</b> cancelled{at}{where}"
     because = f": {html.escape(cause)}" if cause else ""
@@ -5220,10 +5221,11 @@ class TelegramApprovalBot:
             from . import notifications as notes
             outage = notes.outage_of(self.db, run_id) if run and run.get("status") == "failed" else ""
             if outage:   # L-3: a provider outage is not the topic's problem: it stays queued, Try again
+                capped = notes.outage_capped(self.db, run_id)   # M4: or set aside, after 3 in a row
                 text = (f"❌ <b>{failed_heading(self.db, run_id)}:</b> {html.escape(self.db.run_label(run_id))}\n"
                         f"<i>Run ID:</i> <code>{html.escape(run_id)}</code>\n\n"
                         f"<blockquote expandable>{html.escape(short_reason(error, 1200))}</blockquote>\n\n"
-                        f"{html.escape(notes.outage_body(outage, late, kept))}\n\n"
+                        f"{html.escape(notes.outage_body(outage, late, kept, capped))}\n\n"
                         "<i>Reply to this card with a question to ask about this run.</i>")
                 buttons = [[notes.try_again_action(self.db, run_id, late)], [DONE_BUTTON]]
                 from .card_ledger import record as record_card
@@ -5329,9 +5331,8 @@ class TelegramApprovalBot:
         A success deletes it. A failure becomes the Needs-you item "❌ <heading> · <title>" (Re-render, or Back to the
         queue when nothing is worth keeping, or 🔁 Try again after a provider outage, · Details) and rings once; a
         cancel becomes an info item; and the panel is edited, in place (its order kept), into the one line that says
-        where it stopped and which item says more ("❌ <title> stopped at step 1/5: Gemini unavailable · see ① in
-        Notifications"), kept until the next run's panel replaces it. Returns True: the ending was said (so no second
-        failure alert is sent)."""
+        where it stopped ("❌ <title> stopped at step 1/5: Gemini unavailable · see Notifications"), kept until the
+        next run's panel replaces it. Returns True: the ending was said (so no second failure alert is sent)."""
         from . import notifications as notes
         from .telegram_layout import drop_slot
         if success:
@@ -5355,7 +5356,8 @@ class TelegramApprovalBot:
             kept = kept_phrase(OUTPUT_DIR / run_id, run) if late else ""
             reason = html.escape(short_reason(error, 1000))
             if outage:   # L-3: the cause is the provider, the topic stays queued; Try again, never "set aside"
-                body = f"{html.escape(notes.outage_body(outage, late, kept))}\n{reason}"
+                capped = notes.outage_capped(self.db, run_id)   # M4: or set aside, after 3 in a row
+                body = f"{html.escape(notes.outage_body(outage, late, kept, capped))}\n{reason}"
                 actions = [notes.try_again_action(self.db, run_id, late)]
             elif late:
                 body = f"Nothing was posted. Re-render continues from where it stopped, keeping {html.escape(kept)}.\n{reason}"
@@ -5369,21 +5371,30 @@ class TelegramApprovalBot:
             notes.post(self.db, notes.NEEDS, f"fail:{run_id}", failed_heading(self.db, run_id), body, emoji="❌",
                        subject=label, actions=actions, run=run_id, replace=True)
         self._show_outcome(message_id, run_id, outcome_line(
-            title or label, step, cancelled=cancelled, cause=_outcome_cause(outage, error),
-            mark=notes.item_mark(self.db, f"{'cancel' if cancelled else 'fail'}:{run_id}")))
+            title or label, step, cancelled=cancelled, cause=_outcome_cause(outage, error)))
         self.layout.kick()
         return True
 
     def _show_outcome(self, message_id: int, run_id: str, line: str) -> None:
         """The progress panel edited into its outcome line, in place, no keyboard (L-4). Its layout row stays, marked
         with the line: the reaper leaves it, a re-post copies the line, and the next run's panel replaces it. A panel
-        that cannot be edited (gone) is deleted and its row dropped, as before; its item still says the ending."""
-        from .telegram_layout import SLOT_PREFIX, drop_slot, put_slot
+        that cannot be edited (gone) is deleted and its row dropped, as before; its item still says the ending.
+        A re-post (another process) may move the panel to a new copy meanwhile (RC-LLMFAIL S3): the line is written
+        onto the row without touching which message it points to, and the copy the row points to then is edited
+        too; a copy the re-post sent from the live panel before the line was written is turned by the re-post itself
+        (layout_repost._swap)."""
+        from .telegram_layout import SLOT_PREFIX, drop_slot
         name = f"progress:{run_id}"
-        if self.edit_message_text(message_id, line, buttons=[]):
-            card = self.db.get_telegram_card(SLOT_PREFIX + name) or {}
-            payload = {k: v for k, v in (card.get("payload") or {}).items() if k not in ("sent_at", "next")}
-            put_slot(self.db, name, message_id, (card.get("payload") or {}).get("sent_at"), **payload, outcome=line)
+        edited = bool(self.edit_message_text(message_id, line, buttons=[]))
+        with self.db._conn() as conn:   # one statement: a re-post's swap of the row's message is never undone
+            conn.execute("UPDATE telegram_cards SET payload = json_set(COALESCE(payload, '{}'), '$.outcome', ?) "
+                         "WHERE card_id = ?", (line, SLOT_PREFIX + name))
+        card = self.db.get_telegram_card(SLOT_PREFIX + name) or {}
+        current = int(card["message_id"]) if card.get("message_id") else None
+        if current and current != int(message_id):   # the re-post's copy is the panel now: it shows the line too
+            edited = bool(self.edit_message_text(current, line, buttons=[]))
+            message_id = current
+        if edited and card:
             return
         self.delete_message(message_id)
         drop_slot(self.db, name)

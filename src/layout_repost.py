@@ -207,6 +207,7 @@ class Repost:
         data = self.bot.panel_copy(row.get("message_id"), name)
         if data is None:
             return None
+        row["shown"] = data.get("text")   # what this copy shows (_swap: a run that ended meanwhile, RC-LLMFAIL S3)
         data = {**data, "disable_notification": "true"}
         try:
             result = self.bot._api("sendMessage", data=data)
@@ -302,6 +303,7 @@ class Repost:
         from .telegram_layout import DASHBOARD, SLOT_PREFIX
         now = self.layout.clock()
         old_ids: list[int] = []
+        ended: list[tuple[int, str]] = []   # copies sent from a live progress panel whose run has ended since
         mapping = aliases(self.db)
         review_lock = self.bot.review._lock if "review" in sent else contextlib.nullcontext()
         with review_lock, self.db._conn() as conn:
@@ -332,12 +334,21 @@ class Repost:
                         return None
                     payload = copied
                 payload["sent_at"] = now
+                if payload.get("outcome") and row.get("shown") != payload["outcome"]:
+                    # RC-LLMFAIL S3: the run ended while its panel was copied (its worker wrote the outcome line on
+                    # the old copy): the new copy showed the live panel and its Cancel, so it becomes the line too
+                    ended.append((new, str(payload["outcome"])))
                 conn.execute("UPDATE telegram_cards SET message_id = ?, payload = ?, revision = revision + 1 "
                              "WHERE card_id = ?", (new, json.dumps(payload), SLOT_PREFIX + row["name"]))
             kept = dict(list(mapping.items())[-ALIAS_LIMIT:])
             conn.execute("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, datetime('now'))",
                          (ALIASES_KEY, json.dumps({str(k): v for k, v in kept.items()})))
         self.bot.adopt_copies(sent, {row["name"]: row.get("message_id") for row in plan})
+        for new, line in ended:
+            try:
+                self.bot.edit_message_text(new, line, buttons=[])
+            except Exception as e:  # noqa: BLE001 - the reaper's next round never deletes an outcome row
+                log.warning("Could not turn the re-posted panel %s into its outcome line: %s", new, e)
         return old_ids
 
     def _delete_old(self, old: list[int]) -> None:

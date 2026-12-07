@@ -1184,6 +1184,9 @@ def render_blocker(db, topic: dict[str, Any], assets_dir: Path | None = None) ->
     problem = db.topic_problem(topic["id"])
     if problem:
         return problem[:1].lower() + problem[1:]
+    if db.outage_hold(topic["id"]):   # RC-LLMFAIL M3: its stopped run's work is kept; it is never made twice
+        return ("it waits for its run a provider outage stopped: 🔁 Try again on that run's item in Notifications "
+                "continues it")
     from .asset_pipeline import not_ready_reason, pool_ready
     folder = Path(assets_dir or ASSETS_DIR) / topic["id"]
     try:
@@ -2810,6 +2813,8 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         def _readiness(topic_id: str) -> str:
             if topic_id == busy:
                 return "🔄 In production"
+            if db.outage_hold(topic_id):   # RC-LLMFAIL M3: never picked while its stopped run waits
+                return "⏸ Waits for 🔁 Try again on its stopped run (Notifications)"
             try:
                 td = _resolve_topic_dir(topic_ref(topic_id), assets_dir, db=db)
                 if td.exists():
@@ -3227,8 +3232,24 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             # Render that names nothing current (an empty queue, an earlier queue's button, a blocked topic) starts
             # nothing and says why, with the Queue as it is now.
             ref, _, options = args.strip().partition(" ")
-            # typed /render N (telegram_commands.normalise_command), or Try again on a run a provider outage stopped
-            # (L-3: qretry names its topic, which stays queued; it starts that topic now, as a typed Render does)
+            if command == "qretry":
+                # Try again on a run a provider outage stopped before its work was worth keeping (L-3): it names that
+                # run (its key), whose topic stays queued, and starts the topic now, as a typed Render does. Refused
+                # once the topic was made again since (RC-LLMFAIL M3): its item then closes, nothing left to do.
+                from .notifications import Outcome
+                from .telegram_images import topic_ref as _topic_ref
+                stopped = db.get_run(db.resolve_run(ref)) if ref.isdigit() else None
+                if stopped:
+                    newer = db.newer_run(stopped["run_id"])
+                    if newer:
+                        from .notifications import close_key
+                        close_key(db, f"fail:{stopped['run_id']}")
+                        q_text, q_buttons = render_queue_text_and_buttons()
+                        return Outcome(f"🔁 Not started: its topic was made again since "
+                                       f"({html.escape(db.run_label(newer))}); the newer run is the one to follow, "
+                                       f"and this item is closed.\n\n{q_text}", done=True), q_buttons
+                    ref = _topic_ref(stopped["topic_id"])
+            # typed /render N (telegram_commands.normalise_command), or Try again (qretry, above)
             typed = ref.startswith("#") or command == "qretry"
             move_to_front = False
             ref = ref.lstrip("#")

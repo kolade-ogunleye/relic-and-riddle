@@ -519,6 +519,7 @@ class PipelineCoordinator:
             self.db.set_setting("run_mode:" + run_id, "dry_run" if dry_run else "live")
             claim_run(self.db, run_id)  # this process makes it, reviews it and acts on it (resume_reviews)
             self.topic_engine.record_status(tid, "in_production", run_id=run_id)
+        self._outage_records_at_start(run_id, tid)
         _begin_audit(self.db, run_id)   # QF-186: its findings are finalized by run and attempt on every exit
         log.info("Run %s: topic '%s'", run_id, topic["title"])
         if _regenerations:  # its place in a chain of regenerations (read by run --regenerate-from)
@@ -529,6 +530,7 @@ class PipelineCoordinator:
         try:
             with run_context(run_id):
                 result = self._produce_and_publish(topic, run_id, run_dir, auto_approve, dry_run, previous_status)
+                notifications.settle_outage_streak(self.db, tid, success=True)   # M4: a success ends the count
                 self._finish_progress(topic.get("title", tid), run_id, success=True)
                 self._collect_findings(run_id, run_dir, tid)
         except worker_deadline.RunDeadlineExceeded as e:  # stopped at its deadline (_stop_at_deadline), files kept
@@ -569,8 +571,7 @@ class PipelineCoordinator:
             return held
         except Exception as e:
             self.db.update_run(run_id, "failed", error=f"{type(e).__name__}: {e}")
-            outage = self._outage_stopped(run_id, e)   # L-3: an outage keeps its topic queued
-            self.topic_engine.record_status(tid, previous_status if outage else "failed", run_id=run_id)
+            outage = self._topic_after_failure(run_id, tid, e)   # L-3: an outage keeps its topic queued
             card_shown = False
             if getattr(self, "progress_msg_id", None):
                 try:  # the progress card becomes the run's one failure card
@@ -728,21 +729,67 @@ class PipelineCoordinator:
             ping_healthcheck("/fail")
         return {"status": "held", "reason": "no_licensed_voice", "run_id": run_id, "topic_id": tid, "error": reason}
 
+    def _outage_records_at_start(self, run_id: str, tid: str) -> None:
+        """A run (re)starts (RC-LLMFAIL M2, S4): an outage that stopped it before no longer describes it, and the items
+        of earlier runs of its topic that a provider outage stopped close (their Try again would make it twice)."""
+        try:
+            notifications.clear_outage(self.db, run_id)
+            for item in notifications.open_items(self.db):
+                key = str(item.get("dedupe_key") or "")
+                older = key.removeprefix("fail:")
+                if (key.startswith("fail:") and older != run_id and notifications.outage_of(self.db, older)
+                        and (self.db.get_run(older) or {}).get("topic_id") == tid):
+                    notifications.close_key(self.db, key)
+        except Exception as e:  # noqa: BLE001 - bookkeeping never stops a run from starting
+            log.warning("Could not settle earlier outage records for %s: %s", run_id, e)
+
+    def _topic_after_failure(self, run_id: str, tid: str, error: BaseException) -> str:
+        """Where a failed run leaves its topic; returns what was unavailable when a provider outage stopped it, or "".
+        A content failure sets the topic aside ('failed'). An outage keeps it 'queued', the status the run took it
+        from, whatever it was published before (M1: never 'published', never a publish counted). When the run's work
+        is worth keeping the topic waits for Try again (Re-render) on this run, never made twice (M3). The
+        OUTAGE_STOP_CAP-th outage stop in a row sets it aside with the reason (M4)."""
+        outage = self._outage_stopped(run_id, error)
+        try:
+            step = json.loads(self.db.get_setting("active_progress") or "{}")
+            step = step.get("step") if isinstance(step, dict) and step.get("run_id") == run_id else None
+        except (TypeError, ValueError):
+            step = None
+        if not outage:
+            notifications.settle_outage_streak(self.db, tid, step)
+            self.topic_engine.record_status(tid, "failed", run_id=run_id)
+            return ""
+        if notifications.count_outage_stop(self.db, tid, run_id, step):
+            log.warning("Topic %s set aside: %s.", tid, notifications.OUTAGE_CAP_REASON)
+            self.topic_engine.record_status(tid, "failed", run_id=run_id)
+            return outage
+        self.topic_engine.record_status(tid, "queued", run_id=run_id)
+        from src.resume_points import worth_resuming
+        run = self.db.get_run(run_id) or {}
+        if run and worth_resuming(OUTPUT_DIR / run_id, run):
+            notifications.hold_for_outage(self.db, tid, run_id)
+        log.warning("Run %s stopped on a provider outage (%s); its topic stays in the queue.", run_id, outage)
+        return outage
+
     def _outage_stopped(self, run_id: str, error: BaseException) -> str:
         """What was unavailable when a provider outage stopped this run ("Gemini and Claude were unavailable"), or
         "": every LLM tier quota-refused, overloaded or failing on its side (llm.ProviderUnavailable, raised or raised
         from). Recorded for the run's ending (its card, its item and Try again; notifications.note_outage) before it
-        is said. A content failure (a fact check rejecting the script) is not one (L-3, U-12)."""
+        is said. A content failure (a fact check rejecting the script) is not one (L-3, U-12), and it clears an
+        outage recorded for an earlier attempt of the run (M2)."""
         from src.llm import provider_outage
         outage = provider_outage(error)
         if outage is None:
+            try:
+                notifications.clear_outage(self.db, run_id)
+            except Exception as e:  # noqa: BLE001 - the failure is still said
+                log.warning("Could not clear the earlier outage record of %s: %s", run_id, e)
             return ""
         headline = outage.headline()
         try:
             notifications.note_outage(self.db, run_id, headline)
         except Exception as e:  # noqa: BLE001 - the failure is still said; only its outage wording is lost
             log.warning("Could not record the outage that stopped %s: %s", run_id, e)
-        log.warning("Run %s stopped on a provider outage (%s); its topic stays in the queue.", run_id, headline)
         return headline
 
     def _failure_notice(self, run_id: str, error: BaseException, outage: str = "") -> str:
@@ -751,10 +798,12 @@ class PipelineCoordinator:
         head = (f"❌ <b>{failed_heading(self.db, run_id)}</b>\n\n<b>{html.escape(self.db.run_label(run_id))}</b>\n"
                 f"<blockquote expandable>{html.escape(str(error)[:600])}</blockquote>\n")
         if outage:
-            from src.resume_points import worth_resuming
+            from src.resume_points import kept_phrase, worth_resuming
             run = self.db.get_run(run_id) or {}
             late = bool(run) and worth_resuming(OUTPUT_DIR / run_id, run)
-            return head + html.escape(notifications.outage_body(outage, late))
+            kept = kept_phrase(OUTPUT_DIR / run_id, run) if late else ""
+            return head + html.escape(notifications.outage_body(outage, late, kept,
+                                                                notifications.outage_capped(self.db, run_id)))
         return head + "Nothing was posted. The topic is set aside: restore it from the queue (/queue requeue N)."
 
     def _finish_progress(self, title: str, run_id: str, success: bool, error: str = "") -> None:
@@ -2165,6 +2214,10 @@ class PipelineCoordinator:
             raise ValueError(f"Unknown run '{run_id}'.")
         if run["status"] not in ("failed", "timed_out", "producing"):
             raise ValueError(f"Run status '{run['status']}' can't be resumed.")
+        newer = self.db.newer_run(run_id)
+        if newer:   # RC-LLMFAIL M3: the topic was made again since; resuming this run would make it twice
+            notifications.close_key(self.db, f"fail:{run_id}")
+            raise ValueError(made_again_refusal(self.db, newer))
         run_dir = OUTPUT_DIR / run_id
         if not run_dir.is_dir():
             raise ValueError(f"Run folder {run_dir} no longer exists.")
@@ -2175,6 +2228,7 @@ class PipelineCoordinator:
         claim_run(self.db, run_id)
         self.db.reset_approval(run_id)  # the new version waits for its own decision
         self.topic_engine.record_status(topic["id"], "in_production", run_id=run_id)
+        self._outage_records_at_start(run_id, topic["id"])
         _begin_audit(self.db, run_id)   # QF-186: a resume is the run's next attempt
         log.info("Resuming run %s", run_id)
         from src.ops import RunLog
@@ -2182,6 +2236,7 @@ class PipelineCoordinator:
         try:
             with run_context(run_id):
                 result = self._produce_and_publish(topic, run_id, run_dir, auto_approve, dry_run, previous_status)
+                notifications.settle_outage_streak(self.db, topic["id"], success=True)   # M4: a success ends the count
                 # As run_cycle does: the progress card ends and the run's findings (the self-audit among them) are
                 # filed. A resumed run skipped both, so its cards were never checked (2026-10-24).
                 self._finish_progress(topic.get("title", run_id), run_id, success=True)
@@ -2196,8 +2251,7 @@ class PipelineCoordinator:
             return held
         except Exception as e:
             self.db.update_run(run_id, "failed", error=f"{type(e).__name__}: {e}")
-            outage = self._outage_stopped(run_id, e)   # L-3: an outage keeps its topic queued
-            self.topic_engine.record_status(topic["id"], previous_status if outage else "failed", run_id=run_id)
+            outage = self._topic_after_failure(run_id, topic["id"], e)   # L-3: an outage keeps its topic queued
             log.error("Run %s failed: %s", run_id, e)
             card_shown = False
             if getattr(self, "progress_msg_id", None):  # as in run_cycle: the progress card becomes the failure card
@@ -2270,6 +2324,9 @@ class PipelineCoordinator:
             return f"That run is {run['status'].replace('_', ' ')}, not failed or rejected."
         if not (OUTPUT_DIR / run_id).is_dir():
             return "That run's files are no longer kept; Render the topic again instead."
+        newer = self.db.newer_run(run_id) if run["status"] in ("failed", "timed_out", "producing") else None
+        if newer:   # RC-LLMFAIL M3: never a second making of a topic made again since (its item then closes)
+            return made_again_refusal(self.db, newer)
         if run["status"] in ("rejected", "regenerate"):  # regenerate: sent back, and its new version never began
             return None if run.get("master_video_path") else "That run stopped before it had a video; Render the topic again instead."
         if not worth_resuming(OUTPUT_DIR / run_id, run):
@@ -7283,13 +7340,21 @@ def rerender_started(db, run_id: str) -> str:
             "(a stage whose inputs changed, or a voiceover outside the length limits, is made again). Its progress shows here.")
 
 
+MADE_AGAIN = "Not resumed: its topic was made again since"
+
+
+def made_again_refusal(db, newer: str) -> str:
+    """Why an older run of a topic is not resumed once the topic was made again (RC-LLMFAIL M3)."""
+    return f"{MADE_AGAIN} ({db.run_label(newer)}); the newer run is the one to follow, and this item is closed."
+
+
 def rerender_reply(coordinator, run_id: str, launch) -> "notifications.Outcome":
     """Re-render's reply with its outcome (notifications.Outcome): refused, a run already in progress, or started.
     `launch(extra)` starts it and returns an Outcome that is not done when it could not start. The outcome is the
     handler's own, never read from the reply's words (a topic called "Notre-Dame" is not a refusal)."""
     refusal = coordinator.rerender_refusal(run_id)
-    if refusal:
-        return notifications.Outcome(f"🔁 {html.escape(refusal)}", done=False)
+    if refusal:   # a run whose topic was made again since: its item has nothing left to do, so it closes (M3)
+        return notifications.Outcome(f"🔁 {html.escape(refusal)}", done=refusal.startswith(MADE_AGAIN))
     started = launch(coordinator.remake_args(run_id))
     if getattr(started, "done", True) is False:
         return started
@@ -8641,6 +8706,10 @@ def main(argv=None) -> int:
                 elif status == "queue_empty":
                     ping_healthcheck()  # the system is healthy; it just has nothing new to make
                     say_queue_empty(bot, result)
+                elif status == "refused" and str(result.get("error", "")).startswith(MADE_AGAIN):
+                    # RC-LLMFAIL M3: its topic was made again since; the run's item was closed, said once as info
+                    said = html.escape(str(result["error"]))
+                    notifications.say(bot.notify, f"🔁 <b>Re-render not started</b>: {said}", group="info")
                 elif status == "refused":  # a re-render the run's state no longer allows
                     run_ref = coordinator.db.resolve_run(resume) if resume else None
                     notifications.say(bot.notify, f"🔁 <b>Re-render not started</b>: {html.escape(str(result.get('error', '')))}", group="needs",

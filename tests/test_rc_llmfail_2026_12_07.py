@@ -241,8 +241,11 @@ def test_the_web_second_opinion_skips_the_writers_model(monkeypatch):
     monkeypatch.setattr(fact_checker, "claude_available", lambda: True)
     monkeypatch.setattr(fact_checker.gemini, "available", lambda: False)
     monkeypatch.setattr(fact_checker, "SECOND_CHECK_MODELS", ["claude-fable-5-1", "claude-opus-5-5"])
+    monkeypatch.setattr(config, "CLAUDE_MODEL", "claude-opus-5-5")
+    monkeypatch.setattr(config, "CLAUDE_FALLBACK_MODELS", ["claude-sonnet-5-5"])
     status, *_ = checker.second_opinion({"llm_models": {"writer": ["claude-opus-5-5"]}})
-    assert status == "unavailable" and asked == ["claude-fable-5-1"]
+    # the writer chain after SECOND_CHECK_MODELS (round 2, S1), never opus, the writer
+    assert status == "unavailable" and asked == ["claude-fable-5-1", "claude-sonnet-5-5"]
 
 
 def test_with_no_other_model_the_run_stops_and_never_self_checks(outage, monkeypatch):
@@ -281,7 +284,6 @@ def test_an_outage_keeps_the_topic_queued_with_try_again_and_a_rejection_still_s
         db, tmp_path, monkeypatch, outage):
     from src import notifications
     from src.control import make_command_handler
-    from src.telegram_images import topic_ref
     monkeypatch.setattr(config, "CLAUDE_FALLBACK", False)
     outage.use(FakeGemini(free=[Reply(429)], billed=[Reply(503)]))
 
@@ -294,7 +296,7 @@ def test_an_outage_keeps_the_topic_queued_with_try_again_and_a_rejection_still_s
     [item] = [i for i in notifications.open_items(db) if i["dedupe_key"] == "fail:run_01_topic_1"]
     text = notifications.plain(item["title"] + " " + item["body"])
     assert "Gemini was unavailable" in text and "provider outage" in text and "set aside" not in text
-    assert item["actions"][0] == {"text": "🔁 Try again", "callback_data": f"qretry:{topic_ref('01_topic')}"}
+    assert item["actions"][0] == {"text": "🔁 Try again", "callback_data": f"qretry:{db.run_key('run_01_topic_1')}"}
     # Try again starts that topic now, even when it is not the next in the queue
     db.bump_topic("02_topic")
     started = []
@@ -344,7 +346,7 @@ def test_a_failed_run_leaves_its_outcome_line_until_the_next_runs_panel(db, monk
     notifications.note_outage(db, "pr1", "Gemini and Claude were unavailable")
     assert bot.finish_progress_card(first, "The Nazca Lines", "pr1", success=False,
                                     error="Gemini overloaded (HTTP 503)")
-    line = "❌ <b>The Nazca Lines</b> stopped at step 1/5: Gemini and Claude unavailable · see ① in Notifications"
+    line = "❌ <b>The Nazca Lines</b> stopped at step 1/5: Gemini and Claude unavailable · see Notifications"
     assert fake.messages[first]["text"] == line                      # edited in place, never deleted first
     mid, text, keys = _panel(db, fake, "pr1")                        # and so it shows, in the layout's order
     assert text == line and keys == [] and mid not in fake.deleted
@@ -374,5 +376,5 @@ def test_a_cancelled_run_leaves_its_outcome_line(db, monkeypatch):
     db.update_run("pc1", "cancelled")
     bot.finish_progress_card(first, "Petra", "pc1", success=False, error="Cancelled by operator")
     mid, text, keys = _panel(db, fake, "pc1")
-    assert text == "⏹ <b>Petra</b> cancelled at step 3/5 · see ① in Notifications" and keys == []
+    assert text == "⏹ <b>Petra</b> cancelled at step 3/5 · see Notifications" and keys == []
     assert (slot(db, "progress:pc1") or {})["payload"]["outcome"] == text

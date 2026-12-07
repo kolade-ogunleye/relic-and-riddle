@@ -744,7 +744,7 @@
    "E501": 3
   },
   "src/review_panel.py": {
-   "E501": 20
+   "E501": 18
   },
   "src/safe_zones.py": {
    "E501": 2,

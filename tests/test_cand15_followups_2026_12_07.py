@@ -13,17 +13,15 @@ import threading
 from datetime import UTC, datetime
 
 import requests
-from test_rc_notices_2026_12_07 import (  # noqa: F401 - fixtures: the clean chat (autouse), the publishers
-    REAUTH,
-    clean_chat,
-    coordinator,
-    open_item,
-    publishers,
-)
-
-from test_rc_provenance_2026_12_07 import run  # noqa: F401 - fixture: a run with a graphic drawn faster
+import test_rc_notices_2026_12_07 as notices_tests
+import test_rc_provenance_2026_12_07 as provenance_tests
+from test_rc_notices_2026_12_07 import REAUTH, coordinator, open_item
 
 from src import accounts, notice_conditions
+
+clean_chat = notices_tests.clean_chat        # the clean chat (autouse), as test_rc_notices runs it
+publishers = notices_tests.publishers        # Upload-Post and Meta through a fake requests.get
+run = provenance_tests.run                   # a run folder with a graphic drawn faster
 
 HEALTHY = {"success": True, "profile": {"social_accounts": {"instagram": {"username": "ig"},
                                                             "facebook": {"username": "fb"}},

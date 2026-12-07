@@ -54,7 +54,8 @@ COLOUR_GRANDFATHERED = "It can still be posted; re-render it to tag it."
 DROPOUT = "check the voice and the music there and re-render."
 GRAPHIC_COLOURS = ": re-render with an accent clear of them."
 
-# src/credits.py, plain_ledger_issue: the source record (provenance ledger) cannot vouch for a file the video uses (D-12).
+# src/credits.py, plain_ledger_issue: the source record (provenance ledger) cannot vouch for a file the video uses
+# (D-12).
 RERENDER = "Re-render the video."
 
 # Where a new render is made, in each surface's words: the review's Regenerate makes one; a held booking's Make a new

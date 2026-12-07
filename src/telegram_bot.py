@@ -1778,7 +1778,8 @@ class TelegramApprovalBot:
         build = getattr(self, "startup_card", None)
         if callable(build) and any(mark in shown for mark in STARTED_MARKS):
             return build()
-        return dashboard_text_and_buttons(self.db, getattr(self, "next_run_func", lambda: None)(), assets_dir=ASSETS_DIR)
+        return dashboard_text_and_buttons(self.db, getattr(self, "next_run_func", lambda: None)(),
+                                          assets_dir=ASSETS_DIR)
 
     REVIEWS_REDRAW_SECONDS = 30.0   # D-13: the same redraw is not asked again sooner (a failed edit never storms)
 

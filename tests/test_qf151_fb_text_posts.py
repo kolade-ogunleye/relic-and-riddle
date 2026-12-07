@@ -18,6 +18,7 @@ import main
 from src import config, content_ledger, control, fb_text_post as ft, free_llm, notifications, post_schedule
 from src import script_engine, trace_check
 from src.publisher import MetaPublisher, UploadPostPublisher
+from tests.test_c14_fix import SEND_ONCE, Wire  # cand14 review S3: the counted vendor
 
 slot_for_real = ft.slot_for
 
@@ -1014,3 +1015,24 @@ def test_a_fact_whose_sources_name_no_publisher_is_not_used_and_the_posted_text_
         real = json.loads(path.read_text(encoding="utf-8"))
         for fact in real.get("facts") or []:
             assert not any(ft._LINK.search(n) or "/" in n for n in ft.source_names(fact, real)), path.name
+
+
+# ---------------------------------------------- cand14 review S3: sent once, never failed on a guess
+
+
+@pytest.mark.parametrize("name, errors, answer, posts, status", SEND_ONCE, ids=[s[0] for s in SEND_ONCE])
+def test_c14_s3_a_text_post_is_sent_once_and_an_answer_lost_after_the_send_is_unknown(
+        setup, monkeypatch, tmp_path, name, errors, answer, posts, status):
+    db = setup
+    post = _booked(db, monkeypatch, tmp_path)
+    wire = Wire(errors, answer)
+    monkeypatch.setattr("src.publisher.requests.post", wire)
+    up = UploadPostPublisher(api_key="k", user="u", facebook_page_id="123")
+    c = _coordinator(db, MetaPublisher(db, publishers=[up]), only_promoted=False)
+    c._post_one_due(post, MONDAY.astimezone(UTC) + timedelta(minutes=1))
+    assert len(wire.calls) == posts and ft.get(db, post["id"])["status"] == status
+    lead = ft.select(db, db.get_run(post["run_id"]), SHEET, ft.FORMATS["F1"]).lead
+    # a failed post frees its facts; one that may be live (unknown or posted) keeps them
+    assert (lead is not None and lead["id"] == "fact-2") is (status == "failed")
+    c._post_one_due(ft.get(db, post["id"]), MONDAY.astimezone(UTC) + timedelta(minutes=2))
+    assert len(wire.calls) == posts                               # never sent again by a later pass

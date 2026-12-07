@@ -5,7 +5,11 @@ import json
 from datetime import UTC, timedelta
 from types import SimpleNamespace
 
+import pytest
+import requests
+
 from src import config, control, posting_view, publishable
+from tests import test_qf73_topic_bank as qf73
 from tests import test_qf152_tiktok as qf152
 from tests import test_tg_g2_posting_consent as g2
 from tests.test_qf152_tiktok import RUN, SLOT, _booked_tiktok
@@ -98,8 +102,8 @@ def test_s1_a_tiktok_you_cancelled_alone_stays_cancelled_and_the_receipt_says_so
 def _tiktok_run(desk, monkeypatch, tiktok=True, status="publish_unknown"):
     """An unknown Reel upload (G2's fixture) whose run would book a TikTok with its followers; only the vendor, the
     release checks and the card's TikTok text are stubbed: _book_followers and _book_tiktok run for real."""
-    from src import publisher as pub
     import main
+    from src import publisher as pub
     monkeypatch.setattr(main, "POST_SCHEDULING", True)
     monkeypatch.setattr(config, "POST_SCHEDULING", True, raising=False)
     monkeypatch.setattr(config, "TIKTOK_POSTS", tiktok)
@@ -170,3 +174,48 @@ def test_s2_book_again_names_the_tiktok_and_its_time_and_the_episode_line_too(de
     for p in desk.db.list_scheduled_posts(("pending", "waiting"), run_id=run_id):
         desk.db.update_scheduled_post(p["id"], "cancelled", detail={"reason": "the Reel did not post"})
     assert "TikTok" not in g2._said(desk.tap(f"rebookask:{key}"))
+
+
+# ------------------------------------------------------------------ S3: the text post and photo card are sent once
+class Wire:
+    """requests.post stand-in for Upload-Post: raises the given errors in turn, then answers `answer`; counts POSTs."""
+
+    def __init__(self, errors=(), answer=None):
+        self.errors, self.calls = list(errors), []
+        self.answer = answer or (200, {"success": True, "results": {
+            "facebook": {"success": True, "post_url": "https://facebook.example/post/1"}}})
+
+    def __call__(self, url, **kw):
+        self.calls.append(url)
+        if self.errors:
+            raise self.errors.pop(0)
+        status, body = self.answer
+        if body is None:   # a gateway page: no JSON at all
+            return SimpleNamespace(status_code=status, json=lambda: json.loads("<html>"), text="<html>gateway</html>")
+        return SimpleNamespace(status_code=status, json=lambda: body, text=json.dumps(body))
+
+
+def _never_made():
+    return requests.ConnectionError("HTTPSConnectionPool: Max retries exceeded (Caused by NewConnectionError('Failed "
+                                    "to establish a new connection'))")
+
+
+def _aborted():
+    return requests.ConnectionError("('Connection aborted.', RemoteDisconnected('Remote end closed connection'))")
+
+
+# (name, errors, answer, POSTs made, booking status)
+SEND_ONCE = [
+    ("read timeout", [requests.ReadTimeout("read timed out")], None, 1, "unknown"),
+    ("aborted after the send", [_aborted()], None, 1, "unknown"),
+    ("reset after the send", [requests.ConnectionError("ConnectionResetError(10054)")], None, 1, "unknown"),
+    ("never connected twice", [_never_made(), _never_made()], None, 2, "failed"),
+    ("never connected, then posted", [_never_made()], None, 2, "published"),
+    ("server error", [], (502, {"message": "bad gateway"}), 1, "unknown"),
+    ("an answer that does not say", [], (200, None), 1, "unknown"),
+    ("an explicit rejection", [], (400, {"success": False, "message": "the Page refused the post"}), 1, "failed"),
+]
+
+
+def send_once_params():
+    return pytest.mark.parametrize("name, errors, answer, posts, status", SEND_ONCE, ids=[s[0] for s in SEND_ONCE])

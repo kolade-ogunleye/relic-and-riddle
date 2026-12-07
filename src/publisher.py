@@ -23,6 +23,7 @@ import os
 import time
 from datetime import UTC, datetime, timezone
 from pathlib import Path
+from collections.abc import Callable
 from typing import Dict, Any, List, Optional, Tuple
 
 import requests
@@ -309,6 +310,22 @@ class UploadPostPublisher:
         if self.facebook_page_id:
             data.append(("facebook_page_id", self.facebook_page_id))
 
+        def send() -> requests.Response:
+            handles = [open(p, "rb") for p in photos]
+            try:
+                return requests.post(
+                    f"{self.base_url}/upload_photos", headers=self._headers(key), data=data,
+                    files=[("photos[]", (Path(p).name, h, "image/jpeg")) for p, h in zip(photos, handles, strict=True)],
+                    timeout=UPLOAD_TIMEOUT)
+            finally:
+                for h in handles:
+                    h.close()
+        if kind == "fb_photo":   # the photo card is held to TikTok's rule: never sent twice (cand14 review S3)
+            body = self._answer_once(self._send_once(send, "photo card"), "photo card")
+            if "results" in body:
+                return self._summarize(body["results"], body)
+            return self._poll(body.get("request_id") or key)
+        # Stories and carousels keep their rule for now (a follow-up row): the same key sent again after a timeout
         response = None
         for attempt in (1, 2):  # same Idempotency-Key on retry, as for Reels
             handles = [open(p, "rb") for p in photos]
@@ -348,28 +365,45 @@ class UploadPostPublisher:
         if not self.facebook_page_id:
             raise NotConfigured("UPLOAD_POST_FACEBOOK_PAGE_ID not set (a Facebook text post needs the Page)")
         data = text_request(self.user, self.facebook_page_id, text, key)
-        response = None
-        for attempt in (1, 2):
-            try:
-                response = requests.post(f"{self.base_url}/upload_text", headers=self._headers(key), data=data,
-                                         timeout=120)
-                break
-            except requests.ConnectionError as e:
-                if attempt == 2:
-                    raise PublishFailed(f"Could not connect to Upload-Post: {e}") from e
-            except requests.Timeout as e:
-                if attempt == 2:
-                    raise PublishUnknown(f"Upload-Post timed out after the text post was sent: {e}") from e
-            log.warning("Upload-Post text request failed (attempt %d); retrying with the same key.", attempt)
-        body = self._json(response)
-        if response.status_code >= 500:
-            raise PublishUnknown(f"Upload-Post server error {response.status_code}: {body}")
-        if response.status_code >= 400 or not body.get("success"):
-            why = body.get("message") or body
-            raise PublishFailed(f"Upload-Post rejected the text post ({response.status_code}): {why}")
+        response = self._send_once(lambda: requests.post(f"{self.base_url}/upload_text", headers=self._headers(key),
+                                                         data=data, timeout=120), "text post")
+        body = self._answer_once(response, "text post")
         if "results" in body:
             return self._summarize(body["results"], body)
         return self._poll(body.get("request_id") or key)
+
+    @staticmethod
+    def _send_once(send: Callable[[], requests.Response], what: str) -> requests.Response:
+        """One request that is never sent twice (review QF-152 B2/B3; cand14 review S3 for the text post and photo
+        card): only a connection that was never made (nothing sent: _never_sent) is tried once more, and fails after
+        two; a timeout, a dropped or reset connection, anything else once the request may have gone out, is unknown at
+        once (you check the platform and say whether it posted)."""
+        for attempt in (1, 2):
+            try:
+                return send()
+            except requests.RequestException as e:
+                if not _never_sent(e):
+                    raise PublishUnknown(f"Upload-Post gave no answer after the {what} upload was sent: {e}") from e
+                if attempt == 2:
+                    raise PublishFailed(f"Could not connect to Upload-Post: {e}") from e
+            log.warning("Upload-Post %s connection failed before sending (attempt %d); trying once more.", what,
+                        attempt)
+        raise PublishFailed("Could not connect to Upload-Post")   # not reached: the loop returns or raises
+
+    def _answer_once(self, response: requests.Response, what: str) -> dict[str, Any]:
+        """The answer to a _send_once request: a server error, or an answer that does not say (no success flag, a
+        gateway page), may have posted: unknown. Only an explicit rejection (a 4xx, or success false with a reason)
+        is failed."""
+        body = self._json(response)
+        if response.status_code >= 500:
+            raise PublishUnknown(f"Upload-Post server error {response.status_code}: {body}")
+        if response.status_code >= 400 or (body.get("success") is False and (body.get("message") or body.get("error"))):
+            why = body.get("message") or body.get("error") or body
+            raise PublishFailed(f"Upload-Post rejected the {what} ({response.status_code}): {why}")
+        if not body.get("success"):   # an answer that does not say: it may have posted
+            raise PublishUnknown(f"Upload-Post's answer to the {what} upload could not be read "
+                                 f"({response.status_code})")
+        return body
 
     def publish_tiktok(self, video_path: str, fields: list[tuple[str, str]], key: str) -> dict[str, Any]:
         """The approved Reel to TikTok (QF-152): Upload-Post's upload endpoint with the fields of tiktok_request (the
@@ -382,29 +416,12 @@ class UploadPostPublisher:
         if not self.configured():
             raise NotConfigured("UPLOAD_POST_API_KEY / UPLOAD_POST_USER not set")
         data = [("user", self.user), *fields]
-        response = None
-        for attempt in (1, 2):
-            try:
-                with open(video_path, "rb") as vf:
-                    response = requests.post(f"{self.base_url}/upload", headers=self._headers(key), data=data,
-                                             files={"video": (Path(video_path).name, vf, "video/mp4")},
-                                             timeout=UPLOAD_TIMEOUT)
-                break
-            except requests.RequestException as e:
-                if not _never_sent(e):
-                    raise PublishUnknown(f"Upload-Post gave no answer after the TikTok upload was sent: {e}") from e
-                if attempt == 2:
-                    raise PublishFailed(f"Could not connect to Upload-Post: {e}") from e
-            log.warning("Upload-Post TikTok connection failed before sending (attempt %d); trying once more.", attempt)
-        body = self._json(response)
-        if response.status_code >= 500:
-            raise PublishUnknown(f"Upload-Post server error {response.status_code}: {body}")
-        if response.status_code >= 400 or (body.get("success") is False and (body.get("message") or body.get("error"))):
-            why = body.get("message") or body.get("error") or body
-            raise PublishFailed(f"Upload-Post rejected the TikTok ({response.status_code}): {why}")
-        if not body.get("success"):   # an answer that does not say: it may have posted
-            raise PublishUnknown(f"Upload-Post's answer to the TikTok upload could not be read "
-                                 f"({response.status_code})")
+
+        def send() -> requests.Response:
+            with open(video_path, "rb") as vf:
+                return requests.post(f"{self.base_url}/upload", headers=self._headers(key), data=data,
+                                     files={"video": (Path(video_path).name, vf, "video/mp4")}, timeout=UPLOAD_TIMEOUT)
+        body = self._answer_once(self._send_once(send, "TikTok"), "TikTok")
         if "results" in body:
             return self._summarize(body["results"], body)
         return self._poll(body.get("request_id") or key)

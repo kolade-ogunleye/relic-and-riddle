@@ -20,6 +20,7 @@ from PIL import Image, ImageDraw
 from src import ai_label, config, content_ledger, control, fb_photo_card as pc, fb_text_post as ft, post_schedule
 from src import script_engine
 from src.publisher import MetaPublisher, UploadPostPublisher
+from tests.test_c14_fix import SEND_ONCE, Wire  # cand14 review S3: the counted vendor
 from tests.test_qf151_fb_text_posts import F1_COPY, SHEET, _checkers, _coordinator
 from tests.test_tg_g4_fix import _keyboard as _keyboard_of
 
@@ -690,3 +691,24 @@ def test_a_photo_another_post_showed_since_the_draft_is_refused_at_approval_and_
     c._post_one_due(post, post_schedule.booking_time(post["due_at"]) + timedelta(minutes=1))
     assert sent == [] and ft.get(db, pid, "fb_photo")["status"] == "failed"
     assert any("01_commons.jpg" in n for n in c.notices)
+
+
+# ---------------------------------------------- cand14 review S3: sent once, never failed on a guess
+
+
+@pytest.mark.parametrize("name, errors, answer, posts, status", SEND_ONCE, ids=[s[0] for s in SEND_ONCE])
+def test_c14_s3_a_photo_card_is_sent_once_and_an_answer_lost_after_the_send_is_unknown(
+        setup, monkeypatch, name, errors, answer, posts, status):
+    db = setup
+    post = _booked(db, monkeypatch)
+    wire = Wire(errors, answer)
+    monkeypatch.setattr("src.publisher.requests.post", wire)
+    up = UploadPostPublisher(api_key="k", user="u", facebook_page_id="123")
+    c = _coordinator(db, MetaPublisher(db, publishers=[up]), only_promoted=False)
+    due = post_schedule.booking_time(post["due_at"])
+    c._post_one_due(post, due + timedelta(minutes=1))
+    assert len(wire.calls) == posts and ft.get(db, post["id"], "fb_photo")["status"] == status
+    held = content_ledger.photo_in_use(db, post["detail"]["photo"], "another", kind="fb_photo")
+    assert bool(held) is (status != "failed")                     # its photo is free again only when it failed
+    c._post_one_due(ft.get(db, post["id"], "fb_photo"), due + timedelta(minutes=2))
+    assert len(wire.calls) == posts

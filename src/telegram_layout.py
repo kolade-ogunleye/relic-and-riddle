@@ -234,6 +234,14 @@ class Layout:
             if not self.take():
                 return False
             self._heartbeat = now
+        if not notes.checks(self.db):   # QF-188: a fresh pin is first drawn from a finished scan, not before one
+            from . import notice_conditions
+            self._synced = now
+            try:
+                notice_conditions.sync(self.db, now)
+            except Exception as err:  # noqa: BLE001 - the pin is drawn regardless: it says the checks are incomplete
+                log.warning("First condition scan failed: %s", err)
+                notes.set_checks(self.db, False)   # and the next scan comes at the normal cadence, under _lock
         self.ensure(now)   # before _lock: a rebuild draws the dashboard (lock order)
         with self._lock:
             if force or now - self._synced >= SYNC_SECONDS:

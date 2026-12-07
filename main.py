@@ -475,14 +475,14 @@ class PipelineCoordinator:
                 try:
                     _notice(self, "🖼 <b>Topics moved back: too few photos for every line</b>\n\n"
                                 + "\n".join(f"• {html.escape(t.get('title') or t['id'])}: {html.escape(why)}"
-                                            for t, why in passed_over[:8]), section="info", key="photos-skip")
+                                            for t, why in passed_over[:8]), section="info", key="photos-moved-back")
                 except (OSError, RuntimeError, ValueError) as e:   # requests' errors are OSErrors
                     log.warning("Could not send the topic image gate alert: %s", e)
             if skipped:  # said, with the video's own count: an approved set it could not use failed at start (audit 2026-10-28)
                 try:
                     _notice(self, "🖼 <b>Topics skipped: not enough photos a video can use</b>\n\n"
                                 + "\n".join(f"• {html.escape(t.get('title') or t['id'])}: {html.escape(why)}"
-                                            for t, why in skipped[:8]), section="info", key="photos-skip")
+                                            for t, why in skipped[:8]), section="info", key="photos-skipped")
                 except Exception as e:
                     log.warning("Could not send the skipped-topics alert: %s", e)
             if topic is None:
@@ -536,7 +536,9 @@ class PipelineCoordinator:
             self.db.update_run(run_id, "failed", error=f"FactStarvedTopicError: {e}")
             self.topic_engine.record_status(tid, "fact_starved", run_id=run_id)
             log.warning("Topic '%s' is fact-starved: %s. Gracefully skipping to protect pipeline integrity.", tid, e)
-            _notice(self, f"⚠️ <b>Topic skipped: fact-starved</b>\n\n<code>{html.escape(tid)}</code>\n\n{html.escape(str(e))}\n\nSkipped gracefully to next queued topic.", section="info")
+            _notice(self, f"⚠️ <b>Topic skipped: fact-starved</b> · {html.escape(topic.get('title') or tid)}\n\n"
+                          f"<code>{html.escape(tid)}</code>\n\n{html.escape(str(e))}\n\nSkipped gracefully to next queued topic.",
+                    section="info", key=f"fact-starved:{run_id}", run=run_id)   # QF-185: one record per topic's run
             next_t = self.topic_engine.get_next_topic()
             if next_t and next_t["id"] != tid:
                 log.info("Auto-advancing to next topic '%s'...", next_t['id'])
@@ -7413,7 +7415,7 @@ def announce_release(db: PipelineDatabase, bot, startup: bool = False) -> Option
         except Exception as e:  # a clear never stops the daemon starting
             log.warning("Could not clear the chat after the release: %s", e)
         return text
-    bot.notify(text, group="info", key="policy:weekly")
+    bot.notify(text, group="info", key=f"release:{key}")   # QF-185: per receipt, never the policy report's key
     return None
 
 

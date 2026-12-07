@@ -4528,11 +4528,30 @@ class TelegramApprovalBot:
         if action == "np":
             notes.set_view(self.db, int(rest) if rest.isdigit() else 1)
         elif action == "nall":
-            ids = notes.dismiss_all_info(self.db)
+            # QF-200: the button names the info it was drawn over (nall:<token>); one drawn before carries none and
+            # is a list that changed. A replay never dismisses an item that arrived since.
+            ids = notes.dismiss_all_info(self.db, token=rest)
             notes.set_view(self.db, 1)
-            answer = f"{len(ids)} info dismissed. Undo for {notes.UNDO_SECONDS} s." if ids else "No info to dismiss"
+            if ids is None:
+                applied = bool(rest) and rest == self.db.get_setting(notes.BULK_DONE_KEY)
+                answer = ("That dismissal was already handled." if applied
+                          else "The list changed since it was drawn: nothing was dismissed. Check it, then tap again.")
+            else:
+                answer = f"{len(ids)} info dismissed. Undo for {notes.UNDO_SECONDS} s." if ids else "No info to dismiss"
         elif action == "nundo":
-            answer = "Restored" if notes.undo_dismiss_all(self.db) else "Too late to undo"
+            # QF-200: an Undo restores only its own batch (nundo:<token>), and says what it did
+            record = notes.undo_record(self.db)
+            batch = len(record.get("ids") or [])
+            if not rest or (record.get("undone") or record.get("token")) != rest:
+                answer = "That Undo was for an earlier dismissal: nothing changed."
+            elif record.get("undone"):
+                answer = "Already undone"
+            else:
+                back = notes.undo_dismiss_all(self.db, token=rest)
+                answer = ("Too late to undo" if not notes.undo_record(self.db).get("undone") else
+                          "Restored" if back == batch else
+                          f"Restored {back} of {batch}: the others were replaced since, or the panel is full "
+                          "(📊 Status › 🗒️ Notices keeps them)")
             notes.set_view(self.db, 1)
         elif action == "n":
             ref, _, verb = rest.partition(":")

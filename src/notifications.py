@@ -39,6 +39,8 @@ QUOTE_LIMIT = 1200         # a reason a sender quotes whole in one notice (main,
 BODY_ROOM = 2800          # displayed characters of an item's body one item page shows; a longer body is paged
 PLAIN_BODY = 280           # an item page shows a body this short as it is; a longer one folds
 NOTE_LIMIT = 200           # why an action was not done, on the item's page
+MEMBERS_KEEP = 20          # QF-185: the earlier occurrences an aggregated (×n) item keeps, newest last
+MEMBERS_SHOWN = 600        # ... and the characters of them its page shows, folded
 PUSH_REPEAT_SECONDS = 6 * 3600   # an open item's key rings again only after this
 UNDO_SECONDS = 30          # Dismiss all info can be undone this long
 RETURN_SECONDS = 120       # the panel returns to list page 1 after this without a tap
@@ -54,7 +56,9 @@ CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩"
 REVISION_KEY = "notifications-rev"
 VIEW_KEY = "notifications-view"
 UNDO_KEY = "notifications-undo"
+BULK_DONE_KEY = "notifications-bulk-done"   # QF-200: the info_token of the last Dismiss all info that was applied
 SEEN_NEEDS_KEY = "notifications-needs-seen"
+CHECKS_KEY = "notifications-checks"   # QF-188: "ok" after a scan read every condition, "failed" after one did not
 FAIL_PREFIX = "fail:"       # a run's failure item: fail:<run>
 LATE_PREFIX = "cond:late:"  # the late-failure condition for a run (notice_conditions)
 DISMISS = "x"              # the verb of an item page's Dismiss button: n:<id>:x
@@ -62,7 +66,10 @@ PART = "p"                 # the verb of a long item's step to another part of i
 OPEN, HANDLED, DISMISSED, DROPPED, RESOLVED = "open", "handled", "dismissed", "dropped", "resolved"
 EXPIRED = "expired"        # an info item past its time: out of the panel, on Notices for RETAIN_DAYS (UI-01g)
 # What an item no longer in the panel says on its page, and to a tap on one of its buttons (the same words)
-GONE_WORDS = {EXPIRED: "This is older info: it moved to 📊 Status › 🗒️ Notices.", "": "This has been dealt with."}
+GONE_WORDS = {EXPIRED: "This is older info: it moved to 📊 Status › 🗒️ Notices.",
+              DISMISSED: "Dismissed from the panel: 📊 Status › 🗒️ Notices keeps it.",   # QF-200
+              "": "This has been dealt with."}
+RESTORED, PANEL_FULL, SUPERSEDED, ALREADY_OPEN, NOT_RESTORABLE = "restored", "full", "superseded", "open", "gone"
 CONDITION_PREFIX = "cond:"  # a condition item's key (notice_conditions): derived from the state, not sent
 
 _ready: set = set()
@@ -98,7 +105,8 @@ def ensure(db) -> None:
         have = {r[1] for r in conn.execute("PRAGMA table_info(notifications)")}
         for column, decl in (("alert", "TEXT"), ("cond_count", "INTEGER"),   # UI-01b: condition items
                              ("note", "TEXT"),    # why the item's last action was not done (shown on its page)
-                             ("checked_at", "REAL")):   # UI-01g: when a condition item was last found to hold
+                             ("checked_at", "REAL"),   # UI-01g: when a condition item was last found to hold
+                             ("members", "TEXT")):   # QF-185: an aggregate's earlier occurrences (JSON)
             if column not in have:
                 conn.execute(f"ALTER TABLE notifications ADD COLUMN {column} {decl}")
     _ready.add(path)
@@ -110,7 +118,23 @@ def _row(row) -> dict[str, Any]:
         item["actions"] = json.loads(item.get("actions") or "[]")
     except ValueError:
         item["actions"] = []
+    try:
+        item["members"] = json.loads(item.get("members") or "[]")
+    except ValueError:
+        item["members"] = []
     return item
+
+
+def _members(item: dict[str, Any], replaced: bool) -> str | None:
+    """QF-185: the item's earlier occurrences once a new one is counted into it (×n): the text it showed until now
+    joins them, so an aggregate keeps every member it counts (up to MEMBERS_KEEP) rather than only the newest. A key
+    whose newer item replaces the older text (a digest, the release notice, a condition) adds none."""
+    if replaced:
+        return json.dumps(item["members"]) if item.get("members") else None
+    members = list(item.get("members") or [])
+    members.append({"at": float(item["updated_at"]), "subject": item.get("subject") or "",
+                    "body": clip(plain(item.get("body") or ""), 300)})
+    return json.dumps(members[-MEMBERS_KEEP:])
 
 
 def bump(db) -> int:
@@ -160,16 +184,18 @@ def post(db, section: str, key: str, title: str, body: str = "", *, emoji: str =
             escalated = item["section"] == INFO and section == NEEDS
             kept_section = NEEDS if NEEDS in (item["section"], section) else INFO
             count = 1 if (replace or replaceable(key)) else int(item["count"]) + 1
+            members = _members(item, replace or replaceable(key))
             push = kept_section == NEEDS and (escalated or not item["pushed_at"]
                                               or now - float(item["pushed_at"]) >= PUSH_REPEAT_SECONDS)
             if ring is not None:
                 push = kept_section == NEEDS and (ring or escalated)
             conn.execute("""UPDATE notifications SET section = ?, emoji = ?, title = ?, subject = ?, body = ?, actions = ?,
                             run_id = COALESCE(?, run_id), count = ?, updated_at = ?, pushed_at = ?,
-                            push_pending = MAX(push_pending, ?), alert = ?, cond_count = ?, note = NULL WHERE id = ?""",
+                            push_pending = MAX(push_pending, ?), alert = ?, cond_count = ?, note = NULL, members = ?
+                            WHERE id = ?""",
                          (kept_section, emoji, title, subject, body, payload, run, count,
                           float(item["updated_at"]) if keep_time else now,
-                          now if push else item["pushed_at"], int(push), alert, cond_count, item["id"]))
+                          now if push else item["pushed_at"], int(push), alert, cond_count, members, item["id"]))
             item_id = item["id"]
         else:
             push = section == NEEDS and ring is not False
@@ -338,42 +364,94 @@ def close_key(db, key: str, state: str = RESOLVED) -> int:
     return cur.rowcount
 
 
-def dismiss_all_info(db, now: float | None = None) -> list[int]:
-    """Dismiss all info: every open info item, on every page; Needs you is never cleared in bulk. Undo for 30 s."""
+def bulk_token(ids: Sequence[int]) -> str:
+    """QF-200: the address of an exact set of items (a Dismiss all info button's, an Undo's batch), short enough for a
+    button's 64 bytes: the same items give the same token, any other set another."""
+    return hashlib.sha1(",".join(str(int(i)) for i in sorted(ids)).encode()).hexdigest()[:8]
+
+
+def info_token(items: Sequence[dict[str, Any]]) -> str:
+    """QF-200 (review R2): the address of the info items exactly as drawn: each one's id, time and count, so an item
+    written again in place since (a later occurrence folded into it, "Approved" becoming "Published") is another set,
+    while a check-time or keep_time refresh, which leaves the time as it was, is not."""
+    rows = sorted((int(i["id"]), repr(float(i["updated_at"])), int(i.get("count") or 1)) for i in items)
+    return hashlib.sha1(";".join(f"{a}:{b}:{c}" for a, b, c in rows).encode()).hexdigest()[:8]
+
+
+def dismiss_all_info(db, now: float | None = None, token: str | None = None) -> list[int] | None:
+    """Dismiss all info: every open info item, on every page; Needs you is never cleared in bulk. Undo for 30 s.
+    QF-200: with `token` (info_token of the info the button was drawn over) it acts only while the open info is
+    still exactly that set, as drawn, and returns None otherwise: a replayed or stale tap dismisses nothing, so an item
+    that arrived or was written again since is never dismissed with the ones shown."""
     ensure(db)
     now = time.time() if now is None else now
     with db._conn() as conn:
-        ids = [r[0] for r in conn.execute("SELECT id FROM notifications WHERE state = 'open' AND section = 'info'")]
-        conn.executemany("UPDATE notifications SET state = 'dismissed', closed_at = ? WHERE id = ?", [(now, i) for i in ids])
+        rows = [dict(r) for r in conn.execute(
+            "SELECT id, updated_at, count FROM notifications WHERE state = 'open' AND section = 'info'")]
+        if token is not None and info_token(rows) != token:
+            return None
+        ids = sorted(r["id"] for r in rows)
+        conn.executemany("UPDATE notifications SET state = 'dismissed', closed_at = ? WHERE id = ? AND state = 'open'",
+                         [(now, i) for i in ids])
     if ids:
-        db.set_setting(UNDO_KEY, json.dumps({"ids": ids, "until": now + UNDO_SECONDS}))
+        db.set_setting(UNDO_KEY, json.dumps({"ids": ids, "until": now + UNDO_SECONDS, "token": bulk_token(ids)}))
+        db.set_setting(BULK_DONE_KEY, info_token(rows))
         bump(db)
     return ids
 
 
-def undo_state(db, now: float | None = None) -> dict[str, Any] | None:
-    """The Dismiss all info that can still be undone, or None."""
+def undo_record(db) -> dict[str, Any]:
+    """The last Dismiss all info's Undo record as stored (live, expired or used: {"undone": token}), or {}."""
     try:
         state = json.loads(db.get_setting(UNDO_KEY) or "null")
     except ValueError:
-        return None
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def undo_state(db, now: float | None = None) -> dict[str, Any] | None:
+    """The Dismiss all info that can still be undone, or None."""
+    state = undo_record(db)
     now = time.time() if now is None else now
-    return state if state and state.get("ids") and float(state.get("until", 0)) > now else None
+    return state if state.get("ids") and float(state.get("until", 0)) > now else None
 
 
-def undo_dismiss_all(db, now: float | None = None) -> int:
+def _superseded(conn, item_id: int) -> bool:
+    """QF-200: whether a closed item was replaced: its key has an open item, or a newer one in any state (a later
+    occurrence of the same incident, "Posted" after "Approved"). Such an item stays history and is never reopened,
+    so the panel keeps one current item per key."""
+    row = conn.execute("SELECT dedupe_key FROM notifications WHERE id = ?", (int(item_id),)).fetchone()
+    return row is not None and conn.execute(
+        "SELECT 1 FROM notifications WHERE dedupe_key = ? AND id <> ? AND (state = 'open' OR id > ?) LIMIT 1",
+        (row[0], int(item_id), int(item_id))).fetchone() is not None
+
+
+def superseded(db, item_id: int) -> bool:
+    ensure(db)
+    with db._conn() as conn:
+        return _superseded(conn, item_id)
+
+
+def undo_dismiss_all(db, now: float | None = None, token: str | None = None) -> int:
+    """Undo of Dismiss all info: its own batch back in the panel. QF-200: `token` binds it to that batch (an Undo for
+    an earlier dismissal, or one already used, restores nothing); a member replaced since by a newer item of its key
+    stays closed, and one the full panel drops at once is not counted. Returns how many are back in the panel."""
     state = undo_state(db, now)
-    db.set_setting(UNDO_KEY, "null")
+    if token is not None and (not state or state.get("token") != token):
+        return 0
+    db.set_setting(UNDO_KEY, json.dumps({"undone": state["token"]}) if state and state.get("token") else "null")
     if not state:
         return 0
     ensure(db)
     with db._conn() as conn:
-        ids = [int(i) for i in state["ids"]]
-        cur = conn.executemany("UPDATE notifications SET state = 'open', closed_at = NULL WHERE id = ? AND state = 'dismissed'",
-                               [(i,) for i in ids])
+        ids = [i for i in (int(i) for i in state["ids"]) if not _superseded(conn, i)]
+        conn.executemany("UPDATE notifications SET state = 'open', closed_at = NULL WHERE id = ? AND state = 'dismissed'",
+                         [(i,) for i in ids])
         _retain(conn, time.time() if now is None else now)
+        back = sum(1 for i in ids if (conn.execute("SELECT state FROM notifications WHERE id = ?", (i,)).fetchone()
+                                      or ["gone"])[0] == OPEN)
     bump(db)
-    return cur.rowcount
+    return back
 
 
 def recent(db, days: int = RETAIN_DAYS, limit: int = 30) -> list[dict[str, Any]]:
@@ -396,19 +474,35 @@ def note(db, item_id: int, text: str) -> None:
     bump(db)
 
 
-def restore(db, item_id: int) -> bool:
+def restore(db, item_id: int) -> str:
     """Puts a dismissed, dropped, expired or handled item back in the panel (Notices › Restore); an info item's day
-    in the panel starts again."""
+    in the panel starts again. QF-200: checked against the item's key and the panel in the same transaction, and
+    returns what happened: RESTORED; PANEL_FULL (Needs you fills the panel, so the info item stays dropped);
+    SUPERSEDED (a newer item of its key exists: it stays history, never a second current item); ALREADY_OPEN;
+    NOT_RESTORABLE (gone, or resolved by its own condition)."""
     ensure(db)
+    now = time.time()
     with db._conn() as conn:
-        cur = conn.execute("""UPDATE notifications SET state = 'open', closed_at = NULL, updated_at = ?
-                              WHERE id = ? AND state IN ('dismissed', 'dropped', 'handled', 'expired')""",
-                           (time.time(), int(item_id)))
-        if cur.rowcount:
-            _retain(conn, time.time())
-    if cur.rowcount:
-        bump(db)
-    return bool(cur.rowcount)
+        row = conn.execute("SELECT state FROM notifications WHERE id = ?", (int(item_id),)).fetchone()
+        if row is None:
+            return NOT_RESTORABLE
+        if row[0] == OPEN:
+            return ALREADY_OPEN
+        if row[0] not in (DISMISSED, DROPPED, HANDLED, EXPIRED):
+            return NOT_RESTORABLE
+        if _superseded(conn, item_id):
+            return SUPERSEDED
+        section = conn.execute("SELECT section FROM notifications WHERE id = ?", (int(item_id),)).fetchone()[0]
+        needs = conn.execute(
+            "SELECT COUNT(*) FROM notifications WHERE state = 'open' AND section = 'needs'").fetchone()[0]
+        if section == INFO and needs >= KEEP:
+            return PANEL_FULL   # review advisory: the row is left as it was (it stays here, restorable later)
+        conn.execute("UPDATE notifications SET state = 'open', closed_at = NULL, updated_at = ? WHERE id = ?",
+                     (now, int(item_id)))
+        _retain(conn, now)
+        after = conn.execute("SELECT state FROM notifications WHERE id = ?", (int(item_id),)).fetchone()[0]
+    bump(db)
+    return RESTORED if after == OPEN else PANEL_FULL
 
 
 # ------------------------------------------------------------------ a sender's message, as an item
@@ -567,8 +661,32 @@ def tg_len(text: str) -> int:
     return len(plain(text).encode("utf-16-le")) // 2
 
 
-def header(needs: int, info: int, dismissed: int = 0) -> str:
-    """The first line, which the pin strip shows. The verb agrees with the count."""
+def set_checks(db, complete: bool) -> None:
+    """Records whether the last condition scan read every condition (QF-188); written only when it changes."""
+    value = "ok" if complete else "failed"
+    if db.get_setting(CHECKS_KEY) != value:
+        db.set_setting(CHECKS_KEY, value)
+        bump(db)
+
+
+def checks(db) -> str:
+    """The last condition scan: "ok", "failed", or "" when none has finished yet (a fresh pin)."""
+    try:
+        return str(db.get_setting(CHECKS_KEY) or "")
+    except sqlite3.Error:
+        return "failed"
+
+
+def header(needs: int, info: int, dismissed: int = 0, checked: str = "ok") -> str:
+    """The first line, which the pin strip shows. The verb agrees with the count. QF-188: an empty panel says All
+    clear only after a scan read every condition ("ok"); a fresh or failed scan says the checks are incomplete, and
+    a failed one says so beside the counts too."""
+    if not needs and not info and not dismissed and checked != "ok":
+        return "🔔 <b>Checks incomplete</b>"
+    return _header(needs, info, dismissed) + (" · checks incomplete" if checked == "failed" else "")
+
+
+def _header(needs: int, info: int, dismissed: int = 0) -> str:
     if dismissed:
         lead = f"<b>{needs} {'needs' if needs == 1 else 'need'} you</b>" if needs else "Nothing needs you"
         return f"🔔 {lead} · {dismissed} info dismissed"
@@ -720,19 +838,26 @@ def render(db, now: float | None = None, run_key=None) -> tuple[str, list[list[d
     undo = undo_state(db, now)
     needs = sum(1 for i in items if i["section"] == NEEDS)
     info = len(items) - needs
-    head = header(needs, info, len(undo["ids"]) if undo else 0)
+    head = header(needs, info, len(undo["ids"]) if undo else 0, checks(db))
     if state.get("item"):
         item = get(db, state["item"])
         if item:
             return _item_page(item, items, head, now, run_key, int(state.get("from") or 1),
                               int(state.get("part") or 1))
-    return _list_page(items, head, int(state.get("page") or 1), bool(undo), now, run_key)
+    return _list_page(items, head, int(state.get("page") or 1), undo, now, run_key)
 
 
-def _list_page(items, head, page_no, undoing, now, run_key):
+def _list_page(items, head, page_no, undo, now, run_key):
+    # QF-200: Undo is its own batch's (nundo:<token>), Dismiss all info the info drawn here (nall:<token>)
+    batch = (undo.get("token") or bulk_token(undo["ids"])) if undo else ""
+    undoing = [{"text": "↩️ Undo", "callback_data": f"nundo:{batch}"}] if undo else []
+    if not items and "Checks incomplete" in head:   # QF-188: nothing is claimed until every condition was read
+        text = head + ("\n\nSome checks could not run yet, so this list may be missing something. They are tried "
+                       "again every 20 seconds.\n<i>New items arrive here; the ones that need you ring once.</i>")
+        return text, ([undoing] if undoing else [])
     if not items:
         text = head + "\n\nNothing needs you, and there is nothing new.\n<i>New items arrive here; the ones that need you ring once.</i>"
-        return text, ([[{"text": "↩️ Undo", "callback_data": "nundo"}]] if undoing else [])
+        return text, ([undoing] if undoing else [])
     book = pages(items, now, run_key)
     page_no = min(max(1, page_no), len(book))
     shown = book[page_no - 1]
@@ -745,14 +870,34 @@ def _list_page(items, head, page_no, undoing, now, run_key):
             entry = ("<b>Needs you</b>" if section == NEEDS else "<b>Info</b>") + "\n" + entry
         blocks.append(entry)
     rows = [[{"text": CIRCLED[n], "callback_data": f"n:{item['id']}"} for n, item in enumerate(shown)]]
+    info = [i for i in items if i["section"] == INFO]
     if undoing:
-        rows.append([{"text": "↩️ Undo", "callback_data": "nundo"}])
-    elif any(i["section"] == INFO for i in items):
-        rows.append([{"text": "Dismiss all info", "callback_data": "nall"}])
+        rows.append(undoing)
+    elif info:
+        rows.append([{"text": "Dismiss all info", "callback_data": f"nall:{info_token(info)}"}])
     pager = pager_row(page_no, len(book), lambda p: f"np:{p}")
     if pager:
         rows.append(pager)
     return "\n\n".join(blocks), rows
+
+
+def members_text(item: dict[str, Any], now: float) -> str:
+    """QF-185: an aggregated item's earlier occurrences on its page, newest first, folded: "Earlier (2):" and one line
+    each (its time, its subject and the start of its text). Empty for an item counted once."""
+    from .local_time import show
+    members = list(item.get("members") or [])
+    if not members:
+        return ""
+    lines = []
+    for m in reversed(members):
+        at = float(m.get("at") or 0)
+        stamp = show(at, "%H:%M" if now - at < 12 * 3600 else "%a %H:%M")
+        what = " · ".join(x for x in (str(m.get("subject") or ""), str(m.get("body") or "")) if x)
+        lines.append(html.escape(clip(f"{stamp} · {what}" if what else stamp, LINES_LIMIT)))
+    while len(lines) > 1 and len("\n".join(lines)) > MEMBERS_SHOWN:
+        lines.pop()
+    more = f"\n… and {len(members) - len(lines)} earlier" if len(lines) < len(members) else ""
+    return f"<i>Earlier ({len(members)}):</i>\n<blockquote expandable>" + "\n".join(lines) + f"{more}</blockquote>"
 
 
 def _linked(body: str) -> str:
@@ -849,7 +994,7 @@ def _item_page(item, items, head, now, run_key, came_from, part=1):
     body, count = _item_body(item.get("body", ""), part)
     part = min(max(1, part), count)
     shown = f"<i>Part {part} of {count}</i>" if count > 1 else ""
-    parts = [head, "\n".join(x for x in (_heading(item, NOTE_LIMIT), refused, shown, body,
+    parts = [head, "\n".join(x for x in (_heading(item, NOTE_LIMIT), refused, shown, body, members_text(item, now),
                                          _meta(item, now, run_key)) if x)]
     from .telegram_ui import label
     verbs = [{"text": label(action_label(a)), "callback_data": f"n:{item['id']}:{action_ref(a)}"}

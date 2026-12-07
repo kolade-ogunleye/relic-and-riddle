@@ -13,6 +13,7 @@ provider messages), as the dashboard's block was.
 from __future__ import annotations
 
 import html
+import json
 import logging
 import time
 from typing import Any
@@ -32,18 +33,40 @@ def _approval_closes(db, run_id: str) -> float | None:
         return None
 
 
+def _failed(key: str, prefix: bool = False) -> dict[str, Any]:
+    """A condition whose read failed (QF-188): its last known item stays as it was (never resolved on a failed read),
+    every open item under the key or prefix, and the scan is marked incomplete."""
+    return {"key": key, "keep": True, "failed": True, "prefix": prefix}
+
+
 def current(db) -> list[dict[str, Any]]:
     """The conditions that hold now, each as an item: key, section, emoji, title, subject, body, actions and
-    (for a Needs-you one) the count whose rise rings."""
-    from . import control
+    (for a Needs-you one) the count whose rise rings. Each condition is read on its own (QF-188): one that cannot be
+    read keeps its last known item (a "failed" keep marker) and never takes the others with it."""
+    out: list[dict[str, Any]] = []
+    for read, keys in ((_reviews, ("reviews",)), (_timed_out, ("timed-out",)), (_proposals, ("proposals",)),
+                       (_accounts, ("accounts",)), (_providers, ("providers",)), (_queue, ("empty-queue", "photos")),
+                       (_late, ("late:*",)), (unanswered_uploads, (notes.UNCONFIRMED_PREFIX + "*", "notposted:*")),
+                       (_candidate, ("candidate:*",)), (_digest, ("digest",))):
+        try:
+            out += read(db)
+        except Exception as err:  # noqa: BLE001 - one condition's failed read never clears or hides the others
+            log.warning("Condition %s not read: %s", getattr(read, "__name__", read), err)
+            out += [_failed(PREFIX + k.rstrip("*"), prefix=k.endswith("*")) for k in keys]
+    return out
+
+
+def _reviews(db) -> list[dict[str, Any]]:
     from .local_time import show
     e = html.escape
     out: list[dict[str, Any]] = []
     pending = db.list_pending_approvals()
     if pending:
-        closing = sorted(((_approval_closes(db, p["run_id"]) or float("inf")), p) for p in pending)
-        first_at, first = closing[0]
-        names = [e(db.run_label(p["run_id"])) for _, p in closing[:3]]
+        # QF-188: ordered by deadline, then run id: two reviews with the same deadline, or none, never compare
+        # their records (that raised and aborted the whole scan, and the pin said All clear)
+        closing = sorted(((_approval_closes(db, p["run_id"]) or float("inf")), str(p["run_id"]), p) for p in pending)
+        first_at, _, first = closing[0]
+        names = [e(db.run_label(p["run_id"])) for _, _, p in closing[:3]]
         body = (f"{names[0]} closes first, at {e(show(first_at, '%H:%M'))}." if first_at != float("inf")
                 else f"{names[0]} is waiting.")
         if len(names) > 1:
@@ -54,6 +77,12 @@ def current(db) -> list[dict[str, Any]]:
                     "subject": str(len(pending)) if len(pending) > 1 else db.run_label(first["run_id"]),
                     "body": body, "count": len(pending), "alert": f"Review waiting · {newest}",
                     "actions": [_reviews_action(db)]})
+    return out
+
+
+def _timed_out(db) -> list[dict[str, Any]]:
+    e = html.escape
+    out: list[dict[str, Any]] = []
     timed_out = db.timed_out_reviews() if hasattr(db, "timed_out_reviews") else []
     if _panel(db) and timed_out:
         # One item per run (UI-01e): a review that timed out in the clean chat is its run's own item (fail:<run>,
@@ -78,27 +107,44 @@ def current(db) -> list[dict[str, Any]]:
                             "its decision buttons."
                             + ("\n" + "\n".join(f"• {e(db.run_label(r['run_id']))}" for r in timed_out[:3]) if len(timed_out) > 1 else ""),
                     "count": len(timed_out), "actions": [{"text": "🎬 Reviews", "callback_data": "creviews:"}]})
-    try:
-        from . import improve
-        ready = [p for p in improve.proposals(db) if p["status"] == "ready"]
-    except Exception as err:  # noqa: BLE001 - the panel never fails over the improvement ledger
-        log.debug("Proposals not read for the panel: %s", err)
-        ready = []
-    if ready:
-        out.append(proposals_item(ready))
+    return out
+
+
+def _proposals(db) -> list[dict[str, Any]]:
+    # QF-188: a failed read of the improvement ledger raises to current(), which keeps the item as it was; it no
+    # longer reads as "no proposals" and resolves a proposal still waiting for a decision
+    from . import improve
+    ready = [p for p in improve.proposals(db) if p["status"] == "ready"]
+    return [proposals_item(ready)] if ready else []
+
+
+def _accounts(db) -> list[dict[str, Any]]:
     from . import accounts
+    e = html.escape
+    out: list[dict[str, Any]] = []
     problems = accounts.cached(db).get("problems") or []
     if problems:
         out.append({"key": PREFIX + "accounts", "section": notes.NEEDS, "emoji": "⚠️", "title": "Publishing accounts",
                     "subject": "", "body": "\n".join(f"• {e(p)}" for p in problems), "count": len(problems),
                     "actions": [{"text": "🔗 Accounts", "callback_data": "caccounts:"}]})
+    return out
+
+
+def _providers(db) -> list[dict[str, Any]]:
     from . import provider_status
+    out: list[dict[str, Any]] = []
     lines = provider_status.dashboard_lines()
     if lines:
         out.append({"key": PREFIX + "providers", "section": notes.NEEDS, "emoji": "⛔", "title": "A provider is unavailable"
                     if len(lines) == 1 else f"{len(lines)} providers unavailable", "subject": "",
                     "body": "\n".join(ln.removeprefix("⛔ ") for ln in lines), "count": len(lines),
                     "actions": [{"text": "📊 Status", "callback_data": "cstat:"}]})
+    return out
+
+
+def _queue(db) -> list[dict[str, Any]]:
+    from . import control
+    out: list[dict[str, Any]] = []
     topics = db.list_all_topics()
     queued = [t for t in topics if t.get("status") == "queued"]
     if not queued:
@@ -113,6 +159,13 @@ def current(db) -> list[dict[str, Any]]:
             out.append({"key": PREFIX + "photos", "section": notes.NEEDS, "emoji": "🖼", "title": "Photo sets not ready",
                         "subject": "", "body": f"Only {ready_sets} of {len(queued)} queued topics have photos ready.",
                         "count": 1, "actions": [{"text": "🖼 Pictures", "callback_data": "cimages:"}]})
+    return out
+
+
+def _late(db) -> list[dict[str, Any]]:
+    from . import control
+    e = html.escape
+    out: list[dict[str, Any]] = []
     active = db.get_active_progress() if hasattr(db, "get_active_progress") else None
     late = control.rerenderable(db) if not active else None
     if late and notes.has_key(db, notes.FAIL_PREFIX + late["run_id"]):
@@ -131,7 +184,13 @@ def current(db) -> list[dict[str, Any]]:
                     "body": (e(reason) + "\n" if reason else "") + "The work made so far is kept.", "count": 1,
                     "actions": [{"text": verb, "callback_data": f"rerender:{key}"},
                                 {"text": "Details", "callback_data": f"chist:{key}"}]})
-    out += unanswered_uploads(db)
+    return out
+
+
+def _candidate(db) -> list[dict[str, Any]]:
+    from . import control
+    out: list[dict[str, Any]] = []
+    active = db.get_active_progress() if hasattr(db, "get_active_progress") else None
     candidates = control.post_candidates(db, limit=1) if not active else []
     if candidates:
         run_id = candidates[0]["run_id"]
@@ -139,10 +198,16 @@ def current(db) -> list[dict[str, Any]]:
                     "subject": db.run_label(run_id), "run": run_id,
                     "body": "A finished dry run that can be posted for real (you are asked to confirm first).", "count": 1,
                     "actions": [{"text": "Post for real", "callback_data": f"postreal:{db.run_key(run_id)}"}]})
+    return out
+
+
+def _digest(db) -> list[dict[str, Any]]:
+    from . import control
+    out: list[dict[str, Any]] = []
     digest = control.weekly_digest(db)
     if digest:
         out.append({"key": PREFIX + "digest", "section": notes.INFO, "emoji": "📰", "title": "Weekly digest ready",
-                    "subject": "", "body": e(digest.get("label") or ""), "count": 1,
+                    "subject": "", "body": html.escape(digest.get("label") or ""), "count": 1,
                     "actions": [{"text": "Open digest", "callback_data": "cdigest:"}]})
     return out
 
@@ -236,9 +301,11 @@ def sync(db, now: float | None = None) -> dict[str, int]:
         held = current(db)
     except Exception as err:  # noqa: BLE001 - a broken query leaves the panel as it was, never empty
         log.warning("Condition items not derived: %s", err)
+        notes.set_checks(db, False)   # QF-188: the pin says the checks are incomplete, never All clear
         return {"added": 0, "updated": 0, "resolved": 0}
     counts = {"added": 0, "updated": 0, "resolved": 0}
     keys = {c["key"] for c in held}
+    kept_prefixes = tuple(c["key"] for c in held if c.get("keep") and c.get("prefix"))
     with db._conn() as conn:
         rows = {r["dedupe_key"]: dict(r) for r in conn.execute(
             "SELECT * FROM notifications WHERE dedupe_key LIKE 'cond:%' AND id IN "
@@ -248,6 +315,14 @@ def sync(db, now: float | None = None) -> dict[str, int]:
             continue   # not known yet: neither posted nor resolved
         last = rows.get(c["key"])
         same = last and (last["title"], last["subject"], last["body"]) == (c["title"], c["subject"], c["body"])
+        if last and same and last["state"] == notes.OPEN and _actions(last) != _actions(c):
+            # QF-188: only its buttons changed (🎬 Show reviews once the review panel exists): refreshed in place,
+            # without ringing and without moving the item up the list
+            notes.post(db, c["section"], c["key"], c["title"], c["body"], emoji=c["emoji"], subject=c["subject"],
+                       actions=c["actions"], run=c.get("run"), replace=True, now=now, ring=False,
+                       alert=c.get("alert"), cond_count=int(c.get("count") or 1), keep_time=True)
+            counts["updated"] += 1
+            continue
         if last and same and (last["state"] == notes.OPEN or last["state"] == notes.DISMISSED):
             continue
         rose = bool(last and last["state"] == notes.OPEN and int(c.get("count") or 1) > int(last.get("cond_count") or 0))
@@ -257,8 +332,9 @@ def sync(db, now: float | None = None) -> dict[str, int]:
                    alert=c.get("alert"), cond_count=int(c.get("count") or 1))
         counts["updated" if last and last["state"] == notes.OPEN else "added"] += 1
     for key, row in rows.items():
-        if row["state"] == notes.OPEN and key not in keys:
+        if row["state"] == notes.OPEN and key not in keys and not (kept_prefixes and key.startswith(kept_prefixes)):
             counts["resolved"] += notes.close_key(db, key, notes.RESOLVED)
+    notes.set_checks(db, not any(c.get("failed") for c in held))
     # UI-01g: each condition found to hold says when it was last checked (its time on the panel), not when it was
     # first raised; one still being counted ("keep") was not checked, and says so once its last check is old.
     notes.checked(db, [c["key"] for c in held if not c.get("keep")], now)
@@ -274,6 +350,17 @@ def sync(db, now: float | None = None) -> dict[str, int]:
                 callable(stale) and stale(run["run_id"])):   # QF-187: an unanswered upload keeps its question
             counts["resolved"] += notes.close_key(db, key, notes.RESOLVED)   # a timed-out review waits for Resend
     return counts
+
+
+def _actions(item: dict[str, Any]) -> list[tuple[str, str]]:
+    """An item's buttons as (text, callback) pairs: a stored row's (JSON) and a derived condition's compare alike."""
+    actions = item.get("actions") or []
+    if isinstance(actions, str):
+        try:
+            actions = json.loads(actions)
+        except ValueError:
+            actions = []
+    return [(str(a.get("text", "")), str(a.get("callback_data", ""))) for a in actions if a.get("callback_data")]
 
 
 def announce_digest(db, bot) -> None:

@@ -167,7 +167,7 @@ def test_a_neighbour_that_closed_before_the_tap_gets_the_closed_item_page(db, mo
     n.close(db, c["id"], n.DISMISSED)
     tap(bot, step["callback_data"])                # stale: the shown page still offered the closed neighbour
     text = fake.messages[101]["text"]
-    assert n._heading(c) in text and n.GONE_WORDS[""] in text
+    assert n._heading(c) in text and n.GONE_WORDS[n.DISMISSED] in text   # QF-200: its own words, not "dealt with"
     assert n._heading(b) not in text and n._heading(a) not in text
     assert markup(fake) == [[back(1)]]             # the closed page offers Back only: no arrows, no actions
 

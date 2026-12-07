@@ -1171,6 +1171,16 @@ def dashboard(db) -> List[Dict[str, Any]]:
     return sorted(videos.values(), key=lambda v: v["posted_at"] or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
 
 
+def published_at(db) -> dict[str, datetime]:
+    """QF-223: when each published run was first published, whether or not anything was measured for it (a post
+    whose figures are missing is still a post)."""
+    ensure_schema(db)
+    with db._conn() as conn:
+        rows = conn.execute("SELECT run_id, MIN(created_at) AS t FROM publications WHERE status = 'published' "
+                            "GROUP BY run_id").fetchall()
+    return {r["run_id"]: when for r in rows if (when := _when(r["t"]))}
+
+
 def trend(videos: List[Dict[str, Any]], channel: str) -> Optional[str]:
     """▲ / ▼ / ≈: the newest video's views on `channel` against the median of the channel's other videos
     at the same snapshot (a 1-day count is never set against 28-day ones); None under MIN_FOR_TREND videos."""

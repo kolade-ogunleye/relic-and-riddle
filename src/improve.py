@@ -163,13 +163,34 @@ def classify_beat_line(line: str) -> Tuple[Optional[int], str]:
     return (int(m.group(1)), classify_qa(m.group(2))) if m else (None, classify_qa(line))
 
 
-_buffer: List[Dict[str, str]] = []
-_superseded: List[Dict[str, str]] = []   # freeze c6 opfb (F6a): notes a later plan replaced; never filed
+# QF-186: every buffered note carries "run", the run it was made in (run_cost.current_run_id, else the run this
+# process began last and has not finalized): collect_run files only its own run's notes, so a note left behind by a
+# cancelled or failed run is never filed against the next one; a note made after its run was collected waits for
+# that run's next finalization (a review settled later). A note made outside any run is filed without a run.
+_buffer: list[dict[str, Any]] = []
+_superseded: list[dict[str, Any]] = []   # freeze c6 opfb (F6a): notes a later plan replaced; never filed
 _lock = threading.Lock()
+_active_run: str | None = None   # the run begin_attempt opened in this process (threads without a run context)
 SUPERSEDED_FILE = "findings_superseded.json"
 
 
 # ------------------------------------------------------------------ storage
+SELF_AUDIT = "self_audit"   # the source of the card checks' findings (src/card_ledger.py)
+_schema_ready: set[str] = set()   # databases whose additive columns this process has checked (QF-208)
+
+
+def _add_column(conn, table: str, column: str, decl: str) -> None:
+    """An additive column, idempotent: another process adding it at the same moment is not an error."""
+    import sqlite3
+    if column in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+        return
+    try:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+    except sqlite3.OperationalError as e:
+        if "duplicate column" not in str(e).lower():
+            raise
+
+
 def ensure_schema(db) -> None:
     with db._conn() as conn:
         conn.execute("""CREATE TABLE IF NOT EXISTS findings (
@@ -180,6 +201,29 @@ def ensure_schema(db) -> None:
             id TEXT PRIMARY KEY, klass TEXT NOT NULL, tier TEXT NOT NULL, title TEXT NOT NULL,
             evidence_json TEXT, change_json TEXT, status TEXT NOT NULL, eval_json TEXT,
             created_at TEXT NOT NULL, decided_by TEXT, decided_at TEXT)""")
+        # QF-186: each production attempt of a run (the first render, each resume) and when its findings were
+        # finalized, with how it ended; late_at is a later finalization of the same attempt (its review settled).
+        conn.execute("""CREATE TABLE IF NOT EXISTS audit_runs (
+            run_id TEXT NOT NULL, attempt INTEGER NOT NULL, started_at TEXT, finalized_at TEXT, outcome TEXT,
+            late_at TEXT, PRIMARY KEY (run_id, attempt))""")
+        key = str(getattr(db, "db_path", id(db)))
+        if key in _schema_ready:
+            return
+        # QF-208: what each attempt's card checks covered, stored when it was finalized (the dashboard and History read
+        # this, never the run's files again): the rules' version, checked / no_cards / unavailable, the cards read,
+        # each rule's coverage and the findings it filed. Old databases gain the columns; old rows stay NULL
+        # ("not recorded", never "clean").
+        for column, decl in (("rule_version", "TEXT"), ("audit_status", "TEXT"), ("cards", "INTEGER"),
+                             ("coverage_json", "TEXT"), ("audit_findings", "INTEGER"), ("audit_error", "TEXT"),
+                             ("findings_json", "TEXT")):   # the attempt's own finding list (review TG-AUDIT F2)
+            _add_column(conn, "audit_runs", column, decl)
+        # One observation per key: two processes filing the same finding at once add one row (the unique index), and
+        # a card check files one finding per rule per attempt. Rows filed before the key are NULL (never conflict).
+        _add_column(conn, "findings", "attempt", "INTEGER")
+        _add_column(conn, "findings", "obs_key", "TEXT")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS findings_obs ON findings (obs_key)")
+        conn.execute("CREATE INDEX IF NOT EXISTS findings_run ON findings (run_id, source)")
+    _schema_ready.add(key)
 
 
 def _now() -> str:
@@ -193,22 +237,81 @@ def classify(text: str, area: str = "script") -> str:
     return f"{area}.other"
 
 
+def _owner() -> str | None:
+    """The run a note made now belongs to: the run context's, else the run this process began (QF-186)."""
+    from .run_cost import current_run_id
+    return current_run_id() or _active_run
+
+
 def note(klass: str, detail: str, source: str = "pipeline") -> None:
-    """Buffers a finding made inside a stage; collect_run() files it under the run."""
+    """Buffers a finding made inside a stage; collect_run() files it under the run it was made in."""
+    run = _owner()
     with _lock:
-        _buffer.append({"klass": klass, "detail": str(detail)[:500], "source": source})
+        _buffer.append({"klass": klass, "detail": str(detail)[:500], "source": source, "run": run})
 
 
 def supersede(source: str, reason: str) -> int:
     """Freeze c6 opfb (F6a, dev run c6 findings 178/179): the buffered notes of `source` describe a plan that a later
     one replaced (a re-plan of the pictures): they are closed, never filed, so the ledger describes the SHIPPED
     attempt's pictures; the plan that replaces them files its own. Kept for the run's record (collect_run writes them
-    to SUPERSEDED_FILE). Returns how many were superseded."""
+    to SUPERSEDED_FILE). Only the current run's notes (QF-186). Returns how many were superseded."""
+    run = _owner()
     with _lock:
-        gone = [n for n in _buffer if n.get("source") == source]
-        _buffer[:] = [n for n in _buffer if n.get("source") != source]
+        gone = [n for n in _buffer if n.get("source") == source and n.get("run") == run]
+        _buffer[:] = [n for n in _buffer if not (n.get("source") == source and n.get("run") == run)]
         _superseded.extend({**n, "superseded": reason} for n in gone)
     return len(gone)
+
+
+def begin_attempt(db, run_id: str) -> int:
+    """QF-186: a run's production attempt starts (a first render, or a resume of the same run): numbered, stored, and
+    this process's notes made outside a run context belong to it until it is finalized. Returns the attempt."""
+    global _active_run
+    _active_run = run_id
+    ensure_schema(db)
+    with db._conn() as conn:
+        attempt = int(conn.execute("SELECT COALESCE(MAX(attempt), 0) FROM audit_runs WHERE run_id = ?",
+                                   (run_id,)).fetchone()[0]) + 1
+        conn.execute("INSERT OR IGNORE INTO audit_runs (run_id, attempt, started_at) VALUES (?, ?, ?)",
+                     (run_id, attempt, _now()))
+    return attempt
+
+
+def current_attempt(db, run_id: str) -> int:
+    """The run's latest attempt; a run begun before attempts were kept (or never begun here) is attempt 1."""
+    ensure_schema(db)
+    with db._conn() as conn:
+        row = conn.execute("SELECT MAX(attempt) FROM audit_runs WHERE run_id = ?", (run_id,)).fetchone()
+    return int(row[0]) if row and row[0] else 1
+
+
+def _finalize_attempt(db, run_id: str, outcome: str | None, attempt: int, assessment: dict[str, Any]) -> int:
+    """Marks the run's attempt finalized (the first time, with how it ended) or finalized late (a later collection
+    of the same attempt: a review settled after the run's own end), with its card checks' assessment as it stands
+    now (QF-208). Returns the attempt."""
+    global _active_run
+    now = _now()
+    # The attempt's own findings, stored with it: a resumed attempt that finds the same problem as the first says so
+    # (its ledger rows were deduplicated against the first attempt's), never "0 findings".
+    found = [[str(k), str(d)[:500]] for k, d in assessment.get("findings") or []]
+    with db._conn() as conn:
+        conn.execute("INSERT OR IGNORE INTO audit_runs (run_id, attempt, started_at) VALUES (?, ?, NULL)",
+                     (run_id, attempt))
+        conn.execute("UPDATE audit_runs SET rule_version = ?, audit_status = ?, cards = ?, coverage_json = ?, "
+                     "audit_findings = ?, audit_error = ?, findings_json = ? WHERE run_id = ? AND attempt = ?",
+                     (assessment.get("rule_version"), assessment.get("status"), assessment.get("cards"),
+                      json.dumps(assessment.get("rules") or {}), len(found), assessment.get("error") or None,
+                      json.dumps(found, ensure_ascii=False), run_id, attempt))
+        row = conn.execute("SELECT finalized_at FROM audit_runs WHERE run_id = ? AND attempt = ?",
+                           (run_id, attempt)).fetchone()
+        if row["finalized_at"]:
+            conn.execute("UPDATE audit_runs SET late_at = ? WHERE run_id = ? AND attempt = ?", (now, run_id, attempt))
+        else:
+            conn.execute("UPDATE audit_runs SET finalized_at = ?, outcome = ? WHERE run_id = ? AND attempt = ?",
+                         (now, outcome or "finished", run_id, attempt))
+    if _active_run == run_id:
+        _active_run = None
+    return attempt
 
 
 def note_problems(problems: List[str], source: str, area: str = "script") -> None:
@@ -216,28 +319,45 @@ def note_problems(problems: List[str], source: str, area: str = "script") -> Non
         note(classify(p, area), p, source)
 
 
-def record(db, klass: str, detail: str, source: str, run_id: Optional[str] = None, topic_id: Optional[str] = None) -> bool:
+def record(db, klass: str, detail: str, source: str, run_id: str | None = None, topic_id: str | None = None,
+           attempt: int | None = None) -> bool:
     """Files one finding; the same (run, class, detail) again is not a second occurrence (one run's video
-    check said the same face-blur sentence twice and counted 2: dev, ledger audit 2026-10-28). Findings
-    without a run (reports) are always filed. Returns whether a row was added."""
+    check said the same face-blur sentence twice and counted 2: dev, ledger audit 2026-10-28). A card check's
+    finding is one per rule per attempt (QF-208: a late collection that measured the run again is the same
+    observation). Two filers at once add one row (the observation key's unique index). Findings without a run
+    (reports) are always filed. Returns whether a row was added."""
+    import hashlib
     ensure_schema(db)
     detail = str(detail)[:500]
+    key = None
+    if run_id is not None:
+        key = (f"{run_id}\x1f{attempt}\x1f{klass}" if source == SELF_AUDIT and attempt else
+               f"{run_id}\x1f{klass}\x1f" + hashlib.sha1(detail.encode("utf-8")).hexdigest())
     with db._conn() as conn:
         if run_id is not None and conn.execute(
-                "SELECT 1 FROM findings WHERE run_id = ? AND klass = ? AND detail = ? LIMIT 1",
-                (run_id, klass, detail)).fetchone():
+                "SELECT 1 FROM findings WHERE (run_id = ? AND klass = ? AND detail = ?) OR obs_key = ? LIMIT 1",
+                (run_id, klass, detail, key)).fetchone():
             return False
-        conn.execute("INSERT INTO findings (run_id, topic_id, source, klass, detail, created_at) VALUES (?,?,?,?,?,?)",
-                     (run_id, topic_id, source, klass, detail, _now()))
-    return True
+        cur = conn.execute("INSERT OR IGNORE INTO findings (run_id, topic_id, source, klass, detail, created_at, attempt, "
+                           "obs_key) VALUES (?,?,?,?,?,?,?,?)",
+                           (run_id, topic_id, source, klass, detail, _now(), attempt, key))
+    return cur.rowcount == 1
 
 
-def collect_run(db, run_id: str, run_dir: Optional[Path], payload: Optional[Dict[str, Any]] = None,
-                topic_id: Optional[str] = None, error: Optional[str] = None) -> int:
-    """Files everything a run found: the buffered stage notes plus what its records say."""
+def collect_run(db, run_id: str, run_dir: Path | None, payload: dict[str, Any] | None = None,
+                topic_id: str | None = None, error: str | None = None, outcome: str | None = None) -> int:
+    """Files everything a run found: its own buffered stage notes plus what its records say, and finalizes its
+    attempt (QF-186: on every exit, a cancellation and a failed resume too; collected again once its review settles,
+    each observation once). Notes of another run stay buffered for that run; notes made outside any run are filed
+    without one."""
     with _lock:
-        items, _buffer[:] = list(_buffer), []
-        closed, _superseded[:] = list(_superseded), []
+        items = [n for n in _buffer if n.get("run") == run_id]
+        unbound = [n for n in _buffer if n.get("run") is None]
+        _buffer[:] = [n for n in _buffer if n.get("run") not in (run_id, None)]
+        closed = [n for n in _superseded if n.get("run") == run_id]
+        _superseded[:] = [n for n in _superseded if n.get("run") != run_id]
+    filed = sum(record(db, it["klass"], it["detail"], it["source"]) for it in unbound)
+    attempt = current_attempt(db, run_id)
     if closed and run_dir:   # F6a: what a later plan replaced, on the run's record, not in the ledger
         try:
             (Path(run_dir) / SUPERSEDED_FILE).write_text(json.dumps(closed, indent=1, ensure_ascii=False),
@@ -280,16 +400,98 @@ def collect_run(db, run_id: str, run_dir: Optional[Path], payload: Optional[Dict
     if rounds > 2:  # each round is a minute or more; what sent the drafts back is what to fix
         reasons = " | ".join(_clip(r, 120) for r in payload.get("script_round_reasons") or [])
         items.append({"klass": "script.rounds", "detail": f"{rounds} drafts: {reasons}", "source": "script"})
-    if run_dir:  # every card this run sent, checked against its records (src/card_ledger.py)
-        from . import card_ledger
-        try:
-            for klass, detail in card_ledger.audit(Path(run_dir)):
-                items.append({"klass": klass, "detail": detail, "source": "self_audit"})
-        except Exception as e:  # the audit never costs the run its other findings
-            log.warning("Self-audit of %s failed: %s", run_id, e)
+    # Every card this run sent, checked against its records (src/card_ledger.py); the assessment is stored with the
+    # attempt (QF-208), so a missing ledger or a failed check is never read later as a clean run.
+    from . import card_ledger
+    assessment = card_ledger.assess(Path(run_dir) if run_dir else None)
+    if assessment["status"] == card_ledger.UNAVAILABLE:
+        log.warning("Self-audit of %s unavailable: %s", run_id, assessment["error"])
+    items += [{"klass": klass, "detail": detail, "source": SELF_AUDIT} for klass, detail in assessment["findings"]]
     if error:
         items.append({"klass": classify_failure(error), "detail": error, "source": "run"})
-    return sum(record(db, it["klass"], it["detail"], it["source"], run_id=run_id, topic_id=topic_id) for it in items)
+    filed += sum(record(db, it["klass"], it["detail"], it["source"], run_id=run_id, topic_id=topic_id,
+                        attempt=attempt if it["source"] == SELF_AUDIT else None) for it in items)
+    _finalize_attempt(db, run_id, outcome or ("failed" if error else None), attempt, assessment)
+    return filed
+
+
+# ------------------------------------------------------------------ stored audit (QF-208)
+# What a run's card checks say, read from what was stored when its attempt was finalized (never by checking the run's
+# files again, which change after the run). Five states, each said as itself: not recorded, no card evidence,
+# unavailable, checked with no finding, checked with findings.
+NOT_RECORDED, CLEAN, FOUND = "not_recorded", "clean", "found"
+
+
+def audit_assessment(db, run_id: str) -> dict[str, Any]:
+    """The run's latest finalized attempt's card checks: {"state": not_recorded | no_cards | unavailable | clean |
+    found, "findings" (current, retired ones left out), "attempt", "rule_version", "cards", "rules", "error"}."""
+    out: dict[str, Any] = {"state": NOT_RECORDED, "findings": 0, "attempt": None, "rule_version": None, "cards": 0,
+                           "rules": {}, "error": ""}
+    try:
+        ensure_schema(db)
+        with db._conn() as conn:
+            row = conn.execute("SELECT * FROM audit_runs WHERE run_id = ? AND finalized_at IS NOT NULL "
+                               "AND audit_status IS NOT NULL ORDER BY attempt DESC LIMIT 1", (run_id,)).fetchone()
+            if row is None:
+                return out
+            # a class re-filed as retired (src/improve.reclassify_ledger) leaves the attempt's list too
+            retired = {(r["klass"][len(RETIRED):], r["detail"]) for r in conn.execute(
+                f"SELECT klass, detail FROM findings WHERE run_id = ? AND source = ? AND klass LIKE '{RETIRED}%'",
+                (run_id, SELF_AUDIT))}
+    except Exception as e:  # noqa: BLE001 - a read that fails is said as unavailable, never as clean
+        return {**out, "state": "unavailable", "error": f"{type(e).__name__}: {e}"[:200]}
+    try:
+        stored = [tuple(f) for f in json.loads(row["findings_json"] or "[]")]
+    except (ValueError, TypeError):
+        return {**out, "state": "unavailable", "error": "stored finding list unreadable"}
+    found = sorted(((k, d) for k, d in stored if (k, d) not in retired), key=lambda f: f[0] not in SAFETY_CLASSES)
+    from .card_ledger import CHECKED
+    state = row["audit_status"] if row["audit_status"] != CHECKED else (FOUND if found else CLEAN)
+    try:
+        rules = json.loads(row["coverage_json"] or "{}")
+    except ValueError:
+        rules = {}
+    return {**out, "state": state, "findings": len(found), "list": found, "attempt": row["attempt"],
+            "rule_version": row["rule_version"], "cards": row["cards"] or 0, "rules": rules,
+            "error": row["audit_error"] or "", "finalized_at": row["finalized_at"]}
+
+
+def assessment_text(a: dict[str, Any]) -> str:
+    """One assessment in words, the same on every screen."""
+    state = a.get("state")
+    if state == FOUND:
+        return f"card checks: {a['findings']} finding{'s' if a['findings'] != 1 else ''}"
+    if state == CLEAN:
+        skipped = sum(1 for v in (a.get("rules") or {}).values() if str(v).startswith("skipped"))
+        return (f"card checks: 0 findings ({a.get('cards', 0)} cards"
+                + (f", {skipped} rule(s) skipped" if skipped else "") + ")")
+    if state == "no_cards":
+        return "card checks: no card evidence"
+    if state == "unavailable":
+        return "card checks unavailable"
+    return "card checks: not recorded"
+
+
+def audit_totals(db, run_ids: list[str], since: str) -> dict[str, Any] | None:
+    """The card checks over `run_ids` (the window's runs), from the stored records: {"findings" (each run's latest
+    stored attempt's list, retired ones left out), "legacy" (card findings filed since `since` before attempts were
+    stored), "checked", "no_cards", "unavailable", "not_recorded"}. None when the records cannot be read (said as
+    unavailable, never as clean)."""
+    try:
+        ensure_schema(db)
+        assessed = {rid: audit_assessment(db, rid) for rid in run_ids}
+        states = {rid: a["state"] for rid, a in assessed.items()}
+        with db._conn() as conn:   # filed before attempts were stored: counted apart, never as a stored result
+            legacy = conn.execute(f"SELECT COUNT(*) FROM findings WHERE source = ? AND created_at >= ? AND "
+                                  f"attempt IS NULL AND klass NOT LIKE '{RETIRED}%'", (SELF_AUDIT, since)).fetchone()[0]
+    except Exception as e:  # noqa: BLE001
+        log.warning("Card-check totals unavailable: %s", e)
+        return None
+    return {"findings": sum(a["findings"] for a in assessed.values()), "legacy": legacy,
+            "checked": sum(1 for s in states.values() if s in (CLEAN, FOUND)),
+            "no_cards": sum(1 for s in states.values() if s == "no_cards"),
+            "unavailable": sum(1 for s in states.values() if s == "unavailable"),
+            "not_recorded": sum(1 for s in states.values() if s == NOT_RECORDED)}
 
 
 def _beats_still_reported(qa, payload: Dict[str, Any]) -> Optional[set]:
@@ -695,6 +897,119 @@ def _provenance(db, klass: str, rec: dict[str, Any]) -> dict[str, Any]:
             "examples": len(rec.get("examples") or []), "grammar": "Never/Always + lowercase wording"}
 
 
+# ------------------------------------------------------------------ safety findings (QF-215)
+# A class whose single occurrence matters more than any frequent one: a card that let a blocked version be approved.
+# It is shown on its own, ahead of the most frequent classes, on the digest and Improvements, whatever its count.
+SAFETY_CLASSES = ("ui.approve_on_blocked",)
+UNSAFE_RAISED = "unsafe-approval-raised:"   # setting: the Needs-you item of a confirmed unsafe approval was raised
+
+
+def _approved(db, run_id: str) -> bool:
+    try:
+        return (db.get_approval(run_id) or {}).get("decision") == "approved"
+    except Exception:  # noqa: BLE001 - an unreadable approval is not a confirmed one
+        return False
+
+
+def safety_findings(db, since: str | None = None, run_id: str | None = None) -> list[dict[str, Any]]:
+    """Current (not retired) safety findings, newest first, one per run: {"run_id", "klass", "detail", "at",
+    "approved" (the operator approved that run: a confirmed unsafe approval)}."""
+    ensure_schema(db)
+    where = ["klass IN (" + ",".join("?" * len(SAFETY_CLASSES)) + ")", "run_id IS NOT NULL"]
+    args: list[Any] = list(SAFETY_CLASSES)
+    if since:
+        where.append("created_at >= ?")
+        args.append(since)
+    if run_id:
+        where.append("run_id = ?")
+        args.append(run_id)
+    with db._conn() as conn:
+        rows = conn.execute("SELECT run_id, klass, detail, created_at FROM findings WHERE " + " AND ".join(where)
+                            + " ORDER BY id DESC", args).fetchall()
+    out, seen = [], set()
+    for r in rows:
+        if r["run_id"] in seen:
+            continue
+        seen.add(r["run_id"])
+        out.append({"run_id": r["run_id"], "klass": r["klass"], "detail": r["detail"] or "", "at": r["created_at"],
+                    "approved": _approved(db, r["run_id"])})
+    return out
+
+
+def unsafe_approval_to_raise(db, run_id: str) -> dict[str, Any] | None:
+    """The run's confirmed unsafe approval (a safety finding on a run the operator approved) when its Needs-you item
+    was not raised yet, else None. The caller raises it, then calls mark_unsafe_raised (once per run, even when the
+    run is finalized again later or the item was dismissed)."""
+    if db.get_setting(UNSAFE_RAISED + run_id):
+        return None
+    return next((f for f in safety_findings(db, run_id=run_id) if f["approved"]), None)
+
+
+def mark_unsafe_raised(db, run_id: str) -> None:
+    db.set_setting(UNSAFE_RAISED + run_id, _now())
+
+
+def run_card_findings(db, run_id: str) -> list[tuple[str, str]]:
+    """The run's current card-check findings: its latest finalized attempt's stored list (retired ones left out),
+    safety first."""
+    return list(audit_assessment(db, run_id).get("list") or [])
+
+
+def legacy_card_findings(db, run_id: str) -> list[tuple[str, str]]:
+    """Card-check findings filed before attempts were stored (no attempt): shown as such, never as the run's
+    current assessment (review TG-AUDIT F3)."""
+    ensure_schema(db)
+    with db._conn() as conn:
+        rows = conn.execute(f"SELECT klass, detail FROM findings WHERE run_id = ? AND source = ? AND attempt IS NULL "
+                            f"AND klass NOT LIKE '{RETIRED}%' ORDER BY id", (run_id, SELF_AUDIT)).fetchall()
+    return [(r["klass"], r["detail"] or "") for r in rows]
+
+
+def card_check_focus(db, since: str) -> str | None:
+    """The run the dashboard's card-check button opens: among runs whose latest stored attempt was finalized since
+    `since` and has findings, the newest with a safety finding, else the newest. A finding filed before attempts were
+    stored never chooses it (its page has no stored assessment: review TG-AUDIT F3)."""
+    ensure_schema(db)
+    with db._conn() as conn:
+        runs = [r["run_id"] for r in conn.execute(
+            "SELECT run_id, MAX(finalized_at) AS at FROM audit_runs WHERE finalized_at >= ? "
+            "AND audit_status IS NOT NULL GROUP BY run_id ORDER BY at DESC", (since,))]
+    with_findings = [(rid, audit_assessment(db, rid)) for rid in runs]
+    with_findings = [(rid, a) for rid, a in with_findings if a.get("list")]
+    safety = next((rid for rid, a in with_findings if a["list"][0][0] in SAFETY_CLASSES), None)
+    return safety or (with_findings[0][0] if with_findings else None)
+
+
+def _safety_lines(db, since: str) -> tuple[list[str], list[list[dict[str, str]]]]:
+    import html
+    found = safety_findings(db, since)
+    if not found:
+        return [], []
+    lines = [f"\n<b>Safety</b> · {len(found)} run{'s' if len(found) != 1 else ''} (shown whatever the count)"]
+    buttons = []
+    for f in found:
+        key = db.run_key(f["run_id"])
+        state = (f"approved: 🗓️ Posting #{key} shows what was booked or posted" if f["approved"]
+                 else "not approved")
+        lines.append(f"• #{html.escape(key)} {html.escape(db.run_label(f['run_id']))}: "
+                     f"{html.escape(plain_name(f['klass']))} ({html.escape(state)}; ⛔ Card check #{html.escape(key)} "
+                     "shows the finding)")
+        row = [{"text": _label(f"⛔ Card check #{key}"), "callback_data": f"chist:{key}"}]
+        if f["approved"]:
+            row.append({"text": _label(f"🗓️ Posting #{key}"), "callback_data": f"cpost:{key}"})
+        buttons.append(row)
+    return lines, buttons
+
+
+def safety_buttons(db, days: int = 7) -> list[list[dict[str, str]]]:
+    """The digest screen's way to each run with a safety finding this week."""
+    return _safety_lines(db, (datetime.now(UTC) - timedelta(days=days)).isoformat())[1]
+
+
+def _safety_first(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(rows, key=lambda r: r["klass"] not in SAFETY_CLASSES)
+
+
 # ------------------------------------------------------------------ learned writing rules
 def _patches() -> List[Dict[str, Any]]:
     try:
@@ -901,7 +1216,12 @@ FINDING_NAMES = {"run.failed.ScriptUnavailableError": "Runs stopped: no usable s
                  "release.visual_checks": "Release gate: the look at the video",
                  "graphics.emphasis_words": "Graphics: emphasised words",
                  "ui.cut_short": "Chat text cut short",
-                 "ui.estimate": "Chat estimates"}
+                 "ui.estimate": "Chat estimates",
+                 # the card checks' own classes (src/card_ledger.py), named on History and the digest (QF-215)
+                 "ui.approve_on_blocked": "Approve offered on a version its release gate blocked",
+                 "ui.placeholder_name": "A placeholder where a name should be",
+                 "ui.repeated_line": "A line said twice on one card",
+                 "ui.progress_stale": "A progress card left on an early step"}
 # The first part of a class, in words, for classes without a name of their own
 CLASS_AREAS = {"script": "Scripts", "video": "The video", "review": "Your reviews", "check": "Checks",
                "release": "Release gate", "graphics": "Graphics", "ui": "The chat", "voice": "The voice",
@@ -944,6 +1264,9 @@ def improve_text(db) -> Tuple[str, List[List[Dict[str, str]]]]:
              "<i>Problems you report and the ones runs record are counted here. One that keeps happening becomes a "
              "suggested fix for you to approve; a fix is tried on a test set before it is offered.</i>", ""]
     buttons: List[List[Dict[str, str]]] = []
+    safety, safety_rows = _safety_lines(db, (datetime.now(UTC) - timedelta(days=RECURRENCE_DAYS)).isoformat())
+    lines += [s.lstrip("\n") for s in safety] + ([""] if safety else [])
+    buttons += safety_rows
     lines.append(f"<b>Your reports</b> · {len(open_reports)} open · {fixed} fixed")
     for issue in open_reports[:5]:
         lines.append(f"• {html.escape(_clip(issue.get('critique') or '', 140))}")   # at a word, never mid-word
@@ -956,7 +1279,7 @@ def improve_text(db) -> Tuple[str, List[List[Dict[str, str]]]]:
         lines.append(f"\n<b>Being tried on the test set</b> · {len(testing)}")
         for p in testing[:6]:
             lines.append(f"• {html.escape(plain_name(p['klass']))}: <i>{html.escape((p.get('change') or {}).get('rule', ''))}</i>")
-    top = recurring(db, min_count=1)[:6]
+    top = _safety_first(recurring(db, min_count=1))[:6]
     if top:
         lines.append(f"\n<b>What keeps going wrong</b> (last {RECURRENCE_DAYS} days)")
         for r in top:
@@ -983,6 +1306,7 @@ def digest_text(db) -> str:
         runs = conn.execute(f"SELECT COUNT(DISTINCT run_id) FROM findings WHERE {live}", (since,)).fetchone()[0]
     lines = ["📰 <b>Weekly digest</b>", "",
              f"{n} findings across {runs} runs this week."]
+    lines += _safety_lines(db, since)[0]   # QF-215: ahead of the frequent classes, whatever its count
     top = recurring(db, days=7, min_count=1)[:6]
     if top:
         lines.append("\n<b>Most frequent:</b>")

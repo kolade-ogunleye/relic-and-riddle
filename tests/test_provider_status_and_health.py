@@ -64,4 +64,7 @@ def test_the_health_line_counts_runs_reviews_failures_lengths_and_audit_findings
             {"stage": "script_and_fact_check", "seconds": 300, "at": "2026-10-24T10:05:00Z"},
             {"stage": "review_proxy", "seconds": 15, "at": f"2026-10-24T{end}:00Z"}]), encoding="utf-8")
     improve.record(db, "ui.placeholder_name", "by -", "self_audit", run_id="run_3")
-    assert control.health_line(db) == "🩺 Last 7 days · 3 run(s) · 2 reached review · 1 failed · median 25 min · self-audit: 1 finding(s)"
+    # QF-208: no run's checks were stored, which is said, never "clean"; a finding filed before attempts were stored
+    # is counted apart (review TG-AUDIT F2/F3)
+    assert control.health_line(db) == ("🩺 Last 7 days · 3 run(s) · 2 reached review · 1 failed · median 25 min · "
+                                       "card checks: 3 not recorded · 1 filed before checks were stored")

@@ -25,6 +25,13 @@ LEDGER = "cards.jsonl"
 PLACEHOLDER_NAME = re.compile(r"\bby (?:-|None|unknown|\d{6,})(?!\w)")  # "(by -)", "by 8728071488"
 ROOM_FOR_MORE = 3000   # a card shorter than this had room for the words a "…" cut off (Telegram allows 4096)
 SESSION_GAP_SECONDS = 1800  # uncovered time this long between stages: a later session of the same run (a re-render)
+# QF-208: the rules audit() applies and their version; a stored assessment names the version that made it, so a count
+# is never read against rules that changed since. Raise the version whenever a rule is added, removed or changed.
+RULES = ("approve_on_blocked", "placeholder_name", "cut_short", "repeated_line", "estimate", "progress_stale")
+RULES_VERSION = "cards-1"
+# What an assessment says about a run's cards: checked (each rule ran or was skipped with a reason), no card evidence
+# (no ledger, or nothing readable in it), or unavailable (the ledger or a record could not be read, or a rule failed).
+CHECKED, NO_CARDS, UNAVAILABLE = "checked", "no_cards", "unavailable"
 
 
 def _callbacks(buttons: Any) -> List[str]:
@@ -119,9 +126,62 @@ def audit(run_dir: Path) -> List[Tuple[str, str]]:
     sent = cards(run_dir)
     if not sent:
         return []
-    findings: List[Tuple[str, str]] = []
+    return _apply_rules(run_dir, sent, {})
+
+
+def assess(run_dir: Path | None) -> dict[str, Any]:
+    """QF-208: the whole assessment of a run's cards, to be stored with its attempt: {"status": checked | no_cards |
+    unavailable, "rule_version", "cards" (records read), "unreadable" (lines that were not), "rules" {rule: checked |
+    "skipped: <why>"}, "findings" [(klass, detail)], "error"}. Missing evidence and a failed check are said as such,
+    never as a clean result. Never raises."""
+    out: dict[str, Any] = {"status": NO_CARDS, "rule_version": RULES_VERSION, "cards": 0, "unreadable": 0,
+                           "rules": {}, "findings": [], "error": ""}
+    if run_dir is None:
+        out["error"] = "no run folder"
+        return out
+    path = Path(run_dir) / LEDGER
+    try:
+        if not path.is_file():
+            out["error"] = "no card ledger"
+            return out
+        lines = [ln for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    except (OSError, UnicodeDecodeError) as e:
+        out.update(status=UNAVAILABLE, error=f"card ledger unreadable: {e}"[:300])
+        return out
+    sent = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            row = None
+        if isinstance(row, dict):
+            sent.append(row)
+        else:
+            out["unreadable"] += 1
+    out["cards"] = len(sent)
+    if not sent:
+        out["error"] = "no readable card in the ledger"
+        if out["unreadable"]:
+            out["status"] = UNAVAILABLE
+        return out
+    try:
+        out["findings"] = _apply_rules(Path(run_dir), sent, out["rules"])
+        out["status"] = CHECKED
+    except Exception as e:  # noqa: BLE001 - a rule that fails makes the assessment unavailable, never clean
+        out.update(status=UNAVAILABLE, findings=[], error=f"{type(e).__name__}: {e}"[:300])
+    return out
+
+
+def _apply_rules(run_dir: Path, sent: list[dict[str, Any]], coverage: dict[str, str]) -> list[tuple[str, str]]:
+    """The rules over the run's cards; `coverage` gets each rule's "checked" or "skipped: <why>"."""
+    findings: list[tuple[str, str]] = []
     report = _read_json(run_dir / "release_report.json")
     actual = run_seconds(_read_json(run_dir / "timings.json"))
+    for rule in ("placeholder_name", "cut_short", "repeated_line"):
+        coverage[rule] = "checked"
+    coverage["approve_on_blocked"] = "checked" if report else "skipped: no release report"
+    for rule in ("estimate", "progress_stale"):
+        coverage[rule] = "checked" if actual else "skipped: the run's length is not known (it did not reach review)"
 
     # 1. Approve offered while the release gate blocked that version.
     if report:

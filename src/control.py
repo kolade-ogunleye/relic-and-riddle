@@ -622,7 +622,7 @@ AUDIT_NAMES = {"cdash": "Dashboard", "approve": "Approve", "reject": "Reject", "
                "resend": "Resend review", "requeue": "Back to the queue", "rerender": "Re-render", "postreal": "Post for real?", "promote": "Post for real",
                "cdigest": "Weekly digest", "chistory": "Review history", "chist": "Review details", "postnow": "Post now", "produce": "Produce a batch",
                "cposts": "Posting", "cpost": "Posting: one episode", "posts": "Posting", "cancelpost": "Cancel a booking", "movepost": "Move a booking",
-               "retrypost": "Retry the failed platform", "retryreel": "Retry the Reel's failed platform", "fbcaptions": "Add captions on Facebook", "fbcover": "Set the Facebook cover", "ytshort": "Post the YouTube Short", "ytshortask": "Post Short now?", "retryreelask": "Retry Reel?", "retrypostask": "Retry?", "rebookask": "Book again?", "carspaceask": "Post anyway?", "carredrawask": "Redraw carousel?", "npqueueask": "Back to queue?", "npqueue": "Back to queue (not posted)", "rebook": "Book Stories and carousel again", "ytthumb": "Set the YouTube thumbnail",
+               "retrypost": "Retry the failed platform", "retryreel": "Retry the Reel's failed platform", "fbcaptions": "Add captions on Facebook", "fbcover": "Set the Facebook cover", "ytshort": "Post the YouTube Short", "ytshortask": "Post Short now?", "retryreelask": "Retry Reel?", "retrypostask": "Retry?", "rebookask": "Book again?", "carspaceask": "Post anyway?", "carredrawask": "Redraw carousel?", "rpok": "The retry posted", "rpno": "The retry didn't post", "npqueueask": "Back to queue?", "npqueue": "Back to queue (not posted)", "rebook": "Book Stories and carousel again", "ytthumb": "Set the YouTube thumbnail",
                "newversionask": "Make a new version?", "newversion": "Make a new version",
                "edit": "Edit text", "runstop": "Cancel run", "runstopok": "Confirm cancel",
                "simpub": "Simulated publish", "pubok": "It posted", "pubno": "It didn't post", "creviews": "Reviews",
@@ -1857,7 +1857,14 @@ def take_consent(db: PipelineDatabase, namespace: str, run_id: str, token: str,
         return "This confirmation expired."
     now = current()
     if now is None or any(held.get(k) != v for k, v in {**now, "run": run_id}.items()):
-        return "The run, its approval, its accounts or its posting plan changed since you confirmed."
+        moved = ""
+        if now is not None and held.get("slot") and now.get("slot") and held["slot"] != now["slot"]:
+            from . import post_schedule   # the one change people puzzle over, named (review N2)
+            try:
+                moved = f" Its slot is now {post_schedule.fmt(post_schedule.booking_time(now['slot']))}."
+            except ValueError:
+                moved = ""
+        return "The run, its approval, its accounts or its posting plan changed since you confirmed." + moved
     return None
 
 
@@ -3902,13 +3909,35 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 if item:
                     notes.note(db, item["id"], " ".join(notes.plain(text.rsplit("\n\n", 1)[-1]).split()))
             return text, buttons + [[HOME]]
+        if command in ("rpok", "rpno"):   # a Retry Reel of unknown outcome, answered once (review F1)
+            from .posting_view import choice_words
+            run_id = db.resolve_run(args.strip())
+            if not db.retry_unanswered(run_id):
+                text, buttons = posting_episode(db, run_id)
+                said = choice_words(db, run_id, db.not_posted_choice(run_id))
+                return f"Nothing was changed. {html.escape(said)}\n\n{text}", buttons + [[HOME]]
+            posted = command == "rpok"
+            already = db.choose_not_posted(run_id, db.CHOICE_POSTED if posted else db.CHOICE_OPEN,
+                                           expect=(db.CHOICE_RETRYING,))
+            text, buttons = posting_episode(db, run_id)
+            if already:
+                return (f"Nothing was changed. {html.escape(choice_words(db, run_id, already))}\n\n{text}",
+                        buttons + [[HOME]])
+            label = html.escape(db.run_label(run_id))
+            if posted:
+                return f"✅ Recorded: the retry of {label} posted.\n\n{text}", buttons + [[HOME]]
+            from .posting_view import not_posted_buttons
+            choices = not_posted_buttons(db, run_id)   # the choice, open again, on this screen
+            names = " or ".join(c["text"] for c in choices)
+            return (f"🔁 Recorded: the retry of {label} did not post. Its choice is open again: {names} below."
+                    f"\n\n{text}", [choices] + buttons + [[HOME]])
         if command == "npqueue":   # after "It didn't post": Back to queue, chosen once (QF-166 ruling)
             run_id = db.resolve_run(args.strip())
             already = db.choose_not_posted(run_id, db.CHOICE_REQUEUED)
             text, buttons = posting_episode(db, run_id)
             if already:
-                from .posting_view import CHOICE_WORDS
-                said = CHOICE_WORDS.get(already, "That run is not waiting for this choice.")
+                from .posting_view import choice_words
+                said = choice_words(db, run_id, already)
                 return f"Nothing was changed. {said}\n\n{text}", buttons + [[HOME]]
             from . import notifications as notes
             for key in (f"cond:notposted:{run_id}", notes.UNCONFIRMED_PREFIX + run_id,
@@ -4023,9 +4052,12 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 stale = take_consent(db, SHORT_CONSENT, run_id, token, lambda: _short_binding(db, run_id))
                 if stale:
                     text, buttons = posting_episode(db, run_id)
+                    from .posting_view import short_refusal
                     offered = any(b.get("callback_data", "").startswith("ytshortask:") for row in buttons for b in row)
+                    now_why = short_refusal(db, run_id)   # the question would refuse: say why, not "tap" (N3)
                     return (f"▶️ Short not posted. {stale}"
-                            + (" Tap ▶️ Post Short now below to confirm it as it is now." if offered else "")
+                            + (f" {html.escape(now_why)}" if now_why else
+                               " Tap ▶️ Post Short now below to confirm it as it is now." if offered else "")
                             + f"\n\n{text}", buttons + [[HOME]])
             if command in ("promote", "postnow"):
                 # Post for real and Post now (of a run booked or not) publish: only with the confirmation issued for
@@ -4265,21 +4297,27 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
             if not db.requeue_topic(match["id"], stale=match["id"] in stale_topics(db)):
                 unanswered = db.unanswered_upload(match["id"])
                 if unanswered and db.not_posted_choice(unanswered) in db.CHOICE_HOLDS:   # QF-166 ruling
-                    from .posting_view import not_posted_buttons
-                    return (f"🔄 Not back in the queue yet: {html.escape(db.run_label(unanswered))} did not post and "
-                            "waits for your choice. Back to queue closes it and requeues the topic; Retry Reel "
-                            "re-sends "
-                            "the video you approved.",
-                            [not_posted_buttons(db, unanswered) or [{"text": "📚 Details", "callback_data":
-                                                                    f"chist:{db.run_key(unanswered)}"}], [HOME]])
+                    # worded from the choice's state, naming only the buttons on this screen (review F1)
+                    from .posting_view import choice_words, not_posted_buttons
+                    choices = not_posted_buttons(db, unanswered)
+                    verbs = {c["callback_data"].partition(":")[0] for c in choices}
+                    label = html.escape(db.run_label(unanswered))
+                    if "npqueueask" in verbs:
+                        said = (f"{label} did not post and waits for your choice. Back to queue closes it and "
+                                "requeues the topic" + ("; Retry Reel re-sends the video you approved."
+                                                        if "retryreelask" in verbs else "."))
+                    else:
+                        said = f"{label}: {html.escape(choice_words(db, unanswered, db.not_posted_choice(unanswered)))}"
+                    details = [{"text": "📚 Details", "callback_data": f"chist:{db.run_key(unanswered)}"}]
+                    return f"🔄 Not back in the queue yet: {said}", [choices or details, [HOME]]
                 if unanswered and (db.get_run(unanswered) or {}).get("status") == "publishing":
                     return (f"🔄 Not back in the queue: {html.escape(db.run_label(unanswered))} is being uploaded "
                             "now.", [[HOME]])
                 if unanswered:   # QF-187: the question that settles it, never a second post of the topic
                     from .notifications import upload_question
                     return (f"🔄 Not back in the queue: {html.escape(db.run_label(unanswered))} may already be live "
-                            "(its upload's outcome is unknown). Check Facebook and Instagram, then answer: it goes "
-                            "back to the queue only if it did not post.",
+                            "(its upload's outcome is unknown). Check Facebook and Instagram, then answer; if it did "
+                            "not post, you then choose Retry Reel or Back to queue.",
                             [upload_question(db.run_key(unanswered)), [HOME]])
                 return "This item cannot be requeued from its current state.", [[HOME]]
             return f"🔄 Topic <b>{html.escape(match['title'])}</b> (<code>{html.escape(match['id'])}</code>) restored to the queue."

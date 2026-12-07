@@ -241,16 +241,23 @@ def unanswered_uploads(db) -> list[dict[str, Any]]:
             continue
         key = db.run_key(run_id)
         details = [{"text": "Details", "callback_data": f"chist:{key}"}]
+        choices = not_posted_buttons(db, run_id)   # only what can be done now, and the words name only those
+        verbs = {c["callback_data"].partition(":")[0] for c in choices}
         if state == db.CHOICE_OPEN:
-            body = ("You said it did not post; its booking is cancelled. Retry Reel re-sends the video you approved; "
-                    "Back to queue closes this run and makes the topic again. Nothing happens until you choose.")
-            actions = not_posted_buttons(db, run_id) + details
+            retry = "retryreelask" in verbs
+            body = ("You said it did not post; its booking is cancelled. "
+                    + ("Retry Reel re-sends the video you approved; " if retry else "")
+                    + "Back to queue closes this run and makes the topic again. Nothing happens until you choose.")
+        elif "rpok" in verbs:   # a retry whose outcome is not known (review F1): its own answer settles it
+            body = ("Its Retry Reel started and no confirmation came, so it may be live. Check Facebook and "
+                    "Instagram, then answer It posted or It didn't post for that retry. Its topic stays out of the "
+                    "queue meanwhile.")
         else:
-            body = ("A retry of its Reel is under way, or its outcome is unknown: check Facebook and Instagram. Its "
-                    "topic stays out of the queue meanwhile.")
-            actions = details
+            body = "A retry of its Reel is under way; its result comes here when it ends."
+        title = "Did the retry post?" if "rpok" in verbs else "Not posted: choose"
+        actions = choices + details
         out.append({"key": PREFIX + "notposted:" + run_id, "section": notes.NEEDS, "emoji": "🔁",
-                    "title": "Not posted: choose", "subject": db.run_label(run_id), "run": run_id, "count": 1,
+                    "title": title, "subject": db.run_label(run_id), "run": run_id, "count": 1,
                     "body": body, "actions": actions})
     return out
 

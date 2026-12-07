@@ -418,9 +418,14 @@ def tap(bot, data, handler=None):
                             "message": {"message_id": 101, "chat": {"id": 100}}, "data": data}, handler)
 
 
-def _shown(fake) -> str:
-    """Everything drawn or sent on the fake Bot API so far."""
-    return " ".join(str(d.get("text") or d.get("caption") or "") for _, d in fake.calls)
+def _answer_screen(fake, phrase: str) -> str:
+    """The text of the one screen a tap drew with `phrase` in its first paragraph (its answer line), "" if none: the
+    answer itself, never a phrase found anywhere in the chat."""
+    for method, d in reversed(fake.calls):
+        text = str(d.get("text") or d.get("caption") or "")
+        if method.startswith(("sendMessage", "editMessage")) and phrase in text.split("\n\n", 1)[0]:
+            return text
+    return ""
 
 
 def tap_and_confirm(bot, item, action, handler):
@@ -1184,7 +1189,8 @@ def test_a_held_carousel_is_one_needs_you_item_whose_redraw_closes_it_only_once_
     assert n.get(c.db, item["id"])["state"] == "handled"
     again = _carousels(c, "r1")[0]
     assert again["status"] == "waiting" and again["detail"].get("priority")
-    assert "is drawn again and posts" in _shown(fake)   # its Yes answers in the dashboard (QF-167)
+    # QF-167: the Yes is a dashboard tap (its toast is the generic "Working"); its answer is the screen it draws
+    assert "is drawn again and posts" in _answer_screen(fake, "is drawn again")
     assert all("Nothing was posted" not in d["text"] for d in fake.sends()[sends:])
 
 

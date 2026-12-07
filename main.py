@@ -1565,7 +1565,8 @@ class PipelineCoordinator:
         return self._settle_upload(run_id, posted=True)
 
     def confirm_not_posted(self, run_id: str) -> str:
-        """Human confirmed an 'unknown' publish did not go live: requeue the topic for a new run (QF-166)."""
+        """Human confirmed an 'unknown' publish did not go live: its booking is cancelled and the run waits for your
+        choice, Retry Reel or Back to queue (QF-166 lander ruling)."""
         return self._settle_upload(run_id, posted=False)
 
     def _settle_upload(self, run_id: str, posted: bool) -> str:
@@ -2569,8 +2570,8 @@ class PipelineCoordinator:
             return "🔁 You confirmed this Reel posted, so nothing is re-sent."
         choice = self.db.not_posted_choice(run_id) if answered == self.db.NOT_POSTED else None
         if answered == self.db.NOT_POSTED and choice != self.db.CHOICE_OPEN:
-            from src.posting_view import CHOICE_WORDS
-            return "🔁 " + CHOICE_WORDS.get(choice, "You already answered whether this Reel posted.")
+            from src.posting_view import choice_words
+            return "🔁 " + choice_words(self.db, run_id, choice)
         platforms, retries = self._reel_failed_platforms(run_id)
         if not platforms:
             return "🔁 Every platform has this Reel; nothing to retry."
@@ -2594,8 +2595,8 @@ class PipelineCoordinator:
         if choice is not None:   # QF-166 ruling: the retry claims the choice, so Back to queue is refused meanwhile
             already = self.db.choose_not_posted(run_id, self.db.CHOICE_RETRYING)
             if already:
-                from src.posting_view import CHOICE_WORDS
-                return "🔁 " + CHOICE_WORDS.get(already, "That run is not waiting for this choice.")
+                from src.posting_view import choice_words
+                return "🔁 " + choice_words(self.db, run_id, already)
         try:
             res = self.publisher.publish_reel(envelope, dry_run=False)
         except Exception:
@@ -2610,7 +2611,8 @@ class PipelineCoordinator:
                                    {"retry": tag, "platforms": platforms, **{k: res.get(k) for k in ("post_urls", "error", "failed", "ok")}})
         label = html.escape(self.db.run_label(run_id))
         if res.get("status") == "published":
-            if run.get("status") in ("publish_unknown", "failed", "scheduled", "approved"):
+            if choice is None and run.get("status") in ("publish_unknown", "failed", "scheduled", "approved"):
+                # (after "It didn't post" the choice's move to posted settled run, topic and booking: F3)
                 self.db.update_run(run_id, "published")
                 self.topic_engine.record_status(run["topic_id"], "published", run_id=run_id)
             now = datetime.now(timezone.utc)

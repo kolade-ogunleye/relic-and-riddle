@@ -57,6 +57,7 @@ REJECT_NOTE_SECONDS = 120           # a note after a Reject's reason can be type
 INPUT_SECONDS = 600                 # Edit text and In my words wait this long (as today's /ask, 600 s)
 INPUT = "rvin"                      # the review panel's name in the bot's one armed input (awaiting_reply)
 TABS = {"sum": "Summary", "scr": "Script", "pst": "Posts", "chk": "Checks", "pic": "Pictures"}
+CURRENT_TAB = "✓ "   # the open tab's button (U-05: "• Posts" read unclear to the operator)
 REDRAW_KEY = "review-panel-redraw"   # set by a process that is not the renderer: the renderer draws the panel
 REVIEW_ACTIONS = {"rvp", "rvt", "rvi", "rva", "rvb", "rvr", "rvg", "rvk", "rvs", "rvn", "rvd", "rvu", "rve", "rvc",
                   "rvshow", "rvua", "rvx", "rvf"}
@@ -599,7 +600,7 @@ class ReviewPanel:
                     caption = f"{head}{_e(_split_words(re.sub('<[^>]+>', '', pic.get('caption') or ''), ROOM - 80)[0])}…"
                 from .notifications import pager_row as arrows
                 rows = [arrows(n, len(pictures), lambda p: f"rvi:{key}:{p}")]
-                rows.append([{"text": "• Pictures", "callback_data": f"rvt:{key}:pic"},
+                rows.append([{"text": CURRENT_TAB + TABS["pic"], "callback_data": f"rvt:{key}:pic"},
                              {"text": "Summary", "callback_data": f"rvt:{key}:sum"}])
                 return caption, [r for r in rows if r], {**pic, "n": n}
         if tab == "sum":
@@ -610,7 +611,7 @@ class ReviewPanel:
         caption = f"{head}\n{title}\n\n{pages[n - 1]}{notice}"
         from .notifications import pager_row as arrows
         rows = [arrows(n, len(pages), lambda p: f"rvi:{key}:{p}")] if len(pages) > 1 else []
-        rows.append([{"text": f"• {TABS[tab]}", "callback_data": f"rvt:{key}:{tab}"},
+        rows.append([{"text": CURRENT_TAB + TABS[tab], "callback_data": f"rvt:{key}:{tab}"},
                      {"text": "Summary", "callback_data": f"rvt:{key}:sum"}])
         if tab == "pst" and posted.get("error"):
             rows.append([{"text": "Resend for review", "callback_data": f"resend:{key}"}])

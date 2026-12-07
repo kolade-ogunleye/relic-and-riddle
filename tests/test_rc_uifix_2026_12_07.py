@@ -364,3 +364,19 @@ def test_d08_the_carousel_previews_billed_call_is_the_previews_cost_never_writer
     line = format_run_cost_line(db, "run_car_cost")
     assert line == "💳 <b>This run:</b> $0.01 (carousel preview $0.01)" and "writer" not in line
     assert "Carousel preview 1 of" in caption(fake, mid)                  # the preview was shown in the panel
+
+
+# ------------------------------------------------------------------------------------------------ U-05
+@pytest.mark.parametrize("tab", ["pst", "scr", "chk", "pic"])
+def test_u05_the_open_tab_is_marked_with_a_tick(db, tmp_path, monkeypatch, tab):
+    """Operator: "• Posts" was unclear. Opening a tab (a real tap through poll_once) marks it "✓ Posts"; its callback
+    is unchanged and the label fits 28 characters."""
+    from src.review_panel import TABS
+    bot, fake = make_bot(db, monkeypatch)
+    root, payload = a_review(db, tmp_path, monkeypatch, "run_tabs")
+    mid = deliver(bot, db, root, payload, "run_tabs")
+    key = db.run_key("run_tabs")
+    press(bot, f"rvt:{key}:{tab}", mid, lambda c, a: "", 80)
+    marked = [b for row in rows(fake, mid) for b in row if b["callback_data"] == f"rvt:{key}:{tab}"]
+    assert [b["text"] for b in marked] == [f"✓ {TABS[tab]}"] and len(marked[0]["text"]) <= 28
+    assert not any(b["text"].startswith("•") for row in rows(fake, mid) for b in row)

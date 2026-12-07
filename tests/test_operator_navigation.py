@@ -440,9 +440,12 @@ def test_documentary_button_starts_a_reel_plus_documentary_run(db, monkeypatch):
     monkeypatch.setattr(config, "VIDEO_FORMATS", ["reel", "documentary"])
     started = []
     monkeypatch.setattr(db, "get_next_topic", lambda: {"id": "01_topic", "title": "T", "status": "queued"})
-    h = make_command_handler(db, lambda: None, lambda content_format="reel", **_: started.append(content_format) or "started")
+    def launch(content_format="reel", **_):   # each run ends at once, which frees the next start (QF-173 F5)
+        started.append(content_format)
+        control.end_run_starting(db)
+        return "started"
+    h = make_command_handler(db, lambda: None, launch)
     h("qdoc", "01_topic")
-    db.set_setting(control.RUN_STARTING_KEY, "{}")   # that run has ended: a Render while one starts is refused (F4)
     h("qrender", "01_topic")
     assert started == ["dual", "reel"]
 

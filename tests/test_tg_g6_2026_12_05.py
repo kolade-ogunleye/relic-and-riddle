@@ -156,13 +156,13 @@ def daemon(monkeypatch):
     def handler(db_, schedule_text, trigger_run, **kwargs):
         captured.update(trigger=trigger_run, produce=kwargs.get("produce_batch"))
         return _stand_in_handler()
-    worker = {"during": None, "calls": []}
+    worker = {"during": None, "calls": [], "status": "simulated"}
 
     def run_in_worker(*a, **k):
         worker["calls"].append(k)
         if worker["during"]:
             worker["during"]()
-        return {"status": "simulated"}
+        return {"status": worker["status"]}
     monkeypatch.setattr(main, "PipelineCoordinator", lambda **kw: coordinator)
     monkeypatch.setattr(main, "make_command_handler", handler)
     monkeypatch.setattr(main, "is_paused", lambda db: False)
@@ -172,7 +172,7 @@ def daemon(monkeypatch):
     monkeypatch.setattr("src.control.startup_dashboard_card", lambda *a, **k: ("", []))
     assert main.main(["daemon", "--time", "07:00", "--dry-run"]) == 0
     return SimpleNamespace(settings=settings, produce=captured["produce"], trigger=captured["trigger"],
-                           scheduler=_Scheduler.instances[-1], worker=worker)
+                           scheduler=_Scheduler.instances[-1], worker=worker, coordinator=coordinator)
 
 
 def _runs(scheduler):
@@ -417,7 +417,7 @@ def test_r2_f1_a_standalone_process_answers_a_render_tap_and_a_typed_render_and_
     _say(bot, handler, "/render 2")
     shown = _shown(wire)
     assert "unexpected keyword" not in shown and shown.count("only waiting for a review") == 2, shown
-    assert db.get_setting(control.RUN_STARTING_KEY) is None         # nothing was started, so nothing is "starting"
+    assert db.get_setting(control.RUN_STARTING_KEY) in (None, "{}")   # nothing was started, so nothing is "starting"
 
 
 def test_r2_f2_a_batch_whose_run_starts_before_launch_returns_leaves_the_next_produce_free(daemon):
@@ -531,3 +531,84 @@ def test_r2_f4_two_taps_handled_at_once_start_one_run(daemon, db):
     [t.join(30) for t in threads]
     assert len(_runs(daemon.scheduler)) == 1
     assert sum("already starting or being made" in r[0] for r in replies) == 1
+
+
+# ------------------------------------------------------------------------------------------------ round 3 (review)
+def _one_db(daemon, db):
+    """The daemon's coordinator on the same database the command handler reads (as in production)."""
+    daemon.coordinator.db = db
+
+
+def test_r3_f5_a_render_whose_run_ends_not_ready_leaves_the_next_render_free(daemon, db, monkeypatch):
+    from src.telegram_images import topic_ref
+    _one_db(daemon, db)
+    bot, wire = _wired_bot(db, monkeypatch)
+    handler = make_command_handler(db, lambda: None, daemon.trigger, produce_batch=daemon.produce)
+    daemon.worker["status"] = "not_ready"
+    _tap(bot, handler, "qrender:" + topic_ref(db.get_next_topic()["id"]))
+    (job, kwargs), = _runs(daemon.scheduler)
+    daemon.scheduler.jobs.clear()
+    job(**kwargs)                                                    # ends at once: its photos were not ready
+    _tap(bot, handler, "qrender:" + topic_ref(db.get_next_topic()["id"]))   # the photos fixed, Render again
+    assert len(_runs(daemon.scheduler)) == 1 and "already starting" not in _shown(wire)
+    daemon.scheduler.jobs.clear()
+    _say(bot, handler, "/produce 2")                                 # the second Render's run has not ended yet
+    assert _runs(daemon.scheduler) == [] and "already starting" in _shown(wire)
+    assert db.get_setting("produce_remaining") is None
+
+
+def test_r3_f5_the_record_ends_once_the_worker_made_its_run_and_the_run_state_takes_over(db):
+    from src.telegram_images import topic_ref
+    started = []
+    h = _render_handler(db, started)
+    first = db.get_next_topic()["id"]
+    h("qrender", topic_ref(first))
+    assert "already starting" in h("qrender", topic_ref(first))[0]
+    db.create_run("run_made", first)                                 # the worker made its run and marked the topic
+    db.record_topic_status(first, "in_production", run_id="run_made")
+    assert "already starting" in h("render", "2")[0]                 # its run is being made: still busy
+    db.update_run("run_made", "failed", error="x")
+    db.record_topic_status(first, "queued", run_id="run_made")       # it ended: nothing is starting any more
+    h("render", "2")
+    assert len(started) == 2
+
+
+def test_r3_f5_a_run_ends_only_records_written_before_it_started(db):
+    old = control.mark_run_starting(db, "01_topic")
+    assert control.end_run_starting(db, started_before=time.time() - 3600) is False   # a newer Render's: kept
+    assert db.get_setting(control.RUN_STARTING_KEY) == old
+    assert control.end_run_starting(db, record="something else") is False
+    assert control.end_run_starting(db, started_before=time.time() + 1) is True
+    assert db.get_setting(control.RUN_STARTING_KEY) == "{}" and control.end_run_starting(db) is False
+
+
+def test_r3_a_launch_that_raises_leaves_neither_the_batch_flag_nor_the_record(daemon, db):
+    _one_db(daemon, db)
+
+    def broken(*a, **k):
+        raise RuntimeError("the scheduler is shutting down")
+    real, daemon.scheduler.add_job = daemon.scheduler.add_job, broken
+    with pytest.raises(RuntimeError):
+        daemon.produce(2)
+    daemon.scheduler.add_job = real
+    assert "Producing 2" in daemon.produce(2) and len(_runs(daemon.scheduler)) == 1   # the flag was cleared
+    control_h = make_command_handler(db, lambda: None, lambda **kw: (_ for _ in ()).throw(RuntimeError("down")))
+    from src.telegram_images import topic_ref
+    with pytest.raises(RuntimeError):
+        control_h("qrender", topic_ref(db.get_next_topic()["id"]))
+    assert db.get_setting(control.RUN_STARTING_KEY) == "{}"
+
+
+def test_r3_a_standalone_typed_render_leaves_the_queue_order_as_it_was(db, monkeypatch):
+    bot, wire = _wired_bot(db, monkeypatch)
+    before = [t["id"] for t in db.ranked_topics()]
+    _say(bot, bot.standalone_handler(), "/render 3")
+    assert "only waiting for a review" in _shown(wire)
+    assert [t["id"] for t in db.ranked_topics()] == before and db.get_topic_by_id("03_topic")["priority"] == 0
+
+
+def test_r3_a_typed_render_moves_its_topic_to_the_front_once_it_has_started(db):
+    started = []
+    h = _render_handler(db, started)
+    h("render", "3")
+    assert started == [["--topic-id", "03_topic"]] and db.get_next_topic()["id"] == "03_topic"

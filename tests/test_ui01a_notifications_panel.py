@@ -158,7 +158,8 @@ def test_the_list_keyboard_is_exactly_numbers_dismiss_all_info_and_the_pager(db)
     text, rows = notes().render(db, now=2_000_000.0)
     assert [b["text"] for b in rows[0]] == ["①", "②", "③", "④", "⑤"]
     assert all(b["callback_data"].startswith("n:") for b in rows[0])
-    assert rows[1] == [{"text": "Dismiss all info", "callback_data": "nall"}]
+    info = [i["id"] for i in notes().open_items(db) if i["section"] == "info"]   # QF-200: bound to the info shown
+    assert rows[1] == [{"text": "Dismiss all info", "callback_data": f"nall:{notes().bulk_token(info)}"}]
     assert [b["text"] for b in rows[2]] == ["▶", "⏭"]       # page 1 of 4: each half the row
     assert len(rows) == 3
     assert "<b>Needs you</b>" in text and "<b>Info</b>" in text
@@ -291,7 +292,7 @@ def test_dismiss_all_info_clears_every_page_keeps_needs_you_and_undoes_for_thirt
     assert len(ids) == 22 and [i["section"] for i in n.open_items(db)] == ["needs"]
     text, rows = n.render(db, now=5010.0)
     assert text.startswith("🔔 <b>1 needs you</b> · 22 info dismissed")
-    assert rows[1] == [{"text": "↩️ Undo", "callback_data": "nundo"}]
+    assert rows[1] == [{"text": "↩️ Undo", "callback_data": f"nundo:{n.bulk_token(ids)}"}]   # QF-200: its own batch
     assert n.undo_dismiss_all(db, now=5020.0) == 22 and len(n.open_items(db)) == 23
     n.dismiss_all_info(db, now=6000.0)
     assert n.undo_dismiss_all(db, now=6031.0) == 0 and len(n.open_items(db)) == 1
@@ -454,9 +455,10 @@ def test_taps_open_an_item_dismiss_it_turn_pages_and_undo_dismiss_all(db, monkey
     assert "Dismissed" in answers
     tap(bot, "np:2")
     assert "Page 2 of 2" in fake.messages[101]["text"]
-    tap(bot, "nall")
+    info = [i["id"] for i in n.open_items(db) if i["section"] == "info"]
+    tap(bot, f"nall:{n.bulk_token(info)}")   # QF-200: the button carries the info it was drawn over
     assert "9 info dismissed" in fake.messages[101]["text"].splitlines()[0]
-    tap(bot, "nundo")
+    tap(bot, f"nundo:{n.bulk_token(info)}")
     assert len(n.open_items(db)) == 9
 
 
@@ -938,7 +940,7 @@ def test_restore_takes_a_handled_item_back(db):
     n.post(db, n.NEEDS, "fail:r9", "Render failed", "x", now=1.0)
     item = n.open_items(db)[0]
     n.close(db, item["id"], n.HANDLED)
-    assert n.restore(db, item["id"]) and n.get(db, item["id"])["state"] == "open"
+    assert n.restore(db, item["id"]) == n.RESTORED and n.get(db, item["id"])["state"] == "open"
 
 
 def test_action_buttons_carry_no_emoji_and_screen_buttons_keep_theirs(db):

@@ -55,6 +55,7 @@ CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩"
 REVISION_KEY = "notifications-rev"
 VIEW_KEY = "notifications-view"
 UNDO_KEY = "notifications-undo"
+BULK_DONE_KEY = "notifications-bulk-done"   # QF-200: the token of the last Dismiss all info that was applied
 SEEN_NEEDS_KEY = "notifications-needs-seen"
 CHECKS_KEY = "notifications-checks"   # QF-188: "ok" after a scan read every condition, "failed" after one did not
 FAIL_PREFIX = "fail:"       # a run's failure item: fail:<run>
@@ -63,7 +64,10 @@ DISMISS = "x"              # the verb of an item page's Dismiss button: n:<id>:x
 OPEN, HANDLED, DISMISSED, DROPPED, RESOLVED = "open", "handled", "dismissed", "dropped", "resolved"
 EXPIRED = "expired"        # an info item past its time: out of the panel, on Notices for RETAIN_DAYS (UI-01g)
 # What an item no longer in the panel says on its page, and to a tap on one of its buttons (the same words)
-GONE_WORDS = {EXPIRED: "This is older info: it moved to 📊 Status › 🗒️ Notices.", "": "This has been dealt with."}
+GONE_WORDS = {EXPIRED: "This is older info: it moved to 📊 Status › 🗒️ Notices.",
+              DISMISSED: "Dismissed from the panel: 📊 Status › 🗒️ Notices keeps it.",   # QF-200
+              "": "This has been dealt with."}
+RESTORED, PANEL_FULL, SUPERSEDED, ALREADY_OPEN, NOT_RESTORABLE = "restored", "full", "superseded", "open", "gone"
 CONDITION_PREFIX = "cond:"  # a condition item's key (notice_conditions): derived from the state, not sent
 
 _ready: set = set()
@@ -358,42 +362,86 @@ def close_key(db, key: str, state: str = RESOLVED) -> int:
     return cur.rowcount
 
 
-def dismiss_all_info(db, now: float | None = None) -> list[int]:
-    """Dismiss all info: every open info item, on every page; Needs you is never cleared in bulk. Undo for 30 s."""
+def bulk_token(ids: Sequence[int]) -> str:
+    """QF-200: the address of an exact set of items (a Dismiss all info button's, an Undo's batch), short enough for a
+    button's 64 bytes: the same items give the same token, any other set another."""
+    return hashlib.sha1(",".join(str(int(i)) for i in sorted(ids)).encode()).hexdigest()[:8]
+
+
+def dismiss_all_info(db, now: float | None = None, token: str | None = None) -> list[int] | None:
+    """Dismiss all info: every open info item, on every page; Needs you is never cleared in bulk. Undo for 30 s.
+    QF-200: with `token` (bulk_token of the info the button was drawn over) it acts only while the open info is
+    still exactly that set, and returns None otherwise: a replayed or stale tap dismisses nothing, so an item that
+    arrived since is never dismissed with the ones shown."""
     ensure(db)
     now = time.time() if now is None else now
     with db._conn() as conn:
-        ids = [r[0] for r in conn.execute("SELECT id FROM notifications WHERE state = 'open' AND section = 'info'")]
-        conn.executemany("UPDATE notifications SET state = 'dismissed', closed_at = ? WHERE id = ?", [(now, i) for i in ids])
+        ids = sorted(r[0] for r in conn.execute(
+            "SELECT id FROM notifications WHERE state = 'open' AND section = 'info'"))
+        if token is not None and bulk_token(ids) != token:
+            return None
+        conn.executemany("UPDATE notifications SET state = 'dismissed', closed_at = ? WHERE id = ? AND state = 'open'",
+                         [(now, i) for i in ids])
     if ids:
-        db.set_setting(UNDO_KEY, json.dumps({"ids": ids, "until": now + UNDO_SECONDS}))
+        done = bulk_token(ids)
+        db.set_setting(UNDO_KEY, json.dumps({"ids": ids, "until": now + UNDO_SECONDS, "token": done}))
+        db.set_setting(BULK_DONE_KEY, done)
         bump(db)
     return ids
 
 
-def undo_state(db, now: float | None = None) -> dict[str, Any] | None:
-    """The Dismiss all info that can still be undone, or None."""
+def undo_record(db) -> dict[str, Any]:
+    """The last Dismiss all info's Undo record as stored (live, expired or used: {"undone": token}), or {}."""
     try:
         state = json.loads(db.get_setting(UNDO_KEY) or "null")
     except ValueError:
-        return None
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def undo_state(db, now: float | None = None) -> dict[str, Any] | None:
+    """The Dismiss all info that can still be undone, or None."""
+    state = undo_record(db)
     now = time.time() if now is None else now
-    return state if state and state.get("ids") and float(state.get("until", 0)) > now else None
+    return state if state.get("ids") and float(state.get("until", 0)) > now else None
 
 
-def undo_dismiss_all(db, now: float | None = None) -> int:
+def _superseded(conn, item_id: int) -> bool:
+    """QF-200: whether a closed item was replaced: its key has an open item, or a newer one in any state (a later
+    occurrence of the same incident, "Posted" after "Approved"). Such an item stays history and is never reopened,
+    so the panel keeps one current item per key."""
+    row = conn.execute("SELECT dedupe_key FROM notifications WHERE id = ?", (int(item_id),)).fetchone()
+    return row is not None and conn.execute(
+        "SELECT 1 FROM notifications WHERE dedupe_key = ? AND id <> ? AND (state = 'open' OR id > ?) LIMIT 1",
+        (row[0], int(item_id), int(item_id))).fetchone() is not None
+
+
+def superseded(db, item_id: int) -> bool:
+    ensure(db)
+    with db._conn() as conn:
+        return _superseded(conn, item_id)
+
+
+def undo_dismiss_all(db, now: float | None = None, token: str | None = None) -> int:
+    """Undo of Dismiss all info: its own batch back in the panel. QF-200: `token` binds it to that batch (an Undo for
+    an earlier dismissal, or one already used, restores nothing); a member replaced since by a newer item of its key
+    stays closed, and one the full panel drops at once is not counted. Returns how many are back in the panel."""
     state = undo_state(db, now)
-    db.set_setting(UNDO_KEY, "null")
+    if token is not None and (not state or state.get("token") != token):
+        return 0
+    db.set_setting(UNDO_KEY, json.dumps({"undone": state["token"]}) if state and state.get("token") else "null")
     if not state:
         return 0
     ensure(db)
     with db._conn() as conn:
-        ids = [int(i) for i in state["ids"]]
-        cur = conn.executemany("UPDATE notifications SET state = 'open', closed_at = NULL WHERE id = ? AND state = 'dismissed'",
-                               [(i,) for i in ids])
+        ids = [i for i in (int(i) for i in state["ids"]) if not _superseded(conn, i)]
+        conn.executemany("UPDATE notifications SET state = 'open', closed_at = NULL WHERE id = ? AND state = 'dismissed'",
+                         [(i,) for i in ids])
         _retain(conn, time.time() if now is None else now)
+        back = sum(1 for i in ids if (conn.execute("SELECT state FROM notifications WHERE id = ?", (i,)).fetchone()
+                                      or ["gone"])[0] == OPEN)
     bump(db)
-    return cur.rowcount
+    return back
 
 
 def recent(db, days: int = RETAIN_DAYS, limit: int = 30) -> list[dict[str, Any]]:
@@ -416,19 +464,30 @@ def note(db, item_id: int, text: str) -> None:
     bump(db)
 
 
-def restore(db, item_id: int) -> bool:
+def restore(db, item_id: int) -> str:
     """Puts a dismissed, dropped, expired or handled item back in the panel (Notices › Restore); an info item's day
-    in the panel starts again."""
+    in the panel starts again. QF-200: checked against the item's key and the panel in the same transaction, and
+    returns what happened: RESTORED; PANEL_FULL (Needs you fills the panel, so the info item stays dropped);
+    SUPERSEDED (a newer item of its key exists: it stays history, never a second current item); ALREADY_OPEN;
+    NOT_RESTORABLE (gone, or resolved by its own condition)."""
     ensure(db)
+    now = time.time()
     with db._conn() as conn:
-        cur = conn.execute("""UPDATE notifications SET state = 'open', closed_at = NULL, updated_at = ?
-                              WHERE id = ? AND state IN ('dismissed', 'dropped', 'handled', 'expired')""",
-                           (time.time(), int(item_id)))
-        if cur.rowcount:
-            _retain(conn, time.time())
-    if cur.rowcount:
-        bump(db)
-    return bool(cur.rowcount)
+        row = conn.execute("SELECT state FROM notifications WHERE id = ?", (int(item_id),)).fetchone()
+        if row is None:
+            return NOT_RESTORABLE
+        if row[0] == OPEN:
+            return ALREADY_OPEN
+        if row[0] not in (DISMISSED, DROPPED, HANDLED, EXPIRED):
+            return NOT_RESTORABLE
+        if _superseded(conn, item_id):
+            return SUPERSEDED
+        conn.execute("UPDATE notifications SET state = 'open', closed_at = NULL, updated_at = ? WHERE id = ?",
+                     (now, int(item_id)))
+        _retain(conn, now)
+        after = conn.execute("SELECT state FROM notifications WHERE id = ?", (int(item_id),)).fetchone()[0]
+    bump(db)
+    return RESTORED if after == OPEN else PANEL_FULL
 
 
 # ------------------------------------------------------------------ a sender's message, as an item
@@ -763,17 +822,20 @@ def render(db, now: float | None = None, run_key=None) -> tuple[str, list[list[d
         item = get(db, state["item"])
         if item:
             return _item_page(item, items, head, now, run_key, int(state.get("from") or 1))
-    return _list_page(items, head, int(state.get("page") or 1), bool(undo), now, run_key)
+    return _list_page(items, head, int(state.get("page") or 1), undo, now, run_key)
 
 
-def _list_page(items, head, page_no, undoing, now, run_key):
+def _list_page(items, head, page_no, undo, now, run_key):
+    # QF-200: Undo is its own batch's (nundo:<token>), Dismiss all info the info drawn here (nall:<token>)
+    batch = (undo.get("token") or bulk_token(undo["ids"])) if undo else ""
+    undoing = [{"text": "↩️ Undo", "callback_data": f"nundo:{batch}"}] if undo else []
     if not items and "Checks incomplete" in head:   # QF-188: nothing is claimed until every condition was read
         text = head + ("\n\nSome checks could not run yet, so this list may be missing something. They are tried "
                        "again every 20 seconds.\n<i>New items arrive here; the ones that need you ring once.</i>")
-        return text, ([[{"text": "↩️ Undo", "callback_data": "nundo"}]] if undoing else [])
+        return text, ([undoing] if undoing else [])
     if not items:
         text = head + "\n\nNothing needs you, and there is nothing new.\n<i>New items arrive here; the ones that need you ring once.</i>"
-        return text, ([[{"text": "↩️ Undo", "callback_data": "nundo"}]] if undoing else [])
+        return text, ([undoing] if undoing else [])
     book = pages(items, now, run_key)
     page_no = min(max(1, page_no), len(book))
     shown = book[page_no - 1]
@@ -786,10 +848,11 @@ def _list_page(items, head, page_no, undoing, now, run_key):
             entry = ("<b>Needs you</b>" if section == NEEDS else "<b>Info</b>") + "\n" + entry
         blocks.append(entry)
     rows = [[{"text": CIRCLED[n], "callback_data": f"n:{item['id']}"} for n, item in enumerate(shown)]]
+    info = [i["id"] for i in items if i["section"] == INFO]
     if undoing:
-        rows.append([{"text": "↩️ Undo", "callback_data": "nundo"}])
-    elif any(i["section"] == INFO for i in items):
-        rows.append([{"text": "Dismiss all info", "callback_data": "nall"}])
+        rows.append(undoing)
+    elif info:
+        rows.append([{"text": "Dismiss all info", "callback_data": f"nall:{bulk_token(info)}"}])
     pager = pager_row(page_no, len(book), lambda p: f"np:{p}")
     if pager:
         rows.append(pager)

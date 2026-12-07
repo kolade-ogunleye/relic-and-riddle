@@ -265,3 +265,142 @@ def test_qf185_a_replaced_item_keeps_no_members(db):
     n.post(db, n.INFO, "digest:w", "Digest", "week 2")
     [row] = _rows(db, "digest:")
     assert row["members"] == [] and row["body"] == "week 2" and int(row["count"]) == 1
+
+
+# ------------------------------------------------------------------ QF-200
+def panel_bot(db, monkeypatch):
+    from test_ui01a_notifications_panel import make_bot
+    bot, fake = make_bot(db, monkeypatch)
+    bot.layout.timer = lambda *a, **k: type("T", (), {"start": lambda self: None, "daemon": True})()
+    bot.layout.ensure()
+    return bot, fake
+
+
+def shown_buttons(bot, fake):
+    """The pinned panel's buttons as the chat shows them now (after the renderer drew what changed)."""
+    from src.telegram_layout import slot_message
+    bot.layout.redraw()
+    message = fake.messages[slot_message(bot.db, "notifications")]
+    return {b["text"]: b["callback_data"] for row in json.loads(message.get("reply_markup") or "{}").get(
+        "inline_keyboard", []) for b in row}
+
+
+TAP = iter(range(1, 10_000))
+
+
+def press(bot, fake, data):
+    """A tap through the bot's real polling and dispatch (poll_once over a getUpdates reply); returns its toast."""
+    from src.telegram_layout import slot_message
+    n = next(TAP)
+    pending = [{"update_id": 1000 + n, "callback_query": {
+        "id": f"g9-{n}", "data": data, "from": {"id": 7},
+        "message": {"message_id": slot_message(bot.db, "notifications"), "chat": {"id": 100}}}}]
+
+    def api(method, timeout=30, **kw):
+        if method == "getUpdates":
+            out, pending[:] = list(pending), []
+            return out
+        return fake(method, timeout, **kw)
+    bot._api = api
+    bot.layout.start = lambda: None
+    bot.poll_once(lambda *a: "")
+    bot._api = fake
+    return [d.get("text") for m, d in fake.calls if m == "answerCallbackQuery"][-1]
+
+
+def state_of(db, item_id):
+    return notes().get(db, item_id)["state"]
+
+
+def test_qf200_a_replayed_dismiss_all_never_touches_a_later_arrival_and_undo_restores_its_own_batch(db, monkeypatch):
+    n = notes()
+    bot, fake = panel_bot(db, monkeypatch)
+    a = n.post(db, n.INFO, "info-a", "Info A", "first")["id"]
+    dismiss = shown_buttons(bot, fake)["Dismiss all info"]
+    assert dismiss.startswith("nall:") and len(dismiss.encode()) <= 64
+    assert "1 info dismissed" in press(bot, fake, dismiss)
+    undo = shown_buttons(bot, fake)["↩️ Undo"]
+    assert undo.startswith("nundo:") and len(undo.encode()) <= 64
+    b = n.post(db, n.INFO, "info-b", "Info B", "arrived after")["id"]
+    assert press(bot, fake, dismiss) == "That dismissal was already applied."      # the replay
+    assert state_of(db, a) == "dismissed" and state_of(db, b) == "open"
+    assert press(bot, fake, undo) == "Restored"                                   # the original Undo: A only
+    assert state_of(db, a) == "open" and state_of(db, b) == "open"
+    assert press(bot, fake, undo) == "Already undone"                              # its replay
+    assert state_of(db, a) == "open" and state_of(db, b) == "open"
+
+
+def test_qf200_a_dismiss_all_drawn_before_an_arrival_dismisses_nothing(db, monkeypatch):
+    n = notes()
+    bot, fake = panel_bot(db, monkeypatch)
+    a = n.post(db, n.INFO, "info-a", "Info A", "shown")["id"]
+    dismiss = shown_buttons(bot, fake)["Dismiss all info"]
+    b = n.post(db, n.INFO, "info-b", "Info B", "not yet drawn")["id"]   # arrives before the panel is redrawn
+    assert press(bot, fake, dismiss).startswith("The list changed since it was drawn: nothing was dismissed")
+    assert state_of(db, a) == "open" and state_of(db, b) == "open"
+    assert press(bot, fake, "nall").startswith("The list changed")     # a button drawn before QF-200 likewise
+    assert state_of(db, a) == "open" and state_of(db, b) == "open"
+
+
+def test_qf200_an_undo_for_an_earlier_dismissal_restores_nothing(db, monkeypatch):
+    n = notes()
+    bot, fake = panel_bot(db, monkeypatch)
+    a = n.post(db, n.INFO, "info-a", "Info A", "first")["id"]
+    press(bot, fake, shown_buttons(bot, fake)["Dismiss all info"])
+    first_undo = shown_buttons(bot, fake)["↩️ Undo"]
+    b = n.post(db, n.INFO, "info-b", "Info B", "second")["id"]
+    from src import control
+    control.notices_screen(db, "clear")   # /alerts clear while the first Undo is still live: a second batch
+    assert state_of(db, b) == "dismissed"
+    assert press(bot, fake, first_undo) == "That Undo was for an earlier dismissal: nothing changed."
+    assert state_of(db, a) == "dismissed" and state_of(db, b) == "dismissed"
+
+
+def test_qf200_undo_never_puts_an_old_approved_beside_posted(db, monkeypatch):
+    n = notes()
+    bot, fake = panel_bot(db, monkeypatch)
+    old = n.post(db, n.INFO, "posted:r1", "Approved", "Posts Mon 18:00.\nUndo until 17:45.", subject="Petra",
+                 actions=[{"text": "Undo approval", "callback_data": "rvua:r1"}], run="r1")["id"]
+    press(bot, fake, shown_buttons(bot, fake)["Dismiss all info"])
+    undo = shown_buttons(bot, fake)["↩️ Undo"]
+    new = n.post(db, n.INFO, "posted:r1", "Published", "Facebook and Instagram.", subject="Petra", run="r1")["id"]
+    assert new != old
+    toast = press(bot, fake, undo)
+    assert toast.startswith("Restored 0 of 1")
+    current = [i for i in n.open_items(db) if i["dedupe_key"] == "posted:r1"]
+    assert [i["id"] for i in current] == [new] and state_of(db, old) == "dismissed"   # one current item per key
+    assert "Undo approval" not in shown_buttons(bot, fake)   # the panel as the chat shows it after the Undo
+    assert "Approved" not in n.plain(n.render(db)[0])
+
+
+def test_qf200_restore_reports_what_happened(db):
+    from src import control
+    n = notes()
+    old = n.post(db, n.NEEDS, "preflight", "Run not started", "ffprobe missing")["id"]
+    n.close(db, old, n.DISMISSED)
+    new = n.post(db, n.NEEDS, "preflight", "Run not started", "disk full")["id"]
+    text, rows = control.notices_screen(db, f"restore {old}")
+    assert "A newer notice of the same kind replaced this one" in text
+    assert state_of(db, old) == "dismissed" and [i["id"] for i in n.open_items(db)] == [new]
+    assert not any(f"restore {old}" in b["callback_data"] for row in rows for b in row)   # history: no Restore
+    # an info item while Needs you fills the panel: it stays out, and Notices says so
+    info = n.post(db, n.INFO, "lone-info", "Some info", "x")["id"]
+    n.close(db, info, n.DISMISSED)
+    for k in range(n.KEEP):
+        n.post(db, n.NEEDS, f"need-{k}", f"Need {k}", "y")
+    text, _ = control.notices_screen(db, f"restore {info}")
+    assert "The panel is full" in text and "Back in the panel" not in text and state_of(db, info) == "dropped"
+    assert n.restore(db, new) == n.ALREADY_OPEN
+    n.close(db, new, n.DISMISSED)
+    text, _ = control.notices_screen(db, f"restore {new}")
+    assert "Back in the panel" in text and state_of(db, new) == "open"
+
+
+def test_qf200_a_stale_tap_on_a_dismissed_item_says_dismissed_not_dealt_with(db, monkeypatch):
+    n = notes()
+    bot, fake = panel_bot(db, monkeypatch)
+    item = n.post(db, n.INFO, "info-a", "Info A", "x", actions=[{"text": "📊 Status", "callback_data": "cstat:"}])["id"]
+    ref = n.action_ref({"callback_data": "cstat:"})
+    n.close(db, item, n.DISMISSED)
+    toast = press(bot, fake, f"n:{item}:{ref}")
+    assert toast == n.GONE_WORDS[n.DISMISSED] and "dealt with" not in toast

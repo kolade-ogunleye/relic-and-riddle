@@ -2464,7 +2464,11 @@ def notices_screen(db, args: str = "") -> tuple[str, list[list[dict[str, str]]]]
         note = (f"✅ {len(ids)} info dismissed from the panel. Undo there for {notes.UNDO_SECONDS} s, or restore "
                 "them below." if ids else "There was no info to dismiss.")
     elif word.lower() == "restore" and rest.strip().isdigit():
-        note = "↩️ Back in the panel." if notes.restore(db, int(rest)) else "That item is already in the panel or has gone."
+        note = {notes.RESTORED: "↩️ Back in the panel.",   # QF-200: what happened, never a restore that did not
+                notes.PANEL_FULL: "The panel is full of items that need you, so this one stays here, out of the panel.",
+                notes.SUPERSEDED: "A newer notice of the same kind replaced this one: it stays here as history.",
+                notes.ALREADY_OPEN: "It is already in the panel.",
+                }.get(notes.restore(db, int(rest)), "That item can't be restored: it has gone or was dealt with.")
     items = notes.recent(db, limit=NOTICES_SHOWN)
     lines = []
     for item in items:
@@ -2477,7 +2481,8 @@ def notices_screen(db, args: str = "") -> tuple[str, list[list[dict[str, str]]]]
                "included." if items else f"Nothing in the last {notes.RETAIN_DAYS} days.")
     text = "\n\n".join(x for x in (title("🗒️", "Notices", summary), note, "\n\n".join(lines)) if x)
     rows = [[button(f"↩️ Restore: {item['title']}", f"cnotices:restore {item['id']}")]
-            for item in items if item["state"] in (notes.DISMISSED, notes.DROPPED, notes.EXPIRED)][:5]
+            for item in items if item["state"] in (notes.DISMISSED, notes.DROPPED, notes.EXPIRED)
+            and not notes.superseded(db, item["id"])][:5]   # QF-200: a replaced notice is history, without Restore
     return text, with_nav(rows, "cstat:")
 
 

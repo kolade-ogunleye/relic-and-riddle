@@ -194,7 +194,7 @@ def test_info_leaves_the_panel_after_a_day_and_stays_on_notices_with_restore(db,
     assert "Fetching images done" in text and "left the panel by its time" in text
     restore = [b for row in buttons for b in row if b["text"].startswith("↩️ Restore")]
     assert restore and restore[0]["callback_data"] == f"cnotices:restore {gone['id']}"
-    assert n.restore(db, gone["id"]) and "job:1" in open_keys(db)
+    assert n.restore(db, gone["id"]) == n.RESTORED and "job:1" in open_keys(db)
     clock.at += 23 * HOUR                                   # restored: its day in the panel starts again
     bot.layout._heartbeat = 0.0
     bot.layout.tick(force=True)

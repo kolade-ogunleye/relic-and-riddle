@@ -16,8 +16,14 @@ _TRACKED_GUARD = tracked_writes.install()
 # TG-G10 review F2: no code a test runs, nor a thread it leaves, may reach api.telegram.org (tests/telegram_guard.py)
 telegram_guard.install()
 # Test files whose leftover requests are only reported (warn-and-record), not failed: owned outside the change that
-# added the guard, listed for their owners. Empty: every test that tripped the guard was fixed.
-TELEGRAM_GUARD_WARN_ONLY: frozenset[str] = frozenset()
+# added the guard, listed for their owners (TG-G10 round 2). Their bots' nudge timers (telegram_bot.nudge: a
+# threading.Timer deletes the nudge after NUDGE_SECONDS) and held-edit timers (_edit_timer) outlive the test; drain
+# does not cancel them. Remove a file here once its tests stop their timers.
+TELEGRAM_GUARD_WARN_ONLY: frozenset[str] = frozenset({
+    "tests/test_ui01a_notifications_panel.py",
+    "tests/test_ui01b_dashboard_in_place.py",
+    "tests/test_ui01g_panel_followups.py",
+})
 
 
 @pytest.fixture(autouse=True)

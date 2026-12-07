@@ -896,10 +896,37 @@ def queue_line(queued: int, ready: int | None) -> str:
     return f"📋 Queue: {queued} topics · " + (COUNTING_POOLS if ready is None else f"{ready} with photos ready")
 
 
+DIGEST_DAY = "sun"   # the daemon's weekly digest job (main: CronTrigger day_of_week), at HEARTBEAT_TIME in TIMEZONE
+_DAY_NAMES = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday",
+              "sat": "Saturday", "sun": "Sunday"}
+
+
+def digest_due_words(next_run: Optional[str]) -> str:
+    """When the next weekly digest is made, from the scheduler's own day, time and zone (QF-221: an empty Digest
+    promised Monday for a Sunday job); a process with no scheduler makes none."""
+    if next_run == ON_DEMAND:
+        return "Digests are made by the daemon's weekly schedule; this bot runs on demand, so it makes none."
+    return (f"The next is made on {_DAY_NAMES[DIGEST_DAY]} at {html.escape(config.HEARTBEAT_TIME)} "
+            f"{html.escape(config.TIMEZONE)}.")
+
+
+ON_DEMAND = "on demand"   # next_run of a process with no scheduler (the bot supervisor): runs start only when asked
+
+
+def schedule_state(db: PipelineDatabase, next_run: Optional[str]) -> tuple[str, str]:
+    """(the schedule's line, the next run's words) as they are (QF-221): a paused schedule gives no next run, and a
+    process with no scheduler is "On demand", never "Schedule active" beside "no scheduled runs"."""
+    if next_run == ON_DEMAND:
+        return "▶️ On demand · no schedule in this process", "on demand (Render or /produce)"
+    if is_paused(db):
+        return "⏸ Schedule paused", "none while paused"
+    return "▶️ Schedule active", next_run or "not scheduled"
+
+
 def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Optional[dict] = None) -> str:
     e = html.escape
-    lines = ["📊 <b>Status</b>", f"{'⏸ Schedule paused' if is_paused(db) else '▶️ Schedule active'}", "", "<b>Production</b>",
-             f"• Next run: {e(next_run or 'not scheduled')}"]
+    state, upcoming = schedule_state(db, next_run)
+    lines = ["📊 <b>Status</b>", state, "", "<b>Production</b>", f"• Next run: {e(upcoming)}"]
     try:
         nxt = db.get_next_topic()
         if nxt:
@@ -964,10 +991,6 @@ def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Opti
     if backup_health.monitored():  # last snapshot / last drill / hourly copy, from the backup worker's receipt (QF-72)
         lines += backup_health.status_lines()
     return "\n".join(lines)
-
-
-def heartbeat_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Optional[dict] = None) -> str:
-    return "💓 <b>Daily heartbeat</b> — the daemon is running.\n" + status_text(db, next_run, voice_quota)
 
 
 LAST_REVIEW_KEY = "last_review_outcome"
@@ -2158,8 +2181,9 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
         lines += [outcome, ""]
     # One fact a line (the 2026-10-25 overhaul): the schedule, what is being made, the queue, the next slot.
     lines.append("<b>Production</b>")
-    lines.append(f"{'⏸ Schedule <b>paused</b>' if paused else '▶️ Schedule active'}"
-                 + (f" · next run {e(next_run)}" if next_run and not paused else ""))
+    state, _ = schedule_state(db, next_run)   # QF-221: on demand, paused or active, as it is
+    lines.append(state.replace("paused", "<b>paused</b>")
+                 + (f" · next run {e(next_run)}" if next_run and next_run != ON_DEMAND and not paused else ""))
     if active:
         label = "Making" if active.get("worker_state") == "running" else "Last recorded run (worker not active/verified)"
         lines.append(f"⏳ {label}: {e(db.run_label(active['run_id']))} · step {active.get('step', 1)} of {active.get('total_steps', 5)}")
@@ -2170,7 +2194,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     lines.append("🗓 Posting: " + e(next_slot_line(db, booked)))
     lines += ["", "<b>This month</b>", spend_summary(db).replace("💳 This month · ", "💳 ")]
     lines += ["", "<b>Last 7 days</b>", health_line(db).replace("Last 7 days · ", "").replace(" · median", "\n⏱ median")]
-    beat = heartbeat_line(db)
+    beat = heartbeat_line(db, on_demand=next_run == ON_DEMAND)
     if beat:  # the daily heartbeat lives on the panel, not in its own message (operator, 2026-10-25)
         lines.append(beat)
     from .backup_health import dashboard_line
@@ -2297,19 +2321,24 @@ def _recorded_time(value: object) -> datetime | None:
     return when if when.tzinfo else None
 
 
-def heartbeat_line(db: PipelineDatabase) -> Optional[str]:
-    """The daily heartbeat's line on the dashboard, for the day after it beat (it replaced a message that
-    repeated the full status: operator, 2026-10-25)."""
+HEARTBEAT_DUE = timedelta(hours=26)   # the heartbeat beats daily: older than this, the next one is overdue
+
+
+def heartbeat_line(db: PipelineDatabase, on_demand: bool = False) -> Optional[str]:
+    """The daily heartbeat's line on the dashboard (it replaced a message that repeated the full status: operator,
+    2026-10-25). It says when the daemon last beat, never that it is running now (QF-221: a 20-hour-old heartbeat
+    said "daemon running"); an overdue one says so, except in a process with no schedule (`on_demand`)."""
     at = db.get_setting(HEARTBEAT_KEY)
     if at is None:
         return None
     when = _recorded_time(at)
     if when is None or when > datetime.now(UTC):
         return "💓 Heartbeat time unreadable"
-    if datetime.now(UTC) - when > timedelta(hours=26):
-        return None
     from .local_time import show
-    return f"💓 {html.escape(show(at, '%H:%M'))} heartbeat · daemon running"
+    if datetime.now(UTC) - when > HEARTBEAT_DUE:
+        return None if on_demand else (f"⚠️ Last heartbeat {html.escape(show(at, '%a %d %b %H:%M'))}: overdue, "
+                                       "the daemon may not be running")
+    return f"💓 Last heartbeat {html.escape(show(at, '%a %H:%M'))}"
 
 
 def record_heartbeat(db: PipelineDatabase) -> None:
@@ -2376,7 +2405,8 @@ def startup_dashboard_card(db: PipelineDatabase, mode: str = "bot", time_str: Op
     """Keep the dashboard heading, with startup state in its body."""
     started = (f"{STARTED_MARKS[0]}: daily run at {html.escape(time_str or '09:00')} {html.escape(timezone_str or 'UTC')}"
                if mode == "daemon" else f"{STARTED_MARKS[1]} (commands and reviews; no scheduled runs)")
-    text, buttons = dashboard_text_and_buttons(db, None, assets_dir=assets_dir)
+    # QF-221: the bot alone has no scheduler, so its card says "On demand", never "Schedule active"
+    text, buttons = dashboard_text_and_buttons(db, None if mode == "daemon" else ON_DEMAND, assets_dir=assets_dir)
     heading, _, body = text.partition("\n\n")
     return heading + "\n\n" + started + "\n\n" + body, buttons
 
@@ -3533,7 +3563,7 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command in ("digest", "cdigest"):  # the week's digest, in the panel (operator, 2026-10-25)
             record, reason = _digest_record(db)
             return (record["text"] if record else "📰 <b>Weekly digest</b>\n"
-                    + (reason or "No digest recorded in the last 7 days.")), [[HOME]]
+                    + (reason or "No digest recorded in the last 7 days.") + " " + digest_due_words(next_run())), [[HOME]]
         if command in ("history", "chistory"):  # typed /reviews history opens Review history
             _service_seen(db)   # UI-01g: "Back online" asked for this look
             text, buttons = review_history(db, int(args) if args.strip().isdigit() else 0)

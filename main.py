@@ -42,7 +42,7 @@ from src.config import ASSETS_DIR, CURATED_SCRIPTS_DIR, DAILY_RUN_TIME, OUTPUT_D
 from src.credits import caption_credit_line, generate_provenance_ledger, load_credits
 from src.db import REVIEW_CLAIM_PREFIX, UNDONE_BY, UNDOABLE, PipelineDatabase, QueueEmpty
 from src.telegram_bot import HANDED_OFF
-from src.control import clip_words, heartbeat_text, is_paused, make_command_handler, ping_healthcheck, record_run_mode
+from src.control import clip_words, is_paused, make_command_handler, ping_healthcheck, record_run_mode
 from src import beat_images, callouts, colour_balance, config, footage, graphics, motion, notifications, post_schedule, privacy, then_now, worker_deadline
 from src.llm import claude_available as llm_available
 from src.scene_planner import degraded_note, documentary_cuts, fit_findings, fit_note, fit_to_lines, plan_scenes, segment_beats
@@ -52,7 +52,7 @@ from src.music import music_for, music_note, music_selection_rows
 from src.parallax import render_scenes as render_parallax
 from src.video_composer import TRANS_DUR, caption_cut_times
 from src.video_qa import QualityAuditor, audit_scene_feedback, qa_summary_html, review_render
-from src.control import failed_heading, nothing_posted, topic_disposition
+from src.control import DIGEST_DAY, ON_DEMAND, failed_heading, nothing_posted, topic_disposition
 from src.ops import AssetLifecycleManager, PreFlightHealthChecker, setup_logging
 from src.fact_sheet import FactStarvedTopicError
 from src.stage_timer import StageTimer
@@ -7597,7 +7597,7 @@ def main(argv=None) -> int:
             return (f"🎬 Producing {n} episode(s) back to back: each comes to you for review, the next starts after "
                     f"your decision. {started}")
 
-        bot.next_run_func = lambda: "on-demand (bot supervisor)"
+        bot.next_run_func = lambda: ON_DEMAND   # no scheduler here: Status and the dashboard say "On demand" (QF-221)
         handler = make_command_handler(
             db, bot.next_run_func,
             trigger_run,
@@ -8135,7 +8135,7 @@ def main(argv=None) -> int:
 
         scheduler.add_job(improvement_cycle, CronTrigger(hour=4, minute=0, timezone=TIMEZONE),
                           max_instances=1, coalesce=True, misfire_grace_time=6 * 3600)
-        scheduler.add_job(weekly_digest, CronTrigger(day_of_week="sun", hour=hb_hour, minute=hb_minute, timezone=TIMEZONE),
+        scheduler.add_job(weekly_digest, CronTrigger(day_of_week=DIGEST_DAY, hour=hb_hour, minute=hb_minute, timezone=TIMEZONE),
                           max_instances=1, coalesce=True, misfire_grace_time=6 * 3600)
         # Hourly: a Story's insights live 24 h and are read from 18 h, so one missed 6-hourly pass lost them (2026-10-28);
         # a pass with nothing due is one query

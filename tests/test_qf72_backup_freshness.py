@@ -393,12 +393,12 @@ def test_a_27_hour_old_snapshot_is_backup_stale(setup):
                               "🗄 Last snapshot 27 h / last drill 3 d / hourly copy 24 min\n⚠️ backup stale"]
 
 
-def test_heartbeat_and_status_text_carry_the_line(setup, monkeypatch, tmp_path):
+def test_status_text_carries_the_line(setup, monkeypatch, tmp_path):
     from src import control
     from src.db import PipelineDatabase
     receipt(snapshot_at=27, drill_at=24 * 3, database_at=0.4)
     db = PipelineDatabase(tmp_path / "fixture.db")
-    text = control.heartbeat_text(db, None)
+    text = control.status_text(db, None)   # heartbeat_text (no caller) was removed by QF-221
     assert "<b>Recovery</b>" in text and "backup stale" in text and "Last snapshot 27 h / last drill 3 d" in text
     receipt(snapshot_at=2, drill_at=24 * 3, database_at=0.4)
     healthy = control.status_text(db, None)

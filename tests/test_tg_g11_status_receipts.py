@@ -386,3 +386,66 @@ def test_qf195_cancelling_a_gate_held_reel_never_promises_post_for_real(live, mo
     assert live.db.get_run("rev_a")["status"] == "simulated"
     shown, offered = live.tap(f"postreal:{live.db.run_key('rev_a')}")   # what the next screen says agrees
     assert not any(b.startswith("promote:") for b in offered)
+
+
+# ------------------------------------------------------------------------------------------------ QF-221
+def _screen(db, monkeypatch, data, next_run):
+    from tests.test_ui01b_dashboard_in_place import make_bot
+    from tests.test_tg_g4_fix import SyncPool
+    bot, wire = make_bot(db, monkeypatch)
+    monkeypatch.setattr(bot, "_background", lambda: SyncPool())   # Status runs as a background job: at once here
+    wire.messages[42] = {"text": "a card"}
+    bot.next_run_func = lambda: next_run
+    handle = control.make_command_handler(db, lambda: next_run, lambda: "")
+    before = len(wire.calls)
+    bot._process_update({"callback_query": {"id": f"q-{data}", "data": data, "from": {"id": 7},
+                                            "message": {"message_id": 42, "chat": {"id": 100}}}}, handle)
+    return "\n".join(str(d.get("text") or d.get("caption") or "") for _, d in wire.calls[before:])
+
+
+@pytest.mark.parametrize("state", ["on-demand", "paused", "active"])
+def test_qf221_status_renders_the_schedules_actual_state(db, monkeypatch, state):
+    """Bot-only startup claimed a schedule, and a paused Status still gave a next run."""
+    when = "Mon 07 Dec 09:00 EST"
+    if state == "paused":
+        db.set_setting(control.PAUSED_KEY, "true")
+    shown = _screen(db, monkeypatch, "cstat:", control.ON_DEMAND if state == "on-demand" else when)
+    if state == "on-demand":
+        assert "On demand" in shown and "Schedule active" not in shown and when not in shown
+    elif state == "paused":
+        assert "Schedule paused" in shown and "Next run: none while paused" in shown and when not in shown
+    else:
+        assert "Schedule active" in shown and f"Next run: {when}" in shown
+
+
+def test_qf221_a_bot_only_startup_card_claims_no_schedule(db, tmp_path):
+    text, _ = control.startup_dashboard_card(db, mode="bot", assets_dir=tmp_path)
+    assert "no scheduled runs" in text and "Schedule active" not in text and "On demand" in text
+
+
+@pytest.mark.parametrize("hours, expected", [(20, "💓 Last heartbeat"), (30, "⚠️ Last heartbeat")])
+def test_qf221_a_heartbeat_says_when_it_beat_never_that_the_daemon_runs(db, tmp_path, hours, expected):
+    """A 20-hour-old heartbeat said "daemon running"; an older one vanished."""
+    from datetime import UTC, datetime, timedelta
+    db.set_setting(control.HEARTBEAT_KEY, (datetime.now(UTC) - timedelta(hours=hours)).isoformat())
+    text, _ = control.dashboard_text_and_buttons(db, "Mon 07 Dec 09:00 EST", assets_dir=tmp_path)
+    assert expected in text and "daemon running" not in text
+    if hours > 26:
+        assert "overdue" in text
+        quiet, _ = control.dashboard_text_and_buttons(db, control.ON_DEMAND, assets_dir=tmp_path)
+        assert "heartbeat" not in quiet.lower()   # no schedule in this process: nothing is overdue
+
+
+@pytest.mark.parametrize("on_demand", [False, True], ids=["daemon", "bot-only"])
+def test_qf221_an_empty_digest_names_the_schedulers_day_and_zone(db, monkeypatch, on_demand):
+    """An empty Digest promised Monday morning while the daemon schedules it on Sunday."""
+    import main
+    monkeypatch.setattr(config, "HEARTBEAT_TIME", "07:30", raising=False)
+    monkeypatch.setattr(config, "TIMEZONE", "Europe/London", raising=False)
+    shown = _screen(db, monkeypatch, "cdigest:", control.ON_DEMAND if on_demand else "Mon 07 Dec 09:00 EST")
+    assert "No digest recorded in the last 7 days." in shown and "Monday" not in shown
+    if on_demand:
+        assert "this bot runs on demand, so it makes none" in shown
+    else:
+        assert "The next is made on Sunday at 07:30 Europe/London." in shown
+    assert main.DIGEST_DAY == control.DIGEST_DAY == "sun"   # the day main's CronTrigger schedules

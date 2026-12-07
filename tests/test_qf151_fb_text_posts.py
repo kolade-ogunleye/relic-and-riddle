@@ -32,7 +32,9 @@ def _wiki(page):
 
 SHEET = {
     "topic_id": "01_topic", "built_at": "2026-11-01T00:00:00+00:00", "rules_version": "x",
-    "sources": [{"title": "Wikipedia: Lower gallery", "url": "https://en.wikipedia.org/wiki/Lower_gallery", "tier": 2}],
+    # every evidence page has its source record, as on every real sheet (its title names the publisher)
+    "sources": [{"title": f"Wikipedia: {page.replace('_', ' ')}", "url": f"https://en.wikipedia.org/wiki/{page}",
+                 "tier": 2} for page in ("Lower_gallery", "Sieges", "Excavations", "Survey")],
     "facts": [
         {"id": "fact-1", "statement": "The lower gallery was cut 18 metres below the plaza.", "kind": "measurement",
          "disputed": False, "hedge": "", "evidence": _wiki("Lower_gallery")},
@@ -965,3 +967,27 @@ def test_a_leading_hedge_reaches_only_the_claim_it_leads():
     voynich = _real("voynich_manuscript")
     f5 = _fact(voynich, "fact-5")
     assert ft.hedged(f5["hedge"][0].upper() + f5["hedge"][1:], f5)   # "comprising ..." continues the hedged claim
+
+
+def test_the_source_line_names_the_sheets_own_publisher_or_the_bare_host_never_a_name_written_in_code():
+    """Lander ruling (qf126): the publisher comes from the fact sheet's own source record, else the bare host."""
+    sheet = {"sources": [
+        {"title": "Wikipedia: Lower gallery", "url": "https://en.wikipedia.org/wiki/Lower_gallery"},
+        {"title": "UNESCO World Heritage Centre - The site", "url": "https://whc.unesco.org/en/list/1"},
+        {"title": "Peer-reviewed journal article (Open Chemistry): Tiles", "url": "https://doi.org/10.1/x"},
+        {"title": "Scholarly work: A study of the tiles", "url": "https://doi.org/10.2/y"},
+        {"title": "www.bbc.com", "url": "https://www.bbc.com/news/1"}]}
+
+    def named(*urls):
+        return ft.source_names({"evidence": [{"url": u} for u in urls]}, sheet)
+    assert named("https://en.wikipedia.org/wiki/Lower_gallery", "https://whc.unesco.org/en/list/1") == [
+        "Wikipedia", "UNESCO World Heritage Centre"]
+    assert named("https://doi.org/10.1/x") == ["Open Chemistry"]
+    assert named("https://doi.org/10.2/y") == ["doi.org"]            # a kind of work names no publisher
+    assert named("https://www.bbc.com/news/1") == ["bbc.com"]        # a bare address: its host
+    assert named("https://news.example.org/a") == ["news.example.org"]   # no record: its host
+    # no publisher name is written in the text-post code
+    code = (Path(__file__).resolve().parents[1] / "src" / "fb_text_post.py").read_text(encoding="utf-8")
+    for name in ("Wikipedia", "UNESCO", "Britannica", "Smithsonian", "National Geographic", "BBC", "NASA",
+                 "British Museum", "The Met", "HISTORY", "SOURCE_NAMES"):
+        assert name not in code, name

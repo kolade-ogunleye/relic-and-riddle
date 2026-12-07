@@ -366,7 +366,9 @@ def evidence_check(payload: Dict[str, Any], sheet: Dict[str, Any]) -> Tuple[str,
             try:
                 report = free_llm.structured(EVIDENCE_SYSTEM, prompt, EvidenceReport, role="checker", thinking="medium")
             except ProviderUnavailable as e:
-                if not free_llm.claude_fallback_ready():
+                # round 3, N1: Claude may stand in where Claude may be spent (the Claude engine, or the free engine's
+                # capped fallback, as the Q4 gate); only the free engine with no fallback ready stops on the outage
+                if not (free_llm.claude_fallback_ready() or not free_llm.enabled()):
                     raise
                 # L-1/L-2: Gemini is out; Claude takes the check at once, never on a model that wrote this draft
                 report, model = _evidence_on_claude(prompt, payload, e)

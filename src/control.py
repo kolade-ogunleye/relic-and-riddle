@@ -3239,6 +3239,10 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
                 from .notifications import Outcome
                 from .telegram_images import topic_ref as _topic_ref
                 stopped = db.get_run(db.resolve_run(ref)) if ref.isdigit() else None
+                if ref.isdigit() and not stopped:   # round 3, L5: never read as a queue position (/render N)
+                    q_text, q_buttons = render_queue_text_and_buttons()
+                    return Outcome(f"🔁 Not started: that run is gone; open the Queue.\n\n{q_text}",
+                                   done=False), q_buttons
                 if stopped:
                     newer = db.newer_run(stopped["run_id"])
                     if newer:

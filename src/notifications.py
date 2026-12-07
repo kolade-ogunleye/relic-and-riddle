@@ -675,27 +675,35 @@ def _streak(db, topic_id: str) -> dict[str, Any]:
 
 
 def count_outage_stop(db, topic_id: str, run_id: str, step: int | None) -> bool:
-    """Counts an outage stop of `topic_id`'s run at progress step `step` (RC-LLMFAIL M4). The count runs per topic:
-    a stop at a later step than the last one starts it again (that run got past the failing stage). Returns True
-    when this stop is the OUTAGE_STOP_CAP-th in a row: the topic is then set aside (the caller records it 'failed'),
-    the run is marked so its ending says why, and the count starts again."""
+    """Counts an outage stop of `topic_id`'s run at progress step `step` (RC-LLMFAIL M4). The count runs per topic and
+    starts again only at a stop further on than every earlier stop of the streak (that run got past where they all
+    stopped: round 3, L4; stops taking turns between two steps used to start it again for ever). Returns True when
+    this stop is the OUTAGE_STOP_CAP-th in a row: the topic is then set aside (the caller records it 'failed'), the run
+    is marked so its ending says why, and the count starts again. No time window; only a success ends it otherwise."""
     step = int(step or 0)
     last = _streak(db, topic_id)
-    count = int(last.get("count") or 0) + 1 if step <= int(last.get("step") or 0) or not last else 1
+    furthest = int(last.get("step") or 0)
+    count = 1 if not last or step > furthest else int(last.get("count") or 0) + 1
     if count >= OUTAGE_STOP_CAP:
         db.set_setting(OUTAGE_STREAK_PREFIX + topic_id, "")
         db.set_setting(OUTAGE_CAPPED_PREFIX + run_id, "1")
         return True
-    db.set_setting(OUTAGE_STREAK_PREFIX + topic_id, json.dumps({"count": count, "step": max(step, 1)}))
+    db.set_setting(OUTAGE_STREAK_PREFIX + topic_id, json.dumps({"count": count, "step": max(step, furthest)}))
     return False
 
 
-def settle_outage_streak(db, topic_id: str, step: int | None = None, success: bool = False) -> None:
-    """A run of `topic_id` ended other than on an outage (RC-LLMFAIL M4): a success, or a run that got past the step
-    the outages stopped at, ends the count."""
-    last = _streak(db, topic_id)
-    if last and (success or int(step or 0) > int(last.get("step") or 0)):
+def settle_outage_streak(db, topic_id: str) -> None:
+    """A run of `topic_id` succeeded (RC-LLMFAIL M4): the count of its outage stops ends. A content failure does not
+    end it (round 3, L4: it is not progress)."""
+    if _streak(db, topic_id):
         db.set_setting(OUTAGE_STREAK_PREFIX + topic_id, "")
+
+
+def release_hold(db, topic_id: str, run_id: str) -> None:
+    """The run that holds `topic_id` cannot be resumed any more (its files are gone: round 3, L3): the hold ends, so
+    the topic can be rendered again (a hold another run holds is left as it is)."""
+    if db.get_setting(OUTAGE_HOLD_PREFIX + topic_id) == run_id:
+        db.set_setting(OUTAGE_HOLD_PREFIX + topic_id, "")
 
 
 def hold_for_outage(db, topic_id: str, run_id: str) -> None:

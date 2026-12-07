@@ -530,7 +530,7 @@ class PipelineCoordinator:
         try:
             with run_context(run_id):
                 result = self._produce_and_publish(topic, run_id, run_dir, auto_approve, dry_run, previous_status)
-                notifications.settle_outage_streak(self.db, tid, success=True)   # M4: a success ends the count
+                notifications.settle_outage_streak(self.db, tid)   # M4: a success ends the count
                 self._finish_progress(topic.get("title", tid), run_id, success=True)
                 self._collect_findings(run_id, run_dir, tid)
         except worker_deadline.RunDeadlineExceeded as e:  # stopped at its deadline (_stop_at_deadline), files kept
@@ -755,8 +755,7 @@ class PipelineCoordinator:
             step = step.get("step") if isinstance(step, dict) and step.get("run_id") == run_id else None
         except (TypeError, ValueError):
             step = None
-        if not outage:
-            notifications.settle_outage_streak(self.db, tid, step)
+        if not outage:   # a content failure sets the topic aside; it does not end an outage count (L4)
             self.topic_engine.record_status(tid, "failed", run_id=run_id)
             return ""
         if notifications.count_outage_stop(self.db, tid, run_id, step):
@@ -2236,7 +2235,7 @@ class PipelineCoordinator:
         try:
             with run_context(run_id):
                 result = self._produce_and_publish(topic, run_id, run_dir, auto_approve, dry_run, previous_status)
-                notifications.settle_outage_streak(self.db, topic["id"], success=True)   # M4: a success ends the count
+                notifications.settle_outage_streak(self.db, topic["id"])   # M4: a success ends the count
                 # As run_cycle does: the progress card ends and the run's findings (the self-audit among them) are
                 # filed. A resumed run skipped both, so its cards were never checked (2026-10-24).
                 self._finish_progress(topic.get("title", run_id), run_id, success=True)
@@ -2323,6 +2322,9 @@ class PipelineCoordinator:
         if run["status"] not in REMAKE_STATUSES:
             return f"That run is {run['status'].replace('_', ' ')}, not failed or rejected."
         if not (OUTPUT_DIR / run_id).is_dir():
+            # round 3, L3: a run a late outage stopped held its topic for this Re-render; it can't be resumed now, so
+            # the hold ends here and Render works, as this answer says
+            notifications.release_hold(self.db, str(run.get("topic_id") or ""), run_id)
             return "That run's files are no longer kept; Render the topic again instead."
         newer = self.db.newer_run(run_id) if run["status"] in ("failed", "timed_out", "producing") else None
         if newer:   # RC-LLMFAIL M3: never a second making of a topic made again since (its item then closes)

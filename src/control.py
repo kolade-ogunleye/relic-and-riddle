@@ -3907,17 +3907,27 @@ def make_command_handler(db: PipelineDatabase, next_run: Callable[[], Optional[s
         if command in ("rpok", "rpno"):   # a Retry Reel of unknown outcome, answered once (review F1)
             from .posting_view import choice_words
             from .publication_lock import exclusive
-            run_id = db.resolve_run(args.strip())
+            ref, _, number = args.strip().partition(":")   # rpok:<key>:<retry n>: the retry it answers (R2-2)
+            run_id = db.resolve_run(ref)
+            n = int(number) if number.isdigit() else None
             posted = command == "rpok"
             with exclusive(db.db_path, run_id) as free:   # held for the answer: no retry starts or ends meanwhile
                 answerable = db.retry_unanswered(run_id, lock_free=free)   # its upload lock held: under way (R2-4)
-                already = db.choose_not_posted(run_id, db.CHOICE_POSTED if posted else db.CHOICE_OPEN,
-                                               expect=(db.CHOICE_RETRYING,)) if answerable else None
+                already = db.answer_retry(run_id, n, posted) if answerable else None
             if not answerable:
                 text, buttons = posting_episode(db, run_id)
                 said = choice_words(db, run_id, db.not_posted_choice(run_id))
                 return f"Nothing was changed. {html.escape(said)}\n\n{text}", buttons + [[HOME]]
             text, buttons = posting_episode(db, run_id)
+            if already == db.RETRY_SUPERSEDED:   # an older retry's answer: the current retry's own, on this screen
+                from .posting_view import PLATFORM_WORDS, not_posted_buttons
+                claim = db.retry_claim(run_id) or {}
+                where = " and ".join(PLATFORM_WORDS.get(p, p) for p in claim.get("platforms") or []) or "the platforms"
+                which = f"retry {n}" if n else "an earlier retry"
+                return (f"Nothing was changed: that answer was for {which}, which is already settled. Retry "
+                        f"{claim.get('n')}'s outcome is not known: check {html.escape(where)}, then answer It posted "
+                        f"or It didn't post below for retry {claim.get('n')}.\n\n{text}",
+                        [not_posted_buttons(db, run_id)] + buttons + [[HOME]])
             if already:
                 return (f"Nothing was changed. {html.escape(choice_words(db, run_id, already))}\n\n{text}",
                         buttons + [[HOME]])

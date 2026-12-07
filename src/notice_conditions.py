@@ -184,9 +184,12 @@ def unanswered_uploads(db) -> list[dict[str, Any]]:
                     + ("Retry Reel re-sends the video you approved; " if retry else "")
                     + "Back to queue closes this run and makes the topic again. Nothing happens until you choose.")
         elif "rpok" in verbs:   # a retry whose outcome is not known (review F1): its own answer settles it
-            body = ("Its Retry Reel started and no confirmation came, so it may be live. Check Facebook and "
-                    "Instagram, then answer It posted or It didn't post for that retry. Its topic stays out of the "
-                    "queue meanwhile.")
+            from .posting_view import PLATFORM_WORDS
+            claim = db.retry_claim(run_id) or {}   # named, so a later retry's item is redrawn with its own answers
+            where = " and ".join(PLATFORM_WORDS.get(p, p) for p in claim.get("platforms") or []) or "the platforms"
+            body = (f"Its Retry Reel (retry {claim.get('n')}) started and no confirmation came, so it may be live. "
+                    f"Check {where}, then answer It posted or It didn't post for that retry. Its topic stays out of "
+                    "the queue meanwhile.")
         else:
             body = "A retry of its Reel is under way; its result comes here when it ends."
         title = "Did the retry post?" if "rpok" in verbs else "Not posted: choose"

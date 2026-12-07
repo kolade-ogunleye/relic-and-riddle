@@ -818,17 +818,21 @@ def choice_words(db, run_id: str, choice: str | None) -> str:
     """What was already chosen, or why nothing can be chosen now (a retry under way, or one whose outcome is not
     known: then its own It posted / It didn't post, on the same Needs-you item)."""
     if choice == "retrying" and db.retry_unanswered(run_id):
-        return ("Its last retry's outcome is not known. Check Facebook and Instagram, then answer It posted or It "
-                "didn't post for that retry on its Needs-you item.")
+        claim = db.retry_claim(run_id) or {}
+        where = " and ".join(PLATFORM_WORDS.get(p, p) for p in claim.get("platforms") or []) or "the platforms"
+        return (f"Its last retry's outcome (retry {claim.get('n')}) is not known. Check {where}, then answer It "
+                "posted or It didn't post for that retry on its Needs-you item.")
     if choice == "retrying":
         return "A retry of this Reel is under way; its result comes here when it ends."
     return CHOICE_WORDS.get(choice or "", "That run is not waiting for this choice.")
 
 
-def retry_question(key: str) -> list[dict[str, str]]:
-    """A Retry Reel of unknown outcome, answered (review F1): one-use, only while the retry holds the choice."""
-    return [{"text": "✅ It posted", "callback_data": f"rpok:{key}"},
-            {"text": "🔁 It didn't post", "callback_data": f"rpno:{key}"}]
+def retry_question(db, run_id: str) -> list[dict[str, str]]:
+    """A Retry Reel of unknown outcome, answered (review F1): one-use, only while that retry holds the choice. Each
+    answer names its retry (`rpok:<key>:<n>`), so an older retry's button never settles a later one (review R2-2)."""
+    data = f"{db.run_key(run_id)}:{(db.retry_claim(run_id) or {}).get('n', 0)}"
+    return [{"text": "✅ It posted", "callback_data": f"rpok:{data}"},
+            {"text": "🔁 It didn't post", "callback_data": f"rpno:{data}"}]
 
 
 def not_posted_buttons(db, run_id: str) -> list[dict[str, str]]:
@@ -838,7 +842,7 @@ def not_posted_buttons(db, run_id: str) -> list[dict[str, str]]:
         return []
     choice = db.not_posted_choice(run_id)
     if choice == db.CHOICE_RETRYING and db.retry_unanswered(run_id):
-        return retry_question(db.run_key(run_id))
+        return retry_question(db, run_id)
     if choice != db.CHOICE_OPEN:
         return []
     key = db.run_key(run_id)

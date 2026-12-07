@@ -622,12 +622,12 @@ def test_r2_f1_a_retry_of_unknown_outcome_gets_its_own_answer_once(desk, monkeyp
         assert "not offered" in _said(desk.tap(ask))
     notice_conditions.sync(desk.db)
     item = _open_items(desk.db, run_id)[notice_conditions.PREFIX + "notposted:" + run_id]
-    assert [a["callback_data"] for a in item["actions"]] == [f"rpok:{key}", f"rpno:{key}", f"chist:{key}"]
+    assert [a["callback_data"] for a in item["actions"]] == [f"rpok:{key}:1", f"rpno:{key}:1", f"chist:{key}"]
     refusal = desk.tap(f"requeue:{topic_ref(topic)}")     # the queue's refusal shows only buttons on its screen
     assert "rpok:" in json.dumps([d for _, d in refusal]) and "Back to queue closes" not in _said(refusal)
-    desk.tap(f"rpno:{key}")
+    desk.tap(f"rpno:{key}:1")
     assert desk.db.not_posted_choice(run_id) == "open" and _topic_status(desk, topic) == "failed"
-    replay = desk.tap(f"rpok:{key}")                       # the other answer, replayed: nothing changes
+    replay = desk.tap(f"rpok:{key}:1")                       # the other answer, replayed: nothing changes
     assert "Nothing was changed" in _said(replay) and desk.db.not_posted_choice(run_id) == "open"
     asked = _said(desk.tap(f"retryreelask:{key}"))
     assert "(retry 2 of 2)" in asked                       # the unknown retry still counts
@@ -641,8 +641,8 @@ def test_r2_f1_a_retry_whose_process_died_is_answered_and_posted_settles_everyth
         assert desk.db.choose_not_posted(run_id, "retrying") is None      # claimed, then the process died
         assert not desk.db.retry_unanswered(run_id)                       # its lock held: still under way
     assert desk.db.retry_unanswered(run_id)                               # its lock free: it ended
-    desk.tap(f"rpok:{key}")
-    desk.tap(f"rpok:{key}")                                               # replayed: once
+    desk.tap(f"rpok:{key}:1")
+    desk.tap(f"rpok:{key}:1")                                               # replayed: once
     assert desk.db.not_posted_choice(run_id) == "posted" and _topic_status(desk, topic) == "published"
     t = next(x for x in desk.db.list_all_topics() if x["id"] == topic)
     assert t["times_published"] == 1 and desk.db.get_run(run_id)["status"] == "published"
@@ -780,7 +780,7 @@ def test_r3_r2_4_a_retry_is_under_way_while_another_process_holds_its_upload_loc
         item, actions = _item_actions(desk, run_id)
         assert actions == [f"chist:{key}"] and "under way" in item["body"]
         for verb in ("rpok", "rpno"):                                     # an answer tapped meanwhile: refused
-            said = _said(desk.tap(f"{verb}:{key}"))
+            said = _said(desk.tap(f"{verb}:{key}:1"))
             assert "Nothing was changed" in said and "under way" in said
         assert desk.db.not_posted_choice(run_id) == "retrying" and _topic_status(desk, topic) == "failed"
     finally:
@@ -813,3 +813,38 @@ def test_r3_r2_4_retry_reel_holds_the_upload_lock_through_its_upload(desk, monke
     with publication_lock(desk.db.db_path, run_id):                       # held by another handle: under way again
         assert not desk.db.retry_unanswered(run_id)
         assert "under way" in desk.co.retry_reel(run_id) and len(desk.co.publisher.calls) == 1
+
+
+def _cbs(calls):
+    out = []
+    for _, d in calls:
+        m = d.get("reply_markup")
+        rows = (json.loads(m) if isinstance(m, str) else m or {}).get("inline_keyboard", [])
+        out += [b.get("callback_data", "") for row in rows for b in row]
+    return out
+
+
+def test_r3_r2_2_an_older_retrys_answer_never_settles_a_later_retry(desk, monkeypatch):
+    """Retry 1 unknown, answered It didn't post; retry 2 unknown; retry 1's It posted button tapped again: refused with
+    retry 2's own answer on the screen, nothing published or uploaded; retry 2's own answer then settles it."""
+    run_id, topic, key, _ = _not_posted(desk, monkeypatch, outcome="unknown")
+    desk.tap(_yes_in(desk.tap(f"retryreelask:{key}"), "retryreel"))      # retry 1: unknown
+    _, actions = _item_actions(desk, run_id)
+    old_ok, old_no = actions[:2]
+    assert (old_ok, old_no) == (f"rpok:{key}:1", f"rpno:{key}:1") and all(len(a.encode()) <= 64 for a in actions)
+    desk.tap(old_no)                                                         # retry 1 did not post
+    desk.tap(_yes_in(desk.tap(f"retryreelask:{key}"), "retryreel"))      # retry 2: unknown too
+    assert desk.db.not_posted_choice(run_id) == "retrying" and len(desk.co.publisher.calls) == 2
+    for stale in (old_ok, f"rpok:{key}"):                                    # retry 1's button; a bare one
+        calls = desk.tap(stale)
+        said = _said(calls)
+        assert "Nothing was changed" in said and "retry 2" in said.lower()
+        assert f"rpok:{key}:2" in _cbs(calls) and old_ok not in _cbs(calls)
+        assert desk.db.not_posted_choice(run_id) == "retrying"
+        assert desk.db.get_run(run_id)["status"] == "failed" and _topic_status(desk, topic) == "failed"
+    assert len(desk.co.publisher.calls) == 2
+    _, actions = _item_actions(desk, run_id)
+    assert actions[:2] == [f"rpok:{key}:2", f"rpno:{key}:2"]
+    desk.tap(actions[0])
+    assert desk.db.not_posted_choice(run_id) == "posted" and _topic_status(desk, topic) == "published"
+    assert len(desk.co.publisher.calls) == 2

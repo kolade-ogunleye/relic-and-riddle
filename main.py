@@ -2608,7 +2608,8 @@ class PipelineCoordinator:
         tag = f"retry{retries + 1}-{'-'.join(platforms)}"
         envelope["request_id"] = f"{run_id}-{tag}"
         if choice is not None:   # QF-166 ruling: the retry claims the choice, so Back to queue is refused meanwhile
-            already = self.db.choose_not_posted(run_id, self.db.CHOICE_RETRYING)
+            already = self.db.choose_not_posted(run_id, self.db.CHOICE_RETRYING,   # which retry: its own answer (R2-2)
+                                                retry={"n": retries + 1, "platforms": platforms})
             if already:
                 from src.posting_view import choice_words
                 return "🔁 " + choice_words(self.db, run_id, already)

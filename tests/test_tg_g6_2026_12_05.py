@@ -24,7 +24,7 @@ def typed(db, monkeypatch):
     bot.start_operator_job = lambda title, work, **kw: replies.append(work())
     bot.notify = lambda text, *a, **kw: replies.append(text)
     bot.show_dashboard = lambda text=None, *a, **kw: replies.append(text) or True
-    bot._typed_panel = lambda: None
+    bot._typed_panel = lambda screen=None: None
     handlers = {"h": make_command_handler(db, lambda: None, lambda **kw: "started")}
 
     def send(text, handler=None):

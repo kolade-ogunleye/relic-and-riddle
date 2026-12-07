@@ -196,7 +196,7 @@ def test_issue_is_filed_on_the_run_in_the_replied_card(db, tmp_path, monkeypatch
     assert bot.review.view()["run"] == ("second" if select_second else "first")
     monkeypatch.setattr(config, "ISSUES_DIR", tmp_path / "issues")
     monkeypatch.setattr(free_llm, "ready", lambda: False)
-    monkeypatch.setattr(bot, "_typed_panel", lambda: None)
+    monkeypatch.setattr(bot, "_typed_panel", lambda screen=None: None)
     monkeypatch.setattr(bot, "start_operator_job", lambda title, work, **kw: work())
     handler = make_command_handler(db, lambda: None, lambda: "")
 

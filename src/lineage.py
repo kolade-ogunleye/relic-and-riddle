@@ -97,9 +97,17 @@ def record_derivation(output, original, operation, settings=None):
     digest, source = sha256_file(output), sha256_file(original)
     if not digest or not source:
         raise ValueError("Cannot record a derivation for missing files")
-    derivation_record(output).write_text(json.dumps({
-        "path": str(output), "sha256": digest, "operation": operation, "settings": settings or {},
-        "original": {"path": str(original), "sha256": source}}, indent=2), encoding="utf-8", newline="\n")
+    text = json.dumps({"path": str(output), "sha256": digest, "operation": operation, "settings": settings or {},
+                       "original": {"path": str(original), "sha256": source}}, indent=2)
+    target = derivation_record(output)
+    handle, temporary = tempfile.mkstemp(dir=target.parent, prefix=target.name + ".", suffix=".tmp")
+    try:   # whole or not at all: a torn record is never read (a temporary file, then os.replace)
+        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(text)
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
 
 
 def derived_original(path):

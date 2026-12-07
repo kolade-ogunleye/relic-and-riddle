@@ -83,9 +83,9 @@ def run(tmp_path, monkeypatch):
     def compose(scenes):
         vc.VideoComposer().compose_video(list(scenes), voice, bed, WORDS, total, master, durations=durations)
 
-    def ledger():   # as main.py calls it: the PLANNED pictures
-        return generate_provenance_ledger(run_dir, {"id": "rc-provenance"}, {}, master, voice, bed,
-                                          media_items=planned)
+    def ledger(payload=None, items=None):   # as main.py calls it: the PLANNED pictures
+        return generate_provenance_ledger(run_dir, {"id": "rc-provenance"}, payload or {}, master, voice, bed,
+                                          media_items=planned if items is None else items)
 
     def gate():
         report = release.write_release_report({"master_video_path": str(master),
@@ -175,3 +175,138 @@ def test_retime_for_beats_records_the_derivation(tmp_path, monkeypatch):
     origin = lineage.derived_original(got[0])
     assert origin is not None and origin["path"] == str(clip.resolve()) and origin["sha256"] == sha256_file(clip)
     assert origin["operation"] == "retimed_draw"
+
+
+# ---------------------------------------------------------------- round 2 (review of 841f7d75): M1, S1, S2, N1, N2
+BY_SA = {"license": "CC BY-SA 4.0", "title": "File:Lines.jpg", "artist": "A. Surveyor",
+         "source_url": "https://commons.wikimedia.org/wiki/File:Lines.jpg",
+         "license_url": "https://creativecommons.org/licenses/by-sa/4.0/", "attribution_required": True}
+
+
+def _redeclare(path: Path, media: list[Path], builder: str = "timeline", credits: list | None = None) -> None:
+    """The graphic's lineage declaration as make_all writes it for a builder drawing `media` (its bytes unchanged)."""
+    lineage.record_graphic(path, Path(graphics.__file__), {"builder": builder}, media, credits or [])
+
+
+def test_a_retimed_file_naming_a_different_photo_is_refused(run):
+    """M1: the faster draw says it was made from another photo than its original: no rights carry over."""
+    photo, original = run["planned"]
+    faster = run["rendered"][1]
+    other = _photo(run["dir"] / "other.jpg", "sky")
+    _redeclare(original, [photo])
+    _redeclare(faster, [other])
+    lineage.record_derivation(faster, original, "retimed_draw", {"speed": 2.0})
+    data = json.loads(run["ledger"]().read_text(encoding="utf-8"))
+    assert any(faster.name in i and "other media sources" in i for i in data["issues"])
+    asset = next(a for a in data["assets"] if a["path"] == str(faster.resolve()))
+    assert asset["rights_status"] == "unverified" and "derived_from" not in asset
+    assert data["status"] == "failed" and run["gate"]()["provenance"]["status"] == "fail"
+
+
+def test_the_map_named_as_original_of_a_by_sa_drawing_is_refused(run):
+    """M1: a faster draw embedding a CC BY-SA photo recorded as drawn from the public-domain map is not the map."""
+    photo, timeline = run["planned"]
+    faster = run["rendered"][1]
+    geo = run["dir"] / "relief.tif"
+    geo.write_bytes(b"public domain relief")
+    pd = [{"path": str(geo.resolve()), "license": "Public domain", "source_url": "https://www.naturalearthdata.com/",
+           "license_url": "https://www.naturalearthdata.com/about/terms-of-use/", "attribution_required": False}]
+    the_map = _clip(run["dir"] / "graphics" / "graphic_map.mp4", "teal")
+    _redeclare(the_map, [geo], "map", pd)
+    _redeclare(faster, [photo])
+    lineage.record_derivation(faster, the_map, "retimed_draw", {"speed": 2.0})
+    payload = {"beat_image_credits": [{**BY_SA, "file": str(photo.resolve())}]}
+    data = json.loads(run["ledger"](payload, [photo, the_map]).read_text(encoding="utf-8"))
+    asset = next(a for a in data["assets"] if a["path"] == str(faster.resolve()))
+    assert asset["rights_status"] == "unverified" and asset["title"] != "graphic_map"
+    assert asset.get("license") != "Public domain" and "derived_from" not in asset
+    assert any(faster.name in i and "graphic_map.mp4" in i for i in data["issues"])
+    assert run["gate"]()["provenance"]["status"] == "fail"
+
+
+def test_carried_rights_keep_the_stricter_attribution(run):
+    """M1: where the declarations match, the original's rights carry over and the stricter attribution holds."""
+    photo, original = run["planned"]
+    faster = run["rendered"][1]
+    _redeclare(original, [photo])
+    _redeclare(faster, [photo])
+    lineage.record_derivation(faster, original, "retimed_draw", {"speed": 2.0})
+    cc0 = {**BY_SA, "license": "CC0 1.0", "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+           "attribution_required": False, "file": str(photo.resolve())}
+    own = {**BY_SA, "file": str(faster.resolve())}   # a credit asking attribution for the faster draw itself
+    data = json.loads(run["ledger"]({"beat_image_credits": [cc0], "asset_credits": [own]}).read_text(encoding="utf-8"))
+    assert data["issues"] == []
+    asset = next(a for a in data["assets"] if a["path"] == str(faster.resolve()))
+    bound = {d["path"]: d["sha256"] for d in data["derived_sources"]}
+    assert bound[str(original.resolve())] == sha256_file(original)
+    assert asset["derived_from"]["file"] == original.name
+    assert asset["license"] == "CC0 1.0"            # the original's rights carry over
+    assert asset["attribution_required"] is True     # and the stricter attribution holds
+
+
+def test_a_derived_file_outside_the_run_folder_is_refused(run, tmp_path):
+    """S1: a file the composition names outside the run folder is never accepted as a derivative of this run's."""
+    original = run["planned"][1]
+    outside = _timeline_graphic(tmp_path / "elsewhere" / "graphic_timeline.x2.00.mp4", "darkgreen")
+    lineage.record_derivation(outside, original, "retimed_draw", {"speed": 2.0})
+    run["compose"]([run["planned"][0], outside])
+    data = json.loads(run["ledger"]().read_text(encoding="utf-8"))
+    assert any("outside the run folder" in i for i in data["issues"])
+    assert str(outside.resolve()) not in {a["path"] for a in data["assets"]}
+    assert run["gate"]()["composition_inputs"]["status"] == "fail"
+
+
+def test_a_record_inside_reaching_out_through_dotdot_is_refused(run):
+    """S1: a path that names the run folder but leaves it through ".." resolves outside it and is refused."""
+    from src.credits import _outside_run
+    away = _clip(run["dir"].parent / "away" / "graphic_x.mp4", "black")
+    lineage.record_derivation(away, run["planned"][1], "retimed_draw", {"speed": 2.0})   # a record beside it
+    sneaky = run["dir"] / ".." / "away" / "graphic_x.mp4"
+    assert sneaky.is_file() and lineage.derivation_record(sneaky).is_file()
+    assert _outside_run(sneaky, run["dir"])
+    assert not _outside_run(run["rendered"][1], run["dir"])
+
+
+def test_only_retimed_draws_are_accepted(run):
+    """S2: a derivation of another kind is an issue until the ledger is taught it deliberately."""
+    faster, original = run["rendered"][1], run["planned"][1]
+    lineage.record_derivation(faster, original, "cropped_still", {})
+    data = json.loads(run["ledger"]().read_text(encoding="utf-8"))
+    assert any("cropped_still" in i and "does not accept" in i for i in data["issues"])
+    assert run["gate"]()["composition_inputs"]["status"] == "fail"
+
+
+def test_the_derivation_record_is_written_whole_or_not_at_all(tmp_path, monkeypatch):
+    """N1: written to a temporary file and moved into place; a failed write leaves the last record as it was."""
+    import os
+    a, b = _clip(tmp_path / "a.mp4", "black"), _clip(tmp_path / "b.mp4", "white")
+    lineage.record_derivation(b, a, "retimed_draw", {"speed": 2.0})
+    before = lineage.derivation_record(b).read_bytes()
+    assert b"\r" not in before and json.loads(before)["original"]["sha256"] == sha256_file(a)
+
+    def refuse(src, dst):
+        raise OSError("disk full")
+    monkeypatch.setattr(lineage.os, "replace", refuse)
+    with pytest.raises(OSError):
+        lineage.record_derivation(b, a, "retimed_draw", {"speed": 3.0})
+    assert lineage.derivation_record(b).read_bytes() == before
+    assert not list(tmp_path.glob("*.tmp"))
+    assert os.path.isfile(lineage.derivation_record(b))
+
+
+def test_ai_label_knows_a_retimed_graphic_by_its_derivation_record(run):
+    """N2: a retimed clip whose file is gone is our own graphic by its derivation record, never by its name."""
+    from src import ai_label
+    run["ledger"]()
+    manifest = run["master"].with_suffix(".composition.json")
+    faster = run["rendered"][1]
+    recorded = json.loads(manifest.read_text(encoding="utf-8"))["scenes"][str(faster.resolve())]
+    faster.unlink()
+    ledger = ai_label._ledger(run["dir"], manifest)
+    verdict, why = ai_label._ledger_scene(run["dir"], str(faster.resolve()), recorded, ledger)
+    assert verdict == "real", why
+    # by its name alone (no derivation in the ledger's entry), it is not traced
+    for entry in ledger["data"]["assets"]:
+        entry.pop("derived_from", None)
+    verdict, why = ai_label._ledger_scene(run["dir"], str(faster.resolve()), recorded, ledger)
+    assert verdict == "unknown" and "does not show what made" in why

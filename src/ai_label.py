@@ -473,6 +473,43 @@ def _here(run: Path, ledger: dict[str, Any], recorded: Any) -> Path | None:
     return local if local.is_file() else None
 
 
+RETIMED = "retimed"   # src/graphics.py: a graphic drawn again faster is written to graphics/retimed/graphic_*
+
+
+def _retimed_graphic(run: Path, scene: Any, entry: dict[str, Any], ledger: dict[str, Any]) -> bool:
+    """Whether a scene at graphics/retimed/graphic_* is our own graphic drawn again faster, by its derivation record
+    (RC provenance round 2, N2), never by its name: the ledger's entry records it as a "retimed_draw" of one of this
+    run's graphics/graphic_* clips, and binds both that original and the derivation record by sha256 among its
+    sources; the record, when it is still here, has those bytes and names that original with that checksum."""
+    from .credits import sha256_file
+    parts = [p.lower() for p in _parts(scene)]
+    if not (len(parts) > 3 and parts[-4] == run.name.lower() and parts[-3:-1] == [OWN_GRAPHIC[0], RETIMED]
+            and parts[-1].startswith(OWN_GRAPHIC[1])):
+        return False
+    origin = entry.get("derived_from")
+    if not isinstance(origin, dict) or origin.get("operation") != "retimed_draw" or not origin.get("sha256"):
+        return False
+    original = [p.lower() for p in _parts(origin.get("path"))]
+    if not (len(original) > 2 and original[-3] == run.name.lower() and original[-2] == OWN_GRAPHIC[0]
+            and original[-1].startswith(OWN_GRAPHIC[1])):
+        return False
+    sums = {_key(d.get("path")): str(d.get("sha256") or "")
+            for d in ledger["data"].get("derived_sources") or [] if isinstance(d, dict)}
+    record_key = _key(str(scene) + ".derivation.json")
+    if sums.get(_key(origin["path"])) != origin["sha256"] or not sums.get(record_key):
+        return False
+    record = _here(run, ledger, str(scene) + ".derivation.json")
+    if record is None:
+        return True   # gone with its clip: the ledger's binding stands
+    try:
+        data = json.loads(record.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return (sha256_file(record) == sums[record_key] and isinstance(data, dict)
+            and (data.get("original") or {}).get("sha256") == origin["sha256"]
+            and _key(Path(str((data.get("original") or {}).get("path") or "")).name) == _key(original[-1]))
+
+
 def _ledger_scene(run: Path, scene: Any, recorded: str, ledger: dict[str, Any]) -> tuple[str, str]:
     """("ai" | "real" | "unknown", why) for one scene of the video whose file or record is gone, from the ledger
     (QF-65d). AI when the scene is an AI motion clip (src/motion.py writes them to motion/ as motion_NN, made from a
@@ -525,6 +562,7 @@ def _ledger_scene(run: Path, scene: Any, recorded: str, ledger: dict[str, Any]) 
     in_run = len(parts) > 2 and parts[-3] == run.name.lower()
     photo_clip = in_run and parts[-2] == PHOTO_CLIP[0] and parts[-1].startswith(PHOTO_CLIP[1])
     graphic = in_run and parts[-2] == OWN_GRAPHIC[0] and parts[-1].startswith(OWN_GRAPHIC[1])
+    graphic = graphic or _retimed_graphic(run, scene, entry, ledger)
     if not (photo_clip or graphic):
         return "unknown", f"it does not show what made {name}"
     if photo_clip and not pictures:

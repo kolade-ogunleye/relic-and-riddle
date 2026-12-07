@@ -4751,7 +4751,7 @@ class PipelineCoordinator:
         with self._photo_claim(post) as claimed:
             if not claimed:
                 return "cancelled"
-            res = fb_text_post.publish(self.db, self.publisher, post, dry_run=dry_run)
+            res = fb_text_post.publish_post(self.db, self.publisher, post, dry_run=dry_run)
             result = {k: v for k, v in res.items() if k != "envelope"}
             _write_booking(self.db, post["id"], res["status"], expect=PHOTO_POSTING,
                            detail=dict(post.get("detail") or {}, result=result, posted_at=now.isoformat()))

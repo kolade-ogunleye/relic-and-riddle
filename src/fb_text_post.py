@@ -27,7 +27,7 @@ no share, follow or comment asks on Facebook).
                ⏭ Skip sets it aside (↩️ Undo skip brings it back while its slot is ahead)
   booking      the draft is a scheduled_posts row (kind "fb_text", status "draft"); approval moves it to "pending"
                at its slot, recorded in the content ledger as booked; main._post_one_due posts it at its slot
-  publish      MetaPublisher.publish_text: Upload-Post upload_text to the Facebook Page, idempotency key per post
+  publish_post MetaPublisher.publish_text: Upload-Post upload_text to the Facebook Page, idempotency key per post
                and revision; a dry-run daemon records the envelope it would send (channel "upload-post:fb_text",
                "simulated") and sends nothing
 
@@ -670,7 +670,8 @@ def copy_problems(body: str, trace: list[dict[str, Any]] | None, sel: Selection,
     if not fmt.min_words <= n <= fmt.max_words:
         problems.append(f"{n} words; {fmt.code} \"{fmt.name}\" runs {fmt.min_words}-{fmt.max_words}")
     first = body.strip().split("\n", 1)[0]
-    first_sentence = (_SENTENCE.match(first) or re.match(".*", first)).group(0).strip()
+    lead = _SENTENCE.match(first)
+    first_sentence = (lead.group(0) if lead else first).strip()
     if len(first_sentence) > FIRST_LINE_MAX:
         problems.append(f"the first line is {len(first_sentence)} characters; at most {FIRST_LINE_MAX} sit above "
                         "the fold")
@@ -1101,10 +1102,10 @@ def handle(db: Any, command: str, args: str, dry_run: bool | None = None) -> tup
         return text, rows + _back(db, post)
     if command == "fbtask":
         token = consent(db, post)
-        if not token:
+        slot = slot_for(db, post)
+        if not token or slot is None:
             text, rows = card(db, post, note="⚠️ It cannot be booked: no free text post slot is ahead. Tap ⏭ Skip.")
             return text, rows + _back(db, post)
-        slot = slot_for(db, post)
         mode = (" This daemon is in dry-run mode: at its slot the request is recorded, not sent."
                 if dry_run else "")
         return (f"📝 <b>Post this on Facebook?</b>\n\n{html.escape(db.run_label(post['run_id']))}\n\n"
@@ -1114,8 +1115,9 @@ def handle(db: Any, command: str, args: str, dry_run: bool | None = None) -> tup
                  [HOME]])
     if command == "fbtgo":
         stale, held = consume(db, pid, rest)
-        if stale:
-            text, rows = card(db, post, note=f"📝 Not booked. {html.escape(stale)} Tap ✅ Approve & post to confirm "
+        if stale or held is None:
+            why = stale or "This confirmation is no longer valid."
+            text, rows = card(db, post, note=f"📝 Not booked. {html.escape(why)} Tap ✅ Approve & post to confirm "
                                              "it as it is now.")
             return text, rows + _back(db, post)
         detail = dict(post["detail"], approved_at=datetime.now(UTC).isoformat(), approved_rev=held["rev"])
@@ -1128,9 +1130,7 @@ def handle(db: Any, command: str, args: str, dry_run: bool | None = None) -> tup
         from .content_ledger import record_booked
         record_booked(db, ledger_plan(_selection(detail), detail["text"], f"fbtext:{pid}"), pid)
         notifications.close_key(db, item_key(pid))
-        fresh = get(db, pid)
-        text, rows = card(db, fresh, note="✅ <b>Approved · booked</b>")
-        return text, rows + _back(db, fresh)
+        return _card_now(db, pid, "✅ <b>Approved · booked</b>")
     if command == "fbtskip":
         detail = dict(post["detail"], skipped_by="operator", reason="you skipped it")
         if not db.update_scheduled_post(pid, SKIPPED, detail=detail, expect=DRAFT):
@@ -1138,9 +1138,7 @@ def handle(db: Any, command: str, args: str, dry_run: bool | None = None) -> tup
             text, rows = card(db, fresh, note="Nothing changed: it was decided meanwhile.")
             return text, rows + _back(db, fresh)
         notifications.close_key(db, item_key(pid))
-        fresh = get(db, pid)
-        text, rows = card(db, fresh, note="⏭ Skipped. Nothing will post in its slot.")
-        return text, rows + _back(db, fresh)
+        return _card_now(db, pid, "⏭ Skipped. Nothing will post in its slot.")
     if command == "fbtundo":
         if post["status"] != SKIPPED or post["detail"].get("skipped_by") != "operator" or not slot_for(db, post):
             text, rows = card(db, post, note="Nothing changed: only a text post you skipped, with a slot still "
@@ -1152,6 +1150,8 @@ def handle(db: Any, command: str, args: str, dry_run: bool | None = None) -> tup
             text, rows = card(db, fresh, note="Nothing changed: it was decided meanwhile.")
             return text, rows + _back(db, fresh)
         fresh = get(db, pid)
+        if fresh is None:
+            return "📝 That text post no longer exists.", _back(db, None)
         reopen_item(db, fresh)
         text, rows = card(db, fresh, note="↩️ Back for your review.")
         return text, rows + _back(db, fresh)
@@ -1171,6 +1171,15 @@ def handle(db: Any, command: str, args: str, dry_run: bool | None = None) -> tup
     return "📝 Unknown text post action.", _back(db, post)
 
 
+def _card_now(db: Any, post_id: int | str, note: str) -> tuple[str, list]:
+    """The post's card as it now stands after an action, with `note`; a row removed meanwhile says so."""
+    fresh = get(db, post_id)
+    if fresh is None:
+        return "📝 That text post no longer exists.", _back(db, None)
+    text, rows = card(db, fresh, note=note)
+    return text, rows + _back(db, fresh)
+
+
 def reconcile(db: Any, post: dict[str, Any], posted: bool) -> tuple[str, list]:
     """The operator's answer for a text post whose upload never answered (review C4): it posted (published, its facts
     and caption held for good) or it did not (failed, its facts free again). Once only: a second tap changes nothing."""
@@ -1188,10 +1197,8 @@ def reconcile(db: Any, post: dict[str, Any], posted: bool) -> tuple[str, list]:
         record(db, ledger_plan(_selection(detail), detail["text"], f"fbtext:{post['id']}"), "published")
     from . import notifications
     notifications.close_key(db, f"post-failed:{post['id']}")
-    fresh = get(db, post["id"])
-    text, rows = card(db, fresh, note="✅ Recorded as posted." if posted else "Recorded as not posted; its facts "
-                                                                            "are free for another post.")
-    return text, rows + _back(db, fresh)
+    return _card_now(db, post["id"], "✅ Recorded as posted." if posted else "Recorded as not posted; its facts "
+                                                                          "are free for another post.")
 
 
 def open_edit(db: Any, reply: dict[str, Any] | None = None) -> str | None:
@@ -1240,9 +1247,7 @@ def set_text(db: Any, post: dict[str, Any], rev: str, new_body: str) -> tuple[st
         fresh = get(db, post["id"]) or post
         text, rows = card(db, fresh, note="Nothing changed: it was decided meanwhile.")
         return text, rows + _back(db, fresh)
-    fresh = get(db, post["id"])
-    out, rows = card(db, fresh, note="✏️ Your text is in, checked. Tap ✅ Approve & post to book it.")
-    return out, rows + _back(db, fresh)
+    return _card_now(db, post["id"], "✏️ Your text is in, checked. Tap ✅ Approve & post to book it.")
 
 
 # ------------------------------------------------------------------ posting
@@ -1252,7 +1257,7 @@ def idempotency_key(post: dict[str, Any]) -> str:
     return f"fbtext-{post['id']}-r{d.get('revision') or 1}-{text_sha(d.get('text') or '')[:8]}"
 
 
-def publish(db: Any, publisher: Any, post: dict[str, Any], dry_run: bool) -> dict[str, Any]:
+def publish_post(db: Any, publisher: Any, post: dict[str, Any], dry_run: bool) -> dict[str, Any]:
     """Posts a booked text post (its slot has come) through `publisher` (MetaPublisher.publish_text) and records the
     receipt and, once published, the content ledger. Returns the publisher's result."""
     d = post["detail"]

@@ -4762,16 +4762,14 @@ class PipelineCoordinator:
 
     def _book_tiktok_checked(self, run: dict[str, Any], reel_slot: datetime) -> list[str]:
         run_id = run["run_id"]
-        for p in self.db.list_scheduled_posts(("pending", "waiting", "blocked", PHOTO_POSTING, "published", "unknown",
-                                               "cancelled"), run_id=run_id):
-            if p["kind"] != "tiktok":
-                continue
-            if p["status"] != "cancelled":
-                return []   # booked, posting, posted, or unknown (never sent twice)
-            if (p.get("detail") or {}).get("reason") == "cancelled by the operator":
-                # withdrawn by you alone (QF-152 review S1): said, never dropped in silence. One cancelled with its
-                # Reel (CANCELLED_WITH_REEL) is booked again, as the review card approved it (cand14 review S1)
-                return ["🎵 TikTok: not booked (you cancelled it)"]
+        from src.posting_view import tiktok_standing   # the one rule; the confirmations read it too (cand14 S2)
+        standing = tiktok_standing(self.db, run_id)
+        if standing == "live":
+            return []   # booked, posting, posted, or unknown (never sent twice)
+        if standing == "cancelled":
+            # withdrawn by you alone (QF-152 review S1): said, never dropped in silence. One cancelled with its
+            # Reel (CANCELLED_WITH_REEL) is booked again, as the review card approved it (cand14 review S1)
+            return ["🎵 TikTok: not booked (you cancelled it)"]
         from src import content_ledger, publishable
         from src.publisher import tiktok_fields
         if publishable.is_documentary(run.get("script_payload") or {}):

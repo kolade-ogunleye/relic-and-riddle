@@ -5,13 +5,13 @@ import json
 from datetime import UTC, timedelta
 from types import SimpleNamespace
 
-
-from src import control, posting_view
-from tests.test_qf152_tiktok import RUN, SLOT, _booked_tiktok
+from src import config, control, posting_view, publishable
 from tests import test_qf152_tiktok as qf152
+from tests import test_tg_g2_posting_consent as g2
+from tests.test_qf152_tiktok import RUN, SLOT, _booked_tiktok
 from tests.test_ui01b_dashboard_in_place import make_bot
 
-review, tiktok_on = qf152.review, qf152.tiktok_on   # QF-152's fixtures, used by name below
+review, tiktok_on, desk = qf152.review, qf152.tiktok_on, g2.desk   # their fixtures, used by name below
 _IDS = iter(range(1, 100_000))
 
 
@@ -92,3 +92,81 @@ def test_s1_a_tiktok_you_cancelled_alone_stays_cancelled_and_the_receipt_says_so
     assert _tiktoks(db, "cancelled")[0]["detail"] == {"reason": "cancelled by the operator"}
     lines = c._book_followers(RUN, run_dir, SLOT + timedelta(days=1))
     assert "🎵 TikTok: not booked (you cancelled it)" in lines and not _tiktoks(db, "pending")
+
+
+# ------------------------------------------------------------------ S2: G2's confirmations name the TikTok they book
+def _tiktok_run(desk, monkeypatch, tiktok=True, status="publish_unknown"):
+    """An unknown Reel upload (G2's fixture) whose run would book a TikTok with its followers; only the vendor, the
+    release checks and the card's TikTok text are stubbed: _book_followers and _book_tiktok run for real."""
+    from src import publisher as pub
+    import main
+    monkeypatch.setattr(main, "POST_SCHEDULING", True)
+    monkeypatch.setattr(config, "POST_SCHEDULING", True, raising=False)
+    monkeypatch.setattr(config, "TIKTOK_POSTS", tiktok)
+    monkeypatch.setattr(config, "TIKTOK_PRIVACY_LEVEL", "SELF_ONLY")
+    monkeypatch.setattr(config, "TIKTOK_OFFSET_MINUTES", 120)
+    monkeypatch.setattr(config, "YOUTUBE_SHORTS", False, raising=False)
+    monkeypatch.setattr(pub.UploadPostPublisher, "configured", lambda self: True)
+    monkeypatch.setattr(pub.InstagramGraphPublisher, "configured", lambda self: False)
+    monkeypatch.setattr(pub.FacebookPageReelsPublisher, "configured", lambda self: False)
+    monkeypatch.setattr(desk.co, "_require_release", lambda *a, **k: None)
+    monkeypatch.setattr(desk.co, "_facebook_finishing", lambda run_id: None)
+    monkeypatch.setattr(desk.co, "_ledger_platforms", lambda: ["facebook", "instagram"], raising=False)
+    monkeypatch.setattr(publishable, "tiktok_caption", lambda db, run_id, meta: "ok")
+    monkeypatch.setattr(publishable, "tiktok_card_privacy", lambda db, run_id: "SELF_ONLY")
+    run_id, topic, reel, story = g2._unknown_upload(desk)
+    desk.db.update_run(run_id, status, script_payload={
+        "title": "T", "topic_id": topic, "hashtags": ["#Place"],
+        "caption": "A long enough caption line about the place here.\n\nWould you go there one day?\n#Place"})
+    if status == "published":   # the Reel posted after all (a retry): its booking says so
+        desk.db.update_scheduled_post(reel, "published", detail={"posted_at": "2026-12-05T18:01:00+00:00"})
+    tik = desk.db.add_scheduled_post(run_id, "tiktok", "2026-12-05T20:00:00+00:00", [])
+    desk.db.update_scheduled_post(tik, "cancelled", detail={"reason": "the Reel did not post"})
+    return run_id, desk.db.run_key(run_id)
+
+
+def _pending_tiktoks(db, run_id):
+    return [p for p in db.list_scheduled_posts(("pending",), run_id=run_id) if p["kind"] == "tiktok"]
+
+
+def test_s2_retry_reel_names_the_tiktok_yes_books_and_tiktok_posts_is_bound(desk, monkeypatch):
+    run_id, key = _tiktok_run(desk, monkeypatch)
+    desk.tap(f"pubno:{key}")
+    asked = desk.tap(f"retryreelask:{key}")
+    assert "its Stories, carousel and TikTok are booked again after it" in g2._said(asked)
+    yes = g2._yes_in(asked, "retryreel")
+    monkeypatch.setattr(config, "TIKTOK_POSTS", False)                   # changed between the question and Yes
+    again = desk.tap(yes)
+    assert desk.co.publisher.calls == [] and "Nothing was done" in g2._said(again)
+    assert "its Stories and carousel are booked again" in g2._said(again)   # the fresh question, as it is now
+    monkeypatch.setattr(config, "TIKTOK_POSTS", True)
+    asked = desk.tap(f"retryreelask:{key}")
+    done = desk.tap(g2._yes_in(asked, "retryreel"))
+    assert desk.co.publisher.calls == [("reel", ["facebook", "instagram"], False)]
+    assert "🎵 TikTok: " in g2._said(done) and len(_pending_tiktoks(desk.db, run_id)) == 1
+
+
+def test_s2_retry_reel_without_tiktok_posts_names_no_tiktok_and_books_none(desk, monkeypatch):
+    run_id, key = _tiktok_run(desk, monkeypatch, tiktok=False)
+    desk.tap(f"pubno:{key}")
+    asked = desk.tap(f"retryreelask:{key}")
+    assert "TikTok" not in g2._said(asked)
+    desk.tap(g2._yes_in(asked, "retryreel"))
+    assert not _pending_tiktoks(desk.db, run_id)
+
+
+def test_s2_book_again_names_the_tiktok_and_its_time_and_the_episode_line_too(desk, monkeypatch):
+    run_id, key = _tiktok_run(desk, monkeypatch, status="published")
+    text, _ = posting_view.posting_episode(desk.db, run_id)
+    assert "Stories, carousel and TikTok: " in text
+    asked = desk.tap(f"rebookask:{key}")
+    said = g2._said(asked)
+    assert "Book Stories, carousel and TikTok again?" in said and "its TikTok for " in said
+    desk.tap(g2._yes_in(asked, "rebook"))
+    assert len(_pending_tiktoks(desk.db, run_id)) == 1
+    # a TikTok you cancelled alone is never named, nor booked
+    tik = _pending_tiktoks(desk.db, run_id)[0]
+    desk.db.update_scheduled_post(tik["id"], "cancelled", detail={"reason": "cancelled by the operator"})
+    for p in desk.db.list_scheduled_posts(("pending", "waiting"), run_id=run_id):
+        desk.db.update_scheduled_post(p["id"], "cancelled", detail={"reason": "the Reel did not post"})
+    assert "TikTok" not in g2._said(desk.tap(f"rebookask:{key}"))

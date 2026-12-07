@@ -660,7 +660,7 @@ def posting_episode(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             if not spaced and not any(x["status"] in FOLLOWER_LIVE for x in followers):
                 # the Reel posted after all (a retry), its Stories and carousel cancelled with the failed slot; one
                 # whose expiry recorded why (UI-01g round 3), or cancelled for another reason, says so on its line
-                lines.append("  Stories and carousel: " + (
+                lines.append(f"  {_followers_words(db, run_id)}: " + (
                     "not booked" if not followers else "cancelled with the failed slot" if all(
                         x["status"] == "cancelled" and (x.get("detail") or {}).get("reason") == "the Reel did not post"
                         for x in followers) else "not posted (see below)"))
@@ -924,7 +924,38 @@ def action_binding(db, verb: str, ref: str) -> dict[str, Any] | None:
     return {"verb": verb, "status": run.get("status"), "receipts": pubs, "bookings": posts,
             "choice": db.not_posted_choice(run_id) if hasattr(db, "not_posted_choice") else None,
             # what follows it and where it goes, as its question names them (review F4)
-            "short": _short_follows(db, run_id), "followers": bool(config.POST_SCHEDULING), "targets": reel_targets()}
+            "short": _short_follows(db, run_id), "followers": bool(config.POST_SCHEDULING), "targets": reel_targets(),
+            "tiktok": tiktok_follows(db, run_id)}   # TIKTOK_POSTS, like the Short (cand14 review S2)
+
+
+TIKTOK_STANDS = ("pending", "waiting", "blocked", "posting", "published", "unknown")
+
+
+def tiktok_standing(db, run_id: str) -> str | None:
+    """Why the run's TikTok is not booked (again) by its followers' booking (main._book_tiktok_checked, the one
+    rule): "live" while one is booked, posting, posted or of unknown outcome (never sent twice); "cancelled" when you
+    cancelled it alone (that stays; one cancelled with its Reel or its failed slot is booked again); else None."""
+    tiktoks = [p for p in db.list_scheduled_posts(TIKTOK_STANDS + ("cancelled",), run_id=run_id)
+               if p["kind"] == "tiktok"]
+    if any(p["status"] != "cancelled" for p in tiktoks):
+        return "live"
+    if any((p.get("detail") or {}).get("reason") == "cancelled by the operator" for p in tiktoks):
+        return "cancelled"
+    return None
+
+
+def _followers_words(db, run_id: str) -> str:
+    """What booking the run's followers books, in words: "Stories and carousel", or with its TikTok."""
+    return "Stories, carousel and TikTok" if tiktok_follows(db, run_id) else "Stories and carousel"
+
+
+def tiktok_follows(db, run_id: str) -> bool:
+    """Whether booking the run's followers books a TikTok too: TIKTOK_POSTS on, a rendered Reel that is not a
+    documentary, and no TikTok standing (tiktok_standing). Its confirmations name it (cand14 review S2)."""
+    from . import config
+    run = db.get_run(run_id) or {}
+    return bool(getattr(config, "TIKTOK_POSTS", False) and run.get("master_video_path") and not _is_documentary(run)
+                and tiktok_standing(db, run_id) is None)
 
 
 def _short_follows(db, run_id: str) -> bool:
@@ -961,7 +992,8 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
             then.append("then its YouTube Short")
         if config.POST_SCHEDULING and not any(p["kind"] in ("story", "carousel") for p in db.list_scheduled_posts(
                 ("pending", "waiting", "published", "posting"), run_id=run_id)):
-            then.append("its Stories and carousel are booked again after it")
+            # main._retry_reel_locked books them with _book_followers, the TikTok included (cand14 review S2)
+            then.append(f"its {_followers_words(db, run_id)} are booked again after it")
         names = " and ".join(PLATFORM_WORDS.get(p, p) for p in platforms)
         if choice == db.CHOICE_OPEN:   # after "It didn't post": the approved video, and the queue it closes
             return ("Retry Reel", f"The approved Reel is sent again now to {names} (retry {retries + 1} of 2), after "
@@ -984,7 +1016,13 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
         run = db.get_run(run_id) or {}
         if run.get("status") != "published":
             return "Book again", "", "The Reel must be posted first; its Stories and carousel follow it."
-        when = post_schedule.fmt(post_schedule.story_time(datetime.now(UTC)))
+        now = datetime.now(UTC)
+        when = post_schedule.fmt(post_schedule.story_time(now))
+        if tiktok_follows(db, run_id):   # main.rebook_followers -> _book_followers books it too (cand14 review S2)
+            return ("Book Stories, carousel and TikTok again",
+                    f"Its Stories are booked for {when}, its TikTok for "
+                    f"{post_schedule.fmt(post_schedule.tiktok_time(now))} and its carousel for its next carousel slot "
+                    "(Posting shows it once booked). Each posts when due.", None)
         return ("Book Stories and carousel again", f"Its Stories are booked for {when} and its carousel for its next "
                 "carousel slot (Posting shows it once booked). Each posts when due.", None)
     post = _booking(db, ref)

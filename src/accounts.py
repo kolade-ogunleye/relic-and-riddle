@@ -46,6 +46,7 @@ SHAPE_ERRORS = (AttributeError, TypeError, KeyError)   # an answer of another sh
 _sleep = time.sleep
 EVENT_KEY = "accounts"     # the nightly check's own Needs-you item (main._improvement_cycle): closed by a clean check
 _in_flight = threading.Lock()
+FORCED_WAIT_SECONDS = 300  # R2-N4: a forced check waits this long at most for an automatic one, then checks anyway
 
 
 def _transient(exc: BaseException) -> bool:
@@ -170,11 +171,12 @@ FINDINGS = {"upload_post": ("connected", "reauth", "facebook_pages", "facebook_p
 
 def _carried(name: str, answer: dict[str, Any], prior: dict[str, Any]) -> dict[str, Any]:
     """D2: a service's temporary error keeps what its last reading found (an open re-auth, a rejected token): a
-    timeout is not the event that answers a finding. Only a reading of the service itself replaces it."""
+    timeout is not the event that answers a finding. Only a reading of the service itself replaces it: a partial
+    read (the profile read, its Pages request timed out) keeps only the findings it lacks (R2-N1)."""
     if not answer.get("transient"):
         return answer
     before = prior.get(name) or {}
-    kept = {k: before[k] for k in FINDINGS[name] if k in before}
+    kept = {k: before[k] for k in FINDINGS[name] if k in before and answer.get(k) is None}
     if name == "meta" and kept.get("valid") is not False:
         kept.pop("valid", None)   # only a rejected token is a finding to keep; "valid" stays unknown otherwise
     return {**answer, **kept}
@@ -208,9 +210,17 @@ def check(db, force: bool = False) -> Dict[str, Any]:
 
 def forced_check(db) -> dict[str, Any]:
     """A forced check (the start's, the 04:00 one), one at a time with the automatic re-check (N3): the two never
-    read the same prior result at once, so a temporary error's count is never lost."""
-    with _in_flight:
+    read the same prior result at once, so a temporary error's count is never lost. It waits FORCED_WAIT_SECONDS at
+    most (R2-N4: a server trickling bytes stretches a check past its 30 s read timeouts), then checks anyway. The
+    operator's "Check again" tap calls check() directly: a tap never waits for the guard."""
+    held = _in_flight.acquire(timeout=FORCED_WAIT_SECONDS)
+    if not held:
+        log.warning("The account check waited %d s for the automatic one; checking anyway.", FORCED_WAIT_SECONDS)
+    try:
         return check(db, force=True)
+    finally:
+        if held:
+            _in_flight.release()
 
 
 def _claim(db, now: float) -> bool:

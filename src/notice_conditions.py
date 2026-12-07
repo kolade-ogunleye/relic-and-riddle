@@ -485,7 +485,7 @@ def resolve_events(db) -> int:
                 continue   # a booking's missed slot (missed:<post id>): closed by the poster once it settles
             run = db.get_run(ref)
             done = not run or not any(p.get("kind") == "reel" for p in db.list_scheduled_posts(
-                ("pending", "waiting"), run_id=ref))
+                db.OPEN_BOOKING_STATUSES, run_id=ref))   # R2-N3: a blocked booking is open too
         else:   # unlicensed: the block holds the run at "approved"; posted, simulated or rejected since
             run = db.get_run(ref)
             done = bool(run) and run.get("status") != "approved"

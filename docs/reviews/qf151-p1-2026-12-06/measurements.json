@@ -26,6 +26,7 @@
   "fitting_photos": 16,
   "credit": [],
   "credit_place": "none",
+  "credit_trials": [],
   "license": "Public domain",
   "share_alike": false,
   "elements": [
@@ -65,7 +66,7 @@
    "facebook_hold": false,
    "reasons": []
   },
-  "render_seconds": 19.8
+  "render_seconds": 15.4
  },
  {
   "topic": "unfinished_obelisk_aswan",
@@ -89,6 +90,12 @@
    "Photo: “Unfinished Obelisk - Aswan - Egypt (4058821616)” by David Berkowitz from New York, NY, USA · commons.wikimedia.org/wiki/File:Unfinished_Obelisk_-_Aswan_-_Egypt_(4058821616).jpg · CC BY 2.0 creativecommons.org/licenses/by/2.0 · adapted: cropped, with text added"
   ],
   "credit_place": "caption",
+  "credit_trials": [
+   {
+    "fill": "STONE_LT",
+    "fits": false
+   }
+  ],
   "license": "CC BY 2.0",
   "share_alike": false,
   "elements": [
@@ -128,16 +135,39 @@
    "facebook_hold": false,
    "reasons": []
   },
-  "render_seconds": 10.5
+  "render_seconds": 9.5
  },
  {
-  "topic": "tunguska_event_1908",
-  "run": "run_tunguska_event_1908_1792930600",
-  "fitting_photos": 0,
-  "card": "none: no spare fact of at most 20 words with a fitting photo",
-  "spare_facts": [
-   "tunguska-bolide-03",
-   "tunguska-kulik-09"
-  ]
+  "topic": "hal_saflieni_hypogeum",
+  "case": "credit path check (not a selected card)",
+  "fact": "surface_shrine_entrance",
+  "photo": "04_commons.jpg",
+  "license": "CC BY 2.0",
+  "credit_place": "caption",
+  "credit_trials": [
+   {
+    "fill": "STONE_LT",
+    "fits": true,
+    "platform": 3.63
+   },
+   {
+    "fill": "BONE",
+    "fits": true,
+    "platform": 4.43
+   }
+  ],
+  "elements": [
+   {
+    "name": "kicker",
+    "contrast": 9.54,
+    "contrast_platform": 5.99
+   },
+   {
+    "name": "body",
+    "contrast": 15.0,
+    "contrast_platform": 7.4
+   }
+  ],
+  "problems": []
  }
 ]

@@ -7,6 +7,7 @@ S-L  a Cloudflare bot challenge is a source failure, and a source that failed is
 S-G  the pool fetch's output tail is logged on a non-zero exit (exit 2 = short of images), with its museum summary.
 
 Fake HTTP only: no request leaves the process."""
+import json
 import logging
 from types import SimpleNamespace
 
@@ -319,7 +320,7 @@ def _creator(qid=None):
     return {"rank": "normal", "mainsnak": {"snaktype": "value", "datavalue": {"value": {"id": qid}}}}
 
 
-DIED = {"Q30": 1930, "Q1": 1900, "Q2": 1920}
+DIED = {"Q30": 1930, "Q1": 1900, "Q2": 1920, "Q3": 1990}
 
 
 @pytest.fixture
@@ -356,3 +357,98 @@ def test_the_wikipedia_research_calls_carry_maxlag_and_the_contact_through_the_s
     assert [(u, "maxlag" in p) for u, p in wikimedia.calls] == [(free_evidence.WIKI_API, True),
                                                                  (free_evidence.WIKI_API, False)]
     assert wikimedia.calls[0][1]["maxlag"] == commons.MAXLAG
+
+
+# ================================================================== round 3 (review RC-SOURCES R2-1, lander rulings)
+def _sdc(creators):
+    return _Resp({"entities": {"M4242": {"type": "mediainfo", "statements": {"P170": creators}}}})
+
+
+@pytest.fixture
+def sdc_and_deaths(deaths):
+    """The `deaths` fake, with Commons answering the SDC lookup for M4242 as `state["sdc"]` says."""
+    death_answer = deaths.state["answer"]
+    deaths.state["sdc"] = lambda p: _sdc([])
+
+    def answer(p):
+        return deaths.state["sdc"](p) if str(p.get("ids", "")).startswith("M") else death_answer(p)
+    deaths.state["answer"] = answer
+    image_rights.creator_qids_from_sdc.cache_clear()
+    yield deaths
+    image_rights.creator_qids_from_sdc.cache_clear()
+
+
+def _sdc_page(artist=""):
+    pg = _pd_us_page(artist=artist)
+    pg["pageid"] = 4242
+    return pg
+
+
+def test_a_failed_creator_lookup_fails_closed_never_falls_back_to_artist_and_is_not_cached(sdc_and_deaths):
+    painter = '<a href="https://www.wikidata.org/wiki/Q1">Painter</a>'     # died 1900: would pass on its own
+    sdc_and_deaths.state["sdc"] = lambda p: _refusal("db", lag=9.0, retry_after="1")   # database lag: not re-asked
+    assert list(commons.candidates([_sdc_page(artist=painter)], [])) == []
+    assert image_rights.creator_qids_from_sdc(4242) is None                # a failure, told apart from "no creator"
+    sdc_and_deaths.state["sdc"] = lambda p: _sdc([_creator("Q1"), _creator("Q3")])  # the lookup answers next time
+    assert image_rights.creator_qids_from_sdc(4242) == ("Q1", "Q3")       # the failure was never cached
+    assert list(commons.candidates([_sdc_page(artist=painter)], [])) == []   # Q3 died 1990: refused, not Q1's 1900
+
+
+def test_one_creator_who_died_too_recently_refuses_the_file(sdc_and_deaths):
+    sdc_and_deaths.state["sdc"] = lambda p: _sdc([_creator("Q3")])
+    assert list(commons.candidates([_sdc_page()], [])) == []
+    assert image_rights.judge_authors(("Q1", "Q3")) == ("refused", "", "Q3 died in 1990: protected until 2061")
+
+
+def test_a_valueerror_from_a_sources_own_parsing_is_an_error_with_its_traceback(museum_http, monkeypatch, caplog):
+    monkeypatch.setattr(museum_sources, "_errors_logged", set(), raising=False)
+    monkeypatch.setitem(museum_sources.SOURCES, "nasa", lambda q, **k: int("not a year"))
+    with caplog.at_level(logging.INFO, logger="src.museum_sources"), museum_sources.fetch_session("t") as session:
+        museum_sources.search_all("q", [], sources=("nasa",))
+    assert session.failed == {"nasa": "error"}
+    [warning] = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert warning.exc_info and warning.exc_info[0] is ValueError
+
+
+# ------------------------------------------------------------------ the read-only re-check of stored bases
+def test_the_recheck_script_judges_stored_bases_and_never_writes(sdc_and_deaths, tmp_path, capsys):
+    from scripts import recheck_pd_bases
+
+    def rec(name, term):
+        return {"file": f"{name}.png", "source_url": f"https://commons.wikimedia.org/wiki/File:{name}.jpg",
+                "license": "Public domain", "worldwide_basis": {"kind": "commons-pd-old", "source_life_term": term,
+                                                               "us_basis": "pd-us-expired"}}
+    pool = tmp_path / "assets" / "t1"
+    pool.mkdir(parents=True)
+    credits = {"images": [rec("Painted", "wikidata-p570:Q1:1900"), rec("Collected", "wikidata-p570:Q30:1930"),
+                          rec("Lagged", "wikidata-p570:Q1:1900"),
+                          {**rec("Templated", "pd-old-100"), "file": "templated.png"}],
+               "diversity_reserve": [rec("Pair", "wikidata-p570:Q1:1900")]}
+    (pool / "credits.json").write_text(json.dumps(credits), encoding="utf-8")
+    before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in tmp_path.rglob("*") if p.is_file()}
+    artist = {"Painted": '<a href="https://www.wikidata.org/wiki/Q1">P</a>', "Lagged": "", "Pair": "",
+              "Collected": "Unknown photographer"}
+    credit = {"Collected": '<a href="https://www.wikidata.org/wiki/Q30">From the collection of X</a>'}
+    pageids = {"Lagged": 4242, "Pair": 4242}
+    deaths_answer = sdc_and_deaths.state["answer"]
+
+    def answer(p):
+        if p.get("action") == "query":
+            name = p["titles"].removeprefix("File:").removesuffix(".jpg")
+            meta = {"Artist": {"value": artist[name]}, "Credit": {"value": credit.get(name, "")}}
+            return _Resp({"query": {"pages": {"1": {"ns": 6, "title": p["titles"], "pageid": pageids.get(name, 0),
+                                                     "imageinfo": [{"extmetadata": meta}]}}}})
+        return deaths_answer(p)
+    sdc_and_deaths.state["answer"] = answer
+    sdc_and_deaths.state["sdc"] = lambda p: _refusal("db", lag=9.0, retry_after="1")
+    assert recheck_pd_bases.main([str(tmp_path)]) == 1
+    out = capsys.readouterr().out.splitlines()
+    rows = {line.split(" | ")[1]: line.split(" | ")[3:] for line in out if " | " in line}
+    assert rows["Painted.png"][0] == "ok"
+    assert rows["Collected.png"][0] == "would be refused"                # Credit's QID is never the author
+    assert rows["Lagged.png"][0] == "could not check" and "M4242" in rows["Lagged.png"][1]
+    assert rows["Pair.png"][0] == "could not check"                      # a nested record is found too
+    assert "templated.png" not in rows                                   # only Wikidata life-term bases
+    assert out[-1] == "Checked 4: 1 ok, 1 would be refused, 2 could not check"
+    after = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in tmp_path.rglob("*") if p.is_file()}
+    assert before == after                                                 # nothing written

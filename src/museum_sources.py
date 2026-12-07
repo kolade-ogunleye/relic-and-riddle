@@ -548,13 +548,15 @@ def fetch_session(label: str):
 
 def _ask(name: str, query: str, **kw) -> tuple[list[dict], _Tally]:
     """(the source's candidates, its requests' tally). A failed source is marked in the open fetch (not asked again
-    in it). A network or data failure is told at INFO; the source's own code raising anything else is a WARNING with
-    its traceback (once per source per process) and "error" in the summary. Never raises: a museum is a saving,
-    never a new way for a run to fail."""
+    in it). A request failure (RequestException, JSON decoding included) is told at INFO; anything else the source's
+    own code raises, a ValueError from its parsing included, is a WARNING with its traceback (once per source per
+    process) and "error" in the summary. The two are told apart cleanly: _get answers a response it cannot decode
+    with None, so a ValueError reaching here came from the source's code. Never raises: a museum is a saving, never
+    a new way for a run to fail."""
     tally = _tally.current = _Tally()
     try:
         found = list(SOURCES[name](query, **kw))
-    except (requests.RequestException, ValueError) as e:
+    except requests.RequestException as e:
         log.info("%s search for %r failed (%s); not asked again in this fetch.", name, query[:60], e)
         found, tally.failed, tally.incomplete = [], True, True
     except Exception as e:

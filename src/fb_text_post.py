@@ -230,11 +230,12 @@ _REVISION = re.compile(
 _WORD = re.compile(r"[a-z0-9]+")
 _STOP = {"the", "and", "that", "with", "from", "this", "were", "was", "which", "into", "their", "have", "had", "been",
          "its", "for", "are", "about", "than", "they", "them", "over", "more", "some", "when", "where", "there", "also"}
-SOURCE_NAMES = {"wikipedia.org": "Wikipedia", "unesco.org": "UNESCO", "britannica.com": "Encyclopaedia Britannica",
-                "si.edu": "Smithsonian", "smithsonianmag.com": "Smithsonian Magazine",
-                "nationalgeographic.com": "National Geographic", "bbc.co.uk": "BBC", "bbc.com": "BBC",
-                "nasa.gov": "NASA", "britishmuseum.org": "British Museum", "metmuseum.org": "The Met",
-                "history.com": "HISTORY", "nature.com": "Nature", "science.org": "Science"}
+# A source record's title names its publisher before its own words ("<publisher>: <page>", "<publisher> - <page>",
+# "<kind of work> (<journal>): <title>"); a label that only says what kind of work it is names no publisher.
+_LABEL = re.compile(r"^(?P<label>[^:]{2,80}?)(?::\s|\s[-–—]\s)")
+_JOURNAL = re.compile(r"\(([^()]{2,80})\)\s*$")
+_WORK_KIND = re.compile(r"\b(?:work|article|paper|chapter|book|thesis|report|preprint|study|journal|dataset)s?\b",
+                        re.IGNORECASE)
 
 
 def _content_words(text: str) -> set[str]:
@@ -289,22 +290,36 @@ def run_used(run: dict[str, Any], sheet: dict[str, Any]) -> set[str]:
     return {i for i in ids if i}
 
 
+def _host(url: str) -> str:
+    return re.sub(r"^www\.", "", url.split("/")[2].lower()) if "//" in url else ""
+
+
+def publisher(title: str, url: str) -> str:
+    """The publisher a source record names (the fact sheet's own record: its title), else the bare host of its address
+    ("example.org"). Never a name written in code (lander ruling 2026-12-06, qf126): "<publisher>: <page>" and
+    "<publisher> - <page>" give the publisher, "<kind of work> (<journal>): <title>" gives the journal, and a label that
+    only says what kind of work it is ("Scholarly work: ...") or a title with no label gives the host."""
+    found = _LABEL.match(str(title or "").strip())
+    if found:
+        label = found["label"].strip()
+        journal = _JOURNAL.search(label)
+        if journal:
+            return journal.group(1).strip()
+        if not _WORK_KIND.search(label) and not re.search(r"\w\.\w", label) and not label.startswith("http"):
+            return label
+    return _host(str(url or ""))
+
+
 def source_names(fact: dict[str, Any], sheet: dict[str, Any]) -> list[str]:
-    """The named sources of a fact's evidence (a known publisher's name, else the sheet's own title for that page when
-    it is a name rather than an address), at most two. A source with no name is left out: the post names its sources
-    in plain text, never as an address (a link would change the post type; spec 4)."""
+    """The named sources of a fact's evidence, at most two: each evidence address's publisher from the fact sheet's
+    source record for it (`publisher`), else the bare host of the address. Named in plain text, never as a link (a link
+    would change the post type; spec 4)."""
     titles = {str(s.get("url") or ""): str(s.get("title") or "")
               for s in sheet.get("sources") or [] if isinstance(s, dict)}
     out: list[str] = []
     for e in fact.get("evidence") or []:
         url = str(e.get("url") or "")
-        host = re.sub(r"^www\.", "", url.split("/")[2].lower()) if "//" in url else ""
-        name = next((v for k, v in SOURCE_NAMES.items() if host == k or host.endswith("." + k)), "")
-        if not name:
-            title = titles.get(url, "")
-            title = title.split(":", 1)[1].strip() if title.lower().startswith(("wikipedia:",)) else title
-            if title and "." not in title.split()[0] and len(title) <= 60 and not re.search(r"\w\.\w", title):
-                name = title
+        name = publisher(titles.get(url, ""), url)
         if name and name not in out:
             out.append(name)
     return out[:2]

@@ -510,7 +510,7 @@ def test_a_carousel_held_for_its_credits_offers_redraw_only_when_a_redraw_can_be
     assert main.PipelineCoordinator._post_photos(coordinator, post, run, "carousel") == "failed"
     text, kw = said[-1]
     assert "Carousel held" in text and "provenance record could not be read" in text
-    assert "A redraw gives its slides records" in text and "carredraw:7" in str(kw["buttons"])
+    assert "A redraw gives its slides records" in text and "carredrawask:7" in str(kw["buttons"])
     assert saved[-1][1] == "failed" and saved[-1][2]["detail"].get("held") is True and "final" not in saved[-1][2]["detail"]
 
 
@@ -729,7 +729,7 @@ def test_a_credit_hold_is_said_whole_and_names_only_what_can_be_done(tmp_path, m
     text, kw = said[-1]
     assert "Carousel held" in text and "Regenerate" not in text and "retrypost" not in str(kw)
     assert "credit record (credits.json beside the photo) first; a redraw then credits the photo from it" in text
-    assert kw["buttons"] == [[{"text": "🔁 Redraw and post next slot", "callback_data": "carredraw:9"}]]
+    assert kw["buttons"] == [[{"text": "🔁 Redraw and post next slot", "callback_data": "carredrawask:9"}]]
     assert all(len(b["text"]) <= 28 for row in kw["buttons"] for b in row)
 
 

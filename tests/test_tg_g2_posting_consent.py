@@ -508,10 +508,15 @@ def test_qf167_a_card_with_no_undo_says_approve_posts_at_once(chat, monkeypatch,
 def _not_posted(desk, monkeypatch, outcome="published"):
     """An unknown upload answered "It didn't post", through the dispatch; the retry's checks stubbed, its upload
     answered `outcome` by the recorded publisher."""
+    from src import publisher
+    monkeypatch.setattr(publisher.UploadPostPublisher, "configured", lambda self: True)   # the accounts set up
+    monkeypatch.setattr(publisher.InstagramGraphPublisher, "configured", lambda self: False)
+    monkeypatch.setattr(publisher.FacebookPageReelsPublisher, "configured", lambda self: False)
     monkeypatch.setattr(config, "YOUTUBE_SHORTS", False, raising=False)
     monkeypatch.setattr(desk.co, "_require_release", lambda *a, **k: None)
     monkeypatch.setattr(desk.co, "_facebook_finishing", lambda run_id: None)
     monkeypatch.setattr(desk.co, "_book_followers", lambda *a, **k: [])
+
     def upload(envelope, dry_run=False):
         desk.co.publisher.calls.append(("reel", envelope.get("platforms"), dry_run))
         return {"status": outcome, "error": None if outcome == "published" else "refused"}
@@ -602,3 +607,96 @@ def test_qf166r_with_retries_exhausted_only_back_to_queue_is_offered(desk, monke
     assert [a["callback_data"] for a in item["actions"]] == [f"npqueueask:{key}", f"chist:{key}"]
     desk.tap(_yes_in(desk.tap(f"npqueueask:{key}"), "npqueue"))
     assert _topic_status(desk, topic) == "queued" and len(desk.co.publisher.calls) == 2
+
+
+# ------------------------------------------------------------------ TG-G2 review round 2 (F1-F4)
+def test_r2_f1_a_retry_of_unknown_outcome_gets_its_own_answer_once(desk, monkeypatch):
+    """F1: the retry's upload answers unknown: both choices refused, then that retry's own It posted / It didn't post
+    settles it once; replay refused; It didn't post reopens the choice with the retry counted."""
+    from src.telegram_images import topic_ref
+    run_id, topic, key, _ = _not_posted(desk, monkeypatch, outcome="unknown")
+    desk.tap(_yes_in(desk.tap(f"retryreelask:{key}"), "retryreel"))
+    assert desk.db.not_posted_choice(run_id) == "retrying" and desk.db.retry_unanswered(run_id)
+    for ask in (f"retryreelask:{key}", f"npqueueask:{key}"):
+        assert "not offered" in _said(desk.tap(ask))
+    notice_conditions.sync(desk.db)
+    item = _open_items(desk.db, run_id)[notice_conditions.PREFIX + "notposted:" + run_id]
+    assert [a["callback_data"] for a in item["actions"]] == [f"rpok:{key}", f"rpno:{key}", f"chist:{key}"]
+    refusal = desk.tap(f"requeue:{topic_ref(topic)}")     # the queue's refusal shows only buttons on its screen
+    assert "rpok:" in json.dumps([d for _, d in refusal]) and "Back to queue closes" not in _said(refusal)
+    desk.tap(f"rpno:{key}")
+    assert desk.db.not_posted_choice(run_id) == "open" and _topic_status(desk, topic) == "failed"
+    replay = desk.tap(f"rpok:{key}")                       # the other answer, replayed: nothing changes
+    assert "Nothing was changed" in _said(replay) and desk.db.not_posted_choice(run_id) == "open"
+    asked = _said(desk.tap(f"retryreelask:{key}"))
+    assert "(retry 2 of 2)" in asked                       # the unknown retry still counts
+    assert len(desk.co.publisher.calls) == 1
+
+
+def test_r2_f1_a_retry_whose_process_died_is_answered_and_posted_settles_everything(desk, monkeypatch):
+    run_id, topic, key, _ = _not_posted(desk, monkeypatch)
+    assert desk.db.choose_not_posted(run_id, "retrying") is None          # claimed, then the process died
+    assert not desk.db.retry_unanswered(run_id)                           # within the grace: still under way
+    with desk.db._conn() as conn:
+        conn.execute("UPDATE settings SET updated_at = '2026-01-01T00:00:00+00:00' WHERE key = ?",
+                     ("not_posted:" + run_id,))
+    assert desk.db.retry_unanswered(run_id)
+    desk.tap(f"rpok:{key}")
+    desk.tap(f"rpok:{key}")                                               # replayed: once
+    assert desk.db.not_posted_choice(run_id) == "posted" and _topic_status(desk, topic) == "published"
+    t = next(x for x in desk.db.list_all_topics() if x["id"] == topic)
+    assert t["times_published"] == 1 and desk.db.get_run(run_id)["status"] == "published"
+
+
+def test_r2_f2_a_documentary_is_never_re_sent_to_facebook_or_instagram(desk, monkeypatch):
+    run_id, topic, reel, story = _unknown_upload(desk)
+    desk.db.update_run(run_id, "publish_unknown", content_format="deep_dive",
+                       script_payload={"title": "T", "topic_id": topic, "delivery_profile": "deep_dive_16x9"})
+    from src import publisher
+    monkeypatch.setattr(publisher.UploadPostPublisher, "configured", lambda self: True)
+    key = desk.db.run_key(run_id)
+    desk.tap(f"pubno:{key}")
+    asked = desk.tap(f"retryreelask:{key}")
+    assert "not offered" in _said(asked) and "documentary" in _said(asked)
+    assert "Facebook" not in _said(asked) and "Stories" not in _said(asked)
+    notice_conditions.sync(desk.db)
+    item = _open_items(desk.db, run_id)[notice_conditions.PREFIX + "notposted:" + run_id]
+    assert [a["callback_data"] for a in item["actions"]] == [f"npqueueask:{key}", f"chist:{key}"]
+    assert "Retry Reel" not in item["body"]
+    desk.tap(f"retryreel:{key}:forged")
+    assert desk.co.publisher.calls == []
+
+
+def test_r2_f2_the_retry_goes_to_the_accounts_set_up(desk, monkeypatch):
+    from src import publisher
+    run_id, topic, key, _ = _not_posted(desk, monkeypatch)
+    monkeypatch.setattr(publisher.UploadPostPublisher, "configured", lambda self: False)
+    monkeypatch.setattr(publisher.InstagramGraphPublisher, "configured", lambda self: True)   # Instagram only
+    asked = desk.tap(f"retryreelask:{key}")
+    assert "sent again now to Instagram (retry 1 of 2)" in _said(asked)
+    desk.tap(_yes_in(asked, "retryreel"))
+    assert desk.co.publisher.calls == [("reel", ["instagram"], False)]
+
+
+def test_r2_f3_after_the_retry_posts_posting_shows_it_posted_and_offers_book_again(desk, monkeypatch):
+    from src.posting_view import posting_episode
+    run_id, topic, key, _ = _not_posted(desk, monkeypatch)
+    desk.tap(_yes_in(desk.tap(f"retryreelask:{key}"), "retryreel"))
+    reel = next(p for p in desk.db.list_scheduled_posts(("published", "cancelled"), run_id=run_id)
+                if p["kind"] == "reel")
+    assert reel["status"] == "published" and "until you choose" not in json.dumps(reel["detail"])
+    text, rows = posting_episode(desk.db, run_id)
+    assert "until you choose" not in text and "· posted" in text and "rebookask:" in json.dumps(rows)
+
+
+def test_r2_f4_a_retry_reel_confirmation_is_bound_to_what_follows_it(live, monkeypatch):
+    _failed_reel(live, monkeypatch)
+    monkeypatch.setattr(config, "YOUTUBE_SHORTS", False, raising=False)
+    key = live.db.run_key("rev_a")
+    text, buttons = live.tap(f"retryreelask:{key}")
+    assert "YouTube Short" not in text
+    monkeypatch.setattr(config, "YOUTUBE_SHORTS", True, raising=False)   # changed between the question and Yes
+    again, rows = live.tap(_yes(buttons, "retryreel"))
+    assert live.co.publisher.calls == [] and "Nothing was done" in again and "YouTube Short" in again
+    live.tap(_yes(rows, "retryreel"))                                      # the new question, as it is now
+    assert [c[0] for c in live.co.publisher.calls] == ["reel", "short"]

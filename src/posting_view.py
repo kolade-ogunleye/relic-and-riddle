@@ -740,6 +740,13 @@ def confirm_post_now(db, run_id: str) -> Tuple[str, List[List[Dict[str, str]]]]:
             [[{"text": "✅ Yes, post it now", "callback_data": data}], no])
 
 
+def reel_targets() -> list[str]:
+    """The platforms a Reel upload attempts with the accounts set up (publisher.attempted_platforms), its Short
+    aside (that is its own upload)."""
+    from .publisher import attempted_platforms
+    return [t for t in attempted_platforms() if t != "youtube-short"]
+
+
 def reel_failed_platforms(db, run_id: str) -> tuple[list[str], int]:
     """The platforms a Reel did not reach, from its publication receipts (a partial Upload-Post outcome
     names them; a merged result lists missing_platforms), and how many Reel retries were made."""
@@ -760,7 +767,10 @@ def reel_failed_platforms(db, run_id: str) -> tuple[list[str], int]:
         if ":" in channel or channel == "dry-run":  # Stories, carousel, captions: not the Reel's own receipts
             continue
         if channel == db.UPLOAD_ANSWER_CHANNEL and pub.get("status") == db.NOT_POSTED:
-            platforms |= {"facebook", "instagram"}   # you said it did not post: no platform has it (QF-166 ruling)
+            # you said it did not post: none of its Reel targets has it (QF-166 ruling), as the accounts set up
+            # attempt them; a documentary is not re-sent from here (review F2)
+            if not _is_documentary(db.get_run(run_id) or {}):
+                platforms |= set(reel_targets())
             continue
         if pub.get("status") in ("unknown", "failed"):
             failed = set((payload.get("failed") or {}).keys())
@@ -798,16 +808,37 @@ ACTION_CONSENT = "posting-action-consent"
 
 
 CHOICE_WORDS = {   # what was already chosen after "It didn't post" (QF-166 ruling)
-    "retrying": "A retry of this Reel is under way, or its outcome is unknown: check the platforms first.",
     "posted": "Retry Reel already posted it.",
     "requeued": "You already sent its topic back to the queue; this run is closed and not re-sent.",
 }
 
 
+def choice_words(db, run_id: str, choice: str | None) -> str:
+    """What was already chosen, or why nothing can be chosen now (a retry under way, or one whose outcome is not
+    known: then its own It posted / It didn't post, on the same Needs-you item)."""
+    if choice == "retrying" and db.retry_unanswered(run_id):
+        return ("Its last retry's outcome is not known. Check Facebook and Instagram, then answer It posted or It "
+                "didn't post for that retry on its Needs-you item.")
+    if choice == "retrying":
+        return "A retry of this Reel is under way; its result comes here when it ends."
+    return CHOICE_WORDS.get(choice or "", "That run is not waiting for this choice.")
+
+
+def retry_question(key: str) -> list[dict[str, str]]:
+    """A Retry Reel of unknown outcome, answered (review F1): one-use, only while the retry holds the choice."""
+    return [{"text": "✅ It posted", "callback_data": f"rpok:{key}"},
+            {"text": "🔁 It didn't post", "callback_data": f"rpno:{key}"}]
+
+
 def not_posted_buttons(db, run_id: str) -> list[dict[str, str]]:
     """The two choices after "It didn't post" while the choice is open: 🔁 Retry Reel (while retries are left and the
     last one is not of unknown outcome) and ↩️ Back to queue; each opens its consequence-stating question."""
-    if not hasattr(db, "not_posted_choice") or db.not_posted_choice(run_id) != db.CHOICE_OPEN:
+    if not hasattr(db, "not_posted_choice"):
+        return []
+    choice = db.not_posted_choice(run_id)
+    if choice == db.CHOICE_RETRYING and db.retry_unanswered(run_id):
+        return retry_question(db.run_key(run_id))
+    if choice != db.CHOICE_OPEN:
         return []
     key = db.run_key(run_id)
     _, _, why = _ask_consequence(db, "retryreel", key)
@@ -842,8 +873,11 @@ def action_binding(db, verb: str, ref: str) -> dict[str, Any] | None:
     posts = [[p["id"], p["kind"], p["status"]] for p in db.list_scheduled_posts(
         ("pending", "waiting", "published", "failed", "unknown", "cancelled", "expired", "blocked", "posting"),
         run_id=run_id)]
+    from . import config
     return {"verb": verb, "status": run.get("status"), "receipts": pubs, "bookings": posts,
-            "choice": db.not_posted_choice(run_id) if hasattr(db, "not_posted_choice") else None}
+            "choice": db.not_posted_choice(run_id) if hasattr(db, "not_posted_choice") else None,
+            # what follows it and where it goes, as its question names them (review F4)
+            "short": _short_follows(db, run_id), "followers": bool(config.POST_SCHEDULING), "targets": reel_targets()}
 
 
 def _short_follows(db, run_id: str) -> bool:
@@ -865,7 +899,12 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
         if answered == "published":
             return "Retry Reel", "", "You confirmed this Reel posted, so it is not re-sent."
         if answered and choice != db.CHOICE_OPEN:
-            return "Retry Reel", "", CHOICE_WORDS.get(choice, "You already answered whether this Reel posted.")
+            return "Retry Reel", "", choice_words(db, run_id, choice)
+        if answered and _is_documentary(db.get_run(run_id) or {}):
+            return "Retry Reel", "", ("A documentary is not re-sent from here. Back to queue (on its Needs-you item) "
+                                      "makes it again.")
+        if answered and not platforms:
+            return "Retry Reel", "", "No posting account is set up, so it cannot be re-sent."
         if not platforms:
             return "Retry Reel", "", "Every platform has this Reel; nothing to retry."
         if retries >= 2:
@@ -888,7 +927,7 @@ def _ask_consequence(db, verb: str, ref: str) -> tuple[str, str, str | None]:
         run_id = db.resolve_run(ref)
         choice = db.not_posted_choice(run_id)
         if choice != db.CHOICE_OPEN:
-            return "Back to queue", "", CHOICE_WORDS.get(choice, "That run is not waiting for this choice.")
+            return "Back to queue", "", choice_words(db, run_id, choice)
         return ("Back to queue", "This run is closed as not posted and its topic goes back to the queue: a new run "
                 "makes "
                 "it again, with its own review (paid production again). Retry Reel is no longer offered for this run.",
@@ -967,18 +1006,11 @@ def confirm_action(db, verb: str, ref: str) -> tuple[str, list[list[dict[str, st
             [[{"text": "✅ Yes, do it", "callback_data": f"{verb}:{ref}:{token}"}], back])
 
 
-def confirm_short(db, run_id: str) -> tuple[str, list[list[dict[str, str]]]]:
-    """▶️ Post Short now asks first (QF-159): the approved Reel goes up as a YouTube Short at once, with a one-use
-    confirmation of the run as it is now (control.SHORT_CONSENT), good for five minutes. Nothing is offered (and no
-    confirmation written) for a Short already posted or of unknown outcome, with Shorts off, or for a run that is
-    not the review you approved."""
+def short_refusal(db, run_id: str) -> str | None:
+    """Why Post Short now is not offered for this run now, or None (confirm_short; the stale tap's answer: N3)."""
     from . import config
-    from .control import SHORT_CONSENT, _short_binding, issue_consent
     from .publisher import attempted_platforms
     from .telegram_state import publication_problem
-    label = html.escape(db.run_label(run_id))
-    key = db.run_key(run_id)
-    no = [{"text": "✖ Not now", "callback_data": f"cpost:{key}"}]
     shorts = [p.get("status") for p in db.list_publications(run_id) if p.get("channel") == "youtube-shorts"]
     run = db.get_run(run_id) or {}
     why = ("It has no rendered Reel." if not run.get("master_video_path") else
@@ -986,19 +1018,31 @@ def confirm_short(db, run_id: str) -> tuple[str, list[list[dict[str, str]]]]:
            "The last YouTube Short's outcome is unknown: check YouTube Studio first, so it never goes up twice."
            if "unknown" in shorts else
            "YouTube Shorts are turned off (YOUTUBE_SHORTS)." if not config.YOUTUBE_SHORTS else None)
-    if why is None:
-        try:
-            broken = publication_problem(db, run_id, require_approval=True)
-        except Exception:  # noqa: BLE001 - its proof cannot be read: never offered
-            broken = "the record of the review you approved cannot be read"
-        if broken:   # the Short follows a live Reel: the advice that works for it (TG G1 rounds 3c, 3d)
-            from .telegram_state import LIVE_REEL_ADVICE
-            live = (run.get("status") == "published")
-            why = f"It is held: {broken}." + (f" {LIVE_REEL_ADVICE}" if live else "")
-        elif "youtube-short" not in attempted_platforms():
-            why = "No YouTube account is set up for Shorts."
-        else:
-            why = None
+    if why is not None:
+        return why
+    try:
+        broken = publication_problem(db, run_id, require_approval=True)
+    except Exception:  # noqa: BLE001 - its proof cannot be read: never offered
+        broken = "the record of the review you approved cannot be read"
+    if broken:   # the Short follows a live Reel: the advice that works for it (TG G1 rounds 3c, 3d)
+        from .telegram_state import LIVE_REEL_ADVICE
+        return f"It is held: {broken}." + (f" {LIVE_REEL_ADVICE}" if run.get("status") == "published" else "")
+    if "youtube-short" not in attempted_platforms():
+        return "No YouTube account is set up for Shorts."
+    return None
+
+
+def confirm_short(db, run_id: str) -> tuple[str, list[list[dict[str, str]]]]:
+    """▶️ Post Short now asks first (QF-159): the approved Reel goes up as a YouTube Short at once, with a one-use
+    confirmation of the run as it is now (control.SHORT_CONSENT), good for five minutes. Nothing is offered (and no
+    confirmation written) for a Short already posted or of unknown outcome, with Shorts off, or for a run that is
+    not the review you approved."""
+    from . import config
+    from .control import SHORT_CONSENT, _short_binding, issue_consent
+    label = html.escape(db.run_label(run_id))
+    key = db.run_key(run_id)
+    no = [{"text": "✖ Not now", "callback_data": f"cpost:{key}"}]
+    why = short_refusal(db, run_id)
     token = None if why else issue_consent(db, SHORT_CONSENT, run_id, _short_binding(db, run_id))
     if not token:
         return (f"▶️ <b>Short not offered</b>\n{label}\n\n"

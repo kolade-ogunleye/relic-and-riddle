@@ -660,6 +660,27 @@ class PipelineDatabase:
             if row is None or row["value"] not in expect:
                 return row["value"] if row else "none"
             conn.execute("UPDATE settings SET value = ?, updated_at = ? WHERE key = ?", (to, now, key))
+            if to == self.CHOICE_POSTED:   # its retry posted (or you said it did): one result everywhere (F3)
+                run = conn.execute("SELECT topic_id, status FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+                if run and run["status"] != "published":
+                    conn.execute("UPDATE runs SET status = 'published', error = NULL, updated_at = ? WHERE run_id = ?",
+                                 (now, run_id))
+                    conn.execute("UPDATE topics SET status = 'published', last_run_id = ?, "
+                                 "times_published = times_published + 1, updated_at = ? WHERE id = ?",
+                                 (run_id, now, run["topic_id"]))
+                for row in conn.execute("SELECT id, detail_json FROM scheduled_posts WHERE run_id = ? "
+                                        "AND kind = 'reel' AND status = 'cancelled'", (run_id,)).fetchall():
+                    detail = json.loads(row["detail_json"] or "{}")
+                    if detail.get("confirmed") == "you said it did not post":   # the booking your answer cancelled
+                        detail = {k: v for k, v in detail.items() if k != "reason"}
+                        detail.update(posted_at=now, retried="posted by Retry Reel after you said it did not post")
+                        conn.execute("UPDATE scheduled_posts SET status = 'published', detail_json = ?, updated_at = ? "
+                                     "WHERE id = ?", (json.dumps(detail, default=str), now, row["id"]))
+            if to == self.CHOICE_OPEN and self.CHOICE_RETRYING in expect:
+                # a retry you said did not post: its unknown receipt is settled, so the next retry (if one is left)
+                # is not refused as "outcome unknown"; the retry still counts
+                conn.execute("UPDATE publications SET status = 'failed' WHERE run_id = ? AND channel = 'reel-retry' "
+                             "AND status = 'unknown'", (run_id,))
             if to == self.CHOICE_REQUEUED:
                 run = conn.execute("SELECT topic_id FROM runs WHERE run_id = ?", (run_id,)).fetchone()
                 conn.execute("UPDATE runs SET error = ?, updated_at = ? WHERE run_id = ?",
@@ -668,6 +689,28 @@ class PipelineDatabase:
                     conn.execute("UPDATE topics SET status = 'queued', priority = 0, updated_at = ? WHERE id = ?",
                                  (now, run["topic_id"]))
             return None
+
+    RETRY_STALE_SECONDS = 30 * 60   # a retry claim this old with no receipt: its process ended mid-upload
+
+    def retry_unanswered(self, run_id: str) -> bool:
+        """True while the not-posted choice is held by a Retry Reel whose outcome is not known: its receipt says
+        unknown, or none was ever written and the claim is older than RETRY_STALE_SECONDS (the process died between
+        the claim and the outcome). Then the retry's own It posted / It didn't post settles it (review F1)."""
+        key = self.NOT_POSTED_PREFIX + run_id
+        with self._conn() as conn:
+            row = conn.execute("SELECT value, updated_at FROM settings WHERE key = ?", (key,)).fetchone()
+            if row is None or row["value"] != self.CHOICE_RETRYING:
+                return False
+            last = conn.execute("SELECT status FROM publications WHERE run_id = ? AND channel = 'reel-retry' "
+                                "AND created_at >= ? ORDER BY id DESC LIMIT 1", (run_id, row["updated_at"])).fetchone()
+        if last is not None:
+            return last["status"] == "unknown"
+        try:
+            claimed = datetime.fromisoformat(str(row["updated_at"]))
+        except ValueError:
+            return True
+        claimed = claimed if claimed.tzinfo else claimed.replace(tzinfo=UTC)
+        return (datetime.now(UTC) - claimed).total_seconds() >= self.RETRY_STALE_SECONDS
 
     def _choice_holds(self) -> str:
         """SQL: a run of topics.id whose not-posted choice still holds its topic out of the queue."""

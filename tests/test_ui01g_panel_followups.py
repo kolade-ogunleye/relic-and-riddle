@@ -600,7 +600,7 @@ def test_a_redraw_that_finds_no_slot_left_takes_the_hold_item_with_its_booking(c
     assert qf81._carousels(c, "r1")[0]["status"] == "expired"
     assert n.get(c.db, item["id"])["state"] == n.RESOLVED                      # gone with its booking
     assert not [i for i in n.open_items(c.db) if i["dedupe_key"].startswith("post-failed:")]
-    assert "no carousel slot left in its window" in ui01a._shown(fake)        # and the tap is told why
+    assert ui01a._answer_screen(fake, "no carousel slot left in its window")   # the tap's own answer says why
     assert not n.view(c.db).get("item")                                        # back on the list
 
 

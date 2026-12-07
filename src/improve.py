@@ -214,7 +214,8 @@ def ensure_schema(db) -> None:
         # each rule's coverage and the findings it filed. Old databases gain the columns; old rows stay NULL
         # ("not recorded", never "clean").
         for column, decl in (("rule_version", "TEXT"), ("audit_status", "TEXT"), ("cards", "INTEGER"),
-                             ("coverage_json", "TEXT"), ("audit_findings", "INTEGER"), ("audit_error", "TEXT")):
+                             ("coverage_json", "TEXT"), ("audit_findings", "INTEGER"), ("audit_error", "TEXT"),
+                             ("findings_json", "TEXT")):   # the attempt's own finding list (review TG-AUDIT F2)
             _add_column(conn, "audit_runs", column, decl)
         # One observation per key: two processes filing the same finding at once add one row (the unique index), and
         # a card check files one finding per rule per attempt. Rows filed before the key are NULL (never conflict).
@@ -290,16 +291,17 @@ def _finalize_attempt(db, run_id: str, outcome: str | None, attempt: int, assess
     now (QF-208). Returns the attempt."""
     global _active_run
     now = _now()
+    # The attempt's own findings, stored with it: a resumed attempt that finds the same problem as the first says so
+    # (its ledger rows were deduplicated against the first attempt's), never "0 findings".
+    found = [[str(k), str(d)[:500]] for k, d in assessment.get("findings") or []]
     with db._conn() as conn:
-        filed = conn.execute("SELECT COUNT(*) FROM findings WHERE run_id = ? AND source = ? AND attempt = ? "
-                             f"AND klass NOT LIKE '{RETIRED}%'", (run_id, SELF_AUDIT, attempt)).fetchone()[0]
         conn.execute("INSERT OR IGNORE INTO audit_runs (run_id, attempt, started_at) VALUES (?, ?, NULL)",
                      (run_id, attempt))
         conn.execute("UPDATE audit_runs SET rule_version = ?, audit_status = ?, cards = ?, coverage_json = ?, "
-                     "audit_findings = ?, audit_error = ? WHERE run_id = ? AND attempt = ?",
+                     "audit_findings = ?, audit_error = ?, findings_json = ? WHERE run_id = ? AND attempt = ?",
                      (assessment.get("rule_version"), assessment.get("status"), assessment.get("cards"),
-                      json.dumps(assessment.get("rules") or {}), filed, assessment.get("error") or None,
-                      run_id, attempt))
+                      json.dumps(assessment.get("rules") or {}), len(found), assessment.get("error") or None,
+                      json.dumps(found, ensure_ascii=False), run_id, attempt))
         row = conn.execute("SELECT finalized_at FROM audit_runs WHERE run_id = ? AND attempt = ?",
                            (run_id, attempt)).fetchone()
         if row["finalized_at"]:
@@ -432,18 +434,26 @@ def audit_assessment(db, run_id: str) -> dict[str, Any]:
                                "AND audit_status IS NOT NULL ORDER BY attempt DESC LIMIT 1", (run_id,)).fetchone()
             if row is None:
                 return out
-            found = conn.execute(f"SELECT COUNT(*) FROM findings WHERE run_id = ? AND source = ? AND attempt = ? "
-                                 f"AND klass NOT LIKE '{RETIRED}%'", (run_id, SELF_AUDIT, row["attempt"])).fetchone()[0]
+            # a class re-filed as retired (src/improve.reclassify_ledger) leaves the attempt's list too
+            retired = {(r["klass"][len(RETIRED):], r["detail"]) for r in conn.execute(
+                f"SELECT klass, detail FROM findings WHERE run_id = ? AND source = ? AND klass LIKE '{RETIRED}%'",
+                (run_id, SELF_AUDIT))}
     except Exception as e:  # noqa: BLE001 - a read that fails is said as unavailable, never as clean
         return {**out, "state": "unavailable", "error": f"{type(e).__name__}: {e}"[:200]}
+    try:
+        stored = [tuple(f) for f in json.loads(row["findings_json"] or "[]")]
+    except (ValueError, TypeError):
+        return {**out, "state": "unavailable", "error": "stored finding list unreadable"}
+    found = sorted(((k, d) for k, d in stored if (k, d) not in retired), key=lambda f: f[0] not in SAFETY_CLASSES)
     from .card_ledger import CHECKED
     state = row["audit_status"] if row["audit_status"] != CHECKED else (FOUND if found else CLEAN)
     try:
         rules = json.loads(row["coverage_json"] or "{}")
     except ValueError:
         rules = {}
-    return {**out, "state": state, "findings": found, "attempt": row["attempt"], "rule_version": row["rule_version"],
-            "cards": row["cards"] or 0, "rules": rules, "error": row["audit_error"] or ""}
+    return {**out, "state": state, "findings": len(found), "list": found, "attempt": row["attempt"],
+            "rule_version": row["rule_version"], "cards": row["cards"] or 0, "rules": rules,
+            "error": row["audit_error"] or "", "finalized_at": row["finalized_at"]}
 
 
 def assessment_text(a: dict[str, Any]) -> str:
@@ -463,25 +473,25 @@ def assessment_text(a: dict[str, Any]) -> str:
 
 
 def audit_totals(db, run_ids: list[str], since: str) -> dict[str, Any] | None:
-    """The card checks over `run_ids` (the window's runs), from the stored records: {"findings" (filed since `since`,
-    retired ones left out), "checked", "no_cards", "unavailable", "not_recorded", "latest" (the newest run with a
-    current finding)}. None when the records cannot be read (said as unavailable, never as clean)."""
+    """The card checks over `run_ids` (the window's runs), from the stored records: {"findings" (each run's latest
+    stored attempt's list, retired ones left out), "legacy" (card findings filed since `since` before attempts were
+    stored), "checked", "no_cards", "unavailable", "not_recorded"}. None when the records cannot be read (said as
+    unavailable, never as clean)."""
     try:
         ensure_schema(db)
-        states = {rid: audit_assessment(db, rid)["state"] for rid in run_ids}
-        with db._conn() as conn:
-            rows = conn.execute(f"SELECT run_id, COUNT(*) AS n, MAX(id) AS last FROM findings WHERE source = ? AND "
-                                f"created_at >= ? AND klass NOT LIKE '{RETIRED}%' GROUP BY run_id ORDER BY last DESC",
-                                (SELF_AUDIT, since)).fetchall()
+        assessed = {rid: audit_assessment(db, rid) for rid in run_ids}
+        states = {rid: a["state"] for rid, a in assessed.items()}
+        with db._conn() as conn:   # filed before attempts were stored: counted apart, never as a stored result
+            legacy = conn.execute(f"SELECT COUNT(*) FROM findings WHERE source = ? AND created_at >= ? AND "
+                                  f"attempt IS NULL AND klass NOT LIKE '{RETIRED}%'", (SELF_AUDIT, since)).fetchone()[0]
     except Exception as e:  # noqa: BLE001
         log.warning("Card-check totals unavailable: %s", e)
         return None
-    return {"findings": sum(r["n"] for r in rows),
+    return {"findings": sum(a["findings"] for a in assessed.values()), "legacy": legacy,
             "checked": sum(1 for s in states.values() if s in (CLEAN, FOUND)),
             "no_cards": sum(1 for s in states.values() if s == "no_cards"),
             "unavailable": sum(1 for s in states.values() if s == "unavailable"),
-            "not_recorded": sum(1 for s in states.values() if s == NOT_RECORDED),
-            "latest": rows[0]["run_id"] if rows else None}
+            "not_recorded": sum(1 for s in states.values() if s == NOT_RECORDED)}
 
 
 def _beats_still_reported(qa, payload: Dict[str, Any]) -> Optional[set]:
@@ -940,29 +950,34 @@ def mark_unsafe_raised(db, run_id: str) -> None:
 
 
 def run_card_findings(db, run_id: str) -> list[tuple[str, str]]:
-    """The run's current card-check findings (latest finalized attempt; retired ones left out), safety first."""
-    a = audit_assessment(db, run_id)
-    if not a.get("attempt"):
-        return []
+    """The run's current card-check findings: its latest finalized attempt's stored list (retired ones left out),
+    safety first."""
+    return list(audit_assessment(db, run_id).get("list") or [])
+
+
+def legacy_card_findings(db, run_id: str) -> list[tuple[str, str]]:
+    """Card-check findings filed before attempts were stored (no attempt): shown as such, never as the run's
+    current assessment (review TG-AUDIT F3)."""
+    ensure_schema(db)
     with db._conn() as conn:
-        rows = conn.execute(f"SELECT klass, detail FROM findings WHERE run_id = ? AND source = ? AND attempt = ? "
-                            f"AND klass NOT LIKE '{RETIRED}%' ORDER BY id",
-                            (run_id, SELF_AUDIT, a["attempt"])).fetchall()
-    found = [(r["klass"], r["detail"] or "") for r in rows]
-    return sorted(found, key=lambda f: f[0] not in SAFETY_CLASSES)
+        rows = conn.execute(f"SELECT klass, detail FROM findings WHERE run_id = ? AND source = ? AND attempt IS NULL "
+                            f"AND klass NOT LIKE '{RETIRED}%' ORDER BY id", (run_id, SELF_AUDIT)).fetchall()
+    return [(r["klass"], r["detail"] or "") for r in rows]
 
 
 def card_check_focus(db, since: str) -> str | None:
-    """The run the dashboard's card-check button opens: the newest with a safety finding, else the newest with any
-    current card-check finding, since `since`."""
-    safety = safety_findings(db, since)
-    if safety:
-        return safety[0]["run_id"]
+    """The run the dashboard's card-check button opens: among runs whose latest stored attempt was finalized since
+    `since` and has findings, the newest with a safety finding, else the newest. A finding filed before attempts were
+    stored never chooses it (its page has no stored assessment: review TG-AUDIT F3)."""
     ensure_schema(db)
     with db._conn() as conn:
-        row = conn.execute(f"SELECT run_id FROM findings WHERE source = ? AND created_at >= ? AND run_id IS NOT NULL "
-                           f"AND klass NOT LIKE '{RETIRED}%' ORDER BY id DESC LIMIT 1", (SELF_AUDIT, since)).fetchone()
-    return row["run_id"] if row else None
+        runs = [r["run_id"] for r in conn.execute(
+            "SELECT run_id, MAX(finalized_at) AS at FROM audit_runs WHERE finalized_at >= ? "
+            "AND audit_status IS NOT NULL GROUP BY run_id ORDER BY at DESC", (since,))]
+    with_findings = [(rid, audit_assessment(db, rid)) for rid in runs]
+    with_findings = [(rid, a) for rid, a in with_findings if a.get("list")]
+    safety = next((rid for rid, a in with_findings if a["list"][0][0] in SAFETY_CLASSES), None)
+    return safety or (with_findings[0][0] if with_findings else None)
 
 
 def _safety_lines(db, since: str) -> tuple[list[str], list[list[dict[str, str]]]]:
@@ -974,10 +989,15 @@ def _safety_lines(db, since: str) -> tuple[list[str], list[list[dict[str, str]]]
     buttons = []
     for f in found:
         key = db.run_key(f["run_id"])
-        state = "approved: check what was posted" if f["approved"] else "not approved"
+        state = (f"approved: 🗓️ Posting #{key} shows what was booked or posted" if f["approved"]
+                 else "not approved")
         lines.append(f"• #{html.escape(key)} {html.escape(db.run_label(f['run_id']))}: "
-                     f"{html.escape(plain_name(f['klass']))} ({state})")
-        buttons.append([{"text": _label(f"⛔ Card check #{key}"), "callback_data": f"chist:{key}"}])
+                     f"{html.escape(plain_name(f['klass']))} ({html.escape(state)}; ⛔ Card check #{html.escape(key)} "
+                     "shows the finding)")
+        row = [{"text": _label(f"⛔ Card check #{key}"), "callback_data": f"chist:{key}"}]
+        if f["approved"]:
+            row.append({"text": _label(f"🗓️ Posting #{key}"), "callback_data": f"cpost:{key}"})
+        buttons.append(row)
     return lines, buttons
 
 

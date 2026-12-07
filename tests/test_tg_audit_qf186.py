@@ -135,7 +135,10 @@ def test_a_review_settled_after_collection_is_filed_once_under_its_run(coord, mo
     improve.collect_run(db, "run_doc", main.OUTPUT_DIR / "run_doc", outcome="finished")   # the run's own end
     assert _findings(db, "run_doc") == []
 
+    db.record_approval("run_doc", coord.tid)
+
     def settle(self, run_id, dry_run, resend):
+        db.update_approval_decision(run_id, "approved", "operator")                   # the decision, recorded
         card_ledger.record(run_id, "decision", "✅ <b>Approved</b> (by -)")          # the late receipt
         improve.note("publishing.retry", "YouTube answered 503 once", source="publish")
         improve.collect_run(db, "run_other", main.OUTPUT_DIR / "run_other")         # another run finalized meanwhile

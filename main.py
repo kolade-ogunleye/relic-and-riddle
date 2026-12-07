@@ -1752,13 +1752,14 @@ class PipelineCoordinator:
         caller starts the regeneration run in its own worker (start_regeneration).
         QF-186: the wait and its acting run in the run's context, and once the decision is acted on the run's attempt
         is finalized again: the documentary's review and a review the worker handed to the daemon both end after the
-        run's own collection, so their cards and notes (a receipt, a decision) were never audited."""
-        with run_context(run_id):
-            result = PipelineCoordinator._request_approval(self, run_id, dry_run, resend)
-        if result.get("decision") not in (None, "pending") and callable(getattr(self, "_collect_findings", None)):
-            run = self.db.get_run(run_id) or {}
-            self._collect_findings(run_id, OUTPUT_DIR / run_id, run.get("topic_id"))
-        return result
+        run's own collection, so their cards and notes (a receipt, a decision) were never audited. The decision is read
+        again from the database in `finally`: an acting that raises after the decision was recorded (Approved, then
+        refused by the release gate; a publish error) is finalized too (review TG-AUDIT F1)."""
+        try:
+            with run_context(run_id):
+                return PipelineCoordinator._request_approval(self, run_id, dry_run, resend)
+        finally:
+            _finalize_after_review(self, run_id)
 
     def _request_approval(self, run_id: str, dry_run: bool, resend: bool) -> dict[str, Any]:
         run = self.db.get_run(run_id)
@@ -7190,6 +7191,22 @@ def _report_interrupted(coordinator, bot) -> None:
                    + "\n".join(f"• {html.escape(coordinator.db.run_label(r))}" for r in stale), group="needs")
 
 
+def _finalize_after_review(owner, run_id: str) -> None:
+    """QF-186: once a review has a decision (whatever its acting did after), the run's attempt is finalized again, so
+    the decision's cards and notes are audited and a confirmed unsafe approval is raised. Never raises."""
+    collect = getattr(owner, "_collect_findings", None)
+    if not callable(collect):
+        return
+    try:
+        decision = (owner.db.get_approval(run_id) or {}).get("decision")
+        if decision in (None, "pending"):
+            return
+        run = owner.db.get_run(run_id) or {}
+        collect(run_id, OUTPUT_DIR / run_id, run.get("topic_id"))
+    except Exception as e:  # noqa: BLE001 - the review's own outcome or error stands
+        log.warning("Late audit of %s not finalized: %s", run_id, e)
+
+
 def _raise_unsafe_approval(owner, run_id: str) -> None:
     """QF-215: a run the operator approved while its card offered Approve on a version its release gate blocked is a
     Needs-you item with its Details (History, where the finding is), raised once per run."""
@@ -7198,11 +7215,14 @@ def _raise_unsafe_approval(owner, run_id: str) -> None:
     found = improve.unsafe_approval_to_raise(db, run_id)
     if not found:
         return
-    details = {"text": "Details", "callback_data": f"chist:{db.run_key(run_id)}"}
+    key = db.run_key(run_id)
+    actions = [{"text": "🗓️ Posting", "callback_data": f"cpost:{key}"},   # its bookings, posts and their links
+               {"text": "Details", "callback_data": f"chist:{key}"}]       # History: the finding and the gate
     _notice(owner, f"⛔ <b>Approved while its gate blocked it</b> · {html.escape(db.run_label(run_id))}\n\n"
                    "The review card offered Approve on a version its release gate had blocked, and it was approved. "
-                   f"Check what was posted.\n<blockquote expandable>{html.escape(found['detail'][:600])}</blockquote>",
-            section="needs", key=f"unsafe:{run_id}", run=run_id, actions=[details], buttons=[[details]])
+                   "🗓️ Posting shows what was booked or posted, with its links; Details shows the finding."
+                   f"\n<blockquote expandable>{html.escape(found['detail'][:600])}</blockquote>",
+            section="needs", key=f"unsafe:{run_id}", run=run_id, actions=actions, buttons=[actions])
     improve.mark_unsafe_raised(db, run_id)
 
 

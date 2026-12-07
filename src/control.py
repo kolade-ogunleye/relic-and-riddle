@@ -789,6 +789,8 @@ def card_checks_line(totals: dict[str, Any] | None) -> str:
         parts.append(f"{totals['no_cards']} without cards")
     if totals["not_recorded"]:
         parts.append(f"{totals['not_recorded']} not recorded")
+    if totals.get("legacy"):
+        parts.append(f"{totals['legacy']} filed before checks were stored")
     if parts == ["card checks"]:
         return "card checks: no runs ended"
     if len(parts) == 1:
@@ -1097,6 +1099,10 @@ def _card_check_lines(db: PipelineDatabase, run_id: str) -> list[str]:
     lines = [f"• {e(_audit_text(db, run_id))} (its cards against its records)"]
     for klass, detail in improve.run_card_findings(db, run_id)[:6]:
         lines.append(f"  – {e(improve.plain_name(klass))}: {e(clip_words(detail, 200))}")
+    legacy = improve.legacy_card_findings(db, run_id)
+    if legacy:   # review TG-AUDIT F3: said as what they are, never as the stored result
+        lines.append(f"• {len(legacy)} card finding{'s' if len(legacy) != 1 else ''} filed before checks were stored:")
+        lines += [f"  – {e(improve.plain_name(k))}: {e(clip_words(d, 200))}" for k, d in legacy[:6]]
     return lines
 
 

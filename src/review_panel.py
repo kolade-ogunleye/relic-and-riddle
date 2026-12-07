@@ -656,11 +656,11 @@ class ReviewPanel:
         """(every note the Summary lists, those of them that are the open checks' own problems, the voice flag).
         The Summary shows the first that fit and says how many more there are; Checks lists the checks' problems
         under its own headings and every other note under Notes, so each note left off is there (QF-219)."""
-        from .release import check_problems
+        from .release import check_problems, plain_check
         from .telegram_bot import V2_NOTE_KEYS, _plain, _run_json
         from .voice_licence import overclaim_flag
         open_checks = [c for c in (release or {}).get("checks") or [] if c.get("status") != "pass"]
-        found = [f"{c['name']}: {p}" for c in open_checks for p in check_problems(c, surface=REVIEW)]
+        found = [f"{plain_check(c['name'])}: {p}" for c in open_checks for p in check_problems(c, surface=REVIEW)]
         # QF-127: a saved "licensed" the licence table denies (a master voiced by Azure before its tier was recorded)
         # leads the notes, in place of the saved note that still says "Commercially Licensed"
         # The panel's note is the flag's short form (the lede says what Approve does; the live card and the V2 card
@@ -820,7 +820,7 @@ class ReviewPanel:
         # Checks: what blocks first, then what is open, then the Summary's other notes, then what passed (the gate's
         # own words). Every note the Summary lists is here, so its "…and N more: Checks lists them all" is true
         # (QF-219: the voice, music and video-check notes it left off were nowhere in Checks).
-        from .release import check_problems
+        from .release import check_problems, plain_check   # D-12: each check by its plain name, never its key
         checks = (release or {}).get("checks") or []
         notes, found, _ = self._notes(view or {"run": ""}, payload, release)
         others = [n for n in notes if n not in found]
@@ -831,17 +831,20 @@ class ReviewPanel:
         stop = evidence.blockers
         if stop:
             blocks.append(f"⛔ <b>Blocked</b> · {len(stop)} check{'s' if len(stop) != 1 else ''}\n"
-                          + "\n".join(f"• {_e(c['name'])}: {_e(p)}" for c in stop for p in check_problems(c, surface=REVIEW)))
+                          + "\n".join(f"• {_e(plain_check(c['name']))}: {_e(p)}" for c in stop
+                                      for p in check_problems(c, surface=REVIEW)))
         rest = [c for c in checks if c.get("status") != "pass" and not any(c is s for s in stop)]
         if rest:
             blocks.append("⚠️ <b>Open, not blocking</b>\n"
-                          + "\n".join(f"• {_e(c['name'])}: {_e(p)}" for c in rest for p in check_problems(c, surface=REVIEW)))
-        minor = [f"• {_e(c['name'])}: {_e(p)}" for c in checks for p in check_problems(c, "notes", surface=REVIEW)]
+                          + "\n".join(f"• {_e(plain_check(c['name']))}: {_e(p)}" for c in rest
+                                      for p in check_problems(c, surface=REVIEW)))
+        minor = [f"• {_e(plain_check(c['name']))}: {_e(p)}" for c in checks
+                 for p in check_problems(c, "notes", surface=REVIEW)]
         if minor:
             blocks.append("<b>Minor findings</b>\n" + "\n".join(minor))
         if noted:
             blocks.append(noted)
-        passed = [c["name"] for c in checks if c.get("status") == "pass"]
+        passed = list(dict.fromkeys(plain_check(c["name"]) for c in checks if c.get("status") == "pass"))
         if passed:
             blocks.append(f"✅ <b>Passed</b> · {len(passed)}\n" + _e(", ".join(passed)))
         return paginate(blocks, room)
@@ -1742,7 +1745,10 @@ class ReviewPanel:
                     self._later(lambda: self._start_preview(run_id, command_handler))   # outside the panel's lock
                     answer = "Drawing the carousel preview"
             elif action == "rvb":
-                answer = "A check blocks this version: Checks says which. Edit, Regenerate or Reject it."
+                from .review_evidence import ReviewEvidence   # D-12: the checks named, in plain words
+                hold = ReviewEvidence.load(self.db, run_id).hold if run_id else ""
+                answer = (f"{hold}. Checks says why. Edit, Regenerate or Reject it." if hold
+                          else "A check blocks this version: Checks says which. Edit, Regenerate or Reject it.")
             elif action == "rva":
                 if self._decide(view, message_id, "approved", by):
                     decision = "approved"

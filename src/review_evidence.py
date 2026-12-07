@@ -82,5 +82,10 @@ class ReviewEvidence:
         if self.report is None:
             return "Release checks unavailable for this version"
         if self.blockers:
-            return "A check blocks this version"
+            # D-12: which checks, in plain words (release.PLAIN_CHECKS), never their keys; at most three named
+            from .release import plain_check
+            names = list(dict.fromkeys(plain_check(c.get("name")) for c in self.blockers))
+            shown = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+            return (f"A check blocks this version: {shown}" if len(self.blockers) == 1
+                    else f"{len(self.blockers)} checks block this version: {shown}")
         return ""

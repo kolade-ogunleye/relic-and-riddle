@@ -294,7 +294,7 @@ def test_a_blocked_gate_shows_a_disabled_blocked_by_a_check_and_approve_cannot_d
     assert tap(bot, f"rva:{db.run_key('blk')}", mid) is None
     assert (db.get_approval("blk") or {})["decision"] == "pending"
     tap(bot, f"rvb:{db.run_key('blk')}", mid)
-    assert answers(fake)[-1].startswith("A check blocks this version")
+    assert answers(fake)[-1].startswith("2 checks block this version: Source files, Story credits")   # D-12
 
 
 # ------------------------------------------------------------------------------------------------ decisions

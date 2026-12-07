@@ -1054,6 +1054,34 @@ def _outside_run(path: Path, run_dir: Path) -> str:
     return ""
 
 
+# The source record's issues as the review card says them (D-12): what the video uses that its record cannot vouch for,
+# and what to do. Matched on the sentences generate_provenance_ledger writes; any other issue is shown as written.
+_LEDGER_PLAIN = (
+    (re.compile(r"(?P<x>.+?) is recorded as drawn from (?P<y>.+?) but "),
+     "the faster version of a graphic ({x}) was not drawn the same way as the graphic it replaces ({y}), so it "
+     "can't use that graphic's photo rights."),
+    (re.compile(r"The master used (?P<x>.+?), which is neither a planned picture nor recorded as drawn from one"),
+     "the video uses {x}, which has no record of where it came from."),
+    (re.compile(r"The master used (?P<x>.+?), which \(or whose derivation record\) is outside the run folder"),
+     "the video uses {x}, which comes from outside this video's folder."),
+    (re.compile(r"(?P<x>.+?) is recorded as derived by .+?, which the ledger does not accept"),
+     "the video uses {x}, made in a way its source record does not accept."),
+    (re.compile(r"Planned picture (?P<x>.+?) is not in the master"),
+     "the planned picture {x} is not in the video."),
+)
+
+
+def plain_ledger_issue(issue: str) -> str:
+    """One provenance-ledger issue in the operator's words, with what to do (hold_advice.RERENDER, phrased per
+    surface); an issue of another kind as it was written."""
+    text = str(issue or "")
+    for pattern, words in _LEDGER_PLAIN:
+        found = pattern.match(text)
+        if found:
+            return words.format(**found.groupdict()) + " " + hold_advice.RERENDER
+    return text
+
+
 def _declaration_mismatch(derived: Path, original: Path) -> str:
     """"" when the derived file's own lineage declaration matches its original's: the same operation, builder, media
     sources and source credits; else what differs, in words."""

@@ -840,7 +840,16 @@ PLAIN_CHECKS = {"facts": "Fact check", "provenance": "Source files", "compositio
                 "story_credits": "Story credits", "story_frames": "Story frames", "visual_checks": "Video check",
                 "drawn_figures": "Drawn figures", "signed_figures_agree": "Signed figures disagree",
                 "media_measurement": "Video file", "picture_measurement": "Picture", "audio_measurement": "Sound",
-                "release_report": "Release report"}
+                "release_report": "Release report", "youtube_thumbnail": "YouTube thumbnail",
+                "caption_length": "Caption length", "sync_drift": "Sound sync", "true_peak": "Loudest peak",
+                "loudness": "Loudness", "sample_rate": "Sound format", "channels": "Sound channels",
+                "dimensions": "Picture size", "duration": "Length", "thumbnail_cover_path": "Cover picture",
+                "thumbnail_grid_path": "Grid picture"}
+
+
+def plain_check(name) -> str:
+    """A check as the operator reads it (QF-110, D-12): its PLAIN_CHECKS name, else its key in words; never the key."""
+    return PLAIN_CHECKS.get(name, str(name or "check").replace("_", " ").capitalize())
 
 
 def plain_block_reasons(report, limit: int = 4, surface: str = "") -> list:
@@ -848,7 +857,7 @@ def plain_block_reasons(report, limit: int = 4, surface: str = "") -> list:
     (voiceover.mp3) is missing"), at most `limit` (the rest counted); `surface` as check_problems."""
     lines = []
     for c in blocking_checks(report):
-        what = PLAIN_CHECKS.get(c.get("name"), str(c.get("name") or "check").replace("_", " ").capitalize())
+        what = plain_check(c.get("name"))
         found = check_problems(c, surface=surface)
         lines.append(f"{what}: " + "; ".join(found[:3]) + (f" (and {len(found) - 3} more)" if len(found) > 3 else ""))
     if len(lines) > limit:

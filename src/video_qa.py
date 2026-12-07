@@ -653,7 +653,13 @@ def provenance_problems(provenance_path: Path) -> dict[str, Any]:
     try:
         data = json.loads(ledger.read_text(encoding="utf-8"))
         if data.get("status") != "recorded" or data.get("issues"):
-            out["problems"].append("its source record is incomplete (written with open issues)")
+            # D-12: the record's own first issues, in plain words (the card named neither the file nor the cause)
+            from .credits import plain_ledger_issue
+            issues = [str(i) for i in (data.get("issues") or []) if str(i).strip()]
+            out["problems"] += [plain_ledger_issue(i) for i in issues[:3]] + (
+                [f"and {len(issues) - 3} more open issue(s) in its source record"] if len(issues) > 3 else [])
+            if not issues:
+                out["problems"].append("its source record is incomplete (written with open issues)")
             return out
         assets = data["assets"]
         if len(assets) != data["assets_count"]:

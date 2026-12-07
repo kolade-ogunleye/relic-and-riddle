@@ -54,6 +54,9 @@ COLOUR_GRANDFATHERED = "It can still be posted; re-render it to tag it."
 DROPOUT = "check the voice and the music there and re-render."
 GRAPHIC_COLOURS = ": re-render with an accent clear of them."
 
+# src/credits.py, plain_ledger_issue: the source record (provenance ledger) cannot vouch for a file the video uses (D-12).
+RERENDER = "Re-render the video."
+
 # Where a new render is made, in each surface's words: the review's Regenerate makes one; a held booking's Make a new
 # version is one; a failed run's Details say whether and how it can be made again.
 _NEW_RENDER = {REVIEW: ": Regenerate makes one", BOOKED: " (a new version is one)", FAILED: ""}
@@ -118,6 +121,7 @@ PHRASES: dict[str, dict[str, str]] = {
     COLOUR_GRANDFATHERED: _render_phrases("It can still be posted; a new render tags it"),
     DROPOUT: _render_phrases("check the voice and the music there in a new render"),
     GRAPHIC_COLOURS: _render_phrases(": a new render needs an accent clear of them"),
+    RERENDER: _render_phrases("A new render is needed"),
 }
 
 

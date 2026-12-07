@@ -153,3 +153,109 @@ def test_provenance_control_one_side_without_a_builder_is_no_match(run):
     lineage.record_derivation(faster, original, "retimed_draw", {"speed": 2.0})
     data = _json.loads(run["ledger"]().read_text(encoding="utf-8"))
     assert any(faster.name in i for i in data["issues"]) and data["status"] == "failed"
+
+
+# ------------------------------------------------------------------------------------------------ D-12
+def _blocked_review(db, tmp_path, monkeypatch):
+    """The real development run's review (tests/fixtures/ui02_review_v2) with its two failed checks, provenance and
+    story_credits, delivered to the real review panel."""
+    from test_ui01e_review_panel import a_review, deliver, make_bot
+
+    from src import config, telegram_bot
+    for name, value in (("REVIEW_UNDO_MINUTES", 10.0), ("REVIEW_APPROVE_UNDO_LEAD_MINUTES", 15.0)):
+        monkeypatch.setattr(config, name, value, raising=False)       # as test_ui01e_review_panel's clean chat
+    monkeypatch.setattr(telegram_bot, "_video_dimensions", lambda path: {"width": 720, "height": 1280})
+    bot, fake = make_bot(db, monkeypatch)
+    root, payload = a_review(db, tmp_path, monkeypatch, "blk", passing=False)
+    return bot, fake, deliver(bot, db, root, payload, "blk")
+
+
+def _face(bot, fake, db, mid, tab):
+    from test_ui01e_review_panel import caption, rows, tap
+
+    from src.notifications import plain
+    key = db.run_key("blk")
+    tap(bot, f"rvt:{key}:{tab}", mid)
+    pages, seen = [caption(fake, mid)], 1
+    while any(b["text"] == "▶" for row in rows(fake, mid) for b in row):
+        seen += 1
+        tap(bot, f"rvi:{key}:{seen}", mid)
+        pages.append(caption(fake, mid))
+    return plain("\n".join(pages))
+
+
+def test_d12_checks_names_each_check_in_plain_words_never_its_key(db, tmp_path, monkeypatch):
+    """Seen on the Nazca review: "⛔ Blocked · composition_inputs: …". Checks names each check as PLAIN_CHECKS does."""
+    from src import release
+    bot, fake, mid = _blocked_review(db, tmp_path, monkeypatch)
+    checks = _face(bot, fake, db, mid, "chk")
+    assert "• Source files: " in checks and "• Story credits: " in checks
+    for key in ("provenance", "story_credits", "caption_length", "composition_inputs", "sync_drift",
+                "thumbnail_cover_path", "visual_checks"):
+        assert key not in checks, key
+    passed = checks.split("✅ Passed · ", 1)[1]
+    assert "Caption length" in passed and "Recorded sources" in passed and "Cover picture" in passed
+    assert release.plain_check("a_new_check") == "A new check"                      # an unnamed one, in words
+
+
+def test_d12_the_block_line_names_the_blocking_checks(db, tmp_path, monkeypatch):
+    from test_ui01e_review_panel import answers, tap
+    bot, fake, mid = _blocked_review(db, tmp_path, monkeypatch)
+    posts = _face(bot, fake, db, mid, "pst")
+    assert "2 checks block this version: Source files, Story credits" in posts
+    tap(bot, f"rvb:{db.run_key('blk')}", mid)
+    assert answers(fake)[-1] == ("2 checks block this version: Source files, Story credits. Checks says why. "
+                                 "Edit, Regenerate or Reject it.")
+
+
+def test_d12_one_blocking_check_is_named_after_a_check_blocks(db):
+    from src.review_evidence import ReviewEvidence
+    evidence = ReviewEvidence({"checks": []}, {}, [{"name": "composition_inputs", "status": "fail"}])
+    assert evidence.hold == "A check blocks this version: Recorded sources"
+
+
+def test_d12_the_provenance_reason_says_the_ledgers_issue_in_plain_words(run):
+    """R2-S1 (rc-provenance): a faster draw recorded from the wrong graphic. The card said "its source record is
+    incomplete"; it now says which file, why, and what to do, in the review's words."""
+    import json as _json
+
+    from test_rc_provenance_2026_12_07 import _clip, _redeclare
+
+    from src import lineage, release
+    from src.hold_advice import REVIEW
+    from src.video_qa import provenance_problems
+    photo, timeline = run["planned"]
+    faster = run["rendered"][1]
+    the_map = _clip(run["dir"] / "graphics" / "graphic_map.mp4", "teal")
+    _redeclare(the_map, [photo], "map")
+    _redeclare(faster, [photo])
+    lineage.record_derivation(faster, the_map, "retimed_draw", {"speed": 2.0})
+    ledger = run["ledger"](None, [photo, the_map])
+    assert _json.loads(ledger.read_text(encoding="utf-8"))["status"] == "failed"
+    said, unused = provenance_problems(ledger)["problems"]
+    assert said == (f"the faster version of a graphic ({faster.name}) was not drawn the same way as the graphic it "
+                    "replaces (graphic_map.mp4), so it can't use that graphic's photo rights. Re-render the video.")
+    assert unused == "the planned picture graphic_map.mp4 is not in the video. Re-render the video."
+    report = {"status": "fail", "dry_run": False, "checks": [{"name": "provenance", "status": "fail",
+                                                               "detail": [said]}]}
+    [line] = release.plain_block_reasons(report, surface=REVIEW)
+    assert line.startswith("Source files: the faster version of a graphic (")
+    assert line.endswith("A new render is needed: Regenerate makes one.")          # the review's own button
+
+
+def test_d12_an_unrecorded_file_and_more_issues_are_said_and_counted(tmp_path):
+    import json as _json
+
+    from src.video_qa import provenance_problems
+    issues = ["The master used graphic_timeline.x2.00.mp4, which is neither a planned picture nor recorded as drawn "
+              "from one", "Planned picture graphic_map.mp4 is not in the master", "Unreadable credits: c.json: bad",
+              "No composition assets were supplied; coverage cannot be verified"]
+    ledger = tmp_path / "provenance.json"
+    ledger.write_text(_json.dumps({"status": "failed", "issues": issues}), encoding="utf-8")
+    assert provenance_problems(ledger)["problems"] == [
+        "the video uses graphic_timeline.x2.00.mp4, which has no record of where it came from. Re-render the video.",
+        "the planned picture graphic_map.mp4 is not in the video. Re-render the video.",
+        "Unreadable credits: c.json: bad",
+        "and 1 more open issue(s) in its source record"]
+    ledger.write_text(_json.dumps({"status": "failed", "issues": []}), encoding="utf-8")
+    assert provenance_problems(ledger)["problems"] == ["its source record is incomplete (written with open issues)"]

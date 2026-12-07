@@ -2,7 +2,10 @@
 
 import functools
 import re
+import threading
 from datetime import UTC, datetime
+
+CACHE_SIZE = 512   # lookups kept per cached function (as the lru_cache it replaces)
 
 
 class LookupFailed(Exception):
@@ -14,20 +17,32 @@ def _cached_on_success(on_failure):
     """Cache a lookup's answers, never its failures: the decorated function raises LookupFailed on a failure, which
     the wrapper returns as `on_failure` uncached (so the next call asks again; a daemon never keeps a transient
     refusal until restart). `wrapper.strict` raises instead, for a caller that must tell the two apart; both share
-    the cache, which `wrapper.cache_clear()` empties."""
+    the cache, which `wrapper.cache_clear()` empties. Thread-safe like lru_cache (the daemon's command workers judge
+    photos concurrently): a lock guards the check, the eviction and the insert, never the lookup itself, so two
+    threads may ask the same key at once (as with lru_cache) and the cache never exceeds CACHE_SIZE."""
     def decorate(fn):
         cache: dict = {}
+        lock = threading.Lock()
+        missing = object()
 
         @functools.wraps(fn)
         def strict(*args, **kwargs):
             key = (args, tuple(sorted(kwargs.items())))
-            if key in cache:
-                return cache[key]
-            value = fn(*args, **kwargs)
-            if len(cache) >= 512:
-                cache.pop(next(iter(cache)))
-            cache[key] = value
+            with lock:
+                value = cache.get(key, missing)
+            if value is not missing:
+                return value
+            value = fn(*args, **kwargs)   # LookupFailed propagates and is never cached
+            with lock:
+                if key not in cache:
+                    while len(cache) >= CACHE_SIZE:
+                        cache.pop(next(iter(cache)))
+                    cache[key] = value
             return value
+
+        def cache_clear() -> None:
+            with lock:
+                cache.clear()
 
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):
@@ -35,8 +50,9 @@ def _cached_on_success(on_failure):
                 return strict(*args, **kwargs)
             except LookupFailed:
                 return on_failure
-        wrapper.strict = strict          # type: ignore[attr-defined]
-        wrapper.cache_clear = cache.clear  # type: ignore[attr-defined]
+        wrapper.strict = strict            # type: ignore[attr-defined]
+        wrapper.cache_clear = cache_clear  # type: ignore[attr-defined]
+        wrapper.cache_len = lambda: len(cache)  # type: ignore[attr-defined]
         return wrapper
     return decorate
 

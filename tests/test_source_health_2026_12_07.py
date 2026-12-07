@@ -452,3 +452,42 @@ def test_the_recheck_script_judges_stored_bases_and_never_writes(sdc_and_deaths,
     assert out[-1] == "Checked 4: 1 ok, 1 would be refused, 2 could not check"
     after = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in tmp_path.rglob("*") if p.is_file()}
     assert before == after                                                 # nothing written
+
+
+# ================================================================== round 4 (review RC-SOURCES R3-1)
+def test_the_success_only_cache_is_thread_safe_at_its_cap():
+    import collections
+    import sys
+    import threading
+
+    @image_rights._cached_on_success(on_failure=None)
+    def lookup(x):
+        if x % 7 == 0:
+            raise image_rights.LookupFailed(str(x))
+        return x
+    cache = next(c.cell_contents for c in lookup.strict.__closure__ if isinstance(c.cell_contents, dict))
+    tallies = [collections.Counter() for _ in range(8)]   # one per thread: a shared Counter would race itself
+
+    def worker(base):
+        tally = tallies[base]
+        for i in range(6000):
+            try:
+                tally["failed" if lookup(base * 1_000_000 + i) is None else "answered"] += 1
+            except Exception as e:   # noqa: BLE001 - any exception is the defect under test
+                tally[type(e).__name__] += 1
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)        # switch threads as often as possible: the eviction races show at once
+    try:
+        threads = [threading.Thread(target=worker, args=(k,)) for k in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    finally:
+        sys.setswitchinterval(interval)
+    total = sum(tallies, collections.Counter())
+    assert set(total) <= {"failed", "answered"}, total               # no RuntimeError, KeyError or any other
+    assert len(cache) <= image_rights.CACHE_SIZE == 512
+    assert not [key for key in cache if key[0][0] % 7 == 0]          # a failure is never cached
+    failures = sum((k * 1_000_000 + i) % 7 == 0 for k in range(8) for i in range(6000))
+    assert total["failed"] == failures                               # each failure answered on_failure (None)

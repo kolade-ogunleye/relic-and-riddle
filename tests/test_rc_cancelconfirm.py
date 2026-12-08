@@ -18,12 +18,12 @@ def _bot(db):
     return bot, calls
 
 
-def _start(bot, title="Researching topic ideas"):
+def _start(bot, title="Researching topic ideas", resource=None):
     """A job held running until the returned event is set; its id once it is running."""
     release = threading.Event()
-    key = bot.start_operator_job(title, lambda: release.wait(10) and None, resource=f"test:{title}")
-    deadline = time.monotonic() + 5
-    while not bot.jobs.active[key][0].get("running_at"):
+    key = bot.start_operator_job(title, lambda: release.wait(60) and None, resource=resource or f"test:{title}")
+    deadline = time.monotonic() + 30   # generous: a loaded CI worker is slow
+    while bot.jobs.active[key][0].get("state") != "running":   # running_at is set with it (base has only the state)
         assert time.monotonic() < deadline, "the job never started"
         time.sleep(0.01)
     return key, release
@@ -80,16 +80,42 @@ def test_a_paid_job_asks_even_when_short(db):
     db.record_llm_usage("gemini-3.8-flash", 1000, 500, 0, 0.04, task="test")
     _tap(bot, f"jobcancel:{key}")
     text, _rows = _screen(calls)
-    assert "Cancel this job?" in text and "$0.04" in text and "not refunded" in text and "under a minute" in text
+    assert "Cancel this job?" in text and "under a minute" in text
+    assert "Spend recorded since it started: $0.04 (may include other work running at the same time)" in text
+    assert "refunded" not in text   # the figure is not this job's alone, so it is not claimed as lost
     assert bot.jobs.active[key][0]["state"] == "running"
     _finish(bot, release)
 
 
-def test_a_runs_own_spend_does_not_make_a_job_paid(db):
+def test_another_runs_spend_does_not_make_a_job_paid_but_its_own_runs_does(db):
+    topic = db.list_all_topics()[0]["id"]
+    db.create_run("run_mine", topic)
+    db.create_run("run_other", topic)
+    bot, _calls = _bot(db)
+    # a render's spend, made by other work, is never a job's
+    key, release = _start(bot)
+    db.record_llm_usage("gemini-3.8-flash", 1000, 500, 0, 0.04, task="test", run_id="run_other")
+    assert bot.job_tap("jobcancel", key, 70) == {"cancelled": True}
+    _finish(bot, release)
+    # a Carousel preview's scene plan is booked to the run its resource names: that is the job's spend
+    for prefix in ("ccar", "rvx"):
+        key, release = _start(bot, "Carousel preview", resource=f"{prefix}:{db.run_key('run_mine')}:2")
+        db.record_llm_usage("gemini-3.8-flash", 1000, 500, 0, 0.30, task="test", run_id="run_other")
+        assert bot.jobs.stakes(key)["spent"] == 0.0
+        db.record_llm_usage("gemini-3.8-flash", 1000, 500, 0, 0.30, task="test", run_id="run_mine")
+        tap = bot.job_tap("jobcancel", key, 70)
+        assert "ask" in tap and abs(tap["ask"]["spent"] - 0.30) < 1e-9
+        _finish(bot, release)
+        db.record_llm_usage("x", 0, 0, 0, -0.30, task="test", run_id="run_mine")   # (never counted: cost > 0 only)
+
+
+def test_a_sub_cent_spend_reads_under_a_cent(db):
     bot, calls = _bot(db)
     key, release = _start(bot)
-    db.record_llm_usage("gemini-3.8-flash", 1000, 500, 0, 0.04, task="test", run_id="run_x")
-    assert bot.job_tap("jobcancel", key, 70) == {"cancelled": True}
+    db.record_media_usage("provider", "item", 0.003)
+    _tap(bot, f"jobcancel:{key}")
+    text, _rows = _screen(calls)
+    assert "Spend recorded since it started: under $0.01" in text and "$0.00" not in text
     _finish(bot, release)
 
 
@@ -203,14 +229,14 @@ def test_the_poll_loop_decides_at_once_and_draws_the_question(db, monkeypatch):
 
     tap(f"jobcancel:{key}", 1)
     assert bot.jobs.active[key][0]["state"] == "running"
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30   # generous: a loaded CI worker is slow
     while not any("Cancel this job?" in str(d.get("text")) for _m, d in calls):
         assert time.monotonic() < deadline, "the question was never drawn"
         time.sleep(0.02)
     tap(f"jobok:{key}", 2)
     assert bot.jobs.active[key][0]["state"] == "cancelling"   # decided in the loop, before the screen
-    _finish(bot, release)
-    assert "Cancellation requested" in _screen(calls)[0]
+    _finish(bot, release)   # the Jobs screen and the job's own "cancelled" ending both draw, in either order
+    assert any("Cancellation requested" in str(d.get("text")) for _m, d in calls)
     assert json.loads(db.get_setting(f"operator_job:{key}"))["state"] == "cancelled"
 
 
@@ -221,4 +247,41 @@ def test_the_question_follows_its_panel_when_a_redraw_moves_it(db):
     assert "ask" in bot.job_tap("jobcancel", key, 70)
     bot._panel_aliases[70] = 88   # the panel was redrawn as message 88
     assert bot.job_tap("jobok", key, 88) == {"cancelled": True}
+    _finish(bot, release)
+
+
+def test_a_double_tapped_yes_or_an_old_cancel_says_already_requested(db):
+    bot, calls = _bot(db)
+    key, release = _start(bot)
+    _age(bot, key, 120)
+    _tap(bot, f"jobcancel:{key}")
+    _tap(bot, f"jobok:{key}")
+    assert "Cancellation requested" in _screen(calls)[0]
+    for data in (f"jobok:{key}", f"jobcancel:{key}", f"jobkeep:{key}"):   # the double tap; older keyboards
+        _tap(bot, data)
+        text, rows = _screen(calls)
+        assert "⏹ Cancellation already requested" in text, data
+        assert "nothing was cancelled" not in text and "Cancel this job?" not in text and "Still running" not in text
+        assert "Researching topic ideas · cancelling" in text   # listed as stopping, with no second Cancel
+        assert not any(b["callback_data"].startswith("jobcancel:") for row in rows for b in row)
+    _finish(bot, release)
+    assert json.loads(db.get_setting(f"operator_job:{key}"))["state"] == "cancelled"
+
+
+def test_after_a_restart_an_interrupted_job_is_called_interrupted(db, monkeypatch):
+    from src import process_state
+    bot, _calls = _bot(db)
+    key, release = _start(bot)
+    _age(bot, key, 120)
+    _tap(bot, f"jobcancel:{key}")   # asked; the question is kept across the restart
+    after, calls = _bot(db)          # the restarted bot: the job is not this process's
+    monkeypatch.setattr(process_state, "identity", lambda pid: None)   # the old process is gone
+    _tap(after, f"jobkeep:{key}")
+    text = _screen(calls)[0]
+    assert "That job was interrupted: the bot process running it stopped." in text and "finished" not in text
+    _tap(after, f"jobcancel:{key}")
+    _tap(after, f"jobok:{key}")
+    text = _screen(calls)[0]
+    assert "That job was interrupted: the bot process running it stopped; nothing was cancelled." in text
+    monkeypatch.undo()
     _finish(bot, release)

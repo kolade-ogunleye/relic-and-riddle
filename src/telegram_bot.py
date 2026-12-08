@@ -2273,11 +2273,14 @@ class TelegramApprovalBot:
         """What is running now (with Cancel) and what finished recently, in plain words."""
         e = html.escape
         jobs = self.jobs.recent()
-        running = [j for j in jobs if j["id"] in self.jobs.active and j["state"] in {"queued", "running"}]
+        running = [j for j in jobs if j["id"] in self.jobs.active and j["state"] in {"queued", "running", "cancelling"}]
         with self.db._conn() as conn:
             runs = conn.execute("SELECT run_id FROM runs WHERE status='producing' ORDER BY created_at DESC LIMIT 3").fetchall()
         lines, buttons = ["🧰 <b>Jobs</b>", "", "<b>Running now</b>"], []
         for job in running:
+            if job["state"] == "cancelling":   # U-09: still stopping; no second Cancel
+                lines.append(f"⏹ {e(job['title'])} · cancelling, stops at its next safe point")
+                continue
             lines.append(f"⏳ {e(job['title'])} · since {show_time(job['updated_at'], '%H:%M')}")
             from .telegram_ui import label
             buttons.append([{"text": label(f"✖ Cancel {job['title']}"), "callback_data": f"jobcancel:{job['id']}"}])
@@ -2305,62 +2308,70 @@ class TelegramApprovalBot:
         return "\n".join(lines), [[{"text": "🔄 Refresh", "callback_data": "jobs:"}]] + buttons + [[DONE_BUTTON]]
 
     def job_tap(self, action: str, key: str, message_id: int | None) -> dict[str, Any]:
-        """U-09: Cancel job (jobcancel), its confirmation (jobok) and Keep running (jobkeep), decided at once (the poll
-        loop calls this before the screen is queued, so a cancel never waits for a free slot). A short, free job
-        cancels at once; a long one (LONG_JOB_SECONDS) or one with spend recorded since it started asks first. The
-        question is bound to its job, the message it was asked on and its expiry, and is used once (as Cancel run's,
-        QF-168): after Keep running, after 5 minutes, from another message, a second time or once the job has ended, a
-        confirm cancels nothing and says so. Returns {"ask": stakes}, {"cancelled": bool}, {"kept": stakes or None}
-        or {"closed": still running}."""
+        """U-09: Cancel job (jobcancel), its confirmation (jobok) and Keep running (jobkeep). The poll loop decides
+        them before the screen is queued (once a navigation slot is free: a busy bot refuses the tap and cancels
+        nothing). A short, free job cancels at once; a long one (LONG_JOB_SECONDS) or one with spend recorded since it
+        started asks first. The question is bound to its job, the message it was asked on and its expiry, and is used
+        once (as Cancel run's, QF-168): after Keep running, after 5 minutes, from another message, a second time or once
+        the job has ended, a confirm cancels nothing and says so. A job already cancelling says that, whichever of the
+        three is tapped (a double-tapped Yes, cancel; an older keyboard's Cancel job). Returns {"ask": stakes},
+        {"cancelled": bool}, {"already": True}, {"kept": stakes or None} or {"closed": still running}."""
         from .telegram_state import put, take
+        asked = take(self.db, "jobcancel-ask", key) if action != "jobcancel" else None
+        stakes = self.jobs.stakes(key)
+        if stakes and stakes["state"] == "cancelling":
+            return {"already": True}
         if action == "jobcancel":
-            stakes = self.jobs.stakes(key)
             if stakes and (stakes["elapsed"] >= LONG_JOB_SECONDS or stakes["spent"] > 0):
                 put(self.db, "jobcancel-ask", key, {"at": time.time(), "message_id": message_id})
                 return {"ask": stakes}
             return {"cancelled": self.jobs.cancel(key)}
-        asked = take(self.db, "jobcancel-ask", key)
         if action == "jobkeep":
-            return {"kept": self.jobs.stakes(key)}
+            return {"kept": stakes}
         fresh = (isinstance(asked, dict) and isinstance(asked.get("at"), (int, float))
                  and time.time() - asked["at"] < STOP_CONFIRM_SECONDS)
         # Its own panel, followed when a redraw moved it to a new message (as Cancel run's question survives that)
         here = (fresh and message_id is not None
                 and self._current_panel(asked.get("message_id")) == self._current_panel(message_id))
         if not fresh or not here:
-            return {"closed": self.jobs.stakes(key) is not None}
+            return {"closed": stakes is not None}
         return {"cancelled": self.jobs.cancel(key)}
 
-    def _job_ended(self, key: str) -> bool:
-        """The job's record says it finished (completed, failed or cancelled), not merely left this process."""
-        try:
-            return json.loads(self.db.get_setting("operator_job:" + key) or "{}").get("state") in {
-                "completed", "failed", "cancelled"}
-        except (ValueError, TypeError, AttributeError):
-            return False
+    def _job_gone(self, key: str, after: str = "; nothing was cancelled") -> str:
+        """What became of a job no longer running in this process, from its record (/jobs reads it the same way)."""
+        state = self.jobs.recorded_state(key)
+        if state in {"completed", "failed", "cancelled"}:
+            return f"That job has already finished{after}."
+        if state == "interrupted":
+            return f"That job was interrupted: the bot process running it stopped{after}."
+        if state == "unverified":
+            return f"That job belongs to another bot process{after}."
+        return f"That job is no longer listed{after}."
 
     def job_tap_note(self, tap: dict[str, Any], key: str) -> str:
         """The line above the Jobs screen that says what a job tap did (empty when it did nothing to say)."""
+        if tap.get("already"):
+            return "⏹ Cancellation already requested. An in-flight request may finish.\n\n"
         if "cancelled" in tap:
-            if tap["cancelled"]:
-                return "⏹ Cancellation requested. An in-flight request may finish.\n\n"
-            return ("That job has already finished; nothing was cancelled.\n\n" if self._job_ended(key)
-                    else "This job is no longer owned by this bot process.\n\n")
+            return ("⏹ Cancellation requested. An in-flight request may finish.\n\n" if tap["cancelled"]
+                    else self._job_gone(key) + "\n\n")
         if "kept" in tap:
             return (f"▶️ Still running: {html.escape(tap['kept']['title'])}.\n\n" if tap["kept"]
-                    else "That job has already finished.\n\n")
+                    else self._job_gone(key, "") + "\n\n")
         if "closed" in tap:
             return ("That question has closed; nothing was cancelled. Tap Cancel job to ask again.\n\n" if tap["closed"]
-                    else "That job has already finished; nothing was cancelled.\n\n")
+                    else self._job_gone(key) + "\n\n")
         return ""
 
     @staticmethod
     def job_cancel_question(key: str, stakes: dict[str, Any]) -> tuple[str, list]:
         """The confirmation a long or paid Cancel job asks (U-09), in the style of the other cancel questions: what
-        is lost (time running, spend so far), Keep running before Yes, cancel."""
+        is lost (time running; spend recorded since it started, which other work running at the same time can add
+        to, so it is never claimed as this job's alone), Keep running before Yes, cancel."""
         lost = [f"Running {_minutes(stakes['elapsed'])}."]
         if stakes["spent"] > 0:
-            lost.append(f"${stakes['spent']:.2f} of AI and media spend recorded since it started; it is not refunded.")
+            amount = "under $0.01" if stakes["spent"] < 0.01 else f"${stakes['spent']:.2f}"
+            lost.append(f"Spend recorded since it started: {amount} (may include other work running at the same time).")
         text = (f"⏹ <b>Cancel this job?</b>\n{html.escape(stakes['title'])}\n\n" + "\n".join(lost)
                 + "\nCancelling stops it at a safe point and its work so far is lost; an in-flight request may finish."
                 + f"\n\nThis question closes in {STOP_CONFIRM_SECONDS // 60} min.")
@@ -6874,7 +6885,7 @@ class TelegramApprovalBot:
                         self._busy(cq, settled)
                         continue
                     if self._authorized(cq.get("from",{}).get("id"), message.get("chat",{}).get("id")):
-                        if action in JOB_TAPS:  # decided here, at once (U-09); the screen then says so
+                        if action in JOB_TAPS:  # decided here, before the screen is queued (U-09); it then says so
                             cq["_jobtap"] = self.job_tap(action, cq["data"].partition(":")[2], message.get("message_id"))
                         if action not in RETIRED_ACTIONS:  # those answer with their own explanation
                             self._answer_callback(cq["id"], "Request received")

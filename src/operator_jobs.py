@@ -10,6 +10,11 @@ from uuid import uuid4
 _CANCEL = ContextVar("operator_cancel", default=None)
 
 
+# Jobs whose resource names a run (<prefix>:<run key>[:<page>]): their work runs under that run, so its spend is booked
+# to the run, and it is the job's spend (U-09 round 2: a Carousel preview's scene plan, from its review card or panel).
+RUN_RESOURCES = {"ccar", "rvx"}
+
+
 class JobCancelled(Exception):
     pass
 
@@ -126,20 +131,50 @@ class Jobs:
             return True
 
     def stakes(self, key):
-        """What cancelling a job of this process would throw away (U-09): {"title", "elapsed" (seconds it has been
-        running; 0 while queued), "spent" (USD of AI and media spend recorded outside any run since it started)}.
-        None when the job is not running here (finished, or another process's). Spend is not tagged with its job, so
-        a second job running at the same time can add to it: it is a figure for "is anything paid at stake"."""
+        """What cancelling a job of this process would throw away (U-09): {"title", "state", "elapsed" (seconds it has
+        been running; 0 while queued), "spent" (USD of AI and media spend recorded since it started: outside any run,
+        or in the run its resource names, RUN_RESOURCES)}. None when the job is not running here (finished, or another
+        process's). Spend is not tagged with its job, so other work running at the same time can add to it: it is a
+        figure for "is anything paid at stake", and the question says so."""
         with self.lock:
             entry = self.active.get(key)
             if entry is None:
                 return None
             job = dict(entry[0])
+        out = {"title": job.get("title", ""), "state": job.get("state", ""), "elapsed": 0.0, "spent": 0.0}
         started = job.get("running_at")
-        if not started:
-            return {"title": job.get("title", ""), "elapsed": 0.0, "spent": 0.0}
-        elapsed = (datetime.now(UTC) - datetime.fromisoformat(started)).total_seconds()
-        return {"title": job.get("title", ""), "elapsed": max(0.0, elapsed), "spent": self.db.spend_since(started)}
+        if started:
+            out["elapsed"] = max(0.0, (datetime.now(UTC) - datetime.fromisoformat(started)).total_seconds())
+            out["spent"] = self.db.spend_since(started, self.run_of(job.get("resource", "")))
+        return out
+
+    def run_of(self, resource):
+        """The run a job's resource names (its spend is booked to that run), or None."""
+        prefix, _, ref = (resource or "").partition(":")
+        ref = ref.partition(":")[0]
+        if prefix not in RUN_RESOURCES or not ref:
+            return None
+        run_id = self.db.resolve_run(ref)
+        return run_id if self.db.get_run(run_id) else None
+
+    def recorded_state(self, key):
+        """A job's state as its record says, read as /jobs reads it: completed, failed or cancelled when it ended;
+        interrupted when the process that ran it is gone (a restart); unverified when another live process owns it;
+        None when there is no record of it."""
+        try:
+            job = json.loads(self.db.get_setting("operator_job:" + str(key)) or "null")
+        except (ValueError, TypeError):
+            return None
+        if not isinstance(job, dict) or "state" not in job:
+            return None
+        return self._effective(job)["state"]
+
+    def _effective(self, job):
+        if job["state"] in {"queued", "running", "cancelling"} and job.get("id") not in self.active:
+            from .process_state import identity
+            observed = identity(job.get("owner_pid", 0))
+            job["state"] = "interrupted" if observed is None or observed not in {job.get("owner_identity"), "unknown"} else "unverified"
+        return job
 
     def recent(self):
         with self.db._conn() as conn:
@@ -153,8 +188,5 @@ class Jobs:
             except (ValueError, TypeError):
                 continue
         for job in jobs:
-            if job["state"] in {"queued", "running", "cancelling"} and job["id"] not in self.active:
-                from .process_state import identity
-                observed = identity(job.get("owner_pid", 0))
-                job["state"] = "interrupted" if observed is None or observed not in {job.get("owner_identity"), "unknown"} else "unverified"
+            self._effective(job)
         return sorted(jobs, key=lambda j: j["updated_at"], reverse=True)[:8]

@@ -1410,14 +1410,15 @@ class PipelineDatabase:
             row = conn.execute(sql, tuple(args)).fetchone()
         return float(row["s"])
 
-    def spend_since(self, since: str) -> float:
-        """AI and media spend (USD) recorded at or after the UTC ISO time `since` outside any run: an operator job's
-        spend so far (operator_jobs.Jobs.stakes). A run's own spend (its run_id set) is its run's, never a job's."""
+    def spend_since(self, since: str, run_id: str | None = None) -> float:
+        """AI and media spend (USD) recorded at or after the UTC ISO time `since` outside any run, and in `run_id` when
+        given: an operator job's spend so far (operator_jobs.Jobs.stakes). Another run's spend is never a job's."""
+        where = "created_at >= ? AND cost_usd > 0 AND (run_id IS NULL OR run_id = ?)"
         with self._conn() as conn:
             row = conn.execute(
-                "SELECT COALESCE((SELECT SUM(cost_usd) FROM llm_usage WHERE created_at >= ? AND run_id IS NULL"
-                " AND cost_usd > 0), 0) + COALESCE((SELECT SUM(cost_usd) FROM media_usage WHERE created_at >= ?"
-                " AND run_id IS NULL AND cost_usd > 0), 0) AS s", (since, since)).fetchone()
+                f"SELECT COALESCE((SELECT SUM(cost_usd) FROM llm_usage WHERE {where}), 0)"
+                f" + COALESCE((SELECT SUM(cost_usd) FROM media_usage WHERE {where}), 0) AS s",
+                (since, run_id, since, run_id)).fetchone()
         return float(row["s"])
 
     def llm_spend_by_task(self, month: str) -> List[Dict[str, Any]]:

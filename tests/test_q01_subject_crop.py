@@ -88,21 +88,25 @@ def _reviewed(monkeypatch, path, box):
     sr.clear_cache()
 
 
-def test_the_candidate_windows_cover_the_width_and_the_middle_is_the_centred_crop():
+@pytest.mark.parametrize("w,h,n", [(3872, 2592, 3),     # the road photo (Nazca beat 10)
+                                   (9930, 4623, 5),     # Richat scene_01, the hook shot
+                                   (3840, 2160, 5),     # 16:9
+                                   (5568, 3712, 3)])    # 3:2
+def test_the_candidate_windows_always_hold_the_centred_crop(w, h, n):
     target = OUT[0] / OUT[1]
-    starts, cw = parallax.windows(3872, 2592, target)                 # the road photo
-    assert cw == int(2592 * target) == 1457
-    assert starts == [0, (3872 - cw) // 2, 3872 - cw]                 # left, centre (the old crop), right
-    starts, cw = parallax.windows(9930, 4623, target)                 # at least three windows wide: four
-    assert len(starts) == 4 and starts[0] == 0 and starts[-1] == 9930 - cw
-    assert parallax.windows(1128, 2007, target)[0] == []              # not wider than the frame: no choice
-    assert parallax.windows(int(2592 * target) + 100, 2592, target)[0] == []   # windows a sliver apart: no choice
+    starts, cw = parallax.windows(w, h, target)
+    assert cw == int(h * target) and len(starts) == n
+    assert starts[0] == 0 and starts[-1] == w - cw                    # the whole width
+    assert starts[n // 2] == (w - cw) // 2                            # the middle one is the old centred crop
 
 
-def test_the_chosen_window_is_the_one_render_clip_draws(tmp_path, monkeypatch):
-    p = tmp_path / "road.jpg"
-    _road(p)
-    calls = _model(monkeypatch, "C")
+def test_a_photo_no_wider_than_the_frame_has_no_choice():
+    target = OUT[0] / OUT[1]
+    assert parallax.windows(1128, 2007, target)[0] == []              # 9:16 already
+    assert parallax.windows(int(2592 * target) + 100, 2592, target)[0] == []   # windows a sliver apart
+
+
+def _render(monkeypatch):
     seen = []
 
     def render(image, out, duration, preset, variant=0, box=None):
@@ -114,35 +118,77 @@ def test_the_chosen_window_is_the_one_render_clip_draws(tmp_path, monkeypatch):
     monkeypatch.setattr(parallax, "available", lambda: True)
     monkeypatch.setattr(parallax, "_session", lambda: None)
     monkeypatch.setattr(parallax, "render_clip", render)
+    return seen
+
+
+def test_the_chosen_window_is_the_one_render_clip_draws(tmp_path, monkeypatch, caplog):
+    p = tmp_path / "road.jpg"
+    _road(p)
+    calls = _model(monkeypatch, "C")
+    seen = _render(monkeypatch)
+    caplog.set_level("INFO", logger="src.parallax")
     parallax.render_scenes([p, p], [2.0, 2.0], tmp_path / "parallax", 0.4, lines=["Opening line.", LINE])
     cw = int(H * OUT[0] / OUT[1])
     assert seen == [[(W - cw) / W, 0.0, 1.0, 1.0]] * 2 and len(calls) == 2
-    assert LINE in calls[1][0] and calls[1][1]["task_class"] == "light"
+    assert LINE in calls[1][0] and "the centre window is B" in calls[1][0] and calls[1][1]["task_class"] == "light"
+    assert "window C of 3" in caplog.text                             # the letter, for the dev-run audit
     strip = Image.open(tmp_path / "parallax" / "scene_02.choices.jpg")
-    assert strip.size == (3 * 288 + 2 * 16, 512)                      # A, B, C side by side
+    assert strip.size == (3 * 288 + 2 * 16, 512 + parallax.LABEL)     # A, B, C side by side, letters above
     rgb = cv2.cvtColor(cv2.imread(str(p)), cv2.COLOR_BGR2RGB)
     assert _red_columns(parallax._cover_crop(rgb, *OUT)) == 0         # the centred crop cuts the sign
     assert _red_columns(parallax._cover_crop(rgb, *OUT, seen[1])) >= (SIGN[1] - SIGN[0] - 4) * OUT[0] / cw
+    # each tile is the window as the clip shows it: tile C holds the sign, tile B does not
+    tiles = np.asarray(strip)[parallax.LABEL:]
+    assert _red_columns(tiles[:, 2 * 304:]) > 0 and _red_columns(tiles[:, 304:592]) == 0
 
 
-def test_a_cached_choice_costs_no_call(tmp_path, monkeypatch):
+def test_the_question_names_the_centre_and_forbids_cutting_people_or_text(tmp_path, monkeypatch):
+    p = tmp_path / "wide.jpg"
+    Image.fromarray(np.random.default_rng(2).integers(40, 200, (300, 900, 3), dtype=np.uint8)).save(p)
+    calls = _model(monkeypatch, "C")
+    assert parallax.chosen_box(p, LINE, tmp_path / "s.jpg", 3) is not None
+    assert "the centre window is C" in calls[0][0]                    # 5 windows
+    system = beat_images.CROP_SYSTEM
+    assert "centre window" in system and "face or body" in system and "readable text" in system
+
+
+def test_a_cached_choice_costs_no_call_and_draws_nothing(tmp_path, monkeypatch):
     p = tmp_path / "road.jpg"
     _road(p)
     calls = _model(monkeypatch, "C")
     first = parallax.chosen_box(p, LINE, tmp_path / "s.jpg", 10)
+    (tmp_path / "s.jpg").unlink()
     assert parallax.chosen_box(p, LINE, tmp_path / "s.jpg", 10) == first and len(calls) == 1
+    assert not (tmp_path / "s.jpg").exists()
     parallax.chosen_box(p, "Another line entirely.", tmp_path / "s.jpg", 11)
     assert len(calls) == 2                                            # keyed by the line too
 
 
-def test_no_answer_keeps_the_centred_crop_byte_for_byte(tmp_path, monkeypatch):
-    p = tmp_path / "road.jpg"
-    _road(p)
+def test_no_answer_keeps_the_centred_crop_and_an_outage_stops_the_looks(tmp_path, monkeypatch):
+    photos = []
+    for k in range(4):
+        p = tmp_path / f"road{k}.jpg"
+        Image.fromarray(np.roll(_road(), 7 * k, axis=0)).save(p, quality=95)
+        photos.append(p)
     calls = _model(monkeypatch, fail=True)
-    assert parallax.chosen_box(p, LINE, tmp_path / "s.jpg", 10) is None and len(calls) == 1
+    seen = _render(monkeypatch)
+    parallax.render_scenes(photos, [2.0] * 4, tmp_path / "parallax", 0.4, lines=[LINE] * 4)
+    assert seen == [None] * 4 and len(calls) == parallax.CROP_FAILS_MAX   # then the centre, unasked
     assert not beat_images.CROP_CHOICE_FILE.exists()                  # a failure is never kept
-    monkeypatch.setattr(free_llm, "ready", lambda: False)             # offline: no call at all
-    assert parallax.chosen_box(p, LINE, tmp_path / "s.jpg", 10) is None and len(calls) == 1
+    calls.clear()
+    assert parallax.chosen_box(photos[0], LINE, tmp_path / "s.jpg", 1, {"waited": parallax.CROP_WAIT_MAX}) is None
+    assert calls == []                                                # the render's wait is spent
+    monkeypatch.setattr(free_llm, "ready", lambda: False)             # offline: no call and no strip
+    assert parallax.chosen_box(photos[0], LINE, tmp_path / "t.jpg", 1) is None
+    assert calls == [] and not (tmp_path / "t.jpg").exists()
+
+
+def test_a_later_render_supersedes_the_earlier_none_findings():
+    import main
+    import inspect
+    src = inspect.getsource(main.PipelineCoordinator._render_approve_publish)
+    at = src.index("render_parallax(")
+    assert 'improve.supersede("crop_choice"' in src[:at][-600:]       # closed before each render's own choices
 
 
 @pytest.mark.parametrize("size,sky", [((W, H), False), ((W, H), True), ((400, 900), False)])

@@ -1,6 +1,7 @@
 """Q-01 evidence: the Reel's parallax base frame (parallax.repeat_crop at 1274 x 2265, the frame at rest) of real run
-photos, and the candidate strip the crop choice shows the light model (parallax.chosen_box, with the model switched
-off: no call is made, the strip is drawn by the shipped code). argv: worktree, checkout holding the runs, out dir,
+photos, and the candidate strip the crop choice shows the light model (parallax.chosen_box with the look stubbed to
+give no answer: no call is made, the strip is drawn by the shipped code). Each shown photo's credit is read from the
+run's provenance.json. argv: worktree, checkout holding the runs, out dir,
 scratch dir. Photos are COPIED to the scratch dir and hash-checked (nothing is written beside the originals)."""
 import glob
 import hashlib
@@ -19,12 +20,15 @@ from src import beat_images, free_llm, parallax  # noqa: E402
 
 free_llm.ready = lambda: False            # no call: the strip and the fallback only
 free_llm.claude_engine = lambda: False
+beat_images.crop_can_ask = lambda: True   # so the strip is drawn ...
+beat_images.crop_choice = lambda *a: None  # ... and the look gives no answer
 beat_images.CROP_CHOICE_FILE = SCR / "crop_choice.json"
 BW, BH = int(1080 * parallax.OVERSCAN), int(1920 * parallax.OVERSCAN)
 RUNS = ["run_nazca_lines_runway_paradox_1796759558", "run_richat_structure_sahara_eye_1796358116",
         "run_roman_self_healing_concrete_1795857682"]
 BEAT10 = ("run_nazca_lines_runway_paradox_1796759558", "scene_10")
-SHOWN = {BEAT10, ("run_nazca_lines_runway_paradox_1796759558", "scene_05"),
+RICHAT01 = ("run_richat_structure_sahara_eye_1796358116", "scene_01")
+SHOWN = {BEAT10, RICHAT01, ("run_nazca_lines_runway_paradox_1796759558", "scene_05"),
          ("run_richat_structure_sahara_eye_1796358116", "scene_03"),
          ("run_roman_self_healing_concrete_1795857682", "scene_06")}
 OUT.mkdir(parents=True, exist_ok=True)
@@ -35,6 +39,21 @@ def lines(run):
     cov = json.loads((MAIN / "output" / run / "beat_coverage.json").read_text(encoding="utf-8"))
     rows = cov if isinstance(cov, list) else cov.get("beats", [])
     return {f"scene_{r['beat']:02d}": r.get("line", "") for r in rows if isinstance(r, dict) and "beat" in r}
+
+
+def credit(run, scene):
+    """The clip's source credit in the run's provenance.json (title, artist, licence, source URL)."""
+    def walk(x):
+        if isinstance(x, dict):
+            if x.get("file") == f"{scene}.mp4" and x.get("title"):
+                yield {k: x.get(k) for k in ("title", "artist", "license", "source_url")}
+            for v in x.values():
+                yield from walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                yield from walk(v)
+    prov = json.loads((MAIN / "output" / run / "provenance.json").read_text(encoding="utf-8"))
+    return next(walk(prov), None)
 
 
 def frame(path, box):
@@ -74,6 +93,7 @@ for run in RUNS:
                "no_answer_box": box,
                "no_answer_byte_identical": bool(np.array_equal(frame(copy, box), frame(copy, None)))}
         if (run, scene) in SHOWN and starts:
+            row["credit"] = credit(run, scene)
             shutil.copyfile(strip, OUT / f"{tag}_candidates.jpg")
             if (run, scene) == BEAT10:
                 x0 = starts[-1]                                   # window C: the one holding the sign

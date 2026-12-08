@@ -14,6 +14,7 @@ composer then uses its flat zoom-and-pan.
 import logging
 import subprocess
 import threading
+import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Optional, Set, Union
@@ -129,22 +130,30 @@ def _cover_crop(rgb, out_w: int, out_h: int, box=None):
 
 def windows(w: int, h: int, target: float) -> tuple[list[int], int]:
     """The candidate 9:16 windows of a `w` x `h` picture wider than the frame (`target` = width / height): their
-    left edges, evenly spaced over the whole width (3, or 4 for a picture at least three windows wide; the middle one
-    of 3 is the centred crop's own), and their width. None ([]) for a picture whose windows would differ by less
-    than a quarter of one."""
+    left edges, evenly spaced over the whole width, an odd number of them so the middle one is always the centred
+    crop's own ((w - cw) // 2): 3 (left, centre, right), or 5 for a picture at least three windows wide; and their
+    width. None ([]) for a picture whose windows would differ by less than a quarter of one."""
     cw = int(h * target)
     if w - cw < cw // 4:
         return [], cw
-    n = 4 if w >= 3 * cw else 3
+    n = 5 if w >= 3 * cw else 3
     return [i * (w - cw) // (n - 1) for i in range(n)], cw
 
 
-def chosen_box(path: Path, line: str, strip: Path, beat: int = 0):
+TILE = (288, 512)        # one window in the crop choice's strip (px), its letter in a LABEL px band above it
+LABEL = 56
+CROP_WAIT_MAX = 60.0     # s of crop looks a render may wait in all before it stops asking (an outage: the centre)
+CROP_FAILS_MAX = 2       # consecutive failed looks after which a render stops asking
+
+
+def chosen_box(path: Path, line: str, strip: Path, beat: int = 0, budget: dict | None = None):
     """The window a still is shown through (0-1 x0 y0 x1 y1 of the picture), for render_clip's `box`: a TRUSTED subject
     region (subject_region: a reviewed box) first, with no look; else, for a picture wider than the frame, the
-    candidate window (windows) one light look chose as showing `line` (beat_images.crop_choice: the candidates drawn
-    side by side in `strip`, lettered); "none fits" is filed as a picture finding for `beat`. None (the centred crop)
-    when there is no line, no answer or nothing fits. Never raises."""
+    candidate window (windows) one light look chose as showing `line` (beat_images.crop_choice: each candidate drawn
+    as the clip will show it, side by side in `strip`, lettered). A kept answer costs nothing and draws nothing;
+    "none fits" is filed as a picture finding for `beat`. `budget` ({"fails", "waited"}, one per render): once
+    CROP_FAILS_MAX looks in a row failed or CROP_WAIT_MAX s were spent on looks, no more are asked. None (the centred
+    crop) when there is no line, no answer or nothing fits. Never raises."""
     try:
         import cv2
         from PIL import Image, ImageDraw, ImageFont
@@ -162,28 +171,39 @@ def chosen_box(path: Path, line: str, strip: Path, beat: int = 0):
         starts, cw = windows(w, h, size[0] / size[1])
         if not starts:
             return None
-        tw, th = 288, 512
-        board = Image.new("RGB", (len(starts) * (tw + 16) - 16, th), (0, 0, 0))
-        draw = ImageDraw.Draw(board)
-        font = ImageFont.load_default(size=56)
-        for k, x0 in enumerate(starts):
-            tile = cv2.resize(bgr[:, x0:x0 + cw], (tw, th), interpolation=cv2.INTER_AREA)
-            board.paste(Image.fromarray(cv2.cvtColor(tile, cv2.COLOR_BGR2RGB)), (k * (tw + 16), 0))
-            draw.rectangle([k * (tw + 16), 0, k * (tw + 16) + 64, 72], fill=(0, 0, 0))
-            draw.text((k * (tw + 16) + 14, 6), beat_images.CROP_LETTERS[k], fill=(255, 220, 0), font=font)
-        Path(strip).parent.mkdir(parents=True, exist_ok=True)
-        board.save(strip, "JPEG", quality=88)
-        got = beat_images.crop_choice(Path(strip), line, len(starts),
-                                      beat_images.crop_key(sha256_file(Path(path)), line, size))
+        boxes = [[x0 / w, 0.0, (x0 + cw) / w, 1.0] for x0 in starts]
+        key = beat_images.crop_key(sha256_file(Path(path)), line, size, (starts, cw, TILE, LABEL))
+        got = beat_images.crop_cached(key, len(starts))
         if got is None:
-            return None
+            budget = budget if budget is not None else {}
+            if (not beat_images.crop_can_ask() or budget.get("fails", 0) >= CROP_FAILS_MAX
+                    or budget.get("waited", 0.0) >= CROP_WAIT_MAX):
+                return None
+            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+            board = Image.new("RGB", (len(starts) * (TILE[0] + 16) - 16, TILE[1] + LABEL), (0, 0, 0))
+            draw = ImageDraw.Draw(board)
+            font = ImageFont.load_default(size=40)
+            for k, box in enumerate(boxes):
+                shown = cv2.resize(_cover_crop(rgb, *size, box), TILE, interpolation=cv2.INTER_AREA)
+                board.paste(Image.fromarray(shown), (k * (TILE[0] + 16), LABEL))
+                draw.text((k * (TILE[0] + 16) + TILE[0] // 2, LABEL // 2), beat_images.CROP_LETTERS[k],
+                          fill=(255, 220, 0), font=font, anchor="mm")
+            Path(strip).parent.mkdir(parents=True, exist_ok=True)
+            board.save(strip, "JPEG", quality=88)
+            started = time.monotonic()
+            got = beat_images.crop_choice(Path(strip), line, len(starts), key)
+            budget["waited"] = budget.get("waited", 0.0) + time.monotonic() - started
+            budget["fails"] = budget.get("fails", 0) + 1 if got is None else 0
+            if got is None:
+                return None
+        log.info("Crop choice for beat %d (%s): window %s of %d%s (%s).", beat, Path(path).name, got["letter"],
+                 len(starts), ", kept" if got["cached"] else "", got["reason"][:160])
         if got["window"] is None:
             from . import improve
             improve.note("video.picture_relevance", f"beat {beat}: '{line.strip()[:120]}': no 9:16 window of "
                          f"{Path(path).name} shows it (centred crop kept; {got['reason'][:160]})", source="crop_choice")
             return None
-        x0 = starts[got["window"]]
-        return [x0 / w, 0.0, (x0 + cw) / w, 1.0]
+        return boxes[got["window"]]
     except Exception as e:  # noqa: BLE001 - the choice is a saving: the centred crop stands
         log.info("Crop choice for %s not made (%s).", Path(path).name, e)
         return None
@@ -288,6 +308,7 @@ def render_scenes(scenes, durations, work_dir: Path, transition: float,
     from .lineage import sidecar
 
     exempt_set = set(exempt_indices or [])
+    budget: dict = {}   # this render's crop looks (chosen_box): failures in a row and seconds waited
     work_dir.mkdir(parents=True, exist_ok=True)
     _session()  # load the model once before the worker threads share it
     renderer = file_inputs([Path(__file__), MODEL_PATH])
@@ -332,7 +353,7 @@ def render_scenes(scenes, durations, work_dir: Path, transition: float,
                     preset = moves[(variant - 1 + i) % len(moves)]
                 moved.setdefault(str(scene), []).append(preset)
                 line = (lines[i] if lines and i < len(lines) else "") or ""
-                box = chosen_box(p, line, work_dir / f"scene_{i + 1:02d}.choices.jpg", i + 1)   # serial: one look each
+                box = chosen_box(p, line, work_dir / f"scene_{i + 1:02d}.choices.jpg", i + 1, budget)   # serial
                 jobs[i] = pool.submit(clip_for, i, scene, dur + 3 * transition, preset, variant, box)
         results = {i: job.result() for i, job in jobs.items()}
         out = [results[i][0] if i in results else scene for i, scene in enumerate(scenes)]

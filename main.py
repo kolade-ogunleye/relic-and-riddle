@@ -4446,6 +4446,9 @@ class PipelineCoordinator:
             # 2.5D parallax clips for the stills (local GPU); falls back to flat camera moves.
             self._progress_note(run_id, topic.get("title", run_id), 3, "Synthesizing graphics, stills & motion · animating the stills")
             t0 = time.perf_counter()
+            # a crop choice's "none" findings describe this attempt's pictures only (like picture_fit's)
+            from src import improve
+            improve.supersede("crop_choice", "the pictures were rendered again (a later attempt replaced them)")
             try:
                 scenes = render_parallax(scenes, durations, run_dir / "parallax", TRANS_DUR,
                                          exempt_indices=fit_report.get("macro_drifts", []),

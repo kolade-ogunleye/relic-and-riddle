@@ -64,7 +64,13 @@
    "window_width": 1457,
    "look": true,
    "no_answer_box": null,
-   "no_answer_byte_identical": true
+   "no_answer_byte_identical": true,
+   "credit": {
+    "title": "File:Nasca - Astronaut - panoramio.jpg",
+    "artist": "Pavel Špindler",
+    "license": "CC BY 3.0",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Nasca_-_Astronaut_-_panoramio.jpg"
+   }
   },
   {
    "run": "run_nazca_lines_runway_paradox_1796759558",
@@ -137,6 +143,12 @@
    "look": true,
    "no_answer_box": null,
    "no_answer_byte_identical": true,
+   "credit": {
+    "title": "File:Náhorní plošina Nasca - panoramio (1).jpg",
+    "artist": "Pavel Špindler",
+    "license": "CC BY 3.0",
+    "source_url": "https://commons.wikimedia.org/wiki/File:N%C3%A1horn%C3%AD_plo%C5%A1ina_Nasca_-_panoramio_(1).jpg"
+   },
    "window_C_box": [
     0.6237086776859504,
     0.0,
@@ -155,14 +167,21 @@
    "line": "Why did space shuttle crews navigate by a desert bullseye?",
    "candidate_lefts": [
     0,
-    2443,
-    4886,
+    1832,
+    3665,
+    5497,
     7330
    ],
    "window_width": 2600,
    "look": true,
    "no_answer_box": null,
-   "no_answer_byte_identical": true
+   "no_answer_byte_identical": true,
+   "credit": {
+    "title": "File:Richat Structure, Mauritania - 6 January 2023 (52616008386).jpg",
+    "artist": "SentinelHub",
+    "license": "CC BY 2.0",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Richat_Structure,_Mauritania_-_6_January_2023_(52616008386).jpg"
+   }
   },
   {
    "run": "run_richat_structure_sahara_eye_1796358116",
@@ -181,7 +200,13 @@
    "window_width": 1601,
    "look": true,
    "no_answer_box": null,
-   "no_answer_byte_identical": true
+   "no_answer_byte_identical": true,
+   "credit": {
+    "title": "File:Richat Structure ISS030-E-12516.jpg",
+    "artist": "NASA",
+    "license": "Public domain",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Richat_Structure_ISS030-E-12516.jpg"
+   }
   },
   {
    "run": "run_richat_structure_sahara_eye_1796358116",
@@ -371,7 +396,13 @@
    "window_width": 1700,
    "look": true,
    "no_answer_box": null,
-   "no_answer_byte_identical": true
+   "no_answer_byte_identical": true,
+   "credit": {
+    "title": "File:Roman concrete.jpg",
+    "artist": "Tiia Monto",
+    "license": "CC BY 4.0",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Roman_concrete.jpg"
+   }
   },
   {
    "run": "run_roman_self_healing_concrete_1795857682",

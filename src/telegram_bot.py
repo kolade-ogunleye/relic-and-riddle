@@ -1780,6 +1780,7 @@ class TelegramApprovalBot:
         so its started line stays; a note leading the dashboard (⏸ Paused…) is kept."""
         from .control import COUNTING_POOLS, DASHBOARD_HEADING
         self._counted_due = False
+        self._counted_retry_at = None
         stored = self.db.get_setting("telegram_dashboard_id")
         if not (stored and stored.isdigit()):
             return False
@@ -1796,7 +1797,14 @@ class TelegramApprovalBot:
         lead = content[0].find(DASHBOARD_HEADING)
         if lead > 0:
             text = content[0][:lead] + text
-        return bool(self.show_dashboard(text, buttons, expect=(panel, revision, content[0])))
+        drawn = bool(self.show_dashboard(text, buttons, expect=(panel, revision, content[0])))
+        if not drawn:
+            with self._panel_lock:
+                restored = (self._panel_revisions.get(panel, 0) == revision
+                            and ((getattr(self, "_content", {}) or {}).get(panel) or (None,))[0] == content[0])
+            if restored:   # a passing error put the counting line back: the renderer's tick tries again
+                self._counted_retry_at = self.layout.clock() + self.REVIEWS_REDRAW_SECONDS
+        return drawn
 
     def _home_again(self, shown: str):
         """The home dashboard built again for a panel showing `shown`: the startup card by its own builder
@@ -1809,8 +1817,8 @@ class TelegramApprovalBot:
         return dashboard_text_and_buttons(self.db, getattr(self, "next_run_func", lambda: None)(),
                                           assets_dir=ASSETS_DIR)
 
-    # D-13: a redraw show_dashboard refused (the panel moved on before the draw: its expect) is not asked again sooner.
-    # A draw that reached Telegram and failed is not asked again until the panel or the count changes.
+    # D-13 and QF-115: the same automatic redraw is not asked again sooner, whether show_dashboard refused it (the
+    # panel moved on: its expect) or its edit failed with a passing error (the panel's record put back). Never a post.
     REVIEWS_REDRAW_SECONDS = 30.0
 
     def draw_reviews_dashboard(self, now: float | None = None) -> bool:
@@ -1819,8 +1827,9 @@ class TelegramApprovalBot:
         said "Reviews (1)" with two waiting). Only while the panel shows the home dashboard, at the revision read
         (show_dashboard's expect): a screen the operator opened is left alone, and counts when home is next drawn.
         The renderer's tick runs it every few seconds (telegram_layout.REVIEWS_SECONDS), holding no lock; a note
-        leading the dashboard (⏸ Paused…) is kept. Automatic: a failed edit is given up until the panel or the count
-        changes, never answered with a fresh dashboard or a re-post (_AUTOMATIC)."""
+        leading the dashboard (⏸ Paused…) is kept. Automatic: a failed edit is never answered with a fresh dashboard
+        or a re-post (_AUTOMATIC); a passing error is drawn again after REVIEWS_REDRAW_SECONDS, a message gone is left
+        to the operator's next screen."""
         from .control import DASHBOARD_HEADING, reviews_waiting_count
         stored = self.db.get_setting("telegram_dashboard_id")
         if not (stored and stored.isdigit()):
@@ -1829,8 +1838,8 @@ class TelegramApprovalBot:
             panel = self._current_panel(int(stored))
             content = (getattr(self, "_content", {}) or {}).get(panel)
             revision = self._panel_revisions.get(panel, 0)
-        if not content or DASHBOARD_HEADING not in content[0]:
-            return False
+        if not content or DASHBOARD_HEADING not in content[0] or panel in getattr(self, "_missing_messages", ()):
+            return False   # not home, or its message is gone: the operator's next screen replaces it (QF-206)
         shown = _reviews_shown(content[1])
         if shown is None:
             return False
@@ -1839,8 +1848,6 @@ class TelegramApprovalBot:
             return False
         now = time.time() if now is None else now
         asked = (panel, revision, shown, waiting)
-        if asked == getattr(self, "_reviews_given_up", None):
-            return False   # its edit failed: nothing changed since
         last = getattr(self, "_reviews_redrawn", None)
         if last and last[0] == asked and now - last[1] < self.REVIEWS_REDRAW_SECONDS:
             return False
@@ -1849,14 +1856,7 @@ class TelegramApprovalBot:
         lead = content[0].find(DASHBOARD_HEADING)
         if lead > 0:
             text = content[0][:lead] + text
-        drawn = bool(self.show_dashboard(text, buttons, expect=(panel, revision, content[0])))
-        if not drawn:
-            with self._panel_lock:
-                after = self._panel_revisions.get(panel, 0)
-                kept = ((getattr(self, "_content", {}) or {}).get(panel) or (None, None))[1]
-            if after != revision:   # it reached the edit (the revision is raised first), and the edit failed
-                self._reviews_given_up = (panel, after, _reviews_shown(kept), waiting)
-        return drawn
+        return bool(self.show_dashboard(text, buttons, expect=(panel, revision, content[0])))
 
     def _mark_counting(self, message_id, text) -> None:
         """QF-115: the panel's revision when a dashboard that says it is counting the photo sets is drawn in it;
@@ -1918,7 +1918,8 @@ class TelegramApprovalBot:
                         current != expect[0] or self._panel_revisions.get(current, 0) != expect[1]
                         or ((getattr(self, "_content", {}) or {}).get(current) or (None,))[0] != expect[2]):
                     return None   # QF-115: a screen was opened in the panel meanwhile; it is left alone
-                self._panel_revisions[current] = self._panel_revisions.get(current, 0) + 1
+                before = (self._panel_revisions.get(current, 0), (getattr(self, "_content", {}) or {}).get(current))
+                self._panel_revisions[current] = before[0] + 1
             token = _AUTOMATIC.set(expect is not None)
             try:
                 drawn = self.show_navigation_panel(current, text, buttons)
@@ -1928,7 +1929,12 @@ class TelegramApprovalBot:
                 self.db.set_setting("telegram_dashboard_id", str(self._current_panel(current)))
                 return self._current_panel(current)
             if expect is not None:
-                return None   # an automatic redraw whose edit failed: given up until the next change (_AUTOMATIC)
+                # An automatic redraw whose edit failed is never answered with a post (_AUTOMATIC). A passing error
+                # (a 502, a timeout) puts the panel's record back as Telegram still shows it, so the next check
+                # draws again (D-13's and QF-115's 30 s guard pace it); a message gone stays given up until the
+                # operator's next screen (QF-206)
+                self._restore_after_failed_redraw(current, before)
+                return None
         if clean and self.is_configured() and not self.layout.renders_here():
             # UI-01f: a process that is not the renderer never sends a dashboard (design §5.4): it asks the renderer.
             self._ask_renderer_for_dashboard(text, buttons)
@@ -1949,6 +1955,24 @@ class TelegramApprovalBot:
             if previous and self._current_panel(previous) != message_id:
                 self._delete_soon(self._current_panel(previous))
         return message_id
+
+    def _restore_after_failed_redraw(self, panel: int, before: tuple) -> bool:
+        """An automatic redraw's edit failed: edit_message_text recorded its text as the panel's before sending, and
+        the revision was raised for it. Unless Telegram said the message is gone, both are put back (while nothing
+        was drawn in the panel since), so the panel's record is what Telegram still shows. Returns whether."""
+        if panel in getattr(self, "_missing_messages", ()):
+            return False
+        revision, content = before
+        with self._panel_lock:
+            if self._panel_revisions.get(panel, 0) != revision + 1:
+                return False   # a tap arrived meanwhile: its screen is drawn, the record is its
+            self._panel_revisions[panel] = revision
+            recorded = self.__dict__.setdefault("_content", {})
+            if content is None:
+                recorded.pop(panel, None)
+            else:
+                recorded[panel] = content
+        return True
 
     def _typed_panel(self, screen: str | None = None):
         """A typed command opens the one panel at the bottom of the chat and runs in it, as a tap would. `screen`:

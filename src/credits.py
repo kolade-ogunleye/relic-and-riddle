@@ -1076,8 +1076,11 @@ _LEDGER_PLAIN = (
      "the original that {x} was drawn from ({y}) has changed or is missing."),
 )
 
-# An absolute path's folders (Windows, UNC or POSIX), up to the file's name: a review card never shows them.
-_PATH_FOLDERS = re.compile(r"(?:\b[A-Za-z]:[\\/]|\\\\|(?<![\w.~/\\])/)(?:[^\\/\n:;,'\"()<>|?*]+[\\/])+")
+# An absolute path's folders, up to the file's name: a review card never shows them. A Windows or UNC path's folders
+# may hold spaces (it starts with its drive or \\); a POSIX path's never do, and it starts at a "/" that no word, dot,
+# tilde or slash precedes and a folder name follows (" / " in prose is not a path). A file's name follows.
+_PATH_FOLDERS = re.compile(r"(?:(?:\b[A-Za-z]:[\\/]|\\\\)(?:[^\\/\n:;,'\"()<>|?*]+[\\/])+"
+                           r"|(?<![\w.~/\\])/(?:[^\s\\/:;,'\"()<>|?*]+/)+)(?=[^\s\\/])")
 
 
 def _file_name(text: str) -> str:

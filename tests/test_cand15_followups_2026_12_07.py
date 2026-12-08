@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 
 import requests
 import test_rc_notices_2026_12_07 as notices_tests
+import test_qf115_startup_pool_count as qf115_tests
 import test_rc_provenance_2026_12_07 as provenance_tests
 from test_rc_notices_2026_12_07 import REAUTH, coordinator, open_item
 
@@ -22,6 +23,7 @@ from src import accounts, notice_conditions
 clean_chat = notices_tests.clean_chat        # the clean chat (autouse), as test_rc_notices runs it
 publishers = notices_tests.publishers        # Upload-Post and Meta through a fake requests.get
 run = provenance_tests.run                   # a run folder with a graphic drawn faster
+slow_pools = qf115_tests.slow_pools          # QF-115's photo sets counted slowly
 
 HEALTHY = {"success": True, "profile": {"social_accounts": {"instagram": {"username": "ig"},
                                                             "facebook": {"username": "fb"}},
@@ -422,21 +424,52 @@ def test_review2_a_refused_redraw_is_not_asked_again_within_30_seconds(db, tmp_p
 
 
 class _Flaky:
-    """Telegram answering every editMessageText with a passing error (a 502) while `failing`."""
+    """Telegram answering the dashboard's editMessageText with a passing error (a 502): `fail` more times (-1:
+    always). Other requests reach the fake as they are."""
 
-    def __init__(self, fake):
-        self.fake, self.failing = fake, True
+    def __init__(self, fake, fail=-1, only=None, error="HTTP 502 Bad Gateway"):
+        self.fake, self.fail, self.only, self.error = fake, fail, only, error
 
     def __call__(self, method, timeout=30, **kw):
-        if self.failing and method == "editMessageText":
-            self.fake.calls.append((method, dict(kw.get("data") or {})))
-            raise RuntimeError("Telegram editMessageText failed: HTTP 502 Bad Gateway")
+        data = dict(kw.get("data") or {})
+        if (method == "editMessageText" and self.fail != 0
+                and (self.only is None or self.only in str(data.get("text", "")))):
+            self.fail -= 1 if self.fail > 0 else 0
+            self.fake.calls.append((method, data))
+            raise RuntimeError(f"Telegram editMessageText failed: {self.error}")
         return self.fake(method, timeout=timeout, **kw)
 
 
-def test_review3_a_failed_automatic_edit_posts_nothing_and_waits_for_the_next_change(db, tmp_path, monkeypatch):
-    """Finding 3: D-13's edit fails with a passing Telegram error. No fresh dashboard, no re-post of the layout, no
-    retry while nothing changes; the next change (a review leaves) draws it again."""
+def _edits(fake):
+    return [c for c in fake.calls if c[0] == "editMessageText"]
+
+
+def test_review3_one_passing_error_then_home_shows_the_count_within_30_seconds(db, tmp_path, monkeypatch):
+    """Round 2, R2-1: D-13's edit gets one 502, then Telegram is healthy and nothing else changes. The renderer's
+    checks draw home again within REVIEWS_REDRAW_SECONDS; no dashboard is posted, the layout is not re-posted."""
+    import time
+    bot, fake, dash, a_pending_review = _home_with_one_review(db, tmp_path, monkeypatch)
+    monkeypatch.setattr(bot, "_api", _Flaky(fake, fail=1))
+    rebuilds = []
+    monkeypatch.setattr(bot.layout, "rebuild", lambda *a, **k: rebuilds.append(a))
+    a_pending_review(db, tmp_path, "run_two", expires=1_900_000_000.0)
+    fake.calls.clear()
+    t = time.time() + 10
+    for second in range(0, 40):
+        bot.layout.draw_reviews(t + second)
+        bot._repost_if_asked()
+        if _reviews_button(fake, bot, dash) == ["🎬 Reviews (2)"]:
+            break
+    assert _reviews_button(fake, bot, dash) == ["🎬 Reviews (2)"]
+    assert second <= bot.REVIEWS_REDRAW_SECONDS + 3, second
+    assert len(_edits(fake)) == 2                                          # the failed one, then the retry
+    assert not [c for c in fake.calls if c[0].startswith("send")]
+    assert rebuilds == [] and getattr(bot, "_repost_from", None) is None
+
+
+def test_review3_a_lasting_passing_error_is_tried_once_per_30_seconds_and_never_posts(db, tmp_path, monkeypatch):
+    """R2-1: Telegram keeps answering 502. At most one edit per REVIEWS_REDRAW_SECONDS, never a sendMessage or a
+    re-post; once it is healthy, home shows the count."""
     import time
     bot, fake, dash, a_pending_review = _home_with_one_review(db, tmp_path, monkeypatch)
     flaky = _Flaky(fake)
@@ -445,55 +478,101 @@ def test_review3_a_failed_automatic_edit_posts_nothing_and_waits_for_the_next_ch
     monkeypatch.setattr(bot.layout, "rebuild", lambda *a, **k: rebuilds.append(a))
     a_pending_review(db, tmp_path, "run_two", expires=1_900_000_000.0)
     fake.calls.clear()
-    t = time.time()
-    for i in range(0, 120, 3):
-        bot.draw_reviews_dashboard(t + i)
+    t = time.time() + 10
+    for second in range(0, 300):
+        bot.layout.draw_reviews(t + second)
         bot._repost_if_asked()
-    edits = [c for c in fake.calls if c[0] == "editMessageText"]
-    assert len(edits) == 1                                                 # tried once, then given up
-    assert not [c for c in fake.calls if c[0].startswith("send")]          # no fresh dashboard
-    assert rebuilds == [] and getattr(bot, "_repost_from", None) is None   # no re-post of the layout
-    assert db.get_setting("telegram_dashboard_id") == str(dash)
-    flaky.failing = False
-    a_pending_review(db, tmp_path, "run_three", expires=1_900_000_000.0)  # the next change
-    bot.draw_reviews_dashboard(t + 200)
-    assert _reviews_button(fake, bot, dash) == ["🎬 Reviews (3)"]
-
-
-def test_review3_a_failed_edit_that_recorded_nothing_is_not_tried_on_every_check(db, tmp_path, monkeypatch):
-    """Finding 3: an edit that fails without recording the content it was asked for (the panel's count still the old
-    one) is given up until something changes, not tried again on every check (the probe's failed-edit storm)."""
-    import time
-    bot, fake, dash, a_pending_review = _home_with_one_review(db, tmp_path, monkeypatch)
-    edits = []
-    monkeypatch.setattr(bot, "edit_message_text", lambda *a, **k: edits.append(a) and False)
-    a_pending_review(db, tmp_path, "run_two", expires=1_900_000_000.0)
-    fake.calls.clear()
-    t = time.time()
-    for i in range(0, 120, 3):
-        bot.draw_reviews_dashboard(t + i)
-        bot._repost_if_asked()
-    assert len(edits) == 1
+    assert 1 < len(_edits(fake)) <= 300 / bot.REVIEWS_REDRAW_SECONDS + 1, len(_edits(fake))
     assert not [c for c in fake.calls if c[0].startswith("send")]
-    a_pending_review(db, tmp_path, "run_three", expires=1_900_000_000.0)  # the next change: tried again
-    bot.draw_reviews_dashboard(t + 200)
-    assert len(edits) == 2
+    assert rebuilds == [] and getattr(bot, "_repost_from", None) is None
+    assert db.get_setting("telegram_dashboard_id") == str(dash)
+    flaky.fail = 0
+    for second in range(300, 340):
+        bot.layout.draw_reviews(t + second)
+    assert _reviews_button(fake, bot, dash) == ["🎬 Reviews (2)"]
 
 
-def test_review3_a_dashboard_gone_is_not_posted_again_by_an_automatic_redraw(db, tmp_path, monkeypatch):
-    """Finding 3: the dashboard's message was deleted; D-13's edit finds it gone. The automatic redraw posts nothing
-    (the operator's next screen replaces it, QF-206: the control below)."""
+def test_review3_a_dashboard_gone_is_not_posted_again_nor_retried(db, tmp_path, monkeypatch):
+    """Finding 3 and R2-1: the dashboard's message was deleted; D-13's edit is told "message to edit not found". The
+    automatic redraw posts nothing and asks Telegram no more (the operator's next screen replaces it, QF-206: the
+    control below), not even when the count changes again."""
     import time
     bot, fake, dash, a_pending_review = _home_with_one_review(db, tmp_path, monkeypatch)
     rebuilds = []
     monkeypatch.setattr(bot.layout, "rebuild", lambda *a, **k: rebuilds.append(a))
     fake.messages.pop(bot._current_panel(dash))
+    tried = []
+    real = bot.edit_message_text
+    monkeypatch.setattr(bot, "edit_message_text", lambda *a, **k: tried.append(a[0]) or real(*a, **k))
     a_pending_review(db, tmp_path, "run_two", expires=1_900_000_000.0)
     fake.calls.clear()
-    assert bot.draw_reviews_dashboard(time.time()) is False
-    bot._repost_if_asked()
+    t = time.time() + 10
+    for second in range(0, 120):
+        bot.layout.draw_reviews(t + second)
+        bot._repost_if_asked()
+    a_pending_review(db, tmp_path, "run_three", expires=1_900_000_000.0)
+    for second in range(120, 240):
+        bot.layout.draw_reviews(t + second)
+        bot._repost_if_asked()
+    assert len(_edits(fake)) == 1, _edits(fake)
+    assert len(tried) == 1, tried                                          # not even tried again inside the bot
     assert not [c for c in fake.calls if c[0].startswith("send")]
     assert rebuilds == [] and getattr(bot, "_repost_from", None) is None
+
+
+def test_review3_qf115_one_passing_error_then_the_count_replaces_counting(db, monkeypatch, slow_pools):
+    """R2-1 for QF-115: the startup card says "counting photo sets…"; the counted redraw's edit gets one 502. The
+    renderer's tick draws the count after REVIEWS_REDRAW_SECONDS, in place (no second dashboard)."""
+    from test_qf115_startup_pool_count import counted, make_bot, start
+
+    from src import config, notice_conditions
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
+    monkeypatch.setattr(notice_conditions, "current", lambda db_: [])
+    slow_pools["delay"] = 0.3
+    bot, fake = make_bot(db, monkeypatch)
+    monkeypatch.setattr(bot, "_api", _Flaky(fake, fail=1, only="with photos ready"))
+    start(db, bot)
+    counted()
+    dash = int(db.get_setting("telegram_dashboard_id"))
+    assert "counting photo sets…" in fake.messages[dash]["text"]            # the redraw's edit failed
+    retry_at = getattr(bot, "_counted_retry_at", None)
+    assert isinstance(retry_at, float)
+    bot.layout.clock = lambda: retry_at - 1.0
+    bot.layout.tick()
+    assert "counting photo sets…" in fake.messages[dash]["text"]            # paced: not before its time
+    bot.layout.clock = lambda: retry_at + 0.1
+    bot.layout.tick()
+    assert "with photos ready" in fake.messages[dash]["text"]
+    assert "🟢 Bot started" in fake.messages[dash]["text"]
+    assert sum(1 for m, d in fake.calls if m == "sendMessage" and "RELIC" in d.get("text", "")) == 1
+
+
+def test_review3_qf115_a_dashboard_gone_is_not_retried(db, monkeypatch, slow_pools):
+    """R2-1 for QF-115: the counted redraw is told "message to edit not found": no retry is scheduled, nothing is
+    posted (the operator's next screen replaces it, QF-206)."""
+    import time
+
+    from test_qf115_startup_pool_count import counted, make_bot, start
+
+    from src import config, notice_conditions
+    monkeypatch.setattr(config, "TELEGRAM_CLEAN_CHAT", True)
+    monkeypatch.setattr(notice_conditions, "current", lambda db_: [])
+    slow_pools["delay"] = 0.3
+    bot, fake = make_bot(db, monkeypatch)
+    monkeypatch.setattr(bot, "_api", _Flaky(fake, only="with photos ready",
+                                            error="HTTP 400 Bad Request: message to edit not found"))
+    rebuilds = []
+    monkeypatch.setattr(bot.layout, "rebuild", lambda *a, **k: rebuilds.append(a))
+    start(db, bot)
+    counted()
+    assert getattr(bot, "_counted_retry_at", None) is None
+    edits = len(_edits(fake))
+    later = time.time() + 2 * bot.REVIEWS_REDRAW_SECONDS   # past any retry's time (well inside the layout's age rule)
+    bot.layout.clock = lambda: later
+    bot.layout.tick()
+    assert len(_edits(fake)) == edits
+    assert sum(1 for m, d in fake.calls if m == "sendMessage" and "RELIC" in d.get("text", "")) == 1
+    assert getattr(bot, "_repost_from", None) is None
 
 
 def test_review3_control_an_operator_dashboard_still_replaces_a_gone_panel(db, tmp_path, monkeypatch):
@@ -525,6 +604,20 @@ def test_review4_a_lineage_error_names_the_file_never_its_path():
         "Unreadable credits: graphic_map.mp4: bad JSON")
     assert plain_ledger_issue("Unreadable c.json at \\\\host\\share\\run\\c.json, and/or 1/2 more") == (
         "Unreadable c.json at c.json, and/or 1/2 more")
+
+
+def test_review4_prose_slashes_are_not_paths():
+    """Round 2, R2-2: a POSIX path's folders never hold spaces and never start at a bare " / ": prose with slashes is
+    left as written, while a path in the same text is still cut to its file name."""
+    from src.credits import plain_ledger_issue, scrub_paths
+    for prose in ("CC BY-SA 4.0 / attribution / share-alike required",
+                  "licence CC BY-SA 4.0 / attribution / share-alike required",
+                  "photo 1 / 3 and photo 2 / 3 differ", "ratio 4 /5 vs 3 /4", "Kind /retimed_draw/ not accepted",
+                  "16:9 / 9:16", "and/or 1/2", "see https://example.org/a/b.html"):
+        assert scrub_paths(prose) == prose
+        assert plain_ledger_issue(prose) == prose
+    assert scrub_paths("CC BY-SA 4.0 / attribution / see /home/someone/run_x/c.json") == (
+        "CC BY-SA 4.0 / attribution / see c.json")
 
 
 def test_review4_a_stale_derivation_record_on_the_card_shows_no_path(run):

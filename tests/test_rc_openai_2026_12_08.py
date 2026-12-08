@@ -35,11 +35,39 @@ def _response(text='{"ok": true, "note": ""}', status="completed", usage=None, r
                            output_text="" if refusal else text, usage=usage if usage is not None else _usage())
 
 
-def _status_error(cls, status, code=None, message=None):
+def _sdk_error(status, error=None):
+    """The SDK's own error for an HTTP `status` reply whose JSON body is {"error": error}, built as the client builds
+    it (openai.OpenAI._make_status_error: the class by status, the "error" object as the body)."""
     request = httpx2.Request("POST", "https://api.openai.invalid/v1/responses")
-    # the body as the client hands it to the error: the reply's "error" object (openai._client._make_status_error)
-    body = {"message": message or f"HTTP {status}", "code": code} if code or message else None
-    return cls(message or f"HTTP {status}", response=httpx2.Response(status, request=request), body=body)
+    body = {"error": error} if error is not None else None
+    client = openai.OpenAI(api_key="sk-test-builder", max_retries=0)
+    return client._make_status_error(f"Error code: {status} - {body}", body=body,
+                                     response=httpx2.Response(status, request=request, json=body))
+
+
+def _status_error(cls, status, code=None, message=None):
+    """An SDK error of `cls` for `status`, built by the SDK (_sdk_error); `code` and `message` go in its body."""
+    err = _sdk_error(status, {"message": message, "code": code} if code or message else None)
+    assert isinstance(err, cls)
+    return err
+
+
+# The current billing bodies (developers.openai.com/api/docs/guides/error-codes, read 2026-12-08): "inspect error.code";
+# "the broader error.type can still be insufficient_quota"
+BILLING = {
+    "credit_balance_exhausted": ({"type": "insufficient_quota", "code": "credit_balance_exhausted",
+                                  "message": "You exceeded your current quota."}, "credit"),
+    "project_spend_limit_exceeded": ({"type": "insufficient_quota", "code": "project_spend_limit_exceeded",
+                                      "message": "Project spend limit reached."}, "limit"),
+    "organization_spend_limit_exceeded": ({"type": "insufficient_quota", "code": "organization_spend_limit_exceeded",
+                                           "message": "Organization spend limit reached."}, "limit"),
+    "api_key_spend_limit_exceeded": ({"type": "insufficient_quota", "code": "api_key_spend_limit_exceeded",
+                                      "message": "API key spend limit reached."}, "limit"),
+    "organization_usage_limit_exceeded": ({"code": "organization_usage_limit_exceeded",
+                                           "message": "Organization usage limit reached."}, "limit"),
+    "type only (legacy)": ({"type": "insufficient_quota", "code": None, "message": "quota"}, "credit"),
+    "code insufficient_quota (legacy)": ({"code": "insufficient_quota", "message": "quota"}, "credit"),
+}
 
 
 def _timeout():
@@ -476,3 +504,100 @@ def test_a_billed_key_that_times_out_is_not_asked_again_when_openai_stands_behin
     state = tiers.use()
     assert free_llm.call("s", "p", Out).ok
     assert asked == ["free-key", "billed-key"] and len(state.openai.asked) == 1 and sum(slept) == 0
+
+
+# ------------------------------------------------------------------------------------------------------ round 2
+@pytest.mark.parametrize("case", list(BILLING))
+def test_a_billing_refusal_is_a_cap_with_its_notice_never_an_outage(tiers, monkeypatch, tmp_path, case):
+    """F1: the current billing 429s carry the cause in error.code (type insufficient_quota): a cap the operator lifts,
+    with the dashboard notice; the call's record says "429-billing" (F6), never the rate limit's "429"."""
+    from src import ops
+    monkeypatch.setattr(ops, "_run_dir_for_evidence", tmp_path)
+    body, kind = BILLING[case]
+    tiers.use(openai_fake=FakeOpenAI(fail=_sdk_error(429, body)))
+    with pytest.raises(llm.CreditExhausted) as got:
+        openai_llm.structured("s", "p", Out)
+    assert not isinstance(got.value, llm.ProviderUnavailable)
+    assert tiers.noted[-1][0] == "openai"
+    assert ("add credit" if kind == "credit" else "raise it") in tiers.noted[-1][1]
+    line = json.loads((tmp_path / "llm_calls.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert line["attempts"][0]["status"] == "429-billing"
+
+
+def test_a_rate_limit_or_slow_down_429_is_still_an_outage(tiers):
+    for body in ({"type": "rate_limit_error", "code": "slow_down", "message": "Slow down"},
+                 {"type": "requests", "code": "rate_limit_exceeded", "message": "Rate limit reached for requests"}):
+        tiers.use(openai_fake=FakeOpenAI(fail=_sdk_error(429, body)))
+        with pytest.raises(openai_llm.OpenAIUnavailable):
+            openai_llm.structured("s", "p", Out)
+
+
+def test_gemini_and_claude_out_and_openai_credit_spent_is_not_an_outage_hold(tiers, monkeypatch):
+    """F1's scenario: the run is not held for an "outage" that adding credit would fix."""
+    monkeypatch.setattr(config, "CLAUDE_FALLBACK", True)
+    tiers.use(gemini_error=GEMINI_FAILURES["free 429, billed 503"], claude_error=CLAUDE_FAILURES["overloaded"],
+              openai_fake=FakeOpenAI(fail=_sdk_error(429, BILLING["credit_balance_exhausted"][0])))
+    with pytest.raises(llm.CreditExhausted) as got:
+        free_llm.call("s", "p", Out)
+    assert llm.provider_outage(got.value) is None
+
+
+def test_a_timed_out_call_counts_its_input_against_the_cap(tiers):
+    """F3: no official page says a timed-out request is unbilled, so its input (a high estimate) is counted at the
+    input rate."""
+    tiers.use(openai_fake=FakeOpenAI(fail=_timeout()))
+    system, prompt = "s" * 300, "p" * 2_700
+    with pytest.raises(openai_llm.OpenAIUnavailable):
+        openai_llm.structured(system, prompt, Out, task_class="light")
+    tokens = openai_llm.estimated_input_tokens(system, prompt)
+    assert tokens == 1_000                                      # 3,000 characters at 3 a token
+    assert openai_llm.month_spend() == pytest.approx(tokens * 8.00 / 1e6)
+    image = {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "QUJD"}}
+    assert openai_llm.estimated_input_tokens("", ["abc", image]) == 1 + openai_llm.IMAGE_TOKENS
+
+
+def test_cache_writes_are_priced_by_their_retention():
+    """F5: 30-minute writes at $10, 12-hour writes (and any the reply does not split) at $20 per million (Astra)."""
+    def usage(written, ttl_30m):
+        return SimpleNamespace(input_tokens=written, output_tokens=0, input_tokens_details=SimpleNamespace(
+            cached_tokens=0, cache_write_tokens=written,
+            cache_write_tokens_details=SimpleNamespace(ttl_30m_tokens=ttl_30m, ttl_12h_tokens=written - ttl_30m)))
+    assert openai_llm.call_cost("gpt-6.2-astra", usage(100_000, 100_000)) == pytest.approx(0.1 * 10.00)
+    assert openai_llm.call_cost("gpt-6.2-astra", usage(100_000, 0)) == pytest.approx(0.1 * 20.00)
+    assert openai_llm.call_cost("gpt-6.2-astra", _usage(0, 0)) == 0
+
+
+def test_every_request_asks_openai_not_to_store_it(tiers):
+    """F7: the Responses API keeps a response for at least 30 days unless store is false."""
+    state = tiers.use()
+    openai_llm.structured("s", "p", Out)
+    assert state.openai.asked[0]["store"] is False
+
+
+def test_the_card_names_openai_as_the_writer_never_gemini(monkeypatch):
+    """F2: a script OpenAI wrote on the free engine is said as OpenAI's on the card and in the models note."""
+    from src import script_engine
+    from src.telegram_bot import origin_label
+    monkeypatch.setattr(config, "SCRIPT_ENGINE", "free")
+    monkeypatch.setattr(config, "OPENAI_MODEL", "gpt-6.2-astra")
+    models = {"writer": ["gpt-6.2-astra"], "second_check": ["claude-fable-5-1"]}
+    assert origin_label("gemini-free", models) == "OpenAI (GPT-6.2 Astra) (standing in while Gemini was unavailable)"
+    mixed = origin_label("gemini-free", {"writer": ["gemini-3.8-flash", "gpt-6.2-astra"]})
+    assert mixed.startswith("Gemini and OpenAI (GPT-6.2 Astra)")
+    assert "Gemini" in origin_label("gemini-free", {"writer": ["gemini-3.8-flash"]})
+    assert script_engine.models_note(models) == ("🧠 Models: written by OpenAI (GPT-6.2 Astra); second check by "
+                                                 "claude-fable-5-1 (Claude and OpenAI stood in while Gemini was "
+                                                 "unavailable)")
+    claude_only = {"writer": ["claude-sonnet-5-5"], "second_check": ["claude-fable-5-1"]}
+    assert script_engine.models_note(claude_only) == ("🧠 Models: written by claude-sonnet-5-5; second check by "
+                                                      "claude-fable-5-1 (Claude stood in while Gemini was unavailable)")
+    monkeypatch.setattr(config, "OPENAI_MODEL", "gpt-7-preview")   # a configured model not in the list
+    assert origin_label("gemini-free", {"writer": ["gpt-7-preview"]}).startswith("OpenAI (gpt-7-preview)")
+
+
+def test_a_missing_sdk_keeps_the_tier_off(tiers, monkeypatch, caplog):
+    import importlib.util
+    real = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: None if name == "openai" else real(name, *a))
+    assert not openai_llm.ready()
+    assert any("openai package is not installed" in r.getMessage() for r in caplog.records)

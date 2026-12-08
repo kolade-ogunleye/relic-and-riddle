@@ -1576,11 +1576,17 @@ def typical_run_seconds(last: int = 5, reused_voice: Optional[bool] = None) -> O
     return sum(totals) / len(totals) if totals else None
 
 
-def origin_label(origin: str) -> str:
+def origin_label(origin: str, models: dict | None = None) -> str:
     """Who wrote the script, in plain words. "gemini-free" names the writing engine, not the key it used:
     production sends writing and checking to the billed key (FREE_TIER_HEAVY=false), and the card said
-    "gemini-free" for a run billed on the paid key (operator, 2026-10-25)."""
-    from . import config
+    "gemini-free" for a run billed on the paid key (operator, 2026-10-25). `models`, the run's llm_models: a writer
+    that stood in for Gemini is named (rc-openai: "OpenAI (GPT-6.2 Astra)", or a Claude model), never "Gemini"."""
+    from . import config, openai_llm
+    writers = [str(m) for m in (models or {}).get("writer") or []] if origin == "gemini-free" else []
+    stand_ins = [m for m in dict.fromkeys(writers) if m.startswith("claude") or openai_llm.is_openai_model(m)]
+    if stand_ins:
+        named = " and ".join(openai_llm.label(m) if openai_llm.is_openai_model(m) else m for m in stand_ins)
+        return (f"Gemini and {named}" if len(stand_ins) < len(set(writers)) else named) +             " (standing in while Gemini was unavailable)"
     if origin == "gemini-free":
         return "Gemini, billed key" if not config.FREE_TIER_HEAVY else "Gemini, free tier first (billed key if it is busy)"
     return {"curated": "curated script", "claude": "Claude"}.get(origin, origin)
@@ -2821,12 +2827,13 @@ class TelegramApprovalBot:
             credit_forms.append("\n" + listed(f"{CREDITS_HEAD} {len(credit_lines)}", [e(x) for x in shown])
                                 + (f"\n<i>Shortened to fit: {CARD_LIST_MORE}</i>" if shown != credit_lines else "") + "\n")
 
+        writer = origin_label(script_payload.get("origin", "?"), script_payload.get("llm_models"))   # rc-openai F2
         text = (
             f"🎬 <b>Master review</b>\n\n"
             f"📌 <b>{e(script_payload.get('title', ''))}</b>\n"
             + (f"🔄 <i>Regenerated · your feedback: {e(regen)}</i>\n" if regen else "")
             + (f"📍 <i>{place}</i>\n" if place else "") +
-            f"⏱️ {script_payload.get('word_count', 0)} words · written by: <i>{e(origin_label(script_payload.get('origin', '?')))}</i>\n"
+            f"⏱️ {script_payload.get('word_count', 0)} words · written by: <i>{e(writer)}</i>\n"
             f"{integrity}\n"
             + _second_check_line(script_payload.get("second_check"))
             + TelegramApprovalBot.release_lines(release, None if cap is None else max(cap, 2)) + "\n"
@@ -3649,7 +3656,7 @@ class TelegramApprovalBot:
 
         details = []
         if payload.get("origin"):
-            details.append(row("Written by", origin_label(str(payload["origin"]))))
+            details.append(row("Written by", origin_label(str(payload["origin"]), payload.get("llm_models"))))
         voice = _run_json(run_dir, "voice.json")
         if voice.get("provider"):
             details.append(row("Voice", f"{voice_name(voice['provider'])} · "

@@ -47,12 +47,8 @@ MEASURE_ONLY = {
 MASTHEAD_VALIDATION = {"masthead:mk", "masthead:<listcomp>"}
 
 
-def measure_only(row: dict, frame) -> str | None:
+def measure_only(row: dict) -> str | None:
     site = row.get("site")
-    if site == "graphics:ink_box" and row.get("role") == "map_data" and row["px"] != 24:
-        from src import brand_system as bs
-        if not frame or bs.token_problem("map_data", bs.canvas_of(*frame), row["px"], frame[0]):
-            return None  # normal map_data tokens and the ruled 24 px measure only
     if site in MASTHEAD_VALIDATION and row.get("masthead_validation"):
         return "plans type for the palette validation frame"
     return MEASURE_ONLY.get(site)
@@ -206,7 +202,7 @@ def judge(tree: Path, files: list[Path]) -> dict:
                     continue
                 base = role.split(".", 1)[0]
                 per_role[base] += 1
-                reason = measure_only(r, r.get("canvas"))
+                reason = measure_only(r)
                 if reason:
                     exempt[(site, reason)].append((key, r["text"], r["px"]))
                     continue
@@ -272,7 +268,7 @@ def judge(tree: Path, files: list[Path]) -> dict:
     def unique_lines(d):
         return len({(r["surface"], r["text"], r["px"]) for rows in d.values() for r in rows})
     map_colours = Counter((r["surface"], r["site"], r["role"], tuple(r["fill"][:3]))
-                          for (_, role), rows in colour_off.items() if role in ("map_label", "map_data") for r in rows)
+                          for (_, role), rows in colour_off.items() if role == "map_label" for r in rows)
     return {"draws": counts["draws"],
             "unique_lines": len({(key, r["text"], r["px"]) for key, rows in merged.items() for r in rows}),
             "unjudged_layer": counts["unjudged_layer"], "per_role": dict(per_role),

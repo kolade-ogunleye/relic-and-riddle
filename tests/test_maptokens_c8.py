@@ -116,7 +116,7 @@ def test_no_map_draw_is_off_its_role_token(tmp_path):
             if not (r.get("site") or "").startswith("graphics:") or not site.startswith(MAP_SITES):
                 continue
             role = r.get("role") or "?"
-            if judge["measure_only"](r, bs.CANVASES[canvas]):
+            if judge["measure_only"](r):
                 continue
             if r["site"] == "graphics:_place_name" and role == "map_label":
                 why = judge["relief_name_issue"](r, *bs.CANVASES[canvas])
@@ -171,21 +171,22 @@ def test_frame_judge_counts_draws_and_distinct_lines_after_measures(tmp_path):
     assert (result["measure_only_draws"], result["measure_only_lines"]) == (5, 2)
 
 
-def test_frame_judge_limits_both_map_exceptions_to_the_ruled_size(tmp_path):
+def test_frame_judge_limits_the_relief_name_exception_and_measures_every_ink_box_draw(tmp_path):
     # 1.5 base pixels per frame pixel at rest, e.g. a 3x relief base with 2x camera zoom.
     def row(site, role, px):
         return dict(site="graphics:" + site, role=role, text="map", px=px, canvas=[100, 50], relief_view_width=2880)
 
     records = tmp_path / "records.json"
     rows = [row("_place_name", "map_label", px) for px in (54, 53)]
-    rows.extend(row("ink_box", "map_data", px) for px in (24, 25, 30))
     rows.append(dict(row("_place_name", "map_label", 36), token_role=("map_label", "wide", 1920, None)))
+    # ink_box only measures glyph bounds (the scale bar, its one draw judged at its size, was removed): every draw
+    # there is a measure, an older record's bar figures (role map_data, off the 24 px ruling) included
+    rows.extend(row("ink_box", role, px) for role, px in (("map_label", 30), ("map_data", 24), ("map_data", 25)))
     records.write_text(json.dumps({"surfaces": {"registry|example:wide": rows}}), encoding="utf-8")
     result = runpy.run_path(str(JUDGE))["judge"](ROOT, [records])
-    assert result["exempt_measure_only"]["graphics:ink_box"]["n"] == 2
+    assert result["exempt_measure_only"]["graphics:ink_box"]["n"] == 3
     assert result["off_token_ruled"] == 1
-    assert {(r["site"], tuple(r["px"])) for r in result["open"]} == {
-        ("graphics:_place_name", (36, 53)), ("graphics:ink_box", (25,))}
+    assert {(r["site"], tuple(r["px"])) for r in result["open"]} == {("graphics:_place_name", (36, 53))}
 
 
 OBELISK = {"value": 138.0, "unit": "ft", "dimension": "length", "subject": "Unfinished obelisk", "approximate": True}

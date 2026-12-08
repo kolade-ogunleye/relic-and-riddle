@@ -504,13 +504,24 @@ def test_route_labels_are_measured_inside_the_box_and_clear_of_each_other(tmp_pa
              {"place": "Derinkuyu", "country": "Turkey", "label": "Derinkuyu underground city"}]
     st = _render(monkeypatch, lambda: graphics.render_route(stops, tmp_path / "r.mp4", width=size[0], height=size[1]))
     names = [n for n, _ in st["plates"]]
-    assert {"stop0", "stop1", "stop2", "scale"} <= set(names)
-    words = " ".join(p.text for n, p in st["plates"] if n.startswith("stop")).split()
-    assert words == "CONSTANTINOPLE ANCYRA DERINKUYU UNDERGROUND CITY".split()
+    assert {"stop0", "stop1", "stop2"} <= set(names)
     assert all(e["drawn"] >= brand.TEXT_CONTRAST for e in st["record"]["elements"]), st["record"]["elements"]
     x0, y0, x1, y1 = graphics.get_text_box(*size)
     assert all(x0 <= p.box[0] and p.box[2] <= x1 and y0 <= p.box[1] and p.box[3] <= y1 for _, p in st["plates"])
     _no_collisions(st["plates"])
+
+
+@pytest.mark.parametrize("size", FORMATS)
+def test_route_stop_names_are_never_cut(tmp_path, monkeypatch, fake_geo, size) -> None:
+    # round 4 review 3: every stop's whole name, in stop order (a long name on its rows: Derinkuyu's three words kept)
+    stops = [{"place": "Istanbul", "country": "Turkey", "label": "Constantinople"},
+             {"place": "Ankara", "country": "Turkey", "label": "Ancyra"},
+             {"place": "Derinkuyu", "country": "Turkey", "label": "Derinkuyu underground city"}]
+    st = _render(monkeypatch, lambda: graphics.render_route(stops, tmp_path / "r.mp4", width=size[0], height=size[1]))
+    stop_plates = [(n, p) for n, p in st["plates"] if n.startswith("stop")]
+    assert list(dict.fromkeys(n for n, _ in stop_plates)) == ["stop0", "stop1", "stop2"]
+    words = " ".join(p.text for _, p in stop_plates).split()
+    assert words == ["CONSTANTINOPLE", "ANCYRA", "DERINKUYU", "UNDERGROUND", "CITY"]
 
 
 # ============================================================================ round-3 review fixes (2026-11-02)

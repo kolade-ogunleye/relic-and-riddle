@@ -1850,10 +1850,6 @@
    "seconds": 211.75,
    "skipped": 0
   },
-  "tests/test_scale_bar_2026_11_03.py": {
-   "seconds": 46.22,
-   "skipped": 0
-  },
   "tests/test_scale_graphic_2026_11_01.py": {
    "seconds": 61.92,
    "skipped": 0
@@ -4476,7 +4472,6 @@
   "tests/test_safe_zones.py::test_a_graphics_text_and_figures_stay_inside_the_reel_box[section]": 18.06,
   "tests/test_safe_zones.py::test_a_graphics_text_and_figures_stay_inside_the_reel_box[timeline]": 8.03,
   "tests/test_safe_zones.py::test_the_map_label_stays_inside_the_reel_box": 84.81,
-  "tests/test_scale_bar_2026_11_03.py::test_the_greece_route_bar_keeps_off_crete_and_the_legs": 45.84,
   "tests/test_scale_graphic_2026_11_01.py::test_scale_says_what_the_comparison_means[fact0-The Statue of Liberty, about 305 ft,]": 32.09,
   "tests/test_scale_graphic_2026_11_01.py::test_scale_says_what_the_comparison_means[fact1-Kailasa temple monolith: about 32 m.]": 29.83,
   "tests/test_scale_spacing_2026_11_02.py::test_nothing_is_drawn_just_above_the_line_of_meaning[fact0]": 47.14,

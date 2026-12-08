@@ -158,7 +158,7 @@ def test_a_routes_base_drawn_home_name_is_checked(size, tmp_path, monkeypatch) -
     w, h = size
     out = tmp_path / "r.mp4"
     stops = R("Morocco", [("Marrakesh", "Marrakesh"), ("Fes", "Fes"), ("Tangier", "Tangier")])
-    _render(monkeypatch, lambda: graphics.render_route(stops, out, width=w, height=h, narration=""), fps=1)
+    _render(monkeypatch, lambda: graphics.render_route(stops, out, width=w, height=h), fps=1)
     lay = json.loads((tmp_path / "r.mp4.layout.json").read_text(encoding="utf-8"))
     kinds = {(c["kind"], c["text"]) for c in lay["name_checks"]}
     assert lay["country"] is not None and ("home", lay["country"]["text"]) in kinds, (lay["country"], kinds)

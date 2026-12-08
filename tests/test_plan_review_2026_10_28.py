@@ -292,6 +292,15 @@ def test_the_repair_after_the_render_cannot_put_the_pantheon_back(db, monkeypatc
     payload = dict(curated_payload, caption="Story.")
     flagged = QAReport(summary="", issues=[QAIssue(beat=4, severity="major", issue="The visual shows a drill core, "
                                                    "which contradicts the narration about modern infrastructure.")])
+    plans = []                                     # each repair plan, as the loop judges it against the flagged span
+    try:
+        from src import graphic_repair
+    except ImportError:                            # before D-16: no judge of the flagged span (the render repeats)
+        graphic_repair = None
+    if graphic_repair is not None:
+        judge = graphic_repair.unchanged
+        monkeypatch.setattr(graphic_repair, "unchanged", lambda found, scenes, durations: plans.append(
+            [Path(s).name for s in scenes]) or judge(found, scenes, durations))
     _, renders = _render_stage(db, monkeypatch, tmp_path, payload, [hook, pantheon, lime, core],
                                [lambda fb: [hook, pantheon, lime, core], lambda fb: [hook, lime, core, pantheon]],
                                [flagged, QAReport(summary="", issues=[])])
@@ -299,7 +308,8 @@ def test_the_repair_after_the_render_cannot_put_the_pantheon_back(db, monkeypatc
     # the second plan's check keeps the Pantheon off the last line (from cache where it can): the drill core is held
     # over it, so beat 4's span is the drill core again. D-16 (2026-12-07): a re-plan that leaves the flagged span as
     # it was is not rendered; the review shows the first render with the finding, and the Pantheon never comes back
-    assert len(renders) == 1 and "pantheon_dome.jpg" not in renders[0][3:]
+    # review F4: the second plan itself (the first render has the Pantheon at index 1, where it belongs)
+    assert len(renders) == 1 and plans == [["aqueduct.jpg", "lime_clasts.jpg", "drill_core.jpg"]]
     assert ("pantheon_dome.jpg", MODERN) in looks
     assert "Repair stopped: beat 4 (drill_core.jpg)" in payload["scene_plan_note"]
 

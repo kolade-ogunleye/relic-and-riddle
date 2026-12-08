@@ -190,8 +190,7 @@ def cmd_render(a) -> int:
                     from src.refusal import collecting, hold_rows
                     with collecting() as omitted, using(0.0):
                         if kind == "map":
-                            graphics.render_map(inp["place"], clip, width=w, height=h,
-                                                narration=p.get("narration_script") or "")
+                            graphics.render_map(inp["place"], clip, width=w, height=h)
                         elif kind == "numbers":
                             graphics.render_stat_cards(p["stat_cards"], clip, None, width=w, height=h,
                                                        narration=p.get("narration_script") or "")

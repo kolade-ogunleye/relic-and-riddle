@@ -172,21 +172,6 @@ def test_a_cut_along_the_pole_or_the_antimeridian_is_a_seam() -> None:
     assert geo.seam_edges([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]) == [False, False, False]
 
 
-# ---------------------------------------------------------------------------------------------- the scale bar
-def test_the_scale_bar_never_rises_into_the_subject() -> None:
-    w, h = 1080, 1920
-    tb = graphics.get_text_box(w, h)
-    bar = graphics.scale_bar(16.8, 0.9 * graphics._km_per_deg(16.8), "")
-    hero = (380.0, 820.0, 700.0, 964.0)
-    blocker = (tb[0], 980.0, tb[2], tb[3])                        # the bottom row taken
-    lay = graphics.place_scale_bar(bar, w, h, [blocker], hero=hero)
-    a = graphics.SCALE_HERO_AIR
-    assert not graphics.LayoutConstraintSolver.boxes_intersect(lay.box, (hero[0] - a, hero[1] - a, hero[2] + a,
-                                                                          hero[3] + a), 0)
-    if lay.box[3] < hero[3]:
-        assert lay.box[1] <= tb[1] + graphics.SCALE_TOP_BAND * (tb[3] - tb[1])    # a corner, not mid-map
-
-
 # ---------------------------------------------------------------------------------------------- neighbours
 def test_neighbours_rank_by_adjacency_not_area() -> None:
     h, w = 400, 400

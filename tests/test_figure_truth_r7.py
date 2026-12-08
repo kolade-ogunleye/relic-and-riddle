@@ -339,7 +339,6 @@ def test_no_9x16_graphic_label_is_under_the_floor(tmp_path, plan_only, job):
     assert drawn and not under, under
 
 
-@pytest.mark.scale_contrast_unmeasured   # plan_only's 0.1 s clip ends before the bar fades in
 @pytest.mark.parametrize("job", ["map", "route"])
 def test_no_9x16_map_or_route_label_is_under_the_floor(tmp_path, monkeypatch, plan_only, job):
     """Drawn on the observer's synthetic world (tests/surface_registry._synthetic_geo: never skipped for the missing

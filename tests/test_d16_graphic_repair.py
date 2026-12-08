@@ -7,8 +7,14 @@ composer laid the same map on the same span three times (~40 minutes) and the ru
 These drive the real render stage's repair loop (PipelineCoordinator._render_approve_publish) offline, with a fake
 video check: the plan, the picture look and the video check are stand-ins, nothing is called over the network.
 The fake planner places the map on the beat that names it whenever the map is offered, as the lock does.
+
+The map's scale bar, the one known fix, was removed (lander ruling, 2026-12-08), so graphic_repair.GRAPHIC_FIXES is
+empty; the redraw tests register a stand-in fix (a "legend" part) to drive the general mechanism. On the pre-D-16
+renderer (no graphic_repair) the stand-in is not registered and each test fails on that renderer's behaviour (it
+rendered the same span again), not on an import.
 """
 import hashlib
+import re
 from pathlib import Path
 
 from PIL import Image
@@ -19,8 +25,16 @@ HOOK = "Across the arid desert of southern Peru, ancient cultures drew vast line
 PLACE = "The Nazca lines lie on a high plateau between the Andes and the Pacific coast of Peru."
 LINES = "Builders scraped away the dark surface stones to show the pale ground beneath."
 STAKES = "Wooden stakes at the ends of several lines show the builders surveyed them."
-SCALE_FINDING = ("The map scale bar is mathematically incorrect: 200 km is shown as equal to 60 mi "
-                 "(200 km is approximately 124 mi).")
+LEGEND_FINDING = "The map image shows its legend over the coast, in the wrong place for this region."
+
+
+def _stand_in_fix(monkeypatch):
+    """A known fix for the map (its "legend" part) in GRAPHIC_FIXES, where the D-16 registry exists."""
+    try:
+        from src import graphic_repair
+    except ImportError:        # the pre-D-16 renderer: no registry; the test fails on what that renderer does
+        return
+    monkeypatch.setattr(graphic_repair, "GRAPHIC_FIXES", {"map": ((re.compile(r"\blegend\b", re.I), "legend"),)})
 
 
 def _photo(folder: Path, name: str, shade: int) -> Path:
@@ -70,7 +84,7 @@ def _stage(db, monkeypatch, tmp_path, payload, photos, plan_of, reports, redraw_
 
     def make_all(payload_, topic, work_dir, **k):
         calls.append({"only": k.get("only"), "retime": k.get("retime"),
-                      "repairs": dict(payload_.get("graphic_repairs") or {})})
+                      "repairs": {k: list(v) for k, v in (payload_.get("graphic_repairs") or {}).items()}})
         if k.get("retime"):
             return []
         if k.get("only") is not None:
@@ -127,40 +141,71 @@ def _photos(tmp_path):
                                             ("scraped_ground.jpg", 110), ("wooden_stake.jpg", 160))]
 
 
-def test_a_flagged_scale_bar_redraws_the_map_without_it_and_the_rerender_differs(db, monkeypatch, tmp_path,
-                                                                                  curated_payload):
-    """The Nazca finding on the map's span: the map is drawn again with the known fix (its scale bar withheld), so
-    the second master carries a different map on that span, and the review is the second render."""
+def test_a_finding_with_a_known_fix_redraws_the_graphic_and_the_rerender_differs(db, monkeypatch, tmp_path,
+                                                                                   curated_payload):
+    """A finding on the map's span that a known fix answers: the map is drawn again with that part withheld, so the
+    second master carries a different map on that span, and the review is the second render."""
+    _stand_in_fix(monkeypatch)
     photos = _photos(tmp_path)
     payload = dict(curated_payload, caption="Story.")
     renders, calls, the_map = _stage(db, monkeypatch, tmp_path, payload, photos, _locked(photos),
-                                     [_flag(2, SCALE_FINDING)], redraw_bytes=b"map redrawn without its scale bar")
+                                     [_flag(2, LEGEND_FINDING)], redraw_bytes=b"map redrawn without its legend")
     assert len(renders) == 2
     assert renders[0][1][0] == renders[1][1][0] == "graphic_map.mp4"
     assert renders[0][1][1] != renders[1][1][1]                       # the span changed: the map was redrawn
     redraws = [c for c in calls if c["only"] == ["map"]]
-    assert redraws and redraws[0]["repairs"] == {"map": ["scale_bar"]}
-    assert payload["graphic_repairs"] == {"map": ["scale_bar"]}
+    assert redraws and redraws[0]["repairs"] == {"map": ["legend"]}
+    # review F5 (a): the withheld part belongs to this render loop only; a later re-render draws the map whole
+    assert "graphic_repairs" not in payload
     actions = [a for a in payload["self_healing_actions"] if a.get("graphics")]
     assert actions and actions[0]["graphics"][0]["action"] == "redrawn"
     assert actions[0]["graphics"][0]["span"] == [3.0, 6.0]
 
 
-def test_a_graphic_finding_with_no_known_fix_drops_the_graphic_so_the_photo_shows(db, monkeypatch, tmp_path,
-                                                                                  curated_payload):
-    """A finding on the map that no known fix answers: the map is withdrawn from the plan's choices, so the planner's
-    photo is what the second master shows on that span (the lock could put the map back before)."""
+def test_a_graphic_finding_with_no_known_fix_keeps_the_graphic_and_goes_to_the_replan(db, monkeypatch, tmp_path,
+                                                                                       curated_payload):
+    """Review F5 (c), lander ruling: a finding on the map that no known fix answers never drops the whole map; it
+    goes to the re-plan as it is. The lock puts the map back on its beat, so the span is the same and the loop stops
+    before rendering it again (base rendered it a second time; round 2 withdrew the map)."""
     photos = _photos(tmp_path)
     payload = dict(curated_payload, caption="Story.")
     renders, calls, _ = _stage(db, monkeypatch, tmp_path, payload, photos, _locked(photos),
                                [_flag(2, "The map image shows the coast in the wrong place for this region.")])
-    assert len(renders) == 2
-    assert renders[0][1][0] == "graphic_map.mp4"
-    assert "graphic_map.mp4" not in [n for n, _s in renders[1]]
-    assert renders[1][1][0] == "plateau_aerial.jpg"
+    assert len(renders) == 1 and renders[0][1][0] == "graphic_map.mp4"
     assert not [c for c in calls if c["only"]]                         # no redraw: no fix is known for it
+    assert not [a for a in payload["self_healing_actions"] if a.get("graphics")]
+    assert "Repair stopped: beat 2 (graphic_map.mp4)" in payload["scene_plan_note"]
+
+
+def test_a_redraw_that_changes_nothing_takes_its_fix_back(db, monkeypatch, tmp_path, curated_payload):
+    """Review F5 (a): a finding with a known fix, but the redraw writes the same bytes (a map drawn without that
+    part): the fix is taken back off payload["graphic_repairs"], the map stays (never dropped whole) and, its span the
+    same, the loop stops before rendering it again (base rendered it a second time)."""
+    _stand_in_fix(monkeypatch)
+    photos = _photos(tmp_path)
+    payload = dict(curated_payload, caption="Story.")
+    renders, calls, _ = _stage(db, monkeypatch, tmp_path, payload, photos, _locked(photos),
+                               [_flag(2, LEGEND_FINDING)], redraw_bytes=None)
+    assert len(renders) == 1
+    redraws = [c for c in calls if c["only"] == ["map"]]
+    assert redraws and redraws[0]["repairs"] == {"map": ["legend"]}
+    assert "graphic_repairs" not in payload
     actions = [a for a in payload["self_healing_actions"] if a.get("graphics")]
-    assert actions and actions[0]["graphics"][0]["action"] == "dropped"
+    assert actions and actions[0]["graphics"][0]["action"] == "unchanged"
+
+
+def test_no_finding_redraws_a_graphic_while_no_fix_is_known(db, monkeypatch, tmp_path, curated_payload):
+    """The registry as shipped (the scale bar's fix left with the bar): the Nazca run's own scale-bar finding on the
+    map's span redraws nothing and drops nothing; the lock puts the map back, the span is the same and the loop stops
+    (base rendered it a second time)."""
+    photos = _photos(tmp_path)
+    payload = dict(curated_payload, caption="Story.")
+    finding = ("The map scale bar is mathematically incorrect: 200 km is shown as equal to 60 mi "
+               "(200 km is approximately 124 mi).")
+    renders, calls, _ = _stage(db, monkeypatch, tmp_path, payload, photos, _locked(photos), [_flag(2, finding)])
+    assert len(renders) == 1
+    assert not [c for c in calls if c["only"]]
+    assert "Repair stopped: beat 2 (graphic_map.mp4)" in payload["scene_plan_note"]
 
 
 def test_a_repair_that_cannot_change_the_flagged_span_stops_without_rendering_again(db, monkeypatch, tmp_path,

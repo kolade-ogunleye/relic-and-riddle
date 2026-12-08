@@ -67,60 +67,6 @@ def test_a_redrawn_surface_records_a_part_once():
     assert len(rows) == 2
 
 
-# ------------------------------------------------------------------------- item 3: the scale bar's labels
-def _bars():
-    for lat in (0.0, 35.0, 59.7, 70.0):
-        for px_per_deg in (40.0, 110.0, 260.0, 900.0):
-            for narration in ("", "about 300 miles"):
-                for rng in (graphics.SCALE_RANGE_TALL, graphics.SCALE_RANGE_WIDE):
-                    yield graphics.scale_bar(lat, px_per_deg, narration, bar_range=rng)
-
-
-@pytest.mark.parametrize("direction", [1, -1])
-def test_every_scale_label_names_its_own_tick(direction):
-    """TY MG-1: the 9:16 "30 MI" started at the zero end and read as "100 KM = 30 MI". D-14 (2026-12-07): every
-    label's ink ends on its own tick (the centring of a label wider than its run is retired), and a bar is offered
-    only where its runs hold their labels (scale_bar_readable), so a label never reaches past the zero end."""
-    font = graphics.scale_label_font(1080, 1920)
-    track = font.size * graphics.SCALE_LABEL_TRACK
-    x = 500.0
-    seen = 0
-    for bar in _bars():
-        parts = {"scale": bar.primary, "scale_secondary": bar.secondary}
-        readable = graphics.scale_bar_readable(bar, font)
-        for name, text, xy in graphics.scale_bar_label_specs(bar, x, 300.0, font, direction):
-            part = parts[name]
-            tick = x + direction * part.px
-            bb = graphics.ink_box(xy, text, font, "ls", track)
-            assert abs((bb[2] if direction > 0 else bb[0]) - tick) <= 1.0, (text, bb, tick)
-            if not readable:
-                continue
-            if direction > 0:
-                assert bb[0] >= x - 0.5, (text, bb, x)
-            else:
-                assert bb[2] <= x + 0.5, (text, bb, x)
-            seen += 1
-    assert seen > 20
-
-
-@pytest.mark.parametrize("ground", [(196, 160, 96), (230, 200, 130), (34, 32, 28)])
-def test_scale_labels_take_the_overlay_label_rule(ground):
-    """TY-S2-map-halo: the bar's figures drew a 0.75 halo floor, a cloud on flat gold land. They are one overlay label
-    on the one rule now: a halo no deeper than place.halo_max, else INK type or a held plate, every row at the place
-    gate, both rows on one step."""
-    rest = Image.new("RGB", (1080, 1920), ground)
-    bar = graphics.scale_bar(59.7, 110.0, "")
-    x, y = 200.0, 1000.0
-    plates = graphics._scale_bar_plates(graphics._with_bar(rest, bar, x, y), bar, x, y)
-    assert plates and len(plates) == len(graphics.scale_bar_label_specs(bar, x, y, graphics.scale_label_font()))
-    steps = {getattr(p, "step", None) for _n, p in plates}
-    assert len(steps) == 1 and None not in steps
-    for _n, p in plates:
-        if p.step[0] == "halo":
-            assert p.halo <= tok("place.halo_max") + 1e-6
-        assert (p.contrast or 0) >= graphics.GATES["contrast.place"] - 1e-6
-
-
 # ------------------------------------------------------------------------- item 2: the referent note's widow
 def test_referent_widow_rule():
     assert graphics.referent_widow(["GROUND", "TO TORCH", "TIP"])

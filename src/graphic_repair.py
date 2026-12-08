@@ -4,14 +4,15 @@ The scene planner locks each of our own graphics to the beat that names what it 
 (scene_planner.lock_narrative_graphics), so a re-plan that "replaces the flawed map" with a photo still showed the map:
 three repair passes (about 40 minutes) re-rendered the same span and the run ended blocked on the same finding.
 
-A video-check finding whose beat shows one of our graphics now reaches that graphic:
-- redrawn with the fix, where the finding names a known defect of that kind of graphic (GRAPHIC_FIXES: a map's or a
-  route's scale bar is withheld, a recorded omission, so the drawing no longer carries the flagged figure);
-- else dropped from the graphics offered to the planner, so the photo the re-plan picks is what shows.
+A repair pass never re-renders a span it could not change: once the next plan is made, each flagged span is compared
+with what that plan puts there (same source file, same bytes); where none changed and nothing else is being repaired,
+the loop stops and the review card says which finding the repair could not change.
 
-And a repair pass never re-renders a span it could not change: once the next plan is made, each flagged span is
-compared with what that plan puts there (same source file, same bytes); where none changed and nothing else is being
-repaired, the loop stops and the review card says which finding the repair could not change.
+A finding on one of our graphics that names a known defect of that kind of graphic (GRAPHIC_FIXES) has the graphic
+redrawn with that part withheld (make_all(only=[name]) with payload["graphic_repairs"]; the renderer reads
+graphics.repair_withholds). Any other finding on a graphic goes to the re-plan like a photo's, and the graphic is never
+dropped whole (lander ruling on review F5, 2026-12-08). The map's scale bar was the one known fix; the bar was removed
+(lander ruling, 2026-12-08), so GRAPHIC_FIXES is empty and no finding redraws a graphic today.
 """
 from __future__ import annotations
 
@@ -24,14 +25,10 @@ from typing import Any
 
 from .graphics import GRAPHIC_STEMS
 
-# The known defects of our graphics a finding can name, by graphic kind: (pattern on the finding, the fix make_all
-# applies on the redraw: payload["graphic_repairs"][name]). Topic-agnostic: they name parts of the drawing.
-GRAPHIC_FIXES: dict[str, tuple[tuple[re.Pattern[str], str], ...]] = {
-    "map": ((re.compile(r"\bscale(?:[ -]?bar)?\b|\b(?:km|kilomet\w*|mi|miles?)\b\s*(?:=|equals?|is shown as)", re.I),
-             "scale_bar"),),
-    "route": ((re.compile(r"\bscale(?:[ -]?bar)?\b|\b(?:km|kilomet\w*|mi|miles?)\b\s*(?:=|equals?|is shown as)", re.I),
-               "scale_bar"),),
-}
+# The known defects of our graphics a finding can name, by graphic kind: (pattern on the finding, the part make_all
+# withholds on the redraw: payload["graphic_repairs"][name], read by graphics.repair_withholds). Topic-agnostic: each
+# names a part of the drawing. None today.
+GRAPHIC_FIXES: dict[str, tuple[tuple[re.Pattern[str], str], ...]] = {}
 _NAME_OF_STEM = {stem: name for name, stem in GRAPHIC_STEMS.items()}
 
 
@@ -58,7 +55,7 @@ class Flag:
     start: float = 0.0
     end: float = 0.0
     digest: str = ""
-    action: str = ""                      # "redrawn", "dropped", or "" (a photo: the re-plan decides)
+    action: str = ""                      # "redrawn", "unchanged", or "" (the re-plan decides)
     notes: list[str] = field(default_factory=list)
 
 
@@ -102,44 +99,41 @@ def flags(findings: Iterable[Any], scenes: Sequence[Path], durations: Sequence[f
 
 
 def repair_graphics(found: Sequence[Flag], payload: dict[str, Any],
-                    redraw: Callable[[str], Sequence[Path]]) -> tuple[list[Flag], set[Path]]:
-    """Each flagged graphic redrawn with its fix (`redraw(name)`: make_all for that graphic, the fixes read from
-    payload["graphic_repairs"]) where it has one and the redraw changes its bytes, else dropped. Returns the graphic
-    flags with their action and the set of graphic files to withdraw from the planner's choices (the dropped ones,
-    and a retimed clip's x1 source)."""
+                    redraw: Callable[[str], Sequence[Path]]) -> list[Flag]:
+    """Each flagged graphic with a known fix redrawn with it (`redraw(name)`: make_all for that graphic, the fixes
+    read from payload["graphic_repairs"]). Where the redraw does not change its bytes (or fails), the fix is taken
+    back off payload["graphic_repairs"] and the graphic stays as it was ("unchanged"). A graphic with no known fix is
+    left to the re-plan (review F5: never dropped whole). Returns the graphic flags with a fix, with their action. The
+    caller clears payload["graphic_repairs"] when its render loop ends, so a later re-render draws the graphic whole."""
     done: list[Flag] = []
-    drop: set[Path] = set()
     for fl in found:
-        if fl.graphic is None:
+        if fl.graphic is None or not fl.fix:
             continue
-        base = fl.source
-        if fl.fix:
-            fixes = payload.setdefault("graphic_repairs", {}).setdefault(fl.graphic, [])
-            if fl.fix not in fixes:
-                fixes.append(fl.fix)
-            before = fl.digest
-            try:
-                made = list(redraw(fl.graphic) or [])
-            except Exception as e:  # noqa: BLE001  a failed redraw falls back to dropping the graphic
-                made = []
-                fl.notes.append(f"redraw failed: {e}")
-            same = [p for p in made if graphic_name(p) == fl.graphic]
-            if same and digest(same[0]) not in ("", before):
-                fl.action = "redrawn"
-                fl.notes.append(f"redrawn without its {fl.fix.replace('_', ' ')}")
-                done.append(fl)
-                continue
+        repairs = payload.setdefault("graphic_repairs", {})
+        fixes = repairs.setdefault(fl.graphic, [])
+        added = fl.fix not in fixes
+        if added:
+            fixes.append(fl.fix)
+        try:
+            made = list(redraw(fl.graphic) or [])
+        except Exception as e:  # noqa: BLE001  a failed redraw leaves the graphic as it was
+            made = []
+            fl.notes.append(f"redraw failed: {e}")
+        same = [p for p in made if graphic_name(p) == fl.graphic]
+        if same and digest(same[0]) not in ("", fl.digest):
+            fl.action = "redrawn"
+            fl.notes.append(f"redrawn without its {fl.fix.replace('_', ' ')}")
+        else:
+            fl.action = "unchanged"
             fl.notes.append("the redraw did not change it")
-        fl.action = "dropped"
-        drop.add(base)
+            if added:
+                fixes.remove(fl.fix)
+                if not fixes:
+                    repairs.pop(fl.graphic, None)
+                if not repairs:
+                    payload.pop("graphic_repairs", None)
         done.append(fl)
-    return done, drop
-
-
-def withdraw_graphics(paths: Iterable[Path], drop: set[Path]) -> list[Path]:
-    """`paths` without the dropped graphics (by name: graphic_map.x1.82.mp4 drops graphic_map.mp4 too)."""
-    names = {graphic_name(p) for p in drop}
-    return [p for p in paths if not (is_own_graphic(p) and graphic_name(p) in names)]
+    return done
 
 
 def unchanged(found: Sequence[Flag], scenes: Sequence[Path], durations: Sequence[float]) -> list[Flag]:

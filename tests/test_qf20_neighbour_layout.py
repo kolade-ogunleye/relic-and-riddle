@@ -31,7 +31,7 @@ needs_data = pytest.mark.skipif(not (geo.available() and geo.COUNTRIES_10M_FILE.
     ({"latitude": 14.6672, "longitude": -17.3986, "country": "Senegal",
       "label": "Goree Island"}, (1920, 1080), "GAMBIA"),
 ], ids=["gorlitz", "athos", "barak", "valga", "goree-tall", "goree-wide"])
-def test_visible_neighbour_retained_with_scale_bar_and_other_labels(site, size, expected):
+def test_visible_neighbour_retained_with_other_labels(site, size, expected):
     root = Path(__file__).resolve().parents[1]
     program = r'''
 import importlib.util
@@ -74,7 +74,5 @@ with tempfile.TemporaryDirectory(prefix="neighbour-layout-") as temporary:
         assert rendered["neighbours"] or rendered["water"], rendered
         return
     assert expected in rendered["neighbours"], rendered
-    # freeze lane A cycle 3 (lander ruling, the scale bar is furniture): the bar is placed after every name and never
-    # displaces one; where no corner holds it, it is omitted and recorded on the ledger (the benchmark opens it, as
-    # make_all does), never the neighbour's name
+    # the neighbour's name is never recorded as left out (the benchmark opens the ledger, as make_all does)
     assert f"the neighbour's name {expected}" not in rendered["result"].get("omissions", []), rendered

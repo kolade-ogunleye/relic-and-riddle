@@ -5344,7 +5344,7 @@ def current_poster(output_dir: Path, poster: Path, payload: dict[str, Any] | Non
     if kind == "scale":   # freeze cycle 7 (M4): a derived figure is drawn only where the run's evidence signs it
         from .visual_engine import evidence_figures
         evidence = evidence_figures(payload or {})
-    what = hashlib.sha256(json.dumps([spec, list(size), narration if kind in (MAP_KIND, "scale") else ""]
+    what = hashlib.sha256(json.dumps([spec, list(size), narration if kind == "scale" else ""]
                                      + ([floor] if floor is not None else [])
                                      + ([sorted((n_, list(v)) for n_, v in boosts.items())] if boosts else [])
                                      + ([[repr(f) for f in evidence]] if evidence is not None else []), sort_keys=True,
@@ -5371,7 +5371,7 @@ def current_poster(output_dir: Path, poster: Path, payload: dict[str, Any] | Non
                 # freeze cycle 7 (M1): a slide's own ground raised these labels' targets (map_slide_short)
                 tok_b = graphics._LABEL_BOOST.set(dict(boosts) if boosts else None)
                 try:
-                    made = graphics.render_map(spec, out, width=size[0], height=size[1], narration=narration)
+                    made = graphics.render_map(spec, out, width=size[0], height=size[1])
                 finally:
                     graphics._LABEL_BOOST.reset(tok_b)
             elif floor is not None:

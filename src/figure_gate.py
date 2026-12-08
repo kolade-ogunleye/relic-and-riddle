@@ -50,7 +50,9 @@ from . import figures
 # Elements whose numbers are derived from signed values, from a photo's own record (then-and-now capture years:
 # then_now's honesty rule) or structural (named and counted, never a claim):
 # review 2 (N1): no "meaning" / "ref_label" exemption: a scale's line of meaning is judged against its derivation
-# record (derived_faults), a landmark's label as a signed figure (the reference file's statement is signed copy)
+# record (derived_faults), a landmark's label as a signed figure (the reference file's statement is signed copy).
+# scale$ / scale_secondary / scale_bar: the map scale bar's figures, removed 2026-12-08 (lander ruling); kept for the
+# records of runs drawn before it (a run folder awaiting release still carries them)
 DERIVED = re.compile(r"^(then_year|now_year|ruler|axis|tick|scale$|scale_secondary|scale_bar|"
                      r"ref_note|bracket|numeral|total|chapter|header_brand|masthead|photo_credit|credit|licence|swipe|progress|counter|"
                      r"source|badge)", re.IGNORECASE)

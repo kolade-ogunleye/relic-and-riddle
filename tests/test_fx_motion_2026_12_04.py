@@ -23,10 +23,9 @@ def _plate(text: str) -> SimpleNamespace:
 def _map_record(tmp_path: Path, kind: str = "map") -> dict:
     out = tmp_path / f"graphic_{kind}.mp4"
     t_pin = graphics.MAP_PIN_AT
-    graphics.write_map_timing(out, kind, "pin", t_pin, t_pin + 0.5,
+    graphics.write_map_timing(out, kind, "pin", t_pin,
                               [("place", _plate("OUADANE")), ("region", _plate("ADRAR PLATEAU, MAURITANIA")),
                                ("country", _plate("MAURITANIA"))],
-                              [("scale", _plate("200 KM")), ("scale_secondary", _plate("60 MI"))],
                               [("neighbour_MALI", _plate("MALI"), False), ("water_X", _plate("ATLANTIC OCEAN"), False)])
     return gt.read(out)
 
@@ -63,8 +62,7 @@ def _route_record() -> dict:
     arrive = [0.3, 1.6, 2.9]
     stops = ("YEKATERINBURG", "IVDEL", "KHOLAT SYAKHL")
     return gt.record("route", [gt.item(f"stop{k}", name, a + 0.05, a + 0.40)
-                               for k, (a, name) in enumerate(zip(arrive, stops, strict=True))]
-                     + [gt.item("scale", "50 KM", arrive[-1] + 0.3 + 0.25, arrive[-1] + 0.3 + 0.4)])
+                               for k, (a, name) in enumerate(zip(arrive, stops, strict=True))])
 
 
 @pytest.fixture
@@ -75,7 +73,11 @@ def records(tmp_path):
 
 def test_records_carry_their_schedules(records):
     m = records["map"]
-    assert m["settle_s"] == pytest.approx(graphics.MAP_PIN_AT + 0.5 + graphics.SCALE_DRAW_S)
+    # the last landing: the site's and the home's names with the marker, the sea's name, the neighbour's (no scale
+    # bar's figures after them since the bar's removal, lander ruling 2026-12-08)
+    t_pin = graphics.MAP_PIN_AT
+    assert m["settle_s"] == pytest.approx(max(graphics.marker_label_window("pin", t_pin)[1], t_pin + 0.5,
+                                              graphics.MAP_TRAVEL - 0.2 + 0.4))
     assert {i["name"]: i["ambient"] for i in m["items"]}["neighbour_MALI"] is True
     t = records["timeline"]
     sched = graphics.reveal_schedule(2, graphics.CLIP_SECONDS)

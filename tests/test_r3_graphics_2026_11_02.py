@@ -451,11 +451,12 @@ def test_locate_records_which_name_it_matched(monkeypatch, tmp_path) -> None:
 
 
 @pytest.mark.parametrize("size", FORMATS)
-def test_locator_draws_its_scale_bar_in_both_orientations(tmp_path, monkeypatch, fake_geo, size) -> None:
+def test_locator_draws_its_words_in_both_orientations(tmp_path, monkeypatch, fake_geo, size) -> None:
     place = {"lat": 38.3735, "lon": 34.7347, "label": "Derinkuyu", "country": "Turkey"}
     st = _render(monkeypatch, lambda: graphics.render_map(place, tmp_path / "m.mp4", width=size[0], height=size[1]))
     rows = dict(st["plates"])
-    assert "scale" in rows
+    # lander ruling, 2026-12-08: the map's scale bar is removed (no figures, no .scale.json)
+    assert not any(n.startswith("scale") for n in rows) and not (tmp_path / "m.mp4.scale.json").exists()
     # freeze lane A cycle 3 (deliberate): a sea's or a neighbour's name is set by geography in the Reel box (map_text_box, 6aad4200:
     # the 687 px column left the Amber map's Baltic unnamed); the column copy keeps the text column (MG-1)
     def box_of(n):
@@ -463,7 +464,6 @@ def test_locator_draws_its_scale_bar_in_both_orientations(tmp_path, monkeypatch,
     outside = [(n, p.box) for n, p in st["plates"] if not (box_of(n)[0] <= p.box[0] and p.box[2] <= box_of(n)[2]
                                                           and box_of(n)[1] <= p.box[1] and p.box[3] <= box_of(n)[3])]
     assert not outside, outside
-    assert not graphics.LayoutConstraintSolver.boxes_intersect(rows["scale"].box, (1620, 950, 1920, 1080))
     arr = np.asarray(st["frames"][-1])
     cx = size[0] // 2
     # round 10 (deliberate): the 9:16 pin stands MAP_PIN_Y_SHARE down the graphics box, not at the frame's centre
@@ -748,24 +748,3 @@ def test_the_9x16_drawing_takes_the_box_foot_with_air_over_any_words_under_it(tm
     assert drawing and all(y - max(drawing) >= graphics.SCALE_TEXT_GAP - 2 for y in under), (max(drawing), under)
 
 
-# ============================================================================ round 4 review 3: the route's scale bar
-@pytest.mark.parametrize("size", FORMATS)
-def test_route_stop_names_keep_clear_air_from_the_scale_bar_figures(tmp_path, monkeypatch, fake_geo, size) -> None:
-    # 9:16: "200 KM" ended 1 px left of "UNDERGROUND" (Derinkuyu's name hung below its pin)
-    stops = [{"place": "Istanbul", "country": "Turkey", "label": "Constantinople"},
-             {"place": "Ankara", "country": "Turkey", "label": "Ancyra"},
-             {"place": "Derinkuyu", "country": "Turkey", "label": "Derinkuyu underground city"}]
-    st = _render(monkeypatch, lambda: graphics.render_route(stops, tmp_path / "r.mp4", width=size[0], height=size[1]))
-    bar = [p.box for n, p in st["plates"] if n.startswith("scale")]
-    names = [p.box for n, p in st["plates"] if n.startswith("stop")]
-    assert bar and names
-    words = " ".join(p.text for n, p in st["plates"] if n.startswith("stop")).split()
-    assert words == ["CONSTANTINOPLE", "ANCYRA", "DERINKUYU", "UNDERGROUND", "CITY"]    # never cut
-    assert not any(graphics.LayoutConstraintSolver.boxes_intersect(a, b, graphics.ROUTE_SCALE_AIR)
-                   for a in bar for b in names)
-
-
-def test_scale_bar_keeps_to_its_longest_length() -> None:
-    long, short = graphics.scale_bar(39.0, 120.0, ""), graphics.scale_bar(39.0, 120.0, "", max_px=120)
-    assert long["px"] <= 260 and short["px"] <= 120 < long["px"]
-    assert short["value"] < long["value"] and graphics.ROUTE_BAR_STEPS[0] == 260

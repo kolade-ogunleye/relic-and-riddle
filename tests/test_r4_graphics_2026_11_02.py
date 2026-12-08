@@ -465,46 +465,6 @@ def test_map_neighbour_name_plates_are_measured() -> None:
     assert graphics.MAP_NAME == brand.STONE_LT          # round 6 (deliberate): STONE_LT, as spec E (STONE before)
 
 
-def test_scale_bar_carries_the_other_unit_at_its_own_length() -> None:
-    # D-14 (2026-12-07): at 60 px a degree no second unit both reads apart and holds its label (150 KM on 81 px);
-    # at 80 px it does (150 KM on 108 px under 200 MI)
-    bar = graphics.scale_bar(38.4, 80, "It is 280 feet deep, 25 miles away.")
-    sec = bar["secondary"]
-    assert bar["unit"] == "MI" and sec["unit"] == "KM"
-    assert sec["px"] <= bar["px"] + 0.5
-    px_per_km = 80 / bar["km_per_deg_lat"]
-    assert sec["px"] == pytest.approx(sec["value"] * px_per_km, abs=0.2)
-    metric = graphics.scale_bar(38.4, 80, "")
-    assert metric["unit"] == "KM" and metric["secondary"]["unit"] == "MI"
-    im = Image.new("RGB", (600, 200), brand.INK)
-    graphics._draw_scale_bar(im, bar, 50, 100, 1.0)
-    arr = np.asarray(im)
-    assert (arr[104:114, round(50 + sec["px"])] != brand.INK).any()        # the second unit's end tick, under
-    plates = graphics._scale_bar_plates(im, bar, 50, 100)
-    assert [n for n, _p in plates] == ["scale", "scale_secondary"]
-    assert plates[1][1].box[1] > plates[0][1].box[3]
-
-
-# ============================================================================ round-4 review fixes (2026-11-02)
-def test_scale_bar_second_label_sits_on_its_own_tick_not_the_bars_end() -> None:
-    # round 6 (deliberate): each label right-aligned to its own end tick (centred on it before)
-    for narration in ("", "It is 280 feet deep, 25 miles away."):
-        bar = graphics.scale_bar(38.4, 80, narration)
-        sec = bar["secondary"]
-        im = Image.new("RGB", (900, 200), brand.INK)
-        rows = dict(graphics._scale_bar_plates(im, bar, 50, 100))
-        main, other = rows["scale"].box, rows["scale_secondary"].box
-        # round 7 (R2): the secondary is a shorter tick on the bar. Freeze lane A cycle 4 (deliberate, TY MG-1: the
-        # 9:16 map's "30 MI" started at the zero end and read as "100 KM = 30 MI"): every label names its own tick,
-        # its ink's right edge on it, or (a label wider than its run) centred on it; never at the bar's zero end
-        tick = 50 + sec["px"]
-        on_tick = abs(other[2] - tick) <= 1
-        centred = other[2] - other[0] > sec["px"] and abs((other[0] + other[2]) / 2 - tick) <= 1
-        assert on_tick or centred, (bar["label"], sec["label"], other, tick)
-        assert abs(main[2] - (50 + bar["px"])) <= 1
-        assert other[0] >= 50 - 1 and main[0] >= 50 - 1              # never left of the bar's zero end
-
-
 def test_circa_mark_keeps_a_legibility_floor_when_the_years_step_down(tmp_path, monkeypatch) -> None:
     small = graphics.get_font("Anton", 40)
     assert graphics.circa_font(small).size == graphics.CIRCA_MIN_PX >= graphics.SPAN_MIN_PX
@@ -866,7 +826,7 @@ def route_geo(monkeypatch):
 
 @pytest.mark.parametrize("size", [(1080, 1920), (1920, 1080)], ids=["9x16", "16x9"])
 @pytest.mark.parametrize("case", sorted(ROUTES))
-def test_route_names_outrank_the_globe_and_the_scale_bar(tmp_path, monkeypatch, route_geo, case, size) -> None:
+def test_route_names_outrank_the_globe(tmp_path, monkeypatch, route_geo, case, size) -> None:
     # 9:16 at review 4: Trebizond -> Attaleia 0/2 named (HEAD 2/2), Kars/Izmir/Bodrum 2/3 (3/3), five stops 3/5 (4/5)
     stops = ROUTES[case]
     st = _render(monkeypatch, lambda: graphics.render_route(stops, tmp_path / "r.mp4", width=size[0], height=size[1]))
@@ -876,10 +836,7 @@ def test_route_names_outrank_the_globe_and_the_scale_bar(tmp_path, monkeypatch, 
         assert len(named) == len(stops), (case, sorted(named))                # and every name on 2 and 3 stops
     words = " ".join(p.text for n, p in st["plates"] if n.startswith("stop")).split()
     assert words == " ".join(s["label"].upper() for k, s in enumerate(stops) if f"stop{k}" in named).split()
-    names = [p.box for n, p in st["plates"] if n.startswith("stop")]
-    figures = [p.box for n, p in st["plates"] if n.startswith("scale")]
-    assert not any(graphics.LayoutConstraintSolver.boxes_intersect(a, b, graphics.ROUTE_SCALE_AIR)
-                   for a in figures for b in names)                           # the bar's figures keep their air
+    assert not any(n.startswith("scale") for n, _p in st["plates"])         # no scale bar (ruling, 2026-12-08)
     x0, y0, x1, y1 = graphics.map_text_box(*size)    # cycle 3: a route's geography keeps the Reel box
     assert all(x0 <= p.box[0] and p.box[2] <= x1 and y0 <= p.box[1] and p.box[3] <= y1 for _, p in st["plates"])
     _assert_clear(st["plates"])
@@ -901,22 +858,6 @@ def test_route_names_of_different_stops_keep_more_air_than_a_names_own_line_gap(
     for (_a, ra), (_b, rb) in itertools.combinations(by_stop.items(), 2):
         assert not any(graphics.LayoutConstraintSolver.boxes_intersect(p, q, graphics.ROUTE_NAME_AIR - 1)
                        for p in ra for q in rb), (_a, _b)
-
-
-def test_scale_bar_figures_are_reference_type_under_the_stop_names() -> None:
-    # round 6 (deliberate): Montserrat 600 at SCALE_LABEL_PX (24) replaces the 30 px Plex Mono on the map's bar
-    # round 6 review (deliberate): a bar with both units (at max_px=120 the two ends no longer read apart, and the
-    # numbers may not repeat: that bar is one unit now)
-    bar = graphics.scale_bar(39.0, 80.0, "")   # D-14: 80 px a degree, where a second unit holds its label
-    im = Image.new("RGB", (900, 300), brand.INK)
-    rows = dict(graphics._scale_bar_plates(im, bar, 50, 150))
-    main, other = rows["scale"], rows["scale_secondary"]
-    assert main.font.size == other.font.size == graphics.SCALE_LABEL_PX < 34            # under the 34 px names
-    # cycle 0 round 7 (F16): the tertiary floor is the 9:16 label floor (27 px, SPAN_MIN_PX), met where it applies:
-    # the 9:16 bar is drawn at scale_label_font (27 px); SCALE_LABEL_PX (24) is the 16:9 design size
-    assert graphics.scale_label_font(1080, 1920).size >= graphics.SPAN_MIN_PX
-    assert graphics.SCALE_LABEL_WEIGHT == 600                                           # the names 800
-    assert main.box[2] - main.box[0] <= 120                                             # no wider than a 120 px bar
 
 
 def test_globe_box_moves_to_the_top_left_and_shrinks_inside_the_safe_areas() -> None:
@@ -1174,25 +1115,6 @@ def test_a_six_stop_route_draws_its_destination(tmp_path, monkeypatch, edge_geo,
     words = [p.text for n, p in st["plates"] if n.startswith("stop")]
     assert "TREBIZOND" in words and "ICONIUM" not in words, words       # the sixth stop is the destination
     assert "dropped Iconium" in caplog.text
-
-
-@pytest.mark.parametrize("case", sorted(ROUTES))
-def test_wide_route_scale_bar_stays_out_of_the_timestamp_corner_and_under_the_names(tmp_path, monkeypatch,
-                                                                                     route_geo, case) -> None:
-    # review 5: on 16:9 the bar went bottom-right (YouTube's timestamp) before trying a shorter one on the left
-    st = _render_fast(monkeypatch, lambda: graphics.render_route(ROUTES[case], tmp_path / "r.mp4", width=1920,
-                                                                 height=1080))
-    figures = [p for n, p in st["plates"] if n.startswith("scale")]
-    names = [p for n, p in st["plates"] if n.startswith("stop")]
-    # freeze lane A cycle 3 (the furniture ruling): the bar is placed after the names, lower-left first, then the
-    # upper corners, the lower-right (the timestamp's side) last; inside title-safe it never meets the timestamp
-    # (these routes' names and globe leave only the lower-right clear)
-    bx = graphics._union([p.box for p in figures]) if figures else None
-    assert figures and not graphics.LayoutConstraintSolver.boxes_intersect(bx, (1620, 950, 1920, 1080)), (case, bx)
-    assert bx[3] <= graphics.WIDE_TITLE_SAFE[3], (case, bx)
-    assert min(p.font.size for p in names) >= graphics.SCALE_FIGURE_PX + 4      # the names clearly dominate
-    # review 9 (deliberate): 34 px still, and only a stop otherwise left unnamed steps down, to 28 px at the least
-    assert graphics.ROUTE_NAME_PX == graphics.ROUTE_NAME_STEPS[0] == 34 and graphics.ROUTE_NAME_MIN_PX == 28
 
 
 def test_span_air_rule_keeps_one_and_a_half_line_gaps_even_at_the_bare_lean() -> None:
@@ -1914,22 +1836,6 @@ def test_the_context_globe_keeps_clear_of_stops_legs_and_leaders(tmp_path, monke
             rim = graphics.ROUTE_STOP_R      # round 6 (deliberate): 22 before for the destination
             a, b = graphics.route_leader(q, graphics._union(boxes), rim + 3)
             assert _seg_dist(c, a, b) - r >= graphics.GLOBE_AIR, (case, k)
-
-
-@pytest.mark.parametrize("case", sorted(ROUTES))
-def test_wide_scale_bar_figures_are_clearly_secondary_to_the_names(tmp_path, monkeypatch, route_geo, case) -> None:
-    # review 6 J: 34 px names (cap 24) over 30 px figures (cap 21) were near one size on 16:9
-    st = _render_fast(monkeypatch, lambda: graphics.render_route(ROUTES[case], tmp_path / "r.mp4", width=1920,
-                                                                 height=1080))
-    figures = [p for n, p in st["plates"] if n.startswith("scale")]
-    names = [p for n, p in st["plates"] if n.startswith("stop")]
-    # round 6 (deliberate): the bar's labels are SCALE_LABEL_PX Montserrat 600 (SCALE_FIGURE_PX_WIDE before);
-    # freeze lane A cycle 3: in the data face at the 16:9 data-label floor (brand_system TYPE_FLOOR, 30 px: the gate
-    # outranks the 1.3 x cap step the 24 px figures had), still a step under the names
-    assert figures and {p.font.size for p in figures} == {graphics.scale_label_font(1920, 1080).size}
-    assert graphics.scale_label_font(1920, 1080).size >= graphics.data_floored(0, 1920, 1080)
-    assert min(graphics.cap_height(p.font) for p in names) > max(graphics.cap_height(p.font) for p in figures)
-    assert graphics.scale_figure_px(1080, 1920) == graphics.SCALE_FIGURE_PX
 
 
 def test_the_globe_is_composited_in_its_own_box_only() -> None:

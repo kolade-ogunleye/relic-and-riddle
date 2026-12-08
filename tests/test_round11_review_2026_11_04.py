@@ -2,7 +2,7 @@
 Earth's marine polygons (each body only inside its own), polar views on an azimuthal equidistant projection, a
 site's island the 1:50m data leaves out (Pitcairn) taken from the 1:10m data or marked on the open sea, the pin's
 cover measured on the island, the country's name kept in a fill that holds it beside the site's name (Bratislava),
-the neighbours at a three-country border by the pin, and the scale bar's R10 range."""
+the neighbours at a three-country border by the pin."""
 import io
 import json
 import logging
@@ -259,14 +259,8 @@ def test_a_polar_render_is_drawn_polar_and_never_fades_past_a_pole(site, size, t
     assert "polar (azimuthal equidistant)" in caplog.text
     assert "runs past the" not in caplog.text                                  # pole_fade never runs
     last = np.asarray(st["frames"][-1]).astype(float)
-    # no void: no band of rows all sea-dark across the middle of the frame where ground should be. Maps16 round 6a
-    # (2026-12-02, root cause measured): the scale bar is furniture, not ground; on 9:16 Svalbard its 3 px bone rule
-    # (222 px long) sits on open sea below the islands, and on that sea-dark row it alone moved the row mean by 42.
-    # The bar's recorded box is left out of the row means; a void in the ground still moves them
-    bar = json.loads((tmp_path / "m.mp4.scale.json").read_text(encoding="utf-8")).get("box")
-    if bar:
-        x0, y0, x1, y1 = (round(v) for v in bar)
-        last[max(0, y0):y1 + 1, max(0, x0):x1 + 1] = np.nan
+    # no void: no band of rows all sea-dark across the middle of the frame where ground should be (maps16 round 6a
+    # left the scale bar's box out of the row means; the bar is gone since the lander's ruling of 2026-12-08)
     assert (np.abs(np.diff(np.nanmean(last[h // 4: 3 * h // 4], axis=(1, 2)))) < 40).all()
 
 
@@ -396,17 +390,3 @@ def test_an_adjacent_country_by_the_pin_ranks_first() -> None:
     assert ranked[id(b)] < ranked[id(a)] and ranked[id(b)][0] == 0.0
 
 
-# ---------------------------------------------------------------------------------------------- R10 scale bar
-def test_the_scale_bar_ranges_follow_ruling_r10() -> None:
-    assert graphics.SCALE_RANGE_TALL == (80.0, 240.0)
-    assert graphics.SCALE_RANGE_WIDE == (100.0, 300.0)
-    for d in np.linspace(5, 3000, 120):
-        for rng in (graphics.SCALE_RANGE_TALL, graphics.SCALE_RANGE_WIDE):
-            bar = graphics.scale_bar(30.0, float(d), "", bar_range=rng)
-            assert rng[0] - 0.5 <= bar.px <= rng[1] + 0.5, (d, bar.label, bar.px)
-
-
-def test_where_no_length_is_in_range_the_nearest_is_taken_and_logged(caplog) -> None:
-    with caplog.at_level(logging.INFO, logger=graphics.log.name):
-        bar = graphics.scale_bar(30.0, 1.0, "", max_px=30, bar_range=(150, 230))
-    assert bar.px <= 30 + 0.5 and "the nearest" in caplog.text

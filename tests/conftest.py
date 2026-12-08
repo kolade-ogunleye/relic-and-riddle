@@ -66,29 +66,6 @@ def scale_evidence_unchecked(request):
 
 
 @pytest.fixture(autouse=True)
-def scale_bar_layout_checked(request):
-    """D-14 (2026-12-07): every map or route any test draws keeps its scale bar's layout rules
-    (graphics.scale_bar_faults on the bar's .scale.json record: each label's ink ends on its own tick, the labels never
-    meet, the bar is inside the content box, clear of the map's words, and its figures measure at least
-    brand.TEXT_CONTRAST); a test whose drawing breaks one fails, naming the surface and the fault. A test marked
-    `scale_contrast_unmeasured` draws a clip cut before the bar fades in (CLIP_SECONDS 0.1, graded_frame stubbed: its
-    figures measure 1.0:1 on that clip, 14.9:1 on the full one), so only its contrast faults are not counted."""
-    from src import graphics
-    sink: list = []
-    token = graphics.SCALE_FAULT_SINK.set(sink)
-    try:
-        yield
-    finally:
-        graphics.SCALE_FAULT_SINK.reset(token)
-    if request.node.get_closest_marker("scale_contrast_unmeasured"):
-        sink = [r for r in ({**r, "faults": [f for f in r["faults"] if ": contrast " not in f]} for r in sink)
-                if r["faults"]]
-    if sink:
-        pytest.fail("Scale bar layout faults: " + "; ".join(f"{r['surface']}: {', '.join(r['faults'])}" for r in sink),
-                    pytrace=False)
-
-
-@pytest.fixture(autouse=True)
 def caption_fit_unchecked(request, monkeypatch):
     """TEST ONLY (FX-TYPE2 S1): the writer's loop sees no caption-fit finding (script_engine.caption_fit_problems,
     a 9:16 caption construction of the whole narration, about 3-5 s a draft) unless the test is marked
@@ -473,8 +450,6 @@ def pytest_configure(config):
                             "(script_engine.caption_fit_problems), as in production (FX-TYPE2 S1)")
     config.addinivalue_line("markers", "network_block_probe: the test proves the network block; its refused Telegram "
                             "request does not fail it (tests/telegram_guard.py)")
-    config.addinivalue_line("markers", "scale_contrast_unmeasured: the test's map or route clip is cut before its "
-                            "scale bar shows (the bar's contrast faults are not counted; its layout faults are)")
     config.addinivalue_line("markers", "real_unesco: the test reads the real downloaded UNESCO site list (read only)")
     config.addinivalue_line("markers", "cycle7_captions: the test pins the cycle 1-7 caption builder (cycle7_captions)")
     config.addinivalue_line("markers", "cycle6_masthead: the test pins the cycle-6 per-post wordmark chooser")

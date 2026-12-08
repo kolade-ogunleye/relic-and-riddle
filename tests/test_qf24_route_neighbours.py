@@ -40,7 +40,7 @@ def _morocco_route(tmp_path, monkeypatch, width: int = 1080, height: int = 1920)
     monkeypatch.setattr(geo, "locate", fake)
     stops = [{"place": n, "country": "Morocco", "label": n} for n in ("Marrakesh", "Fes", "Tangier")]
     out = tmp_path / "r.mp4"
-    st = _render(monkeypatch, lambda: graphics.render_route(stops, out, width=width, height=height, narration=""),
+    st = _render(monkeypatch, lambda: graphics.render_route(stops, out, width=width, height=height),
                  fps=1)
     lay = json.loads((tmp_path / "r.mp4.layout.json").read_text(encoding="utf-8"))
     lay["omitted"] = st.get("omitted", [])         # freeze lane A cycle 3: the omission ledger's rows

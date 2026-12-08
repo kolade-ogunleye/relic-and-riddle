@@ -551,14 +551,14 @@ TYPE_FLOOR: Mapping[str, Mapping[str, float]] = MappingProxyType({
 # Map roles (freeze cycle 8, maptokens; lander rulings on captype round 8 and the maps16 merge: "port the maps' ladders
 # into the token table as map roles, rather than 40 exceptions"). A map's words are not one TYPE size: a map names a
 # site, its stops, the home, its neighbours and its waters at the sizes its own ladder holds in the room the
-# geography leaves, and its scale bar figures at the data floor. The ladders are tokens here, derived from the place
+# geography leaves. The ladders are tokens here, derived from the place
 # tokens and the canvas floors, and every map draw asks for one of them by its role (graphics reads its steps from
 # map_steps / map_floor_px; tests/test_maptokens_c8.py holds every map draw of the registry on its role's tokens):
 #   map_label: every word a map or route draws in the label face (the site's name and region line, a stop's name, the
 #     home's and the neighbours' names, a sea's name, on a halo or on a held plate): place.px x place.site_step down
 #     in MAP_STEP_PX steps to the place labels' last step (place.px down to PLACE_MIN_PX), each raised to the map
-#     floor, plus the map floor itself (the neighbour and water names, set under it and raised to it);
-#   map_data: the scale bar's figures (the data face): the data-label floor (TYPE_FLOOR "data_label").
+#     floor, plus the map floor itself (the neighbour and water names, set under it and raised to it).
+# (map_data, the scale bar's figures, left with the bar: lander ruling, 2026-12-08.)
 # The map floor (map_floor_px) is the frame's label floor (TYPE_FLOOR) raised to MAP_DELIVERED_PX at the platform
 # model's width (maps16 round 2, J9: 36 px on 1920 x 1080). A size between two tokens is never drawn: a name its token
 # does not hold takes the next smaller token, or the map's own omission and plate rules (maps16).
@@ -566,15 +566,13 @@ MAP_STEP_PX = 2               # design px: one step of a map label's ladder
 PLACE_MIN_PX = 28             # design px: the place labels' last step (the route's ROUTE_NAME_MIN_PX)
 MAP_DELIVERED_PX = 18         # px at the platform model's width (960) a map label is at least (maps16 round 2, J9)
 MAP_PLATFORM_WIDTH = 960      # multi_format.PLATFORM_WIDTH (the platform re-encode's width), held equal by a test
-MAP_ROLES: tuple[str, ...] = ("map_label", "map_data")
+MAP_ROLES: tuple[str, ...] = ("map_label",)
 
 
-def map_floor_px(width: int, height: int, role: str = "map_label") -> int:
-    """The least px a map's `role` draws on a `width` x `height` frame: map_data, the data-label floor (TYPE_FLOOR);
-    map_label, the label floor raised to MAP_DELIVERED_PX at the platform model's width."""
+def map_floor_px(width: int, height: int) -> int:
+    """The least px a map label draws on a `width` x `height` frame: the label floor raised to MAP_DELIVERED_PX at the
+    platform model's width."""
     import math
-    if role == "map_data":
-        return math.ceil(label_floor_px(width, height, "data_label") - 1e-6)
     return max(math.ceil(label_floor_px(width, height) - 1e-6),
                math.ceil(MAP_DELIVERED_PX * width / MAP_PLATFORM_WIDTH - 1e-6))
 
@@ -603,8 +601,6 @@ def map_sizes(role: str, canvas: str, width: float | None = None) -> tuple[float
     w0, h0 = CANVASES[canvas]
     w = round(float(width) if width else w0)
     h = round(w * h0 / w0)
-    if role == "map_data":
-        return (float(map_floor_px(w, h, role)),)
     if role != "map_label":
         raise KeyError(f"{role} is not a map role")
     got = set(map_steps(w, h)) | set(map_steps(w, h, site=True)) | {map_floor_px(w, h)}
@@ -736,7 +732,6 @@ SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "graphics:_render_timeline_tall.year_sizes": "A",
     "graphics:_render_timeline_wide": "A",
     "graphics:_render_timeline_wide.layout_blocks": "A",
-    "graphics:_scale_bar_plates": "A",
     "graphics:_stat_clip.frames": "A",
     "graphics:_stat_layout": "A",
     "graphics:circa_font": "A",
@@ -759,9 +754,7 @@ SIZE_SITES: Mapping[str, str] = MappingProxyType({
     "graphics:relief_base": "A",
     "graphics:render_route": "A",
     "graphics:render_route.name_places": "A",
-    "graphics:scale_bar": "A",
     "graphics:scale_figure_lines": "A",
-    "graphics:scale_label_font": "A",
     "graphics:water_labels": "A",
     "graphics:with_region_line": "A",     # lane A c2: the map label's region line under the name
     "masthead:font_for": "system",
@@ -1254,7 +1247,6 @@ ROLE_COLOURS: Mapping[str, tuple[str, ...]] = MappingProxyType({
     # MT3 (review of MT2, S2-A): the map's own reviewed inks: the neighbour names (STONE_LT), the home pin's light
     # gold, and the home name's INK at a COUNTRY_INK step over the home fill (home_name_ink, below).
     "map_label": ("BONE", "INK", "GOLD", "STONE_LT", "GOLD_LIGHT"),
-    "map_data": ("BONE", "INK", "SCALE_LINE", "STONE_LT"),
 })
 # Declared exceptions (a size off the tiers that is ruled and recorded where drawn): name -> (rule, canvas, lowest,
 # highest), px of the canvas class (the carousel's in its 1440 px, as TYPE). Only the caller naming it may use it.

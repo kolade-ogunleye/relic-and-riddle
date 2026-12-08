@@ -128,27 +128,6 @@ def test_16x9_map_labels_meet_the_16x9_label_floor():
     assert graphics.map_name_px(1080, 1920) == graphics.floored(graphics.MAP_NAME_PX, 1080, 1920)
 
 
-@pytest.mark.parametrize("width,height", [(1920, 1080), (1080, 1920)])
-def test_scale_figures_stand_outside_their_ring_of_the_bar(width, height):
-    """TY-A1 / panel 9 class 5: a figure's ring (its known ground, ground_reach) never reaches the bar's line or the
-    end tick it names, so no ground or plate of the figure lies over them.
-    Revert: scale_bar(..., air=...) ignored (SCALE_LABEL_AIR)."""
-    from src.graphics import ink_box
-    bar = graphics.scale_bar(42.0, 900.0 / 3.0, "", bar_range=graphics.scale_range(width, height),
-                             air=graphics.scale_label_air(width))
-    font = graphics.scale_label_font(width, height)
-    x, y = 300.0, 600.0
-    reach = graphics.LABEL_GROUND_RING * max(1.0, width / 960)   # the ring's outer edge on the frame
-    tick_top = y - graphics.SCALE_TICK - graphics.SCALE_CASE_W
-    tick_bottom = y + graphics.SCALE_TICK + graphics.SCALE_CASE_W
-    for name, text, xy in graphics.scale_bar_label_specs(bar, x, y, font):
-        bb = ink_box(xy, text, font, "ls", font.size * graphics.SCALE_LABEL_TRACK)
-        if name == "scale":
-            assert tick_top - bb[3] >= reach, (name, bb, tick_top, reach)
-        else:
-            assert bb[1] - tick_bottom >= reach, (name, bb, tick_bottom, reach)
-
-
 def test_a_map_plate_holds_the_measures_whole_ring():
     """c7 re-review ("the plate measure at about 24 px"): a map label's held plate reaches ground_reach past its ink
     whatever its size, so its ring never reads the ground beyond the plate.
@@ -584,30 +563,6 @@ def test_f3_a_name_the_frames_draw_leaves_no_ground_in_the_base():
     assert am[100:200, 200:400].max() > 0.99 and am[:, 521:].max() == 0 and am[:57, :].max() == 0
 
 
-def test_f2_a_bar_with_no_clear_place_keeps_its_figures_on_its_own_plate_then_the_legend_corner():
-    """F2 (Singing Colossi 9:16 lost its bar at M6's air): where no corner place is clear, the bar and its figures
-    take their own held plate (a land border may pass under it, never a hard mark), then the legend corner (the
-    content box's corner, clear of every word); M6's air between the bar and its figures is kept.
-    Revert: furniture_scale_bar returns None after the clear places (the bar omitted)."""
-    import numpy as np
-    w, h = 1080, 1920
-    air = graphics.scale_label_air(w)
-    bars = graphics.scale_bar_family(lambda m: graphics.scale_bar(25.0, 7.0, "", m, bar_range=graphics.scale_range(w, h),
-                                                                   air=air))
-    assert bars
-    full = np.ones((h, w), bool)
-    # round 7b (R6 + R7): borders and coasts both keep a plate off; with every place on one, the ruled fallback
-    soft_only = graphics.furniture_scale_bar(bars, w, h, [], hard=None, soft=full)
-    assert soft_only is not None and soft_only.bar.plate and soft_only.corner.startswith("fallback-")
-    hard_all = graphics.furniture_scale_bar(bars, w, h, [], hard=full, soft=None)
-    assert hard_all is not None and hard_all.bar.plate and hard_all.corner.startswith("fallback-")
-    for fb in (soft_only, hard_all):
-        assert fb.bar.air == air                                       # M6 binding
-        plate = graphics.scale_bar_plate(fb.bar, fb.layout.box, (w, h))
-        g_ = graphics.scale_plate_grow(w)
-        assert plate is not None and plate.box[0] <= fb.layout.box[0] - g_ + 1 and plate.box[3] >= fb.layout.box[3] + g_ - 1
-
-
 def test_f10_a_routes_home_name_short_once_takes_the_held_plate_where_it_stands(tmp_path, monkeypatch):
     """F10 (Rimini to Guaita Tower 16:9: SAN MARINO, off its ground with its leader, read 3.99 on the platform's
     view and the route was declined): as a map's (M2), the route's home name short on its first delivered check is
@@ -699,39 +654,6 @@ def test_r4_a_held_plate_never_covers_its_own_marker():
             assert box[0] <= ink[0] and box[2] >= ink[2] and box[1] <= ink[1] and box[3] >= ink[3]
 
 
-def test_r4_a_legend_corner_plate_never_covers_an_island_or_the_home():
-    """Round 4 (lander ruling: Richat's legend plate covered the Canary Islands): a legend corner's plate may lie over
-    a coast that runs on past it (a mainland's), never over a whole feature: an island wholly in view or the home's
-    fill (legend_keep_off). Revert: furniture_scale_bar's legend corner without `whole`."""
-    import numpy as np
-    w, h = 1080, 1920
-    bars = graphics.scale_bar_family(lambda m: graphics.scale_bar(25.0, 7.0, "", m, bar_range=graphics.scale_range(w, h),
-                                                                   air=graphics.scale_label_air(w)))
-    full = np.ones((h, w), bool)
-    land = np.zeros((h, w), bool)
-    home = np.zeros((h, w), bool)
-    got = graphics.furniture_scale_bar(bars, w, h, [], hard=full, soft=None, whole=graphics.legend_keep_off(home, land))
-    assert got is not None and got.corner.startswith("fallback-")    # round 7b: a coast under every place
-    pl = graphics.scale_bar_plate(got.bar, got.layout.box, (w, h)).box
-    x0, y0, x1, y1 = (int(v) for v in pl)
-    islands = land.copy()
-    islands[y0 + 10:y1 - 10, x0 + 10:x0 + 40] = True                 # an island wholly in view under that plate
-    keep = graphics.legend_keep_off(home, islands)
-    assert keep[y0 + 20, x0 + 20]
-    moved = graphics.furniture_scale_bar(bars, w, h, [], hard=full, soft=None, whole=keep)
-    if moved is not None:                                            # round 7b: the fallback's place moves off it
-        q = [int(v) for v in graphics.scale_bar_plate(moved.bar, moved.layout.box, (w, h)).box]
-        assert not keep[max(0, q[1]):q[3], max(0, q[0]):q[2]].any()
-    mainland = land.copy()
-    mainland[y0 + 10:, :] = True                                     # land running off the frame's edge
-    assert not graphics.legend_keep_off(home, mainland).any()
-    same = graphics.furniture_scale_bar(bars, w, h, [], hard=full, soft=None,
-                                        whole=graphics.legend_keep_off(home, mainland))
-    assert same is not None and same.corner == got.corner
-    every = graphics.furniture_scale_bar(bars, w, h, [], hard=full, soft=None, whole=graphics.legend_keep_off(full, land))
-    assert every is None                                             # the home's fill under every corner: no bar
-
-
 def test_r5_a_site_name_plate_never_meets_its_own_marker():
     """Round 5 (lander ruling on round 4: a name and its own pin never overlap; Aswan's pin head stood inside the
     plate of ASWAN GRANITE QUARRIES, the Q's tail under the baseline): every candidate position for a site name keeps
@@ -753,21 +675,6 @@ def test_r5_a_site_name_plate_never_meets_its_own_marker():
                         lb = lay.label_box
                         assert (kb[2] <= lb[0] - g or kb[0] >= lb[2] + g or kb[3] <= lb[1] - g
                                 or kb[1] >= lb[3] + g), (w, text, anchor, kb, lb)
-
-
-def test_r5_a_feature_floor_is_one_constant():
-    """Round 5 (lander ruling on round 4, the feature-size floor): an island under FEATURE_FLOOR_RING_SQUARES of the
-    measure's ring square may lie under a bar's plate; one at the floor is kept off."""
-    import numpy as np
-    assert graphics.FEATURE_FLOOR_RING_SQUARES == 1.0
-    w, h = 1080, 1920
-    r = graphics.ground_reach(w)
-    home = np.zeros((h, w), bool)
-    land = np.zeros((h, w), bool)
-    land[100:100 + r, 100:100 + r] = True                 # at the floor: a feature
-    land[400:400 + r - 2, 400:400 + r - 2] = True         # under it: not a shape at feed size
-    keep = graphics.legend_keep_off(home, land)
-    assert keep[100 + r // 2, 100 + r // 2] and not keep[400 + r // 2, 400 + r // 2]
 
 
 def test_r5_a_lower_row_plate_is_cut_off_its_marker():

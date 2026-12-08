@@ -113,14 +113,22 @@ def test_control_a_one_shot_tap_on_a_card_still_disables_its_buttons(db, tmp_pat
 
 
 # ------------------------------------------------------------------------------------------------ the wire guard
-def _on_the_wire(bot, fake, monkeypatch):
-    """The bot's real _api again, its HTTP post answered by the fake Bot API; returns the requests that went out."""
+def _on_the_wire(bot, fake, monkeypatch, undeletable=()):
+    """The bot's real _api again, its HTTP post answered by the fake Bot API; returns the requests that went out.
+    `undeletable`: messages Telegram refuses to delete (a copy over 48 h old)."""
     from src import telegram_bot
     sent = []
 
     def post(url, timeout=30, **kw):
         method = url.rsplit("/", 1)[-1]
-        sent.append((method, dict(kw.get("data") or {})))
+        data = dict(kw.get("data") or {})
+        sent.append((method, data))
+        asked = (json.loads(data["message_ids"]) if method == "deleteMessages"
+                 else [data.get("message_id")] if method == "deleteMessage" else [])
+        if any(int(m) in undeletable for m in asked):
+            return SimpleNamespace(headers={"content-type": "application/json"}, status_code=400, ok=False,
+                                   json=lambda: {"ok": False, "description": "Bad Request: message can't be deleted "
+                                                                           "for everyone"})
         result = fake(method, timeout=timeout, **kw)
         return SimpleNamespace(headers={"content-type": "application/json"}, status_code=200, ok=True,
                                json=lambda: {"ok": True, "result": result})
@@ -140,17 +148,65 @@ def test_guard_a_strip_of_the_dashboard_never_goes_out(db, tmp_path, monkeypatch
     assert _callbacks(fake, dash) == before
 
 
-def test_guard_a_text_edit_of_the_dashboard_without_a_keyboard_keeps_its_buttons(db, tmp_path, monkeypatch):
-    """An editMessageText of the dashboard with no reply_markup (Telegram then removes the keyboard) goes out with the
-    keyboard of the screen recorded for it."""
+def test_guard_a_text_edit_of_the_dashboard_without_a_keyboard_goes_as_asked_and_is_logged(
+        db, tmp_path, monkeypatch, caplog):
+    """Round 2 (the guard is drop-only): an editMessageText of the live dashboard with no reply_markup while its screen
+    has buttons is sent as asked, never given buttons; the log names its caller, so a regression shows there."""
+    import logging
     bot, fake, dash, _ = _startup_home(db, tmp_path, monkeypatch)
-    before = _callbacks(fake, dash)
     text = bot._content[dash][0]
     sent = _on_the_wire(bot, fake, monkeypatch)
-    bot._api("editMessageText", data={"chat_id": bot.chat_id, "message_id": dash, "text": text, "parse_mode": "HTML"})
+    with caplog.at_level(logging.WARNING, logger="src.telegram_bot"):
+        bot._api("editMessageText", data={"chat_id": bot.chat_id, "message_id": dash, "text": text,
+                                          "parse_mode": "HTML"})
     [(method, data)] = sent
-    assert method == "editMessageText" and _keyboard(data)
-    assert _callbacks(fake, dash) == before
+    assert method == "editMessageText" and "reply_markup" not in data
+    [said] = [r.getMessage() for r in caplog.records if "has no buttons while its screen had some" in r.getMessage()]
+    assert "test_guard_a_text_edit" in said                               # the caller is named
+
+
+def test_guard_a_tombstone_of_an_old_dashboard_copy_stays_bare(db, tmp_path, monkeypatch):
+    """Review finding 1: a re-post whose old dashboard copy Telegram refuses to delete (over 48 h) tombstones it with
+    no keyboard. The old id is an alias of the new dashboard, but it is not the live message: the guard never gives
+    the tombstone home's buttons."""
+    from src.layout_repost import STUCK_TEXT
+    bot, fake, dash, _ = _startup_home(db, tmp_path, monkeypatch)
+    sent = _on_the_wire(bot, fake, monkeypatch, undeletable={dash})
+    bot.layout.rebuild("dashboard")
+    assert bot._current_panel(dash) != dash                               # re-posted: a new live dashboard
+    [(method, data)] = [(m, d) for m, d in sent if m.startswith("editMessage") and int(d["message_id"]) == dash]
+    assert method == "editMessageText" and data["text"] == STUCK_TEXT and _keyboard(data) == []
+    assert _rows(fake, dash) == []
+    assert "creviews:" in _callbacks(fake, bot._current_panel(dash))        # the live copy keeps its buttons
+
+
+def test_guard_a_caption_after_a_photo_never_gets_an_earlier_screens_buttons(db, tmp_path, monkeypatch):
+    """Review finding 2: the dashboard showed "Post this for real?" with its promote button, then a photo was drawn in
+    it; a caption edit with no buttons went out with the earlier screen's promote button. It goes as asked."""
+    from src.telegram_ui import HOME
+    bot, fake, dash, (root, _) = _startup_home(db, tmp_path, monkeypatch)
+    promote = {"text": "✅ Yes, post it", "callback_data": "promote:r1:tok"}
+    bot.show_dashboard("🔴 <b>Post this for real?</b>", [[promote], [HOME]])
+    dash = bot._current_panel(dash)
+    sent = _on_the_wire(bot, fake, monkeypatch)
+    bot.edit_message_media(dash, root / "thumbnail_cover.jpg", "A photo", [[HOME]])
+    sent.clear()
+    bot.edit_message_any(dash, "Photo set approved.", is_media=True)
+    [(method, data)] = [(m, d) for m, d in sent if m.startswith("editMessage")]
+    assert method == "editMessageCaption"
+    assert "promote:" not in json.dumps(_keyboard(data) or [])
+
+
+def test_a_photo_screens_reply_keeps_a_way_home(db, tmp_path, monkeypatch):
+    """Round 2 (d): an imgok reply drawn in a photo screen carries ← and 🏠 (nav), never no buttons (mkeep and cov
+    have branches of their own before it)."""
+    bot, fake, dash, (root, _) = _startup_home(db, tmp_path, monkeypatch)
+    from src.telegram_ui import HOME
+    bot.edit_message_media(dash, root / "thumbnail_cover.jpg", "A cover", [[HOME]])
+    fake.calls.clear()
+    press(bot, "imgok:01_topic", dash, lambda c, a: "✅ Pictures approved.", 60)
+    [(method, data)] = [(m, d) for m, d in fake.calls if m == "editMessageCaption" and d["message_id"] == dash]
+    assert any(b["callback_data"] == "cdash:" for row in _keyboard(data) for b in row)
 
 
 def test_guard_control_other_messages_and_screens_without_buttons_are_drawn_as_asked(db, tmp_path, monkeypatch):

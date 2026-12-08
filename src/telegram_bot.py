@@ -2512,31 +2512,34 @@ class TelegramApprovalBot:
         raise RuntimeError(f"Telegram {method} failed: still rate-limited")
 
     def _keeps_dashboard_keyboard(self, method: str, data: dict) -> bool:
-        """rc-dashfix's guard: an edit of the dashboard never goes out with an empty or missing keyboard while the
-        content recorded for it (_content: what the panel shows, and what a re-post sends) has buttons; in Telegram
-        an edit without reply_markup removes the keyboard. A text or caption edit gets the recorded keyboard; a
-        keyboard-only edit (a strip) is not sent (False). A content recorded without buttons is drawn as it is."""
+        """rc-dashfix's guard, drop-only: it never adds or changes buttons. It reads only the LIVE dashboard message
+        (never an old copy aliased to it, such as a re-post's tombstone), and only an edit with an empty or missing
+        keyboard while the dashboard's record has buttons (in Telegram an edit without reply_markup removes them):
+        a keyboard-only edit (a strip, the class of the dev bug of 2026-12-07) is not sent (False); a text or caption
+        edit is sent as asked, its caller named in the log, so a regression shows there."""
         try:
             markup = data.get("reply_markup")
             markup = json.loads(markup) if isinstance(markup, str) else markup
             if (markup or {}).get("inline_keyboard"):
                 return True
             message_id = int(data.get("message_id") or 0)
-            if not message_id or not self._is_dashboard(message_id):
-                return True
-            recorded = ((getattr(self, "_content", {}) or {}).get(self._current_panel(message_id)) or (None, None))[1]
-            keyboard = format_responsive_keyboard(recorded) if recorded else []
+            stored = self.db.get_setting("telegram_dashboard_id") if hasattr(self.db, "get_setting") else None
+            if not (message_id and stored and stored.isdigit() and self._current_panel(int(stored)) == message_id
+                    and self._current_panel(message_id) == message_id):
+                return True   # not the live dashboard: an old copy, a tombstone, a card
+            recorded = ((getattr(self, "_content", {}) or {}).get(message_id) or (None, None))[1]
         except (TypeError, ValueError, AttributeError):
             return True   # not a shape this guard reads: the edit goes as asked
-        if not keyboard:
+        if not recorded:
             return True
         if method == "editMessageReplyMarkup":
             log.warning("Not removing the dashboard's buttons (message %s): it shows a screen with buttons.",
                         message_id)
             return False
-        log.warning("The dashboard's %s (message %s) carried no buttons; its screen's buttons are kept.",
-                    method, message_id)
-        data["reply_markup"] = json.dumps({"inline_keyboard": keyboard})
+        import traceback
+        caller = " < ".join(f"{f.name}:{f.lineno}" for f in reversed(traceback.extract_stack(limit=8)[:-2]))
+        log.warning("The dashboard's %s (message %s) has no buttons while its screen had some (from %s).",
+                    method, message_id, caller)
         return True
 
     def _api_answer(self, method: str, resp, kwargs: dict, attempt: int):
@@ -7135,7 +7138,9 @@ class TelegramApprovalBot:
                         if action == "rsn":
                             self._settle_rejected_card(target.partition(":")[0], msg_id)
                     elif reply and action in ('imgok', 'mkeep', 'cov') and msg_id:
-                        self.edit_message_any(msg_id, reply, is_media=is_media)
+                        from .telegram_ui import nav   # a media screen keeps a way home (rc-dashfix round 2)
+                        self.edit_message_any(msg_id, reply, is_media=is_media,
+                                              buttons=nav(self.back_for(msg_id, f"{action}:{target}")))
                     elif action in DELETE_FIRST:
                         pass
                     elif reply:

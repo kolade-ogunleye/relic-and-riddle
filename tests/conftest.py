@@ -426,16 +426,18 @@ def fresh_render_state():
 @pytest.fixture(autouse=True)
 def fresh_provider_state(monkeypatch):
     """Every test starts with the LLM providers' in-process state as a new process has it: no free key cooling after
-    a 429 (free_llm._free_down_until, keyed by (key, model), 600 s), no spare key resting (_spare_down_until), no
-    billed-key reason already logged (_announced: its line drops to DEBUG), no token usage left on the thread by an
-    earlier call (gemini._usage: a paid fallback prices it) and no usage recorder or monthly-spend reader set by a
-    main.py entry point (llm.configure_usage). A test that left the shared fake free key cooling made a later
-    test's light call skip it (test_paid_fallback on CI shard 1, 2026-12-08). Provider caps are file-backed and
-    already sandboxed (no_repo_writes); free_llm's ContextVars are reset by their own callers."""
+    a 429 (free_llm._free_down_until, keyed by (key, model), 600 s) or after a timeout or 503 (_free_slow_until), no
+    spare key resting (_spare_down_until), no billed-key reason already logged (_announced: its line drops to DEBUG),
+    no token usage left on the thread by an earlier call (gemini._usage: a paid fallback prices it) and no usage
+    recorder or monthly-spend reader set by a main.py entry point (llm.configure_usage). A test that left the shared
+    fake free key cooling made a later test's light call skip it (test_paid_fallback on CI shard 1, 2026-12-08).
+    Provider caps are file-backed and already sandboxed (no_repo_writes); free_llm's ContextVars are reset by their
+    own callers."""
     import threading
 
     from src import free_llm, gemini, llm
     monkeypatch.setattr(free_llm, "_free_down_until", {})
+    monkeypatch.setattr(free_llm, "_free_slow_until", {})
     monkeypatch.setattr(free_llm, "_spare_down_until", 0.0)
     monkeypatch.setattr(free_llm, "_announced", set())
     monkeypatch.setattr(gemini, "_usage", threading.local())

@@ -12,7 +12,7 @@ def free(monkeypatch):
 
 def test_free_calls_use_only_the_free_key_and_model_roles(free, monkeypatch):
     seen = []
-    monkeypatch.setattr(gemini, "structured", lambda system, prompt, schema, model=None, key=None:
+    monkeypatch.setattr(gemini, "structured", lambda system, prompt, schema, model=None, key=None, **_:
                         seen.append((model, key)) or schema(claims=[]))
     free_llm.structured("s", "p", trace_check.TraceReport, role="writer")
     free_llm.structured("s", "p", trace_check.TraceReport, role="checker")

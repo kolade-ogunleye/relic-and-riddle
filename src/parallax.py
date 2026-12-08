@@ -87,14 +87,25 @@ def depth_map(rgb):
     return cv2.GaussianBlur(d.astype(np.float32), (0, 0), sigmaX=max(2.0, w / 400))
 
 
-def _cover_crop(rgb, out_w: int, out_h: int):
+def _place(start: int, span: int, size: int, box, axis: int) -> int:
+    """Where a crop window of `span` px starts along one axis of a `size` px picture: `start` (the centred window)
+    without a subject `box` (0-1, x0 y0 x1 y1), else centred on the box and held inside the picture, which keeps the
+    whole box when it fits and as much of it as the window can hold when it does not (Q-01)."""
+    if box is None:
+        return start
+    centre = (box[axis] + box[axis + 2]) / 2 * size
+    return int(round(min(max(0.0, centre - span / 2), size - span)))
+
+
+def _cover_crop(rgb, out_w: int, out_h: int, box=None):
+    """The picture cropped to the frame's shape; `box` (chosen_box) moves the window onto it."""
     import cv2
     import numpy as np
     h, w = rgb.shape[:2]
     target = out_w / out_h
     if w / h > target:
         cw, ch = int(h * target), h
-        x0 = (w - cw) // 2
+        x0 = _place((w - cw) // 2, cw, w, box, 0)
         # Saliency-grounded framing safeguard: if the upper portion is predominantly featureless sky
         # (low variance) while the lower portion contains the architectural relic/harbor, anchor lower
         # with moderate zoom so the subject is centered rather than cut off at the bottom edge.
@@ -107,27 +118,90 @@ def _cover_crop(rgb, out_w: int, out_h: int):
             crop_h = int(h / zoom)
             crop_w = int(cw / zoom)
             y0 = h - crop_h
-            x0_sub = max(0, min(w - crop_w, (w - crop_w) // 2))
+            x0_sub = _place(max(0, min(w - crop_w, (w - crop_w) // 2)), crop_w, w, box, 0)
             return cv2.resize(rgb[y0:y0 + crop_h, x0_sub:x0_sub + crop_w], (out_w, out_h), interpolation=cv2.INTER_LANCZOS4)
         return cv2.resize(slice_rgb, (out_w, out_h), interpolation=cv2.INTER_LANCZOS4)
     else:
         cw, ch = w, int(w / target)
-        x0, y0 = (w - cw) // 2, (h - ch) // 2
+        x0, y0 = (w - cw) // 2, _place((h - ch) // 2, ch, h, box, 1)
         return cv2.resize(rgb[y0:y0 + ch, x0:x0 + cw], (out_w, out_h), interpolation=cv2.INTER_LANCZOS4)
+
+
+def windows(w: int, h: int, target: float) -> tuple[list[int], int]:
+    """The candidate 9:16 windows of a `w` x `h` picture wider than the frame (`target` = width / height): their
+    left edges, evenly spaced over the whole width (3, or 4 for a picture at least three windows wide; the middle one
+    of 3 is the centred crop's own), and their width. None ([]) for a picture whose windows would differ by less
+    than a quarter of one."""
+    cw = int(h * target)
+    if w - cw < cw // 4:
+        return [], cw
+    n = 4 if w >= 3 * cw else 3
+    return [i * (w - cw) // (n - 1) for i in range(n)], cw
+
+
+def chosen_box(path: Path, line: str, strip: Path, beat: int = 0):
+    """The window a still is shown through (0-1 x0 y0 x1 y1 of the picture), for render_clip's `box`: a TRUSTED subject
+    region (subject_region: a reviewed box) first, with no look; else, for a picture wider than the frame, the
+    candidate window (windows) one light look chose as showing `line` (beat_images.crop_choice: the candidates drawn
+    side by side in `strip`, lettered); "none fits" is filed as a picture finding for `beat`. None (the centred crop)
+    when there is no line, no answer or nothing fits. Never raises."""
+    try:
+        import cv2
+        from PIL import Image, ImageDraw, ImageFont
+
+        from . import beat_images, subject_region as sr
+        from .credits import sha256_file
+        rec = sr.region(path)
+        if sr.trusted(rec):
+            return list(rec["box"])
+        if not line.strip():
+            return None
+        bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        h, w = bgr.shape[:2]
+        size = (int(VIDEO_WIDTH * OVERSCAN), int(VIDEO_HEIGHT * OVERSCAN))
+        starts, cw = windows(w, h, size[0] / size[1])
+        if not starts:
+            return None
+        tw, th = 288, 512
+        board = Image.new("RGB", (len(starts) * (tw + 16) - 16, th), (0, 0, 0))
+        draw = ImageDraw.Draw(board)
+        font = ImageFont.load_default(size=56)
+        for k, x0 in enumerate(starts):
+            tile = cv2.resize(bgr[:, x0:x0 + cw], (tw, th), interpolation=cv2.INTER_AREA)
+            board.paste(Image.fromarray(cv2.cvtColor(tile, cv2.COLOR_BGR2RGB)), (k * (tw + 16), 0))
+            draw.rectangle([k * (tw + 16), 0, k * (tw + 16) + 64, 72], fill=(0, 0, 0))
+            draw.text((k * (tw + 16) + 14, 6), beat_images.CROP_LETTERS[k], fill=(255, 220, 0), font=font)
+        Path(strip).parent.mkdir(parents=True, exist_ok=True)
+        board.save(strip, "JPEG", quality=88)
+        got = beat_images.crop_choice(Path(strip), line, len(starts),
+                                      beat_images.crop_key(sha256_file(Path(path)), line, size))
+        if got is None:
+            return None
+        if got["window"] is None:
+            from . import improve
+            improve.note("video.picture_relevance", f"beat {beat}: '{line.strip()[:120]}': no 9:16 window of "
+                         f"{Path(path).name} shows it (centred crop kept; {got['reason'][:160]})", source="crop_choice")
+            return None
+        x0 = starts[got["window"]]
+        return [x0 / w, 0.0, (x0 + cw) / w, 1.0]
+    except Exception as e:  # noqa: BLE001 - the choice is a saving: the centred crop stands
+        log.info("Crop choice for %s not made (%s).", Path(path).name, e)
+        return None
 
 
 REPEAT_ZOOM = 1.35  # a repeated photo is framed this much tighter, on another part of the picture
 REPEAT_FOCUS = [(0.5, 0.36), (0.5, 0.64), (0.36, 0.5), (0.64, 0.5)]  # centres of the tighter frame, by repeat
 
 
-def repeat_crop(rgb, out_w: int, out_h: int, variant: int):
+def repeat_crop(rgb, out_w: int, out_h: int, variant: int, box=None):
     """The frame a photo's `variant`-th repeat uses: tighter, centred on another part of it, so a photo the
-    story needs twice reads as a new shot (operator, 2026-10-25: beat 8 reused beat 1's frame exactly)."""
+    story needs twice reads as a new shot (operator, 2026-10-25: beat 8 reused beat 1's frame exactly). `box`: the
+    subject box the base crop keeps (_cover_crop)."""
     import cv2
     if variant <= 0:
-        return _cover_crop(rgb, out_w, out_h)
+        return _cover_crop(rgb, out_w, out_h, box)
     big_w, big_h = int(out_w * REPEAT_ZOOM), int(out_h * REPEAT_ZOOM)
-    big = _cover_crop(rgb, big_w, big_h)
+    big = _cover_crop(rgb, big_w, big_h, box)
     fx, fy = REPEAT_FOCUS[(variant - 1) % len(REPEAT_FOCUS)]
     x0 = int(min(max(0, fx * big_w - out_w / 2), big_w - out_w))
     y0 = int(min(max(0, fy * big_h - out_h / 2), big_h - out_h))
@@ -146,8 +220,9 @@ from .encoding import BT709_FLAGS, RGB_TO_BT709, X264_THREADS, bounded_encode
 
 @bounded_encode
 def render_clip(image_path: Path, out_path: Path, duration: float, preset: str = "push",
-                fps: int = VIDEO_FPS, size=(VIDEO_WIDTH, VIDEO_HEIGHT), variant: int = 0) -> Path:
-    """Renders a parallax clip of `duration` seconds from one still."""
+                fps: int = VIDEO_FPS, size=(VIDEO_WIDTH, VIDEO_HEIGHT), variant: int = 0, box=None) -> Path:
+    """Renders a parallax clip of `duration` seconds from one still; `box` (chosen_box): the window it is shown
+    through, else the centred crop."""
     import cv2
     import numpy as np
 
@@ -156,7 +231,7 @@ def render_clip(image_path: Path, out_path: Path, duration: float, preset: str =
     bgr = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
     if bgr is None:
         raise OSError(f"Cannot read {image_path}")
-    base = repeat_crop(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), bw, bh, variant)
+    base = repeat_crop(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), bw, bh, variant, box)
     depth = depth_map(base)
 
     zoom_amt, shift_x, shift_y = PRESETS[preset]
@@ -199,8 +274,9 @@ def render_clip(image_path: Path, out_path: Path, duration: float, preset: str =
 
 
 def render_scenes(scenes, durations, work_dir: Path, transition: float,
-                  exempt_indices: Optional[Any] = None) -> Optional[list]:
-    """Parallax clip per still (videos, gap reconstructions and macro drifts pass through). Returns new media list, or None if unavailable."""
+                  exempt_indices: Optional[Any] = None, lines: list | None = None) -> Optional[list]:
+    """Parallax clip per still (videos, gap reconstructions and macro drifts pass through). Returns new media list, or None if unavailable.
+    `lines`: each scene's narration line; a wide photo is shown through the window chosen for it (chosen_box)."""
     if not available():
         log.info("Parallax unavailable (model or libraries missing); using flat camera moves.")
         return None
@@ -216,16 +292,16 @@ def render_scenes(scenes, durations, work_dir: Path, transition: float,
     _session()  # load the model once before the worker threads share it
     renderer = file_inputs([Path(__file__), MODEL_PATH])
 
-    def clip_for(i, scene, duration, preset, variant=0):
-        # A clip is reused (QA re-plan, resume) only for the same still, timing, move, size and
-        # renderer, and only while it and its lineage record are intact.
+    def clip_for(i, scene, duration, preset, variant=0, box=None):
+        # A clip is reused (QA re-plan, resume) only for the same still, subject box, timing, move,
+        # size and renderer, and only while it and its lineage record are intact.
         clip = work_dir / f"scene_{i + 1:02d}.mp4"
-        inputs = {"image": file_inputs([Path(scene)]), "duration": duration, "preset": preset,
+        inputs = {"image": file_inputs([Path(scene)]), "subject": box, "duration": duration, "preset": preset,
                   "fps": VIDEO_FPS, "size": [VIDEO_WIDTH, VIDEO_HEIGHT], "renderer": renderer, "variant": variant}
         checkpoint = Checkpoints(work_dir / "stage_cache" / clip.stem)
         if checkpoint.reusable("clip", inputs):
             return clip, False
-        render_clip(Path(scene), clip, duration, preset, variant=variant)
+        render_clip(Path(scene), clip, duration, preset, variant=variant, **({"box": box} if box else {}))
         try:
             checkpoint.complete("clip", inputs, [clip, sidecar(clip)])
         except (OSError, ValueError) as e:  # caching is an optimisation; the fresh clip stands
@@ -255,7 +331,9 @@ def render_scenes(scenes, durations, work_dir: Path, transition: float,
                              or [m for m in repeats if m not in had] or repeats)
                     preset = moves[(variant - 1 + i) % len(moves)]
                 moved.setdefault(str(scene), []).append(preset)
-                jobs[i] = pool.submit(clip_for, i, scene, dur + 3 * transition, preset, variant)
+                line = (lines[i] if lines and i < len(lines) else "") or ""
+                box = chosen_box(p, line, work_dir / f"scene_{i + 1:02d}.choices.jpg", i + 1)   # serial: one look each
+                jobs[i] = pool.submit(clip_for, i, scene, dur + 3 * transition, preset, variant, box)
         results = {i: job.result() for i, job in jobs.items()}
         out = [results[i][0] if i in results else scene for i, scene in enumerate(scenes)]
     rendered = sum(1 for _, fresh in results.values() if fresh)

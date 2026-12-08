@@ -348,6 +348,81 @@ def line_fit(path: Path, line: str, subject: str, cache: Dict[str, Any],
     return {"fits": bool(look["shows"]), "reason": reason, "cached": False}
 
 
+# The 9:16 window a wide photo is shown through (Q-01, lander ruling 2026-12-08): the Reel's centred crop cut the sign
+# that made a road photo show its line. The candidate windows (src/parallax.chosen_box) are shown side by side,
+# lettered, with the line; one light look picks one, kept by the photo's bytes, the line and the frame size.
+CROP_CHOICE_FILE = config.BASE_DIR / "cache" / "crop_choice.json"
+CROP_CHOICE_VERSION = 1
+CROP_LETTERS = ("A", "B", "C", "D")
+CROP_SYSTEM = ("You choose how a wide photograph is cropped to a tall 9:16 frame of a short documentary. Its candidate "
+               "windows are shown side by side, lettered A, B, C or D. Choose the window that best shows what the "
+               "narration line says and keeps the element that makes the photograph fit the line (a sign, a "
+               "monument, the object the line names). Answer \"none\" only when no window shows it. reason is one "
+               f"short sentence about the picture; at most {REASON_WORDS} words.")
+
+
+class CropChoice(BaseModel):
+    model_config = ConfigDict(json_schema_extra=_every_field_required)
+    window: str = Field(json_schema_extra={"enum": [*CROP_LETTERS, "none"]})
+    reason: str
+
+
+def crop_key(digest: str, line: str, size) -> str:
+    import hashlib
+    return hashlib.sha256(f"{CROP_CHOICE_VERSION}|{digest}|{_line_words(line)}|{size[0]}x{size[1]}"
+                          .encode()).hexdigest()
+
+
+@llm_task("crop_choice")
+def crop_choice(strip: Path, line: str, count: int, key: str) -> dict[str, Any] | None:
+    """{"window": 0-based index, or None for "none fits", "reason", "cached"} for the `count` lettered windows drawn
+    in `strip` under `line`; None when there is no answer (the check is off, the light model could not run or answered
+    off the list): the caller keeps the centred crop. `key`: crop_key. A cached answer costs nothing."""
+    import json as _json
+    try:
+        cache = _json.loads(Path(CROP_CHOICE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        cache = {}
+    hit = cache.get(key) if isinstance(cache, dict) else None
+    if not isinstance(hit, dict):
+        if not config.PICTURE_VISION_CHECK:
+            return None
+        from . import free_llm
+        from .llm import image_block
+        content = [{"type": "text", "text": f"Narration line: \"{line.strip()}\"\nWhich window shows it?"},
+                   image_block(strip, 1024)]
+        try:
+            if free_llm.claude_engine():
+                answer = structured_call(CROP_SYSTEM, content, CropChoice, effort="low", max_tokens=200,
+                                         models=config.LIGHT_TASK_MODELS)
+            elif free_llm.ready():
+                answer = free_llm.structured(CROP_SYSTEM, content, CropChoice, role="checker", task_class="light",
+                                             attempts=1, thinking="low", request_timeout=PICTURE_LOOK_TIMEOUT)
+            else:
+                return None
+        except Exception as e:  # noqa: BLE001 - no answer: the centred crop
+            log.info("Crop choice for %s could not run (%s); the centred crop is kept.", Path(strip).name, e)
+            return None
+        hit = {"window": str(answer.window).strip(), "reason": verdict_reason(answer.reason), "v": CROP_CHOICE_VERSION}
+        if hit["window"] not in (*CROP_LETTERS[:count], "none"):
+            return None
+        cache = cache if isinstance(cache, dict) else {}
+        from .atomic_files import write_json
+        with _fit_lock:
+            try:
+                write_json(CROP_CHOICE_FILE, {**cache, key: hit})
+            except OSError as e:
+                log.debug("Could not save the crop choice: %s", e)
+        cached = False
+    else:
+        cached = True
+    letter = hit.get("window")
+    if letter not in (*CROP_LETTERS[:count], "none"):
+        return None
+    return {"window": CROP_LETTERS.index(letter) if letter in CROP_LETTERS[:count] else None,
+            "reason": str(hit.get("reason") or ""), "cached": cached}
+
+
 @llm_task("beat_queries")
 def plan_queries(beats: List[Dict[str, Any]], topic: Dict[str, Any]) -> BeatQueries:
     lines = "\n".join(f"Beat {i}: {b['text']}" for i, b in enumerate(beats, 1))

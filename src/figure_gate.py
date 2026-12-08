@@ -23,7 +23,7 @@ whole, with its hedge:
   fails without a hedge ("20,000 PEOPLE" for "up to 20,000").
 
 Elements that draw derived or structural numbers are named and counted, not judged here: ruler and axis ticks (the
-zero-datum critic judges them), a map's scale bar, the reference landmark's sourced figure and its note, the line of
+zero-datum critic judges them), the reference landmark's sourced figure and its note, the line of
 meaning's ratio, a chapter numeral and its total, credits and licence lines. A timeline's gap label ("53 YEARS
 LATER") is derived AND checked (SYS-R8-1): its record carries the rule and its two operands (graphics.derive_gap), and
 the gate re-computes figures.elapsed from them, each operand a signed timeline year; a wrong gap fails.
@@ -939,7 +939,7 @@ def release_check(run_dir: Path, payload: Mapping[str, Any]) -> tuple[str, list[
         return "needs_review", res["unrecorded"][:12] + ([f"and {len(res['unrecorded']) - 12} more"]
                                                          if len(res["unrecorded"]) > 12 else [])
     return "pass", (f"Every drawn number is a signed value with its unit and hedge: {res['judged']} figure "
-                    f"element(s) on {res['surfaces']} surface(s); {res['derived']} derived (rulers, scale bars, "
+                    f"element(s) on {res['surfaces']} surface(s); {res['derived']} derived (rulers, "
                     "conversions' references, numerals) judged by their own critics." + held_note(payload))
 
 

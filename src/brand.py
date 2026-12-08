@@ -99,7 +99,7 @@ BRAND_FONTS: Mapping[str, str | None] = MappingProxyType({
     "display": "Anton",           # titles, headlines, card claims
     "masthead": "Cinzel",         # the masthead's serif
     "text": "Montserrat",         # kickers, labels, bodies, eyebrows
-    "data": "IBM Plex Mono",      # figures, units, scale bars, credits (Medium 500 and SemiBold 600, OFL 1.1, fonts/)
+    "data": "IBM Plex Mono",      # figures, units, credits (Medium 500 and SemiBold 600, OFL 1.1, fonts/)
     "caption": None,              # the 9:16 caption family (config.FONT_NAME)
     "caption_wide": None,         # the 16:9 burn-in family (config.CAPTION_WIDE_FONT)
     "badge": "data",              # the AI-reconstruction badge on the captions (config.RECON_FONT until the port)

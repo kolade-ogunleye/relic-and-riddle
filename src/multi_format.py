@@ -4109,7 +4109,7 @@ class MultiFormatGenerator:
         centre (the pin) sits at MAP_FOCUS of the slide, never cropped to a drawn box (diagram_crop: a map has no
         flat ground); the card's stack over an ink foot (MAP_FOOT_INK), as on a full-bleed photo slide.
         Round 4 review (2026-11-02): the map's own labels are measured (map_label_bands) against the stack. The
-        place label and pin must show whole above the foot; every other label (the scale bar, a neighbour's name)
+        place label and pin must show whole above the foot; every other label (a neighbour's or a sea's name)
         shows whole above the foot or lies wholly under its ink, never half under it or behind the text. When the
         pin's resting place leaves no such cut, the map rises (up to MAP_LIFT_MAX design px), then the fade
         shortens (MAP_FADE down to MAP_FADE_MIN). What it chose is in lay.meta["diagram"]; a map it could not
@@ -4889,14 +4889,14 @@ MAP_GAP = 12          # design px from the place label and pin to where the foot
 MAP_PIN = 30          # design px about the poster's centre the pin (22 px, its ink outline) takes
 MAP_LABEL_REACH = 380  # design px above the pin the place label can stand (graphics.render_map: 72 px plus it)
 MAP_LIFT_MAX = 160    # design px the map may rise above MAP_FOCUS to clear its labels
-MAP_LABEL_INK = 200   # a pixel at least this bright in every channel is label ink (bone type, the scale bar)
+MAP_LABEL_INK = 200   # a pixel at least this bright in every channel is label ink (bone type)
 
 
 def map_label_bands(poster, full: Image.Image, k: float, px) -> list[tuple[float, float, float, float]]:
     """The locator map's own labels as horizontal bands (x0, y0, x1, y1) in `full`'s pixels (the poster scaled by
     `k`): the label boxes graphics.render_map recorded beside its clip (<clip>.contrast.json: the place, the
-    country, the scale bar's figures, a neighbour's name), each padded to take in its halo and the bar under it,
-    and the rows of `full` that carry label ink (MAP_LABEL_INK: bone type and the bar's white line), for a poster
+    country, a neighbour's name), each padded to take in its halo, and the rows of `full` that carry label ink
+    (MAP_LABEL_INK: bone type), for a poster
     with no record. Overlapping bands are merged."""
     import numpy as np
     boxes = []
@@ -5360,8 +5360,8 @@ def current_poster(output_dir: Path, poster: Path, payload: dict[str, Any] | Non
         record_drawing_omissions(payload, cached, outer, out.with_suffix(".jpg"))
         return out.with_suffix(".jpg"), "redrawn under the active brand (cached)"
     # SYS-A-c4-4 (freeze integration 4): the redraw runs with the omission ledger open, as graphics.make_all runs the
-    # graphics: a part the renderer leaves out (refusal.omit: a scale's refused referent note, a map's scale bar or
-    # name, a route stop) is recorded and the slide keeps its drawing; with no ledger open the renderer is refused
+    # graphics: a part the renderer leaves out (refusal.omit: a scale's refused referent note, a map's name, a
+    # route stop) is recorded and the slide keeps its drawing; with no ledger open the renderer is refused
     # (Declined) and the slide fell back to its photo with the omission on no card
     with contextlib.suppress(OSError):   # a record from an earlier drawing is never read as this one's
         Path(str(out.with_suffix(".jpg")) + OMISSIONS_SIDECAR).unlink(missing_ok=True)

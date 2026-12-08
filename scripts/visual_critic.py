@@ -185,7 +185,7 @@ def cmd_render(a) -> int:
                     d.mkdir(parents=True, exist_ok=True)
                     clip = d / f"{kind}_{tag}.mp4"
                     # SYS-A-c4-4: the omission ledger open round the render, as graphics.make_all opens it: a case
-                    # that leaves a part out (an event, a name, the scale bar) renders with it recorded, never fails
+                    # that leaves a part out (an event, a name) renders with it recorded, never fails
                     # as a job (refusal.omit with no ledger refuses the surface); the rows beside the case
                     from src.refusal import collecting, hold_rows
                     with collecting() as omitted, using(0.0):

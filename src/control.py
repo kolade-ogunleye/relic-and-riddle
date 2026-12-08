@@ -925,6 +925,20 @@ def count_wait() -> float:
 DASHBOARD_HEADING = "🏛️ <b><u>RELIC &amp; RIDDLE</u></b>"   # the dashboard's first line (a screen may lead with a note)
 
 
+# The dashboard's line for the run being made, and how the renderer reads it back (D-18: the line said "step 1 of 5"
+# through steps 2-5 and after the run ended; telegram_bot.draw_reviews_dashboard now draws home again when it differs).
+MAKING_RE = re.compile(r"^⏳ (?:Making|Last recorded run \(worker not active/verified\)): (.*) · step (\d+) of (\d+)$",
+                       re.MULTILINE)
+
+
+def making_line(db, active: dict) -> str:
+    """'⏳ Making: <run label> · step N of M' for get_active_progress's record (the label says when its worker is
+    not verified)."""
+    label = "Making" if active.get("worker_state") == "running" else "Last recorded run (worker not active/verified)"
+    return (f"⏳ {label}: {html.escape(db.run_label(active['run_id']))} · step {active.get('step', 1)} of "
+            f"{active.get('total_steps', 5)}")
+
+
 def queue_line(queued: int, ready: int | None) -> str:
     """The dashboard's queue line; while the photo sets are being counted, it says so (QF-115)."""
     return f"📋 Queue: {queued} topics · " + (COUNTING_POOLS if ready is None else f"{ready} with photos ready")
@@ -2332,8 +2346,7 @@ def dashboard_text_and_buttons(db: PipelineDatabase, next_run: Optional[str] = N
     lines.append(state.replace("paused", "<b>paused</b>")
                  + (f" · next run {e(next_run)}" if next_run and next_run != ON_DEMAND and not paused else ""))
     if active:
-        label = "Making" if active.get("worker_state") == "running" else "Last recorded run (worker not active/verified)"
-        lines.append(f"⏳ {label}: {e(db.run_label(active['run_id']))} · step {active.get('step', 1)} of {active.get('total_steps', 5)}")
+        lines.append(making_line(db, active))
     lines.append(queue_line(len(queued), ready))
     if next_t:
         lines.append(f"➡️ Next up: <b>{f'{next_serial}. ' if next_serial else ''}{e(next_t['title'])}</b>")

@@ -1317,7 +1317,8 @@ class ReviewPanel:
         if waiting and waiting[0] != INPUT and float(waiting[1]) > self.clock():
             text = (f"⌨️ /{_e(waiting[0])} is no longer waiting for your text: the review panel asked for it "
                     "instead.")
-            self._later(lambda: self.bot.show_dashboard(text, None))
+            from .telegram_ui import HOME
+            self._later(lambda: self.bot.show_dashboard(text, [[HOME]]))   # never a screen with no way home
         self.bot._awaiting = (INPUT, deadline)
 
     def _input_prompt(self, view: dict[str, Any], user: str | None = None) -> dict[str, Any] | None:

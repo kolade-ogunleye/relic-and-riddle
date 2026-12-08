@@ -69,6 +69,8 @@ _ITEM_ACTION = ContextVar("notifications_item_action", default=None)
 # An automatic dashboard redraw (show_dashboard's expect: D-13, QF-115) is being drawn: a failed edit gives up until the
 # next change; it never posts a fresh dashboard or the layout again (only an operator's action does).
 _AUTOMATIC = ContextVar("automatic_dashboard_redraw", default=False)
+# The edits that carry a message's keyboard: without reply_markup Telegram removes it (rc-dashfix's guard).
+_KEYBOARD_EDITS = frozenset({"editMessageText", "editMessageCaption", "editMessageReplyMarkup"})
 # Toasts that only say a tap arrived: an item action's own toast says what was done instead.
 # Item actions whose handler closes the item itself when it is done (the review panel's Undo approval).
 CLOSE_THEIR_ITEM = {"rvua"}
@@ -2458,6 +2460,9 @@ class TelegramApprovalBot:
         from .telegram_presentation import format_payload
         if not kwargs.get("files"):
             kwargs.pop("files", None)
+        if method in _KEYBOARD_EDITS and isinstance(kwargs.get("data"), dict) and not self._keeps_dashboard_keyboard(
+                method, kwargs["data"]):
+            return {}   # an edit that would strip the dashboard's buttons is not sent (rc-dashfix)
         for field in ("data", "json"):
             if isinstance(kwargs.get(field), dict):
                 from .telegram_state import prepare
@@ -2505,6 +2510,34 @@ class TelegramApprovalBot:
         if ambiguous:
             raise uncertain(f"Telegram {method} failed after an interrupted attempt: still rate-limited")
         raise RuntimeError(f"Telegram {method} failed: still rate-limited")
+
+    def _keeps_dashboard_keyboard(self, method: str, data: dict) -> bool:
+        """rc-dashfix's guard: an edit of the dashboard never goes out with an empty or missing keyboard while the
+        content recorded for it (_content: what the panel shows, and what a re-post sends) has buttons; in Telegram
+        an edit without reply_markup removes the keyboard. A text or caption edit gets the recorded keyboard; a
+        keyboard-only edit (a strip) is not sent (False). A content recorded without buttons is drawn as it is."""
+        try:
+            markup = data.get("reply_markup")
+            markup = json.loads(markup) if isinstance(markup, str) else markup
+            if (markup or {}).get("inline_keyboard"):
+                return True
+            message_id = int(data.get("message_id") or 0)
+            if not message_id or not self._is_dashboard(message_id):
+                return True
+            recorded = ((getattr(self, "_content", {}) or {}).get(self._current_panel(message_id)) or (None, None))[1]
+            keyboard = format_responsive_keyboard(recorded) if recorded else []
+        except (TypeError, ValueError, AttributeError):
+            return True   # not a shape this guard reads: the edit goes as asked
+        if not keyboard:
+            return True
+        if method == "editMessageReplyMarkup":
+            log.warning("Not removing the dashboard's buttons (message %s): it shows a screen with buttons.",
+                        message_id)
+            return False
+        log.warning("The dashboard's %s (message %s) carried no buttons; its screen's buttons are kept.",
+                    method, message_id)
+        data["reply_markup"] = json.dumps({"inline_keyboard": keyboard})
+        return True
 
     def _api_answer(self, method: str, resp, kwargs: dict, attempt: int):
         """One answer of _api's loop: the result, _Retry to try again, or the error."""
@@ -7032,7 +7065,11 @@ class TelegramApprovalBot:
                 if msg_id and action in DELETE_FIRST:
                     self.delete_message(msg_id)
                 elif msg_id and action in ONE_SHOT and not (
-                        action == "resend" and clean_chat() and msg_id == self.review.message()):
+                        action == "resend" and clean_chat() and msg_id == self.review.message()) and not (
+                        self._is_dashboard(msg_id)):
+                    # A card's decision is disabled before acting. The dashboard is never stripped (rc-dashfix): an
+                    # item's action runs as a tap on it (_dispatch_in_dashboard), and a reply that is only a toast
+                    # (Resend for review) left home with its text and no buttons (dev, 2026-12-07)
                     self._strip_buttons(msg_id)
                 try:
                     self.send_chat_action("typing")  # the native "typing…" while the screen is built

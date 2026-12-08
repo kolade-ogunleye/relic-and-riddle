@@ -1,9 +1,10 @@
 """rc-progress (D-18, 2026-12-08): the progress panel lives until the review is sent, and home follows the run.
 
-The dev runs of 7-8 December lost their progress panel about 7 minutes before the review arrived: _render_approve_publish
-set the run "pending_approval" before the release report and the dry run's carousel draw, so the reaper deleted the
-panel 30 s later, the panel took no more edits and Progress said "Nothing is being made right now". Home's "⏳ Making …
-step N of M" line was drawn once and kept "step 1 of 5" through steps 2-5 and after the run ended.
+The dev runs of 7-8 December lost their progress panel about 7 minutes before the review arrived:
+_render_approve_publish set the run "pending_approval" before the release report and the dry run's carousel draw,
+so the reaper deleted the panel 30 s later, the panel took no more edits and Progress said "Nothing is being made right
+now". Home's "⏳ Making … step N of M" line was drawn once and kept "step 1 of 5" through steps 2-5 and after the run
+ended.
 
 The production call runs on the fixtures of tests/test_freeze_c6_opfb.py (its _make_run); the clean chat on the fake
 Bot API of tests/test_ui01c_progress_panel.py and the D-13 checks of tests/test_cand15_followups_2026_12_07.py. Nothing
@@ -15,11 +16,13 @@ import time
 import pytest
 from test_cand15_followups_2026_12_07 import _edits, _Flaky
 from test_freeze_c6_opfb import _make_run
-from test_ui01c_progress_panel import clean_chat  # noqa: F401 - the clean chat (autouse), as UI-01c runs it
+import test_ui01c_progress_panel as ui01c_tests
 
 import main
 from src import process_state
 from src.control import make_command_handler
+
+clean_chat = ui01c_tests.clean_chat   # the clean chat (autouse), as UI-01c runs it
 
 
 class _Crash(BaseException):

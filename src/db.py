@@ -1314,7 +1314,7 @@ class PipelineDatabase:
         import statistics
         return [float(statistics.median(h[n] for h in history)) for n in range(total)]
 
-    def active_progress_step(self) -> Optional[tuple]:
+    def active_progress_step(self) -> tuple | None:
         """(run_id, step, total_steps) of the active progress record while its run is being made, else None: the
         state the home dashboard's "Making … step N of M" line shows (control.making_line). One statement that
         reads no script and clears nothing, for the renderer's few-second check (D-18); get_active_progress

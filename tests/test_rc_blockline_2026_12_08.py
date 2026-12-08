@@ -113,7 +113,7 @@ def test_why_its_blocked_opens_the_blocking_checks_with_what_to_do_and_approve_s
     body = text.split("\n\n", 1)[1]
     assert body.startswith("⛔ <b>Blocked</b> · 1 check\n• Video check: beat 2, 0:04-0:08 (major): The map scale")
     assert "<b>What you can do</b>" in body
-    assert "• Video check: in the video itself. Regenerate makes a new render, checked again." in body
+    assert "• Video check: in the video itself. Regenerate makes a new render, and it is checked again." in body
     assert "• Edit text, Regenerate or Reject below. Approve stays off while a check blocks." in body
     assert body.index("What you can do") < body.index("Open, not blocking")
     assert answers(fake)[-1] == "A check blocks this version: Video check. Below: why, and what you can do."
@@ -176,3 +176,156 @@ def test_the_rich_card_lede_names_the_blocker(db, tmp_path, monkeypatch):
     assert plan["blocked"]
     lede = plan["blocks"][1]["text"]
     assert lede[0] == "⛔ " and lede[2] == " · blocked by: Video check"
+
+
+# ------------------------------------------------------------------------------------------------ round 2
+RICHAT = RUN52.parent / "release_report_richat.json"
+SIX = ("caption_length", "dimensions", "loudness", "provenance", "font_rights")   # with Video check: six blocking
+
+
+
+def test_six_short_blockers_still_place_the_voice_flag(db, tmp_path, monkeypatch):
+    """Review round 2, F1: with six blocking checks the blocking note that no longer fits (nor can be cut) is counted
+    with those after it, and QF-127's voice flag is still placed (the reviewer's case: four ⛔ notes, then "…and 11 more
+    (2 blocking)", and no voice flag, with 280 characters unused)."""
+    from src.review_panel import ROOM
+    report = _report(SIX)
+    bot, fake, mid = _review(db, tmp_path, monkeypatch, report)
+    text = caption(fake, mid)
+    notes = _notes(text)
+    marked = [n for n in notes if n.startswith("⛔ ")]
+    assert marked and notes[:len(marked)] == marked
+    assert notes[len(marked)].startswith("• ⚠️ Voice: voice not commercially licensed")
+    blocking = [c for c in report["checks"] if c["status"] == "fail"]
+    assert len(blocking) == 6 and len(marked) < 6
+    assert notes[-1].startswith("…and ") and f"({6 - len(marked)} blocking)" in notes[-1]
+    assert _visible(text) <= ROOM
+
+
+def test_an_unblocked_card_lays_out_its_notes_as_before(db, tmp_path, monkeypatch):
+    """Review round 2, F2: the Richat run (1796046522, a dry run that needs review, nothing blocking) listed five notes
+    and "…and 3 more" before rc-blockline; the wider count line is only for a card with a blocking note."""
+    report = json.loads(RICHAT.read_text(encoding="utf-8"))
+    bot, fake, mid = _review(db, tmp_path, monkeypatch, report, run_id="richat")
+    text = caption(fake, mid)
+    assert "⚠️ <b>Needs review before a live post</b> · 1 open check" in text
+    notes = _notes(text)
+    assert len(notes) == 6 and all(n.startswith("• ") for n in notes[:5])
+    assert notes[1] == "• Voice rights: no detail recorded"
+    assert notes[4] == "• 🎵 Music: free library track (mysterious)"
+    assert notes[-1] == "…and 3 more: Checks lists them all."
+
+
+def test_one_checks_many_findings_count_as_one_blocking_check(db, tmp_path, monkeypatch):
+    """Review round 2, F6: "(K blocking)" counts checks, as the lede ("blocked by: Video check") and Checks ("1 check")
+    do, not the findings left off."""
+    report = _report()
+    video = next(c for c in report["checks"] if c["name"] == "visual_checks")
+    first = video["detail"][0]
+    video["detail"] = [first] + [{**first, "where": f"beat {b}, 0:{b * 4:02d}-0:{b * 4 + 4:02d}",
+                                  "issue": f"Beat {b}'s scale bar repeats the same contradiction as beat 2, "
+                                           "with 200 km shown as 60 miles on a second map overlay."}
+                                 for b in range(3, 9)]
+    bot, fake, mid = _review(db, tmp_path, monkeypatch, report)
+    text = caption(fake, mid)
+    assert "· blocked by: Video check\n" in text
+    notes = _notes(text)
+    hidden = 7 - sum(1 for n in notes if n.startswith("⛔ "))
+    assert hidden > 1 and "(1 blocking)" in notes[-1]
+
+
+def _tap_rvb(bot, db, mid, run_id="run52"):
+    tap(bot, f"rvb:{db.run_key(run_id)}", mid)
+
+
+def test_why_its_blocked_on_a_version_nothing_blocks_now_says_so_and_redraws(db, tmp_path, monkeypatch):
+    """Review round 2, F3: the button is not stamped; a tap after the gate cleared (the review re-sent with a passing
+    report) says nothing blocks and redraws the card, never "Below: why"."""
+    from src import release
+    bot, fake, mid = _review(db, tmp_path, monkeypatch, _report())
+    stale = next(b["callback_data"] for row in rows(fake, mid) for b in row if b["text"] == "⛔ Why it's blocked")
+    report = _report()
+    for check in report["checks"]:
+        check["status"] = "pass"
+    report["status"] = "pass"
+    root = str(Path(db.get_run("run52")["master_video_path"]).parent)
+    Path(root, "release_report.json").write_text(json.dumps(report), encoding="utf-8")
+    release._ui01e_reports[root] = report
+    run = db.get_run("run52")
+    assert bot.send_approval_request(Path(root) / "master.mp4", Path(root) / "thumbnail_cover.jpg",
+                                     run["script_payload"], "run52") == mid
+    assert "Approve & post" in [b["text"] for row in rows(fake, mid) for b in row]
+    tap(bot, stale, mid)
+    assert answers(fake)[-1] == "Nothing blocks this version now: the card is redrawn."
+    assert "Summary" in caption(fake, mid).split("\n", 1)[0] or "Checks" not in caption(fake, mid).split("\n", 1)[0]
+    assert "Approve & post" in [b["text"] for row in rows(fake, mid) for b in row]
+
+
+def test_why_its_blocked_with_the_checks_unavailable_gives_that_holds_way_out(db, tmp_path, monkeypatch):
+    """Review round 2, F3: a report replaced after delivery cannot be read as this version's (no "What you can do" to
+    promise): the answer says so and names Recheck release gate, on Summary."""
+    bot, fake, mid = _review(db, tmp_path, monkeypatch, _report())
+    root = str(Path(db.get_run("run52")["master_video_path"]).parent)
+    changed = _report(("loudness",))
+    Path(root, "release_report.json").write_text(json.dumps(changed), encoding="utf-8")
+    _tap_rvb(bot, db, mid)
+    assert answers(fake)[-1] == ("Release checks unavailable for this version. Recheck release gate checks it "
+                                 "again.")
+    assert "What you can do" not in caption(fake, mid)
+    assert "Recheck release gate" in [b["text"] for row in rows(fake, mid) for b in row]
+
+
+def test_why_its_blocked_with_the_posting_held_opens_posts(db, tmp_path, monkeypatch):
+    from src import review_evidence
+    bot, fake, mid = _review(db, tmp_path, monkeypatch, _report())
+    real = review_evidence.ReviewEvidence.load.__func__
+
+    def held(cls, db_, run_id, run=None):
+        evidence = real(cls, db_, run_id, run)
+        evidence.posted = {"error": "The saved posting copy could not be verified. Resend this review."}
+        return evidence
+    monkeypatch.setattr(review_evidence.ReviewEvidence, "load", classmethod(held))
+    _tap_rvb(bot, db, mid)
+    assert answers(fake)[-1] == ("Posting held · post text needs attention. Posts says what; Resend for review sends "
+                                 "it again.")
+    assert "Posts" in caption(fake, mid).split("\n", 1)[0]
+    assert "Resend for review" in [b["text"] for row in rows(fake, mid) for b in row]
+
+
+def test_a_measurement_check_failing_is_the_checker_not_the_video():
+    """Review round 2, F4: "could not be checked" is the checker failing; Regenerate runs it again."""
+    from src.review_panel import blocked_options
+    said = blocked_options([{"name": "picture_measurement", "status": "fail"},
+                            {"name": "audio_measurement", "status": "fail"},
+                            {"name": "media_measurement", "status": "fail"},
+                            {"name": "picture_freeze", "status": "fail"}])
+    assert "• Picture, Sound, Video file: the check could not measure the video. Regenerate runs it again." in said
+    assert "• Picture freeze: in the video itself. Regenerate makes a new render, and it is checked again." in said
+    assert said.count("in the video itself") == 1
+
+
+def test_what_you_can_do_is_on_checks_page_one_however_long_the_findings(db, tmp_path, monkeypatch):
+    """Review round 2, F5: seven long blocking findings put "What you can do" on page 3; it now follows the first
+    blocking check and a line of its finding on page 1, and every finding follows whole."""
+    from src.review_panel import ROOM
+    report = _report(SIX + ("sync_drift",))
+    for check in report["checks"]:
+        if check["status"] == "fail" and check["name"] != "visual_checks":
+            check["detail"] = f"{check['name']} finding: " + "the recorded value is outside its limit here. " * 5
+    bot, fake, mid = _review(db, tmp_path, monkeypatch, report)
+    _tap_rvb(bot, db, mid)
+    page = caption(fake, mid)
+    assert "Checks 1/" in page.split("\n", 1)[0]
+    body = page.split("\n\n", 1)[1]
+    assert body.startswith("⛔ <b>Blocked</b> · 7 checks\n• Caption length: caption_length finding:")
+    assert "• Also blocking: Picture size, Loudness, Sound sync and 3 more" in body
+    assert "<b>What you can do</b>" in body and _visible(page) <= ROOM + 40
+    pages = [page]
+    while "▶" in [b["text"] for row in rows(fake, mid) for b in row]:
+        tap(bot, next(b["callback_data"] for row in rows(fake, mid) for b in row if b["text"] == "▶"), mid)
+        pages.append(caption(fake, mid))
+    rest = "\n".join(pages[1:])
+    assert "⛔ <b>Blocking findings, in full</b>" in "\n".join(pages)
+    whole = "the recorded value is outside its limit here. " * 5
+    assert ("• Caption length: caption_length finding: " + whole).strip() in "\n".join(pages)   # whole, once
+    assert ("• Picture size: dimensions finding: " + whole).strip() in rest

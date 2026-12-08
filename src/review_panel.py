@@ -73,15 +73,20 @@ PREVIEW_SECONDS = 20 * 60           # a carousel preview still being drawn after
 BLOCKED_LABEL = "⛔ Why it's blocked"   # a blocked version's button in Approve's place: opens the blocking checks
 NOTE_FLOOR = 60                     # a blocking note is cut to fit the Summary, never below this (rc-blockline)
 MORE_ROOM = 52                      # the Summary's "…and N more (K blocking): Checks lists them all." line
+OVERFLOW_ROOM = 40                  # ... and its "…and N more: Checks lists them all." when nothing blocks
 
 
 # Where a blocking check's finding is, for what fixes it (rc-blockline): in the rendered picture or sound, which a new
 # render replaces (Regenerate makes one, checked again), or in the post's words, which Edit text changes. A check in
 # neither (rights, sources, credits) says its own remedy in its finding (hold_advice).
 RENDER_CHECKS = {"visual_checks", "sync_drift", "loudness", "true_peak", "dimensions", "channels", "sample_rate",
-                 "media_measurement", "graphic_colour_vision", "caption_rate", "caption_fades"}
+                 "graphic_colour_vision", "caption_rate", "caption_fades"}
 RENDER_PREFIXES = ("picture_", "audio_")
 TEXT_CHECKS = {"caption_length"}
+# A measurement check that fails is the checker failing ("… could not be checked: <error>"), not a fault found in the
+# video (round 2, F4): a new render runs it again
+MEASUREMENT_CHECKS = {"media_measurement", "picture_measurement", "audio_measurement"}
+ONE_LINE = 100                      # a blocking finding's first line on Checks' page 1 when the whole list is longer
 
 
 def blocked_options(stop) -> str:
@@ -91,11 +96,14 @@ def blocked_options(stop) -> str:
 
     def named(test) -> str:
         return ", ".join(dict.fromkeys(plain_check(c.get("name")) for c in stop if test(str(c.get("name") or ""))))
-    render = named(lambda n: n in RENDER_CHECKS or n.startswith(RENDER_PREFIXES))
+    measured = named(lambda n: n in MEASUREMENT_CHECKS)
+    render = named(lambda n: n not in MEASUREMENT_CHECKS and (n in RENDER_CHECKS or n.startswith(RENDER_PREFIXES)))
     words = named(lambda n: n in TEXT_CHECKS)
     lines = ["<b>What you can do</b>"]
+    if measured:
+        lines.append(f"• {_e(measured)}: the check could not measure the video. Regenerate runs it again.")
     if render:
-        lines.append(f"• {_e(render)}: in the video itself. Regenerate makes a new render, checked again.")
+        lines.append(f"• {_e(render)}: in the video itself. Regenerate makes a new render, and it is checked again.")
     if words:
         lines.append(f"• {_e(words)}: in the post's words. Edit text changes them.")
     lines.append("• Edit text, Regenerate or Reject below. Approve stays off while a check blocks.")
@@ -718,6 +726,54 @@ class ReviewPanel:
             n for n in kept if n not in chip]
         return notes, found, voice_flag
 
+    @staticmethod
+    def _note_lines(notes: list[str], found: list[str], stop: list[dict], room: int) -> list[str]:
+        """The Summary's note lines within `room`, and the line that counts the rest.
+        rc-blockline (U-17): what blocks comes first, each marked ⛔ (run #52: the one blocking finding came third,
+        unmarked, after two advisory notes). A blocking note too long for what is left is cut at a word, never below
+        NOTE_FLOOR; one that cannot be is counted with the blocking notes after it, and the lines _notes puts before
+        the checks' (QF-127's voice flag, QF-77's voice change, QF-73's chip) are still placed: the blocking notes
+        leave them their room whenever that room allows a blocking note at all. The advisory notes follow while they
+        fit and no blocking note was left out. "(K blocking)" counts checks, as the lede and Checks do. A card nothing
+        blocks is laid out as before (its count line is shorter: OVERFLOW_ROOM)."""
+        blocking = [(c.get("name"), n) for c in stop for n in check_notes([c]) if n in notes]
+        said = {n for _, n in blocking}
+        pinned = notes[:next((i for i, n in enumerate(notes) if n in found), len(notes))] if blocking else []
+        rest = [n for n in notes if n not in said and n not in pinned]
+        margin = MORE_ROOM if blocking else OVERFLOW_ROOM
+        reserve = visible_len("\n".join("• " + _e(n) for n in pinned)) + 1 if pinned else 0
+        if room - margin - reserve < NOTE_FLOOR + 2:
+            reserve = 0
+        shown: list[str] = []
+        unshown: list[tuple[str, Any]] = []   # (note, its blocking check's name, or None)
+
+        def left() -> int:   # the next line's room, its mark too
+            return room - margin - visible_len("\n".join([*shown, ""]))
+        for name, n in blocking:
+            line, room_left = "⛔ " + _e(n), left() - reserve
+            if unshown:   # a blocking note left out: those after it are too (their order kept)
+                unshown.append((n, name))
+                continue
+            if visible_len(line) > room_left and room_left - 2 >= NOTE_FLOOR:
+                line = "⛔ " + _e(cut(n, room_left - 2))
+            if visible_len(line) > room_left:
+                unshown.append((n, name))
+                continue
+            shown.append(line)
+        held = bool(unshown)
+        for n in pinned + rest:
+            line = "• " + _e(n)
+            if (held and n not in pinned) or visible_len(line) > left():
+                unshown.append((n, None))
+                held = held or n not in pinned
+                continue
+            shown.append(line)
+        if unshown:
+            checks = len({name for _, name in unshown if name is not None})
+            shown.append(f"…and {len(unshown)} more" + (f" ({checks} blocking)" if checks else "")
+                         + ": Checks lists them all.")
+        return shown
+
     def _summary(self, view, index, total, key, title, payload, evidence, record, pager_row, notice):
         from .telegram_bot import _plain, _schedule_line, gate_recheck_button
         posted, release, stop = evidence.posted, evidence.report, evidence.blockers
@@ -786,33 +842,7 @@ class ReviewPanel:
         if notes:
             head = f"<b>Notes to check · {len(notes)}</b>"
             room = ROOM - visible_len(text) - visible_len(head) - 4
-            # rc-blockline (U-17): what blocks comes first, each marked ⛔, then the advisory notes (run #52: the one
-            # blocking finding came third, unmarked, after two advisory notes). A blocking note too long for what is
-            # left is cut at a word, never left to "…and N more" while it can show NOTE_FLOOR characters. The lines
-            # _notes puts before the checks' (QF-127's voice flag, QF-77's voice change, QF-73's chip) follow the
-            # blocking notes, and the blocking notes leave them their room when it allows a blocking note at all.
-            blocking = [n for n in check_notes(stop) if n in notes]
-            ordered = [("⛔ ", n) for n in blocking] + [("• ", n) for n in notes if n not in blocking]
-            pinned = notes[:next((i for i, n in enumerate(notes) if n in found), len(notes))] if blocking else []
-            reserve = visible_len("\n".join("• " + _e(n) for n in pinned)) + 1 if pinned else 0
-            if room - MORE_ROOM - reserve < NOTE_FLOOR + 2:
-                reserve = 0
-            shown, unshown = [], []
-            for i, (mark, n) in enumerate(ordered):
-                line = mark + _e(n)
-                left = room - MORE_ROOM - visible_len("\n".join(shown + [""]))   # this line's room, its mark too
-                if mark == "⛔ ":
-                    left -= reserve
-                if visible_len(line) > left and mark == "⛔ " and left - visible_len(mark) >= NOTE_FLOOR:
-                    line = mark + _e(cut(n, left - visible_len(mark)))
-                if visible_len(line) > left:
-                    unshown = ordered[i:]
-                    break
-                shown.append(line)
-            if unshown:
-                held = sum(1 for mark, _ in unshown if mark == "⛔ ")
-                shown.append(f"…and {len(unshown)} more" + (f" ({held} blocking)" if held else "")
-                             + ": Checks lists them all.")
+            shown = self._note_lines(notes, found, stop, room)
             if shown and visible_len("\n".join(shown)) <= room:
                 text += f"\n<blockquote expandable>{head}\n" + "\n".join(shown) + "</blockquote>"
         rows: list[list[dict[str, Any]]] = []
@@ -893,10 +923,24 @@ class ReviewPanel:
                             + ([noted] if noted else []), room)
         stop = evidence.blockers
         if stop:
-            blocks.append(f"⛔ <b>Blocked</b> · {len(stop)} check{'s' if len(stop) != 1 else ''}\n"
-                          + "\n".join(f"• {_e(plain_check(c['name']))}: {_e(p)}" for c in stop
-                                      for p in check_problems(c, surface=REVIEW))
-                          + "\n" + blocked_options(stop))
+            head = f"⛔ <b>Blocked</b> · {len(stop)} check{'s' if len(stop) != 1 else ''}\n"
+            found_lines = [f"• {_e(plain_check(c['name']))}: {_e(p)}" for c in stop
+                           for p in check_problems(c, surface=REVIEW)]
+            whole = head + "\n".join(found_lines) + "\n" + blocked_options(stop)
+            if visible_len(whole) <= room:
+                blocks.append(whole)
+            else:
+                # rc-blockline round 2 (F5): what can be done stays on page 1, after the first blocking check and a
+                # line of its finding; every finding follows whole on the pages after
+                first = stop[0]
+                line = cut(check_problems(first, surface=REVIEW)[0], ONE_LINE)
+                lead = f"• {_e(plain_check(first['name']))}: {_e(line)}"
+                others = [n for n in dict.fromkeys(plain_check(c["name"]) for c in stop[1:])
+                          if n != plain_check(first["name"])]
+                also = (f"\n• Also blocking: {_e(', '.join(others[:3]))}"
+                        + (f" and {len(others) - 3} more" if len(others) > 3 else "")) if others else ""
+                blocks.append(head + lead + also + "\n" + blocked_options(stop))
+                blocks.append("⛔ <b>Blocking findings, in full</b>\n" + "\n".join(found_lines))
         rest = [c for c in checks if c.get("status") != "pass" and not any(c is s for s in stop)]
         if rest:
             blocks.append("⚠️ <b>Open, not blocking</b>\n"
@@ -1812,12 +1856,24 @@ class ReviewPanel:
             elif action == "rvb":
                 # rc-blockline (U-17): opens Checks at its first page, where the blocking checks lead with what the
                 # operator can do; the answer names them (D-12). Approve stays off: it is not drawn while blocked.
+                # Round 2 (F3): the answer is the version's state at the tap (the button is not stamped): a hold
+                # that is not a blocking check gets its own way out, and a version nothing blocks is redrawn.
                 from .review_evidence import ReviewEvidence
-                hold = ReviewEvidence.load(self.db, run_id).hold if run_id else ""
-                view.update(tab="chk", sub=1, face=None, notice=None, input=None, opened=self.clock())
+                evidence = ReviewEvidence.load(self.db, run_id)
+                if evidence.posted.get("error"):
+                    tab = "pst"
+                    answer = f"{evidence.hold}. Posts says what; Resend for review sends it again."
+                elif evidence.report is None:
+                    tab = "sum"
+                    answer = f"{evidence.hold}. Recheck release gate checks it again."
+                elif evidence.blockers:
+                    tab = "chk"
+                    answer = f"{evidence.hold}. Below: why, and what you can do."
+                else:
+                    tab = "sum"
+                    answer = "Nothing blocks this version now: the card is redrawn."
+                view.update(tab=tab, sub=1, face=None, notice=None, input=None, opened=self.clock())
                 self.draw(view=view)
-                answer = (f"{hold}. Below: why, and what you can do." if hold
-                          else "A check blocks this version. Below: which, and what you can do.")
             elif action == "rva":
                 if self._decide(view, message_id, "approved", by):
                     decision = "approved"

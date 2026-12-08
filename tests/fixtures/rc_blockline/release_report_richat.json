@@ -1,0 +1,908 @@
+{
+ "schema_version": "1.1",
+ "checked_at": "2026-11-30T14:30:49.765346+00:00",
+ "profile": {
+  "name": "reel_9x16",
+  "aspect_ratio": "9:16",
+  "width": 1080,
+  "height": 1920,
+  "duration_min": 42.0,
+  "duration_max": 58.0,
+  "target_lufs": -14.0,
+  "target_true_peak": -1.5,
+  "audio_channels": 2,
+  "audio_sample_rate": 48000,
+  "loop_seamless": false,
+  "subtitle_style": "kinetic_pill",
+  "requires_youtube_thumbnail": false,
+  "requires_provenance": true,
+  "platforms": [
+   "meta_reels_facebook",
+   "meta_reels_instagram",
+   "youtube_shorts"
+  ]
+ },
+ "status": "needs_review",
+ "dry_run": true,
+ "checks": [
+  {
+   "name": "caption_length",
+   "status": "pass",
+   "detail": "Caption and attribution must fit the supported Instagram publication limit."
+  },
+  {
+   "name": "facts",
+   "status": "pass",
+   "detail": "Automated fact check passed on this copy and is signed: trace check (gemini-3.7-flash) and evidence check (gemini-3.7-flash)."
+  },
+  {
+   "name": "dimensions",
+   "status": "pass",
+   "detail": "Measured 1080x1920; expected 1080x1920."
+  },
+  {
+   "name": "duration",
+   "status": "pass",
+   "detail": "Measured 45.600s; expected 42.0-58.0s."
+  },
+  {
+   "name": "channels",
+   "status": "pass",
+   "detail": "Measured 2 channels."
+  },
+  {
+   "name": "sample_rate",
+   "status": "pass",
+   "detail": "Measured 48000 Hz."
+  },
+  {
+   "name": "loudness",
+   "status": "pass",
+   "detail": {
+    "integrated_lufs": -14.1,
+    "true_peak_dbtp": -1.8
+   }
+  },
+  {
+   "name": "true_peak",
+   "status": "pass",
+   "detail": {
+    "integrated_lufs": -14.1,
+    "true_peak_dbtp": -1.8
+   }
+  },
+  {
+   "name": "sync_drift",
+   "status": "pass",
+   "detail": "Measured 8.0ms audio/video duration drift (must be <= 80ms for sync)."
+  },
+  {
+   "name": "picture_colour",
+   "status": "pass",
+   "detail": "Tagged BT.709 limited range yuv420p.",
+   "tags": {
+    "color_space": "bt709",
+    "color_primaries": "bt709",
+    "color_transfer": "bt709",
+    "color_range": "tv",
+    "pix_fmt": "yuv420p"
+   }
+  },
+  {
+   "name": "picture_black",
+   "status": "pass",
+   "detail": "No black picture.",
+   "intervals": []
+  },
+  {
+   "name": "picture_freeze",
+   "status": "pass",
+   "detail": "No picture held longer than 6.1 s.",
+   "intervals": []
+  },
+  {
+   "name": "picture_bars",
+   "status": "pass",
+   "detail": "No letterbox or pillarbox bars.",
+   "intervals": []
+  },
+  {
+   "name": "picture_range",
+   "status": "pass",
+   "detail": "Within limited range (worst frame 0.00% of the picture in out-of-range areas, allowed 1%).",
+   "intervals": []
+  },
+  {
+   "name": "picture_flash",
+   "status": "pass",
+   "detail": "No harmful flashing (WCAG 2.3.1): no quarter of a 10-degree field flashes more than 3 times in a second (the most anywhere: 1 flashes, 0 red).",
+   "intervals": []
+  },
+  {
+   "name": "picture_measurement",
+   "status": "pass",
+   "detail": "Decoded all 1368 frames (45.6 s).",
+   "measurement": {
+    "master_sha256": "d633122a400aff9d5abefba041901d5579e3811a8d64cca25c3429dd55ab7394",
+    "deep_dive": false,
+    "exempt_bars": [],
+    "decoded_frames": 1368,
+    "duration": 45.6,
+    "sample_grid": [
+     270,
+     480
+    ],
+    "stride": 4,
+    "elapsed_s": 11.27,
+    "timeout_s": 348.0,
+    "method": {
+     "version": 2,
+     "sample_lines": 270,
+     "PICTURE_QA_BAR_FLAT_SHARE": 0.9,
+     "PICTURE_QA_BAR_FRACTION": 0.02,
+     "PICTURE_QA_BAR_LEVEL": 2,
+     "PICTURE_QA_BAR_S": 1.0,
+     "PICTURE_QA_BLACK_S": 0.1,
+     "PICTURE_QA_FLASH_AREA": 0.25,
+     "PICTURE_QA_FLASH_COARSE": 0.1,
+     "PICTURE_QA_FLASH_DARK": 0.8,
+     "PICTURE_QA_FLASH_FIELD": 0.3333333333333333,
+     "PICTURE_QA_FLASH_GRID": 600,
+     "PICTURE_QA_FLASH_IN_PLACE": 6,
+     "PICTURE_QA_FLASH_LUMINANCE": 0.1,
+     "PICTURE_QA_FLASH_PER_S": 3,
+     "PICTURE_QA_FLASH_RED": 0.2,
+     "PICTURE_QA_FLASH_RED_SHARE": 0.8,
+     "PICTURE_QA_FREEZE_LONG_S": 12.1,
+     "PICTURE_QA_FREEZE_REEL_S": 6.1,
+     "PICTURE_QA_RANGE_FRACTION": 0.01,
+     "PICTURE_QA_RANGE_S": 0.5,
+     "PICTURE_QA_RANGE_TOLERANCE": 2
+    },
+    "reused_from": "2026-11-30T14:22:52.559531+00:00"
+   }
+  },
+  {
+   "name": "caption_rate",
+   "status": "pass",
+   "minor": true,
+   "note": true,
+   "rate": {
+    "max_cps": 17.0,
+    "bursts": 22,
+    "over_max": 2,
+    "over_max_pace": 2,
+    "over_max_held_short": 0,
+    "over_20": 0,
+    "worst": {
+     "at": 20.01,
+     "text": "when suspected shock-metamorphism",
+     "shown_cps": 18.6,
+     "spoken_cps": 18.6
+    },
+    "timing_defects": [],
+    "never_end": [],
+    "line_defect": [],
+    "name_split": [],
+    "never_end_lines": [],
+    "figure_split": [],
+    "lone_group_tail": [],
+    "never_end_total": 0,
+    "bond_extra": [],
+    "line_split": [],
+    "range_seam": [
+     "between 94 / and 104 million years"
+    ],
+    "recut": [
+     {
+      "at": 7.44,
+      "recut": "the landmark served / as a visual reference | point for space / shuttle crews.",
+      "was": "the landmark / served | as a visual / reference | point for space | shuttle crews.",
+      "why": [
+       "phrase_unit"
+      ],
+      "rule": "caption line rule (lander ruling 2026-11-26): no line ends on an article, preposition or conjunction; a qualifier stays with its figure and a figure with its unit; a one-word line only of a content word",
+      "recut_pass": "the landmark / served | as a visual / reference | point for space shuttle crews.",
+      "redrawn": "a later caption pass changed this cut; the record names the bursts as drawn"
+     },
+     {
+      "at": 11.71,
+      "recut": "Observers initially / considered the circle | an extraterrestrial / impact crater.",
+      "was": "Observers initially | considered / the circle | an extraterrestrial",
+      "why": [
+       "phrase_unit"
+      ],
+      "rule": "caption line rule (lander ruling 2026-11-26): no line ends on an article, preposition or conjunction; a qualifier stays with its figure and a figure with its unit; a one-word line only of a content word",
+      "recut_pass": "Observers initially considered | the circle an extraterrestrial",
+      "redrawn": "a later caption pass changed this cut; the record names the bursts as drawn"
+     },
+     {
+      "at": 16.79,
+      "recut": "That impact theory / was disproved in 1969 | when suspected / shock-metamorphism",
+      "was": "That impact theory | was disproved / in 1969 | when suspected",
+      "why": [
+       "short_burst"
+      ],
+      "rule": "caption line rule (lander ruling 2026-11-26): no line ends on an article, preposition or conjunction; a qualifier stays with its figure and a figure with its unit; a one-word line only of a content word",
+      "recut_pass": "That impact theory | was disproved | in 1969 / when suspected",
+      "redrawn": "a later caption pass changed this cut; the record names the bursts as drawn"
+     },
+     {
+      "at": 25.14,
+      "recut": "Instead, carbonatite / rocks cooled | between 94 / and 104 million years",
+      "was": "Instead, carbonatite | rocks cooled | between 94 / and 104 million years",
+      "why": [
+       "short_burst"
+      ],
+      "rule": "caption line rule (lander ruling 2026-11-26): no line ends on an article, preposition or conjunction; a qualifier stays with its figure and a figure with its unit; a one-word line only of a content word"
+     },
+     {
+      "at": 25.14,
+      "recut": "Instead, carbonatite / rocks cooled | between 94 / and 104 million years | ago as a subsurface / intrusion deformed",
+      "was": "Instead, carbonatite / rocks cooled | between 94 / and 104 million years | ago as a subsurface | intrusion deformed",
+      "why": [
+       "phrase_unit"
+      ],
+      "rule": "caption line rule (lander ruling 2026-11-26): no line ends on an article, preposition or conjunction; a qualifier stays with its figure and a figure with its unit; a one-word line only of a content word"
+     },
+     {
+      "at": 1.36,
+      "height_run": "concentric formation | mark the desert | of Mauritania? | Near Ouadane on the Adrar Plateau, | the landmark served as a visual reference | point for space shuttle crews. | Observers initially considered the circle | an extraterrestrial impact crater. | That impact theory was disproved in 1969 | when suspected shock-metamorphism | coesite was identified as mislabeled barite. | Instead, carbonatite rocks cooled | between 94 and 104 million years | ago as a subsurface intrusion deformed | the sedimentary rock. | Slow erosion | across that uplifted | dome exposed | the concentric formation. | The circular feature remains unmistakable | to anyone watching from orbit.",
+      "was": "concentric formation | mark the desert | of Mauritania? | Near Ouadane | on the Adrar Plateau, | the landmark served | as a visual reference | point for space shuttle crews. | Observers initially considered | the circle an extraterrestrial | impact crater. | That impact theory | was disproved | in 1969 when suspected | shock-metamorphism | coesite was identified | as mislabeled barite. | Instead, carbonatite rocks cooled | between 94 and 104 million years | ago as a subsurface intrusion deformed | the sedimentary rock. | Slow erosion | across that uplifted | dome exposed | the concentric formation. | The circular feature | remains unmistakable | to anyone watching | from orbit.",
+      "px": 66,
+      "height_changes": [
+       8,
+       2
+      ],
+      "rule": "one caption size per clip (lander ruling 2026-11-26): the largest ladder size at which at least nine in ten of its bursts set on their legal lines; a burst that fits one line at that size is one line; a burst that does not set at it is split into consecutive bursts",
+      "height_run_pass": "concentric formation mark | the desert of Mauritania? | Near Ouadane on the Adrar Plateau, | the landmark served as a visual reference | point for space shuttle crews. | Observers initially considered the circle | an extraterrestrial impact crater. | That impact theory was disproved in 1969 | when suspected shock-metamorphism | coesite was identified as mislabeled barite. | Instead, carbonatite rocks cooled | between 94 and 104 million years | ago as a subsurface intrusion deformed | the sedimentary rock. | Slow erosion | across that uplifted | dome exposed | the concentric formation. | The circular feature remains unmistakable | to anyone watching from orbit.",
+      "redrawn": "a later caption pass changed this cut; the record names the bursts as drawn"
+     },
+     {
+      "at": 1.36,
+      "row_remedy": "recut_short_row",
+      "was": "concentric formation mark | the desert of Mauritania?",
+      "into": "concentric formation | mark the desert | of Mauritania?",
+      "row_faults_left": [
+       0,
+       0,
+       0,
+       0
+      ],
+      "rule": "caption row rule (freeze cycle 7, panel 8 item 2; lander rulings round 2): no row of a burst is one function word (article, preposition, conjunction, auxiliary, relative or interrogative; a row-end comma is not drawn, so it exempts nothing); a row of one short word is avoided where another break or a re-cut sets; with no legal form at the clip's size: the burst alone on legal lines up to two rungs under it, never under its floor, else its window re-cut, else the forced break ranked: a name, figure or unit parted last of all, then a function word alone and a line ending on a function word equal (the evener rows first), then a parted qualifier, then a short word alone"
+     }
+    ],
+    "hook_whole_early": [
+     {
+      "word": "Why",
+      "early_ms": 306
+     },
+     {
+      "word": "does",
+      "early_ms": 587
+     },
+     {
+      "word": "a",
+      "early_ms": 778
+     },
+     {
+      "word": "giant",
+      "early_ms": 867
+     }
+    ],
+    "clip_size": {
+     "px": 66,
+     "ass_px": 117,
+     "ladder": [
+      80,
+      74,
+      66
+     ],
+     "shares": {
+      "80": 0.828,
+      "74": 0.897,
+      "66": 1.0
+     },
+     "majority": 0.9,
+     "set_by": [
+      "Near Ouadane on the Adrar Plateau",
+      "the landmark served as a visual reference",
+      "Observers initially considered the circle",
+      "That impact theory was disproved in 1969",
+      "when suspected shock-metamorphism",
+      "coesite was identified as mislabeled barite",
+      "between 94 and 104 million years",
+      "across that uplifted",
+      "The circular feature remains unmistakable"
+     ],
+     "under": [],
+     "no_legal_form": [],
+     "two_line": [
+      {
+       "text": "Near Ouadane on the Adrar Plateau,",
+       "why": [
+        "run_height"
+       ]
+      },
+      {
+       "text": "the landmark served as a visual reference",
+       "why": [
+        "run_height"
+       ]
+      },
+      {
+       "text": "point for space shuttle crews.",
+       "why": [
+        "cut_parts_a_bond_or_ends_on_a_never_end_word",
+        "phrase_unit"
+       ]
+      },
+      {
+       "text": "Observers initially considered the circle",
+       "why": [
+        "part_not_one_line",
+        "phrase_unit"
+       ]
+      },
+      {
+       "text": "an extraterrestrial impact crater.",
+       "why": [
+        "phrase_unit"
+       ]
+      },
+      {
+       "text": "That impact theory was disproved in 1969",
+       "why": [
+        "run_height"
+       ]
+      },
+      {
+       "text": "when suspected shock-metamorphism",
+       "why": [
+        "one_word_part"
+       ]
+      },
+      {
+       "text": "coesite was identified as mislabeled barite.",
+       "why": [
+        "run_height"
+       ]
+      },
+      {
+       "text": "Instead, carbonatite rocks cooled",
+       "why": [
+        "under_min_on_screen"
+       ]
+      },
+      {
+       "text": "between 94 and 104 million years",
+       "why": [
+        "cut_parts_a_bond_or_ends_on_a_never_end_word"
+       ]
+      },
+      {
+       "text": "ago as a subsurface intrusion deformed",
+       "why": [
+        "cut_parts_a_bond_or_ends_on_a_never_end_word",
+        "phrase_unit"
+       ]
+      },
+      {
+       "text": "the concentric formation.",
+       "why": [
+        "one_word_part"
+       ]
+      },
+      {
+       "text": "The circular feature remains unmistakable",
+       "why": [
+        "phrase_unit"
+       ]
+      },
+      {
+       "text": "to anyone watching from orbit.",
+       "why": [
+        "run_height"
+       ]
+      }
+     ],
+     "rule": "one caption size per clip (lander ruling 2026-11-26): the largest ladder size at which at least nine in ten of its bursts set on their legal lines; a burst that fits one line at that size is one line; a burst that does not set at it is split into consecutive bursts",
+     "forced_rung": [],
+     "row_rung": [],
+     "rows": {
+      "lone_function": [],
+      "lone_short": []
+     },
+     "row_rule": "caption row rule (freeze cycle 7, panel 8 item 2; lander rulings round 2): no row of a burst is one function word (article, preposition, conjunction, auxiliary, relative or interrogative; a row-end comma is not drawn, so it exempts nothing); a row of one short word is avoided where another break or a re-cut sets; with no legal form at the clip's size: the burst alone on legal lines up to two rungs under it, never under its floor, else its window re-cut, else the forced break ranked: a name, figure or unit parted last of all, then a function word alone and a line ending on a function word equal (the evener rows first), then a parted qualifier, then a short word alone"
+    },
+    "accent": {
+     "rule": "caption accent rule (freeze cycle 6, panel 7 TY3; ruling R8-8; freeze cycle 7, panel 8 item 3): EVERY stated quantity is gold by the one ruling-8 scope of every surface (figures.quantity_spans: the number with its span, scale word and unit; a year or any word carrying a digit), and each of the script's key terms at every mention; a quantity's hedge (ABOUT, ALMOST, OVER, NEARLY, UP TO, UNDER, MORE THAN, BETWEEN ...), its dimension word and a range's joiner are never gold; an attribution hedge (POSSIBLY, LIKELY) goes with its term; no other word is gold. A mention is bone only while a graphic is on screen (one gold event at a time) or, on a 16:9 line, where a quantity holds the line and the mention is a key term that is not one (the figure wins the line): each such mention is recorded",
+     "gold": [
+      {
+       "burst": 3,
+       "text": "Mauritania?"
+      }
+     ],
+     "bone": [
+      {
+       "burst": 4,
+       "text": "Ouadane",
+       "why": "a graphic is on screen (one gold event at a time)"
+      },
+      {
+       "burst": 9,
+       "text": "1969",
+       "why": "a graphic is on screen (one gold event at a time)"
+      },
+      {
+       "burst": 13,
+       "text": "94 104 million years",
+       "why": "a graphic is on screen (one gold event at a time)"
+      }
+     ]
+    }
+   },
+   "detail": "2 of 22 caption bursts go by faster than 17 characters a second because the narration is that fast (worst 18.6 cps at 0:20.0, \"when suspected shock-metamorphism\"). The captions keep pace with the voice; a shorter script line there would slow them."
+  },
+  {
+   "name": "graphic_colour_vision",
+   "status": "pass",
+   "graphics": [
+    {
+     "graphic": "graphic_map.jpg",
+     "roles": [
+      "gold",
+      "home_fill",
+      "land"
+     ],
+     "pairs": [
+      {
+       "pair": [
+        "home_fill",
+        "land"
+       ],
+       "de00": {
+        "normal": 45.3,
+        "protanopia": 43.2,
+        "deuteranopia": 46.6,
+        "tritanopia": 44.3
+       },
+       "worst_vision": "protanopia",
+       "pass": true
+      }
+     ],
+     "nontext": [
+      {
+       "mark": "gold",
+       "contrast": {
+        "normal": 10.56,
+        "protanopia": 9.56,
+        "deuteranopia": 11.2,
+        "tritanopia": 10.21
+       },
+       "worst_vision": "protanopia",
+       "meets": true
+      }
+     ],
+     "pass": true
+    },
+    {
+     "graphic": "graphic_numbers.jpg",
+     "roles": [
+      "coral",
+      "gold",
+      "home_fill",
+      "land"
+     ],
+     "pairs": [
+      {
+       "pair": [
+        "gold",
+        "coral"
+       ],
+       "de00": {
+        "normal": 37.1,
+        "protanopia": 25.2,
+        "deuteranopia": 16.9,
+        "tritanopia": 15.8
+       },
+       "worst_vision": "tritanopia",
+       "pass": true
+      }
+     ],
+     "nontext": [
+      {
+       "mark": "gold",
+       "contrast": {
+        "normal": 8.55,
+        "protanopia": 7.49,
+        "deuteranopia": 9.25,
+        "tritanopia": 8.06
+       },
+       "worst_vision": "protanopia",
+       "meets": true
+      },
+      {
+       "mark": "coral",
+       "contrast": {
+        "normal": 1.4,
+        "protanopia": 1.57,
+        "deuteranopia": 1.32,
+        "tritanopia": 1.4
+       },
+       "worst_vision": "deuteranopia",
+       "meets": false
+      }
+     ],
+     "pass": true
+    },
+    {
+     "graphic": "graphic_timeline.jpg",
+     "roles": [
+      "gold",
+      "home_fill",
+      "land"
+     ],
+     "pairs": [],
+     "nontext": [
+      {
+       "mark": "gold",
+       "contrast": {
+        "normal": 10.03,
+        "protanopia": 9.03,
+        "deuteranopia": 10.66,
+        "tritanopia": 9.61
+       },
+       "worst_vision": "protanopia",
+       "meets": true
+      }
+     ],
+     "pass": true
+    }
+   ],
+   "detail": "Every graphic's meaning colours stay apart for colour-blind viewers (3 checked; at least 10 dE00 under protanopia, deuteranopia and tritanopia)."
+  },
+  {
+   "name": "graphic_contrast",
+   "status": "pass",
+   "minor": true,
+   "note": true,
+   "detail": "Marks under the 3:1 contrast WCAG 1.4.11 asks against their ground: graphic_numbers.jpg: the coral series 1.32:1 under deuteranopia. A design criterion for the freeze loop, not a block."
+  },
+  {
+   "name": "audio_dropout",
+   "status": "pass",
+   "detail": "No silence inside the programme (below -60 dBFS for 0.2 s or more).",
+   "intervals": []
+  },
+  {
+   "name": "audio_phone",
+   "status": "pass",
+   "detail": "On a phone speaker (300-8000 Hz) the programme plays 4.9 LU quieter, its worst 3 s (from 0:17.4) 6.6 LU; a note is shown above 10 LU.",
+   "intervals": []
+  },
+  {
+   "name": "audio_measurement",
+   "status": "pass",
+   "detail": "Decoded all 2,189,312 samples per channel (45.6 s): loudness range 1.6 LU, loudest 3 s -13.1 LUFS.",
+   "measurement": {
+    "master_sha256": "d633122a400aff9d5abefba041901d5579e3811a8d64cca25c3429dd55ab7394",
+    "deep_dive": false,
+    "duration": 45.592,
+    "sample_rate": 48000,
+    "channels": 2,
+    "decoded_samples_per_channel": 2189312,
+    "integrated_lufs": -14.1,
+    "true_peak_dbtp": -1.8,
+    "loudness_range_lu": 1.6,
+    "loudness_range_applicable": false,
+    "max_momentary_lufs": -10.7,
+    "max_short_term_lufs": -13.1,
+    "median_short_term_lufs": -14.2,
+    "peak_to_loudness_lu": 12.3,
+    "phone": {
+     "band_hz": [
+      300,
+      8000
+     ],
+     "integrated_lufs": -19.0,
+     "loss_lu": 4.9,
+     "worst_window_loss_lu": 6.6,
+     "worst_window_end_s": 20.4,
+     "windows": 426
+    },
+    "sibilance": {
+     "band_hz": [
+      4000,
+      10000
+     ],
+     "integrated_rel_lu": -12.1,
+     "worst_momentary_rel_lu": -4.5,
+     "worst_at_s": 34.6
+    },
+    "astats": {
+     "peak_dbfs": -1.8549,
+     "rms_dbfs": -16.6722,
+     "rms_peak_dbfs": -11.772,
+     "flat_factor": 0.0,
+     "peak_count": 2.0,
+     "noise_floor_dbfs": -59.8389,
+     "dc_offset": -0.0002,
+     "samples_per_channel": 2189312.0
+    },
+    "silence_intervals": [],
+    "elapsed_s": 1.14,
+    "timeout_s": 348.0,
+    "method": {
+     "version": 2,
+     "AUDIO_QA_EDGE_S": 0.5,
+     "AUDIO_QA_EDGE_SILENCE_S": 1.0,
+     "AUDIO_QA_PHONE_HIGH_HZ": 8000,
+     "AUDIO_QA_PHONE_LOSS_LU": 10.0,
+     "AUDIO_QA_PHONE_LOW_HZ": 300,
+     "AUDIO_QA_SIBILANCE_HIGH_HZ": 10000,
+     "AUDIO_QA_SIBILANCE_LOW_HZ": 4000,
+     "AUDIO_QA_SILENCE_DB": -60,
+     "AUDIO_QA_SILENCE_S": 0.2
+    },
+    "reused_from": "2026-11-30T14:22:52.559531+00:00"
+   }
+  },
+  {
+   "name": "provenance",
+   "status": "pass",
+   "detail": "All recorded files must exist and match their checksums."
+  },
+  {
+   "name": "asset_rights",
+   "status": "pass",
+   "detail": []
+  },
+  {
+   "name": "image_attribution",
+   "status": "pass",
+   "detail": []
+  },
+  {
+   "name": "credit_lines",
+   "status": "pass",
+   "detail": "No link, address, handle or hashtag in the image credits."
+  },
+  {
+   "name": "licence_credits",
+   "status": "pass",
+   "detail": "All 5 required credit(s) are complete and in Reel caption (Instagram and Facebook) and YouTube Short description."
+  },
+  {
+   "name": "voiceover_rights",
+   "status": "needs_review",
+   "detail": {
+    "path": "output/run_richat_structure_sahara_eye_1796046522/voiceover.wav",
+    "sha256": "3b9ae0f27b17b8c119b52b1c0795946e0306c1b32678fcc8e396e003d9ed59e7",
+    "provider": "edge-tts",
+    "tier": "",
+    "commercial_license_recorded": false,
+    "licence_basis": "edge-tts: test runs only, no commercial licence",
+    "script_fingerprint": "a2acf60f99697556039132a4a1313da49c1d2b99948f453971a30496c795ff2c"
+   }
+  },
+  {
+   "name": "ambient_bed_rights",
+   "status": "pass",
+   "detail": {
+    "path": "output/run_richat_structure_sahara_eye_1796046522/ambient_bed.wav",
+    "sha256": "f5b044376f361f53696062a6e2de921d1f6f052f5cac3db78141f7dae6e0c28a",
+    "origin": "library",
+    "sources": [
+     {
+      "file": "mysterious/mystery_ambient_documentaries_mysterious_42c8b27a.mp3",
+      "title": "Mystery Ambient Documentaries Mysterious Places",
+      "creator": "UNIVERSFIELD",
+      "license": "CC BY 4.0",
+      "license_version": "4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "source_url": "https://freesound.org/people/UNIVERSFIELD/sounds/697084",
+      "source": "freesound",
+      "mood": "mysterious",
+      "duration_ms": 67566,
+      "reviewed": true,
+      "uses": 72,
+      "path": "data/music/mysterious/mystery_ambient_documentaries_mysterious_42c8b27a.mp3",
+      "sha256": "3bc97b9126dab944d44011e2b25e4823aa45bc1712f4c44694142b3290a6f6d9",
+      "rights_status": "verified"
+     }
+    ],
+    "sound_effects": [
+     {
+      "name": "sfx_desert_wind.wav",
+      "path": "data/sfx/sfx_desert_wind.wav",
+      "sha256": "f09debbfa5faff6bbfe863ecd38c56dcde31294076ac4dd7f00c15734acb2b4d",
+      "provider": "elevenlabs-sound-effects",
+      "rights_status": "verified"
+     },
+     {
+      "name": "sfx_impact_braam.wav",
+      "path": "data/sfx/sfx_impact_braam.wav",
+      "sha256": "943b3930b265413bee2e527626231b0248b1480d158fddcc57c385097fb5f16a",
+      "provider": "elevenlabs-sound-effects",
+      "rights_status": "verified"
+     },
+     {
+      "name": "sfx_whoosh.wav",
+      "path": "data/sfx/sfx_whoosh.wav",
+      "sha256": "9f32d2e45638a38653e552298d665240b9a3fff5585b0c70d8fb4ed9a66041e8",
+      "provider": "elevenlabs-sound-effects",
+      "rights_status": "verified"
+     }
+    ],
+    "required_attribution": "🎵 Music: “Mystery Ambient Documentaries Mysterious Places” by UNIVERSFIELD | CC BY 4.0 | https://freesound.org/people/UNIVERSFIELD/sounds/697084 | https://creativecommons.org/licenses/by/4.0/ | edited: cut, looped and mixed",
+    "rights_status": "verified"
+   }
+  },
+  {
+   "name": "font_rights",
+   "status": "pass",
+   "detail": [
+    {
+     "file": "Anton-Regular.ttf",
+     "sha256": "a4ba3a92350ebb031da0cb47630ac49eb265082ca1bc0450442f4a83ab947cab",
+     "copyright": "Copyright 2020 The Anton Project Authors (https://github.com/googlefonts/AntonFont.git)",
+     "version": "Version 2.116; ttfautohint (v1.8.3)",
+     "license_description": "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://scripts.sil.org/OFL",
+     "license_url": "https://scripts.sil.org/OFL",
+     "license_file": "licenses/Anton-Regular.ttf.OFL.txt",
+     "license_sha256": "eee1d24ff8f553eb732237c7dd9b945a78313ed49ad6de02872a47277741b44a",
+     "source_url": "https://raw.githubusercontent.com/google/fonts/main/ofl/anton/OFL.txt",
+     "checked_on": "2026-10-24"
+    },
+    {
+     "file": "Montserrat-Variable.ttf",
+     "sha256": "0f7b311b2f3279e4eef9b2f968bcdbab6e28f4daeb1f049f4f278a902bcd82f7",
+     "copyright": "Copyright 2011 The Montserrat Project Authors (https://github.com/JulietaUla/Montserrat)",
+     "version": "Version 9.000",
+     "license_description": "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://openfontlicense.org",
+     "license_url": "https://openfontlicense.org",
+     "license_file": "licenses/Montserrat-Variable.ttf.OFL.txt",
+     "license_sha256": "8b7141c03fa4f8d44e6345d5d4931709290f0f67875e452e95ac1fd3a027802e",
+     "source_url": "https://raw.githubusercontent.com/google/fonts/main/ofl/montserrat/OFL.txt",
+     "checked_on": "2026-10-24"
+    },
+    {
+     "file": "Cinzel-Variable.ttf",
+     "sha256": "f4d83d34d1f6c741193e4acf4b3dff9531e5a67b6aa65228d00a7db72a4e0f34",
+     "copyright": "Copyright 2020 The Cinzel Project Authors (https://github.com/NDISCOVER/Cinzel)",
+     "version": "Version 2.000",
+     "license_description": "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://scripts.sil.org/OFL",
+     "license_url": "https://scripts.sil.org/OFL",
+     "license_file": "licenses/Cinzel-Variable.ttf.OFL.txt",
+     "license_sha256": "f2b3029aba64c378bf0963b62945eee15e564fe4330b934c8f2eb058282b5e83",
+     "source_url": "https://raw.githubusercontent.com/google/fonts/main/ofl/cinzel/OFL.txt",
+     "checked_on": "2026-10-24"
+    },
+    {
+     "file": "IBMPlexMono-SemiBold.ttf",
+     "sha256": "f04d7c488ddf7d1fa99f2574efc3406ea4cbe17bb1af3a1ab960f84d0c96a172",
+     "copyright": "Copyright 2017 IBM Corp. All rights reserved.",
+     "version": "Version 2.005",
+     "license_description": "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: http://scripts.sil.org/OFL",
+     "license_url": "http://scripts.sil.org/OFL",
+     "license_file": "licenses/IBMPlexMono-SemiBold.ttf.OFL.txt",
+     "license_sha256": "91c25c350d3cac39da2736d74f7ba37ef648f5237a4e330a240615bc8d8c4360",
+     "source_url": "https://github.com/IBM/plex/releases/download/%40ibm/plex-mono%402.5.0/ibm-plex-mono.zip",
+     "release": "@ibm/plex-mono 2.5.0 (archive sha256 6d23f01257663d8cc49a0d64c22ced630b79e0e2a0ac08a0da86e9a38bbc481c); TTF copied unmodified; Reserved Font Name \"Plex\"",
+     "checked_on": "2026-10-29"
+    },
+    {
+     "file": "IBMPlexMono-Medium.ttf",
+     "sha256": "98fbd727aae340b236955879dabed4d991aac9e8e90b3b2a67ce4a59221cc97c",
+     "copyright": "Copyright 2017 IBM Corp. All rights reserved.",
+     "version": "Version 2.005",
+     "license_description": "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: http://scripts.sil.org/OFL",
+     "license_url": "http://scripts.sil.org/OFL",
+     "license_file": "licenses/IBMPlexMono-Medium.ttf.OFL.txt",
+     "license_sha256": "91c25c350d3cac39da2736d74f7ba37ef648f5237a4e330a240615bc8d8c4360",
+     "source_url": "https://github.com/IBM/plex/releases/download/%40ibm/plex-mono%402.5.0/ibm-plex-mono.zip",
+     "release": "@ibm/plex-mono 2.5.0 (archive sha256 6d23f01257663d8cc49a0d64c22ced630b79e0e2a0ac08a0da86e9a38bbc481c); TTF copied unmodified; Reserved Font Name \"Plex\"",
+     "checked_on": "2026-10-29"
+    },
+    {
+     "file": "NotoSans-LGC.ttf",
+     "sha256": "8483037343310d0d83188f02cb8d6bea0e25a509a9a0624ff81eaf4d2fe4d057",
+     "copyright": "Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)",
+     "version": "Version 2.015",
+     "license_description": "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://openfontlicense.org",
+     "license_url": "https://openfontlicense.org",
+     "license_file": "licenses/NotoSans-LGC.ttf.OFL.txt",
+     "license_sha256": "cee9892f9f0cc8fe882c9e9537ee6a89621d86ee7ceaf70b02e2b2b1c25c061a",
+     "source_url": "https://raw.githubusercontent.com/google/fonts/8b0a1d0f5983c89bc2b93f1b5fb55f9e252744b5/ofl/notosans/NotoSans%5Bwdth,wght%5D.ttf",
+     "release": "google/fonts 8b0a1d0f5983c89bc2b93f1b5fb55f9e252744b5 (upstream sha256 bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d); subset with fontTools 4.67.0 to U+0020-007E,U+00A0-024F,U+0250-02FF,U+0300-036F,U+0370-03FF,U+0400-052F,U+1C80-1C8F,U+1E00-1FFF,U+2000-206F,U+2070-20CF,U+2100-218F,U+2190-2199,U+2212,U+2C60-2C7F,U+A720-A7FF,U+FB00-FB06; hinting removed; axes limited to {'wght': [400, 900]}; no Reserved Font Name",
+     "role": "fallback face (QF-94)",
+     "checked_on": "2026-11-10"
+    },
+    {
+     "file": "NotoSerif-LGC.ttf",
+     "sha256": "a730388d7c9e9975ddeffbb5efa56064763cc2aa58d8a997739b831dbc4e7779",
+     "copyright": "Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)",
+     "version": "Version 2.015",
+     "license_description": "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://openfontlicense.org",
+     "license_url": "https://openfontlicense.org",
+     "license_file": "licenses/NotoSerif-LGC.ttf.OFL.txt",
+     "license_sha256": "cee9892f9f0cc8fe882c9e9537ee6a89621d86ee7ceaf70b02e2b2b1c25c061a",
+     "source_url": "https://raw.githubusercontent.com/google/fonts/8b0a1d0f5983c89bc2b93f1b5fb55f9e252744b5/ofl/notoserif/NotoSerif%5Bwdth,wght%5D.ttf",
+     "release": "google/fonts 8b0a1d0f5983c89bc2b93f1b5fb55f9e252744b5 (upstream sha256 4d8e6761424656867019081a1a01336f3cb086982682698714054fc33f782713); subset with fontTools 4.67.0 to U+0020-007E,U+00A0-024F,U+0250-02FF,U+0300-036F,U+0370-03FF,U+0400-052F,U+1C80-1C8F,U+1E00-1FFF,U+2000-206F,U+2070-20CF,U+2100-218F,U+2190-2199,U+2212,U+2C60-2C7F,U+A720-A7FF,U+FB00-FB06; hinting removed; axes limited to {'wght': [400, 900], 'wdth': 100}; no Reserved Font Name",
+     "role": "fallback face (QF-94)",
+     "checked_on": "2026-11-10"
+    },
+    {
+     "file": "RRCaption.ttf",
+     "sha256": "eea2f4445fca70ba6e95f5682dcfae5e87c7869ded7f41b1095277083871a41d",
+     "copyright": "Copyright 2020 The Anton Project Authors (https://github.com/googlefonts/AntonFont.git)",
+     "version": "Version 2.116; ttfautohint (v1.8.3)",
+     "license_description": "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://scripts.sil.org/OFL",
+     "license_url": "https://scripts.sil.org/OFL",
+     "license_file": "OFL.txt",
+     "license_sha256": "eee1d24ff8f553eb732237c7dd9b945a78313ed49ad6de02872a47277741b44a",
+     "source_url": "https://raw.githubusercontent.com/google/fonts/main/ofl/anton/OFL.txt",
+     "checked_on": "2026-10-24",
+     "derived_from": "fonts/Anton-Regular.ttf",
+     "source_sha256": "a4ba3a92350ebb031da0cb47630ac49eb265082ca1bc0450442f4a83ab947cab",
+     "operation": "smcp",
+     "builder_sha256": "c1be958cf1270a46046fa7aa68fbf341c625fdc276d720580e26ebc3a1a7ba55",
+     "fonttools": "4.67.0",
+     "harfbuzz": "0.57.0",
+     "derivation": "real small-cap glyphs as default lowercase forms"
+    }
+   ]
+  },
+  {
+   "name": "composition_inputs",
+   "status": "pass",
+   "detail": "The checked master must use these exact recorded sources."
+  },
+  {
+   "name": "visual_checks",
+   "status": "pass",
+   "detail": "Visual audit of this master found no issues."
+  },
+  {
+   "name": "caption_fades",
+   "status": "pass",
+   "minor": true,
+   "note": true,
+   "summary": {
+    "dips": {
+     "count": 1,
+     "lowest": 1.81,
+     "lowest_at": 44.267,
+     "longest_frames": 1
+    }
+   },
+   "detail": "1 caption moment(s) read under the bar only while a word fades in or a burst fades out, for no longer than the fade (2 frames): the lowest 1.81:1 at 44.27s, the longest 1 frame. Every burst fully shown reads at 8.09:1 or better. Every frame's reading is in audit/caption_contrast/caption_frames.json."
+  },
+  {
+   "name": "thumbnail_cover_path",
+   "status": "pass",
+   "detail": "output/run_richat_structure_sahara_eye_1796046522/thumbnail_cover.jpg"
+  },
+  {
+   "name": "thumbnail_grid_path",
+   "status": "pass",
+   "detail": "output/run_richat_structure_sahara_eye_1796046522/thumbnail_profile_grid.jpg"
+  },
+  {
+   "name": "story_credits",
+   "status": "pass",
+   "detail": "Every Story frame credits its photo as its licence asks."
+  },
+  {
+   "name": "drawn_figures",
+   "status": "pass",
+   "detail": "Every drawn number is a signed value with its unit and hedge: 13 figure element(s) on 21 surface(s); 2 derived (rulers, scale bars, conversions' references, numerals) judged by their own critics. Drawn without a part (recorded, shown on the card): map graphic_map.mp4 (the scale bar; rule scale bar is furniture: never on data (lane A cycle 3 ruling))."
+  },
+  {
+   "name": "signed_figures_agree",
+   "status": "pass",
+   "detail": "No two signed values state one quantity two ways."
+  }
+ ]
+}

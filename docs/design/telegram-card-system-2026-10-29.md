@@ -423,7 +423,7 @@ sent by the bot to private… chats if the owner of the bot has a Telegram Premi
 | `primary` (blue) | The main move when it is not final | Make it now, Edit text, Redo with a note, Try again, Resend for review, Open Needs you | ≤ 2 |
 | `link` | Navigation and escape | ‹ Back, 🏠 Studio, the "keep it" side of a confirmation | any |
 | default | Choose or browse | Section grid, pickers, number buttons, pager, copy | any |
-| `disabled` | State: "not now, and why" | "Making Nazca…", "Blocked by a check", "Installing rc71…" | ≤ 1 |
+| `disabled` | State: "not now, and why" | "Making Nazca…", "Installing rc71…" | ≤ 1 |
 
 Rules:
 - A success and a danger button are never in the same row. A danger button never sits directly under a success
@@ -552,8 +552,10 @@ squeezed.
 ### 6.4 Disabled
 
 A disabled button shows an action that exists but cannot run now, and **the label says why**: "Making Nazca…",
-"Blocked by a check", "Installing rc71…", "Posting…". A disabled button is never decoration and never a heading.
-It is at most one per card. The pager counter (`2 / 5`) is the one standing exception.
+"Installing rc71…", "Posting…". A disabled button is never decoration and never a heading.
+It is at most one per card. The pager counter (`2 / 5`) is the one standing exception. A blocked review is not one:
+its "⛔ Why it's blocked" is enabled and opens the blocking checks (rc-blockline, U-17: a disabled "Blocked by a
+check" told the operator nothing they could act on).
 
 ### 6.5 Confirmations
 
@@ -850,13 +852,14 @@ F    🧪 Dry run · rc70 · made ⟨r: 2 hours ago⟩
 
 **Blocked by the release gate**
 ```
-P    ⛔ **Can't be approved yet** · 1 check failed
+P    ⛔ **Can't be approved yet** · blocked by: Music rights
 …T  Checks │ ⛔ Rights failed
 D▾   ⛔ Why it can't be approved                            (open, first Details)
        P  ==The music's licence record is missing its proof file.==
        P  Fix the record and the card checks itself again, or redo it with a note.
 …
-BTN  [Blocked by a check](✕)                                (in place of Approve)
+BTN  [⛔ Why it's blocked](·)                               (in place of Approve: opens the blocking checks,
+                                                             then what can be done; rc-blockline)
 BTN  [Edit text](P)                [Redo with a note](P)
 BTN  [🎨 Covers](·)                [Reject](D)
 ```

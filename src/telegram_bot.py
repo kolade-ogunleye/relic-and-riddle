@@ -66,6 +66,9 @@ _PANEL = ContextVar("telegram_navigation_panel", default=None)
 # A notifications item's action being run (UI-01): its callback's answers are collected here and its outcome
 # recorded, so the item closes only when the action was done and the tap gets one toast saying what happened.
 _ITEM_ACTION = ContextVar("notifications_item_action", default=None)
+# An automatic dashboard redraw (show_dashboard's expect: D-13, QF-115) is being drawn: a failed edit gives up until the
+# next change; it never posts a fresh dashboard or the layout again (only an operator's action does).
+_AUTOMATIC = ContextVar("automatic_dashboard_redraw", default=False)
 # Toasts that only say a tap arrived: an item action's own toast says what was done instead.
 # Item actions whose handler closes the item itself when it is done (the review panel's Undo approval).
 CLOSE_THEIR_ITEM = {"rvua"}
@@ -1806,15 +1809,19 @@ class TelegramApprovalBot:
         return dashboard_text_and_buttons(self.db, getattr(self, "next_run_func", lambda: None)(),
                                           assets_dir=ASSETS_DIR)
 
-    REVIEWS_REDRAW_SECONDS = 30.0   # D-13: the same redraw is not asked again sooner (a failed edit never storms)
+    # D-13: a redraw show_dashboard refused (the panel moved on before the draw: its expect) is not asked again sooner.
+    # A draw that reached Telegram and failed is not asked again until the panel or the count changes.
+    REVIEWS_REDRAW_SECONDS = 30.0
 
     def draw_reviews_dashboard(self, now: float | None = None) -> bool:
         """D-13: the home dashboard drawn again when the reviews waiting (control.reviews_waiting, the one count of
         D-03) differ from its 🎬 Reviews (N): a review delivered, decided or timed out in any process redraws it (it
         said "Reviews (1)" with two waiting). Only while the panel shows the home dashboard, at the revision read
         (show_dashboard's expect): a screen the operator opened is left alone, and counts when home is next drawn.
-        The renderer's tick runs it, holding no lock; a note leading the dashboard (⏸ Paused…) is kept."""
-        from .control import DASHBOARD_HEADING, reviews_waiting
+        The renderer's tick runs it every few seconds (telegram_layout.REVIEWS_SECONDS), holding no lock; a note
+        leading the dashboard (⏸ Paused…) is kept. Automatic: a failed edit is given up until the panel or the count
+        changes, never answered with a fresh dashboard or a re-post (_AUTOMATIC)."""
+        from .control import DASHBOARD_HEADING, reviews_waiting_count
         stored = self.db.get_setting("telegram_dashboard_id")
         if not (stored and stored.isdigit()):
             return False
@@ -1827,12 +1834,13 @@ class TelegramApprovalBot:
         shown = _reviews_shown(content[1])
         if shown is None:
             return False
-        pending, timed_out = reviews_waiting(self.db)
-        waiting = len(pending) + len(timed_out)
+        waiting = reviews_waiting_count(self.db)
         if waiting == shown:
             return False
         now = time.time() if now is None else now
         asked = (panel, revision, shown, waiting)
+        if asked == getattr(self, "_reviews_given_up", None):
+            return False   # its edit failed: nothing changed since
         last = getattr(self, "_reviews_redrawn", None)
         if last and last[0] == asked and now - last[1] < self.REVIEWS_REDRAW_SECONDS:
             return False
@@ -1841,7 +1849,14 @@ class TelegramApprovalBot:
         lead = content[0].find(DASHBOARD_HEADING)
         if lead > 0:
             text = content[0][:lead] + text
-        return bool(self.show_dashboard(text, buttons, expect=(panel, revision, content[0])))
+        drawn = bool(self.show_dashboard(text, buttons, expect=(panel, revision, content[0])))
+        if not drawn:
+            with self._panel_lock:
+                after = self._panel_revisions.get(panel, 0)
+                kept = ((getattr(self, "_content", {}) or {}).get(panel) or (None, None))[1]
+            if after != revision:   # it reached the edit (the revision is raised first), and the edit failed
+                self._reviews_given_up = (panel, after, _reviews_shown(kept), waiting)
+        return drawn
 
     def _mark_counting(self, message_id, text) -> None:
         """QF-115: the panel's revision when a dashboard that says it is counting the photo sets is drawn in it;
@@ -1904,9 +1919,16 @@ class TelegramApprovalBot:
                         or ((getattr(self, "_content", {}) or {}).get(current) or (None,))[0] != expect[2]):
                     return None   # QF-115: a screen was opened in the panel meanwhile; it is left alone
                 self._panel_revisions[current] = self._panel_revisions.get(current, 0) + 1
-            if self.show_navigation_panel(current, text, buttons):
+            token = _AUTOMATIC.set(expect is not None)
+            try:
+                drawn = self.show_navigation_panel(current, text, buttons)
+            finally:
+                _AUTOMATIC.reset(token)
+            if drawn:
                 self.db.set_setting("telegram_dashboard_id", str(self._current_panel(current)))
                 return self._current_panel(current)
+            if expect is not None:
+                return None   # an automatic redraw whose edit failed: given up until the next change (_AUTOMATIC)
         if clean and self.is_configured() and not self.layout.renders_here():
             # UI-01f: a process that is not the renderer never sends a dashboard (design §5.4): it asks the renderer.
             self._ask_renderer_for_dashboard(text, buttons)
@@ -2005,6 +2027,8 @@ class TelegramApprovalBot:
             # process): it is replaced by a text message below, as a known media panel is.
         else:
             gone = False
+        if _AUTOMATIC.get():
+            return edited   # an automatic redraw never posts the dashboard again: the next screen opened does (QF-206)
         if clean_chat() and (media or gone) and self.is_configured():
             stored = self.db.get_setting("telegram_dashboard_id")
             if stored == str(current) and not self.layout.renders_here():

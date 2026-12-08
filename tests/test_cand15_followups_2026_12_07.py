@@ -232,10 +232,10 @@ def test_d12_the_provenance_reason_says_the_ledgers_issue_in_plain_words(run):
     assert _json.loads(ledger.read_text(encoding="utf-8"))["status"] == "failed"
     said, unused = provenance_problems(ledger)["problems"]
     assert said == (f"the faster version of a graphic ({faster.name}) was not drawn the same way as the graphic it "
-                    "replaces (graphic_map.mp4), so it can't use that graphic's photo rights. Re-render the video.")
-    assert unused == "the planned picture graphic_map.mp4 is not in the video. Re-render the video."
+                    "replaces (graphic_map.mp4), so it can't use that graphic's photo rights.")
+    assert unused == "the planned picture graphic_map.mp4 is not in the video. Re-render the video."   # said once
     report = {"status": "fail", "dry_run": False, "checks": [{"name": "provenance", "status": "fail",
-                                                               "detail": [said]}]}
+                                                               "detail": [said, unused]}]}
     [line] = release.plain_block_reasons(report, surface=REVIEW)
     assert line.startswith("Source files: the faster version of a graphic (")
     assert line.endswith("A new render is needed: Regenerate makes one.")          # the review's own button
@@ -251,9 +251,9 @@ def test_d12_an_unrecorded_file_and_more_issues_are_said_and_counted(tmp_path):
     ledger = tmp_path / "provenance.json"
     ledger.write_text(_json.dumps({"status": "failed", "issues": issues}), encoding="utf-8")
     assert provenance_problems(ledger)["problems"] == [
-        "the video uses graphic_timeline.x2.00.mp4, which has no record of where it came from. Re-render the video.",
-        "the planned picture graphic_map.mp4 is not in the video. Re-render the video.",
-        "Unreadable credits: c.json: bad",
+        "the video uses graphic_timeline.x2.00.mp4, which has no record of where it came from.",
+        "the planned picture graphic_map.mp4 is not in the video.",
+        "Unreadable credits: c.json: bad. Re-render the video.",   # the advice once, after the last issue shown
         "and 1 more open issue(s) in its source record"]
     ledger.write_text(_json.dumps({"status": "failed", "issues": []}), encoding="utf-8")
     assert provenance_problems(ledger)["problems"] == ["its source record is incomplete (written with open issues)"]
@@ -308,3 +308,266 @@ def test_d13_control_a_screen_the_operator_opened_is_left_alone(db, tmp_path, mo
     a_pending_review(db, tmp_path, "run_new", expires=1_900_000_000.0)
     bot.layout.tick(force=True)
     assert fake.messages[bot._current_panel(dash)]["text"] == shown        # not drawn over
+
+
+# ------------------------------------------------------------------------------------------------ cand15 review
+# The integration review's findings (REVIEW-CAND15): D-13's cost and guards (1-3), the source record's lines (4, 5).
+def _home_with_one_review(db, tmp_path, monkeypatch):
+    """A clean chat showing home with one review waiting ("🎬 Reviews (1)"), as test_d13 draws it."""
+    from test_rc_uifix_2026_12_07 import Inline
+    from test_ui01b_dashboard_in_place import a_pending_review
+    from test_ui01e_review_panel import make_bot
+    bot, fake = make_bot(db, monkeypatch)
+    monkeypatch.setattr(bot, "_background", lambda: Inline())
+    a_pending_review(db, tmp_path, "run_one", expires=1_900_000_000.0)
+    dash = bot.show_dashboard()
+    bot.layout.tick(force=True)
+    assert _reviews_button(fake, bot, dash) == ["🎬 Reviews (1)"]
+    return bot, fake, dash, a_pending_review
+
+
+def _statements(monkeypatch):
+    """Every SQL statement the database runs from now on (sqlite3.connect wrapped with a trace callback)."""
+    import sqlite3
+
+    from src import db as db_module
+    seen: list[str] = []
+    real = sqlite3.connect
+
+    def connect(*args, **kwargs):
+        conn = real(*args, **kwargs)
+        conn.set_trace_callback(seen.append)
+        return conn
+    monkeypatch.setattr(db_module.sqlite3, "connect", connect)
+    return seen
+
+
+def test_review1_the_count_is_the_lists_count_in_every_state_and_reads_no_script(db, tmp_path, monkeypatch):
+    """Finding 1: control.reviews_waiting_count is len(pending) + len(timed_out) of reviews_waiting (D-03's one
+    count) for a pending, a stale, a recent and an old timed-out and a decided review; one connection, no script."""
+    from test_ui01b_dashboard_in_place import a_pending_review
+
+    from src import control
+
+    def both():
+        pending, timed_out = control.reviews_waiting(db)
+        return len(pending) + len(timed_out)
+    assert control.reviews_waiting_count(db) == both() == 0
+    for run_id in ("r_pending", "r_stale", "r_timeout", "r_old", "r_decided"):
+        a_pending_review(db, tmp_path, run_id)
+    db.mark_review_stale("r_stale")
+    db.update_approval_decision("r_timeout", "timeout")
+    db.update_run("r_timeout", "timeout")
+    db.update_approval_decision("r_old", "timeout")
+    db.update_run("r_old", "timeout")
+    with db._conn() as conn:   # timed out before TIMEOUT_HOLD_DAYS: no longer waiting
+        conn.execute("UPDATE runs SET updated_at = '2000-01-01T00:00:00+00:00' WHERE run_id = 'r_old'")
+    db.update_approval_decision("r_decided", "rejected")
+    db.update_run("r_decided", "rejected")
+    seen = _statements(monkeypatch)
+    assert control.reviews_waiting_count(db) == 3
+    counted = [s for s in seen if s.lstrip().upper().startswith("SELECT")]
+    assert len(counted) == 1 and "script_payload" not in counted[0], seen
+    assert both() == 3
+
+
+def test_review1_home_is_checked_every_few_seconds_not_every_tick(db, tmp_path, monkeypatch):
+    """Finding 1: the renderer's 1-second ticks ask D-13 every REVIEWS_SECONDS, and a review that arrives is counted
+    on home within that time."""
+    from src import telegram_layout
+    bot, fake, dash, a_pending_review = _home_with_one_review(db, tmp_path, monkeypatch)
+    asked = []
+    real = bot.draw_reviews_dashboard
+    monkeypatch.setattr(bot, "draw_reviews_dashboard", lambda now=None: asked.append(now) or real(now))
+    a_pending_review(db, tmp_path, "run_two", expires=1_900_000_000.0)
+    t0 = bot.layout._reviews_checked
+    for second in range(1, 11):
+        bot.layout.draw_reviews(t0 + second)
+    assert telegram_layout.REVIEWS_SECONDS <= 3.0
+    assert asked == [t0 + 3, t0 + 6, t0 + 9]
+    assert _reviews_button(fake, bot, dash) == ["🎬 Reviews (2)"]
+
+
+def test_review2_inline_kick_never_draws_reviews_but_a_plain_tick_does(db, tmp_path, monkeypatch):
+    """Finding 2 (5d38ace6): a sender's inline kick (no renderer thread) never draws the Reviews redraw in its own
+    thread; the renderer's next tick does."""
+    bot, fake, dash, a_pending_review = _home_with_one_review(db, tmp_path, monkeypatch)
+    calls = []
+    real = bot.draw_reviews_dashboard
+    monkeypatch.setattr(bot, "draw_reviews_dashboard", lambda now=None: calls.append(now) or real(now))
+    a_pending_review(db, tmp_path, "run_two", expires=1_900_000_000.0)
+    bot.layout._last_edit = 0.0
+    bot.layout.kick()            # a sender's inline tick
+    assert calls == []
+    assert getattr(bot.layout._inline, "sender", None) is False
+    bot.layout.tick(force=True)  # the renderer's tick
+    assert len(calls) == 1
+    assert _reviews_button(fake, bot, dash) == ["🎬 Reviews (2)"]
+
+
+def test_review2_a_refused_redraw_is_not_asked_again_within_30_seconds(db, tmp_path, monkeypatch):
+    """Finding 2 (storm guard): a redraw show_dashboard refuses (its expect: the panel moved on) is asked once per
+    REVIEWS_REDRAW_SECONDS, not on every check."""
+    import time
+    bot, fake, dash, a_pending_review = _home_with_one_review(db, tmp_path, monkeypatch)
+    asked = []
+    monkeypatch.setattr(bot, "show_dashboard", lambda *a, **k: asked.append(k.get("expect")) or None)
+    a_pending_review(db, tmp_path, "run_two", expires=1_900_000_000.0)
+    t = time.time()
+    for i in range(5):
+        bot.draw_reviews_dashboard(t + i)
+    assert len(asked) == 1
+    bot.draw_reviews_dashboard(t + bot.REVIEWS_REDRAW_SECONDS + 1)
+    assert len(asked) == 2
+
+
+class _Flaky:
+    """Telegram answering every editMessageText with a passing error (a 502) while `failing`."""
+
+    def __init__(self, fake):
+        self.fake, self.failing = fake, True
+
+    def __call__(self, method, timeout=30, **kw):
+        if self.failing and method == "editMessageText":
+            self.fake.calls.append((method, dict(kw.get("data") or {})))
+            raise RuntimeError("Telegram editMessageText failed: HTTP 502 Bad Gateway")
+        return self.fake(method, timeout=timeout, **kw)
+
+
+def test_review3_a_failed_automatic_edit_posts_nothing_and_waits_for_the_next_change(db, tmp_path, monkeypatch):
+    """Finding 3: D-13's edit fails with a passing Telegram error. No fresh dashboard, no re-post of the layout, no
+    retry while nothing changes; the next change (a review leaves) draws it again."""
+    import time
+    bot, fake, dash, a_pending_review = _home_with_one_review(db, tmp_path, monkeypatch)
+    flaky = _Flaky(fake)
+    monkeypatch.setattr(bot, "_api", flaky)
+    rebuilds = []
+    monkeypatch.setattr(bot.layout, "rebuild", lambda *a, **k: rebuilds.append(a))
+    a_pending_review(db, tmp_path, "run_two", expires=1_900_000_000.0)
+    fake.calls.clear()
+    t = time.time()
+    for i in range(0, 120, 3):
+        bot.draw_reviews_dashboard(t + i)
+        bot._repost_if_asked()
+    edits = [c for c in fake.calls if c[0] == "editMessageText"]
+    assert len(edits) == 1                                                 # tried once, then given up
+    assert not [c for c in fake.calls if c[0].startswith("send")]          # no fresh dashboard
+    assert rebuilds == [] and getattr(bot, "_repost_from", None) is None   # no re-post of the layout
+    assert db.get_setting("telegram_dashboard_id") == str(dash)
+    flaky.failing = False
+    a_pending_review(db, tmp_path, "run_three", expires=1_900_000_000.0)  # the next change
+    bot.draw_reviews_dashboard(t + 200)
+    assert _reviews_button(fake, bot, dash) == ["🎬 Reviews (3)"]
+
+
+def test_review3_a_failed_edit_that_recorded_nothing_is_not_tried_on_every_check(db, tmp_path, monkeypatch):
+    """Finding 3: an edit that fails without recording the content it was asked for (the panel's count still the old
+    one) is given up until something changes, not tried again on every check (the probe's failed-edit storm)."""
+    import time
+    bot, fake, dash, a_pending_review = _home_with_one_review(db, tmp_path, monkeypatch)
+    edits = []
+    monkeypatch.setattr(bot, "edit_message_text", lambda *a, **k: edits.append(a) and False)
+    a_pending_review(db, tmp_path, "run_two", expires=1_900_000_000.0)
+    fake.calls.clear()
+    t = time.time()
+    for i in range(0, 120, 3):
+        bot.draw_reviews_dashboard(t + i)
+        bot._repost_if_asked()
+    assert len(edits) == 1
+    assert not [c for c in fake.calls if c[0].startswith("send")]
+    a_pending_review(db, tmp_path, "run_three", expires=1_900_000_000.0)  # the next change: tried again
+    bot.draw_reviews_dashboard(t + 200)
+    assert len(edits) == 2
+
+
+def test_review3_a_dashboard_gone_is_not_posted_again_by_an_automatic_redraw(db, tmp_path, monkeypatch):
+    """Finding 3: the dashboard's message was deleted; D-13's edit finds it gone. The automatic redraw posts nothing
+    (the operator's next screen replaces it, QF-206: the control below)."""
+    import time
+    bot, fake, dash, a_pending_review = _home_with_one_review(db, tmp_path, monkeypatch)
+    rebuilds = []
+    monkeypatch.setattr(bot.layout, "rebuild", lambda *a, **k: rebuilds.append(a))
+    fake.messages.pop(bot._current_panel(dash))
+    a_pending_review(db, tmp_path, "run_two", expires=1_900_000_000.0)
+    fake.calls.clear()
+    assert bot.draw_reviews_dashboard(time.time()) is False
+    bot._repost_if_asked()
+    assert not [c for c in fake.calls if c[0].startswith("send")]
+    assert rebuilds == [] and getattr(bot, "_repost_from", None) is None
+
+
+def test_review3_control_an_operator_dashboard_still_replaces_a_gone_panel(db, tmp_path, monkeypatch):
+    """The operator's own dashboard draw keeps QF-206's repair: a gone panel is posted again in order."""
+    bot, fake, dash, _ = _home_with_one_review(db, tmp_path, monkeypatch)
+    rebuilds = []
+    monkeypatch.setattr(bot.layout, "rebuild", lambda *a, **k: rebuilds.append(a))
+    fake.messages.pop(bot._current_panel(dash))
+    bot.show_dashboard()
+    assert rebuilds == [("dashboard",)]
+
+
+def test_review4_a_lineage_error_names_the_file_never_its_path():
+    """Finding 4: lineage.derived_original's two errors carry whole paths; the card names the file only, and any
+    other issue has its absolute paths cut to file names (Windows, UNC and POSIX)."""
+    from src.credits import plain_ledger_issue
+    win = "C:\\Users\\Some One\\output\\run_x\\graphics\\retimed\\graphic_map.x2.00.mp4"
+    posix = "/home/someone/output/run_x/graphics/graphic_map.mp4"
+    for path in (win, posix):
+        said = plain_ledger_issue(f"Stale derivation record: {path}")
+        assert said.startswith(f"the record of how {path.replace(chr(92), '/').rsplit('/', 1)[1]} was made")
+        assert "output" not in said and "Some One" not in said and "someone" not in said
+        said = plain_ledger_issue(f"Changed or missing original of graphic_map.x2.00.mp4: {path}")
+        assert said.startswith("the original that graphic_map.x2.00.mp4 was drawn from (graphic_map")
+        assert "output" not in said and "Some One" not in said and "someone" not in said
+    assert plain_ledger_issue(f"Unreadable credits: {win}: bad JSON") == (
+        "Unreadable credits: graphic_map.x2.00.mp4: bad JSON")
+    assert plain_ledger_issue(f"Unreadable credits: {posix}: bad JSON") == (
+        "Unreadable credits: graphic_map.mp4: bad JSON")
+    assert plain_ledger_issue("Unreadable c.json at \\\\host\\share\\run\\c.json, and/or 1/2 more") == (
+        "Unreadable c.json at c.json, and/or 1/2 more")
+
+
+def test_review4_a_stale_derivation_record_on_the_card_shows_no_path(run):
+    """Finding 4, real files: the faster draw changed after its derivation record was written. The ledger's issue
+    names its whole path; the release gate's line names the file only."""
+    import json as _json
+
+    from src.video_qa import provenance_problems
+    faster = run["rendered"][1]
+    with open(faster, "ab") as stream:
+        stream.write(b"\0")
+    ledger = run["ledger"]()
+    issues = _json.loads(ledger.read_text(encoding="utf-8"))["issues"]
+    assert any(i.startswith("Stale derivation record: ") and str(run["dir"].parent) in i for i in issues), issues
+    said = provenance_problems(ledger)["problems"]
+    assert any(f"the record of how {faster.name} was made" in line for line in said), said
+    assert not any(str(run["dir"].parent) in line or "\\" in line for line in said), said
+
+
+def test_review5_the_advice_is_said_once_and_the_rest_is_counted_right(tmp_path):
+    """Finding 5: three or more issues say "A new render is needed" once, after the last issue shown, and the Blocked
+    line's "(and N more)" is the real number of issues left out."""
+    import json as _json
+
+    from src import release
+    from src.hold_advice import REVIEW
+    from src.video_qa import provenance_problems
+    issues = [f"Planned picture graphic_{n}.mp4 is not in the master" for n in range(5)]
+    ledger = tmp_path / "provenance.json"
+    ledger.write_text(_json.dumps({"status": "failed", "issues": issues}), encoding="utf-8")
+    problems = provenance_problems(ledger)["problems"]
+    assert problems == ["the planned picture graphic_0.mp4 is not in the video.",
+                        "the planned picture graphic_1.mp4 is not in the video.",
+                        "the planned picture graphic_2.mp4 is not in the video. Re-render the video.",
+                        "and 2 more open issue(s) in its source record"]
+    report = {"status": "fail", "dry_run": False, "checks": [{"name": "provenance", "status": "fail",
+                                                               "detail": problems}]}
+    [line] = release.plain_block_reasons(report, surface=REVIEW)
+    assert line.count("A new render is needed") == 1
+    assert line.endswith("A new render is needed: Regenerate makes one. (and 2 more)"), line
+    ledger.write_text(_json.dumps({"status": "failed", "issues": issues[:3]}), encoding="utf-8")
+    report["checks"][0]["detail"] = provenance_problems(ledger)["problems"]
+    [line] = release.plain_block_reasons(report, surface=REVIEW)
+    assert line.count("A new render is needed") == 1 and "more)" not in line, line
+    report["checks"][0]["detail"] = ["a", "b", "c", "d", "e"]          # a list without its own count: as before
+    assert release.plain_block_reasons(report)[0] == "Source files: a; b; c (and 2 more)"

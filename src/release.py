@@ -852,6 +852,9 @@ def plain_check(name) -> str:
     return PLAIN_CHECKS.get(name, str(name or "check").replace("_", " ").capitalize())
 
 
+_MORE_LINE = re.compile(r"and (\d+) more\b")   # a list's own count of what it left out
+
+
 def plain_block_reasons(report, limit: int = 4, surface: str = "") -> list:
     """The release report's blocking checks in plain words, one line each ("Source files: its narration
     (voiceover.mp3) is missing"), at most `limit` (the rest counted); `surface` as check_problems."""
@@ -859,7 +862,13 @@ def plain_block_reasons(report, limit: int = 4, surface: str = "") -> list:
     for c in blocking_checks(report):
         what = plain_check(c.get("name"))
         found = check_problems(c, surface=surface)
-        lines.append(f"{what}: " + "; ".join(found[:3]) + (f" (and {len(found) - 3} more)" if len(found) > 3 else ""))
+        # A check that counts its own rest ("and 2 more open issue(s)…", the source record's) adds it to the count
+        # of the lines not shown: "(and N more)" is the real number of findings left out (cand15 #5)
+        counted = _MORE_LINE.match(found[-1]) if len(found) > 1 else None
+        if counted:
+            found = found[:-1]
+        hidden = max(0, len(found) - 3) + (int(counted.group(1)) if counted else 0)
+        lines.append(f"{what}: " + "; ".join(found[:3]) + (f" (and {hidden} more)" if hidden else ""))
     if len(lines) > limit:
         lines = lines[:limit] + [f"and {len(lines) - limit} more check(s)"]
     return lines

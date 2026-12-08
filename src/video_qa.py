@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageChops, ImageStat
 
-from . import free_llm
+from . import free_llm, hold_advice
 from .credits import sha256_file
 from .config import TARGET_LUFS, TARGET_TRUE_PEAK, VIDEO_WIDTH, VIDEO_HEIGHT
 from .graphics import LayoutConstraintSolver
@@ -654,9 +654,14 @@ def provenance_problems(provenance_path: Path) -> dict[str, Any]:
         data = json.loads(ledger.read_text(encoding="utf-8"))
         if data.get("status") != "recorded" or data.get("issues"):
             # D-12: the record's own first issues, in plain words (the card named neither the file nor the cause)
-            from .credits import plain_ledger_issue
+            # The advice (a new render) is said once, after the last issue shown, never on each line (cand15 #5).
+            from .credits import ledger_advice, plain_ledger_issue
             issues = [str(i) for i in (data.get("issues") or []) if str(i).strip()]
-            out["problems"] += [plain_ledger_issue(i) for i in issues[:3]] + (
+            shown = [plain_ledger_issue(i, advice=False) for i in issues[:3]]
+            if shown and ledger_advice(issues):
+                last = shown[-1].rstrip()
+                shown[-1] = last + ("" if last.endswith((".", "!", "?")) else ".") + " " + hold_advice.RERENDER
+            out["problems"] += shown + (
                 [f"and {len(issues) - 3} more open issue(s) in its source record"] if len(issues) > 3 else [])
             if not issues:
                 out["problems"].append("its source record is incomplete (written with open issues)")

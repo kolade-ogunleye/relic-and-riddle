@@ -64,6 +64,7 @@ NOTE_ACTIONS = {"n", "np", "nall", "nundo"}   # the notifications panel's own ca
 PROGRESS_ACTIONS = {"pstop", "pkeep", "pstopok"}   # the progress panel's Cancel run and its confirmation
 REAP_SECONDS = 60.0         # the reaper's round (design §7.4)
 SYNC_SECONDS = 20.0         # the condition items are re-derived this often (notice_conditions)
+REVIEWS_SECONDS = 3.0       # D-13: the home dashboard's Reviews (N) is checked this often (as the panel's edit gap)
 HOME_IDLE_SECONDS = 15 * 60          # the dashboard goes back home after this without a tap (design §6.2)
 HOME_IDLE_BUSY_SECONDS = 30 * 60     # ... and after this while typed input or a wizard is mid-step
 
@@ -162,6 +163,7 @@ class Layout:
         self._stop = threading.Event()
         self._later: Any | None = None   # a CLI process's one pending redraw
         self._synced = 0.0                 # when the condition items were last derived
+        self._reviews_checked = 0.0        # when D-13 last checked the home dashboard's Reviews (N)
         self._reaped = 0.0                 # when the reaper last ran
         self.clock = time.time
         self.timer = threading.Timer        # replaceable in tests
@@ -266,12 +268,7 @@ class Layout:
             asked()   # UI-01f: a dashboard another process asked for (only the renderer sends one), outside _lock
         if getattr(self.bot, "_counted_due", False) is True:
             self.bot.draw_counted_dashboard()   # QF-115: the photo-set count the dashboard waited for, outside _lock
-        reviews = getattr(self.bot, "draw_reviews_dashboard", None)
-        if callable(reviews) and not getattr(self._inline, "sender", False):
-            # D-13: a review arrived or left: the home dashboard's Reviews (N), outside _lock. Never in a sender's
-            # own thread (kick drawing its item inline): the sender is not held up by a dashboard draw, and the
-            # next tick draws it
-            reviews(now)
+        self.draw_reviews(now, force)
         if enabled() and getattr(self, "_started", True):
             # UI-01f: the 30 h idle / 40 h forced re-post and the hourly gap sweep, outside _lock (a re-post takes
             # _rebuild_lock, then the dashboard lock, then _lock: the lock order)
@@ -283,6 +280,19 @@ class Layout:
         if callable(idle):
             idle(now)
         return True
+
+    def draw_reviews(self, now: float, force: bool = False) -> None:
+        """D-13: a review arrived or left: the home dashboard's Reviews (N), outside _lock, checked every
+        REVIEWS_SECONDS (or on a forced tick), not on every 1-second tick: a check reads a setting and counts the
+        reviews (two connections). Never in a sender's own thread (kick drawing its item inline): the sender is not
+        held up by a dashboard draw, and the renderer's next check draws it."""
+        reviews = getattr(self.bot, "draw_reviews_dashboard", None)
+        if not callable(reviews) or getattr(self._inline, "sender", False):
+            return
+        if not force and now - self._reviews_checked < REVIEWS_SECONDS:
+            return
+        self._reviews_checked = now
+        reviews(now)
 
     def _undo_live(self, item: dict[str, Any]) -> bool:
         """Whether an info item still offers an Undo with time left (an Approve's, until 15 minutes before its

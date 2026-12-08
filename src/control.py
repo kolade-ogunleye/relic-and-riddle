@@ -966,6 +966,16 @@ def reviews_waiting(db: PipelineDatabase) -> tuple[list[dict[str, Any]], list[di
     return pending, timed_out
 
 
+def reviews_waiting_count(db: PipelineDatabase) -> int:
+    """len(pending) + len(timed_out) of reviews_waiting, counted by the same queries (db.count_reviews_waiting) without
+    reading a script: the renderer's D-13 check asks it every few seconds while home is shown."""
+    count = getattr(db, "count_reviews_waiting", None)
+    if callable(count):
+        return int(count())
+    pending, timed_out = reviews_waiting(db)
+    return len(pending) + len(timed_out)
+
+
 def status_text(db: PipelineDatabase, next_run: Optional[str], voice_quota: Optional[dict] = None) -> str:
     e = html.escape
     state, upcoming = schedule_state(db, next_run)

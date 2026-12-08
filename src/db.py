@@ -97,6 +97,22 @@ def calculate_vps(topic: Dict[str, Any]) -> float:
     return min(100.0, score)
 
 
+# The reviews waiting for a decision (D-03's one count), shared by the lists and count_reviews_waiting: a pending
+# approval that is not stale (one parameter, REVIEW_STALE_PREFIX; a stale one is timed out) ...
+_PENDING_REVIEWS = ("FROM approvals a LEFT JOIN runs r ON a.run_id = r.run_id WHERE a.decision = 'pending' "
+                    "AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key = ? || a.run_id)")
+# ... and a timed-out review (QF-70): a stale one for as long as it waits, one recorded "timeout" before QF-70 within
+# TIMEOUT_HOLD_DAYS (parameters: _timed_out_params()).
+_TIMED_OUT_REVIEWS = (
+    "SELECT r.run_id, r.topic_id, s.value AS updated_at FROM runs r JOIN approvals a ON a.run_id = r.run_id "
+    "JOIN settings s ON s.key = ? || r.run_id WHERE r.status = 'pending_approval' AND a.decision = 'pending' "
+    "UNION ALL SELECT run_id, topic_id, updated_at FROM runs WHERE status = 'timeout' AND updated_at >= ?")
+
+
+def _timed_out_params() -> tuple[str, str]:
+    return REVIEW_STALE_PREFIX, (datetime.now(timezone.utc) - timedelta(days=TIMEOUT_HOLD_DAYS)).isoformat()
+
+
 class PipelineDatabase:
     def __init__(self, db_path: Path = DB_PATH, topic_bank_file: Optional[Path] = None):
         self.db_path = db_path
@@ -1405,14 +1421,19 @@ class PipelineDatabase:
     def timed_out_reviews(self) -> List[Dict[str, Any]]:
         """Renders whose review timed out: they wait for Resend or Reject. A stale review (QF-70: still pending, its
         window passed) for as long as it waits; one recorded "timeout" before QF-70 within TIMEOUT_HOLD_DAYS."""
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=TIMEOUT_HOLD_DAYS)).isoformat()
         with self._conn() as conn:
-            rows = conn.execute(
-                "SELECT r.run_id, r.topic_id, s.value AS updated_at FROM runs r JOIN approvals a ON a.run_id = r.run_id "
-                "JOIN settings s ON s.key = ? || r.run_id WHERE r.status = 'pending_approval' AND a.decision = 'pending' "
-                "UNION ALL SELECT run_id, topic_id, updated_at FROM runs WHERE status = 'timeout' AND updated_at >= ? "
-                "ORDER BY updated_at DESC", (REVIEW_STALE_PREFIX, cutoff)).fetchall()
+            rows = conn.execute(_TIMED_OUT_REVIEWS + " ORDER BY updated_at DESC", _timed_out_params()).fetchall()
         return [dict(r) for r in rows]
+
+    def count_reviews_waiting(self) -> int:
+        """How many reviews wait for a decision: len(list_pending_approvals()) + len(timed_out_reviews()), the one
+        count of D-03 (control.reviews_waiting), from the same two queries counted in one connection; no script is
+        read. The renderer's D-13 check asks it every few seconds while home is shown."""
+        with self._conn() as conn:
+            row = conn.execute(f"SELECT (SELECT COUNT(*) {_PENDING_REVIEWS}) + "
+                               f"(SELECT COUNT(*) FROM ({_TIMED_OUT_REVIEWS}))",
+                               (REVIEW_STALE_PREFIX, *_timed_out_params())).fetchone()
+        return int(row[0] or 0)
 
     def list_recent_runs(self, limit: int = 5) -> List[Dict[str, Any]]:
         with self._conn() as conn:
@@ -1446,13 +1467,9 @@ class PipelineDatabase:
 
     def list_pending_approvals(self) -> List[Dict[str, Any]]:
         with self._conn() as conn:
-            rows = conn.execute("""
-            SELECT a.run_id, a.topic_id, a.created_at, a.telegram_message_id, a.revision, r.script_payload_json
-            FROM approvals a LEFT JOIN runs r ON a.run_id = r.run_id
-            WHERE a.decision = 'pending'
-              AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key = ? || a.run_id)   -- a stale one: timed_out_reviews
-            ORDER BY a.rowid DESC
-            """, (REVIEW_STALE_PREFIX,)).fetchall()
+            rows = conn.execute("SELECT a.run_id, a.topic_id, a.created_at, a.telegram_message_id, a.revision, "
+                                f"r.script_payload_json {_PENDING_REVIEWS} ORDER BY a.rowid DESC",
+                                (REVIEW_STALE_PREFIX,)).fetchall()
         return [
             {
                 "run_id": r["run_id"],

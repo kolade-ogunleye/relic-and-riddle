@@ -1055,7 +1055,8 @@ def _outside_run(path: Path, run_dir: Path) -> str:
 
 
 # The source record's issues as the review card says them (D-12): what the video uses that its record cannot vouch for,
-# and what to do. Matched on the sentences generate_provenance_ledger writes; any other issue is shown as written.
+# and what to do. Matched on the sentences generate_provenance_ledger writes; any other issue is shown as written, its
+# absolute paths cut to file names (scrub_paths).
 _LEDGER_PLAIN = (
     (re.compile(r"(?P<x>.+?) is recorded as drawn from (?P<y>.+?) but "),
      "the faster version of a graphic ({x}) was not drawn the same way as the graphic it replaces ({y}), so it "
@@ -1068,18 +1069,43 @@ _LEDGER_PLAIN = (
      "the video uses {x}, made in a way its source record does not accept."),
     (re.compile(r"Planned picture (?P<x>.+?) is not in the master"),
      "the planned picture {x} is not in the video."),
+    # lineage.derived_original's two errors name whole paths; the card names the file only
+    (re.compile(r"Stale derivation record: (?P<x>.+)", re.S),
+     "the record of how {x} was made no longer matches the file, so its source can't be confirmed."),
+    (re.compile(r"Changed or missing original of (?P<x>.+?): (?P<y>.+)", re.S),
+     "the original that {x} was drawn from ({y}) has changed or is missing."),
 )
 
+# An absolute path's folders (Windows, UNC or POSIX), up to the file's name: a review card never shows them.
+_PATH_FOLDERS = re.compile(r"(?:\b[A-Za-z]:[\\/]|\\\\|(?<![\w.~/\\])/)(?:[^\\/\n:;,'\"()<>|?*]+[\\/])+")
 
-def plain_ledger_issue(issue: str) -> str:
+
+def _file_name(text: str) -> str:
+    """A path as its file's name (both separators: a Windows path read on any host)."""
+    return re.split(r"[\\/]", str(text).strip().rstrip("\\/"))[-1]
+
+
+def scrub_paths(text: str) -> str:
+    """`text` with every absolute path cut to its file's name (a last resort for an issue no pattern matches)."""
+    return _PATH_FOLDERS.sub("", str(text or ""))
+
+
+def plain_ledger_issue(issue: str, advice: bool = True) -> str:
     """One provenance-ledger issue in the operator's words, with what to do (hold_advice.RERENDER, phrased per
-    surface); an issue of another kind as it was written."""
+    surface) unless `advice` is False (a list says it once: ledger_advice); an issue of another kind as it was
+    written, its paths cut to file names."""
     text = str(issue or "")
     for pattern, words in _LEDGER_PLAIN:
         found = pattern.match(text)
         if found:
-            return words.format(**found.groupdict()) + " " + hold_advice.RERENDER
-    return text
+            said = words.format(**{k: _file_name(v) for k, v in found.groupdict().items()})
+            return said + (" " + hold_advice.RERENDER if advice else "")
+    return scrub_paths(text)
+
+
+def ledger_advice(issues) -> bool:
+    """Whether any of the ledger's issues is one plain_ledger_issue advises a new render for."""
+    return any(pattern.match(str(i or "")) for i in issues or [] for pattern, _ in _LEDGER_PLAIN)
 
 
 def _declaration_mismatch(derived: Path, original: Path) -> str:

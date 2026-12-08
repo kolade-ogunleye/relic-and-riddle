@@ -126,3 +126,57 @@ def test_the_layout_check_catches_each_rule():
     if len(lab) == 2:
         clash = {**rec, "labels": [lab[0], {**lab[1], "box": list(lab[0]["box"])}]}
         assert any("overlap" in f for f in graphics.scale_bar_faults(clash, *size))
+
+
+# D-14 round 2 (lander ruling, 2026-12-08: the audience reads miles): the bar is chosen (a) readable, (b) dual-unit,
+# (c) off the home country's fill, in that order
+_DUAL = graphics.ScaleBar(graphics.ScaleUnit(200.0, "KM", 300.0), graphics.ScaleUnit(100.0, "MI", 241.4), 300.0, 111.0)
+_ONE = graphics.ScaleBar(graphics.ScaleUnit(100.0, "KM", 150.0), None, 150.0, 111.0)
+
+
+def _off_home_only_for_the_one_unit_bar(size):
+    """A home fill over the whole frame but a hole that holds the one-unit bar's footprint and not the dual bar's."""
+    import numpy as np
+    w, h = size
+    k = 1.0 if h > w else min(w / 1920, h / 1080)
+    alone = graphics.furniture_scale_bar([_ONE], w, h, [])
+    assert alone is not None and not alone.bar.plate
+    fx0, fy0, fx1, fy1 = graphics.bare_footprint(alone.layout.box, graphics.SCALE_LABEL_HALO_PX * k)
+    home = np.ones((h, w), bool)
+    home[max(0, int(fy0) - 2):int(np.ceil(fy1)) + 2, max(0, int(fx0) - 2):int(np.ceil(fx1)) + 2] = False
+    return home, alone
+
+
+@pytest.mark.parametrize("size", FRAMES)
+def test_a_dual_bar_on_the_home_fill_beats_a_one_unit_bar_off_it(size):
+    """The one-unit bar has a clear place off the home's fill; the dual bar only a clear one on it. The dual bar wins
+    (keepoff-*), both units shown. Revert (one tier over all bars, as in round 1): the one-unit bar off home wins."""
+    w, h = size
+    home, alone = _off_home_only_for_the_one_unit_bar(size)
+    assert graphics.furniture_scale_bar([_ONE], w, h, [], home=home).corner == alone.corner   # the hole holds it
+    got = graphics.furniture_scale_bar([_DUAL, _ONE], w, h, [], home=home)
+    assert got is not None and got.bar.secondary is not None, got
+    assert got.corner.startswith("keepoff-") and got.soft == 0, got.corner
+
+
+@pytest.mark.parametrize("size", FRAMES)
+def test_one_unit_only_when_no_dual_bar_is_placeable(size):
+    """A content box too narrow for the dual bar (bare or plated) and the home fill everywhere: the one-unit bar is
+    placed on the home's fill. And with a border under every dual place and a clear one-unit place, the one-unit bar
+    is drawn rather than the dual bar's ruled fallback over the border."""
+    import numpy as np
+    w, h = size
+    font = graphics.scale_label_font(w, h)
+    rel_one = graphics.scale_bar_box(_ONE, 0.0, 0.0, font)
+    rel_two = graphics.scale_bar_box(_DUAL, 0.0, 0.0, font)
+    assert rel_two[2] - rel_two[0] > rel_one[2] - rel_one[0] + 60
+    tb = graphics.get_text_box(w, h)
+    narrow = (tb[0], tb[1], tb[0] + (rel_one[2] - rel_one[0]) + 40, tb[3])
+    got = graphics.furniture_scale_bar([_DUAL, _ONE], w, h, [], box=narrow, home=np.ones((h, w), bool))
+    assert got is not None and got.bar.secondary is None and got.corner.startswith("keepoff-"), got
+    # a border every dual place crosses (a vertical line one dual-width in), the one-unit bar's corner clear of it
+    soft = np.zeros((h, w), bool)
+    soft[:, int(tb[0] + (rel_one[2] - rel_one[0]) + 60)] = True
+    got = graphics.furniture_scale_bar([_DUAL, _ONE], w, h, [], soft=soft, box=(tb[0], tb[1], tb[0] +
+                                                                              (rel_two[2] - rel_two[0]) + 30, tb[3]))
+    assert got is not None and got.bar.secondary is None and not got.corner.startswith("fallback"), got

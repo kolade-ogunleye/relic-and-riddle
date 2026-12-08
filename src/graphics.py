@@ -1233,7 +1233,9 @@ def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, label
     path, the stops' dots, coasts, the home's outline) and `soft` (the land borders) alike; the bar's line and ticks
     keep SCALE_MARK_PAD from each, its figures that plus their halo (SCALE_LABEL_HALO_PX: the 9:16 Amber route's
     halo smeared Russia's outline), and the whole bar SCALE_LABEL_PAD from every name. Plates never cover `whole`
-    features. Clear bare and plated locations off `home` take priority over clear locations on it."""
+    features. A clear place for a dual-unit bar, on `home` or off it, takes priority over every place for a one-unit
+    bar (D-14 round 2); within a tier, clear bare and plated locations off `home` take priority over clear locations
+    on it."""
     import cv2
     import numpy as np
     tall = height > width
@@ -1300,79 +1302,89 @@ def furniture_scale_bar(bars: Sequence[ScaleBar], width: int, height: int, label
     ii_home = _integral(np.asarray(home) > 0) if home is not None else None
     bare_least: tuple[int, int, FurnitureBar] | None = None
     bare_order = 0
-    on_home: FurnitureBar | None = None
-    for bar in bars:
-        foot = parts(bar)
-        for corner, (x, y), b in places(bar):
-            if any(LayoutConstraintSolver.boxes_intersect(b, lb, label_pad) for lb in labels):
-                continue
-            if any(count((p[0] + x, p[1] + y, p[2] + x, p[3] + y)) for p in foot):
-                continue
-            footprint = bare_footprint(b, halo)
-            covered_bare = under(ii_lines, footprint)
-            if covered_bare:
-                bare_order += 1
-                if bare_least is None or covered_bare < bare_least[0]:
-                    bare_least = (covered_bare, bare_order, FurnitureBar(bar, _scale_layout(bar, x, y, 1, b),
-                                                                         "fallback-bare-" + corner, covered_bare))
-            # maptokens c8 (maps16 merge-review S3-2, R8's drawn-plate keep-out extended to the bare bar): a bare
-            # bar's drawn footprint is its box grown by its figures' halo (SCALE_LABEL_HALO_PX), the box the bare
-            # bar reads as on the map; like a drawn plate it covers no drawn border and no coast, so no bare bar sits
-            # on a coastline or border (Aswan 16:9: 41-88 border/coast px under its box + 21 px, by the Red Sea)
-            if covered_bare:
-                continue
-            # maptokens MT2 (lander ruling S2-2, one rule for plates and bare bars): a bar prefers a place clear of
-            # every border and coast AND off the home's fill (`whole`, the plate's keep-off: legend_keep_off); a clear
-            # place on the home's fill is taken only when no clear place off it exists, bare or plated (Aswan 16:9's
-            # bar sat in Egypt's gold fill at the frame's upper-left entry)
-            if under(ii_whole, footprint) or under(ii_home, footprint):
-                if on_home is None:
-                    on_home = FurnitureBar(bar, _scale_layout(bar, x, y, 1, b), "keepoff-" + corner, 0)
-                continue
-            return FurnitureBar(bar, _scale_layout(bar, x, y, 1, b), corner, 0)
-    # freeze cycle 8 (maps16 round 3, lander ruling on F2: a map never loses its bar against base; shorter round bars
-    # were tried above): the bar and its figures on their own held plate, then the legend corner: the plate at a corner
-    # of the content box, clear of every word (SCALE_LABEL_PAD), never on a protected whole island or lake.
-    # Round 7b (rulings R6 + R7, "boundaries are truth"): either plate covers no
-    # drawn border and no coast (`hard` | `soft`: every coast, an islet's under the feature floor too, the home's
-    # outline, a border). Ruled fallback when every corner hits one: of the places clear of every word and whole
-    # feature, the one whose plate covers the fewest border and coast px, recorded (corner "fallback-...", its px in
-    # `soft`). M6's air between the bar and its figures is kept.
     g_ = scale_plate_grow(width)
     least: tuple[int, int, FurnitureBar] | None = None
     order = 0
-    for legend in (False, True):
-        for bar in bars:
-            pb = dataclasses.replace(bar, plate=True)
-            seen: set[str] = set()
-            for corner, (x, y), b in places(pb):
-                if legend and corner in seen:
-                    continue        # the legend corner: the corner's own place only
-                seen.add(corner)
-                pl = (b[0] - g_, b[1] - g_, b[2] + g_, b[3] + g_)
-                if pl[0] < 0 or pl[1] < 0 or pl[2] > width or pl[3] > height:
+    # D-14 round 2 (lander ruling, 2026-12-08: the audience reads miles, so both units wherever readable): the order
+    # is (a) readable (every bar offered is: scale_bar_family), (b) dual-unit, (c) off the home's fill. A dual bar
+    # placed legally (clear of every border, coast, word, the marker, the globe and the water names; on its plate if
+    # needed) on the home's fill beats a one-unit bar off it; one unit only where no dual bar has a clear place.
+    tiers = [t for t in ([b for b in bars if b.secondary is not None], [b for b in bars if b.secondary is None]) if t]
+    for tier in tiers:
+        on_home: FurnitureBar | None = None
+        for bar in tier:
+            foot = parts(bar)
+            for corner, (x, y), b in places(bar):
+                if any(LayoutConstraintSolver.boxes_intersect(b, lb, label_pad) for lb in labels):
                     continue
-                if any(LayoutConstraintSolver.boxes_intersect(pl, lb, label_pad) for lb in labels):
+                if any(count((p[0] + x, p[1] + y, p[2] + x, p[3] + y)) for p in foot):
                     continue
-                if under(ii_whole, pl):
+                footprint = bare_footprint(b, halo)
+                covered_bare = under(ii_lines, footprint)
+                if covered_bare:
+                    bare_order += 1
+                    if bare_least is None or covered_bare < bare_least[0]:
+                        bare_least = (covered_bare, bare_order, FurnitureBar(bar, _scale_layout(bar, x, y, 1, b),
+                                                                             "fallback-bare-" + corner, covered_bare))
+                # maptokens c8 (maps16 merge-review S3-2, R8's drawn-plate keep-out extended to the bare bar): a
+                # bare bar's drawn footprint is its box grown by its figures' halo (SCALE_LABEL_HALO_PX), the box the
+                # bare bar reads as on the map; like a drawn plate it covers no drawn border and no coast, so no bare
+                # bar sits on a coastline or border (Aswan 16:9: 41-88 border/coast px under its box + 21 px, by the
+                # Red Sea)
+                if covered_bare:
                     continue
-                covered = under(ii_lines, pl)
-                kind = ("legend-" if legend else "plate-") + corner
-                if under(ii_home, pl):
-                    if not covered and on_home is None:
-                        on_home = FurnitureBar(pb, _scale_layout(pb, x, y, 1, b), "keepoff-" + kind, 0)
+                # maptokens MT2 (lander ruling S2-2, one rule for plates and bare bars): a bar prefers a place clear
+                # of every border and coast AND off the home's fill (`whole`, the plate's keep-off: legend_keep_off);
+                # a clear place on the home's fill is taken only when no clear place off it exists, bare or plated
+                # (Aswan 16:9's bar sat in Egypt's gold fill at the frame's upper-left entry); within the bar's unit
+                # tier (D-14 round 2)
+                if under(ii_whole, footprint) or under(ii_home, footprint):
+                    if on_home is None:
+                        on_home = FurnitureBar(bar, _scale_layout(bar, x, y, 1, b), "keepoff-" + corner, 0)
                     continue
-                if not covered:
-                    log.info("Scale bar: on its own plate%s (%s).", " at the legend corner" if legend else "", corner)
-                    return FurnitureBar(pb, _scale_layout(pb, x, y, 1, b), kind, count(pl))
-                order += 1
-                if least is None or covered < least[0]:
-                    least = (covered, order, FurnitureBar(pb, _scale_layout(pb, x, y, 1, b), "fallback-" + kind,
-                                                          covered))
-    # No clear place off home. On home, a clear bare location precedes a clear plate.
-    if on_home is not None:
-        log.info("Scale bar: no clear place off the home's fill; clear on it (%s).", on_home.corner)
-        return on_home
+                return FurnitureBar(bar, _scale_layout(bar, x, y, 1, b), corner, 0)
+        # freeze cycle 8 (maps16 round 3, lander ruling on F2: a map never loses its bar against base; shorter round
+        # bars were tried above): the bar and its figures on their own held plate, then the legend corner: the plate
+        # at a corner of the content box, clear of every word (SCALE_LABEL_PAD), never on a protected whole island or
+        # lake.
+        # Round 7b (rulings R6 + R7, "boundaries are truth"): either plate covers no
+        # drawn border and no coast (`hard` | `soft`: every coast, an islet's under the feature floor too, the home's
+        # outline, a border). Ruled fallback when every corner hits one: of the places clear of every word and whole
+        # feature, the one whose plate covers the fewest border and coast px, recorded (corner "fallback-...", its px in
+        # `soft`). M6's air between the bar and its figures is kept.
+        for legend in (False, True):
+            for bar in tier:
+                pb = dataclasses.replace(bar, plate=True)
+                seen: set[str] = set()
+                for corner, (x, y), b in places(pb):
+                    if legend and corner in seen:
+                        continue        # the legend corner: the corner's own place only
+                    seen.add(corner)
+                    pl = (b[0] - g_, b[1] - g_, b[2] + g_, b[3] + g_)
+                    if pl[0] < 0 or pl[1] < 0 or pl[2] > width or pl[3] > height:
+                        continue
+                    if any(LayoutConstraintSolver.boxes_intersect(pl, lb, label_pad) for lb in labels):
+                        continue
+                    if under(ii_whole, pl):
+                        continue
+                    covered = under(ii_lines, pl)
+                    kind = ("legend-" if legend else "plate-") + corner
+                    if under(ii_home, pl):
+                        if not covered and on_home is None:
+                            on_home = FurnitureBar(pb, _scale_layout(pb, x, y, 1, b), "keepoff-" + kind, 0)
+                        continue
+                    if not covered:
+                        log.info("Scale bar: on its own plate%s (%s).", " at the legend corner" if legend else "",
+                                 corner)
+                        return FurnitureBar(pb, _scale_layout(pb, x, y, 1, b), kind, count(pl))
+                    order += 1
+                    if least is None or covered < least[0]:
+                        least = (covered, order, FurnitureBar(pb, _scale_layout(pb, x, y, 1, b), "fallback-" + kind,
+                                                              covered))
+        # No clear place off home for this tier. On home, a clear bare location precedes a clear plate.
+        if on_home is not None:
+            log.info("Scale bar: no clear place off the home's fill; clear on it (%s).", on_home.corner)
+            return on_home
     # maptokens c8: where no bare place and no plate place is clear, the ruled fallback is the place, bare or on its
     # plate, whose footprint covers the fewest border and coast px (a tie keeps the bare bar: a plate hides the line
     # it covers, a bare bar's halo only lies over it), recorded (corner "fallback-...", its px in `soft`)

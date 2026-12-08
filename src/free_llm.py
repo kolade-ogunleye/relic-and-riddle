@@ -305,13 +305,13 @@ def _paid_fallback(system, prompt, schema: type[T], model: str, task_class: str,
             failed = PaidFallbackUnavailable if capacity or unanswered else PaidFallbackFailed
             if billed_try == 2 or not (capacity or passing):
                 raise failed(f"{why} The paid fallback also failed: {e}") from e
-            if isinstance(e, gemini.RequestTimedOut) and _claude_takes_over():
+            if isinstance(e, gemini.RequestTimedOut) and _tier_behind_ready():   # rc-openai: Claude or OpenAI
                 # Operator, 2026-12-08: with Claude behind it, a billed key that did not answer in time is not waited
                 # on a second time; the caller gives the call to Claude (Gemini is not asked again in this call).
                 raise failed(f"{why} The paid fallback also failed: {e}") from e
             if capacity:
                 refused = isinstance(e, gemini.QuotaExhausted)
-                again = None if refused or _claude_takes_over() else BILLED_RETRY_SECONDS
+                again = None if refused or _tier_behind_ready() else BILLED_RETRY_SECONDS
                 pause = _capacity_pause(e, again)
                 if pause is None:   # the next tier takes it now (call()), or the call fails fast
                     raise failed(f"{why} The paid fallback also failed: {e}") from e
@@ -587,7 +587,8 @@ def call(system: str, prompt, schema: Type[T], role: str = "writer", task_class:
             return structured(system, prompt, schema, role=role, task_class=task_class, attempts=2,
                               timeout=INTERACTIVE_TIMEOUT, thinking=claude_kwargs.get("effort"))
         try:
-            with claude_behind():   # Claude takes the call below when Gemini fails
+            # Claude takes the call below when Gemini fails; OpenAI too (rc-openai) unless openai_ok is False
+            with claude_behind(), openai_behind(openai_ok):
                 return structured(system, prompt, schema, role=role, task_class=task_class,
                                   thinking=claude_kwargs.get("effort"))
         except LLMError as e:
@@ -633,6 +634,33 @@ def call(system: str, prompt, schema: Type[T], role: str = "writer", task_class:
 _TIER_FAILURES = (ProviderUnavailable, BudgetExceeded, CreditExhausted)
 # What a tier that could not serve the call failed with: an outage, or its cap or credit reached
 _UNSERVED = (ProviderUnavailable, BudgetExceeded, CreditExhausted, FreeQuotaUnavailable)
+
+
+# rc-openai: set with claude_behind() by a caller that hands a failed Gemini call to OpenAI too (call() unless
+# openai_ok is False; the evidence re-check when OpenAI did not write the draft). A direct caller sets neither.
+_openai_behind: contextvars.ContextVar = contextvars.ContextVar("free_llm_openai_behind", default=False)
+
+
+class openai_behind:
+    """with openai_behind(allowed): the caller gives a call that fails on Gemini (and Claude) to OpenAI when ready."""
+
+    def __init__(self, allowed: bool = True):
+        self.allowed = bool(allowed)
+
+    def __enter__(self):
+        self._token = _openai_behind.set(self.allowed)
+        return self
+
+    def __exit__(self, *exc):
+        _openai_behind.reset(self._token)
+        return False
+
+
+def _tier_behind_ready() -> bool:
+    """A tier stands behind billed Gemini for this caller (rc-failover's claude_behind with Claude ready, or
+    openai_behind with OpenAI ready): a billed key that timed out, refused or is overloaded is not asked again, the
+    caller hands the call on at once (L-1). A direct caller keeps the billed key's second try."""
+    return _claude_takes_over() or (_openai_behind.get() and openai_fallback_ready())
 
 
 def openai_fallback_ready() -> bool:

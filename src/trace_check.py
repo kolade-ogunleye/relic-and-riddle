@@ -382,7 +382,8 @@ def evidence_check(payload: Dict[str, Any], sheet: Dict[str, Any]) -> Tuple[str,
             # fraction of a cent (the web-searching second opinion on the Claude engine cost $1.70 a call for
             # scripts that already had a verified fact sheet; writer trial, 2026-10-24).
             try:
-                with free_llm.claude_behind():   # Claude takes the check below when Gemini is out (L-1)
+                # Claude takes the check below when Gemini is out (L-1); OpenAI too when it did not write the draft
+                with free_llm.claude_behind(), free_llm.openai_behind(_openai_may_check(payload)):
                     report = free_llm.structured(EVIDENCE_SYSTEM, prompt, EvidenceReport, role="checker",
                                                  thinking="medium")
             except ProviderUnavailable as e:

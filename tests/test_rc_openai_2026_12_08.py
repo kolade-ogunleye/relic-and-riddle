@@ -449,3 +449,30 @@ def test_the_evidence_check_goes_to_openai_but_never_when_openai_wrote_the_draft
     with pytest.raises(llm.ProviderUnavailable):
         trace_check.evidence_check(wrote, SHEET)
     assert state.openai.asked == []
+
+
+# ------------------------------------------------------------------------------------------- with rc-failover
+def test_a_billed_key_that_times_out_is_not_asked_again_when_openai_stands_behind_it(tiers, monkeypatch):
+    """rc-failover: a billed request that timed out is not waited on a second time when a tier stands behind it. With
+    Claude off, OpenAI is that tier: the free key once (503), the billed key once (timeout), then OpenAI."""
+    import requests
+    monkeypatch.setattr(config, "GEMINI_FREE_API_KEY", "free-key")
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "billed-key")
+    monkeypatch.setattr(config, "FREE_TIER_HEAVY", True)
+    monkeypatch.setattr(config, "GEMINI_SPARE_KEY_PERMITTED", False, raising=False)
+    monkeypatch.setattr(free_llm, "_paid_cap", lambda task_class: 80.0)
+    monkeypatch.setattr(free_llm, "_paid_spend", lambda task_class: 0.0)
+    slept: list[float] = []
+    monkeypatch.setattr(free_llm.time, "sleep", lambda s: slept.append(s))
+    asked: list[str] = []
+
+    def post(url, headers=None, json=None, timeout=None):
+        key = (headers or {})["x-goog-api-key"]
+        asked.append(key)
+        if key == "billed-key":
+            raise requests.Timeout("read timed out")
+        return SimpleNamespace(status_code=503, ok=False, headers={}, text="{}", json=lambda: {"error": {"code": 503}})
+    monkeypatch.setattr(gemini.requests, "post", post)
+    state = tiers.use()
+    assert free_llm.call("s", "p", Out).ok
+    assert asked == ["free-key", "billed-key"] and len(state.openai.asked) == 1 and sum(slept) == 0

@@ -4330,8 +4330,13 @@ class PipelineCoordinator:
                 repaired = None   # planned again: a placement move would bring the graphic back
                 log.info("Withdrawing %s before attempt %d's render.",
                          ", ".join(fl.source.name for fl in withdrawn), attempt)
-            if withdrawn and not graphic_repair.replaced(withdrawn, scenes, durations):
-                # no real picture took the span: nothing is withdrawn, and the repair stops as before
+            gate = (graphic_repair.passes_gate(beats, scenes, durations, words)
+                    if withdrawn and graphic_repair.replaced(withdrawn, scenes, durations) else None)
+            if withdrawn and not (gate or {}).get("ok"):
+                # no real picture took the span, or the plan without it fails the Reel's photo coverage gate (it
+                # would fail the run, not leave it for review): nothing is withdrawn, and the repair stops as before
+                log.info("Not withdrawing: %s.",
+                         "; ".join((gate or {}).get("problems") or ["no real picture took its span"]))
                 (candidates, own_graphics), same = kept, stuck
             elif withdrawn:
                 payload.setdefault("self_healing_actions", []).append(

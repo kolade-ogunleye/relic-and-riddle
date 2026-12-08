@@ -38,11 +38,13 @@ def _sha(p: Path) -> str:
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
 
-def _stage(db, monkeypatch, tmp_path, payload, photos, plan_of, reports, *, lines=(HOOK, PLACE, LINES, STAKES),
-           drawn=("map",), run="run", run_id="r_nazca"):
+def _setup(db, monkeypatch, tmp_path, photos, plan_of, reports, *, lines=(HOOK, PLACE, LINES, STAKES),
+           drawn=("map",), real_gate=False, version=""):
     """The render stage offline (as tests/test_plan_review_2026_10_28._render_stage), with our graphics `drawn` by
-    make_all (the map first). `plan_of(media, feedback)` is the planner; `reports` the video checks in order; `run`
-    the run folder under tmp_path. Returns the renders: a list of [(name, sha256)] per master composed."""
+    make_all into the run's graphics folder (the map first; `version` changes their bytes, a drawing made again).
+    `plan_of(media, feedback)` is the planner; `reports` the video checks in order; `real_gate`: the Reel's photo
+    coverage gate as it is (else it passes). Returns (coordinator, renders, start): `start(payload, run, run_id)` runs
+    the stage into tmp_path/run; renders is a list of [(name, sha256)] per master composed."""
     import main
     from main import PipelineCoordinator
     from src.models import QAReport
@@ -52,7 +54,8 @@ def _stage(db, monkeypatch, tmp_path, payload, photos, plan_of, reports, *, line
         "checked": True, "shows": True, "burned_in_text": False, "reason": "shows it"})
     coord = PipelineCoordinator(db)
     monkeypatch.setattr(coord, "_verify_final_copy", lambda *a: None)
-    monkeypatch.setattr(scene_planner, "reel_photo_coverage", lambda *a: {"ok": True, "problems": []})
+    if not real_gate:
+        monkeypatch.setattr(scene_planner, "reel_photo_coverage", lambda *a: {"ok": True, "problems": []})
     monkeypatch.setattr(main, "ensure_all", lambda paths: (paths, 0))
     monkeypatch.setattr(main, "ensure_resolution", lambda p: p)
     monkeypatch.setattr(main, "load_credits", lambda d: {"images": []})
@@ -61,16 +64,19 @@ def _stage(db, monkeypatch, tmp_path, payload, photos, plan_of, reports, *, line
     monkeypatch.setattr(main.footage, "source", lambda beats, topic, d, plan=None: ([], []))
     monkeypatch.setattr(main.beat_images, "source", lambda beats, topic, d, plan=None: ([], []))
     monkeypatch.setattr(main.beat_images, "source_gaps", lambda *a, **k: ([], []))
-    gdir = tmp_path / run / "graphics"
-    gdir.mkdir(parents=True, exist_ok=True)
-    clips = []
-    for name in drawn:
-        clip = gdir / f"graphic_{name}.mp4"
-        clip.write_bytes(f"{name} as first drawn".encode())
-        Image.new("RGB", (48, 48)).save(clip.with_suffix(".jpg"))     # its poster: what marks our own graphic
-        clips.append(clip)
-    monkeypatch.setattr(main.graphics, "make_all", lambda payload_, topic, work_dir, **k: [] if k.get("retime")
-                        else list(clips))
+
+    def make_all(payload_, topic, work_dir, **k):
+        if k.get("retime"):
+            return []
+        clips = []
+        for name in drawn:
+            clip = Path(work_dir) / f"graphic_{name}.mp4"
+            clip.parent.mkdir(parents=True, exist_ok=True)
+            clip.write_bytes(f"{name} as first drawn{version}".encode())
+            Image.new("RGB", (48, 48)).save(clip.with_suffix(".jpg"))     # its poster: what marks our own graphic
+            clips.append(clip)
+        return clips
+    monkeypatch.setattr(main.graphics, "make_all", make_all)
     monkeypatch.setattr(main.callouts, "make", lambda *a, **k: None)
     monkeypatch.setattr(main.then_now, "make", lambda *a, **k: (None, []))
     beats = _beats(*lines)
@@ -80,7 +86,7 @@ def _stage(db, monkeypatch, tmp_path, payload, photos, plan_of, reports, *, line
         return plan_of([Path(m) for m in media], feedback), [3.0] * 4, "n"
     monkeypatch.setattr(main, "plan_scenes", plan)
     monkeypatch.setattr(main, "render_parallax", lambda *a, **k: None)
-    reports = iter(list(reports) + [QAReport(summary="", issues=[])] * 3)
+    reports = iter(list(reports) + [QAReport(summary="", issues=[])] * 6)
     monkeypatch.setattr(main, "review_render", lambda *a: next(reports))
     monkeypatch.setattr(coord.visual_engine, "generate_thumbnails",
                         lambda *a, **k: (tmp_path / "c.jpg", tmp_path / "g.jpg"))
@@ -91,10 +97,19 @@ def _stage(db, monkeypatch, tmp_path, payload, photos, plan_of, reports, *, line
         [(Path(x).name, _sha(x)) for x in scenes]))
     monkeypatch.setattr(coord.video_composer, "make_review_proxy", lambda m, o: o)
     monkeypatch.setattr(coord, "publish_run", lambda run_id, dry_run, previous_status: {"status": "simulated"})
+
+    def start(payload, run_dir, run_id, topic=None):
+        return coord._render_approve_publish(topic or {"id": "01_topic", "title": "Nazca lines"}, run_id, run_dir,
+                                             payload, list(photos), photos[0], tmp_path / "v.mp3",
+                                             tmp_path / "bed.wav", [], 12.0, True, True, None)
+    return coord, renders, start
+
+
+def _stage(db, monkeypatch, tmp_path, payload, photos, plan_of, reports, *, run="run", run_id="r_nazca", **setup):
+    """_setup's stage run once into tmp_path/run (`setup`: _setup's keywords). Returns the renders."""
+    _coord, renders, start = _setup(db, monkeypatch, tmp_path, photos, plan_of, reports, **setup)
     db.create_run(run_id, "01_topic")
-    coord._render_approve_publish({"id": "01_topic", "title": "Nazca lines"}, run_id, tmp_path / run, payload,
-                                  list(photos), photos[0], tmp_path / "v.mp3", tmp_path / "bed.wav", [], 12.0,
-                                  True, True, None)
+    start(payload, tmp_path / run, run_id)
     return renders
 
 

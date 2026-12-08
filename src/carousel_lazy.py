@@ -88,7 +88,13 @@ def _fields(payload: dict[str, Any]) -> str:
 
 
 def _posters(run_dir: Path) -> dict[str, str]:
-    return {p.name: _sha256(p) for p in sorted((run_dir / "graphics").glob("graphic_*.jpg"))}
+    """The run's graphic posters the deck may show (never one the run withdrew: graphic_repair.shown) by sha256."""
+    return {p.name: _sha256(p) for p in _shown_posters(run_dir)}
+
+
+def _shown_posters(run_dir: Path) -> list[Path]:
+    from .graphic_repair import shown
+    return shown(run_dir, sorted((run_dir / "graphics").glob("graphic_*.jpg")))
 
 
 def _clear_copies(run_dir: Path) -> None:
@@ -369,7 +375,7 @@ def draw(run_dir: Path | str, payload: dict[str, Any], generator: Any, auditor: 
         return kept
     discard(run_dir)
     stage.mkdir(parents=True)
-    graphics = sorted((run_dir / "graphics").glob("graphic_*.jpg"))   # the run's posters (default: <output>/graphics)
+    graphics = _shown_posters(run_dir)   # the run's posters (default: <output>/graphics), never a withdrawn one
     ledger = run_dir / LEDGER_NAME
     before = _line_count(ledger)
     with glyph_ledger_for_thread(ledger), loads_cleared():   # perf2 F5: the deck's kept pictures dropped after it

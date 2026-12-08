@@ -22,9 +22,8 @@ a two-sided ruler, D-14), which the lander withdrew.
   `_km_per_deg` (the route's great-circle reach), `typography.spoken_system` (the figure gate) and the figure gate's
   `scale`/`scale_secondary`/`scale_bar` names (older runs' contrast records still carry them).
 - Old runs' `.scale.json` files stay on disk; nothing reads them.
-- D-16 stays, general: a graphic is never dropped whole, a redraw that changes nothing takes its fix back, the
-  withheld parts are cleared when the render loop ends, and a repair pass never renders an unchanged span again. The
-  scale bar was its only known fix, so `GRAPHIC_FIXES` is empty today.
+- D-16 keeps its stop rule only: a repair pass never renders an unchanged span again, and a graphic is never dropped
+  whole. The redraw machinery served the scale bar alone (its only known fix), so round 4 deleted it (lander ruling).
 
 ## Before and after (real run data)
 

@@ -580,18 +580,6 @@ def _km_per_deg(lat: float) -> float:
     return geo.map_geometry.meridian_km_per_degree(lat)
 
 
-# D-16 (2026-12-07): the parts of a graphic a repair withholds (graphic_repair.GRAPHIC_FIXES), set by make_all from
-# payload["graphic_repairs"] while that graphic is drawn; each is a recorded omission (refusal.omit). The map's scale
-# bar was the one such part; the bar is gone (lander ruling, 2026-12-08), so no renderer withholds a part today.
-_REPAIR_WITHHELD: _ctxvars.ContextVar[frozenset[str]] = _ctxvars.ContextVar("repair_withheld", default=frozenset())
-REPAIR_RULE = "a part the video check flagged is withheld on the repair redraw (D-16)"
-
-
-def repair_withholds(part: str) -> bool:
-    """Whether the graphic being drawn withholds `part` on a repair redraw (D-16)."""
-    return part in _REPAIR_WITHHELD.get()
-
-
 NEIGHBOUR_NAME_RULE = "a map names its home's neighbours (round 11)"
 
 
@@ -777,8 +765,8 @@ def site_name_disc(lay: "MarkerLayout", k: float = 1.0) -> float:
 def globe_box(width: int, height: int, corner: str = "tr", shrink: float = 1.0) -> tuple[int, int, int, int]:
     """Where the context globe sits (round 6): 9:16 in the Reel box's top-right corner (x 648-848, its top on the
     text box's, y 330: the graphics box's 288 is above it); 16:9 its right edge on title-safe's (1766), its top at
-    130 (clear of YouTube's timestamp corner, bottom-right). `corner` "tl" mirrors it, "br" and "bl" set it low (over
-    the scale bar's row); `shrink` draws it smaller, from the same corner."""
+    130 (clear of YouTube's timestamp corner, bottom-right). `corner` "tl" mirrors it, "br" and "bl" set it low;
+    `shrink` draws it smaller, from the same corner."""
     if width > height:
         k = min(width / 1920, height / 1080)
         size = round(GLOBE_PX_WIDE * k * shrink)
@@ -2010,7 +1998,7 @@ def plate_ring_extra(rows: Sequence[tuple[Any, str, Any, str, float]], width: in
     # wide as its own row: past the end of a longer row the ring under its descenders (KAILASA TEMPLE,'s comma) fell on
     # the shorter row's side of the cut, off the plate (3.17 on its held plate, round 1). Each row's width is carried across
     # the cut, a ring deep, into its neighbour's band. Round 6b-2 (F5): a map name's plate (plan_label one_plate) is
-    # the rows' whole width on every band, so its outline no longer steps; the scale bar's rows keep their own bands.
+    # the rows' whole width on every band, so its outline no longer steps; other rows keep their own bands.
     reach = 1.5 * ground_reach(width)
     boxes = sorted((bb for bb in (ink_box(*r_) for r_ in rows) if bb), key=lambda b: b[1])
     for j, bb in enumerate(boxes):
@@ -2217,7 +2205,7 @@ WATER_MAX = 2
 # (geo.marine_polygons), each body only inside its own polygon; the nearest-anchor table (WATER_SEAS, sea_names)
 # named Portobelo's Caribbean the Pacific. Without the file no water is named.
 WATER_STEP = 12                  # px: the grid a sea's name is tried on
-WATER_CLEAR = 48                 # round 7 (review 5): px a sea's name keeps from every word and the bar (24 before:
+WATER_CLEAR = 48                 # round 7 (review 5): px a sea's name keeps from every word (24 before:
                                  # Mont-Saint-Michel 9:16 stacked ATLANTIC OCEAN, FRANCE and the bar in 80 px)
 
 
@@ -5651,7 +5639,7 @@ def land_borders(id_map: "npt.NDArray[np.uint16]", width: int, height: int) -> B
 def place_globe(width: int, height: int, home: BoolArray | None, obstacles: Sequence[Box]
                 ) -> tuple[int, int, int, int] | None:
     """The locator's globe corner (B): top-right, then top-left, bottom-right, bottom-left (then each at 0.7 size),
-    the first whose disc keeps GLOBE_MAP_AIR from every obstacle (plates, labels, the bar) and from the home fill
+    the first whose disc keeps GLOBE_MAP_AIR from every obstacle (plates, labels) and from the home fill
     (no pixel of the fill under it); None where no corner does (logged)."""
     import cv2
     import numpy as np
@@ -7676,7 +7664,7 @@ def get_text_box(width: int, height: int) -> tuple[int, int, int, int]:
 def map_text_box(width: int, height: int) -> tuple[int, int, int, int]:
     """Where a route's frame, stops and their names, and any map's seas' names, may sit: on 9:16 the Reel box's own
     width, not the 687 px text column. Freeze lane A cycle 3: the column left far stops unnamed (tests/test_r4_graphics rr4 and rr8 9:16); the safe
-    box is the gate their ink keeps. 16:9, the locator maps' words and the column copy (titles, scale bars) keep
+    box is the gate their ink keeps. 16:9, the locator maps' words and the column copy (titles) keep
     get_text_box."""
     token = _BOX_COLUMN.set(True)
     try:
@@ -10632,7 +10620,7 @@ def data_floored(px: float, width: int, height: int) -> int:
     """`px` raised to the frame's DATA-label floor on either orientation (brand_system.TYPE_FLOOR "data_label": 27 px
     on 9:16 at 1080, 30 on 16:9 at 1920). Freeze cycle 3 (lane A, stress items 2 and 8, real Derinkuyu): the 16:9
     rulers' figures were set at 28 (scale) and 26 (section) px, under the 30 px floor label_floor leaves unenforced
-    on 16:9; a ruler, axis or scale-bar figure reads this floor on both."""
+    on 16:9; a ruler or axis figure reads this floor on both."""
     from .brand_system import label_floor_px
     return max(round(px), math.ceil(label_floor_px(width, height, "data_label") - 1e-6))
 
@@ -11273,7 +11261,7 @@ def heading_clear(heads: list[tuple[float, float, float, float]], xa: float, xb:
 # narration, captions, number card and cover say FEET): the scale graphic's ONE reader of the run's unit decision.
 # render_scale sets the run's forms (typography.run_unit_forms of its narration); every drawn unit token of the graphic
 # passes scale_run_form where its text is made (scale_figure, landmark_text, scale_statement, the rulers, the drawing's
-# subject figure and bracket note). Exempt (lander ruling on F1, as the map scale bar): the rulers' tick marks
+# subject figure and bracket note). Exempt (lander ruling on F1): the rulers' tick marks
 # (height_ruler, _depth_ruler: the zero, the steps, a depth's floor mark) are a ruler's axis labels and keep the short
 # form ("0 FT", "ABOUT 280 FT" at the floor). The arithmetic and the operands' records keep the drawing's own FT / M
 # (scale_operands, measure_text): only the drawn unit words change, never a number.
@@ -15195,7 +15183,7 @@ def bowed_leg(a: tuple[float, float], b: tuple[float, float], land: BoolArray | 
 
 
 ROUTE_MAX_STOPS = 5         # the stops a route draws
-ROUTE_NAME_PX = 34          # a stop's name, both orientations (round 4 review 5: 30 on 16:9, the bar figures' size)
+ROUTE_NAME_PX = 34          # a stop's name, both orientations (round 4 review 5: 30 on 16:9 before)
 ROUTE_LEADER_AT = 56        # round 4 review 5: px from a stop to its name's block beyond which a leader ties them
 ROUTE_LEADER_W = 2          # round 4 review 5: the leader's core, the timeline flags' weight (GOLD_DIM, 2 px at 1080)
 ROUTE_LEADER_CASE = 6       # and its ink casing, so it reads on the relief as the locator's pin leader does
@@ -15610,7 +15598,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     # neighbours' names can keep clear of them as well as of the legs; each is then measured on
     # the finished map (round 3 review, 2026-11-02).
     rest = Image.new("RGB", (width, height), brand.INK)
-    # round 4 review 5: 34 px on 16:9 too (30 before, the scale bar's own figures' size): the names dominate
+    # round 4 review 5: 34 px on 16:9 too (30 before): the names dominate
     name_steps = place_steps(width, height)              # cycle 0 round 7 (F14): the place-label role
     f_lab = place_font(name_steps[0])
     label_w = 380
@@ -16534,7 +16522,7 @@ def retime_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, 
 def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, photo: Path | None = None, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT,
              palette: dict[str, Any] | None = None, grade_bias: float | None = None, words=None,
              retime: Mapping[str, tuple[float, float]] | None = None,
-             retime_refused: dict[str, str] | None = None, only: Iterable[str] | None = None) -> list[Path]:
+             retime_refused: dict[str, str] | None = None) -> list[Path]:
     """Every graphic the script and topic support. Never raises: graphics are optional.
     `photo`: the topic's hero photo, used (blurred) behind the number cards.
     `palette`: the run's art direction (src/art_direction.py), made active here because this runs in a
@@ -16545,10 +16533,7 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
     `speed` times faster (built_at) into retimed/graphic_<name>.x<speed>.mp4, cached per graphic and speed
     (retime_for_beats); no design cards. Its draws add nothing to payload["layout_holds"] (FX-INTEG review F2: the
     shipped design's omissions are the x1 draw's, recorded once); a faster draw refused is named in
-    `retime_refused` ({name: why}), never as a hold on a graphic whose x1 clip still ships.
-    `only` (D-16): those graphics alone, no design cards: a repair's redraw. payload["graphic_repairs"] ({name: [part,
-    ...]}, graphic_repair.GRAPHIC_FIXES) withholds those parts of that graphic, on its x1 and faster draws alike, and
-    is part of its cache key."""
+    `retime_refused` ({name: why}), never as a hold on a graphic whose x1 clip still ships."""
     from .art_direction import use_palette
     from .figures import deck_lead
     use_palette(palette)
@@ -16626,9 +16611,6 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
             inputs["narration"] = payload.get("narration_script") or ""
         if name in PHOTO_BUILDERS:   # the photo's grade is part of the picture (QF-86)
             inputs["photo_grade_bias"] = bias
-        withheld = frozenset((payload.get("graphic_repairs") or {}).get(name) or ())
-        if withheld:            # D-16: a repair's redraw is its own drawing
-            inputs["repairs"] = sorted(withheld)
         clock = (retime or {}).get(name)
         if clock is not None:   # FX-MOTION round 3: its own cache per speed
             inputs["built_at"] = [round(float(clock[0]), 4), round(float(clock[1]), 4)]
@@ -16640,12 +16622,8 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
             from .photo_grade import using
             # set in the worker thread that draws this graphic: its photos' grade (QF-86) and its glyph events'
             # surface (QF-94), two independent thread-local values, each restored on exit
-            token = _REPAIR_WITHHELD.set(withheld)
-            try:
-                with using(bias), surface(f"graphic {name}"), built_at(*(clock or (1.0, 0.0))):
-                    result = job()
-            finally:
-                _REPAIR_WITHHELD.reset(token)
+            with using(bias), surface(f"graphic {name}"), built_at(*(clock or (1.0, 0.0))):
+                result = job()
             # Maps incorporate external relief/geodata and require their own source
             # registry. Only these builders are entirely drawn by this module.
             original_builders = {"cross-section", "timeline", "scale", "numbers"}
@@ -16693,9 +16671,6 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
     from .refusal import collecting, hold_rows
     if retime is not None:
         jobs = [(name, job) for name, job in jobs if name in retime]
-    if only is not None:
-        keep = set(only)
-        jobs = [(name, job) for name, job in jobs if name in keep]
     with collecting() as omitted:
         if len(jobs) <= 1:
             results = [_run_job(name, job) for name, job in jobs]
@@ -16712,7 +16687,7 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
         payload.setdefault("layout_holds", []).extend(hold_rows(omitted))
 
     made = [p for p in results if p]
-    if retime is not None or only is not None:
+    if retime is not None:
         return made
     from . import card_composition
     made += card_composition.make_all(payload, work_dir / "design_cards", photo=photo, width=width, height=height, words=words)

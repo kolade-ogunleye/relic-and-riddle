@@ -4586,24 +4586,12 @@ class PipelineCoordinator:
             late_graphics = placement_only((payload.get("self_healing") or {}).get("issues"), beat_images.picture_issues(qa))
             payload.setdefault("self_healing_actions", []).append({"attempt": attempt, "fixing": feedback.splitlines()})
             log.info("Repairing before review; re-planning scenes once:\n%s", feedback)
-            # D-16: a finding on one of our graphics that names a known defect reaches the graphic (the planner locks
-            # a graphic to the beat that names it, so a re-plan alone never removed it): redrawn with that furniture
-            # withheld. Any other finding on a graphic goes to the re-plan as it is (review F5: a graphic is never
-            # dropped whole). Each flagged span (the plan's source) is checked against the next plan.
+            # D-16: each flagged span (the plan's source and its bytes) is checked against the next plan. A finding on
+            # one of our graphics goes to the re-plan like a photo's (a graphic is never dropped whole); the planner
+            # locks a graphic to the beat that names it, so the re-plan may leave that span as it was.
             repair_spans = graphic_repair.flags(beat_images.picture_findings(qa), planned, durations)
             repair_others = audit_scene_feedback(payload.get("self_healing"))
             shown_scenes = list(scenes)
-            fixed_graphics = graphic_repair.repair_graphics(
-                repair_spans, payload, lambda name: graphics.make_all(
-                    payload, topic, run_dir / "graphics", photo=hero_img, palette=payload.get("art_direction"),
-                    words=words, only=[name]))
-            if fixed_graphics:
-                payload["self_healing_actions"][-1]["graphics"] = graphic_repair.record(fixed_graphics)
-                for fl in fixed_graphics:
-                    log.info("Self-healing: beat %d's %s %s (%s).", fl.beat, fl.source.name, fl.action,
-                             "; ".join(fl.notes) or fl.finding)
-                feedback += "".join(f"\nBeat {fl.beat}'s graphic was redrawn without the flagged part."
-                                    for fl in fixed_graphics if fl.action == "redrawn")
             # Beats whose picture doesn't show what is said get their own Commons search when the first
             # pictures did not cover them (same licence, relevance and privacy steps as the first search).
             gaps = beat_images.mismatched_beats(qa)
@@ -4651,9 +4639,6 @@ class PipelineCoordinator:
                 if pinned_beats:
                     log.info("Self-healing: pinned %d verified passing beat(s) for attempt %d: %s",
                              len(pinned_beats), attempt + 1, [f"Beat {k+1}: {p.name}" for k, p in pinned_beats.items()])
-        # D-16 (review F5): a repair's withheld furniture belongs to this render loop only; a later re-render of the
-        # run (a regenerate, another format) draws its graphics whole
-        payload.pop("graphic_repairs", None)
         t0 = time.perf_counter()
         self._check_cancel(run_id)
         if getattr(self, "progress_msg_id", None):

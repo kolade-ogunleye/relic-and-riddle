@@ -8,6 +8,10 @@ Most findings are informational until calibrated on real episodes: a wrong verdi
 They appear on the review card and in the improvement ledger, where the next step (moving the text, choosing
 another photo) is decided from evidence.
 
+The look runs once per still: its verdict is kept by the still's content hash, kind and words, so a repair pass
+that re-audits unchanged stills reuses it (decommission 2026-12-08: it ran again on every repair pass, 3-4 calls
+per pass, though the stills had not changed). A redrawn still is a new still and is looked at again.
+
 Text cut off and elements overlapping are acted on (still-layout audit, 2026-10-28: those notes preceded 3 of
 3 operator rejections, and only noted them). First, from numbers alone: each still's measured layout
 (still_layout, recorded by its renderer) is re-checked, and a box past the canvas or its safe zone, or two
@@ -16,7 +20,10 @@ Then the look: when it reports either defect, the still is redrawn once with the
 measured check already redrew it) and looked at again; a defect it still sees, or a still that could not be
 redrawn or re-checked, is raised to minor, so the operator's MINOR_FINDINGS_BLOCK_RELEASE decides. Text
 the fit had to shorten (an ellipsis or dropped sentences) is minor too."""
+import hashlib
 import logging
+import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Tuple
 
@@ -53,11 +60,30 @@ SYSTEM = ("You check a finished social-media still from a history documentary (a
           "wrong, answer none.")
 
 
+# Verdicts by (content sha256, kind, words): a process's repair passes and stage restarts look at a still once.
+_SEEN: "OrderedDict[tuple[str, str, str], tuple[list[str], str]]" = OrderedDict()
+_SEEN_MAX = 2048
+_seen_lock = threading.Lock()
+
+
+def _key(path: Path, kind: str, copy: str) -> tuple[str, str, str] | None:
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest(), kind, copy
+    except OSError:
+        return None
+
+
 @llm_task("still_vision")
 def look(path: Path, kind: str, copy: str = "") -> Tuple[List[str], str]:
-    """(problems, reason) for one still; ([], "not checked" / "check unavailable") when it could not be looked at."""
+    """(problems, reason) for one still; ([], "not checked" / "check unavailable") when it could not be looked at.
+    A still already looked at with the same bytes, kind and words gets its kept verdict, with no call."""
     if not config.STILL_VISION_CHECK:
         return [], "not checked"
+    key = _key(path, kind, copy)
+    with _seen_lock:
+        kept = _SEEN.get(key) if key else None
+    if kept is not None:
+        return list(kept[0]), kept[1]
     from . import free_llm
     from .llm import image_block
     text = f"A {kind}." + (f" Its words: {copy[:400]}" if copy else "") + "\nWhat is wrong with it, if anything?"
@@ -72,7 +98,13 @@ def look(path: Path, kind: str, copy: str = "") -> Tuple[List[str], str]:
         log.debug("Still check unavailable for %s (%s).", path.name, e)
         return [], "check unavailable"
     problems = [p for p in verdict.problems if p != "none"]
-    return problems, (verdict.reason or "").strip()  # whole: the card folds it (cut mid-word at 160, 2026-10-25)
+    reason = (verdict.reason or "").strip()   # whole: the card folds it (cut mid-word at 160, 2026-10-25)
+    if key:   # a verdict, never a failure: one that could not run is tried again next time
+        with _seen_lock:
+            _SEEN[key] = (list(problems), reason)
+            while len(_SEEN) > _SEEN_MAX:
+                _SEEN.popitem(last=False)
+    return problems, reason
 
 
 def story_copy(payload: Dict[str, Any], index: int) -> str:

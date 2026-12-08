@@ -52,13 +52,14 @@ def replay(monkeypatch, tmp_path):
     clock = Clock()
     monkeypatch.setattr(free_llm, "time", SimpleNamespace(perf_counter=clock.perf_counter, monotonic=clock.monotonic,
                                                           sleep=clock.sleep))
-    keys = []
+    keys, limits = [], []
 
     def play(free_outcomes, billed_seconds=91.0, **kwargs):
         free = list(free_outcomes)
 
         def stub(system, prompt, schema, model=None, key=None, **kw):
             keys.append("billed" if key == BILLED else "free")
+            limits.append(kw.get("timeout"))
             if key == BILLED:
                 clock.now += billed_seconds
                 return Draft(narration="billed draft")
@@ -75,7 +76,7 @@ def replay(monkeypatch, tmp_path):
         started = clock.now
         result = free_llm.structured("s", "p", Draft, **kwargs)
         return result, clock.now - started
-    play.keys, play.clock, play.db = keys, clock, db
+    play.keys, play.limits, play.clock, play.db = keys, limits, clock, db
     return play
 
 
@@ -125,9 +126,11 @@ def test_a_dropped_connection_is_sent_again_on_the_free_key_not_billed(replay):
 
 
 def test_an_operator_facing_call_never_bills_on_a_timeout(replay):
-    with pytest.raises(free_llm.LLMError, match="timed out"):
-        replay([("timeout", 45.0), ("timeout", 45.0)], attempts=2, timeout=free_llm.INTERACTIVE_TIMEOUT)
-    assert replay.keys == ["free", "free"]
+    # rc-failover: its first 503 now hands it to the billed key, within the operator's own limit (never Gemini's
+    # 300 s default); its timeouts still never reach the billed key (tests/test_rc_failover_2026_12_08.py)
+    result, _ = replay([("503", 4.4), ("timeout", 45.0)], attempts=2, timeout=free_llm.INTERACTIVE_TIMEOUT)
+    assert result.narration == "billed draft" and replay.keys == ["free", "billed"]
+    assert replay.limits == [free_llm.INTERACTIVE_TIMEOUT, free_llm.INTERACTIVE_TIMEOUT]
 
 
 def test_every_request_is_in_llm_calls_jsonl_with_its_status_and_seconds(replay, tmp_path, monkeypatch):

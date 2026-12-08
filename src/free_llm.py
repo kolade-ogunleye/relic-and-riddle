@@ -102,6 +102,29 @@ class free_only:
         return False
 
 
+# Set by a caller that hands a failed Gemini call to Claude (call(), the evidence re-check, the picture look): only
+# then does a billed key that timed out, refused or was overloaded skip its second try (rc-failover review F1). A
+# direct caller with no Claude path (still_vision, picture_coverage, image_quarantine) keeps it: in the dev records
+# both billed timeouts were answered by the second try.
+_claude_behind: contextvars.ContextVar = contextvars.ContextVar("free_llm_claude_behind", default=False)
+
+
+class claude_behind:
+    """with claude_behind(): the caller gives a call that fails on Gemini to Claude when Claude is ready."""
+
+    def __enter__(self):
+        self._token = _claude_behind.set(True)
+        return self
+
+    def __exit__(self, *exc):
+        _claude_behind.reset(self._token)
+        return False
+
+
+def _claude_takes_over() -> bool:
+    return _claude_behind.get() and claude_fallback_ready()
+
+
 def _paid_cap(task_class: str) -> float:
     return config.PAID_FALLBACK_LIGHT_MONTHLY_USD if task_class == "light" else config.PAID_FALLBACK_HEAVY_MONTHLY_USD
 
@@ -262,7 +285,8 @@ def _paid_fallback(system, prompt, schema: type[T], model: str, task_class: str,
     # a timeout, a dropped connection or an empty reply is sent once more; spent credit or the key's own quota is
     # not, as a second try cannot change it. An overloaded or refusing billed key (429/5xx) is asked again only
     # after a short Retry-After it names, or, with no Claude behind it, once after BILLED_RETRY_SECONDS; with Claude
-    # ready the call moves there at once (L-1, operator 2026-12-07: the Nazca run lost 23 minutes to such waits).
+    # ready behind the caller (claude_behind) the call moves there at once (L-1, operator 2026-12-07: the Nazca run
+    # lost 23 minutes to such waits), as it does after a billed timeout (2026-12-08).
     for billed_try in (1, 2):
         try:
             result = _ask("billed", system, prompt, schema, model=model, key=config.GEMINI_API_KEY,
@@ -281,13 +305,13 @@ def _paid_fallback(system, prompt, schema: type[T], model: str, task_class: str,
             failed = PaidFallbackUnavailable if capacity or unanswered else PaidFallbackFailed
             if billed_try == 2 or not (capacity or passing):
                 raise failed(f"{why} The paid fallback also failed: {e}") from e
-            if isinstance(e, gemini.RequestTimedOut) and claude_fallback_ready():
+            if isinstance(e, gemini.RequestTimedOut) and _claude_takes_over():
                 # Operator, 2026-12-08: with Claude behind it, a billed key that did not answer in time is not waited
-                # on a second time; call() gives the call to Claude (Gemini is not asked again in this call).
+                # on a second time; the caller gives the call to Claude (Gemini is not asked again in this call).
                 raise failed(f"{why} The paid fallback also failed: {e}") from e
             if capacity:
                 refused = isinstance(e, gemini.QuotaExhausted)
-                again = None if refused or claude_fallback_ready() else BILLED_RETRY_SECONDS
+                again = None if refused or _claude_takes_over() else BILLED_RETRY_SECONDS
                 pause = _capacity_pause(e, again)
                 if pause is None:   # the next tier takes it now (call()), or the call fails fast
                     raise failed(f"{why} The paid fallback also failed: {e}") from e
@@ -318,8 +342,10 @@ FREE_COOLDOWN_SECONDS = 600
 _free_down_until: dict = {}  # (free key, model) -> monotonic time before which light calls skip the free key
 
 
-# After the free model timed out or answered 503/5xx, the run's next calls on that model (light and heavy) skip it for
-# FREE_SLOW_COOLDOWN_SECONDS when the billed key can take them (operator, 2026-12-08). Across the dev runs' records,
+# After the free model timed out or was overloaded (503), the run's next calls on that model (light and heavy) skip it
+# for FREE_SLOW_COOLDOWN_SECONDS when the billed key can take them (operator, 2026-12-08); a permitted spare key is
+# still asked first. An operator-facing call neither starts the skip nor obeys it; another 5xx (one request's 500)
+# does not start it, nor does a 429: a refusal costs about a second, and the light-call 429 cooldown above covers it. Across the dev runs' records,
 # 45 of the 49 failed free requests that followed such a failure on the same model in the same run came within
 # 10 minutes of it, and the 15 free successes in that window took 31-270 s (median 135 s), against the billed key's
 # median of 26 s (p90 101 s) on heavy calls.
@@ -384,7 +410,8 @@ def structured(system: str, prompt, schema: Type[T], role: str = "writer", attem
         model = config.FREE_LIGHT_MODEL  # its own free limits; photo review (images) stays on the main models
     started = time.perf_counter()
     token = _thinking_level.set(thinking)
-    limit_token = _request_timeout.set(request_timeout)
+    # an operator-facing call's own limit holds on the billed key too, never Gemini's 300 s default (review F2)
+    limit_token = _request_timeout.set(request_timeout or timeout)
     tried = []
     attempts_token, waited_token = _attempts.set(tried), _waited.set(0.0)
     capacity_token = _capacity_waited.set(0.0)
@@ -418,11 +445,13 @@ def _structured_on(model: str, system: str, prompt, schema: Type[T], role: str, 
         return _paid_fallback(system, prompt, schema, model, task_class,
                               "heavy tasks use the billed key here (FREE_TIER_HEAVY=false)")
     limit = timeout or _request_timeout.get()
-    if not limit and task_class == "heavy" and isinstance(prompt, str):
-        limit = FREE_HEAVY_REQUEST_TIMEOUT   # the free key only: the billed key keeps its own limit
+    if not limit and task_class == "heavy" and isinstance(prompt, str) and _billed_can_take(task_class):
+        # the free key only, and only with the billed key there to take over; the billed key keeps its own limit,
+        # and a free-only call (cap spent, no billed key, free_only()) keeps Gemini's default (review F3)
+        limit = FREE_HEAVY_REQUEST_TIMEOUT
     wait = _limit(limit)
 
-    def refused(e) -> T:   # the free key's quota: the spare key (while it answers), then the billed key
+    def refused(e, why: str = "") -> T:   # the free key's quota: the spare key (while it answers), then the billed key
         global _spare_down_until
         spare = _spare_key()
         if spare and time.monotonic() >= _spare_down_until:
@@ -435,17 +464,20 @@ def _structured_on(model: str, system: str, prompt, schema: Type[T], role: str, 
                 log.info("Spare free key unavailable too (%s); not tried again for %d min.",
                          e2, SPARE_COOLDOWN_SECONDS // 60)
         return _paid_fallback(system, prompt, schema, model, task_class,
-                              f"The free Gemini quota is used up for now ({model}): {e}", outage=True)
+                              why or f"The free Gemini quota is used up for now ({model}): {e}", outage=True)
 
     spare_up = bool(_spare_key()) and time.monotonic() >= _spare_down_until
     if task_class == "light" and free_cooling(model) and (spare_up or _billed_ready(task_class)):
         # Said once per reason by _paid_fallback; the free key is asked again when the cooldown is over.
         return refused(f"refused within the last {FREE_COOLDOWN_SECONDS // 60} min (HTTP 429), not asked again yet")
     if not timeout and free_slow(model) and _billed_can_take(task_class):
-        # An operator-facing call (`timeout`) still asks the free key: its timeouts never reach the billed key.
-        return _paid_fallback(system, prompt, schema, model, task_class,
-                              f"The free model {model} timed out or was overloaded within the last "
-                              f"{FREE_SLOW_COOLDOWN_SECONDS // 60} min, not asked again yet", outage=True)
+        # An operator-facing call (`timeout`) still asks the free key: its timeouts never reach the billed key. The
+        # skip is in the call's attempts, so a run audit tells it from a refusal; a permitted spare key is asked first.
+        attempts_seen = _attempts.get()
+        if attempts_seen is not None:
+            attempts_seen.append({"key": "free", "status": "skipped", "seconds": 0.0})
+        return refused(None, f"The free model {model} timed out or was overloaded within the last "
+                             f"{FREE_SLOW_COOLDOWN_SECONDS // 60} min, not asked again yet")
     delay = 15.0
     # Consecutive capacity failures (503 or timeout) and the totals of each: the hand-over to the billed key counted
     # attempts, so one 503 and then one timeout gave up as "2 attempts" after a single timeout (2026-11-10).
@@ -506,7 +538,8 @@ def _structured_on(model: str, system: str, prompt, schema: Type[T], role: str, 
             # key, it keeps its retries, but only within FAILOVER_WAIT_SECONDS in all and never after a long
             # Retry-After (L-1): then the call moves on (or fails) at once.
             streak, busy = streak + 1, busy + 1
-            _note_slow(model)
+            if _overloaded(e) and not timeout:   # capacity, not a request-specific 500; never an operator call's
+                _note_slow(model)
             pause = _capacity_pause(e, _backoff(delay))
             if (attempt == attempts or pause is None
                     or (streak >= CAPACITY_FAILURES_BEFORE_BILLED and _billed_can_take(task_class))):
@@ -552,7 +585,9 @@ def call(system: str, prompt, schema: Type[T], role: str = "writer", task_class:
             return structured(system, prompt, schema, role=role, task_class=task_class, attempts=2,
                               timeout=INTERACTIVE_TIMEOUT, thinking=claude_kwargs.get("effort"))
         try:
-            return structured(system, prompt, schema, role=role, task_class=task_class, thinking=claude_kwargs.get("effort"))
+            with claude_behind():   # Claude takes the call below when Gemini fails
+                return structured(system, prompt, schema, role=role, task_class=task_class,
+                                  thinking=claude_kwargs.get("effort"))
         except LLMError as e:
             gemini_out = isinstance(e, ProviderUnavailable)
             if not claude_fallback_ready():

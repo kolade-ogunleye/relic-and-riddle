@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from src import config, free_llm, gemini, llm
 from src.ops import RunLog
 
-FREE, BILLED = "f" * 30, "b" * 30
+FREE, BILLED, SPARE = "f" * 30, "b" * 30, "s" * 30
 OVERLOADED = "Gemini is temporarily overloaded (HTTP 503); try again later."
 
 
@@ -61,16 +61,20 @@ def tiers(monkeypatch, tmp_path):
     clock = Clock()
     monkeypatch.setattr(free_llm, "time", SimpleNamespace(perf_counter=clock.perf_counter, monotonic=clock.monotonic,
                                                           sleep=clock.sleep))
-    state = SimpleNamespace(free=[], billed=[], seen=[], clock=clock, db=db)
+    state = SimpleNamespace(free=[], billed=[], spare=[], seen=[], clock=clock, db=db)
 
     def stub(system, prompt, schema, model=None, key=None, **kw):
-        name = "billed" if key == BILLED else "free"
+        name = {BILLED: "billed", SPARE: "spare"}.get(key, "free")
         state.seen.append((name, kw.get("timeout")))
-        queue = state.billed if name == "billed" else state.free
+        queue = state.billed if name == "billed" else state.spare if name == "spare" else state.free
         outcome, seconds = queue.pop(0) if queue else ("ok", 30.0)
         clock.now += seconds
         if outcome == "503":
             raise gemini.GeminiError(OVERLOADED)
+        if outcome == "500":
+            raise gemini.GeminiError("Gemini request failed (HTTP 500): internal error for this request")
+        if outcome == "dropped":
+            raise gemini.ConnectionDropped("Gemini request failed: Connection aborted.")
         if outcome == "timeout":
             raise gemini.RequestTimedOut("Gemini request failed: Read timed out.")
         gemini._set_usage(1000, 100)
@@ -221,3 +225,85 @@ def test_with_no_billed_cap_at_all_nothing_is_billed(tiers, monkeypatch):
     tiers.free = [("ok", 100.0)]
     assert free_llm.structured("s", "write", Draft).narration == "free"
     assert "billed" not in tiers.keys()
+
+
+# Round 2 (review F1, F2, F3, F5)
+
+def test_a_direct_caller_without_a_claude_path_keeps_the_billed_second_try(tiers, monkeypatch):
+    # still_vision, picture_coverage and image_quarantine call structured() and have no Claude path: Claude being
+    # ready must not take the billed key's second try away from them (both billed timeouts in the dev records were
+    # answered by it)
+    monkeypatch.setattr(free_llm, "claude_fallback_ready", lambda: True)
+    tiers.free, tiers.billed = [("timeout", 45.0)], [("timeout", 45.0), ("ok", 13.0)]
+    out = free_llm.structured("s", [{"type": "text", "text": "photo"}], Draft, role="checker", task_class="light",
+                              request_timeout=45)
+    assert out.narration == "billed" and tiers.keys() == ["free", "billed", "billed"]
+    tiers.seen.clear()
+    tiers.clock.now += free_llm.FREE_SLOW_COOLDOWN_SECONDS + 1
+    tiers.free, tiers.billed = [("503", 2.0)], [("503", 3.0), ("ok", 6.0)]       # the L-1 billed 503 case too
+    out = free_llm.structured("s", [{"type": "text", "text": "photo"}], Draft, role="checker", task_class="light")
+    assert out.narration == "billed" and tiers.keys() == ["free", "billed", "billed"]
+
+
+def test_inside_claude_behind_the_billed_key_is_not_asked_twice(tiers, monkeypatch):
+    monkeypatch.setattr(free_llm, "claude_fallback_ready", lambda: True)
+    tiers.free, tiers.billed = [("timeout", 270.0)], [("timeout", 300.0), ("ok", 40.0)]
+    with pytest.raises(free_llm.PaidFallbackUnavailable), free_llm.claude_behind():
+        free_llm.structured("s", "write", Draft)
+    assert tiers.keys() == ["free", "billed"]
+    assert free_llm._claude_behind.get() is False                                  # reset on the way out
+
+
+def test_an_operator_call_that_reaches_the_billed_key_keeps_the_operator_limit(tiers):
+    tiers.free = [("503", 2.0)]
+    out = free_llm.structured("s", "ask", Draft, attempts=2, timeout=free_llm.INTERACTIVE_TIMEOUT)
+    assert out.narration == "billed"
+    assert tiers.seen == [("free", free_llm.INTERACTIVE_TIMEOUT), ("billed", free_llm.INTERACTIVE_TIMEOUT)]
+    assert not free_llm.free_slow(config.FREE_WRITER_MODEL)            # an operator call's 503 starts no skip
+
+
+@pytest.mark.parametrize("why", ["cap spent", "no cap", "free only"])
+def test_without_a_billed_key_to_take_over_the_free_key_keeps_its_own_limit(tiers, monkeypatch, why):
+    if why == "cap spent":
+        monkeypatch.setattr(free_llm, "_paid_spend", lambda task_class: 80.0)
+    elif why == "no cap":
+        monkeypatch.setattr(config, "PAID_FALLBACK_HEAVY_MONTHLY_USD", 0.0)
+    if why == "free only":
+        with free_llm.free_only():
+            free_llm.structured("s", "write", Draft)
+    else:
+        free_llm.structured("s", "write", Draft)
+    assert tiers.seen == [("free", None)]                                   # Gemini's own default, not 270 s
+
+
+def test_a_request_specific_500_or_a_dropped_connection_starts_no_skip(tiers):
+    tiers.free = [("500", 1.0)]
+    free_llm.structured("s", "write", Draft)                                # it moves on, as any 5xx did
+    assert tiers.keys() == ["free", "billed"] and not free_llm.free_slow(config.FREE_WRITER_MODEL)
+    tiers.free = [("dropped", 1.0), ("ok", 100.0)]
+    assert free_llm.structured("s", "write", Draft).narration == "free"
+    assert not free_llm.free_slow(config.FREE_WRITER_MODEL)
+
+
+def test_a_permitted_spare_key_is_asked_first_while_the_free_key_is_skipped(tiers, monkeypatch):
+    monkeypatch.setattr(config, "GEMINI_FREE_API_KEY_SPARE", SPARE)
+    monkeypatch.setattr(config, "GEMINI_SPARE_KEY_PERMITTED", True)
+    tiers.free = [("timeout", 270.0)]
+    tiers.spare = [("ok", 60.0)]
+    assert free_llm.structured("s", "write", Draft).narration == "billed"   # a timeout goes to billed, as before
+    tiers.seen.clear()
+    assert free_llm.structured("s", "write again", Draft).narration == "spare"
+    assert tiers.keys() == ["spare"]
+
+
+def test_a_skipped_free_key_is_in_the_run_record(tiers, tmp_path):
+    tiers.free = [("503", 2.0)]
+    sink = RunLog(tmp_path / "run_x").start()
+    try:
+        free_llm.structured("s", "write", Draft)
+        free_llm.structured("s", "write again", Draft)
+    finally:
+        sink.stop()
+    rows = [json.loads(ln) for ln in (tmp_path / "run_x" / "llm_calls.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [(a["key"], a["status"]) for a in rows[1]["attempts"]] == [("free", "skipped"), ("billed", "ok")]
+    assert rows[1]["outcome"] == "ok" and rows[1]["model"] == config.FREE_WRITER_MODEL

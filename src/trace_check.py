@@ -364,7 +364,9 @@ def evidence_check(payload: Dict[str, Any], sheet: Dict[str, Any]) -> Tuple[str,
             # fraction of a cent (the web-searching second opinion on the Claude engine cost $1.70 a call for
             # scripts that already had a verified fact sheet; writer trial, 2026-10-24).
             try:
-                report = free_llm.structured(EVIDENCE_SYSTEM, prompt, EvidenceReport, role="checker", thinking="medium")
+                with free_llm.claude_behind():   # Claude takes the check below when Gemini is out (L-1)
+                    report = free_llm.structured(EVIDENCE_SYSTEM, prompt, EvidenceReport, role="checker",
+                                                 thinking="medium")
             except ProviderUnavailable as e:
                 # round 3, N1: Claude may stand in where Claude may be spent (the Claude engine, or the free engine's
                 # capped fallback, as the Q4 gate); only the free engine with no fallback ready stops on the outage

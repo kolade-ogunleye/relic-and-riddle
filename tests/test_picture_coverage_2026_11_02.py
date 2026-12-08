@@ -58,12 +58,6 @@ def test_only_unshown_named_subject_lines_need_the_writer():
     assert [v["sentence"] for v in pl.unshown(verdicts)] == ["a", "b", "c"]   # the existing helper is unchanged
 
 
-def test_rounds_default_to_two_and_are_bounded(monkeypatch):
-    assert config.PREVOICE_REWRITE_ROUNDS == 2 and pl.rounds() == 2
-    monkeypatch.setattr(config, "PREVOICE_REWRITE_ROUNDS", 0)
-    assert pl.rounds() == 1
-
-
 def test_judge_records_each_lines_planned_visual(pw):
     out = pw.check({"narration_script": f"{R_HOOK} {R_PANTHEON} {QUESTION} {CLOSE}", "guardrail_passed": True})
     record = json.loads((pw.run_dir / pl.RECORD_FILE).read_text(encoding="utf-8"))
@@ -83,19 +77,9 @@ def _two_line_writer(pw):
     pw.coord._write_and_check_script = revise
 
 
-def test_a_second_round_rewords_what_the_first_left(pw):
-    _two_line_writer(pw)
-    script = f"{R_HOOK} {R_PANTHEON} {MODERN} {TOWERS} {QUESTION}"
-    out = pw.check({"narration_script": script, "guardrail_passed": True})
-    assert len(pw.revisions) == 2                                      # two rounds, both through the writer
-    assert TOWERS in pw.revisions[1]["notes"] and MODERN not in pw.revisions[1]["notes"]  # only what is left
-    assert REWORDED in pw.revisions[1]["payload"]["narration_script"]   # round 2 starts from round 1's rewording
-    assert REWORDED in out["narration_script"] and TOWERS_REWORDED in out["narration_script"]
-    assert out[pl.STAGE]["rewritten"] == [MODERN, TOWERS] and out[pl.STAGE]["left"] == []
-
-
-def test_one_round_when_the_operator_sets_one(pw, monkeypatch):
-    monkeypatch.setattr(config, "PREVOICE_REWRITE_ROUNDS", 1)
+def test_one_round_only(pw):
+    """Decommission 2026-12-08: a second round reworded 4 of 17 times and one try took 898 s; the lines go back to the
+    writer once, and a rewording that still leaves one unshown is not voiced."""
     _two_line_writer(pw)
     script = f"{R_HOOK} {R_PANTHEON} {MODERN} {TOWERS} {QUESTION}"
     out = pw.check({"narration_script": script, "guardrail_passed": True})

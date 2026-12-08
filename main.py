@@ -3723,56 +3723,47 @@ class PipelineCoordinator:
                 why_left = "the kept script states a disputed fact in its opening, payoff or loop; a rewording would be refused"
                 log.info("Line-picture check: the kept script stands (%s).", why_left)
         if missing:
-            log.info("Before the voice, %d line(s) name something no photo shows; sent back to the writer (at most %d "
-                     "round(s)): %s", len(missing), pl.rounds(), " | ".join(v["sentence"] for v in missing)[:300])
+            log.info("Before the voice, %d line(s) name something no photo shows; sent back to the writer once: %s",
+                     len(missing), " | ".join(v["sentence"] for v in missing)[:300])
             import copy
+            # One rewording (decommission 2026-12-08: a second round succeeded in 4 of 17 runs and one try took 898 s),
+            # through the writer and both fact checks; only a rewording that leaves no such line is voiced.
+            draft = copy.deepcopy(payload)
+            # The writer revises the copy as it wrote it: the image credit block is added again after its checks,
+            # never twice (production Derinkuyu, 2026-10-29).
+            draft["caption"] = beat_images.credit_caption(draft.get("caption") or "", {"images": []}, [])
             revised = None
-            # Up to pl.rounds() rewordings (2026-11-02): each from the last one that passed its checks, for the lines
-            # it still left unshown; a further round only while the previous one left fewer such lines. Every round
-            # goes through the writer and both fact checks; only a rewording that leaves no such line is voiced.
-            current, asked = payload, missing
-            for round_no in range(1, pl.rounds() + 1):
-                revised = None
-                draft = copy.deepcopy(current)
-                # The writer revises the copy as it wrote it: the image credit block is added again after its checks,
-                # never twice (production Derinkuyu, 2026-10-29).
-                draft["caption"] = beat_images.credit_caption(draft.get("caption") or "", {"images": []}, [])
-                try:
-                    revised = self._write_and_check_script(topic, run_id, run_dir, dry_run, initial_payload=draft,
-                                                           initial_notes=pl.revision_note(asked, photos, minimal=for_pictures))
-                    from src.fact_evidence import current_fact_review
-                    if not current_fact_review(revised):
-                        self._verify_final_copy(revised, topic)
-                except JobCancelled:
-                    raise
-                except Exception as e:  # never lose a verified script: the rewording is a saving, not a new way to fail
-                    revised, why_left = None, f"the rewording did not pass its checks: {pl.clip(str(e), 120)}"
-                if revised is not None and revised.get("origin") != payload.get("origin"):
-                    # The revision fell back to another script (the curated one): not a rewording of these lines, so
-                    # the card would name sentences it never changed (review, 2026-10-28)
-                    revised, why_left = None, "the rewording fell back to another script"
-                if revised is not None and for_pictures:
-                    changed = pl.other_lines_changed(payload["narration_script"], revised["narration_script"],
-                                                     [v["sentence"] for v in missing])
-                    if changed:   # a pictures regeneration keeps every other line word for word, or nothing changes
-                        revised, why_left = None, f"the rewording changed other lines too (“{pl.clip(changed[0], 60)}”)"
-                if revised is not None:
-                    lost = pl.protected_rewrite_problem(payload["narration_script"], revised["narration_script"], protected)
-                    if lost:  # a protected line keeps its numbers and names, or the rewording is refused
-                        revised, why_left = None, lost
-                if revised is None:
-                    break
+            try:
+                revised = self._write_and_check_script(topic, run_id, run_dir, dry_run, initial_payload=draft,
+                                                       initial_notes=pl.revision_note(missing, photos, minimal=for_pictures))
+                from src.fact_evidence import current_fact_review
+                if not current_fact_review(revised):
+                    self._verify_final_copy(revised, topic)
+            except JobCancelled:
+                raise
+            except Exception as e:  # never lose a verified script: the rewording is a saving, not a new way to fail
+                revised, why_left = None, f"the rewording did not pass its checks: {pl.clip(str(e), 120)}"
+            if revised is not None and revised.get("origin") != payload.get("origin"):
+                # The revision fell back to another script (the curated one): not a rewording of these lines, so
+                # the card would name sentences it never changed (review, 2026-10-28)
+                revised, why_left = None, "the rewording fell back to another script"
+            if revised is not None and for_pictures:
+                changed = pl.other_lines_changed(payload["narration_script"], revised["narration_script"],
+                                                 [v["sentence"] for v in missing])
+                if changed:   # a pictures regeneration keeps every other line word for word, or nothing changes
+                    revised, why_left = None, f"the rewording changed other lines too (“{pl.clip(changed[0], 60)}”)"
+            if revised is not None:
+                lost = pl.protected_rewrite_problem(payload["narration_script"], revised["narration_script"], protected)
+                if lost:  # a protected line keeps its numbers and names, or the rewording is refused
+                    revised, why_left = None, lost
+            if revised is not None:
                 again = pl.judge(revised["narration_script"], photos, title)
                 now = pl.sentences(revised["narration_script"])
-                still = pl.needs_rewrite(again, revised) if again is not None else [v for v in asked if v["sentence"] in now]
-                if not still:
+                still = pl.needs_rewrite(again, revised) if again is not None else [v for v in missing if v["sentence"] in now]
+                if still:
+                    revised, why_left = None, "the rewording still names something no photo shows"
+                else:
                     final, final_verdicts, rewritten = revised, again or [], missing
-                    break
-                closer, why_left, revised = revised, "the rewording still names something no photo shows", None
-                if round_no >= pl.rounds() or len(still) >= len(asked) or again is None:
-                    break
-                log.info("Before the voice, round %d left %d line(s) no photo shows; asking once more.", round_no, len(still))
-                current, asked = closer, still
             if revised is None:
                 left = missing
                 log.info("Line-picture check: the verified script stands (%s).", why_left)

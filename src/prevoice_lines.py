@@ -16,8 +16,8 @@ Per-line visual plan (2026-11-02, src/picture_coverage.py): each sentence also g
 "named_subject" (it needs a real photo of that very thing), "kind_of_thing" (a photo of the same kind and period is
 honest) or "abstract" (a number, time, comparison or question: a graphic or any topic photo). Only an unshown
 named-subject line goes back to the writer (needs_rewrite): a kind-of-thing line is left to the render's fallback
-cascade. It may go back up to rounds() times (config.PREVOICE_REWRITE_ROUNDS, default 2), a further round only while
-the previous one left fewer such lines than it was given; still nothing blocks alone when the check cannot run.
+cascade. It goes back once (decommission 2026-12-08: a second round rarely succeeded); still nothing blocks alone
+when the check cannot run.
 """
 
 import json
@@ -402,14 +402,6 @@ def protected_rewrite_problem(before_narration: str, after_narration: str, prote
         if lost:
             return f"the rewording lost {', '.join(lost[:4])} from the protected line “{clip(s, 60)}”"
     return ""
-
-
-def rounds() -> int:
-    """How many times a named-subject line no photo shows may go back to the writer (at least once)."""
-    try:
-        return max(1, int(getattr(config, "PREVOICE_REWRITE_ROUNDS", 2)))
-    except (TypeError, ValueError):
-        return 2
 
 
 def unshown(verdicts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

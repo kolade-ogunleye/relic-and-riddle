@@ -4241,6 +4241,9 @@ class PipelineCoordinator:
             cred["upscaled"] = str(safe)
         # The channel's own animated graphics (map, timeline, scale) as further candidates.
         own_graphics += [g for g in (labelled, then_clip) if g]
+        # D-16b: a graphic this run withdrew stays out of a resume's plans (the run folder's record)
+        from src import graphic_repair
+        own_graphics = graphic_repair.without_withdrawn(run_dir, own_graphics)
         # The photos the check before the voice found for a line (the picture side): offered like the others, and
         # each checked against its line again before the render (_fit_pictures).
         side_stills, side_credits = self._picture_side_media(topic, run_dir, beats, beat_credits)
@@ -4270,7 +4273,6 @@ class PipelineCoordinator:
         pinned_beats: Dict[int, Path] = {}
         # D-16: the spans the last video check flagged, and the scenes the last render showed (a repair that cannot
         # change any flagged span stops before rendering it again, and the review shows the last render)
-        from src import graphic_repair
         repair_spans: list[Any] = []
         repair_others = ""
         shown_scenes: list[Path] = []
@@ -4278,36 +4280,63 @@ class PipelineCoordinator:
         for attempt in (1, 2, 3):  # up to 3 passes: monotonic self-healing converges defective beats
             from src.scene_planner import repair_placement
             repaired = repair_placement(planned, durations, late_graphics) if attempt >= 2 and late_graphics and planned else None
-            from src.scene_planner import picture_id
-            available = len({picture_id(c) for c in candidates + reserve if not is_video(Path(c))})
-            if repaired is not None:   # the video's own beats (the move is within the plan it judged)
-                scenes, plan_notes = repaired, "placement repaired in place: " + "; ".join(i.get("issue", "") for i in late_graphics)
-                from src.scene_planner import footage_trace_of
-                plan_trace = footage_trace_of(scenes, candidates, plan_notes)   # this attempt's plan, not the last
-                log.info("Scene placement repaired without a second plan: %s", plan_notes[:160])
-            else:
-                beats = plan_beats
-                plan_kwargs = dict(reserve_arg)
-                if attempt >= 2 and pinned_beats:
-                    import inspect
-                    try:
-                        sig = inspect.signature(plan_scenes)
-                        if "pinned" in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
+            # D-16b (lander ruling 2026-12-08): an optional graphic never blocks a release on its own. When the next
+            # plan leaves a span the video check found a major fault in exactly as it was, and that span is one of our
+            # graphics, the graphic is withdrawn for this run and the beat is planned again with its own picture; that
+            # plan is this pass's render (never an extra pass). No real picture there: the stop below, as before.
+            withdrawn: list[Any] = []
+            while True:
+                from src.scene_planner import picture_id
+                available = len({picture_id(c) for c in candidates + reserve if not is_video(Path(c))})
+                if repaired is not None:   # the video's own beats (the move is within the plan it judged)
+                    scenes, plan_notes = repaired, "placement repaired in place: " + "; ".join(i.get("issue", "") for i in late_graphics)
+                    from src.scene_planner import footage_trace_of
+                    plan_trace = footage_trace_of(scenes, candidates, plan_notes)   # this attempt's plan, not the last
+                    log.info("Scene placement repaired without a second plan: %s", plan_notes[:160])
+                else:
+                    beats = plan_beats
+                    plan_kwargs = dict(reserve_arg)
+                    if attempt >= 2 and pinned_beats:
+                        import inspect
+                        try:
+                            sig = inspect.signature(plan_scenes)
+                            if "pinned" in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
+                                plan_kwargs["pinned"] = pinned_beats
+                        except (ValueError, TypeError):
                             plan_kwargs["pinned"] = pinned_beats
-                    except (ValueError, TypeError):
-                        plan_kwargs["pinned"] = pinned_beats
-                scenes, durations, plan_notes = plan_scenes(beats, candidates, feedback=feedback, **plan_kwargs)
-                from src.scene_planner import last_footage_trace
-                plan_trace = last_footage_trace()
-                log.info("Scene plan: %d beats (%s).", len(beats), plan_notes[:120])
-            # Each photo against its own line, before motion, parallax and the render (render audit 2026-10-28).
-            scenes, fit_report = self._fit_pictures(run_id, topic, beats, scenes, durations, candidates, beat_credits,
-                                                    where=where if repaired is not None else None, file_findings=False)
-            from src.scene_planner import STORYBOARD_NOTES
-            beats, scenes, durations, fit_report, held, step = self._hold_short_pool(
-                run_id, topic, beats, scenes, durations, fit_report, available, storyboard=plan_notes == STORYBOARD_NOTES)
-            where = [step[w] for w in where] if repaired is not None else step
-            same = graphic_repair.unchanged(repair_spans, scenes, durations) if repair_spans else []
+                    scenes, durations, plan_notes = plan_scenes(beats, candidates, feedback=feedback, **plan_kwargs)
+                    from src.scene_planner import last_footage_trace
+                    plan_trace = last_footage_trace()
+                    log.info("Scene plan: %d beats (%s).", len(beats), plan_notes[:120])
+                # Each photo against its own line, before motion, parallax and the render (render audit 2026-10-28).
+                scenes, fit_report = self._fit_pictures(run_id, topic, beats, scenes, durations, candidates,
+                                                        beat_credits, where=where if repaired is not None else None,
+                                                        file_findings=False)
+                from src.scene_planner import STORYBOARD_NOTES
+                beats, scenes, durations, fit_report, held, step = self._hold_short_pool(
+                    run_id, topic, beats, scenes, durations, fit_report, available,
+                    storyboard=plan_notes == STORYBOARD_NOTES)
+                where = [step[w] for w in where] if repaired is not None else step
+                same = graphic_repair.unchanged(repair_spans, scenes, durations) if repair_spans else []
+                if withdrawn or not (repair_spans and len(same) == len(repair_spans) and not repair_others):
+                    break
+                withdrawn = graphic_repair.withdrawable(same, candidates)
+                if not withdrawn:
+                    break
+                stuck, kept = same, (candidates, own_graphics)
+                candidates = graphic_repair.without(candidates, withdrawn)
+                own_graphics = graphic_repair.without(own_graphics, withdrawn)
+                feedback = "\n".join(f for f in (feedback, graphic_repair.replan_note(withdrawn)) if f)
+                repaired = None   # planned again: a placement move would bring the graphic back
+                log.info("Withdrawing %s before attempt %d's render.",
+                         ", ".join(fl.source.name for fl in withdrawn), attempt)
+            if withdrawn and not graphic_repair.replaced(withdrawn, scenes, durations):
+                # no real picture took the span: nothing is withdrawn, and the repair stops as before
+                (candidates, own_graphics), same = kept, stuck
+            elif withdrawn:
+                payload.setdefault("self_healing_actions", []).append(
+                    {"attempt": attempt, "withdrawn_graphics": graphic_repair.withdraw(run_dir, withdrawn, scenes,
+                                                                                       durations, attempt)})
             if repair_spans and len(same) == len(repair_spans) and not repair_others:
                 # D-16 (Nazca, 2026-12-07: three passes, ~40 min, re-rendered the same map): never a pass on an
                 # identical span. The review shows the last render, the card says what the repair could not change
@@ -4360,7 +4389,8 @@ class PipelineCoordinator:
             from src.scene_planner import hold_note, storyboard_opening_note
             reserve_used = sorted({Path(r).name for r in reserve if picture_id(r) in {picture_id(s) for s in scenes}})
             payload["scene_plan_note"] = "\n".join(n for n in (degraded_note(plan_notes), storyboard_opening_note(plan_notes, scenes),
-                                                               fit_note(fit_report), hold_note(held, reserve_used, fit_report)) if n)
+                                                               fit_note(fit_report), hold_note(held, reserve_used, fit_report),
+                                                               graphic_repair.withdrawal_note(run_dir)) if n)
             payload["picture_hold"] = {**held, "reserve_used": reserve_used}
             if hold_note(held, reserve_used) and not short_noted:  # for the audit ledger, once per run
                 short_noted = True
@@ -4587,8 +4617,8 @@ class PipelineCoordinator:
             payload.setdefault("self_healing_actions", []).append({"attempt": attempt, "fixing": feedback.splitlines()})
             log.info("Repairing before review; re-planning scenes once:\n%s", feedback)
             # D-16: each flagged span (the plan's source and its bytes) is checked against the next plan. A finding on
-            # one of our graphics goes to the re-plan like a photo's (a graphic is never dropped whole); the planner
-            # locks a graphic to the beat that names it, so the re-plan may leave that span as it was.
+            # one of our graphics goes to the re-plan like a photo's; the planner locks a graphic to the beat that names
+            # it, so the re-plan may leave that span as it was (then D-16b withdraws a graphic with a major finding).
             repair_spans = graphic_repair.flags(beat_images.picture_findings(qa), planned, durations)
             repair_others = audit_scene_feedback(payload.get("self_healing"))
             shown_scenes = list(scenes)

@@ -473,8 +473,8 @@ def pytest_configure(config):
                             "(script_engine.caption_fit_problems), as in production (FX-TYPE2 S1)")
     config.addinivalue_line("markers", "network_block_probe: the test proves the network block; its refused Telegram "
                             "request does not fail it (tests/telegram_guard.py)")
-    config.addinivalue_line("markers", "scale_contrast_unmeasured: the test's map or route clip is cut before its scale "
-                            "bar shows (the bar's contrast faults are not counted; its layout faults are)")
+    config.addinivalue_line("markers", "scale_contrast_unmeasured: the test's map or route clip is cut before its "
+                            "scale bar shows (the bar's contrast faults are not counted; its layout faults are)")
     config.addinivalue_line("markers", "real_unesco: the test reads the real downloaded UNESCO site list (read only)")
     config.addinivalue_line("markers", "cycle7_captions: the test pins the cycle 1-7 caption builder (cycle7_captions)")
     config.addinivalue_line("markers", "cycle6_masthead: the test pins the cycle-6 per-post wordmark chooser")

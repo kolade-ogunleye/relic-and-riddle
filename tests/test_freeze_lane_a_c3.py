@@ -203,10 +203,14 @@ def test_the_amber_routes_bar_clears_the_home_outline_and_every_border(tmp_path,
 
 
 def test_every_shipped_bar_carries_both_units():
-    """Lander ruling: a shorter round bar keeps both units ("50 KM" alone was refused); none: no bar, recorded."""
+    """Lander ruling: a bar carries both units wherever a length does ("50 KM" alone was refused); D-14 (2026-12-07):
+    every bar offered holds its own labels, so a one-unit bar is offered only after every dual-unit one."""
     for lat, ppd in ((45.0, 60.0), (60.0, 15.0), (10.0, 300.0), (55.0, 4.0)):
         fam = _fam(lat, ppd)
-        assert all(b.secondary is not None for b in fam)
+        assert fam and fam[0].secondary is not None
+        kinds = [b.secondary is not None for b in fam]
+        assert kinds == sorted(kinds, reverse=True)
+        assert all(graphics.scale_bar_readable(b) for b in fam)
 
 
 def test_omitted_scale_bar_is_recorded_on_the_ledger():

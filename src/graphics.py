@@ -702,7 +702,26 @@ class ScaleBar:
 
 
 SCALE_SHORT_MIN_PX = 40.0            # px: the shorter end tick at least this far from zero (a readable length)
-SCALE_LABEL_HOLD = 0.6               # and at least this share of its label's width (round 6 review)
+# D-14 (dev run 2026-12-07, Nazca: "200 KM" over "60 MI" on a 92 px bar read as "200 KM = 60 MI"): each unit's run
+# holds its own label by construction, the label's ink ending on its tick with SCALE_RUN_AIR clear of the zero tick
+# (Google Maps' two-sided ruler). It replaces SCALE_LABEL_HOLD (0.6 of the label: a label wider than its run was
+# centred on its tick and both labels started at the zero end). Measured in the font the bar is drawn in
+# (scale_label_font: 27 px on 9:16, 30 px on 16:9; the 24 px it was measured in let 84 px labels pass 46 px runs).
+SCALE_RUN_AIR = 12.0
+
+
+def scale_run_need(label: str, font: FreeTypeFont) -> float:
+    """The px a unit's run needs to hold its label (D-14): the label's ink width plus SCALE_RUN_AIR, and at least
+    SCALE_SHORT_MIN_PX."""
+    rel = ink_box((0.0, 0.0), label, font, "ls", font.size * SCALE_LABEL_TRACK)
+    return max(SCALE_SHORT_MIN_PX, (rel[2] - rel[0] if rel else 0.0) + SCALE_RUN_AIR)
+
+
+def scale_bar_readable(bar: "ScaleBar", font: FreeTypeFont | None = None) -> bool:
+    """D-14: every unit's run holds its own label (scale_run_need), so each label names its own tick."""
+    font = font if font is not None else scale_label_font()
+    return all(part.px + 0.5 >= scale_run_need(part.label, font)
+               for part in (bar.primary, bar.secondary) if part is not None)
 
 
 def scale_label_air(width: int) -> float:
@@ -716,7 +735,8 @@ def scale_label_air(width: int) -> float:
 
 
 def scale_bar(lat: float, px_per_deg_lat: float, narration: str, max_px: float | None = None,
-              bar_range: tuple[float, float] = SCALE_RANGE_TALL, air: float | None = None) -> ScaleBar:
+              bar_range: tuple[float, float] = SCALE_RANGE_TALL, air: float | None = None,
+              font: FreeTypeFont | None = None) -> ScaleBar:
     """The map's dual-unit scale bar (round 7, coordinator R1 and R2). The primary unit is the one the narration
     speaks, KM where it speaks none. The primary is the longest 1-2-5 length (SCALE_STEPS) no longer than the
     range's top (and `max_px`, a route's ceiling ladder) that holds its own label, and the bar is that long (under
@@ -724,7 +744,8 @@ def scale_bar(lat: float, px_per_deg_lat: float, narration: str, max_px: float |
     longest round value (SCALE_SECONDARY_STEPS) that ends at least SCALE_MIN_SEP_PX and SCALE_MIN_SEP_SHARE short of
     the primary's end (scale_ends_apart), at least SCALE_SHORT_MIN_PX from zero, holds its label and is not the
     primary's number ("50 KM" over "50 MI" read as a mistake); none: the primary alone (logged). O(s) over the
-    ladders."""
+    ladders. D-14: "holds its label" is scale_run_need in `font`, the font the bar is drawn in (scale_label_font of
+    the frame; the 9:16 one by default)."""
     km_per_deg = _km_per_deg(lat)
     primary_metric = spoken_system(narration) != "imperial"
     px_km = px_per_deg_lat / km_per_deg
@@ -732,15 +753,20 @@ def scale_bar(lat: float, px_per_deg_lat: float, narration: str, max_px: float |
     u1, u2 = ("KM", "MI") if primary_metric else ("MI", "KM")
     hi = bar_range[1] if max_px is None else min(bar_range[1], max_px)
     lo = min(bar_range[0], 0.65 * hi)
-    font = data_font(SCALE_LABEL_PX, SCALE_LABEL_WEIGHT, role='map_data')
+    font = font if font is not None else scale_label_font()
 
     def holds(v: float, unit: str) -> bool:
-        # long enough to read: SCALE_SHORT_MIN_PX, and at least SCALE_LABEL_HOLD of its own label's width (a
-        # label wider than its run starts at the zero end instead of passing it: scale_bar_label_specs)
-        rel = ink_box((0.0, 0.0), f"{_nice_text(v)} {unit}", font, "ls", font.size * SCALE_LABEL_TRACK)
-        need = max(SCALE_SHORT_MIN_PX, SCALE_LABEL_HOLD * (rel[2] - rel[0]) if rel else 0.0)
-        return v * units[unit] >= need
-    firsts = [v for v in _nice_below(hi, units[u1]) if holds(v, u1)] or _nice_below(hi, units[u1]) or [min(SCALE_STEPS)]
+        # D-14: long enough to read: the run holds its own label's ink plus SCALE_RUN_AIR (scale_run_need)
+        return v * units[unit] + 0.5 >= scale_run_need(f"{_nice_text(v)} {unit}", font)
+    firsts = [v for v in _nice_below(hi, units[u1]) if holds(v, u1)]
+    over = next((v for v in SCALE_STEPS if v * units[u1] > hi and holds(v, u1)), None)
+    if not firsts and over is not None and max_px is None:
+        # D-14: no length in the range holds its label (a continent-scale map: "2,000 KM" wider than its 126 px):
+        # the shortest that does, one step over the range's top, rather than a bar whose label passes its zero end
+        log.info("Scale bar: no %s length up to %.0f px holds its label; %s at %.0f px.", u1, hi, _nice_text(over),
+                 over * units[u1])
+        firsts = [over]
+    firsts = firsts or _nice_below(hi, units[u1]) or [min(SCALE_STEPS)]
     v1 = firsts[0]
     p1 = v1 * units[u1]
     if p1 < lo - 0.5:
@@ -826,14 +852,10 @@ def scale_bar_label_specs(bar: ScaleBar, x: float, y: float, font: FreeTypeFont,
         rel = ink_box((0.0, 0.0), part.label, font, "ls", track)
         if rel is None:
             continue
-        ink_w = rel[2] - rel[0]
-        if ink_w > part.px + 0.5:
-            # freeze lane A cycle 4 (TY MG-1: the 9:16 map's "30 MI" started at the zero end, under the bar's start,
-            # and read as "100 KM = 30 MI"): a label wider than its own run is centred on its tick, so it still
-            # names that tick (scale_bar keeps a run at least SCALE_LABEL_HOLD of its label, so the centred ink
-            # stays clear of the zero end)
-            lx = tick - (rel[0] + rel[2]) / 2
-        elif direction > 0:
+        # D-14: one anchor everywhere, the label's ink ending on its own tick (inside the run: scale_bar makes every
+        # run hold its label, scale_bar_readable). The centring of a label wider than its run is retired: centred,
+        # "200 KM" and "60 MI" both started at the zero end and read as "200 KM = 60 MI" (Nazca, 2026-12-07)
+        if direction > 0:
             lx = tick - rel[2]                 # its ink's right edge on the tick
         else:                                  # mirrored: the label stays inside the bar's run (right of its tick)
             lx = tick - rel[0]
@@ -851,6 +873,65 @@ def scale_bar_box(bar: ScaleBar, x: float, y: float, font: FreeTypeFont, directi
         if bb:
             boxes.append(bb)
     return _union(boxes)
+
+
+def scale_bar_marks(bar: ScaleBar, x: float, y: float, font: FreeTypeFont, direction: int = 1) -> dict[str, Any]:
+    """D-14: the bar as drawn, for its .scale.json record: the zero tick's x, the line's y, the anchor rule, and each
+    label's ink box and its own tick's x (the primary above the line, the secondary below)."""
+    track = font.size * SCALE_LABEL_TRACK
+    parts = {"scale": bar.primary, "scale_secondary": bar.secondary}
+    labels = []
+    for name, text, xy in scale_bar_label_specs(bar, x, y, font, direction):
+        part = parts[name]
+        bb = ink_box(xy, text, font, "ls", track)
+        if part is None or bb is None:
+            continue
+        labels.append({"name": name, "text": text, "side": "above" if name == "scale" else "below",
+                       "tick_x": round(x + direction * part.px, 2), "run_px": part.px,
+                       "box": [round(float(v), 2) for v in bb]})
+    return {"anchor": "ink_end_on_tick", "zero_x": round(x, 2), "line_y": round(y, 2), "direction": direction,
+            "font_px": font.size, "labels": labels}
+
+
+def scale_bar_faults(rec: Mapping[str, Any], width: int, height: int, contrast: Mapping[str, float] | None = None,
+                     keep_clear: Sequence[Box] = ()) -> list[str]:
+    """D-14's layout rules on a written .scale.json record (scale_bar_marks plus its "box"): each label's ink ends on
+    its own tick (within 1 px) and starts SCALE_RUN_AIR past the zero tick; the two labels never meet; the bar's box
+    is inside the frame's content box (get_text_box: on 9:16 the Reel box's text column above the caption band, clear
+    of the right-hand action rail; on 16:9 title-safe); none of `keep_clear` (the map's words, marker and inset) meets
+    it; each label's measured contrast (`contrast`, by element name, when given) is at least brand.TEXT_CONTRAST.
+    [] when every rule holds."""
+    out: list[str] = []
+    if rec.get("omitted"):
+        return out
+    labels = list(rec.get("labels") or [])
+    if not labels:
+        return ["no label record"]
+    zero, d = float(rec.get("zero_x", rec.get("x", 0.0))), int(rec.get("direction", 1))
+    for lab in labels:
+        b, tick = lab["box"], float(lab["tick_x"])
+        end, start = (b[2], b[0]) if d > 0 else (b[0], b[2])
+        if abs(end - tick) > 1.0:
+            out.append(f"{lab['text']}: its ink ends at {end:.1f}, not on its tick at {tick:.1f}")
+        if (start - zero) * d < SCALE_RUN_AIR - 1.0:
+            out.append(f"{lab['text']}: its ink starts {(start - zero) * d:.1f} px past the zero tick")
+    for i, a in enumerate(labels):
+        for b_ in labels[i + 1:]:
+            if LayoutConstraintSolver.boxes_intersect(tuple(a["box"]), tuple(b_["box"]), 0):
+                out.append(f"{a['text']} and {b_['text']} overlap")
+    box = rec.get("box")
+    tb = get_text_box(width, height)
+    if box and not (box[0] >= tb[0] - 0.5 and box[1] >= tb[1] - 0.5 and box[2] <= tb[2] + 0.5
+                    and box[3] <= tb[3] + 0.5):
+        out.append(f"the bar's box {[round(v) for v in box]} is outside the content box {list(tb)}")
+    for kb in keep_clear:
+        if box and LayoutConstraintSolver.boxes_intersect(tuple(box), tuple(kb), 0):
+            out.append(f"the bar's box meets {[round(v) for v in kb]}")
+    for lab in labels:
+        got = (contrast or {}).get(lab["name"])
+        if contrast is not None and (got is None or got < brand.TEXT_CONTRAST - 1e-6):
+            out.append(f"{lab['text']}: contrast {got} under {brand.TEXT_CONTRAST}:1")
+    return out
 
 
 def _scale_bar_plates(rest: Image.Image, bar: ScaleBar, x: float, y: float, px: int | None = None,
@@ -1336,18 +1417,81 @@ def legend_keep_off(home: BoolArray | None, land: BoolArray) -> BoolArray:
     return out
 
 
-def scale_bar_family(make: Callable[[float | None], ScaleBar]) -> list[ScaleBar]:
-    """The bar at its preferred length, then shorter round bars (SCALE_SHORTER of it), DUAL-UNIT only (lander
-    ruling, cycle 3: every bar shipped carries both units, each tick at its true length; "50 KM" alone was refused):
-    `make(max_px)` builds a bar no longer than max_px (None: the preferred). A length with no second unit that reads
-    apart from it is left out; none left: [] (no bar, recorded by the caller)."""
+def scale_bar_family(make: Callable[[float | None], ScaleBar], font: FreeTypeFont | None = None) -> list[ScaleBar]:
+    """The bar at its preferred length, then shorter round bars (SCALE_SHORTER of it), dual-unit first (lander
+    ruling, cycle 3: every bar shipped carries both units where any length does, each tick at its true length):
+    `make(max_px)` builds a bar no longer than max_px (None: the preferred). D-14 (2026-12-07): a bar is in the family
+    only where every run holds its own label (scale_bar_readable, in `font`: the frame's scale_label_font), so a
+    shorter dual-unit bar whose second run cannot hold its label is no longer offered; the readable one-unit bars
+    (drawn in one unit, logged by scale_bar) follow every dual-unit one, so a map keeps a readable bar where no dual
+    one has a clear place; none readable: [] (no bar, recorded by the caller)."""
     first = make(None)
     out = [first]
     for share in SCALE_SHORTER:
         b = make(first.length * share)
         if all(b.length < o.length - 0.5 for o in out):
             out.append(b)
-    return [b for b in out if b.secondary is not None]
+    out = [b for b in out if scale_bar_readable(b, font)]
+    # D-14: the 1-2-5 series jumps from a length too short for its label ("200 KM" on 87 px) to one 2.5x longer, so
+    # the shortest readable one-unit bar at a round value (SCALE_SECONDARY_STEPS: "250 KM") closes the family, where
+    # it is shorter than every bar in it, so a map with little room keeps a readable bar rather than none
+    p = first.primary
+    per = p.px / p.value if p.value else 0.0
+    fnt = font if font is not None else scale_label_font()
+    short = next((v for v in SCALE_SECONDARY_STEPS if per and v * per + 0.5 >= scale_run_need(
+        f"{_nice_text(v)} {p.unit}", fnt)), None)
+    if short is not None and short * per < min([b.length for b in out] + [math.inf]) - 0.5:
+        out.append(ScaleBar(ScaleUnit(short, p.unit, round(short * per, 1)), None, round(short * per, 1),
+                            first.km_per_deg_lat, first.air))
+    return [b for b in out if b.secondary is not None] + [b for b in out if b.secondary is None]
+
+
+# D-16 (2026-12-07): the parts of a graphic a repair withholds (graphic_repair.GRAPHIC_FIXES: "scale_bar"), set by
+# make_all from payload["graphic_repairs"] while that graphic is drawn; each is a recorded omission (refusal.omit)
+_REPAIR_WITHHELD: _ctxvars.ContextVar[frozenset[str]] = _ctxvars.ContextVar("repair_withheld", default=frozenset())
+REPAIR_RULE = "a part the video check flagged is withheld on the repair redraw (D-16)"
+
+
+def repair_withholds(part: str) -> bool:
+    """Whether the graphic being drawn withholds `part` on a repair redraw (D-16)."""
+    return part in _REPAIR_WITHHELD.get()
+
+
+# D-14 (TEST ONLY): a list the test suite sets (tests/conftest.py) to collect every bar's layout faults, so a test
+# whose map or route draws a bar that breaks a rule fails; None in production (the faults are on the record and logged)
+SCALE_FAULT_SINK: _ctxvars.ContextVar[list | None] = _ctxvars.ContextVar("scale_fault_sink", default=None)
+
+
+def scale_contrast(record: Mapping[str, Any] | None) -> dict[str, float] | None:
+    """The bar's figures' measured contrast from a .contrast.json record (graded where graded, else as drawn)."""
+    if not record:
+        return None
+    out: dict[str, float] = {}
+    for e in record.get("elements") or []:
+        if str(e.get("name")) in ("scale", "scale_secondary"):
+            v = e.get("graded") if e.get("graded") is not None else e.get("drawn")
+            if v is not None:
+                out[str(e["name"])] = float(v)
+    return out
+
+
+def scale_record(bar: ScaleBar, x: float, y: float, box: Box, fb: FurnitureBar | None, width: int,
+                 height: int, contrast: Mapping[str, float] | None = None, keep_clear: Sequence[Box] = (),
+                 surface: str = "") -> dict[str, Any]:
+    """The bar's .scale.json record (D-14): its values, place and box, each label's ink box and tick x
+    (scale_bar_marks), its corner, the content box it keeps inside, the figures' measured contrast and its layout
+    faults (scale_bar_faults: [] when every rule holds; else logged, and handed to SCALE_FAULT_SINK in the tests)."""
+    rec = {**dataclasses.asdict(bar), "label": bar.label, "x": x, "y": y, "box": [float(v) for v in box],
+           **scale_bar_marks(bar, x, y, scale_label_font(width, height)),
+           "corner": fb.corner if fb is not None else None, "content_box": list(get_text_box(width, height)),
+           "contrast": dict(contrast) if contrast is not None else None}
+    rec["faults"] = scale_bar_faults(rec, width, height, contrast, keep_clear)
+    for f in rec["faults"]:
+        log.warning("Scale bar (%s): %s.", surface or "graphic", f)
+    sink = SCALE_FAULT_SINK.get()
+    if sink is not None and rec["faults"]:
+        sink.append({"surface": surface, "faults": list(rec["faults"])})
+    return rec
 
 
 def scale_bar_record(fb: FurnitureBar | None) -> dict[str, Any]:
@@ -7398,7 +7542,8 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
         if agreed is not None:
             rings.allow = agreed if rings.allow is None else rings.allow & agreed
     # the scale bar, placed after the site's and the country's words (C)
-    bar = scale_bar(site_lat, kf, narration, bar_range=scale_range(width, height), air=scale_label_air(width))
+    bar = scale_bar(site_lat, kf, narration, bar_range=scale_range(width, height), air=scale_label_air(width),
+                    font=scale_label_font(width, height))
     cname = None
     # round 15 (coordinator directive 1): the home's own name, its entity's (geo.entity_name: written out, accents
     # folded, never an initialism), and its shorter written-out forms
@@ -7539,7 +7684,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     borders = land_borders(ids[0], width, height) if ids is not None else None
     placed: FurnitureBar | None = None
     bar, sbl = None, _scale_layout(scale_bar(site_lat, kf, narration, bar_range=scale_range(width, height),
-                                               air=scale_label_air(width)),
+                                               air=scale_label_air(width), font=scale_label_font(width, height)),
                                    -10_000.0, -10_000.0, 1, (-10_001.0, -10_001.0, -10_000.0, -10_000.0))
     gbox = place_globe(width, height, land_f, words)
     # round 9 (coordinator R6): on an island close-up the globe stays at rest as its locator inset (the frame is
@@ -7889,12 +8034,15 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
                    *([cname.box] if cname else []), *([gbox] if gbox else []),
                    *((float(lab["box"][0]), float(lab["box"][1]), float(lab["box"][0] + lab["mask"].width),
                       float(lab["box"][1] + lab["mask"].height)) for lab in shown_rest)]
-    placed = furniture_scale_bar(
+    placed = None if repair_withholds("scale_bar") else furniture_scale_bar(
         scale_bar_family(lambda m: scale_bar(site_lat, kf, narration, m, bar_range=scale_range(width, height),
-                                             air=scale_label_air(width))),
+                                             air=scale_label_air(width), font=scale_label_font(width, height)),
+                         scale_label_font(width, height)),
         width, height, named_boxes, hard=home_line | coastline, soft=borders,
         whole=legend_keep_off(None, land_f), home=home_f)
-    if placed is None:
+    if placed is None and repair_withholds("scale_bar"):
+        record_drop(surface_of("map", out), "the scale bar", REPAIR_RULE, "the video check flagged it on this map")
+    elif placed is None:
         omit_scale_bar(f"map {Path(out).name}" if out else "map",
                        "no corner of the content box, at any shorter round length, is clear of the names, the pin, "
                        "the coasts and the home's outline")
@@ -8193,7 +8341,7 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
     if _POSTER_ONLY.get():
         last.append(resting_frame.copy())
     if result and last:
-        record_contrast(out, last[0], measured)
+        measured_c = record_contrast(out, last[0], measured)
         write_label_masks(out, measured)
         write_map_timing(out, "map", "pin" if style == "pin" and not area else "dot", t_pin, t_bar,
                          label_plates + ([] if early.get("from") is not None else c_plates), bar_plates,
@@ -8210,8 +8358,9 @@ def _render_map(place: dict[str, Any], out: Path, width: int = VIDEO_WIDTH, heig
             _record_globe_contrast(out, rest, globe_at(1.0), gbox)
         import json
         Path(str(out) + ".scale.json").write_text(json.dumps(
-            {**dataclasses.asdict(bar), "label": bar.label, "x": sbl.x, "y": sbl.y, "box": list(sbl.box)}
-            if bar else {"omitted": True, "rule": "scale bar is furniture: never on data"},
+            scale_record(bar, sbl.x, sbl.y, sbl.box, placed, width, height, contrast=scale_contrast(measured_c),
+                         keep_clear=named_boxes, surface=surface_of("map", out)) if bar
+            else {"omitted": True, "rule": "scale bar is furniture: never on data"},
             indent=1), encoding="utf-8", newline="\n")
         Path(str(out) + ".layout.json").write_text(json.dumps({
             "style": style if not area else "area", "label": label, "anchor": list(anchor),
@@ -16824,7 +16973,9 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     route_coast = (land_u8 - cv2.erode(land_u8, np.ones((3, 3), np.uint8))) > 0
     fam = scale_bar_family(lambda m: scale_bar(lat_c, kx / scale, narration,
                                                ROUTE_BAR_STEPS[0] if m is None else min(m, ROUTE_BAR_STEPS[0]),
-                                               bar_range=bar_range, air=scale_label_air(width)))
+                                               bar_range=bar_range, air=scale_label_air(width),
+                                               font=scale_label_font(width, height)),
+                           scale_label_font(width, height))
     def furniture_layout(fb: FurnitureBar) -> dict[str, Any]:
         bar, x, y = fb.bar, fb.layout.x, fb.layout.y
         figs = [f for f in (ink_box(xy, text, bar_font, "ls", bar_font.size * SCALE_LABEL_TRACK)
@@ -17156,11 +17307,14 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
         if home_b is not None:
             hb_u8 = home_b.astype(np.uint8)
             route_marks |= (hb_u8 - cv2.erode(hb_u8, np.ones((3, 3), np.uint8))) > 0
-    placed = furniture_scale_bar(fam, width, height, route_names, hard=route_marks, home=home_b)
+    placed = None if repair_withholds("scale_bar") else furniture_scale_bar(fam, width, height, route_names,
+                                                                            hard=route_marks, home=home_b)
     blay = furniture_layout(placed) if placed is not None else None
     bar = blay["bar"] if blay else None
     bar_x, bar_y = (blay["x"], blay["y"]) if blay else (0.0, 0.0)
-    if blay is None:
+    if blay is None and repair_withholds("scale_bar"):
+        record_drop(surface_of("route", out), "the scale bar", REPAIR_RULE, "the video check flagged it on this route")
+    elif blay is None:
         omit_scale_bar(f"route {Path(out).name}" if out else "route",
                        "no corner of the content box, at any shorter round length, is clear of the route's names, "
                        "path, stops and coasts")
@@ -17376,7 +17530,7 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
     if _POSTER_ONLY.get():
         last.append(resting_frame.copy())
     if result and last:
-        record_contrast(out, last[0], measured)
+        measured_c = record_contrast(out, last[0], measured)
         write_label_masks(out, measured)
         from . import graphic_timing as gt   # FX-MOTION F01: each stop's name as its leg arrives, then the bar
         gt.write(out, "route", [gt.item(name, pl.text, arrive[stop_of[id(pl)]] + 0.05, arrive[stop_of[id(pl)]] + 0.40)
@@ -17390,6 +17544,13 @@ def render_route(stops: list[dict[str, Any]], out: Path, width: int = VIDEO_WIDT
         shown = _draw_globe(rest.copy(), globe, gbox or (0, 0, 0, 0), GLOBE_FADE + 0.05, out_at=globe_out)
         record_nontext(out, shown, globe_marks(globe, gbox or (0, 0, 0, 0), (width, height)))
         import json
+        # D-14: the route's bar on the same record as the locator's
+        Path(str(out) + ".scale.json").write_text(json.dumps(
+            scale_record(bar, bar_x, bar_y, placed.layout.box, placed, width, height,
+                         contrast=scale_contrast(measured_c), keep_clear=route_names, surface=surface_of("route", out))
+            if bar is not None and placed is not None
+            else {"omitted": True, "rule": "scale bar is furniture: never on data"},
+            indent=1), encoding="utf-8", newline="\n")
         # round 14: the route's own layout sidecar, its names' verdicts with it (as the locator's)
         Path(str(out) + ".layout.json").write_text(json.dumps({
             "kind": "route",
@@ -17460,7 +17621,7 @@ def retime_for_beats(scenes: list[Path], durations: list[float], vo_dur: float, 
 def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, photo: Path | None = None, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT,
              palette: dict[str, Any] | None = None, grade_bias: float | None = None, words=None,
              retime: Mapping[str, tuple[float, float]] | None = None,
-             retime_refused: dict[str, str] | None = None) -> list[Path]:
+             retime_refused: dict[str, str] | None = None, only: Iterable[str] | None = None) -> list[Path]:
     """Every graphic the script and topic support. Never raises: graphics are optional.
     `photo`: the topic's hero photo, used (blurred) behind the number cards.
     `palette`: the run's art direction (src/art_direction.py), made active here because this runs in a
@@ -17471,7 +17632,10 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
     `speed` times faster (built_at) into retimed/graphic_<name>.x<speed>.mp4, cached per graphic and speed
     (retime_for_beats); no design cards. Its draws add nothing to payload["layout_holds"] (FX-INTEG review F2: the
     shipped design's omissions are the x1 draw's, recorded once); a faster draw refused is named in
-    `retime_refused` ({name: why}), never as a hold on a graphic whose x1 clip still ships."""
+    `retime_refused` ({name: why}), never as a hold on a graphic whose x1 clip still ships.
+    `only` (D-16): those graphics alone, no design cards: a repair's redraw. payload["graphic_repairs"] ({name: [part,
+    ...]}, graphic_repair.GRAPHIC_FIXES) withholds those parts of that graphic, on its x1 and faster draws alike, and
+    is part of its cache key."""
     from .art_direction import use_palette
     from .figures import deck_lead
     use_palette(palette)
@@ -17550,6 +17714,9 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
             inputs["narration"] = payload.get("narration_script") or ""
         if name in PHOTO_BUILDERS:   # the photo's grade is part of the picture (QF-86)
             inputs["photo_grade_bias"] = bias
+        withheld = frozenset((payload.get("graphic_repairs") or {}).get(name) or ())
+        if withheld:            # D-16: a repair's redraw is its own drawing
+            inputs["repairs"] = sorted(withheld)
         clock = (retime or {}).get(name)
         if clock is not None:   # FX-MOTION round 3: its own cache per speed
             inputs["built_at"] = [round(float(clock[0]), 4), round(float(clock[1]), 4)]
@@ -17561,8 +17728,12 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
             from .photo_grade import using
             # set in the worker thread that draws this graphic: its photos' grade (QF-86) and its glyph events'
             # surface (QF-94), two independent thread-local values, each restored on exit
-            with using(bias), surface(f"graphic {name}"), built_at(*(clock or (1.0, 0.0))):
-                result = job()
+            token = _REPAIR_WITHHELD.set(withheld)
+            try:
+                with using(bias), surface(f"graphic {name}"), built_at(*(clock or (1.0, 0.0))):
+                    result = job()
+            finally:
+                _REPAIR_WITHHELD.reset(token)
             # Maps incorporate external relief/geodata and require their own source
             # registry. Only these builders are entirely drawn by this module.
             original_builders = {"cross-section", "timeline", "scale", "numbers"}
@@ -17610,6 +17781,9 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
     from .refusal import collecting, hold_rows
     if retime is not None:
         jobs = [(name, job) for name, job in jobs if name in retime]
+    if only is not None:
+        keep = set(only)
+        jobs = [(name, job) for name, job in jobs if name in keep]
     with collecting() as omitted:
         if len(jobs) <= 1:
             results = [_run_job(name, job) for name, job in jobs]
@@ -17626,7 +17800,7 @@ def make_all(payload: dict[str, Any], topic: dict[str, Any], work_dir: Path, pho
         payload.setdefault("layout_holds", []).extend(hold_rows(omitted))
 
     made = [p for p in results if p]
-    if retime is not None:
+    if retime is not None or only is not None:
         return made
     from . import card_composition
     made += card_composition.make_all(payload, work_dir / "design_cards", photo=photo, width=width, height=height, words=words)

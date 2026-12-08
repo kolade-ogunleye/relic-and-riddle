@@ -66,6 +66,24 @@ def scale_evidence_unchecked(request):
 
 
 @pytest.fixture(autouse=True)
+def scale_bar_layout_checked():
+    """D-14 (2026-12-07): every map or route any test draws keeps its scale bar's layout rules
+    (graphics.scale_bar_faults on the bar's .scale.json record: each label's ink ends on its own tick, the labels never
+    meet, the bar is inside the content box, clear of the map's words, and its figures measure at least
+    brand.TEXT_CONTRAST); a test whose drawing breaks one fails, naming the surface and the fault."""
+    from src import graphics
+    sink: list = []
+    token = graphics.SCALE_FAULT_SINK.set(sink)
+    try:
+        yield
+    finally:
+        graphics.SCALE_FAULT_SINK.reset(token)
+    if sink:
+        pytest.fail("Scale bar layout faults: " + "; ".join(f"{r['surface']}: {', '.join(r['faults'])}" for r in sink),
+                    pytrace=False)
+
+
+@pytest.fixture(autouse=True)
 def caption_fit_unchecked(request, monkeypatch):
     """TEST ONLY (FX-TYPE2 S1): the writer's loop sees no caption-fit finding (script_engine.caption_fit_problems,
     a 9:16 caption construction of the whole narration, about 3-5 s a draft) unless the test is marked

@@ -78,21 +78,23 @@ def _bars():
 
 @pytest.mark.parametrize("direction", [1, -1])
 def test_every_scale_label_names_its_own_tick(direction):
-    """TY MG-1: the 9:16 "30 MI" started at the zero end and read as "100 KM = 30 MI". Every label's ink ends on its
-    own tick, or (wider than its run) is centred on it; it never reaches past the zero end."""
+    """TY MG-1: the 9:16 "30 MI" started at the zero end and read as "100 KM = 30 MI". D-14 (2026-12-07): every
+    label's ink ends on its own tick (the centring of a label wider than its run is retired), and a bar is offered
+    only where its runs hold their labels (scale_bar_readable), so a label never reaches past the zero end."""
     font = graphics.scale_label_font(1080, 1920)
     track = font.size * graphics.SCALE_LABEL_TRACK
     x = 500.0
     seen = 0
     for bar in _bars():
         parts = {"scale": bar.primary, "scale_secondary": bar.secondary}
+        readable = graphics.scale_bar_readable(bar, font)
         for name, text, xy in graphics.scale_bar_label_specs(bar, x, 300.0, font, direction):
             part = parts[name]
             tick = x + direction * part.px
             bb = graphics.ink_box(xy, text, font, "ls", track)
-            ends = abs((bb[2] if direction > 0 else bb[0]) - tick) <= 1.0
-            centred = abs((bb[0] + bb[2]) / 2 - tick) <= 1.0
-            assert ends or centred, (text, bb, tick)
+            assert abs((bb[2] if direction > 0 else bb[0]) - tick) <= 1.0, (text, bb, tick)
+            if not readable:
+                continue
             if direction > 0:
                 assert bb[0] >= x - 0.5, (text, bb, x)
             else:

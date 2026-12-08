@@ -329,13 +329,31 @@ def _evidence_on_claude(prompt: str, payload: dict[str, Any], why: Exception):
         with watch_served() as got:
             report = structured_call(EVIDENCE_SYSTEM, prompt, EvidenceReport, effort="medium", max_tokens=8000,
                                      models=models)
-    except ProviderUnavailable as c:
+    except free_llm._TIER_FAILURES as c:
+        if _openai_may_check(payload):   # rc-openai: OpenAI, when it did not write this draft
+            return _evidence_on_openai(prompt, [("Gemini", why), ("Claude", c)])
+        if not isinstance(c, ProviderUnavailable):
+            raise
         raise ProviderUnavailable(f"Gemini and Claude were unavailable for the second fact check. Gemini: {why} "
                                   f"Claude: {c}", providers=("Gemini", "Claude")) from c
     from .llm import note_served
     for m in got:
         note_served(m)   # the caller's own watch (main._verify_final_copy's gate record) sees it too
     return report, (got[-1] if got else models[0])
+
+
+def _openai_may_check(payload: dict[str, Any]) -> bool:
+    """rc-openai: the OpenAI tier may take the second check: ready, and not the model that wrote this draft (L-2)."""
+    from .llm import writer_models
+    return free_llm.openai_fallback_ready() and free_llm.config.OPENAI_MODEL not in writer_models(payload)
+
+
+def _evidence_on_openai(prompt: str, failed: list):
+    """rc-openai: the evidence check on OpenAI after every tier in `failed` could not take it. Returns (report, the
+    model that answered); OpenAI unavailable too is an outage of every tier asked (free_llm._openai_takes)."""
+    report = free_llm._openai_takes(EVIDENCE_SYSTEM, prompt, EvidenceReport, "checker", "heavy", failed,
+                                    {"effort": "medium", "max_tokens": 8000})
+    return report, free_llm.config.OPENAI_MODEL
 
 
 @llm_task("evidence_check")
@@ -356,7 +374,7 @@ def evidence_check(payload: Dict[str, Any], sheet: Dict[str, Any]) -> Tuple[str,
     mark = prompt_fence.new_token()   # quoted web text cannot close its own tag or pose as instructions (QF-41)
     prompt = (prompt_fence.fence_note(mark) + "\n\n" + prompt_fence.fence("evidence_quotes", listing, mark)
               + "\n\n" + prompt_fence.fence("package", package, mark))
-    from .llm import ProviderUnavailable
+    from .llm import ProviderUnavailable, writer_models
     name = f"evidence re-check ({free_llm.config.FREE_CHECKER_MODEL})"
     try:
         if gemini_checker_available():
@@ -370,15 +388,19 @@ def evidence_check(payload: Dict[str, Any], sheet: Dict[str, Any]) -> Tuple[str,
             except ProviderUnavailable as e:
                 # round 3, N1: Claude may stand in where Claude may be spent (the Claude engine, or the free engine's
                 # capped fallback, as the Q4 gate); only the free engine with no fallback ready stops on the outage
-                if not (free_llm.claude_fallback_ready() or not free_llm.enabled()):
+                if free_llm.claude_fallback_ready() or not free_llm.enabled():
+                    # L-1/L-2: Gemini is out; Claude takes the check at once, never on a model that wrote this draft
+                    report, model = _evidence_on_claude(prompt, payload, e)
+                elif _openai_may_check(payload):   # rc-openai: no Claude ready; OpenAI takes it
+                    report, model = _evidence_on_openai(prompt, [("Gemini", e)])
+                else:
                     raise
-                # L-1/L-2: Gemini is out; Claude takes the check at once, never on a model that wrote this draft
-                report, model = _evidence_on_claude(prompt, payload, e)
                 name = f"evidence re-check ({model})"
         else:
             models = _independent_claude(payload)
             report = free_llm.call(EVIDENCE_SYSTEM, prompt, EvidenceReport, role="checker", effort="medium",
-                                   max_tokens=8000, models=models)
+                                   max_tokens=8000, models=models,
+                                   openai_ok=free_llm.config.OPENAI_MODEL not in writer_models(payload))
     except free_llm.FreeQuotaUnavailable as e:
         if isinstance(e, ProviderUnavailable):
             # RC-LLMFAIL S2: a Gemini outage (GeminiQuotaOutage) with no Claude ready is an outage, said as one at

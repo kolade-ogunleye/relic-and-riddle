@@ -375,7 +375,7 @@ class PipelineCoordinator:
         from src.visual_engine import VisualEngine
 
         self.db = db or PipelineDatabase()
-        llm.configure_usage(self.db.record_llm_usage, self.db.llm_spend)
+        llm.configure_usage(self.db.record_llm_usage, self.db.claude_cap_spend)
         self.health_checker = PreFlightHealthChecker()
         self.lifecycle_manager = AssetLifecycleManager(db=self.db)   # never a pending run's files (QF-110)
         self.topic_engine = TopicEngine(db=self.db)
@@ -8413,7 +8413,7 @@ def main(argv=None) -> int:
         import re
         from src import llm, policy_watch
         db = PipelineDatabase()
-        llm.configure_usage(db.record_llm_usage, db.llm_spend)
+        llm.configure_usage(db.record_llm_usage, db.claude_cap_spend)
         text = policy_watch.digest_text(policy_watch.check(db))
         print(html.unescape(re.sub(r"<[^>]+>", "", text)))
         if args.telegram:
@@ -9455,7 +9455,7 @@ def main(argv=None) -> int:
             print(f"Requeued {args.topic_id}.")
         elif args.topic_action == "propose":
             from src import llm, topic_proposer
-            llm.configure_usage(db.record_llm_usage, db.llm_spend)
+            llm.configure_usage(db.record_llm_usage, db.claude_cap_spend)
             for p in topic_proposer.propose(db):
                 print(f"\n[{p.slug}] {p.title}\n  {p.hook}\n  sources: {', '.join(s.url for s in p.sources[:2])}")
             print("\nAdd one with: python main.py topic add <slug>")

@@ -432,10 +432,14 @@ def fresh_provider_state(monkeypatch):
     recorder or monthly-spend reader set by a main.py entry point (llm.configure_usage). A test that left the shared
     fake free key cooling made a later test's light call skip it (test_paid_fallback on CI shard 1, 2026-12-08).
     Provider caps are file-backed and already sandboxed (no_repo_writes); free_llm's ContextVars are reset by their
-    own callers."""
+    own callers. The OpenAI tier (rc-openai) starts off whatever the host's .env says (a development .env with
+    OPENAI_FALLBACK on would send every test's failed Gemini call to it); a test that wants it switches it on."""
     import threading
 
-    from src import free_llm, gemini, llm
+    from src import config, free_llm, gemini, llm
+    monkeypatch.setattr(config, "OPENAI_FALLBACK", False)
+    monkeypatch.setattr(config, "OPENAI_API_KEY", "")
+    monkeypatch.setattr(config, "OPENAI_MONTHLY_BUDGET_USD", 0.0)
     monkeypatch.setattr(free_llm, "_free_down_until", {})
     monkeypatch.setattr(free_llm, "_free_slow_until", {})
     monkeypatch.setattr(free_llm, "_spare_down_until", 0.0)

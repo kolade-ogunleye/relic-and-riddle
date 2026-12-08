@@ -45,7 +45,8 @@ _LIST_ESTIMATE_PROVIDERS: frozenset[str] = frozenset({"elevenlabs-music"})
 
 # Generic fallback tags used by src/free_llm.py whose true stage comes from
 # the caller's @llm_task or active stage_context.
-_GENERIC_LLM_TASKS: frozenset[str] = frozenset({"paid-fallback:light", "paid-fallback:heavy"})
+_GENERIC_LLM_TASKS: frozenset[str] = frozenset({"paid-fallback:light", "paid-fallback:heavy",
+                                               "openai-fallback:light", "openai-fallback:heavy"})   # rc-openai
 
 # One table mapping every LLM task and media/voice/motion provider to one of the canonical stages.
 STAGE_MAP: dict[str, str] = {
@@ -67,6 +68,7 @@ STAGE_MAP: dict[str, str] = {
     "ask": "writer",
     "probe": "writer",
     "paid-fallback:heavy": "writer",
+    "openai-fallback:heavy": "writer",
     "writer": "writer",
     # checks: verification, pre-voice matching, vision/video QA, privacy
     "fact_check": "checks",
@@ -90,6 +92,7 @@ STAGE_MAP: dict[str, str] = {
     "photo_callout_verify": "checks",
     "privacy:ambiguous-face": "checks",
     "paid-fallback:light": "checks",
+    "openai-fallback:light": "checks",
     "checks": "checks",
     # voice: narration synthesis
     "elevenlabs": "voice",

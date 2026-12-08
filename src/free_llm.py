@@ -32,7 +32,7 @@ from typing import Type, TypeVar
 from pydantic import BaseModel
 
 from . import config, gemini, slowdown
-from .llm import LLMError, ProviderUnavailable, note_served, served_count
+from .llm import BudgetExceeded, CreditExhausted, LLMError, ProviderUnavailable, note_served, served_count
 
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
@@ -574,11 +574,13 @@ MIN_CAPACITY_PAUSE = 1.0   # less than this left of FAILOVER_WAIT_SECONDS: no wa
 
 
 def call(system: str, prompt, schema: Type[T], role: str = "writer", task_class: str = "heavy",
-         interactive: bool = False, **claude_kwargs) -> T:
+         interactive: bool = False, openai_ok: bool = True, **claude_kwargs) -> T:
     """The free model when SCRIPT_ENGINE=free, otherwise Claude (llm.structured_call with claude_kwargs).
     interactive: an operator is waiting (/ask, issue triage): one retry and a short request timeout, so a
     stalled free model gives way to the caller's fallback in about a minute instead of five. A timeout is
-    not a quota error, so it never triggers the billed fallback."""
+    not a quota error, so it never triggers the billed fallback. rc-openai: OpenAI, when ready, is the last tier
+    behind Gemini and Claude (and behind Claude on the Claude engine); `openai_ok` False keeps it out of a call (a
+    check that must not run on the model that wrote what it checks)."""
     from .llm import structured_call
     if enabled():
         if interactive:
@@ -591,6 +593,8 @@ def call(system: str, prompt, schema: Type[T], role: str = "writer", task_class:
         except LLMError as e:
             gemini_out = isinstance(e, ProviderUnavailable)
             if not claude_fallback_ready():
+                if openai_ok and openai_fallback_ready():   # rc-openai: OpenAI stands behind Gemini
+                    return _openai_takes(system, prompt, schema, role, task_class, [("Gemini", e)], claude_kwargs)
                 if gemini_out:   # nothing behind Gemini: said once, the call fails fast (L-1)
                     log.warning("Gemini unavailable (%s); no further tier takes this %s call (the Claude fallback is "
                                 "off or uncapped).", e, role)
@@ -604,13 +608,62 @@ def call(system: str, prompt, schema: Type[T], role: str = "writer", task_class:
                         e, chain, role)
             try:
                 return structured_call(system, prompt, schema, **claude_kwargs)
-            except ProviderUnavailable as c:
+            except _TIER_FAILURES as c:   # rc-openai: Claude's cap or credit too, when OpenAI stands behind it
+                if openai_ok and openai_fallback_ready():
+                    return _openai_takes(system, prompt, schema, role, task_class, [("Gemini", e), ("Claude", c)],
+                                         claude_kwargs)
+                if not isinstance(c, ProviderUnavailable):
+                    raise
                 if gemini_out:   # every tier refused or overloaded: an outage (L-3)
                     raise ProviderUnavailable(f"Gemini and Claude were unavailable. Gemini: {e} Claude: {c}",
                                               providers=("Gemini", "Claude")) from c
                 # Gemini failed for another reason: not an outage of every tier
                 raise LLMError(f"Gemini failed ({e}); Claude was unavailable: {c}") from None
-    return structured_call(system, prompt, schema, **claude_kwargs)
+    try:
+        return structured_call(system, prompt, schema, **claude_kwargs)
+    except _TIER_FAILURES as c:   # rc-openai: on the Claude engine, OpenAI stands behind Claude
+        if not (openai_ok and openai_fallback_ready()):
+            raise
+        return _openai_takes(system, prompt, schema, role, task_class, [("Claude", c)], claude_kwargs)
+
+
+# --- rc-openai: OpenAI, the last tier (src/openai_llm.py) ---------------------------------------------------------
+# A tier moves the call on to OpenAI when it was unavailable (ProviderUnavailable: 429, 5xx, timeout, unreachable) or
+# its cap or credit was reached; Gemini moves it on for any failure, as it does to Claude. The call never loops back.
+_TIER_FAILURES = (ProviderUnavailable, BudgetExceeded, CreditExhausted)
+# What a tier that could not serve the call failed with: an outage, or its cap or credit reached
+_UNSERVED = (ProviderUnavailable, BudgetExceeded, CreditExhausted, FreeQuotaUnavailable)
+
+
+def openai_fallback_ready() -> bool:
+    """OpenAI may take a call the tiers before it failed: OPENAI_FALLBACK on, a key, a model, a monthly cap above
+    zero and not spent (openai_llm.ready), paid fallbacks allowed (not inside free_only() or an eval)."""
+    if not (config.OPENAI_FALLBACK and paid_fallback_allowed()):
+        return False
+    from . import openai_llm
+    return openai_llm.ready()
+
+
+def _openai_takes(system, prompt, schema: type[T], role: str, task_class: str, failed: list, claude_kwargs: dict) -> T:
+    """OpenAI answers the call every tier in `failed` ([(name, error)], in order) could not. When OpenAI is
+    unavailable too, the call is an outage (ProviderUnavailable naming every tier, rc-llmfail's hold) only if each
+    tier before it was unavailable or capped and at least one was unavailable; otherwise a plain LLMError."""
+    from . import openai_llm
+    names = [name for name, _ in failed]
+    said = " ".join(f"{name}: {error}" for name, error in failed)
+    log.warning("%s could not take this %s call (%s); OpenAI (%s) takes it.", " and ".join(names), role, said,
+                config.OPENAI_MODEL)
+    try:
+        return openai_llm.structured(system, prompt, schema, role=role, task_class=task_class,
+                                     effort=claude_kwargs.get("effort") or "high",
+                                     max_tokens=claude_kwargs.get("max_tokens") or 16000)
+    except ProviderUnavailable as o:
+        errors = [error for _, error in failed] + [o]
+        tiers = [*names, "OpenAI"]
+        if all(isinstance(x, _UNSERVED) for x in errors):   # never only caps: OpenAI's own failure is an outage
+            raise ProviderUnavailable(f"{', '.join(tiers[:-1])} and OpenAI were unavailable. {said} OpenAI: {o}",
+                                      providers=tuple(tiers)) from o
+        raise LLMError(f"{' and '.join(names)} failed ({said}); OpenAI was unavailable: {o}") from None
 
 
 def claude_fallback_ready() -> bool:

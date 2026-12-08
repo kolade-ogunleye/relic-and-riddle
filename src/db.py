@@ -1360,6 +1360,16 @@ class PipelineDatabase:
                                (month,)).fetchone()
         return float(row["s"])
 
+    def claude_cap_spend(self, month: str) -> float:
+        """llm_spend without the OpenAI tier's rows (task "openai-fallback:<class>", rc-openai): what counts against
+        CLAUDE_MONTHLY_BUDGET_USD (llm.model_chain, through main.py's llm.configure_usage). OpenAI's spend has its own
+        cap (OPENAI_MONTHLY_BUDGET_USD, src/openai_llm.month_spend); llm_spend stays the whole ledger (run_cost)."""
+        with self._conn() as conn:
+            row = conn.execute("SELECT COALESCE(SUM(cost_usd), 0) AS s FROM llm_usage "
+                               "WHERE substr(created_at, 1, 7) = ? AND COALESCE(task, '') NOT LIKE 'openai-fallback:%'",
+                               (month,)).fetchone()
+        return float(row["s"])
+
     def record_media_usage(
         self,
         provider: str,

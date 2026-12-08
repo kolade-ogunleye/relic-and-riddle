@@ -673,9 +673,13 @@ def spend_lines(db: PipelineDatabase) -> List[str]:
     light, heavy = by_task.pop("paid-fallback:light", 0.0), by_task.pop("paid-fallback:heavy", 0.0)
     lines = [f"AI on the billed key this month: light ${light:.2f} of ${config.PAID_FALLBACK_LIGHT_MONTHLY_USD:.2f}, "
              f"heavy ${heavy:.2f} of ${config.PAID_FALLBACK_HEAVY_MONTHLY_USD:.2f}"]
-    claude = sum(c for task, c in by_task.items() if not task.startswith(("paid-fallback", "groq")))
+    claude = sum(c for task, c in by_task.items() if not task.startswith(("paid-fallback", "groq", "openai-fallback")))
     if claude or config.SCRIPT_ENGINE == "claude":
         lines.append(f"Claude this month: ${claude:.2f}" + (f" of ${CLAUDE_MONTHLY_BUDGET_USD:.2f}" if CLAUDE_MONTHLY_BUDGET_USD > 0 else ""))
+    # rc-openai: the OpenAI tier against its own cap, once switched on or once it has spent
+    openai = sum(c for task, c in by_task.items() if task.startswith("openai-fallback:"))
+    if openai or config.OPENAI_FALLBACK:
+        lines.append(f"OpenAI this month: ${openai:.2f} of ${config.OPENAI_MONTHLY_BUDGET_USD:.2f}")
     from .media_budget import AI_IMAGES
     from .run_cost import MEDIA_CAP_EXCLUDED_PROVIDERS, MEDIA_CAP_EXCLUDED_STAGES
 

@@ -1,9 +1,9 @@
 | frame/topic | before: bar | after: bar | after: label ink boxes, tick x | after: contrast | after: placement | after: faults |
 |---|---|---|---|---|---|---|
 | 916/amber_room_heist | 100 KM 107 px / 30 MI 52 px | 100 KM 107 px | 100 KM [683, 985, 767, 1004] tick 767 | 7.3 | keepoff-ll box [657, 985, 770, 1038] | none |
-| 916/damascus_steel_nanotubes | 100 KM 238 px / 40 MI 153 px | 40 KM 95 px | 40 KM [166, 865, 235, 884] tick 235 | 14.7 | ll box [137, 865, 238, 918] | none |
+| 916/damascus_steel_nanotubes | 100 KM 238 px / 40 MI 153 px | 100 KM 238 px / 40 MI 153 px | 100 KM [654, 330, 738, 349] tick 738; 40 MI [584, 394, 653, 413] tick 653 | 7.3, 7.2 | keepoff-ul box [497, 330, 741, 413] | none |
 | 916/gol_gumbaz_whispering_gallery | 200 MI 115 px / 150 KM 54 px | 200 MI 115 px | 200 MI [411, 490, 495, 509] tick 495 | 7.3 | keepoff-ul box [377, 490, 498, 543] | none |
-| 916/greek_fire_siphon | 100 KM 152 px / 40 MI 98 px | 60 KM 91 px | 60 KM [163, 410, 231, 429] tick 231 | 10.4 | ul box [137, 410, 234, 463] | none |
+| 916/greek_fire_siphon | 100 KM 152 px / 40 MI 98 px | 100 KM 152 px / 40 MI 98 px | 100 KM [488, 995, 572, 1014] tick 572; 40 MI [449, 1059, 518, 1078] tick 518 | 7.3, 7.2 | keepoff-ll box [417, 995, 575, 1078] | none |
 | 916/hal_saflieni_hypogeum | 10 KM 116 px / 4 MI 74 px | 10 KM 116 px / 4 MI 74 px | 10 KM [188, 995, 256, 1014] tick 256; 4 MI [162, 1059, 214, 1078] tick 214 | 14.7, 14.8 | ll box [137, 995, 259, 1078] | none |
 | 916/kailasa_temple_monolith | 500 KM 182 px / 200 MI 117 px | 300 KM 109 px | 300 KM [164, 450, 250, 469] tick 249 | 10.5 | fallback-bare-ul box [137, 450, 252, 503] | none |
 | 916/nazca_lines_runway_paradox | 200 KM 92 px / 60 MI 45 px | 250 KM 115 px | 250 KM [491, 370, 576, 389] tick 575 | 7.4 | keepoff-ul box [457, 370, 578, 423] | none |

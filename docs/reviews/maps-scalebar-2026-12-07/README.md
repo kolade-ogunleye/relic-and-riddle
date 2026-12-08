@@ -35,7 +35,7 @@ The old code did this on 13 of the 15 9:16 maps that drew a bar (table below: "3
    (`safe_zones.REEL`, which ends at x 848). On 16:9 it is title-safe, with the lower-right corner tried last because
    of YouTube's timestamp. The search then tries the other corners. It keeps `SCALE_LABEL_PAD` from every word, the
    marker and its label, the globe inset and the water names, and it keeps clear of borders and coasts. It prefers a
-   place off the home country's fill.
+   place off the home country's fill, within the unit order of rule 6.
 4. **Contrast by construction.** Unchanged: figures on their known ground, then the overlay-label rule, then the
    bar's own held plate (`scale_bar_plate`) when no clear bare place exists. The `.contrast.json` record now also
    goes into `.scale.json`.
@@ -52,17 +52,25 @@ The old code did this on 13 of the 15 9:16 maps that drew a bar (table below: "3
    A test-suite fixture (`tests/conftest.py::scale_bar_layout_checked`) fails any test whose map or route draws a bar
    that breaks a rule.
 
+6. **Which bar (round 2, lander ruling of 2026-12-08: the audience is American and reads miles).** The bar is
+   chosen by (a) readable (`scale_bar_faults` empty, every figure at least 4.5:1), then (b) dual-unit, then (c) off
+   the home country's fill. `furniture_scale_bar` searches every dual-unit bar first: a clear bare place off the home's
+   fill, a clear plate off it, then a clear place on it. Only where no dual bar has a legal place (clear of borders,
+   coasts, words, the marker, the globe and the water names, on its plate if needed) does it try the one-unit bars, in
+   the same order. A dual bar on the home's fill therefore beats a one-unit bar off it. Where no bar of either kind
+   has a legal place, the ruled fallback (the fewest border and coast px) is unchanged and spans every bar.
+
 ## Measurements (real run data: each topic's latest run place and narration; 9:16 last frame, plus a 16:9 sample)
 
-Every after-render has `faults: []`, and every bar figure measures at least 7.3:1 (the gate is 4.5:1). Full records
-are in `measurements.json`.
+Every after-render has `faults: []`, and every bar figure measures at least 7.2:1 (the gate is 4.5:1). The after
+renders are round 2 (the unit order above). Full records are in `measurements.json`.
 
 | frame/topic | before: bar | after: bar | after: label ink boxes, tick x | after: contrast | after: placement | after: faults |
 |---|---|---|---|---|---|---|
 | 916/amber_room_heist | 100 KM 107 px / 30 MI 52 px | 100 KM 107 px | 100 KM [683, 985, 767, 1004] tick 767 | 7.3 | keepoff-ll box [657, 985, 770, 1038] | none |
-| 916/damascus_steel_nanotubes | 100 KM 238 px / 40 MI 153 px | 40 KM 95 px | 40 KM [166, 865, 235, 884] tick 235 | 14.7 | ll box [137, 865, 238, 918] | none |
+| 916/damascus_steel_nanotubes | 100 KM 238 px / 40 MI 153 px | 100 KM 238 px / 40 MI 153 px | 100 KM [654, 330, 738, 349] tick 738; 40 MI [584, 394, 653, 413] tick 653 | 7.3, 7.2 | keepoff-ul box [497, 330, 741, 413] | none |
 | 916/gol_gumbaz_whispering_gallery | 200 MI 115 px / 150 KM 54 px | 200 MI 115 px | 200 MI [411, 490, 495, 509] tick 495 | 7.3 | keepoff-ul box [377, 490, 498, 543] | none |
-| 916/greek_fire_siphon | 100 KM 152 px / 40 MI 98 px | 60 KM 91 px | 60 KM [163, 410, 231, 429] tick 231 | 10.4 | ul box [137, 410, 234, 463] | none |
+| 916/greek_fire_siphon | 100 KM 152 px / 40 MI 98 px | 100 KM 152 px / 40 MI 98 px | 100 KM [488, 995, 572, 1014] tick 572; 40 MI [449, 1059, 518, 1078] tick 518 | 7.3, 7.2 | keepoff-ll box [417, 995, 575, 1078] | none |
 | 916/hal_saflieni_hypogeum | 10 KM 116 px / 4 MI 74 px | 10 KM 116 px / 4 MI 74 px | 10 KM [188, 995, 256, 1014] tick 256; 4 MI [162, 1059, 214, 1078] tick 214 | 14.7, 14.8 | ll box [137, 995, 259, 1078] | none |
 | 916/kailasa_temple_monolith | 500 KM 182 px / 200 MI 117 px | 300 KM 109 px | 300 KM [164, 450, 250, 469] tick 249 | 10.5 | fallback-bare-ul box [137, 450, 252, 503] | none |
 | 916/nazca_lines_runway_paradox | 200 KM 92 px / 60 MI 45 px | 250 KM 115 px | 250 KM [491, 370, 576, 389] tick 575 | 7.4 | keepoff-ul box [457, 370, 578, 423] | none |
@@ -76,7 +84,7 @@ are in `measurements.json`.
 | 916/voynich_manuscript | 200 KM 144 px / 80 MI 93 px | 200 KM 144 px / 80 MI 93 px | 200 KM [560, 915, 644, 934] tick 644; 80 MI [525, 979, 593, 998] tick 593 | 14.8, 14.7 | ll box [497, 915, 647, 998] | none |
 | 916/wieliczka_salt_mine | 200 KM 160 px / 80 MI 103 px | 200 KM 160 px / 80 MI 103 px | 200 KM [376, 490, 460, 509] tick 460; 80 MI [335, 554, 403, 573] tick 403 | 7.5, 7.4 | keepoff-ul box [297, 490, 463, 573] | none |
 | 169/amber_room_heist | 100 KM 190 px / 40 MI 122 px | 100 KM 190 px / 40 MI 122 px | 100 KM [813, 703, 905, 724] tick 906; 40 MI [762, 787, 838, 808] tick 838 | 7.3, 7.3 | keepoff-ll box [713, 703, 909, 808] | none |
-| 169/nazca_lines_runway_paradox | map not drawn | map not drawn | | | | |
+| 169/nazca_lines_runway_paradox | map not drawn | map not drawn |  |  |  |  |
 | 169/richat_structure_sahara_eye | 200 KM 154 px / 80 MI 99 px | 200 KM 154 px / 80 MI 99 px | 200 KM [217, 703, 309, 724] tick 310; 80 MI [180, 787, 255, 808] tick 255 | 15.0, 15.0 | ll box [153, 703, 313, 808] | none |
 | 169/singing_colossi_of_memnon | 200 MI 222 px / 150 KM 103 px | 200 MI 222 px | 200 MI [285, 744, 377, 765] tick 378 | 10.4 | ll box [153, 744, 381, 808] | none |
 
@@ -88,37 +96,51 @@ Notes on the table:
 - **Nazca on 16:9.** The map is declined before and after ("the site's name 'NAZCA' is under the gate"). That is a
   separate defect and is not touched here.
 
-## Placement: lower-left is the default, and where it holds
+## Both units: where they show, and why not elsewhere
 
-The lower-left of the content box holds the bar in 7 of the 16 9:16 maps: Damascus, Hal Saflieni, Odessa, Colossi,
-Aswan, Voynich and, at 16:9, Richat and Colossi. Elsewhere the ruled search moves it:
+Dual-unit bars: **5 of 16 on 9:16** (Damascus, Greek fire, Hal Saflieni, Voynich, Wieliczka; round 1 had 4) and
+**2 of 3 on 16:9** (Amber, Richat). Round 2 brought Damascus ("100 KM / 40 MI", 238 px, on Syria's fill, upper left)
+and Greek fire ("100 KM / 40 MI", 152 px, on Turkey's fill, lower left) back from one-unit bars off the home fill
+("40 KM" and "60 KM" in round 1).
 
-- to the upper band where the lower-left is taken by the locator globe or a sea's name (Nazca, Richat, Roman, Greek
-  fire);
-- onto the home country's fill where every clear corner place crosses a border or a coast (Nazca, Gol Gumbaz,
-  Tunguska, Wieliczka, Amber).
+The 11 one-unit bars on 9:16 have one of two reasons, checked on the same renders (the dual tier placed alone):
+
+| map | readable dual bars in the family | the dual tier alone | drawn |
+|---|---|---|---|
+| Gol Gumbaz, Colossi, Tunguska, Aswan (and Colossi 16:9) | none: no dual length both reads apart and holds each label | - | one unit, clear |
+| Amber | 200 KM / 80 MI, 214 px | no place inside the content box clear of the words | 100 KM, keepoff-ll |
+| Richat | 500 KM / 200 MI, 216 px | no place | 250 KM, plate-ul |
+| Roman concrete | 200 KM / 80 MI, 176 px | no place | 150 KM, ul |
+| Trepanation | 500 KM / 200 MI, 180 px | no place | 300 KM, fallback-plate-ul |
+| Odessa | 200 KM / 80 MI, 129 px | only the ruled fallback, over 21 border/coast px | 150 KM, ll |
+| Nazca | 500 KM / 200 MI, 231 px | only the ruled fallback, over 104 border/coast px | 250 KM, keepoff-ul |
+| Kailasa | 500 KM / 200 MI, 182 px | only the ruled fallback, over 342 border/coast px | 300 KM, fallback-bare-ul (68 px) |
+
+So no one-unit bar is drawn where a readable dual bar had a legal place.
+
+The lower-left of the content box holds the bar clear and off the home fill in 5 of the 16 9:16 maps (Hal Saflieni,
+Odessa, Colossi, Aswan, Voynich) and in 2 of the 3 16:9 ones (Richat, Colossi); Amber and Greek fire take the
+lower-left on the home fill. Elsewhere the ruled search moves the bar to the upper band, where the lower-left is taken
+by the locator globe, a sea's name or a border.
 
 ## Worst case, honestly
 
-- **Nazca 9:16.** The bar is still on Peru's fill (`keepoff-ul`), now as one readable unit, "250 KM" at 115 px. The
-  lower-left holds the globe and SOUTH PACIFIC OCEAN. Every other corner place crosses the Ecuador, Colombia or Brazil
-  border or a coast, which the lander rulings R6/R7 forbid a bar or a plate to cover.
-- **Dual-unit bars are now rarer: 4 of 16 on 9:16.** Before, many dual bars fitted only because their second run was
-  unreadable. Now the shorter readable one-unit bar takes a clear place off the home country's fill ahead of a dual
-  bar that is clear only on that fill (Damascus: "100 KM / 40 MI" at 238 px on Syria before, "40 KM" in the lower-left
-  after). The order follows maptokens MT2 (a place off the home country's fill first) and the brief's "one unit when
-  no secondary fits". If the operator prefers a dual bar on the home country's fill to a one-unit bar off it, it is a
-  one-line change: rank a dual bar's on-home place before the one-unit bars in `furniture_scale_bar`.
+- **Kailasa and Trepanation 9:16: no bar of either kind has a legal place.** Both draw the ruled fallback: Kailasa
+  "300 KM" bare with 68 border/coast px under its halo (the dual bar's least would be 342 px), Trepanation "300 KM" on
+  its plate over 362 px. One unit, and not clear of the lines R6/R7 protect.
+- **Nazca 9:16.** One readable unit, "250 KM" at 115 px, on Peru's fill (`keepoff-ul`, accepted by the lander). The
+  only dual bar, "500 KM / 200 MI" at 231 px, reaches a place only over 104 px of border and coast. The lower-left holds
+  the globe and SOUTH PACIFIC OCEAN.
+- **Seven bars sit on the home country's fill** (Amber, Damascus, Gol Gumbaz, Greek fire, Nazca, Tunguska,
+  Wieliczka), now by rule for Damascus and Greek fire: a dual bar there beats a one-unit bar off it.
 
-## Option B (not shipped, for the operator): the fixed lower-left corner, always on a plate
+## Option B, considered and rejected
 
-`option-b/` holds renders with the bar fixed to the lower-left corner on its held plate. Unlike the shipped search,
-this plate may cover a coast or a border (Google Maps' convention), which the lander rulings R6/R7 ("boundaries are
-truth") forbid. It placed the bar at the corner in 10 of 16 maps. In the others it fell back to the ruled search:
-Nazca (globe and ocean name), Gol Gumbaz, Kailasa and Wieliczka. Richat, Roman and Trepanation were drawn without a
-bar, because this experiment ran on an earlier snapshot without the short one-unit fallback. The choice between the
-ruled search and option B is a design ruling for the operator. It is a real conflict between rule 3 ("a fixed calm
-corner") and R6/R7.
+Option B fixed the bar to the lower-left corner on its held plate, letting the plate cover a coast or a border
+(Google Maps' convention). It reached the corner on 10 of the 16 9:16 maps; Nazca (globe and ocean name), Gol Gumbaz,
+Kailasa and Wieliczka fell back to the ruled search, and Richat, Roman and Trepanation drew no bar (it ran on a
+snapshot without the short one-unit fallback). It breaks the lander rulings R6/R7 ("boundaries are truth"), and the
+lander rejected it on 2026-12-08. Its renders are not kept.
 
 ## D-16: repairs that can reach a graphic
 
@@ -143,8 +165,7 @@ on the same finding. The new `src/graphic_repair.py` works through the real loop
 - `916_<topic>.jpg`: before/after, half-size 9:16 last frame, the bar boxed, with the bar at full size underneath.
 - `169_<topic>.jpg`: the 16:9 sample pairs.
 - `contact_after_916.jpg`, `contact_after_169.jpg`: every after.
-- `option-b/`: the fixed-corner option.
 - `measurements.json`: every record.
 
 Renders were made with `render_map` on each topic's latest run (place and narration from its lineage record). The
-before renders used `72364944`; the after renders used this branch.
+before renders used `72364944`; the after renders used this branch (round 2).

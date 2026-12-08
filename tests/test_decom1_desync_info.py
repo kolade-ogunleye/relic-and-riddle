@@ -76,10 +76,47 @@ def test_they_never_block_the_release_even_when_minor_findings_do(tmp_path, monk
     assert visual["status"] == "pass"
 
 
-def test_the_card_shows_them_as_notes_in_plain_words(tmp_path, monkeypatch):
+def test_the_card_shows_them_as_reel_graphic_notes_in_plain_words(tmp_path, monkeypatch):
+    """Review of rc-decom1 (F1): the notes were listed under "Look at the stills and cover" as "semantic_desync: ..."
+    and "temporal_desync: ... graphic_numbers.mp4 ...". They are the Reel's graphics, named as the operator sees
+    them."""
     payload = {"title": "T", "narration_script": "word " * 20, "self_healing": _audit(tmp_path, monkeypatch)}
     card = TelegramApprovalBot.format_card_text(payload, "run_x")
-    assert "2 note(s)" in card
-    assert "Beat 2: the scale graphic appears without the words it shows nearby" in card
-    assert "missing narration keywords" not in card
-    assert "Beat 4: the graphic graphic_numbers.mp4 is on screen" in card
+    assert "Reel graphic timing: 2 note(s)" in card
+    assert "Beat 2: the scale comparison appears without the words it shows nearby" in card
+    assert "Beat 4: the number card is on screen 2.5 s after the narration names it" in card
+    assert "_desync" not in card and ".mp4" not in card and "missing narration keywords" not in card
+    assert "Look at the stills and cover" not in card                     # nothing about the stills was found
+
+
+def test_a_still_note_keeps_its_own_heading_beside_them(tmp_path, monkeypatch):
+    audit = _audit(tmp_path, monkeypatch)
+    audit["issues"].append({"type": "story_frame_look", "card": "story_02.jpg", "severity": "info",
+                            "issue": "The title crosses the blade it names."})
+    card = TelegramApprovalBot.format_card_text({"title": "T", "narration_script": "word " * 20,
+                                                 "self_healing": audit}, "run_x")
+    stills = card.index("Look at the stills and cover: 1 note(s)")
+    assert "crosses the blade" in card[stills:] and "number card" not in card[stills:]
+    assert card.index("Reel graphic timing: 2 note(s)") < stills
+
+
+def test_an_info_note_does_not_keep_a_repaired_beat_live_in_the_ledger(db, tmp_path):
+    """Review of rc-decom1 (F2): a re-render repaired beat 2's picture, but the keyword note left on beat 2 kept the
+    repair line counted as a recurring video finding."""
+    import json
+
+    from src import improve
+    db.create_run("run_n", "01_topic")
+    (tmp_path / "qa_report.json").write_text(json.dumps({"issues": []}))
+    payload = {"self_healing_actions": [{"attempt": 1, "fixing": [
+        "Beat 2: The background image is a museum wall placard rather than the clock the narration names."]}],
+        "self_healing": {"issues": [{"type": "semantic_desync", "severity": "info", "scene_index": 1,
+                                     "card": video_qa.REEL_GRAPHIC, "issue": "Beat 2: the map appears without ..."}]}}
+    improve.collect_run(db, "run_n", tmp_path, payload)
+    with db._conn() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM findings WHERE source = 'self_healing'").fetchone()[0] == 0
+    # a finding that reports a defect on the beat still keeps it (as before)
+    payload["self_healing"]["issues"][0]["severity"] = "minor"
+    improve.collect_run(db, "run_n", tmp_path, payload)
+    with db._conn() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM findings WHERE source = 'self_healing'").fetchone()[0] == 1

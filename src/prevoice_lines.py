@@ -16,7 +16,7 @@ Per-line visual plan (2026-11-02, src/picture_coverage.py): each sentence also g
 "named_subject" (it needs a real photo of that very thing), "kind_of_thing" (a photo of the same kind and period is
 honest) or "abstract" (a number, time, comparison or question: a graphic or any topic photo). Only an unshown
 named-subject line goes back to the writer (needs_rewrite): a kind-of-thing line is left to the render's fallback
-cascade. It goes back once (decommission 2026-12-08: a second round rarely succeeded); still nothing blocks alone
+cascade. It goes back once (decommission 2026-12-08: a second round never ran in a recorded run); nothing blocks alone
 when the check cannot run.
 """
 

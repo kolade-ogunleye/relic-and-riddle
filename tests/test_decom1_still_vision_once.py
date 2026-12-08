@@ -58,3 +58,21 @@ def test_a_look_that_could_not_run_is_tried_again(tmp_path, monkeypatch):
     assert still_vision.look(frame, "Story frame", "x") == (["text_over_subject"], "The title sits across the dome.")
     assert still_vision.look(frame, "Story frame", "x") == (["text_over_subject"], "The title sits across the dome.")
     assert len(calls) == 2
+
+
+def test_another_engine_looks_again(tmp_path, monkeypatch):
+    """Review of rc-decom1 (F6): a switch between Claude and the free engine inside a long-running process reused the
+    other engine's verdict for an unchanged still."""
+    calls = _model(monkeypatch)
+    claude_calls = []
+
+    def claude_call(system, content, schema, **kw):
+        claude_calls.append(content[0]["text"])
+        return schema(problems=["none"], reason="")
+    monkeypatch.setattr(still_vision, "structured_call", claude_call)
+    frame = _frames(tmp_path, 1)[0]
+    assert still_vision.look(frame, "Story frame", "x")[0] == ["text_over_subject"]   # the free engine
+    monkeypatch.setattr("src.free_llm.claude_engine", lambda: True)
+    assert still_vision.look(frame, "Story frame", "x") == ([], "")                 # Claude looks for itself
+    assert still_vision.look(frame, "Story frame", "x") == ([], "")
+    assert len(calls) == 1 and len(claude_calls) == 1

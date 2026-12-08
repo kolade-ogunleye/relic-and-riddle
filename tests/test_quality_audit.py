@@ -163,7 +163,8 @@ def test_auditor_semantic_cross_correlation_fail(tmp_path):
     report = auditor.audit_rendered_timeline(video_path=Path("non_existent.mp4"), timeline=timeline, words=words)
     desync_issues = [i for i in report["issues"] if i["type"] == "semantic_desync"]
     assert len(desync_issues) == 1
-    assert "missing narration keywords" in desync_issues[0]["issue"]
+    said = desync_issues[0]["issue"]
+    assert said.startswith("Beat 1: ") and "without the words it shows nearby" in said
     # a note on the card, never a block or a re-render (decommission 2026-12-08)
     assert desync_issues[0]["severity"] == "info"
 

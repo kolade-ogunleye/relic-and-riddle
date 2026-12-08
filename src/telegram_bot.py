@@ -2943,12 +2943,18 @@ class TelegramApprovalBot:
         # the gate passed (2026-10-24 review doc said they were on the card; audit 2026-10-25).
         notes = [i for i in ((script_payload.get("self_healing") or {}).get("issues") or [])
                  if isinstance(i, dict) and str(i.get("severity", "")).lower() == "info" and i.get("issue")]
+        # The graphic keyword check's notes (info since 2026-12-08) are about the Reel's own graphics, not the stills:
+        # listed apart, in the words video_qa wrote for the operator (review of rc-decom1, F1)
+        from .video_qa import REEL_GRAPHIC
+        reel = [i for i in notes if i.get("card") == REEL_GRAPHIC]
+        notes = [i for i in notes if i.get("card") != REEL_GRAPHIC]
+        if reel:
+            text += "\n" + listed(f"🎞 {REEL_GRAPHIC} timing: {len(reel)} note(s)", cap=cap,
+                                  items=[e(str(i["issue"])) for i in reel]) + "\n"
         if notes:
-            # Each note whole, folded, as the gate's findings are (operator, 2026-10-25: cut mid-word at 160), in plain
-            # words: the graphic keyword check (info since 2026-12-08) counts its beats from 1 there
-            from .release import plain_finding
+            # Each note whole, folded, as the gate's findings are (operator, 2026-10-25: cut mid-word at 160)
             text += "\n" + listed(f"👀 Look at the stills and cover: {len(notes)} note(s)", cap=cap, items=
-                                  [f"{e(str(i.get('card') or i.get('type') or ''))}: {e(plain_finding(i))}" for i in notes]) + "\n"
+                                  [f"{e(str(i.get('card') or i.get('type') or ''))}: {e(str(i['issue']))}" for i in notes]) + "\n"
         from .config import OUTPUT_DIR
         r_dir = (Path(OUTPUT_DIR) / str(run_id)).resolve() if run_id else None
         card_notes = (design_card_notes(r_dir) if r_dir is not None and r_dir.parent == Path(OUTPUT_DIR).resolve()

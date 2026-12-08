@@ -60,15 +60,16 @@ SYSTEM = ("You check a finished social-media still from a history documentary (a
           "wrong, answer none.")
 
 
-# Verdicts by (content sha256, kind, words): a process's repair passes and stage restarts look at a still once.
-_SEEN: "OrderedDict[tuple[str, str, str], tuple[list[str], str]]" = OrderedDict()
+# Verdicts by (content sha256, kind, words, answering engine): a process's repair passes and stage restarts look at a
+# still once; a switch between Claude and the free engine looks again (review of rc-decom1, F6).
+_SEEN: "OrderedDict[tuple[str, str, str, str], tuple[list[str], str]]" = OrderedDict()
 _SEEN_MAX = 2048
 _seen_lock = threading.Lock()
 
 
-def _key(path: Path, kind: str, copy: str) -> tuple[str, str, str] | None:
+def _key(path: Path, kind: str, copy: str, engine: str) -> tuple[str, str, str, str] | None:
     try:
-        return hashlib.sha256(Path(path).read_bytes()).hexdigest(), kind, copy
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest(), kind, copy, engine
     except OSError:
         return None
 
@@ -76,20 +77,22 @@ def _key(path: Path, kind: str, copy: str) -> tuple[str, str, str] | None:
 @llm_task("still_vision")
 def look(path: Path, kind: str, copy: str = "") -> Tuple[List[str], str]:
     """(problems, reason) for one still; ([], "not checked" / "check unavailable") when it could not be looked at.
-    A still already looked at with the same bytes, kind and words gets its kept verdict, with no call."""
+    A still already looked at with the same bytes, kind and words by the same engine gets its kept verdict, with no
+    call."""
     if not config.STILL_VISION_CHECK:
         return [], "not checked"
-    key = _key(path, kind, copy)
+    from . import free_llm
+    claude = free_llm.claude_engine()
+    key = _key(path, kind, copy, "claude" if claude else "free")
     with _seen_lock:
         kept = _SEEN.get(key) if key else None
     if kept is not None:
         return list(kept[0]), kept[1]
-    from . import free_llm
     from .llm import image_block
     text = f"A {kind}." + (f" Its words: {copy[:400]}" if copy else "") + "\nWhat is wrong with it, if anything?"
     content = [{"type": "text", "text": text}, image_block(path, 768)]
     try:
-        if free_llm.claude_engine():
+        if claude:
             verdict = structured_call(SYSTEM, content, StillVerdict, effort="low", max_tokens=300,
                                       models=config.LIGHT_TASK_MODELS)
         else:

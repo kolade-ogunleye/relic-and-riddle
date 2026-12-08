@@ -78,8 +78,9 @@ def _two_line_writer(pw):
 
 
 def test_one_round_only(pw):
-    """Decommission 2026-12-08: a second round reworded 4 of 17 times and one try took 898 s; the lines go back to the
-    writer once, and a rewording that still leaves one unshown is not voiced."""
+    """Decommission 2026-12-08: one round reworded 4 of 17 times; the second round (added 2026-11-02) never ran in a
+    recorded run, so its value is unmeasured, while a try costs a writer pass and both fact checks (once 898 s). The
+    lines go back to the writer once, and a rewording that still leaves one unshown is not voiced."""
     _two_line_writer(pw)
     script = f"{R_HOOK} {R_PANTHEON} {MODERN} {TOWERS} {QUESTION}"
     out = pw.check({"narration_script": script, "guardrail_passed": True})

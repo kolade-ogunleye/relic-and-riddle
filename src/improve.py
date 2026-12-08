@@ -504,7 +504,10 @@ def _beats_still_reported(qa, payload: Dict[str, Any]) -> Optional[set]:
         if isinstance(issue, dict) and isinstance(issue.get("beat"), int):
             beats.add(issue["beat"])
     for issue in (payload.get("self_healing") or {}).get("issues") or []:
-        if isinstance(issue, dict) and isinstance(issue.get("scene_index"), int) and issue["scene_index"] >= 0:
+        # An info note (the graphic keyword check since 2026-12-08) reports no defect: a beat the re-render repaired
+        # is not kept live by one (review of rc-decom1, F2)
+        if (isinstance(issue, dict) and isinstance(issue.get("scene_index"), int) and issue["scene_index"] >= 0
+                and str(issue.get("severity") or "").lower() != "info"):
             beats.add(issue["scene_index"] + 1)  # the audit's scenes count from 0, its feedback's beats from 1
     return beats
 

@@ -766,6 +766,19 @@ def _repository_record_problem(path: Path, expected: str, data: dict[str, Any], 
 
 # Audit defects a second scene plan can repair (a different picture for that beat), worded as
 # planner feedback. Other defects (loudness, cards, policy) are fixed elsewhere or need a person.
+# The graphic keyword check's notes (info since 2026-12-08) on the review card: their own label, and each graphic
+# named as the operator sees it in the Reel, never by file name (review of rc-decom1, F1).
+REEL_GRAPHIC = "Reel graphic"
+_GRAPHIC_WORDS = {"numbers": "number card", "scale": "scale comparison", "route": "route map"}
+
+
+def graphic_words(asset: Path) -> str:
+    """'the number card', 'the map': a Reel graphic as the operator sees it."""
+    from . import graphic_match
+    kind = graphic_match.kind_of(Path(asset))
+    return "the " + _GRAPHIC_WORDS.get(kind, kind.replace("_", " ") or "graphic")
+
+
 SCENE_FIXES = {
     "motion_loop": "the graphic loops instead of holding its final frame through this beat",
     "blank_frame": "the picture renders blank",
@@ -953,7 +966,9 @@ class QualityAuditor:
                 issues.append({
                     "type": "semantic_desync",
                     "severity": "info",
-                    "issue": f"Scene {i}: Graphic '{asset_name}' missing narration keywords {sorted(terms)[:4]}",
+                    "card": REEL_GRAPHIC,
+                    "issue": (f"Beat {i + 1}: {graphic_words(asset_path)} appears without the words it shows nearby "
+                              f"({', '.join(sorted(terms)[:4])})"),
                     "scene_index": i,
                     "asset": str(asset_path),
                 })
@@ -975,8 +990,9 @@ class QualityAuditor:
                     issues.append({
                         "type": "temporal_desync",
                         "severity": "info",
+                        "card": REEL_GRAPHIC,
                         # Words the operator reads on the review card: beats count from 1 there.
-                        "issue": (f"Beat {i + 1}: the graphic {asset_name} is on screen {offset:.1f} s "
+                        "issue": (f"Beat {i + 1}: {graphic_words(asset_path)} is on screen {offset:.1f} s "
                                   f"{'after' if t_first < c_start else 'before'} the narration names it "
                                   f"(allowed: 1.2 s)"),
                         "scene_index": i,

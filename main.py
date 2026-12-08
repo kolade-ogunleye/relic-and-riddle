@@ -3726,8 +3726,10 @@ class PipelineCoordinator:
             log.info("Before the voice, %d line(s) name something no photo shows; sent back to the writer once: %s",
                      len(missing), " | ".join(v["sentence"] for v in missing)[:300])
             import copy
-            # One rewording (decommission 2026-12-08: a second round succeeded in 4 of 17 runs and one try took 898 s),
-            # through the writer and both fact checks; only a rewording that leaves no such line is voiced.
+            # One rewording, through the writer and both fact checks; only a rewording that leaves no such line is
+            # voiced. Decommission 2026-12-08: one round reworded 4 of 17 times; the second round (added
+            # 2026-11-02) never ran in a recorded run, so its value is unmeasured, while each try costs that whole
+            # pass (once 898 s).
             draft = copy.deepcopy(payload)
             # The writer revises the copy as it wrote it: the image credit block is added again after its checks,
             # never twice (production Derinkuyu, 2026-10-29).
@@ -4403,7 +4405,7 @@ class PipelineCoordinator:
                 except Exception as e:
                     log.debug("Motion fallback note not made: %s", e)
             self._check_cancel(run_id)
-            # 2.5D parallax clips for the stills (local GPU); falls back to flat camera moves.
+            # Ken Burns clips for the stills (src/parallax.py, rigid pan and zoom); falls back to flat camera moves.
             self._progress_note(run_id, topic.get("title", run_id), 3, "Synthesizing graphics, stills & motion · animating the stills")
             t0 = time.perf_counter()
             try:

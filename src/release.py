@@ -799,7 +799,9 @@ def plain_finding(issue) -> str:
     if not isinstance(issue, dict):
         return str(issue or "")
     text = str(issue.get("issue") or issue.get("detail") or "")
-    if issue.get("type") == "semantic_desync" and isinstance(issue.get("scene_index"), int) and issue["scene_index"] >= 0:
+    # A record written before 2026-12-08 (rc-decom1) holds the check's own sentence; later ones are worded at source.
+    if (issue.get("type") == "semantic_desync" and "missing narration keywords" in text
+            and isinstance(issue.get("scene_index"), int) and issue["scene_index"] >= 0):
         from .graphic_match import kind_of
         kind = kind_of(Path(str(issue.get("asset") or ""))) or "original"
         shown = re.search(r"\[([^\]]*)\]", text)

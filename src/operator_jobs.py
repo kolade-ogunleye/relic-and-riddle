@@ -1,7 +1,7 @@
 """Cooperative operator jobs. Cancellation never claims a remote request was refunded."""
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 import json
 import os
 import threading
@@ -80,6 +80,7 @@ class Jobs:
                         announce(job)
                     with self.lock:
                         job["state"] = "running"
+                        job["running_at"] = datetime.now(UTC).isoformat()   # what a cancel would lose
                         self._save(job)
                     result = work()
                 state = "completed"
@@ -123,6 +124,22 @@ class Jobs:
             job["state"] = "cancelling"
             self._save(job)
             return True
+
+    def stakes(self, key):
+        """What cancelling a job of this process would throw away (U-09): {"title", "elapsed" (seconds it has been
+        running; 0 while queued), "spent" (USD of AI and media spend recorded outside any run since it started)}.
+        None when the job is not running here (finished, or another process's). Spend is not tagged with its job, so
+        a second job running at the same time can add to it: it is a figure for "is anything paid at stake"."""
+        with self.lock:
+            entry = self.active.get(key)
+            if entry is None:
+                return None
+            job = dict(entry[0])
+        started = job.get("running_at")
+        if not started:
+            return {"title": job.get("title", ""), "elapsed": 0.0, "spent": 0.0}
+        elapsed = (datetime.now(UTC) - datetime.fromisoformat(started)).total_seconds()
+        return {"title": job.get("title", ""), "elapsed": max(0.0, elapsed), "spent": self.db.spend_since(started)}
 
     def recent(self):
         with self.db._conn() as conn:

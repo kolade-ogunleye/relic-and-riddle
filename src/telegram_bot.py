@@ -105,6 +105,10 @@ OFFLINE_TAP = "This tap came in with the backlog from while the bot was offline:
 UPDATES_PER_BATCH = 100   # getUpdates' default (and largest) batch: a full one means more are waiting
 CALLBACK_ANSWER_SECONDS = 8.0   # a tap's answer is retried this long (Telegram drops an unanswered query after ~15 s)
 STOP_CONFIRM_SECONDS = 300  # the progress panel's Cancel run confirmation stands this long (UI-01c)
+# U-09 (operator rule: confirm a long or paid Cancel job; a short free one cancels at once): a job running this long,
+# or with spend recorded since it started, asks first; the question stands STOP_CONFIRM_SECONDS, like Cancel run's.
+LONG_JOB_SECONDS = 60
+JOB_TAPS = {"jobcancel", "jobok", "jobkeep"}
 # A review whose delivery failed (the "Review not delivered" Needs-you item with Resend is open): no wait follows a card
 # that is not in the chat, so there is no reminder and no "timed out" for it (QF-191/192 round 2, lander F4)
 UNDELIVERED = "undelivered"
@@ -2226,7 +2230,9 @@ class TelegramApprovalBot:
         parent = screen_button(origin) or job_parent(resource)
         up = [[parent]] if parent else []
         def announce(job):
-            buttons = [[{"text": "Cancel job", "callback_data": f"jobcancel:{job['id']}"}], [{"text": "Jobs", "callback_data": "jobs:"}], *up, [DONE_BUTTON]]
+            # U-09: Cancel job is never the first row, where the tap that started the job lands
+            buttons = [[{"text": "Jobs", "callback_data": "jobs:"}], [{"text": "⏹ Cancel job", "callback_data": f"jobcancel:{job['id']}"}],
+                       *up, [DONE_BUTTON]]
             text = f"⏳ <b>{html.escape(title)}</b>\n\nYou can keep using the bot. Cancellation stops further work at a safe boundary; an in-flight request may finish."
             if destination[0]:
                 self.update_navigation_target(destination[0], text, buttons)
@@ -2295,7 +2301,71 @@ class TelegramApprovalBot:
             lines.append(line)
         if not jobs and not runs:
             lines[-1] = "Nothing is running, and no jobs have run yet."
-        return "\n".join(lines), buttons + [[{"text": "🔄 Refresh", "callback_data": "jobs:"}], [DONE_BUTTON]]
+        # U-09: Refresh first: a second tap on the job card's Jobs lands here, never on a Cancel
+        return "\n".join(lines), [[{"text": "🔄 Refresh", "callback_data": "jobs:"}]] + buttons + [[DONE_BUTTON]]
+
+    def job_tap(self, action: str, key: str, message_id: int | None) -> dict[str, Any]:
+        """U-09: Cancel job (jobcancel), its confirmation (jobok) and Keep running (jobkeep), decided at once (the poll
+        loop calls this before the screen is queued, so a cancel never waits for a free slot). A short, free job
+        cancels at once; a long one (LONG_JOB_SECONDS) or one with spend recorded since it started asks first. The
+        question is bound to its job, the message it was asked on and its expiry, and is used once (as Cancel run's,
+        QF-168): after Keep running, after 5 minutes, from another message, a second time or once the job has ended, a
+        confirm cancels nothing and says so. Returns {"ask": stakes}, {"cancelled": bool}, {"kept": stakes or None}
+        or {"closed": still running}."""
+        from .telegram_state import put, take
+        if action == "jobcancel":
+            stakes = self.jobs.stakes(key)
+            if stakes and (stakes["elapsed"] >= LONG_JOB_SECONDS or stakes["spent"] > 0):
+                put(self.db, "jobcancel-ask", key, {"at": time.time(), "message_id": message_id})
+                return {"ask": stakes}
+            return {"cancelled": self.jobs.cancel(key)}
+        asked = take(self.db, "jobcancel-ask", key)
+        if action == "jobkeep":
+            return {"kept": self.jobs.stakes(key)}
+        fresh = (isinstance(asked, dict) and isinstance(asked.get("at"), (int, float))
+                 and time.time() - asked["at"] < STOP_CONFIRM_SECONDS)
+        # Its own panel, followed when a redraw moved it to a new message (as Cancel run's question survives that)
+        here = (fresh and message_id is not None
+                and self._current_panel(asked.get("message_id")) == self._current_panel(message_id))
+        if not fresh or not here:
+            return {"closed": self.jobs.stakes(key) is not None}
+        return {"cancelled": self.jobs.cancel(key)}
+
+    def _job_ended(self, key: str) -> bool:
+        """The job's record says it finished (completed, failed or cancelled), not merely left this process."""
+        try:
+            return json.loads(self.db.get_setting("operator_job:" + key) or "{}").get("state") in {
+                "completed", "failed", "cancelled"}
+        except (ValueError, TypeError, AttributeError):
+            return False
+
+    def job_tap_note(self, tap: dict[str, Any], key: str) -> str:
+        """The line above the Jobs screen that says what a job tap did (empty when it did nothing to say)."""
+        if "cancelled" in tap:
+            if tap["cancelled"]:
+                return "⏹ Cancellation requested. An in-flight request may finish.\n\n"
+            return ("That job has already finished; nothing was cancelled.\n\n" if self._job_ended(key)
+                    else "This job is no longer owned by this bot process.\n\n")
+        if "kept" in tap:
+            return (f"▶️ Still running: {html.escape(tap['kept']['title'])}.\n\n" if tap["kept"]
+                    else "That job has already finished.\n\n")
+        if "closed" in tap:
+            return ("That question has closed; nothing was cancelled. Tap Cancel job to ask again.\n\n" if tap["closed"]
+                    else "That job has already finished; nothing was cancelled.\n\n")
+        return ""
+
+    @staticmethod
+    def job_cancel_question(key: str, stakes: dict[str, Any]) -> tuple[str, list]:
+        """The confirmation a long or paid Cancel job asks (U-09), in the style of the other cancel questions: what
+        is lost (time running, spend so far), Keep running before Yes, cancel."""
+        lost = [f"Running {_minutes(stakes['elapsed'])}."]
+        if stakes["spent"] > 0:
+            lost.append(f"${stakes['spent']:.2f} of AI and media spend recorded since it started; it is not refunded.")
+        text = (f"⏹ <b>Cancel this job?</b>\n{html.escape(stakes['title'])}\n\n" + "\n".join(lost)
+                + "\nCancelling stops it at a safe point and its work so far is lost; an in-flight request may finish."
+                + f"\n\nThis question closes in {STOP_CONFIRM_SECONDS // 60} min.")
+        return text, [[{"text": "Keep running", "callback_data": f"jobkeep:{key}"},
+                       {"text": "⏹ Yes, cancel", "style": "danger", "callback_data": f"jobok:{key}"}]]
 
     def is_configured(self) -> bool:
         return is_configured(self.bot_token) and is_configured(self.chat_id) and bool(self.approver_ids)
@@ -6752,7 +6822,7 @@ class TelegramApprovalBot:
                             mid = self._current_panel(message["message_id"])
                             self._panel_revisions[mid] = self._panel_revisions.get(mid, 0) + 1
                             cq["_revision"] = self._panel_revisions[mid]
-                            if cq.get("data") and not cq["data"].startswith(("jobcancel:", "jobs:")):
+                            if cq.get("data") and not cq["data"].startswith(("jobcancel:", "jobok:", "jobkeep:", "jobs:")):
                                 self._panel_origin[mid] = self._panel_screen.get(mid)  # where this button was
                                 self._panel_screen[mid] = cq["data"]
                                 self._dashboard_touched = time.time()
@@ -6804,9 +6874,8 @@ class TelegramApprovalBot:
                         self._busy(cq, settled)
                         continue
                     if self._authorized(cq.get("from",{}).get("id"), message.get("chat",{}).get("id")):
-                        if action == "jobcancel":  # cancelled here, at once; the Jobs screen then says so
-                            cq["_cancelled"] = self.jobs.cancel(cq["data"].partition(":")[2])
-                            cq["data"] = "jobs:"
+                        if action in JOB_TAPS:  # decided here, at once (U-09); the screen then says so
+                            cq["_jobtap"] = self.job_tap(action, cq["data"].partition(":")[2], message.get("message_id"))
                         if action not in RETIRED_ACTIONS:  # those answer with their own explanation
                             self._answer_callback(cq["id"], "Request received")
                     handed = True
@@ -6992,13 +7061,16 @@ class TelegramApprovalBot:
                         self.review.say("That screen couldn't be opened: the dashboard could not be drawn. Try again.")
                         return
                     msg_id, is_media = opened[0], opened[1]
-                if action in {'jobs', 'jobcancel'}:
-                    note = ''
-                    cancelled = cq.get('_cancelled') if action == 'jobs' else (self.jobs.cancel(target) if action == 'jobcancel' else None)
-                    if cancelled is not None:  # the confirmation never showed: the cancel was made before this point
-                        note = '⏹ Cancellation requested. An in-flight request may finish.\n\n' if cancelled else 'This job is no longer owned by this bot process.\n\n'
-                    text, buttons = self.jobs_view()
+                if action == 'jobs' or action in JOB_TAPS:
                     from .telegram_ui import with_nav
+                    tap = cq.get('_jobtap') or (self.job_tap(action, target, msg_id) if action in JOB_TAPS else {})
+                    if 'ask' in tap:   # U-09: a long or paid job asks first; ← goes to Jobs
+                        text, buttons = self.job_cancel_question(target, tap['ask'])
+                        self.show_navigation_panel(msg_id, text, with_nav(buttons, 'jobs:'), is_media)
+                        self._answer_callback(cq['id'], 'Cancel this job?')
+                        return
+                    note = self.job_tap_note(tap, target)
+                    text, buttons = self.jobs_view()
                     buttons = with_nav([row for row in buttons if row != [DONE_BUTTON]], self.back_for(msg_id, "jobs:"),
                                        extra=None)
                     self.show_navigation_panel(msg_id, note + text, buttons, is_media)

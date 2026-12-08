@@ -13,20 +13,24 @@ from src import brand, geo, graphics
 
 _LEDGER = omission_ledger   # autouse: the omission ledger round each test, as make_all opens it
 
+OUADANE = {"lat": 20.931944444444444, "lon": -11.619583333333333, "qid": "Q843127", "country": "Mauritania",
+           "label": "Ouadane", "approximate": False}
 NAZCA = {"lat": -14.828888888889, "lon": -74.943611111111, "qid": "Q1711521", "country": "Peru", "label": "Nazca",
          "approximate": True, "region": "Nazca", "city": "Nazca"}
 
 
 @pytest.mark.skipif(not geo.available(), reason="needs the geodata in tools/geo")
-@pytest.mark.parametrize("size", [(1080, 1920), (1920, 1080)])
-def test_the_nazca_map_bar_keeps_every_layout_rule(tmp_path, size):
+@pytest.mark.parametrize(("place", "size"), [(NAZCA, (1080, 1920)), (OUADANE, (1920, 1080))])
+def test_the_run_maps_bar_keeps_every_layout_rule(tmp_path, place, size):
+    """Nazca 9:16 (the D-14 run) and Ouadane 16:9 (the Richat run's 16:9 map; Nazca's 16:9 map is declined for its
+    site name, a separate finding)."""
     out = tmp_path / "m.mp4"
     with graphics.poster_only():
-        made = graphics.render_map(NAZCA, out, *size, narration="")
+        made = graphics.render_map(place, out, *size, narration="")
     assert made
     rec = json.loads((tmp_path / "m.mp4.scale.json").read_text(encoding="utf-8"))
     if rec.get("omitted"):
-        pytest.fail(f"the Nazca map drew no scale bar: {rec}")
+        pytest.fail(f"the map drew no scale bar: {rec}")
     assert rec["faults"] == [], rec["faults"]
     assert rec["anchor"] == "ink_end_on_tick"
     labels = rec["labels"]

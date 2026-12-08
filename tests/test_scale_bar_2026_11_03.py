@@ -60,8 +60,16 @@ def test_values_follow_the_spec_series_and_the_bar_is_the_primary(px_per_km, rng
         bar = _bar(px_per_km, narration, rng)
         assert _mantissa(bar.value) in SPEC_PRIMARY, bar.label
         _lo, hi = rng
-        assert bar.length == bar.px <= hi + 0.5                            # the bar is the primary's length
         units = {"KM": px_per_km, "MI": px_per_km * 1.609344}
+        if bar.px > hi + 0.5:
+            # D-14 (2026-12-07): where no 1-2-5 length in the range holds its own label (2,000 KM is wider than its
+            # 100 px at 0.05 px/km), the shortest that does, one step over the range's top
+            assert graphics.scale_bar_readable(graphics.ScaleBar(bar.primary, None, bar.px, bar.km_per_deg_lat))
+            assert not any(graphics.scale_bar_readable(graphics.ScaleBar(graphics.ScaleUnit(
+                m * 10 ** n, bar.unit, m * 10 ** n * units[bar.unit]), None, 0.0, 0.0))
+                for m in SPEC_PRIMARY for n in range(-1, 5) if m * 10 ** n * units[bar.unit] <= hi + 1e-9)
+            continue
+        assert bar.length == bar.px <= hi + 0.5                            # the bar is the primary's length
         longer = [m * 10 ** n for m in SPEC_PRIMARY for n in range(-1, 5)
                   if bar.value < m * 10 ** n and m * 10 ** n * units[bar.unit] <= hi + 1e-9]
         assert not longer, (bar.label, longer)                             # the longest 1-2-5 length in range

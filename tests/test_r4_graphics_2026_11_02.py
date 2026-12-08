@@ -466,13 +466,15 @@ def test_map_neighbour_name_plates_are_measured() -> None:
 
 
 def test_scale_bar_carries_the_other_unit_at_its_own_length() -> None:
-    bar = graphics.scale_bar(38.4, 60, "It is 280 feet deep, 25 miles away.")
+    # D-14 (2026-12-07): at 60 px a degree no second unit both reads apart and holds its label (150 KM on 81 px);
+    # at 80 px it does (150 KM on 108 px under 200 MI)
+    bar = graphics.scale_bar(38.4, 80, "It is 280 feet deep, 25 miles away.")
     sec = bar["secondary"]
     assert bar["unit"] == "MI" and sec["unit"] == "KM"
     assert sec["px"] <= bar["px"] + 0.5
-    px_per_km = 60 / bar["km_per_deg_lat"]
+    px_per_km = 80 / bar["km_per_deg_lat"]
     assert sec["px"] == pytest.approx(sec["value"] * px_per_km, abs=0.2)
-    metric = graphics.scale_bar(38.4, 60, "")
+    metric = graphics.scale_bar(38.4, 80, "")
     assert metric["unit"] == "KM" and metric["secondary"]["unit"] == "MI"
     im = Image.new("RGB", (600, 200), brand.INK)
     graphics._draw_scale_bar(im, bar, 50, 100, 1.0)
@@ -487,7 +489,7 @@ def test_scale_bar_carries_the_other_unit_at_its_own_length() -> None:
 def test_scale_bar_second_label_sits_on_its_own_tick_not_the_bars_end() -> None:
     # round 6 (deliberate): each label right-aligned to its own end tick (centred on it before)
     for narration in ("", "It is 280 feet deep, 25 miles away."):
-        bar = graphics.scale_bar(38.4, 60, narration)
+        bar = graphics.scale_bar(38.4, 80, narration)
         sec = bar["secondary"]
         im = Image.new("RGB", (900, 200), brand.INK)
         rows = dict(graphics._scale_bar_plates(im, bar, 50, 100))
@@ -905,7 +907,7 @@ def test_scale_bar_figures_are_reference_type_under_the_stop_names() -> None:
     # round 6 (deliberate): Montserrat 600 at SCALE_LABEL_PX (24) replaces the 30 px Plex Mono on the map's bar
     # round 6 review (deliberate): a bar with both units (at max_px=120 the two ends no longer read apart, and the
     # numbers may not repeat: that bar is one unit now)
-    bar = graphics.scale_bar(39.0, 60.0, "")
+    bar = graphics.scale_bar(39.0, 80.0, "")   # D-14: 80 px a degree, where a second unit holds its label
     im = Image.new("RGB", (900, 300), brand.INK)
     rows = dict(graphics._scale_bar_plates(im, bar, 50, 150))
     main, other = rows["scale"], rows["scale_secondary"]

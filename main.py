@@ -3902,19 +3902,16 @@ class PipelineCoordinator:
                  f"{len(still)} line(s) still go to the writer")
         return still, final_verdicts, pool_out, report
 
-    def _fit_pictures(self, run_id, topic, beats, scenes, durations, candidates, beat_credits, where=None,
-                      file_findings=True):
+    def _fit_pictures(self, run_id, topic, beats, scenes, durations, candidates, beat_credits, file_findings=True):
         """Each photo beat's picture against its line before the render (src/scene_planner.fit_to_lines): a picture
         that does not show it is swapped for one that does, else our matching graphic, else the previous shot is
         held; a line nothing shows is filed (video.picture_relevance, unless `file_findings` is off: the caller
-        files them after the hold) and said on the card. `where` (original beat -> beat of `beats`, 0-based) when
-        `beats` are a held video's: the found photos' lines are in the narration's numbering. Never raises, except
-        a cancel: the plan stays as it was when the check fails."""
+        files them after the hold) and said on the card. Never raises, except a cancel: the plan stays as it was when
+        the check fails."""
         from src import improve
         title = topic.get("title", run_id)
         self._progress_note(run_id, title, 3, "Synthesizing graphics, stills & motion · checking each picture against its line")
-        to_beat = (lambda b: where[b - 1] + 1 if isinstance(b, int) and 0 < b <= len(where) else b) if where else (lambda b: b)
-        line_beat = {Path(c["upscaled"]): to_beat(c.get("beat")) for c in beat_credits or [] if c.get("upscaled")}
+        line_beat = {Path(c["upscaled"]): c.get("beat") for c in beat_credits or [] if c.get("upscaled")}
         try:
             from src.config import OUTPUT_DIR
             run_dir = OUTPUT_DIR / run_id
@@ -4264,43 +4261,33 @@ class PipelineCoordinator:
         from src.typography import is_video
         plan_beats, where = beats, list(range(len(beats)))
         short_noted, self._held_looks = False, None   # the held shots' look budget is the run's
-        planned: List[Path] = []   # the first plan's picks, so a placement-only repair can move one
+        planned: List[Path] = []   # the plan the repair pass judges
         durations: List[float] = []
-        late_graphics: List[Dict[str, Any]] = []
         pinned_beats: Dict[int, Path] = {}
         self._check_cancel(run_id)
         for attempt in (1, 2, 3):  # up to 3 passes: monotonic self-healing converges defective beats
-            from src.scene_planner import repair_placement
-            repaired = repair_placement(planned, durations, late_graphics) if attempt >= 2 and late_graphics and planned else None
             from src.scene_planner import picture_id
             available = len({picture_id(c) for c in candidates + reserve if not is_video(Path(c))})
-            if repaired is not None:   # the video's own beats (the move is within the plan it judged)
-                scenes, plan_notes = repaired, "placement repaired in place: " + "; ".join(i.get("issue", "") for i in late_graphics)
-                from src.scene_planner import footage_trace_of
-                plan_trace = footage_trace_of(scenes, candidates, plan_notes)   # this attempt's plan, not the last
-                log.info("Scene placement repaired without a second plan: %s", plan_notes[:160])
-            else:
-                beats = plan_beats
-                plan_kwargs = dict(reserve_arg)
-                if attempt >= 2 and pinned_beats:
-                    import inspect
-                    try:
-                        sig = inspect.signature(plan_scenes)
-                        if "pinned" in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
-                            plan_kwargs["pinned"] = pinned_beats
-                    except (ValueError, TypeError):
+            beats = plan_beats
+            plan_kwargs = dict(reserve_arg)
+            if attempt >= 2 and pinned_beats:
+                import inspect
+                try:
+                    sig = inspect.signature(plan_scenes)
+                    if "pinned" in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
                         plan_kwargs["pinned"] = pinned_beats
-                scenes, durations, plan_notes = plan_scenes(beats, candidates, feedback=feedback, **plan_kwargs)
-                from src.scene_planner import last_footage_trace
-                plan_trace = last_footage_trace()
-                log.info("Scene plan: %d beats (%s).", len(beats), plan_notes[:120])
+                except (ValueError, TypeError):
+                    plan_kwargs["pinned"] = pinned_beats
+            scenes, durations, plan_notes = plan_scenes(beats, candidates, feedback=feedback, **plan_kwargs)
+            from src.scene_planner import last_footage_trace
+            plan_trace = last_footage_trace()
+            log.info("Scene plan: %d beats (%s).", len(beats), plan_notes[:120])
             # Each photo against its own line, before motion, parallax and the render (render audit 2026-10-28).
             scenes, fit_report = self._fit_pictures(run_id, topic, beats, scenes, durations, candidates, beat_credits,
-                                                    where=where if repaired is not None else None, file_findings=False)
+                                                    file_findings=False)
             from src.scene_planner import STORYBOARD_NOTES
-            beats, scenes, durations, fit_report, held, step = self._hold_short_pool(
+            beats, scenes, durations, fit_report, held, where = self._hold_short_pool(
                 run_id, topic, beats, scenes, durations, fit_report, available, storyboard=plan_notes == STORYBOARD_NOTES)
-            where = [step[w] for w in where] if repaired is not None else step
             planned = list(scenes)
             used = beat_images.used_credits(scenes, beat_credits)
             used_footage = [c for c in footage_credits if Path(c["file"]) in scenes]
@@ -4564,8 +4551,6 @@ class PipelineCoordinator:
                                              audit_scene_feedback(payload.get("self_healing"))) if f)
             if not feedback or attempt == 3:
                 break
-            from src.scene_planner import placement_only
-            late_graphics = placement_only((payload.get("self_healing") or {}).get("issues"), beat_images.picture_issues(qa))
             payload.setdefault("self_healing_actions", []).append({"attempt": attempt, "fixing": feedback.splitlines()})
             log.info("Repairing before review; re-planning scenes once:\n%s", feedback)
             # Beats whose picture doesn't show what is said get their own Commons search when the first

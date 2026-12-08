@@ -767,15 +767,10 @@ def _repository_record_problem(path: Path, expected: str, data: dict[str, Any], 
 # Audit defects a second scene plan can repair (a different picture for that beat), worded as
 # planner feedback. Other defects (loudness, cards, policy) are fixed elsewhere or need a person.
 SCENE_FIXES = {
-    "semantic_desync": "the graphic does not show what the narration says here",
     "motion_loop": "the graphic loops instead of holding its final frame through this beat",
     "blank_frame": "the picture renders blank",
     "caption_collision": "the graphic runs into the captions",
-    # Minor, but it decertifies the master and so blocks release (2026-10-24: a map shown one beat after
-    # the narration named the place). Re-planning can move the graphic to the beat that names it.
-    "temporal_desync": "the graphic appears away from the words that name it",
 }
-SCENE_REMEDIES = {"temporal_desync": "put it on the beat where those words are spoken, or choose a different picture for this beat."}
 
 
 def audit_scene_feedback(audit: Optional[Dict[str, Any]]) -> str:
@@ -784,9 +779,8 @@ def audit_scene_feedback(audit: Optional[Dict[str, Any]]) -> str:
     for issue in (audit or {}).get("issues", []):
         if issue.get("type") in SCENE_FIXES and issue.get("scene_index", -1) >= 0:
             asset = Path(issue.get("asset", "")).name
-            remedy = SCENE_REMEDIES.get(issue["type"], "choose a different picture for it.")
             lines.append(f"Beat {issue['scene_index'] + 1}: {SCENE_FIXES[issue['type']]}"
-                         + (f" ({asset})" if asset else "") + f"; {remedy}")
+                         + (f" ({asset})" if asset else "") + "; choose a different picture for it.")
     return "\n".join(dict.fromkeys(lines))
 
 
@@ -923,8 +917,10 @@ class QualityAuditor:
                 issues.append({"type": "measurement_failed", "severity": "critical", "issue": str(e), "scene_index": -1})
                 score -= 30
 
-        # 2. Temporal Semantic Cross-Correlation Audit: each original graphic must sit where the
-        # narration says what it shows (src/graphic_match.py), within 2.5 s of its cut.
+        # 2. Temporal Semantic Cross-Correlation Audit: each original graphic should sit where the
+        # narration says what it shows (src/graphic_match.py), within 2.5 s of its cut. Info only, a note on the card,
+        # never a block or a re-render (decommission 2026-12-08): 0 true positives in 74 runs, 2 false blocks and 3
+        # re-renders; the video check already judges each beat's picture against its words.
         from . import graphic_match
         all_words_list = words or []
         for i, cut in enumerate(timeline):
@@ -956,12 +952,11 @@ class QualityAuditor:
             if graphic_match.score(asset_path, heard) < graphic_match.THRESHOLD:
                 issues.append({
                     "type": "semantic_desync",
-                    "severity": "major",
+                    "severity": "info",
                     "issue": f"Scene {i}: Graphic '{asset_name}' missing narration keywords {sorted(terms)[:4]}",
                     "scene_index": i,
                     "asset": str(asset_path),
                 })
-                score -= 15
                 continue
             matching_word_times = [w["start"] for w in in_window if graphic_match.tokens(w.get("word", "")) & terms.keys()]
             if matching_word_times:
@@ -979,7 +974,7 @@ class QualityAuditor:
                 if offset > 1.2 and not after_hook and not named_earlier:
                     issues.append({
                         "type": "temporal_desync",
-                        "severity": "minor",
+                        "severity": "info",
                         # Words the operator reads on the review card: beats count from 1 there.
                         "issue": (f"Beat {i + 1}: the graphic {asset_name} is on screen {offset:.1f} s "
                                   f"{'after' if t_first < c_start else 'before'} the narration names it "
@@ -989,7 +984,6 @@ class QualityAuditor:
                         "cut_start": c_start,
                         "asset": str(asset_path),
                     })
-                    score -= 5
 
         # 3. Graphic Motion Freeze Audit
         if video_path.exists():

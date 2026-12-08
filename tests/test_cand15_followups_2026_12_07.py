@@ -204,8 +204,8 @@ def test_d12_the_block_line_names_the_blocking_checks(db, tmp_path, monkeypatch)
     posts = _face(bot, fake, db, mid, "pst")
     assert "2 checks block this version: Source files, Story credits" in posts
     tap(bot, f"rvb:{db.run_key('blk')}", mid)
-    assert answers(fake)[-1] == ("2 checks block this version: Source files, Story credits. Checks says why. "
-                                 "Edit, Regenerate or Reject it.")
+    assert answers(fake)[-1] == ("2 checks block this version: Source files, Story credits. Below: why, and what "
+                                 "you can do.")   # rc-blockline: the tap opens Checks
 
 
 def test_d12_one_blocking_check_is_named_after_a_check_blocks(db):

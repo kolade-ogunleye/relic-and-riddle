@@ -3559,8 +3559,12 @@ class TelegramApprovalBot:
             return f"{n} {one if n == 1 else many}"
 
         if blocked:
-            n = len(blocking_checks(release, dry_run=release.get("dry_run", False)))
-            lede = ["⛔ ", {"type": "bold", "text": "Can't be approved yet"}, f" · {count(n, 'check blocks', 'checks block')} it"]
+            # rc-blockline (U-17): the lede names what blocks it, as the review panel's does (D-12's plain names)
+            from .review_evidence import ReviewEvidence
+            stop = blocking_checks(release, dry_run=release.get("dry_run", False))
+            names = ReviewEvidence(release, posted, stop).blocker_names
+            lede = ["⛔ ", {"type": "bold", "text": "Can't be approved yet"},
+                    f" · blocked by: {names}" if names else " · a check blocks it"]
             gate = "⛔ Blocked"
         elif open_checks:
             lede = ["⚠️ ", {"type": "bold", "text": "Needs review before a live post"},

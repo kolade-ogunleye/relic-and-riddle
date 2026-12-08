@@ -3,10 +3,10 @@
 
 One video message carries every review waiting, soonest-closing first, "Review k of N" in its caption; paging swaps
 the media with editMessageMedia from the video's file_id (one upload per file, ever); five tabs within a 1,024-character
-caption (Posts replaces "In full", Pictures the albums); a blocked gate shows a disabled "Blocked by a check"; Approve &
-post is one tap with Undo on an item; Reject and Regenerate open the reason step (improve.REASONS, "In my words");
-typed input is asked inside the panel; a timeout becomes a Needs-you item with Resend; the panel goes with its last
-review. A fake Bot API keeps ids, media, file ids and deletions; nothing calls Telegram."""
+caption (Posts replaces "In full", Pictures the albums); a blocked gate shows "⛔ Why it's blocked" (rc-blockline);
+Approve & post is one tap with Undo on an item; Reject and Regenerate open the reason step (improve.REASONS, "In my
+words"); typed input is asked inside the panel; a timeout becomes a Needs-you item with Resend; the panel goes with
+its last review. A fake Bot API keeps ids, media, file ids and deletions; nothing calls Telegram."""
 import json
 import shutil
 from datetime import UTC
@@ -283,12 +283,12 @@ def test_pictures_put_each_illustration_beside_its_reference_then_the_story_fram
     assert found[1]["caption"].startswith("Story frame 1 of 1")
 
 
-def test_a_blocked_gate_shows_a_disabled_blocked_by_a_check_and_approve_cannot_decide(db, tmp_path, monkeypatch):
+def test_a_blocked_gate_shows_why_its_blocked_and_approve_cannot_decide(db, tmp_path, monkeypatch):
     bot, fake = make_bot(db, monkeypatch)
     root, payload = a_review(db, tmp_path, monkeypatch, "blk", passing=False)
     mid = deliver(bot, db, root, payload, "blk")
     first = rows(fake, mid)[0]
-    assert [b["text"] for b in first] == ["Blocked by a check"] and first[0]["disabled"] is True
+    assert [b["text"] for b in first] == ["⛔ Why it's blocked"] and not first[0].get("disabled")   # rc-blockline
     assert not any(b["callback_data"].startswith("rva:") for row in rows(fake, mid) for b in row)
     assert "Can't be approved yet" in caption(fake, mid)
     assert tap(bot, f"rva:{db.run_key('blk')}", mid) is None

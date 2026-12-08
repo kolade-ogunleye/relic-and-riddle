@@ -216,7 +216,7 @@ def test_open_gate_uses_actual_posting_mode(db, tmp_path, monkeypatch, mode):
         data = button(fake, mid, "Approve & post")
         assert bot._handle_callback(callback(data, mid, "dry", 7, 100)) == "approved"
     else:
-        assert button(fake, mid, "Blocked by a check")
+        assert button(fake, mid, "⛔ Why it's blocked")   # rc-blockline
         assert db.get_approval(root.name)["decision"] == "pending"
 
 

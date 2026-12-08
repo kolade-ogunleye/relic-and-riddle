@@ -144,7 +144,7 @@ KIND_WORDS = {"map": ("map", "maps", "locator", "globe", "inset", "pin", "marker
               "section": ("cross-section", "section", "cutaway", "levels", "layers"),
               "labels": ("label", "labels", "callout", "callouts"),
               "thennow": ("then-and-now",)}
-PHOTO_WORDS = ("photo", "photos", "photograph", "photographs", "photographic", "footage", "film", "shot")
+PHOTO_WORDS = ("photo", "photos", "photograph", "photographs", "photographic", "footage")
 
 
 def _key(path: Path | str) -> str:
@@ -158,15 +158,16 @@ def _words(text: str) -> set[str]:
 
 
 def about_graphic(fl: Flag) -> bool:
-    """True when the finding is about the graphic: it names a graphic or this one's kind (KIND_WORDS), or, without a
-    word naming a photo or footage, what the graphic draws (graphic_match: its declared figures and names). A
-    finding about a photograph ("The photograph shows a runway, not the desert") is not, whatever beat it is on."""
+    """True when the finding is about the graphic: it names no photo or footage (PHOTO_WORDS), and it names a graphic
+    or this one's kind (KIND_WORDS) or what the graphic draws (graphic_match: its declared figures and names). A
+    finding that names a photograph is about the photograph, whatever beat it is on and whatever else it says ("The
+    photograph does not convey the scale of the lines", review R1): it never withdraws a graphic."""
     words = _words(fl.finding)
+    if words & set(PHOTO_WORDS):
+        return False
     kind = _key(fl.source).removeprefix("graphic_")
     if words & set(GRAPHIC_WORDS) or words & set(KIND_WORDS.get(kind, ())):
         return True
-    if words & set(PHOTO_WORDS):
-        return False
     from . import graphic_match
     return graphic_match.score(fl.source, fl.finding) >= graphic_match.THRESHOLD
 
@@ -240,9 +241,9 @@ def withdrawn(run_dir: Path | str) -> list[dict[str, Any]]:
             if isinstance(rows, list) else [])
 
 
-def withdraw(run_dir: Path | str, gone: Sequence[Flag], scenes: Sequence[Path], durations: Sequence[float],
-             attempt: int) -> list[dict[str, Any]]:
-    """Records the withdrawn graphics in the run folder (kept with any earlier ones) and returns the new rows:
+def withdrawal_rows(gone: Sequence[Flag], scenes: Sequence[Path], durations: Sequence[float],
+                    attempt: int) -> list[dict[str, Any]]:
+    """The record's rows for the withdrawn graphics on the plan that replaced them:
     {clip, digest, beat, span, finding, severity, attempt, shown: "photo" | "footage"}."""
     starts = [sum(durations[:i]) for i in range(len(durations))]
     rows = []
@@ -253,11 +254,16 @@ def withdraw(run_dir: Path | str, gone: Sequence[Flag], scenes: Sequence[Path], 
                      "span": [round(fl.start, 2), round(fl.end, 2)], "finding": fl.finding.strip(),
                      "severity": fl.severity, "attempt": attempt,
                      "shown": "footage" if over is not None and over.stem.startswith("footage_") else "photo"})
+    return rows
+
+
+def write_withdrawals(run_dir: Path | str, rows: Sequence[dict[str, Any]]) -> None:
+    """Records the rows in the run folder, kept with any earlier ones: the loop writes them just before the render,
+    once the plan has passed the caption re-plan and the Reel's coverage gate (review R2)."""
     path = Path(run_dir) / WITHDRAWALS_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(withdrawn(run_dir) + rows, indent=1, ensure_ascii=False), encoding="utf-8",
+    path.write_text(json.dumps(withdrawn(run_dir) + list(rows), indent=1, ensure_ascii=False), encoding="utf-8",
                     newline="\n")
-    return rows
 
 
 def without_withdrawn(run_dir: Path | str, media: Sequence[Path]) -> list[Path]:
@@ -303,9 +309,13 @@ def _quoted(finding: str) -> str:
 
 
 def withdrawal_note(run_dir: Path | str) -> str:
-    """The review card's lines for the run's withdrawn graphics ("" when none)."""
+    """The review card's lines for the run's withdrawn graphics whose drawing is still the one withdrawn (its clip in
+    the run's graphics has the recorded bytes; one drawn again differently is back in the plan: review R3); "" when
+    none."""
     lines = []
     for r in withdrawn(run_dir):
+        if digest(Path(run_dir) / "graphics" / f"{r['clip']}.mp4") != r["digest"]:
+            continue
         name, mark = _label(r["clip"])
         lines.append(f"{mark + ' ' if mark else ''}{name} withdrawn at beat {r.get('beat', '?')}: the video check "
                      f"found {_quoted(r.get('finding') or '')} The beat shows its {r.get('shown') or 'photo'} "

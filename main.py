@@ -4285,6 +4285,7 @@ class PipelineCoordinator:
             # graphics, the graphic is withdrawn for this run and the beat is planned again with its own picture; that
             # plan is this pass's render (never an extra pass). No real picture there: the stop below, as before.
             withdrawn: list[Any] = []
+            pending: list[dict[str, Any]] = []   # its record rows, written once the plan reaches the render
             while True:
                 from src.scene_planner import picture_id
                 available = len({picture_id(c) for c in candidates + reserve if not is_video(Path(c))})
@@ -4339,9 +4340,7 @@ class PipelineCoordinator:
                          "; ".join((gate or {}).get("problems") or ["no real picture took its span"]))
                 (candidates, own_graphics), same = kept, stuck
             elif withdrawn:
-                payload.setdefault("self_healing_actions", []).append(
-                    {"attempt": attempt, "withdrawn_graphics": graphic_repair.withdraw(run_dir, withdrawn, scenes,
-                                                                                       durations, attempt)})
+                pending = graphic_repair.withdrawal_rows(withdrawn, scenes, durations, attempt)
             if repair_spans and len(same) == len(repair_spans) and not repair_others:
                 # D-16 (Nazca, 2026-12-07: three passes, ~40 min, re-rendered the same map): never a pass on an
                 # identical span. The review shows the last render, the card says what the repair could not change
@@ -4390,6 +4389,10 @@ class PipelineCoordinator:
                     self.db.update_run(run_id, "producing", script_payload=payload)
                     raise MissingAssetsError("Reel photo coverage: " + "; ".join(coverage_gate["problems"])
                                              + ". Add distinct photos or revise the storyboard before rendering.")
+            if pending:   # D-16b (review R2): recorded only once the plan passed the caption re-plan and the gate
+                graphic_repair.write_withdrawals(run_dir, pending)
+                payload.setdefault("self_healing_actions", []).append({"attempt": attempt,
+                                                                       "withdrawn_graphics": pending})
             payload["caption"] = caption
             from src.scene_planner import hold_note, storyboard_opening_note
             reserve_used = sorted({Path(r).name for r in reserve if picture_id(r) in {picture_id(s) for s in scenes}})

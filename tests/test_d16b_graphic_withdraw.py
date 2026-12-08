@@ -187,6 +187,14 @@ def test_withdrawable_needs_a_major_finding_about_our_graphic_and_a_real_picture
     assert graphic_repair.withdrawable([flag("The footage shows the wrong valley.")], [photo, the_map]) == []
     assert graphic_repair.withdrawable([flag("The locator pin sits in the ocean.")], [photo, the_map])
     assert graphic_repair.withdrawable([flag("The animated graphic flickers.", "critical")], [photo, the_map])
+    # review R1: a finding that names a photograph is about it, whatever graphic words it also uses
+    assert graphic_repair.withdrawable([flag("The photograph does not convey the scale of the lines; it shows a "
+                                             "modern road.")], [photo, the_map]) == []
+    numbers = tmp_path / "graphic_numbers.mp4"
+    numbers.write_bytes(b"numbers")
+    card = graphic_repair.Flag(4, numbers, "The photo shows modern figures painted on rock, not the ancient lines.",
+                               "numbers", 9.0, 12.0, graphic_repair.digest(numbers), "major")
+    assert graphic_repair.withdrawable([card], [photo, numbers]) == []
     assert graphic_repair.WITHDRAWALS_FILE == RECORD
 
 
@@ -207,11 +215,14 @@ def test_the_card_says_plainly_what_was_withdrawn(db, monkeypatch, tmp_path, cur
 def test_each_kind_has_its_own_mark_and_one_full_stop(tmp_path):
     """Review F5: a timeline is never marked as a map, and a finding that ends its own sentence gets no second stop."""
     run = tmp_path / "run"
-    run.mkdir()
+    (run / "graphics").mkdir(parents=True)
+    for clip in ("graphic_timeline", "graphic_section"):   # the drawings as withdrawn (R3: the card says only these)
+        (run / "graphics" / f"{clip}.mp4").write_bytes(clip.encode())
     (run / RECORD).write_text(json.dumps([
-        {**_record_row("a" * 64, 3), "clip": "graphic_timeline", "finding": "The dates run the wrong way."},
-        {**_record_row("b" * 64, 4), "clip": "graphic_section", "finding": "The levels are mislabelled"}]),
-        encoding="utf-8")
+        {**_record_row(hashlib.sha256(b"graphic_timeline").hexdigest(), 3), "clip": "graphic_timeline",
+         "finding": "The dates run the wrong way."},
+        {**_record_row(hashlib.sha256(b"graphic_section").hexdigest(), 4), "clip": "graphic_section",
+         "finding": "The levels are mislabelled"}]), encoding="utf-8")
     lines = graphic_repair.withdrawal_note(run).splitlines()
     assert lines[0] == ("📅 Timeline withdrawn at beat 3: the video check found “The dates run the wrong way.” "
                         "The beat shows its photo instead; a Regenerate offers the timeline again.")
@@ -237,7 +248,8 @@ def test_a_resume_keeps_the_withdrawal(db, monkeypatch, tmp_path, curated_payloa
 
 def test_a_map_drawn_again_with_other_bytes_is_offered_again(db, monkeypatch, tmp_path, curated_payload):
     """Review F7: the record names the withdrawn drawing by its digest. A resume whose map was drawn again differently
-    (other bytes) offers it again; the round-1 head withdrew it by name."""
+    (other bytes) offers it again; the round-1 head withdrew it by name. Review R3: the card then says nothing of a
+    withdrawal (round 2 still printed the record's row)."""
     photos = _photos(tmp_path)
     run = tmp_path / "run"
     run.mkdir(parents=True, exist_ok=True)
@@ -246,6 +258,7 @@ def test_a_map_drawn_again_with_other_bytes_is_offered_again(db, monkeypatch, tm
     renders = _stage(db, monkeypatch, tmp_path, payload, photos, _locked(photos), [], lines=NAZCA,
                      version=" again, corrected")
     assert _names(renders[0])[1] == "graphic_map.mp4"
+    assert "withdrawn" not in (payload.get("scene_plan_note") or "")
 
 
 def _graphics_run(tmp_path):
@@ -323,3 +336,27 @@ def test_regenerate_makes_a_new_run_that_offers_the_graphic_again(db, monkeypatc
     assert len(renders) == 3 and _names(renders[2])[1] == "graphic_map.mp4"   # the same drawing, offered again
     assert "withdrawn" not in (made["payload"].get("scene_plan_note") or "")
     assert _withdrawn(made["run_dir"]) == [] and len(_withdrawn(tmp_path / "run_old")) == 1
+
+
+def test_the_record_is_written_only_once_the_plan_reaches_the_render(db, monkeypatch, tmp_path, curated_payload):
+    """Review R2: the withdrawal's plan passed its own gate, but the render's gate (after the caption re-plan, which
+    can drop the beat photos when their credits overflow the caption) refuses it: the run fails as any such plan does,
+    and no record is left for a Re-render to meet again (round 2 had written it before)."""
+    import pytest
+
+    from src import scene_planner
+    from src.visual_engine import MissingAssetsError
+    photos = _photos(tmp_path)
+    calls = []
+
+    def gate(scenes, durations):   # the first render's, then the withdrawal's own pass; the render's refuses
+        calls.append(1)
+        return {"ok": len(calls) < 3, "problems": [] if len(calls) < 3 else ["a stand-in refusal"]}
+    coord, renders, start = _setup(db, monkeypatch, tmp_path, photos, _locked(photos), [_flag(2, FINDING)],
+                                   lines=NAZCA)
+    monkeypatch.setattr(scene_planner, "reel_photo_coverage", gate)
+    db.create_run("r_nazca", "01_topic")
+    with pytest.raises(MissingAssetsError):
+        start(dict(curated_payload, caption="Story."), tmp_path / "run", "r_nazca")
+    assert len(calls) == 3 and len(renders) == 1
+    assert not (tmp_path / "run" / RECORD).exists()

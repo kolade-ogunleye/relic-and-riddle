@@ -1694,7 +1694,7 @@
    "E501": 10
   },
   "tests/test_plan_review_2026_10_28.py": {
-   "E501": 3
+   "E501": 2
   },
   "tests/test_plate_form_c6.py": {
    "E501": 1,

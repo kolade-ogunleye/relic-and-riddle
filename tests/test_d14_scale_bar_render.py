@@ -6,9 +6,12 @@ tests/conftest.py (scale_bar_layout_checked)."""
 import json
 
 import pytest
-from omission_ledger import omission_ledger  # noqa: F401  (autouse: the ledger round each test, as make_all)
+from omission_ledger import omission_ledger
 
 from src import brand, geo, graphics
+
+
+_LEDGER = omission_ledger   # autouse: the omission ledger round each test, as make_all opens it
 
 NAZCA = {"lat": -14.828888888889, "lon": -74.943611111111, "qid": "Q1711521", "country": "Peru", "label": "Nazca",
          "approximate": True, "region": "Nazca", "city": "Nazca"}

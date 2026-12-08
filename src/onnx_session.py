@@ -1,4 +1,4 @@
-"""DirectML adapter selection shared by the image and depth models."""
+"""DirectML adapter selection for the ONNX image models."""
 
 import ctypes
 import logging

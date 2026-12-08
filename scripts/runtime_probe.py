@@ -31,21 +31,10 @@ def probe_local(app_root, work):
     import numpy as np
     import azure.cognitiveservices.speech as speech
     from PIL import Image
-    from src import parallax, upscale
+    from src import upscale
     checks = {}
     speech.SpeechConfig(subscription="offline-native-library-check", region=config.AZURE_SPEECH_REGION)
     checks["azure_speech_native"] = {"passed": True, "api_called": False}
-    if not parallax.MODEL_PATH.is_file():
-        checks["depth"] = {"passed": False, "reason": "Cached depth model missing"}
-    else:
-        rgb = np.random.default_rng(17).integers(0, 256, (192, 320, 3), dtype=np.uint8)
-        depth = parallax.depth_map(rgb)
-        providers = parallax._session().get_providers()
-        valid = (depth.shape == rgb.shape[:2] and bool(np.isfinite(depth).all()) and
-                 float(depth.min()) >= 0 and float(depth.max()) <= 1.0001)
-        checks["depth"] = {"passed": valid and "DmlExecutionProvider" in providers,
-                           "providers": providers, "shape": list(depth.shape),
-                           "model_sha256": hashlib.sha256(parallax.MODEL_PATH.read_bytes()).hexdigest()}
     command = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
                "-i", "testsrc2=size=320x240:rate=10", "-frames:v", "10", "-c:v", "h264_nvenc", "-f", "null", "NUL"]
     native = subprocess.run(command, capture_output=True, timeout=90)

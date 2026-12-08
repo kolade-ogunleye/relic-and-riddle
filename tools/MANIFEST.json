@@ -18,21 +18,6 @@
    "absent": "the face blur falls back to the Haar cascade; logged once per process and no blurred copy is cached (QF-90)"
   },
   {
-   "file": "tools/models/depth_anything_v2_small.onnx",
-   "sha256": "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c",
-   "bytes": 99060839,
-   "provisioned": true,
-   "required": false,
-   "used_by": [
-    "src/parallax.py"
-   ],
-   "source": "Depth Anything V2, Small checkpoint (https://github.com/DepthAnything/Depth-Anything-V2)",
-   "licence": "Apache-2.0",
-   "licence_text": "the Small checkpoint only; the Base, Large and Giant checkpoints are CC-BY-NC-4.0 and must not be used",
-   "converter": "not recorded: the ONNX export predates this manifest (open item: re-export with a committed script, as scripts/convert_realesrgan_onnx.py does)",
-   "absent": "the parallax move runs without a depth map"
-  },
-  {
    "file": "tools/models/realesrgan_x4plus.onnx",
    "sha256": "1dd781a70b7e849b473bf8cdb801f8cf1abfc42438de313048227691a854a3d3",
    "bytes": 67051636,

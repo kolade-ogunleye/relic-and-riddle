@@ -3,30 +3,23 @@ src/parallax.py
 ===============
 Camera moves for still images: a subpixel pan-and-zoom (Ken Burns), rigid, so stone and architecture never bend.
 
-Depth Anything V2 Small (Apache-2.0; the Base/Large weights are non-commercial) still estimates a per-pixel depth map
-on the local GPU via ONNX Runtime + DirectML, but the frames no longer use it: the 2.5D mesh warp was removed for its
-rubber-sheet deformation (render_clip). The result is a short clip per scene that the video composer cuts together.
+The result is a short clip per scene that the video composer cuts together. The 2.5D depth warp was removed for its
+rubber-sheet deformation, and the depth model with it (decommission 2026-12-08: its depth map was computed per clip
+and never read).
 
-Falls back (available() == False) when the model file or libraries are missing; the
-composer then uses its flat zoom-and-pan.
+Falls back (available() == False) when OpenCV is missing; the composer then uses its flat zoom-and-pan.
 """
 
 import logging
 import subprocess
-import threading
-from functools import lru_cache
 from pathlib import Path
 from typing import Any, Optional, Set, Union
 
-from .config import BASE_DIR, VIDEO_FPS, VIDEO_HEIGHT, VIDEO_WIDTH
+from .config import VIDEO_FPS, VIDEO_HEIGHT, VIDEO_WIDTH
 
 log = logging.getLogger(__name__)
 
-MODEL_PATH = BASE_DIR / "tools" / "models" / "depth_anything_v2_small.onnx"
-_INFERENCE_LOCK = threading.Lock()
 OVERSCAN = 1.18          # source crop is larger than the frame so moves never reveal edges
-_MEAN = (0.485, 0.456, 0.406)
-_STD = (0.229, 0.224, 0.225)
 
 # (zoom_in, shift_x, shift_y) per preset; shifts are in output pixels at full parallax.
 PRESETS = {
@@ -55,36 +48,9 @@ def ease(t: float, lead: bool = False) -> float:
 def available() -> bool:
     try:
         import cv2  # noqa: F401
-        import onnxruntime  # noqa: F401
     except ImportError:
         return False
-    return MODEL_PATH.exists()
-
-
-@lru_cache(maxsize=1)
-def _session():
-    from .onnx_session import create_session
-    return create_session(MODEL_PATH)
-
-
-def depth_map(rgb):
-    """Relative depth in [0, 1] (1 = nearest) at the image's size, smoothed to avoid tearing."""
-    import cv2
-    import numpy as np
-
-    h, w = rgb.shape[:2]
-    scale = 518 / max(h, w)
-    nh, nw = max(14, int(h * scale) // 14 * 14), max(14, int(w * scale) // 14 * 14)
-    x = cv2.resize(rgb, (nw, nh), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
-    x = (x - np.array(_MEAN, np.float32)) / np.array(_STD, np.float32)
-    x = x.transpose(2, 0, 1)[None]
-    # DirectML sessions crash (segfault) on concurrent run() calls; inference is quick,
-    # so serialise it and keep only the frame warping parallel.
-    with _INFERENCE_LOCK:
-        out = _session().run(None, {"pixel_values": x})[0][0]
-    d = cv2.resize(out, (w, h), interpolation=cv2.INTER_CUBIC)
-    d = (d - d.min()) / max(1e-6, float(d.max() - d.min()))
-    return cv2.GaussianBlur(d.astype(np.float32), (0, 0), sigmaX=max(2.0, w / 400))
+    return True
 
 
 def _cover_crop(rgb, out_w: int, out_h: int):
@@ -157,7 +123,6 @@ def render_clip(image_path: Path, out_path: Path, duration: float, preset: str =
     if bgr is None:
         raise OSError(f"Cannot read {image_path}")
     base = repeat_crop(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), bw, bh, variant)
-    depth = depth_map(base)
 
     zoom_amt, shift_x, shift_y = PRESETS[preset]
     ys, xs = np.mgrid[0:out_h, 0:out_w].astype(np.float32)
@@ -195,14 +160,13 @@ def render_clip(image_path: Path, out_path: Path, duration: float, preset: str =
     from .lineage import record_derived
     record_derived(out_path, [image_path], "parallax", {"preset": preset, "duration": duration, "fps": fps, "variant": variant, "mode": "subpixel_optical_ken_burns"})
     return out_path
-    return out_path
 
 
 def render_scenes(scenes, durations, work_dir: Path, transition: float,
                   exempt_indices: Optional[Any] = None) -> Optional[list]:
     """Parallax clip per still (videos, gap reconstructions and macro drifts pass through). Returns new media list, or None if unavailable."""
     if not available():
-        log.info("Parallax unavailable (model or libraries missing); using flat camera moves.")
+        log.info("Parallax unavailable (OpenCV missing); using flat camera moves.")
         return None
     from .typography import is_video
     from .image_presentation import full_image
@@ -213,8 +177,7 @@ def render_scenes(scenes, durations, work_dir: Path, transition: float,
 
     exempt_set = set(exempt_indices or [])
     work_dir.mkdir(parents=True, exist_ok=True)
-    _session()  # load the model once before the worker threads share it
-    renderer = file_inputs([Path(__file__), MODEL_PATH])
+    renderer = file_inputs([Path(__file__)])
 
     def clip_for(i, scene, duration, preset, variant=0):
         # A clip is reused (QA re-plan, resume) only for the same still, timing, move, size and

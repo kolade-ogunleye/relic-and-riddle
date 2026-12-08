@@ -162,7 +162,7 @@ Production is installed by the signed-release deployer (`docs/deployment.md`); d
 | `src/notice_conditions.py` | The notifications panel's condition items (UI-01, design §6.1.2): derived from the state on every sync, not written by a sender. |
 | `src/notifications.py` | The pinned notifications panel's items (UI-01, design docs/design/telegram-clean-chat-2026-11-11.md §6.1, §8, §9). |
 | `src/onedrive_backup.py` | Personal OneDrive transport: delegated MSAL auth, resumable uploads, read-back verification. |
-| `src/onnx_session.py` | DirectML adapter selection shared by the image and depth models. |
+| `src/onnx_session.py` | DirectML adapter selection for the ONNX image models. |
 | `src/operator_jobs.py` | Cooperative operator jobs. |
 | `src/ops.py` | Operations & maintenance suite for the Autonomous Meta Content Pipeline. |
 | `src/parallax.py` | Camera moves for still images: a subpixel pan-and-zoom (Ken Burns), rigid, so stone and architecture never bend. |
